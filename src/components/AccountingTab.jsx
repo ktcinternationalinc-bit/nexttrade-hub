@@ -36,6 +36,7 @@ import CompanyBooksTab from './CompanyBooksTab'; // v55.83-TW
 import CashForecastTab from './CashForecastTab';
 import PeriodStatsTab from './PeriodStatsTab';
 import ExpenseRulesTab from './ExpenseRulesTab'; // v55.83-PI
+import KtcWorklistsTab from './KtcWorklistsTab'; // v55.83-AAI — 🧹 Wave clean-up worklists
 import AllTransactionsTab from './AllTransactionsTab'; // v55.83-PW
 import ClickBooksUSCore from './ClickBooksUSCore';
 import ClickBooksUSWorkflows from './ClickBooksUSWorkflows';
@@ -65,6 +66,7 @@ export default function AccountingTab(props) {
   // person was. That screen stays alive but hidden, so its filters, open rows and typed text are untouched,
   // and Back returns to the same scroll position. Picking a tab from the strip is a fresh start (no Back).
   var [back, setBack] = useState(null); // { sub, y } | null
+  var [reviewTxn, setReviewTxn] = useState(null); // v55.83-AAI — { id, n }: Bank Review opened ON a line from 🧹 Wave clean-up
   // v55.83-ZN — opts { backLabel, note }: a jump can name its way back ("the fix list") and say what to do on the screen it opens
   function goFrom(k, opts) {
     if (!k || k === sub) { return; }
@@ -83,7 +85,7 @@ export default function AccountingTab(props) {
       if (typeof afterReturn === 'function') { afterReturn(); }
     }, 60);
   }
-  function pickTab(k) { setBack(null); setBillTarget(null); setWireOpen(null); setCostGroupTarget(null); setVendorBalancesReturn(null); setSub(k); }
+  function pickTab(k) { setBack(null); setBillTarget(null); setWireOpen(null); setCostGroupTarget(null); setVendorBalancesReturn(null); setReviewTxn(null); setSub(k); }
   var [costGroupTarget, setCostGroupTarget] = useState(null);
   var [vendorBalancesReturn, setVendorBalancesReturn] = useState(null);
   function openCostGroup(target) {
@@ -173,7 +175,8 @@ export default function AccountingTab(props) {
     ['journals', '✍️ Journal entries'], // v55.83-SL — written by one person, approved by another, then in the ledger
     ['monthend', '📅 Month-end'], // v55.83-SK — reconcile each bank account to its statement, then close the month
     ['period_stats', '📉 Stats & Income Statement (cash)'], // v55.83-PH — Jun 1 → : invoices & bills, monthly breakdown
-    ['categories', '🏷 Categories & Rules'], // v55.83-PI — own categories, learned rules, verified stamp
+    ['categories', '🏷 Categories & Rules'],
+    ['wave_cleanup', '🧹 Wave clean-up'], // v55.83-AAI // v55.83-PI — own categories, learned rules, verified stamp
     ['all_txns', '📑 All Transactions'], // v55.83-PW — every account, sort/filter/bulk-categorize
     ['clickbooks_reports', '📊 Financial Reports'], // v55.83-PB — P&L / balance sheet / GL from the real ledger
     ['clickbooks_admin', '⚙️ ClickBooks Admin'], // v55.83-PB — foundation/rules/migration/cutover, tucked away
@@ -231,7 +234,7 @@ export default function AccountingTab(props) {
   // the Books-home card groups. Order Reconciliation under SELLING (Max,
   // 11:19). Same tabs, same permissions — only the arrangement changed.
   var TAB_GROUPS = [
-    ['📥 DAILY WORK — handle the money', ['books_home', 'all_txns', 'review', 'cash', 'categories']],
+    ['📥 DAILY WORK — handle the money', ['books_home', 'all_txns', 'review', 'cash', 'categories', 'wave_cleanup']],
     ['🧾 SELLING — customers & what they owe', ['orders', 'arrival_reminders', 'invoices', 'all_invoices', 'proformas', 'recon', 'customers', 'arhistory', 'ledger', 'customers_overview', 'balances']],
     ['🛒 BUYING — vendors & what we owe', ['waiting', 'bills', 'wires', 'rtm_wires', 'purchaseorders']],
     ['📊 REPORTS · SALES & CUSTOMERS', ['dashboard', 'sales_report', 'profitability', 'profitability_cash_flow', 'pnl']],
@@ -313,6 +316,7 @@ export default function AccountingTab(props) {
       {alive('forecast') && <div className="p-3" style={shown('forecast')}><CashForecastTab {...props} onGo={goFrom} /></div>}
       {alive('period_stats') && <div className="p-3" style={shown('period_stats')}><PeriodStatsTab {...props} onGo={goFrom} /></div>}
       {sub === 'categories' && <div className="p-3"><ExpenseRulesTab {...props} /></div>}
+      {sub === 'wave_cleanup' && <div className="p-3"><KtcWorklistsTab {...props} onOpenBankReview={function (txnId) { setReviewTxn({ id: txnId, n: Date.now() }); goFrom('review', { backLabel: 'Wave clean-up', note: 'Link this payment to its invoice, then press Back.' }); }} /></div>}
       {alive('all_txns') && <div className="p-3" style={shown('all_txns')}><AllTransactionsTab {...props} onGo={goFrom} /></div>}
       {sub === 'clickbooks_reports' && reportsEnabled && canClickbooks && <ClickBooksUSReports {...props} onGo={goFrom} />}
       {sub === 'clickbooks_admin' && clickbooksEnabled && <ClickBooksAdmin workflowsEnabled={workflowsEnabled} cutoverEnabled={cutoverEnabled} canClickbooks={canClickbooks} />}
@@ -336,7 +340,7 @@ export default function AccountingTab(props) {
       {alive('all_invoices') && <div style={shown('all_invoices')}><BusinessBooksTab {...props} onGo={goFrom} /></div>}
       {sub === 'proformas' && <AccountingInvoicesTab key={'acct-pf|' + waveKey} {...props} defaultMode="proformas" />}
       {sub === 'purchaseorders' && <PurchaseOrdersTab {...props} />}
-      {sub === 'review' && <BankReviewTab key={'acct-rev|' + waveKey} {...props} onBack={back ? goBack : (props.onReturn || null)} backLabel={back ? labelOfSub(tabs, back.sub) : (props.returnLabel || '')} />}
+      {sub === 'review' && <BankReviewTab key={'acct-rev|' + waveKey + (reviewTxn ? '|' + reviewTxn.n : '')} {...props} deepLink={reviewTxn ? { sub: 'review', txnId: reviewTxn.id } : props.deepLink} onBack={back ? goBack : (props.onReturn || null)} backLabel={back ? labelOfSub(tabs, back.sub) : (props.returnLabel || '')} />}
       {sub === 'wavehub' && <WaveHub key={'acct-wavehub|' + waveKey} {...props} waveKey={waveKey} canWaveSync={canWaveSync} initialWaveStep={_initWaveStep} />}
       {sub === 'wavehistory' && mayViewWaveHistory && <WaveHistoryTab mayManage={historyAccess.mayManage} />}
     </div>
