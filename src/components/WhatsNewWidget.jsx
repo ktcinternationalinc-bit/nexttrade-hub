@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAK',
+    date: '2026-11-30',
+    title: 'Warehouse Change Schedule shows the next step for waiting releases',
+    items: [
+      { text: 'When a Warehouse change is waiting on another release, follow the link on its card to review the earlier change, track its deployment, or record its production verification.' },
+      { text: 'The schedule shows which changes are awaiting production and explains when an approved database change needs a maintenance window.' },
+    ]
+  },
+  {
     version: 'v55.83-AAH',
     date: '2026-11-27',
     title: 'Work feed: ⚙ Work assignments — pick who owns each task, and a backup',
