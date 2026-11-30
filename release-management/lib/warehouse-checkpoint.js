@@ -30,7 +30,10 @@ function warehouseCheckpoint(history, items) {
       if (!unresolved.size && [...active.values()].every(move => move.checked)) {
         const moveIds = new Set([...active.values()].map(move => move.id));
         if (!moveIds.size) continue;
-        const version = { id, at: row.created_at, by: row.signed_by_name || row.recorded_by, moveIds, changeCount: moveIds.size };
+        const builds = [...active.values()].map(move => ({
+          itemId: move.itemId, title: byId.get(move.itemId)?.title || move.itemId, sha: move.sha,
+        }));
+        const version = { id, at: row.created_at, by: row.signed_by_name || row.recorded_by, moveIds, changeCount: moveIds.size, builds };
         const buildSet = JSON.stringify([...active.values()].map(move => [move.itemId, move.sha]).sort());
         verifiedVersions.delete(buildSet);
         verifiedVersions.set(buildSet, version);
@@ -57,7 +60,7 @@ function warehouseCheckpoint(history, items) {
 
   const currentIds = new Set([...active.values()].map(move => move.id));
   const isCurrent = version => version.moveIds.size === currentIds.size && [...version.moveIds].every(id => currentIds.has(id));
-  const summary = version => ({ id: version.id, at: version.at, by: version.by, changeCount: version.changeCount });
+  const summary = version => ({ id: version.id, at: version.at, by: version.by, changeCount: version.changeCount, builds: version.builds });
   const versions = [...verifiedVersions.values()].reverse().map(target => {
     const version = summary(target);
     if (unresolved.size) return { ...version, reason: 'Resolve the outstanding production recovery before restoring a version.' };
@@ -75,7 +78,10 @@ function warehouseCheckpoint(history, items) {
     });
     if (unsafe) return { ...version, reason: 'A later change lacks a reviewed code-only restore and a recorded backup.' };
     const next = changes[0];
-    return { ...version, restore: { remaining: changes.length, itemId: next.itemId, moveId: next.id } };
+    return { ...version, restore: {
+      remaining: changes.length, itemId: next.itemId, moveId: next.id,
+      steps: changes.map(move => ({ itemId: move.itemId, title: byId.get(move.itemId).title, sha: move.sha })),
+    } };
   });
   return { versions, reason: versions.length ? '' : 'Record production verification for all deployed changes to establish a good version.' };
 }

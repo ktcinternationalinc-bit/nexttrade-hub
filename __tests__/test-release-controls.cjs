@@ -283,6 +283,9 @@ async function send(b) { return post({ json: async () => b }); }
   let version = (await read({})).body.warehouseVersion.versions[0];
   check(version.id === 3 && version.restore.itemId === third.id && version.restore.remaining === 2,
     'last checked code version remains available through later releases, newest change restores first');
+  check(version.builds.length === 1 && version.builds[0].itemId === first.id &&
+    version.restore.steps.map(step => step.itemId).join(',') === [third.id, second.id].join(','),
+    'version review lists the verified build and all remaining restore steps in order');
   const restore = { item_ids: [third.id], action: 'rollback', confirm: 'ROLLBACK', heads: { [third.id]: 7 }, version_checkpoint: 3, version_move: 7 };
   check((await send({ ...restore, version_checkpoint: 2 })).status === 409 && !calls.length, 'a stale version restore is refused before enqueue');
   check((await send(restore)).status === 200 && calls[0].body.p_rows[0].detail.versionCheckpoint === 3 && calls[0].body.p_rows[0].ref_id === 7,

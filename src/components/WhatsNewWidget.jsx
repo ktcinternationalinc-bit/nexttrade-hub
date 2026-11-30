@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAL',
+    date: '2026-11-30',
+    title: 'Warehouse Change Schedule makes deployment and restore actions clear',
+    items: [
+      { text: 'Each upcoming Warehouse change shows whether it is deployed. Ready and blocked changes have their own groups, and a blocked change can open the review for the release that comes first.' },
+      { text: 'The toolbar names the changes you selected. Queued requests show their start conditions, including the maintenance window for a database change.' },
+      { text: 'Open any of the last five verified code versions to see what it contains. The review shows the restore steps or explains why a restore is blocked.' },
+    ]
+  },
+  {
     version: 'v55.83-AAK',
     date: '2026-11-30',
     title: 'Warehouse Change Schedule shows the next step for waiting releases',

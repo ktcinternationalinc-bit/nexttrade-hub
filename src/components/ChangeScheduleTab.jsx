@@ -69,17 +69,12 @@ function SignBox(props) {
 
   var label = { go: 'Sign off: go to production', rollback: 'Ask to roll this back', withdraw: 'Take it back', check: 'Record production verification' };
   var ask = { go: 'This records your go for this exact build. To confirm, type the name of the change:', rollback: 'This records your request to put this change back to what it was before. To confirm, type the name of the change:', withdraw: 'This takes your go / roll-back request back. To confirm, type the name of the change:' };
+  if (!open && !msg && !sg.canWithdraw && !sg.canCheck && !['go', 'rollback', 'unknown'].includes(sg.kind)) return null;
   return (
     <div style={{ gridColumn: '1 / -1', borderTop: '1px dashed ' + C.line, paddingTop: 9, marginTop: 2, fontSize: '.82rem' }}>
       {sg.kind === 'go' && <div style={{ color: C.prod }}><b>Queued for deployment</b>{sg.by ? ' by ' + sg.by : ''}{sg.at ? ' · ' + fmtWhen(sg.at) : ''}{sg.sha ? ' · build ' + String(sg.sha).substring(0, 7) : ''}.</div>}
       {sg.kind === 'rollback' && <div style={{ color: C.max }}><b>Roll back requested</b>{sg.by ? ' by ' + sg.by : ''}{sg.at ? ' · ' + fmtWhen(sg.at) : ''}{sg.sha ? ' · of build ' + String(sg.sha).substring(0, 7) : ''}. The restore itself is done from the KTC office PC.</div>}
       {sg.kind === 'unknown' && <div style={{ color: C.muted }}>Sign-off status is not available right now.</div>}
-      {sg.problem && <div style={{ color: '#fca5a5' }}>{sg.problem}</div>}
-      {sg.why && <div style={{ color: C.muted }}>{sg.why}</div>}
-      {props.nextStep && <div style={{ marginTop: 5, color: C.muted }}>
-        {props.nextStep.text}{' '}
-        <a href={'#warehouse-change-' + props.nextStep.id} style={{ color: C.codex, textDecoration: 'underline' }}>{props.nextStep.link}</a>
-      </div>}
       {!open && (sg.canWithdraw || sg.canCheck) && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
           {sg.canWithdraw && <button style={btn(C.muted, false)} onClick={function () { setOpen('withdraw'); setMsg(null); }}>{label.withdraw}</button>}
@@ -170,8 +165,8 @@ function prerequisiteStep(item, sign, canSelect) {
     link: 'View prerequisite status',
   };
   if (canSelect) return {
-    id: item.id, text: 'Select the prerequisite and choose Review selected deployments.',
-    link: 'Go to prerequisite deployment',
+    id: item.id, review: true,
+    link: 'Review prerequisite deployment',
   };
   return { id: item.id, text: '', link: 'View ' + item.title };
 }
@@ -224,26 +219,38 @@ function Row(props) {
   if (where === 'live') { tags.push({ color: 'prod', label: 'On production' }); }
   else if (where === 'deployed') { tags.push({ color: 'max', label: 'On production — not yet checked' }); }
   else if (where === 'unknown') { tags.push({ color: 'max', label: 'Needs attention — production state unconfirmed' }); }
-  else if (props.sign?.canGo && !props.dependencyNote) { tags.push({ color: 'prod', label: props.sign.refreshedPlan ? 'Updated plan — ready for new approval' : 'Ready for review' }); }
-  else if (props.sign?.why || props.dependencyNote) { tags.push({ color: 'stage', label: 'Waiting' }); }
-  if (where === 'staging' && !active) { tags.push({ color: 'stage', label: 'Awaiting production' }); }
+  if (where === 'staging' && !active) {
+    tags.push({ color: 'stage', label: 'Not deployed' });
+    if (props.sign?.canGo && !props.dependencyNote) tags.push({ color: 'prod', label: props.sign.refreshedPlan ? 'Updated plan — ready for new approval' : 'Ready for review' });
+    else if (props.sign?.why || props.dependencyNote) tags.push({ color: 'stage', label: 'Blocked' });
+  }
   if (props.sign && props.sign.problem && where !== 'unknown') { tags.push({ color: 'max', label: 'Needs a look' }); }
   if (it.dataChange) { tags.push({ color: 'data', label: 'Data change' }); }
   return (
     <div id={'warehouse-change-' + it.id} tabIndex={-1} className="warehouse-change-row" style={{ background: C.card, border: '1px solid ' + C.line, borderLeft: '3px solid ' + leftColor, borderRadius: 8, padding: '12px 14px', display: 'grid', gap: 10, alignItems: 'start', scrollMarginTop: 225 }}>
       <div style={{ minWidth: 0 }}>
         {props.selection && <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
-          <input type="checkbox" aria-label={(props.selection === 'rollback' ? 'Select for rollback ' : 'Select ') + it.title} checked={!!props.selected} disabled={props.selectLocked} onChange={function () { props.onSelect(it.id); }} />
+          <input type="checkbox" aria-label={(props.selection === 'rollback' ? 'Select for rollback ' : 'Select ') + it.title} aria-describedby={props.sign?.verificationDependency ? 'deployment-blocker-' + it.id : undefined} checked={!!props.selected} disabled={props.selectLocked} onChange={function () { props.onSelect(it.id); }} />
           {props.selection === 'rollback' ? 'Select for code rollback' : 'Select for deployment'}
         </label>}
         <h3 style={{ margin: '0 0 3px', fontSize: '.98rem', color: C.ink }}>{it.title}</h3>
+        {props.sign?.problem && <div style={{ color: '#fca5a5' }}>{props.sign.problem}</div>}
+        {props.sign?.why && <div id={'deployment-blocker-' + it.id} style={{ color: C.max, fontSize: '.86rem' }}>{props.sign.why}</div>}
         {props.dependencyNote && <div style={{ color: C.max, fontSize: '.82rem' }}>{props.dependencyNote}</div>}
+        {props.nextStep && <div style={{ margin: '6px 0', color: C.muted, fontSize: '.83rem' }}>
+          {props.nextStep.text && <div>{props.nextStep.text}</div>}
+          {props.nextStep.review ?
+            <button type="button" disabled={props.reviewLocked} style={btn(C.codex, true)} onClick={function () { props.onReview(props.nextStep.id); }}>{props.nextStep.link}</button> :
+            <a href={'#warehouse-change-' + props.nextStep.id} style={{ color: C.codex, textDecoration: 'underline' }}>{props.nextStep.link}</a>}
+        </div>}
         {active && <div role="status" style={{ color: C.max, margin: '6px 0', fontWeight: 700 }}>
           {requestStatus(props.sign, props.data)}
           {(props.sign.requestId || props.sign.execution?.request_id) && <div style={{ fontWeight: 400 }}>Request #{props.sign.requestId || props.sign.execution.request_id}</div>}
           {props.sign.execution?.started_at && <div style={{ fontWeight: 400 }}>Started {fmtWhen(props.sign.execution.started_at)}</div>}
           {props.sign.requiresMaintenanceWindow && !props.sign.executing && where === 'staging' &&
-            <div style={{ fontWeight: 400 }}>The Warehouse operator must pause writes and confirm the maintenance window for this request.</div>}
+            <div style={{ fontWeight: 400 }}>Start time depends on when the Warehouse operator pauses writes and opens this request’s maintenance window.</div>}
+          {!props.sign.requiresMaintenanceWindow && !props.sign.executing && props.sign.kind === 'go' && where === 'staging' &&
+            <div style={{ fontWeight: 400 }}>This request starts when the deployment worker picks it up.</div>}
         </div>}
         <div style={{ font: '600 11px ' + C.mono, color: C.muted }}>{it.meta || it.date || ''}</div>
         {it.desc && <div style={{ color: C.muted, fontSize: '.86rem', marginTop: 4, maxWidth: '70ch' }}>{it.desc}</div>}
@@ -257,7 +264,7 @@ function Row(props) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 5, alignItems: 'flex-end', minWidth: 150 }}>
         {tags.map(function (t, i) { return <Tag key={i} color={t.color} label={t.label} />; })}
       </div>
-      {props.sign && <SignBox item={it} sign={props.sign} nextStep={props.nextStep} onDone={props.onDone} />}
+      {props.sign && <SignBox item={it} sign={props.sign} onDone={props.onDone} />}
     </div>
   );
 }
@@ -344,11 +351,15 @@ export default function ChangeScheduleTab() {
   var candidates = queued.filter(function (it) { return signs[it.id]?.canGo; });
   var selected = selectionAction === 'go' ? selectedDeployments(candidates, signs, picked, itemsById) :
     new Set(rollbackItems.filter(function (it) { return picked[it.id]; }).map(function (it) { return it.id; }));
-  function canSelectDeployment(item) {
+  function canSelectDeployment(item, selection = selected) {
     return !!(item && canSign && selectionAction === 'go' && signs[item.id]?.canGo &&
-      !missingDependency(item, signs, selected, itemsById));
+      !missingDependency(item, signs, selection, itemsById));
   }
-  var readyToSelect = candidates.some(canSelectDeployment);
+  var readyToSelect = queued.filter(function (item) {
+    return signs[item.id]?.canGo && !missingDependency(item, signs, selected, itemsById);
+  });
+  var readyIds = new Set(readyToSelect.map(function (item) { return item.id; }));
+  var blockedChanges = queued.filter(function (item) { return !readyIds.has(item.id); });
   var selectedIds = Array.from(selected);
   useEffect(function () {
     if (statusReadable && Object.keys(picked).some(function (id) { return !selected.has(id); })) {
@@ -369,9 +380,14 @@ export default function ChangeScheduleTab() {
     setPicked({});
     setSelectionAction(action);
   }
-  function openReview(action) {
-    if (!statusReadable || !selectedIds.length || action !== selectionAction) return;
-    var ids = selectedIds;
+  function openReview(action, itemId) {
+    if (!statusReadable || !canSign || reviewOpen || reviewing || sending || action !== selectionAction) return;
+    var ids = itemId ? [itemId] : selectedIds;
+    if (!ids.length) return;
+    if (itemId) {
+      if (action !== 'go' || !canSelectDeployment(itemsById.get(itemId), new Set())) return;
+      setPicked(function (current) { return { ...current, [itemId]: true }; });
+    }
     var chosen = { action: action, items: ids.map(function (key) { return items.find(function (it) { return it.id === key; }); }).filter(Boolean), heads: Object.assign({}, signs) };
     setReview(chosen);
     setMessage('');
@@ -387,11 +403,10 @@ export default function ChangeScheduleTab() {
     }
   }
   function openVersionReview(entry) {
-    if (!statusReadable || !entry.restore || !canSign || reviewOpen) return;
-    var item = items.find(function (it) { return it.id === entry.restore.itemId; });
-    if (!item) return;
+    if (!statusReadable || reviewOpen) return;
+    var item = canSign ? itemsById.get(entry.restore?.itemId) : null;
     setMessage('');
-    setReview({ action: 'rollback', items: [item], heads: signs, version: entry });
+    setReview({ action: 'rollback', items: item ? [item] : [], heads: signs, version: entry });
   }
   function confirmReview() {
     if (reviewSelectionChanged) return;
@@ -420,10 +435,23 @@ export default function ChangeScheduleTab() {
   }
   var reviewedVersion = review?.version && version?.versions?.find(function (entry) { return entry.id === review.version.id; });
   var reviewSelectionChanged = review && (!statusReadable || (review.version ?
-    reviewedVersion?.restore?.moveId !== review.version.restore.moveId :
+    !reviewedVersion || (review.items.length > 0 && reviewedVersion.restore?.moveId !== review.version.restore?.moveId) :
     review.items.some(function (it) { return !selectedIds.includes(it.id); })));
   var reviewBlocked = review && (reviewSelectionChanged ||
-    (review.action === 'go' ? !review.result?.passed : review.items.some(function (it) { return !review.heads[it.id]?.canRollback; })));
+    (review.action === 'go' ? !review.result?.passed : review.items.some(function (it) { return !signs[it.id]?.canRollback; })));
+
+  function renderUpcoming(it) {
+    var sign = signs[it.id];
+    var dependency = sign?.canGo ? missingDependency(it, signs, selected, itemsById) : null;
+    var prerequisite = dependency && itemsById.get(dependency);
+    var dependencyNote = dependency && (signs[dependency]?.canGo && !sharesFiles(it, prerequisite) ?
+      'Select ' + (prerequisite?.title || dependency) + ' first.' : 'Waiting for ' + (prerequisite?.title || dependency) + ' to reach production.');
+    var verificationItem = itemsById.get(sign?.verificationDependency);
+    var nextStep = prerequisiteStep(verificationItem, signs[verificationItem?.id], canSelectDeployment(verificationItem, new Set()));
+    return <Row key={it.id} item={it} sign={sign} onDone={load} selection={canSign && selectionAction === 'go' && (sign?.canGo || verificationItem) ? 'go' : null}
+      selected={selected.has(it.id)} selectLocked={reviewOpen || !readyIds.has(it.id)} dependencyNote={dependencyNote} nextStep={nextStep}
+      onSelect={select} reviewLocked={reviewOpen || reviewing || sending} onReview={function (id) { openReview('go', id); }} />;
+  }
 
   return (
     <div className="warehouse-release-manager" style={{ background: C.bg, color: C.ink, border: '1px solid ' + C.line, padding: '24px 22px 30px', fontFamily: 'system-ui, sans-serif', lineHeight: 1.5, overflowWrap: 'anywhere' }}>
@@ -451,6 +479,28 @@ export default function ChangeScheduleTab() {
             })}
           </div>
         </header>
+        {statusReadable && version && <section aria-label="Last five verified code versions" style={{ background: C.panel, border: '1px solid ' + C.line, borderRadius: 8, padding: '12px 14px' }}>
+          <h2 style={{ fontSize: '1.1rem', margin: '0 0 4px' }}>Last five verified code versions</h2>
+          {version.reason && <div style={{ color: C.muted }}>No complete version has been verified yet.</div>}
+          {version.versions?.length > 0 && version.versions.length < 5 && <div style={{ color: C.muted, fontSize: '.83rem' }}>{version.versions.length} verified {version.versions.length === 1 ? 'version' : 'versions'} recorded so far.</div>}
+          {pendingChecks.length > 0 && <div style={{ color: C.muted, marginTop: 6 }}>
+            {pendingChecks.length} live {pendingChecks.length === 1 ? 'change still needs' : 'changes still need'} a production check.
+            <ul style={{ margin: '5px 0 0', paddingLeft: '1.2em' }}>{pendingChecks.map(function (item) {
+              return <li key={item.id}><a style={{ color: C.codex }} href={'#warehouse-change-' + item.id}>{item.title}</a></li>;
+            })}</ul>
+          </div>}
+          {version.versions?.map(function (entry) { return <div key={entry.id} style={{ borderTop: '1px solid ' + C.line, padding: '8px 0' }}>
+            <b>Warehouse version #{entry.id}</b> · verified {fmtWhen(entry.at)}
+            {entry.by ? ' by ' + entry.by : ''}{entry.isCurrent ? ' · current production' : ''}
+            {entry.reason && <div style={{ color: C.muted }}>{entry.reason}</div>}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 7 }}>
+              <button disabled={reviewOpen || sending || reviewing} style={btn(entry.restore && canSign ? C.max : C.codex, false)} onClick={function () { openVersionReview(entry); }}>
+                {entry.restore && canSign ? 'Review restore to version #' : 'Review version #'}{entry.id}
+              </button>
+              {entry.restore && canSign && <span style={{ color: C.muted, fontSize: '.83rem' }}>{entry.restore.remaining} code {entry.restore.remaining === 1 ? 'change' : 'changes'} to restore</span>}
+            </div>
+          </div>; })}
+        </section>}
         <div ref={toolbarRef} role="group" aria-label={canSign && statusReadable ? 'Selected Warehouse changes' : 'Change Schedule controls'} style={{ position: 'sticky', top: headerHeight, zIndex: 20, background: C.panel, border: '1px solid ' + C.line, borderRadius: 8, padding: '10px 12px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <div role="status" style={{ color: data?.workerOnline && statusReadable ? C.prod : C.max }}>
@@ -471,39 +521,30 @@ export default function ChangeScheduleTab() {
             <button disabled={!selectedIds.length || reviewOpen} style={btn(C.muted, false)} onClick={function () { setPicked({}); }}>Clear selection</button>
           </div>}
           {canSign && statusReadable && !selectedIds.length && <div style={{ color: C.muted, marginTop: 5, fontSize: '.82rem' }}>
-            {selectionAction === 'go' ? (readyToSelect ? 'Select a ready change to review and approve.' : 'No changes are ready for deployment review.') : 'Select deployed changes under Already on production.'}
+            {selectionAction === 'go' ? (readyToSelect.length ? 'Select a ready change to review and approve.' : 'No changes are ready for deployment review.') : 'Select deployed changes under Already on production.'}
           </div>}
+          {selectedIds.length > 0 && <div style={{ color: C.muted, fontSize: '.82rem', marginTop: 5 }}>
+            {selectedIds.map(function (id) { return itemsById.get(id)?.title; }).join(' · ')}
+          </div>}
+          {data && !canSign && <div style={{ color: C.muted }}>View only. Managing releases requires the NT Warehouse release permission.</div>}
+          {data && !data.executionReady && <div style={{ color: C.max }}>Execution database setup is unavailable. Release approvals are paused.</div>}
           {message && !review && <div role="status" style={{ color: C.prod, marginTop: 6 }}>{message}</div>}
         </div>
-        {data && <div role="status" style={{ color: data.workerOnline ? C.prod : C.max }}>
-          {workerLabel}
-          {data.worker && data.worker.last_seen ? ' · Last contact ' + fmtWhen(data.worker.last_seen) : ''}
-          {!canSign && <div style={{ color: C.muted }}>View only. Managing releases requires the NT Warehouse release permission.</div>}
-          {!data.executionReady && <div>Execution database setup is not available. No release can be queued.</div>}
-        </div>}
-        {statusReadable && version && <section aria-label="Last five verified code versions" style={{ background: C.panel, border: '1px solid ' + C.line, borderRadius: 8, padding: '12px 14px' }}>
-          <h2 style={{ fontSize: '1.1rem', margin: '0 0 4px' }}>Last five verified code versions</h2>
-          {version.reason && <div style={{ color: C.muted }}>No complete version has been verified yet.</div>}
-          {pendingChecks.length > 0 && <div style={{ color: C.muted, marginTop: 6 }}>
-            {pendingChecks.length} live {pendingChecks.length === 1 ? 'change still needs' : 'changes still need'} a production check.
-            <ul style={{ margin: '5px 0 0', paddingLeft: '1.2em' }}>{pendingChecks.map(function (item) {
-              return <li key={item.id}><a style={{ color: C.codex }} href={'#warehouse-change-' + item.id}>{item.title}</a></li>;
-            })}</ul>
-          </div>}
-          {version.versions?.map(function (entry) { return <div key={entry.id} style={{ borderTop: '1px solid ' + C.line, padding: '8px 0' }}>
-            <b>Warehouse version #{entry.id}</b> · verified {fmtWhen(entry.at)}
-            {entry.by ? ' by ' + entry.by : ''}{entry.isCurrent ? ' · current production' : ''}
-            {entry.reason && <div style={{ color: C.muted }}>{entry.reason}</div>}
-            {entry.restore && canSign && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 7 }}>
-              <button disabled={reviewOpen || sending || reviewing} style={btn(C.max, false)} onClick={function () { openVersionReview(entry); }}>Review restore to version #{entry.id}</button>
-              <span style={{ color: C.muted, fontSize: '.83rem' }}>{entry.restore.remaining} code {entry.restore.remaining === 1 ? 'change' : 'changes'} to restore</span>
-            </div>}
-          </div>; })}
-        </section>}
         {review && <section ref={reviewPanel} role="dialog" tabIndex={-1} aria-label="Review warehouse release" style={{ border: '1px solid ' + C.line, borderRadius: 8, padding: 16 }}>
-          <h2>{review.version ? 'Restore Warehouse version #' + review.version.id : review.action === 'go' ? 'Production release review' : 'Confirm selected code rollbacks'}</h2>
-          {review.action === 'rollback' && <p>Restores the listed Warehouse code files from backup. The worker never runs a database restore or a migration for this action.</p>}
-          {review.version?.restore.remaining > 1 && <p>Review and approve one code change at a time, starting with the most recent.</p>}
+          <h2>{review.version ? (review.items.length ? 'Restore Warehouse version #' : 'Review Warehouse version #') + review.version.id : review.action === 'go' ? 'Production release review' : 'Confirm selected code rollbacks'}</h2>
+          {review.action === 'rollback' && review.items.length > 0 && <p>This restores Warehouse code files from backup and preserves current records.</p>}
+          {review.version && <>
+            <p>Verified {fmtWhen(review.version.at)}{review.version.by ? ' by ' + review.version.by : ''}.</p>
+            {!review.items.length && <p>{reviewedVersion?.reason || (reviewedVersion?.isCurrent ? 'This version is already on production.' : 'A Warehouse release manager can approve a restore when one is available.')}</p>}
+            {review.version.builds?.length > 0 && <details open={!review.items.length}>
+              <summary>Changes in this verified version</summary>
+              <ul>{review.version.builds.map(function (build) { return <li key={build.itemId}>{build.title} · {String(build.sha).slice(0, 7)}</li>; })}</ul>
+            </details>}
+          </>}
+          {review.items.length > 0 && review.version?.restore?.remaining > 1 && <>
+            <p>Approve one code change at a time in this order.</p>
+            <ol>{review.version.restore.steps?.map(function (step) { return <li key={step.itemId}>{step.title}</li>; })}</ol>
+          </>}
           {review.action === 'go' && <p role="status" style={{ color: review.result?.passed ? C.prod : C.max }}>
             {reviewing ? 'Checking the selected changes, staging test evidence and current release state…' :
               review.result?.passed ? 'Review passed. You can approve the selected changes for production.' :
@@ -535,7 +576,7 @@ export default function ChangeScheduleTab() {
           {reviewSelectionChanged && <p role="alert" style={{ color: C.max }}>The release status changed during review. Close this review and check the current status.</p>}
           {message && <div role="alert" style={{ color: C.max }}>{message}</div>}
           <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
-            <button disabled={sending || reviewing || reviewBlocked || !review.items.length || !canSign} style={btn(C.prod, true)} onClick={confirmReview}>{sending ? 'Queuing...' : review.version ? 'Approve and queue code restore' : review.action === 'go' ? 'Approve and queue deployment' : 'Confirm and queue code rollback'}</button>
+            {review.items.length > 0 && <button disabled={sending || reviewing || reviewBlocked || !canSign} style={btn(C.prod, true)} onClick={confirmReview}>{sending ? 'Queuing...' : review.version ? 'Approve and queue code restore' : review.action === 'go' ? 'Approve and queue deployment' : 'Confirm and queue code rollback'}</button>}
             <button disabled={sending || reviewing} style={btn(C.muted, false)} onClick={function () { setReview(null); setMessage(''); }}>Close</button>
           </div>
         </section>}
@@ -554,7 +595,7 @@ export default function ChangeScheduleTab() {
 
         {statusReadable && <>
         <section aria-label="Active release requests">
-          <h2 style={{ fontSize: '1.1rem', margin: '0 0 10px' }}>Approved requests and execution status ({active.length})</h2>
+          <h2 style={{ fontSize: '1.1rem', margin: '0 0 10px' }}>Queued and running requests ({active.length})</h2>
           <div style={{ display: 'grid', gap: 10 }}>
             {active.length ? active.map(function (it) { return <Row key={it.id} item={it} sign={signs[it.id]} data={data} onDone={load} />; }) :
               <div style={{ color: C.muted }}>No approved requests waiting or running.</div>}
@@ -566,20 +607,15 @@ export default function ChangeScheduleTab() {
             Upcoming Warehouse changes
             <span style={{ font: '700 10px ' + C.mono, padding: '2px 8px', borderRadius: 999, letterSpacing: '.05em', textTransform: 'uppercase', background: 'rgba(242,207,91,.15)', color: C.gold2 }}>{queued.length} items</span>
           </h2>
-          <div style={{ display: 'grid', gap: 10 }}>
-            {queued.length ? [...candidates, ...queued.filter(function (it) { return !signs[it.id]?.canGo; })].map(function (it) {
-              var sign = signs[it.id];
-              var canDeploy = canSign && selectionAction === 'go' && sign?.canGo;
-              var dependency = canDeploy ? missingDependency(it, signs, selected, itemsById) : null;
-              var prerequisite = dependency && itemsById.get(dependency);
-              var dependencyNote = dependency && (signs[dependency]?.canGo && !sharesFiles(it, prerequisite) ?
-                'Select ' + (prerequisite?.title || dependency) + ' first.' : 'Waiting for ' + (prerequisite?.title || dependency) + ' to reach production.');
-              var verificationItem = itemsById.get(sign?.verificationDependency);
-              var nextStep = prerequisiteStep(verificationItem, signs[verificationItem?.id], canSelectDeployment(verificationItem));
-              return <Row key={it.id} item={it} sign={sign} onDone={load} selection={canDeploy ? 'go' : null} selected={selected.has(it.id)} selectLocked={reviewOpen || !!dependency} dependencyNote={dependencyNote} nextStep={nextStep} onSelect={select} />;
-            })
-              : <div style={{ color: C.muted, fontSize: '.86rem' }}>{loading ? 'Loading…' : 'No upcoming changes.'}</div>}
-          </div>
+          {readyToSelect.length > 0 && <section aria-label="Ready to select" style={{ display: 'grid', gap: 8 }}>
+            <h3 style={{ fontSize: '.9rem', margin: '5px 0 0' }}>Ready to select</h3>
+            {readyToSelect.map(renderUpcoming)}
+          </section>}
+          {blockedChanges.length > 0 && <section aria-label="Blocked changes" style={{ display: 'grid', gap: 8 }}>
+            <h3 style={{ fontSize: '.9rem', margin: '12px 0 0' }}>Blocked changes</h3>
+            {blockedChanges.map(renderUpcoming)}
+          </section>}
+          {!queued.length && <div style={{ color: C.muted, fontSize: '.86rem' }}>{loading ? 'Loading…' : 'No upcoming changes.'}</div>}
         </section>
 
         <section aria-label="Already on production">
