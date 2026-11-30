@@ -26,6 +26,38 @@ async function main() {
   const totals = r => r.profitability.totals;
   const has = (r, code) => r.warnings.some(w => w.code === code);
 
+  test('goods sales and shipping charged stay separate across months and do not depend on expenses', () => {
+    const cells = [cell({ transport_revenue: 1500 }), cell({ invoice_id: 'dec', line_id: 'dec-line', invoice_date: '2026-12-01', goods_revenue: 3000, transport_revenue: 200 })];
+    const extra = { profitability: { reviewed_costs_only: true, cells: cells.concat(cells[0]) } };
+    for (const includeKtc of [false, true]) {
+      const r = report({ raw_bills: [bill()] }, { includeKtc }, extra);
+      assert.equal(totals(r).goods_revenue_cents, 2300000);
+      assert.equal(totals(r).transport_revenue_cents, 170000);
+      assert.equal(totals(r).revenue_cents, 2470000);
+      assert.deepEqual(r.monthly.map(m => m.profitability.goods_revenue_cents), [2000000, 300000]);
+      assert.deepEqual(r.monthly.map(m => m.profitability.transport_revenue_cents), [150000, 20000]);
+    }
+  });
+  test('canonical sales split replaces cost-gated split without replacing shipment costs', () => {
+    const c = cell({ goods_revenue: 21000, transport_revenue: 500 });
+    const r = report({}, {}, { profitability: { reviewed_costs_only: true, cells: [c],
+      sales_cells: [{ invoice_id: c.invoice_id, line_id: c.line_id, goods_revenue: 20000, transport_revenue: 1500 }] } });
+    assert.equal(totals(r).goods_revenue_cents, 2000000);
+    assert.equal(totals(r).transport_revenue_cents, 150000);
+    assert.equal(totals(r).shipment_cost_cents, 900000);
+    assert.equal(totals(r).shipment_profit_cents, 1250000);
+    assert.equal(r.profitability.rows.find(r => r.category === 'goods_revenue').cents, 2000000);
+  });
+  test('missing costs never remove sales; missing or restricted sales remain unknown', () => {
+    const r = report({}, {}, { profitability: { cells: [cell({ base_cost: null, goods_profit: null })] } });
+    assert.equal(totals(r).goods_revenue_cents, 2000000);
+    assert.equal(totals(r).shipment_cost_cents, null);
+    for (const extra of [{ sales_cells: [] }, { revenue_hidden: true }, { cells: [cell({ goods_revenue: null })] }]) {
+      const unknown = report({}, {}, { profitability: { cells: [cell()], ...extra } });
+      assert.equal(totals(unknown).goods_revenue_cents, null);
+    }
+  });
+
   test('T01 invoice sale differs from partial collections; posting controls months', () => {
     const r = report({ raw_bank_transactions: [bank('receipt-1', 5000, '2026-11-10'), bank('receipt-2', 15000, '2026-11-30', { posted_date: '2026-12-02' })] });
     assert.equal(totals(r).revenue_cents, 2000000);

@@ -193,6 +193,8 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       signed_cents: base.signed_cents ?? null, included: base.included !== false,
       status: base.status || 'reported', reason: base.reason || null, ...extra };
   }
+  const salesCells = Array.isArray(profitability.sales_cells)
+    ? new Map(profitability.sales_cells.map(c => [cellKey(c), c])) : null;
   const seenCells = new Map();
   cells.forEach((cell, index) => {
     const date = day(cell.invoice_date);
@@ -212,7 +214,8 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const base = { sourceId: cell.invoice_id || identity, sourceType: 'invoice_line', date, currency, included, reason };
     const detail = { invoice_id: cell.invoice_id || null, ref: cell.invoice || null, who: cell.customer || null,
       release: cell.release_raw || cell.release || null, line_id: cell.line_id || null };
-    const revenue = [cell.goods_revenue, cell.transport_revenue].map(v => revenueHidden ? null : minor(v));
+    const sale = salesCells ? salesCells.get(cellKey(cell)) : cell;
+    const revenue = [sale?.goods_revenue, sale?.transport_revenue].map(v => revenueHidden ? null : minor(v));
     ['goods_revenue', 'transport_revenue'].forEach((category, i) => pRows.push(row({ ...base, id: identity + ':' + category, category,
       cents: revenue[i], signed_cents: revenue[i], status: revenue[i] === null ? 'missing' : 'reported' }, detail)));
     const costFields = ['base_cost', 'commission', 'inbound_allowance', 'brokerage', 'bonded'];
@@ -247,7 +250,8 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       const totalRevenue = addKnown(revenue);
       const totalCost = marginHidden ? null : addKnown(costs);
       const suppliedProfitKnown = minor(cell.goods_profit) !== null && minor(cell.transport_profit) !== null;
-      sales.push({ month: date.slice(0, 7), revenue: totalRevenue, knownRevenue: revenue.reduce((a, b) => a + (b ?? 0), 0),
+      sales.push({ month: date.slice(0, 7), goodsRevenue: revenue[0], transportRevenue: revenue[1],
+        revenue: totalRevenue, knownRevenue: revenue.reduce((a, b) => a + (b ?? 0), 0),
         cost: totalCost, knownCost: sum(costRecords, 'cents'),
         profit: !marginHidden && suppliedProfitKnown && totalRevenue !== null && totalCost !== null ? totalRevenue - totalCost : null,
         estimated: sum(costRecords, 'estimated_cents'), confirmed: sum(costRecords, 'confirmed_cents'), missing: costs.filter(v => v === null).length });
@@ -594,6 +598,10 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const ntTotal = !settings.includeNexttrade ? 0 : periodsHere.length && periodsHere.every(p => p.nexttradeAvailable) && !unresolved.some(r => r.sourceType === 'nexttrade_expense') ? knownNt : null;
     const ntSales = settings.includeNexttradeSales ? null : 0;
     return { revenue_cents: revenue, known_revenue_cents: revenueHidden || !available ? null : sum(subset, 'knownRevenue'),
+      goods_revenue_cents: available && !revenueHidden ? addKnown(subset.map(r => r.goodsRevenue)) : null,
+      transport_revenue_cents: available && !revenueHidden ? addKnown(subset.map(r => r.transportRevenue)) : null,
+      known_goods_revenue_cents: revenueHidden || !available ? null : sum(subset, 'goodsRevenue'),
+      known_transport_revenue_cents: revenueHidden || !available ? null : sum(subset, 'transportRevenue'),
       shipment_cost_cents: cost, known_shipment_cost_cents: marginHidden || !available ? null : sum(subset, 'knownCost'),
       shipment_profit_cents: profit, known_shipment_profit_cents: knownProfit,
       operating_expenses_cents: overheadTotal, known_operating_expenses_cents: knownOverhead,

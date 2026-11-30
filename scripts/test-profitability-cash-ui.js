@@ -85,6 +85,8 @@ function verifyAccountingBillBridge() {
 }
 verifyAccountingBillBridge();
 const pTotals = { revenue_cents: 24850000, shipment_cost_cents: 18235000, confirmed_cost_cents: 17895000, shipment_profit_cents: 6615000, operating_expenses_cents: null, known_operating_expenses_cents: 1240000, nexttrade_sales_cents: 0, nexttrade_expenses_cents: 0, operating_result_cents: null, known_operating_result_cents: 5375000, estimated_cost_cents: 340000, missing_cost_count: 2, provisional: true };
+pTotals.goods_revenue_cents = 22000000;
+pTotals.transport_revenue_cents = 2850000;
 const cTotals = { bank_receipts_cents: 22500000, bank_payments_cents: 17800000, bank_net_cents: 4700000, opening_cash_cents: null, closing_cash_cents: null, card_activity_cents: 126000, nexttrade_receipts_cents: 0, nexttrade_payments_cents: 0, management_net_cents: 4700000 };
 const row = (id, category, cents, extra = {}) => ({ id, sourceId: id, sourceType: 'vendor_bill', date: '2026-11-18', month: '2026-11', currency: 'USD', company: 'KTC', category, label: 'Reviewed warehouse services', cents: Math.abs(cents), signed_cents: cents, included: true, status: 'reviewed_bill', who: 'Gulf Coast Warehouse', ref: 'B-2641', bill_id: id, ...extra });
 function report(options) {
@@ -185,6 +187,10 @@ function report(options) {
       console.log(label + ': layout passed (' + geometry.width + 'px)');
     };
     await checkLayout('Desktop');
+    await page.locator('.metrics > div').filter({ hasText: 'Goods sales' }).getByText('$220,000.00', { exact: true }).waitFor();
+    await page.locator('.metrics > div').filter({ hasText: 'Shipping charged' }).getByText('$28,500.00', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('columnheader', { name: 'Goods sales', exact: true }).count(), 1);
+    assert.equal(await page.getByRole('columnheader', { name: 'Shipping charged', exact: true }).count(), 1);
     await page.screenshot({ path: path.join(output, 'desktop-profitability.png'), fullPage: true });
     await page.getByLabel('Include KTC transactions').uncheck(); await loaded();
     await page.getByLabel('Include NextTrade sales', { exact: true }).check(); await loaded();
@@ -209,7 +215,7 @@ function report(options) {
     const download = await downloadEvent;
     await download.saveAs(path.join(output, 'profitability-export.csv'));
     const csv = fs.readFileSync(path.join(output, 'profitability-export.csv'), 'utf8');
-    for (const value of ['fixture-rev-019', 'counterparty', 'include_ktc', 'stale_error', 'source', "'=HYPERLINK", 'Not available']) assert(csv.includes(value), 'CSV missing ' + value);
+    for (const value of ['fixture-rev-019', 'counterparty', 'include_ktc', 'stale_error', 'source', "'=HYPERLINK", 'Not available', 'goods_revenue_cents', 'transport_revenue_cents']) assert(csv.includes(value), 'CSV missing ' + value);
     mode = '503';
     await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
     await page.getByRole('alert').filter({ hasText: 'Stale report.' }).waitFor();

@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAM',
+    date: '2026-11-30',
+    title: 'Goods sales match across the profitability reports',
+    items: [
+      { text: 'Profitability & Cash Flow now includes the same customer invoices as the existing P&L. Active invoices are no longer left out just because their approval status says draft.' },
+      { text: 'Goods sales and shipping charged to customers are shown separately, including in the monthly comparison. Trucking costs, shipping costs, and operating-expense rules have not changed.' },
+    ]
+  },
+  {
     version: 'v55.83-AAL',
     date: '2026-11-30',
     title: 'Warehouse Change Schedule makes deployment and restore actions clear',

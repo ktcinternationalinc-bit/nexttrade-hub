@@ -13,7 +13,8 @@ const VIEWS = [['profitability', 'Profitability'], ['cash', 'Cash Movement']];
 const DEFAULT_OPTIONS = { include_ktc: true, include_nexttrade: false, include_nexttrade_sales: false };
 const GROUPS = ['category', 'shipment', 'counterparty', 'account', 'wire'];
 const PROFIT_METRICS = [
-  ['revenue_cents', 'Sales'], ['shipment_cost_cents', 'Shipment costs'],
+  ['goods_revenue_cents', 'Goods sales'], ['transport_revenue_cents', 'Shipping charged'],
+  ['shipment_cost_cents', 'Shipment costs'],
   ['shipment_profit_cents', 'Shipment profit'], ['operating_expenses_cents', 'KTC operating expenses'],
   ['nexttrade_sales_cents', 'NextTrade sales'], ['nexttrade_expenses_cents', 'NextTrade expenses'],
   ['operating_result_cents', 'Internal operating result'], ['estimated_cost_cents', 'Estimated costs'],

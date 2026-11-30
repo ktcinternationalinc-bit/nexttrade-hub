@@ -77,6 +77,7 @@ function harness(options = {}) {
     if (table === 'company_bill_links') return [];
     if (table === 'bank_transaction_splits' || table === 'vendor_bill_payments') return [];
     if (table === 'expense_categories') return [{ key: 'rent', label: 'Rent', kind: 'expense' }];
+    if (state.realProfitability && (table.startsWith('pl_') || ['accounting_invoice_items', 'accounting_customers', 'vendor_bill_lines'].includes(table))) return [];
     throw new Error('Unexpected database table: ' + table);
   }
   function writer(name) { writers.push(name); throw new Error('Forbidden database writer: ' + name); }
@@ -152,13 +153,17 @@ function harness(options = {}) {
         if (state.nexttradeError) throw new Error('Synthetic NextTrade source failure');
         return clone(state.nexttradeExpenses || []);
       } };
-      if (is('src/lib/profitability-load-server.js')) return { loadProfitabilityInput: async wrapped => {
+      if (is('src/lib/profitability-load-server.js') && !state.realProfitability) return { fetchAllRows: async build => {
+        const result = await build().range(0, 999);
+        if (result.error) throw new Error(result.error.message);
+        return result.data;
+      }, loadProfitabilityInput: async wrapped => {
         calls.push({ kind: 'profitability-loader' });
         const bills = await wrapped.from('vendor_bills').select('id,currency,record_status,validation_status,disputed,total_amount');
         if (state.sourceError) throw new Error('Synthetic source failure');
         return state.loaded || { input: { bills: bills.data }, billsNote: bills.error?.message || null, whNote: null };
       } };
-      if (is('src/lib/profitability-assemble.js')) return { assembleProfitability: input => { calls.push({ kind: 'assemble', input }); return { cells: clone(state.assembledCells || []), period: { from: input.date_from, to: input.date_to } }; } };
+      if (is('src/lib/profitability-assemble.js') && !state.realProfitability) return { assembleProfitability: input => { calls.push({ kind: 'assemble', input }); return { cells: clone(state.assembledCells || []), period: { from: input.date_from, to: input.date_to } }; } };
       if (is('src/lib/profitability-window.js')) return { projectForWindow: (report, floor) => { calls.push({ kind: 'project', floor }); return report; } };
       if (is('src/app/api/accounting/bills/route.js')) return { POST: async request => {
         const body = await request.json(); calls.push({ kind: 'period', body, origin: request.headers.get('origin') });
@@ -468,15 +473,13 @@ test('confirmedCostDb scopes validated undisputed USD bills without altering unr
   assert(bill.ops.some(op => op[0] === 'or' && op[1].includes('wave_business_id.eq.' + h.business)));
   await wrapped.from('accounting_invoices').select('id');
   const invoice = h.calls.find(c => c.table === 'accounting_invoices');
-  assert(invoice.ops.some(op => op[0] === 'notIn' && op[1] === 'record_status' && op[2].includes('draft') && op[2].includes('void')));
-  assert(invoice.ops.some(op => op[0] === 'or' && op[1] === 'approval_status.is.null,approval_status.neq.draft'));
-  assert(invoice.ops.some(op => op[0] === 'or' && op[1] === 'wave_status.is.null,wave_status.neq.DRAFT'));
+  assert.deepEqual(invoice.ops, [], 'Invoice eligibility belongs to the shared profitability loader/assembler');
   await wrapped.from('bank_transactions').select('id');
   assert.deepEqual(h.calls.find(c => c.table === 'bank_transactions').ops, []);
   assert.deepEqual(h.writers, []);
 });
 
-test('active-but-draft invoices are excluded by both review and Wave status without dropping null states', async () => {
+test('active invoices are not suppressed by approval draft or Wave draft bookkeeping states', async () => {
   const h = harness(); h.state.tables = { accounting_invoices: [
     { id: 'approval-draft', record_status: 'active', currency: 'USD', approval_status: 'draft', wave_status: null },
     { id: 'wave-draft', record_status: 'active', currency: 'USD', approval_status: null, wave_status: 'DRAFT' },
@@ -485,7 +488,47 @@ test('active-but-draft invoices are excluded by both review and Wave status with
   ] };
   const { confirmedCostDb } = h.load(SOURCE);
   const result = await confirmedCostDb(h.db).from('accounting_invoices').select('id');
-  assert.deepEqual(result.data.map(row => row.id), ['null-states', 'reviewed']);
+  assert.deepEqual(result.data.map(row => row.id), ['approval-draft', 'wave-draft', 'null-states', 'reviewed']);
+});
+
+test('real shared loader and assembler reconcile sales while reviewed cost rules stay separate', async () => {
+  const h = harness({ realProfitability: true });
+  const invoice = (id, extra = {}) => ({ id, invoice_number: id, invoice_date: '2026-06-10',
+    record_status: 'active', approval_status: 'draft', currency: 'USD', wave_business_id: h.business,
+    release_number: '1002-1', total_amount: 99999, ...extra });
+  h.state.tables = {
+    accounting_invoices: [invoice('draft-with-order'), invoice('wave-draft', { wave_status: 'DRAFT' }),
+      invoice('july', { invoice_date: '2026-07-01', release_number: '1002-2' }),
+      ...['void', 'cancelled', 'archived', 'deleted'].map(record_status => invoice(record_status, { record_status })),
+      invoice('cad', { currency: 'CAD' }), invoice('egypt', { wave_business_id: 'other-business', source: 'clickbooks' })],
+    accounting_invoice_items: ['draft-with-order', 'wave-draft', 'july', 'void', 'cancelled', 'archived', 'deleted', 'cad', 'egypt']
+      .map(id => ({ id: id + '-line', invoice_id: id, description: 'Paper rolls', quantity: 1000, unit_price: 2.123456 })),
+    pl_line_units: ['draft-with-order', 'wave-draft', 'july'].map(id => ({ invoice_item_id: id + '-line', unit: 'lb' })),
+    pl_invoice_terms: ['draft-with-order', 'wave-draft'].map(id => ({ invoice_id: id, basis: 'CNF', shipping_terms: 'CNF_INCLUDED' })),
+    vendor_bills: [{ id: 'unreviewed-shipping', bill_number: 'F1', bill_date: '2026-06-01', bill_type: 'shipping',
+      shipment_direction: 'outbound', release_number: '1002-1', total_amount: 600, record_status: 'active',
+      validation_status: 'pending', currency: 'USD', disputed: false, wave_business_id: h.business }],
+  };
+  // Use the actual legacy loader and assembler, not the route stubs.
+  const { loadProfitabilityInput } = h.load('src/lib/profitability-load-server.js');
+  const { assembleProfitability } = h.load('src/lib/profitability-assemble.js');
+  const raw = await loadProfitabilityInput(h.db);
+  const legacy = assembleProfitability({ ...raw.input, date_from: '2026-06-01', date_to: '2026-06-30' });
+  const { loadCashProfitability } = h.load(SOURCE);
+  const source = await loadCashProfitability(h.db, { from: '2026-06-01', to: '2026-06-30' });
+  const { buildProfitabilityCashFlow } = h.load('src/lib/profitability-cash-flow.js');
+  const report = buildProfitabilityCashFlow({ profitability: source }, { from: '2026-06-01', to: '2026-06-30', currency: 'USD' });
+  const total = report.profitability.totals;
+  const cents = key => legacy.cells.reduce((n, c) => n + Math.round(c[key] * 100), 0);
+  assert.deepEqual([...new Set(legacy.cells.map(c => c.invoice_id))].sort(), ['draft-with-order', 'wave-draft']);
+  assert.equal(total.goods_revenue_cents, cents('goods_revenue'));
+  assert.equal(total.transport_revenue_cents, cents('transport_revenue'));
+  assert.equal(total.revenue_cents, 424692, 'Rounded invoice lines, not the unrelated header or collections');
+  assert.equal(total.goods_revenue_cents + total.transport_revenue_cents, total.revenue_cents);
+  assert(total.transport_revenue_cents > 0, 'Exercise embedded shipping, not just EXW');
+  assert(source.cells.every(c => !(c.outbound_bills || []).some(b => b.bill_id === 'unreviewed-shipping')));
+  assert.deepEqual(report.monthly[0].profitability, total);
+  assert.deepEqual(h.writers, []);
 });
 
 test('split and payment-link reads are bounded to authorized bank IDs and payment links use the payroll wrapper', async () => {
