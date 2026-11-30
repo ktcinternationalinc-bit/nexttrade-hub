@@ -45,6 +45,7 @@ import { buildPaymentsReport, hideTotals } from '../../../../lib/bill-payments-r
 import { windowFloorFor } from '../../../../lib/visibility-window-server'; // v55.83-ZZ — employees see only the permitted window, in every number
 import { nextradeBillIds, markNextradeBills, NEXTRADE_PAY_POINTER } from '../../../../lib/nextrade-bill-links-server'; // v55.83-XX — Nextrade bills are paid only through NextTrade
 import { verifiedCaller } from '../../../../lib/verified-caller';
+import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
 import { privateScope, dropPrivate, isPrivateRow } from '../../../../lib/private-accounts-server'; // v55.83-TP — private bank accounts // v55.83-TO (Codex P1: verified identity for money actions)
 import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server'; // v55.83-QZ2 — review fix
 import { maskCashflow, maskPeriodStats, maskForecast, booksOpenInvoices } from '../../../../lib/accounting-access'; // v55.83-RE — unified accounting permissions
@@ -275,9 +276,11 @@ export async function POST(req) {
     var whoWQ = await verifiedCaller(req, body, createClient);
     if (whoWQ.error) { return NextResponse.json({ error: whoWQ.error }, { status: whoWQ.status || 401 }); }
     var userId = whoWQ.userId;
+    const team = action === 'list' && body.feed_for ? await teamFeedSourceScope(db, userId, body.feed_for, 'bills') : null;
+    if (team?.error) return NextResponse.json({ ok: false, error: team.error }, { status: team.status });
     // v55.83-ZD — payroll bills: SUPER ADMIN ONLY. Who is calling + the payroll list, read once (fails closed); for anyone else a request
     // naming a payroll bill / wire package is "not found", and every read below leaves payroll out (so every total excludes it).
-    var payZD = await payrollBillScope(db, userId); if (payZD.error) { return Response.json({ ok: false, error: payZD.error }, { status: payZD.status }); }
+    var payZD = await payrollBillScope(db, team?.scopeId || userId); if (payZD.error) { return Response.json({ ok: false, error: payZD.error }, { status: payZD.status }); }
     if (requestNamesPayroll(payZD, body)) { return Response.json({ ok: false, error: 'Not found.' }, { status: 404 }); }
     var dbFullZD = db; // the unfiltered connection — used ONLY by period_stats for the super admin and P&L users (Max 25 Nov)
     db = payrollFilteredDb(db, payZD);

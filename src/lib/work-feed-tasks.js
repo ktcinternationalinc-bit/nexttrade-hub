@@ -4,6 +4,12 @@
 // already let them see it. Server-safe (no imports), SWC-safe (var + concatenation).
 export var ASSIGNMENTS_KEY = 'work_feed_assignments';
 export const COST_ENTRY_PERMISSION = 'accounting.cost_entry';
+export const SHIPPING_QUOTE_TASK = 'shipping_quotes_missing';
+export const SHIPPING_QUOTE_READ_PERMISSIONS = [
+  ['accounting.view', 'accounting.clickbooks.access', 'accounting.wavehub.access'],
+  ['orders.monitor'],
+];
+export const SHIPPING_QUOTE_PERMISSIONS = [...SHIPPING_QUOTE_READ_PERMISSIONS, ['orders.manage']];
 
 // live: the feed shows these today. Later ones can be assigned now; their feed items come in later builds.
 // needs: every group must be met; a group is met when ANY switch in it is on.
@@ -22,6 +28,7 @@ export var FEED_TASKS = [
   { key: 'invoice_bank', label: 'Egypt invoices awaiting bank confirmation', job: 'Egypt bank confirmations', live: true, needs: [['Treasury', 'View Financial Reports']], needsWords: 'Treasury or View Financial Reports' },
   { key: 'supplier_costs_missing', label: 'Missing supplier costs', job: 'Cost entry', live: true, needs: COSTS, needsWords: 'Cost Entry' },
   { key: 'shipment_costs_missing', label: 'Missing shipment costs and units', job: 'Cost entry', live: true, needs: COSTS, needsWords: 'Cost Entry' },
+  { key: SHIPPING_QUOTE_TASK, label: 'Missing shipping rates or quotes', job: 'Warehouse shipping', live: true, needs: SHIPPING_QUOTE_PERMISSIONS, needsWords: 'Accounting Access + Orders: See orders and Work orders' },
   { key: 'order_no_invoice', label: 'Shipped orders with no KTC invoice', job: 'Invoices', live: false, needs: [['invoice.create', 'Edit Invoices'], ['orders.monitor']], needsWords: 'Invoices: Create/Edit + Orders: Monitor' },
   { key: 'order_paperwork', label: 'Shipped orders — NT paperwork not complete', job: 'Order management', live: false, needs: [['orders.manage']], needsWords: 'Orders: Manage' },
   { key: 'order_preload', label: 'Pre-load orders missing items', job: 'Order management', live: false, needs: [['orders.manage']], needsWords: 'Orders: Manage' },

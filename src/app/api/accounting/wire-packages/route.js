@@ -15,6 +15,7 @@
 // (bills are recorded paid THEN) → RTM's proof per bill (RTM / NextTrade).
 // Every step: append-only audit trail. The locks are also in the database.
 import { payrollBillScope, payrollFilteredDb, requestNamesPayroll } from '../../../../lib/payroll-bills'; // v55.83-ZD
+import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
 import { verifiedCaller } from '../../../../lib/verified-caller'; // v55.83-WQ — the route acts only for the verified signed-in person
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -136,9 +137,11 @@ export async function POST(req) {
     var whoWQ = await verifiedCaller(req, body, createClient); // v55.83-WQ (Codex 21 Nov, F3): never a user_id from the request
     if (whoWQ.error) { return NextResponse.json({ ok: false, error: whoWQ.error }, { status: whoWQ.status || 401 }); }
     var userId = whoWQ.userId;
+    const team = action === 'list' && body.feed_for ? await teamFeedSourceScope(db, userId, body.feed_for, 'wires') : null;
+    if (team?.error) return fail(team.error, team.status);
     // v55.83-ZD — payroll bills: SUPER ADMIN ONLY. Who is calling + the payroll list, read once (fails closed); for anyone else a request
     // naming a payroll bill / wire package is "not found", and every read below leaves payroll out (so every total excludes it).
-    var payZD = await payrollBillScope(db, userId); if (payZD.error) { return Response.json({ ok: false, error: payZD.error }, { status: payZD.status }); }
+    var payZD = await payrollBillScope(db, team?.scopeId || userId); if (payZD.error) { return Response.json({ ok: false, error: payZD.error }, { status: payZD.status }); }
     if (requestNamesPayroll(payZD, body)) { return Response.json({ ok: false, error: 'Not found.' }, { status: 404 }); }
     db = payrollFilteredDb(db, payZD);
     var g1 = await assertPermission(db, userId, 'accounting.clickbooks.access', req);
@@ -213,7 +216,7 @@ export async function POST(req) {
 
     // ── list every package
     if (action === 'list') {
-      var autoL = await autoMatchSentWires(db, { actorId: null, budgetMs: 8000 }); // RZ — sent wires whose bank line has arrived are matched first
+      var autoL = team ? { matched: 0, ambiguous: 0 } : await autoMatchSentWires(db, { actorId: null, budgetMs: 8000 }); // RZ — sent wires whose bank line has arrived are matched first
       var pl = await db.from('wire_packages').select('*').order('created_at', { ascending: false }).limit(300);
       if (pl.error) { return dbErr(pl.error); }
       var pkgs = pl.data || [];

@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAN',
+    date: '2026-11-30',
+    title: 'Team work feeds and missing shipping quotes',
+    items: [
+      { text: 'Super admins can open any active team member’s Work Feed. Managers can open the feeds of their direct reports.' },
+      { text: 'Work Assignments now includes missing freight rates and trucker quotes. The feed flags open releases with a loading date or a shipment and links to the Warehouse release.' },
+    ]
+  },
+  {
     version: 'v55.83-AAM',
     date: '2026-11-30',
     title: 'Goods sales match across the profitability reports',

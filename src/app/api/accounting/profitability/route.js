@@ -33,6 +33,7 @@ import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { keepYardsPreview } from '../../../../lib/keep-yards-preview'; // v55.83-VX — keep in yards: before / after
 import { loadProfitabilityInput } from '../../../../lib/profitability-load-server'; // v55.83-UD — shared with the P&L
 import { costEntry } from '../../../../lib/cost-entry-server';
+import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
 
 var API_BUILD_MARKER = 'v55.83-SY-profitability';
 var PAGE = 1000; var MAX_ROWS = 40000;
@@ -73,6 +74,11 @@ export async function POST(req) {
     var who = await verifiedCaller(req, body, createClient);
     if (who.error) { return bad(who.error, who.status); }
     var userId = who.userId;
+    if (action === 'cost_work_feed' && body.feed_for) {
+      const team = await teamFeedSourceScope(db, userId, body.feed_for, 'costs');
+      if (team.error) return bad(team.error, team.status);
+      return await costEntry(db, req, team.scopeId, body);
+    }
     if (action === 'cost_work_feed' || action === 'cost_work_save') { return await costEntry(db, req, userId, body); }
     // v55.83-ZD — payroll bills: SUPER ADMIN ONLY. Who is calling + the payroll list, read once (fails closed); for anyone else a request
     // naming a payroll bill / wire package is "not found", and every read below leaves payroll out (so every total excludes it).

@@ -16,8 +16,9 @@ console.log('AAA rev3 — the feed starts when sign-in finishes; invoice changes
 var srv = { calls: [], bills: [], packages: [] };
 stub(path.join(root, 'src/lib/hub-fetch.js'), { hubFetch: function (url, opts) {
   if (url.indexOf('/api/work-feed/assignments') >= 0) { srv.calls.push({ url: url, action: 'assignments' }); var aj = srv.assignments || { ok: true, tasks: {}, names: {} }; return Promise.resolve({ status: 200, json: function () { return Promise.resolve(aj); } }); } // v55.83-AAH
-  var b = JSON.parse(opts.body); srv.calls.push({ url: url, action: b.action, user: b.user_id });
-  var j = url.indexOf('/bills') >= 0 ? { ok: true, bills: srv.bills } : { ok: true, packages: srv.packages, funding_open: [] };
+  if (url.startsWith('/api/work-feed/team?')) return Promise.resolve(srv.team);
+  var b = JSON.parse(opts.body); srv.calls.push({ url: url, action: b.action, user: b.user_id, subject: b.feed_for });
+  var j = url.endsWith('/shipping') ? srv.shipping : url.indexOf('/bills') >= 0 ? { ok: true, bills: srv.bills } : { ok: true, packages: srv.packages, funding_open: [] };
   return Promise.resolve({ status: 200, json: function () { return Promise.resolve(j); } });
 } });
 // hook driver
@@ -29,10 +30,10 @@ React.useRef = function (init) { var i = H.idx++; if (!(i in H.refs)) { H.refs[i
 H.idx = 0;
 var WF = require(path.join(root, 'src/components/WorkFeed.jsx'));
 var props = {}; var out = null;
-function render() { H.idx = 0; H.pending = []; out = WF.default(props); var fx = H.pending; H.pending = []; fx.forEach(function (f) { f(); }); }
+function render() { H.idx = 0; H.pending = []; out = WF.WorkFeedView(props); var fx = H.pending; H.pending = []; fx.forEach(function (f) { f(); }); }
 async function flush() { render(); for (var i = 0; i < 30; i++) { await new Promise(function (r) { setImmediate(r); }); if (H.dirty) { H.dirty = false; render(); i = 0; } } }
-function feed() { return H.states[0]; }
-function resolved() { return H.states[6] || []; }
+function feed() { return H.states[1]; }
+function resolved() { return H.states[7] || []; }
 function lists() { return srv.calls.filter(function (c) { return c.action === 'list'; }); }
 
 var BILL = { id: 'b1', vendor_name: 'Kronos', bill_number: '14746', status: 'OPEN', record_status: 'active', validation_status: 'pending', created_at: '2026-11-20', due_date: '2026-12-10', total_amount: 500, open: 500 };
@@ -174,6 +175,37 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
   props = Object.assign({}, props, { invoices: back1, invoicesStatus: { ok: true, n: 25 } }); await flush();
   props = Object.assign({}, props, { invoicesStatus: { ok: false, n: 26 } }); await flush();
   check('04j: a failed reload with the feed open: the task stays, NOT REFRESHED, nothing resolved', feed().total === 1 && feed().groups[0].stale === true && resolved().filter(function (r) { return r.at && r.key === 'invoice_bank:back1'; }).length === 0);
+
+  async function refreshFeed() {
+    findAll(out, n => n.type === 'button' && /Refresh/.test(txt(n)))[0].props.onClick();
+    await flush();
+  }
+  H.states = []; H.effects = []; H.refs = [];
+  props = { userProfile: { id: 'u-ops', role: 'staff' }, modulePerms: { ...MGR, 'orders.monitor': true, 'orders.manage': true } };
+  var quote = { key: 'shipping_quotes_missing:nextrade-live:1', title: 'Release R1', target: { kind: 'warehouse_quote', href: 'https://nextradeindustries.com/admin/orders/edit-order/1' } };
+  srv.bills = [BILL];
+  srv.shipping = { ok: true, source: 'nextrade-live', tasks: [quote] };
+  await flush();
+  check('05a: the Warehouse task links to the exact release', findAll(out, n => n.type === 'a' && n.props.href === quote.target.href).length === 1);
+  srv.bills = [];
+  srv.shipping = { ok: true, source: 'nextrade-live', tasks: [quote], stale: true };
+  await refreshFeed();
+  check('05b: stale Warehouse tasks remain visible while independent bills can resolve', feed().groups[0].stale && resolved().length === 1 && resolved()[0].key === 'bill_validate:b1');
+  srv.shipping = { ok: true, source: 'nextrade-live', tasks: [] };
+  await refreshFeed();
+  check('05c: a fresh Warehouse sync can resolve the quote task', feed().total === 0 && resolved().some(item => item.key === quote.key));
+
+  H.states = []; H.effects = []; H.refs = [];
+  props = { ...props, subject: { id: 'u-report', name: 'Direct Report' } };
+  srv.team = { ok: true, json: async () => ({ access: { any: true, canWires: true, perms: { signoff: true } } }) };
+  srv.packages = [{ id: 'signed', status: 'awaiting_2nd', signer_ids: ['u-report'] }, { id: 'unsigned', status: 'awaiting_1st' }];
+  srv.calls = [];
+  await flush();
+  check('06a: the report’s signing eligibility is used under the viewer’s verified identity', feed().total === 1 && feed().groups[0].items[0].key === 'wire_sign:unsigned' && lists()[0].user === 'u-ops' && lists()[0].subject === 'u-report');
+  check('06b: viewing a report is read-only', findAll(out, n => n.type === 'button' && /Go resolve/.test(txt(n))).length === 0);
+  srv.team = { ok: false, json: async () => ({ error: 'That work feed is unavailable.' }) };
+  await refreshFeed();
+  check('06c: revoking team access clears the report’s list', feed() === null && txt(out).includes('That work feed is unavailable.'));
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed'); if (failN) { process.exit(1); }
 })().catch(function (e) { console.log('CRASH ' + (e && e.stack || e)); process.exit(1); });

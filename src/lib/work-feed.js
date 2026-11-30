@@ -7,7 +7,7 @@
 // No new business rule, nothing written.
 
 import { COST_FEED_KEYS } from './profitability-work-feed';
-import { taskOf } from './work-feed-tasks';
+import { SHIPPING_QUOTE_TASK, taskOf } from './work-feed-tasks';
 
 // The short line shown next to the Back button on the screen the button opens (the ZN "What to do here" line)
 var TODO = {
@@ -92,6 +92,9 @@ export function buildFeed(input) {
     var items = (i.costTasks || []).filter(function (task) { return task.group === key; });
     if (items.length) { groups.push({ key: key, lane: 'main', area: 'USA Accounting', title: taskOf(key).label, items: items }); }
   });
+  if (i.shippingTasks?.length) {
+    groups.push({ key: SHIPPING_QUOTE_TASK, lane: 'main', area: 'Warehouse', title: taskOf(SHIPPING_QUOTE_TASK).label, items: i.shippingTasks, stale: !!i.shippingStale });
+  }
   return tally(groups);
 }
 // counts per lane: total / stuck = the main feed only; payTotal / payStuck = 💸 Bills not paid

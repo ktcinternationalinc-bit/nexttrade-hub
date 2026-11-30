@@ -13,7 +13,7 @@ import { buildFeed, compareFeed, addResolved, tally } from '../lib/work-feed';
 import { acctAccess, screenHub } from '../lib/accounting-access';
 import { hubFetch } from '../lib/hub-fetch';
 import WorkAssignmentsPanel from './WorkAssignmentsPanel'; // v55.83-AAH — admin / super admin pick who owns each task
-import { canAssign, COST_ENTRY_PERMISSION, taskOf } from '../lib/work-feed-tasks';
+import { canAssign, COST_ENTRY_PERMISSION, SHIPPING_QUOTE_PERMISSIONS, SHIPPING_QUOTE_TASK, taskOf } from '../lib/work-feed-tasks';
 import { COST_FEED_KEYS } from '../lib/profitability-work-feed';
 import CostEntryForm from './CostEntryForm';
 
@@ -35,16 +35,64 @@ export function feedAccess(isSuper, mp, role) {
   // same gate as the home screen's "awaiting bank confirmation" card (PendingBankConfirmationsWidget)
   var canInvoices = boss || m['Treasury'] === true || m['View Financial Reports'] === true;
   var canCosts = boss || m[COST_ENTRY_PERMISSION] === true;
-  return { perms: perms, canBills: canBills, canWires: canWires, canInvoices: canInvoices, canCosts: canCosts, any: canBills || canWires || canInvoices || canCosts };
+  var canShipping = boss || (revenueOk && SHIPPING_QUOTE_PERMISSIONS.every(group => group.some(permission => m[permission] === true)));
+  return { perms: perms, canBills: canBills, canWires: canWires, canInvoices: canInvoices, canCosts: canCosts, canShipping: canShipping, any: canBills || canWires || canInvoices || canCosts || canShipping };
 }
 
 var BG = '#000000'; var PANEL = '#0b0b0b'; var LINE = '#2a2a2a'; var INK = '#fafafa'; var SUB = '#a3a3a3'; var GREEN = '#22c55e'; var RED = '#dc2626'; var AMBER = '#f59e0b';
 var LABEL = { fontSize: 10, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: SUB };
 
 export default function WorkFeed(props) {
+  return <WorkFeedPicker key={props.userProfile?.id || ''} {...props} />;
+}
+
+function WorkFeedPicker(props) {
+  const viewerId = props.userProfile?.id;
+  const [people, setPeople] = useState([]);
+  const [selected, setSelected] = useState('');
+  const [rosterError, setRosterError] = useState('');
+  useEffect(() => {
+    if (!viewerId) return;
+    const controller = new AbortController();
+    hubFetch('/api/work-feed/team', { signal: controller.signal })
+      .then(async response => {
+        const result = await response.json();
+        if (!response.ok || !Array.isArray(result.people)) throw new Error();
+        if (!controller.signal.aborted) setPeople(result.people);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && (props.isSuperAdmin || ['admin', 'manager'].includes(props.userProfile?.role))) {
+          setRosterError('Could not load team members. Reload the page to try again.');
+        }
+      });
+    return () => controller.abort();
+  }, [viewerId, props.isSuperAdmin, props.userProfile?.role]);
+
+  const subject = people.find(person => person.id === selected);
+  return <>
+    {(people.length > 0 || rosterError) && <div className="mb-2 flex flex-wrap items-center gap-2 border border-neutral-700 bg-black px-4 py-2 text-sm text-white">
+      {people.length > 0 && <label className="flex flex-wrap items-center gap-2 font-semibold">
+        View work feed for
+        <select className="max-w-full border border-neutral-500 bg-neutral-900 px-2 py-1 text-white" value={selected}
+          onChange={event => setSelected(event.target.value)}>
+          <option value="">Me</option>
+          {people.map(person => <option key={person.id} value={person.id}>{person.name}</option>)}
+        </select>
+      </label>}
+      {rosterError && <span role="status">{rosterError}</span>}
+    </div>}
+    <WorkFeedView key={subject?.id || 'self'} {...props} subject={subject} />
+  </>;
+}
+
+export function WorkFeedView(props) {
   var userProfile = props.userProfile; var me = (userProfile && userProfile.id) || null;
+  const subject = props.subject;
+  const feedUser = subject?.id || me;
+  const [teamAccess, setTeamAccess] = useState(null);
   var isSuper = props.isSuperAdmin === true || (userProfile && userProfile.role === 'super_admin');
-  var acc = feedAccess(isSuper, props.modulePerms, userProfile && userProfile.role);
+  var personalAccess = feedAccess(isSuper, props.modulePerms, userProfile && userProfile.role);
+  var acc = subject ? teamAccess || {} : personalAccess;
   if (resolvedMem.user !== me) { resolvedMem = { user: me, list: [] }; } // never show one person's Resolved to another
   var s1 = useState(null); var feed = s1[0]; var setFeed = s1[1];
   var s2 = useState(false); var busy = s2[0]; var setBusy = s2[1];
@@ -52,32 +100,56 @@ export default function WorkFeed(props) {
   var s4 = useState(''); var at = s4[0]; var setAt = s4[1];
   var s5 = useState(null); var since = s5[0]; var setSince = s5[1]; // { openedKey, openedStillOpen, openedTitle } after Back
   var s6 = useState(false); var shut = s6[0]; var setShut = s6[1];
-  var s7 = useState(resolvedMem.list); var resolved = s7[0]; var setResolved = s7[1];
+  var s7 = useState(subject ? [] : resolvedMem.list); var resolved = s7[0]; var setResolved = s7[1];
   var s8 = useState('todo'); var view = s8[0]; var setView = s8[1];
   var s9 = useState(null); var asg = s9[0]; var setAsg = s9[1]; // v55.83-AAH — { tasks, names } from /api/work-feed/assignments (null = none / not readable)
   var s10 = useState(false); var asgOpen = s10[0]; var setAsgOpen = s10[1];
   var [costTask, setCostTask] = useState(null);
+  const [expandedGroups, setExpandedGroups] = useState({});
   var prevRef = useRef(null); // the feed now on screen (also read by the invoice watcher)
   var seqRef = useRef(0); var userRef = useRef(null); // which load is the newest; whose feed this is
 
   function post(url, payload) {
-    return hubFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: me }, payload)) })
-      .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'the server did not answer properly (HTTP ' + r.status + ')' }; }); })
+    return hubFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: me, feed_for: subject?.id }, payload)) })
+      .then(async function (r) { return { ...await r.json().catch(function () { return { ok: false, error: 'the server did not answer properly (HTTP ' + r.status + ')' }; }), status: r.status }; })
       .catch(function (e) { return { ok: false, error: 'could not reach the server (' + ((e && e.message) || 'network') + ')' }; });
   }
-  function load(prev) {
+  async function load(prev) {
     seqRef.current++; var mySeq = seqRef.current;
     setBusy(true);
-    Promise.all([acc.canBills ? post('/api/accounting/bills', { action: 'list' }) : Promise.resolve(null), acc.canWires ? post('/api/accounting/wire-packages', { action: 'list' }) : Promise.resolve(null), acc.canCosts ? post('/api/accounting/profitability', { action: 'cost_work_feed' }) : Promise.resolve(null)]).then(function (r) {
+    let acc = personalAccess;
+    if (subject) {
+      try {
+        const response = await hubFetch('/api/work-feed/team?user=' + encodeURIComponent(subject.id));
+        const result = await response.json();
+        if (!response.ok || !result.access) throw new Error(result.error || 'Team access could not be verified.');
+        if (seqRef.current !== mySeq) return;
+        acc = result.access;
+        setTeamAccess(acc);
+      } catch (error) {
+        if (seqRef.current !== mySeq) return;
+        prevRef.current = null;
+        setFeed(null);
+        setTeamAccess(null);
+        setErrs([error.message || 'The team work feed is unavailable.']);
+        setBusy(false);
+        return;
+      }
+    }
+    Promise.all([acc.canBills ? post('/api/accounting/bills', { action: 'list' }) : Promise.resolve(null), acc.canWires ? post('/api/accounting/wire-packages', { action: 'list' }) : Promise.resolve(null), acc.canCosts ? post('/api/accounting/profitability', { action: 'cost_work_feed' }) : Promise.resolve(null), acc.canShipping ? post('/api/work-feed/shipping', {}) : Promise.resolve(null)]).then(function (r) {
       if (seqRef.current !== mySeq) { return; }
       var e = [];
       if (r[0] && !r[0].ok) { e.push('Bills: ' + (r[0].error || 'not loaded')); }
       if (r[1] && !r[1].ok) { e.push('Wires: ' + (r[1].error || 'not loaded')); }
       var othersOk = !e.length;
       var costsOk = !!(r[2] && r[2].ok && Array.isArray(r[2].tasks));
-      if (acc.canCosts && !costsOk) { e.push('Cost entry: ' + (r[2]?.error || 'not loaded')); }
+      if (acc.canCosts && !costsOk && !subject) { e.push('Cost entry: ' + (r[2]?.error || 'not loaded')); }
+      const shippingLoaded = !!(r[3]?.ok && Array.isArray(r[3].tasks));
+      const shippingOk = shippingLoaded && !r[3].stale;
+      if (acc.canShipping && !shippingOk) e.push('Warehouse quotes: ' +
+        (shippingLoaded ? 'last verified Warehouse list shown' : r[3]?.error || 'not loaded'));
       setErrs(e);
-      var w = (acc.canBills || acc.canWires) ? waitingFor({ bills: (r[0] && r[0].ok && r[0].bills) || [], wires: (r[1] && r[1].ok && r[1].packages) || [], funding: (r[1] && r[1].ok && r[1].funding_open) || [], perms: acc.perms, userId: me }) : null;
+      var w = (acc.canBills || acc.canWires) ? waitingFor({ bills: (r[0] && r[0].ok && r[0].bills) || [], wires: (r[1] && r[1].ok && r[1].packages) || [], funding: (r[1] && r[1].ok && r[1].funding_open) || [], perms: acc.perms, userId: feedUser }) : null;
       // Codex AAA-02: the home screen's invoices count only when the page says they loaded (invoicesStatus.ok); otherwise the last good
       // invoice group is kept as it was and is left out of the Resolved comparison (an empty list after a failed load is not "resolved").
       var invOk = invoicesReady(props.invoicesStatus);
@@ -85,10 +157,15 @@ export default function WorkFeed(props) {
       // after the feed was re-mounted by Back, when there is no on-screen copy); if the page has none, the copy taken when the person left the
       // feed (same person) or the on-screen copy is used. Either way the group is marked not-refreshed and is never compared.
       var invFailed = !!(props.invoicesStatus && props.invoicesStatus.ok === false);
-      var jumpCopy = lastJump && lastJump.user === me ? lastJump.before : null;
-      var f = buildFeed({ waiting: w, invoices: acc.canInvoices && (invOk || invFailed) ? (props.invoices || []) : null, costTasks: costsOk ? r[2].tasks : [] });
+      var jumpCopy = !subject && lastJump && lastJump.user === me ? lastJump.before : null;
+      const lastGood = prevRef.current || jumpCopy;
+      let shippingTasks = shippingLoaded ? r[3].tasks : [];
+      if (!shippingLoaded && acc.canShipping && !subject && ![401, 403].includes(r[3]?.status)) {
+        shippingTasks = lastGood?.groups.find(group => group.key === SHIPPING_QUOTE_TASK)?.items || [];
+      }
+      var f = buildFeed({ waiting: w, invoices: acc.canInvoices && (invOk || invFailed) ? (props.invoices || []) : null, costTasks: costsOk ? r[2].tasks : [], shippingTasks, shippingStale: !shippingOk });
       if (acc.canInvoices && invFailed) { f = keepLastGoodInvoices(f, prevRef.current || jumpCopy); }
-      if (acc.canCosts && !costsOk) {
+      if (acc.canCosts && !costsOk && !subject) {
         var keptCosts = ((prevRef.current || jumpCopy)?.groups || []).filter(function (g) { return COST_FEED_KEYS.includes(g.key); });
         f = tally(f.groups.concat(keptCosts.map(function (g) { return Object.assign({}, g, { stale: true }); })));
       }
@@ -96,14 +173,19 @@ export default function WorkFeed(props) {
       // Which feed to compare with: the one from before the jump (only right after the Back button: backN moved on by one; a home
       // visit through the menu is a fresh start), else the one on screen when ↻ Refresh was pressed.
       var base = null; var openedKey = null; var openedTitle = '';
-      if (lastJump) { var j = lastJump; lastJump = null; if (Number(props.backN || 0) === j.backN + 1) { base = j.before; openedKey = j.key; openedTitle = j.title || ''; setView(j.view || 'todo'); setTimeout(function () { try { window.scrollTo(0, j.y || 0); } catch (e1) {} }, 60); } }
-      if (!base && prev) { base = prev; }
-      // A source that failed to load must never make its items look resolved: only compare when everything loaded.
-      if (base && !e.length) {
+      if (!subject && lastJump) { var j = lastJump; lastJump = null; if (Number(props.backN || 0) === j.backN + 1) { base = j.before; openedKey = j.key; openedTitle = j.title || ''; setView(j.view || 'todo'); setTimeout(function () { try { window.scrollTo(0, j.y || 0); } catch (e1) {} }, 60); } }
+      if (!base && prev && !subject) { base = prev; }
+      const lastShipping = base?.groups.find(group => group.key === SHIPPING_QUOTE_TASK);
+      if (!acc.canShipping || (shippingOk && lastShipping?.items.some(item => !item.key.startsWith(SHIPPING_QUOTE_TASK + ':' + r[3].source + ':')))) {
+        base = dropGroup(base, SHIPPING_QUOTE_TASK);
+      }
+      // The Warehouse sync runs independently. Stale quotes cannot resolve or prevent verified accounting work from resolving.
+      if (base && othersOk && (!acc.canCosts || costsOk)) {
+        if (!shippingOk) base = dropGroup(base, SHIPPING_QUOTE_TASK);
         var c = compareFeed(invOk ? base : dropGroup(base, 'invoice_bank'), invOk ? f : dropGroup(f, 'invoice_bank'), null);
         var nextR = addResolved(resolvedMem.list, c.fixed, f, stamp);
         resolvedMem.list = nextR; setResolved(nextR);
-      } else {
+      } else if (!subject) {
         var keepR = addResolved(resolvedMem.list, [], f, ''); resolvedMem.list = keepR; setResolved(keepR); // a reopened item leaves Resolved
       }
       setSince(openedKey ? backVerdict(openedKey, openedTitle, f, { invoicesOk: invOk, othersOk: othersOk, costsOk: costsOk }) : null);
@@ -114,12 +196,13 @@ export default function WorkFeed(props) {
   }
   // Codex AAA-01: on a normal sign-in the page shows before the person and their switches are known. Load when they are ready, and
   // again whenever the signed-in person or their effective access changes (a new person starts with an empty feed and no comparison).
-  var accessKey = (me || '') + '|' + [acc.canBills, acc.canWires, acc.canInvoices, acc.canCosts, acc.perms.bills, acc.perms.prepare, acc.perms.signoff, acc.perms.send].map(function (b) { return b ? 1 : 0; }).join('');
+  var accessKey = (feedUser || '') + '|' + [personalAccess.canBills, personalAccess.canWires, personalAccess.canInvoices, personalAccess.canCosts, personalAccess.canShipping, personalAccess.perms.bills, personalAccess.perms.prepare, personalAccess.perms.signoff, personalAccess.perms.send].map(function (b) { return b ? 1 : 0; }).join('');
   useEffect(function () {
     setCostTask(null);
-    if (!me || !acc.any) { seqRef.current++; prevRef.current = null; setFeed(null); setErrs([]); setSince(null); setBusy(false); return; }
+    if (!me || (!subject && !personalAccess.any)) { seqRef.current++; prevRef.current = null; setFeed(null); setErrs([]); setSince(null); setBusy(false); return; }
     if (userRef.current !== me) { userRef.current = me; prevRef.current = null; setFeed(null); setSince(null); if (lastJump && lastJump.user !== me) { lastJump = null; } }
     load(null);
+    return () => { seqRef.current++; };
   }, [accessKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-AAH — who owns each task. Read for every signed-in person (names only); a failed read = today's behaviour (no owner tags).
   function loadAssignments() {
@@ -136,8 +219,10 @@ export default function WorkFeed(props) {
     if (props.invoicesStatus && props.invoicesStatus.ok === false) { var fs0 = keepLastGoodInvoices(f0, f0); prevRef.current = fs0; setFeed(fs0); return; }
     if (!invoicesReady(props.invoicesStatus)) { return; }
     var f1 = mergeInvoices(f0, props.invoices);
-    var c = compareFeed(onlyGroup(f0, 'invoice_bank'), onlyGroup(f1, 'invoice_bank'), null);
-    var nr = addResolved(resolvedMem.list, c.fixed, f1, new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })); resolvedMem.list = nr; setResolved(nr); // also: an invoice that is a task again leaves Resolved
+    if (!subject) {
+      var c = compareFeed(onlyGroup(f0, 'invoice_bank'), onlyGroup(f1, 'invoice_bank'), null);
+      var nr = addResolved(resolvedMem.list, c.fixed, f1, new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })); resolvedMem.list = nr; setResolved(nr);
+    }
     prevRef.current = f1; setFeed(f1);
   }, [invSig]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -149,9 +234,9 @@ export default function WorkFeed(props) {
   }
 
   var editor = canAssign(userProfile && userProfile.role);
-  var mine = myAssignments(asg, me); // { taskKey: 'primary' | 'backup' }
+  var mine = myAssignments(asg, feedUser); // { taskKey: 'primary' | 'backup' }
   var blocked = Object.keys(mine).filter(function (k) { return !feedShowsTask(acc, k); }); // assigned to me, but my switches do not show it
-  if (!acc.any && !editor && !blocked.length) { return null; }
+  if (!subject && !acc.any && !editor && !blocked.length) { return null; }
   var sq = { borderRadius: 0 };
   var btnGhost = Object.assign({ background: 'transparent', color: INK, border: '1px solid #525252' }, sq);
   var total = feed ? feed.total : 0; var stuckN = feed ? feed.stuck : 0; var payN = feed ? (feed.payTotal || 0) : 0;
@@ -166,8 +251,8 @@ export default function WorkFeed(props) {
     {/* header */}
     <div className="flex items-center gap-3 flex-wrap px-4 py-3" style={{ borderBottom: '1px solid ' + LINE }}>
       <div>
-        <div style={{ fontSize: 16, fontWeight: 900, letterSpacing: '0.08em' }}>📋 MY WORK FEED</div>
-        <div className="text-[11px]" style={{ color: SUB }}>{'What needs you, from the screens you can open' + (at ? ' · updated ' + at : '')}</div>
+        <div style={{ fontSize: 16, fontWeight: 900, letterSpacing: '0.08em' }}>{subject ? subject.name + '’s work feed' : '📋 MY WORK FEED'}</div>
+        <div className="text-[11px]" style={{ color: SUB }}>{(subject ? 'Read-only · work you both have access to' : 'What needs you, from the screens you can open') + (at ? ' · updated ' + at : '')}</div>
       </div>
       <div className="flex-1" />
       {editor && <button onClick={function () { setAsgOpen(!asgOpen); }} className="px-3 py-1.5 text-[11px] font-extrabold" style={Object.assign({}, btnGhost, asgOpen ? { background: INK, color: '#000000' } : {})} data-testid="open-work-assignments">⚙ Work assignments</button>}
@@ -176,16 +261,16 @@ export default function WorkFeed(props) {
     </div>
     {!shut && <div className="px-4 py-3">
       {editor && asgOpen && <WorkAssignmentsPanel userProfile={userProfile} onSaved={loadAssignments} onClose={function () { setAsgOpen(false); }} />}
-      {blocked.length > 0 && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#1c1300', color: '#fde68a', border: '1px solid ' + AMBER }} data-testid="feed-assigned-not-visible">{'You are assigned: ' + blocked.map(function (k) { var t = taskOf(k); return t ? t.label + (t.live ? '' : ' (its feed items come in a later build)') : k; }).join(' · ') + '. ' + (blocked.some(function (k) { var t = taskOf(k); return t && t.live; }) ? 'Your account does not have the switch to see some of these (' + blocked.map(function (k) { var t = taskOf(k); return t && t.live ? t.needsWords : null; }).filter(Boolean).join(', ') + ') — ask the super admin. Being assigned does not open them.' : '')}</div>}
-      {!acc.any && <div className="text-[12px] mb-2" style={{ color: SUB }}>No feed items for your switches. Use ⚙ Work assignments to choose who owns each task.</div>}
+      {!subject && blocked.length > 0 && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#1c1300', color: '#fde68a', border: '1px solid ' + AMBER }} data-testid="feed-assigned-not-visible">{'You are assigned: ' + blocked.map(function (k) { var t = taskOf(k); return t ? t.label + (t.live ? '' : ' (its feed items come in a later build)') : k; }).join(' · ') + '. ' + (blocked.some(function (k) { var t = taskOf(k); return t && t.live; }) ? 'Your account does not have the switch to see some of these (' + blocked.map(function (k) { var t = taskOf(k); return t && t.live ? t.needsWords : null; }).filter(Boolean).join(', ') + ') — ask the super admin. Being assigned does not open them.' : '')}</div>}
+      {!subject && !acc.any && <div className="text-[12px] mb-2" style={{ color: SUB }}>No feed items for your switches. Use ⚙ Work assignments to choose who owns each task.</div>}
       {/* counts = the two groups */}
       <div className="flex gap-2 flex-wrap mb-3">
         {stat('To do', feed ? total : '…', total ? INK : GREEN, function () { setView('todo'); }, view === 'todo')}
         {stat('Stuck', feed ? stuckN : '…', stuckN ? RED : SUB, function () { setView('todo'); }, false)}
         {stat('💸 Bills not paid', feed ? payN : '…', payN ? '#fbbf24' : SUB, function () { setView('pay'); }, view === 'pay')}
-        {stat('✓ Resolved', resolved.length, resolved.length ? GREEN : SUB, function () { setView('resolved'); }, view === 'resolved')}
+        {!subject && stat('✓ Resolved', resolved.length, resolved.length ? GREEN : SUB, function () { setView('resolved'); }, view === 'resolved')}
       </div>
-      {errs.map(function (e, ix) { return <div key={ix} className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }}>{'⛔ ' + e + ' — its items are not shown right now, and nothing moves to Resolved until it loads. Press ↻ Refresh.'}</div>; })}
+      {errs.map(function (e, ix) { return <div key={ix} role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }}>{e + (subject ? ' Press Refresh to try again.' : ' Refresh to verify current work before it moves to Resolved.')}</div>; })}
       {/* v55.83-AAA rev4 (Codex HOLD) — the home screen's invoice list failed to load: say so; the last good invoice tasks stay, nothing resolves */}
       {acc.canInvoices && props.invoicesStatus && props.invoicesStatus.ok === false && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }} data-testid="feed-invoices-unavailable">{'⛔ Invoices: unavailable — the invoice list could not be loaded. The invoice tasks shown are from the last good load, and none of them is marked resolved until the list loads again. Reload the page to try again.'}</div>}
       {/* what happened to the item just opened */}
@@ -200,27 +285,30 @@ export default function WorkFeed(props) {
 
       {(view === 'todo' || view === 'pay') && <div>
         {view === 'pay' && <div className="text-[12px] mb-2" style={{ color: SUB }}>Validated bills that are due within 7 days or already late and are not on any wire yet. Kept apart from your main feed — open this group when you are planning payments.</div>}
-        {!feed && busy && <div className="text-[13px] py-4" style={{ color: SUB }}>Loading your feed…</div>}
+        {!feed && busy && <div className="text-[13px] py-4" style={{ color: SUB }}>Loading work feed…</div>}
         {feed && view === 'pay' && !payN && !errs.length && <div className="px-4 py-6 text-center" style={{ background: PANEL, border: '1px solid ' + LINE }}>
           <div style={{ fontSize: 15, fontWeight: 900, color: GREEN }}>✓ No unpaid bills due</div>
           <div className="text-[12px] mt-1" style={{ color: SUB }}>Every validated bill due within 7 days is already on a wire.</div></div>}
         {feed && view === 'todo' && !total && !errs.length && <div className="px-4 py-6 text-center" style={{ background: PANEL, border: '1px solid ' + LINE }}>
-          <div style={{ fontSize: 15, fontWeight: 900, color: GREEN }}>✓ You are all caught up</div>
-          <div className="text-[12px] mt-1" style={{ color: SUB }}>Nothing is waiting for you on the screens you can open.</div></div>}
+          <div style={{ fontSize: 15, fontWeight: 900, color: GREEN }}>{subject ? 'No open work in this view' : '✓ You are all caught up'}</div>
+          <div className="text-[12px] mt-1" style={{ color: SUB }}>{subject ? 'No tasks are visible under your shared access.' : 'Nothing is waiting for you on the screens you can open.'}</div></div>}
         {feed && sortMineFirst(feed.groups.filter(function (g) { return (g.lane || 'main') === lane; }), mine).map(function (g) {
           var own = ownerLine(asg, g.key, me);
+          const canExpand = (subject || g.key === SHIPPING_QUOTE_TASK) && g.items.length > 15;
+          const allItems = canExpand && expandedGroups[g.key];
           return <section key={g.key} className="mb-6" aria-labelledby={'work-feed-heading-' + g.key}>
             <header className="mb-2 px-4 py-3 sm:px-5" style={{ background: '#151a23', border: '1px solid #475569', borderLeft: '4px solid #93c5fd' }}>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 {g.area && <span className="px-2 py-1 text-[11px] font-extrabold uppercase tracking-wider" style={{ background: '#26364d', color: '#dbeafe' }}>{g.area}</span>}
                 <h3 id={'work-feed-heading-' + g.key} className="min-w-0 break-words text-lg font-extrabold leading-tight sm:text-xl" style={{ color: INK }}>{g.title}</h3>
                 <span className="min-w-8 px-2 py-0.5 text-center text-sm font-extrabold tabular-nums" style={{ background: '#e2e8f0', color: '#0f172a' }}>{g.items.length}</span>
-                {mine[g.key] && <span className="px-2 py-1 text-[11px] font-extrabold tracking-wide" style={{ background: mine[g.key] === 'primary' ? '#dbeafe' : '#fde68a', color: '#111827' }} data-testid="feed-group-mine">{mine[g.key] === 'primary' ? 'YOURS' : 'YOU ARE BACKUP'}</span>}
+                {mine[g.key] && <span className="px-2 py-1 text-[11px] font-extrabold tracking-wide" style={{ background: mine[g.key] === 'primary' ? '#dbeafe' : '#fde68a', color: '#111827' }} data-testid="feed-group-mine">{subject ? (mine[g.key] === 'primary' ? 'PRIMARY' : 'BACKUP') : mine[g.key] === 'primary' ? 'YOURS' : 'YOU ARE BACKUP'}</span>}
                 {g.stale && <span className="px-2 py-1 text-[11px] font-extrabold" style={{ background: AMBER, color: '#000000' }} data-testid="feed-group-stale">NOT REFRESHED — last good list</span>}
               </div>
               {own && <p className="mt-2 break-words text-[13px] font-semibold" style={{ color: '#e2e8f0' }} data-testid="feed-group-owner">{own}</p>}
+              {g.key === SHIPPING_QUOTE_TASK && <p className="mt-2 text-[12px]" style={{ color: SUB }}>Changes appear after the next Warehouse shipping sync.</p>}
             </header>
-            {g.items.slice(0, 15).map(function (x) {
+            {(allItems ? g.items : g.items.slice(0, 15)).map(function (x) {
               var opened = since && since.openedKey === x.key && (since.openedStillOpen || since.unverified);
               var edge = x.stuck ? RED : opened ? AMBER : '#525252';
               return <div key={x.key} className="mb-2 flex flex-wrap" style={{ background: opened ? '#140e00' : PANEL, border: '1px solid ' + (opened ? AMBER : LINE), borderLeft: '4px solid ' + edge }} data-feed-item={x.key}>
@@ -239,14 +327,20 @@ export default function WorkFeed(props) {
                     </ol>
                   </div>
                 </div>
-                <div className="px-3 py-2.5 flex flex-col items-end justify-center gap-2" style={{ flex: '0 0 auto', borderLeft: '1px solid ' + LINE, minWidth: 170 }}>
+                {(!subject || x.amount) && <div className="px-3 py-2.5 flex flex-col items-end justify-center gap-2" style={{ flex: '0 0 auto', borderLeft: '1px solid ' + LINE, minWidth: 170 }}>
                   {x.amount && <div className="tabular-nums" style={{ fontSize: 15, fontWeight: 900, color: INK }}>{x.amount}</div>}
-                  <button onClick={function () { openIt(x); }} title={x.entry ? 'Open cost entry here' : 'Takes you to the exact place. A Back button there brings you back to this feed.'} className="px-4 py-2.5 text-[13px] font-extrabold" style={Object.assign({ background: INK, color: '#000000', border: '1px solid ' + INK, whiteSpace: 'nowrap' }, sq)}>{x.entry ? 'Enter ' + (x.entry.kind === 'unit' ? 'unit' : 'cost') : 'Go resolve →'}</button>
-                </div>
+                  {!subject && x.target?.kind === 'warehouse_quote' && <a href={x.target.href} target="_blank" rel="noopener noreferrer" className="px-4 py-2.5 text-[13px] font-extrabold" style={{ background: INK, color: BG }}>Open release ↗</a>}
+                  {!subject && x.target?.kind !== 'warehouse_quote' && <button onClick={function () { openIt(x); }} title={x.entry ? 'Open cost entry here' : 'Takes you to the exact place. A Back button there brings you back to this feed.'} className="px-4 py-2.5 text-[13px] font-extrabold" style={Object.assign({ background: INK, color: '#000000', border: '1px solid ' + INK, whiteSpace: 'nowrap' }, sq)}>{x.entry ? 'Enter ' + (x.entry.kind === 'unit' ? 'unit' : 'cost') : 'Go resolve →'}</button>}
+                </div>}
                 {acc.canCosts && x.entry && costTask === x.key && <CostEntryForm key={x.key} task={x} userId={me} onCancel={() => setCostTask(null)} onSaved={() => { setCostTask(null); load(feed); }} />}
               </div>;
             })}
-            {g.items.length > 15 && <div className="px-3 py-2 text-[12px] font-bold" style={{ color: SUB }}>{'+ ' + (g.items.length - 15) + ' more of these — resolve the ones above and the next ones move up.'}</div>}
+            {canExpand && <button type="button" aria-expanded={!!allItems}
+              className="px-3 py-2 text-[12px] font-bold" style={btnGhost}
+              onClick={() => setExpandedGroups(groups => ({ ...groups, [g.key]: !allItems }))}>
+              {allItems ? 'Show first 15' : 'Show all ' + g.items.length + ' items'}
+            </button>}
+            {!subject && g.key !== SHIPPING_QUOTE_TASK && g.items.length > 15 && <div className="px-3 py-2 text-[12px] font-bold" style={{ color: SUB }}>{'+ ' + (g.items.length - 15) + ' more of these — resolve the ones above and the next ones move up.'}</div>}
           </section>;
         })}
       </div>}
@@ -291,6 +385,7 @@ export function feedShowsTask(acc, key) {
   if (key === 'wire_sign') { return !!p.signoff; }
   if (key === 'wire_send' || key === 'wire_bank' || key === 'wire_proof') { return !!p.send; }
   if (key === 'invoice_bank') { return !!(acc && acc.canInvoices); }
+  if (key === SHIPPING_QUOTE_TASK) { return !!acc?.canShipping; }
   if (COST_FEED_KEYS.includes(key)) { return !!acc?.canCosts; }
   return false; // a task whose feed items are not built yet
 }
