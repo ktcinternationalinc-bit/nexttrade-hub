@@ -423,6 +423,18 @@ test('source, masked period, mismatched boundaries and raw-bill query failures n
   }
 });
 
+test('warehouse-cost read warning stops the route before assembly or downstream report reads', async () => {
+  const h = harness({ loaded: { input: { bills: [], warehouseRows: [] }, billsNote: null,
+    whNote: 'Warehouse shipping costs could not be read: synthetic failure.' } });
+  const result = await h.run();
+  assert.equal(result.status, 503);
+  assert.equal(result.body.ok, false);
+  assert.equal(result.body.report, undefined);
+  assert.match(result.body.error, /Warehouse shipment costs could not be verified/);
+  assert(!h.calls.some(call => ['assemble', 'project', 'period'].includes(call.kind)));
+  assert(!h.calls.some(call => call.table === 'bank_transactions'));
+});
+
 test('a later failed bank page propagates rather than producing a truncated report', async () => {
   const h = harness({ queryError: { table: 'bank_transactions', start: 1000 } });
   h.state.tables = { bank_transactions: Array.from({ length: 1001 }, (_, n) => h.fixtureBank('row-' + String(n).padStart(4, '0'), 'public-bank')) };

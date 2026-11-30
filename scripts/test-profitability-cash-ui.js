@@ -66,7 +66,16 @@ function report(options) {
   define('../lib/expense-report-events',function(require,exports){${compile('src/lib/expense-report-events.js')}});
   define('./BillPeek',function(require,exports){${compile('src/components/BillPeek.jsx')}});
   define('component',function(require,exports){${compile('src/components/ProfitabilityCashFlowTab.jsx')}});
-  function App(){const [active,setActive]=React.useState(true);window.setFixtureActive=setActive;return React.createElement(modules.component.default,{userProfile:{id:'fixture-user',role:'super_admin'},active});}ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));`;
+  window.billOpenCalls=[];
+  function App(){
+    const [active,setActive]=React.useState(true);
+    const [billCallback,setBillCallback]=React.useState(false);
+    const [access,setAccess]=React.useState({role:'super_admin',modulePerms:{}});
+    window.setFixtureActive=setActive;
+    window.setFixtureBillCallback=setBillCallback;
+    window.setFixtureAccess=setAccess;
+    return React.createElement(modules.component.default,{userProfile:{id:'fixture-user',role:access.role},modulePerms:access.modulePerms,active,onOpenBill:billCallback?target=>window.billOpenCalls.push(target):undefined});
+  }ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));`;
   const assets = { '/react.js': fs.readFileSync(path.join(path.dirname(req.resolve('react/package.json')), 'umd/react.development.js')), '/react-dom.js': fs.readFileSync(path.join(path.dirname(req.resolve('react-dom/package.json')), 'umd/react-dom.development.js')), '/lucide.js': fs.readFileSync(path.join(path.dirname(req.resolve('lucide-react/package.json')), 'dist/umd/lucide-react.js')), '/app.js': script, '/style.css': globalCss + '\n' + css + '\nbody{margin:0;font-family:Arial,sans-serif}.fixture-header{height:48px;padding:12px 24px;color:#dde4e5;font-size:14px}.fixture-main{margin:0 24px 24px}@media(max-width:600px){.fixture-header{padding:12px}.fixture-main{margin:0 8px 8px}}' };
   const server = http.createServer((request, response) => {
     if (assets[request.url]) { response.setHeader('Content-Type', request.url.endsWith('.css') ? 'text/css' : 'text/javascript'); response.end(assets[request.url]); }
@@ -93,6 +102,12 @@ function report(options) {
       await route.fulfill({ status: mode === 'success' ? 200 : mode === '401' ? 401 : 503, contentType: 'application/json', body: JSON.stringify(payload) });
     });
     const loaded = async () => { await page.getByRole('status').filter({ hasText: 'Report loaded' }).waitFor(); };
+    const changeAccess = async access => {
+      const refreshed = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
+      await page.evaluate(value => window.setFixtureAccess(value), access);
+      await refreshed;
+      await loaded();
+    };
     await page.clock.install();
     await page.goto('http://127.0.0.1:' + port);
     await loaded();
@@ -154,6 +169,20 @@ function report(options) {
     await page.locator('dialog').waitFor();
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('dialog').count(), 0);
+    await page.evaluate(() => window.setFixtureBillCallback(true));
+    await page.getByRole('button', { name: 'Bill', exact: true }).first().click();
+    assert.deepEqual(await page.evaluate(() => window.billOpenCalls), [{ id: 'bill1', bill_number: 'B-2641', title: 'Gulf Coast Warehouse' }]);
+    assert.equal(await page.locator('dialog').count(), 0);
+    await changeAccess({ role: 'staff', modulePerms: { 'bills.view': true } });
+    await page.locator('summary').filter({ hasText: /^KTC overhead/ }).click();
+    await page.getByRole('button', { name: 'Bill', exact: true }).first().click();
+    assert.equal(await page.evaluate(() => window.billOpenCalls.length), 2);
+    await changeAccess({ role: 'staff', modulePerms: {} });
+    await page.locator('summary').filter({ hasText: /^KTC overhead/ }).click();
+    assert.equal(await page.getByRole('button', { name: 'Bill', exact: true }).count(), 0);
+    assert.equal(await page.evaluate(() => window.billOpenCalls.length), 2);
+    await page.evaluate(() => window.setFixtureBillCallback(false));
+    await changeAccess({ role: 'super_admin', modulePerms: {} });
     await page.getByRole('tab', { name: 'Cash Movement', exact: true }).click(); await loaded();
     const sourceDrill = page.getByRole('region', { name: 'Source drilldown', exact: true });
     assert.equal(await sourceDrill.locator('summary').filter({ hasText: /^RTM funding/ }).count(), 0);
@@ -200,7 +229,7 @@ function report(options) {
     await page.clock.fastForward(60000); await pollResponse; await loaded();
     assert.equal(requests.length, countBeforePoll + 1);
     assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, screenshots: fs.readdirSync(output).filter(name => name.endsWith('.png')), requests: requests.length, tests: ['desktop/mobile 1440/390/320 layout', 'no page overflow or overlapping totals', 'authenticated POST', 'per-view inclusion preferences', 'NextTrade sales independent of expense toggle', 'grouping does not refetch', 'CSV download and injection escaping', '503 stale preservation', '401 erases report and disables export', 'read-only BillPeek and Escape', 'wire refunds', 'engine category rows substitute bank parents', 'valid/invalid split explanations', 'cash CSV explicitly separates explanation rows', 'expense-change event reload', 'inactive cleanup and resume', '60-second automatic poll', '300 internal coverage keys suppressed', 'no browser page errors'] }, null, 2));
+    fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, screenshots: fs.readdirSync(output).filter(name => name.endsWith('.png')), requests: requests.length, tests: ['desktop/mobile 1440/390/320 layout', 'no page overflow or overlapping totals', 'authenticated POST', 'per-view inclusion preferences', 'NextTrade sales independent of expense toggle', 'grouping does not refetch', 'CSV download and injection escaping', '503 stale preservation', '401 erases report and disables export', 'read-only BillPeek fallback and Escape', 'bill workflow callback receives exact target without modal', 'bill callback requires existing bill permissions', 'wire refunds', 'engine category rows substitute bank parents', 'valid/invalid split explanations', 'cash CSV explicitly separates explanation rows', 'expense-change event reload', 'inactive cleanup and resume', '60-second automatic poll', '300 internal coverage keys suppressed', 'no browser page errors'] }, null, 2));
     console.log('PASS: browser interaction suite. Screenshots and CSV: ' + output);
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

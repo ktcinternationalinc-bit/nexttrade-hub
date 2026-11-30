@@ -36,11 +36,11 @@ existing company, financial, payroll, private-account and history permissions.
 
 ## Verification
 
-- `node scripts/test-profitability-cash-flow.js`: 44 synthetic scenario tests.
-- `node scripts/test-profitability-cash-route.js`: 26 route/scope tests, including
+- `node scripts/test-profitability-cash-flow.js`: 45 synthetic scenario tests.
+- `node scripts/test-profitability-cash-route.js`: 27 route/scope tests, including
   hidden starting balances, payroll redaction and failed paginated reads.
 - `node scripts/test-profitability-cash-coverage.js`: 22 coverage tests.
-- `node scripts/test-profitability-cash-ui.js`: 19 Playwright interaction checks,
+- `node scripts/test-profitability-cash-ui.js`: 21 Playwright interaction checks,
   including 1440px desktop and 390px/320px mobile, CSV, refresh and stale/401 states.
   Requires installed Playwright via `PLAYWRIGHT_MODULE_PATH`; browser executable
   can be set with `PLAYWRIGHT_EXECUTABLE_PATH`. Fixture data only; no database writes.
@@ -61,6 +61,12 @@ unproven RTM shipment overlaps and accountant sign-off remain outstanding data o
 business-validation work. Missing amounts and restricted evidence cannot be
 silently reconstructed. Do not use the new tab alone to certify either year's tax
 return. Existing tax reporting and original records remain intact.
+
+NextTrade managed cash receipts are available, but the inspected source paths do
+not supply an authorized invoice-date NextTrade sales register with KTC overlap
+links. Selecting NextTrade sales in Profitability therefore shows unavailable,
+not a fabricated sales figure based on deposits. This remains a source-integration
+gap, separate from the working cash-receipts overlay.
 
 ## Release boundary
 

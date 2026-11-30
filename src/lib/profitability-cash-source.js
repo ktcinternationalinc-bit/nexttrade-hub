@@ -31,6 +31,7 @@ export async function loadCashProfitability(db, { from, to, floor }) {
   const loaded = await loadProfitabilityInput(confirmedCostDb(db));
   if (loaded.setup_needed) throw new Error('Shipment cost setup is not available. No profitability total was produced.');
   if (loaded.billsNote) throw new Error('Validated shipment bills could not be read. No profitability total was produced.');
+  if (loaded.whNote) throw new Error('Warehouse shipment costs could not be verified. No profitability total was produced.');
   // Retain all sale quantities for allocation across invoices; the report engine applies
   // the authorized date range before returning rows. A period must not reuse a whole bill.
   const report = projectForWindow(assembleProfitability({ ...loaded.input }), floor);

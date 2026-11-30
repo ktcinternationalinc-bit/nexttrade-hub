@@ -191,7 +191,7 @@ function dateLabel(value) {
 }
 
 // isActive is required when the host keeps an inactive tab mounted.
-export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}, isSuperAdmin = false, active = true, isActive = active }) {
+export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}, isSuperAdmin = false, active = true, isActive = active, onOpenBill }) {
   const id = useId();
   const [view, setView] = useState('profitability');
   const [period, setPeriod] = useState('month');
@@ -218,7 +218,20 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const superUser = isSuperAdmin || userProfile?.role === 'super_admin';
   const canInvoice = superUser || modulePerms['accounting.view_invoicing'] === true;
   const canBill = superUser || modulePerms['bills.view'] === true || modulePerms['bills.manage'] === true;
-  const sourceProps = { onOpen: setPeek, canInvoice, canBill, context: view, includeKtc: options.include_ktc };
+  function openSource(row) {
+    if (row.status === 'restricted') return;
+    if (row.invoice_id && canInvoice) {
+      setPeek(row);
+    } else if (row.bill_id && canBill) {
+      if (typeof onOpenBill === 'function') {
+        setPeek(null);
+        onOpenBill({ id: row.bill_id, bill_number: row.ref || '', title: row.who || row.label || 'Bill' });
+      } else {
+        setPeek(row);
+      }
+    }
+  }
+  const sourceProps = { onOpen: openSource, canInvoice, canBill, context: view, includeKtc: options.include_ktc };
 
   useEffect(() => { setResults({}); }, [accessKey]);
   useEffect(() => { setPeek(null); }, [requestKey, isActive, report]);

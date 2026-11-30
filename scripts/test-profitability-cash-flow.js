@@ -379,6 +379,24 @@ async function main() {
     assert.equal(r.cash.totals.bank_net_cents, -8000);
     assert.equal(r.cash.groups.reduce((n, g) => n + g.cents, 0), -8000);
   });
+  test('existing managed-sales receipts and KTC invoice drills do not prove NextTrade earned sales', () => {
+    const r = report({
+      invoices: { invoiced: 20000, collected: 5000 },
+      drills: { invoiced: [{ invoice_id: 'inv-1', date: '2026-11-05', amount: 20000, source: 'Invoice dated in period' }] },
+      paid_comparison: comparison({
+        managed_sales_receipts: { rows: [{ id: 'managed-bank-receipt', date: '2026-12-02', cents: 500000,
+          source_company: 'NextTrade', category: 'nextrade_managed_sales' }] },
+        managed_sales_balance: { from: opts.from, to: opts.to, opening: 0, receipts: 500000, remitted: 0, closing: 500000 },
+      }),
+    }, { includeNexttradeSales: true });
+    assert.equal(totals(r).revenue_cents, 2000000);
+    assert.equal(totals(r).nexttrade_sales_cents, null);
+    assert.equal(totals(r).operating_result_cents, null);
+    assert.ok(r.monthly.every(month => month.profitability.nexttrade_sales_cents === null));
+    assert.equal(r.cash.totals.known_nexttrade_receipts_cents, 500000);
+    assert.equal(r.profitability.rows.some(row => row.sourceType === 'nexttrade_sale'), false);
+    assert.ok(has(r, 'nexttrade_sales_unavailable'));
+  });
   console.log('\n' + count + ' synthetic profitability/cash-flow tests passed. No production completeness claim.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
