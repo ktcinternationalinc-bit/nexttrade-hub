@@ -1,0 +1,511 @@
+// Execute the real route with Sucrase and isolated, read-only database stand-ins.
+// No environment credentials, SDK clients, network calls or database writes are used.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { test } = require('node:test');
+const { transform } = require(process.env.SUCRASE_PATH || 'sucrase');
+const root = path.resolve(__dirname, '..');
+const AUTH = '11111111-1111-4111-8111-111111111111';
+const PROFILE = '22222222-2222-4222-8222-222222222222';
+const ORIGIN = 'https://example.invalid';
+const ROUTE = 'src/app/api/accounting/profitability-cash-flow/route.js';
+const REQUEST = 'src/lib/profitability-cash-request.js';
+const SOURCE = 'src/lib/profitability-cash-source.js';
+const GRANTS = ['accounting.clickbooks.access', 'pnl.view', 'pnl.view_margin', 'pnl.view_revenue',
+  'accounting.view_totals', 'accounting.view_invoicing', 'accounting.change_dates'];
+const clone = value => structuredClone(value);
+
+function split(expression) {
+  const parts = []; let depth = 0, start = 0;
+  for (let i = 0; i < expression.length; i++) {
+    if (expression[i] === '(') depth++;
+    if (expression[i] === ')') depth--;
+    if (expression[i] === ',' && !depth) { parts.push(expression.slice(start, i)); start = i + 1; }
+  }
+  return parts.concat(expression.slice(start));
+}
+function matches(row, expression) {
+  if (expression.startsWith('and(')) return split(expression.slice(4, -1)).every(part => matches(row, part));
+  if (expression.startsWith('or(')) return split(expression.slice(3, -1)).some(part => matches(row, part));
+  const match = /^([\w]+)\.(eq|neq|is|gte|lte|gt|lt)\.(.*)$/.exec(expression);
+  assert(match, 'Unsupported query expression: ' + expression);
+  const [, field, op, raw] = match;
+  const expected = raw === 'null' ? null : raw === 'true' ? true : raw === 'false' ? false : raw;
+  const actual = row[field];
+  if (op === 'is') return expected === null ? actual == null : actual === expected;
+  if (actual == null) return false;
+  if (op === 'eq') return actual === expected;
+  if (op === 'neq') return actual !== expected;
+  if (op === 'gte') return actual >= expected;
+  if (op === 'lte') return actual <= expected;
+  if (op === 'gt') return actual > expected;
+  return actual < expected;
+}
+
+function harness(options = {}) {
+  const calls = [], writers = [], modules = new Map();
+  const state = { signedIn: true, role: 'staff', grants: [...GRANTS], denies: [], floor: null, enforceChildOrigin: true,
+    hiddenPayroll: ['payroll-bill'], periodOverrides: {}, ...options };
+  const env = { NEXT_PUBLIC_SUPABASE_URL: ORIGIN, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'synthetic-anon', SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service' };
+  let business;
+  const fixtureBank = (id, account_id, extra = {}) => ({ id, account_id, wave_business_id: business,
+    date: '2026-06-05', posted_date: '2026-06-06', direction: 'in', amount_abs: '10', iso_currency: 'USD',
+    pending: false, review_status: 'reviewed', name: id, plaid_transaction_id: 'provider:' + id,
+    bank_source: 'statement', wave_category_name: 'Sales', wave_account_id: 'wave-sales',
+    classification: 'sales', category_verified: true, linked_id: 'invoice', linked_type: 'invoice', ...extra });
+  function tableRows(table) {
+    if (state.tables?.[table]) return state.tables[table];
+    if (table === 'users') return [{ id: PROFILE, role: state.role }];
+    if (table === 'module_permissions') return state.grants.map(module_name => ({ user_id: PROFILE, module_name, has_access: true }))
+      .concat(state.denies.map(module_name => ({ user_id: PROFILE, module_name, has_access: false })));
+    if (table === 'app_settings') return state.floor ? [{ key: 'accounting_visibility_window', value: { window: 'custom', customFrom: state.floor } }] : [];
+    if (table === 'plaid_accounts') return [
+      { plaid_account_id: 'public-bank', name: 'Public bank', type: 'depository', iso_currency: 'USD', wave_business_id: business, is_private: false },
+      { plaid_account_id: 'private-bank', name: 'PRIVATE ACCOUNT', type: 'depository', iso_currency: 'USD', wave_business_id: business, is_private: true },
+      { plaid_account_id: 'foreign-bank', name: 'OTHER COMPANY', type: 'depository', iso_currency: 'USD', wave_business_id: 'other-business', is_private: false },
+    ];
+    if (table === 'bank_transactions') return [fixtureBank('public-row', 'public-bank'), fixtureBank('private-row', 'private-bank'),
+      fixtureBank('foreign-row', 'foreign-bank', { wave_business_id: 'other-business' })];
+    if (table === 'vendor_bills') return [
+      { id: 'rent', bill_number: 'R1', vendor_name: 'Landlord', bill_date: '2026-06-05', currency: 'USD', total_amount: 20,
+        category: 'rent', record_status: 'active', validation_status: 'validated', disputed: false, wave_business_id: business },
+      { id: 'payroll-bill', bill_date: '2026-06-05', currency: 'USD', total_amount: 9999, category: 'payroll',
+        record_status: 'active', validation_status: 'validated', disputed: false, wave_business_id: business },
+    ];
+    if (table === 'accounting_invoices') return [];
+    if (table === 'company_bill_links') return [];
+    if (table === 'bank_transaction_splits' || table === 'vendor_bill_payments') return [];
+    if (table === 'expense_categories') return [{ key: 'rent', label: 'Rent', kind: 'expense' }];
+    throw new Error('Unexpected database table: ' + table);
+  }
+  function writer(name) { writers.push(name); throw new Error('Forbidden database writer: ' + name); }
+  function query(table) {
+    const call = { kind: 'query', table, ops: [] }; calls.push(call);
+    const q = {
+      select(columns) { call.columns = columns; if (table === 'bank_transactions' && columns.split(',').includes('wave_transaction_id')) throw new Error('column wave_transaction_id does not exist'); return q; },
+      eq(field, value) { call.ops.push(['eq', field, value]); return q; },
+      in(field, values) { call.ops.push(['in', field, values]); return q; },
+      not(field, op, value) { assert.equal(op, 'in'); call.ops.push(['notIn', field, value]); return q; },
+      or(expression) { call.ops.push(['or', expression]); return q; },
+      gte(field, value) { call.ops.push(['gte', field, value]); return q; },
+      lte(field, value) { call.ops.push(['lte', field, value]); return q; },
+      order(field, opts) { call.ops.push(['order', field, opts]); return q; },
+      range(start, end) { call.range = [start, end]; return q; },
+      limit(value) { call.limit = value; return q; },
+      maybeSingle() { call.single = true; return q; },
+      then(resolve, reject) {
+        return Promise.resolve().then(() => {
+          if (state.queryError?.table === table && (state.queryError.start === undefined || call.range?.[0] === state.queryError.start)) return { data: null, error: { message: 'synthetic query failure' } };
+          let rows = clone(tableRows(table));
+          for (const [op, field, value] of call.ops) {
+            if (op === 'eq') rows = rows.filter(r => r[field] === value);
+            else if (op === 'in') rows = rows.filter(r => value.includes(r[field]));
+            else if (op === 'notIn') rows = rows.filter(r => r[field] != null && !value.replace(/^\(|\)$/g, '').split(',').includes(String(r[field])));
+            else if (op === 'gte') rows = rows.filter(r => r[field] != null && r[field] >= value);
+            else if (op === 'lte') rows = rows.filter(r => r[field] != null && r[field] <= value);
+            else if (op === 'or') rows = rows.filter(r => split(field).some(e => matches(r, e)));
+          }
+          const orders = call.ops.filter(op => op[0] === 'order');
+          rows.sort((a, b) => { for (const [, field, opts] of orders) { const order = String(a[field]).localeCompare(String(b[field])); if (order) return opts?.ascending === false ? -order : order; } return 0; });
+          if (call.range) rows = rows.slice(call.range[0], call.range[1] + 1);
+          if (call.limit !== undefined) rows = rows.slice(0, call.limit);
+          if (call.columns && call.columns !== '*') rows = rows.map(r => Object.fromEntries(call.columns.split(',').map(c => [c.trim(), r[c.trim()]])));
+          return { data: call.single ? rows[0] || null : rows, error: null };
+        }).then(resolve, reject);
+      },
+    };
+    for (const name of ['insert', 'update', 'upsert', 'delete']) q[name] = () => writer(table + '.' + name);
+    return q;
+  }
+  const db = { from: query,
+    auth: { getUser: async token => ({ data: { user: state.signedIn && token === 'test-token' ? { id: AUTH } : null }, error: null }) },
+    rpc: async (name, args) => {
+      calls.push({ kind: 'rpc', name, args });
+      if (name !== 'bank_visibility_profile_for_identity') return writer('rpc:' + name);
+      return { data: [{ profile_id: PROFILE }], error: null };
+    },
+  };
+  function payrollFilteredDb(raw, payroll) {
+    assert.equal(raw, db); assert(payroll);
+    return { ...raw, from(table) { calls.push({ kind: 'payroll-wrapper', table });
+      const source = raw.from(table);
+      if (!['vendor_bills', 'vendor_bill_payments'].includes(table) || !state.hiddenPayroll.length) return source;
+      const select = source.select;
+      source.select = columns => select(columns).not(table === 'vendor_bills' ? 'id' : 'bill_id', 'in', '(' + state.hiddenPayroll.join(',') + ')');
+      return source;
+    } };
+  }
+  function load(relative) {
+    const file = path.isAbsolute(relative) ? relative : path.join(root, relative);
+    if (modules.has(file)) return modules.get(file).exports;
+    const m = { exports: {} }; modules.set(file, m);
+    const localRequire = name => {
+      if (name === 'next/server') return { NextResponse: { json: (body, opts) => Response.json(body, opts) } };
+      if (name === '@supabase/supabase-js') return { createClient: () => db };
+      const resolved = name.startsWith('.') ? path.resolve(path.dirname(file), name.endsWith('.js') ? name : name + '.js') : null;
+      const is = suffix => resolved === path.join(root, suffix);
+      if (is('src/lib/payroll-bills.js')) return { payrollBillScope: async () => state.payrollError ? { error: 'Payroll scope failed', status: 503 } : { isSuper: state.role === 'super_admin', canSeeLines: true }, payrollFilteredDb };
+      if (is('src/lib/nextrade-expenses-server.js')) return { loadNextradeExpenses: async (wrapped, fetchAll, scope) => {
+        calls.push({ kind: 'nexttrade-loader', scope });
+        assert.notEqual(wrapped, db); assert.equal(typeof fetchAll, 'function'); assert(scope);
+        if (state.nexttradeError) throw new Error('Synthetic NextTrade source failure');
+        return clone(state.nexttradeExpenses || []);
+      } };
+      if (is('src/lib/profitability-load-server.js')) return { loadProfitabilityInput: async wrapped => {
+        calls.push({ kind: 'profitability-loader' });
+        const bills = await wrapped.from('vendor_bills').select('id,currency,record_status,validation_status,disputed,total_amount');
+        if (state.sourceError) throw new Error('Synthetic source failure');
+        return state.loaded || { input: { bills: bills.data }, billsNote: bills.error?.message || null, whNote: null };
+      } };
+      if (is('src/lib/profitability-assemble.js')) return { assembleProfitability: input => { calls.push({ kind: 'assemble', input }); return { cells: clone(state.assembledCells || []), period: { from: input.date_from, to: input.date_to } }; } };
+      if (is('src/lib/profitability-window.js')) return { projectForWindow: (report, floor) => { calls.push({ kind: 'project', floor }); return report; } };
+      if (is('src/app/api/accounting/bills/route.js')) return { POST: async request => {
+        const body = await request.json(); calls.push({ kind: 'period', body, origin: request.headers.get('origin') });
+        assert.equal(body.action, 'period_stats'); assert.equal(body.user_id, PROFILE);
+        // Use the actual child identity guard as well as the parent route's guard.
+        if (state.enforceChildOrigin) {
+          const who = await load('src/lib/verified-caller.js').verifiedCaller(request, body, () => db);
+          if (who.error) return Response.json({ error: who.error }, { status: who.status });
+        }
+        if (state.periodMalformed) return new Response('not json');
+        if (state.periodError) return Response.json({ ok: false, error: 'Synthetic period failure' }, { status: state.periodError });
+        return Response.json({ from: body.from, to: body.to, vis: { fin: true, inv: true }, rows_visible: true,
+          paid_comparison: { rows_visible: true }, spending: { party_funds: [] }, ...state.periodOverrides });
+      } };
+      if (resolved) return load(resolved);
+      if (name === 'node:crypto') return require(name);
+      throw new Error('Unexpected external dependency: ' + name);
+    };
+    const code = transform(fs.readFileSync(file, 'utf8'), { transforms: ['imports', 'jsx'], filePath: file }).code;
+    new Function('require', 'module', 'exports', 'process', 'fetch', code)(localRequire, m, m.exports, { env }, () => { throw new Error('Network access forbidden in route tests'); });
+    return m.exports;
+  }
+  business = load('src/lib/business-of.js').US_WAVE_BUSINESS_ID;
+  function request(body = {}, headers = {}) {
+    return new Request(ORIGIN + '/api/accounting/profitability-cash-flow', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: ORIGIN, Authorization: 'Bearer test-token', ...headers },
+      body: JSON.stringify({ action: 'report', date_from: '2026-06-01', date_to: '2026-06-30', ...body }) });
+  }
+  async function run(body, headers) {
+    const response = await load(ROUTE).POST(request(body, headers));
+    assert.deepEqual(writers, [], 'The report attempted a write');
+    return { response, status: response.status, body: await response.json() };
+  }
+  return { state, calls, writers, db, env, load, request, run, fixtureBank, business };
+}
+
+test('real route denies missing/invalid identity and mismatched body identity before report reads', async () => {
+  for (const [options, body, headers, status] of [[{ signedIn: false }, {}, {}, 401], [{}, {}, { Authorization: '' }, 401],
+    [{}, { user_id: 'someone-else' }, {}, 403], [{}, {}, { Origin: 'https://other.invalid' }, 403]]) {
+    const h = harness(options), result = await h.run(body, headers);
+    assert.equal(result.status, status); assert(!h.calls.some(c => ['period', 'profitability-loader'].includes(c.kind)));
+  }
+});
+
+test('each required KTC, margin, revenue, financial and invoice grant is enforced using the real resolver', async () => {
+  for (const grant of GRANTS.filter(key => key !== 'accounting.change_dates')) {
+    const h = harness({ denies: [grant] });
+    if (grant === 'accounting.clickbooks.access') h.state.grants = h.state.grants.filter(key => key !== grant);
+    assert.equal((await h.run()).status, 403, grant);
+    assert(!h.calls.some(c => c.kind === 'period' || c.kind === 'profitability-loader'));
+  }
+  assert.equal((await harness({ role: 'admin', grants: [] }).run()).status, 403);
+});
+
+test('NextTrade controls require a separate company grant and unauthorized comparison rows are not exposed', async () => {
+  for (const body of [{ include_nexttrade: true }, { include_nexttrade_sales: true }]) {
+    const h = harness(); assert.equal((await h.run(body)).status, 403);
+    assert(!h.calls.some(c => c.kind === 'period'));
+  }
+  const h = harness({ periodOverrides: { paid_comparison: { rows_visible: true,
+    nextrade_charges: { rows: [{ id: 'restricted-nexttrade', date: '2026-06-05', cents: 1200, category: 'rent' }] },
+    managed_sales_receipts: { rows: [{ id: 'restricted-receipt', date: '2026-06-05', cents: 1200 }] } } } });
+  const result = await h.run(); assert.equal(result.status, 200, result.body.error);
+  assert(!JSON.stringify(result.body).includes('restricted-nexttrade'));
+  assert(!JSON.stringify(result.body).includes('restricted-receipt'));
+});
+
+test('canonical NextTrade sources load only for an authorized selected option and failures propagate', async () => {
+  const grants = [...GRANTS, 'company.nextrade.view'];
+  const off = harness({ grants }); assert.equal((await off.run()).status, 200);
+  assert(!off.calls.some(c => c.kind === 'nexttrade-loader'));
+  for (const body of [{ include_nexttrade: true }, { include_nexttrade_sales: true }]) {
+    const h = harness({ grants }), result = await h.run(body); assert.equal(result.status, 200, result.body.error);
+    assert.equal(h.calls.filter(c => c.kind === 'nexttrade-loader').length, 1);
+  }
+  const failure = await harness({ grants, nexttradeError: true }).run({ include_nexttrade: true });
+  assert.equal(failure.status, 503); assert.equal(failure.body.report, undefined);
+});
+
+test('canonical NextTrade cost and its linked KTC reimbursement bill are not deducted twice', async () => {
+  const h = harness({ grants: [...GRANTS, 'company.nextrade.view'], nexttradeExpenses: [{ id: 'nt-cost', source_transaction_id: 'nt-bank',
+    bill_id: 'rent', date: '2026-06-05', category: 'rent', currency: 'USD', cents: 2000, kind: 'expense' }] });
+  h.state.tables = { company_bill_links: [{ id: 'link', bill_id: 'rent', company_id: 'NEXTRADE_BOOKS', status: 'active' }],
+    bank_transactions: [h.fixtureBank('nt-bank', 'nexttrade-account', { wave_business_id: 'NEXTRADE_BOOKS', amount_abs: 20, direction: 'out' })] };
+  const result = await h.run({ include_nexttrade: true }); assert.equal(result.status, 200, result.body.error);
+  const totals = result.body.report.profitability.totals;
+  assert.equal(totals.known_operating_expenses_cents, 0); assert.equal(totals.known_nexttrade_expenses_cents, 2000);
+  const evidenceQuery = h.calls.find(c => c.table === 'bank_transactions' && c.ops.some(op => op[0] === 'in'));
+  assert(evidenceQuery); assert(evidenceQuery.ops.some(op => op[0] === 'eq' && op[1] === 'wave_business_id' && op[2] === 'NEXTRADE_BOOKS'));
+});
+
+test('non-super payroll amounts cannot return through anonymous legacy comparison rows alongside masked canonical sources', async () => {
+  const salary = 987654;
+  for (const include_nexttrade of [true, false]) {
+    const h = harness({ grants: [...GRANTS, 'company.nextrade.view'],
+      nexttradeExpenses: [{ id: 'payroll-source', source_transaction_id: 'payroll-bank', date: '2026-06-05',
+        cents: salary, who: 'Restricted Employee Name', category: 'payroll', kind: 'expense', payroll: true, bill_id: 'payroll-bill' }],
+      periodOverrides: { paid_comparison: { rows_visible: true,
+        // Exact non-super projection shape from buildPaidComparison: identifiers and payroll flag are removed, cents remain.
+        nextrade_charges: { rows: [{ date: '2026-06-05', cents: salary, category: 'payroll', label: 'Payroll', kind: 'expense',
+          source: 'NextTrade expense - transaction date', source_company: 'NextTrade' }] },
+      } },
+    });
+    h.state.tables = { bank_transactions: [h.fixtureBank('payroll-bank', 'nexttrade-account',
+      { wave_business_id: 'NEXTRADE_BOOKS', direction: 'out', amount_abs: '9876.54' })] };
+    const result = await h.run({ include_nexttrade }); assert.equal(result.status, 200, result.body.error);
+    assert(!JSON.stringify(result.body).includes('Restricted Employee Name'));
+    const leaked = [];
+    const inspect = (value, at = 'response') => {
+      if (typeof value === 'number' && Math.abs(value) === salary) leaked.push(at);
+      if (value && typeof value === 'object') for (const [key, child] of Object.entries(value)) inspect(child, at + '.' + key);
+    };
+    inspect(result.body);
+    assert.deepEqual(leaked, [], 'Payroll reconstructed with include_nexttrade=' + include_nexttrade);
+  }
+});
+
+test('permission, private-account, history-window and payroll lookup errors fail closed', async () => {
+  for (const options of [{ queryError: { table: 'module_permissions' } }, { queryError: { table: 'plaid_accounts' } },
+    { queryError: { table: 'app_settings' } }, { payrollError: true }]) {
+    const h = harness(options), result = await h.run();
+    assert.equal(result.status, 503); assert.equal(result.body.report, undefined);
+  }
+});
+
+test('withheld spending for hidden starting balances cannot be reconstructed through direct bank coverage', async () => {
+  const h = harness({ periodOverrides: { spending: null,
+    spending_restricted: { reason: 'hidden starting balances', hidden_starting_balances: true } } });
+  const result = await h.run();
+  assert.equal(result.status, 403, 'A restricted period must not expose raw-bank coverage credits/debits');
+  assert.equal(result.body.report, undefined);
+  assert(!h.calls.some(call => call.table === 'bank_transactions'));
+});
+
+test('success uses only fixed period_stats action and verified identity, with no mutable APIs', async () => {
+  const h = harness(), result = await h.run({ user_id: PROFILE, period_action: 'delete', arbitrary_write: true });
+  assert.equal(result.status, 200, result.body.error);
+  assert.equal(result.response.headers.get('Cache-Control'), 'private, no-store');
+  const periods = h.calls.filter(c => c.kind === 'period'); assert.equal(periods.length, 1);
+  assert.deepEqual(periods[0].body, { action: 'period_stats', user_id: PROFILE, from: '2026-06-01', to: '2026-06-30', paid_comparison: true });
+  assert(h.calls.filter(c => c.kind === 'rpc').every(c => c.name === 'bank_visibility_profile_for_identity'));
+  assert.equal((await harness().run({ action: 'save' })).status, 400);
+});
+
+test('delegated report request passes the actual same-origin identity guard', async () => {
+  const result = await harness({ enforceChildOrigin: true }).run();
+  assert.equal(result.status, 200, result.body.error);
+});
+
+test('company/private accounts and payroll bills are removed before cash and coverage output', async () => {
+  const h = harness(), result = await h.run();
+  assert.equal(result.status, 200, result.body.error);
+  const output = JSON.stringify(result.body);
+  for (const secret of ['private-row', 'private-bank', 'PRIVATE ACCOUNT', 'foreign-row', 'OTHER COMPANY', 'payroll-bill']) assert(!output.includes(secret), secret);
+  assert.equal(result.body.report.coverage.byAccount.length, 1);
+  assert.equal(result.body.report.coverage.byAccount[0].count, 1);
+  assert(h.calls.filter(c => c.kind === 'payroll-wrapper' && c.table === 'vendor_bills').length >= 2);
+  const bills = h.calls.filter(c => c.table === 'vendor_bills' && c.kind === 'query');
+  assert(bills.every(c => c.ops.some(op => op[0] === 'notIn' && op[1] === 'id')));
+});
+
+test('cash cannot expose an account absent from the authorized company inventory', async () => {
+  const h = harness();
+  h.state.tables = { bank_transactions: [h.fixtureBank('orphan-sensitive-row', 'unmapped-account')] };
+  const result = await h.run(); assert.equal(result.status, 200);
+  assert(!JSON.stringify(result.body).includes('orphan-sensitive-row'));
+  assert.equal(result.body.report.coverage.byAccount[0].count, 0);
+  assert.equal(result.body.report.coverage.unmappedAccountRows, 1);
+});
+
+test('coverage query supplies real original-category/match fields and never nonexistent Wave transaction column', async () => {
+  const h = harness(), result = await h.run(); assert.equal(result.status, 200, result.body.error);
+  const bank = h.calls.find(c => c.table === 'bank_transactions');
+  const fields = bank.columns.split(',');
+  for (const field of ['wave_category_name', 'wave_account_id', 'hub_category', 'category_verified', 'linked_type', 'linked_id', 'plaid_transaction_id', 'bank_source']) assert(fields.includes(field), field);
+  assert(!fields.includes('wave_transaction_id'));
+  const coverage = result.body.report.coverage.byAccount[0];
+  assert.equal(coverage.originalCategory.known, 1); assert.equal(coverage.matches.other, 1);
+  assert.equal(coverage.hubCategory.verified, 1); assert.equal(coverage.provenance.plaidId, 1);
+  assert.equal(coverage.status, 'NOT_VERIFIED');
+});
+
+test('raw bills retain review state and pending bill costs are not included as confirmed overhead', async () => {
+  const h = harness();
+  h.state.tables = { vendor_bills: [{ id: 'unreviewed-rent', bill_date: '2026-06-05', currency: 'USD', total_amount: 500,
+    category: 'rent', record_status: 'active', validation_status: 'pending', disputed: false, wave_business_id: h.business }] };
+  const result = await h.run(); assert.equal(result.status, 200, result.body.error);
+  const row = result.body.report.profitability.rows.find(r => r.sourceId === 'unreviewed-rent');
+  assert(row); assert.equal(row.included, false); assert.match(row.reason, /review pending/i);
+  assert.equal(result.body.report.profitability.totals.known_operating_expenses_cents, 0);
+  const queries = h.calls.filter(c => c.table === 'vendor_bills' && c.range);
+  assert(queries.some(c => c.columns.includes('validation_status') && c.columns.includes('disputed')));
+});
+
+test('RTM returned money reduces unexplained funding without creating a second bank movement', async () => {
+  const h = harness({ periodOverrides: { spending: { party_funds: [{ party: 'RTM', transfers: [{ id: 'wire',
+    lifetime_rows: [{ id: 'allocation', bill_id: 'supplier-bill', portion: 40, bill_total: 40 }],
+    lifetime_refund_rows: [{ id: 'entry:refund-evidence', transfer_id: 'wire', incoming_line: 'refund', amount: 20,
+      date: '2026-06-07', entered: '2026-06-07', date_basis: 'bank' }],
+    lifetime_fee_rows: [],
+  }] }] } } });
+  h.state.tables = { bank_transactions: [h.fixtureBank('wire', 'public-bank', { direction: 'out', amount_abs: '100' }),
+    h.fixtureBank('refund', 'public-bank', { amount_abs: '20', posted_date: '2026-06-07' })] };
+  const result = await h.run(); assert.equal(result.status, 200, result.body.error);
+  assert.equal(result.body.report.cash.totals.known_bank_net_cents, -8000);
+  assert.equal(result.body.report.cash.rows.length, 2);
+  assert.equal(result.body.report.cash.wireGroups[0].uncategorized_cents, 4000);
+});
+
+test('history scope filters output while allowing full-period costing inputs and authorized 2025 accounts', async () => {
+  const cell = (id, date) => ({ invoice_id: id, line_id: id + '-line', invoice: id, invoice_date: date,
+    goods_revenue: 100, transport_revenue: 0, base_cost: 10, commission: 0, inbound_allowance: 0,
+    brokerage: 0, bonded: 0, trucking_cost: 0, freight_cost: 0, profit: 90, goods_profit: 90, transport_profit: 0 });
+  const cells = [cell('old-invoice', '2025-01-05'), cell('pre-window-invoice', '2026-06-05'),
+    cell('visible-invoice', '2026-06-15'), cell('later-invoice', '2026-07-01')];
+  const h = harness({ floor: '2026-06-10', assembledCells: cells }), result = await h.run({ date_from: '2025-01-01' });
+  assert.equal(result.status, 200, result.body.error);
+  assert.equal(result.body.report.scope.from, '2026-06-10'); assert.equal(result.body.report.scope.history_limited, true);
+  assert.equal(h.calls.find(c => c.kind === 'period').body.from, '2026-06-10');
+  const output = JSON.stringify(result.body);
+  for (const id of ['old-invoice', 'pre-window-invoice', 'later-invoice']) assert(!output.includes(id), id);
+  assert(output.includes('visible-invoice'));
+  assert.equal(result.body.report.profitability.totals.revenue_cents, 10000);
+  assert(h.calls.find(c => c.table === 'bank_transactions').ops.some(op => op[0] === 'or' && op[1].includes('posted_date.gte.2026-06-10')));
+  assert.equal((await harness({ floor: '2026-07-01' }).run()).status, 403);
+  const full = await harness().run({ date_from: '2025-01-01', date_to: '2026-06-30' });
+  assert.equal(full.status, 200); assert.equal(full.body.report.coverage.byAccountMonth.length, 18);
+});
+
+test('no date-change grant enforces June floor and prevents future dates', async () => {
+  const h = harness({ denies: ['accounting.change_dates'] });
+  const result = await h.run({ date_from: '2025-01-01', date_to: '2029-01-01' });
+  assert.equal(result.status, 200, result.body.error);
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  assert.equal(result.body.report.scope.from, '2026-06-01'); assert.equal(result.body.report.scope.to, today);
+});
+
+test('posted-date predicate includes boundary crossings, excludes pending/duplicates from totals', async () => {
+  const h = harness(); h.state.tables = { bank_transactions: [
+    h.fixtureBank('before-transaction', 'public-bank', { date: '2026-05-31', posted_date: '2026-06-01' }),
+    h.fixtureBank('after-posting', 'public-bank', { date: '2026-06-30', posted_date: '2026-07-01' }),
+    h.fixtureBank('fallback', 'public-bank', { posted_date: null }), h.fixtureBank('pending', 'public-bank', { pending: true }),
+    h.fixtureBank('duplicate', 'public-bank', { review_status: 'duplicate' }),
+  ] };
+  const result = await h.run(); assert.equal(result.status, 200, result.body.error);
+  const row = result.body.report.coverage.byAccount[0];
+  assert.equal(row.count, 2); assert.equal(row.fallbackDateCount, 1); assert.equal(row.pendingCount, 1); assert.equal(row.duplicateCount, 1);
+  assert.equal(result.body.report.cash.totals.known_bank_receipts_cents, 2000);
+  assert(result.body.report.cash.rows.filter(r => r.sourceId === 'pending' || r.sourceId === 'duplicate').every(r => r.included === false));
+  assert(!JSON.stringify(result.body).includes('after-posting'));
+});
+
+test('source, masked period, mismatched boundaries and raw-bill query failures never return partial success', async () => {
+  for (const [options, expected] of [[{ sourceError: true }, 503], [{ loaded: { setup_needed: true } }, 503],
+    [{ loaded: { billsNote: 'unavailable', input: {} } }, 503], [{ periodError: 502 }, 502], [{ periodMalformed: true }, 503],
+    [{ periodOverrides: { totals_masked: true } }, 403], [{ periodOverrides: { revenue_restricted: true } }, 403],
+    [{ periodOverrides: { rows_visible: false } }, 403], [{ periodOverrides: { vis: { fin: false, inv: true } } }, 403],
+    [{ periodOverrides: { from: '2025-01-01' } }, 503], [{ queryError: { table: 'vendor_bills', start: 0 } }, 503],
+    [{ queryError: { table: 'bank_transaction_splits' } }, 503], [{ queryError: { table: 'vendor_bill_payments' } }, 503],
+    [{ queryError: { table: 'expense_categories' } }, 503], [{ queryError: { table: 'company_bill_links' } }, 503]]) {
+    const h = harness(options), result = await h.run(); assert.equal(result.status, expected, JSON.stringify(options)); assert.equal(result.body.report, undefined);
+  }
+});
+
+test('a later failed bank page propagates rather than producing a truncated report', async () => {
+  const h = harness({ queryError: { table: 'bank_transactions', start: 1000 } });
+  h.state.tables = { bank_transactions: Array.from({ length: 1001 }, (_, n) => h.fixtureBank('row-' + String(n).padStart(4, '0'), 'public-bank')) };
+  const result = await h.run(); assert.equal(result.status, 503); assert.equal(result.body.report, undefined);
+  assert.match(result.body.error, /page 2/);
+});
+
+test('cashReportRequest rejects malformed dates, currencies, mutation actions and nonboolean switches', () => {
+  const { cashReportRequest } = harness().load(REQUEST);
+  for (const body of [null, [], { action: 'save' }, { date_from: '2026-02-30' }, { date_from: '2026-06-30', date_to: '2026-06-01' },
+    { currency: 'EUR' }, { include_ktc: 'false' }, { include_nexttrade: 1 }, { include_nexttrade_sales: null }, { date_from: '2018-01-01' }]) assert.throws(() => cashReportRequest(body, '2026-06-30'));
+  assert.deepEqual(cashReportRequest({}, '2026-06-30'), { from: '2026-06-01', to: '2026-06-30', currency: 'USD', includeKtc: true, includeNexttrade: false, includeNexttradeSales: false });
+});
+
+test('readReportResponse preserves failure status and rejects unreadable/failed payloads', async () => {
+  const h = harness(), { readReportResponse } = h.load(REQUEST);
+  for (const [response, status] of [[Response.json({ error: 'denied' }, { status: 403 }), 403], [Response.json({ ok: false }), 503]]) {
+    await assert.rejects(readReportResponse(async () => response, h.request(), 'Source'), error => error.status === status);
+  }
+  await assert.rejects(readReportResponse(async () => new Response('broken'), h.request(), 'Source'), /unreadable/);
+  assert.deepEqual(await readReportResponse(async () => Response.json({ ok: true, rows: [] }), h.request(), 'Source'), { ok: true, rows: [] });
+});
+
+test('confirmedCostDb scopes validated undisputed USD bills without altering unrelated queries', async () => {
+  const h = harness(), { confirmedCostDb } = h.load(SOURCE), wrapped = confirmedCostDb(h.db);
+  await wrapped.from('vendor_bills').select('id');
+  const bill = h.calls.find(c => c.table === 'vendor_bills');
+  assert(bill.ops.some(op => op[0] === 'eq' && op[1] === 'currency' && op[2] === 'USD'));
+  assert(bill.ops.some(op => op[0] === 'eq' && op[1] === 'validation_status' && op[2] === 'validated'));
+  assert(bill.ops.some(op => op[0] === 'or' && op[1] === 'disputed.is.null,disputed.eq.false'));
+  assert(bill.ops.some(op => op[0] === 'or' && op[1].includes('wave_business_id.eq.' + h.business)));
+  await wrapped.from('accounting_invoices').select('id');
+  const invoice = h.calls.find(c => c.table === 'accounting_invoices');
+  assert(invoice.ops.some(op => op[0] === 'notIn' && op[1] === 'record_status' && op[2].includes('draft') && op[2].includes('void')));
+  assert(invoice.ops.some(op => op[0] === 'or' && op[1] === 'approval_status.is.null,approval_status.neq.draft'));
+  assert(invoice.ops.some(op => op[0] === 'or' && op[1] === 'wave_status.is.null,wave_status.neq.DRAFT'));
+  await wrapped.from('bank_transactions').select('id');
+  assert.deepEqual(h.calls.find(c => c.table === 'bank_transactions').ops, []);
+  assert.deepEqual(h.writers, []);
+});
+
+test('active-but-draft invoices are excluded by both review and Wave status without dropping null states', async () => {
+  const h = harness(); h.state.tables = { accounting_invoices: [
+    { id: 'approval-draft', record_status: 'active', currency: 'USD', approval_status: 'draft', wave_status: null },
+    { id: 'wave-draft', record_status: 'active', currency: 'USD', approval_status: null, wave_status: 'DRAFT' },
+    { id: 'null-states', record_status: 'active', currency: 'USD', approval_status: null, wave_status: null },
+    { id: 'reviewed', record_status: 'active', currency: 'USD', approval_status: 'approved', wave_status: 'SENT' },
+  ] };
+  const { confirmedCostDb } = h.load(SOURCE);
+  const result = await confirmedCostDb(h.db).from('accounting_invoices').select('id');
+  assert.deepEqual(result.data.map(row => row.id), ['null-states', 'reviewed']);
+});
+
+test('split and payment-link reads are bounded to authorized bank IDs and payment links use the payroll wrapper', async () => {
+  const h = harness(); h.state.tables = {
+    bank_transaction_splits: [
+      { id: 'public-split', bank_transaction_id: 'public-row', split_amount: 10, category: 'sales' },
+      { id: 'private-split', bank_transaction_id: 'private-row', split_amount: 9999, category: 'private-category' },
+      { id: 'orphan-split', bank_transaction_id: 'unknown-row', split_amount: 9999, category: 'orphan-category' },
+    ],
+    vendor_bill_payments: [{ id: 'private-payroll-payment', bank_transaction_id: 'public-row', bill_id: 'payroll-bill', amount: 9999, voided: false }],
+  };
+  const result = await h.run(); assert.equal(result.status, 200, result.body.error);
+  for (const table of ['bank_transaction_splits', 'vendor_bill_payments']) {
+    const queries = h.calls.filter(c => c.kind === 'query' && c.table === table); assert.equal(queries.length, 1);
+    assert(queries.every(c => c.ops.some(op => op[0] === 'in' && op[1] === 'bank_transaction_id' && JSON.stringify(op[2]) === '["public-row"]')));
+  }
+  assert(h.calls.some(c => c.kind === 'payroll-wrapper' && c.table === 'vendor_bill_payments'));
+  assert(h.calls.find(c => c.kind === 'query' && c.table === 'vendor_bill_payments').ops.some(op => op[0] === 'notIn' && op[1] === 'bill_id'));
+  const categories = h.calls.find(c => c.table === 'expense_categories'); assert.equal(categories.columns, 'key,label,kind');
+  const output = JSON.stringify(result.body);
+  for (const hidden of ['private-split', 'orphan-split', 'private-payroll-payment', 'private-category', 'orphan-category']) assert(!output.includes(hidden), hidden);
+});
+
+test('201 visible transactions are fetched in two bounded split/payment-link batches', async () => {
+  const h = harness();
+  const rows = Array.from({ length: 201 }, (_, n) => h.fixtureBank('bank-' + String(n).padStart(3, '0'), 'public-bank'));
+  h.state.tables = { bank_transactions: rows };
+  const result = await h.run(); assert.equal(result.status, 200, result.body.error);
+  for (const table of ['bank_transaction_splits', 'vendor_bill_payments']) {
+    const chunks = h.calls.filter(c => c.kind === 'query' && c.table === table).map(c => c.ops.find(op => op[0] === 'in')[2]);
+    assert.deepEqual(chunks.map(ids => ids.length), [200, 1]);
+    assert.deepEqual(chunks.flat(), rows.map(row => row.id));
+  }
+  assert.equal(result.body.report.coverage.byAccount[0].count, 201);
+});

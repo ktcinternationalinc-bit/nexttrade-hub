@@ -20,6 +20,7 @@ import PnLTab from './PnLTab';
 import ArrivalRemindersTab from './ArrivalRemindersTab'; // v55.83-XG — arrival + final-payment reminders (Max, 22 Nov)
 import OrderMonitorTab from './OrderMonitorTab'; // v55.83-TI — order lifecycle, exceptions, deposits, 30-hour deadline
 import ProfitabilityTab from './ProfitabilityTab'; // v55.83-SY — profitability by product / customer / invoice (not the cash report)
+import ProfitabilityCashFlowTab from './ProfitabilityCashFlowTab';
 import { canOpenTypedPnl } from '../lib/margin-visibility';
 import BusinessBooksTab from './BusinessBooksTab';
 import BankReviewTab from './BankReviewTab';
@@ -162,6 +163,7 @@ export default function AccountingTab(props) {
     ['balances', '💰 Open Balances'], // v55.83-OJ — who owes what, overdue in orange
     ['sales_report', '📈 Sales Report'], // v55.83-ON — by product + customer, avg price, shipping separate
     ['profitability', '📊 Profitability (product · customer · invoice)'], // v55.83-SY — actual bill costs, transportation charged vs paid, by release
+    ['profitability_cash_flow', 'Profitability & Cash Flow'],
     ['pnl', '📊 P&L (typed costs)'], // v55.83-OO — effective-dated costs, profit per product/invoice, own permissions
     ['all_invoices', '📚 All Invoices'], // v55.83-OQ — US/Egypt split, open+closed+drafts, nothing hidden
     ['proformas', '📄 Proformas'],
@@ -179,8 +181,10 @@ export default function AccountingTab(props) {
   var userProfile = props.userProfile; // v55.83-RG — was referenced (Audit Trail tab, wires gate) but never declared
   var isSuper = props.isSuperAdmin === true || (props.userProfile && props.userProfile.role === 'super_admin');
   var canOpenProfitability = isSuper || mp['pnl.view'] === true;
+  var canOpenCashProfit = isSuper || (mp['pnl.view'] === true && mp['pnl.view_margin'] === true && mp['pnl.view_revenue'] !== false && mp['accounting.view_totals'] === true && mp['accounting.view_invoicing'] === true);
   var canOpenPnl = canOpenTypedPnl(isSuper, mp);
   tabs = tabs.filter(function (tab) {
+    if (tab[0] === 'profitability_cash_flow') { return canOpenCashProfit; }
     if (tab[0] === 'profitability') { return canOpenProfitability; }
     if (tab[0] === 'pnl') { return canOpenPnl; }
     return true;
@@ -201,7 +205,7 @@ export default function AccountingTab(props) {
     ['📥 DAILY WORK — handle the money', ['books_home', 'all_txns', 'review', 'cash', 'categories']],
     ['🧾 SELLING — customers & what they owe', ['orders', 'arrival_reminders', 'invoices', 'all_invoices', 'proformas', 'recon', 'customers', 'arhistory', 'ledger', 'customers_overview', 'balances']],
     ['🛒 BUYING — vendors & what we owe', ['waiting', 'bills', 'wires', 'purchaseorders']],
-    ['📊 REPORTS · SALES & CUSTOMERS', ['dashboard', 'sales_report', 'profitability', 'pnl']],
+    ['📊 REPORTS · SALES & CUSTOMERS', ['dashboard', 'sales_report', 'profitability', 'profitability_cash_flow', 'pnl']],
     ['📊 REPORTS · MONEY & CASH', ['period_stats', 'forecast', 'monthend']],
     ['📊 REPORTS · LEDGER (ClickBooks)', ['clickbooks_reports', 'journals']],
     ['📚 HISTORICAL REPORTS', ['wavehistory']],
@@ -230,7 +234,7 @@ export default function AccountingTab(props) {
   }
   // v55.83-RF — never render a screen of a hub this user has no switch for (deep links, card jumps)
   if (sub === 'pnl' && !canOpenPnl && canOpenProfitability) { sub = 'profitability'; }
-  if (!hubAllows(sub) || (sub === 'profitability' && !canOpenProfitability) || (sub === 'pnl' && !canOpenPnl)) {
+  if (!hubAllows(sub) || (sub === 'profitability_cash_flow' && !canOpenCashProfit) || (sub === 'profitability' && !canOpenProfitability) || (sub === 'pnl' && !canOpenPnl)) {
     sub = acctV.ktc ? 'books_home' : 'dashboard';
   }
   return (
@@ -254,7 +258,7 @@ export default function AccountingTab(props) {
           </div>;
         })}
       </div>
-      {sub !== 'wavehistory' && sub !== 'books_home' && sub !== 'nextrade' && sub !== 'rtm' && sub !== 'bills' && sub !== 'wires' && sub !== 'waiting' && sub !== 'monthend' && sub !== 'journals' && sub !== 'forecast' && sub !== 'period_stats' && sub !== 'categories' && sub !== 'all_txns' && sub !== 'clickbooks_reports' && sub !== 'clickbooks_admin' && <div className="px-3 pt-3">
+      {sub !== 'profitability_cash_flow' && sub !== 'wavehistory' && sub !== 'books_home' && sub !== 'nextrade' && sub !== 'rtm' && sub !== 'bills' && sub !== 'wires' && sub !== 'waiting' && sub !== 'monthend' && sub !== 'journals' && sub !== 'forecast' && sub !== 'period_stats' && sub !== 'categories' && sub !== 'all_txns' && sub !== 'clickbooks_reports' && sub !== 'clickbooks_admin' && <div className="px-3 pt-3">
         <WaveBusinessFilter onChange={function (b) { setWaveKey(b || ''); }} />
       </div>}
       {/* v55.83-SO — the obvious way back after a quick jump, or after arriving from another part of the Hub */}
@@ -296,6 +300,7 @@ export default function AccountingTab(props) {
       {sub === 'arrival_reminders' && <div className="p-3"><ArrivalRemindersTab {...props} /></div>}
       {/* v55.83-ZN — kept alive (hidden) while a fix is made on another screen, so "← Back to the fix list" returns to the same period and row */}
       {alive('profitability') && <div className="p-3" style={shown('profitability')}><ProfitabilityTab {...props} onGo={goFrom} /></div>}
+      {alive('profitability_cash_flow') && canOpenCashProfit && <div className="p-3" style={shown('profitability_cash_flow')}><ProfitabilityCashFlowTab {...props} active={sub === 'profitability_cash_flow'} onGo={goFrom} onOpenBill={openBillFrom} /></div>}
       {alive('all_invoices') && <div style={shown('all_invoices')}><BusinessBooksTab {...props} onGo={goFrom} /></div>}
       {sub === 'proformas' && <AccountingInvoicesTab key={'acct-pf|' + waveKey} {...props} defaultMode="proformas" />}
       {sub === 'purchaseorders' && <PurchaseOrdersTab {...props} />}

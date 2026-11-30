@@ -1,0 +1,685 @@
+// Read-only management reporting over already-authorized source projections.
+// *_cents are integer native-currency minor units (USD/CAD/EUR use cents).
+// Null is unknown/restricted, not zero. Known subtotals never certify coverage.
+const list = value => Array.isArray(value) ? value : [];
+const number = value => value !== null && value !== undefined && value !== '' && typeof value !== 'boolean' && Number.isFinite(Number(value)) ? Number(value) : null;
+const minor = value => { const n = number(value); return n === null ? null : Math.round((n + Math.sign(n) * Number.EPSILON) * 100); };
+const integer = value => { const n = number(value); return Number.isSafeInteger(n) ? n : null; };
+const day = value => { const s = String(value || '').slice(0, 10); return /^\d{4}-\d{2}-\d{2}$/.test(s) && Number.isFinite(Date.parse(s + 'T00:00:00Z')) && new Date(s + 'T00:00:00Z').toISOString().slice(0, 10) === s ? s : null; };
+const currencyOf = (row, fallback = 'USD') => String(row.currency || row.iso_currency || fallback).toUpperCase();
+const sum = (rows, field) => rows.reduce((total, row) => total + (row[field] ?? 0), 0);
+const addKnown = values => values.some(v => v === null) ? null : values.reduce((a, b) => a + b, 0);
+const clone = value => value === undefined ? null : JSON.parse(JSON.stringify(value));
+const shipmentCategory = value => /supplier|vendor_payment|goods|cogs|purchase|commission|freight|truck|shipping|broker|bond|customs|transport|inventory/i.test(value || '');
+const overheadCategory = value => /rent|lease|warehouse|office|payroll|salar|wage|staff|insurance|utilit|software|subscription|telephone|internet|partner|management|professional|tax|bank_fee|legal|accounting/i.test(value || '');
+const nonExpense = row => ['not_pnl', 'transfer', 'income', 'other_income'].includes(row.kind) || /^(transfer|loan_principal|owner_draw|owner_contribution|sales_ktc_managed_income)$/.test(row.category || '');
+const cellKey = c => c.invoice_id && c.line_id ? [c.invoice_id, c.line_id, c.release || ''].join(':') : null;
+
+function apportion(amount, weights, keys) {
+  const total = weights.reduce((a, b) => a + b, 0);
+  const values = weights.map(w => Math.floor(amount * w / total));
+  const order = weights.map((w, i) => ({ i, fraction: amount * w / total - values[i] }))
+    .sort((a, b) => b.fraction - a.fraction || keys[a.i].localeCompare(keys[b.i]));
+  let remaining = amount - values.reduce((a, b) => a + b, 0);
+  for (const entry of order) { if (remaining-- <= 0) break; values[entry.i]++; }
+  return values;
+}
+
+function bankCategory(bank) {
+  const usable = value => typeof value === 'string' && value.trim() && !/^(uncategorized|unclassified|unknown|expense|income|needs_clarification)$/i.test(value);
+  const hub = [bank.hub_category, bank.classification, bank.company_category, bank.category].find(usable);
+  const wave = bank.wave_category_is_uncategorized !== true && [bank.wave_category_name, bank.wave_account_name].find(usable);
+  return hub || wave || 'uncategorized';
+}
+
+function groups(rows) {
+  const by = new Map();
+  rows.filter(r => r.included).forEach(row => {
+    const key = row.currency + ':' + row.category;
+    if (!by.has(key)) by.set(key, { key, label: row.category, currency: row.currency, cents: 0, rows: [] });
+    const group = by.get(key);
+    group.rows.push(row);
+    group.cents = group.cents === null || row.signed_cents === null ? null : group.cents + row.signed_cents;
+  });
+  return [...by.values()].sort((a, b) => a.key.localeCompare(b.key));
+}
+
+function stable(value) {
+  if (Array.isArray(value)) return value.map(stable);
+  if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])]));
+  return value;
+}
+
+function revisionOf(value) {
+  const text = JSON.stringify(stable(value));
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+  return 'pcf-v1-' + (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+/**
+ * Inputs: profitability report cells; periods[].stats = authenticated period_stats.
+ * Prefer stats.raw_bank_transactions (posted_date, amount_abs, direction, currency,
+ * account type, pending/review_status) over the legacy signed ktc_transactions rows.
+ * Optional stats.raw_bills uses vendor_bills fields and existing service_date if any.
+ * Optional cell.cost_coverage[component] = {currency, estimate_cents, allocations:
+ * [{id, bill_id, confirmed, actual_cents, covered_estimate_cents}]} describes ONLY
+ * this sale line's portion, not an entire multi-shipment bill. Unconfirmed entries
+ * retain the estimate. No coverage fields are inferred from bill/payment totals.
+ * No billed/payment aggregate is reverse-engineered into restricted source detail.
+ */
+export function buildProfitabilityCashFlow(input = {}, options = {}) {
+  const profitability = input.profitability || {};
+  const periods = list(input.periods);
+  const settings = {
+    includeKtc: options.includeKtc !== false,
+    includeNexttrade: options.includeNexttrade === true,
+    includeNexttradeSales: options.includeNexttradeSales === true,
+    from: day(options.from || profitability.period?.from || periods[0]?.from),
+    to: day(options.to || profitability.period?.to || periods[periods.length - 1]?.to),
+    currency: String(options.currency || 'USD').toUpperCase(),
+  };
+  const warnings = [];
+  const warningKeys = new Set();
+  function warn(code, message, sourceId = null, date = null) {
+    if (date && (settings.from && date < settings.from || settings.to && date > settings.to)) return;
+    const month = date ? date.slice(0, 7) : null;
+    const key = [code, sourceId, month].join('|');
+    if (!warningKeys.has(key)) { warningKeys.add(key); warnings.push({ code, message, sourceId, month }); }
+  }
+  const inRange = date => !!date && (!settings.from || date >= settings.from) && (!settings.to || date <= settings.to);
+  const pRows = [], cashRows = [], cardRows = [], wireGroups = [];
+  const sales = [];
+  const sourcePeriods = [];
+  const cells = list(profitability.cells);
+  const revenueHidden = profitability.revenue_hidden === true || profitability.revenue_restricted === true;
+  const marginHidden = revenueHidden || profitability.can_see_margin === false || cells.some(c => c.profit === undefined || c.goods_profit === undefined);
+  const salesUnavailable = profitability.ok === false || profitability.setup_needed || !Array.isArray(profitability.cells) || cells.some(c => !day(c.invoice_date));
+  const reviewedCostsOnly = profitability.reviewed_costs_only === true;
+  if (!settings.from || !settings.to || settings.from > settings.to) warn('invalid_period', 'A valid inclusive date range is required.');
+  if (salesUnavailable) warn('sales_unavailable', 'Invoice profitability cells were not available.');
+  if (marginHidden) warn('margin_restricted', 'Margin fields are withheld. They are not reconstructed from other values.');
+  if (revenueHidden) warn('revenue_restricted', 'Sales fields are withheld.');
+  if (profitability.window_floor) warn('history_window', 'The source report is limited by the authorized history window.');
+  if (settings.currency !== 'USD') warn('profitability_currency_scope', 'The existing profitability source covers USD sales only; other-currency sales coverage is unavailable.');
+  warn('coverage_unverified', 'Loaded records do not prove complete historical account, invoice, bill or import coverage.');
+  warn('opening_closing_unavailable', 'Reconciled opening and closing bank balances are not supplied.');
+  warn('overhead_coverage_unavailable', 'Complete service-period operating expenses, credits and unbilled costs are not supplied.');
+  warn('cost_reconciliation_unavailable', 'Shipment cells retain source cost choices. Partial actual-versus-estimate replacement and inbound inventory coverage require explicit reviewed allocations.');
+  if (!reviewedCostsOnly) warn('cost_review_unavailable', 'The legacy profitability source may use unreviewed bills. Source-cost subtotals are visible, but confirmed shipment profit is unavailable.');
+  if (profitability.bills_note) warn('shipment_bills_unavailable', 'The shipment source reported unavailable bill evidence.');
+
+  function coveredCost(cell, component, currency, sourceId, date) {
+    const evidence = cell.cost_coverage?.[component];
+    if (!evidence) return null;
+    const estimate = integer(evidence.estimate_cents);
+    let actual = 0, covered = 0, valid = estimate !== null && estimate >= 0 && evidence.currency === currency;
+    const seen = new Map();
+    list(evidence.allocations).forEach(a => {
+      if (a.confirmed !== true) { warn('cost_confirmation_pending', 'Unconfirmed bill allocation retains the original estimate.', sourceId, date); return; }
+      const amount = integer(a.actual_cents), portion = integer(a.covered_estimate_cents);
+      if (!a.id || !a.bill_id || amount === null || amount < 0 || portion === null || portion < 0) { valid = false; return; }
+      if (seen.has(a.id)) {
+        if (seen.get(a.id) !== amount + ':' + portion) valid = false;
+        return;
+      }
+      seen.set(a.id, amount + ':' + portion);
+      actual += amount; covered += portion;
+    });
+    if (covered > estimate) valid = false;
+    if (!valid) { warn('cost_coverage_conflict', 'Explicit cost coverage is incomplete, overallocated or uses another currency.', sourceId, date); return { cents: null, estimate: null, actual: null, variance: null }; }
+    return { cents: estimate - covered + actual, estimate: estimate - covered, actual, variance: actual - covered };
+  }
+
+  // Resolve shared purchase pools before the report date filter. Never let each
+  // displayed cell consume the same whole bill or reset its available quantity.
+  const supplierCoverage = new Map();
+  if (Array.isArray(profitability.estimate_cells) && !marginHidden) {
+    const estimates = new Map(profitability.estimate_cells.map(c => [cellKey(c), c]));
+    const pools = new Map(), sourceOwners = new Map();
+    cells.filter(c => c.cost_method === 'release' && cellKey(c) && list(c.cost_sources).length).forEach(c => {
+      const sources = list(c.cost_sources);
+      const sourceKeys = sources.map(s => s.bill_id && (s.line_id ? s.bill_id + ':' + s.line_id
+        : JSON.stringify([s.bill_id, s.description, s.qty, s.unit, s.pounds, s.cost, s.commission])));
+      const key = String(c.group_id || '') + ':' + sourceKeys.slice().sort().join('|');
+      if (!pools.has(key)) pools.set(key, { key, sources, sourceKeys, cells: [], valid: !!c.group_id && sourceKeys.every(Boolean) && new Set(sourceKeys).size === sources.length });
+      const pool = pools.get(key);
+      if (!pool.cells.some(old => cellKey(old) === cellKey(c))) pool.cells.push(c);
+      sourceKeys.forEach(k => {
+        if (!sourceOwners.has(k)) sourceOwners.set(k, new Set());
+        sourceOwners.get(k).add(key);
+      });
+    });
+    pools.forEach(pool => {
+      const rows = pool.cells.slice().sort((a, b) => cellKey(a).localeCompare(cellKey(b)));
+      const weights = rows.map(c => number(c.pounds));
+      const purchaseWeights = pool.sources.map(s => number(s.pounds));
+      const valid = pool.valid && pool.sourceKeys.every(k => sourceOwners.get(k).size === 1)
+        && rows.every(c => c.keep_unit !== true) && weights.every(w => w > 0) && purchaseWeights.every(w => w > 0)
+        && pool.sources.every(s => minor(s.cost) !== null && minor(s.cost) >= 0 && minor(s.commission) !== null && minor(s.commission) >= 0);
+      if (!valid) {
+        rows.forEach(c => { supplierCoverage.set(cellKey(c), { base_cost: { cents: null, actual: null, estimate: null }, commission: { cents: null, actual: null, estimate: null } });
+          warn('supplier_coverage_unresolved', 'Supplier pool has ambiguous shared identities, missing quantity/cost, or incompatible units; no quantity conversion is inferred.', c.invoice_id, day(c.invoice_date)); });
+        return;
+      }
+      const sold = weights.reduce((a, b) => a + b, 0), bought = purchaseWeights.reduce((a, b) => a + b, 0);
+      const coveredFraction = Math.min(1, bought / sold);
+      const keys = rows.map(cellKey);
+      ['base_cost', 'commission'].forEach(component => {
+        const sourceField = component === 'base_cost' ? 'cost' : 'commission';
+        const purchase = pool.sources.reduce((a, s) => a + minor(s[sourceField]), 0);
+        const used = Math.round(purchase * Math.min(1, sold / bought));
+        const actual = apportion(used, weights, keys);
+        rows.forEach((c, i) => {
+          const fallback = estimates.get(cellKey(c));
+          const original = fallback?.cost_method === 'manual' ? minor(fallback[component]) : null;
+          const remaining = coveredFraction === 1 ? 0 : original === null ? null : Math.round(original * (1 - coveredFraction));
+          if (!supplierCoverage.has(cellKey(c))) supplierCoverage.set(cellKey(c), {});
+          supplierCoverage.get(cellKey(c))[component] = { cents: remaining === null ? null : actual[i] + remaining,
+            actual: actual[i], estimate: remaining, variance: original === null ? null : actual[i] - Math.round(original * coveredFraction),
+            covered_quantity: weights[i] * coveredFraction, estimated_quantity: weights[i] * (1 - coveredFraction), unit: 'lb',
+            unsold_source_cost_cents: purchase - used };
+          if (remaining === null) warn('supplier_remainder_missing', 'Confirmed supplier quantity covers only part of sales and the remaining manual estimate is unavailable.', c.invoice_id, day(c.invoice_date));
+        });
+      });
+    });
+  }
+
+  function row(base, extra = {}) {
+    return { id: base.id, sourceId: base.sourceId || base.id, sourceType: base.sourceType,
+      date: base.date || null, month: base.date ? base.date.slice(0, 7) : null,
+      currency: base.currency || 'USD', company: base.company || 'KTC', category: base.category || 'uncategorized',
+      label: base.label || base.category || 'Uncategorized', cents: base.cents ?? null,
+      signed_cents: base.signed_cents ?? null, included: base.included !== false,
+      status: base.status || 'reported', reason: base.reason || null, ...extra };
+  }
+  const seenCells = new Map();
+  cells.forEach((cell, index) => {
+    const date = day(cell.invoice_date);
+    if (date && !inRange(date)) return;
+    const identity = cellKey(cell) || 'source-index:' + index;
+    if (seenCells.has(identity)) {
+      warn('duplicate_invoice_cell', 'Repeated invoice-line identity was not counted again.', identity, date);
+      return;
+    }
+    seenCells.set(identity, cell);
+    const currency = currencyOf(cell);
+    let reason = !date ? 'Invoice date missing' : currency !== settings.currency ? 'Different native currency' : null;
+    if (/^(draft|proforma|void|voided|deleted|cancelled)$/i.test(cell.invoice_status || cell.record_status || '')) reason = 'Draft, proforma or void invoice';
+    if (cell.advance_only === true || cell.recognition_exception === true) reason = 'Revenue recognition requires review';
+    const included = !reason;
+    if (reason) warn('invoice_excluded', reason, cell.invoice_id || identity, date);
+    const base = { sourceId: cell.invoice_id || identity, sourceType: 'invoice_line', date, currency, included, reason };
+    const detail = { invoice_id: cell.invoice_id || null, ref: cell.invoice || null, who: cell.customer || null,
+      release: cell.release_raw || cell.release || null, line_id: cell.line_id || null };
+    const revenue = [cell.goods_revenue, cell.transport_revenue].map(v => revenueHidden ? null : minor(v));
+    ['goods_revenue', 'transport_revenue'].forEach((category, i) => pRows.push(row({ ...base, id: identity + ':' + category, category,
+      cents: revenue[i], signed_cents: revenue[i], status: revenue[i] === null ? 'missing' : 'reported' }, detail)));
+    const costFields = ['base_cost', 'commission', 'inbound_allowance', 'brokerage', 'bonded'];
+    const combined = minor(cell.shipping_combined_share);
+    const costs = [];
+    const costRecords = [];
+    if (!marginHidden) {
+      costFields.concat(['trucking_cost', 'freight_cost', 'shipping_other', 'shipping_combined_share']).forEach(category => {
+        const coverage = coveredCost(cell, category, currency, cell.invoice_id || identity, date) || supplierCoverage.get(cellKey(cell))?.[category];
+        let amount = coverage ? coverage.cents : minor(cell[category]);
+        if (!coverage && amount === null && cell.outbound_cost === 0 && (category === 'trucking_cost' && cell.trucking_kind === 'own_transport'
+          || category === 'freight_cost' && cell.freight_kind === 'own_transport')) amount = 0;
+        if (!coverage && amount === null && (category === 'shipping_other' || category === 'shipping_combined_share')) return;
+        // A supplied combined share replaces absent components, not known components.
+        if (!coverage && amount === null && combined !== null && ['trucking_cost', 'freight_cost'].includes(category)) return;
+        const kind = category === 'base_cost' || category === 'commission' ? cell.cost_method
+          : category === 'trucking_cost' ? cell.trucking_kind : category === 'freight_cost' ? cell.freight_kind : null;
+        const estimate = coverage ? coverage.estimate > 0 : amount !== null && amount !== 0 && (category === 'inbound_allowance' || category === 'shipping_combined_share'
+          || /manual|estimate|assumed/.test(kind || '') || ['base_cost', 'commission'].includes(category) && kind !== 'release'
+          || category === 'bonded' && /standard|allowance/i.test(cell.bonded_from || ''));
+        const r = row({ ...base, id: identity + ':' + category, category, cents: amount, signed_cents: amount === null ? null : -amount,
+          status: amount === null ? 'missing' : estimate ? 'estimate' : coverage ? 'confirmed_allocation' : reviewedCostsOnly ? 'reported' : 'unverified_cost' },
+        { ...detail, estimated_cents: coverage ? coverage.estimate : estimate ? amount : 0,
+          confirmed_cents: coverage ? coverage.actual : null, variance_cents: coverage ? coverage.variance : null,
+          covered_quantity: coverage?.covered_quantity ?? null, estimated_quantity: coverage?.estimated_quantity ?? null, cost_unit: coverage?.unit || null,
+          costing_basis: category === 'base_cost' || category === 'commission' ? kind || 'source_cost' : kind || category });
+        pRows.push(r); costRecords.push(r); costs.push(amount);
+        if (included && amount === null) warn('missing_shipment_cost', 'A required shipment cost is unknown, not zero: ' + category + '.', cell.invoice_id || identity, date);
+      });
+    }
+    if (included) {
+      const totalRevenue = addKnown(revenue);
+      const totalCost = marginHidden ? null : addKnown(costs);
+      const suppliedProfitKnown = minor(cell.goods_profit) !== null && minor(cell.transport_profit) !== null;
+      sales.push({ month: date.slice(0, 7), revenue: totalRevenue, knownRevenue: revenue.reduce((a, b) => a + (b ?? 0), 0),
+        cost: totalCost, knownCost: sum(costRecords, 'cents'),
+        profit: !marginHidden && suppliedProfitKnown && totalRevenue !== null && totalCost !== null ? totalRevenue - totalCost : null,
+        estimated: sum(costRecords, 'estimated_cents'), confirmed: sum(costRecords, 'confirmed_cents'), missing: costs.filter(v => v === null).length });
+    }
+  });
+
+  const seenBank = new Map(), seenBills = new Map(), seenNt = new Map(), wires = new Map(), splits = new Map();
+  const expenseCategories = new Map(), paymentLinks = new Map(), linkSources = new Set();
+  const ntBillIds = new Set();
+  const comparisons = [];
+  const ntCashSources = new Map();
+  periods.forEach(period => {
+    const stats = period.stats || {};
+    const from = day(period.from || stats.from), to = day(period.to || stats.to);
+    const restricted = stats.rows_visible === false || stats.totals_masked === true || stats.revenue_restricted === true || !!stats.spending_restricted;
+    const failed = stats.ok === false || !!stats.error;
+    const comparison = stats.paid_comparison || stats.comparePaid || stats.paidComparison;
+    const comparisonVisible = !restricted && !failed && comparison && !comparison.unavailable && comparison.rows_visible !== false;
+    sourcePeriods.push({ from, to, bankAvailable: !restricted && !failed && Array.isArray(stats.raw_bank_transactions),
+      billsAvailable: !restricted && !failed && Array.isArray(stats.raw_bills),
+      nexttradeAvailable: !restricted && !failed && (Array.isArray(stats.nexttrade_expense_sources) || !!comparisonVisible && Array.isArray(comparison.nextrade_charges?.rows)) && !stats.internal_expenses_error,
+      nexttradeCashAvailable: !restricted && !failed && Array.isArray(stats.nexttrade_expense_sources) && !stats.internal_expenses_error, restricted, failed });
+    if (restricted || failed) { warn(restricted ? 'period_restricted' : 'period_unavailable', restricted ? 'Financial detail is restricted; totals are not reconstructed.' : 'Financial sources failed to load.', null, from); return; }
+    if (stats.internal_expenses_error) warn('nexttrade_source_error', String(stats.internal_expenses_error), null, from);
+    list(stats.expense_categories).forEach(c => { if (c.key) expenseCategories.set(c.key, c); });
+    list(stats.bill_payment_links).filter(p => !p.voided).forEach(p => {
+      if (p.bank_transaction_id && p.bill_id) paymentLinks.set(p.id || JSON.stringify([p.bank_transaction_id, p.bill_id, p.amount]), p);
+    });
+    list(stats.nexttrade_bill_ids).forEach(id => ntBillIds.add(id));
+    list(stats.nexttrade_expense_sources).forEach((r, index) => {
+      if (r.bill_id) ntBillIds.add(r.bill_id);
+      const key = (r.id || r.source_transaction_id || 'unidentified:' + index) + ':' + (r.split_category || '');
+      if (!seenNt.has(key)) seenNt.set(key, r);
+      if (!ntCashSources.has(key)) ntCashSources.set(key, r);
+    });
+    if (comparisonVisible) {
+      comparisons.push(comparison);
+      list(comparison.nextrade_charges?.rows).forEach(r => { if (r.bill_id) ntBillIds.add(r.bill_id); });
+    }
+    const accounts = new Map(list(stats.accounts).map(a => [a.plaid_account_id || a.id, a]));
+    const raw = Array.isArray(stats.raw_bank_transactions);
+    const bankRows = raw ? stats.raw_bank_transactions : comparisonVisible ? list(comparison.ktc_transactions?.rows) : [];
+    if (!raw) warn('posted_bank_source_unavailable', 'Settled bank posting dates are unavailable; legacy activity is shown only as an observed subtotal.', null, from);
+    bankRows.forEach((bank, index) => {
+      const id = bank.id || 'unidentified:' + (from || '') + ':' + index;
+      if (Array.isArray(stats.bill_payment_links)) linkSources.add(id);
+      const posted = day(bank.posted_date);
+      const date = posted || day(bank.date);
+      if (date && !inRange(date)) return;
+      const account = accounts.get(bank.account_id) || {};
+      const card = bank.is_credit_card === true || bank.credit_card === true || bank.account_subtype === 'credit card' || account.type === 'credit';
+      const signed = raw ? (minor(bank.amount_abs) === null || !['in', 'out'].includes(bank.direction) ? null : minor(bank.amount_abs) * (bank.direction === 'in' ? 1 : -1)) : integer(bank.cents);
+      const currency = currencyOf(bank, raw ? 'UNKNOWN' : 'USD');
+      const duplicate = bank.review_status === 'duplicate' || !!bank.duplicate_of || !!bank.duplicate_of_id;
+      const category = bankCategory(bank);
+      const reason = duplicate ? 'Duplicate source record' : bank.pending === true ? 'Pending, not settled' : !date ? 'Posting date missing'
+        : currency !== settings.currency ? 'Different native currency' : signed === null ? 'Amount or direction missing' : !bank.id ? 'Stable source identity missing' : null;
+      const r = row({ id: 'bank:' + id, sourceId: id, sourceType: 'bank_transaction', date, currency, category,
+        cents: signed === null ? null : Math.abs(signed), signed_cents: signed,
+        included: !reason && !card, reason, status: duplicate ? 'duplicate' : bank.pending ? 'pending' : posted ? 'posted' : 'date_unverified' },
+      { account_id: bank.account_id || null, account_label: bank.account_label || account.name || null, who: bank.merchant_name || bank.name || bank.who || null,
+        invoice_id: bank.matched_invoice_id || null, transaction_date: day(bank.date), posted_date: posted,
+        credit_card: card, pending: bank.pending === true, transfer_group_id: bank.transfer_group_id || null,
+        third_party_payer: bank.third_party_payer || null, movement_type: bank.transfer_group_id || category === 'transfer' ? 'transfer' : category,
+        original_category: bank.wave_category_name || bank.wave_account_name || null,
+        hub_category: bank.hub_category || null, classification: bank.classification || null,
+        company_category: bank.company_category || null, category_verified: bank.category_verified === true,
+        activity_included: !reason, posting_verified: !!posted && raw });
+      if (seenBank.has(id)) {
+        const old = seenBank.get(id);
+        if (old.signed_cents !== r.signed_cents || old.date !== r.date || old.currency !== r.currency || old.account_id !== r.account_id) {
+          old.included = false; old.activity_included = false; old.status = 'conflict'; old.reason = 'Conflicting copies of the same source';
+          warn('bank_identity_conflict', old.reason, id, date);
+        }
+        return;
+      }
+      seenBank.set(id, r);
+      (card ? cardRows : cashRows).push(r);
+      if (card && r.activity_included) warn('card_expense_link_unverified', 'Card activity is separate from bank cash. Expense recognition requires its bill/service-date evidence.', id, date);
+      if (!posted && !bank.pending && !duplicate) warn('posting_date_missing', 'Transaction date is visible, but its settled posting date is not verified.', id, date);
+      if (signed === null || !bank.id) warn('bank_amount_unavailable', 'Bank amount, direction or stable identity is missing.', id, date);
+      if (category === 'uncategorized' && r.activity_included) warn('uncategorized_movement', 'Cash movement is visible; its income/expense purpose is unresolved.', id, date);
+    });
+    list(stats.spending?.party_funds).forEach(party => {
+      list(party.duplicate_bank_lines).forEach(d => {
+        const r = seenBank.get(d.id);
+        if (r) { r.included = false; r.activity_included = false; r.status = 'duplicate'; r.reason = 'Duplicate funding bank line'; }
+      });
+      list(party.transfers).forEach(transfer => {
+        if (!transfer.id) return;
+        const old = wires.get(transfer.id);
+        // The latest period projection supplies the most recent allocation explanation.
+        if (!old || String(period.to || '') >= old.boundary) wires.set(transfer.id, { transfer, party: party.party, boundary: String(period.to || '') });
+      });
+    });
+    list(stats.bank_splits).forEach(split => {
+      if (split.id && split.bank_transaction_id && !splits.has(split.id)) splits.set(split.id, split);
+    });
+    const rawBills = Array.isArray(stats.raw_bills);
+    const billed = rawBills ? stats.raw_bills : comparisonVisible ? list(comparison.billed?.rows) : [];
+    billed.forEach((bill, index) => {
+      if (bill.source_company === 'NextTrade' || bill.nextrade_transaction_id) return;
+      const id = bill.bill_id || bill.id;
+      const key = rawBills ? id : bill.id || id;
+      if (key && seenBills.has(key)) return;
+      seenBills.set(key || 'unknown:' + index, { bill, raw: rawBills });
+    });
+  });
+
+  // Collect NextTrade identities before bills, so a reimbursement cannot create an expense.
+  comparisons.forEach(comparison => list(comparison.nextrade_charges?.rows).forEach((charge, index) => {
+    const key = (charge.id || charge.source_transaction_id || 'unidentified:' + index) + ':' + (charge.split_category || '');
+    if (!seenNt.has(key)) seenNt.set(key, charge);
+  }));
+  function expense(bill, raw, key, nexttrade = false) {
+    const billDate = day(nexttrade ? bill.date : bill.bill_date || (raw ? null : bill.date));
+    const date = day(bill.service_date || bill.expense_date) || billDate;
+    if (date && !inRange(date)) return;
+    let amount = raw ? minor(bill.total_amount) : integer(bill.included_cents ?? bill.cents);
+    if (amount !== null && /^credit/i.test(bill.bill_type || '')) amount = -Math.abs(amount);
+    const currency = currencyOf(bill, raw ? 'UNKNOWN' : 'USD');
+    const category = bill.category || 'uncategorized';
+    const id = bill.bill_id || bill.id || key;
+    const isShipment = !!bill.release_number || !!bill.release || shipmentCategory(category);
+    let reason = !date ? 'Expense/service date missing' : currency !== settings.currency ? 'Different native currency'
+      : bill.record_status && bill.record_status !== 'active' ? 'Inactive bill' : bill.disputed ? 'Disputed bill'
+      : bill.ktc_pnl_excluded ? 'Excluded by source reporting decision' : nonExpense(bill) ? 'Not an operating expense'
+      : nexttrade && (!billDate || billDate < '2026-06-01') ? 'Before proposed June 1 expense cutoff'
+      : !nexttrade && ntBillIds.has(id) ? 'NextTrade underlying expense; bill/reimbursement is a bridge'
+      : isShipment ? 'Shipment overlap allocation is not verified'
+      : !overheadCategory(category) ? 'Operating expense classification requires review'
+      : amount === null ? 'Expense amount missing'
+      : nexttrade && integer(bill.included_cents) !== null && integer(bill.cents) !== null && Math.abs(amount) > Math.abs(integer(bill.cents)) ? 'Included portion requires review: exceeds source amount'
+      : raw && bill.validation_status !== 'validated' ? 'Bill review pending'
+      : nexttrade ? !settings.includeNexttrade ? 'NextTrade option off' : null : !settings.includeKtc ? 'KTC expense option off' : null;
+    const r = row({ id: (nexttrade ? 'nexttrade:' : 'bill:') + key, sourceId: bill.source_transaction_id || id, sourceType: nexttrade ? 'nexttrade_expense' : 'vendor_bill',
+      date, currency, company: nexttrade ? 'NextTrade' : 'KTC', category, label: bill.label || category,
+      cents: amount, signed_cents: amount === null ? null : -amount, included: !reason, reason,
+      status: reason ? 'excluded' : raw ? 'reviewed_bill' : 'reported_bill' },
+    { bill_id: bill.bill_id || (raw ? bill.id : null) || null, ref: bill.bill_number || bill.ref || null, who: bill.vendor_name || bill.who || null,
+      date_basis: day(bill.service_date || bill.expense_date) ? 'service_date' : 'bill_date_fallback',
+      source_date: billDate, legal_owner: nexttrade ? 'NextTrade' : 'KTC', payer: bill.payer || null });
+    pRows.push(r);
+    if (isShipment && !ntBillIds.has(id)) warn('shipment_overlap_unresolved', 'Bill is visible but not added: no allocated amount proves how it overlaps shipment costs.', id, date);
+    if (r.included && r.date_basis === 'bill_date_fallback') warn('bill_date_fallback', 'Expense uses its bill/original expense date because no service date was supplied.', id, date);
+    if (r.included && !raw) warn('bill_review_unavailable', 'The source projection does not expose bill review status.', id, date);
+    if (reason && !/option off|Different native currency|Inactive bill|Before proposed|bridge/.test(reason)) warn('expense_unresolved', reason, id, date);
+  }
+  seenBills.forEach(({ bill, raw }, key) => expense(bill, raw, key));
+  seenNt.forEach((charge, key) => expense(charge, false, key, true));
+  const paidByBank = new Map();
+  paymentLinks.forEach(link => {
+    const amount = minor(link.amount);
+    const existing = paidByBank.get(link.bank_transaction_id) || { cents: 0, valid: true, bills: new Set() };
+    if (amount === null || amount < 0) existing.valid = false;
+    else existing.cents += amount;
+    existing.bills.add(link.bill_id);
+    paidByBank.set(link.bank_transaction_id, existing);
+  });
+  seenBank.forEach(bank => {
+    if (!bank.activity_included || bank.signed_cents === null || bank.signed_cents >= 0 || bank.currency !== settings.currency) return;
+    const date = bank.transaction_date;
+    if (date && !inRange(date)) return;
+    const linked = paidByBank.get(bank.sourceId);
+    if (linked && (!linked.valid || linked.cents > bank.cents)) {
+      warn('bank_bill_link_conflict', 'Bill-payment portions exceed the bank/card amount or are invalid; no extra expense is inferred.', bank.sourceId, date); return;
+    }
+    const remaining = bank.cents - (linked?.cents || 0);
+    if (!remaining) return;
+    const category = expenseCategories.get(bank.category) || [...expenseCategories.values()].find(c => c.label === bank.category) || {};
+    const key = category.key || bank.category;
+    if (bank.transfer_group_id || wires.has(bank.sourceId) || bank.third_party_payer || nonExpense({ ...category, category: key })
+      || /card.*(repay|payment)|credit_card_payment|funding|advance/i.test(key)) return;
+    const isShipment = category.in_profit === true || category.kind === 'cogs' || shipmentCategory(key);
+    const reason = !date ? 'Transaction-date expense fallback missing'
+      : !linkSources.has(bank.sourceId) ? 'Bill-payment link evidence missing'
+      : isShipment ? 'Shipment overlap allocation is not verified'
+      : !(overheadCategory(key) || ['expense', 'other_expense'].includes(category.kind)) ? 'Expense category requires review'
+      : !settings.includeKtc ? 'KTC expense option off' : null;
+    pRows.push(row({ id: 'bank-expense:' + bank.sourceId, sourceId: bank.sourceId, sourceType: 'bank_expense', date, currency: bank.currency,
+      category: key, label: category.label || key, cents: remaining, signed_cents: -remaining,
+      included: !reason, reason, status: reason ? 'unresolved' : 'provisional_expense' },
+    { account_id: bank.account_id, who: bank.who, credit_card: bank.credit_card, bank_id: bank.sourceId,
+      date_basis: 'transaction_date_expense_fallback', linked_bill_cents: linked?.cents || 0 }));
+    if (!reason) warn('transaction_date_expense_fallback', 'Unlinked bank/card overhead uses the original transaction date; service-period evidence is unavailable.', bank.sourceId, date);
+    else if (reason !== 'KTC expense option off') warn('bank_expense_unresolved', reason, bank.sourceId, date);
+  });
+  if (settings.includeNexttrade && !sourcePeriods.every(p => p.nexttradeCashAvailable)) warn('nexttrade_cash_unavailable', 'NextTrade expense projections do not establish settled bank dates or reimbursement cash legs.');
+  if (settings.includeNexttrade || settings.includeNexttradeSales) warn('nexttrade_overlay_scope', 'NextTrade is a selected eligible-activity overlay, not its full bank cash history or official books.');
+  if (settings.includeNexttradeSales) warn('nexttrade_sales_unavailable', 'Managed receipts are not earned invoice sales; NextTrade sales recognition and scope are unavailable.');
+
+  const selectedNtBills = new Map();
+  ntCashSources.forEach((source, key) => {
+    const originalDate = day(source.date), date = day(source.posted_date) || originalDate;
+    const amount = integer(source.cents), currency = currencyOf(source);
+    const eligible = originalDate && originalDate >= '2026-06-01' && !source.ktc_pnl_excluded && source.review_status !== 'duplicate' && source.pending !== true
+      && amount !== null && amount >= 0 && currency === settings.currency && source.direction === 'out';
+    if (eligible && source.bill_id) selectedNtBills.set(source.bill_id, (selectedNtBills.get(source.bill_id) || 0) + amount);
+    if (!inRange(date)) return;
+    const card = source.credit_card === true;
+    const reason = !settings.includeNexttrade ? 'NextTrade expense option off' : !eligible ? 'Ineligible, excluded, pending or duplicate expense' : card ? 'Card activity is not bank cash' : null;
+    const r = row({ id: 'nexttrade-cash:' + key, sourceId: source.source_transaction_id || source.id || key, sourceType: 'nexttrade_expense_payment', date,
+      currency, company: 'NextTrade', category: source.category, label: source.label,
+      cents: amount, signed_cents: amount === null ? null : -amount, included: !reason, reason,
+      status: source.pending ? 'pending' : source.review_status === 'duplicate' ? 'duplicate' : day(source.posted_date) ? 'posted' : 'date_unverified' },
+    { bill_id: source.bill_id || null, account_id: source.account_id || null, posted_date: day(source.posted_date), transaction_date: originalDate,
+      posting_verified: !!day(source.posted_date), credit_card: card, activity_included: eligible && settings.includeNexttrade, who: source.who || null });
+    r.financial_unknown = settings.includeNexttrade && currency === settings.currency && (amount === null || source.payroll_restricted === true);
+    (card ? cardRows : cashRows).push(r);
+    if (r.included && !r.posting_verified) warn('nexttrade_posting_missing', 'Eligible NextTrade expense has no verified bank posting date.', r.sourceId, date);
+  });
+
+  wires.forEach(({ transfer, party }) => {
+    const parent = seenBank.get(transfer.id);
+    if (!parent || parent.status === 'duplicate' || parent.signed_cents === null || parent.signed_cents >= 0 || !inRange(parent.date)) return;
+    const sent = Math.abs(parent.signed_cents);
+    const details = [], identities = new Set();
+    let allocated = 0, fees = 0, refunded = 0, invalid = false;
+    list(transfer.lifetime_rows || transfer.as_of_rows).forEach((allocation, index) => {
+      const id = allocation.payment_id || allocation.id || null;
+      if (id && identities.has(id)) return;
+      if (id) identities.add(id);
+      const amount = minor(allocation.portion);
+      const billTotal = minor(allocation.bill_total);
+      if (amount === null || amount < 0 || billTotal !== null && amount > billTotal || currencyOf(allocation, parent.currency) !== parent.currency) { invalid = true; return; }
+      allocated += amount;
+      details.push(row({ id: transfer.id + ':allocation:' + (id || index), sourceId: id || allocation.bill_id || transfer.id,
+        sourceType: 'wire_allocation', date: parent.date, currency: parent.currency, category: allocation.source_bill?.category || 'uncategorized',
+        cents: amount, signed_cents: -amount, included: false, reason: 'Explains parent wire; not another bank withdrawal', status: 'allocation' },
+      { bill_id: allocation.bill_id || null, who: allocation.vendor || null, ref: allocation.bill_number || null,
+        paid_date: day(allocation.paid_date), allocation_date: day(allocation.allocation_date), transfer_id: transfer.id }));
+    });
+    list(transfer.lifetime_fee_rows || transfer.as_of_fee_rows).forEach((fee, index) => {
+      if (fee.id && identities.has('fee:' + fee.id)) return;
+      if (fee.id) identities.add('fee:' + fee.id);
+      const amount = minor(fee.amount);
+      if (amount === null || amount < 0) { invalid = true; return; }
+      fees += amount;
+      details.push(row({ id: transfer.id + ':fee:' + (fee.id || index), sourceId: fee.id || transfer.id, sourceType: 'wire_fee', date: parent.date,
+        currency: parent.currency, category: 'professional_fees', cents: amount, signed_cents: -amount, included: false,
+        reason: 'Explicit fee explains parent wire', status: 'recorded_fee' }));
+    });
+    const refundRows = transfer.lifetime_refund_rows || transfer.as_of_refund_rows;
+    list(refundRows).forEach((refund, index) => {
+      if (refund.id && identities.has('refund:' + refund.id)) return;
+      if (refund.id) identities.add('refund:' + refund.id);
+      const amount = minor(refund.amount);
+      if (amount === null || amount < 0) { invalid = true; return; }
+      refunded += amount;
+      details.push(row({ id: transfer.id + ':refund:' + (refund.id || index), sourceId: refund.id || transfer.id, sourceType: 'wire_refund_explanation',
+        date: parent.date, currency: parent.currency, category: 'funding_returned', cents: amount, signed_cents: -amount,
+        included: false, status: 'reported_refund', reason: 'Returned portion of parent funding; actual bank refund is counted separately as cash in' },
+      { bank_id: refund.incoming_line || null, refund_date: day(refund.date) }));
+    });
+    if (!Array.isArray(refundRows)) {
+      refunded = minor(transfer.current?.refunds ?? transfer.as_of?.refunds) ?? 0;
+      if (refunded < 0) invalid = true;
+      if (refunded > 0) details.push(row({ id: transfer.id + ':refund-summary', sourceId: transfer.id, sourceType: 'wire_refund_explanation',
+        date: parent.date, currency: parent.currency, category: 'funding_returned', cents: refunded, signed_cents: -refunded,
+        included: false, reason: 'Reported returned funding; refund detail unavailable', status: 'reported_refund' }));
+    }
+    if (allocated + fees + refunded > sent) invalid = true;
+    const remainder = invalid ? null : sent - allocated - fees - refunded;
+    if (invalid) warn('wire_overallocated', 'Wire allocations conflict with the available amount or bill/currency; no negative hidden remainder is created.', transfer.id, parent.date);
+    if (remainder) warn('rtm_unresolved', 'Wire remainder remains uncategorized; no fee or extra shipment cost is inferred.', transfer.id, parent.date);
+    details.push(row({ id: transfer.id + ':unresolved', sourceId: transfer.id, sourceType: 'wire_remainder', date: parent.date, currency: parent.currency,
+      category: 'uncategorized_rtm', label: /rtm/i.test(party || '') ? 'Uncategorized RTM amount' : 'Uncategorized funding amount',
+      cents: remainder, signed_cents: remainder === null ? null : -remainder, included: false, status: 'unresolved', reason: 'Already included in parent bank withdrawal' }));
+    wireGroups.push({ id: transfer.id, date: parent.date, party: party || parent.third_party_payer, currency: parent.currency,
+      sent_cents: sent, allocated_cents: allocated, fee_cents: fees, refunded_cents: refunded, uncategorized_cents: remainder,
+      rows: details, counted: false, valid: !invalid });
+  });
+
+  // A comparison supplies receipts and matched remittances, never inferred invoice revenue.
+  const managed = new Map(), remittances = new Map();
+  comparisons.forEach(c => {
+    list(c.managed_sales_receipts?.rows).forEach(r => { if (r.id) managed.set(r.id, r); });
+    list(c.managed_sales_remittances?.rows).forEach(r => { if (r.id) remittances.set(r.id, integer(r.cents)); });
+  });
+  managed.forEach((receipt, id) => {
+    const date = day(receipt.posted_date || receipt.date);
+    if (!inRange(date)) return;
+    const amount = integer(receipt.cents);
+    cashRows.push(row({ id: 'nexttrade-receipt:' + id, sourceId: id, sourceType: 'nexttrade_receipt', date, currency: currencyOf(receipt), company: 'NextTrade',
+      category: 'nexttrade_managed_receipts', cents: amount === null ? null : Math.abs(amount), signed_cents: amount,
+      included: settings.includeNexttradeSales && currencyOf(receipt) === settings.currency && amount !== null,
+      status: day(receipt.posted_date) ? 'posted' : 'date_unverified', reason: 'Managed receipt, not invoice revenue' },
+    { who: receipt.who || null, posting_verified: !!day(receipt.posted_date) }));
+  });
+  remittances.forEach((amount, id) => {
+    const bank = seenBank.get(id);
+    if (bank && bank.included && amount !== null && amount >= 0 && amount <= bank.signed_cents) bank.internal_remittance_cents = amount;
+    else warn('remittance_link_unresolved', 'Managed remittance could not be reconciled to the visible bank receipt.', id);
+  });
+  const reimbursementSeen = new Set(), reimbursementUsed = new Map();
+  comparisons.forEach(c => list(c.nextrade_reimbursements?.rows).forEach(reimbursement => {
+    const bankId = reimbursement.bank_id || reimbursement.transfer_id;
+    const id = reimbursement.id;
+    const bank = seenBank.get(bankId);
+    const selected = selectedNtBills.get(reimbursement.bill_id);
+    const amount = integer(reimbursement.cents);
+    if (!selected || !bank || !bank.included || !settings.includeNexttrade || !settings.includeKtc) return;
+    if (!id || amount === null || amount < 0 || bank.signed_cents >= 0) {
+      warn('reimbursement_link_unresolved', 'Reimbursement needs a stable allocation identity and a matching bank withdrawal.', bankId); return;
+    }
+    if (reimbursementSeen.has(id)) return;
+    reimbursementSeen.add(id);
+    const remaining = selected - (reimbursementUsed.get(reimbursement.bill_id) || 0);
+    const portion = Math.min(amount, remaining);
+    if ((bank.internal_reimbursement_cents || 0) + portion > -bank.signed_cents) {
+      warn('reimbursement_overallocated', 'Linked reimbursements exceed the bank withdrawal.', bankId, bank.date); return;
+    }
+    reimbursementUsed.set(reimbursement.bill_id, (reimbursementUsed.get(reimbursement.bill_id) || 0) + portion);
+    bank.internal_reimbursement_cents = (bank.internal_reimbursement_cents || 0) + portion;
+  }));
+  const transfers = new Map();
+  cashRows.filter(r => r.included && r.transfer_group_id).forEach(r => {
+    const key = r.currency + ':' + r.transfer_group_id;
+    if (!transfers.has(key)) transfers.set(key, []);
+    transfers.get(key).push(r);
+  });
+  transfers.forEach(rows => {
+    if (sum(rows, 'signed_cents') !== 0) rows.forEach(r => {
+      r.movement_type = 'transfer_boundary_unresolved';
+      warn('transfer_boundary', 'Transfer does not net to zero within these selected accounts and dates; the other leg is outside scope or missing.', r.sourceId, r.date);
+    });
+  });
+
+  function financialTotals(month = null) {
+    const subset = sales.filter(r => !month || r.month === month);
+    const relevant = pRows.filter(r => r.included && (!month || r.month === month));
+    const overhead = relevant.filter(r => ['vendor_bill', 'bank_expense'].includes(r.sourceType));
+    const nt = relevant.filter(r => r.sourceType === 'nexttrade_expense');
+    const available = !salesUnavailable && settings.currency === 'USD' && !warnings.some(w => w.code === 'invalid_period');
+    const revenue = available && !revenueHidden ? addKnown(subset.map(r => r.revenue)) : null;
+    const cost = available && !marginHidden ? addKnown(subset.map(r => r.cost)) : null;
+    const profit = available && !marginHidden && !profitability.bills_note ? addKnown(subset.map(r => r.profit)) : null;
+    const knownProfit = available && !marginHidden ? sum(subset, 'profit') : null;
+    const knownOverhead = sum(overhead, 'cents');
+    const knownNt = sum(nt, 'cents');
+    const periodsHere = sourcePeriods.filter(p => !month || (!p.from || p.from.slice(0, 7) <= month) && (!p.to || p.to.slice(0, 7) >= month));
+    const unresolved = pRows.filter(r => (!month || r.month === month) && r.currency === settings.currency && r.reason && /requires review|pending|missing|Disputed/.test(r.reason));
+    const overheadTotal = !settings.includeKtc ? 0 : periodsHere.length && periodsHere.every(p => p.billsAvailable) && !unresolved.some(r => ['vendor_bill', 'bank_expense'].includes(r.sourceType)) ? knownOverhead : null;
+    const ntTotal = !settings.includeNexttrade ? 0 : periodsHere.length && periodsHere.every(p => p.nexttradeAvailable) && !unresolved.some(r => r.sourceType === 'nexttrade_expense') ? knownNt : null;
+    const ntSales = settings.includeNexttradeSales ? null : 0;
+    return { revenue_cents: revenue, known_revenue_cents: revenueHidden || !available ? null : sum(subset, 'knownRevenue'),
+      shipment_cost_cents: cost, known_shipment_cost_cents: marginHidden || !available ? null : sum(subset, 'knownCost'),
+      shipment_profit_cents: profit, known_shipment_profit_cents: knownProfit,
+      operating_expenses_cents: overheadTotal, known_operating_expenses_cents: knownOverhead,
+      nexttrade_expenses_cents: ntTotal, known_nexttrade_expenses_cents: knownNt,
+      nexttrade_sales_cents: ntSales,
+      operating_result_cents: profit === null || overheadTotal === null || ntTotal === null || ntSales === null ? null : profit - overheadTotal - ntTotal + ntSales,
+      known_operating_result_cents: knownProfit === null ? null : knownProfit - knownOverhead - knownNt,
+      estimated_cost_cents: marginHidden ? null : sum(subset, 'estimated'), confirmed_cost_cents: marginHidden ? null : sum(subset, 'confirmed'),
+      provisional: !reviewedCostsOnly || sum(subset, 'estimated') !== 0 || profitability.cost_coverage_verified !== true,
+      missing_cost_count: marginHidden ? null : sum(subset, 'missing') };
+  }
+  function cashTotals(month = null) {
+    const relevant = cashRows.filter(r => !month || r.month === month);
+    const bank = relevant.filter(r => r.company === 'KTC' && r.included);
+    const receipts = sum(bank.filter(r => r.signed_cents > 0), 'signed_cents');
+    const payments = Math.abs(sum(bank.filter(r => r.signed_cents < 0), 'signed_cents'));
+    const periodsHere = sourcePeriods.filter(p => !month || (!p.from || p.from.slice(0, 7) <= month) && (!p.to || p.to.slice(0, 7) >= month));
+    const bankAvailable = periodsHere.length > 0 && periodsHere.every(p => p.bankAvailable) && !warnings.some(w => w.code === 'invalid_period');
+    const verified = bankAvailable && bank.every(r => r.posting_verified) && !relevant.some(r => r.company === 'KTC' && (r.status === 'conflict' || !r.pending && r.status !== 'duplicate' && r.currency === settings.currency && (!r.date || r.signed_cents === null)));
+    const nt = relevant.filter(r => r.company === 'NextTrade' && r.included);
+    const ntReceipts = sum(nt.filter(r => r.sourceType === 'nexttrade_receipt'), 'signed_cents');
+    const ntPayments = Math.abs(sum(nt.filter(r => r.sourceType === 'nexttrade_expense_payment'), 'signed_cents'));
+    const elimination = settings.includeKtc && settings.includeNexttradeSales ? sum(bank, 'internal_remittance_cents') : 0;
+    const reimbursement = settings.includeKtc && settings.includeNexttrade ? sum(bank, 'internal_reimbursement_cents') : 0;
+    const ntExpensesVerified = !settings.includeNexttrade || periodsHere.length > 0 && periodsHere.every(p => p.nexttradeCashAvailable)
+      && !relevant.some(r => r.financial_unknown) && nt.filter(r => r.sourceType === 'nexttrade_expense_payment').every(r => r.posting_verified);
+    const ntReceiptsVerified = !settings.includeNexttradeSales || comparisons.length > 0 && comparisons.every(c => Array.isArray(c.managed_sales_receipts?.rows)) && nt.filter(r => r.sourceType === 'nexttrade_receipt').every(r => r.posting_verified);
+    const knownManagement = (settings.includeKtc ? receipts - payments : 0) + ntReceipts - ntPayments - elimination + reimbursement;
+    return { bank_receipts_cents: verified ? receipts : null, bank_payments_cents: verified ? payments : null, bank_net_cents: verified ? receipts - payments : null,
+      known_bank_receipts_cents: bankAvailable || bank.length ? receipts : null, known_bank_payments_cents: bankAvailable || bank.length ? payments : null,
+      known_bank_net_cents: bankAvailable || bank.length ? receipts - payments : null,
+      card_activity_cents: bankAvailable ? sum(cardRows.filter(r => r.activity_included && (!month || r.month === month)), 'signed_cents') : null,
+      nexttrade_receipts_cents: ntReceiptsVerified ? ntReceipts : null,
+      nexttrade_payments_cents: ntExpensesVerified ? ntPayments : null,
+      known_nexttrade_receipts_cents: ntReceipts, known_nexttrade_payments_cents: ntPayments,
+      internal_remittance_eliminated_cents: elimination, internal_reimbursement_eliminated_cents: reimbursement,
+      management_net_cents: (!settings.includeKtc || verified) && ntExpensesVerified && ntReceiptsVerified ? knownManagement : null,
+      known_management_net_cents: settings.includeKtc && !bankAvailable && !bank.length ? null : knownManagement,
+      opening_cash_cents: null, closing_cash_cents: null };
+  }
+  const splitGroups = [];
+  const splitByBank = new Map();
+  splits.forEach(split => {
+    if (!splitByBank.has(split.bank_transaction_id)) splitByBank.set(split.bank_transaction_id, []);
+    splitByBank.get(split.bank_transaction_id).push(split);
+  });
+  splitByBank.forEach((parts, id) => {
+    const parent = seenBank.get(id);
+    if (!parent || parent.cents === null || !parent.activity_included) return;
+    const valid = parts.every(p => minor(p.split_amount) !== null && minor(p.split_amount) >= 0)
+      && parts.reduce((n, p) => n + minor(p.split_amount), 0) <= parent.cents;
+    const children = parts.map(part => row({ id: 'split:' + part.id, sourceId: part.id, sourceType: 'bank_split', date: parent.date,
+      currency: parent.currency, category: bankCategory({ category: part.category, wave_account_name: part.wave_account_name }),
+      cents: minor(part.split_amount), signed_cents: minor(part.split_amount) === null ? null : minor(part.split_amount) * Math.sign(parent.signed_cents),
+      included: false, status: valid ? 'allocated' : 'conflict', reason: 'Explains parent bank line; not another cash movement' },
+    { bank_id: id, account_id: parent.account_id, who: parent.who, original_category: part.wave_account_name || null,
+      linked_type: part.linked_type || null, linked_id: part.linked_id || null }));
+    if (valid) {
+      const remaining = parent.cents - sum(children, 'cents');
+      if (remaining) children.push(row({ id: 'split:' + id + ':remainder', sourceId: id, sourceType: 'bank_split_remainder', date: parent.date,
+        currency: parent.currency, category: 'uncategorized', cents: remaining, signed_cents: remaining * Math.sign(parent.signed_cents),
+        included: false, status: 'unresolved', reason: 'Unallocated part of parent bank line' }));
+    } else warn('bank_split_conflict', 'Bank splits exceed the parent amount or contain invalid amounts; parent cash remains counted once.', id, parent.date);
+    splitGroups.push({ id, date: parent.date, currency: parent.currency, cents: parent.cents, valid, counted: false, rows: children });
+  });
+  const explanations = new Map(splitGroups.filter(g => g.valid).map(g => [g.id, g.rows]));
+  wireGroups.filter(g => g.valid).forEach(g => explanations.set(g.id, g.rows));
+  const categoryRows = cashRows.flatMap(parent => {
+    const explanation = parent.company === 'KTC' && parent.included && explanations.get(parent.sourceId);
+    return explanation ? explanation.map(r => ({ ...r, included: true, presentation_only: true })) : [parent];
+  });
+  const monthly = [];
+  if (settings.from && settings.to && settings.from <= settings.to) {
+    let date = settings.from.slice(0, 7) + '-01';
+    while (date <= settings.to && monthly.length < 1200) {
+      const month = date.slice(0, 7);
+      monthly.push({ month, profitability: financialTotals(month), cash: cashTotals(month) });
+      const next = new Date(date + 'T00:00:00Z'); next.setUTCMonth(next.getUTCMonth() + 1); date = next.toISOString().slice(0, 10);
+    }
+  }
+  const report = { schemaVersion: 1, settings, status: marginHidden || sourcePeriods.some(p => p.restricted) ? 'restricted' : 'partial',
+    profitability: { basis: 'Invoice-date management profitability; bill/service-date overhead; not tax-ready', totals: financialTotals(), rows: pRows, groups: groups(pRows) },
+    cash: { basis: 'Settled posting-date bank movement; card activity separate; not a reconciled bank balance', totals: cashTotals(), rows: cashRows,
+      groups: groups(categoryRows), cardRows, wireGroups, splitGroups }, monthly, warnings,
+    coverage: { source: clone(input.coverage), complete: false, gaps: [...new Set(warnings.map(w => w.code))], periods: sourcePeriods } };
+  report.revision = revisionOf(report);
+  report.generatedAt = input.generatedAt || null;
+  return report;
+}
