@@ -6,6 +6,7 @@ const CATEGORY_LABELS = {
   commission: 'Commission', inbound_allowance: 'Inbound allowance', brokerage: 'Customs brokerage',
   bonded: 'Bonded warehouse costs', trucking_cost: 'Trucking cost', freight_cost: 'Freight cost',
   shipping_other: 'Other shipping costs', shipping_combined_share: 'Combined shipping allocation',
+  nexttrade_sales: 'NextTrade invoice sales',
 };
 export function sourceLabel(value) {
   return CATEGORY_LABELS[value] || String(value ?? '').replace(/[_-]/g, ' ').replace(/^./, letter => letter.toUpperCase());
@@ -34,9 +35,9 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
     note: value == null ? 'Result unavailable while required amounts remain unknown. Known subtotals are not a complete profit.' : '' };
   }
   if (['opening_cash_cents', 'closing_cash_cents'].includes(metric)) return { ...result, note: 'Reconciled balance evidence has not been supplied. Transaction movement is not a bank balance.' };
-  if (metric === 'nexttrade_sales_cents') return { ...result, note: value === 0 ? 'NextTrade sales are excluded by the report settings.' : 'NextTrade earned-sales evidence has not been supplied. Receipts cannot substitute for invoices.' };
   const match = row => {
     if (view === 'profitability') {
+      if (metric === 'nexttrade_sales_cents') return row.sourceType === 'nexttrade_invoice_line';
       if (metric === 'goods_revenue_cents') return row.sourceType === 'invoice_line' && row.category === 'goods_revenue';
       if (metric === 'transport_revenue_cents') return row.sourceType === 'invoice_line' && row.category === 'transport_revenue';
       if (metric === 'cnf_shipping_cost_cents') return row.sourceType === 'invoice_line' && row.included_shipping_cost === true;
@@ -97,6 +98,9 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
   result.matches = numeric(target) && result.subtotal === target && (!numeric(value) || !result.unknown.length);
   if (!result.matches) result.note = 'Source detail is incomplete or does not fully reconcile to the supplied total. The report total has not been replaced.';
   else if (!numeric(value)) result.note = 'These records explain the known subtotal only; the complete total remains unavailable.';
+  if (metric === 'nexttrade_sales_cents') result.note = [result.note, report?.settings?.includeNexttradeSales
+    ? 'Selected imported invoice lines, excluding tax. Import coverage and related costs are not certified; draft selections remain provisional.'
+    : 'NextTrade sales are excluded by the report settings.'].filter(Boolean).join(' ');
   return result;
 }
 

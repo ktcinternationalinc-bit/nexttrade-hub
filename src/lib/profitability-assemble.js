@@ -10,7 +10,7 @@
 //   4. the engine splits each release's share across its goods; 5. only THEN are the period's rows summed and grouped.
 import { warehouseOutboundForRelease, inferBasis, statedBasis, isWarehouseTestRow } from './warehouse-shipping'; // v55.83-TG
 import { basisOfTerms, invoiceEstimatesByRelease, minShippingCharge, isSurchargeOnlyLine } from './shipping-terms'; // v55.83-TG (+ UE surcharge rule)
-import { billLineUnit, BONDED_PER_HOUSTON_RELEASE, nameKey, relKey, unitKey, buildCells, summarize, reconcile, resolveCost, splitBillAcrossReleases, releaseOrigin, isTransportLine, suggestBasis, DEFAULT_UNIT_FACTORS, r2, isFoamLine, foamEvidenceConflict, foamFactors, isHeadlinerLine, headlinerFactors, soldUnitOnlyFactors, yardsPerSoldUnit } from './profitability';
+import { billLineUnit, BONDED_PER_HOUSTON_RELEASE, nameKey, relKey, unitKey, buildCells, summarize, reconcile, resolveCost, splitBillAcrossReleases, releaseOrigin, supplierCostOrigin, isTransportLine, suggestBasis, DEFAULT_UNIT_FACTORS, r2, isFoamLine, foamEvidenceConflict, foamFactors, isHeadlinerLine, headlinerFactors, soldUnitOnlyFactors, yardsPerSoldUnit } from './profitability';
 
 // "1001-1567 / 1001-1570", "1002-88 & 1002-89", "1001-1, 1001-2" → the separate release numbers on one invoice or bill
 export function splitReleases(text) {
@@ -159,17 +159,27 @@ export function assembleProfitability(d) {
     costLines.forEach(function (l) { if (!want[nameKey(l.description)]) { return; } st.lines++; if (billLineUnit(l)) { st.usable++; var dt = String(l.bill_date || '').substring(0, 10); if (dt && (!st.first || dt < st.first)) { st.first = dt; } } });
     linkStats[g] = st; });
   function groupOf(desc) { return groupOfInvoiceName[nameKey(desc)] || null; }
+  var supplierPools = { HOUSTON: [], CANADA: [] };
+  costLines.forEach(function (line) {
+    var origin = supplierCostOrigin(line);
+    if (supplierPools[origin]) { supplierPools[origin].push(line); }
+  });
   // v55.83-UL — supplier descriptions that come FREE (Max: Texas Cardboard): their $0 is a real zero cost
   var freeNameKeys = {}; (d.freeBillNames || []).forEach(function (f) { if (f && f.name_key && f.active !== false) { freeNameKeys[f.name_key] = true; } });
   function costOf(inv, cell) {
     var keys = cell.group_id ? (billKeysOfGroup[cell.group_id] || []) : [];
+    // Use this cell's release, not the invoice's other releases or product name.
+    var origin = cell.release ? releaseOrigin(relRaw[cell.release] || cell.release, '').origin : '';
+    var supplierLines = supplierPools[origin] || [];
+    if (keys.length && !origin) { cell.flags.push('supplier_origin_unknown'); }
+    else if (keys.length && !supplierLines.some(function (l) { return keys.indexOf(nameKey(l.description)) >= 0; })) { cell.flags.push('supplier_origin_pool_missing'); }
     // v55.83-VX — a line kept in yards: only supplier lines in yards / linear metres can cost it (no weight conversion); a cost typed
     // by hand counts only when it was typed per yard, and a per-pound one is never reinterpreted. No typed commission (Max: NO).
     if (cell.keep_unit === true) {
       var fxK = soldUnitOnlyFactors(); var ydPer = yardsPerSoldUnit(cell.sold_unit) || 1; // $ per YARD from the bills → $ per shipping pound of this line, so pounds × rate = its yards × $ per yard
-      var fbK = keys.length ? resolveCost({ billNameKeys: keys, invoiceDate: inv.date, releases: inv.releases, productKey: cell.product_key }, costLines, { windowDays: d.windowDays > 0 ? d.windowDays : 90, factors: fxK, freeNameKeys: freeNameKeys }) : null;
+      var fbK = keys.length ? resolveCost({ billNameKeys: keys, invoiceDate: inv.date, releases: inv.releases, productKey: cell.product_key }, supplierLines, { windowDays: d.windowDays > 0 ? d.windowDays : 90, factors: fxK, freeNameKeys: freeNameKeys }) : null;
       var wantK = {}; keys.forEach(function (k) { wantK[k] = true; });
-      if (costLines.some(function (l) { var bu = billLineUnit(l); return wantK[nameKey(l.description)] && (bu === 'lb' || bu === 'kg' || bu === 't'); })) { cell.flags.push('supplier_line_by_weight_not_used'); }
+      if (supplierLines.some(function (l) { var bu = billLineUnit(l); return wantK[nameKey(l.description)] && (bu === 'lb' || bu === 'kg' || bu === 't'); })) { cell.flags.push('supplier_line_by_weight_not_used'); }
       if (fbK && fbK.base_per_lb !== null && fbK.base_per_lb !== undefined && cell.unit_factor > 0) { fbK = Object.assign({}, fbK, { per_yard: fbK.base_per_lb, base_per_lb: fbK.base_per_lb * ydPer / cell.unit_factor, commission_per_lb: (fbK.commission_per_lb === null || fbK.commission_per_lb === undefined) ? fbK.commission_per_lb : fbK.commission_per_lb * ydPer / cell.unit_factor }); }
       if (fbK && !fbK.cost_unknown && fbK.base_per_lb !== null) { return fbK; }
       var mK = (cell.line_id && lineCost[cell.line_id]) ? { x: lineCost[cell.line_id], level: 'sale' } : ((cell.group_id && groupCost[cell.group_id]) ? { x: groupCost[cell.group_id], level: 'product default' } : null);
@@ -180,7 +190,7 @@ export function assembleProfitability(d) {
       return fbK;
     }
     // nothing linked on purpose = no cost from bills; similar names are never assumed to be the same product
-    var fromBills = keys.length ? resolveCost({ billNameKeys: keys, invoiceDate: inv.date, releases: inv.releases, productKey: cell.product_key }, costLines, { windowDays: d.windowDays > 0 ? d.windowDays : 90, factors: cell.headliner === true ? headlinerFactors(factors) : (cell.foam === true ? foamFactors(factors) : factors), freeNameKeys: freeNameKeys }) : null; // v55.83-UZ — a foam sale's purchases in yards weigh 3 lb per yard too, so cost per yard is unchanged. v55.83-VQ (Codex 22:50 P1) — the same for headliner (1.25): the purchases are turned into pounds with the SAME table as the sale, so 100 yards bought for $30 and sold as 100 yards still cost $30
+    var fromBills = keys.length ? resolveCost({ billNameKeys: keys, invoiceDate: inv.date, releases: inv.releases, productKey: cell.product_key }, supplierLines, { windowDays: d.windowDays > 0 ? d.windowDays : 90, factors: cell.headliner === true ? headlinerFactors(factors) : (cell.foam === true ? foamFactors(factors) : factors), freeNameKeys: freeNameKeys }) : null; // v55.83-UZ — a foam sale's purchases in yards weigh 3 lb per yard too, so cost per yard is unchanged. v55.83-VQ (Codex 22:50 P1) — the same for headliner (1.25): the purchases are turned into pounds with the SAME table as the sale, so 100 yards bought for $30 and sold as 100 yards still cost $30
     // v55.83-TE — only now a cost typed by hand: this sale's own, else the product's default
     var m = (cell.line_id && lineCost[cell.line_id]) ? { x: lineCost[cell.line_id], level: 'sale' } : ((cell.group_id && groupCost[cell.group_id]) ? { x: groupCost[cell.group_id], level: 'product default' } : null);
     // v55.83-TJ — a cost a person typed wins over the "bought before our first bill" assumption
@@ -435,6 +445,7 @@ export function assembleProfitability(d) {
   full.cells.forEach(function (c) {
     var ro = c.release ? releaseOrigin(relRaw[c.release] || c.release, '') : { origin: '', source: 'no release' };
     c.release_raw = c.release ? (relRaw[c.release] || c.release) : ''; c.origin = ro.origin; c.origin_source = ro.source;
+    c.cost_origin = supplierPools[ro.origin] ? ro.origin : null;
     c.outbound_bills = c.release && outbound[c.release] ? outbound[c.release].bills : [];
     // v55.83-TL — this sale's share of the release's TRUCKING and FREIGHT, each on its own (same pounds share as the outbound total).
     // freight = outbound − trucking, so the two always add up to the outbound column exactly.
@@ -473,6 +484,8 @@ export function assembleProfitability(d) {
       c.cost_missing_reason = c.pounds === null ? 'unit not set'
         : !c.group_id ? 'not in a product group'
         : !(billKeysOfGroup[c.group_id] || []).length ? 'no supplier description linked'
+        : c.flags.indexOf('supplier_origin_unknown') >= 0 ? 'release origin is unknown; supplier pool not selected'
+        : c.flags.indexOf('supplier_origin_pool_missing') >= 0 ? 'no linked supplier purchases with matching release origin'
         : c.flags.indexOf('purchase_line_without_cost') >= 0 ? 'a linked supplier bill line has no cost'
         : c.flags.indexOf('allocation_unresolved_missing_weight') >= 0 ? 'a weight on the invoice is missing'
         : !(linkStats[c.group_id] || {}).lines ? 'the linked supplier descriptions have no bill lines in the Hub'

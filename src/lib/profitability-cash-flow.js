@@ -288,6 +288,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   const ntBillIds = new Set();
   const comparisons = [];
   const ntCashSources = new Map();
+  const ntInvoices = new Map();
   periods.forEach(period => {
     const stats = period.stats || {};
     const from = day(period.from || stats.from), to = day(period.to || stats.to);
@@ -297,9 +298,19 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const comparisonVisible = !restricted && !failed && comparison && !comparison.unavailable && comparison.rows_visible !== false;
     sourcePeriods.push({ from, to, bankAvailable: !restricted && !failed && Array.isArray(stats.raw_bank_transactions),
       billsAvailable: !restricted && !failed && Array.isArray(stats.raw_bills),
+      nexttradeInvoicesAvailable: !restricted && !failed && !revenueHidden && stats.nexttrade_invoices_available === true && Array.isArray(stats.nexttrade_invoice_sources),
       nexttradeAvailable: !restricted && !failed && (Array.isArray(stats.nexttrade_expense_sources) || !!comparisonVisible && Array.isArray(comparison.nextrade_charges?.rows)) && !stats.internal_expenses_error,
       nexttradeCashAvailable: !restricted && !failed && Array.isArray(stats.nexttrade_expense_sources) && !stats.internal_expenses_error, restricted, failed });
     if (restricted || failed) { warn(restricted ? 'period_restricted' : 'period_unavailable', restricted ? 'Financial detail is restricted; totals are not reconstructed.' : 'Financial sources failed to load.', null, from); return; }
+    if (!revenueHidden && stats.nexttrade_invoices_available === true) list(stats.nexttrade_invoice_sources).forEach(invoice => {
+      if (invoice.company_id !== 'NEXTRADE_BOOKS' || invoice.source_business_id !== 'ab963999-2347-4d70-9c92-1795c39c6f21') return;
+      const date = day(invoice.invoice_date);
+      if (date && !inRange(date)) return;
+      const key = invoice.source_key || invoice.id;
+      const old = ntInvoices.get(key);
+      if (old) { if (JSON.stringify(stable(old.invoice)) !== JSON.stringify(stable(invoice))) old.conflict = true; }
+      else ntInvoices.set(key, { invoice, conflict: false });
+    });
     if (stats.internal_expenses_error) warn('nexttrade_source_error', String(stats.internal_expenses_error), null, from);
     list(stats.expense_categories).forEach(c => { if (c.key) expenseCategories.set(c.key, c); });
     list(stats.bill_payment_links).filter(p => !p.voided).forEach(p => {
@@ -383,6 +394,42 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       const key = rawBills ? id : bill.id || id;
       if (key && seenBills.has(key)) return;
       seenBills.set(key || 'unknown:' + index, { bill, raw: rawBills });
+    });
+  });
+
+  // Imported invoices explain sales only. They never create bank movements or KTC invoice identities.
+  ntInvoices.forEach(({ invoice, conflict }, key) => {
+    const date = day(invoice.invoice_date), currency = currencyOf(invoice, 'UNKNOWN');
+    const status = String(invoice.status || '').trim().toUpperCase();
+    const lines = list(invoice.line_items);
+    const amounts = lines.map(line => minor(line?.amount));
+    const subtotal = minor(invoice.subtotal), tax = minor(invoice.tax), total = minor(invoice.total);
+    const reconciles = lines.length > 0 && amounts.every(Number.isSafeInteger) && Number.isSafeInteger(subtotal)
+      && Number.isSafeInteger(tax) && Number.isSafeInteger(total) && subtotal + tax === total
+      && Number.isSafeInteger(amounts.reduce((a, b) => a + b, 0)) && amounts.reduce((a, b) => a + b, 0) === subtotal;
+    const reason = !settings.includeNexttradeSales ? 'NextTrade sales option off'
+      : invoice.included !== true ? 'Invoice not selected'
+      : date && date < '2026-06-01' ? 'Before June 1 invoice cutoff'
+      : /^(VOID|VOIDED|DELETED|CANCELLED|CANCELED)$/.test(status) ? 'Void, deleted or cancelled invoice'
+      : currency !== settings.currency ? 'Different native currency' : null;
+    const invalid = !key || !invoice.id || !date || !status || conflict || !reconciles;
+    const problem = conflict ? 'Conflicting imported invoice copies' : !date ? 'Invoice date missing'
+      : !reconciles ? 'Invoice lines do not reconcile to subtotal and tax' : 'Invoice identity or status missing';
+    const draft = status === 'DRAFT';
+    if (!reason && invalid) warn('nexttrade_invoice_invalid', problem, invoice.id || key, date);
+    if (!reason && draft) warn('nexttrade_draft_selected', 'Explicitly selected draft invoice is provisional sales, not confirmed earned revenue.', invoice.id, date);
+    (lines.length ? lines : [null]).forEach((line, index) => {
+      const amount = amounts[index] ?? null;
+      pRows.push(row({ id: 'nexttrade-invoice:' + key + ':' + index, sourceId: invoice.id || key,
+        sourceType: 'nexttrade_invoice_line', company: 'NextTrade', date, currency, category: 'nexttrade_sales',
+        cents: invalid ? null : amount, signed_cents: invalid ? null : amount, included: !reason,
+        reason: reason || (invalid ? problem : null), status: reason ? 'excluded' : invalid ? 'unresolved' : draft ? 'draft_provisional' : 'imported_invoice' },
+      { nextrade_invoice_id: invoice.id || null, source_key: invoice.source_key || null, ref: invoice.invoice_number || null,
+        who: invoice.customer || null, description: line?.description || null, line_id: line?.id || null,
+        quantity: number(line?.quantity), unit_price: number(line?.unit_price), source_line_amount_cents: amount,
+        invoice_subtotal_cents: subtotal, invoice_tax_cents: tax, invoice_total_cents: total,
+        invoice_status: status, invoice_selected: invoice.included === true, revision: invoice.revision ?? null,
+        legal_owner: 'NextTrade', provisional: draft, financial_unknown: !reason && invalid }));
     });
   });
 
@@ -470,7 +517,11 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   });
   if (settings.includeNexttrade && !sourcePeriods.every(p => p.nexttradeCashAvailable)) warn('nexttrade_cash_unavailable', 'NextTrade expense projections do not establish settled bank dates or reimbursement cash legs.');
   if (settings.includeNexttrade || settings.includeNexttradeSales) warn('nexttrade_overlay_scope', 'NextTrade is a selected eligible-activity overlay, not its full bank cash history or official books.');
-  if (settings.includeNexttradeSales) warn('nexttrade_sales_unavailable', 'Managed receipts are not earned invoice sales; NextTrade sales recognition and scope are unavailable.');
+  if (settings.includeNexttradeSales) {
+    warn('nexttrade_invoice_coverage_unverified', 'Selected imported invoices are a management sales overlay, not proof of complete NextTrade sales or related cost coverage. Tax is excluded; no currency conversion or cash receipt is inferred.');
+    if (!sourcePeriods.length || sourcePeriods.some(p => !p.nexttradeInvoicesAvailable)) warn('nexttrade_sales_unavailable', 'NextTrade invoice sources could not be verified. Receipts cannot substitute for invoices.');
+    else if (!ntInvoices.size) warn('nexttrade_invoices_empty', 'No imported NextTrade invoices were found in this period. An empty import store does not establish complete sales coverage.');
+  }
 
   const selectedNtBills = new Map();
   ntCashSources.forEach((source, key) => {
@@ -627,7 +678,11 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const unresolved = pRows.filter(r => (!month || r.month === month) && r.currency === settings.currency && r.reason && /requires review|pending|missing|Disputed/.test(r.reason));
     const overheadTotal = !settings.includeKtc ? 0 : periodsHere.length && periodsHere.every(p => p.billsAvailable) && !unresolved.some(r => ['vendor_bill', 'bank_expense'].includes(r.sourceType)) ? knownOverhead : null;
     const ntTotal = !settings.includeNexttrade ? 0 : periodsHere.length && periodsHere.every(p => p.nexttradeAvailable) && !unresolved.some(r => r.sourceType === 'nexttrade_expense') ? knownNt : null;
-    const ntSales = settings.includeNexttradeSales ? null : 0;
+    const invoiceRows = relevant.filter(r => r.sourceType === 'nexttrade_invoice_line');
+    const knownNtSales = sum(invoiceRows, 'cents');
+    const invoiceSourcesAvailable = periodsHere.length > 0 && periodsHere.every(p => p.nexttradeInvoicesAvailable);
+    const unknownInvoice = pRows.some(r => r.sourceType === 'nexttrade_invoice_line' && r.financial_unknown && (!month || !r.month || r.month === month));
+    const ntSales = !settings.includeNexttradeSales ? 0 : invoiceSourcesAvailable && !unknownInvoice ? knownNtSales : null;
     return { revenue_cents: revenue, known_revenue_cents: revenueHidden || !available ? null : sum(subset, 'knownRevenue'),
       goods_revenue_cents: available && !revenueHidden ? addKnown(subset.map(r => r.goodsRevenue)) : null,
       transport_revenue_cents: available && !revenueHidden ? addKnown(subset.map(r => r.transportRevenue)) : null,
@@ -645,12 +700,12 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       shipment_profit_cents: profit, known_shipment_profit_cents: knownProfit,
       operating_expenses_cents: overheadTotal, known_operating_expenses_cents: knownOverhead,
       nexttrade_expenses_cents: ntTotal, known_nexttrade_expenses_cents: knownNt,
-      nexttrade_sales_cents: ntSales,
+      nexttrade_sales_cents: ntSales, known_nexttrade_sales_cents: !settings.includeNexttradeSales ? 0 : invoiceSourcesAvailable ? knownNtSales : null,
       operating_result_cents: profit === null || overheadTotal === null || ntTotal === null || ntSales === null ? null : profit - overheadTotal - ntTotal + ntSales,
-      known_operating_result_cents: knownProfit === null ? null : knownProfit - knownOverhead - knownNt,
+      known_operating_result_cents: knownProfit === null ? null : knownProfit - knownOverhead - knownNt + knownNtSales,
       estimated_cost_cents: marginHidden ? null : sum(subset, 'estimated'), confirmed_cost_cents: marginHidden ? null : sum(subset, 'confirmed'),
       unreviewed_bill_cost_cents: marginHidden ? null : sum(subset, 'unreviewed'),
-      provisional: !reviewedCostsOnly || sum(subset, 'estimated') !== 0 || profitability.cost_coverage_verified !== true,
+      provisional: !reviewedCostsOnly || sum(subset, 'estimated') !== 0 || profitability.cost_coverage_verified !== true || invoiceRows.some(r => r.provisional),
       missing_cost_count: marginHidden ? null : sum(subset, 'missing') };
   }
   function cashTotals(month = null) {

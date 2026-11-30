@@ -17,6 +17,7 @@ import { isStalePending, pendingLabel } from '../lib/pending-age'; // v55.83-XT
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { canSplitInto } from '../lib/nextrade-bill-splits';
 import NextradeBillSplitEditor from './NextradeBillSplitEditor';
+import NextradeInvoicesPanel from './NextradeInvoicesPanel';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -322,7 +323,7 @@ export default function CompanyBooksTab(props) {
   var lastFeedSync = feedAccounts.reduce(function (latest, a) { return a.last_synced && a.last_synced > latest ? a.last_synced : latest; }, '');
   var feedNeedsAttention = feedAccounts.some(function (a) { return ['error', 'partial', 'preparing'].indexOf(a.last_sync_status) >= 0; });
   var tabs = [['lines', '📋 Transactions'], ['totals', '📊 Totals'], ['categories', '🏷 Categories'], ['rules', '📏 Rules'], ['accounts', '🏦 Accounts & cards']];
-  if (comp.key === 'nextrade') { tabs.splice(2, 0, ['tax_report', 'Tax report']); tabs.push(['mapping', '🔁 Category mapping → KTC']); }
+  if (comp.key === 'nextrade') { tabs.splice(2, 0, ['invoices', 'Invoices'], ['tax_report', 'Tax report']); tabs.push(['mapping', '🔁 Category mapping → KTC']); }
 
   return <div className="rounded-xl p-3" style={panel}>
     <div className="flex items-center gap-2 flex-wrap mb-2">
@@ -332,6 +333,7 @@ export default function CompanyBooksTab(props) {
     {sqlMissing && <div className="text-[11px] p-2 rounded mb-2" style={{ background: '#fef2f2', color: '#991b1b' }}>{sqlMissing}</div>}
     {err && <div className="text-[11px] p-2 rounded mb-2" style={{ background: '#fef2f2', color: '#991b1b' }}>{err}</div>}
     <div className="flex gap-1 flex-wrap mb-3">{tabs.map(function (t) { return <button key={t[0]} onClick={function () { setErr(''); loadView(t[0]); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold" style={view === t[0] ? btn('#0f172a', '#ffffff') : btn('#f1f5f9', '#334155')}>{t[1]}</button>; })}</div>
+    {comp.key === 'nextrade' && view === 'invoices' && props.active !== false && props.isActive !== false && <NextradeInvoicesPanel key={`${userId}:${canManage}`} userProfile={userProfile} canManage={canManage} />}
     {canCreateKtcCategory && ktcCategoryForm && (view === 'lines' || view === 'mapping') && <form onSubmit={saveKtcCategory} className="flex flex-wrap items-center gap-2 p-2 mb-2 rounded text-[11px]" style={btn('#eff6ff', '#1e3a8a')}>
       <label className="font-bold">New KTC category for {(catByKey[ktcCategoryForm.nextradeKey] || {}).label || ktcCategoryForm.nextradeKey} <input autoFocus className={inp} style={inpS} value={ktcCategoryForm.label} onChange={function (e) { setKtcCategoryForm(Object.assign({}, ktcCategoryForm, { label: e.target.value })); }} placeholder="Category name" /></label>
       <select aria-label="KTC category type" className={inp} style={inpS} value={ktcCategoryForm.kind} onChange={function (e) { setKtcCategoryForm(Object.assign({}, ktcCategoryForm, { kind: e.target.value })); }}>{['expense', 'cogs', 'other_expense'].map(function (kind) { return <option key={kind} value={kind}>{kinds[kind] || kind}</option>; })}</select>

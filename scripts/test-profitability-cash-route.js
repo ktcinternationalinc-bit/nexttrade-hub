@@ -74,6 +74,7 @@ function harness(options = {}) {
         record_status: 'active', validation_status: 'validated', disputed: false, wave_business_id: business },
     ];
     if (table === 'accounting_invoices') return [];
+    if (table === 'nextrade_sales_invoices') return [];
     if (table === 'company_bill_links') return [];
     if (table === 'bank_transaction_splits' || table === 'vendor_bill_payments') return [];
     if (table === 'expense_categories') return [{ key: 'rent', label: 'Rent', kind: 'expense' }];
@@ -159,6 +160,7 @@ function harness(options = {}) {
         return result.data;
       }, loadProfitabilityInput: async wrapped => {
         calls.push({ kind: 'profitability-loader' });
+        if (state.onOrderRead) await state.onOrderRead();
         const bills = await wrapped.from('vendor_bills').select('id,currency,record_status,validation_status,disputed,total_amount');
         if (state.sourceError) throw new Error('Synthetic source failure');
         return state.loaded || { input: { bills: bills.data }, billsNote: bills.error?.message || null, whNote: null };
@@ -167,6 +169,7 @@ function harness(options = {}) {
       if (is('src/lib/profitability-window.js')) return { projectForWindow: (report, floor) => { calls.push({ kind: 'project', floor }); return report; } };
       if (is('src/app/api/accounting/bills/route.js')) return { POST: async request => {
         const body = await request.json(); calls.push({ kind: 'period', body, origin: request.headers.get('origin') });
+        if (state.onPeriodRead) await state.onPeriodRead();
         assert.equal(body.action, 'period_stats'); assert.equal(body.user_id, PROFILE);
         // Use the actual child identity guard as well as the parent route's guard.
         if (state.enforceChildOrigin) {
@@ -241,6 +244,71 @@ test('canonical NextTrade sources load only for an authorized selected option an
   }
   const failure = await harness({ grants, nexttradeError: true }).run({ include_nexttrade: true });
   assert.equal(failure.status, 503); assert.equal(failure.body.report, undefined);
+});
+
+const importedInvoice = (extra = {}) => ({ id: 'imported-1', company_id: 'NEXTRADE_BOOKS',
+  source_business_id: 'ab963999-2347-4d70-9c92-1795c39c6f21', source_key: 'wave:invoice:1', invoice_number: 'NT-1',
+  invoice_date: '2026-06-01', customer: 'Imported customer', currency: 'USD', status: 'SENT',
+  subtotal: 100, tax: 8, total: 108, included: true, revision: 1,
+  line_items: [{ id: 'one', description: 'First product', amount: 60, quantity: 2, unit_price: 30 },
+    { id: 'two', description: 'Second product', amount: 40, quantity: 1, unit_price: 40 }], ...extra });
+
+test('imported invoices require the sales option and company permission, never child-injected sources', async () => {
+  const grants = [...GRANTS, 'company.nextrade.view'];
+  for (const [allowed, body] of [[false, {}], [false, { include_nexttrade_sales: true }], [true, {}], [true, { include_nexttrade: true }]]) {
+    const h = harness({ grants: allowed ? grants : GRANTS, periodOverrides: {
+      nexttrade_invoice_sources: [importedInvoice()], nexttrade_invoices_available: true,
+    } });
+    const result = await h.run(body);
+    assert.equal(result.status, !allowed && body.include_nexttrade_sales ? 403 : 200);
+    assert(!h.calls.some(call => call.table === 'nextrade_sales_invoices'));
+    assert(!JSON.stringify(result.body).includes('Imported customer'));
+  }
+});
+
+test('invoice reads are scoped to the dedicated company/source and June/report/history boundaries', async () => {
+  const invoices = [importedInvoice(), importedInvoice({ id: 'may', invoice_date: '2026-05-31' }),
+    importedInvoice({ id: 'late', invoice_date: '2026-07-01' }), importedInvoice({ id: 'foreign', company_id: 'OTHER' }),
+    importedInvoice({ id: 'wrong-source', source_business_id: 'OTHER' }),
+    importedInvoice({ id: 'unchecked', source_key: 'unchecked', included: false })];
+  const h = harness({ grants: [...GRANTS, 'company.nextrade.view'], tables: { nextrade_sales_invoices: invoices } });
+  const result = await h.run({ include_nexttrade_sales: true, date_from: '2026-05-01' });
+  assert.equal(result.status, 200, result.body.error);
+  const report = result.body.report;
+  assert.equal(report.profitability.totals.nexttrade_sales_cents, 10000);
+  const rows = report.profitability.rows.filter(row => row.sourceType === 'nexttrade_invoice_line');
+  assert.equal(rows.length, 4); assert.equal(rows.filter(row => row.included).length, 2);
+  assert(rows.every(row => !row.invoice_id && ['imported-1', 'unchecked'].includes(row.nextrade_invoice_id)));
+  assert(!report.cash.rows.some(row => row.nextrade_invoice_id));
+  const query = h.calls.find(call => call.table === 'nextrade_sales_invoices');
+  for (const op of [['eq', 'company_id', 'NEXTRADE_BOOKS'], ['eq', 'source_business_id', importedInvoice().source_business_id],
+    ['gte', 'invoice_date', '2026-06-01'], ['lte', 'invoice_date', '2026-06-30']]) assert(query.ops.some(item => JSON.stringify(item) === JSON.stringify(op)));
+  assert.deepEqual(query.range, [0, 999]);
+  const limited = harness({ grants: [...GRANTS, 'company.nextrade.view'], floor: '2026-06-15', tables: { nextrade_sales_invoices: invoices } });
+  assert.equal((await limited.run({ include_nexttrade_sales: true })).body.report.profitability.totals.nexttrade_sales_cents, 0);
+  assert(limited.calls.find(call => call.table === 'nextrade_sales_invoices').ops.some(op => op[0] === 'gte' && op[2] === '2026-06-15'));
+});
+
+test('invoice pagination reads all rows; first/later-page errors fail closed without a partial report', async () => {
+  const tables = { nextrade_sales_invoices: Array.from({ length: 1001 }, (_, index) => importedInvoice({
+    id: 'invoice-' + String(index).padStart(4, '0'), source_key: 'source-' + index,
+  })) };
+  const grants = [...GRANTS, 'company.nextrade.view'];
+  const h = harness({ grants, tables });
+  const result = await h.run({ include_nexttrade_sales: true });
+  assert.equal(result.status, 200, result.body.error);
+  assert.equal(result.body.report.profitability.totals.nexttrade_sales_cents, 10010000);
+  assert.deepEqual(h.calls.filter(call => call.table === 'nextrade_sales_invoices').map(call => call.range), [[0, 999], [1000, 1999]]);
+  for (const start of [0, 1000]) {
+    const failed = await harness({ grants, tables, queryError: { table: 'nextrade_sales_invoices', start } }).run({ include_nexttrade_sales: true });
+    assert.equal(failed.status, 503); assert.equal(failed.body.report, undefined);
+  }
+  const empty = await harness({ grants }).run({ include_nexttrade_sales: true });
+  assert.equal(empty.status, 200);
+  assert.equal(empty.body.report.profitability.totals.nexttrade_sales_cents, 0);
+  assert(empty.body.report.warnings.some(w => w.code === 'nexttrade_invoices_empty'));
+  assert(empty.body.report.warnings.some(w => w.code === 'nexttrade_invoice_coverage_unverified'));
+  assert.deepEqual(h.writers, []);
 });
 
 test('canonical NextTrade cost and its linked KTC reimbursement bill are not deducted twice', async () => {
@@ -428,7 +496,7 @@ test('source, masked period, mismatched boundaries and raw-bill query failures n
   }
 });
 
-test('warehouse-cost read warning stops the route before assembly or downstream report reads', async () => {
+test('warehouse-cost failure returns no report or supplemental reads even when sibling period read starts', async () => {
   const h = harness({ loaded: { input: { bills: [], warehouseRows: [] }, billsNote: null,
     whNote: 'Warehouse shipping costs could not be read: synthetic failure.' } });
   const result = await h.run();
@@ -436,7 +504,8 @@ test('warehouse-cost read warning stops the route before assembly or downstream 
   assert.equal(result.body.ok, false);
   assert.equal(result.body.report, undefined);
   assert.match(result.body.error, /Warehouse shipment costs could not be verified/);
-  assert(!h.calls.some(call => ['assemble', 'project', 'period'].includes(call.kind)));
+  assert(!h.calls.some(call => ['assemble', 'project'].includes(call.kind)));
+  assert(h.calls.some(call => call.kind === 'period'));
   assert(!h.calls.some(call => call.table === 'bank_transactions'));
 });
 
@@ -574,6 +643,20 @@ test('split and payment-link reads are bounded to authorized bank IDs and paymen
   const categories = h.calls.find(c => c.table === 'expense_categories'); assert.equal(categories.columns, 'key,label,kind');
   const output = JSON.stringify(result.body);
   for (const hidden of ['private-split', 'orphan-split', 'private-payroll-payment', 'private-category', 'orphan-category']) assert(!output.includes(hidden), hidden);
+});
+
+test('independent report reads overlap after gates and never write data', async () => {
+  let releaseOrder;
+  let orderStarted = false;
+  const held = new Promise(resolve => { releaseOrder = resolve; });
+  const h = harness({
+    onOrderRead: async () => { orderStarted = true; await held; },
+    onPeriodRead: async () => { assert(orderStarted); releaseOrder(); },
+  });
+  const result = await h.run();
+  assert.equal(result.status, 200);
+  assert.equal(result.body.report.refresh.mode, 'manual_button_only');
+  assert.deepEqual(h.writers, []);
 });
 
 test('201 visible transactions are fetched in two bounded split/payment-link batches', async () => {

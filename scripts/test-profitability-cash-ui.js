@@ -252,21 +252,47 @@ function report(options) {
       await route.fulfill({ status: mode === 'success' ? 200 : mode === '401' ? 401 : 503, contentType: 'application/json', body: JSON.stringify(payload) });
     });
     const loaded = async () => { await page.getByRole('status').filter({ hasText: 'Report loaded' }).waitFor(); };
-    const changeAccess = async access => {
+    const waitNoReport = async () => { await page.getByRole('status').filter({ hasText: 'No report loaded' }).waitFor(); };
+    let manualRefreshes = 0;
+    const startRefresh = async () => {
+      manualRefreshes++;
+      await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+    };
+    const refreshReport = async () => {
       const refreshed = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
-      await page.evaluate(value => window.setFixtureAccess(value), access);
+      await startRefresh();
       await refreshed;
       await loaded();
+      assert.equal(requests.length, manualRefreshes, 'Every report request needs an explicit Refresh click');
+    };
+    const withoutFetch = async (label, action) => {
+      const before = requests.length;
+      await action();
+      await page.waitForTimeout(100);
+      assert.equal(requests.length, before, label + ' must not fetch');
+    };
+    const changeAccess = async access => {
+      await withoutFetch('Access change', async () => {
+        await page.evaluate(value => window.setFixtureAccess(value), access);
+        await waitNoReport();
+      });
+      await refreshReport();
+    };
+    const reloadReport = async () => {
+      await withoutFetch('Mount', async () => { await page.reload(); await waitNoReport(); });
+      await refreshReport();
     };
     await page.clock.install();
     await page.goto('http://127.0.0.1:' + port);
-    await loaded();
+    await page.getByRole('status').filter({ hasText: 'No report loaded' }).waitFor();
+    assert.equal(requests.length, 0, 'Mount must not fetch before Refresh');
+    await refreshReport();
     if (eliteReport) {
       await page.getByLabel('Period', { exact: true }).selectOption('custom');
       await page.getByLabel('From', { exact: true }).fill('2026-06-01');
       await page.getByLabel('To', { exact: true }).fill('2026-06-30');
       await page.getByLabel('Include KTC transactions').uncheck();
-      await loaded();
+      await waitNoReport(); await refreshReport();
       await page.getByRole('button', { name: 'Product profit breakdown', exact: true }).getByText('$1,066.53', { exact: true }).waitFor();
       await page.screenshot({ path: path.join(output, 'elite-overview.png'), fullPage: true });
       await page.getByRole('button', { name: 'Product profit breakdown', exact: true }).click();
@@ -275,7 +301,7 @@ function report(options) {
       for (const summary of await breakdown.locator('summary').all()) { await summary.click(); }
       await page.screenshot({ path: path.join(output, 'elite-product-breakdown.png'), fullPage: true });
       eliteReport = orderReport;
-      await page.reload(); await loaded();
+      await reloadReport();
       await page.evaluate(() => window.setFixtureBillCallback(true));
       await page.getByRole('button', { name: 'Total order costs breakdown', exact: true }).click();
       const orderBreakdown = page.getByRole('region', { name: 'Selected total breakdown', exact: true });
@@ -321,19 +347,37 @@ function report(options) {
     assert.equal(await page.getByRole('columnheader', { name: 'Goods sales', exact: true }).count(), 1);
     assert.equal(await page.getByRole('columnheader', { name: 'Shipping charged', exact: true }).count(), 1);
     await page.screenshot({ path: path.join(output, 'desktop-profitability.png'), fullPage: true });
-    await page.getByLabel('Include KTC transactions').uncheck(); await loaded();
-    await page.getByLabel('Include NextTrade sales', { exact: true }).check(); await loaded();
+    await withoutFetch('Custom date edits', async () => {
+      await page.getByLabel('Period', { exact: true }).selectOption('custom');
+      await page.getByLabel('From', { exact: true }).fill('2026-10-01');
+      await page.getByLabel('To', { exact: true }).fill('2026-11-30');
+      await waitNoReport();
+    });
+    await refreshReport();
+    assert.equal(requests.at(-1).options.date_from, '2026-10-01');
+    assert.equal(requests.at(-1).options.date_to, '2026-11-30');
+    await withoutFetch('Period selection', async () => {
+      await page.getByLabel('Period', { exact: true }).selectOption('quarter');
+      await waitNoReport();
+    });
+    await refreshReport();
+    await withoutFetch('KTC option', async () => { await page.getByLabel('Include KTC transactions').uncheck(); await waitNoReport(); });
+    await refreshReport();
+    await withoutFetch('NextTrade sales option', async () => { await page.getByLabel('Include NextTrade sales', { exact: true }).check(); await waitNoReport(); });
+    await refreshReport();
     assert.equal(requests.at(-1).options.include_nexttrade, false);
     assert.equal(requests.at(-1).options.include_nexttrade_sales, true);
     await page.locator('.metrics').getByText('$1,500.00', { exact: true }).waitFor();
-    await page.getByLabel('Include NextTrade expenses', { exact: true }).check(); await loaded();
+    await withoutFetch('NextTrade expense option', async () => { await page.getByLabel('Include NextTrade expenses', { exact: true }).check(); await waitNoReport(); });
+    await refreshReport();
     assert.equal(requests.at(-1).options.include_ktc, false);
     assert.equal(requests.at(-1).options.include_nexttrade_sales, true);
-    await page.getByRole('tab', { name: 'Cash Movement', exact: true }).click(); await loaded();
+    await withoutFetch('Cash tab', () => page.getByRole('tab', { name: 'Cash Movement', exact: true }).click());
+    await loaded();
     assert(await page.getByLabel('Include KTC transactions').isChecked());
     assert(!(await page.getByLabel('Include NextTrade expenses', { exact: true }).isChecked()));
     assert(!(await page.getByLabel('Include NextTrade receipts', { exact: true }).isDisabled()));
-    await page.getByRole('tab', { name: 'Profitability', exact: true }).click(); await loaded();
+    await withoutFetch('Profitability tab', () => page.getByRole('tab', { name: 'Profitability', exact: true }).click()); await loaded();
     assert(!(await page.getByLabel('Include KTC transactions').isChecked()));
     assert(await page.getByLabel('Include NextTrade sales', { exact: true }).isChecked());
     const beforeGrouping = requests.length;
@@ -346,20 +390,20 @@ function report(options) {
     const csv = fs.readFileSync(path.join(output, 'profitability-export.csv'), 'utf8');
     for (const value of ['fixture-rev-019', 'counterparty', 'include_ktc', 'stale_error', 'source', "'=HYPERLINK", 'Not available', 'goods_revenue_cents', 'transport_revenue_cents']) assert(csv.includes(value), 'CSV missing ' + value);
     mode = '503';
-    await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+    await startRefresh();
     await page.getByRole('alert').filter({ hasText: 'Stale report.' }).waitFor();
     assert(await page.getByRole('heading', { name: 'Monthly comparison', exact: true }).isVisible());
     assert(!(await page.getByRole('button', { name: 'Export CSV', exact: true }).isDisabled()));
     await page.screenshot({ path: path.join(output, 'desktop-stale.png'), fullPage: true });
     mode = '401';
-    await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+    await startRefresh();
     await page.getByRole('alert').filter({ hasText: 'Session expired.' }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Monthly comparison', exact: true }).count(), 0);
     assert(await page.getByRole('button', { name: 'Export CSV', exact: true }).isDisabled());
     await page.screenshot({ path: path.join(output, 'desktop-401.png'), fullPage: true });
     mode = 'success';
-    await page.getByRole('button', { name: 'Refresh report', exact: true }).click(); await loaded();
-    await page.getByLabel('Include KTC transactions').check(); await loaded();
+    await refreshReport();
+    await withoutFetch('KTC option', () => page.getByLabel('Include KTC transactions').check()); await refreshReport();
     await page.getByLabel('Group by', { exact: true }).selectOption('category');
     await page.locator('summary').filter({ hasText: /^KTC overhead/ }).click();
     await page.getByRole('button', { name: 'Bill', exact: true }).first().click();
@@ -380,7 +424,8 @@ function report(options) {
     assert.equal(await page.evaluate(() => window.billOpenCalls.length), 2);
     await page.evaluate(() => window.setFixtureBillCallback(false));
     await changeAccess({ role: 'super_admin', modulePerms: {} });
-    await page.getByRole('tab', { name: 'Cash Movement', exact: true }).click(); await loaded();
+    await withoutFetch('Uncached cash tab', async () => { await page.getByRole('tab', { name: 'Cash Movement', exact: true }).click(); await waitNoReport(); });
+    await refreshReport();
     const sourceDrill = page.getByRole('region', { name: 'Source drilldown', exact: true });
     assert.equal(await sourceDrill.locator('summary').filter({ hasText: /^RTM funding/ }).count(), 0);
     await sourceDrill.locator('summary').filter({ hasText: /^Supplier bills/ }).click();
@@ -404,19 +449,22 @@ function report(options) {
       await page.screenshot({ path: path.join(output, 'mobile-cash-' + width + '.png'), fullPage: true });
     }
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.getByRole('tab', { name: 'Profitability', exact: true }).click(); await loaded();
-    await page.getByLabel('Include NextTrade expenses', { exact: true }).uncheck(); await loaded();
+    await withoutFetch('Cached profitability tab', () => page.getByRole('tab', { name: 'Profitability', exact: true }).click()); await loaded();
+    await withoutFetch('NextTrade expense option', () => page.getByLabel('Include NextTrade expenses', { exact: true }).uncheck()); await refreshReport();
     await page.locator('summary').filter({ hasText: /^Operating checking/ }).click();
     await checkLayout('Mobile profitability');
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(output, 'mobile-profitability.png'), fullPage: true });
     const countBeforeEvent = requests.length;
     await page.evaluate(() => window.dispatchEvent(new Event('nt-ktc-expenses-changed')));
-    await page.getByRole('button', { name: 'Update report', exact: true }).waitFor();
+    await page.getByText(/Source records changed. Displayed amounts/).waitFor();
     assert.equal(requests.length, countBeforeEvent);
-    const manualUpdate = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
-    await page.getByRole('button', { name: 'Update report', exact: true }).click(); await manualUpdate; await loaded();
+    await refreshReport();
     assert.equal(requests.length, countBeforeEvent + 1);
+    await withoutFetch('Previously cached filters stay stale', () => page.getByLabel('Include NextTrade expenses', { exact: true }).check());
+    await page.getByText(/Source records changed. Displayed amounts/).waitFor();
+    await withoutFetch('Returning to refreshed filters clears their stale warning', () => page.getByLabel('Include NextTrade expenses', { exact: true }).uncheck());
+    await page.getByText(/Source records changed. Displayed amounts/).waitFor({ state: 'detached' });
     await page.evaluate(() => window.setFixtureActive(false));
     await page.locator('section[aria-label="Profitability and Cash Flow"]').waitFor({ state: 'hidden' });
     const countInactive = requests.length;
@@ -432,25 +480,53 @@ function report(options) {
     let releaseReport;
     holdReport = new Promise(resolve => { releaseReport = resolve; });
     const pendingReport = page.waitForRequest(request => request.url().endsWith('/api/accounting/profitability-cash-flow'));
-    await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+    await startRefresh();
     await pendingReport;
+    await page.getByRole('status').filter({ hasText: 'Refreshing report...' }).waitFor();
     await page.evaluate(() => window.dispatchEvent(new Event('nt-ktc-expenses-changed')));
-    assert(await page.getByRole('button', { name: 'Update report', exact: true }).isDisabled());
+    assert(await page.getByRole('button', { name: 'Refresh report', exact: true }).isDisabled());
     holdReport = null; releaseReport();
     await loaded();
-    await page.getByRole('button', { name: 'Update report', exact: true }).waitFor();
-    assert(!(await page.getByRole('button', { name: 'Update report', exact: true }).isDisabled()));
-    await page.getByRole('button', { name: 'Update report', exact: true }).click();
-    await page.getByRole('button', { name: 'Update report', exact: true }).waitFor({ state: 'detached' }); await loaded();
+    await page.getByText(/Source records changed. Displayed amounts/).waitFor();
+    assert(!(await page.getByRole('button', { name: 'Refresh report', exact: true }).isDisabled()));
+    await refreshReport();
+    await page.getByText(/Source records changed. Displayed amounts/).waitFor({ state: 'detached' });
 
     drillFixture = structuredClone(partialProfitFixture);
     const linkedCost = drillFixture.profitability.rows.find(row => row.category === 'base_cost' && row.line_id === 'known');
     linkedCost.bill_ids = ['cost-bill-1', 'cost-bill-2'];
     linkedCost.cost_evidence = { method: 'window', allocation_kind: 'purchase_average', pool_cost_cents: 8000, pool_weight_lb: 200,
       rate_per_lb: .4, weight_lb: 100, allocated_cents: 4000, bills: linkedCost.bill_ids.map((bill_id, index) => ({ bill_id, bill_number: String(index + 1), amount_cents: 4000, weight_lb: 100, review_status: 'validated' })) };
+    linkedCost.bill_review_status = 'unreviewed';
+    linkedCost.cost_evidence.bills[0].review_status = 'unreviewed';
+    drillFixture.profitability.totals.unreviewed_bill_cost_cents = 4000;
+    drillFixture.monthly[0].profitability.unreviewed_bill_cost_cents = 4000;
     await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.reload(); await loaded();
+    await reloadReport();
     await page.evaluate(() => window.setFixtureBillCallback(true));
+    const beforeReview = requests.length;
+    await page.getByRole('button', { name: 'Costs awaiting bill review breakdown', exact: true }).click();
+    const pendingDetail = page.getByRole('region', { name: 'Selected total breakdown', exact: true });
+    await pendingDetail.getByText('Source subtotal: $40.00 / Reconciles to the supplied total or known subtotal', { exact: true }).waitFor();
+    assert.equal(await pendingDetail.getByRole('button', { name: 'Open bill to review 1', exact: true }).count(), 1);
+    assert.equal(await pendingDetail.getByRole('button', { name: 'Open bill to review 2', exact: true }).count(), 0, 'Validated bills must not appear as needing review');
+    await pendingDetail.getByRole('button', { name: 'Open bill to review 1', exact: true }).click();
+    assert.deepEqual(await page.evaluate(() => { const { id, bill_number, section } = window.billOpenCalls.at(-1); return { id, bill_number, section }; }), { id: 'cost-bill-1', bill_number: '1', section: 'bill_validate' });
+    await page.evaluate(() => window.setFixtureActive(false));
+    await page.evaluate(() => window.dispatchEvent(new Event('nt-ktc-expenses-changed')));
+    await page.evaluate(() => window.setFixtureActive(true));
+    await pendingDetail.waitFor();
+    assert.equal(requests.length, beforeReview, 'Returning from a changed bill must keep the breakdown and never refresh');
+    await refreshReport();
+    assert.equal(requests.length, beforeReview + 1);
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 1000 });
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      await page.screenshot({ path: path.join(output, `pending-bill-review-${width}.png`), fullPage: true });
+    }
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(() => { window.billOpenCalls = []; });
+    console.log('PASS pending bill contribution, validation action, exact bill target, preserved breakdown and manual-only return refresh');
     await page.getByRole('button', { name: 'Product profit breakdown', exact: true }).click();
     const breakdown = page.getByRole('region', { name: 'Selected total breakdown', exact: true });
     await breakdown.getByText('Source subtotal: $60.00 / Reconciles to the supplied total or known subtotal', { exact: true }).waitFor();
@@ -496,7 +572,7 @@ function report(options) {
     ];
     const editor = page.getByRole('dialog', { name: 'Edit source category', exact: true });
     const openEditor = async index => {
-      await page.reload(); await loaded();
+      await reloadReport();
       await page.getByRole('region', { name: 'Source drilldown', exact: true }).locator('summary').filter({ hasText: /^Rent/ }).click();
       await page.getByRole('button', { name: 'Edit category', exact: true }).nth(index).click();
       await editor.getByRole('option', { name: 'Utilities', exact: true }).waitFor({ state: 'attached' });
@@ -514,6 +590,7 @@ function report(options) {
       let releaseCategory;
       holdCategory = new Promise(resolve => { releaseCategory = resolve; });
       const beforeSave = categoryRequests.length;
+      const reportsBeforeSave = requests.length;
       const saveStarted = page.waitForRequest(request => /\/(bills|expense-rules|company-books)$/.test(request.url()) && !['list', 'categories'].includes(request.postDataJSON().action));
       await editor.getByRole('button', { name: 'Save category', exact: true }).click();
       await saveStarted;
@@ -528,6 +605,8 @@ function report(options) {
       if (index === 2) { assert.equal(body.expected_category, 'rent'); assert.equal(body.learn, false); assert.deepEqual(body.ids, ['nt1']); }
       holdCategory = null; releaseCategory();
       await editor.waitFor({ state: 'detached' }); await loaded();
+      await page.getByText(/Source records changed. Displayed amounts/).waitFor();
+      assert.equal(requests.length, reportsBeforeSave, 'Category saves must not refresh the report');
     }
     for (const [index, failure] of [[0, 'conflict'], [1, 'unconfirmed'], [2, 'unconfirmed']]) {
       categoryMode = failure;
@@ -545,6 +624,7 @@ function report(options) {
     }
     console.log('PASS browser regressions: in-flight invalidation, partial profits, linked bills, category stale/conflict/unconfirmed saves and duplicate-submit guard');
     assert.deepEqual(errors, []);
+    assert.equal(requests.length, manualRefreshes, 'Only explicit Refresh clicks issue report requests');
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, screenshots: fs.readdirSync(output).filter(name => name.endsWith('.png')), requests: requests.length, tests: ['AccountingTab bill target, labels, Back restoration and existing origin compatibility', 'desktop/mobile 1440/390/320 layout', 'no page overflow or overlapping totals', 'authenticated POST', 'per-view inclusion preferences', 'NextTrade sales independent of expense toggle', 'grouping does not refetch', 'CSV download and injection escaping', '503 stale preservation', '401 erases report and disables export', 'read-only BillPeek fallback and Escape', 'bill workflow callback receives exact target without modal', 'bill callback requires existing bill permissions', 'wire refunds', 'engine category rows substitute bank parents', 'valid/invalid split explanations', 'cash CSV explicitly separates explanation rows', 'expense-change manual reload', 'in-flight invalidation survives older response', 'inactive cleanup and resume', 'no automatic polling or focus refresh', '300 internal coverage keys suppressed', 'eight elimination toggle combinations', 'known partial monthly/full-period product and shipping profits', 'cost bill links independent of invoice permissions', 'category duplicate-submit and in-flight dismissal guards', 'category expected bill category and no-rule-learning payloads', 'category stale/conflict/unconfirmed saves require refresh', 'no browser page errors'] }, null, 2));
     console.log('PASS: browser interaction suite. Screenshots and CSV: ' + output);
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }

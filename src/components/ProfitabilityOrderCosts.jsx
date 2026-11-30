@@ -26,6 +26,7 @@ function CostCalculation({ row, format, onOpen, canBill }) {
     {evidence.method === 'assumed_earliest' && <p>Method: assumed rate from the earliest recorded purchase window; not a shipment-matched cost.</p>}
     {evidence.method === 'release' && <p>Method: linked purchase lines on this release, allocated to the product quantity.</p>}
     {evidence.source && <p>Source: {evidence.source}</p>}
+    {evidence.supplier_origin && <p><strong>Supplier bill pool: {evidence.supplier_origin === 'HOUSTON' ? 'Texas (1002)' : evidence.supplier_origin === 'CANADA' ? 'Canada (1001)' : evidence.supplier_origin}</strong></p>}
     {evidence.allocation_kind !== 'confirmed_coverage' && numeric(evidence.pool_cost_cents) && evidence.pool_weight_lb > 0 ? <>
       <p>Purchase {row.category === 'commission' ? 'commission' : 'cost'} pool: <strong>{money(evidence.pool_cost_cents)}</strong> / {quantity(evidence.pool_weight_lb)} lb = <strong>${evidence.rate_per_lb.toFixed(6)}/lb</strong></p>
       <p>{quantity(evidence.weight_lb)} lb x ${evidence.rate_per_lb.toFixed(6)}/lb = <strong>{money(row.cents)}</strong> allocated to this product line.<small>The allocation uses the unrounded rate; displayed dollars are rounded to cents.</small></p>
@@ -44,6 +45,32 @@ function CostCalculation({ row, format, onOpen, canBill }) {
       </tr>)}</tbody>
     </table></div>}
     {!bills.length && <p className={styles.meta}>{evidence.history_hidden ? 'Bill details restricted by history access.' : 'No supporting bill detail supplied for this cost. This is not evidence of payment.'}</p>}
+  </div>;
+}
+
+export function UnreviewedBillCosts({ rows, format, onOpen, canInvoice, canBill }) {
+  return <div aria-label="Costs awaiting bill review">
+    <p className={styles.notice}>Already included in total order costs, not an additional expense. These allocations rely on bills awaiting validation or under dispute. The period follows the customer invoice date; supporting bills may be older.</p>
+    {rows.map(row => {
+      const evidence = row.cost_evidence || {};
+      const bills = [...new Map((evidence.bills || []).filter(b => b.review_status !== 'validated').map(b => [b.bill_id, b])).values()];
+      const unresolvedIds = (row.bill_ids || []).filter(id => !(evidence.bills || []).some(b => b.bill_id === id));
+      if (!evidence.history_hidden) unresolvedIds.forEach(id => bills.push({ bill_id: id }));
+      return <section key={row.id} className={styles.reviewCost}>
+        <div className={styles.componentRow}><strong>{row.ref} / {row.release || 'No release'} / {sourceLabel(row.category)}</strong><strong>{format(row.contribution_cents, row.currency)}</strong></div>
+        <p>{row.description || row.product}<small>{row.date} / {row.who} / {row.bill_review_status === 'disputed' ? 'Disputed bill evidence' : 'Awaiting bill validation'}</small></p>
+        {numeric(row.estimate_before_bill_cents) && <p>Previous estimate: {format(row.estimate_before_bill_cents, row.currency)} / Change: {format(row.bill_variance_cents, row.currency)}</p>}
+        {bills.map(bill => <div key={bill.bill_id} className={styles.componentRow}>
+          <span><strong>Bill {bill.bill_number || 'reference unavailable'}</strong><small>{bill.vendor || 'Vendor not supplied'} / {bill.date || 'Date not supplied'} / {bill.review_status === 'disputed' ? 'Disputed' : 'Awaiting validation'}</small></span>
+          {canBill && bill.bill_id && <button type="button" className={styles.sourceButton} onClick={() => onOpen({ ...row, invoice_id: null, bill_id: bill.bill_id, ref: bill.bill_number || '', who: bill.vendor, date: bill.date, review_bill: true })}><FileText size={14} />Open bill to review{bill.bill_number ? ` ${bill.bill_number}` : ''}</button>}
+        </div>)}
+        {!canBill && <p className={styles.notice}>Bill access is required to review the source records.</p>}
+        {!bills.length && <p className={styles.notice}>{evidence.history_hidden ? 'Supporting bills are outside your permitted history.' : 'Supporting bill references are unavailable; this cost cannot be confirmed here.'}</p>}
+        <Expand title="Calculation and supporting evidence"><CostCalculation row={row} format={format} onOpen={onOpen} canBill={canBill} /></Expand>
+        {canInvoice && row.invoice_id && <button type="button" className={styles.sourceButton} onClick={() => onOpen(row)}><FileText size={14} />Invoice {row.ref}</button>}
+      </section>;
+    })}
+    {!rows.length && <p className={styles.empty}>No included costs awaiting bill review in this period.</p>}
   </div>;
 }
 

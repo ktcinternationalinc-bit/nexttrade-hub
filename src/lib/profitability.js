@@ -210,6 +210,23 @@ export function releaseOrigin(release, invoiceText, prefixes) {
   return { origin: '', source: pre ? 'prefix ' + pre + '- is not mapped' : 'no release prefix' };
 }
 
+// Supplier location comes from the item wording or an explicit bill release,
+// never the vendor (NexPac supplies both locations). Conflicting evidence is unknown.
+export function supplierCostOrigin(line) {
+  var text = String((line || {}).description || '');
+  var texas = /\btexas\b|\bhouston\b|\(\s*TEX\s*\)/i.test(text);
+  var canada = /\bcanada\b|\bcanadian\b|\bcambridge\b|\(\s*CAM\s*\)/i.test(text);
+  if (texas && canada) { return ''; }
+  var origin = texas ? 'HOUSTON' : canada ? 'CANADA' : '';
+  var releases = String((line || {}).release || '').split(/\s*(?:[,;&\/+]|\band\b)\s*/i).filter(function (r) { return r.trim(); });
+  for (var i = 0; i < releases.length; i++) {
+    var next = releaseOrigin(releases[i], '').origin;
+    if (!next || (origin && origin !== next)) { return ''; }
+    origin = next;
+  }
+  return origin;
+}
+
 // Brokerage / bonded pool with no release link: equal shares across the ELIGIBLE Houston releases a person confirmed.
 // Canada (and any non-Houston origin) gets zero. Unknown origin is flagged and gets nothing — never assumed Houston.
 export function houstonPoolAllocation(amount, releases) {

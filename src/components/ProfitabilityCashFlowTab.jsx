@@ -9,7 +9,7 @@ import { hubFetch } from '../lib/hub-fetch';
 import { KTC_EXPENSES_CHANGED, notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { metricDrilldown, categoryTarget, sourceLabel } from '../lib/profitability-cash-drilldown';
 import ProfitabilityCategoryEditor from './ProfitabilityCategoryEditor';
-import ProfitabilityOrderCosts from './ProfitabilityOrderCosts';
+import ProfitabilityOrderCosts, { UnreviewedBillCosts } from './ProfitabilityOrderCosts';
 import { ORDER_METRICS } from '../lib/profitability-order-costs';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
@@ -20,7 +20,7 @@ const PROFIT_METRICS = [
   ['goods_revenue_cents', 'Goods sales'], ['transport_revenue_cents', 'Shipping charged'],
   ['cnf_shipping_cost_cents', 'Included CNF shipping'], ['product_net_revenue_cents', 'Products after CNF shipping'],
   ['goods_profit_cents', 'Product profit'], ['transport_profit_cents', 'Transport profit'],
-  ['unreviewed_bill_cost_cents', 'Unreviewed bill costs'],
+  ['unreviewed_bill_cost_cents', 'Costs awaiting bill review'],
   ['shipment_cost_cents', 'Total order costs'],
   ['shipment_profit_cents', 'Total order profit'], ['operating_expenses_cents', 'KTC operating expenses'],
   ['nexttrade_sales_cents', 'NextTrade sales'], ['nexttrade_expenses_cents', 'NextTrade expenses'],
@@ -92,7 +92,8 @@ function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, on
     <thead><tr><th scope="col">Date / owner</th><th scope="col">Source / invoice line</th><th scope="col">Reporting category / counterparty</th><th scope="col">Treatment</th><th scope="col">{context === 'unknown' ? 'Source amount' : rows.some(row => Object.hasOwn(row, 'contribution_cents')) ? 'Contribution to total' : 'Amount'}</th><th scope="col">Signed source amount</th></tr></thead>
     <tbody>{rows.map((row, index) => <tr key={`${row.id || row.sourceId || 'row'}-${index}`}>
       <td>{row.date || 'Not supplied'}<small>{row.company || 'Owner not supplied'}</small></td>
-      <td><strong>{row.ref || row.label || row.sourceId || 'Source record'}</strong>{row.sourceType === 'invoice_line' && <p className={styles.lineDescription}>{row.description || row.product || 'Invoice-line description not supplied'}</p>}<small>{sourceLabel(row.category)} / {sourceLabel(row.sourceType)}</small>
+      <td><strong>{row.ref || row.label || row.sourceId || 'Source record'}</strong>{['invoice_line', 'nexttrade_invoice_line'].includes(row.sourceType) && <p className={styles.lineDescription}>{row.description || row.product || 'Invoice-line description not supplied'}</p>}<small>{sourceLabel(row.category)} / {sourceLabel(row.sourceType)}</small>
+        {row.source_file && <small>Export: {row.source_file}</small>}
         {row.release && <small>Release / order: {row.release}</small>}{row.line_id && <small>Line: {row.line_id}</small>}
         {row.currency === 'USD' && row.status !== 'restricted' && <div className={styles.sourceLinks}>
           {row.invoice_id && canInvoice && <button type="button" className={styles.sourceButton} title="Open invoice" onClick={() => onOpen(row)}><FileText size={14} />Invoice</button>}
@@ -221,14 +222,13 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const [grouping, setGrouping] = useState('category');
   const [currency, setCurrency] = useState('USD');
   const [refresh, setRefresh] = useState(0);
+  const lastManualRefresh = useRef(0);
   const [results, setResults] = useState({});
   const [peek, setPeek] = useState(null);
-  const [sourceChanged, setSourceChanged] = useState(false);
+  const [sourceChangedSinceLoad, setSourceChanged] = useState(false);
   const [selection, setSelection] = useState(null);
   const [editing, setEditing] = useState(null);
   const detailRef = useRef(null);
-  const resultsRef = useRef(results);
-  resultsRef.current = results;
   const dialog = useRef(null);
   const generation = useRef(0);
   const sourceRevision = useRef(0);
@@ -241,6 +241,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   // Both views are returned together. Local navigation must not recalculate them.
   const requestKey = JSON.stringify([accessKey, requestJson]);
   const result = results[requestKey];
+  const sourceChanged = sourceChangedSinceLoad || result?.refresh === -1;
   const report = result?.report;
   const section = report?.[view];
   const metrics = view === 'cash' ? CASH_METRICS : PROFIT_METRICS;
@@ -255,7 +256,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const detailGroups = useMemo(() => groupSourceRows(detail?.rows || [], grouping), [detail, grouping]);
   function openMetric(metric, month = null) {
     setSelection({ metric, month });
-    setGrouping(['goods_revenue_cents', 'transport_revenue_cents'].includes(metric) ? 'invoice' : 'category');
+    setGrouping(['goods_revenue_cents', 'transport_revenue_cents', 'nexttrade_sales_cents'].includes(metric) ? 'invoice' : 'category');
   }
   useEffect(() => { if (selection) { detailRef.current?.scrollIntoView({ block: 'start' }); detailRef.current?.focus({ preventScroll: true }); } }, [selection]);
   function openSource(row) {
@@ -265,7 +266,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     } else if (row.bill_id && canBill) {
       if (typeof onOpenBill === 'function') {
         setPeek(null);
-        onOpenBill({ id: row.bill_id, bill_number: row.ref || '', title: row.who || row.label || 'Bill' });
+        onOpenBill({ id: row.bill_id, bill_number: row.ref || '', title: row.who || row.label || 'Bill', ...(row.review_bill ? { section: 'bill_validate' } : {}) });
       } else {
         setPeek(row);
       }
@@ -276,7 +277,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
 
   useEffect(() => { setResults({}); }, [accessKey]);
   useEffect(() => { setPeek(null); }, [requestKey, isActive]);
-  useEffect(() => { setSelection(null); setEditing(null); }, [requestKey, view, isActive]);
+  useEffect(() => { setSelection(null); setEditing(null); }, [requestKey, view]);
   useEffect(() => {
     const changed = () => {
       sourceRevision.current += 1;
@@ -295,8 +296,9 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
 
   useEffect(() => {
     if (!isActive || !userId || !validDates) return undefined;
-    const cached = resultsRef.current[requestKey];
-    if (cached?.report && cached.refresh === refresh) return undefined;
+    // Only an explicit Refresh click issues a request, including after edits or navigation.
+    if (refresh === lastManualRefresh.current) return undefined;
+    lastManualRefresh.current = refresh;
     let disposed = false;
     let controller;
     function cancel() {
@@ -338,6 +340,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     return () => {
       disposed = true;
       cancel();
+      setResults(previous => previous[requestKey]?.busy ? { ...previous, [requestKey]: { ...previous[requestKey], busy: false } } : previous);
     };
   }, [isActive, userId, validDates, requestKey, requestJson, refresh]);
 
@@ -372,7 +375,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     <header className={styles.header}>
       <div><h2>Profitability &amp; Cash Flow</h2><div className={styles.meta}>KTC <span>Internal management report</span></div></div>
       <div className={styles.actions}>
-        <button type="button" className={styles.iconButton} title="Refresh report" aria-label="Refresh report" disabled={!validDates || !userId || result?.busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} className={result?.busy ? styles.spin : ''} /></button>
+        <button type="button" className={styles.refreshButton} title="Refresh report" aria-label="Refresh report" disabled={!validDates || !userId || result?.busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} className={result?.busy ? styles.spin : ''} />{result?.busy ? 'Refreshing...' : 'Refresh report'}</button>
         <button type="button" className={styles.iconButton} title="Export CSV" aria-label="Export CSV" disabled={!report} onClick={exportCsv}><Download size={17} /></button>
       </div>
     </header>
@@ -390,8 +393,8 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         <label><input type="checkbox" checked={options.include_nexttrade} onChange={event => updateOption('include_nexttrade', event.target.checked)} />Include NextTrade expenses</label>
         <label><input type="checkbox" checked={options.include_nexttrade_sales} onChange={event => updateOption('include_nexttrade_sales', event.target.checked)} />Include NextTrade {view === 'cash' ? 'receipts' : 'sales'}</label>
       </div>
-      <div className={styles.freshness} role="status" aria-live="polite">{result?.busy ? 'Refreshing report...' : report ? 'Report loaded' : 'No report loaded'}<span>Last successful: {dateLabel(result?.successfulAt)}</span></div>
-      {sourceChanged && <p className={styles.notice}>Source records changed. <button type="button" className={styles.sourceButton} disabled={result?.busy} onClick={() => setRefresh(value => value + 1)}>Update report</button></p>}
+      <div className={styles.freshness} role="status" aria-live="polite">{result?.busy ? 'Refreshing report...' : report ? 'Report loaded' : 'No report loaded for these filters. Press Refresh report.'}<span>Last successful: {dateLabel(result?.successfulAt)}</span></div>
+      {sourceChanged && <p className={styles.notice}>Source records changed. Displayed amounts have not been recalculated. Press Refresh report when ready.</p>}
       {!validDates && <p className={styles.error} role="alert">Enter a valid period with the end date on or after the start date.</p>}
       {!userId && <p className={styles.error} role="alert">Sign in to load authorized report data.</p>}
       {result?.error && <div className={styles.error} role="alert"><AlertTriangle size={17} /><div>{report && <strong>Stale report. </strong>}{result.error}</div></div>}
@@ -419,7 +422,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
             {!(view === 'profitability' && ORDER_METRICS.includes(selection.metric)) && <label>Breakdown grouping<select aria-label="Breakdown grouping" value={grouping} onChange={event => setGrouping(event.target.value)}>{GROUPS.map(key => <option key={key} value={key}>{words(key)}</option>)}</select></label>}</div>
           {detail.note && <p className={styles.notice}>{detail.note}</p>}
           {detail.components.map(component => <div className={styles.componentRow} key={component.key}><button type="button" className={styles.sourceButton} onClick={() => openMetric(component.key, selection.month)}>{component.sign === 1 ? '+' : '-'} {metricLabel(component.key)}</button><span>{formatCents(component.value, currency)}{component.excluded && ' (KTC excluded)'}</span></div>)}
-          {view === 'profitability' && ORDER_METRICS.includes(selection.metric) ? <ProfitabilityOrderCosts rows={list(section.rows).filter(row => !selection.month || row.month === selection.month)} format={formatCents} {...sourceProps} /> : detailGroups.map(group => <Disclosure key={group.key} title={<>{group.label}<span>{group.rows.length} records / {formatCents(group.rows.reduce((sum, row) => sum + (row.contribution_cents || 0), 0), group.currency)}</span></>}><SourceRows rows={group.rows} {...sourceProps} /></Disclosure>)}
+          {view === 'profitability' && selection.metric === 'unreviewed_bill_cost_cents' ? <UnreviewedBillCosts rows={detail.rows} format={formatCents} {...sourceProps} /> : view === 'profitability' && ORDER_METRICS.includes(selection.metric) ? <ProfitabilityOrderCosts rows={list(section.rows).filter(row => !selection.month || row.month === selection.month)} format={formatCents} {...sourceProps} /> : detailGroups.map(group => <Disclosure key={group.key} title={<>{group.label}<span>{group.rows.length} records / {formatCents(group.rows.reduce((sum, row) => sum + (row.contribution_cents || 0), 0), group.currency)}</span></>}><SourceRows rows={group.rows} {...sourceProps} /></Disclosure>)}
           {detail.subtotal !== null && <p className={styles.meta}>Source subtotal: {formatCents(detail.subtotal, currency)} / {detail.matches ? 'Reconciles to the supplied total or known subtotal' : 'Reconciliation incomplete'}</p>}
           {!!detail.unknown.length && <Disclosure title={<>Unknown amounts / incomplete profit lines<span>{detail.unknown.length} records outside the known subtotal</span></>}><SourceRows rows={detail.unknown} {...sourceProps} context="unknown" /></Disclosure>}
           {!!detail.excluded.length && <Disclosure title={<>Not counted<span>{detail.excluded.length} records</span></>}><SourceRows rows={detail.excluded} {...sourceProps} /></Disclosure>}
@@ -453,7 +456,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         </details>
       </>}
     </div>
-    {editing && report && isActive && categoryTarget(editing, editPermissions) && <ProfitabilityCategoryEditor key={editing.id} row={editing} target={categoryTarget(editing, editPermissions)} userId={userId} stale={sourceChanged || !!result?.busy || !!result?.error} onClose={() => setEditing(null)} onSaved={row => { setEditing(null); notifyKtcExpensesChanged(row.date); setRefresh(value => value + 1); }} />}
+    {editing && report && isActive && categoryTarget(editing, editPermissions) && <ProfitabilityCategoryEditor key={editing.id} row={editing} target={categoryTarget(editing, editPermissions)} userId={userId} stale={sourceChanged || !!result?.busy || !!result?.error} onClose={() => setEditing(null)} onSaved={row => { setEditing(null); notifyKtcExpensesChanged(row.date); }} />}
     {peek && report && isActive && typeof document !== 'undefined' && createPortal(<dialog ref={dialog} className={styles.dialog} aria-label={peek.invoice_id ? 'Invoice evidence' : 'Bill evidence'} onCancel={() => setPeek(null)} onClick={event => { if (event.target === dialog.current) setPeek(null); }}>
       {peek.invoice_id && canInvoice ? <InvoicePeek invoiceId={peek.invoice_id} onClose={() => setPeek(null)} /> : canBill ? <BillPeek row={{ bill_number: peek.ref, vendor: peek.who || peek.label, bill_date: peek.date, bill_total_cents: null, cents: peek.cents, comparison_record: true, source: peek.sourceType, bank_ref: peek.reason }} onClose={() => setPeek(null)} /> : null}
     </dialog>, document.body)}

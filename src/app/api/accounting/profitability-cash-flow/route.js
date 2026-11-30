@@ -19,9 +19,21 @@ import { cashReportRequest, reportReadRequest, readReportResponse } from '../../
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
 export const fetchCache = 'force-no-store';
-export const maxDuration = 60;
+export const maxDuration = 180;
 const MARKER = 'profitability-cash-flow-v1';
 const json = (value, status = 200) => NextResponse.json({ ...value, marker: MARKER }, { status, headers: { 'Cache-Control': 'private, no-store' } });
+async function timedRead(stage, read) {
+  const started = Date.now();
+  console.info('[profitability-read]', stage, 'start');
+  try {
+    const result = await read();
+    console.info('[profitability-read]', stage, 'ok', Date.now() - started);
+    return result;
+  } catch (error) {
+    console.info('[profitability-read]', stage, 'error', Date.now() - started);
+    throw error;
+  }
+}
 
 export async function POST(request) {
   try {
@@ -56,15 +68,28 @@ export async function POST(request) {
 
     const payroll = await payrollBillScope(db, who.userId);
     if (payroll.error) return json({ ok: false, error: payroll.error }, payroll.status || 503);
-    const profitability = await loadCashProfitability(payrollFilteredDb(db, payroll), { ...options, floor: window.floor });
-    // Reuse the existing authenticated bills read path, never its mutable actions.
-    const stats = await readReportResponse(periodReport, reportReadRequest(request, '/api/accounting/bills', {
-      action: 'period_stats', user_id: who.userId, from: options.from, to: options.to, paid_comparison: true,
-    }), 'Bills and cash sources');
+    // Independent read-only sources start only after every caller gate has passed.
+    const [profitability, stats] = await Promise.all([
+      timedRead('order-costs', () => loadCashProfitability(payrollFilteredDb(db, payroll), { ...options, floor: window.floor })),
+      timedRead('period-stats', () => readReportResponse(periodReport, reportReadRequest(request, '/api/accounting/bills', {
+        action: 'period_stats', user_id: who.userId, from: options.from, to: options.to, paid_comparison: true,
+      }), 'Bills and cash sources')),
+    ]);
     if (stats.totals_masked || stats.revenue_restricted || stats.spending_restricted || !stats.vis?.fin || !stats.vis?.inv || stats.rows_visible === false) {
       return json({ ok: false, error: 'The underlying financial records are restricted for this account.' }, 403);
     }
     if (stats.from !== options.from || stats.to !== options.to) return json({ ok: false, error: 'The source reports returned different date boundaries. No combined result was produced.' }, 503);
+
+    stats.nexttrade_invoice_sources = [];
+    stats.nexttrade_invoices_available = false;
+    if (canNexttrade && options.includeNexttradeSales) {
+      stats.nexttrade_invoice_sources = await timedRead('nexttrade-invoices', () => fetchAllPagesStrict((start, end) => db.from('nextrade_sales_invoices')
+        .select('id,company_id,source_business_id,source_key,invoice_number,invoice_date,customer,currency,status,subtotal,tax,total,line_items,included,revision')
+        .eq('company_id', 'NEXTRADE_BOOKS').eq('source_business_id', 'ab963999-2347-4d70-9c92-1795c39c6f21')
+        .gte('invoice_date', options.from < '2026-06-01' ? '2026-06-01' : options.from).lte('invoice_date', options.to)
+        .order('id').range(start, end)));
+      stats.nexttrade_invoices_available = true;
+    }
 
     const transactions = await fetchAllPagesStrict((start, end) => db.from('bank_transactions')
       .select('id,date,posted_date,amount_abs,direction,account_id,account_type,account_subtype,iso_currency,pending,classification,transfer_group_id,third_party_payer,matched_invoice_id,review_status,name,merchant_name,plaid_transaction_id,bank_source,wave_category_name,wave_account_name,wave_account_id,wave_category_is_uncategorized,hub_category,company_category,category_verified,linked_type,linked_id')
@@ -134,7 +159,7 @@ export async function POST(request) {
     return json({ ok: true, report: { ...report, revision, generated_at: generatedAt, coverage,
       scope: { company: 'KTC', currency: options.currency, from: options.from, to: options.to, requested_from: requestedFrom,
         history_limited: requestedFrom !== options.from, private_accounts_filtered: !privateAccounts.all },
-      refresh: { interval_seconds: null, mode: 'on_request_or_category_save', stored_report_cache: false } } });
+      refresh: { interval_seconds: null, mode: 'manual_button_only', stored_report_cache: false } } });
   } catch (error) {
     return json({ ok: false, error: error.message || 'The report could not be refreshed.' }, error.status || 503);
   }

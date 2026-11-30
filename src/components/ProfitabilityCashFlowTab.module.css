@@ -105,3 +105,7 @@
   .header > div:first-child { flex: 1; min-width: 150px; }
   .coverageMeta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+.refreshButton { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 12px; border: 1px solid #087d84; border-radius: 4px; color: #ffffff; background: #087d84; font: inherit; cursor: pointer; white-space: nowrap; }
+.refreshButton:disabled { opacity: .55; cursor: default; }
+.reviewCost { padding: 12px 0; border-bottom: 1px solid #d4dce0; }
+.reviewCost small { display: block; color: #536571; margin-top: 4px; }

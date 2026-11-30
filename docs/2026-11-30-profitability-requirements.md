@@ -156,3 +156,84 @@ inbound is an allowance. Do not call it fully confirmed.
 - AMERICA 1736 saved-data acceptance: goods 32,303.60; separate shipping 0;
   product pool 52,625.26 / 206,499.075 lb; allocated product 12,963.81;
   all order costs 21,297.93; order profit 11,005.67. Live verification follows deploy.
+
+## Follow-up requirements - manual refresh and supplier origin
+
+- Load/recalculate this report only when Refresh report is clicked. Filter changes,
+  bill edits, returning from Bills, focus, timers and local breakdown navigation
+  must not issue report requests. Keep existing results until explicitly refreshed
+  where the selected filters match; otherwise show that no report is loaded for
+  the new filters. Permission changes must still discard unauthorized results.
+- Costs awaiting bill review must explain the included cost allocations, invoice,
+  release, product, previous estimate and supporting bills. Open each pending bill
+  in the existing authorized review workflow. These costs already contribute to
+  order costs; the review subtotal is never an extra expense.
+- Product-cost pools must separate Texas (1002 releases) from Canada (1001).
+  Never borrow supplier costs from the opposite location when the matching pool
+  is missing. Identify the pool in the calculation and retain estimate/actual
+  distinctions. Previous blended-pool acceptance amounts above are historical,
+  not the expected results after this correction.
+- AAP live requests hit the 60-second function timeout. Independent source reads
+  now overlap after permission gates, with stage timing and a 180-second ceiling.
+  This needs production timing verification; a larger timeout alone is not proof
+  that the performance issue is resolved.
+
+## NextTrade Wave invoice sales - requested November 30
+
+- Import NextTrade customer invoices dated June 1, 2026 onward, using the selected
+  report end date. Preserve source identity, invoice date/number, customer,
+  currency, line descriptions and status; make totals traceable to invoice lines.
+- Keep the records legally owned by NextTrade. Include NextTrade sales only under
+  its explicit management-report switch, never by relabelling KTC invoices or
+  treating deposits as earned sales. Do not double-count invoice and receipt.
+- The existing API connection did not expose NextTrade. The signed-in Wave
+  browser subsequently confirmed Nextrade LLC, business
+  ab963999-2347-4d70-9c92-1795c39c6f21. Its CSV export was requested through
+  Wave Settings / Data Export; Wave confirmed delivery of a download link to
+  controller@ktcus.com. The export has not yet been downloaded or imported.
+- Use file import under Other companies / Nextrade / Invoices, not a new sync
+  connection. Preserve the original export. Confirm company and export currency,
+  preview the parsed invoices, then explicitly import. Native accounting.csv
+  imports balanced customer invoice journals only, never payments or bills.
+  Journal exports do not establish original invoice quantities, foreign-currency
+  amounts, drafts or payment status; display these limitations honestly.
+- Store invoices, line evidence and selection history in dedicated NextTrade
+  tables. All invoices start excluded; authorized users select individual invoices
+  from June 1 onward. Choices persist across repeat imports. Changed selected
+  invoices require deselection/review before reimport; no silent restatement.
+  Do not alter KTC invoices, bank matches, bills, categories or journal entries.
+- Selected pre-tax amounts appear only with Include NextTrade sales enabled in
+  the management profitability report. Taxes are separate and invoice revenue
+  never creates a cash receipt. Inclusion does not move legal ownership to KTC.
+  Missing NextTrade cost coverage remains a qualification, not zero known cost.
+- Validate repeat import, June boundary, selected/excluded totals, invoice lines,
+  currency separation, sales-tax exclusion, permission/history enforcement and
+  failure paths. Report source changes require manual Refresh report.
+- Invoice-date cutoff is the current interpretation; do not use the Hub import
+  timestamp to assign a sale to a reporting month.
+
+## AAQ pre-release verification
+
+- Parser: 22 checks passed, including complete journal scoping, tax, receipts,
+  duplicate identity and unchanged reimports after row reordering.
+- Backend/SQL: 26 checks passed using disposable PostgreSQL and real parser,
+  including atomic import, selection conflicts, history limits and privileges.
+- NextTrade report integration: 10 tests passed; cash engine: 48; route: 32;
+  supplier origin: 14; order evidence: 16. Saved-data sales parity passed for
+  all June-November months and 698 CNF/included invoices.
+- Both report and invoice browser suites passed, including desktop/390px/320px,
+  source links, selection/import errors and manual report refresh. Production
+  build passed with existing metadata/Browserslist warnings.
+- Additive dedicated-table migration applied. Live records remain zero; RLS is
+  enabled, anon/authenticated table access denied, service role cannot delete.
+  Advisor no-policy notices are intentional: access is server-only after API
+  identity, company permission and history checks. No KTC accounting data changed.
+- Actual downloaded NextTrade export compatibility and imported financial totals
+  remain unverified until the emailed export is received. Synthetic browser data
+  is not evidence of a successful real-data import or complete NextTrade sales.
+- Live database rollback smoke passed all assertions: import, idempotence,
+  selected-change atomic rollback, cutoff/history, provisional draft selection,
+  audit and privilege denial. Follow-up counts confirmed zero invoices and events.
+- Native signed-in browser verification is currently blocked: the Edge window
+  returns a black screenshot and cannot be activated. Do not claim the deployed
+  screen or production report timing was verified from these checks alone.

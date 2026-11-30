@@ -39,7 +39,9 @@ export function costEvidence(cell, category, reviews = new Map(), floor = null) 
   const method = product ? cell.cost_method : category === 'trucking_cost' ? cell.trucking_kind : category === 'freight_cost' ? cell.freight_kind : category;
   const source = product ? cell.cost_note : category === 'trucking_cost' ? cell.trucking_from : category === 'freight_cost' ? cell.freight_from
     : category === 'bonded' ? cell.bonded_from : category === 'shipping_combined_share' ? cell.shipping_combined_from : category === 'shipping_other' ? cell.shipping_other_label : null;
-  return { method, source: hidden ? 'Source details restricted by history access' : source, weight_lb: cell.pounds, pool_weight_lb: product ? poolWeight : null,
+  return { method, source: hidden ? 'Source details restricted by history access' : source,
+    supplier_origin: product ? cell.cost_origin || null : null,
+    weight_lb: cell.pounds, pool_weight_lb: product ? poolWeight : null,
     pool_cost_cents: product ? cents(poolCost) : null,
     rate_per_lb: product && poolWeight > 0 && number(poolCost) ? poolCost / poolWeight : null,
     allocated_cents: cents(cell[category]), history_hidden: !!hidden,

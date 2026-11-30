@@ -33,6 +33,17 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAQ',
+    date: '2026-11-30',
+    title: 'NextTrade invoice imports and controlled profitability refresh',
+    items: [
+      { text: 'Under Other companies / Nextrade / Invoices, preview a Wave CSV and choose which invoices from June 1 onward belong in the optional NextTrade sales view. KTC books stay unchanged.' },
+      { text: 'Repeat imports retain your choices. Changed selected invoices require review. Expand each invoice to see its imported line amounts; sales exclude tax and do not create cash receipts.' },
+      { text: 'Profitability & Cash Flow recalculates only when you press Refresh report. Pending bill costs show their order allocations and supporting bills.' },
+      { text: 'Product purchase-cost estimates now separate Texas releases starting 1002 from Canada releases starting 1001.' },
+    ]
+  },
+  {
     version: 'v55.83-AAP',
     date: '2026-11-30',
     title: 'Order costs first, with calculations and supporting bills',

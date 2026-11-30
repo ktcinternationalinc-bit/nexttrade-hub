@@ -172,11 +172,16 @@ async function replay(file) {
     for (const row of rows) {
       const prior = old.find(item => item.line_id === row.line_id && item.release === row.release);
       assert(prior, 'Source population unchanged');
-      for (const key of ['outbound_cost', 'trucking_cost', 'freight_cost', 'base_cost', 'commission', 'brokerage', 'bonded', 'inbound_allowance']) assert.equal(row[key], prior[key], invoice.label + ': cost changed: ' + key);
+      for (const key of ['outbound_cost', 'trucking_cost', 'freight_cost', 'brokerage', 'bonded', 'inbound_allowance']) assert.equal(row[key], prior[key], invoice.label + ': non-supplier cost changed: ' + key);
       if (prior.goods_profit !== null && prior.transport_profit !== null) {
-        if (row.goods_profit !== null && row.transport_profit !== null) assert.equal(cents(row.profit), cents(prior.profit), invoice.label + ': known total profit changed');
+        if (row.goods_profit !== null && row.transport_profit !== null) {
+          // Supplier origin isolation is independently verified by the origin suite.
+          // It may change product/commission cost, but not add/remove other profit.
+          const supplierDelta = cents(row.base_cost) + cents(row.commission) - cents(prior.base_cost) - cents(prior.commission);
+          assert(Math.abs(cents(row.profit) - (cents(prior.profit) - supplierDelta)) <= 1, invoice.label + ': unexplained total profit change');
+        }
         else {
-          assert(row.cnf_shipping_included && row.cnf_shipping_cost === null && !row.shipping_total_resolved, invoice.label + ': only incomplete CNF shipping may make previously reported profit unknown');
+          assert(row.base_cost === null || row.commission === null || row.cnf_shipping_included && row.cnf_shipping_cost === null && !row.shipping_total_resolved, invoice.label + ': missing cost must explain unknown profit');
           incompleteShipping.add(invoice.label);
         }
       }
@@ -202,17 +207,19 @@ async function replay(file) {
     if (invoice.label === 'AMERICA 1758') {
       assert.equal(goods, 643160); assert.equal(shipping, 15000); assert.equal(sum(rows, 'outbound_cost'), 145000);
       assert.equal(sum(rows, 'product_net_revenue'), 498160);
-      assert.equal(sum(rows, 'goods_profit'), 106653); assert.equal(sum(rows, 'transport_profit'), 15000);
-      assert.equal(sum(rows, 'profit'), 121653);
+      assert.equal(sum(rows, 'base_cost'), 242295); assert.equal(sum(rows, 'commission'), 23866);
+      assert(rows.every(row => row.cost_origin === 'HOUSTON'));
+      assert.equal(sum(rows, 'goods_profit'), 130719); assert.equal(sum(rows, 'transport_profit'), 15000);
+      assert.equal(sum(rows, 'profit'), 145719);
       const actual = reportFor(rows).profitability.totals;
-      assert.equal(actual.goods_profit_cents, 106653); assert.equal(actual.transport_profit_cents, 15000);
-      assert.equal(actual.shipment_profit_cents, 121653);
-      console.log('ELITE PAPER: billed 6581.60; included shipping 1450.00; products after shipping 4981.60; product profit 1066.53 + shipping profit 150.00 = 1216.53');
+      assert.equal(actual.goods_profit_cents, 130719); assert.equal(actual.transport_profit_cents, 15000);
+      assert.equal(actual.shipment_profit_cents, 145719);
+      console.log('ELITE PAPER snapshot with Texas-only supplier pool: billed 6581.60; included shipping 1450.00; products after shipping 4981.60; product profit 1307.19 + shipping profit 150.00 = 1457.19');
     }
   }
   console.log(JSON.stringify({ readOnly: true, snapshotInvoices: snapshot.accounting_invoices.length, checkedInvoices: checked, cnfOrIncludedInvoices: cnf, reclassifiedInvoices: changed,
     incompleteShipping: [...incompleteShipping], monthly: Object.fromEntries(Object.entries(monthly).filter(([month]) => month >= '2026-06' && month <= '2026-11')) }, null, 2));
-  console.log('PASS all supplied invoice revenue, all CNF invoices, old/new report parity, unchanged costs and fully-known profit');
+  console.log('PASS all supplied invoice revenue, all CNF invoices, old/new report parity, unchanged non-supplier costs and supplier-adjusted profit');
 }
 const file = process.argv[2] === '--snapshot' ? process.argv[3] : null;
 (file ? replay(file) : Promise.resolve()).then(() => console.log(`${passed} synthetic CNF tests passed.`)).catch(error => { console.error(error); process.exitCode = 1; });
