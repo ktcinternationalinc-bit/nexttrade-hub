@@ -1,0 +1,66 @@
+const list = value => Array.isArray(value) ? value : [];
+const number = value => typeof value === 'number' && Number.isFinite(value);
+const cents = value => number(value) ? Math.round(value * 100) : null;
+const sum = (rows, field) => rows.reduce((total, row) => total + (number(row[field]) ? row[field] : 0), 0);
+const completeSum = (rows, field) => rows.every(row => number(row[field])) ? sum(rows, field) : null;
+export const ORDER_METRICS = ['shipment_cost_cents', 'shipment_profit_cents', 'goods_profit_cents', 'transport_profit_cents', 'cnf_shipping_cost_cents', 'estimated_cost_cents', 'unreviewed_bill_cost_cents'];
+
+export function orderCostGroups(rows) {
+  const groups = new Map();
+  list(rows).filter(row => row.included === true && row.sourceType === 'invoice_line' && row.status !== 'restricted').forEach(row => {
+    const key = JSON.stringify([row.invoice_id || row.sourceId, row.release || '', row.currency]);
+    if (!groups.has(key)) groups.set(key, { key, ref: row.ref, release: row.release, currency: row.currency, rows: [] });
+    groups.get(key).rows.push(row);
+  });
+  return [...groups.values()].map(group => {
+    const goods = group.rows.filter(row => row.category === 'goods_revenue');
+    const shipping = group.rows.filter(row => row.category === 'transport_revenue');
+    const costRows = group.rows.filter(row => !['goods_revenue', 'transport_revenue'].includes(row.category));
+    const goodsCents = goods.length ? completeSum(goods, 'cents') : null;
+    const shippingCents = shipping.length ? completeSum(shipping, 'cents') : null;
+    const costCents = costRows.length ? completeSum(costRows, 'cents') : null;
+    const profitKnown = group.rows.every(row => row.profit_component_known !== false);
+    return { ...group, costRows, goodsCents, shippingCents, costCents, knownCostCents: sum(costRows, 'cents'),
+      profitCents: profitKnown && [goodsCents, shippingCents, costCents].every(number) ? goodsCents + shippingCents - costCents : null };
+  });
+}
+
+// Evidence explains existing allocated amounts. It never recalculates the report total.
+export function costEvidence(cell, category, reviews = new Map(), floor = null) {
+  const product = ['base_cost', 'commission'].includes(category);
+  const pool = list(cell.cost_sources);
+  const sources = product ? pool : category === 'bonded' ? list(cell.bonded_bills)
+    : ['trucking_cost', 'freight_cost'].includes(category) ? list(cell.outbound_bills).filter(b => b.type === (category === 'trucking_cost' ? 'trucking' : 'shipping')) : [];
+  const visible = sources.filter(b => !floor || b.bill_date && b.bill_date.slice(0, 10) >= floor);
+  const hidden = sources.length !== visible.length || product && cell.cost_sources_hidden > 0;
+  const field = category === 'commission' ? 'commission' : 'cost';
+  const poolCost = !hidden && pool.length && pool.every(b => number(b[field])) ? pool.reduce((n, b) => n + b[field], 0) : null;
+  const poolWeight = !hidden && pool.length ? pool.reduce((n, b) => n + (b.pounds || 0), 0) : null;
+  const method = product ? cell.cost_method : category === 'trucking_cost' ? cell.trucking_kind : category === 'freight_cost' ? cell.freight_kind : category;
+  const source = product ? cell.cost_note : category === 'trucking_cost' ? cell.trucking_from : category === 'freight_cost' ? cell.freight_from
+    : category === 'bonded' ? cell.bonded_from : category === 'shipping_combined_share' ? cell.shipping_combined_from : category === 'shipping_other' ? cell.shipping_other_label : null;
+  return { method, source: hidden ? 'Source details restricted by history access' : source, weight_lb: cell.pounds, pool_weight_lb: product ? poolWeight : null,
+    pool_cost_cents: product ? cents(poolCost) : null,
+    rate_per_lb: product && poolWeight > 0 && number(poolCost) ? poolCost / poolWeight : null,
+    allocated_cents: cents(cell[category]), history_hidden: !!hidden,
+    allocation_kind: product ? method === 'release' ? 'release_purchase' : 'purchase_average' : 'release_share',
+    bills: visible.map(b => ({ bill_id: b.bill_id, bill_number: b.bill_number, vendor: b.vendor, date: b.bill_date,
+      description: b.description || b.type, weight_lb: b.pounds ?? null,
+      amount_cents: cents(product ? b[field] : b.amount), release_share_cents: cents(b.share),
+      review_status: reviews.get(b.bill_id) || 'unreviewed' })) };
+}
+
+export function costStatus(row) {
+  if (!number(row.cents)) return 'Missing cost';
+  const evidence = row.cost_evidence;
+  if (evidence?.allocation_kind === 'purchase_average' && evidence.bills?.length) return 'Estimated - purchase average';
+  if (row.bill_review_status === 'disputed' || evidence?.bills?.some(b => b.review_status === 'disputed')) return 'Bill amount - disputed';
+  if (row.bill_review_status === 'unreviewed' || evidence?.bills?.some(b => b.review_status !== 'validated')) return 'Bill amount - awaiting validation';
+  if (evidence?.allocation_kind === 'confirmed_coverage') return row.estimated_cents > 0 ? 'Actual + estimated remainder' : 'Actual - confirmed allocation';
+  if (evidence?.bills?.length && evidence.bills.every(b => b.review_status === 'validated') && row.estimated_cents === 0) return 'Actual - validated bill allocation';
+  if (evidence?.bills?.length && row.estimated_cents === 0) return 'Bill amount - awaiting validation';
+  if (row.status === 'confirmed_allocation') return row.estimated_cents > 0 ? 'Actual + estimated remainder' : 'Actual - confirmed allocation';
+  if (row.estimated_cents !== 0 && row.estimated_cents != null || /manual|estimate|assumed|window|purchase/.test(row.costing_basis || '')) return 'Estimated / entered cost';
+  if (row.cents === 0) return 'No cost applied';
+  return 'Source amount - not confirmed';
+}

@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAP',
+    date: '2026-11-30',
+    title: 'Order costs first, with calculations and supporting bills',
+    items: [
+      { text: 'Total order costs and Total order profit now open an order-by-order breakdown of product cost, commission, inbound allowance, bonded charges, trucking and freight.' },
+      { text: 'Expand a cost to see its calculation and named supporting bills. Purchase averages remain labelled estimated even when the underlying bills are validated.' },
+      { text: 'Transport profit is shown separately from total order profit. Included CNF transport costs are deducted once, with the calculation visible.' },
+    ]
+  },
+  {
     version: 'v55.83-AAO',
     date: '2026-11-30',
     title: 'Open profitability totals and see the records behind them',

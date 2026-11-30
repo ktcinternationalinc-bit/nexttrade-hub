@@ -252,6 +252,10 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
           confirmed_cents: pendingBill ? null : coverage ? coverage.actual : review?.status === 'validated' && !estimate ? amount : null, variance_cents: coverage ? coverage.variance : null,
           covered_quantity: coverage?.covered_quantity ?? null, estimated_quantity: coverage?.estimated_quantity ?? null, cost_unit: coverage?.unit || null,
           costing_basis: category === 'base_cost' || category === 'commission' ? kind || 'source_cost' : kind || category });
+        r.cost_evidence = coverage ? { ...cell.cost_evidence?.[category], method: 'confirmed_coverage', allocated_cents: amount,
+          actual_cents: coverage.actual, estimated_cents: coverage.estimate, covered_quantity: coverage.covered_quantity,
+          estimated_quantity: coverage.estimated_quantity, unit: coverage.unit, bills: cell.cost_evidence?.[category]?.bills || [], allocation_kind: 'confirmed_coverage' }
+          : cell.cost_evidence?.[category] || null;
         pRows.push(r); costRecords.push(r); costs.push(amount);
         if (included && amount === null) warn('missing_shipment_cost', 'A required shipment cost is unknown, not zero: ' + category + '.', cell.invoice_id || identity, date);
       });

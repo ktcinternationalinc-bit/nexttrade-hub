@@ -115,3 +115,44 @@ inbound is an allowance. Do not call it fully confirmed.
 - NextTrade category edits reject an already-stale category at route read time;
   its existing database RPC does not compare the prior category atomically. A
   simultaneous category edit between the read and RPC remains a limitation.
+
+## Production verification - November 30, 2026
+
+- Deployed commit 6113309d6b1d3a7a7706e8d668b313e862e42144 as v55.83-AAO;
+  production deployment dpl_7LjFZ3HGh7dKKHFugN2NK2AefHr5 reached READY.
+- Signed-in production Hub displayed AAO and successfully loaded the new report.
+  June 1-30 goods sales: 358,802.76; shipping billed: 42,120.00; included CNF
+  shipping: 22,654.25. Goods drilldown subtotal reconciled to the headline.
+- Live shipping breakdown showed AMERICA 1758 at 150.00. Product-profit breakdown
+  showed its actual product description and goods amount of 6,431.60, with an
+  invoice source link. June product profit: 134,164.82; shipping profit: 4,409.00.
+- Source calculation stayed at 2:44 PM while drilldowns changed; expanding the
+  view did not trigger a new report calculation in these observations.
+- Live invoice-link activation and the legacy report's post-deployment browser
+  walkthrough remain NOT VERIFIED: native browser automation rejected clicks
+  with its user-input-detected guard. Do not equate automated/component parity
+  coverage with completed live browser checks of both reports.
+- Direct live database verification script stopped at its credential guard;
+  no production database reads were made by that script. Snapshot tests and the
+  signed-in live report checks above are the evidence available for this release.
+- No accounting records were changed for QA. Unresolved source classifications
+  and estimates remain provisional. Saved monthly exclusions remain unfinished.
+
+## Order-first cost evidence - AAP
+
+- Rename Shipment costs/profit to Total order costs/profit; distinguish Transport
+  profit. Open these breakdowns by invoice and release before listing cost sources.
+- Within each order show product, commission, inbound, bond/brokerage, trucking,
+  freight and combined costs separately, then the order-profit equation.
+- Expand a cost to show product description, weight, method, rate/purchase pool,
+  allocation and named bill links. Supplier purchase averages are estimated order
+  costs even when source bills are validated; source bill totals are not order costs.
+- Preserve unknowns, history restrictions and disputed/unreviewed precedence.
+  Mixed confirmed/estimated portions show both. No money calculation or record
+  is changed by this presentation release.
+- QA: 48 engine checks, 28 route checks, 16 order-evidence checks; June-November
+  sales parity passes. Browser regression covers source links/permissions and no
+  expansion reload. Saved-data Elite and AMERICA 1736 checks pass at 1440/390/320px.
+- AMERICA 1736 saved-data acceptance: goods 32,303.60; separate shipping 0;
+  product pool 52,625.26 / 206,499.075 lb; allocated product 12,963.81;
+  all order costs 21,297.93; order profit 11,005.67. Live verification follows deploy.

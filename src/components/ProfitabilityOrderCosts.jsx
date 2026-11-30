@@ -1,0 +1,89 @@
+'use client';
+
+import React, { useState } from 'react';
+import { FileText } from 'lucide-react';
+import { orderCostGroups, costStatus } from '../lib/profitability-order-costs';
+import { sourceLabel } from '../lib/profitability-cash-drilldown';
+import styles from './ProfitabilityCashFlowTab.module.css';
+
+const numeric = value => typeof value === 'number' && Number.isFinite(value);
+const quantity = value => numeric(value) ? new Intl.NumberFormat('en-US', { maximumFractionDigits: 5 }).format(value) : 'Not supplied';
+function Expand({ title, children }) {
+  const [open, setOpen] = useState(false);
+  return <details className={styles.details} onToggle={event => setOpen(event.currentTarget.open)}><summary>{title}</summary>{open && children}</details>;
+}
+
+function CostCalculation({ row, format, onOpen, canBill }) {
+  const evidence = row.cost_evidence || {};
+  const bills = evidence.bills || [];
+  const money = value => format(value, row.currency);
+  const averaged = evidence.allocation_kind === 'purchase_average';
+  return <div className={styles.costEvidence}>
+    <p><strong>{row.description || row.product || 'Product line'}</strong><small>Release: {row.release || 'Not supplied'} / Weight: {quantity(row.shipping_weight_lb)} lb</small></p>
+    <p className={styles.notice}>{costStatus(row)}{averaged && '. Supporting purchases establish a rate; they are not proof that these exact goods shipped on this order.'}</p>
+    {evidence.method === 'window' && <p>Method: quantity-weighted purchase average from the 90 days up to the invoice date.</p>}
+    {evidence.method === 'last_purchase' && <p>Method: most recent linked purchase before the invoice date.</p>}
+    {evidence.method === 'assumed_earliest' && <p>Method: assumed rate from the earliest recorded purchase window; not a shipment-matched cost.</p>}
+    {evidence.method === 'release' && <p>Method: linked purchase lines on this release, allocated to the product quantity.</p>}
+    {evidence.source && <p>Source: {evidence.source}</p>}
+    {evidence.allocation_kind !== 'confirmed_coverage' && numeric(evidence.pool_cost_cents) && evidence.pool_weight_lb > 0 ? <>
+      <p>Purchase {row.category === 'commission' ? 'commission' : 'cost'} pool: <strong>{money(evidence.pool_cost_cents)}</strong> / {quantity(evidence.pool_weight_lb)} lb = <strong>${evidence.rate_per_lb.toFixed(6)}/lb</strong></p>
+      <p>{quantity(evidence.weight_lb)} lb x ${evidence.rate_per_lb.toFixed(6)}/lb = <strong>{money(row.cents)}</strong> allocated to this product line.<small>The allocation uses the unrounded rate; displayed dollars are rounded to cents.</small></p>
+    </> : evidence.allocation_kind === 'confirmed_coverage' ? <p>Bill-covered amount: {money(evidence.actual_cents)} + estimated remainder: {money(evidence.estimated_cents)} = <strong>{money(row.cents)}</strong><small>Covered quantity: {quantity(evidence.covered_quantity)}; estimated quantity: {quantity(evidence.estimated_quantity)} {evidence.unit || ''}</small></p>
+      : row.category === 'inbound_allowance' ? <p>{row.cents === 0 ? 'No inbound allowance applied.' : `${quantity(row.shipping_weight_lb)} lb x $0.02/lb inbound allowance`} = <strong>{money(row.cents)}</strong></p>
+        : <p>Amount allocated to this product line: <strong>{money(row.cents)}</strong>{numeric(evidence.release_total_cents) && <small>Release component total: {money(evidence.release_total_cents)} / total allocation weight: {quantity(evidence.allocation_weight_lb)} lb. Product lines share release costs by weight, with cent rounding.</small>}</p>}
+    {row.included_shipping_cost && <p className={styles.meta}>Included CNF transport cost: deducted in product profit and total order costs once; not deducted again in transport profit.</p>}
+    {numeric(row.estimate_before_bill_cents) && <p>Before bill: {money(row.estimate_before_bill_cents)} / Change: {money(row.bill_variance_cents)}</p>}
+    {evidence.history_hidden && <p className={styles.notice}>Some purchase evidence is outside your permitted history. The full calculation cannot be reconstructed from the visible bills alone.</p>}
+    {!!bills.length && <div className={styles.scroll} tabIndex={0} role="region" aria-label="Supporting cost bills"><table className={styles.table}>
+      <thead><tr><th>Bill / vendor</th><th>Description</th><th>Review</th><th>Source weight</th><th>{averaged ? 'Amount in purchase pool' : 'Source bill amount'}</th></tr></thead>
+      <tbody>{bills.map((bill, index) => <tr key={`${bill.bill_id}-${index}`}>
+        <td>{canBill && bill.bill_id ? <button type="button" className={styles.sourceButton} onClick={() => onOpen({ ...row, invoice_id: null, bill_id: bill.bill_id, ref: bill.bill_number || '', who: bill.vendor, date: bill.date })}><FileText size={14} />Bill {bill.bill_number || index + 1}</button> : `Bill ${bill.bill_number || index + 1}`}<small>{bill.vendor}</small><small>{bill.date}</small></td>
+        <td>{bill.description || sourceLabel(row.category)}</td><td>{bill.review_status === 'validated' ? 'Validated bill' : bill.review_status === 'disputed' ? 'Disputed bill' : 'Awaiting validation'}{averaged && <small>Order allocation remains estimated</small>}</td>
+        <td>{numeric(bill.weight_lb) ? `${quantity(bill.weight_lb)} lb` : 'Not applicable'}</td><td className={styles.numeric}>{money(bill.amount_cents)}{numeric(bill.release_share_cents) && <small>Release share: {money(bill.release_share_cents)}</small>}</td>
+      </tr>)}</tbody>
+    </table></div>}
+    {!bills.length && <p className={styles.meta}>{evidence.history_hidden ? 'Bill details restricted by history access.' : 'No supporting bill detail supplied for this cost. This is not evidence of payment.'}</p>}
+  </div>;
+}
+
+export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoice, canBill }) {
+  const orders = orderCostGroups(rows);
+  return <div aria-label="Order cost breakdown">
+    {orders.map(order => {
+      const byCost = new Map();
+      order.costRows.forEach(row => { if (!byCost.has(row.category)) byCost.set(row.category, []); byCost.get(row.category).push(row); });
+      const money = value => format(value, order.currency);
+      const costs = order.costRows;
+      const shippingCosts = costs.filter(row => ['trucking_cost', 'freight_cost', 'shipping_other', 'shipping_combined_share'].includes(row.category));
+      const transportCost = shippingCosts.every(row => numeric(row.cents)) ? shippingCosts.reduce((sum, row) => sum + row.cents, 0) : null;
+      const margin = component => {
+        const parts = order.rows.filter(row => row.profit_component === component);
+        return parts.length && parts.every(row => row.profit_component_known !== false && numeric(row.signed_cents)) ? parts.reduce((sum, row) => sum + row.signed_cents, 0) : null;
+      };
+      const separatelyDeducted = shippingCosts.filter(row => !row.included_shipping_cost);
+      const separateTransportCost = separatelyDeducted.every(row => numeric(row.cents)) ? separatelyDeducted.reduce((sum, row) => sum + row.cents, 0) : null;
+      return <Expand key={order.key} title={<>{order.ref || 'Invoice'} / {order.release || 'No release'}<span>Total order costs: {money(order.costCents)} / Order profit: {money(order.profitCents)}</span></>}>
+        <div className={styles.orderSummary}>
+          <div className={styles.componentRow}><strong>Goods sales</strong><span>{money(order.goodsCents)}</span></div>
+          <div className={styles.componentRow}><strong>Shipping charged to customer</strong><span>{money(order.shippingCents)}</span></div>
+          {[...byCost].map(([category, componentRows]) => {
+            const total = componentRows.every(row => numeric(row.cents)) ? componentRows.reduce((sum, row) => sum + row.cents, 0) : null;
+            const status = [...new Set(componentRows.map(costStatus))].join(' / ');
+            return <Expand key={category} title={<>{sourceLabel(category)}<span>{money(total)} / {status}</span></>}>
+              {componentRows.map(row => <CostCalculation key={row.id} row={row} format={format} onOpen={onOpen} canBill={canBill} />)}
+            </Expand>;
+          })}
+          <div className={styles.componentRow}><strong>Total order costs</strong><span>{money(order.costCents)}{order.costCents === null && <small>Known costs: {money(order.knownCostCents)}</small>}</span></div>
+          <div className={styles.componentRow}><strong>Product profit</strong><span>{money(margin('goods'))}</span></div>
+          <div className={styles.componentRow}><strong>Transport profit</strong><span>{money(order.shippingCents)} charged - {money(separateTransportCost)} separately deducted transport costs = <strong>{money(margin('transport'))}</strong></span></div>
+          <div className={styles.componentRow}><strong>Total order profit</strong><span>{money(order.goodsCents)} + {money(order.shippingCents)} - {money(order.costCents)} = <strong>{money(order.profitCents)}</strong></span></div>
+          <p className={styles.meta}>Trucking and freight within order costs: {money(transportCost)}. Included once, not added again.</p>
+          {order.rows.some(row => row.cnf_shipping_included) && <p className={styles.notice}>CNF: included transport costs reduce product profit. Additional customer shipping charges contribute to transport profit; the included transport cost is not deducted twice.</p>}
+          {canInvoice && order.rows[0]?.invoice_id && <button type="button" className={styles.sourceButton} onClick={() => onOpen(order.rows[0])}><FileText size={14} />Invoice {order.ref}</button>}
+        </div>
+      </Expand>;
+    })}
+    {!orders.length && <p className={styles.empty}>No included order records in this period.</p>}
+  </div>;
+}

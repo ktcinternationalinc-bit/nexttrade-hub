@@ -1,0 +1,239 @@
+// Read-only regression; no credentials, network requests, database or report writes.
+// node scripts/test-profitability-order-costs.js
+// node scripts/test-profitability-order-costs.js --snapshot ../qa/profitability-sales-2026-11-30/snapshot.json
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+require('sucrase/register');
+const { orderCostGroups, costEvidence, costStatus } = require('../src/lib/profitability-order-costs');
+const { buildProfitabilityCashFlow } = require('../src/lib/profitability-cash-flow');
+
+let passed = 0, failed = 0;
+async function test(name, run) {
+  try { await run(); passed++; console.log('PASS ' + name); }
+  catch (error) { failed++; console.error('FAIL ' + name + '\n' + error.stack); }
+}
+const options = { from: '2026-11-01', to: '2026-11-30', currency: 'USD' };
+const purchase = (id, pounds, cost, extra = {}) => ({ bill_id: id, bill_number: 'B-' + id,
+  vendor: 'Recovered Fiber Supplier', bill_date: '2026-10-15', description: 'Mixed paper',
+  qty: pounds, unit: 'lb', pounds, cost, commission: 0, ...extra });
+const cell = (extra = {}) => ({ invoice_id: 'order-1', line_id: 'line-1', invoice: 'ORDER-1101',
+  invoice_date: '2026-11-05', release: '1001-267', currency: 'USD', group_id: 'mixed-paper',
+  pounds: 40000, goods_revenue: 20000, transport_revenue: 1500, base_cost: 10000,
+  commission: 100, inbound_allowance: 50, brokerage: 25, bonded: 75,
+  trucking_cost: 800, freight_cost: 1200, goods_profit: 9750, transport_profit: -500, profit: 9250,
+  cost_method: 'manual', trucking_kind: 'estimate', freight_kind: 'estimate', ...extra });
+function report(cells, extra = {}) {
+  return buildProfitabilityCashFlow({ profitability: { reviewed_costs_only: true, cells, ...extra } }, options);
+}
+function evidenceCell(extra, reviews) {
+  const c = cell(extra);
+  c.cost_evidence = Object.fromEntries(['base_cost', 'commission', 'inbound_allowance', 'brokerage',
+    'bonded', 'trucking_cost', 'freight_cost', 'shipping_other', 'shipping_combined_share']
+    .map(category => [category, costEvidence(c, category, reviews)]));
+  return c;
+}
+const cost = (r, category = 'base_cost') => r.profitability.rows.find(row => row.category === category);
+const sum = (rows, field) => rows.reduce((total, row) => total + (row[field] ?? 0), 0);
+
+async function main() {
+  await test('all cost components and order profit reconcile without mutating source rows', () => {
+    const r = report([cell()]);
+    const before = structuredClone(r.profitability.rows);
+    const groups = orderCostGroups(r.profitability.rows);
+    assert.equal(groups.length, 1);
+    const g = groups[0];
+    assert.equal(g.ref, 'ORDER-1101');
+    assert.equal(g.release, '1001-267');
+    assert.equal(g.currency, 'USD');
+    assert.equal(g.goodsCents, 2000000);
+    assert.equal(g.shippingCents, 150000);
+    assert.equal(g.costCents, 1225000);
+    assert.equal(g.knownCostCents, 1225000);
+    assert.equal(g.profitCents, 925000);
+    assert.equal(g.costRows.length, 7);
+    assert.equal(g.costCents, r.profitability.totals.shipment_cost_cents);
+    assert.equal(g.profitCents, r.profitability.totals.shipment_profit_cents);
+    assert.deepEqual(r.profitability.rows, before);
+  });
+  await test('same release on different orders and multiple/null releases stay separate', () => {
+    const cells = [cell(), cell({ line_id: 'line-2' }), cell({ line_id: 'line-3', release: '1001-268' }),
+      cell({ line_id: 'line-4', release: null }), cell({ line_id: 'line-5', release: null }),
+      cell({ invoice_id: 'order-2', line_id: 'line-6' })];
+    const groups = orderCostGroups(report(cells).profitability.rows);
+    assert.equal(groups.length, 4);
+    assert.equal(new Set(groups.map(g => g.key)).size, 4);
+    assert.equal(groups.find(g => g.release == null).goodsCents, 4000000);
+    assert.equal(groups.filter(g => g.release === '1001-267').length, 2);
+    assert.equal(sum(groups, 'profitCents'), 6 * 925000);
+  });
+  await test('currency participates in identity; excluded and non-invoice rows never count', () => {
+    const usd = report([cell()]).profitability.rows;
+    const cad = usd.map(row => ({ ...row, currency: 'CAD' }));
+    const excluded = usd.map(row => ({ ...row, included: false }));
+    const restricted = usd.map(row => ({ ...row, status: 'restricted' }));
+    const overhead = { ...usd[0], sourceType: 'vendor_bill', category: 'rent', cents: 999999 };
+    const groups = orderCostGroups([...usd, ...cad, ...excluded, ...restricted, overhead]);
+    assert.equal(groups.length, 2);
+    for (const g of groups) assert.equal(g.profitCents, 925000);
+    assert.deepEqual(orderCostGroups([]), []);
+  });
+  await test('missing cost retains known subtotal but never becomes zero or known profit', () => {
+    const [g] = orderCostGroups(report([cell({ base_cost: null, goods_profit: null, profit: null })]).profitability.rows);
+    assert.equal(g.goodsCents, 2000000);
+    assert.equal(g.costCents, null);
+    assert.equal(g.knownCostCents, 225000);
+    assert.equal(g.profitCents, null);
+  });
+  await test('unknown profit evidence and hidden margin are not reconstructed', () => {
+    const [unknown] = orderCostGroups(report([cell({ goods_profit: null, profit: null })]).profitability.rows);
+    assert.equal(unknown.costCents, 1225000);
+    assert.equal(unknown.profitCents, null);
+    const [hidden] = orderCostGroups(report([cell()], { can_see_margin: false }).profitability.rows);
+    assert.equal(hidden.costRows.length, 0);
+    assert.equal(hidden.costCents, null);
+    assert.equal(hidden.profitCents, null);
+  });
+  await test('weighted purchase average remains estimated even when all supporting bills are validated', () => {
+    const sources = [purchase('pool-a', 30000, 6000), purchase('pool-b', 70000, 21000)];
+    const reviews = new Map(sources.map(b => [b.bill_id, 'validated']));
+    const c = evidenceCell({ cost_method: 'window', cost_note: 'Historical purchase average',
+      base_cost: 10800, cost_sources: sources }, reviews);
+    const base = cost(report([c]));
+    const evidence = base.cost_evidence;
+    assert.equal(evidence.method, 'window');
+    assert.equal(evidence.source, c.cost_note);
+    assert.equal(evidence.weight_lb, 40000);
+    assert.equal(evidence.pool_weight_lb, 100000);
+    assert.equal(evidence.pool_cost_cents, 2700000);
+    assert.equal(evidence.rate_per_lb, 0.27);
+    assert.equal(evidence.allocated_cents, 1080000);
+    assert.equal(Math.round(evidence.weight_lb * evidence.rate_per_lb * 100), base.cents);
+    assert.equal(evidence.bills.length, 2);
+    assert.deepEqual(evidence.bills[0], { bill_id: 'pool-a', bill_number: 'B-pool-a',
+      vendor: sources[0].vendor, date: '2026-10-15', description: 'Mixed paper', weight_lb: 30000,
+      amount_cents: 600000, release_share_cents: null, review_status: 'validated' });
+    assert.equal(base.status, 'estimate');
+    assert.equal(base.confirmed_cents, null);
+    assert.match(costStatus(base), /Estimated.*purchase average/i);
+  });
+  await test('matched purchase allocation is actual only after validation, not merely a bill link', () => {
+    for (const review of ['unreviewed', 'disputed', 'validated']) {
+      const c = evidenceCell({ cost_method: 'release', cost_sources: [purchase('matched', 80000, 20000)],
+        cost_review: { base_cost: { status: review, bill_ids: ['matched'] } } }, new Map([['matched', review]]));
+      const base = cost(report([c]));
+      assert.equal(base.cents, 1000000);
+      assert.equal(base.cost_evidence.pool_cost_cents, 2000000);
+      assert.equal(base.cost_evidence.allocated_cents, base.cents);
+      assert.equal(base.cost_evidence.allocation_kind, 'release_purchase');
+      assert.equal(base.cost_evidence.bills[0].review_status, review);
+      assert.match(costStatus(base), review === 'validated' ? /^Actual/ : review === 'disputed' ? /disputed/i : /awaiting validation/i);
+    }
+  });
+  await test('manual estimates and mixed actual/estimate coverage retain distinct labels', () => {
+    assert.match(costStatus(cost(report([cell()]))), /Estimated/i);
+    const c = cell({ cost_coverage: { trucking_cost: { currency: 'USD', estimate_cents: 80000,
+      allocations: [{ id: 'portion', bill_id: 'truck', confirmed: true, actual_cents: 45000, covered_estimate_cents: 40000 }] } } });
+    const truck = cost(report([c]), 'trucking_cost');
+    assert.equal(truck.cents, 85000);
+    assert.equal(truck.cost_evidence.allocated_cents, 85000);
+    assert.equal(truck.confirmed_cents, 45000);
+    assert.equal(truck.estimated_cents, 40000);
+    assert.match(costStatus(truck), /Actual \+ estimated remainder/i);
+  });
+  await test('confirmed supplier coverage retains the matched bills and pool calculation', () => {
+    const c = evidenceCell({ cost_method: 'release', cost_sources: [purchase('matched', 80000, 20000)],
+      cost_review: { base_cost: { status: 'validated', bill_ids: ['matched'] } } }, new Map([['matched', 'validated']]));
+    const base = cost(report([c], { estimate_cells: [] }));
+    assert.equal(base.confirmed_cents, 1000000);
+    assert.equal(base.estimated_cents, 0);
+    assert.equal(base.cost_evidence.allocated_cents, 1000000);
+    assert.deepEqual(base.cost_evidence.bills.map(b => b.bill_id), ['matched'], 'Coverage must not erase supporting bill details');
+    assert.equal(base.cost_evidence.pool_weight_lb, 80000);
+    assert.equal(base.cost_evidence.pool_cost_cents, 2000000);
+    assert.equal(base.cost_evidence.rate_per_lb, 0.25);
+    assert.match(costStatus(base), /^Actual/);
+  });
+  for (const review of ['unreviewed', 'disputed', 'validated']) {
+    await test(`supplier coverage preserves ${review} review precedence`, () => {
+      const c = evidenceCell({ cost_method: 'release', cost_sources: [purchase('matched', 80000, 20000)],
+        cost_review: { base_cost: { status: review, bill_ids: ['matched'] } } }, new Map([['matched', review]]));
+      const base = cost(report([c], { estimate_cells: [] }));
+      assert.equal(base.cost_evidence.allocation_kind, 'confirmed_coverage');
+      assert.equal(base.cost_evidence.bills[0].review_status, review);
+      assert.equal(base.bill_review_status, review);
+      assert.equal(base.cents, 1000000);
+      assert.equal(base.cost_evidence.allocated_cents, base.cents);
+      assert.equal(base.estimated_cents, 0);
+      assert.equal(base.confirmed_cents, review === 'validated' ? 1000000 : null);
+      const label = costStatus(base);
+      assert.match(label, review === 'validated' ? /^Actual.*confirmed allocation/i
+        : review === 'disputed' ? /disputed/i : /awaiting validation/i);
+      if (review !== 'validated') assert.doesNotMatch(label, /actual|confirmed/i);
+    });
+  }
+  await test('CNF freight and combined shipping are counted once, never as extra sales', () => {
+    for (const combined of [false, true]) {
+      const r = report([cell({ transport_revenue: 0, cnf_shipping_included: true, cnf_shipping_cost: 2000,
+        goods_profit: 7750, transport_profit: 0, profit: 7750,
+        ...(combined ? { trucking_cost: null, freight_cost: null, shipping_combined_share: 2000 } : {}) })]);
+      const [g] = orderCostGroups(r.profitability.rows);
+      assert.equal(g.goodsCents, 2000000);
+      assert.equal(g.shippingCents, 0);
+      assert.equal(g.costCents, 1225000);
+      assert.equal(g.profitCents, 775000);
+      assert.equal(sum(g.costRows.filter(row => row.included_shipping_cost), 'cents'), 200000);
+      assert.equal(g.costRows.filter(row => ['trucking_cost', 'freight_cost', 'shipping_combined_share'].includes(row.category)).length, combined ? 1 : 2);
+      assert.equal(g.profitCents, r.profitability.totals.shipment_profit_cents);
+    }
+  });
+  await test('history floor removes private bill details and prevents a misleading partial pool rate', () => {
+    const c = cell({ cost_method: 'window', cost_sources: [purchase('private', 30000, 6000),
+      purchase('visible', 70000, 21000, { bill_date: '2026-11-01' })] });
+    const e = costEvidence(c, 'base_cost', new Map(), '2026-11-01');
+    assert.equal(e.history_hidden, true);
+    assert.equal(e.pool_weight_lb, null);
+    assert.equal(e.pool_cost_cents, null);
+    assert.equal(e.rate_per_lb, null);
+    assert.equal(e.bills.length, 1);
+    assert(!JSON.stringify(e).includes('private'));
+  });
+  await test('history floor also strips bill identifiers embedded in displayed source descriptions', () => {
+    const c = cell({ trucking_kind: 'bill', trucking_from: 'bill PRIVATE-TRUCK-123',
+      outbound_bills: [{ bill_id: 'private-truck', bill_number: 'PRIVATE-TRUCK-123',
+        vendor: 'Private historical vendor', bill_date: '2026-10-01', type: 'trucking', amount: 1600, share: 800 }] });
+    const e = costEvidence(c, 'trucking_cost', new Map(), '2026-11-01');
+    assert.equal(e.history_hidden, true);
+    assert.deepEqual(e.bills, []);
+    assert(!JSON.stringify(e).includes('PRIVATE-TRUCK-123'), 'Hidden bill number must not survive in the rendered source text');
+  });
+  if (process.argv[2] === '--snapshot') await test('saved database replay preserves order sums, purchase evidence and CNF allocations', async () => {
+    assert(process.argv[3], 'Supply the local snapshot path');
+    const { snapshotDb } = require('./verify-profitability-sales-live');
+    const { loadCashProfitability } = require('../src/lib/profitability-cash-source');
+    const tables = JSON.parse(fs.readFileSync(process.argv[3], 'utf8'));
+    const source = await loadCashProfitability(snapshotDb(tables, new Map()), { floor: null });
+    const r = buildProfitabilityCashFlow({ profitability: source }, { ...options, from: '2026-06-01' });
+    const groups = orderCostGroups(r.profitability.rows);
+    assert(groups.length > 0);
+    assert.equal(sum(groups, 'knownCostCents'), r.profitability.totals.known_shipment_cost_cents);
+    const bases = groups.flatMap(g => g.costRows).filter(row => row.category === 'base_cost');
+    const averages = bases.filter(row => row.cost_evidence?.allocation_kind === 'purchase_average' && row.cost_evidence.bills.length);
+    const matched = bases.filter(row => row.cost_evidence?.allocation_kind === 'release_purchase' && row.cost_evidence.bills.length);
+    assert(averages.length > 0, 'Snapshot must exercise purchase-average evidence');
+    for (const row of averages) assert.match(costStatus(row), /Estimated.*purchase average/i);
+    for (const row of [...averages, ...matched]) {
+      assert.equal(row.cost_evidence.allocated_cents, row.cents);
+      assert(row.cost_evidence.bills.every(b => b.bill_id && b.bill_number));
+    }
+    const cnf = groups.filter(g => g.rows.some(row => row.cnf_shipping_included));
+    assert(cnf.length > 0, 'Snapshot must exercise CNF orders');
+    for (const g of groups) {
+      assert.equal(g.knownCostCents, sum(g.costRows, 'cents'));
+      if (g.profitCents !== null) assert.equal(g.profitCents, g.goodsCents + g.shippingCents - g.costCents);
+    }
+    console.log(`Snapshot: ${groups.length} order/release groups; ${averages.length} averages; ${matched.length} matched purchases; ${cnf.length} CNF groups`);
+  });
+  console.log(`\n${passed} passed; ${failed} failed. Read-only fixtures; no production completeness claim.`);
+  if (failed) process.exitCode = 1;
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -9,6 +9,8 @@ import { hubFetch } from '../lib/hub-fetch';
 import { KTC_EXPENSES_CHANGED, notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { metricDrilldown, categoryTarget, sourceLabel } from '../lib/profitability-cash-drilldown';
 import ProfitabilityCategoryEditor from './ProfitabilityCategoryEditor';
+import ProfitabilityOrderCosts from './ProfitabilityOrderCosts';
+import { ORDER_METRICS } from '../lib/profitability-order-costs';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
 const VIEWS = [['profitability', 'Profitability'], ['cash', 'Cash Movement']];
@@ -17,10 +19,10 @@ const GROUPS = ['category', 'shipment', 'invoice', 'counterparty', 'account', 'w
 const PROFIT_METRICS = [
   ['goods_revenue_cents', 'Goods sales'], ['transport_revenue_cents', 'Shipping charged'],
   ['cnf_shipping_cost_cents', 'Included CNF shipping'], ['product_net_revenue_cents', 'Products after CNF shipping'],
-  ['goods_profit_cents', 'Product profit'], ['transport_profit_cents', 'Shipping profit'],
+  ['goods_profit_cents', 'Product profit'], ['transport_profit_cents', 'Transport profit'],
   ['unreviewed_bill_cost_cents', 'Unreviewed bill costs'],
-  ['shipment_cost_cents', 'Shipment costs'],
-  ['shipment_profit_cents', 'Shipment profit'], ['operating_expenses_cents', 'KTC operating expenses'],
+  ['shipment_cost_cents', 'Total order costs'],
+  ['shipment_profit_cents', 'Total order profit'], ['operating_expenses_cents', 'KTC operating expenses'],
   ['nexttrade_sales_cents', 'NextTrade sales'], ['nexttrade_expenses_cents', 'NextTrade expenses'],
   ['operating_result_cents', 'Internal operating result'], ['estimated_cost_cents', 'Estimated costs'],
 ];
@@ -414,10 +416,10 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           <header className={styles.header}><div><h3>{metricLabel(selection.metric)} / {selection.month || 'Full period'}</h3><MetricValue totals={selection.month ? report.monthly.find(month => month.month === selection.month)?.[view] : section.totals} metric={selection.metric} currency={currency} /></div>
             <button type="button" className={styles.iconButton} aria-label="Close breakdown" onClick={() => setSelection(null)}><X size={16} /></button></header>
           <div className={styles.controls}><label>Breakdown month<select aria-label="Breakdown month" value={selection.month || ''} onChange={event => setSelection(previous => ({ ...previous, month: event.target.value || null }))}><option value="">Full period</option>{list(report.monthly).map(month => <option key={month.month} value={month.month}>{month.month}</option>)}</select></label>
-            <label>Breakdown grouping<select aria-label="Breakdown grouping" value={grouping} onChange={event => setGrouping(event.target.value)}>{GROUPS.map(key => <option key={key} value={key}>{words(key)}</option>)}</select></label></div>
+            {!(view === 'profitability' && ORDER_METRICS.includes(selection.metric)) && <label>Breakdown grouping<select aria-label="Breakdown grouping" value={grouping} onChange={event => setGrouping(event.target.value)}>{GROUPS.map(key => <option key={key} value={key}>{words(key)}</option>)}</select></label>}</div>
           {detail.note && <p className={styles.notice}>{detail.note}</p>}
           {detail.components.map(component => <div className={styles.componentRow} key={component.key}><button type="button" className={styles.sourceButton} onClick={() => openMetric(component.key, selection.month)}>{component.sign === 1 ? '+' : '-'} {metricLabel(component.key)}</button><span>{formatCents(component.value, currency)}{component.excluded && ' (KTC excluded)'}</span></div>)}
-          {detailGroups.map(group => <Disclosure key={group.key} title={<>{group.label}<span>{group.rows.length} records / {formatCents(group.rows.reduce((sum, row) => sum + (row.contribution_cents || 0), 0), group.currency)}</span></>}><SourceRows rows={group.rows} {...sourceProps} /></Disclosure>)}
+          {view === 'profitability' && ORDER_METRICS.includes(selection.metric) ? <ProfitabilityOrderCosts rows={list(section.rows).filter(row => !selection.month || row.month === selection.month)} format={formatCents} {...sourceProps} /> : detailGroups.map(group => <Disclosure key={group.key} title={<>{group.label}<span>{group.rows.length} records / {formatCents(group.rows.reduce((sum, row) => sum + (row.contribution_cents || 0), 0), group.currency)}</span></>}><SourceRows rows={group.rows} {...sourceProps} /></Disclosure>)}
           {detail.subtotal !== null && <p className={styles.meta}>Source subtotal: {formatCents(detail.subtotal, currency)} / {detail.matches ? 'Reconciles to the supplied total or known subtotal' : 'Reconciliation incomplete'}</p>}
           {!!detail.unknown.length && <Disclosure title={<>Unknown amounts / incomplete profit lines<span>{detail.unknown.length} records outside the known subtotal</span></>}><SourceRows rows={detail.unknown} {...sourceProps} context="unknown" /></Disclosure>}
           {!!detail.excluded.length && <Disclosure title={<>Not counted<span>{detail.excluded.length} records</span></>}><SourceRows rows={detail.excluded} {...sourceProps} /></Disclosure>}
