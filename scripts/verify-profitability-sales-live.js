@@ -96,4 +96,5 @@ async function main() {
   console.log(JSON.stringify({ started, finished: new Date().toISOString(), readOnly: true,
     mode: snapshotPath ? 'database snapshot replay' : 'live GET reads', reads: reads.size, results }, null, 2));
 }
-main().catch(error => { console.error(error.message); process.exitCode = 1; });
+module.exports = { snapshotDb };
+if (require.main === module) main().catch(error => { console.error(error.message); process.exitCode = 1; });

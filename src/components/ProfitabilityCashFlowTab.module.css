@@ -41,6 +41,22 @@
 .metrics > div { padding: 10px 14px 10px 0; min-width: 0; }
 .metricLabel { display: block; font-size: 12px; color: var(--pcf-muted); margin-bottom: 4px; }
 .metrics strong { display: block; font-size: 17px; font-weight: 650; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.metricButton { text-align: inherit; width: 100%; background: transparent; border: 0; padding: 3px 0; color: #126a71; font: inherit; }
+.metricButton:hover { text-decoration: underline; text-underline-offset: 3px; }
+.metricButton .metricLabel { color: #126a71; }
+.componentRow { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--pcf-line); font-variant-numeric: tabular-nums; }
+.lineDescription { margin: 5px 0; white-space: pre-wrap; }
+.sourceLinks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.editDialog { color: #20282b; background: #fff; border: 1px solid #d5dcde; border-radius: 6px; padding: 20px; width: min(560px, calc(100vw - 24px)); max-height: 90vh; overflow: auto; }
+.editDialog::backdrop { background: rgba(20, 28, 30, .55); }
+.editDialog h3 { font-size: 17px; font-weight: 650; }
+.editDialog small { display: block; color: #52616a; font-size: 12px; }
+.editDialog p { overflow-wrap: anywhere; }
+.editDialog button:focus-visible, .editDialog select:focus-visible { outline: 2px solid #126a71; outline-offset: 3px; }
+.editorField { display: flex; flex-direction: column; gap: 6px; margin: 14px 0; }
+.editorField select { width: 100%; min-width: 0; padding: 8px; color: #20282b !important; background: #fff !important; border: 1px solid #d5dcde; border-radius: 4px; }
+.commandButton { display: inline-flex; gap: 6px; align-items: center; padding: 8px 12px; color: #fff; background: #126a71; border: 0; border-radius: 4px; }
+.commandButton:disabled { opacity: .5; cursor: not-allowed; }
 .root small { display: block; font-size: 12px; color: var(--pcf-muted); font-weight: 400; margin-top: 3px; white-space: normal; overflow-wrap: anywhere; }
 .band { padding: 16px 0; border-bottom: 1px solid var(--pcf-line); }
 .band h3 { margin-bottom: 8px; }

@@ -37,9 +37,9 @@ export function classifyCell(c, meta, typed) {
   var reasons = [];
   function add(r) { if (r && reasons.indexOf(r) < 0) { reasons.push(r); } }
   (c.flags || []).forEach(function (f) { if (f !== 'cost_missing' && f !== 'no_bill_description_linked' && f !== 'not_grouped_no_cost_source' && REASON_WORDS[f]) { add(REASON_WORDS[f]); } });
-  // revenue = the goods price (CNF: shipping inside the price taken out). Not separable → the invoiced amount, tentative.
+  // Keep invoiced sales intact; included CNF shipping belongs in product costs.
   var revenue = c.goods_revenue !== null && c.goods_revenue !== undefined ? Number(c.goods_revenue) : nz(c.invoiced);
-  if (c.goods_revenue === null || c.goods_revenue === undefined) { add('shipping inside the price could not be taken out'); }
+  if (c.goods_revenue === null || c.goods_revenue === undefined) { add('goods revenue not known'); }
   // this cell's share of the invoice line quantity (a line split over two releases is two cells)
   var lineAmt = nz(c.orig_qty) * nz(c.orig_unit_price);
   var qty = lineAmt > 0 ? nz(c.orig_qty) * nz(c.invoiced) / lineAmt : nz(c.orig_qty);
@@ -54,6 +54,10 @@ export function classifyCell(c, meta, typed) {
   } else {
     add('no cost: ' + (c.cost_missing_reason || 'missing'));
   }
+  if (c.cnf_shipping_included) {
+    if (c.cnf_shipping_cost === null || c.cnf_shipping_cost === undefined) { cost = null; add('included CNF shipping cost not known'); }
+    else if (cost !== null) { cost += Number(c.cnf_shipping_cost); }
+  }
   if (meta) {
     if (meta.basis_source === 'inferred') { add('CNF / EXW guessed by rule, not confirmed on the invoice'); }
     if (meta.embedded_used > 0 && /estimate/i.test(String(meta.embedded_source || ''))) { add('shipping inside the price is an estimate'); }
@@ -64,7 +68,7 @@ export function classifyCell(c, meta, typed) {
   var confirmed = c.complete === true && source === 'bills' && reasons.length === 0;
   if (!confirmed && !reasons.length) { add('not complete in the Profitability report'); }
   return { qty: qty, pounds: c.pounds, revenue: revenue, cost: cost === null ? null : r2(cost), cost_source: source,
-    shipping_charged: c.transport_revenue, shipping_cost: c.outbound_cost, confirmed: confirmed, reasons: reasons, allowances: allowances };
+    shipping_charged: c.transport_revenue, shipping_cost: c.cnf_shipping_included ? 0 : c.outbound_cost, confirmed: confirmed, reasons: reasons, allowances: allowances };
 }
 
 function newRow(key, label, extra) {

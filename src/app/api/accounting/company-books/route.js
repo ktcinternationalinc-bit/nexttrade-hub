@@ -629,6 +629,9 @@ export async function POST(req) {
       if (lr.error) { return readFail('the lines', lr.error); }
       var wrong = (lr.data || []).filter(function (l) { return l.wave_business_id !== cid || isPrivateRow(l, scope); });
       if (wrong.length || (lr.data || []).length !== ids.length) { return fail('Some of those lines are not ' + comp.label + ' lines — nothing was changed.', 409); }
+      if (Object.hasOwn(body, 'expected_category') && (ids.length !== 1 || (lr.data[0].company_category || null) !== (body.expected_category || null))) {
+        return fail('The category changed since this report was loaded. Refresh before saving.', 409);
+      }
       if ((lr.data || []).some(function (l) { return l.pending === true; })) { return fail(PENDING_REFUSAL, 409); } // v55.83-XT
       // v55.83-XE (Codex 11:24) — moving a line OUT of payroll (another category, or back to none) would show its salary to everyone
       // who can open the books: the super admin's own action only. Moving a line INTO payroll (hiding it) is open to everyone.

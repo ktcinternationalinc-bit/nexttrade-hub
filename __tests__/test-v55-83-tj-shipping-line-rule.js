@@ -103,7 +103,7 @@ check('total profit = goods profit + transport profit', Math.abs(row.profit - (r
 var cnfIn = A.assembleProfitability(Object.assign({}, base, { warehouseOn: true, items: [base.items[0]], terms: [{ invoice_id: 'i1', shipping_terms: 'CNF_INCLUDED' }],
   bills: [{ id: 'tb', bill_number: 'TR-9', vendor_name: 'Trucker', bill_type: 'trucking', shipment_direction: 'outbound', release_number: '1002-1166', total_amount: 1500, record_status: 'active', bill_date: '2026-10-05' }] }));
 var ci = cnfIn.by_product[0];
-check('CNF included, no shipping line: 1,500 shipping taken out of the price (goods 9,044.25) and transport profit = 0', ci.goods_revenue === 9044.25 && ci.transport_revenue === 1500 && ci.transport_profit === 0, ci);
+check('CNF included: invoiced goods 10,544.25; products after shipping 9,044.25; shipping charged and profit zero', cnfIn.by_product[0].goods_revenue === 10544.25 && cnfIn.by_product[0].product_net_revenue === 9044.25 && cnfIn.by_product[0].transport_revenue === 0 && cnfIn.by_product[0].transport_profit === 0);
 
 console.log('TL — trucking and freight each on their own; typed per release, the bill wins; bond only when not paper / foil');
 var truckBill = { id: 'tb', bill_number: 'TR-9', vendor_name: 'Trucker', bill_type: 'trucking', shipment_direction: 'outbound', release_number: '1002-1166', total_amount: 1500, record_status: 'active', bill_date: '2026-10-05' };

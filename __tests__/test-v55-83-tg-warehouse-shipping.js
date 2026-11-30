@@ -263,9 +263,9 @@ function stFx(terms, est, lines, bills) { return A.assembleProfitability({ date_
   terms: [{ invoice_id: 'I', basis: ST.basisOfTerms(terms), shipping_terms: terms, shipping_cost_estimate: est }], bills: bills || [], billLines: [] }); }
 var GOODS = { id: 'L', invoice_id: 'I', description: 'Goods', quantity: 10000, unit_price: 1 };
 var s1 = stFx('CNF_INCLUDED', 800, [GOODS]);
-check('CNF in price, no bill → the invoice-form 800 is the shipping ESTIMATE and is taken out of the price', s1.containers[0].shipping_estimate === 800 && s1.by_invoice[0].invoice.basis === 'CNF' && s1.by_invoice[0].invoice.basis_source === 'invoice_form' && s1.by_invoice[0].invoice.embedded_used === 800, { c: s1.containers[0], i: s1.by_invoice[0].invoice });
+check('CNF invoice estimate remains cost, not billed revenue', s1.containers[0].shipping_estimate === 800 && s1.by_invoice[0].invoice.basis === 'CNF' && s1.by_invoice[0].invoice.basis_source === 'invoice_form' && s1.cells[0].cnf_shipping_cost === 800 && s1.cells[0].transport_revenue === 0);
 var s2 = stFx('CNF_INCLUDED', 800, [GOODS], [{ id: 'B1', bill_number: 'T1', vendor_name: 'AMB', bill_type: 'trucking', shipment_direction: 'outbound', release_number: '1002-77', total_amount: 900, record_status: 'active', bill_date: '2026-07-02' }]);
-check('a bill replaces the invoice-form estimate (900 used, not 800)', s2.containers[0].shipping_actual === 900 && s2.containers[0].status === 'bill');
+check('a 900 trucking bill replaces the 800 estimate without adding both; unknown freight is not certified', s2.cells[0].outbound_cost === 900 && s2.containers[0].parts.trucking.bill === 900 && s2.containers[0].parts.final_confirmed === false);
 var s3 = stFx('CNF_SEPARATE', 1000, [GOODS, { id: 'L2', invoice_id: 'I', description: 'Ocean freight', quantity: 1, unit_price: 1050 }]);
 check('CNF separate: shipping line 1050 < cost 1000 + 7% → flagged, short by 20', s3.flags.some(function (f) { return f.kind === 'shipping_charged_below_cost_plus_7pct' && f.short_by === 20; }), s3.flags);
 check('CNF separate: the price is NOT split (shipping is on its own line)', !s3.by_invoice[0].invoice.embedded_used);
@@ -338,7 +338,7 @@ var p3 = A.assembleProfitability(Object.assign({}, { date_from: '2026-06-01', wi
   terms: [{ invoice_id: 'I', basis: 'CNF' }],
   bills: [{ id: 'B', bill_number: 'B', vendor_name: 'V', bill_type: 'trucking', shipment_direction: 'outbound', release_number: '1001-1', total_amount: 100, record_status: 'active', bill_date: '2026-07-01' }], billLines: [],
   warehouseRows: [{ id: 'w', section: 'main', order_id: 1, release_key: '10011', superseded: false, freight_used: null, trucking_used: 100, trucking_kind: 'final' }] }));
-check('a CNF price is NOT separated using a partial shipping cost', p3.by_invoice[0].invoice.embedded_used === null || p3.by_invoice[0].invoice.embedded_used === undefined, p3.by_invoice[0].invoice);
+check('Partial CNF shipping does not produce a complete product margin', p3.cells.every(function (c) { return c.cnf_shipping_cost === null && c.goods_profit === null && !c.complete; }));
 var p4 = fx('trucking', { freight_used: 2000, freight_kind: 'final', trucking_used: 100, trucking_kind: 'final' });
 check('trucking bill + warehouse freight paid (no freight bill) → 2,100 ESTIMATE, not complete', p4.containers[0].status === 'warehouse_estimate' && p4.containers[0].shipping_estimate === 2100 && p4.totals.complete !== true, p4.containers[0]);
 

@@ -106,7 +106,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   warn('opening_closing_unavailable', 'Reconciled opening and closing bank balances are not supplied.');
   warn('overhead_coverage_unavailable', 'Complete service-period operating expenses, credits and unbilled costs are not supplied.');
   warn('cost_reconciliation_unavailable', 'Shipment cells retain source cost choices. Partial actual-versus-estimate replacement and inbound inventory coverage require explicit reviewed allocations.');
-  if (!reviewedCostsOnly) warn('cost_review_unavailable', 'The legacy profitability source may use unreviewed bills. Source-cost subtotals are visible, but confirmed shipment profit is unavailable.');
+  if (!reviewedCostsOnly && !profitability.cost_review_available) warn('cost_review_unavailable', 'The legacy profitability source may use unreviewed bills. Source-cost subtotals are visible, but confirmed shipment profit is unavailable.');
   if (profitability.bills_note) warn('shipment_bills_unavailable', 'The shipment source reported unavailable bill evidence.');
 
   function coveredCost(cell, component, currency, sourceId, date) {
@@ -211,13 +211,16 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     if (cell.advance_only === true || cell.recognition_exception === true) reason = 'Revenue recognition requires review';
     const included = !reason;
     if (reason) warn('invoice_excluded', reason, cell.invoice_id || identity, date);
+    const firstRow = pRows.length;
     const base = { sourceId: cell.invoice_id || identity, sourceType: 'invoice_line', date, currency, included, reason };
     const detail = { invoice_id: cell.invoice_id || null, ref: cell.invoice || null, who: cell.customer || null,
-      release: cell.release_raw || cell.release || null, line_id: cell.line_id || null };
+      release: cell.release_raw || cell.release || null, line_id: cell.line_id || null,
+      description: cell.description || null, product: cell.product || null,
+      cnf_shipping_included: cell.cnf_shipping_included === true, shipping_weight_lb: cell.pounds ?? null };
     const sale = salesCells ? salesCells.get(cellKey(cell)) : cell;
     const revenue = [sale?.goods_revenue, sale?.transport_revenue].map(v => revenueHidden ? null : minor(v));
     ['goods_revenue', 'transport_revenue'].forEach((category, i) => pRows.push(row({ ...base, id: identity + ':' + category, category,
-      cents: revenue[i], signed_cents: revenue[i], status: revenue[i] === null ? 'missing' : 'reported' }, detail)));
+      cents: revenue[i], signed_cents: revenue[i], status: revenue[i] === null ? 'missing' : 'reported' }, { ...detail, profit_component: i === 0 ? 'goods' : 'transport' })));
     const costFields = ['base_cost', 'commission', 'inbound_allowance', 'brokerage', 'bonded'];
     const combined = minor(cell.shipping_combined_share);
     const costs = [];
@@ -230,16 +233,23 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
           || category === 'freight_cost' && cell.freight_kind === 'own_transport')) amount = 0;
         if (!coverage && amount === null && (category === 'shipping_other' || category === 'shipping_combined_share')) return;
         // A supplied combined share replaces absent components, not known components.
-        if (!coverage && amount === null && combined !== null && ['trucking_cost', 'freight_cost'].includes(category)) return;
+        if (!coverage && amount === null && (combined !== null || cell.shipping_total_resolved === true) && ['trucking_cost', 'freight_cost'].includes(category)) return;
         const kind = category === 'base_cost' || category === 'commission' ? cell.cost_method
           : category === 'trucking_cost' ? cell.trucking_kind : category === 'freight_cost' ? cell.freight_kind : null;
+        const review = cell.cost_review?.[category];
+        const pendingBill = review?.status === 'unreviewed' || review?.status === 'disputed';
         const estimate = coverage ? coverage.estimate > 0 : amount !== null && amount !== 0 && (category === 'inbound_allowance' || category === 'shipping_combined_share'
           || /manual|estimate|assumed/.test(kind || '') || ['base_cost', 'commission'].includes(category) && kind !== 'release'
           || category === 'bonded' && /standard|allowance/i.test(cell.bonded_from || ''));
         const r = row({ ...base, id: identity + ':' + category, category, cents: amount, signed_cents: amount === null ? null : -amount,
-          status: amount === null ? 'missing' : estimate ? 'estimate' : coverage ? 'confirmed_allocation' : reviewedCostsOnly ? 'reported' : 'unverified_cost' },
-        { ...detail, estimated_cents: coverage ? coverage.estimate : estimate ? amount : 0,
-          confirmed_cents: coverage ? coverage.actual : null, variance_cents: coverage ? coverage.variance : null,
+          status: amount === null ? 'missing' : review?.status === 'disputed' ? 'disputed_bill_provisional' : pendingBill ? 'unreviewed_bill' : estimate ? 'estimate' : coverage ? 'confirmed_allocation' : review?.status === 'validated' ? 'validated_bill' : reviewedCostsOnly ? 'reported' : 'unverified_cost' },
+        { ...detail, profit_component: costFields.includes(category) || cell.cnf_shipping_included ? 'goods' : 'transport',
+          included_shipping_cost: !costFields.includes(category) && cell.cnf_shipping_included === true,
+          estimated_cents: coverage ? coverage.estimate : estimate ? amount : 0,
+          unreviewed_bill_cents: pendingBill ? amount : 0, bill_review_status: review?.status || null, bill_ids: review?.bill_ids || [],
+          estimate_before_bill_cents: minor(review?.estimate_before_bill),
+          bill_variance_cents: amount === null || minor(review?.estimate_before_bill) === null ? null : amount - minor(review.estimate_before_bill),
+          confirmed_cents: pendingBill ? null : coverage ? coverage.actual : review?.status === 'validated' && !estimate ? amount : null, variance_cents: coverage ? coverage.variance : null,
           covered_quantity: coverage?.covered_quantity ?? null, estimated_quantity: coverage?.estimated_quantity ?? null, cost_unit: coverage?.unit || null,
           costing_basis: category === 'base_cost' || category === 'commission' ? kind || 'source_cost' : kind || category });
         pRows.push(r); costRecords.push(r); costs.push(amount);
@@ -250,11 +260,22 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       const totalRevenue = addKnown(revenue);
       const totalCost = marginHidden ? null : addKnown(costs);
       const suppliedProfitKnown = minor(cell.goods_profit) !== null && minor(cell.transport_profit) !== null;
+      const goodsCosts = addKnown(costRecords.filter(r => r.profit_component === 'goods').map(r => r.cents));
+      const transportCosts = addKnown(costRecords.filter(r => r.profit_component === 'transport').map(r => r.cents));
+      const cnfCost = cell.cnf_shipping_included && minor(cell.cnf_shipping_cost) === null ? null
+        : addKnown(costRecords.filter(r => r.included_shipping_cost).map(r => r.cents));
+      const goodsKnown = !marginHidden && minor(cell.goods_profit) !== null && revenue[0] !== null && goodsCosts !== null;
+      const transportKnown = !marginHidden && minor(cell.transport_profit) !== null && revenue[1] !== null && transportCosts !== null;
+      pRows.slice(firstRow).forEach(record => { record.profit_component_known = record.profit_component === 'goods' ? goodsKnown : transportKnown; });
       sales.push({ month: date.slice(0, 7), goodsRevenue: revenue[0], transportRevenue: revenue[1],
+        cnfCost: marginHidden ? null : cnfCost,
+        productNet: marginHidden || revenue[0] === null || cnfCost === null ? null : revenue[0] - cnfCost,
+        goodsProfit: marginHidden || minor(cell.goods_profit) === null || revenue[0] === null || goodsCosts === null ? null : revenue[0] - goodsCosts,
+        transportProfit: marginHidden || minor(cell.transport_profit) === null || revenue[1] === null || transportCosts === null ? null : revenue[1] - transportCosts,
         revenue: totalRevenue, knownRevenue: revenue.reduce((a, b) => a + (b ?? 0), 0),
         cost: totalCost, knownCost: sum(costRecords, 'cents'),
         profit: !marginHidden && suppliedProfitKnown && totalRevenue !== null && totalCost !== null ? totalRevenue - totalCost : null,
-        estimated: sum(costRecords, 'estimated_cents'), confirmed: sum(costRecords, 'confirmed_cents'), missing: costs.filter(v => v === null).length });
+        estimated: sum(costRecords, 'estimated_cents'), unreviewed: sum(costRecords, 'unreviewed_bill_cents'), confirmed: sum(costRecords, 'confirmed_cents'), missing: costs.filter(v => v === null).length });
     }
   });
 
@@ -392,6 +413,9 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       cents: amount, signed_cents: amount === null ? null : -amount, included: !reason, reason,
       status: reason ? 'excluded' : raw ? 'reviewed_bill' : 'reported_bill' },
     { bill_id: bill.bill_id || (raw ? bill.id : null) || null, ref: bill.bill_number || bill.ref || null, who: bill.vendor_name || bill.who || null,
+      ...(raw ? { bill_category: bill.category || null } : {}),
+      source_transaction_id: bill.source_transaction_id || null, nextrade_category: bill.nextrade_category || null,
+      split_category: bill.split_category || null, release: bill.release_number || bill.release || null,
       date_basis: day(bill.service_date || bill.expense_date) ? 'service_date' : 'bill_date_fallback',
       source_date: billDate, legal_owner: nexttrade ? 'NextTrade' : 'KTC', payer: bill.payer || null });
     pRows.push(r);
@@ -435,6 +459,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       category: key, label: category.label || key, cents: remaining, signed_cents: -remaining,
       included: !reason, reason, status: reason ? 'unresolved' : 'provisional_expense' },
     { account_id: bank.account_id, who: bank.who, credit_card: bank.credit_card, bank_id: bank.sourceId,
+      classification: bank.classification, transfer_group_id: bank.transfer_group_id,
       date_basis: 'transaction_date_expense_fallback', linked_bill_cents: linked?.cents || 0 }));
     if (!reason) warn('transaction_date_expense_fallback', 'Unlinked bank/card overhead uses the original transaction date; service-period evidence is unavailable.', bank.sourceId, date);
     else if (reason !== 'KTC expense option off') warn('bank_expense_unresolved', reason, bank.sourceId, date);
@@ -458,6 +483,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       cents: amount, signed_cents: amount === null ? null : -amount, included: !reason, reason,
       status: source.pending ? 'pending' : source.review_status === 'duplicate' ? 'duplicate' : day(source.posted_date) ? 'posted' : 'date_unverified' },
     { bill_id: source.bill_id || null, account_id: source.account_id || null, posted_date: day(source.posted_date), transaction_date: originalDate,
+      source_transaction_id: source.source_transaction_id || null, nextrade_category: source.nextrade_category || null, split_category: source.split_category || null,
       posting_verified: !!day(source.posted_date), credit_card: card, activity_included: eligible && settings.includeNexttrade, who: source.who || null });
     r.financial_unknown = settings.includeNexttrade && currency === settings.currency && (amount === null || source.payroll_restricted === true);
     (card ? cardRows : cashRows).push(r);
@@ -482,6 +508,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         sourceType: 'wire_allocation', date: parent.date, currency: parent.currency, category: allocation.source_bill?.category || 'uncategorized',
         cents: amount, signed_cents: -amount, included: false, reason: 'Explains parent wire; not another bank withdrawal', status: 'allocation' },
       { bill_id: allocation.bill_id || null, who: allocation.vendor || null, ref: allocation.bill_number || null,
+        ...(allocation.source_bill && Object.hasOwn(allocation.source_bill, 'category') ? { bill_category: allocation.source_bill.category || null } : {}),
         paid_date: day(allocation.paid_date), allocation_date: day(allocation.allocation_date), transfer_id: transfer.id }));
     });
     list(transfer.lifetime_fee_rows || transfer.as_of_fee_rows).forEach((fee, index) => {
@@ -602,6 +629,14 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       transport_revenue_cents: available && !revenueHidden ? addKnown(subset.map(r => r.transportRevenue)) : null,
       known_goods_revenue_cents: revenueHidden || !available ? null : sum(subset, 'goodsRevenue'),
       known_transport_revenue_cents: revenueHidden || !available ? null : sum(subset, 'transportRevenue'),
+      cnf_shipping_cost_cents: marginHidden || !available ? null : addKnown(subset.map(r => r.cnfCost)),
+      product_net_revenue_cents: marginHidden || !available ? null : addKnown(subset.map(r => r.productNet)),
+      goods_profit_cents: marginHidden || !available ? null : addKnown(subset.map(r => r.goodsProfit)),
+      transport_profit_cents: marginHidden || !available ? null : addKnown(subset.map(r => r.transportProfit)),
+      known_cnf_shipping_cost_cents: marginHidden || !available ? null : sum(subset, 'cnfCost'),
+      known_product_net_revenue_cents: marginHidden || !available ? null : sum(subset, 'productNet'),
+      known_goods_profit_cents: marginHidden || !available ? null : sum(subset, 'goodsProfit'),
+      known_transport_profit_cents: marginHidden || !available ? null : sum(subset, 'transportProfit'),
       shipment_cost_cents: cost, known_shipment_cost_cents: marginHidden || !available ? null : sum(subset, 'knownCost'),
       shipment_profit_cents: profit, known_shipment_profit_cents: knownProfit,
       operating_expenses_cents: overheadTotal, known_operating_expenses_cents: knownOverhead,
@@ -610,6 +645,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       operating_result_cents: profit === null || overheadTotal === null || ntTotal === null || ntSales === null ? null : profit - overheadTotal - ntTotal + ntSales,
       known_operating_result_cents: knownProfit === null ? null : knownProfit - knownOverhead - knownNt,
       estimated_cost_cents: marginHidden ? null : sum(subset, 'estimated'), confirmed_cost_cents: marginHidden ? null : sum(subset, 'confirmed'),
+      unreviewed_bill_cost_cents: marginHidden ? null : sum(subset, 'unreviewed'),
       provisional: !reviewedCostsOnly || sum(subset, 'estimated') !== 0 || profitability.cost_coverage_verified !== true,
       missing_cost_count: marginHidden ? null : sum(subset, 'missing') };
   }

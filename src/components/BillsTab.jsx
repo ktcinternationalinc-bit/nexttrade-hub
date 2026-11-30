@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { searchBills, sortBills, groupByVendor, BILL_SORTS } from '../lib/bill-groups'; // v55.83-VU — grouped by vendor, search, sort
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-TO — verified sign-in + one id per click for money actions
+import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { US_WAVE_BUSINESS_ID } from '../lib/business-of';
 import { BILL_TYPES, BILL_TYPE_LABEL, BILL_DIRECTIONS, BILL_DIRECTION_LABEL, isServiceOnlyBill, isPayrollAutoValidated } from '../lib/bill-extract'; // ZY + directions
 import { importPagesState, pickedPages, problemsBesidesPages, notesWithReleaseSource, importSaveGate } from '../lib/bill-pages-ui'; // v55.83-VV
@@ -170,6 +171,10 @@ export default function BillsTab(props) {
     return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(Object.assign({ user_id: userProfile && userProfile.id }, payload)) })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer properly (HTTP ' + r.status + ') — try again.' }; }); }) // v55.83-RO
+      .then(function (j) {
+        if (j.ok && ['save_bill', 'save_bill_lines', 'save_validation_progress', 'validate_bill', 'reopen_validation', 'dispute_bill', 'resolve_dispute', 'void_bill', 'delete_bill', 'pay_bills_from_bank', 'void_payment'].includes(payload.action)) notifyKtcExpensesChanged(payload.bill_date);
+        return j;
+      })
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
   }
   function load() {

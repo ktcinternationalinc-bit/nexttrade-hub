@@ -21,7 +21,7 @@ function bundle(file) {
     if (!name.startsWith('.')) return all;
     let dest = path.resolve(path.dirname(file), name);
     if (!path.extname(dest)) dest += fs.existsSync(dest + '.js') ? '.js' : '.jsx';
-    if ((dest.includes(path.join('src', 'components')) && !dest.endsWith('CustomerBalances.jsx')) || /[\\/](supabase|hub-fetch)\.js$/.test(dest)) return 'require("stub")';
+    if ((dest.includes(path.join('src', 'components')) && !['CustomerBalances.jsx', 'PeriodPaidComparison.jsx'].some(name => dest.endsWith(name))) || /[\\/](supabase|hub-fetch)\.js$/.test(dest)) return 'require("stub")';
     return 'require(' + JSON.stringify(bundle(dest)) + ')';
   });
   modules[id] = code;
@@ -45,7 +45,7 @@ const fixture = { ok: true, totals: row, counts: { invoices_in_period: 1 }, reco
       const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
       await page.route('**/*', route => route.abort());
       const errors = [];
-      page.on('pageerror', err => { errors.push(err.message); console.error(err.message); });
+      page.on('pageerror', err => { errors.push(err.message); console.error(err.stack); });
       await page.setContent('<div id="root"></div>');
       await page.addStyleTag({ content: css.css });
       await page.addScriptTag({ path: path.join(deps, 'react/umd/react.development.js') });

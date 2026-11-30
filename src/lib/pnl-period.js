@@ -24,7 +24,7 @@ export var PERIOD_FIELDS = ['goods_revenue', 'goods_cost', 'goods_profit', 'tran
 export function blankPeriodRow(key, label) { var r = { key: key, label: label, lines: 0, pounds: 0, yards: 0, gp_lb: 0, gp_yd: 0, lb_lines: 0, yd_lines: 0, lb_missing: 0, yd_missing: 0, incomplete: 0, uncounted: 0, combined_cost: 0, miss: {},
     // Codex 12:11 — what the two profit figures were ACTUALLY made of: only the lines whose profit is known (`used`), and the
     // revenue of the lines left out because a cost is not known yet (`excl`), per side — never one combined figure for both
-    used: { goods_lines: 0, goods_revenue: 0, goods_cost: 0, transport_lines: 0, transport_revenue: 0, trucking: 0, freight: 0, other: 0, combined: 0 }, excl: { goods_lines: 0, goods_revenue: 0, transport_lines: 0, transport_revenue: 0 } };
+    used: { goods_lines: 0, goods_revenue: 0, goods_cost: 0, cnf_shipping: 0, transport_lines: 0, transport_revenue: 0, trucking: 0, freight: 0, other: 0, combined: 0 }, excl: { goods_lines: 0, goods_revenue: 0, transport_lines: 0, transport_revenue: 0 } };
   PERIOD_FIELDS.forEach(function (f) { r[f] = 0; }); return r; }
 export function addPeriodCell(row, c) {
   row.lines++; if (c.keep_unit === true) { row.yards += Number(c.sold_yards) || 0; } else { row.pounds += Number(c.pounds) || 0; } // v55.83-VX — kept-in-yards goods are counted in yards, never as pounds
@@ -34,16 +34,16 @@ export function addPeriodCell(row, c) {
   if (isYd) { row.yd_lines++; } else { row.lb_lines++; }
   if (known(c.goods_profit) && qtyOk) { if (isYd) { row.gp_yd += Math.round(Number(c.goods_profit) * 100); } else { row.gp_lb += Math.round(Number(c.goods_profit) * 100); } }
   else if (isYd) { row.yd_missing++; } else { row.lb_missing++; }
-  var gc = [c.base_cost, c.commission, c.inbound_allowance, c.brokerage, c.bonded];
+  var gc = [c.base_cost, c.commission, c.inbound_allowance, c.brokerage, c.bonded, c.cnf_shipping_included ? c.cnf_shipping_cost : 0];
   var v = { goods_revenue: c.goods_revenue, goods_cost: gc.some(function (x) { return x === null || x === undefined; }) ? null : gc.reduce(function (s0, x) { return s0 + Number(x); }, 0), goods_profit: c.goods_profit,
     transport_revenue: c.transport_revenue, trucking_cost: c.trucking_cost, freight_cost: c.freight_cost, transport_profit: c.transport_profit, profit: c.profit, uncounted_revenue: c.uncounted_revenue || 0 };
   PERIOD_FIELDS.forEach(function (f) { if (v[f] === null || v[f] === undefined) { row.miss[f] = (row.miss[f] || 0) + 1; } else { row[f] += Math.round(Number(v[f]) * 100); } });
   if (known(c.shipping_combined_share)) { row.combined_cost += Math.round(Number(c.shipping_combined_share) * 100); }
   function cz(x) { return known(x) ? Math.round(Number(x) * 100) : 0; }
   if (row.used) {
-    if (known(c.goods_profit)) { row.used.goods_lines++; row.used.goods_revenue += cz(c.goods_revenue); row.used.goods_cost += cz(c.goods_revenue) - cz(c.goods_profit); }
+    if (known(c.goods_profit)) { row.used.goods_lines++; row.used.goods_revenue += cz(c.goods_revenue); row.used.goods_cost += cz(c.goods_revenue) - cz(c.goods_profit); row.used.cnf_shipping = (row.used.cnf_shipping || 0) + cz(c.cnf_shipping_cost); }
     else { row.excl.goods_lines++; row.excl.goods_revenue += cz(c.goods_revenue); }
-    if (known(c.transport_profit)) { var tk = cz(c.trucking_cost); var fr = cz(c.freight_cost); row.used.transport_lines++; row.used.transport_revenue += cz(c.transport_revenue); var ot = cz(c.shipping_other); row.used.trucking += tk; row.used.freight += fr; row.used.other += ot; row.used.combined += cz(c.transport_revenue) - cz(c.transport_profit) - tk - fr - ot; }
+    if (known(c.transport_profit)) { var tk = c.cnf_shipping_included ? 0 : cz(c.trucking_cost); var fr = c.cnf_shipping_included ? 0 : cz(c.freight_cost); row.used.transport_lines++; row.used.transport_revenue += cz(c.transport_revenue); var ot = c.cnf_shipping_included ? 0 : cz(c.shipping_other); row.used.trucking += tk; row.used.freight += fr; row.used.other += ot; row.used.combined += cz(c.transport_revenue) - cz(c.transport_profit) - tk - fr - ot; }
     else { row.excl.transport_lines++; row.excl.transport_revenue += cz(c.transport_revenue); }
   }
   if (!c.complete) { row.incomplete++; }
@@ -64,6 +64,7 @@ export function settlePeriodRow(r) { r.profit = r.goods_profit + r.transport_pro
 // the lines of the breakdown, in the order they are shown
 var CATEGORIES = [
   { key: 'goods_revenue', label: 'Goods sold', group: 'goods', kind: 'in' },
+  { key: 'cnf_shipping_cost', label: 'Included CNF shipping (allocated by weight)', group: 'goods', kind: 'out', optional: true },
   { key: 'base_cost', label: 'Cost of the goods (suppliers)', group: 'goods', kind: 'out' },
   { key: 'commission', label: 'Commission', group: 'goods', kind: 'out' },
   { key: 'inbound_allowance', label: 'Inbound allowance', group: 'goods', kind: 'out' },
@@ -75,6 +76,7 @@ var CATEGORIES = [
   { key: 'freight_cost', label: 'Freight / shipping (our cost)', group: 'transport', kind: 'out' },
   { key: 'shipping_other', label: 'Other shipping costs (typed on the invoice)', group: 'transport', kind: 'out', optional: true },
   { key: 'shipping_combined_share', label: 'Shipping kept as one combined amount (not divided)', group: 'transport', kind: 'out', optional: true },
+  { key: 'cnf_shipping_offset', source: 'cnf_shipping_cost', label: 'CNF shipping already deducted from products (not deducted twice)', group: 'transport', kind: 'in', optional: true },
   { key: 'transport_profit', label: 'TRANSPORT PROFIT', group: 'transport', kind: 'profit' }
 ];
 
@@ -89,10 +91,10 @@ export function periodBreakdown(cells, forceHidden) {
   var hidden = forceHidden === true || list.some(function (c) { return c.goods_profit === undefined || c.profit === undefined; });
   var cats = CATEGORIES.map(function (d) {
     var row = { key: d.key, label: d.label, group: d.group, kind: d.kind, cents: 0, missing: 0, lines: 0 };
-    list.forEach(function (c) { var v = c[d.key]; if (!known(v)) { if (!d.optional) { row.missing += 1; } return; } row.cents += cents(v); row.lines += 1; });
+    list.forEach(function (c) { var v = c[d.source || d.key]; if (!known(v)) { if (!d.optional || c.cnf_shipping_included && /^cnf_shipping_/.test(d.key)) { row.missing += 1; } return; } row.cents += cents(v); row.lines += 1; });
     if (hidden && d.kind === 'profit') { row.cents = null; }
     return row;
-  }).filter(function (row) { var d0 = CATEGORIES.filter(function (x) { return x.key === row.key; })[0]; return !(d0.optional && row.cents === 0); });
+  }).filter(function (row) { var d0 = CATEGORIES.filter(function (x) { return x.key === row.key; })[0]; return !(d0.optional && row.cents === 0 && row.missing === 0); });
   function group(field, fallback) {
     var by = {}; var order = [];
     list.forEach(function (c) {

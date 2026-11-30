@@ -18,7 +18,7 @@ export async function revenueScope(db, userId) {
 }
 
 // field names that only ever carry a sale / revenue figure (anywhere in a profitability or P&L answer)
-var REV_FIELDS = { invoiced: 1, orig_unit_price: 1, unit_price: 1, goods_revenue: 1, transport_revenue: 1, uncounted_revenue: 1, embedded_transport: 1,
+var REV_FIELDS = { invoiced: 1, orig_unit_price: 1, unit_price: 1, goods_revenue: 1, product_net_revenue: 1, transport_revenue: 1, uncounted_revenue: 1, embedded_transport: 1,
   embedded_used: 1, embedded_source: 1, avg_goods_price_per_lb: 1, avg_goods_price_per_yd: 1, revenue: 1, costed_revenue: 1, uncosted_revenue: 1,
   shipping_revenue: 1, shipping_charged: 1, avg_price: 1, avg_price_per_lb: 1, avg_price_per_yd: 1, avg_sale_price: 1, sold_for: 1, charged: 1,
   line_total: 1, grand_total: 1, product_revenue: 1, pounds_revenue: 1, yards_revenue: 1 };
@@ -77,7 +77,7 @@ export function stripRevenue(answer) {
 
 // Profitability's margin switch also withholds goods sales and the prices that reveal them.
 var GOODS_SALES_FIELDS = {
-  goods_revenue: 1, invoiced: 1, orig_unit_price: 1, unit_price: 1,
+  goods_revenue: 1, product_net_revenue: 1, invoiced: 1, orig_unit_price: 1, unit_price: 1,
   avg_goods_price_per_lb: 1, avg_goods_price_per_yd: 1, uncounted_revenue: 1,
 };
 

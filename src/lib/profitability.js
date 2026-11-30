@@ -369,7 +369,7 @@ export function buildCells(input) {
       parts.forEach(function (p, ix) {
         var c = { invoice_id: inv.id, invoice: inv.number, invoice_date: inv.date, customer: inv.customer || null, customer_id: inv.customer_id || null, line_id: gl.ln.id || null,
           description: gl.ln.description, group_id: gl.g ? gl.g.id : null, product: gl.g ? gl.g.name : String(gl.ln.description || '').trim(), product_key: gl.pKey,
-          release: p.rel, basis: basis, orig_qty: Number(gl.ln.qty) || 0, orig_unit: gl.ln.unit || null, orig_unit_price: Number(gl.ln.unit_price) || 0,
+          release: p.rel, basis: basis, cnf_shipping_included: (basis === 'CNF' || basis === 'TRUCKING_INCLUDED') && inv.effective_terms !== 'CNF_SEPARATE' && inv.shipping_terms !== 'CNF_SEPARATE', orig_qty: Number(gl.ln.qty) || 0, orig_unit: gl.ln.unit || null, orig_unit_price: Number(gl.ln.unit_price) || 0,
           unit_factor: unitFactor(gl.ln.unit, gl.pKey, gl.fx), foam: gl.foam, headliner: gl.headliner, pounds: p.lb, invoiced: amtParts[ix], flags: [] };
         // v55.83-VX — kept in yards: pounds stays the SHIPPING weight (only for sharing a release's shipping); sold_qty is this part's yards
         c.keep_unit = gl.keep === true; c.sold_unit = c.keep_unit ? unitKey(gl.ln.unit) : null;
@@ -387,37 +387,22 @@ export function buildCells(input) {
     // a split by pounds is only possible when EVERY goods line on the invoice has its pounds; otherwise it stays unresolved
     var weightsOk = mine.length > 0 && mine.every(function (c) { return c.pounds !== null && c.pounds > 0; });
     var lineT = money(tLines);
-    var embedded = null; var embeddedSource = null;
-    var manual = inv.embedded_transport;
-    var hasManual = manual !== null && manual !== undefined && manual !== '';
-    if (basis === 'CNF' || basis === 'TRUCKING_INCLUDED') {
-      if (hasManual) {
-        embedded = r2(manual); embeddedSource = inv.embedded_source || 'manual'; // TE: 'manual' or 'container cost' / 'container cost (estimate)'
-        var goodsTotal = 0; mine.forEach(function (c) { goodsTotal += cents(c.invoiced); });
-        if (cents(embedded) > goodsTotal) { flag('embedded_exceeds_goods', inv, { embedded: embedded, goods: money(goodsTotal) }); embedded = null; embeddedSource = null; }
-      }
-      if (embedded === null && !(tLines > 0)) { flag('transport_not_separated', inv); }
-    } else if (hasManual && Number(manual) !== 0) {
-      // EXW / no basis: a typed amount cannot invent revenue the invoice does not carry
-      flag('manual_transport_ignored_not_inclusive', inv, { entered: r2(manual) });
-    }
-    var embParts = embedded !== null ? allocate(embedded, weightsI) : mine.map(function () { return 0; });
+    // Revenue comes only from customer invoice lines. CNF shipping costs and
+    // historical embedded-transport settings never reclassify invoiced goods.
     var lineParts = allocate(lineT, weightsI);
     mine.forEach(function (c, ix) {
-      c.embedded_transport = embedded !== null ? embParts[ix] : 0;
-      c.goods_revenue = r2(c.invoiced - c.embedded_transport);
-      c.transport_revenue = r2(lineParts[ix] + c.embedded_transport);
-      if (!weightsOk && (lineT > 0 || embedded !== null)) {
+      c.embedded_transport = 0;
+      c.goods_revenue = c.invoiced;
+      c.transport_revenue = lineParts[ix];
+      if (!weightsOk && lineT !== 0) {
         c.transport_revenue = null; c.flags.push('allocation_unresolved_missing_weight');
-        if (embedded !== null) { c.embedded_transport = null; c.goods_revenue = null; } // the goods price cannot be separated either
       }
-      c.transport_source = lineT > 0 && embedded !== null ? 'invoice line + ' + embeddedSource : (lineT > 0 ? 'invoice line' : (embedded !== null ? embeddedSource : null));
-      c.goods_price_confirmed = !!basis && !((basis === 'CNF' || basis === 'TRUCKING_INCLUDED') && embedded === null && !(tLines > 0));
-      if (!c.goods_price_confirmed) { c.flags.push(basis ? 'transport_not_separated' : 'basis_missing'); }
+      c.transport_source = lineT !== 0 ? 'invoice line' : 'No separate shipping charge';
+      c.goods_price_confirmed = !!basis;
+      if (!c.goods_price_confirmed) { c.flags.push('basis_missing'); }
       if (!c.release) { c.flags.push('release_missing'); }
     });
-    if (!weightsOk && lineT > 0) { unallocated.push({ what: 'transport_revenue', invoice_id: inv.id, invoice: inv.number, amount: lineT, why: 'a goods line on this invoice has no weight' }); flag('allocation_unresolved_missing_weight', inv, { what: 'transportation charged on the invoice', amount: lineT }); }
-    if (!weightsOk && embedded !== null) { unallocated.push({ what: 'embedded_transport', invoice_id: inv.id, invoice: inv.number, amount: embedded, why: 'a goods line on this invoice has no weight' }); flag('allocation_unresolved_missing_weight', inv, { what: 'transportation inside the price', amount: embedded }); }
+    if (!weightsOk && lineT !== 0) { unallocated.push({ what: 'transport_revenue', invoice_id: inv.id, invoice: inv.number, amount: lineT, why: 'a goods line on this invoice has no weight' }); flag('allocation_unresolved_missing_weight', inv, { what: 'transportation charged on the invoice', amount: lineT }); }
   });
 
   // COSTS that belong to a RELEASE — split once across ALL goods on that release, by pounds
@@ -475,9 +460,14 @@ export function buildCells(input) {
     c.complete = c.base_cost !== null && c.commission !== null && c.pounds !== null && c.pounds > 0 && c.outbound_kind === 'actual' && c.outbound_cost !== null &&
       c.goods_revenue !== null && c.transport_revenue !== null && c.brokerage !== null && c.bonded !== null && c.goods_price_confirmed && !!c.release &&
       c.flags.indexOf('allocation_unresolved_missing_weight') < 0 && c.flags.indexOf('purchase_line_without_cost') < 0;
-    c.transport_profit = c.outbound_cost === null ? null : r2(c.transport_revenue - c.outbound_cost);
-    c.goods_profit = (c.goods_revenue === null || c.base_cost === null || c.commission === null || c.inbound_allowance === null || c.brokerage === null || c.bonded === null) ? null
-      : r2(c.goods_revenue - c.base_cost - c.commission - c.inbound_allowance - c.brokerage - c.bonded); // v55.83-TK
+    // Included freight belongs to product profitability, not customer shipping revenue.
+    // Use the release-weight allocation already calculated above, never allocate it a second time per invoice.
+    c.cnf_shipping_cost = c.cnf_shipping_included ? ((input.outbound || {})[c.release]?.partial ? null : c.outbound_cost) : 0;
+    c.product_net_revenue = c.goods_revenue === null || c.cnf_shipping_cost === null ? null : r2(c.goods_revenue - c.cnf_shipping_cost);
+    c.transport_profit = c.transport_revenue === null || (!c.cnf_shipping_included && c.outbound_cost === null) ? null
+      : r2(c.transport_revenue - (c.cnf_shipping_included ? 0 : c.outbound_cost));
+    c.goods_profit = (c.product_net_revenue === null || c.base_cost === null || c.commission === null || c.inbound_allowance === null || c.brokerage === null || c.bonded === null) ? null
+      : r2(c.product_net_revenue - c.base_cost - c.commission - c.inbound_allowance - c.brokerage - c.bonded);
     // v55.83-UD (Max, Nov 18: "why is the total profit more than goods profit and then we have a loss on transport") — profit is
     // goods profit + transport profit, each counted only when its costs are known. Before, the revenue of a line with an unknown
     // cost was counted as profit. The revenue NOT counted yet is kept separately so the screen can say so.
@@ -491,7 +481,7 @@ export function buildCells(input) {
 }
 
 // Sum cells by any key. Averages are ALWAYS total ÷ total pounds — never an average of averages.
-var SUM_FIELDS = ['invoiced', 'goods_revenue', 'transport_revenue', 'base_cost', 'commission', 'inbound_allowance', 'outbound_cost', 'brokerage', 'bonded', 'profit', 'trucking_cost', 'freight_cost', 'goods_profit_counted', 'transport_profit_counted', 'uncounted_revenue', 'uncounted_lines'];
+var SUM_FIELDS = ['invoiced', 'goods_revenue', 'transport_revenue', 'cnf_shipping_cost', 'product_net_revenue', 'base_cost', 'commission', 'inbound_allowance', 'outbound_cost', 'brokerage', 'bonded', 'profit', 'trucking_cost', 'freight_cost', 'goods_profit_counted', 'transport_profit_counted', 'uncounted_revenue', 'uncounted_lines'];
 export function summarize(cells, keyFn, labelFn) {
   var map = {}; var order = [];
   (cells || []).forEach(function (c) {
@@ -509,6 +499,7 @@ export function summarize(cells, keyFn, labelFn) {
     if (c.keep_unit === true ? !(c.sold_yards > 0) : !(c.pounds !== null && c.pounds > 0)) { sub.wm = true; }
     [['rev', 'goods_revenue'], ['cost', 'base_cost'], ['comm', 'commission'], ['inb', 'inbound_allowance']].forEach(function (x) { if (c[x[1]] === null || c[x[1]] === undefined) { sub.unk[x[1]] = true; } else { sub[x[0]] += cents(c[x[1]]); } });
     if (!c.complete) { row.complete = false; }
+    if (c.transport_profit === null || c.transport_profit === undefined) { row.transport_profit_missing = true; }
     if (c.outbound_kind === 'estimate') { row.estimate = true; }
     row.invoices[c.invoice_id] = true; if (c.release) { row.releases[c.release] = true; }
     row.names[String(c.description || '').trim()] = true;
@@ -536,12 +527,12 @@ export function summarize(cells, keyFn, labelFn) {
     // v55.83-TK (Max, Nov 17: "the total cost is everything except for the shipping ... there should be a transportation profit and then
     // the goods profit") — total cost = goods cost + commission + inbound allowance + brokerage + bonded (NOT outbound shipping).
     // Goods profit = goods revenue − total cost. Transport profit = transport charged − outbound shipping. Profit = the two together.
-    row.total_cost = r2(row.base_cost + row.commission + row.inbound_allowance + row.brokerage + row.bonded);
-    row.total_cost_known = !row.unknown.base_cost && !row.unknown.commission && !row.unknown.inbound_allowance && !row.unknown.brokerage && !row.unknown.bonded;
+    row.total_cost = r2(row.base_cost + row.commission + row.inbound_allowance + row.brokerage + row.bonded + row.cnf_shipping_cost);
+    row.total_cost_known = !row.unknown.base_cost && !row.unknown.commission && !row.unknown.inbound_allowance && !row.unknown.brokerage && !row.unknown.bonded && !row.unknown.cnf_shipping_cost;
     // v55.83-UD — goods profit and transport profit are the sums of the lines whose costs are known; profit = the two together
     row.goods_profit = row.goods_profit_counted;
     row.goods_profit_known = row.total_cost_known && !row.unknown.goods_revenue;
-    row.transport_profit = row.transport_profit_counted; row.transport_profit_known = !row.unknown.outbound_cost;
+    row.transport_profit = row.transport_profit_counted; row.transport_profit_known = !row.transport_profit_missing;
     row.uncounted_lines = Math.round(row.uncounted_lines);
     row.invoice_count = Object.keys(row.invoices).length; row.release_list = Object.keys(row.releases).sort(); row.name_list = Object.keys(row.names).sort();
     delete row.invoices; delete row.releases; delete row.names;

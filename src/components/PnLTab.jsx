@@ -171,7 +171,7 @@ export default function PnLTab(props) {
         return <div>
           {tt && (
             <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 mb-2">
-              <div className="rounded-lg p-2" style={{ background: '#f1f5f9', color: '#0f172a' }}><div className="text-[10px] font-bold">Revenue (USD, goods{rep.views ? ' — CNF shipping taken out' : ''})</div><div className="text-lg font-black">{fmt(tt.revenue)}</div></div>
+              <div className="rounded-lg p-2" style={{ background: '#f1f5f9', color: '#0f172a' }}><div className="text-[10px] font-bold">Revenue (USD, goods{rep.views ? ' — included CNF shipping is in COGS' : ''})</div><div className="text-lg font-black">{fmt(tt.revenue)}</div></div>
               <div className="rounded-lg p-2" style={{ background: '#fee2e2', color: '#450a0a' }}><div className="text-[10px] font-bold">COGS</div><div className="text-lg font-black">{fmt(tt.cogs)}</div>{rep.views && <div className="text-[9px]">goods + commission + inbound + brokerage + bonded</div>}</div>
               <div className="rounded-lg p-2" style={{ background: tt.gross_profit >= 0 ? '#dcfce7' : '#fee2e2', color: tt.gross_profit >= 0 ? '#052e16' : '#450a0a' }}><div className="text-[10px] font-bold">Gross profit</div><div className="text-lg font-black">{tt.gross_profit === undefined ? '🔒 hidden' : fmt(tt.gross_profit)}</div></div>
               <div className="rounded-lg p-2" style={{ background: '#f1f5f9', color: '#0f172a' }}><div className="text-[10px] font-bold">Margin</div><div className="text-lg font-black">{tt.margin_pct === undefined ? '🔒 hidden' : tt.margin_pct != null ? tt.margin_pct + '%' : '—'}</div><div className="text-[9px]">on costed revenue</div></div>

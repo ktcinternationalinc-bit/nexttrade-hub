@@ -111,7 +111,7 @@ export function assembleProfitability(d) {
     var hasShipLine = lines.some(function (l) { return (l.transport === true || (l.transport !== false && isTransportLine(l.description))) && l.amount > 0; });
     var saidText = statedBasis(text); var effTerms = t.shipping_terms || null;
     // v55.83-UE (Max, Nov 18) — CNF with the shipping INSIDE the price (e.g. Maa Kirpa) plus a SURCHARGE line: the surcharge is extra
-    // transport income; the invoice stays "CNF, shipping included" and the container's shipping cost still comes out of the goods price.
+    // transport income; the invoice stays "CNF, shipping included". Shipping cost remains a cost, not customer revenue.
     // Only a line that names freight / trucking / shipping / delivery counts as the shipping being charged separately.
     var hasFreightLine = lines.some(function (l) { return (l.transport === true || (l.transport !== false && isTransportLine(l.description))) && l.amount > 0 && !(l.transport !== true && isSurchargeOnlyLine(l.description)); });
     var surchargeOnCnf = hasShipLine && !hasFreightLine && t.shipping_terms !== 'CNF_SEPARATE' && t.shipping_terms !== 'EXW' && (tBasis === 'CNF' || (!tBasis && saidText === 'CNF'));
@@ -411,24 +411,12 @@ export function assembleProfitability(d) {
 
   // pass 2 — everything
   var full = buildCells({ invoices: engineInvoices, groupOf: groupOf, costOf: costOf, outbound: outbound, brokerage: brokerage, bonded: bonded, factors: factors });
-  // v55.83-TE (Max, Nov 16, option A) — a CNF / trucking-included invoice with NO amount typed for the transportation inside its price:
-  // use what shipping that invoice's goods actually cost (its share of its container's shipping bill, or of the estimate). Labelled
-  // 'container cost'. A typed amount always wins. If the container's cost is not known, nothing is taken out ("not separated").
+  // Shipping cost shares support markup checks only; they never become revenue.
   var shareOf = {}; var shareKind = {}; var shareBad = {};
   full.cells.forEach(function (c) {
     if (c.outbound_cost === null || c.outbound_cost === undefined) { shareBad[c.invoice_id] = true; return; }
     shareOf[c.invoice_id] = r2((shareOf[c.invoice_id] || 0) + c.outbound_cost);
     if (c.outbound_kind === 'estimate') { shareKind[c.invoice_id] = 'estimate'; }
-  });
-  var usedContainerCost = 0;
-  engineInvoices.forEach(function (iv) {
-    if ((iv.basis !== 'CNF' && iv.basis !== 'TRUCKING_INCLUDED') || iv.manual_embedded) { return; }
-    if (shareBad[iv.id] || !(shareOf[iv.id] > 0)) { return; }
-    if (iv.releases.some(function (k) { return outbound[k] && outbound[k].partial; })) { return; } // v55.83-TG — a part of the shipping cost is missing: not separated
-    if (warehouseOn && iv.charged_transport) { return; } // v55.83-TG — CNF WITH a shipping line: the shipping is charged on that line, not inside the price
-    if (iv.effective_terms === 'CNF_SEPARATE') { return; } // v55.83-TG/TJ — chosen on the invoice, or a shipping line is on it: shipping is on its own line, the price is goods only
-    iv.embedded_transport = shareOf[iv.id]; iv.embedded_source = (shareKind[iv.id] === 'estimate' ? 'container cost (estimate)' : 'container cost') + (iv.basis_source === 'inferred' ? ' — CNF inferred by rule, estimated' : ''); // v55.83-TG
-    usedContainerCost++;
   });
   // v55.83-TG (Max, Nov 16) — what we CHARGE for shipping must be at least our shipping cost + 7% on "CNF with a separate shipping
   // line", and on EXW when a shipping line was added. EXW with no shipping line must have no shipping cost of ours.
@@ -443,7 +431,6 @@ export function assembleProfitability(d) {
     var need = minShippingCharge(cost);
     if (chargedAmt < need - 0.005) { flags.push({ kind: 'shipping_charged_below_cost_plus_7pct', invoice: iv.number, invoice_id: iv.id, charged: chargedAmt, cost: cost, cost_kind: kindC, minimum: need, short_by: r2(need - chargedAmt) }); }
   });
-  if (usedContainerCost) { full = buildCells({ invoices: engineInvoices, groupOf: groupOf, costOf: costOf, outbound: outbound, brokerage: brokerage, bonded: bonded, factors: factors }); }
   var suggestOf = {}; engineInvoices.forEach(function (i) { suggestOf[i.id] = i._suggest; });
   full.cells.forEach(function (c) {
     var ro = c.release ? releaseOrigin(relRaw[c.release] || c.release, '') : { origin: '', source: 'no release' };
@@ -453,6 +440,7 @@ export function assembleProfitability(d) {
     // freight = outbound − trucking, so the two always add up to the outbound column exactly.
     c.bonded_from = c.release ? (bondedFrom[c.release] || null) : null; // v55.83-TN — standard $200, none (paper / foil) or the bill
     var pu = c.release ? partsUsed[c.release] : null; var ob0 = c.release ? outbound[c.release] : null;
+    c.shipping_total_resolved = !!ob0 && !ob0.partial && c.outbound_cost !== null && c.outbound_cost !== undefined;
     var relTot = ob0 ? (ob0.actual !== null && ob0.actual !== undefined ? ob0.actual : ob0.estimate) : null;
     c.trucking_cost = null; c.freight_cost = null; c.trucking_kind = pu && pu.trucking ? pu.trucking.kind : null; c.freight_kind = pu && pu.freight ? pu.freight.kind : null;
     c.trucking_from = pu && pu.trucking ? pu.trucking.from : null; c.freight_from = pu && pu.freight ? pu.freight.from : null;
@@ -522,7 +510,7 @@ export function assembleProfitability(d) {
   }
   whyMissing(byProduct, function (c) { return c.product_key; }); whyMissing(byProductName, function (c) { return c.product_key + '||' + c.name_key; });
   whyMissing(byCustomer, function (c) { return c.customer; }); whyMissing(byInvoice, function (c) { return c.invoice_id; });
-  var invMeta = {}; engineInvoices.forEach(function (i) { invMeta[i.id] = { id: i.id, number: i.number, date: i.date, customer: i.customer, customer_id: i.customer_id, basis: i.basis, basis_source: i.basis_source, suggested_basis: i._suggest, shipping_terms: i.shipping_terms || null, shipping_cost_estimate: i.shipping_cost_estimate, embedded_transport: i.manual_embedded ? i.embedded_transport : null, embedded_used: i.embedded_transport, embedded_source: i.manual_embedded ? 'manual' : (i.embedded_source || null), releases: i.releases.map(function (k) { return { key: k, raw: relRaw[k] || k }; }) }; });
+  var invMeta = {}; engineInvoices.forEach(function (i) { invMeta[i.id] = { id: i.id, number: i.number, date: i.date, customer: i.customer, customer_id: i.customer_id, basis: i.basis, basis_source: i.basis_source, suggested_basis: i._suggest, shipping_terms: i.shipping_terms || null, shipping_cost_estimate: i.shipping_cost_estimate, embedded_transport: i.manual_embedded ? i.embedded_transport : null, embedded_used: 0, embedded_source: null, releases: i.releases.map(function (k) { return { key: k, raw: relRaw[k] || k }; }) }; });
   byInvoice.forEach(function (r) { r.invoice = invMeta[r.key] || null; });
   var totals = summarize(cells, function () { return 'all'; })[0] || null;
   var sortRev = function (a, b) { return b.goods_revenue - a.goods_revenue; };
@@ -602,7 +590,7 @@ export function assembleProfitability(d) {
           warehouse_used: whUsed[k] ? ob.warehouse : null, warehouse: (whByRel[k] || []).filter(function (w) { return w.section === 'main'; }).map(function (w) { return { id: w.id, order_id: w.order_id, release_number: w.release_number, status: w.status, cost_status: w.cost_status, freight_used: w.freight_used, freight_kind: w.freight_kind, trucking_used: w.trucking_used, trucking_kind: w.trucking_kind, manual_freight: w.manual_freight, manual_trucking: w.manual_trucking, combined_used: w.combined_used, bill_checks: w.bill_checks || [], flags: w.flags || [], link: w.source_link }; }) };
       }).sort(function (a, b) { var r = { missing: 0, estimate: 1, warehouse_estimate: 1, warehouse_final: 2, bill: 2 }; return r[a.status] - r[b.status] || String(a.raw).localeCompare(String(b.raw)); });
     })(),
-    counts_container_cost_used: usedContainerCost, warehouse_on: warehouseOn, warehouse_releases_used: Object.keys(whUsed).length,
+    counts_container_cost_used: 0, warehouse_on: warehouseOn, warehouse_releases_used: Object.keys(whUsed).length,
     bill_names: Object.keys(billNames).map(function (k) { var o = billNames[k]; return { key: o.key, name: o.name, lines: o.lines, usable_lines: o.usable || 0, unit_from_name: !!o.unit_from_name, qty: o.qty, cost: o.cost, units: Object.keys(o.units), vendors: Object.keys(o.vendors), last_date: o.last_date }; }).sort(function (a, b) { return b.cost - a.cost; }),
     factors: factors.units, window_days: d.windowDays > 0 ? d.windowDays : 90,
     bonded_per_houston_release: BONDED_PER_HOUSTON_RELEASE, actual_bonded_bills: actualBonded, actual_bonded_total: r2(actualBonded.reduce(function (t, x) { return t + (Number(x.amount) || 0); }, 0)),

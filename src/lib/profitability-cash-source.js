@@ -27,17 +27,32 @@ export async function loadCashProfitability(db, { from, to, floor }) {
   if (loaded.whNote) throw new Error('Warehouse shipment costs could not be verified. No profitability total was produced.');
   // Retain all sale quantities for allocation across invoices; the report engine applies
   // the authorized date range before returning rows. A period must not reuse a whole bill.
-  // Legacy CNF goods/shipping separation can use a container bill. Calculate sales
-  // from the same inputs as the old P&L, independently of the new cost-review gate.
+  // Customer-billed sales use the legacy invoice population, independently of the
+  // cost-review gate. Included CNF shipping is a cost, never additional sales.
   const sales = assembleProfitability({ ...loaded.input });
-  const reviewed = await fetchAllRows(() => confirmedCostDb(db).from('vendor_bills').select('id').order('id'));
-  const reviewedIds = new Set(reviewed.map(bill => bill.id));
+  const eligible = await fetchAllRows(() => db.from('vendor_bills').select('id,validation_status,disputed')
+    .eq('currency', 'USD')
+    .or('wave_business_id.is.null,wave_business_id.eq.' + US_WAVE_BUSINESS_ID).order('id'));
+  const billReviews = new Map(eligible.map(bill => [bill.id, bill.disputed ? 'disputed' : bill.validation_status]));
   const report = projectForWindow(assembleProfitability({ ...loaded.input,
-    bills: loaded.input.bills.filter(bill => reviewedIds.has(bill.id)) }), floor);
+    bills: loaded.input.bills.filter(bill => billReviews.has(bill.id)) }), floor);
   const estimates = assembleProfitability({ ...loaded.input, bills: [], billLines: [] });
-  return { ...report, can_see_margin: true, reviewed_costs_only: true, window_floor: floor,
+  const estimateByCell = new Map(estimates.cells.map(c => [JSON.stringify([c.invoice_id, c.line_id, c.release]), c]));
+  report.cells.forEach(c => {
+    c.cost_review = {};
+    const baseline = estimateByCell.get(JSON.stringify([c.invoice_id, c.line_id, c.release]));
+    for (const component of ['base_cost', 'commission', 'trucking_cost', 'freight_cost']) {
+      const sources = component === 'base_cost' || component === 'commission' ? c.cost_sources || []
+        : (c.outbound_bills || []).filter(b => b.type === (component === 'trucking_cost' ? 'trucking' : 'shipping'));
+      const ids = [...new Set(sources.map(b => b.bill_id).filter(Boolean))];
+      if (!ids.length) continue;
+      c.cost_review[component] = { bill_ids: ids, status: ids.some(id => billReviews.get(id) === 'disputed') ? 'disputed' : ids.every(id => billReviews.get(id) === 'validated') ? 'validated' : 'unreviewed',
+        estimate_before_bill: baseline?.[component] ?? null };
+    }
+  });
+  return { ...report, can_see_margin: true, reviewed_costs_only: false, cost_review_available: true, window_floor: floor,
     estimate_cells: estimates.cells,
     sales_cells: sales.cells.map(({ invoice_id, line_id, release, goods_revenue, transport_revenue }) =>
       ({ invoice_id, line_id, release, goods_revenue, transport_revenue })),
-    warehouse_note: loaded.whNote, cost_confirmation_rule: 'validated_undisputed_usd_only' };
+    warehouse_note: loaded.whNote, cost_confirmation_rule: 'unreviewed_bills_provisional_recheck_on_validation' };
 }

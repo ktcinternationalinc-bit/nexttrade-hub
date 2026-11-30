@@ -491,7 +491,7 @@ test('active invoices are not suppressed by approval draft or Wave draft bookkee
   assert.deepEqual(result.data.map(row => row.id), ['approval-draft', 'wave-draft', 'null-states', 'reviewed']);
 });
 
-test('real shared loader and assembler reconcile sales while reviewed cost rules stay separate', async () => {
+test('real loader uses provisional bills and rechecks unchanged or corrected validated amounts without duplication', async () => {
   const h = harness({ realProfitability: true });
   const invoice = (id, extra = {}) => ({ id, invoice_number: id, invoice_date: '2026-06-10',
     record_status: 'active', approval_status: 'draft', currency: 'USD', wave_business_id: h.business,
@@ -525,9 +525,33 @@ test('real shared loader and assembler reconcile sales while reviewed cost rules
   assert.equal(total.transport_revenue_cents, cents('transport_revenue'));
   assert.equal(total.revenue_cents, 424692, 'Rounded invoice lines, not the unrelated header or collections');
   assert.equal(total.goods_revenue_cents + total.transport_revenue_cents, total.revenue_cents);
-  assert(total.transport_revenue_cents > 0, 'Exercise embedded shipping, not just EXW');
-  assert(source.cells.every(c => !(c.outbound_bills || []).some(b => b.bill_id === 'unreviewed-shipping')));
+  assert.equal(total.transport_revenue_cents, 0, 'Included CNF freight is a cost, not customer-billed shipping');
+  assert.equal(cents('cnf_shipping_cost'), 60000, 'Legacy source allocates shipping cost by weight');
+  assert.equal(total.cnf_shipping_cost_cents, 60000, 'Existing unreviewed bill replaces estimate provisionally');
+  assert.equal(total.unreviewed_bill_cost_cents, 60000);
+  assert.equal(total.confirmed_cost_cents, 0);
+  assert(source.cells.filter(c => c.invoice_date.startsWith('2026-06')).every(c => (c.outbound_bills || []).some(b => b.bill_id === 'unreviewed-shipping')));
   assert.deepEqual(report.monthly[0].profitability, total);
+  h.state.tables.vendor_bills[0].validation_status = 'validated';
+  const validated = buildProfitabilityCashFlow({ profitability: await loadCashProfitability(h.db, { floor: null }) }, { from: '2026-06-01', to: '2026-06-30', currency: 'USD' });
+  assert.equal(validated.profitability.totals.cnf_shipping_cost_cents, 60000);
+  assert.equal(validated.profitability.totals.unreviewed_bill_cost_cents, 0);
+  assert.equal(validated.profitability.totals.confirmed_cost_cents, 60000);
+  assert.notEqual(validated.revision, report.revision);
+  h.state.tables.vendor_bills[0].total_amount = 700;
+  const corrected = buildProfitabilityCashFlow({ profitability: await loadCashProfitability(h.db, { floor: null }) }, { from: '2026-06-01', to: '2026-06-30', currency: 'USD' });
+  assert.equal(corrected.profitability.totals.cnf_shipping_cost_cents, 70000);
+  assert.equal(corrected.profitability.totals.confirmed_cost_cents, 70000);
+  assert.notEqual(corrected.revision, validated.revision);
+  h.state.tables.vendor_bills[0].validation_status = 'pending';
+  const reopened = buildProfitabilityCashFlow({ profitability: await loadCashProfitability(h.db, { floor: null }) }, { from: '2026-06-01', to: '2026-06-30', currency: 'USD' });
+  assert.equal(reopened.profitability.totals.cnf_shipping_cost_cents, 70000);
+  assert.equal(reopened.profitability.totals.unreviewed_bill_cost_cents, 70000);
+  assert.equal(reopened.profitability.totals.confirmed_cost_cents, 0);
+  h.state.tables.vendor_bills[0].record_status = 'void';
+  const voided = buildProfitabilityCashFlow({ profitability: await loadCashProfitability(h.db, { floor: null }) }, { from: '2026-06-01', to: '2026-06-30', currency: 'USD' });
+  assert.equal(voided.profitability.totals.cnf_shipping_cost_cents, null, 'Voided bill is not retained as a known cost');
+  assert.equal(voided.profitability.totals.goods_revenue_cents, total.goods_revenue_cents);
   assert.deepEqual(h.writers, []);
 });
 

@@ -112,11 +112,15 @@ export function pnlFormula(r, e, hidden) {
   var lines = [
     ...goodsBridge,
     { sign: goodsBridge.length ? '=' : '', label: 'Goods revenue of the ' + of(u.goods_lines) + ' whose cost is known', cents: n(u.goods_revenue) },
-    { sign: '−', label: 'Goods cost of those lines = supplier cost + commission + inbound allowance + bonded / brokerage', cents: n(u.goods_cost) },
+    ...(u.cnf_shipping ? [
+      { sign: '−', label: 'Included CNF shipping cost, allocated by product weight', cents: n(u.cnf_shipping) },
+      { sign: '=', label: 'Products after included shipping', cents: n(u.goods_revenue - u.cnf_shipping) }
+    ] : []),
+    { sign: '−', label: 'Goods cost of those lines = supplier cost + commission + inbound allowance + bonded / brokerage', cents: n(u.goods_cost - (u.cnf_shipping || 0)) },
     { sign: '=', label: 'GOODS PROFIT', cents: n(row.goods_profit), strong: true },
     { sign: '', label: 'Transport charged on the ' + of(u.transport_lines) + ' whose shipping cost is known', cents: n(u.transport_revenue) },
-    { sign: '−', label: 'Trucking (our cost: bill, else typed figure, else estimate)', cents: n(u.trucking) },
-    { sign: '−', label: 'Freight / shipping (our cost: bill, else typed figure, else estimate)', cents: n(u.freight) },
+    { sign: '−', label: 'Trucking cost not already deducted from CNF products', cents: n(u.trucking) },
+    { sign: '−', label: 'Freight / shipping cost not already deducted from CNF products', cents: n(u.freight) },
     { sign: '−', label: 'Other shipping costs (typed on the invoice)', cents: n(u.other || 0), combined: true },
     // Codex 12:06 — a shipping amount kept as ONE combined figure is neither trucking nor freight: taken off exactly once, under its own name
     { sign: '−', label: 'Shipping kept as one combined amount (not divided into trucking / freight)', cents: n(u.combined || 0), combined: true },

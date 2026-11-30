@@ -39,8 +39,8 @@ var v = C.buildConfirmedPnl({ cells: asm.cells, invoiceMeta: metas, costsByKey: 
 function inv(view, no) { return view.invoices.filter(function (r) { return r.label === no; })[0]; }
 var i1 = inv(v.all, 'INV-1'), i2 = inv(v.all, 'INV-2'), i3 = inv(v.all, 'INV-3');
 check('costs come from the purchase bill (not typed): INV-1 has COGS and an average cost', i1 && i1.cogs > 0 && i1.avg_cost_per_lb > 0, i1);
-check('CNF: the $1,000 shipping inside INV-2’s price is taken OUT of revenue (6,000 invoiced → 5,000 goods)', i2 && i2.revenue === 5000 && i2.shipping_charged === 1000, i2);
-check('… so its average price is the goods-only price (0.50 / lb, not 0.60)', i2 && i2.avg_price_per_lb === 0.5, i2 && i2.avg_price_per_lb);
+check('CNF: keep 6,000 invoiced sales; included shipping is in COGS, not customer shipping revenue', i2 && i2.revenue === 6000 && i2.shipping_charged === 0 && i2.cogs === 4112.5 && i2.profit === 1887.5, i2);
+check('Average selling price remains the invoice price (0.60 / lb); included shipping reduces profit', i2 && i2.avg_price_per_lb === 0.6, i2 && i2.avg_price_per_lb);
 check('EXW with bill cost, actual shipping bill, weights, basis → CONFIRMED', i1.status === 'confirmed' && i1.reasons.length === 0, i1.reasons);
 check('a sale with no cost source → TENTATIVE, out of the margin, reason "no cost: …"', i3.status === 'tentative' && i3.uncosted_revenue === 2000 && i3.reasons.some(function (r) { return /^no cost/.test(r.why); }), i3.reasons);
 check('a typed CNF shipping amount is a real figure; INV-2 is confirmed when nothing else is missing', i2.status === 'confirmed', i2.reasons);
@@ -81,7 +81,7 @@ check('route: report uses the shared engine and strips sales figures along with 
 check('route: the older typed-costs-only view is kept (report_typed)', /action === 'report_typed'/.test(rt));
 check('Profitability uses the very same loader (one way to read the data)', /loadProfitabilityInput\(db\)/.test(pr) && /pl_release_part_estimates/.test(ld) && /pl_warehouse_shipping/.test(ld));
 check('screen: Confirmed / Tentative / All cards and filter, per-row badge with what is missing', /'✅ Confirmed'/.test(ui) && /Tentative \(missing data\)/.test(ui) && /setMode\(m\[0\]\)/.test(ui) && /missing: \{why\}/.test(ui));
-check('screen: Avg price / lb and Avg cost / lb columns; revenue labelled "CNF shipping taken out"', /'Avg price \/ lb'/.test(ui) && /'Avg cost \/ lb'/.test(ui) && /CNF shipping taken out/.test(ui));
+check('screen: average price and cost columns; CNF shipping is labelled as a cost, not removed sales', /'Avg price \/ lb'/.test(ui) && /'Avg cost \/ lb'/.test(ui) && /included CNF shipping is in COGS/.test(ui));
 check('SWC-safe route and libs', [rt, ld, fs.readFileSync(path.join(root, 'src/lib/pnl-confirmed.js'), 'utf8')].every(function (s) { return s.indexOf('`') < 0 && !/=>/.test(s); }));
 // Codex 11:50 P2 — standard allowances are labelled, never 'everything real'
 (function () {

@@ -423,6 +423,9 @@ export async function POST(req) {
           || isPrivateRow(candidate, scopePick) || windowPick.floor && (candidate.posted_date || candidate.date) < windowPick.floor) {
           return NextResponse.json({ ok: false, error: 'Transaction not found.' }, { status: 404 });
         }
+        if (Object.hasOwn(body.payload, 'expected_category') && (candidate.classification || null) !== (body.payload.expected_category || null)) {
+          return NextResponse.json({ ok: false, error: 'The category changed since this report was loaded. Refresh before saving.' }, { status: 409 });
+        }
       }
       // v55.83-QZ2 (review fix) — a leg of a PAIRED transfer cannot quietly
       // become an expense: the hub would show the new category while the

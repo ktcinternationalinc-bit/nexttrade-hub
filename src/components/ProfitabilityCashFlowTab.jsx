@@ -2,18 +2,23 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Download, FileText, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Download, FileText, RefreshCw, Pencil, X } from 'lucide-react';
 import InvoicePeek from './InvoicePeek';
 import BillPeek from './BillPeek';
 import { hubFetch } from '../lib/hub-fetch';
-import { KTC_EXPENSES_CHANGED } from '../lib/expense-report-events';
+import { KTC_EXPENSES_CHANGED, notifyKtcExpensesChanged } from '../lib/expense-report-events';
+import { metricDrilldown, categoryTarget, sourceLabel } from '../lib/profitability-cash-drilldown';
+import ProfitabilityCategoryEditor from './ProfitabilityCategoryEditor';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
 const VIEWS = [['profitability', 'Profitability'], ['cash', 'Cash Movement']];
 const DEFAULT_OPTIONS = { include_ktc: true, include_nexttrade: false, include_nexttrade_sales: false };
-const GROUPS = ['category', 'shipment', 'counterparty', 'account', 'wire'];
+const GROUPS = ['category', 'shipment', 'invoice', 'counterparty', 'account', 'wire'];
 const PROFIT_METRICS = [
   ['goods_revenue_cents', 'Goods sales'], ['transport_revenue_cents', 'Shipping charged'],
+  ['cnf_shipping_cost_cents', 'Included CNF shipping'], ['product_net_revenue_cents', 'Products after CNF shipping'],
+  ['goods_profit_cents', 'Product profit'], ['transport_profit_cents', 'Shipping profit'],
+  ['unreviewed_bill_cost_cents', 'Unreviewed bill costs'],
   ['shipment_cost_cents', 'Shipment costs'],
   ['shipment_profit_cents', 'Shipment profit'], ['operating_expenses_cents', 'KTC operating expenses'],
   ['nexttrade_sales_cents', 'NextTrade sales'], ['nexttrade_expenses_cents', 'NextTrade expenses'],
@@ -47,10 +52,11 @@ export function groupSourceRows(rows, grouping) {
   rows.forEach(row => {
     const key = grouping === 'shipment' ? row.shipment || row.shipment_id || row.release || row.release_number
       : grouping === 'counterparty' ? row.who
-      : grouping === 'account' ? row.account_id
+      : grouping === 'invoice' ? row.ref || row.invoice_id
+      : grouping === 'account' ? row.account_label || row.account_id
       : grouping === 'wire' ? row.wire_id || row.transfer_id
       : row.category;
-    const label = key ? String(key) : `No ${grouping} supplied`;
+    const label = key ? grouping === 'category' ? sourceLabel(key) : String(key) : `No ${grouping} supplied`;
     const currency = row.currency || 'Currency not supplied';
     const groupKey = JSON.stringify([label, currency]);
     if (!grouped.has(groupKey)) grouped.set(groupKey, { key: groupKey, label, currency, rows: [] });
@@ -62,7 +68,7 @@ export function groupSourceRows(rows, grouping) {
 export function displaySourceGroups(section, view, grouping) {
   if (view !== 'cash' || grouping !== 'category' || !Array.isArray(section?.groups)) return groupSourceRows(list(section?.rows), grouping);
   // The engine substitutes valid explanations for bank parents; never sum both here.
-  const included = section.groups.map(group => ({ ...group, rows: list(group.rows) }));
+  const included = section.groups.map(group => ({ ...group, label: sourceLabel(group.label), rows: list(group.rows) }));
   const excluded = groupSourceRows(list(section.rows).filter(row => row.included !== true), grouping)
     .map(group => ({ ...group, key: `excluded:${group.key}`, label: `Excluded / ${group.label}` }));
   return [...included, ...excluded];
@@ -73,19 +79,31 @@ function MetricValue({ totals, metric, currency }) {
   return <><span>{formatCents(totals?.[metric], currency)}</span>{totals?.[metric] == null && typeof known === 'number' && <small>Known subtotal: {formatCents(known, currency)}</small>}{metric === 'shipment_cost_cents' && typeof totals?.confirmed_cost_cents === 'number' && <small>Confirmed: {formatCents(totals.confirmed_cost_cents, currency)}</small>}</>;
 }
 
-function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc }) {
+function Disclosure({ title, children }) {
+  const [open, setOpen] = useState(false);
+  return <details className={styles.details} onToggle={event => setOpen(event.currentTarget.open)}><summary>{title}</summary>{open && children}</details>;
+}
+
+function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, onEditCategory, editPermissions, disabled }) {
   if (!rows.length) return <p className={styles.empty}>No source rows returned for this scope.</p>;
   return <div className={styles.scroll} tabIndex={0} role="region" aria-label="Source records"><table className={styles.table}>
-    <thead><tr><th scope="col">Date / owner</th><th scope="col">Source</th><th scope="col">Reporting category / counterparty</th><th scope="col">Treatment</th><th scope="col">Amount</th><th scope="col">Signed source amount</th></tr></thead>
+    <thead><tr><th scope="col">Date / owner</th><th scope="col">Source / invoice line</th><th scope="col">Reporting category / counterparty</th><th scope="col">Treatment</th><th scope="col">{context === 'unknown' ? 'Source amount' : rows.some(row => Object.hasOwn(row, 'contribution_cents')) ? 'Contribution to total' : 'Amount'}</th><th scope="col">Signed source amount</th></tr></thead>
     <tbody>{rows.map((row, index) => <tr key={`${row.id || row.sourceId || 'row'}-${index}`}>
       <td>{row.date || 'Not supplied'}<small>{row.company || 'Owner not supplied'}</small></td>
-      <td>{row.label || row.ref || row.sourceId || 'Source record'}<small>{row.sourceType} {row.ref}</small>
-        {(row.invoice_id && canInvoice || row.bill_id && canBill) && row.currency === 'USD' && row.status !== 'restricted' && <button type="button" className={styles.sourceButton} title={row.invoice_id ? 'Open invoice' : 'Open bill evidence'} onClick={() => onOpen(row)}><FileText size={14} />{row.invoice_id ? 'Invoice' : 'Bill'}</button>}
+      <td><strong>{row.ref || row.label || row.sourceId || 'Source record'}</strong>{row.sourceType === 'invoice_line' && <p className={styles.lineDescription}>{row.description || row.product || 'Invoice-line description not supplied'}</p>}<small>{sourceLabel(row.category)} / {sourceLabel(row.sourceType)}</small>
+        {row.release && <small>Release / order: {row.release}</small>}{row.line_id && <small>Line: {row.line_id}</small>}
+        {row.currency === 'USD' && row.status !== 'restricted' && <div className={styles.sourceLinks}>
+          {row.invoice_id && canInvoice && <button type="button" className={styles.sourceButton} title="Open invoice" onClick={() => onOpen(row)}><FileText size={14} />Invoice</button>}
+          {canBill && [...new Set([row.bill_id, ...list(row.bill_ids)].filter(Boolean))].map((billId, billIndex, bills) => <button key={billId} type="button" className={styles.sourceButton} title={`Open bill evidence: ${billId}`} onClick={() => onOpen({ ...row, invoice_id: null, bill_id: billId, ref: row.invoice_id ? row.bill_number || '' : row.ref })}><FileText size={14} />{bills.length > 1 ? `Bill ${billIndex + 1}` : 'Bill'}</button>)}
+        </div>}
         <small>{row.sourceId || row.id}</small>
       </td>
-      <td>{row.category || 'Uncategorized'}{(row.source_category || row.original_category) && <small>Original: {row.source_category || row.original_category}</small>}{row.hub_category && <small>Hub: {row.hub_category}</small>}<small>{row.who || ''}</small>{row.account_id && <small>Account: {row.account_id}</small>}</td>
-      <td>{context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}<small>{words(row.status)}</small><small>{row.reason}</small></td>
-      <td className={styles.numeric}>{formatCents(row.cents, row.currency)}<small>{row.currency || 'Currency not supplied'}</small></td>
+      <td>{sourceLabel(row.category || 'Uncategorized')}{(row.source_category || row.original_category) && <small>Original: {sourceLabel(row.source_category || row.original_category)}</small>}{row.hub_category && <small>Hub: {sourceLabel(row.hub_category)}</small>}<small>{row.who || ''}</small>{row.account_id && <small>Account: {row.account_label || row.account_id}</small>}
+        {categoryTarget(row, editPermissions) && <button type="button" disabled={disabled} className={styles.sourceButton} title="Edit original source category" onClick={() => onEditCategory(row)}><Pencil size={14} />Edit category</button>}
+        {row.split_category && <small>Split category is maintained in NextTrade books.</small>}
+      </td>
+      <td>{context === 'unknown' ? 'Incomplete evidence; outside known subtotal' : context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}<small>{words(row.status)}</small><small>{row.reason}</small></td>
+      <td className={styles.numeric}>{formatCents(context !== 'unknown' && Object.hasOwn(row, 'contribution_cents') ? row.contribution_cents : row.cents, row.currency)}<small>{row.currency || 'Currency not supplied'}</small>{typeof row.estimate_before_bill_cents === 'number' && <small>Before bill: {formatCents(row.estimate_before_bill_cents, row.currency)}<br />Difference: {formatCents(row.bill_variance_cents, row.currency)}</small>}</td>
       <td className={styles.numeric}>{formatCents(row.signed_cents, row.currency)}</td>
     </tr>)}</tbody>
   </table></div>;
@@ -140,7 +158,7 @@ function Coverage({ coverage }) {
 export function reportCsv(report, view, settings, grouping, successfulAt, error) {
   const output = [];
   const meta = (section, field, value) => output.push({ section, field, value });
-  const source = (section, row) => output.push({ section, ...Object.fromEntries(['id', 'sourceId', 'sourceType', 'date', 'month', 'currency', 'company', 'category', 'source_category', 'original_category', 'hub_category', 'classification', 'company_category', 'category_verified', 'presentation_only', 'label', 'cents', 'signed_cents', 'included', 'status', 'reason', 'invoice_id', 'bill_id', 'account_id', 'bank_id', 'wire_id', 'transfer_id', 'release', 'shipment_id', 'who', 'ref'].map(key => [key, row[key] === null ? 'Not available' : row[key]])) });
+  const source = (section, row) => output.push({ section, ...Object.fromEntries(['id', 'sourceId', 'sourceType', 'date', 'month', 'currency', 'company', 'category', 'source_category', 'original_category', 'hub_category', 'classification', 'company_category', 'category_verified', 'presentation_only', 'label', 'description', 'product', 'line_id', 'cents', 'signed_cents', 'included', 'status', 'reason', 'invoice_id', 'bill_id', 'account_id', 'bank_id', 'wire_id', 'transfer_id', 'release', 'shipment_id', 'who', 'ref'].map(key => [key, row[key] === null ? 'Not available' : row[key]])) });
   Object.entries({ ...settings, view, grouping, revision: report.revision, generated_at: report.generated_at || report.generatedAt, last_successful: successfulAt, stale_error: error || '', status: report.status, basis: report[view]?.basis }).forEach(([key, value]) => meta('settings', key, value));
   coverageEntries(report.scope || {}).forEach(([key, value]) => meta('scope', key, value));
   coverageEntries(report.refresh || {}).forEach(([key, value]) => meta('refresh', key, value));
@@ -203,15 +221,24 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const [refresh, setRefresh] = useState(0);
   const [results, setResults] = useState({});
   const [peek, setPeek] = useState(null);
+  const [sourceChanged, setSourceChanged] = useState(false);
+  const [selection, setSelection] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const detailRef = useRef(null);
+  const resultsRef = useRef(results);
+  resultsRef.current = results;
   const dialog = useRef(null);
   const generation = useRef(0);
+  const sourceRevision = useRef(0);
   const options = preferences[view];
   const userId = userProfile?.id;
   const accessKey = JSON.stringify([userId, userProfile?.role, isSuperAdmin, modulePerms]);
   const validDates = /^\d{4}-\d{2}-\d{2}$/.test(dates.date_from) && /^\d{4}-\d{2}-\d{2}$/.test(dates.date_to) && dates.date_from <= dates.date_to;
   const requestBody = useMemo(() => ({ ...dates, ...options, user_id: userId }), [dates, options, userId]);
-  const requestKey = JSON.stringify([accessKey, view, requestBody]);
-  const result = results[view]?.key === requestKey ? results[view] : null;
+  const requestJson = JSON.stringify(requestBody);
+  // Both views are returned together. Local navigation must not recalculate them.
+  const requestKey = JSON.stringify([accessKey, requestJson]);
+  const result = results[requestKey];
   const report = result?.report;
   const section = report?.[view];
   const metrics = view === 'cash' ? CASH_METRICS : PROFIT_METRICS;
@@ -219,6 +246,16 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const superUser = isSuperAdmin || userProfile?.role === 'super_admin';
   const canInvoice = superUser || modulePerms['accounting.view_invoicing'] === true;
   const canBill = superUser || modulePerms['bills.view'] === true || modulePerms['bills.manage'] === true;
+  const editPermissions = { bank: superUser || modulePerms['bank.classify'] === true,
+    bill: superUser || modulePerms['bills.manage'] === true, nexttrade: superUser || modulePerms['company.nextrade.manage'] === true };
+  const detail = useMemo(() => selection ? metricDrilldown(report, view, selection.metric, selection.month, grouping) : null, [report, view, selection, grouping]);
+  const metricLabel = key => [...PROFIT_METRICS, ...CASH_METRICS].find(([metric]) => metric === key)?.[1] || words(key.replace(/_cents$/, ''));
+  const detailGroups = useMemo(() => groupSourceRows(detail?.rows || [], grouping), [detail, grouping]);
+  function openMetric(metric, month = null) {
+    setSelection({ metric, month });
+    setGrouping(['goods_revenue_cents', 'transport_revenue_cents'].includes(metric) ? 'invoice' : 'category');
+  }
+  useEffect(() => { if (selection) { detailRef.current?.scrollIntoView({ block: 'start' }); detailRef.current?.focus({ preventScroll: true }); } }, [selection]);
   function openSource(row) {
     if (row.status === 'restricted') return;
     if (row.invoice_id && canInvoice) {
@@ -232,10 +269,21 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
       }
     }
   }
-  const sourceProps = { onOpen: openSource, canInvoice, canBill, context: view, includeKtc: options.include_ktc };
+  const sourceProps = { onOpen: openSource, canInvoice, canBill, context: view, includeKtc: options.include_ktc,
+    editPermissions, onEditCategory: setEditing, disabled: result?.busy || !!result?.error || sourceChanged };
 
   useEffect(() => { setResults({}); }, [accessKey]);
-  useEffect(() => { setPeek(null); }, [requestKey, isActive, report]);
+  useEffect(() => { setPeek(null); }, [requestKey, isActive]);
+  useEffect(() => { setSelection(null); setEditing(null); }, [requestKey, view, isActive]);
+  useEffect(() => {
+    const changed = () => {
+      sourceRevision.current += 1;
+      setSourceChanged(true);
+      setResults(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) => [key, { ...value, refresh: -1 }])));
+    };
+    window.addEventListener(KTC_EXPENSES_CHANGED, changed);
+    return () => window.removeEventListener(KTC_EXPENSES_CHANGED, changed);
+  }, []);
   useEffect(() => {
     if (!peek || !dialog.current) return undefined;
     const previousFocus = document.activeElement;
@@ -245,24 +293,25 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
 
   useEffect(() => {
     if (!isActive || !userId || !validDates) return undefined;
+    const cached = resultsRef.current[requestKey];
+    if (cached?.report && cached.refresh === refresh) return undefined;
     let disposed = false;
     let controller;
-    let timer;
     function cancel() {
       generation.current += 1;
       controller?.abort();
-      clearInterval(timer);
     }
     async function load() {
-      if (disposed || document.visibilityState === 'hidden') return;
+      if (disposed) return;
       controller?.abort();
       controller = new AbortController();
       const signal = controller.signal;
       const current = ++generation.current;
-      setResults(previous => ({ ...previous, [view]: { ...(previous[view]?.key === requestKey ? previous[view] : {}), key: requestKey, busy: true } }));
+      const requestedRevision = sourceRevision.current;
+      setResults(previous => ({ ...previous, [requestKey]: { ...previous[requestKey], busy: true } }));
       try {
         const response = await hubFetch('/api/accounting/profitability-cash-flow', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody), signal,
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: requestJson, signal,
         });
         const body = await response.json().catch(() => null);
         if (disposed || signal.aborted || current !== generation.current) return;
@@ -272,36 +321,23 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           throw error;
         }
         if (!body.report || !body.report.profitability || !body.report.cash || body.report.schemaVersion !== 1) throw new Error('The server returned an unsupported report format.');
-        setResults(previous => ({ ...previous, [view]: { key: requestKey, report: body.report, busy: false, error: '', successfulAt: new Date().toISOString() } }));
+        const changedDuringLoad = requestedRevision !== sourceRevision.current;
+        setResults(previous => ({ ...previous, [requestKey]: { refresh: changedDuringLoad ? -1 : refresh, report: body.report, busy: false, error: '', successfulAt: new Date().toISOString() } }));
+        setSourceChanged(changedDuringLoad);
       } catch (error) {
         if (disposed || signal.aborted || current !== generation.current) return;
-        setResults(previous => ({ ...(error.denied ? {} : previous), [view]: {
-          ...(!error.denied && previous[view]?.key === requestKey ? previous[view] : {}),
-          key: requestKey, busy: false, error: error.message || 'Unable to load report.',
+        setResults(previous => ({ ...(error.denied ? {} : previous), [requestKey]: {
+          ...(!error.denied ? previous[requestKey] : {}),
+          busy: false, error: error.message || 'Unable to load report.',
         } }));
       }
     }
-    function resume() {
-      clearInterval(timer);
-      if (document.visibilityState !== 'hidden') {
-        load();
-        timer = setInterval(load, 60000);
-      } else {
-        cancel();
-      }
-    }
-    resume();
-    document.addEventListener('visibilitychange', resume);
-    window.addEventListener('focus', load);
-    window.addEventListener(KTC_EXPENSES_CHANGED, load);
+    load();
     return () => {
       disposed = true;
       cancel();
-      document.removeEventListener('visibilitychange', resume);
-      window.removeEventListener('focus', load);
-      window.removeEventListener(KTC_EXPENSES_CHANGED, load);
     };
-  }, [isActive, userId, validDates, requestKey, requestBody, refresh, view]);
+  }, [isActive, userId, validDates, requestKey, requestJson, refresh]);
 
   function updateOption(name, value) {
     setPreferences(previous => ({ ...previous, [view]: { ...previous[view], [name]: value } }));
@@ -353,6 +389,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         <label><input type="checkbox" checked={options.include_nexttrade_sales} onChange={event => updateOption('include_nexttrade_sales', event.target.checked)} />Include NextTrade {view === 'cash' ? 'receipts' : 'sales'}</label>
       </div>
       <div className={styles.freshness} role="status" aria-live="polite">{result?.busy ? 'Refreshing report...' : report ? 'Report loaded' : 'No report loaded'}<span>Last successful: {dateLabel(result?.successfulAt)}</span></div>
+      {sourceChanged && <p className={styles.notice}>Source records changed. <button type="button" className={styles.sourceButton} disabled={result?.busy} onClick={() => setRefresh(value => value + 1)}>Update report</button></p>}
       {!validDates && <p className={styles.error} role="alert">Enter a valid period with the end date on or after the start date.</p>}
       {!userId && <p className={styles.error} role="alert">Sign in to load authorized report data.</p>}
       {result?.error && <div className={styles.error} role="alert"><AlertTriangle size={17} /><div>{report && <strong>Stale report. </strong>}{result.error}</div></div>}
@@ -366,16 +403,28 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         </div>
         {(report.scope?.history_limited || report.scope?.private_accounts_filtered) && <p className={styles.notice}>{report.scope.history_limited && 'History is limited to the authorized period. '}{report.scope.private_accounts_filtered && 'Private accounts are excluded from this authorized scope.'}</p>}
         {view === 'cash' && <p className={styles.notice}>Bank movement is separate from filtered management movement. Opening and closing cash are not reconciled unless supported by the source coverage.</p>}
-        <div className={styles.metrics}>{metrics.map(([metric, label]) => <div key={metric}><span className={styles.metricLabel}>{label}</span><strong><MetricValue totals={section?.totals} metric={metric} currency={currency} /></strong></div>)}</div>
+        <div className={styles.metrics}>{metrics.map(([metric, label]) => <div key={metric}><button type="button" className={styles.metricButton} aria-label={`${label} breakdown`} onClick={() => openMetric(metric)}><span className={styles.metricLabel}>{label}</span><strong><MetricValue totals={section?.totals} metric={metric} currency={currency} /></strong></button></div>)}</div>
         {view === 'profitability' && <p className={styles.meta}>Missing cost records: {section?.totals?.missing_cost_count ?? 'Not supplied'}</p>}
         <section className={styles.band} aria-label="Monthly comparison"><h3>Monthly comparison</h3>
           <div className={styles.scroll} tabIndex={0} role="region" aria-label="Monthly comparison table"><table className={styles.table}><thead><tr><th scope="col">Month</th>{metrics.map(([key, label]) => <th scope="col" key={key}>{label}</th>)}</tr></thead><tbody>
-            {list(report.monthly).map(month => <tr key={month.month}><th scope="row">{month.month}</th>{metrics.map(([key]) => <td className={styles.numeric} key={key}><MetricValue totals={month[view]} metric={key} currency={currency} /></td>)}</tr>)}
+            {list(report.monthly).map(month => <tr key={month.month}><th scope="row">{month.month}</th>{metrics.map(([key, label]) => <td className={styles.numeric} key={key}><button type="button" className={styles.metricButton} aria-label={`${month.month} ${label} breakdown`} onClick={() => openMetric(key, month.month)}><MetricValue totals={month[view]} metric={key} currency={currency} /></button></td>)}</tr>)}
           </tbody></table></div>{!list(report.monthly).length && <p className={styles.empty}>No monthly results returned.</p>}
         </section>
+        {selection && detail && <section ref={detailRef} tabIndex={-1} className={styles.band} aria-label="Selected total breakdown">
+          <header className={styles.header}><div><h3>{metricLabel(selection.metric)} / {selection.month || 'Full period'}</h3><MetricValue totals={selection.month ? report.monthly.find(month => month.month === selection.month)?.[view] : section.totals} metric={selection.metric} currency={currency} /></div>
+            <button type="button" className={styles.iconButton} aria-label="Close breakdown" onClick={() => setSelection(null)}><X size={16} /></button></header>
+          <div className={styles.controls}><label>Breakdown month<select aria-label="Breakdown month" value={selection.month || ''} onChange={event => setSelection(previous => ({ ...previous, month: event.target.value || null }))}><option value="">Full period</option>{list(report.monthly).map(month => <option key={month.month} value={month.month}>{month.month}</option>)}</select></label>
+            <label>Breakdown grouping<select aria-label="Breakdown grouping" value={grouping} onChange={event => setGrouping(event.target.value)}>{GROUPS.map(key => <option key={key} value={key}>{words(key)}</option>)}</select></label></div>
+          {detail.note && <p className={styles.notice}>{detail.note}</p>}
+          {detail.components.map(component => <div className={styles.componentRow} key={component.key}><button type="button" className={styles.sourceButton} onClick={() => openMetric(component.key, selection.month)}>{component.sign === 1 ? '+' : '-'} {metricLabel(component.key)}</button><span>{formatCents(component.value, currency)}{component.excluded && ' (KTC excluded)'}</span></div>)}
+          {detailGroups.map(group => <Disclosure key={group.key} title={<>{group.label}<span>{group.rows.length} records / {formatCents(group.rows.reduce((sum, row) => sum + (row.contribution_cents || 0), 0), group.currency)}</span></>}><SourceRows rows={group.rows} {...sourceProps} /></Disclosure>)}
+          {detail.subtotal !== null && <p className={styles.meta}>Source subtotal: {formatCents(detail.subtotal, currency)} / {detail.matches ? 'Reconciles to the supplied total or known subtotal' : 'Reconciliation incomplete'}</p>}
+          {!!detail.unknown.length && <Disclosure title={<>Unknown amounts / incomplete profit lines<span>{detail.unknown.length} records outside the known subtotal</span></>}><SourceRows rows={detail.unknown} {...sourceProps} context="unknown" /></Disclosure>}
+          {!!detail.excluded.length && <Disclosure title={<>Not counted<span>{detail.excluded.length} records</span></>}><SourceRows rows={detail.excluded} {...sourceProps} /></Disclosure>}
+        </section>}
         <section className={styles.band} aria-label="Source drilldown"><h3>Source records <span className={styles.count}>{groups.reduce((count, group) => count + group.rows.length, 0)}</span></h3>
           {view === 'cash' && grouping === 'category' && Array.isArray(section?.groups) && <p className={styles.meta}>Category explanations replace their bank parents in this breakdown; bank totals are unchanged.</p>}
-          {groups.map(group => <details className={styles.details} key={group.key}><summary>{group.label}<span>{group.currency} / {group.rows.length} records{group.cents !== undefined ? ` / ${formatCents(group.cents, group.currency)}` : ''}</span></summary><SourceRows rows={group.rows} {...sourceProps} /></details>)}
+          {groups.map(group => <Disclosure key={group.key} title={<>{group.label}<span>{group.currency} / {group.rows.length} records{group.cents !== undefined ? ` / ${formatCents(group.cents, group.currency)}` : ''}</span></>}><SourceRows rows={group.rows} {...sourceProps} /></Disclosure>)}
           {!groups.length && <p className={styles.empty}>No source rows returned for this scope.</p>}
         </section>
         {view === 'cash' && <>
@@ -402,6 +451,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         </details>
       </>}
     </div>
+    {editing && report && isActive && categoryTarget(editing, editPermissions) && <ProfitabilityCategoryEditor key={editing.id} row={editing} target={categoryTarget(editing, editPermissions)} userId={userId} stale={sourceChanged || !!result?.busy || !!result?.error} onClose={() => setEditing(null)} onSaved={row => { setEditing(null); notifyKtcExpensesChanged(row.date); setRefresh(value => value + 1); }} />}
     {peek && report && isActive && typeof document !== 'undefined' && createPortal(<dialog ref={dialog} className={styles.dialog} aria-label={peek.invoice_id ? 'Invoice evidence' : 'Bill evidence'} onCancel={() => setPeek(null)} onClick={event => { if (event.target === dialog.current) setPeek(null); }}>
       {peek.invoice_id && canInvoice ? <InvoicePeek invoiceId={peek.invoice_id} onClose={() => setPeek(null)} /> : canBill ? <BillPeek row={{ bill_number: peek.ref, vendor: peek.who || peek.label, bill_date: peek.date, bill_total_cents: null, cents: peek.cents, comparison_record: true, source: peek.sourceType, bank_ref: peek.reason }} onClose={() => setPeek(null)} /> : null}
     </dialog>, document.body)}

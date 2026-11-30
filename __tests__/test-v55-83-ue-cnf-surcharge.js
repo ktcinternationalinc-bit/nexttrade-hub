@@ -23,17 +23,17 @@ function cell(r) { return r.by_invoice[0]; }
 function hasFlag(r, k) { return (r.flags || []).some(function (f) { return f.kind === k; }); }
 
 var r = A.assembleProfitability(base);
-check('Maa Kirpa (CNF customer) + surcharge → stays CNF, shipping INCLUDED (not flipped to "shipping on a separate line")', inv(r).basis === 'CNF' && !hasFlag(r, 'basis_assumed_from_shipping_line') && cell(r).goods_revenue < 10000, inv(r));
-check('the container shipping cost (800) comes out of the goods price: goods revenue 10,000 − 800 = 9,200', cell(r).goods_revenue === 9200, cell(r));
-check('transport charged = the shipping inside the price (800) + the surcharge (150) = 950', cell(r).transport_revenue === 950, cell(r));
+check('Maa Kirpa + surcharge stays CNF included', inv(r).basis === 'CNF' && !hasFlag(r, 'basis_assumed_from_shipping_line') && cell(r).cnf_shipping_cost === 800, inv(r));
+check('Invoiced goods stay 10,000; product amount after included shipping is 9,200', cell(r).goods_revenue === 10000 && cell(r).product_net_revenue === 9200, cell(r));
+check('Transport charged is only the 150 customer surcharge', cell(r).transport_revenue === 150, cell(r));
 check('transport profit = the surcharge, 150 (the shipping itself breaks even)', cell(r).transport_profit === 150, cell(r));
 check('no "charged below cost + 7%" warning (that check is for shipping on its own line)', !hasFlag(r, 'shipping_charged_below_cost_plus_7pct') && !hasFlag(r, 'cnf_separate_without_shipping_line'));
 
 var on = A.assembleProfitability(Object.assign({}, base, { warehouseOn: true }));
-check('same with the warehouse switch ON: shipping still taken out of the goods price', cell(on).goods_revenue === 9200 && cell(on).transport_revenue === 950, cell(on));
+check('warehouse switch ON uses the same CNF cost deduction', cell(on).product_net_revenue === 9200 && cell(on).transport_revenue === 150, cell(on));
 
 var noSur = A.assembleProfitability(Object.assign({}, base, { items: [base.items[0]] }));
-check('without the surcharge: goods 9,200, transport 800, transport profit 0 (unchanged behaviour)', cell(noSur).goods_revenue === 9200 && cell(noSur).transport_revenue === 800 && cell(noSur).transport_profit === 0, cell(noSur));
+check('without surcharge: products after shipping 9,200, shipping charged and profit zero', cell(noSur).product_net_revenue === 9200 && cell(noSur).transport_revenue === 0 && cell(noSur).transport_profit === 0, cell(noSur));
 
 var fr = A.assembleProfitability(Object.assign({}, base, { items: [base.items[0], { id: 'l2', invoice_id: 'i1', description: 'Ocean freight', quantity: 1, unit_price: 2000 }] }));
 check('a real FREIGHT line on a CNF customer → still "shipping on its own line" (TJ rule kept): price is goods only', cell(fr).goods_revenue === 10000 && cell(fr).transport_revenue === 2000, inv(fr));
@@ -48,7 +48,7 @@ check('EXW customer with a surcharge → not touched by this rule', inv(exw).bas
 check('ANY line with "surcharge" is a surcharge (Overweight / Fuel / Trucking / Shipping / Freight surcharge); overweight alone too; "Ocean freight" is not',
   ['Overweight surcharge', 'Fuel surcharge', 'Trucking surcharge', 'Shipping surcharge', 'Freight surcharge', 'SURCHARGE', 'Overweight'].every(function (d) { return ST.isSurchargeOnlyLine(d); }) && !ST.isSurchargeOnlyLine('Ocean freight') && !ST.isSurchargeOnlyLine('Overweight freight'));
 var frs = A.assembleProfitability(Object.assign({}, base, { items: [base.items[0], { id: 'l3', invoice_id: 'i1', description: 'Freight surcharge', quantity: 1, unit_price: 150 }] }));
-check('Maa Kirpa + "Freight surcharge" → still CNF included: goods 9,200, transport 950 (800 inside the price + 150), transport profit 150', cell(frs).goods_revenue === 9200 && cell(frs).transport_revenue === 950 && cell(frs).transport_profit === 150, cell(frs));
+check('Freight surcharge: products after shipping 9,200, shipping charged and profit 150', cell(frs).product_net_revenue === 9200 && cell(frs).transport_revenue === 150 && cell(frs).transport_profit === 150, cell(frs));
 var w = ST.checkShippingTerms('CNF_INCLUDED', '800', [{ description: 'Paper', amount: 10000 }, { description: 'Overweight surcharge', amount: 150 }], require(path.join(root, 'src/lib/profitability.js')).isTransportLine);
 check('invoice form: CNF included + a surcharge saves with NO "looks like a separate shipping charge" warning', w.ok === true && w.warnings.length === 0, w);
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

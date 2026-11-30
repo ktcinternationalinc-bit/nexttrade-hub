@@ -134,7 +134,7 @@ export async function POST(request) {
     return json({ ok: true, report: { ...report, revision, generated_at: generatedAt, coverage,
       scope: { company: 'KTC', currency: options.currency, from: options.from, to: options.to, requested_from: requestedFrom,
         history_limited: requestedFrom !== options.from, private_accounts_filtered: !privateAccounts.all },
-      refresh: { interval_seconds: 60, mode: 'live_source_recalculation', stored_report_cache: false } } });
+      refresh: { interval_seconds: null, mode: 'on_request_or_category_save', stored_report_cache: false } } });
   } catch (error) {
     return json({ ok: false, error: error.message || 'The report could not be refreshed.' }, error.status || 503);
   }
