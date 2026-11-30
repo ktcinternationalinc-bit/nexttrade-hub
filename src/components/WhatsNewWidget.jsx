@@ -33,6 +33,17 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAO',
+    date: '2026-11-30',
+    title: 'Open profitability totals and see the records behind them',
+    items: [
+      { text: 'In Profitability & Cash Flow, click totals or monthly figures to see the invoices, product descriptions, bills and transactions behind them. Group the breakdown by category, invoice, release, customer, account or wire.' },
+      { text: 'Both profitability reports now separate shipping charged to customers from our shipping costs. Included CNF shipping is deducted from product profit once, while extra shipping charged stays in shipping profit.' },
+      { text: 'The new report uses linked unreviewed bills provisionally and shows their review state. Bills replace the matching estimates instead of adding the same cost twice.' },
+      { text: 'Opening breakdowns no longer reloads the whole report. You can edit supported source categories with your existing permissions; a source-change notice tells you when to update the figures.' },
+    ]
+  },
+  {
     version: 'v55.83-AAN',
     date: '2026-11-30',
     title: 'Team work feeds and missing shipping quotes',
