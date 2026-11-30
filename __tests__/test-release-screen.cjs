@@ -23,6 +23,8 @@ const code = transform(fs.readFileSync(path.join(root, 'src/components/ChangeSch
           items[1].manifest.files = items[0].manifest.files;
           items[2].dependsOn = ['fix-0'];
           const signoffs = Object.fromEntries(items.map((it, i) => [it.id, { head: 0, manifestDigest: 'b'.repeat(64), where: 'staging', canGo: manager && i < 3, canRollback: false, why: i === 3 ? 'Staging QA missing' : '' }]));
+          items.push({ id: 'rolls', title: 'Rolls split', dataChange: true, dependsOn: ['fix-0'] });
+          signoffs.rolls = { where: 'staging', canGo: false, verificationDependency: 'fix-0', why: 'Waiting for production verification of One.' };
           const data = { ok: true, items, signoffs, canSign: manager, workerOnline: false, worker: { enabled: false, last_seen: '2026-11-24T12:49:07Z' }, executionReady: true, history: [],
             warehouseVersion: { versions: [], reason: 'Production verification pending' } };
           window.releaseData = data;
@@ -71,6 +73,13 @@ const code = transform(fs.readFileSync(path.join(root, 'src/components/ChangeSch
           const three = page.getByRole('checkbox', { name: 'Select Three', exact: true });
           assert.equal(await page.getByRole('checkbox', { name: 'Select Blocked', exact: true }).count(), 0);
           await page.getByText('Staging QA missing', { exact: true }).waitFor();
+          const rolls = page.locator('#warehouse-change-rolls');
+          await rolls.getByText('Awaiting production', { exact: true }).waitFor();
+          assert.equal(await rolls.getByRole('checkbox').count(), 0);
+          const prerequisite = rolls.getByRole('link', { name: 'Go to prerequisite deployment' });
+          assert.equal(await prerequisite.getAttribute('href'), '#warehouse-change-fix-0');
+          await prerequisite.click();
+          assert.equal(await page.evaluate(() => document.activeElement.id), 'warehouse-change-fix-0');
           assert.ok(await three.isDisabled());
           await page.getByText('Select One first.', { exact: true }).waitFor();
           await one.check();
@@ -107,6 +116,7 @@ const code = transform(fs.readFileSync(path.join(root, 'src/components/ChangeSch
           const active = page.getByRole('region', { name: 'Active release requests' });
           const future = page.getByRole('region', { name: 'Upcoming Warehouse changes' });
           await active.getByRole('heading', { name: 'One', exact: true }).waitFor();
+          await rolls.getByRole('link', { name: 'View prerequisite status' }).waitFor();
           assert.equal(await active.getByText('Approved - waiting for worker activation', { exact: false }).count(), 2);
           assert.equal(await active.getByText('Needs your go', { exact: true }).count(), 0);
           assert.equal(await active.getByRole('checkbox').count(), 0);
@@ -117,6 +127,10 @@ const code = transform(fs.readFileSync(path.join(root, 'src/components/ChangeSch
           await active.getByRole('heading', { name: 'One', exact: true }).waitFor();
           assert.equal(await page.getByRole('checkbox', { name: 'Select One', exact: true }).count(), 0);
           await page.evaluate(() => { const d = window.releaseData; d.worker.enabled = true; d.workerOnline = true;
+            d.signoffs['fix-0'].requiresMaintenanceWindow = true; });
+          await page.getByRole('button', { name: 'Refresh page', exact: true }).click();
+          await active.getByText('Approved - waiting for the maintenance window or worker pickup', { exact: false }).waitFor();
+          await page.evaluate(() => { const d = window.releaseData;
             Object.assign(d.signoffs['fix-0'], { executing: true, canWithdraw: false, execution: { request_id: 1, phase: 'running', started_at: '2026-11-24T13:15:00Z' } }); });
           await page.getByRole('button', { name: 'Refresh page', exact: true }).click();
           await active.getByText('Running', { exact: false }).waitFor();
@@ -135,10 +149,19 @@ const code = transform(fs.readFileSync(path.join(root, 'src/components/ChangeSch
             window.dispatchEvent(new Event('focus'));
           });
           await page.getByText('On production — not yet checked', { exact: true }).waitFor();
-          assert.ok(await page.getByRole('checkbox', { name: 'Select Two', exact: true }).isEnabled());
+          await rolls.getByRole('link', { name: 'Go to production verification' }).click();
+          assert.ok(await page.locator('#warehouse-change-fix-0').getByRole('button', { name: 'Record production verification' }).isVisible());
           const checkpointPanel = page.getByRole('region', { name: 'Last five verified code versions' });
           await checkpointPanel.getByText('No complete version has been verified yet.').waitFor();
           assert.equal(await checkpointPanel.getByRole('link', { name: 'One', exact: true }).getAttribute('href'), '#warehouse-change-fix-0');
+          await page.evaluate(() => {
+            Object.assign(window.releaseData.signoffs.rolls, { canGo: true, verificationDependency: undefined, why: '' });
+            window.releaseData.signoffs['fix-0'].where = 'live';
+            window.dispatchEvent(new Event('focus'));
+          });
+          await rolls.getByRole('checkbox').waitFor();
+          assert.ok(await rolls.getByRole('checkbox').isEnabled());
+          assert.ok(await page.getByRole('checkbox', { name: 'Select Two', exact: true }).isEnabled());
           const production = page.getByRole('region', { name: 'Already on production' });
           assert.equal(await production.getByRole('checkbox').count(), 0);
           assert.equal(await active.getByRole('heading', { name: 'One', exact: true }).count(), 0);

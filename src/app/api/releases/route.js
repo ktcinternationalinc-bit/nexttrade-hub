@@ -87,6 +87,8 @@ export async function GET(request) {
     stt.manifestDigest = it.manifest ? selection.digest(it.manifest) : '';
     stt.head = signRows.filter(function (r) { return r.item_id === it.id; }).reduce(function (n, r) { return Math.max(n, Number(r.id)); }, 0);
     stt.requestId = (stt.kind === 'go' || stt.kind === 'rollback') ? latest[String(it.id)]?.id || null : null;
+    stt.requiresMaintenanceWindow = stt.kind === 'go' &&
+      selection.isSchemaRelease(signRows.find(function (row) { return row.id === stt.requestId; })?.detail?.candidate || it);
     stt.execution = executions.find(function (e) { return signRows.some(function (r) { return r.id === e.request_id && r.item_id === it.id; }); }) || null;
     stt.executing = !!stt.execution;
     stt.canCheck = canSign && readable && executionReady && !stt.executing && stt.where === 'deployed' && stt.kind === 'none';
@@ -99,10 +101,11 @@ export async function GET(request) {
       var dependency = it.dependsOn.find(function (id) { return latest[id]?.where !== 'live'; });
       if (dependency) {
         stt.canGo = false;
+        stt.verificationDependency = dependency;
         stt.why = 'Waiting for production verification of ' + (items.find(function (other) { return other.id === dependency; })?.title || dependency) + '.';
       } else if (!workerOnline || !selection.workerSupports(it, worker.version)) {
         stt.canGo = false;
-        stt.why = 'Waiting for the Warehouse migration worker.';
+        stt.why = 'The Warehouse migration worker must be online before you can review and approve this change. Ask the office operator to check the worker, then refresh.';
       }
     }
     if (!executionReady) { stt.canGo = false; stt.canRollback = false; stt.canWithdraw = false; }

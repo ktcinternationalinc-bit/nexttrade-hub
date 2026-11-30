@@ -608,7 +608,7 @@
       ],
       "waitingFor": "Waiting for verified Charts and the Warehouse migration worker.",
       "meta": "28 Nov · Revised release candidate 6e40a73 protects mandatory ACID checks and stored load timestamps.",
-      "desc": "Adds order-stage requirements and ACID checklist rules while preserving the live read-only Hub feeds. Production has four missing checklist columns.",
+      "desc": "Adds order-stage requirements, ACID checklist rules and four checklist columns while preserving the read-only Hub feeds.",
       "files": "Order controller, checklist service and Blade templates, optional Hub ping configuration, and three migrations",
       "backup": "Archive the production code, order-status tables and migration ledger before the move. Compare original row digests after migration.",
       "rollback": "Restore compatible code and preserve all checklist columns, entered data and load-time precision.",

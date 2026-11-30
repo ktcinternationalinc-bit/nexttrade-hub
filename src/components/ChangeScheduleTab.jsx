@@ -76,6 +76,10 @@ function SignBox(props) {
       {sg.kind === 'unknown' && <div style={{ color: C.muted }}>Sign-off status is not available right now.</div>}
       {sg.problem && <div style={{ color: '#fca5a5' }}>{sg.problem}</div>}
       {sg.why && <div style={{ color: C.muted }}>{sg.why}</div>}
+      {props.nextStep && <div style={{ marginTop: 5, color: C.muted }}>
+        {props.nextStep.text}{' '}
+        <a href={'#warehouse-change-' + props.nextStep.id} style={{ color: C.codex, textDecoration: 'underline' }}>{props.nextStep.link}</a>
+      </div>}
       {!open && (sg.canWithdraw || sg.canCheck) && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
           {sg.canWithdraw && <button style={btn(C.muted, false)} onClick={function () { setOpen('withdraw'); setMsg(null); }}>{label.withdraw}</button>}
@@ -151,7 +155,25 @@ function requestStatus(sign, data) {
   if (!data.executionReady) return 'Approved - execution status unavailable';
   if (data.worker?.enabled === false) return 'Approved - waiting for worker activation';
   if (!data.workerOnline) return 'Approved - waiting for worker connection';
+  if (sign.requiresMaintenanceWindow) return 'Approved - waiting for the maintenance window or worker pickup';
   return sign.kind === 'rollback' ? 'Approved - queued for code rollback' : 'Approved - queued for deployment';
+}
+
+function prerequisiteStep(item, sign, canSelect) {
+  if (!item) return null;
+  if (sign?.canCheck) return {
+    id: item.id, text: 'Check the prerequisite on the live Warehouse and record the result there.',
+    link: 'Go to production verification',
+  };
+  if (activeRequest(sign)) return {
+    id: item.id, text: 'Follow the prerequisite request through deployment and verification.',
+    link: 'View prerequisite status',
+  };
+  if (canSelect) return {
+    id: item.id, text: 'Select the prerequisite and choose Review selected deployments.',
+    link: 'Go to prerequisite deployment',
+  };
+  return { id: item.id, text: '', link: 'View ' + item.title };
 }
 
 // v55.83-YJ — the change history: every approval, request, move, check and roll back, newest first.
@@ -204,11 +226,11 @@ function Row(props) {
   else if (where === 'unknown') { tags.push({ color: 'max', label: 'Needs attention — production state unconfirmed' }); }
   else if (props.sign?.canGo && !props.dependencyNote) { tags.push({ color: 'prod', label: props.sign.refreshedPlan ? 'Updated plan — ready for new approval' : 'Ready for review' }); }
   else if (props.sign?.why || props.dependencyNote) { tags.push({ color: 'stage', label: 'Waiting' }); }
-  else { tags.push({ color: 'stage', label: 'On staging' }); }
+  if (where === 'staging' && !active) { tags.push({ color: 'stage', label: 'Awaiting production' }); }
   if (props.sign && props.sign.problem && where !== 'unknown') { tags.push({ color: 'max', label: 'Needs a look' }); }
   if (it.dataChange) { tags.push({ color: 'data', label: 'Data change' }); }
   return (
-    <div id={'warehouse-change-' + it.id} className="warehouse-change-row" style={{ background: C.card, border: '1px solid ' + C.line, borderLeft: '3px solid ' + leftColor, borderRadius: 8, padding: '12px 14px', display: 'grid', gap: 10, alignItems: 'start', scrollMarginTop: 155 }}>
+    <div id={'warehouse-change-' + it.id} tabIndex={-1} className="warehouse-change-row" style={{ background: C.card, border: '1px solid ' + C.line, borderLeft: '3px solid ' + leftColor, borderRadius: 8, padding: '12px 14px', display: 'grid', gap: 10, alignItems: 'start', scrollMarginTop: 225 }}>
       <div style={{ minWidth: 0 }}>
         {props.selection && <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 }}>
           <input type="checkbox" aria-label={(props.selection === 'rollback' ? 'Select for rollback ' : 'Select ') + it.title} checked={!!props.selected} disabled={props.selectLocked} onChange={function () { props.onSelect(it.id); }} />
@@ -220,6 +242,8 @@ function Row(props) {
           {requestStatus(props.sign, props.data)}
           {(props.sign.requestId || props.sign.execution?.request_id) && <div style={{ fontWeight: 400 }}>Request #{props.sign.requestId || props.sign.execution.request_id}</div>}
           {props.sign.execution?.started_at && <div style={{ fontWeight: 400 }}>Started {fmtWhen(props.sign.execution.started_at)}</div>}
+          {props.sign.requiresMaintenanceWindow && !props.sign.executing && where === 'staging' &&
+            <div style={{ fontWeight: 400 }}>The Warehouse operator must pause writes and confirm the maintenance window for this request.</div>}
         </div>}
         <div style={{ font: '600 11px ' + C.mono, color: C.muted }}>{it.meta || it.date || ''}</div>
         {it.desc && <div style={{ color: C.muted, fontSize: '.86rem', marginTop: 4, maxWidth: '70ch' }}>{it.desc}</div>}
@@ -233,7 +257,7 @@ function Row(props) {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 5, alignItems: 'flex-end', minWidth: 150 }}>
         {tags.map(function (t, i) { return <Tag key={i} color={t.color} label={t.label} />; })}
       </div>
-      {props.sign && <SignBox item={it} sign={props.sign} onDone={props.onDone} />}
+      {props.sign && <SignBox item={it} sign={props.sign} nextStep={props.nextStep} onDone={props.onDone} />}
     </div>
   );
 }
@@ -320,7 +344,11 @@ export default function ChangeScheduleTab() {
   var candidates = queued.filter(function (it) { return signs[it.id]?.canGo; });
   var selected = selectionAction === 'go' ? selectedDeployments(candidates, signs, picked, itemsById) :
     new Set(rollbackItems.filter(function (it) { return picked[it.id]; }).map(function (it) { return it.id; }));
-  var readyToSelect = candidates.some(function (item) { return !missingDependency(item, signs, selected, itemsById); });
+  function canSelectDeployment(item) {
+    return !!(item && canSign && selectionAction === 'go' && signs[item.id]?.canGo &&
+      !missingDependency(item, signs, selected, itemsById));
+  }
+  var readyToSelect = candidates.some(canSelectDeployment);
   var selectedIds = Array.from(selected);
   useEffect(function () {
     if (statusReadable && Object.keys(picked).some(function (id) { return !selected.has(id); })) {
@@ -540,12 +568,15 @@ export default function ChangeScheduleTab() {
           </h2>
           <div style={{ display: 'grid', gap: 10 }}>
             {queued.length ? [...candidates, ...queued.filter(function (it) { return !signs[it.id]?.canGo; })].map(function (it) {
-              var canDeploy = canSign && selectionAction === 'go' && signs[it.id]?.canGo;
+              var sign = signs[it.id];
+              var canDeploy = canSign && selectionAction === 'go' && sign?.canGo;
               var dependency = canDeploy ? missingDependency(it, signs, selected, itemsById) : null;
               var prerequisite = dependency && itemsById.get(dependency);
               var dependencyNote = dependency && (signs[dependency]?.canGo && !sharesFiles(it, prerequisite) ?
                 'Select ' + (prerequisite?.title || dependency) + ' first.' : 'Waiting for ' + (prerequisite?.title || dependency) + ' to reach production.');
-              return <Row key={it.id} item={it} sign={signs[it.id]} onDone={load} selection={canDeploy ? 'go' : null} selected={selected.has(it.id)} selectLocked={reviewOpen || !!dependency} dependencyNote={dependencyNote} onSelect={select} />;
+              var verificationItem = itemsById.get(sign?.verificationDependency);
+              var nextStep = prerequisiteStep(verificationItem, signs[verificationItem?.id], canSelectDeployment(verificationItem));
+              return <Row key={it.id} item={it} sign={sign} onDone={load} selection={canDeploy ? 'go' : null} selected={selected.has(it.id)} selectLocked={reviewOpen || !!dependency} dependencyNote={dependencyNote} nextStep={nextStep} onSelect={select} />;
             })
               : <div style={{ color: C.muted, fontSize: '.86rem' }}>{loading ? 'Loading…' : 'No upcoming changes.'}</div>}
           </div>

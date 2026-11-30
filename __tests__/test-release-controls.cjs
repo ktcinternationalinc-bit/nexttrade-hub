@@ -192,6 +192,34 @@ async function send(b) { return post({ json: async () => b }); }
   const repeatPending = selection.selectionPlan([orderQueue], { [orderQueue.id]: pendingOrder }, [orderQueue.id], 'go');
   check(!repeatPending.ok && repeatPending.problems.some(problem => problem.includes('Already approved and queued.')),
     're-reviewing a queued build points to its execution status');
+  const checklist = liveRegister.items.find(it => it.id === 'wh-stage-rules');
+  const rolls = liveRegister.items.find(it => it.id === 'wh-oq-rolls');
+  register.items.push(charts, checklist, rolls);
+  rows = [
+    { ...checked, id: 1, scope: 'warehouse', item_id: charts.id, sha: charts.manifest.sha },
+    { ...checked, id: 2, scope: 'warehouse', item_id: orderQueue.id, sha: orderQueue.manifest.sha },
+  ];
+  let schedule = (await read({})).body.signoffs;
+  check(!schedule[checklist.id].canGo && /office operator/.test(schedule[checklist.id].why),
+    'an incompatible worker gives the checklist operator a next step');
+  workerVersion = selection.SCHEMA_WORKER_VERSION;
+  schedule = (await read({})).body.signoffs;
+  check(schedule[checklist.id].canGo && !schedule[rolls.id].canGo && schedule[rolls.id].verificationDependency === checklist.id,
+    'Rolls names the checklist verification as its prerequisite while the checklist can be reviewed');
+  rows.push({ id: 3, scope: 'warehouse', item_id: checklist.id, sha: checklist.manifest.sha, action: 'go', detail: { candidate: checklist } });
+  schedule = (await read({})).body.signoffs;
+  check(schedule[checklist.id].requiresMaintenanceWindow && !schedule[rolls.id].canGo,
+    'approval reports the checklist maintenance requirement and keeps Rolls blocked');
+  rows.push({ ...moved, id: 4, scope: 'warehouse', item_id: checklist.id, sha: checklist.manifest.sha });
+  schedule = (await read({})).body.signoffs;
+  check(schedule[checklist.id].canCheck && !schedule[rolls.id].canGo,
+    'deployment alone opens the production check and leaves Rolls blocked');
+  rows.push({ ...checked, id: 5, scope: 'warehouse', item_id: checklist.id, sha: checklist.manifest.sha });
+  schedule = (await read({})).body.signoffs;
+  check(schedule[rolls.id].canGo && !schedule[rolls.id].verificationDependency,
+    'production verification unlocks Rolls for its own review');
+  rows = [];
+  workerVersion = selection.DATA_WORKER_VERSION;
   if (process.env.WAREHOUSE_ORDER_FIXTURE_REPO) {
     const crypto = require('node:crypto');
     const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'queue-migration-test-'));
