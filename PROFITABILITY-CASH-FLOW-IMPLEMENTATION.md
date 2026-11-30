@@ -40,7 +40,7 @@ existing company, financial, payroll, private-account and history permissions.
 - `node scripts/test-profitability-cash-route.js`: 27 route/scope tests, including
   hidden starting balances, payroll redaction and failed paginated reads.
 - `node scripts/test-profitability-cash-coverage.js`: 22 coverage tests.
-- `node scripts/test-profitability-cash-ui.js`: 21 Playwright interaction checks,
+- `node scripts/test-profitability-cash-ui.js`: 22 UI/navigation checks,
   including 1440px desktop and 390px/320px mobile, CSV, refresh and stale/401 states.
   Requires installed Playwright via `PLAYWRIGHT_MODULE_PATH`; browser executable
   can be set with `PLAYWRIGHT_EXECUTABLE_PATH`. Fixture data only; no database writes.

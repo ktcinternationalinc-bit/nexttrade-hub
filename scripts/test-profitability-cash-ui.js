@@ -22,6 +22,68 @@ function read(file) { return fs.readFileSync(path.join(repo, file), 'utf8'); }
 function compile(file) {
   return babel.transformSync(read(file), { babelrc: false, configFile: false, presets: [req('next/dist/compiled/babel/preset-react')], plugins: [req('next/dist/compiled/babel/plugin-transform-modules-commonjs')] }).code;
 }
+function verifyAccountingBillBridge() {
+  const source = read('src/components/AccountingTab.jsx');
+  const ast = req('@babel/parser').parse(source, { sourceType: 'module', plugins: ['jsx'] });
+  const nodes = [];
+  function visit(node) {
+    if (!node || typeof node !== 'object') return;
+    if (typeof node.type === 'string') nodes.push(node);
+    for (const value of Object.values(node)) {
+      if (Array.isArray(value)) value.forEach(visit);
+      else if (value && typeof value.type === 'string') visit(value);
+    }
+  }
+  visit(ast);
+  const code = node => { assert(node, 'Accounting bridge source node is missing'); return source.slice(node.start, node.end); };
+  const declaration = name => `var ${code(nodes.find(node => node.type === 'VariableDeclarator' && node.id.name === name))};`;
+  const functions = ['goFrom', 'goBack', 'openBillFrom'].map(name => code(nodes.find(node => node.type === 'FunctionDeclaration' && node.id.name === name))).join('\n');
+  const component = name => nodes.find(node => node.type === 'JSXOpeningElement' && node.name.name === name);
+  const expression = (element, name) => code(element.attributes.find(attr => attr.type === 'JSXAttribute' && attr.name.name === name)?.value?.expression);
+  const fields = ['openBillTarget', 'onBackFromBill', 'openedFromLabel', 'backFromBillLabel'];
+  const billProps = `{${fields.map(name => `${name}:(${expression(component('BillsTab'), name)})`).join(',')}}`;
+  const vm = require('vm');
+  const scrolls = [];
+  const state = {
+    sub: 'profitability_cash_flow', back: null, billTarget: null, props: {},
+    window: { scrollY: 321, scrollTo: (x, y) => scrolls.push([x, y]), dispatchEvent() {} },
+    CustomEvent: function(type, options) { this.type = type; this.detail = options?.detail; },
+    setTimeout: fn => fn(),
+  };
+  state.setBack = value => { state.back = value; };
+  state.setBillTarget = value => { state.billTarget = value; };
+  state.setSub = value => { state.sub = value; };
+  const context = vm.createContext(state);
+  vm.runInContext(functions, context);
+  const onOpenBill = vm.runInContext(expression(component('ProfitabilityCashFlowTab'), 'onOpenBill'), context);
+  const target = { id: 'bill-bridge-test', bill_number: 'B-2641', title: 'Warehouse services' };
+  onOpenBill(target);
+  assert.equal(state.sub, 'bills');
+  assert.equal(state.back.sub, 'profitability_cash_flow');
+  assert.equal(state.billTarget.id, target.id);
+  assert.equal(typeof state.billTarget.n, 'number');
+  const destination = () => vm.runInContext(declaration('feedBill') + declaration('profitabilityBill') + `(${billProps})`, context);
+  const props = destination();
+  assert.equal(props.openBillTarget, state.billTarget);
+  assert.equal(props.onBackFromBill, state.goBack);
+  assert.equal(props.openedFromLabel, 'Profitability & Cash Flow');
+  assert.equal(props.backFromBillLabel, 'Profitability & Cash Flow');
+  props.onBackFromBill();
+  assert.equal(state.sub, 'profitability_cash_flow');
+  assert.equal(state.back, null);
+  assert.equal(state.billTarget, null);
+  assert.deepEqual(scrolls.at(-1), [0, 321]);
+  state.billTarget = target;
+  state.back = { sub: 'waiting' };
+  assert.equal(destination().openBillTarget, target);
+  state.back = null;
+  assert.equal(destination().openBillTarget, null);
+  state.props.onReturn = () => {};
+  assert.equal(destination().openBillTarget, target);
+  assert.equal(destination().onBackFromBill, state.props.onReturn);
+  console.log('AccountingTab bill bridge: target, labels, Back restoration, Waiting/work-feed compatibility passed');
+}
+verifyAccountingBillBridge();
 const pTotals = { revenue_cents: 24850000, shipment_cost_cents: 18235000, confirmed_cost_cents: 17895000, shipment_profit_cents: 6615000, operating_expenses_cents: null, known_operating_expenses_cents: 1240000, nexttrade_sales_cents: 0, nexttrade_expenses_cents: 0, operating_result_cents: null, known_operating_result_cents: 5375000, estimated_cost_cents: 340000, missing_cost_count: 2, provisional: true };
 const cTotals = { bank_receipts_cents: 22500000, bank_payments_cents: 17800000, bank_net_cents: 4700000, opening_cash_cents: null, closing_cash_cents: null, card_activity_cents: 126000, nexttrade_receipts_cents: 0, nexttrade_payments_cents: 0, management_net_cents: 4700000 };
 const row = (id, category, cents, extra = {}) => ({ id, sourceId: id, sourceType: 'vendor_bill', date: '2026-11-18', month: '2026-11', currency: 'USD', company: 'KTC', category, label: 'Reviewed warehouse services', cents: Math.abs(cents), signed_cents: cents, included: true, status: 'reviewed_bill', who: 'Gulf Coast Warehouse', ref: 'B-2641', bill_id: id, ...extra });
@@ -214,7 +276,8 @@ function report(options) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.screenshot({ path: path.join(output, 'mobile-profitability.png'), fullPage: true });
     const countBeforeEvent = requests.length;
-    await page.evaluate(() => window.dispatchEvent(new Event('nt-ktc-expenses-changed'))); await loaded();
+    const eventResponse = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
+    await page.evaluate(() => window.dispatchEvent(new Event('nt-ktc-expenses-changed'))); await eventResponse; await loaded();
     assert.equal(requests.length, countBeforeEvent + 1);
     await page.evaluate(() => window.setFixtureActive(false));
     await page.locator('section[aria-label="Profitability and Cash Flow"]').waitFor({ state: 'hidden' });
@@ -222,14 +285,15 @@ function report(options) {
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.waitForTimeout(100);
     assert.equal(requests.length, countInactive);
-    await page.evaluate(() => window.setFixtureActive(true)); await loaded();
+    const resumeResponse = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
+    await page.evaluate(() => window.setFixtureActive(true)); await resumeResponse; await loaded();
     assert.equal(requests.length, countInactive + 1);
     const countBeforePoll = requests.length;
     const pollResponse = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
     await page.clock.fastForward(60000); await pollResponse; await loaded();
     assert.equal(requests.length, countBeforePoll + 1);
     assert.deepEqual(errors, []);
-    fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, screenshots: fs.readdirSync(output).filter(name => name.endsWith('.png')), requests: requests.length, tests: ['desktop/mobile 1440/390/320 layout', 'no page overflow or overlapping totals', 'authenticated POST', 'per-view inclusion preferences', 'NextTrade sales independent of expense toggle', 'grouping does not refetch', 'CSV download and injection escaping', '503 stale preservation', '401 erases report and disables export', 'read-only BillPeek fallback and Escape', 'bill workflow callback receives exact target without modal', 'bill callback requires existing bill permissions', 'wire refunds', 'engine category rows substitute bank parents', 'valid/invalid split explanations', 'cash CSV explicitly separates explanation rows', 'expense-change event reload', 'inactive cleanup and resume', '60-second automatic poll', '300 internal coverage keys suppressed', 'no browser page errors'] }, null, 2));
+    fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, screenshots: fs.readdirSync(output).filter(name => name.endsWith('.png')), requests: requests.length, tests: ['AccountingTab bill target, labels, Back restoration and existing origin compatibility', 'desktop/mobile 1440/390/320 layout', 'no page overflow or overlapping totals', 'authenticated POST', 'per-view inclusion preferences', 'NextTrade sales independent of expense toggle', 'grouping does not refetch', 'CSV download and injection escaping', '503 stale preservation', '401 erases report and disables export', 'read-only BillPeek fallback and Escape', 'bill workflow callback receives exact target without modal', 'bill callback requires existing bill permissions', 'wire refunds', 'engine category rows substitute bank parents', 'valid/invalid split explanations', 'cash CSV explicitly separates explanation rows', 'expense-change event reload', 'inactive cleanup and resume', '60-second automatic poll', '300 internal coverage keys suppressed', 'no browser page errors'] }, null, 2));
     console.log('PASS: browser interaction suite. Screenshots and CSV: ' + output);
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
