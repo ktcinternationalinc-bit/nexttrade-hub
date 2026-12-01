@@ -210,6 +210,7 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
     {stale && <p className={styles.warning}>Refresh invoices before making further selections. Displayed records may be out of date.</p>}
     {error && <p role="alert" className={styles.error}><AlertTriangle size={16} />{error}</p>}
     <Issues {...diagnostics} />
+    {userId && <NextradeCostMappingPanel request={mappingApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}`} canManage={canManage && serverCanManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} />}
     {journal && <p className={styles.warning}>Journal export: invoice dates are journal dates. Full invoice and payment status are unavailable. Only invoice journal entries are shown, not receipts.</p>}
     {canManage && serverCanManage && <section className={styles.importBand} aria-label="Invoice import"><h4>Wave invoice CSV</h4>
       <div className={styles.importControls}><label>CSV file<input type="file" accept=".csv,text/csv" disabled={!!busy} onChange={chooseFile} /></label>
@@ -228,6 +229,5 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
     {invoices?.length > 0 && <InvoiceTable invoices={invoices} canManage={canManage && serverCanManage} disabled={!!busy || stale || !!filtersChanged} savingId={busy.startsWith('selection:') ? busy.slice(10) : null} loadingId={busy.startsWith('detail:') ? busy.slice(7) : null} onSelect={selectInvoice} onExpand={loadDetail} />}
     {hasMore && <button type="button" className={styles.button} disabled={!!busy || stale || !!filtersChanged} onClick={() => load(loadedDates, invoices.length)}><ChevronDown size={16} />Load more invoices</button>}
     {invoices?.length === 0 && <p className={styles.empty}>No invoices found for {loadedDates.from} to {loadedDates.to}.</p>}
-    {userId && <NextradeCostMappingPanel request={mappingApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}`} canManage={canManage && serverCanManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} />}
   </section>;
 }
