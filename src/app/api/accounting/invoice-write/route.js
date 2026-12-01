@@ -13,7 +13,7 @@ import { isScopedUsInvoice, US_INVOICE_EDIT_PERMISSION } from '../../../../lib/b
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { assertPermission, loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
 import { readInvoiceFromBase64 } from '../../../../lib/invoice-extract-server'; // v55.83-PQ
-import { SHIPPING_TERMS, basisOfTerms, markupShortfall, markupOverrideNote, releaseKeysOfText, breakdownIsComplete } from '../../../../lib/shipping-terms'; // v55.83-TG (+ XV override)
+import { SHIPPING_TERMS, basisOfTerms, checkShippingTerms, markupShortfall, markupOverrideNote, releaseKeysOfText, breakdownIsComplete } from '../../../../lib/shipping-terms'; // v55.83-TG (+ XV override)
 import { isTransportLine } from '../../../../lib/profitability'; // v55.83-XV — the same shipping-line test the invoice screen and the profit report use
 import { audit } from '../../../../lib/audit-server'; // v55.83-TG
 
@@ -28,6 +28,43 @@ function admin() {
 
 function editError(error, status) { return NextResponse.json({ ok: false, error: error }, { status: status }); }
 
+async function checkUsInvoiceShipping(db, invoice, release, lines, shipping, overrideNote) {
+  var terms = await db.from('pl_invoice_terms').select('shipping_terms, shipping_cost_estimate, updated_at')
+    .eq('invoice_id', invoice.id).maybeSingle();
+  if (terms.error) return { error: editError('Could not check the invoice shipping terms.', 503) };
+  var current = terms.data || {};
+  if (shipping && shipping.expected_updated_at !== (current.updated_at || null)) {
+    return { error: editError('The invoice shipping terms changed. Close and reopen the editor before saving.', 409) };
+  }
+  var choice = shipping ? shipping.terms : current.shipping_terms;
+  var cost = shipping ? shipping.cost : current.shipping_cost_estimate;
+  // Legacy invoices can have a shipping charge before their terms are entered.
+  if (!choice && !shipping) return { expected: current.updated_at || null };
+
+  var keys = releaseKeysOfText(release);
+  var actual = false;
+  if (choice === 'CNF_SEPARATE' && keys.length) {
+    var parts = await db.from('pl_release_part_estimates').select('release_key, part, amount').in('release_key', keys);
+    if (parts.error) return { error: editError('Could not check the shipping cost breakdown.', 503) };
+    actual = breakdownIsComplete(parts.data, release);
+  }
+  var charges = lines.map(function (line) {
+    return { description: line.description, amount: Number((line.quantity * line.unit_price).toFixed(2)) };
+  });
+  var checked = checkShippingTerms(choice, cost, charges, isTransportLine, { costIsActual: actual });
+  if (shipping && !checked.ok) return { error: editError(checked.error, 400) };
+  var override = null;
+  if (checked.markup) {
+    var short = checked.markup;
+    var note = markupOverrideNote(overrideNote);
+    if (!note.ok) return { error: NextResponse.json({ ok: false, code: 'markup_note_needed', error: short.warning + ' ' + note.error }, { status: 400 }) };
+    override = { rule: 'shipping charged must be at least our shipping cost + 7%', overridden: true,
+      reason: note.note, shipping_terms: choice, shipping_cost: short.cost, minimum_required: short.need,
+      shipping_charged: short.charged, short_by: short.short };
+  }
+  return { expected: current.updated_at || null, value: shipping ? checked.value : null, override: override };
+}
+
 async function editUsInvoice(db, by, invoiceId, body) {
   var ctx = await loadUserPermissions(db, by);
   if (!userHasPermission(ctx, US_INVOICE_EDIT_PERMISSION) || !userHasPermission(ctx, 'invoices.view')) {
@@ -36,7 +73,7 @@ async function editUsInvoice(db, by, invoiceId, body) {
   var win = await windowFloorFor(db, ctx);
   if (win.error) return editError(win.error, 503);
   var result = await db.from('accounting_invoices')
-    .select('id, wave_business_id, currency, record_status, invoice_date, approval_status, updated_at')
+    .select('id, wave_business_id, currency, record_status, invoice_date, release_number, approval_status, updated_at')
     .eq('id', invoiceId).maybeSingle();
   if (result.error) return editError('Could not check the invoice.', 503);
   var invoice = result.data;
@@ -53,12 +90,31 @@ async function editUsInvoice(db, by, invoiceId, body) {
   if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 500) {
     return editError('Enter between 1 and 500 invoice lines.', 400);
   }
-  var current = await db.from('accounting_invoice_items').select('id, description, quantity, unit_price')
+  var details = {};
+  for (var field of ['accounting_customer_id', 'invoice_number', 'release_number', 'invoice_date']) {
+    if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
+    if (body[field] !== null && (typeof body[field] !== 'string' || body[field].length > 500)) {
+      return editError('Enter valid invoice details.', 400);
+    }
+    details[field] = (body[field] || '').trim() || null;
+  }
+  if (details.accounting_customer_id && !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(details.accounting_customer_id)) {
+    return editError('Pick a valid accounting customer.', 400);
+  }
+  if (details.invoice_date && (!/^\d{4}-\d{2}-\d{2}$/.test(details.invoice_date) ||
+      !Number.isFinite(Date.parse(details.invoice_date)) || new Date(details.invoice_date).toISOString().slice(0, 10) !== details.invoice_date)) {
+    return editError('Enter a valid invoice date.', 400);
+  }
+  if ('invoice_date' in details && win.floor && (!details.invoice_date || details.invoice_date < win.floor)) {
+    return editError('The invoice date is outside your invoice history access.', 403);
+  }
+  var current = await db.from('accounting_invoice_items').select('id, description, quantity, unit_price, wave_product_id, wave_product_name, wave_product_source, sort_order')
     .eq('invoice_id', invoiceId);
   if (current.error) return editError('Could not check the existing invoice lines.', 503);
   var original = new Map(current.data.map(function (line) { return [line.id, line]; }));
   var seen = new Set();
   var lines = [];
+  var shippingChanged = false;
   for (var item of body.items) {
     if (!item || typeof item.description !== 'string' || item.description.length > 4000 ||
         !['string', 'number'].includes(typeof item.quantity) || !['string', 'number'].includes(typeof item.unit_price)) {
@@ -69,23 +125,37 @@ async function editUsInvoice(db, by, invoiceId, body) {
     if ((line.id && (!old || seen.has(line.id))) || !Number.isFinite(line.quantity) || !Number.isFinite(line.unit_price)) {
       return editError('Invalid invoice line. Reload the invoice and try again.', 400);
     }
+    if ('wave_product_id' in item) {
+      if (item.wave_product_id !== null && (typeof item.wave_product_id !== 'string' || item.wave_product_id.length > 500)) {
+        return editError('Pick a valid Wave product.', 400);
+      }
+      line.wave_product_id = item.wave_product_id || null;
+    }
     if ((isTransportLine(line.description) || (old && isTransportLine(old.description))) &&
         (!old || line.description !== old.description || line.quantity !== Number(old.quantity) || line.unit_price !== Number(old.unit_price))) {
-      return editError('Shipping lines require the regular invoice editor.', 400);
+      shippingChanged = true;
     }
     if (line.id) seen.add(line.id);
     lines.push(line);
   }
-  if (current.data.some(function (line) { return isTransportLine(line.description) && !seen.has(line.id); })) {
-    return editError('Shipping lines require the regular invoice editor.', 400);
+  var release = 'release_number' in details ? details.release_number : invoice.release_number;
+  if (body.shipping || release !== invoice.release_number || shippingChanged ||
+      current.data.some(function (line) { return isTransportLine(line.description) && !seen.has(line.id); })) {
+    var shipping = await checkUsInvoiceShipping(db, invoice, release, lines, body.shipping, body.markup_override_note);
+    if (shipping.error) return shipping.error;
+    details.shipping_expected = shipping.expected;
+    if (shipping.value) details.shipping = shipping.value;
+    if (shipping.override) details.shipping_override = shipping.override;
   }
   var saved = await db.rpc('hub_edit_us_invoice', {
     p_invoice: invoiceId, p_actor: by, p_expected: body.expected_updated_at, p_floor: win.floor || null,
     p_due: body.due_date || null, p_notes: body.notes || null, p_terms: body.terms || null,
-    p_reason: reason, p_items: lines, p_original: current.data,
+    p_reason: reason, p_items: lines, p_original: current.data, p_details: details,
   });
   if (saved.error) {
     if (saved.error.code === 'P0001') return editError(saved.error.message, 409);
+    if (saved.error.code === '22023') return editError(saved.error.message, 400);
+    if (['22003', '22007', '22008', '22P02'].includes(saved.error.code)) return editError('Enter valid invoice dates, quantities and prices.', 400);
     if (saved.error.code === 'PGRST202') return editError('U.S. invoice editing needs its database migration installed.', 503);
     return editError('Could not save invoice changes.', 500);
   }
@@ -202,7 +272,7 @@ export async function POST(req) {
         var keysG = releaseKeysOfText(relG);
         if (keysG.length) { var peG = await db.from('pl_release_part_estimates').select('release_key, part, amount').in('release_key', keysG); if (!peG.error) { actG = breakdownIsComplete(peG.data || [], relG); } }
       } catch (eG) { actG = false; }
-      return NextResponse.json({ ok: true, cost_is_actual: actG, release_number: relG, shipping_terms: d0.shipping_terms || null, shipping_cost_estimate: d0.shipping_cost_estimate === undefined ? null : d0.shipping_cost_estimate, ready: !gt.data || Object.prototype.hasOwnProperty.call(gt.data, 'shipping_terms'), markup_override_note: lastO && lastO.details && lastO.details.reason ? String(lastO.details.reason) : '', markup_override_at: lastO ? lastO.at : null, api_build_marker: API_BUILD_MARKER });
+      return NextResponse.json({ ok: true, cost_is_actual: actG, release_number: relG, shipping_terms: d0.shipping_terms || null, shipping_cost_estimate: d0.shipping_cost_estimate === undefined ? null : d0.shipping_cost_estimate, shipping_updated_at: d0.updated_at || null, ready: !gt.data || Object.prototype.hasOwnProperty.call(gt.data, 'shipping_terms'), markup_override_note: lastO && lastO.details && lastO.details.reason ? String(lastO.details.reason) : '', markup_override_at: lastO ? lastO.at : null, api_build_marker: API_BUILD_MARKER });
     }
     if (action === 'set_shipping_terms') {
       var sg = await assertPermission(db, by, 'invoices.edit', req);

@@ -119,8 +119,14 @@ var COMPLETE = [R('100277', 'trucking', 900), R('100277', 'freight', 1322)];
   // ── 6. the screen (source) ──
   var tab = read('src/components/AccountingInvoicesTab.jsx');
   check('30 (source): leaving the cost box runs the automatic shipping line; choosing "CNF separate line" does too', tab.indexOf("onBlur={function (e) { autoShipLine(e.target.value, st); }}") > 0 && tab.indexOf("if (k === 'CNF_SEPARATE') { autoShipLine(costNow, k); }") > 0 && tab.indexOf('autoShippingLine(items, costText, autoShip, terms, isTransportLine, blankItem)') > 0);
-  check('31 (source): choosing EXW empties the cost; the cost box is locked on EXW', tab.indexOf("if (k === 'EXW') { n.shipping_cost_estimate = ''; }") > 0 && tab.indexOf("var noLineExw = st === 'EXW';") > 0 && tab.indexOf('disabled={locked(editing) || noLineExw}') > 0);
-  check('32 (source): the 7% line and the red reason box show ONLY when the actual costs are typed; otherwise a plain grey note', tab.indexOf("{st === 'CNF_SEPARATE' && c > 0 && actual7 && <div") > 0 && tab.indexOf("{st === 'CNF_SEPARATE' && actual7 && c > 0 && shipAmt > 0 && shipAmt + 0.005 < minShippingCharge(c) && <div id=\"nt-ship-override\"") > 0 && tab.indexOf("{st === 'CNF_SEPARATE' && c > 0 && !actual7 && <div") > 0 && tab.indexOf('must total at least') < 0);
+  check('31 (source): choosing EXW empties the cost and disables the cost box',
+    tab.includes("if (k === 'EXW') { n.shipping_cost_estimate = ''; }") &&
+    tab.includes("var noLineExw = st === 'EXW';") &&
+    /id="nt-invoice-ship-cost"[^\n]+disabled=\{locked\(editing\) \|\| noLineExw\b/.test(tab));
+  check('32 (source): the markup control responds to actual costs or a server request for an override reason',
+    tab.includes("var belowMinimum = st === 'CNF_SEPARATE' && actual7 && c > 0 && shipAmt > 0 && shipAmt + 0.005 < minShippingCharge(c)") &&
+    tab.includes('(belowMinimum || (scopedEditor(editing) && scopedMarkupRequired)) && <div id="nt-ship-override"') &&
+    tab.includes("{st === 'CNF_SEPARATE' && c > 0 && !actual7 && <div"));
   check('33 (source): "actual" = the breakdown box reported a complete breakdown for THIS release text; Save uses the same answer', tab.indexOf("setShipActualFor(String(hdr.release_number || '').trim() || null);") > 0 && tab.indexOf("return !!r && shipActualFor === r;") > 0 && tab.indexOf('{ costIsActual: shipCostIsActual()') > 0);
   check('34 (source): a locked (approved) invoice is never changed by the automatic line', /function autoShipLine\(costText, terms\) \{\s*if \(locked\(editing\)\) \{ return; \}/.test(tab));
 

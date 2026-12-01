@@ -399,28 +399,45 @@ export default function AccountingInvoicesTab(props) {
     return function () { window.removeEventListener('nt-open-invoice-edit', onEvt); };
   }, [mayView, mayEdit, modulePerms[US_INVOICE_EDIT_PERMISSION], mode]); // eslint-disable-line
   // v55.83-TG — the invoice's shipping terms live in pl_invoice_terms (server route; the browser cannot read that table)
-  function loadShippingTerms(invId, cb) {
+  function loadShippingTerms(invId, cb, isCurrent) {
     if (!invId) { return; }
     hubFetch('/api/accounting/invoice-write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'get_shipping_terms', invoice_id: invId, user_id: userProfile && userProfile.id }) })
       .then(function (r) { return r.json(); })
-      .then(function (j) { if (j && j.ok) { /* v55.83-YU: the server already knows whether the actual costs are typed — no need to open the breakdown box */ setShipActualFor(j.cost_is_actual === true && String(j.release_number || '').trim() ? String(j.release_number).trim() : null); cb({ shipping_terms: j.shipping_terms || '', shipping_cost_estimate: j.shipping_cost_estimate === null || j.shipping_cost_estimate === undefined ? '' : String(j.shipping_cost_estimate), markup_override_note: j.markup_override_note || '' /* v55.83-XV */ }); } })
+      .then(function (j) { if (j && j.ok && (!isCurrent || isCurrent())) {
+        setShipActualFor(j.cost_is_actual === true && String(j.release_number || '').trim() ? String(j.release_number).trim() : null);
+        cb({ shipping_terms: j.shipping_terms || '', shipping_cost_estimate: j.shipping_cost_estimate === null || j.shipping_cost_estimate === undefined ? '' : String(j.shipping_cost_estimate), markup_override_note: j.markup_override_note || '' }, j.shipping_updated_at || null);
+      } })
       .catch(function () {});
   }
   var [scopedLinesReady, setScopedLinesReady] = useState(null);
+  var [scopedShippingReady, setScopedShippingReady] = useState(false);
+  var [scopedMarkupRequired, setScopedMarkupRequired] = useState(false);
   var editRead = useRef(null);
   function startEdit(row) {
     var request = { id: row.id };
     editRead.current = request;
     setScopedLinesReady(null);
+    setScopedShippingReady(false);
+    setScopedMarkupRequired(false);
+    setSaveBlock('');
+    forgetShipActual();
     var tbl = isInvoice() ? 'accounting_invoice_items' : 'accounting_proforma_items';
     var key = isInvoice() ? 'invoice_id' : 'proforma_id';
     setHdr(Object.assign({ shipping_terms: '', shipping_cost_estimate: '' }, row)); setEditing(row); setItems([blankItem()]);
-    if (isInvoice() && !scopedEditor(row)) { loadShippingTerms(row.id, function (t) { setHdr(function (h) { return Object.assign({}, h, t); }); }); } // v55.83-TG
+    if (isInvoice()) {
+      loadShippingTerms(row.id, function (t, revision) {
+        request.shipping = t;
+        request.shippingRevision = revision;
+        setHdr(function (h) { return Object.assign({}, h, t); });
+        setScopedShippingReady(true);
+      }, function () { return editRead.current === request; });
+    }
     supabase.from(tbl).select('*').eq(key, row.id).order('sort_order', { ascending: true }).then(function (r) {
       if (editRead.current !== request) return;
       if (!r || r.error) { toast.error('Could not load invoice lines.'); return; }
       setScopedLinesReady(row.id);
       var its = ((r && r.data) || []).map(function (it) { return { id: it.id, description: it.description || '', quantity: String(it.quantity != null ? it.quantity : 1), unit_price: String(it.unit_price != null ? it.unit_price : 0), sku: it.sku || '', product_ref: it.product_ref || '', wave_product_id: it.wave_product_id || '', wave_product_name: it.wave_product_name || '' }; });
+      request.products = new Map(its.map(function (it) { return [it.id, it.wave_product_id]; }));
       setItems(its.length ? its : [blankItem()]);
     });
   }
@@ -543,19 +560,36 @@ export default function AccountingInvoicesTab(props) {
   function locked(row) { return isInvoice() && getInvStatus(row) === 'approved' && !scopedEditor(row); }
   function saveScopedInvoice() {
     if (scopedLinesReady !== editing.id) return;
+    var request = editRead.current;
+    var previousShipping = request && request.shipping;
+    var shipping = previousShipping && (hdr.shipping_terms !== previousShipping.shipping_terms ||
+      hdr.shipping_cost_estimate !== previousShipping.shipping_cost_estimate)
+      ? { terms: hdr.shipping_terms, cost: hdr.shipping_cost_estimate, expected_updated_at: request.shippingRevision } : null;
+    var details = {};
+    ['accounting_customer_id', 'invoice_number', 'release_number', 'invoice_date'].forEach(function (field) {
+      if ((hdr[field] || null) !== (editing[field] || null)) details[field] = hdr[field] || null;
+    });
     var reason = getInvStatus(editing) === 'approved' ? window.prompt('Why are you changing this approved invoice?') : null;
     if (getInvStatus(editing) === 'approved' && (!reason || !reason.trim())) return;
     setBusy(true);
+    setSaveBlock('');
     hubFetch('/api/accounting/invoice-write', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'edit_us_invoice', invoice_id: editing.id, expected_updated_at: editing.updated_at,
+      body: JSON.stringify(Object.assign(details, { action: 'edit_us_invoice', invoice_id: editing.id, expected_updated_at: editing.updated_at,
         due_date: hdr.due_date || null, notes: hdr.notes || null, terms: hdr.terms || null, reason: reason,
-        items: items.filter(function (it) { return it.id || (it.description || '').trim() || Number(it.unit_price); }) }),
+        shipping: shipping, markup_override_note: hdr.markup_override_note || '',
+        items: items.filter(function (it) { return it.id || (it.description || '').trim() || Number(it.unit_price) || it.wave_product_id; })
+          .map(function (it) {
+            var line = { id: it.id, description: it.description, quantity: it.quantity, unit_price: it.unit_price };
+            if (!it.id || request.products.get(it.id) !== it.wave_product_id) line.wave_product_id = it.wave_product_id;
+            return line;
+          }) })),
     }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.code === 'markup_note_needed') setScopedMarkupRequired(true);
       if (!j.ok) throw new Error(j.error || 'The invoice was not saved.');
       toast.success(j.reopened ? 'Saved and returned for approval' : 'Saved');
       setEditing(null); load();
-    }).catch(function (e) { toast.error(e.message || 'The invoice was not saved.'); })
+    }).catch(function (e) { setSaveBlock(e.message || 'The invoice was not saved.'); toast.error(e.message || 'The invoice was not saved.'); })
       .finally(function () { setBusy(false); });
   }
 
@@ -1061,45 +1095,50 @@ export default function AccountingInvoicesTab(props) {
               <button onClick={function () { setEditing(null); }} className="text-slate-400 hover:text-slate-200 text-xs">✕ close</button>
             </div>
           </div>
-          {scopedEditor(editing) && <p className="mb-2 text-xs text-slate-300">You can change the due date, notes, terms and non-shipping lines.{getInvStatus(editing) === 'approved' ? ' Saving sends this invoice back for approval.' : ''}</p>}
+          {scopedEditor(editing) && getInvStatus(editing) === 'approved' && <p className="mb-2 text-xs text-slate-300">Saving sends this invoice back for approval.</p>}
           <div className="grid gap-2 mb-2" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
             <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">Accounting customer *</span>
-              <MiniTypeahead items={scopedCustomers} value={hdr.accounting_customer_id} disabled={locked(editing) || scopedEditor(editing)} getLabel={function (c) { return c.company_name || c.contact_name || c.id; }} onPick={function (id) { uh('accounting_customer_id', id); }} placeholder="Search customer…" /></label>
-            <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Invoice #' : 'Proforma #'}</span><input value={(isInvoice() ? hdr.invoice_number : hdr.proforma_number) || ''} disabled={locked(editing) || scopedEditor(editing)} onChange={function (e) { uh(isInvoice() ? 'invoice_number' : 'proforma_number', e.target.value); }} className={inp} /></label>
+              <MiniTypeahead items={scopedEditor(editing) ? customers.filter(function (c) {
+                return c.id === editing.accounting_customer_id ||
+                  ((!c.wave_business_id || c.wave_business_id === US_WAVE_BUSINESS_ID) &&
+                    ((c.business_id || null) === (editing.business_id || null) || (!c.business_id && c.wave_business_id === US_WAVE_BUSINESS_ID)));
+              }) : scopedCustomers} value={hdr.accounting_customer_id} disabled={locked(editing)} getLabel={function (c) { return c.company_name || c.contact_name || c.id; }} onPick={function (id) { uh('accounting_customer_id', id); }} placeholder="Search customer…" /></label>
+            <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Invoice #' : 'Proforma #'}</span><input value={(isInvoice() ? hdr.invoice_number : hdr.proforma_number) || ''} disabled={locked(editing)} onChange={function (e) { uh(isInvoice() ? 'invoice_number' : 'proforma_number', e.target.value); }} className={inp} /></label>
             {/* v55.83-NO — the SECOND reference. NextTrade orders only carry a
                 release number; joining the two systems needs it here too. */}
-            <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">Release # <span className="text-slate-500">(warehouse order, e.g. 1002-1193)</span></span><input value={hdr.release_number || ''} disabled={locked(editing) || scopedEditor(editing)} onChange={function (e) { uh('release_number', e.target.value); }} placeholder="optional" className={inp} /></label>
-            <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Invoice date' : 'Date'}</span><input type="date" value={(isInvoice() ? hdr.invoice_date : hdr.proforma_date) || ''} disabled={locked(editing) || scopedEditor(editing)} onChange={function (e) { uh(isInvoice() ? 'invoice_date' : 'proforma_date', e.target.value); }} className={inp} /></label>
+            <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">Release # <span className="text-slate-500">(warehouse order, e.g. 1002-1193)</span></span><input value={hdr.release_number || ''} disabled={locked(editing)} onChange={function (e) { uh('release_number', e.target.value); }} placeholder="optional" className={inp} /></label>
+            <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Invoice date' : 'Date'}</span><input type="date" value={(isInvoice() ? hdr.invoice_date : hdr.proforma_date) || ''} disabled={locked(editing)} onChange={function (e) { uh(isInvoice() ? 'invoice_date' : 'proforma_date', e.target.value); }} className={inp} /></label>
             <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Due date' : 'Valid until'}</span><input type="date" value={(isInvoice() ? hdr.due_date : hdr.valid_until) || ''} disabled={locked(editing)} onChange={function (e) { uh(isInvoice() ? 'due_date' : 'valid_until', e.target.value); }} className={inp} /></label>
           </div>
 
-          {isInvoice() && !scopedEditor(editing) && (function () { // v55.83-TG — shipping terms: required, one value
+          {isInvoice() && (!scopedEditor(editing) || scopedShippingReady || scopedMarkupRequired) && (function () {
             var st = hdr.shipping_terms || '';
             var shipAmt = items.reduce(function (t, it) { return t + (isTransportLine(it.description) ? itemTotal(it) : 0); }, 0);
             var c = Number(hdr.shipping_cost_estimate) || 0;
             var noLineExw = st === 'EXW'; // v55.83-YP (Max, Nov 24): EXW never has a shipping cost
             var actual7 = shipCostIsActual();
+            var belowMinimum = st === 'CNF_SEPARATE' && actual7 && c > 0 && shipAmt > 0 && shipAmt + 0.005 < minShippingCharge(c);
             return (
               <div id="nt-invoice-shipping" className="mb-2 rounded p-2" style={{ border: '2px solid ' + (st ? '#334155' : '#f59e0b'), background: st ? 'transparent' : 'rgba(245,158,11,0.08)' }}>
-                <div className="text-[11px] font-bold text-slate-200 mb-1">Shipping terms * <span className="font-normal text-slate-400">(pick one — required)</span></div>
+                <div className="text-[11px] font-bold text-slate-200 mb-1">Shipping terms {!scopedEditor(editing) && <span className="font-normal text-slate-400">(required)</span>}</div>
                 <div className="flex flex-wrap gap-3 mb-1">
                   {SHIPPING_TERMS.map(function (k) { return (
                     <label key={k} className="flex items-center gap-1 text-xs text-slate-100 cursor-pointer">
-                      <input type="radio" name="ship_terms" checked={st === k} disabled={locked(editing)} onChange={function () { var costNow = k === 'EXW' ? '' : (hdr.shipping_cost_estimate || ''); setHdr(function (h) { var n = Object.assign({}, h, { shipping_terms: k }); if (k === 'EXW') { n.shipping_cost_estimate = ''; } return n; }); if (k === 'CNF_SEPARATE') { autoShipLine(costNow, k); } }} />{SHIPPING_TERMS_WORDS[k]}
+                      <input type="radio" name="ship_terms" checked={st === k} disabled={locked(editing) || (scopedEditor(editing) && !scopedShippingReady)} onChange={function () { var costNow = k === 'EXW' ? '' : (hdr.shipping_cost_estimate || ''); setHdr(function (h) { var n = Object.assign({}, h, { shipping_terms: k }); if (k === 'EXW') { n.shipping_cost_estimate = ''; } return n; }); if (k === 'CNF_SEPARATE') { autoShipLine(costNow, k); } }} />{SHIPPING_TERMS_WORDS[k]}
                     </label>); })}
                 </div>
                 <label className="flex items-center gap-2 text-[11px] text-slate-400 flex-wrap">
                   <span>{'Our shipping cost (freight + trucking)' + (st === 'EXW' ? ' — none on EXW' : '')}</span>
-                  <input id="nt-invoice-ship-cost" value={hdr.shipping_cost_estimate || ''} disabled={locked(editing) || noLineExw} onChange={function (e) { uh('shipping_cost_estimate', e.target.value); }} onBlur={function (e) { autoShipLine(e.target.value, st); }} placeholder={noLineExw ? 'none on EXW' : 'e.g. 5325'} className={inp} style={{ maxWidth: '140px' }} />
+                  <input id="nt-invoice-ship-cost" value={hdr.shipping_cost_estimate || ''} disabled={locked(editing) || noLineExw || (scopedEditor(editing) && !scopedShippingReady)} onChange={function (e) { uh('shipping_cost_estimate', e.target.value); }} onBlur={function (e) { autoShipLine(e.target.value, st); }} placeholder={noLineExw ? 'none on EXW' : 'e.g. 5325'} className={inp} style={{ maxWidth: '140px' }} />
                   <span>estimate — the bills replace it when they arrive</span>
                 </label>
                 {/* v55.83-WH — the internal breakdown; saved for the release through the Profitability route, never into the invoice */}
-                <ShippingPartsBox key={'spb-' + (shipFocus ? 'open' : 'closed')} initialOpen={shipFocus} releaseText={hdr.release_number} charged={shipAmt} terms={st} userId={userProfile && userProfile.id} toast={toast} disabled={false} onTotal={function (tot, info) { setShipActualFor(String(hdr.release_number || '').trim() || null); /* v55.83-YP: the complete breakdown = the actual costs */ if (locked(editing) || noLineExw) { return; } setHdr(function (h) { return Number(h.shipping_cost_estimate) === Number(tot) && String(h.shipping_cost_estimate || '') !== '' ? h : Object.assign({}, h, { shipping_cost_estimate: String(tot) }); }); if (info && info.fromSave) { var fl = fillShippingLine(items, tot, st, isTransportLine, blankItem); if (fl.changed) { setItems(fl.items); toast.success('The shipping line on this invoice is now $' + Number(tot).toFixed(2) + ' (the breakdown total). Save the invoice to keep it.'); } else if (fl.why === 'several_lines') { toast.error('This invoice has ' + fl.count + ' shipping lines, so the total was not put in for you. Set the amounts yourself.'); } } } /* v55.83-XV — the breakdown total fills the cost box; after a Save in the box, the shipping charge line too */} />
+                {!scopedEditor(editing) && <ShippingPartsBox key={'spb-' + (shipFocus ? 'open' : 'closed')} initialOpen={shipFocus} releaseText={hdr.release_number} charged={shipAmt} terms={st} userId={userProfile && userProfile.id} toast={toast} disabled={false} onTotal={function (tot, info) { setShipActualFor(String(hdr.release_number || '').trim() || null); /* v55.83-YP: the complete breakdown = the actual costs */ if (locked(editing) || noLineExw) { return; } setHdr(function (h) { return Number(h.shipping_cost_estimate) === Number(tot) && String(h.shipping_cost_estimate || '') !== '' ? h : Object.assign({}, h, { shipping_cost_estimate: String(tot) }); }); if (info && info.fromSave) { var fl = fillShippingLine(items, tot, st, isTransportLine, blankItem); if (fl.changed) { setItems(fl.items); toast.success('The shipping line on this invoice is now $' + Number(tot).toFixed(2) + ' (the breakdown total). Save the invoice to keep it.'); } else if (fl.why === 'several_lines') { toast.error('This invoice has ' + fl.count + ' shipping lines, so the total was not put in for you. Set the amounts yourself.'); } } } /* v55.83-XV — the breakdown total fills the cost box; after a Save in the box, the shipping charge line too */} />}
                 {st === 'CNF_SEPARATE' && c > 0 && actual7 && <div className="text-[11px] mt-1" style={{ color: shipAmt + 0.005 >= minShippingCharge(c) ? '#86efac' : '#fca5a5' }}>{'Our actual shipping cost is typed, so the shipping line(s) should total at least $' + minShippingCharge(c).toFixed(2) + ' (cost + 7%). Now: $' + shipAmt.toFixed(2) + '. You may charge less with a written reason, or more freely.'}</div>}
-                {st === 'CNF_SEPARATE' && c > 0 && !actual7 && <div className="text-[11px] mt-1" style={{ color: '#cbd5e1' }}>{'The cost above is your estimate, so nothing is checked yet. Shipping line now: $' + shipAmt.toFixed(2) + '. The cost + 7% check starts once the actual trucking and freight are typed under “Inside the shipping”.'}</div>}
+                {st === 'CNF_SEPARATE' && c > 0 && !actual7 && <div className="text-[11px] mt-1" style={{ color: '#cbd5e1' }}>{'Shipping charged: $' + shipAmt.toFixed(2) + '. The cost + 7% check applies once actual trucking and freight costs are on file.'}</div>}
                 {/* v55.83-XV — the override: a written reason, required to save below cost + 7%, kept on the audit trail */}
-                {st === 'CNF_SEPARATE' && actual7 && c > 0 && shipAmt > 0 && shipAmt + 0.005 < minShippingCharge(c) && <div id="nt-ship-override" className="rounded-lg p-2 mt-2" style={{ background: '#fef2f2', border: '2px solid #dc2626', color: '#450a0a' }}>
-                  <div className="text-[12px] font-extrabold" style={{ color: '#7f1d1d' }}>{'Below cost + 7% by $' + (minShippingCharge(c) - shipAmt).toFixed(2) + ' — to save it anyway, write the reason'}</div>
+                {(belowMinimum || (scopedEditor(editing) && scopedMarkupRequired)) && <div id="nt-ship-override" className="rounded-lg p-2 mt-2" style={{ background: '#fef2f2', border: '2px solid #dc2626', color: '#450a0a' }}>
+                  <div className="text-[12px] font-extrabold" style={{ color: '#7f1d1d' }}>Reason for charging below shipping cost plus 7%</div>
                   <textarea value={hdr.markup_override_note || ''} disabled={locked(editing)} onChange={function (e) { uh('markup_override_note', e.target.value); }} rows={2} maxLength={500} placeholder="Why is the shipping charged below our cost + 7%? (for example: price agreed with the customer before the freight went up)" aria-label="Reason for charging shipping below cost plus 7 percent" className="nt-light w-full mt-1 px-2 py-1 rounded text-[12px]" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #dc2626' }} />
                   <div className="text-[11px] mt-1" style={{ color: '#7f1d1d' }}>{'Required to save (at least ' + MARKUP_NOTE_MIN + ' characters). Saved on the audit trail with your name, the cost, the amount charged and the shortfall. The invoice still shows as a warning on the profit report.'}</div>
                 </div>}
@@ -1107,7 +1146,8 @@ export default function AccountingInvoicesTab(props) {
           })()}
           <div className="text-[11px] font-bold text-slate-200 mb-1">Line items</div>
           {(function () {
-            var siloProducts = waveProducts.filter(function (p) { return (!waveBiz || waveBiz === 'all' || p.wave_business_id === waveBiz) && p.is_archived !== true; }).sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); });
+            var editorWaveBiz = scopedEditor(editing) ? US_WAVE_BUSINESS_ID : waveBiz;
+            var siloProducts = waveProducts.filter(function (p) { return (!editorWaveBiz || editorWaveBiz === 'all' || p.wave_business_id === editorWaveBiz) && p.is_archived !== true; }).sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); });
             return items.map(function (it, i) {
             return (
               <div key={i} className="flex gap-1 mb-1 items-center flex-wrap">
@@ -1116,15 +1156,16 @@ export default function AccountingInvoicesTab(props) {
                     line. Options show the Wave name + description to help pick; selecting it is metadata only and
                     does NOT change your line description, which pushes to Wave exactly as typed. Optional — a
                     line with no product uses the Settings default product as the fallback carrier. */}
-                <select value={it.wave_product_id || ''} disabled={scopedEditor(editing) || (locked(editing) && !it.id)} onChange={function (e) { onLineProductChange(i, e.target.value); }} className="w-44 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-xs" title="Wave product carrier for this line (optional — falls back to the Settings default). You can set/change this even on an approved invoice: it's saved as sync metadata only and does NOT change the description, amount, or approval. Your line description pushes to Wave exactly as typed. Pull the silo's products in Wave Sync Center if empty.">
+                <select value={it.wave_product_id || ''} disabled={locked(editing) && !it.id} onChange={function (e) { onLineProductChange(i, e.target.value); }} className="w-44 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-xs" title="Optional Wave product used to sync this line. Your description is sent to Wave as typed.">
                   <option value="">{siloProducts.length ? '— Wave product (uses default) —' : '— no products pulled —'}</option>
+                  {it.wave_product_id && !siloProducts.some(function (p) { return p.wave_product_id === it.wave_product_id; }) && <option value={it.wave_product_id}>{it.wave_product_name || it.wave_product_id}</option>}
                   {siloProducts.map(function (p) { var d = (p.description && p.description.trim()) ? (' — ' + p.description.substring(0, 40)) : ''; return <option key={p.wave_product_id} value={p.wave_product_id}>{(p.name || p.wave_product_id) + d}</option>; })}
                 </select>
-                <input value={it.description} disabled={locked(editing) || (scopedEditor(editing) && it.id && isTransportLine(it.description))} onChange={function (e) { ui(i, 'description', e.target.value); }} placeholder="Line description (sent to Wave)" title="This text is the Wave line description on push — it pushes exactly as typed. Picking a Wave product above is just the accounting carrier and does NOT change this text." className={inp + ' flex-1'} />
-                <input value={it.quantity} disabled={locked(editing) || (scopedEditor(editing) && it.id && isTransportLine(it.description))} onChange={function (e) { ui(i, 'quantity', e.target.value); }} placeholder="Qty" className="w-16 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-xs" />
-                <input value={it.unit_price} disabled={locked(editing) || (scopedEditor(editing) && it.id && isTransportLine(it.description))} onChange={function (e) { ui(i, 'unit_price', e.target.value); }} placeholder="Unit" className="w-20 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-xs" />
+                <input value={it.description} disabled={locked(editing)} onChange={function (e) { ui(i, 'description', e.target.value); }} placeholder="Line description (sent to Wave)" title="This is the line description sent to Wave." className={inp + ' flex-1'} />
+                <input value={it.quantity} disabled={locked(editing)} onChange={function (e) { ui(i, 'quantity', e.target.value); }} placeholder="Qty" aria-label="Quantity" className="w-16 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-xs" />
+                <input value={it.unit_price} disabled={locked(editing)} onChange={function (e) { ui(i, 'unit_price', e.target.value); }} placeholder="Unit price" aria-label="Unit price" className="w-20 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-xs" />
                 <div className="w-24 text-right text-xs font-mono text-slate-200">{fmt(itemTotal(it))}</div>
-                {!locked(editing) && !(scopedEditor(editing) && it.id && isTransportLine(it.description)) && <button onClick={function () { rmItem(i); }} className="text-rose-300 text-xs px-1 font-bold">✕</button>}
+                {!locked(editing) && <button onClick={function () { rmItem(i); }} aria-label="Remove line" className="text-rose-300 text-xs px-1 font-bold">✕</button>}
               </div>
             );
             });

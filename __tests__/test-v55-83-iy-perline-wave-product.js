@@ -35,7 +35,9 @@ ok('4a: line model carries wave_product_id/name', /wave_product_id: '', wave_pro
 ok('4b: per-line Wave product selector wired to the change handler (onLineProductChange -> setLineWaveProduct + locked persist)', /function setLineWaveProduct\(i, productId\)/.test(ui) && /onChange=\{function \(e\) \{ onLineProductChange\(i, e\.target\.value\); \}\}/.test(ui));
 ok('4c: save persists wave_product_id/name on the item', /payload\.wave_product_id = it\.wave_product_id; payload\.wave_product_name = it\.wave_product_name/.test(ui));
 ok('4d: editor loads the silo Wave product catalog', /from\('wave_products'\)\.select/.test(ui) && /setWaveProducts/.test(ui));
-ok('4e: product list is scoped to the active silo + excludes archived', /p\.wave_business_id === waveBiz\) && p\.is_archived !== true/.test(ui));
+ok('4e: product list uses the U.S. silo for scoped edits or the active silo otherwise, and excludes archived products',
+  /editorWaveBiz = scopedEditor\(editing\) \? US_WAVE_BUSINESS_ID : waveBiz/.test(ui) &&
+  /p\.wave_business_id === editorWaveBiz\) && p\.is_archived !== true/.test(ui));
 
 // 5. v55.83-JS — Wave DESCRIPTION selection/use (Codex FAIL): editor loads description, surfaces it in
 // the selector, and selecting a product applies the Wave description to the line (which pushes to Wave).

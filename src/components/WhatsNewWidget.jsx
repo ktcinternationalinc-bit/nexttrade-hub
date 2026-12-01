@@ -33,6 +33,14 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABE',
+    date: '2026-12-01',
+    title: 'Edit shipping charges on U.S. invoices',
+    items: [
+      { text: 'Edit the customer shipping charge, our shipping cost, line items, customer, invoice and release numbers, dates, notes, and terms on existing U.S. invoices. Saving an approved invoice returns it for approval.' },
+    ]
+  },
+  {
     version: 'v55.83-ABD',
     date: '2026-12-01',
     title: 'Reconcile RTM fees with validated bills',
