@@ -88,4 +88,21 @@ const savedEditor = renderToStaticMarkup(React.createElement(NextradeBillSplitEd
   line: splitSource, categories: categories.map(category => ({ ...category, active: true })),
 }));
 assert.equal((savedEditor.match(/checked=""/g) || []).length, 1);
+const splitCategories = [
+  ...categories.map(category => ({ ...category, active: true })),
+  { key: 'materials', label: 'Materials', kind: 'cogs', active: true, direction: 'out' },
+  { key: 'misc', label: 'Miscellaneous', kind: 'other_expense', active: true, direction: 'any' },
+  { key: 'warehouse_staff', label: 'Warehouse Staff', kind: 'expense', active: true, direction: 'out', is_payroll: true },
+  { key: 'inactive', label: 'Inactive expense', kind: 'expense', active: false },
+  { key: 'incoming', label: 'Incoming only', kind: 'expense', active: true, direction: 'in' },
+];
+const payrollEditor = canSplitPayroll => renderToStaticMarkup(React.createElement(NextradeBillSplitEditor, {
+  line: splitSource, categories: splitCategories, canSplitPayroll,
+}));
+assert.match(payrollEditor(true), /value="warehouse_staff">Warehouse Staff<\/option>/);
+assert.match(payrollEditor(true), /value="materials">Materials<\/option>/);
+assert.match(payrollEditor(true), /value="misc">Miscellaneous<\/option>/);
+assert.match(payrollEditor(true), /value="taxes" disabled="">Taxes<\/option>/);
+assert.doesNotMatch(payrollEditor(false), /value="warehouse_staff"/);
+assert.doesNotMatch(payrollEditor(true), /value="(?:inactive|incoming|transfer)"/);
 console.log('Company totals drill-down scopes, category changes, transfers, and negative amounts passed.');

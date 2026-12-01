@@ -58,7 +58,7 @@ function issueFor(key, x) {
 // 'acct' = an Accounting screen; 'invoice' = Sales → that invoice.
 function targetFor(section, item) {
   if (item.kind === 'bill') { return { kind: 'bill', id: item.id, bill_number: item.bill_number || '', title: item.title, section: section.key }; }
-  if (section.key === 'transfer_unused') { return { kind: 'acct', sub: 'wires' }; }
+  if (section.key === 'transfer_unused') { return { kind: 'acct', sub: 'wires', id: item.id }; }
   if (section.go === 'wires') { return { kind: 'wire', id: item.id }; }
   return { kind: 'acct', sub: section.go || 'waiting' };
 }

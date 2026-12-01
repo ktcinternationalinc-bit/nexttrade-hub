@@ -58,6 +58,7 @@ export default function CompanyBooksTab(props) {
   var s19 = useState({}); var kinds = s19[0]; var setKinds = s19[1];
   var [cutoff, setCutoff] = useState(null);
   const [pnlChoiceError, setPnlChoiceError] = useState('');
+  const [canSplitPayroll, setCanSplitPayroll] = useState(false);
   var s20 = useState(null); var rowPanel = s20[0]; var setRowPanel = s20[1]; // v55.83-UB — { id, mode: 'newcat' | 'transfer', ... } under one row
 
   var companyKey = comp?.key;
@@ -84,6 +85,7 @@ export default function CompanyBooksTab(props) {
       if (j && j.ok) {
         setLines(j.lines || []); setCats(j.categories || cats); setErr(''); setSqlMissing(j.sql_missing || ''); setSel({});
         setPnlChoiceError(j.ktc_pnl_error || '');
+        setCanSplitPayroll(j.can_split_payroll === true);
         if (j.ktc_categories) { setKtc({ map: j.ktc_map || {}, cats: j.ktc_categories || [] }); }
         var waiting = (j.lines || []).some(function (l) { return !l.company_category && !l.pending && !l.transfer_group_id; });
         if (canManage && waiting && !j.sql_missing) {
@@ -418,7 +420,7 @@ export default function CompanyBooksTab(props) {
                   : <div className="mt-1 text-[11px]">{l.ktc_pnl_excluded ? 'Excluded from KTC P&L' : 'Included in KTC P&L'}</div>)}</td>}
             </tr>
             {ruleForm && ruleForm.lineId === l.id && <tr><td colSpan={comp.key === 'nextrade' ? 7 : 6} className="p-2">{renderRuleForm()}</td></tr>}
-            {panel?.mode === 'bill_split' && <tr><td colSpan={7} className="p-2"><NextradeBillSplitEditor line={l} categories={cats} busy={busy}
+            {panel?.mode === 'bill_split' && <tr><td colSpan={7} className="p-2"><NextradeBillSplitEditor line={l} categories={cats} canSplitPayroll={canSplitPayroll} busy={busy}
               onSave={allocations => saveBillSplit(l, allocations)} onCancel={() => setRowPanel(null)} /></td></tr>}
             {panel && panel.mode === 'newcat' && <tr><td colSpan={comp.key === 'nextrade' ? 7 : 6} className="p-2" style={{ background: '#f8fafc' }}>
               <div className="flex gap-2 items-center flex-wrap">

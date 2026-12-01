@@ -267,6 +267,6 @@ export default function WiresTab(props) {
           style={mode === m[0] ? { background: '#1e293b', color: '#ffffff' } : { background: '#ffffff', color: '#334155', border: '1px solid #cbd5e1' }}>{m[1]}</button>;
       })}
     </div>
-    {mode === 'prepared' ? <WirePackagesPanel userProfile={userProfile} toast={toast} perms={perms} preset={wirePreset} openWire={openWire} /> : <BankWiresView {...props} />}
+    {mode === 'prepared' ? <WirePackagesPanel userProfile={userProfile} toast={toast} perms={perms} preset={wirePreset} openWire={openWire} workFeed={props.workFeed} /> : <BankWiresView {...props} />}
   </div>;
 }

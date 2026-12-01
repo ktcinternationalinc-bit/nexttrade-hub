@@ -16,6 +16,7 @@
 // Every step: append-only audit trail. The locks are also in the database.
 import { payrollBillScope, payrollFilteredDb, requestNamesPayroll } from '../../../../lib/payroll-bills'; // v55.83-ZD
 import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
+import { feedActivity } from '../../../../lib/work-feed-activity';
 import { verifiedCaller } from '../../../../lib/verified-caller'; // v55.83-WQ — the route acts only for the verified signed-in person
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -380,6 +381,8 @@ export async function POST(req) {
       var headS = { payee_kind: kindS, payee_name: payeeS, fee_amount: feeS, fee_note: String(body.fee_note || '').trim().substring(0, 300) || null, memo: String(body.memo || '').trim().substring(0, 500) || null };
       if (fundS !== undefined) { headS.funding_txn_id = fundS; }      // only touched when the screen sent it (works before the SP SQL is run)
       if (planS !== undefined) { headS.planned_send_date = planS; }
+      const openedPreWire = body.work_feed?.task === 'wire_fix' && body.work_feed.record === pkgId
+        ? await loadPackage(db, pkgId) : null;
       if (pkgId) {
         // v55.83-RJ (review gap 7) — change a draft WITHOUT ever leaving it empty: add new bills first, then update kept
         // ones, then remove unticked ones; a failure part-way leaves the old wire intact (signatures void via fingerprint)
@@ -441,7 +444,16 @@ export async function POST(req) {
           autoA = { pass: PA.live.pass, blocks: PA.live.blocks, warns: PA.live.warns, ai_ok: aiA.ok };
         }
       } catch (eAA) { autoA = null; }
-      await audit(db, userId, body.id ? 'wire_package_updated' : 'wire_package_prepared', 'wire_package', pkgId, { payee: payeeS, kind: kindS, bills: clean.length, bills_total: totS.bills, fee: feeS, total: totS.total, will_mark_paid_via: Object.keys(willMark), changes: editDiff });
+      const origin = body.work_feed;
+      const openedBill = clean.find(line => line.bill_id === origin?.record && !alreadyOn[line.bill_id]);
+      const restricted = !!payZD.pay.packages[pkgId] || clean.some(line => !!payZD.pay.ids[line.bill_id]);
+      const work = openedBill && feedActivity(origin, 'bill_ready', openedBill.bill_id,
+        'Bill ' + (bSBy[openedBill.bill_id].bill_number || openedBill.bill_id), 'Added bill to a wire', true, restricted)
+        || (fundInfo && feedActivity(origin, 'transfer_unused', fundS, 'Transfer to ' + payeeS, 'Prepared a request using this transfer', false, restricted))
+        || (openedPreWire && ['needs_check', 'flagged'].includes(openedPreWire.status) &&
+          feedActivity(origin, 'wire_fix', pkgId, packageLabel(openedPreWire.pkg),
+            autoA?.pass ? 'Updated wire and passed its check' : 'Updated wire draft', !!autoA?.pass, restricted));
+      await audit(db, userId, body.id ? 'wire_package_updated' : 'wire_package_prepared', 'wire_package', pkgId, { payee: payeeS, kind: kindS, bills: clean.length, bills_total: totS.bills, fee: feeS, total: totS.total, will_mark_paid_via: Object.keys(willMark), changes: editDiff }, work);
       var curWarnS = fundInfo ? await currencyMismatch(db, fundInfo.currency, clean.map(function (c) { return c.bill_id; })) : [];
       return NextResponse.json({ ok: true, id: pkgId, total: totS.total, audit: autoA, will_mark: Object.keys(willMark).length, currency_mismatch: curWarnS,
         funding: fundInfo ? { remaining: r2(fundInfo.remaining), left_after: r2(fundInfo.remaining - totS.total), amount: r2(fundInfo.amount), date: fundInfo.date } : null });
@@ -604,6 +616,7 @@ export async function POST(req) {
     if (P.error) { return dbErr(P.error); }
     if (P.missing) { return fail('Wire not found.', 404); }
     var pkg = P.pkg;
+    const wireWork = (task, change, completed) => feedActivity(body.work_feed, task, pkg.id, packageLabel(pkg), change, completed, !!payZD.pay.packages[pkg.id]);
 
     // ── everything about one wire
     if (action === 'get') {
@@ -813,10 +826,13 @@ export async function POST(req) {
       if (!gR) { return fail('Running the audit needs "Wires: Prepare" or "Wires: Sign Off".', 403); }
       if (pkg.status !== 'draft') { return fail('This wire is ' + pkg.status + ' — its audit is frozen as signed.', 409); }
       var ai = await aiReviewPackage(pkg, P.ctx.lines, P.live, P.ctx);
+      const fromUnfinished = ['needs_check', 'flagged'].includes(P.status);
+      const work = fromUnfinished ? wireWork('wire_fix', P.live.pass ? 'Passed wire check' : 'Ran wire check · still open', P.live.pass) : undefined;
       var upR = await db.from('wire_packages').update({ check_hash: P.hash, checked_at: nowIso(), checked_by: userId, check_result: P.live, check_pass: P.live.pass,
-        ai_summary: ai.text, ai_ok: ai.ok, updated_at: nowIso() }).eq('id', pkg.id).eq('status', 'draft');
+        ai_summary: ai.text, ai_ok: ai.ok, updated_at: nowIso() }).eq('id', pkg.id).eq('status', 'draft').eq('updated_at', pkg.updated_at).select('id');
       if (upR.error) { return dbErr(upR.error); }
-      await audit(db, userId, 'wire_package_audit_run', 'wire_package', pkg.id, { pass: P.live.pass, blocks: P.live.blocks, warns: P.live.warns, ai_ok: ai.ok, fingerprint: P.hash, total: P.live.total });
+      if (!upR.data?.length) { return fail('The wire changed while the check was running. Reload it and try again.', 409); }
+      await audit(db, userId, 'wire_package_audit_run', 'wire_package', pkg.id, { pass: P.live.pass, blocks: P.live.blocks, warns: P.live.warns, ai_ok: ai.ok, fingerprint: P.hash, total: P.live.total }, work);
       return NextResponse.json({ ok: true, pass: P.live.pass, blocks: P.live.blocks, warns: P.live.warns, ai_ok: ai.ok });
     }
 
@@ -846,7 +862,8 @@ export async function POST(req) {
       var su = await db.from('wire_packages').update(updS).eq('id', pkg.id).eq('status', 'draft').eq('updated_at', pkg.updated_at).select('id');
       if (su.error) { return fail(su.error.message + (/two_different/.test(su.error.message) ? ' — the same person cannot sign twice.' : ''), 400); }
       if (!su.data || !su.data.length) { return fail('Someone signed or changed this wire at the same moment — reload it and check again.', 409); }
-      await audit(db, userId, slot === 1 ? 'wire_package_signoff_1' : 'wire_package_signoff_2', 'wire_package', pkg.id, { fingerprint: P.hash, note: noteS || null, total: P.live.total });
+      await audit(db, userId, slot === 1 ? 'wire_package_signoff_1' : 'wire_package_signoff_2', 'wire_package', pkg.id, { fingerprint: P.hash, note: noteS || null, total: P.live.total },
+        wireWork('wire_sign', slot === 1 ? 'Recorded first signature' : 'Recorded second signature', true));
       return NextResponse.json({ ok: true, slot: slot, approved: slot === 2 });
     }
 
@@ -868,7 +885,10 @@ export async function POST(req) {
         if (rsD.ok !== true) { return fail(rsD.why || 'The request was not sent.', 409); }
         var pfS = null;
         try { pfS = await fileAsProfessionalFees(db, pkg.funding_txn_id, userId, pkg); } catch (ePf) { pfS = null; } // unchanged rule: one professional-fees line, only when it has no category yet
-        await audit(db, userId, 'wire_request_sent', 'wire_package', pkg.id, { payee: pkg.payee_name, transfer: pkg.funding_txn_id, sent_date: body.sent_date, bills: rsD.bills_paid, bills_total: rsD.bills_total, service_fee: rsD.fee, total: rsD.total, paid_date: rsD.paid_date, left_on_transfer: rsD.remaining_after });
+        const work = wireWork('wire_send', 'Sent payment request', true) ||
+          feedActivity(body.work_feed, 'transfer_unused', pkg.funding_txn_id, 'Transfer to ' + pkg.payee_name, 'Applied transfer to payment request',
+            rsD.remaining_after != null && Number(rsD.remaining_after) <= 0.005, !!payZD.pay.packages[pkg.id]);
+        await audit(db, userId, 'wire_request_sent', 'wire_package', pkg.id, { payee: pkg.payee_name, transfer: pkg.funding_txn_id, sent_date: body.sent_date, bills: rsD.bills_paid, bills_total: rsD.bills_total, service_fee: rsD.fee, total: rsD.total, paid_date: rsD.paid_date, left_on_transfer: rsD.remaining_after }, work);
         await audit(db, userId, 'bill_payments_from_wire', 'bank_transaction', pkg.funding_txn_id, { package: packageLabel(pkg), request: true, bills: rsD.bills_paid, total: rsD.total });
         return NextResponse.json({ ok: true, request: true, bills_paid: rsD.bills_paid, total: rsD.total, paid_date: rsD.paid_date, left_on_transfer: rsD.remaining_after, filed_as: pfS });
       }
@@ -902,7 +922,8 @@ export async function POST(req) {
         ((rq && rq.data) || []).forEach(function (h) { var d = h.details || {}; if (d.path === pathT && d.read) { rdKeep = { reference: d.fill && d.fill.reference ? d.fill.reference : null, sent_date: d.read.sent_date || null, amount: d.read.amount != null ? d.read.amount : null, currency: d.read.currency || null }; } });
       } catch (eRk) { rdKeep = null; }
       await audit(db, userId, 'wire_package_sent', 'wire_package', pkg.id, { total: P.live.total, sent_date: body.sent_date, bank_reference: refT, proof: pathT, wire_date: pkg.planned_send_date || null,
-        server_read: rdKeep, date_as_read: rdKeep && rdKeep.sent_date ? rdKeep.sent_date === String(body.sent_date) : null, reference_as_read: rdKeep && rdKeep.reference ? rdKeep.reference === refT : null });
+        server_read: rdKeep, date_as_read: rdKeep && rdKeep.sent_date ? rdKeep.sent_date === String(body.sent_date) : null, reference_as_read: rdKeep && rdKeep.reference ? rdKeep.reference === refT : null },
+        wireWork('wire_send', 'Marked wire as sent', true));
       var sentMatch = await autoMatchSentWires(db, { packageId: pkg.id, actorId: userId, budgetMs: 6000 });
       var match = sentMatch.matched[0];
       return NextResponse.json({ ok: true, matched: !!match, bills_paid: match ? match.bills_paid : 0 });
@@ -931,7 +952,7 @@ export async function POST(req) {
       var diffA = r2(r2(tA.data.amount_abs) - r2(pkg.approved_total));
       var bigDiff = Math.abs(diffA) > 0.005 && !(diffA > 0 && diffA <= AUTO_FEE_MAX + 0.005);
       if (bigDiff && isSupA && noteA.length < 10) { return fail('Write why the amount differs (intermediary bank charge, FX…) — at least 10 characters.'); }
-      var at = await attachWire(db, pkg, tA.data, userId, { allowDifferent: bigDiff && isSupA, note: noteA || null });
+      var at = await attachWire(db, pkg, tA.data, userId, { allowDifferent: bigDiff && isSupA, note: noteA || null, work: wireWork('wire_bank', 'Matched wire to bank line', true) });
       if (!at.ok) { return fail(at.error, at.status || 409); }
       return NextResponse.json({ ok: true, bills_paid: at.bills_paid, bank_fee: at.bank_fee, reviewed: at.reviewed });
     }
@@ -939,7 +960,7 @@ export async function POST(req) {
     // ── v55.83-RZ — look for this wire's bank line now (the same engine runs by itself on every bank sync)
     if (action === 'match_now') {
       if (pkg.status !== 'sent') { return fail('Only a sent wire waits for its bank line.', 409); }
-      var mn = await autoMatchSentWires(db, { packageId: pkg.id, actorId: userId });
+      var mn = await autoMatchSentWires(db, { packageId: pkg.id, actorId: userId, work: wireWork('wire_bank', 'Matched wire to bank line', true) });
       return NextResponse.json({ ok: true, matched: mn.matched.length > 0, result: mn });
     }
 
@@ -1000,8 +1021,10 @@ export async function POST(req) {
       if (why2.length < 5) { return fail('Say why the date changes (e.g. sent on the 12th, not the 10th).'); }
       var ud = await db.from('wire_packages').update({ sent_date: body.sent_date, updated_at: nowIso() }).eq('id', pkg.id).eq('status', 'sent').select('id');
       if (ud.error) { return fail(ud.error.message + (/LOCKED/.test(ud.error.message) ? ' — run sql/v55-83-RZ-wire-ready-sent-paid.sql to allow correcting the date.' : ''), 400); }
-      await audit(db, userId, 'wire_sent_date_changed', 'wire_package', pkg.id, { from: pkg.sent_date, to: body.sent_date, reason: why2.substring(0, 300) });
-      var mn2 = await autoMatchSentWires(db, { packageId: pkg.id, actorId: userId });
+      if (!ud.data?.length) return fail('The wire changed before its sent date could be saved. Reload it and try again.', 409);
+      await audit(db, userId, 'wire_sent_date_changed', 'wire_package', pkg.id, { from: pkg.sent_date, to: body.sent_date, reason: why2.substring(0, 300) },
+        wireWork('wire_bank', 'Corrected sent date', false));
+      var mn2 = await autoMatchSentWires(db, { packageId: pkg.id, actorId: userId, work: wireWork('wire_bank', 'Matched wire to bank line', true) });
       return NextResponse.json({ ok: true, matched: mn2.matched.length > 0, result: mn2 });
     }
 
@@ -1052,11 +1075,20 @@ export async function POST(req) {
       if (pathQ.indexOf('pv/wire-') !== 0) { return fail("Attach RTM's proof (PDF or screenshot)."); }
       var fQ = await db.from('wire_package_files').insert({ package_id: pkg.id, kind: 'rtm_proof', path: pathQ, file_name: String(body.proof_name || '').substring(0, 120) || null, uploaded_by: userId }).select('id').single();
       if (fQ.error) { return dbErr(fQ.error); }
-      var uq = await db.from('wire_package_lines').update({ rtm_paid_date: body.paid_date, rtm_reference: String(body.reference || '').trim().substring(0, 80) || null, rtm_file_id: fQ.data.id,
+      const proofChange = 'Attached vendor payment proof';
+      const proofWork = wireWork('wire_proof', proofChange, false);
+      const pendingIds = new Set(P.rawLines.filter(line => !line.rtm_confirmed_at).map(line => line.id));
+      const newProof = proofWork && lineIds.every(id => pendingIds.has(id));
+      const proofUpdate = db.from('wire_package_lines').update({ rtm_paid_date: body.paid_date, rtm_reference: String(body.reference || '').trim().substring(0, 80) || null, rtm_file_id: fQ.data.id,
         rtm_confirmed_by: userId, rtm_confirmed_at: nowIso() }).eq('package_id', pkg.id).in('id', lineIds);
+      if (newProof) proofUpdate.is('rtm_confirmed_at', null);
+      var uq = await proofUpdate.select('id');
       if (uq.error) { return dbErr(uq.error); }
-      await audit(db, userId, 'wire_package_rtm_proof', 'wire_package', pkg.id, { lines: lineIds.length, paid_date: body.paid_date, reference: body.reference || null, file: pathQ });
-      return NextResponse.json({ ok: true, confirmed: lineIds.length });
+      if (!uq.data?.length) return fail('Those bills already have proof. Reload the wire.', 409);
+      const completed = newProof && P.status === 'awaiting_proof' && uq.data.length === pendingIds.size;
+      await audit(db, userId, 'wire_package_rtm_proof', 'wire_package', pkg.id, { lines: uq.data.length, paid_date: body.paid_date, reference: body.reference || null, file: pathQ },
+        completed ? wireWork('wire_proof', proofChange, true) : proofWork);
+      return NextResponse.json({ ok: true, confirmed: uq.data.length });
     }
 
     return fail('Unknown action "' + action + '".');

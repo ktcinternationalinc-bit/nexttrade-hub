@@ -5,11 +5,11 @@ const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: '
 const input = 'nt-light rounded border px-2 py-1 text-[12px]';
 const blankPart = () => ({ category: '', amount: '', include_ktc: true });
 
-export default function NextradeBillSplitEditor({ line, categories, busy, onSave, onCancel }) {
+export default function NextradeBillSplitEditor({ line, categories, canSplitPayroll, busy, onSave, onCancel }) {
   const [parts, setParts] = useState(() => line.category_split?.length
     ? line.category_split.map(part => ({ ...part, amount: (part.cents / 100).toFixed(2), include_ktc: part.include_ktc !== false }))
     : [{ ...blankPart(), category: line.company_category || '' }, blankPart()]);
-  const options = categories.filter(canSplitInto);
+  const options = categories.filter(category => canSplitInto(category, canSplitPayroll));
   const allocations = parts.map(part => ({ category: part.category, cents: billSplitCents(part.amount), include_ktc: part.include_ktc }));
   const total = Math.round(Number(line.amount_abs) * 100);
   const remaining = total - allocations.reduce((sum, part) => sum + part.cents, 0);
@@ -29,7 +29,8 @@ export default function NextradeBillSplitEditor({ line, categories, busy, onSave
         <select className={input} aria-label={'Category ' + (index + 1)} value={part.category} disabled={busy} onChange={event => update(index, { category: event.target.value })}>
           <option value="">Choose category</option>
           {part.category && !options.some(option => option.key === part.category) && <option value={part.category} disabled>{part.category}</option>}
-          {options.filter(option => option.key === part.category || !parts.some(other => other.category === option.key)).map(option => <option key={option.key} value={option.key}>{option.label}</option>)}
+          {options.map(option => <option key={option.key} value={option.key}
+            disabled={option.key !== part.category && parts.some(other => other.category === option.key)}>{option.label}</option>)}
         </select>
         <input className={input + ' w-28'} aria-label={'Amount ' + (index + 1)} inputMode="decimal" placeholder="0.00" value={part.amount} disabled={busy} onChange={event => update(index, { amount: event.target.value })} />
         <label className="flex items-center gap-1 text-[12px]">

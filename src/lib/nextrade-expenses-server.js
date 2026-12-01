@@ -35,7 +35,7 @@ export function nextradeExpenseCategory(category, mappings, ktcCategories) {
 
 // Read both the expense and its bill identity across periods. A later
 // reimbursement can settle a charge even when the original month is closed.
-export async function loadNextradeExpenses(db, fetchAll, privateAccounts) {
+export async function loadNextradeExpenses(db, fetchAll, privateAccounts, restrictedPayrollSplits) {
   const company = NEXTRADE_COMPANY_ID;
   const [transactions, categories, mappings, links, classification, exclusions, splits] = await Promise.all([
     fetchAll(() => db.from('bank_transactions').select('id,date,posted_date,account_id,account_subtype,amount_abs,iso_currency,direction,name,merchant_name,company_category,transfer_group_id,review_status,pending')
@@ -57,7 +57,13 @@ export async function loadNextradeExpenses(db, fetchAll, privateAccounts) {
     const category = categoryByKey.get(transaction.company_category);
     if (!isNextradeKtcExpense(transaction, category)) return [];
     const billId = billBySource.get(transaction.id);
-    const parts = activeSplit(transaction, splitsBySource.get(transaction.id), billId);
+    const split = splitsBySource.get(transaction.id);
+    const splitContainsPayroll = split?.bill_id === billId && split?.allocations.some(part => categoryByKey.get(part.category)?.is_payroll);
+    if (restrictedPayrollSplits && (restrictedPayrollSplits.has(transaction.id) || splitContainsPayroll)) {
+      return [{ id: transaction.id, date: transaction.date, cents: null, category: 'payroll', label: 'Payroll', kind: 'expense',
+        source_transaction_id: transaction.id, payroll: true, credit_card: transaction.account_subtype === 'credit card' }];
+    }
+    const parts = activeSplit(transaction, split, billId);
     return expandNextradeSplit({ ...transaction, category_split: parts }).map(part => {
       const sourceCategory = categoryByKey.get(part.company_category) || { key: part.company_category, label: part.company_category, kind: 'expense' };
       const expenseCategory = nextradeExpenseCategory(sourceCategory, ktcByKey, ktcCategories);
@@ -65,7 +71,8 @@ export async function loadNextradeExpenses(db, fetchAll, privateAccounts) {
         category: expenseCategory.key, nextrade_category: sourceCategory.key, label: expenseCategory.label, kind: expenseCategory.kind,
         source_transaction_id: transaction.id, split_category: part.split_category,
         ktc_pnl_excluded: part.split_category ? !part.split_include_ktc : excluded.has(transaction.id) || transaction.company_category === MANAGED_REMITTANCE,
-        payroll: category.is_payroll === true,
+        payroll: sourceCategory.is_payroll === true,
+        split_contains_payroll: splitContainsPayroll === true,
         credit_card: transaction.account_subtype === 'credit card', bill_id: billId };
     });
   });

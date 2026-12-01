@@ -259,6 +259,14 @@ assert.deepEqual(shippingTask.target, { kind: 'cost_entry' });
 const spanningTasks = profitabilityWorkItems([cell, { ...cell, invoice_date: '2026-07-06', invoice: 'America 1759' }, supplierCell]);
 assert.equal(spanningTasks.filter(task => task.group === 'shipment_costs_missing').length, 1);
 assert.equal(spanningTasks.find(task => task.group === 'shipment_costs_missing').detail, 'Jun 2026, Jul 2026 · 2 lines');
+const splitLine = { ...supplierCell, invoice_id: 'split-invoice', invoice: 'AMERICA 1771', line_id: 'split-line', release: '', trucking_cost: null, freight_cost: null, flags: ['release_split_missing'], releases_on_invoice: 2 };
+const splitInput = { invoices: [{ id: 'split-invoice', release_number: '1002-1176 & 1002-1177' }], lineReleasePounds: [{ invoice_item_id: 'split-line', release_key: '10021176', pounds: 40 }] };
+const splitTask = profitabilityWorkItems([splitLine, splitLine], splitInput).find(task => task.entry.kind === 'release_split');
+assert.equal(splitTask.group, 'shipment_costs_missing');
+assert.match(splitTask.title, /AMERICA 1771/);
+assert.deepEqual(splitTask.entry.releases.map(release => release.raw), ['1002-1176', '1002-1177']);
+assert.deepEqual(splitTask.entry.lines.map(source => [source.pounds, source.saved]), [[100, { '10021176': 40 }]]);
+assert.ok(!profitabilityWorkItems([{ ...splitLine, flags: [], release: '1002-1176' }], splitInput).some(task => task.entry.kind === 'release_split'));
 
 const period = blankPeriodRow('2026-06', 'Jun 2026');
 addPeriodCell(period, { goods_revenue: 247989.25, goods_profit: 98316.74, transport_revenue: 59524.25, transport_profit: 4409 });

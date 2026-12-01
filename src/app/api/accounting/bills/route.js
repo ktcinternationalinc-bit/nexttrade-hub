@@ -9,7 +9,7 @@
 // • Cash flow = settled bank reality (money that actually moved) alongside
 //   open AR due (expected in) vs open bills (due out). Never guessed.
 // • Permissions: bills.view to read, bills.manage to write (super admin both).
-import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, pnlAccess, payrollBillsNote, payrollLinesNote, SPENDING_WITHHELD } from '../../../../lib/payroll-bills'; // v55.83-ZD
+import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, pnlAccess, payrollBillsNote, payrollLinesNote, payrollReasons, SPENDING_WITHHELD } from '../../../../lib/payroll-bills'; // v55.83-ZD
 import { buildPaidThroughBlocks, uniquePaidThroughBankRows } from '../../../../lib/paid-through-blocks';
 import { buildPaidComparison } from '../../../../lib/period-paid-comparison';
 import { loadNextradeExpenses, NEXTRADE_KTC_PNL_FROM } from '../../../../lib/nextrade-expenses-server';
@@ -46,6 +46,7 @@ import { windowFloorFor } from '../../../../lib/visibility-window-server'; // v5
 import { nextradeBillIds, markNextradeBills, NEXTRADE_PAY_POINTER } from '../../../../lib/nextrade-bill-links-server'; // v55.83-XX — Nextrade bills are paid only through NextTrade
 import { verifiedCaller } from '../../../../lib/verified-caller';
 import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
+import { feedActivity } from '../../../../lib/work-feed-activity';
 import { privateScope, dropPrivate, isPrivateRow } from '../../../../lib/private-accounts-server'; // v55.83-TP — private bank accounts // v55.83-TO (Codex P1: verified identity for money actions)
 import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server'; // v55.83-QZ2 — review fix
 import { maskCashflow, maskPeriodStats, maskForecast, booksOpenInvoices } from '../../../../lib/accounting-access'; // v55.83-RE — unified accounting permissions
@@ -284,6 +285,13 @@ export async function POST(req) {
     if (requestNamesPayroll(payZD, body)) { return Response.json({ ok: false, error: 'Not found.' }, { status: 404 }); }
     var dbFullZD = db; // the unfiltered connection — used ONLY by period_stats for the super admin and P&L users (Max 25 Nov)
     db = payrollFilteredDb(db, payZD);
+    function billWork(bill, change, completed = false) {
+      const task = body.work_feed?.task;
+      if (task !== 'bill_flags' && task !== 'bill_validate') return undefined;
+      const restricted = !!payZD.pay.ids[bill.id] || payrollReasons(bill, { catLabels: payZD.pay.catLabels }).length > 0;
+      return feedActivity(body.work_feed, task, bill.id, 'Bill ' + (bill.bill_number || bill.id) + ' · ' + bill.vendor_name,
+        change, completed, restricted);
+    }
     // v55.83-TO (Codex QA 16 Nov, P1) — the actions that MOVE MONEY act only for the verified signed-in person (bearer token);
     // a user_id in the request that is not that person is refused.
     var MONEY_ACTIONS = { record_payment: 1, void_payment: 1, pay_bills_from_bank: 1, bank_lines_for_bills: 1 };
@@ -347,7 +355,7 @@ export async function POST(req) {
           await audit(db, userId, 'bill_lines_saved', 'vendor_bill', billId, { lines: sl.lines.length, commission_vendor: sl.commission_rule ? sl.commission_rule.vendor_match : null });
         }
         var pc = await runPriceCheck(db, billId);
-        return { check: pc && pc.check ? pc.check : null };
+        return { check: pc && pc.check ? pc.check : null, checkSaved: !!(pc?.ok && !pc.unsaved) };
       } catch (eLS) { return { warning: 'The bill was saved; the lines / price check could not run (' + ((eLS && eLS.message) || 'error') + ').' }; }
     }
     async function rulesGate() {
@@ -645,10 +653,16 @@ export async function POST(req) {
           if (!up.error) { qbWarnU = 'Saved WITHOUT the via-RTM flag — run sql/v55-83-QB-rtm-third-party.sql to store it.'; }
         }
         if (up.error) { throw new Error(up.error.message); }
+        if (!up.data) return NextResponse.json({ error: 'This bill is no longer available.' }, { status: 409 });
         var learnedU = null;
         if (fields.category) { learnedU = await learnRule(db, vendor, fields.category, userId); } // v55.83-PJ — a changed pick updates the rule
-        await audit(db, userId, 'bill_updated', 'vendor_bill', bl.id, { vendor: vendor, amount: amt, category: fields.category || null, paid_via: fields.paid_via || null }); // v55.83-QI
         var lnU = await linesAfterSave(bl.id, bl);
+        const changed = Object.entries(fields).some(([key, value]) => key !== 'updated_at' && String(value ?? '') !== String(cur.data[key] ?? ''));
+        const clearedFlag = body.work_feed?.task === 'bill_flags' && cur.data.price_check_status === 'flagged' &&
+          !cur.data.price_resolved_at && lnU.checkSaved && lnU.check?.status === 'ok';
+        await audit(db, userId, 'bill_updated', 'vendor_bill', bl.id, { vendor: vendor, amount: amt, category: fields.category || null, paid_via: fields.paid_via || null },
+          changed || clearedFlag ? billWork({ ...cur.data, ...fields, id: bl.id },
+            clearedFlag ? 'Cleared price flag' : 'Updated bill details', clearedFlag) : undefined);
         return NextResponse.json({ ok: true, id: bl.id, updated: true, rule_learned: learnedU, warning: qbWarnU || lnU.warning || undefined, duplicate_warning: dupWarn || undefined, price_check: lnU.check || undefined });
       }
       // v55.83-PJ (Max): "remember and categorize later on with new bills
@@ -1128,15 +1142,25 @@ export async function POST(req) {
       if (vType !== vb2.data.bill_type) { vPatch.bill_type = vType; vPatch.bill_type_source = 'validator'; }
       if (String(body.warehouse_reference || '').trim()) { vPatch.warehouse_reference = String(body.warehouse_reference).trim().substring(0, 120); }
       if (String(body.attachment_path || '').trim()) { vPatch.validation_attachment_path = String(body.attachment_path).trim().substring(0, 300); }
-      var vUp = await db.from('vendor_bills').update(vPatch).eq('id', body.id).select('id').maybeSingle();
+      const hadFlag = vb2.data.price_check_status === 'flagged' && !vb2.data.price_resolved_at;
+      const work = vb2.data.validation_status !== 'validated'
+        ? billWork(vb2.data, hadFlag ? 'Resolved price flag and validated bill' : 'Validated bill', body.work_feed?.task !== 'bill_flags' || hadFlag)
+        : undefined;
+      const update = db.from('vendor_bills').update(vPatch).eq('id', body.id);
+      if (work) {
+        if (vb2.data.validation_status == null) update.is('validation_status', null);
+        else update.eq('validation_status', vb2.data.validation_status);
+      }
+      var vUp = await update.select('id').maybeSingle();
       if (zyNeedsSql(vUp.error)) { return NextResponse.json({ error: ZY_SQL_WORDS }, { status: 409 }); } // v55.83-ZY
       if (vUp.error && /bill_type|direction_source/.test(vUp.error.message || '')) { return NextResponse.json({ error: 'The bill type cannot be stored yet — run sql/v55-83-RP-bill-type.sql in Supabase, then validate again.' }, { status: 400 }); }
       if (vUp.error) { throw new Error(vUp.error.message); }
+      if (!vUp.data) return NextResponse.json({ error: 'This bill changed while it was being validated. Reload it before trying again.' }, { status: 409 });
       await db.from('vendor_bill_events').insert({ bill_id: body.id, kind: 'validated', actor_id: userId,
         details: { checks: { matches_records: true, goods_received: true, charges_accurate: true }, notes: vNotes.substring(0, 1000), attachment_path: vPatch.validation_attachment_path || null,
           warehouse_reference: vPatch.warehouse_reference || null, system_match: body.system_match || null } });
       try { await db.from('vendor_bills').update({ validation_draft: null }).eq('id', body.id); } catch (eVD) { /* RU SQL not run */ } // RU — the draft is done
-      await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes.substring(0, 200), shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined }); // v55.83-QI / RO
+      await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes.substring(0, 200), shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined }, work); // v55.83-QI / RO
       return NextResponse.json({ ok: true, validated: true });
     }
     if (action === 'reopen_validation') {
@@ -1362,8 +1386,11 @@ export async function POST(req) {
       if (slW && slW.status === 'sent') { return NextResponse.json({ error: 'This bill is on wire ' + slW.label + ', which was already SENT — its lines cannot change now.' }, { status: 409 }); }
       var slR = await saveBillLines(db, slB.data, Array.isArray(body.lines) ? body.lines : [], 'manual', userId);
       if (!slR.ok) { return NextResponse.json({ error: slR.error + (slR.sql_missing ? ' — run sql/v55-83-RQ-bill-lines-price-rules.sql.' : '') }, { status: slR.status || 500 }); }
-      await audit(db, userId, 'bill_lines_saved', 'vendor_bill', body.id, { lines: slR.lines.length, commission_vendor: slR.commission_rule ? slR.commission_rule.vendor_match : null });
       var slPC = await runPriceCheck(db, body.id, null, { actorId: userId });
+      const priceCleared = body.work_feed?.task === 'bill_flags' && slB.data.price_check_status === 'flagged' &&
+        !slB.data.price_resolved_at && slPC?.ok && !slPC.unsaved && slPC.check?.status === 'ok';
+      await audit(db, userId, 'bill_lines_saved', 'vendor_bill', body.id, { lines: slR.lines.length, commission_vendor: slR.commission_rule ? slR.commission_rule.vendor_match : null },
+        billWork(slB.data, priceCleared ? 'Cleared price flag' : 'Saved bill lines', priceCleared));
       return NextResponse.json({ ok: true, lines: slR.lines, price_check: slPC && slPC.check ? slPC.check : null });
     }
     if (action === 'price_check') {

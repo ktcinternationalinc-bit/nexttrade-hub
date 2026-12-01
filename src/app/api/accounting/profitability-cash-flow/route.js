@@ -143,7 +143,7 @@ export async function POST(request) {
       .eq('company_id', 'NEXTRADE_BOOKS').eq('status', 'active').order('id').range(start, end));
     stats.nexttrade_bill_ids = nexttradeLinks.map(row => row.bill_id);
     if (canNexttrade && (options.includeNexttrade || options.includeNexttradeSales)) {
-      const expenses = await loadNextradeExpenses(payrollFilteredDb(db, payroll), build => fetchAllPagesStrict((start, end) => build().range(start, end)), privateAccounts);
+      const expenses = await loadNextradeExpenses(payrollFilteredDb(db, payroll), build => fetchAllPagesStrict((start, end) => build().range(start, end)), privateAccounts, payroll.isSuper ? null : payroll.pay.splitSourceIds);
       const sourceIds = [...new Set(expenses.map(row => row.source_transaction_id))];
       const sourceRows = [];
       for (let index = 0; index < sourceIds.length; index += 200) {

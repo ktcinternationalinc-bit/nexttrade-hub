@@ -129,5 +129,19 @@ check('NOTHING FROZEN: the P&L and the warehouse cost feed run the same engine o
 // 4 the screen says where the figure came from
 check('SOURCE SHOWN: bill → billed parts; box → "invoice form"; typed → "typed in the Hub"; warehouse → "warehouse"; EXW → "EXW — the customer ships it"', cont(r1).parts.trucking.bill === 1500 && cont(r2).parts.combined_estimate_from === 'invoice form' && cont(r3w).parts.trucking.estimate_from === 'warehouse' && cont(r4).parts.trucking.estimate_from === 'typed in the Hub' && cell(ra).trucking_kind === 'bill' && cont(exw2).parts.freight.estimate_from === 'EXW — the customer ships it', [cont(r2).parts.combined_estimate_from, cont(r3w).parts.trucking.estimate_from, cont(r4).parts.trucking.estimate_from]);
 
+var ambWire = Object.assign(typed('trucking', 2126.67), { note: 'from Wires Sent.xlsx: AMB () 2126.67' });
+var masterReportWire = Object.assign(typed('freight', 2127), { note: 'MasterReport FF wire — release ' + REL });
+var warehouseWire = wh({ status: 'closed', freight_used: 2127, freight_final: 2127, freight_kind: 'estimate' });
+var repeatedWire = run({ partEstimates: [ambWire, masterReportWire], warehouseRows: [warehouseWire] });
+check('A MasterReport freight wire matching the rounded AMB trucking wire is flagged and not deducted a second time', cost(repeatedWire) === 2126.67 && cell(repeatedWire).freight_cost === null && repeatedWire.flags.filter(function (f) { return f.kind === 'freight_wire_matches_trucking'; }).length === 1, repeatedWire.flags);
+var warehouseOnlyWire = run({ partEstimates: [ambWire], warehouseRows: [warehouseWire] });
+check('The warehouse feed alone cannot reintroduce the matching wire as an undocumented freight cost', cost(warehouseOnlyWire) === 2126.67 && cell(warehouseOnlyWire).freight_cost === null, cost(warehouseOnlyWire));
+var separateQuote = run({ partEstimates: [ambWire, masterReportWire], warehouseRows: [Object.assign({}, warehouseWire, { freight_estimate: 1900, freight_paid_date: '2026-06-12' })] });
+check('A paid date alone does not confirm a matching freight wire, and a separate warehouse quote remains an estimate', cell(separateQuote).freight_cost === 1900, cell(separateQuote).freight_cost);
+var separateBill = run({ partEstimates: [ambWire, masterReportWire], warehouseRows: [warehouseWire], bills: [bill('shipping', 2127, 'FF-1')] });
+check('An actual outbound freight bill still counts when it matches the rounded trucking amount', cell(separateBill).freight_cost === 2127 && cell(separateBill).freight_kind === 'bill', cell(separateBill).freight_kind);
+var documentedWarehouseWire = run({ partEstimates: [ambWire, masterReportWire], warehouseRows: [Object.assign({}, warehouseWire, { freight_invoice: 'FF-1' })] });
+check('A warehouse wire with its own forwarder invoice reference retains its estimate', cell(documentedWarehouseWire).freight_cost === 2127, cell(documentedWarehouseWire).freight_cost);
+
 console.log('\nYE: ' + pass + ' passed, ' + failN + ' failed');
 process.exit(failN ? 1 : 0);

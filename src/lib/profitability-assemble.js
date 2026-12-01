@@ -339,6 +339,11 @@ export function assembleProfitability(d) {
       var tpX = typedPart[rel] || {}; var typedNonZero = [tpX.trucking, tpX.freight].some(function (x) { return x && Number(x.amount) > 0; });
       if (box !== null && box > 0 || typedNonZero || (relTotal !== null && relTotal > 0)) { flags.push({ kind: 'amount_on_customer_shipped_release', release: relRaw[rel] || rel, box: box, typed_trucking: tpX.trucking ? tpX.trucking.amount : null, typed_freight: tpX.freight ? tpX.freight.amount : null, release_total: relTotal, used: 0, why: 'EXW with no shipping line — the customer ships it himself; our cost is $0 unless a bill comes in' }); }
     }
+    var typed = typedPart[rel] || {};
+    var ambTrucking = typed.trucking && /^from Wires Sent\.xlsx:\s*AMB\b/i.test(typed.trucking.note || '') ? typed.trucking.amount : null;
+    function matchesTruckingWire(amount) {
+      return ambTrucking !== null && amount !== null && amount > 0 && Math.abs(amount - ambTrucking) <= 0.5;
+    }
     function part(name, billType) {
       var bl = (o.bills || []).filter(function (b) { return b.type === billType; });
       if (bl.length) { return { amount: r2(bl.reduce(function (s0, b) { return s0 + (b.share !== undefined ? b.share : b.amount); }, 0)), kind: 'bill', from: 'bill ' + bl.map(function (b) { return b.bill_number; }).join(', ') }; }
@@ -349,11 +354,19 @@ export function assembleProfitability(d) {
       if (box !== null) { return null; } // YE 2 — the box is filled: only a BILL counts beside it (typed and warehouse figures are not used)
       // YE rev2 3 (Max: "unless an override also overrides the estimate, shipping estimate ... from the warehouse ... if we manually enter
       // it. So that will override it") — a figure typed by hand in the Hub (also $0) comes BEFORE the warehouse
-      var tp = typedPart[rel] && typedPart[rel][name]; if (tp) { return { amount: tp.amount, kind: 'manual', from: 'typed in the Hub' + (tp.note ? ' — ' + tp.note : '') }; }
+      var tp = typed[name];
+      var importedTruckingAsFreight = name === 'freight' && tp && /^MasterReport FF wire\b/i.test(tp.note || '') && matchesTruckingWire(tp.amount);
+      if (tp && !importedTruckingAsFreight) { return { amount: tp.amount, kind: 'manual', from: 'typed in the Hub' + (tp.note ? ' — ' + tp.note : '') }; }
+      if (importedTruckingAsFreight) { flags.push({ kind: 'freight_wire_matches_trucking', release: relRaw[rel] || rel, amount: tp.amount, why: 'MasterReport freight wire matches the AMB trucking wire. Verify a separate forwarder invoice or payment.' }); }
       if (relTotal !== null) { return null; } // a total typed by hand for the release is ALSO a manual figure: it beats the warehouse parts
       if (wRow) { // YE rev2 4 — NextTrade warehouse: a typed correction first, then Shipping In Progress
         var wm = numOrNull(wRow['manual_' + name]); if (wm !== null) { return { amount: wm, kind: 'manual', from: 'typed correction (warehouse)' }; }
-        var u = numOrNull(wRow[name + '_used']); if (u !== null) { return { amount: u, kind: wRow[name + '_kind'] === 'own_transport' ? 'own_transport' : 'estimate', from: wRow[name + '_kind'] === 'own_transport' ? 'customer’s own transport (Nextrade)' : 'Nextrade Shipping In Progress' }; }
+        var u = numOrNull(wRow[name + '_used']);
+        if (name === 'freight' && !wRow.freight_invoice && u === numOrNull(wRow.freight_final) && matchesTruckingWire(u)) {
+          if (!importedTruckingAsFreight) { flags.push({ kind: 'freight_wire_matches_trucking', release: relRaw[rel] || rel, amount: u, why: 'Warehouse freight wire matches the AMB trucking wire. Verify a separate forwarder invoice or payment.' }); }
+          u = numOrNull(wRow.freight_estimate);
+        }
+        if (u !== null) { return { amount: u, kind: wRow[name + '_kind'] === 'own_transport' ? 'own_transport' : 'estimate', from: wRow[name + '_kind'] === 'own_transport' ? 'customer’s own transport (Nextrade)' : 'Nextrade Shipping In Progress' }; }
       }
       return null;
     }

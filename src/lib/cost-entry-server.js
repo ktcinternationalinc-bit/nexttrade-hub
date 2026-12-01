@@ -7,6 +7,7 @@ import { COST_ENTRY_FROM, COST_ENTRY_UNITS, profitabilityWorkItems } from './pro
 import { assertPermission } from './server-permissions';
 import { clampFrom, windowFloorFor } from './visibility-window-server';
 import { COST_ENTRY_PERMISSION } from './work-feed-tasks';
+import { feedActivity } from './work-feed-activity';
 
 const error = (message, status) => Response.json({ ok: false, error: message }, { status });
 
@@ -26,7 +27,7 @@ export async function costEntry(db, req, userId, body) {
   }
   if (loaded.setup_needed || loaded.billsNote || loaded.whNote) return error('Cost sources could not be loaded. Try again.', 503);
   const { cells } = assembleProfitability({ ...loaded.input, date_from: clampFrom(COST_ENTRY_FROM, window.floor) });
-  const tasks = profitabilityWorkItems(cells || []);
+  const tasks = profitabilityWorkItems(cells || [], loaded.input);
   if (body.action === 'cost_work_feed') {
     return Response.json({ ok: true, tasks: tasks.map(({ lineIds, ...task }) => task) });
   }
@@ -38,7 +39,21 @@ export async function costEntry(db, req, userId, body) {
   const stamp = { updated_by: userId, updated_at: new Date().toISOString() };
   const note = String(body.note || '').trim().slice(0, 300) || null;
   let result;
-  if (entry.kind === 'unit') {
+  if (entry.kind === 'release_split') {
+    const line = entry.lines.find(source => source.id === body.line);
+    if (!line || entry.releases.length < 2) return error('Choose a product line with two or more releases.', 400);
+    if (!Number.isFinite(line.pounds) || line.pounds <= 0) return error('Set the product line’s unit before splitting its weight.', 400);
+    const rows = entry.releases.map(({ key }) => {
+      const value = line.saved[key] ?? body.pounds?.[key];
+      const pounds = (typeof value === 'number' || (typeof value === 'string' && value.trim())) ? Number(value) : NaN;
+      return { invoice_item_id: line.id, release_key: key, pounds, ...stamp };
+    });
+    if (rows.some(row => !Number.isFinite(row.pounds) || row.pounds < 0)) return error('Enter the pounds for each release. Use zero if that release had none.', 400);
+    if (Math.abs(rows.reduce((total, row) => total + row.pounds, 0) - line.pounds) > 0.5) return error('The release weights must add up to the product line’s total pounds.', 400);
+    const newRows = rows.filter(row => row.pounds > 0 && !Object.hasOwn(line.saved, row.release_key));
+    if (!newRows.length) return error('There are no new weights to save. Review the existing split in Profitability.', 409);
+    result = await db.from('pl_line_release_pounds').insert(newRows).select('invoice_item_id,release_key');
+  } else if (entry.kind === 'unit') {
     if (!lineIds.length || !COST_ENTRY_UNITS.some(([key]) => key === body.unit)) return error('Choose a valid unit for these lines.', 400);
     result = await db.from('pl_line_units').upsert(lineIds.map(invoice_item_id => ({ invoice_item_id, unit: body.unit, ...stamp })),
       { onConflict: 'invoice_item_id', ignoreDuplicates: true }).select('invoice_item_id');
@@ -69,6 +84,11 @@ export async function costEntry(db, req, userId, body) {
   }
   if (result.error) return error('The cost entry could not be saved. Try again.', 503);
   if (!result.data?.length) return error('Those records already have an entry. Refresh your feed.', 409);
-  await audit(db, userId, 'cost_entry_saved', 'cost_entry_task', null, { task: task.key, entry, records: result.data, value: body.unit || body.amount, note });
+  const change = entry.kind === 'release_split' ? 'Saved release weights' : entry.kind === 'unit' ? 'Saved product unit' :
+    entry.kind === 'supplier' ? 'Saved supplier cost' :
+    entry.part === 'freight' ? 'Saved freight cost' : 'Saved trucking cost';
+  const work = feedActivity({ task: task.group, record: body.task }, task.group, task.key, task.title, change,
+    entry.kind === 'shipment' || (entry.kind === 'release_split' ? lineIds.length === 1 : result.data.length === lineIds.length));
+  await audit(db, userId, 'cost_entry_saved', 'cost_entry_task', task.key, { task: task.key, entry, records: result.data, value: body.unit || body.amount || body.pounds, note }, work);
   return Response.json({ ok: true, saved: result.data.length });
 }

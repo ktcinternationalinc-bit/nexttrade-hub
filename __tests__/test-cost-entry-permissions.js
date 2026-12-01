@@ -40,7 +40,7 @@ stub('@supabase/supabase-js', { createClient: () => db });
 stub('../src/lib/verified-caller', { verifiedCaller: async req => ({ userId: req.headers.get('x-test-user') }) });
 stub('../src/lib/payroll-bills', { payrollBillScope: async () => ({ isSuper: false }), payrollFilteredDb: d => d, requestNamesPayroll: () => false, pnlAccess: async () => false });
 stub('../src/lib/visibility-window-server', { windowFloorFor: async () => ({ floor: '2026-06-15' }), clampFrom: (from, floor) => from > floor ? from : floor });
-stub('../src/lib/profitability-load-server', { loadProfitabilityInput: async () => ({ input: { manual_costs_ready: true, keep_unit_ready: true, part_estimates_ready: true } }) });
+stub('../src/lib/profitability-load-server', { loadProfitabilityInput: async () => ({ input: { manual_costs_ready: true, keep_unit_ready: true, part_estimates_ready: true, invoices: [{ id: 'split-invoice', release_number: '1002-1176 & 1002-1177' }] } }) });
 stub('../src/lib/profitability-assemble', { assembleProfitability: opts => {
   capturedDate = opts.date_from;
   return { cells: [
@@ -48,6 +48,7 @@ stub('../src/lib/profitability-assemble', { assembleProfitability: opts => {
     cell('unit-1', { description: 'Rolls BY KGs', pounds: null, transport_revenue: null }),
     cell('ship-1', { release: '1002-24', base_cost: 1, freight_cost: null }),
     cell('terms-only', { release: '1002-25', base_cost: 1, transport_revenue: null }),
+    ...(db.t.pl_line_release_pounds?.length ? [] : [cell('split-line', { invoice: 'AMERICA 1771', invoice_id: 'split-invoice', release: '', base_cost: 1, trucking_cost: null, freight_cost: null, flags: ['release_split_missing'] })]),
   ] };
 } });
 const { POST } = require('../src/app/api/accounting/profitability/route');
@@ -72,7 +73,7 @@ const call = (action, values = {}, actor = 'operator') => POST(new Request('http
 
   const feed = await (await call('cost_work_feed', { date_from: '2025-01-01' })).json();
   assert.equal(capturedDate, '2026-06-15');
-  assert.equal(feed.tasks.length, 3);
+  assert.equal(feed.tasks.length, 4);
   assert.doesNotMatch(JSON.stringify(feed), /8124\.93|743\.12|revenue|profit|margin|customer|lineIds|terms-only/i);
   const supplier = feed.tasks.find(t => t.entry.kind === 'supplier');
   assert.deepEqual(supplier.entry.lines.map(line => line.id), ['supplier-1', 'supplier-2']);
@@ -86,6 +87,12 @@ const call = (action, values = {}, actor = 'operator') => POST(new Request('http
   const shipment = feed.tasks.find(t => t.entry.kind === 'shipment');
   assert.equal((await call('cost_work_save', { task: shipment.key, amount: 0, release: 'unrelated' })).status, 200);
   assert.deepEqual(db.t.pl_release_part_estimates.map(r => [r.release_key, r.part, r.amount]), [['100224', 'freight', 0]]);
-  assert.equal(db.t.hub_audit_log.filter(row => row.action === 'cost_entry_saved' && row.actor_id === 'operator').length, 3);
+  const split = feed.tasks.find(t => t.entry.kind === 'release_split');
+  assert.equal((await call('cost_work_save', { task: split.key, line: 'outside', pounds: { '10021176': 30, '10021177': 70 } })).status, 400);
+  assert.equal((await call('cost_work_save', { task: split.key, line: 'split-line', pounds: { '10021176': 30, '10021177': 60 } })).status, 400);
+  assert.equal((await call('cost_work_save', { task: split.key, line: 'split-line', pounds: { '10021176': 30, '10021177': 70, '10021178': 20 } })).status, 200);
+  assert.deepEqual(db.t.pl_line_release_pounds.map(r => [r.invoice_item_id, r.release_key, r.pounds]), [['split-line', '10021176', 30], ['split-line', '10021177', 70]]);
+  assert.equal((await call('cost_work_save', { task: split.key, line: 'split-line', pounds: { '10021176': 30, '10021177': 70 } })).status, 409);
+  assert.equal(db.t.hub_audit_log.filter(row => row.action === 'cost_entry_saved' && row.actor_id === 'operator').length, 4);
   console.log('PASS: independent Cost Entry grants, task-only payload, scoped writes, no overwrites, no P&L access.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

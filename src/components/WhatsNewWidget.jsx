@@ -33,15 +33,61 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
-    version: 'v55.83-AAT',
+    version: 'v55.83-AAY',
     date: '2026-12-01',
-    title: 'Choose report sales and expenses; see Nextrade product costs',
+    title: 'Nextrade invoice quantities and product cost mapping',
     items: [
       { text: 'Include or exclude KTC and Nextrade invoices directly in Profitability & Cash Flow. Customer names, invoice dates and line descriptions stay alongside your choices.' },
       { text: 'Expense categories and individual expenses can be selected while viewing all months. Each choice is saved for its own month; totals change only when you press Refresh report.' },
       { text: 'Cash Movement also has income selections by category or individual receipt. These change the internal comparison, not the actual bank deposits or withdrawals.' },
       { text: 'Selected Nextrade product costs now belong in total order costs, and Nextrade sales less those costs belong in total order profit. A product cost already counted is not deducted again as an expense.' },
       { text: 'Missing product quantities or cost links are shown explicitly. Imported sales are never presented as profit when their product cost is unknown. Original accounting records remain unchanged.' },
+      { text: 'Nextrade invoices show captured product quantities, units, prices and original Wave links. Map each product code and unit to an existing cost group under Nextrade\'s own books.' },
+      { text: 'Eligible unvalidated operating bills count provisionally. Linked KTC and Nextrade expenses are reconciled once, with source explanations and separate missing-cost notices.' },
+    ]
+  },
+  {
+    version: 'v55.83-AAX',
+    date: '2026-12-01',
+    title: 'Split shipment weights from the Work Feed',
+    items: [{ text: 'Invoices missing pounds by release appear under Missing shipment costs and units. Enter each product line’s release weights from the task.' }]
+  },
+  {
+    version: 'v55.83-AAW',
+    date: '2026-12-01',
+    title: 'Review shipping costs that match trucking payments',
+    items: [
+      { text: 'Profitability flags imported freight amounts that match the same release’s AMB trucking payment. A separate freight quote or vendor bill can still support a freight cost.' },
+      { text: 'Warehouse payment messages show when someone marked a payment and the Hub has no matching bill.' },
+    ]
+  },
+  {
+    version: 'v55.83-AAV',
+    date: '2026-12-01',
+    title: 'See who completed work from the Work Feed',
+    items: [
+      { text: 'Open Work activity to see completed tasks and other saved updates, with what changed and when.' },
+      { text: 'Use the person picker to review a team member’s activity. Managers can see activity for their direct reports, and super admins can see the active team.' },
+      { text: 'Activity counts start with this build and cover bill, wire, and cost work saved from the feed.' },
+    ]
+  },
+  {
+    version: 'v55.83-AAU',
+    date: '2026-12-01',
+    title: 'Edit categories on split bank transactions',
+    items: [
+      { text: 'Edit each split receipt or payment in Cash Movement or Profitability. Save the category and refresh the report to see the change.' },
+      { text: 'Each bank transaction is counted once. The original split amounts and linked invoices or bills are preserved.' },
+    ]
+  },
+  {
+    version: 'v55.83-AAT',
+    date: '2026-12-01',
+    title: 'Warehouse payroll in NextTrade bill splits',
+    items: [
+      { text: 'Super admins can select Warehouse Staff and other active payroll expense categories when splitting a NextTrade bill.' },
+      { text: 'All eligible expense categories stay visible in each row. Categories assigned to another row are disabled.' },
+      { superAdminOnly: true, text: 'Apply sql/v55-83-ZD-payroll-bills.sql and sql/nextrade-bill-category-splits.sql with this release.' },
     ]
   },
   {
