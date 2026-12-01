@@ -21,6 +21,7 @@ import { presetPick } from '../lib/wire-bill-tree'; // v55.83-XX — "Pay ▸ Fr
 import { BILL_TYPES, BILL_TYPE_LABEL, BILL_DIRECTIONS, BILL_DIRECTION_LABEL } from '../lib/bill-extract'; // ZY + directions
 import BillLinesPanel, { PriceCheckBox } from './BillLinesPanel';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
+import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import WireInboxPanel from './WireInboxPanel'; // v55.83-XC — 📥 Bank confirmations
 import { isPartnerFee, feeLooksLikePartnerBill } from '../lib/partner-fee'; // v55.83-ZP — partner-fee bills in their own column, counted once
 
@@ -363,7 +364,12 @@ export default function WirePackagesPanel(props) {
   function act(payload, okMsg, after) {
     setBusy(true);
     return api(payload).then(function (j) {
-      if (j && j.ok) { if (okMsg) { toast.success(typeof okMsg === 'function' ? okMsg(j) : okMsg); } load(); if (after) { after(j); } else if (payload.id) { open(payload.id); } }
+      if (j && j.ok) {
+        if (payload.action === 'signoff' && j.approved || ['mark_sent', 'attach'].includes(payload.action) && j.bills_paid > 0) {
+          notifyKtcExpensesChanged(null, null, true);
+        }
+        if (okMsg) { toast.success(typeof okMsg === 'function' ? okMsg(j) : okMsg); } load(); if (after) { after(j); } else if (payload.id) { open(payload.id); }
+      }
       else { toast.error((j && j.error) || 'That did not work.'); }
       return j;
     }).finally(function () { setBusy(false); });

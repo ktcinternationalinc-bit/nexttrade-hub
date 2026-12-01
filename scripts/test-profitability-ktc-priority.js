@@ -137,12 +137,19 @@ test('names and equal amounts never match unrelated expense sources', () => {
   assert.equal(ntRows(r)[0].source_treatment, 'nexttrade_source');
 });
 test('missing or ineligible linked KTC coverage stays review, not an automatic NT substitute', () => {
-  for (const raw_bills of [[], [bill({ disputed: true })], [bill({ currency: 'CAD' })]]) {
+  for (const raw_bills of [[], [bill({ currency: 'CAD' })]]) {
     const r = run({ raw_bills });
     assert.equal(totals(r).nexttrade_expenses_cents, null);
     assert.equal(ntRows(r)[0].report_contribution_cents, 0);
     assert.equal(ntRows(r)[0].source_treatment, 'review');
     assert.equal(totals(run({ raw_bills }, { includeKtc: false })).nexttrade_expenses_cents, 10000);
+  }
+  const raw_bills = [bill({ disputed: true })];
+  for (const includeKtc of [true, false]) {
+    const disputed = run({ raw_bills }, { includeKtc });
+    assert.equal(totals(disputed).nexttrade_expenses_cents, 0);
+    assert.equal(ntRows(disputed)[0].status, 'disputed_bill');
+    assert.equal(ntRows(disputed)[0].report_contribution_cents, 0);
   }
 });
 test('exact order-cost evidence protects both sources from a second deduction', () => {

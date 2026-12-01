@@ -71,7 +71,7 @@ export async function loadPartyFunds(db, o) {
   var signedBillIds = Array.from(new Set(pkLines.filter(function (l) { return signedRequests.has(l.package_id); }).map(function (l) { return l.bill_id; })));
   var fingerprintBills = new Map();
   for (var s = 0; s < signedBillIds.length; s += 200) {
-    var result = await (o.approvalDb || db).from('vendor_bills').select(WIRE_FINGERPRINT_BILL_FIELDS).in('id', signedBillIds.slice(s, s + 200));
+    var result = await (o.approvalDb || db).from('vendor_bills').select(WIRE_FINGERPRINT_BILL_FIELDS + ', category, disputed').in('id', signedBillIds.slice(s, s + 200));
     if (result.error) { requestsComplete = false; break; }
     (result.data || []).forEach(function (bill) { fingerprintBills.set(bill.id, bill); });
   }

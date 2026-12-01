@@ -166,7 +166,6 @@ function SalesSelection({ report, userId, active = true, busy = false, stale = f
   }
   const visible = invoices.filter(invoice => (!month || invoice.month === month) && (company === 'all' || invoice.company === company));
   return <section ref={review} tabIndex={-1} className={styles.root} aria-label="Sales selection">
-    <h3>KTC and NextTrade sales</h3>
     <div className={styles.filters}>
       <label>Company<select aria-label="Sales company" value={company} disabled={!!saving} onChange={event => setCompany(event.target.value)}>
         <option value="all">KTC and NextTrade</option><option value="KTC">KTC</option><option value="NextTrade">NextTrade</option>

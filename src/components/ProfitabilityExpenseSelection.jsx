@@ -13,6 +13,14 @@ export function reviewSourceAmounts(row, view, kind = 'expense') {
 }
 
 export function reviewTreatment(row) {
+  if (row.inactive_bill) return 'Inactive bill';
+  if (row.status === 'disputed_bill') return 'Disputed bill';
+  if (row.status === 'rtm_funded_bill') return 'Covered within the linked RTM bill';
+  if (row.sourceType === 'rtm_payment_explanation') {
+    if (row.bill_id && row.reduces_professional_fees !== true) return 'Linked bill leaves Professional Fees in place';
+    if (row.status === 'approved_payment_pending') return 'Linked bill / payment pending';
+    return row.bill_id ? 'Linked bill payment' : 'Wire reconciliation';
+  }
   if (row.included === true) return row.unvalidated_bill ? 'Included provisionally / unvalidated bill' : row.source_treatment === 'ktc_preferred' ? 'Counted / KTC preferred source' : row.source_treatment === 'incremental_nexttrade' ? 'Counted / incremental Nextrade' : 'Counted';
   if (row.report_excluded === true || row.linked_report_excluded === true) return 'User excluded';
   if (row.source_treatment === 'already_ktc') return 'Duplicate source / KTC covered';
@@ -35,6 +43,11 @@ function reviewAmountTotal(values, currency) {
   const subtotal = known.reduce((sum, amount) => sum + amount, 0);
   if (!Number.isSafeInteger(subtotal)) return 'Not available';
   return unknown ? `Not available (${known.length ? `known subtotal ${format(subtotal)}; ` : ''}${unknown} unknown)` : format(subtotal);
+}
+
+function isCoveredFeeRecord(row) {
+  return row.status === 'rtm_funded_bill' || row.sourceType === 'rtm_payment_explanation'
+    && row.reduces_professional_fees === true;
 }
 
 export function ReviewGroupSummary({ rows, view, kind = 'expense', company, currency }) {
@@ -71,7 +84,7 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
   const label = income ? 'Income' : 'Expense';
   const monthLabel = income ? 'Income month' : 'Selection month';
   const selectionRows = report[view]?.[income ? 'incomeSelectionRows' : 'expenseSelectionRows'];
-  const rows = Array.isArray(selectionRows) ? selectionRows : [];
+  const rows = useMemo(() => Array.isArray(selectionRows) ? selectionRows.filter(row => !row.inactive_bill) : [], [selectionRows]);
   const [month, setMonth] = useState('');
   const [grouping, setGrouping] = useState('category');
   const [company, setCompany] = useState('all');
@@ -128,6 +141,10 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
     groups.get(key).rows.push(row);
   });
   function matchesTreatment(row) {
+    if (profitability && treatment === 'fee_review') return row.status === 'fee_review';
+    if (profitability && treatment === 'vendor_cost') return row.vendor_cost === true;
+    if (profitability && treatment === 'covered') return isCoveredFeeRecord(row);
+    if (profitability && treatment === 'excluded' && isCoveredFeeRecord(row)) return false;
     return !profitability || treatment === 'all' || (treatment === 'counted') === (row.included === true);
   }
   const visibleGroups = [...groups.values()].filter(group => group.rows.some(matchesTreatment));
@@ -199,7 +216,7 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
         <option value="category">Category</option><option value="account">Account</option>
       </select></label>
       {profitability && <label>Show<select aria-label="Expense treatment" value={treatment} onChange={event => setTreatment(event.target.value)}>
-        <option value="all">All records</option><option value="counted">Counted in report</option><option value="excluded">Excluded from report</option>
+        <option value="all">All records</option><option value="counted">Counted in report</option><option value="vendor_cost">Vendor and shipment costs</option><option value="covered">Covered by linked RTM bills</option><option value="excluded">Excluded from report</option><option value="fee_review">Professional Fees awaiting bill review</option>
       </select></label>}
     </div>
     {profitability && typeof renderTotal === 'function' && <div className={styles.expenseTotals}>{company !== 'NextTrade' && <div><strong>KTC operating expenses</strong>{renderTotal('KTC', month)}</div>}{company !== 'KTC' && <div><strong>NextTrade expenses</strong>{renderTotal('NextTrade', month)}</div>}</div>}
@@ -210,17 +227,32 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
     {!visibleGroups.length && <p className={styles.empty}>No {noun} review records returned for this scope.</p>}
     {visibleGroups.map(group => {
       const visibleRows = group.rows.filter(matchesTreatment);
+      const professionalFees = profitability && grouping === 'category' && group.category === 'professional_fees';
+      const countedFees = professionalFees ? group.rows.filter(row => row.included === true) : [];
+      const feeTotal = professionalFees ? reviewAmountTotal(countedFees.map(row => reviewSourceAmounts(row, view).counted), group.currency) : null;
       const eligible = group.rows.filter(eligibleRow);
       const count = eligible.filter(selected).length;
       return <ExpenseGroup key={group.key}
-        title={<span>{group.company} / {group.month} / {group.label}<ReviewGroupSummary rows={group.rows} view={view} kind={noun} company={group.company} currency={group.currency} /><small>{group.rows.length} records / {count} of {eligible.length} eligible selected</small></span>}
+        title={<span>{group.company} / {group.month} / {group.label}
+          {professionalFees ? <small>Added to Professional Fees: {feeTotal}</small>
+            : <ReviewGroupSummary rows={group.rows} view={view} kind={noun} company={group.company} currency={group.currency} />}
+          <small>{group.rows.length} records / {count} of {eligible.length} eligible selected</small></span>}
         control={grouping === 'category' && (!profitability || treatment === 'all') && <label className={styles.expenseChoice} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
             <select aria-label={`Include ${income ? 'income ' : ''}category ${group.company === 'NextTrade' ? 'NextTrade ' : ''}${group.category} ${group.month} ${group.currency}`} value={count === eligible.length && count > 0 ? 'include' : count > 0 ? 'mixed' : 'exclude'} disabled={!editable || !eligible.length || !group.category}
               onChange={event => save('category', group.selectionCategory, event.target.value === 'include', group)}>
               <option value="include">Include category</option><option value="exclude">Exclude category</option><option value="mixed" disabled>Mixed</option>
             </select>
           </label>}>
-        {renderRows(visibleRows, itemControl, profitability ? expenseEvidence : undefined)}
+        {professionalFees ? [
+          { title: 'Counted Professional Fees', rows: visibleRows.filter(row => row.included === true) },
+          { title: 'Covered by linked RTM bills', rows: visibleRows.filter(isCoveredFeeRecord), coverageOnly: true },
+          { title: 'Not counted as Professional Fees', rows: visibleRows.filter(row => row.included !== true && !isCoveredFeeRecord(row)) },
+        ].map(({ title, rows: feeRows, coverageOnly }) => {
+          return <ExpenseGroup key={title} title={<span>{title}<small>{feeRows.length} records</small></span>}>
+            {feeRows.length ? renderRows(feeRows, coverageOnly ? undefined : itemControl, expenseEvidence)
+              : <p className={styles.empty}>No records in this group.</p>}
+          </ExpenseGroup>;
+        }) : renderRows(visibleRows, itemControl, profitability ? expenseEvidence : undefined)}
       </ExpenseGroup>;
     })}
   </section>;

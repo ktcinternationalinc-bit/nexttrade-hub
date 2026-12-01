@@ -42,13 +42,19 @@ async function calculations() {
     assert.equal(status.state, 'missing'); assert.equal(status.cost_cents, null); assert.equal(status.known_count, 0);
     assert.match(status.reasons.join(' '), /missing/); assert.deepEqual(status.rates, []);
   });
-  await test('pending and disputed bill evidence stays provisional, not actual', () => {
-    for (const review of ['unreviewed', 'pending', 'disputed']) {
+  await test('pending bill evidence is provisional and disputed bill evidence is excluded', () => {
+    for (const review of ['unreviewed', 'pending']) {
       const invoices = [invoice()], costs = resolve(invoices, setup(), { billReviews: new Map([['supplier', review]]) });
       const status = summarize(invoices, costs)[0].cost_status;
       assert.equal(status.state, 'provisional'); assert.equal(status.provisional_count, 1); assert.equal(status.confirmed_count, 0);
       assert.equal(status.cost_cents, 4000); assert.match(status.reasons.join(' '), /provisional/);
     }
+    const invoices = [invoice()];
+    const disputed = resolve(invoices, setup(), { billReviews: new Map([['supplier', 'disputed']]) });
+    const status = summarize(invoices, disputed)[0].cost_status;
+    assert.equal(status.state, 'missing');
+    assert.equal(status.cost_cents, null);
+    assert.equal(status.confirmed_count, 0);
   });
   await test('validated purchase averages and manual setup remain estimates', () => {
     const invoices = [invoice('one', {}, { release_number: '1002-test' })];

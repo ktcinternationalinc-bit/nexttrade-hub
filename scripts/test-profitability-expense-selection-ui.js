@@ -303,5 +303,23 @@ if (require.main === module) {
   assert(refresh); assert.equal(refresh.props.disabled, false); assert.equal(refreshes, 0); assert.equal(fetches, 0);
   refresh.props.onClick(); assert.equal(refreshes, 1); assert.equal(fetches, 0);
   console.log('PASS focus, totals and loaded reset never auto-fetch; recalculation is explicit');
-  console.log('4 merge-focused Node checks passed. Browser fixture not executed.');
+  const fee = { ...ktc, category: 'professional_fees', id: 'fee', sourceType: 'vendor_bill' };
+  const applied = { ...fee, id: 'applied', sourceType: 'rtm_payment_explanation', included: false,
+    report_contribution_cents: 0, status: 'payment_explanation', wire_id: 'rtm-wire', reduces_professional_fees: true };
+  const covered = { ...fee, id: 'covered', included: false, status: 'rtm_funded_bill',
+    rtm_covered_fee_cents: 44100, report_contribution_cents: 0 };
+  const excluded = { ...fee, id: 'excluded', included: false, status: 'disputed_bill', report_contribution_cents: 0 };
+  const feeGroups = [];
+  const feeTree = component.default({ ...tree.props, view: 'profitability', active: true, onBusyChange: () => {},
+    report: { ...report, profitability: { expenseSelectionRows: [fee, applied, covered, excluded] } },
+    renderRows: feeRows => { feeGroups.push(feeRows); return null; } });
+  const disclosureTitles = nodes(feeTree).filter(node => node.type.name === 'ExpenseGroup').map(node => node.props.title.props.children[0]);
+  assert(disclosureTitles.includes('Counted Professional Fees'));
+  assert(disclosureTitles.includes('Covered by linked RTM bills'));
+  assert(disclosureTitles.includes('Not counted as Professional Fees'));
+  assert.deepEqual(feeGroups, [[fee], [applied, covered], [excluded]]);
+  assert.equal(component.reviewTreatment(applied), 'Linked bill payment');
+  assert.equal(component.reviewTreatment(covered), 'Covered within the linked RTM bill');
+  console.log('PASS Professional Fees separates fees counted on their own, amounts covered within RTM bills and excluded expenses');
+  console.log('5 merge-focused Node checks passed. Browser fixture not executed.');
 }

@@ -693,6 +693,53 @@ test('active invoices are not suppressed by approval draft or Wave draft bookkee
   assert.deepEqual(result.data.map(row => row.id), ['approval-draft', 'wave-draft', 'null-states', 'reviewed']);
 });
 
+test('report reads attached supplier fee evidence and still exposes the original vendor-payment bill', async () => {
+  const h = harness({ realProfitability: true });
+  const active = { id: 'inspection', bill_number: '14481', bill_date: '2026-06-02', bill_type: 'supplier',
+    category: 'vendor_payment', release_number: '1001-1567', total_amount: 2831, record_status: 'active',
+    validation_status: 'pending', currency: 'USD', disputed: false, wave_business_id: h.business, attachment_path: 'private/bill.pdf' };
+  h.state.tables = { vendor_bills: [active, { ...active, id: 'void-inspection', record_status: 'void' }],
+    vendor_bill_lines: [
+      { id: 'charge', bill_id: active.id, line_kind: 'charge', description: 'Cambridge Rewinding & Inspection Fee', amount: 441 },
+      { id: 'other', bill_id: active.id, line_kind: 'item', description: 'Other supplier costs', amount: 2390 },
+    ] };
+  const pending = await h.run();
+  assert.equal(pending.status, 200, pending.body.error);
+  assert.equal(pending.body.report.profitability.rows.find(row => row.id === 'bill-fee:inspection').status, 'fee_review');
+  active.validation_status = 'validated';
+  active.disputed = true;
+  const disputed = await h.run();
+  assert.equal(disputed.status, 200, disputed.body.error);
+  assert.equal(disputed.body.report.profitability.rows.find(row => row.id === 'bill-fee:inspection').status, 'disputed_bill');
+  assert.equal(disputed.body.report.profitability.totals.operating_expenses_cents, 0);
+  active.disputed = false;
+  const validated = await h.run();
+  assert.equal(validated.status, 200, validated.body.error);
+  const profit = validated.body.report.profitability;
+  assert.equal(profit.totals.operating_expenses_cents, 44100);
+  assert.equal(profit.rows.find(row => row.id === 'bill:inspection').source_amount_cents, 239000);
+  assert.equal(profit.rows.find(row => row.id === 'bill-fee:inspection').bill_id, active.id);
+  assert.equal(JSON.stringify(validated.body).includes(active.attachment_path), false);
+  h.state.tables.bank_transactions = [h.fixtureBank('prior-rtm-wire', 'public-bank', {
+    date: '2026-05-28', posted_date: '2026-05-29', direction: 'out', amount_abs: 2831, third_party_payer: 'RTM',
+  })];
+  h.state.periodOverrides.spending = { party_funds: [{ party: 'RTM Capital', transfers: [{
+    id: 'prior-rtm-wire', lifetime_rows: [{ payment_id: 'paid', bill_id: active.id, portion: 2831, bill_total: 2831 }],
+  }] }] };
+  const funded = await h.run();
+  assert.equal(funded.status, 200, funded.body.error);
+  const linkedFee = funded.body.report.profitability.rows.find(row => row.id === 'bill-fee:inspection');
+  assert.equal(linkedFee.status, 'rtm_funded_bill');
+  assert.equal(linkedFee.report_contribution_cents, 0);
+  assert.equal(funded.body.report.cash.totals.bank_payments_cents, 0);
+  assert.equal(funded.body.report.cash.wireGroups.length, 0);
+  h.state.tables.bank_transactions[0].account_id = 'private-bank';
+  const hidden = await h.run();
+  assert.equal(hidden.body.report.profitability.rows.find(row => row.id === 'bill-fee:inspection').report_contribution_cents, 44100);
+  assert.equal(JSON.stringify(hidden.body).includes('prior-rtm-wire'), false);
+  assert.equal(h.writers.length, 0);
+});
+
 test('real loader uses provisional bills and rechecks unchanged or corrected validated amounts without duplication', async () => {
   const h = harness({ realProfitability: true });
   const invoice = (id, extra = {}) => ({ id, invoice_number: id, invoice_date: '2026-06-10',

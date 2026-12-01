@@ -142,7 +142,7 @@ export function assembleProfitability(d) {
   });
 
   // ── bills ──
-  var billById = {}; (d.bills || []).forEach(function (b) { if (b.record_status === 'active') { billById[b.id] = b; } });
+  var billById = {}; (d.bills || []).forEach(function (b) { if (b.record_status === 'active' && b.disputed !== true) { billById[b.id] = b; } });
   var costLines = []; var badUnitLines = 0;
   (d.billLines || []).forEach(function (l) {
     var b = billById[l.bill_id];

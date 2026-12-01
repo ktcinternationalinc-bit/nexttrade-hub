@@ -8,6 +8,7 @@ const CATEGORY_LABELS = {
   shipping_other: 'Other shipping costs', shipping_combined_share: 'Combined shipping allocation',
   nexttrade_sales: 'NextTrade invoice sales',
   nexttrade_product_cost: 'Nextrade product cost',
+  professional_fees: 'Professional Fees',
 };
 export function sourceLabel(value) {
   if (typeof value === 'string' && value.startsWith('income:')) return sourceLabel(value.slice(7));
@@ -115,7 +116,7 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
 }
 
 export function categoryTarget(row, permissions = {}, linkedExpenses = []) {
-  if (!row || row.status === 'restricted' || row.currency !== 'USD' || row.pending || ['pending', 'duplicate', 'conflict'].includes(row.status)) return null;
+  if (!row || row.status === 'restricted' || row.currency !== 'USD' || row.pending || row.inactive_bill || ['pending', 'duplicate', 'conflict'].includes(row.status)) return null;
   if (row.split_category || ['bank_split_remainder', 'wire_remainder', 'wire_fee', 'wire_refund_explanation'].includes(row.sourceType)) return null;
   if (row.linked_nexttrade_bill) {
     const linked = linkedExpenses.filter(source => source.company === 'NextTrade' && source.bill_id === row.bill_id

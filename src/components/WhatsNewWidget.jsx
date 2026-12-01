@@ -33,6 +33,17 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABD',
+    date: '2026-12-01',
+    title: 'Reconcile RTM fees with validated bills',
+    items: [
+      { text: 'RTM funding stays in Professional Fees until a validated bill is linked through two signatures or a posted payment. The linked amount reduces the fee and the bill follows its own category.' },
+      { text: 'Expand Professional Fees to see the amounts counted, covered within linked RTM bills, or excluded. Open the associated bill or wire from its row.' },
+      { text: 'Saving an expense category reloads the report. Vendor and shipment costs remain visible, and disputed costs stay out until the dispute is resolved.' },
+      { text: 'Sales starts collapsed with readable company and month filters. Expand Source details to see related orders on an expense row.' },
+    ],
+  },
+  {
     version: 'v55.83-ABC',
     date: '2026-12-01',
     title: 'Choose how to pay Nextrade expense bills',

@@ -500,16 +500,20 @@ test('history-hidden supplier evidence stays redacted while margin-restricted co
   assert.equal(totals(restricted).nexttrade_product_cost_cents, null);
   assert.equal(costRows(restricted).length, 0);
 });
-test('pending and disputed product bills are provisional, never confirmed allocations', () => {
+test('pending product bills are provisional and disputed product bills are excluded', () => {
   const invoices = [invoice()];
-  for (const status of ['unreviewed', 'disputed']) {
-    const costs = resolve(invoices, setup(), [], { billReviews: new Map([['supplier', status]]) });
-    const result = run(invoices, costs);
-    assert.equal(costRows(result)[0].bill_review_status, status);
-    assert.equal(costRows(result)[0].confirmed_cents, null);
-    assert.equal(costRows(result)[0].unreviewed_bill_cents, 4000);
-    assert.equal(totals(result).unreviewed_bill_cost_cents, 4000);
-  }
+  const pending = resolve(invoices, setup(), [], { billReviews: new Map([['supplier', 'unreviewed']]) });
+  const provisional = run(invoices, pending);
+  assert.equal(costRows(provisional)[0].bill_review_status, 'unreviewed');
+  assert.equal(costRows(provisional)[0].confirmed_cents, null);
+  assert.equal(totals(provisional).unreviewed_bill_cost_cents, 4000);
+  const disputed = resolve(invoices, setup(), [], { billReviews: new Map([['supplier', 'disputed']]) });
+  assert.equal(disputed[0].cost_cents, null);
+  assert.deepEqual(disputed[0].allocations, []);
+  const stale = run(invoices, pending, {}, { raw_bills: [{ id: 'supplier', disputed: true }] });
+  assert.equal(costRows(stale)[0].bill_review_status, 'disputed');
+  assert.equal(costRows(stale)[0].cents, null);
+  assert.equal(totals(stale).unreviewed_bill_cost_cents, 0);
 });
 test('null typed costs cannot invent zero and a conflicting invoice revision cannot reuse old COGS', () => {
   const data = setup(); data.bills = []; data.billLines = [];

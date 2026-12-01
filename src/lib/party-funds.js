@@ -154,7 +154,8 @@ export function partyFundsBreakdown(o) {
         line_split: spl.line_split, lines: spl.lines, line_split_why: spl.why || null,
         vendor: b.vendor_name || '(bill)', bill_number: b.bill_number || null, bill_total: b.total_amount != null ? r2(b.total_amount) : null, release_number: b.release_number || null,
         // facts ABOUT the bill only. Where and when the report recognizes this cost is NOT decided here — the report must resolve it.
-        source_bill: { category: b.category || 'uncategorized', bill_date: day(b.bill_date) || null, recognition: 'unverified' } });
+        source_bill: { category: b.category || 'uncategorized', bill_date: day(b.bill_date) || null, recognition: 'unverified',
+          record_status: b.record_status || null, validation_status: b.validation_status || null, disputed: b.disputed === true } });
     });
     // v55.83-XO — bills paid FROM A STARTING BALANCE (the payment names the balance, not a bank line): one row each
     (o.pays || []).forEach(function (p) {
@@ -201,6 +202,8 @@ export function partyFundsBreakdown(o) {
         if (line.is_open === false || line.payment_id) { return; }
         t.approved_bill_rows.push({ id: line.id, bill_id: line.bill_id, portion: line.amount,
           bill_number: line.bill.bill_number, vendor: line.bill.vendor_name, bill_total: line.bill.total_amount,
+          source_bill: { category: line.bill.category || null, record_status: line.bill.record_status || null,
+            validation_status: line.bill.validation_status || null, disputed: line.bill.disputed === true },
           request_id: w.id, request_label: w.label, approved_at: w.approved_at });
       });
       var held = r2(w.fee_amount); (w.lines || []).forEach(function (l) { if (l.is_open !== false) { held = r2(held + (Number(l.amount) || 0)); } });

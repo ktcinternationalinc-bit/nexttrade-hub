@@ -172,7 +172,11 @@ export default function BillsTab(props) {
       body: JSON.stringify(Object.assign({ user_id: userProfile && userProfile.id, work_feed: props.workFeed }, payload)) })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer properly (HTTP ' + r.status + ') — try again.' }; }); }) // v55.83-RO
       .then(function (j) {
-        if (j.ok && ['save_bill', 'save_bill_lines', 'save_validation_progress', 'validate_bill', 'reopen_validation', 'dispute_bill', 'resolve_dispute', 'void_bill', 'delete_bill', 'pay_bills_from_bank', 'void_payment'].includes(payload.action)) notifyKtcExpensesChanged(payload.bill_date);
+        if (j.ok && ['save_bill', 'validate_bill', 'reopen_validation', 'attach_bill_file', 'dispute_bill', 'resolve_dispute'].includes(payload.action)) {
+          notifyKtcExpensesChanged(payload.bill_date, payload.id || payload.bill?.id);
+        } else if (j.ok && ['save_bill_lines', 'save_validation_progress', 'void_bill', 'delete_bill', 'pay_bills_from_bank', 'void_payment'].includes(payload.action)) {
+          notifyKtcExpensesChanged(payload.bill_date);
+        }
         return j;
       })
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });

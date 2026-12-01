@@ -136,9 +136,26 @@ export async function POST(request) {
     stats.expense_categories = await fetchAllPagesStrict((start, end) => db.from('expense_categories')
       .select('key,label,kind').order('key').range(start, end));
     stats.raw_bills = await fetchAllPagesStrict((start, end) => payrollFilteredDb(db, payroll).from('vendor_bills')
-      .select('id,bill_number,vendor_name,bill_date,currency,total_amount,category,record_status,validation_status,disputed,release_number,shipment_direction,bill_type,paid_via')
+      .select('id,bill_number,vendor_name,bill_date,currency,total_amount,category,record_status,validation_status,disputed,release_number,shipment_direction,bill_type,paid_via,attachment_path')
       .or('wave_business_id.is.null,wave_business_id.eq.' + US_WAVE_BUSINESS_ID)
       .gte('bill_date', options.from).lte('bill_date', options.to).order('id').range(start, end));
+    const reportBillIds = new Set(stats.raw_bills.map(bill => bill.id));
+    const periodBankIds = new Set(transactions.map(transaction => transaction.id));
+    const linkedWireIds = [...new Set((stats.spending?.party_funds || []).filter(funds => /^rtm(?: capital)?$/i.test(funds.party))
+      .flatMap(funds => (funds.transfers || []).filter(transfer => transfer.id && !periodBankIds.has(transfer.id)
+        && [...(transfer.lifetime_rows || transfer.as_of_rows || []), ...(transfer.approved_bill_rows || [])]
+          .some(allocation => reportBillIds.has(allocation.bill_id))).map(transfer => transfer.id)))];
+    stats.rtm_funding_bank = [];
+    for (let index = 0; index < linkedWireIds.length; index += 200) {
+      const { data, error } = await db.from('bank_transactions').select('id,date,posted_date,account_id,amount_abs,iso_currency,direction,pending,review_status')
+        .eq('wave_business_id', US_WAVE_BUSINESS_ID).in('id', linkedWireIds.slice(index, index + 200));
+      if (error) throw new Error('Bank evidence for linked RTM funding could not be read.');
+      stats.rtm_funding_bank.push(...dropPrivate(data || [], privateAccounts).filter(bank => {
+        const account = byAccount.get(bank.account_id);
+        const date = bank.posted_date || bank.date;
+        return account && account.type !== 'credit' && account.subtype !== 'credit card' && date && (!window.floor || date >= window.floor);
+      }));
+    }
     const nexttradeLinks = await fetchAllPagesStrict((start, end) => db.from('company_bill_links').select('id,bill_id')
       .eq('company_id', 'NEXTRADE_BOOKS').eq('status', 'active').order('id').range(start, end));
     stats.nexttrade_bill_ids = nexttradeLinks.map(row => row.bill_id);

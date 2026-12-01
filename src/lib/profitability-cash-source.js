@@ -16,8 +16,9 @@ const weightUnit = unit => ['lb', 'kg', 't'].includes(unit);
 // product, release, or quantity. This output is management evidence, not a posting.
 export function buildNexttradeProductCosts(invoices, input, typedCosts = [], options = {}) {
   const records = [], syntheticInvoices = [], items = [], lineUnits = [];
+  const costBills = list(input.bills).filter(bill => !bill.disputed && options.billReviews?.get(bill.id) !== 'disputed');
   const scopedNames = [...list(input.groupNames)], scopedUnits = [...list(input.nameUnits)];
-  const knownReleases = new Set(list(input.bills).flatMap(bill => splitReleases(bill.release_number).map(release => release.raw)));
+  const knownReleases = new Set(costBills.flatMap(bill => splitReleases(bill.release_number).map(release => release.raw)));
   const activeGroups = new Map(list(input.groups).filter(g => g.active !== false).map(g => [g.id, nameKey(g.display_name) || g.id]));
   // Match assembleProfitability's oldest-group identity without merging rate rows.
   const canonicalGroupIds = new Map(), canonicalByName = new Map();
@@ -113,7 +114,7 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
       lineUnits.push({ invoice_item_id: identity, unit });
     });
   }
-  const assembled = assembleProfitability({ ...input, groupNames: scopedNames, nameUnits: scopedUnits, invoices: syntheticInvoices, items,
+  const assembled = assembleProfitability({ ...input, bills: costBills, groupNames: scopedNames, nameUnits: scopedUnits, invoices: syntheticInvoices, items,
     lineUnits, lineCosts: [], lineReleasePounds: [], terms: [], customerTerms: [], warehouseRows: [], warehouseOn: false });
   const byIdentity = new Map();
   assembled.cells.forEach(c => { if (!byIdentity.has(c.invoice_id)) byIdentity.set(c.invoice_id, []); byIdentity.get(c.invoice_id).push(c); });
@@ -261,8 +262,9 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
     .eq('currency', 'USD')
     .or('wave_business_id.is.null,wave_business_id.eq.' + US_WAVE_BUSINESS_ID).order('id'));
   const billReviews = new Map(eligible.map(bill => [bill.id, bill.disputed ? 'disputed' : bill.validation_status]));
+  const costBills = loaded.input.bills.filter(bill => billReviews.has(bill.id) && billReviews.get(bill.id) !== 'disputed');
   const report = projectForWindow(assembleProfitability({ ...loaded.input,
-    bills: loaded.input.bills.filter(bill => billReviews.has(bill.id)) }), floor);
+    bills: costBills }), floor);
   const estimates = assembleProfitability({ ...loaded.input, bills: [], billLines: [] });
   const estimateByCell = new Map(estimates.cells.map(c => [JSON.stringify([c.invoice_id, c.line_id, c.release]), c]));
   const releaseCells = new Map();
@@ -270,7 +272,7 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
   report.cells.forEach(c => {
     c.cost_review = {};
     c.cost_evidence = {};
-    c.bonded_bills = c.origin === 'HOUSTON' ? loaded.input.bills.filter(b => billReviews.has(b.id) && b.bill_type === 'bonded_brokerage'
+    c.bonded_bills = c.origin === 'HOUSTON' ? costBills.filter(b => b.bill_type === 'bonded_brokerage'
       && b.shipment_direction !== 'operational' && String(b.release_number || '').replace(/[^a-z0-9]/gi, '') === c.release)
       .map(b => ({ bill_id: b.id, bill_number: b.bill_number, vendor: b.vendor_name, bill_date: b.bill_date, amount: Number(b.total_amount) })) : [];
     for (const category of ['base_cost', 'commission', 'inbound_allowance', 'brokerage', 'bonded', 'trucking_cost', 'freight_cost', 'shipping_other', 'shipping_combined_share']) {
@@ -287,11 +289,17 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
         : (c.outbound_bills || []).filter(b => b.type === (component === 'trucking_cost' ? 'trucking' : 'shipping'));
       const ids = [...new Set(sources.map(b => b.bill_id).filter(Boolean))];
       if (!ids.length) continue;
-      c.cost_review[component] = { bill_ids: ids, status: ids.some(id => billReviews.get(id) === 'disputed') ? 'disputed' : ids.every(id => billReviews.get(id) === 'validated') ? 'validated' : 'unreviewed',
+      c.cost_review[component] = { bill_ids: ids, status: ids.every(id => billReviews.get(id) === 'validated') ? 'validated' : 'unreviewed',
         estimate_before_bill: baseline?.[component] ?? null };
     }
   });
+  const expenseBillIds = new Set(loaded.input.bills.filter(bill => billReviews.has(bill.id) && bill.record_status === 'active'
+    && bill.bill_date >= (floor && floor > from ? floor : from) && bill.bill_date <= to).map(bill => bill.id));
+  const expenseBillLines = list(loaded.input.billLines).filter(line => expenseBillIds.has(line.bill_id))
+    .map(({ id, bill_id, line_kind, description, amount }) => ({ id, bill_id, line_kind, description, amount }));
   const result = { ...report, can_see_margin: true, reviewed_costs_only: false, cost_review_available: true, window_floor: floor,
+    expense_bill_lines: expenseBillLines,
+    disputed_bill_ids: eligible.filter(bill => bill.disputed).map(bill => bill.id),
     estimate_cells: estimates.cells,
     sales_cells: sales.cells.map(({ invoice_id, line_id, release, goods_revenue, transport_revenue }) =>
       ({ invoice_id, line_id, release, goods_revenue, transport_revenue })),
@@ -299,7 +307,7 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
   if (includeNexttradeSales) {
     const typedCosts = await fetchAllRows(() => db.from('product_costs')
       .select('id,product_key,product_label,cost_per_unit,effective_from,currency').order('effective_from'));
-    nexttradeContexts.set(result, { input: { ...loaded.input, bills: loaded.input.bills.filter(b => billReviews.has(b.id)) },
+    nexttradeContexts.set(result, { input: { ...loaded.input, bills: costBills },
       typedCosts, ktcCells: sales.cells, reportSelections, billReviews });
   }
   return result;

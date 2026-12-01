@@ -129,5 +129,6 @@
 .expenseGroupHeader > span { flex: 1; min-width: 140px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .expenseChoice { display: inline-flex; align-items: flex-start; gap: 8px; font-size: 13px; margin: 0 0 6px; }
 .table .expenseChoice { display: flex; }
-.root .expenseChoice select { min-height: 32px; max-width: 180px; padding: 4px 6px; border: 1px solid var(--pcf-line); border-radius: 4px; background: #fff; color: var(--pcf-ink); font: inherit; color-scheme: light; }
+.root .expenseChoice select { min-height: 32px; max-width: 180px; padding: 4px 6px; border: 1px solid var(--pcf-line) !important; border-radius: 4px; background: #fff !important; color: var(--pcf-ink) !important; font: inherit; color-scheme: light; }
+.root .expenseChoice select:disabled { color: var(--pcf-muted) !important; background: #f1f4f4 !important; opacity: 1; }
 .root .expenseChoice input { width: 16px; height: 16px; flex: 0 0 16px; margin-top: 2px; accent-color: #126a71; color-scheme: light; }

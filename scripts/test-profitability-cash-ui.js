@@ -185,11 +185,17 @@ function verifyMergedReviewInterface() {
   const render = props => renderToStaticMarkup(React.createElement(ui.SourceRows, {
     onOpen() {}, canBill: true, canInvoice: true, editPermissions: {}, context: 'profitability', ...props,
   }));
-  const html = render({ rows: [ktc], expenseEvidence: row => ui.linkedExpenseEvidence(row, [ktc, nt]) });
+  const html = render({ rows: [ktc], selectionControl: () => null, expenseEvidence: row => ui.linkedExpenseEvidence(row, [ktc, nt]) });
   for (const text of ['Original source amount', 'Counted in expenses', 'Counted / KTC preferred source',
     'NextTrade / Rent', '$0.00 counted / Duplicate source / KTC covered', 'Open bill evidence: bill-1']) assert(html.includes(text), text);
   assert(!html.includes('KTC copy of a NextTrade expense'));
   assert(!html.includes('The report uses the underlying NextTrade expense'));
+  const funded = render({ rows: [{ ...ktc, category: 'professional_fees', status: 'rtm_funded_bill',
+    included: false, cents: 44100, source_amount_cents: 44100, report_contribution_cents: 0,
+    rtm_covered_fee_cents: 44100, bill_total_cents: 283100, signed_cents: -44100 }], expenseEvidence: () => [] });
+  assert(funded.includes('Additional expense'));
+  assert(funded.includes('$441.00 within the $2,831.00 bill'));
+  assert(funded.includes('Covered within the linked RTM bill'));
   const unknown = render({ rows: [{ ...ktc, cents: null, source_amount_cents: null, report_contribution_cents: null, signed_cents: null }], expenseEvidence: () => [] });
   assert(unknown.includes('Not available')); assert(!unknown.includes('$0.00'));
   const income = render({ context: 'cash', reviewKind: 'income', selectionControl: () => null,
@@ -353,7 +359,7 @@ function report(options) {
       await startRefresh(button);
       await refreshed;
       await loaded();
-      assert.equal(requests.length, manualRefreshes, 'Every report request needs an explicit Refresh click');
+      assert.equal(requests.length, manualRefreshes, 'Only a report action or successful category save reloads the report');
     };
     const withoutFetch = async (label, action) => {
       const before = requests.length;
@@ -772,10 +778,13 @@ function report(options) {
       if (index === 0) assert.equal(body.expected_category, 'rent');
       if (index === 1) assert.deepEqual(body.payload, { ids: ['bank1'], classification: 'utilities', expected_category: 'rent', single_pick: true, report_pick: true });
       if (index === 2) { assert.equal(body.expected_category, 'rent'); assert.equal(body.learn, false); assert.deepEqual(body.ids, ['nt1']); }
+      const recalculated = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
+      manualRefreshes++;
       holdCategory = null; releaseCategory();
       await editor.waitFor({ state: 'detached' }); await loaded();
-      await page.getByText(/Source records changed. Displayed amounts/).waitFor();
-      assert.equal(requests.length, reportsBeforeSave, 'Category saves must not refresh the report');
+      await recalculated;
+      await page.getByText(/Source records changed. Displayed amounts/).waitFor({ state: 'detached' });
+      assert.equal(requests.length, reportsBeforeSave + 1, 'Category saves refresh the report exactly once');
     }
     for (const [index, failure] of [[0, 'conflict'], [1, 'unconfirmed'], [2, 'unconfirmed']]) {
       categoryMode = failure;
@@ -802,8 +811,12 @@ function report(options) {
     await sourceDrill.getByRole('button', { name: 'Set KTC category mapping' }).click();
     const mappingEditor = page.getByRole('dialog', { name: 'Set KTC category mapping' });
     await mappingEditor.getByLabel('Source category').selectOption('utilities');
+    const mappingReload = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
+    manualRefreshes++;
     await mappingEditor.getByRole('button', { name: 'Save KTC mapping' }).click();
     await mappingEditor.waitFor({ state: 'detached' });
+    await mappingReload;
+    await loaded();
     assert.deepEqual(categoryRequests.at(-1), { action: 'save_mapping', company: 'nextrade', category_key: 'internet', ktc_category: 'utilities', user_id: 'fixture-user' });
     drillFixture.cash.splitGroups = [
       { id: 'split-deposit', valid: true, rows: [row('receipt-split', 'uncategorized', 1069079, { sourceType: 'bank_split', bank_id: 'split-deposit', bank_split_category: null })] },
@@ -822,15 +835,19 @@ function report(options) {
       await summary.click();
       await group.getByRole('button', { name: 'Edit category', exact: true }).click();
       await editor.getByLabel('Source category', { exact: true }).selectOption(category);
+      const splitReload = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
+      manualRefreshes++;
       await editor.getByRole('button', { name: 'Save category', exact: true }).click();
       await editor.waitFor({ state: 'detached' });
+      await splitReload;
+      await loaded();
       assert.equal(categoryRequests.at(-1).action, 'set_split_category');
       assert.deepEqual(categoryRequests.at(-1).payload, { split_id: splitId, bank_id: bankId, category, expected_category: expected });
     }
     console.log('PASS browser regressions: in-flight invalidation, partial profits, linked bills, category stale/conflict/unconfirmed saves and duplicate-submit guard');
     await testExpenseControls();
     assert.deepEqual(errors, []);
-    assert.equal(requests.length, manualRefreshes, 'Only explicit Refresh clicks issue report requests');
+    assert.equal(requests.length, manualRefreshes, 'Only a report action or successful category save reloads the report');
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, screenshots: fs.readdirSync(output).filter(name => name.endsWith('.png')), requests: requests.length, tests: ['AccountingTab bill target, labels, Back restoration and existing origin compatibility', 'desktop/mobile 1440/390/320 layout', 'no page overflow or overlapping totals', 'authenticated POST', 'per-view inclusion preferences', 'NextTrade sales independent of expense toggle', 'grouping does not refetch', 'CSV download and injection escaping', '503 stale preservation', '401 erases report and disables export', 'read-only BillPeek fallback and Escape', 'bill workflow callback receives exact target without modal', 'bill callback requires existing bill permissions', 'wire refunds', 'engine category rows substitute bank parents', 'valid/invalid split explanations', 'cash CSV explicitly separates explanation rows', 'expense-change manual reload', 'in-flight invalidation survives older response', 'inactive cleanup and resume', 'no automatic polling or focus refresh', '300 internal coverage keys suppressed', 'eight elimination toggle combinations', 'known partial monthly/full-period product and shipping profits', 'cost bill links independent of invoice permissions', 'category duplicate-submit and in-flight dismissal guards', 'category expected bill category and no-rule-learning payloads', 'category stale/conflict/unconfirmed saves require refresh', 'no browser page errors'] }, null, 2));
     console.log('PASS: browser interaction suite. Screenshots and CSV: ' + output);
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }

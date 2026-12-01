@@ -62,7 +62,7 @@ test('profit category choices span accounts; later item restores one row without
   assert.equal(r.monthly[0].profitability.operating_expenses_cents, 5000);
 });
 test('reviewable exclusions remove unknown blockers and preserve original reasons; include cannot validate', () => {
-  for (const extra of [{ disputed: true }, { total_amount: null }, { category: 'unmapped' }]) {
+  for (const extra of [{ total_amount: null }, { category: 'unmapped' }]) {
     const stats = { raw_bills: [bill('a', extra)] };
     const base = report(stats), r = report(stats, [doc('profitability', {}, { 'bill:a': choice(false) })]);
     assert.equal(expense(base), null);
@@ -71,6 +71,11 @@ test('reviewable exclusions remove unknown blockers and preserve original reason
     assert.equal(rows(r)[0].report_selected, false);
     assert.equal(rows(report(stats, [doc('profitability', {}, { 'bill:a': choice(true) })]))[0].included, false);
   }
+  const disputed = { raw_bills: [bill('a', { disputed: true })] };
+  const forcedIn = report(disputed, [doc('profitability', {}, { 'bill:a': choice(true) })]);
+  assert.equal(expense(forcedIn), 0);
+  assert.equal(rows(forcedIn)[0].status, 'disputed_bill');
+  assert.equal(rows(forcedIn)[0].selection_eligible, false);
 });
 
 test('pending validation is included provisionally unless the user excludes it', () => {
@@ -233,7 +238,8 @@ test('linked order-cost bills and RTM allocations never become second profitabil
       raw_bills: company === 'KTC' ? [bill('freight-bill')] : [],
       nexttrade_expense_sources: company === 'NextTrade' ? [{ id: 'nt-cost', source_transaction_id: 'nt-cost', bill_id: 'freight-bill',
         date: '2026-11-01', posted_date: '2026-11-01', cents: 10000, included_cents: 10000, category: 'rent', currency: 'USD', direction: 'out' }] : [],
-      spending: { party_funds: [{ party: 'RTM', transfers: [{ id: 'wire', lifetime_rows: [{ id: 'allocation', bill_id: 'freight-bill', bill_number: 'F-1', portion: 100, bill_total: 100, source_bill: { category: 'freight' } }], lifetime_fee_rows: [], lifetime_refund_rows: [] }] }] } };
+      spending: { party_funds: [{ party: 'RTM', transfers: [{ id: 'wire', lifetime_rows: [{ id: 'allocation', bill_id: 'freight-bill', bill_number: 'F-1', portion: 100, bill_total: 100,
+        source_bill: { category: 'freight', record_status: 'active', validation_status: 'validated' } }], lifetime_fee_rows: [], lifetime_refund_rows: [] }] }] } };
     const source = input(stats);
     source.profitability.cells = [{ invoice_id: 'inv', line_id: 'goods', invoice: 'AMERICA TEST', customer: 'Test customer', release: '1001-TEST',
       invoice_date: '2026-11-01', goods_revenue: 500, transport_revenue: 20, base_cost: 100, commission: 0, inbound_allowance: 0,
