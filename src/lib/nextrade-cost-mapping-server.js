@@ -132,6 +132,13 @@ export async function listNextradeCostMappings(db, body, floor = null) {
   const products = nextradeProductEvidence(enriched.invoices.filter((invoice, index) => enriched.results[index].applied), { from, to });
   const rows = await loadNextradeCostMappings(db, { productCodes: [...new Set(products.map(p => p.product_code))] });
   const groups = await pages(() => db.from('pl_product_groups').select('id,display_name').eq('active', true).order('id'));
+  const aliases = await pages(() => db.from('pl_group_names').select('group_id,raw_name').eq('active', true).order('id'));
+  for (const group of groups) {
+    const names = [...new Set(aliases.filter(row => row.group_id === group.id && row.raw_name).map(row => row.raw_name))]
+      .sort((a, b) => a.length - b.length || a.localeCompare(b));
+    group.display_label = groups.filter(other => other.display_name === group.display_name).length > 1
+      ? `${group.display_name} - ${names[0] || group.id.slice(0, 8)}` : group.display_name;
+  }
   const mappings = new Map(rows.map(r => [JSON.stringify([r.product_code, r.unit]), r]));
   return { from, to, groups, products: products.map(p => ({ ...p, mapping: mappings.get(JSON.stringify([p.product_code, p.unit])) || null })),
     evidence_scope: { selected_invoice_count: invoices.filter(i => i.included === true).length,

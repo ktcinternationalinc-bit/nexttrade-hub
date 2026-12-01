@@ -142,7 +142,7 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
               disabled={!editable || !unitKnown || !revisionKnown || !product.product_code}
               onChange={event => setDrafts(previous => ({ ...previous, [key]: event.target.value }))}>
               <option value="">Unmapped</option>{saved && !available && <option value={saved} disabled>Unavailable cost group</option>}
-              {groups.map(group => <option key={group.id} value={group.id}>{group.display_name}</option>)}
+              {groups.map(group => <option key={group.id} value={group.id}>{group.display_label || group.display_name}</option>)}
             </select></td><td><span className={!saved || !unitKnown ? styles.missing : styles.status}>{busy === key ? 'Saving...' : status}</span></td>
             <td><button type="button" className={styles.iconButton} title={`Save ${product.product_code} (${product.unit || 'unknown unit'}) mapping`}
               aria-label={`Save ${product.product_code} (${product.unit || 'unknown unit'}) mapping`}

@@ -110,6 +110,15 @@ async function helperTests() {
     const empty = fakeDb(); assert.deepEqual(await server.loadNextradeCostMappings(empty, { productCodes: [] }), []);
     assert.equal(empty.calls.length, 0);
   });
+  await test('same-name cost groups show existing product aliases instead of indistinguishable options', async () => {
+    const db = fakeDb({ pl_product_groups: [
+      { id: group, display_name: 'Grade A Seconds', active: true },
+      { id: otherGroup, display_name: 'Grade A Seconds', active: true }],
+      pl_group_names: [{ group_id: group, raw_name: 'AF2C', active: true },
+        { group_id: otherGroup, raw_name: 'Different product', active: true }] });
+    const result = await server.listNextradeCostMappings(db, scope);
+    assert.deepEqual(result.groups.map(g => g.display_label), ['Grade A Seconds - AF2C', 'Grade A Seconds - Different product']);
+  });
   await test('list uses nonempty originals, omits services, preserves unknown units and refuses stale enrichment', async () => {
     const inv = invoice({ line_items: [{ description: 'Ledger-only journal', quantity: null, amount: 40 }] });
     const observed = evidence(inv, [
