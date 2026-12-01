@@ -146,6 +146,7 @@ const cTotals = { bank_receipts_cents: 22500000, bank_payments_cents: 17800000, 
 const row = (id, category, cents, extra = {}) => ({ id, sourceId: id, sourceType: 'vendor_bill', date: '2026-11-18', month: '2026-11', currency: 'USD', company: 'KTC', category, label: 'Reviewed warehouse services', cents: Math.abs(cents), signed_cents: cents, included: true, status: 'reviewed_bill', who: 'Gulf Coast Warehouse', ref: 'B-2641', bill_id: id, ...extra });
 function report(options) {
   const profit = { ...pTotals, known_operating_result_cents: options.include_ktc ? 5375000 : 6615000, operating_expenses_cents: options.include_ktc ? null : 0, nexttrade_expenses_cents: options.include_nexttrade ? 90000 : 0, nexttrade_sales_cents: options.include_nexttrade_sales ? 150000 : 0 };
+  profit.total_sales_cents = profit.revenue_cents + profit.nexttrade_sales_cents;
   const cash = { ...cTotals, management_net_cents: options.include_ktc ? 4700000 : 0 };
   const accounts = [
     { accountId: 'operating-usd', accountName: 'Operating checking - 4821', currency: 'USD', accountType: 'depository', active: true, count: 86, status: 'NOT_VERIFIED', firstDate: '2026-11-01', lastDate: '2026-11-28', matches: { linked: 72, unlinked: 14 }, duplicateCount: 2, conflictCount: 0 },
@@ -347,6 +348,17 @@ function report(options) {
       console.log(label + ': layout passed (' + geometry.width + 'px)');
     };
     await checkLayout('Desktop');
+    const totalSales = page.getByRole('button', { name: 'Total sales breakdown', exact: true });
+    assert.match(await totalSales.innerText(), /\$248,500.00/);
+    assert.match(await totalSales.innerText(), /Included Nextrade sales: \$0.00/);
+    const nameGroups = await page.evaluate(() => {
+      const rows = [{ ref: 'NT-100', release: '1001-267', currency: 'USD', sourceType: 'nexttrade_invoice_line', who: 'Eastern Materials' },
+        { ref: 'NT-100', release: '1001-267', currency: 'USD', sourceType: 'nexttrade_invoice_line', who: 'Eastern Materials' }];
+      return ['invoice', 'shipment'].map(grouping => modules.component.groupSourceRows(rows, grouping));
+    });
+    assert.equal(nameGroups[0][0].label, 'NT-100 / Eastern Materials');
+    assert.equal(nameGroups[1][0].label, '1001-267 / Eastern Materials');
+    assert.equal(nameGroups[0][0].rows.length, 2);
     await page.locator('.metrics > div').filter({ hasText: 'Goods sales' }).getByText('$220,000.00', { exact: true }).waitFor();
     await page.locator('.metrics > div').filter({ hasText: 'Shipping charged' }).getByText('$28,500.00', { exact: true }).waitFor();
     assert.equal(await page.getByRole('columnheader', { name: 'Goods sales', exact: true }).count(), 1);
@@ -373,6 +385,14 @@ function report(options) {
     assert.equal(requests.at(-1).options.include_nexttrade, false);
     assert.equal(requests.at(-1).options.include_nexttrade_sales, true);
     await page.locator('.metrics').getByText('$1,500.00', { exact: true }).waitFor();
+    assert.match(await totalSales.innerText(), /\$250,000.00/);
+    assert.match(await totalSales.innerText(), /Included Nextrade sales: \$1,500.00/);
+    await withoutFetch('Total sales breakdown', async () => {
+      await totalSales.click();
+      const detail = page.getByRole('region', { name: 'Selected total breakdown', exact: true });
+      await detail.getByRole('button', { name: '+ NextTrade sales', exact: true }).waitFor();
+      await detail.getByRole('button', { name: 'Close breakdown', exact: true }).click();
+    });
     await withoutFetch('NextTrade expense option', async () => { await page.getByLabel('Include NextTrade expenses', { exact: true }).check(); await waitNoReport(); });
     await refreshReport();
     assert.equal(requests.at(-1).options.include_ktc, false);

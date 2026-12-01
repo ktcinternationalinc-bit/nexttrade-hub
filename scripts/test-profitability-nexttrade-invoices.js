@@ -5,8 +5,9 @@ const path = require('node:path');
 
 async function main() {
   const selections = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(path.join(__dirname, '../src/lib/profitability-report-selections.js'), 'utf8')).toString('base64');
+  const funds = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(path.join(__dirname, '../src/lib/party-funds.js'), 'utf8')).toString('base64');
   const load = name => import('data:text/javascript;base64,' + Buffer.from(fs.readFileSync(path.join(__dirname, '../src/lib/', name), 'utf8')
-    .replace("'./profitability-report-selections'", JSON.stringify(selections))).toString('base64'));
+    .replace("'./profitability-report-selections'", JSON.stringify(selections)).replace("'./party-funds'", JSON.stringify(funds))).toString('base64'));
   const { buildProfitabilityCashFlow: build } = await load('profitability-cash-flow.js');
   const { metricDrilldown, categoryTarget } = await load('profitability-cash-drilldown.js');
   const invoice = (extra = {}) => ({ id: 'nt-invoice-1', source_key: 'wave:invoice:1', company_id: 'NEXTRADE_BOOKS',
@@ -35,6 +36,11 @@ async function main() {
     const detail = metricDrilldown(report, 'profitability', 'nexttrade_sales_cents');
     assert.equal(totals(report).nexttrade_sales_cents, 10000);
     assert.equal(totals(report).known_nexttrade_sales_cents, 10000);
+    assert.equal(totals(report).total_sales_cents, 60000);
+    assert.equal(totals(report).known_total_sales_cents, 60000);
+    const salesDetail = metricDrilldown(report, 'profitability', 'total_sales_cents');
+    assert.deepEqual(salesDetail.components.map(c => c.key), ['goods_revenue_cents', 'transport_revenue_cents', 'nexttrade_sales_cents']);
+    assert.equal(salesDetail.components.reduce((n, c) => n + c.value, 0), 60000);
     assert.equal(totals(report).operating_result_cents, 50000);
     assert.equal(totals(report).known_operating_result_cents, 50000);
     assert.deepEqual(detail.rows.map(row => [row.description, row.contribution_cents]), [['Blue fabric', 6000], ['Delivery', 4000]]);
@@ -65,6 +71,7 @@ async function main() {
       const report = run([invoice(), invoice({ id: 'off', source_key: 'off', included: false })], { includeKtc, includeNexttrade, includeNexttradeSales });
       const expected = includeNexttradeSales ? 10000 : 0;
       assert.equal(totals(report).nexttrade_sales_cents, expected);
+      assert.equal(totals(report).total_sales_cents, 50000 + expected);
       assert.equal(totals(report).operating_result_cents, 40000 + expected);
       for (const field of ['revenue_cents', 'goods_revenue_cents', 'transport_revenue_cents', 'shipment_cost_cents', 'shipment_profit_cents']) {
         assert.equal(totals(report)[field], totals(base)[field], field);
@@ -103,6 +110,8 @@ async function main() {
       { line_items: [{ description: 'Missing amount', amount: null }] }, { total: Infinity }]) {
       const report = run([invoice(), invoice({ ...bad, id: 'bad', source_key: 'bad' })]);
       assert.equal(totals(report).nexttrade_sales_cents, null);
+      assert.equal(totals(report).total_sales_cents, null);
+      assert.equal(totals(report).known_total_sales_cents, 60000);
       assert.equal(totals(report).known_nexttrade_sales_cents, 10000);
       assert.equal(totals(report).operating_result_cents, null);
       const detail = metricDrilldown(report, 'profitability', 'nexttrade_sales_cents');
@@ -147,6 +156,18 @@ async function main() {
     assert.equal(totals(before).nexttrade_sales_cents, 0);
     const data = input([invoice()]); const snapshot = structuredClone(data);
     build(data, options); assert.deepEqual(data, snapshot);
+  });
+  test('total sales includes billed shipping once, uses invoice months and preserves profit', () => {
+    const data = input([invoice(), invoice({ id: 'july', source_key: 'july', invoice_date: '2026-07-01' })]);
+    Object.assign(data.profitability.cells[0], { transport_revenue: 50, transport_profit: 20, trucking_cost: 30, profit: 420 });
+    const report = build(data, options);
+    assert.equal(totals(report).total_sales_cents, 75000);
+    assert.equal(totals(report).operating_result_cents, 62000);
+    assert.deepEqual(report.monthly.map(m => m.profitability.total_sales_cents), [0, 65000, 10000]);
+    for (const month of ['2026-05', '2026-06', '2026-07']) {
+      const detail = metricDrilldown(report, 'profitability', 'total_sales_cents', month);
+      assert.equal(detail.components.reduce((n, c) => n + c.value, 0), detail.value);
+    }
   });
   console.log('\n' + count + ' NextTrade invoice engine/drilldown tests passed. Synthetic coverage only.');
 }

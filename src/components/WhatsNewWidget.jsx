@@ -33,6 +33,17 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAS',
+    date: '2026-11-30',
+    title: 'Clear total sales and expense breakdowns',
+    items: [
+      { text: 'Total sales includes KTC goods, customer shipping charges and selected Nextrade invoice sales. The included Nextrade portion appears directly below the total.' },
+      { text: 'Invoice and release breakdowns show customer names. KTC and Nextrade expenses have separate category groups and saved monthly group or individual choices.' },
+      { text: 'Bills already represented in order costs are not added again as operating expenses. RTM breakdowns explain the bills paid without adding the payment a second time.' },
+      { text: 'Unallocated RTM money is provisional Professional Fees in the original wire month. Later bill allocations revise that fee on Refresh report. Neither company\'s source books are changed.' },
+    ]
+  },
+  {
     version: 'v55.83-AAR',
     date: '2026-11-30',
     title: 'Choose KTC expenses by month, category and account',

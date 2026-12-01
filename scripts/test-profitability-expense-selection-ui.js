@@ -10,7 +10,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   const initial = { company_id: 'KTC', basis: 'profitability', month: '2026-11', currency: 'USD', revision: 2,
     decisions: { categories: { rent: { included: false, revision: 1 } }, items: { 'expense-a': { included: true, revision: 2 } } } };
   documents.set(selectionScopeKey(initial), initial);
-  let canManage = true, failure = '', hold = null;
+  let canManage = true, failure = '', hold = null, includeNtFixture = false;
   const saves = [];
   const fixture = options => {
     const data = report(options);
@@ -21,6 +21,8 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
       row('expense-cad', 'rent', -5000, { currency: 'CAD', account_id: 'cad', account_label: 'Canadian checking' }),
       row('expense-ineligible', 'shipment_cost', -40000, { selection_eligible: false, reason: 'Shipment overlap allocation is not verified', included: false }),
     ];
+    if (includeNtFixture) expenses.push(row('nt-a', 'rent', -5000, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: null, source_transaction_id: 'nt-a' }),
+      row('nt-b', 'rent', -6000, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: null, source_transaction_id: 'nt-b' }));
     for (const basis of ['profitability', 'cash']) {
       data[basis].expenseSelectionRows = expenses.map(expense => ({ ...expense, source_included: expense.included, management_expense_cents: expense.credit_card ? 0 : expense.cents,
         ...reportSelectionMetadata(expense, basis, [...documents.values()], expense.selection_eligible !== false && !(basis === 'cash' && expense.credit_card)) }));
@@ -56,7 +58,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
     documents.set(key, next);
     await route.fulfill({ json: { ok: true, row: next } });
   });
-  const review = page.getByRole('region', { name: 'KTC expense review', exact: true });
+  const review = page.getByRole('region', { name: 'Expense review', exact: true });
   const item = id => review.getByRole('checkbox', { name: `Include expense ${id}`, exact: true });
   const category = (month = '2026-11', currency = 'USD') => review.getByRole('checkbox', { name: `Include category rent ${month} ${currency}`, exact: true });
   const openGroups = async () => {
@@ -182,5 +184,24 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert(await item('expense-a').isDisabled(), 'Server permission is required even for a local super-admin profile');
   assert.equal(await review.getByRole('checkbox', { name: /^Include expense/ }).count(), 4, 'Read-only users still see every visible record');
   assert.equal(await item('expense-a').isChecked(), fixture({ include_ktc: true }).profitability.expenseSelectionRows[0].report_selected);
-  console.log('PASS expense selection UI: monthly/category/item CAS, overrides, reinclude, basis/currency isolation, manual refresh, source links, read-only, stale failures, desktop/mobile');
+  canManage = true; includeNtFixture = true;
+  await reloadReport(); await chooseMonth('2026-11');
+  const ntCategory = review.getByRole('checkbox', { name: 'Include category NextTrade rent 2026-11 USD', exact: true });
+  const ktcBefore = await item('expense-a').isChecked();
+  await save(ntCategory);
+  assert.equal(saves.at(-1).key, 'nexttrade:rent');
+  assert(!await item('nt-a').isChecked() && !await item('nt-b').isChecked());
+  assert.equal(await item('expense-a').isChecked(), ktcBefore);
+  await save(item('nt-a'));
+  assert.equal(saves.at(-1).key, 'nexttrade:nt-a');
+  assert(await item('nt-a').isChecked() && !await item('nt-b').isChecked());
+  await refreshReport(); await chooseMonth('2026-11');
+  assert(await item('nt-a').isChecked() && !await item('nt-b').isChecked(), 'Nextrade choices persist');
+  await withoutFetch('Company filter', async () => {
+    await review.getByLabel('Expense company').selectOption('NextTrade');
+    await openGroups();
+    assert.equal(await item('expense-a').count(), 0);
+    assert.equal(await item('nt-a').count(), 1);
+  });
+  console.log('PASS expense selection UI: KTC/Nextrade category/item isolation, persistence, company filter, monthly CAS, reinclude, basis/currency isolation, manual refresh, source links, read-only, stale failures, desktop/mobile');
 };

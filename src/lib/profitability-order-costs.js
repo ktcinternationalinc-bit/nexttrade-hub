@@ -20,7 +20,8 @@ export function orderCostGroups(rows) {
     const shippingCents = shipping.length ? completeSum(shipping, 'cents') : null;
     const costCents = costRows.length ? completeSum(costRows, 'cents') : null;
     const profitKnown = group.rows.every(row => row.profit_component_known !== false);
-    return { ...group, costRows, goodsCents, shippingCents, costCents, knownCostCents: sum(costRows, 'cents'),
+    const customer = [...new Set(group.rows.map(row => row.who?.trim()).filter(Boolean))].join(', ') || 'Customer unavailable';
+    return { ...group, customer, costRows, goodsCents, shippingCents, costCents, knownCostCents: sum(costRows, 'cents'),
       profitCents: profitKnown && [goodsCents, shippingCents, costCents].every(number) ? goodsCents + shippingCents - costCents : null };
   });
 }

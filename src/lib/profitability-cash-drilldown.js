@@ -12,6 +12,7 @@ export function sourceLabel(value) {
   return CATEGORY_LABELS[value] || String(value ?? '').replace(/[_-]/g, ' ').replace(/^./, letter => letter.toUpperCase());
 }
 export const METRIC_COMPONENTS = {
+  total_sales_cents: [['goods_revenue_cents', 1], ['transport_revenue_cents', 1], ['nexttrade_sales_cents', 1]],
   shipment_profit_cents: [['goods_revenue_cents', 1], ['transport_revenue_cents', 1], ['shipment_cost_cents', -1]],
   product_net_revenue_cents: [['goods_revenue_cents', 1], ['cnf_shipping_cost_cents', -1]],
   operating_result_cents: [['shipment_profit_cents', 1], ['operating_expenses_cents', -1], ['nexttrade_expenses_cents', -1], ['nexttrade_sales_cents', 1]],
@@ -45,11 +46,11 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
       if (metric === 'goods_profit_cents') return row.sourceType === 'invoice_line' && row.profit_component === 'goods';
       if (metric === 'transport_profit_cents') return row.sourceType === 'invoice_line' && row.profit_component === 'transport';
       if (['shipment_cost_cents', 'estimated_cost_cents'].includes(metric)) return row.sourceType === 'invoice_line' && !revenue(row);
-      if (metric === 'operating_expenses_cents') return ['vendor_bill', 'bank_expense'].includes(row.sourceType);
+      if (metric === 'operating_expenses_cents') return ['vendor_bill', 'bank_expense', 'rtm_fee_expense'].includes(row.sourceType);
       if (metric === 'nexttrade_expenses_cents') return row.sourceType === 'nexttrade_expense';
     }
     if (metric === 'card_activity_cents') return true;
-    if (['ktc_management_expenses_cents', 'ktc_expense_excluded_cents'].includes(metric)) return true;
+    if (['ktc_management_expenses_cents', 'ktc_expense_excluded_cents'].includes(metric)) return row.company === 'KTC';
     if (metric === 'bank_receipts_cents') return row.company === 'KTC' && row.signed_cents > 0;
     if (metric === 'bank_payments_cents') return row.company === 'KTC' && row.signed_cents < 0;
     if (metric === 'nexttrade_receipts_cents') return row.sourceType === 'nexttrade_receipt';

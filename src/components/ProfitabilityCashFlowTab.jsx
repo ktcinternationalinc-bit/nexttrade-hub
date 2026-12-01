@@ -18,6 +18,7 @@ const VIEWS = [['profitability', 'Profitability'], ['cash', 'Cash Movement']];
 const DEFAULT_OPTIONS = { include_ktc: true, include_nexttrade: false, include_nexttrade_sales: false };
 const GROUPS = ['category', 'shipment', 'invoice', 'counterparty', 'account', 'wire'];
 const PROFIT_METRICS = [
+  ['total_sales_cents', 'Total sales'],
   ['goods_revenue_cents', 'Goods sales'], ['transport_revenue_cents', 'Shipping charged'],
   ['cnf_shipping_cost_cents', 'Included CNF shipping'], ['product_net_revenue_cents', 'Products after CNF shipping'],
   ['goods_profit_cents', 'Product profit'], ['transport_profit_cents', 'Transport profit'],
@@ -67,7 +68,13 @@ export function groupSourceRows(rows, grouping) {
     if (!grouped.has(groupKey)) grouped.set(groupKey, { key: groupKey, label, currency, rows: [] });
     grouped.get(groupKey).rows.push(row);
   });
-  return [...grouped.values()];
+  return [...grouped.values()].map(group => {
+    if (!['invoice', 'shipment'].includes(grouping)) return group;
+    const invoices = group.rows.filter(row => ['invoice_line', 'nexttrade_invoice_line'].includes(row.sourceType));
+    if (!invoices.length) return group;
+    const customers = [...new Set(invoices.map(row => row.who?.trim()).filter(Boolean))];
+    return { ...group, label: `${group.label} / ${customers.join(', ') || 'Customer unavailable'}` };
+  });
 }
 
 export function displaySourceGroups(section, view, grouping) {
@@ -81,7 +88,7 @@ export function displaySourceGroups(section, view, grouping) {
 
 function MetricValue({ totals, metric, currency }) {
   const known = totals?.[`known_${metric}`];
-  return <><span>{formatCents(totals?.[metric], currency)}</span>{totals?.[metric] == null && typeof known === 'number' && <small>Known subtotal: {formatCents(known, currency)}</small>}{metric === 'shipment_cost_cents' && typeof totals?.confirmed_cost_cents === 'number' && <small>Confirmed: {formatCents(totals.confirmed_cost_cents, currency)}</small>}</>;
+  return <><span>{formatCents(totals?.[metric], currency)}</span>{totals?.[metric] == null && typeof known === 'number' && <small>Known subtotal: {formatCents(known, currency)}</small>}{metric === 'total_sales_cents' && <small>Included Nextrade sales: {formatCents(totals?.nexttrade_sales_cents, currency)}</small>}{metric === 'shipment_cost_cents' && typeof totals?.confirmed_cost_cents === 'number' && <small>Confirmed: {formatCents(totals.confirmed_cost_cents, currency)}</small>}</>;
 }
 
 function Disclosure({ title, children }) {
@@ -95,9 +102,10 @@ function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, on
     <thead><tr><th scope="col">Date / owner</th><th scope="col">Source / invoice line</th><th scope="col">Reporting category / counterparty</th><th scope="col">Treatment</th><th scope="col">{context === 'unknown' ? 'Source amount' : rows.some(row => Object.hasOwn(row, 'contribution_cents')) ? 'Contribution to total' : 'Amount'}</th><th scope="col">Signed source amount</th></tr></thead>
     <tbody>{rows.map((row, index) => <tr key={`${row.id || row.sourceId || 'row'}-${index}`}>
       <td>{selectionControl?.(row)}{row.date || 'Not supplied'}<small>{row.company || 'Owner not supplied'}</small></td>
-      <td><strong>{row.ref || row.label || row.sourceId || 'Source record'}</strong>{['invoice_line', 'nexttrade_invoice_line'].includes(row.sourceType) && <p className={styles.lineDescription}>{row.description || row.product || 'Invoice-line description not supplied'}</p>}<small>{sourceLabel(row.category)} / {sourceLabel(row.sourceType)}</small>
+      <td><strong>{row.ref || row.label || row.sourceId || 'Source record'}</strong>{['invoice_line', 'nexttrade_invoice_line'].includes(row.sourceType) && <><small>{row.who || 'Customer unavailable'}</small><p className={styles.lineDescription}>{row.description || row.product || 'Invoice-line description not supplied'}</p></>}<small>{sourceLabel(row.category)} / {sourceLabel(row.sourceType)}</small>
         {row.source_file && <small>Export: {row.source_file}</small>}
         {row.release && <small>Release / order: {row.release}</small>}{row.line_id && <small>Line: {row.line_id}</small>}
+        {!!row.order_cost_references?.length && <small>Order costs: {[...new Set(row.order_cost_references.map(ref => [ref.invoice, ref.release, ref.customer || 'Customer unavailable'].filter(Boolean).join(' / ')))].join('; ')}</small>}
         {row.currency === 'USD' && row.status !== 'restricted' && <div className={styles.sourceLinks}>
           {row.invoice_id && canInvoice && <button type="button" className={styles.sourceButton} title="Open invoice" onClick={() => onOpen(row)}><FileText size={14} />Invoice</button>}
           {canBill && [...new Set([row.bill_id, ...list(row.bill_ids)].filter(Boolean))].map((billId, billIndex, bills) => <button key={billId} type="button" className={styles.sourceButton} title={`Open bill evidence: ${billId}`} onClick={() => onOpen({ ...row, invoice_id: null, bill_id: billId, ref: row.invoice_id ? row.bill_number || '' : row.ref })}><FileText size={14} />{bills.length > 1 ? `Bill ${billIndex + 1}` : 'Bill'}</button>)}
@@ -108,7 +116,7 @@ function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, on
         {categoryTarget(row, editPermissions) && <button type="button" disabled={disabled} className={styles.sourceButton} title="Edit original source category" onClick={() => onEditCategory(row)}><Pencil size={14} />Edit category</button>}
         {row.split_category && <small>Split category is maintained in NextTrade books.</small>}
       </td>
-      <td>{context === 'unknown' ? 'Incomplete evidence; outside known subtotal' : context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}<small>{words(row.status)}</small><small>{row.reason}</small></td>
+      <td>{context === 'unknown' ? 'Incomplete evidence; outside known subtotal' : context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}{row.included === false && ['vendor_bill', 'bank_expense', 'nexttrade_expense'].includes(row.sourceType) && <small>Added to operating expenses here: {formatCents(0, row.currency)}</small>}<small>{words(row.status)}</small><small>{row.reason}</small></td>
       <td className={styles.numeric}>{formatCents(context !== 'unknown' && Object.hasOwn(row, 'contribution_cents') ? row.contribution_cents : row.cents, row.currency)}<small>{row.currency || 'Currency not supplied'}</small>{typeof row.estimate_before_bill_cents === 'number' && <small>Before bill: {formatCents(row.estimate_before_bill_cents, row.currency)}<br />Difference: {formatCents(row.bill_variance_cents, row.currency)}</small>}</td>
       <td className={styles.numeric}>{formatCents(row.signed_cents, row.currency)}</td>
     </tr>)}</tbody>
@@ -451,7 +459,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         {view === 'cash' && <>
           <section className={styles.band} aria-label="Wire allocations"><h3>Wire explanations</h3><p className={styles.meta}>Allocations explain the bank payment; they are not additional cash outflows.</p>
             {list(report.cash.wireGroups).map(wire => <details className={styles.details} key={wire.id}><summary>{wire.party || 'Wire'} / {wire.date}<span>{formatCents(wire.sent_cents, wire.currency)}</span></summary>
-              <dl className={styles.wireTotals}><div><dt>Allocated</dt><dd>{formatCents(wire.allocated_cents, wire.currency)}</dd></div><div><dt>Confirmed fee</dt><dd>{formatCents(wire.fee_cents, wire.currency)}</dd></div>{wire.refunded_cents !== undefined && <div><dt>Returned funding</dt><dd>{formatCents(wire.refunded_cents, wire.currency)}</dd></div>}<div><dt>Uncategorized RTM amount</dt><dd>{formatCents(wire.uncategorized_cents, wire.currency)}</dd></div></dl>
+              <dl className={styles.wireTotals}><div><dt>Allocated</dt><dd>{formatCents(wire.allocated_cents, wire.currency)}</dd></div><div><dt>Explicit fee</dt><dd>{formatCents(wire.fee_cents, wire.currency)}</dd></div>{wire.refunded_cents !== undefined && <div><dt>Returned funding</dt><dd>{formatCents(wire.refunded_cents, wire.currency)}</dd></div>}<div><dt>{wire.provisional_fee_cents !== undefined ? 'Provisional RTM professional fees' : 'Uncategorized funding'}</dt><dd>{formatCents(wire.provisional_fee_cents !== undefined ? wire.provisional_fee_cents : wire.uncategorized_cents, wire.currency)}</dd></div></dl>
               <SourceRows rows={list(wire.rows)} {...sourceProps} context="wire" />
             </details>)}
             {!list(report.cash.wireGroups).length && <p className={styles.empty}>No wire explanations returned.</p>}

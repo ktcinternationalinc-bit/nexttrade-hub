@@ -37,12 +37,13 @@ const sum = (rows, field) => rows.reduce((total, row) => total + (row[field] ?? 
 
 async function main() {
   await test('all cost components and order profit reconcile without mutating source rows', () => {
-    const r = report([cell()]);
+    const r = report([cell({ customer: 'Eastern Materials' })]);
     const before = structuredClone(r.profitability.rows);
     const groups = orderCostGroups(r.profitability.rows);
     assert.equal(groups.length, 1);
     const g = groups[0];
     assert.equal(g.ref, 'ORDER-1101');
+    assert.equal(g.customer, 'Eastern Materials');
     assert.equal(g.release, '1001-267');
     assert.equal(g.currency, 'USD');
     assert.equal(g.goodsCents, 2000000);
@@ -61,6 +62,7 @@ async function main() {
       cell({ invoice_id: 'order-2', line_id: 'line-6' })];
     const groups = orderCostGroups(report(cells).profitability.rows);
     assert.equal(groups.length, 4);
+    assert(groups.every(g => g.customer === 'Customer unavailable'));
     assert.equal(new Set(groups.map(g => g.key)).size, 4);
     assert.equal(groups.find(g => g.release == null).goodsCents, 4000000);
     assert.equal(groups.filter(g => g.release === '1001-267').length, 2);

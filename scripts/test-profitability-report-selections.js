@@ -37,7 +37,10 @@ test('scope, newest document, malformed decisions and prototype keys are isolate
   for (const malformed of [choice(false, 2), choice('false'), choice(false, -1)]) assert.equal(resolveReportSelection([doc('cash', { rent: malformed })], scope).included, true);
   const inherited = Object.create({ rent: choice(false) });
   assert.equal(resolveReportSelection([doc('cash', inherited)], scope).included, true);
-  assert.equal(reportSelectionMetadata({ ...scope, company: 'NextTrade', selection_eligible: true }, 'cash', [old]).selection_eligible, false);
+  const nt = reportSelectionMetadata({ ...scope, company: 'NextTrade', selection_eligible: true }, 'cash', [old]);
+  assert.equal(nt.selection_eligible, true);
+  assert.equal(nt.report_selected, true, 'KTC category decisions cannot exclude Nextrade');
+  assert.equal(nt.selection_category_key, 'nexttrade:rent');
 });
 test('canonical expense kinds recognize travel, marketing, meals and labels, not shipment costs', () => {
   const categories = ['travel', 'marketing', 'meals'].map(key => ({ key, label: key.toUpperCase(), kind: key === 'marketing' ? 'other_expense' : 'expense' }));
@@ -174,5 +177,139 @@ test('choices cannot alter bank facts, input objects or KTC-off management total
   assert.equal(r.cash.totals.bank_net_cents, -15000);
   assert.ok(rows(r, 'cash').filter(r => ['bank:transfer', 'bank:pending'].includes(r.id)).every(r => !r.selection_eligible));
   assertDrill(r, 'cash', 'ktc_expense_excluded_cents');
+});
+test('Nextrade category and individual choices stay separate from KTC, months and basis', () => {
+  const nt = (id, cents, extra = {}) => ({ id, source_transaction_id: id, date: '2026-11-04', posted_date: '2026-11-04',
+    cents, included_cents: cents, category: 'rent', currency: 'USD', direction: 'out', ...extra });
+  const stats = { raw_bank_transactions: [bank('ktc', -100)], nexttrade_expense_sources: [nt('a', 10000), nt('b', 5000), nt('dec', 2000, { date: '2026-12-01', posted_date: '2026-12-01' })] };
+  const base = report(stats, [], { includeNexttrade: true });
+  for (const basis of ['profitability', 'cash']) {
+    const id = rows(base, basis).find(r => r.sourceId === 'b').selection_item_key;
+    const prefs = [doc(basis, { 'nexttrade:rent': choice(false) }, { [id]: choice(true, 2) }, { revision: 2 })];
+    const r = report(stats, prefs, { includeNexttrade: true });
+    const metric = basis === 'cash' ? 'nexttrade_payments_cents' : 'nexttrade_expenses_cents';
+    assert.equal(r[basis].totals[metric], 7000);
+    assert.equal(r.monthly[0][basis][metric], 5000);
+    assert.equal(r.monthly[1][basis][metric], 2000);
+    assert.equal(expense(r), 10000, 'KTC expense category remains included');
+    assert.deepEqual(actual(r), actual(base), 'Bank facts unchanged');
+    assert.equal(rows(r, basis).find(r => r.sourceId === 'a').included, false);
+    assert.equal(rows(r, basis).find(r => r.sourceId === 'b').included, true);
+    const other = basis === 'cash' ? 'profitability' : 'cash';
+    assert.equal(r[other].totals[other === 'cash' ? 'nexttrade_payments_cents' : 'nexttrade_expenses_cents'], 17000);
+    assertDrill(r, basis, metric);
+  }
+  const excluded = report(stats, [doc('profitability', { rent: choice(false) })], { includeNexttrade: true });
+  assert.equal(expense(excluded), 0);
+  assert.equal(excluded.profitability.totals.nexttrade_expenses_cents, 17000);
+  const source = input(stats), before = structuredClone(source);
+  build(source, { from: '2026-11-01', to: '2026-12-31', includeNexttrade: true, reportSelections: [doc('cash', { 'nexttrade:rent': choice(false) })] });
+  assert.deepEqual(source, before);
+});
+test('linked order-cost bills and RTM allocations never become second profitability expenses', () => {
+  for (const company of ['KTC', 'NextTrade']) {
+    const stats = { raw_bank_transactions: [bank('wire', -120, { classification: 'professional_fees', third_party_payer: 'RTM' })],
+      raw_bills: company === 'KTC' ? [bill('freight-bill')] : [],
+      nexttrade_expense_sources: company === 'NextTrade' ? [{ id: 'nt-cost', source_transaction_id: 'nt-cost', bill_id: 'freight-bill',
+        date: '2026-11-01', posted_date: '2026-11-01', cents: 10000, included_cents: 10000, category: 'rent', currency: 'USD', direction: 'out' }] : [],
+      spending: { party_funds: [{ party: 'RTM', transfers: [{ id: 'wire', lifetime_rows: [{ id: 'allocation', bill_id: 'freight-bill', bill_number: 'F-1', portion: 100, bill_total: 100, source_bill: { category: 'freight' } }], lifetime_fee_rows: [], lifetime_refund_rows: [] }] }] } };
+    const source = input(stats);
+    source.profitability.cells = [{ invoice_id: 'inv', line_id: 'goods', invoice: 'AMERICA TEST', customer: 'Test customer', release: '1001-TEST',
+      invoice_date: '2026-11-01', goods_revenue: 500, transport_revenue: 20, base_cost: 100, commission: 0, inbound_allowance: 0,
+      brokerage: 0, bonded: 0, trucking_cost: 0, freight_cost: 100, goods_profit: 400, transport_profit: -80, profit: 320,
+      cost_evidence: { freight_cost: { allocation_kind: 'release_share', bills: [{ bill_id: 'freight-bill' }] } } }];
+    const result = build(source, { from: '2026-11-01', to: '2026-11-30', includeNexttrade: true });
+    assert.equal(result.profitability.totals.shipment_cost_cents, 20000);
+    assert.equal(result.profitability.totals.operating_expenses_cents, 2000, 'Only remaining RTM funding is provisional fee');
+    assert.equal(result.profitability.totals.nexttrade_expenses_cents, 0);
+    assert.equal(result.profitability.totals.operating_result_cents, 30000);
+    const linked = rows(result).find(r => ['vendor_bill', 'nexttrade_expense'].includes(r.sourceType));
+    assert.match(linked.reason, /Already included in order costs/);
+    assert.equal(linked.selection_eligible, false);
+    assert.equal(linked.order_cost_references[0].customer, 'Test customer');
+    const explanations = rows(result).filter(r => r.sourceType === 'rtm_payment_explanation');
+    assert.match(explanations.find(r => r.bill_id).reason, /\$0 added here/);
+    assert.equal(explanations.find(r => r.bill_id).category, 'professional_fees');
+    assert.equal(explanations.find(r => r.bill_id).original_category, 'freight');
+    assert.equal(rows(result).find(r => r.sourceType === 'rtm_fee_expense').cents, 2000);
+    assert(explanations.every(r => !r.included && !r.selection_eligible));
+    assert.equal(result.cash.totals.bank_payments_cents, 12000, 'RTM wire still leaves bank once');
+    assertDrill(result, 'cash', 'bank_payments_cents');
+  }
+});
+test('later RTM allocations replace provisional fees in the original month, not another expense', () => {
+  const transfer = { id: 'wire', lifetime_rows: [], lifetime_fee_rows: [], lifetime_refund_rows: [] };
+  const stats = { raw_bank_transactions: [bank('wire', -10000, { classification: 'professional_fees' })],
+    spending: { party_funds: [{ party: 'RTM', transfers: [transfer] }] } };
+  const before = report(stats);
+  assert.equal(before.monthly[0].profitability.operating_expenses_cents, 1000000);
+  assert.equal(before.monthly[1].profitability.operating_expenses_cents, 0);
+  transfer.lifetime_rows.push({ id: 'allocation', bill_id: 'dec-bill', portion: 8000, bill_total: 8000, allocation_date: '2026-12-05', source_bill: { category: 'rent' } });
+  stats.raw_bills = [bill('dec-bill', { total_amount: 8000, bill_date: '2026-12-01' })];
+  const after = report(stats);
+  assert.equal(after.monthly[0].profitability.operating_expenses_cents, 200000);
+  assert.equal(after.monthly[1].profitability.operating_expenses_cents, 800000);
+  assert.equal(after.profitability.totals.operating_expenses_cents, 1000000);
+  assert.equal(after.cash.totals.bank_payments_cents, 1000000);
+  assert.equal(after.cash.totals.management_net_cents, -1000000);
+  assert.equal(after.cash.wireGroups[0].provisional_fee_cents, 200000);
+  assertDrill(after, 'profitability', 'operating_expenses_cents');
+  assertDrill(after, 'cash', 'bank_payments_cents');
+  const excluded = report(stats, [doc('profitability', { professional_fees: choice(false) })]);
+  assert.equal(excluded.profitability.totals.operating_expenses_cents, 800000);
+  const conflict = report({ ...stats, bill_payment_links: [{ bill_id: 'other', bank_transaction_id: 'wire', amount: 9000 }] });
+  assert.equal(conflict.profitability.totals.operating_expenses_cents, null, 'Conflicting allocations cannot silently add a duplicate fee');
+});
+test('missing RTM allocation data is unknown, while an explicitly empty breakdown is a provisional fee', () => {
+  const stats = { raw_bank_transactions: [bank('wire', -100, { classification: 'professional_fees', third_party_payer: 'RTM' })], spending: { party_funds: null } };
+  const missing = report(stats);
+  assert.equal(expense(missing), null);
+  assert.equal(missing.cash.totals.bank_payments_cents, 10000);
+  assert.equal(rows(missing).find(r => r.sourceType === 'rtm_fee_expense').status, 'allocation_review');
+  for (const identity of [{ third_party_payer: 'RTM Capital' }, { name: 'Online Transfer to CHK 9909' }, { name: 'Online Transfer to CHK 0225' }]) {
+    assert.equal(expense(report({ ...stats, raw_bank_transactions: [bank('wire', -100, identity)] })), null);
+  }
+  assert.equal(expense(report(stats, [], { includeKtc: false })), 0);
+  stats.spending.party_funds = [{ party: 'RTM', transfers: [{ id: 'wire' }] }];
+  assert.equal(expense(report(stats)), null);
+  stats.spending.party_funds[0].transfers[0].lifetime_rows = [];
+  assert.equal(expense(report(stats)), 10000);
+  for (const extra of [{ pending: true }, { iso_currency: 'CAD' }, { is_credit_card: true }, { review_status: 'duplicate' }]) {
+    assert.equal(expense(report({ ...stats, raw_bank_transactions: [bank('wire', -100, { third_party_payer: 'RTM', ...extra })] })), 0);
+  }
+});
+
+test('explicit confirmed cost allocations suppress the same bills and retain remaining estimates once', () => {
+  const source = input({ raw_bills: [bill('first', { total_amount: 60 }), bill('second', { total_amount: 40 })] });
+  source.profitability.cells = [{ invoice_id: 'inv', line_id: 'goods', invoice: 'AMERICA TEST', customer: 'Test customer',
+    invoice_date: '2026-11-01', goods_revenue: 500, transport_revenue: 0, base_cost: 150, commission: 0,
+    inbound_allowance: 0, brokerage: 0, bonded: 0, trucking_cost: 0, freight_cost: 0,
+    goods_profit: 350, transport_profit: 0, profit: 350,
+    cost_coverage: { base_cost: { currency: 'USD', estimate_cents: 15000, allocations: [
+      { id: 'a', bill_id: 'first', actual_cents: 6000, covered_estimate_cents: 6000, confirmed: true },
+      { id: 'b', bill_id: 'second', actual_cents: 4000, covered_estimate_cents: 4000, confirmed: true },
+      { id: 'a', bill_id: 'first', actual_cents: 6000, covered_estimate_cents: 6000, confirmed: true },
+    ] } } }];
+  const r = build(source, { from: '2026-11-01', to: '2026-11-30' });
+  assert.equal(r.profitability.totals.shipment_cost_cents, 15000);
+  assert.equal(expense(r), 0);
+  for (const b of rows(r).filter(r => r.sourceType === 'vendor_bill')) {
+    assert.match(b.reason, /Already included in order costs/);
+    assert.equal(b.included, false);
+  }
+});
+
+test('KTC cash expense breakdowns never include Nextrade amounts or exclusions', () => {
+  const stats = { raw_bank_transactions: [bank('ktc', -100)], nexttrade_expense_sources: [{ id: 'nt', source_transaction_id: 'nt',
+    date: '2026-11-10', posted_date: '2026-11-10', cents: 6000, included_cents: 6000, category: 'rent', currency: 'USD', direction: 'out' }] };
+  for (const prefs of [[], [doc('cash', { rent: choice(false), 'nexttrade:rent': choice(false) })]]) {
+    const r = report(stats, prefs, { includeNexttrade: true });
+    for (const metric of ['ktc_management_expenses_cents', 'ktc_expense_excluded_cents']) {
+      const detail = metricDrilldown(r, 'cash', metric);
+      assert.equal(detail.matches, true);
+      assert(detail.rows.every(r => r.company === 'KTC'));
+      assert(detail.excluded.every(r => r.company === 'KTC'));
+    }
+  }
 });
 console.log(`\n${passed} report-selection engine/helper/drilldown tests passed. Synthetic coverage only.`);

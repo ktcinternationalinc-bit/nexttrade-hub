@@ -5,8 +5,9 @@ const path = require('node:path');
 
 async function main() {
   const selections = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(path.join(__dirname, '../src/lib/profitability-report-selections.js'), 'utf8')).toString('base64');
+  const funds = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(path.join(__dirname, '../src/lib/party-funds.js'), 'utf8')).toString('base64');
   const source = fs.readFileSync(path.join(__dirname, '../src/lib/profitability-cash-flow.js'), 'utf8')
-    .replace("'./profitability-report-selections'", JSON.stringify(selections));
+    .replace("'./profitability-report-selections'", JSON.stringify(selections)).replace("'./party-funds'", JSON.stringify(funds));
   const { buildProfitabilityCashFlow: build } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   let count = 0;
   const test = (name, run) => { run(); count++; console.log('PASS ' + name); };

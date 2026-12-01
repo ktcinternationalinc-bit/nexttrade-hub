@@ -34,10 +34,18 @@ export function resolveReportSelection(documents, scope) {
 }
 
 export function reportSelectionMetadata(row, basis, documents, eligible = row.selection_eligible === true) {
-  const scope = { basis, month: row.month, currency: row.currency, id: row.id, category: row.category };
-  const allowed = row.company === 'KTC' && eligible && !!row.id && !!selectionScopeKey(scope);
+  const keys = reportSelectionKeys(row);
+  const scope = { basis, month: row.month, currency: row.currency, ...keys };
+  const allowed = ['KTC', 'NextTrade'].includes(row.company) && eligible && !!row.id && !!selectionScopeKey(scope);
   const selected = allowed ? resolveReportSelection(documents, scope) : { included: true, choice: 'default', revision: 0, document_revision: 0 };
   return { selection_eligible: allowed, report_selected: selected.included, selection_basis: basis,
+    selection_item_key: keys.id, selection_category_key: keys.category,
     selection_choice: selected.choice, selection_revision: selected.revision, selection_document_revision: selected.document_revision,
     report_excluded: allowed && !selected.included };
+}
+
+// Nextrade overlay choices share the report document, never KTC's category keys.
+export function reportSelectionKeys(row) {
+  const prefix = row.company === 'NextTrade' ? 'nexttrade:' : '';
+  return { id: prefix + row.id, category: prefix + row.category };
 }

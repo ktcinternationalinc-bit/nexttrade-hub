@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
-import { indexReportSelections, resolveReportSelection, selectionScopeKey } from '../lib/profitability-report-selections';
+import { indexReportSelections, resolveReportSelection, selectionScopeKey, reportSelectionKeys } from '../lib/profitability-report-selections';
 import { sourceLabel } from '../lib/profitability-cash-drilldown';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
@@ -24,6 +24,7 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
   const rows = Array.isArray(report[view]?.expenseSelectionRows) ? report[view].expenseSelectionRows : [];
   const [month, setMonth] = useState('');
   const [grouping, setGrouping] = useState('category');
+  const [company, setCompany] = useState('all');
   const [saved, setSaved] = useState(new Map());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -38,16 +39,16 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
   const editable = canManage && !!month && months.includes(month) && !locked;
   const eligibleRow = row => row.selection_eligible === true && !!row.id && !(view === 'cash' && row.credit_card);
   function selected(row) {
-    const scope = { basis: view, month: row.month, currency: row.currency, category: row.category, id: row.id };
+    const scope = { basis: view, month: row.month, currency: row.currency, ...reportSelectionKeys(row) };
     if (row.selection_eligible === true && saved.has(selectionScopeKey(scope))) return resolveReportSelection(saved, scope).included;
     return row.report_selected === true;
   }
   const groups = new Map();
-  rows.filter(row => !month || row.month === month).forEach(row => {
+  rows.filter(row => (!month || row.month === month) && (company === 'all' || row.company === company)).forEach(row => {
     const category = row.category || '';
     const label = grouping === 'category' ? sourceLabel(category || 'Uncategorized') : row.account_label || row.account_id || 'Account not supplied';
-    const key = JSON.stringify([row.month, row.currency, grouping === 'category' ? category : row.account_id || label]);
-    if (!groups.has(key)) groups.set(key, { key, label, category, month: row.month, currency: row.currency, rows: [] });
+    const key = JSON.stringify([row.company, row.month, row.currency, grouping === 'category' ? category : row.account_id || label]);
+    if (!groups.has(key)) groups.set(key, { key, label, category, company: row.company, selectionCategory: reportSelectionKeys(row).category, month: row.month, currency: row.currency, rows: [] });
     groups.get(key).rows.push(row);
   });
   async function save(kind, key, included, scope) {
@@ -89,14 +90,17 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
     const eligible = eligibleRow(row);
     return <label className={styles.expenseChoice}>
       <SelectionCheckbox aria-label={`Include expense ${row.id}`} checked={selected(row)} disabled={!editable || !eligible}
-        onChange={event => save('item', row.id, event.target.checked, row)} />
+        onChange={event => save('item', reportSelectionKeys(row).id, event.target.checked, row)} />
       <span>{!eligible ? 'Not eligible' : selected(row) ? 'Selected' : 'Excluded'}<small>{view === 'cash' && row.credit_card ? 'Card activity; no cash movement effect' : row.selection_reason || (!month ? 'Full-period review' : '')}</small></span>
     </label>;
   }
-  return <section className={styles.band} aria-label="KTC expense review">
-    <h3>KTC expense review</h3>
+  return <section className={styles.band} aria-label="Expense review">
+    <h3>KTC and Nextrade expense review</h3>
     <p className={styles.meta}>Shared management selections / Source books unchanged</p>
     <div className={styles.controls}>
+      <label>Company<select aria-label="Expense company" value={company} disabled={saving} onChange={event => setCompany(event.target.value)}>
+        <option value="all">KTC and Nextrade</option><option value="KTC">KTC</option><option value="NextTrade">Nextrade</option>
+      </select></label>
       <label>Selection month<select aria-label="Selection month" value={month} disabled={saving} onChange={event => setMonth(event.target.value)}>
         <option value="">Full period (review only)</option>{months.map(value => <option key={value} value={value}>{value}</option>)}
       </select></label>
@@ -110,16 +114,19 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
     {[...groups.values()].map(group => {
       const eligible = group.rows.filter(eligibleRow);
       const count = eligible.filter(selected).length;
+      const counted = group.rows.filter(row => row.included);
+      const amounts = counted.map(row => view === 'cash' ? row.management_expense_cents : row.cents);
+      const total = amounts.every(Number.isSafeInteger) ? new Intl.NumberFormat('en-US', { style: 'currency', currency: group.currency }).format(amounts.reduce((n, amount) => n + amount, 0) / 100) : 'Not available';
       return <ExpenseGroup key={group.key}
-        title={<span>{group.month} / {group.label}<small>{group.currency || 'Currency not supplied'} / {group.rows.length} records / {count} of {eligible.length} eligible selected</small></span>}
+        title={<span>{group.company} / {group.month} / {group.label}<small>In loaded report: {total} / {group.rows.length} records / {count} of {eligible.length} eligible selected</small></span>}
         control={grouping === 'category' && <label className={styles.expenseChoice} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
-            <SelectionCheckbox aria-label={`Include category ${group.category} ${group.month} ${group.currency}`} checked={eligible.length > 0 && count === eligible.length}
+            <SelectionCheckbox aria-label={`Include category ${group.company === 'NextTrade' ? 'NextTrade ' : ''}${group.category} ${group.month} ${group.currency}`} checked={eligible.length > 0 && count === eligible.length}
               mixed={count > 0 && count < eligible.length} disabled={!editable || !eligible.length || !group.category}
-              onChange={event => save('category', group.category, event.target.checked, group)} />Entire category
+              onChange={event => save('category', group.selectionCategory, event.target.checked, group)} />Entire category
           </label>}>
         {renderRows(group.rows, itemControl)}
       </ExpenseGroup>;
     })}
-    {!rows.length && <p className={styles.empty}>No KTC expense review records returned for this scope.</p>}
+    {!groups.size && <p className={styles.empty}>No expense review records returned for this scope.</p>}
   </section>;
 }

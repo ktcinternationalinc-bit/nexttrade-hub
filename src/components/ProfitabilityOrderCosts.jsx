@@ -19,7 +19,7 @@ function CostCalculation({ row, format, onOpen, canBill }) {
   const money = value => format(value, row.currency);
   const averaged = evidence.allocation_kind === 'purchase_average';
   return <div className={styles.costEvidence}>
-    <p><strong>{row.description || row.product || 'Product line'}</strong><small>Release: {row.release || 'Not supplied'} / Weight: {quantity(row.shipping_weight_lb)} lb</small></p>
+    <p><strong>{row.description || row.product || 'Product line'}</strong><small>Release: {row.release || 'Not supplied'} / {row.who || 'Customer unavailable'} / Weight: {quantity(row.shipping_weight_lb)} lb</small></p>
     <p className={styles.notice}>{costStatus(row)}{averaged && '. Supporting purchases establish a rate; they are not proof that these exact goods shipped on this order.'}</p>
     {evidence.method === 'window' && <p>Method: quantity-weighted purchase average from the 90 days up to the invoice date.</p>}
     {evidence.method === 'last_purchase' && <p>Method: most recent linked purchase before the invoice date.</p>}
@@ -57,7 +57,7 @@ export function UnreviewedBillCosts({ rows, format, onOpen, canInvoice, canBill 
       const unresolvedIds = (row.bill_ids || []).filter(id => !(evidence.bills || []).some(b => b.bill_id === id));
       if (!evidence.history_hidden) unresolvedIds.forEach(id => bills.push({ bill_id: id }));
       return <section key={row.id} className={styles.reviewCost}>
-        <div className={styles.componentRow}><strong>{row.ref} / {row.release || 'No release'} / {sourceLabel(row.category)}</strong><strong>{format(row.contribution_cents, row.currency)}</strong></div>
+        <div className={styles.componentRow}><strong>{row.ref} / {row.release || 'No release'} / {row.who || 'Customer unavailable'} / {sourceLabel(row.category)}</strong><strong>{format(row.contribution_cents, row.currency)}</strong></div>
         <p>{row.description || row.product}<small>{row.date} / {row.who} / {row.bill_review_status === 'disputed' ? 'Disputed bill evidence' : 'Awaiting bill validation'}</small></p>
         {numeric(row.estimate_before_bill_cents) && <p>Previous estimate: {format(row.estimate_before_bill_cents, row.currency)} / Change: {format(row.bill_variance_cents, row.currency)}</p>}
         {bills.map(bill => <div key={bill.bill_id} className={styles.componentRow}>
@@ -90,7 +90,7 @@ export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoi
       };
       const separatelyDeducted = shippingCosts.filter(row => !row.included_shipping_cost);
       const separateTransportCost = separatelyDeducted.every(row => numeric(row.cents)) ? separatelyDeducted.reduce((sum, row) => sum + row.cents, 0) : null;
-      return <Expand key={order.key} title={<>{order.ref || 'Invoice'} / {order.release || 'No release'}<span>Total order costs: {money(order.costCents)} / Order profit: {money(order.profitCents)}</span></>}>
+      return <Expand key={order.key} title={<>{order.ref || 'Invoice'} / {order.release || 'No release'} / {order.customer}<span>Total order costs: {money(order.costCents)} / Order profit: {money(order.profitCents)}</span></>}>
         <div className={styles.orderSummary}>
           <div className={styles.componentRow}><strong>Goods sales</strong><span>{money(order.goodsCents)}</span></div>
           <div className={styles.componentRow}><strong>Shipping charged to customer</strong><span>{money(order.shippingCents)}</span></div>

@@ -303,3 +303,73 @@ inbound is an allowance. Do not call it fully confirmed.
 - Signed-in live UI verification remains blocked by native Edge activation
   failure. Browser fixture checks and live database checks do not certify the
   complete signed-in production flow; no such claim is made.
+
+### AAR deployment outcome
+
+- Commit 8f40e293b594ab00368c0ff7dc3f57a7ff90631f is production READY as
+  dpl_EKyLa436knX6BgcEj7AGmigQd6sb. Both hub.ktcus.com and
+  nexttrade-hub.vercel.app are assigned to that deployment.
+- Live page and deployed page bundle returned HTTP 200. The bundle contains the
+  AAR badge, KTC expense review and the new selection API path. An unsigned
+  selection-list POST returned HTTP 401 with private/no-store caching.
+- Final independent frozen-commit review found no blocking P1/P2 issues; its
+  67 engine/backend/route checks passed. Final desktop/mobile fixture suite also
+  passed. Native signed-in production UI remains unverified as noted above.
+
+## AAS owner requirements (supersede earlier RTM remainder wording)
+
+- Total sales is KTC invoice goods plus separately billed shipping plus selected
+  imported Nextrade invoice subtotals. Show the Nextrade portion immediately below
+  the total, for both the full period and each invoice month. Keep source-owner
+  and profit formulas separate: the combined sales total is not added to profit again.
+- Customer names accompany invoice/release grouping headings, source lines and
+  order-cost headings. Missing names say unavailable; do not guess the customer.
+- KTC and Nextrade expenses are separate category groups in one review area.
+  Category and individual choices persist by month, currency and reporting basis.
+  Nextrade keys are namespaced within the existing internal-report preference
+  document; KTC category decisions cannot affect Nextrade or vice versa.
+- Exact bill links to order costs prevent a second overhead deduction, even if
+  the bill is incorrectly categorized as overhead. Full single-bill allocations
+  say already included and add zero here. Purchase pools or partial allocations
+  remain review items; never claim the entire bill was absorbed without evidence.
+- RTM bill allocations remain visible as Professional Fees payment explanations,
+  with original expense category, bill link and available order/customer references.
+  They add zero to profitability because the bill/order is the expense source.
+- Latest owner decision: unallocated RTM remainder is a provisional Professional
+  Fees expense in the original wire month, not uncategorized. Explicit wire fees
+  count once too. Later allocations reduce the original month's provisional fee
+  and recognize the bill/order in its own period; latest lifetime allocations
+  explain historical wires. Conflicting payment links withhold the fee total.
+- Cash counts the wire once, with allocations/fees replacing the parent in category
+  breakdowns. No invoice import creates cash. Group/item exclusions affect the
+  internal management view, not actual KTC bank money in/out or source books.
+- Only Refresh report recalculates. Selection saves and source changes mark the
+  displayed report stale. No automatic refresh or optimistic financial totals.
+
+### Imported invoices and owner selections
+
+- Imported 79 invoices from June 1 through November 2026, USD subtotal $375,933.26.
+  All were initially included at the owner's request. Subsequent live exclusions
+  (10 June, 4 July when checked) are preserved, not reset during this release.
+- Current selected June sales observed in the live Hub: $40,064.52. November:
+  $27,714.09. Those are management selections, not changes to either company's books.
+
+### AAS pre-release QA
+
+- Passed: NextTrade invoices 11, selections/RTM 20, cash-flow engine 48,
+  selection backend 18, report route 35, order costs 15, origin costs 12.
+- Desktop/mobile component-browser suite passed, including KTC/NextTrade category
+  and individual choice isolation, persistence, source links, stale/error handling,
+  and manual-only refresh. These are isolated fixtures, not live certification.
+- Independent review found and then verified fixes for missing RTM evidence
+  becoming zero, explicit cost-allocation bills counted twice, and Nextrade rows
+  entering KTC-only cash expense drilldowns. No blockers remained in reviewed scope.
+- Canonical RTM Capital and recognized RTM bank destinations use the shared funding
+  identity rule. Missing allocation evidence stays unknown; an explicitly empty
+  allocation list makes the remaining payment a provisional fee. Pending, duplicate,
+  card and other-currency sources cannot create a provisional RTM bank fee.
+- Cross-month fixture: November $10,000 wire initially creates $10,000 provisional
+  fees. A later $8,000 December bill allocation leaves $2,000 in November and
+  $8,000 bill expense in December; cash remains one $10,000 withdrawal.
+- Local app compilation passed. Windows Vercel output packaging failed on an
+  existing Plaid route; hosted production build and live verification still required.
