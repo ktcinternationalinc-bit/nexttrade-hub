@@ -69,6 +69,37 @@ test('missing ledger quantities name the exact problem; sales never become profi
   assert.equal(totals(result).known_shipment_profit_cents, 8000);
   assert.equal(costRows(result)[0].estimated_cents, null);
 });
+
+test('63 unmapped originals serialize explicit unknown NT and combined profit for June-November', () => {
+  const invoices = Array.from({ length: 63 }, (_, index) => {
+    const amount = index === 0 ? 40064.52 : (Math.floor(9949810 / 62) + (index <= 9949810 % 62 ? 1 : 0)) / 100;
+    const month = index === 0 ? '06' : String(7 + (index - 1) % 5).padStart(2, '0');
+    return invoice('original-' + index, { invoice_date: `2026-${month}-10`, subtotal: amount, total: amount },
+      { product_code: 'ARPC', description: 'ARPC\nOriginal product description', line_kind: 'product', quantity: 1, unit: 'lb', unit_price: amount, amount });
+  });
+  const costs = resolve(invoices, setup(), [], { nexttradeMappings: [] });
+  const report = build({ profitability: { cells: [ktc({ goods_revenue: 401004.76, base_cost: 255466.11,
+    goods_profit: 145538.65, profit: 145538.65 })], reviewed_costs_only: true, nexttrade_product_costs: costs },
+    periods: [{ from: '2026-06-01', to: '2026-11-30', stats: { raw_bank_transactions: [], raw_bills: [],
+      nexttrade_expense_sources: [], nexttrade_invoices_available: true, nexttrade_invoice_sources: invoices } }] },
+  { from: '2026-06-01', to: '2026-11-30', includeKtc: true, includeNexttradeSales: true, includeNexttrade: true });
+  const serialized = JSON.parse(JSON.stringify(report));
+  assert.equal(costRows(serialized).length, 63);
+  assert.equal(totals(serialized).nexttrade_sales_cents, 13956262);
+  const june = serialized.monthly.find(month => month.month === '2026-06').profitability;
+  assert.equal(june.total_sales_cents, 44106928);
+  assert.equal(june.nexttrade_sales_cents, 4006452);
+  assert.equal(june.ktc_order_cost_cents, 25546611);
+  assert.equal(june.ktc_order_profit_cents, 14553865);
+  assert.equal(june.known_shipment_profit_cents, 14553865);
+  for (const metrics of [totals(serialized), ...serialized.monthly.map(month => month.profitability)]) {
+    for (const key of ['nexttrade_product_cost_cents', 'nexttrade_order_profit_cents', 'shipment_cost_cents', 'shipment_profit_cents', 'operating_result_cents']) {
+      assert(Object.hasOwn(metrics, key), `${key} must survive JSON serialization`);
+      assert.equal(metrics[key], null, `${key} must not become a KTC-only combined total`);
+    }
+    assert.equal(metrics.known_nexttrade_product_cost_cents, 0);
+  }
+});
 test('unmapped descriptions, ambiguous aliases, unit conflicts and foreign rates stay unknown', () => {
   assert.match(resolve([invoice('wrong', {}, { description: 'NexPac' })])[0].reason, /exact configured mapping/);
   const data = setup();

@@ -277,6 +277,26 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
     const hidden = markup(sourceUi.MetricValue, { totals: { ...totals, known_nexttrade_product_cost_cents: null }, metric: 'nexttrade_order_profit_cents', currency: 'USD' });
     assert(!hidden.includes('Known Nextrade product costs: $0.00'), 'Restricted known costs are not replaced with zero');
   });
+  await test('Legacy missing NT metrics cannot display June KTC-only totals as combined results', () => {
+    const totals = { total_sales_cents: 44106928, nexttrade_sales_cents: 4006452,
+      shipment_cost_cents: 25546611, shipment_profit_cents: 14553865, operating_result_cents: 14553865,
+      known_shipment_profit_cents: 14553865 };
+    for (const metric of ['nexttrade_product_cost_cents', 'nexttrade_order_profit_cents', 'shipment_cost_cents', 'shipment_profit_cents', 'operating_result_cents']) {
+      const html = markup(sourceUi.MetricValue, { totals, metric, currency: 'USD' });
+      assert(html.startsWith('<span>Not available</span>'), `${metric} must not certify a KTC-only total`);
+      assert(html.includes('Nextrade sales included: $40,064.52'));
+      assert(html.includes('Nextrade cost totals were not supplied by this report.'));
+      assert(!html.includes('Not supplied / restricted'));
+      assert(!html.includes('Known Nextrade product costs: $0.00'));
+      if (metric === 'shipment_profit_cents') assert(html.includes('Known subtotal: $145,538.65'));
+    }
+    const sales = markup(sourceUi.MetricValue, { totals, metric: 'total_sales_cents', currency: 'USD' });
+    assert(sales.startsWith('<span>$441,069.28</span>'));
+    const off = markup(sourceUi.MetricValue, { totals: { ...totals, nexttrade_sales_cents: 0 }, metric: 'shipment_profit_cents', currency: 'USD' });
+    assert(off.startsWith('<span>$145,538.65</span>'), 'NT-off KTC profit remains available');
+    const knownZero = markup(sourceUi.MetricValue, { totals: { ...totals, nexttrade_product_cost_cents: 4006452, nexttrade_order_profit_cents: 0 }, metric: 'nexttrade_order_profit_cents', currency: 'USD' });
+    assert(knownZero.startsWith('<span>$0.00</span>'), 'Verified zero profit remains zero');
+  });
   await test('Existing unvalidated bill banner still renders the supplied subtotal, count and review action', () => {
     const banner = parentNodes.find(node => node.type === 'JSXElement' && node.children.some(child => child.type === 'JSXText' && child.value.includes('Includes unvalidated bills:')));
     const compiled = babel.transformSync(`const banner = (${code(banner)});`, { babelrc: false, configFile: false, presets: [require('next/dist/compiled/babel/preset-react')] }).code;
