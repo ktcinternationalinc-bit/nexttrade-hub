@@ -256,7 +256,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const sourceRevision = useRef(0);
   const options = preferences[view];
   const userId = userProfile?.id;
-  const accessKey = JSON.stringify([userId, userProfile?.role, isSuperAdmin, modulePerms]);
+  const accessKey = JSON.stringify([userId, userProfile?.role, isSuperAdmin, Object.keys(modulePerms).sort().map(key => [key, modulePerms[key]])]);
   const validDates = /^\d{4}-\d{2}-\d{2}$/.test(dates.date_from) && /^\d{4}-\d{2}-\d{2}$/.test(dates.date_to) && dates.date_from <= dates.date_to;
   const requestBody = useMemo(() => ({ ...dates, ...options, user_id: userId }), [dates, options, userId]);
   const requestJson = JSON.stringify(requestBody);

@@ -91,8 +91,10 @@ async function main() {
       shipping_charged_cents: totals.transport_revenue_cents, combined_cents: totals.revenue_cents, parity: 'PASS' });
   }
   const full = buildProfitabilityCashFlow({ profitability: source }, { from: '2026-06-01', to: '2026-11-30', currency: 'USD', includeKtc: false });
-  assert.equal(full.profitability.totals.goods_revenue_cents, results.reduce((n, r) => n + r.goods_sales_cents, 0));
-  assert.equal(full.profitability.totals.transport_revenue_cents, results.reduce((n, r) => n + r.shipping_charged_cents, 0));
+  const completeTotal = field => results.every(row => Number.isFinite(row[field]))
+    ? results.reduce((n, row) => n + row[field], 0) : null;
+  assert.equal(full.profitability.totals.goods_revenue_cents, completeTotal('goods_sales_cents'), 'Full-period goods sales must preserve unknown monthly amounts');
+  assert.equal(full.profitability.totals.transport_revenue_cents, completeTotal('shipping_charged_cents'), 'Full-period shipping charges must preserve unknown monthly amounts');
   console.log(JSON.stringify({ started, finished: new Date().toISOString(), readOnly: true,
     mode: snapshotPath ? 'database snapshot replay' : 'live GET reads', reads: reads.size, results }, null, 2));
 }

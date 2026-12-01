@@ -394,3 +394,69 @@ inbound is an allowance. Do not call it fully confirmed.
   source groups, invoice/bill actions, expense choices and manual refresh. Saved
   Elite/AMERICA 1736 snapshot replay passed at 1440/390/320 pixels using the
   Texas-only supplier pool. This is not a claim of authenticated live verification.
+
+### AAS deployment and remaining live check
+
+- December 1: main advanced to 86a6d3f5; hosted production build
+  dpl_EqW3pxqTM3WvfYQVLUyLskQLkXry passed and was promoted. Resolving
+  nexttrade-hub.vercel.app returned that deployment. Login returned HTTP 200;
+  the report API rejected unauthenticated same-origin access with HTTP 401.
+- All 160 focused regression tests passed, plus isolated browser tests. Live
+  GET-only database reconciliation matched old/new invoice populations and sales
+  line amounts for June through November. November shipping remains unknown in
+  both reports; the full-period check now preserves null rather than summing an
+  unknown month as zero. No source records were changed.
+- December 1 signed-in live QA: June loaded successfully. Total sales $441,069.28
+  includes $40,064.52 selected Nextrade sales. KTC order costs $255,466.11 and
+  order profit $145,538.65 matched the drilldown. Costs remain estimated.
+- Elite AMERICA 1758: invoice opened with $6,431.60 goods + $150 surcharge.
+  Gross product P&L $2,558.65 - shipment expenses $1,251.46 + transport P&L
+  $150 = net shipment P&L $1,457.19. AMERICA 1736/HANCO: invoice opened with
+  $32,303.60 goods and CNF notes; $20,608.96 order costs yield $11,694.64 profit.
+  Its product pool is Texas-only, $15,032.12 / 61,910.075 lb; allocated product
+  cost is $12,351.38. All seven supporting bill links opened the correct records:
+  14363, 14360, 14618, 14614, 14368, 14371, 14372.
+- June RTM reconciliation visibly showed $76,000 sent, $13,447.36 allocated,
+  $62,552.64 provisional fees, no explicit fees/refunds. Allocations are explanation
+  rows, not additional expenses/withdrawals. Linked Skeen bill 5132 opened at
+  $13,447.46, paid $13,447.36, $0.10 remaining, PENDING validation, no attached file.
+  No payments, source categories, invoice selections or bill validation changed.
+- Live QA caught cached results disappearing after a permissions refresh while
+  returning from a bill. Same permissions arriving in a different key order
+  changed accessKey; fix must canonicalize ordering but still clear financial data
+  on real permission, user or role changes. Other bill returns and switching
+  cash/profit views retained the successful report timestamp without recalculation.
+- Financial completeness is NOT certified: account coverage remains unverified,
+  pending bills make the full operating result unknown, and November still has
+  unresolved shipping/unit inputs. These are not zero amounts.
+
+### Nextrade order profit clarification (December 1, owner decision)
+
+- Add a distinct Nextrade order profit metric and include it in Total order profit.
+  Below the combined total, show a smaller Included Nextrade profit figure.
+- Nextrade order profit = selected Nextrade invoice sales minus ONLY the product
+  cost allocated to those sales, usually the associated NexPac bill product lines.
+  Do not use all monthly Nextrade expenses as that product cost. Freight, trucking,
+  commissions and general overhead remain separately classified; do not silently
+  absorb non-product lines of a supplier bill into product cost.
+- Invoice-month recognition: the allocated product cost follows the sale month,
+  not the supplier payment month. Retain original dates and bill references.
+- Expense review must still show the allocated source portion, marked Already
+  included in Nextrade product cost, contributing zero a second time. Partial
+  allocations suppress only the allocated portion, not the whole supplier bill.
+- A bill/order/transaction identity must connect the allocation and expense record;
+  vendor-name matching alone is insufficient. Avoid overlap with product costs
+  already used by KTC orders. Shared bills require explicit portions and conserved
+  totals; each cost portion may contribute once across the included report.
+- Invoice exclusion must remove that sale and its order-profit contribution;
+  expense treatment must be recalculated from included allocations, not stale flags.
+  Product cost is required even when the general Include NextTrade expenses switch
+  is off. That switch controls additional expenses, not whether margin has costs.
+- Missing/ambiguous product links show Cost needs linking and unknown profit,
+  never sales-as-profit or a fabricated zero cost. Display known subtotal separately.
+  Current sales-only import does not prove such links; implementing this metric
+  requires the association/allocation workflow before publishing reliable totals.
+- Acceptance: one invoice/one bill, multiple invoices sharing a bill, partial bill
+  allocation, sale/bill in different months, excluded invoice, included KTC/NT
+  overlap, missing cost, and cash view (payment counted once, independently of
+  profitability reclassification). No source-company book entries are rewritten.
