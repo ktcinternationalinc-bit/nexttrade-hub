@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAV',
+    date: '2026-12-01',
+    title: 'See who completed work from the Work Feed',
+    items: [
+      { text: 'Open Work activity to see completed tasks and other saved updates, with what changed and when.' },
+      { text: 'Use the person picker to review a team member’s activity. Managers can see activity for their direct reports, and super admins can see the active team.' },
+      { text: 'Activity counts start with this build and cover bill, wire, and cost work saved from the feed.' },
+    ]
+  },
+  {
     version: 'v55.83-AAU',
     date: '2026-12-01',
     title: 'Edit categories on split bank transactions',

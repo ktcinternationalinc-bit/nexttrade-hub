@@ -7,6 +7,7 @@ import { COST_ENTRY_FROM, COST_ENTRY_UNITS, profitabilityWorkItems } from './pro
 import { assertPermission } from './server-permissions';
 import { clampFrom, windowFloorFor } from './visibility-window-server';
 import { COST_ENTRY_PERMISSION } from './work-feed-tasks';
+import { feedActivity } from './work-feed-activity';
 
 const error = (message, status) => Response.json({ ok: false, error: message }, { status });
 
@@ -69,6 +70,11 @@ export async function costEntry(db, req, userId, body) {
   }
   if (result.error) return error('The cost entry could not be saved. Try again.', 503);
   if (!result.data?.length) return error('Those records already have an entry. Refresh your feed.', 409);
-  await audit(db, userId, 'cost_entry_saved', 'cost_entry_task', null, { task: task.key, entry, records: result.data, value: body.unit || body.amount, note });
+  const change = entry.kind === 'unit' ? 'Saved product unit' :
+    entry.kind === 'supplier' ? 'Saved supplier cost' :
+    entry.part === 'freight' ? 'Saved freight cost' : 'Saved trucking cost';
+  const work = feedActivity({ task: task.group, record: body.task }, task.group, task.key, task.title, change,
+    entry.kind === 'shipment' || result.data.length === lineIds.length);
+  await audit(db, userId, 'cost_entry_saved', 'cost_entry_task', task.key, { task: task.key, entry, records: result.data, value: body.unit || body.amount, note }, work);
   return Response.json({ ok: true, saved: result.data.length });
 }

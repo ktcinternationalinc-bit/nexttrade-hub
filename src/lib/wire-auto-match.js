@@ -147,7 +147,7 @@ export async function attachWire(db, pkg, bankRow, actorId, opts) {
     pf = await fileAsProfessionalFees(db, t0.id, actorId, pkg); // Max 16:37: "for Rtm or nextrade it would be professional fees"
     if (pkg.payee_kind === 'affiliate') { try { reviewed = (await autoReviewIfComplete(db, [t0.id], actorId)).length > 0; } catch (eR) { reviewed = false; } }
   }
-  await audit(db, actorId || null, 'wire_package_attached', 'wire_package', pkg.id, { bank_transaction_id: t0.id, bills: made.length, approved_total: r2(pkg.approved_total), bank_amount: r2(t0.amount_abs), difference: diff, bank_fee: fee, matched: o.auto ? 'automatically by the Hub' : 'by hand', override_note: o.note || null });
+  await audit(db, actorId || null, 'wire_package_attached', 'wire_package', pkg.id, { bank_transaction_id: t0.id, bills: made.length, approved_total: r2(pkg.approved_total), bank_amount: r2(t0.amount_abs), difference: diff, bank_fee: fee, matched: o.auto ? 'automatically by the Hub' : 'by hand', override_note: o.note || null }, actorId ? o.work : undefined);
   await audit(db, actorId || null, 'bill_payments_from_wire', 'bank_transaction', t0.id, { package: packageLabel(pkg), payments: made.map(function (x) { return x.payment_id; }), bank_fee: fee });
   return { ok: true, bills_paid: made.length, bank_fee: fee, reviewed: reviewed, filed_as: pf };
 }
@@ -205,7 +205,7 @@ export async function autoMatchSentWires(db, opts) {
         if (why) { out.ambiguous.push({ id: pkg.id, label: packageLabel(pkg), candidates: list.length, why: why }); } else { out.waiting++; }
         continue;
       }
-      var a = await attachWire(db, pkg, pick.row, o.actorId || null, { auto: true });
+      var a = await attachWire(db, pkg, pick.row, o.actorId || null, { auto: true, work: o.packageId === pkg.id ? o.work : undefined });
       if (a.ok) { out.matched.push({ id: pkg.id, label: packageLabel(pkg), bank_transaction_id: pick.id, bills_paid: a.bills_paid, bank_fee: a.bank_fee }); }
     }
   } catch (e) { out.error = (e && e.message) || 'auto-match failed'; }

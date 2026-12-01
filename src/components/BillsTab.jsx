@@ -169,7 +169,7 @@ export default function BillsTab(props) {
 
   function api(payload) {
     return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({ user_id: userProfile && userProfile.id }, payload)) })
+      body: JSON.stringify(Object.assign({ user_id: userProfile && userProfile.id, work_feed: props.workFeed }, payload)) })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer properly (HTTP ' + r.status + ') — try again.' }; }); }) // v55.83-RO
       .then(function (j) {
         if (j.ok && ['save_bill', 'save_bill_lines', 'save_validation_progress', 'validate_bill', 'reopen_validation', 'dispute_bill', 'resolve_dispute', 'void_bill', 'delete_bill', 'pay_bills_from_bank', 'void_payment'].includes(payload.action)) notifyKtcExpensesChanged(payload.bill_date);

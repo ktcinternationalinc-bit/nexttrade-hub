@@ -16,6 +16,8 @@ import WorkAssignmentsPanel from './WorkAssignmentsPanel'; // v55.83-AAH — adm
 import { canAssign, COST_ENTRY_PERMISSION, SHIPPING_QUOTE_PERMISSIONS, SHIPPING_QUOTE_TASK, taskOf } from '../lib/work-feed-tasks';
 import { COST_FEED_KEYS } from '../lib/profitability-work-feed';
 import CostEntryForm from './CostEntryForm';
+import WorkFeedActivity from './WorkFeedActivity';
+import { feedWork } from '../lib/work-feed-activity';
 
 // Kept only in this open page (never stored): the feed as it was when the person pressed a button (so Back can tell Resolved / Still
 // open), and the Resolved group of this person while the page is open.
@@ -106,6 +108,7 @@ export function WorkFeedView(props) {
   var s10 = useState(false); var asgOpen = s10[0]; var setAsgOpen = s10[1];
   var [costTask, setCostTask] = useState(null);
   const [expandedGroups, setExpandedGroups] = useState({});
+  const [activityRefresh, setActivityRefresh] = useState(0);
   var prevRef = useRef(null); // the feed now on screen (also read by the invoice watcher)
   var seqRef = useRef(0); var userRef = useRef(null); // which load is the newest; whose feed this is
 
@@ -230,7 +233,7 @@ export function WorkFeedView(props) {
     if (item.target?.kind === 'cost_entry') { setCostTask(item.key); return; }
     var y0 = 0; try { y0 = window.scrollY || 0; } catch (e0) {}
     lastJump = { user: me, before: feed, key: item.key, title: item.title, y: y0, backN: Number(props.backN || 0), view: view };
-    if (props.onOpen) { props.onOpen(item.target, { title: item.title, todo: item.todo }); }
+    if (props.onOpen) { props.onOpen(item.target, { title: item.title, todo: item.todo, workFeed: feedWork(item) }); }
   }
 
   var editor = canAssign(userProfile && userProfile.role);
@@ -256,7 +259,7 @@ export function WorkFeedView(props) {
       </div>
       <div className="flex-1" />
       {editor && <button onClick={function () { setAsgOpen(!asgOpen); }} className="px-3 py-1.5 text-[11px] font-extrabold" style={Object.assign({}, btnGhost, asgOpen ? { background: INK, color: '#000000' } : {})} data-testid="open-work-assignments">⚙ Work assignments</button>}
-      <button onClick={function () { load(feed); loadAssignments(); }} disabled={busy} className="px-3 py-1.5 text-[11px] font-extrabold" style={btnGhost}>{busy ? 'Loading…' : '↻ Refresh'}</button>
+      <button onClick={function () { load(feed); loadAssignments(); setActivityRefresh(value => value + 1); }} disabled={busy} className="px-3 py-1.5 text-[11px] font-extrabold" style={btnGhost}>{busy ? 'Loading…' : '↻ Refresh'}</button>
       <button onClick={function () { setShut(!shut); }} className="px-3 py-1.5 text-[11px] font-extrabold" style={btnGhost}>{shut ? '▼ Show' : '▲ Hide'}</button>
     </div>
     {!shut && <div className="px-4 py-3">
@@ -269,7 +272,10 @@ export function WorkFeedView(props) {
         {stat('Stuck', feed ? stuckN : '…', stuckN ? RED : SUB, function () { setView('todo'); }, false)}
         {stat('💸 Bills not paid', feed ? payN : '…', payN ? '#fbbf24' : SUB, function () { setView('pay'); }, view === 'pay')}
         {!subject && stat('✓ Resolved', resolved.length, resolved.length ? GREEN : SUB, function () { setView('resolved'); }, view === 'resolved')}
+        <button type="button" onClick={() => setView('activity')} aria-pressed={view === 'activity'}
+          className="px-4 py-2 text-[12px] font-extrabold" style={btnGhost}>Work activity</button>
       </div>
+      {view === 'activity' && <WorkFeedActivity key={feedUser} subject={subject} refreshKey={activityRefresh} />}
       {errs.map(function (e, ix) { return <div key={ix} role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }}>{e + (subject ? ' Press Refresh to try again.' : ' Refresh to verify current work before it moves to Resolved.')}</div>; })}
       {/* v55.83-AAA rev4 (Codex HOLD) — the home screen's invoice list failed to load: say so; the last good invoice tasks stay, nothing resolves */}
       {acc.canInvoices && props.invoicesStatus && props.invoicesStatus.ok === false && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }} data-testid="feed-invoices-unavailable">{'⛔ Invoices: unavailable — the invoice list could not be loaded. The invoice tasks shown are from the last good load, and none of them is marked resolved until the list loads again. Reload the page to try again.'}</div>}
