@@ -195,6 +195,12 @@ function payRows(billId) { return db.t.vendor_bill_payments.filter(function (p) 
   check('28: lookup failed → no bill is exempt: the Nextrade bills wait for validation, and the screen is told why', obF.ok && ids(obF.bills).join() === [NT4, RV].sort().join() && ids(obF.not_validated).indexOf(NT1) >= 0 && /Could not check which bills are Nextrade bills/.test(obF.nextrade_check_error || ''), obF);
   var obR = await call(route, 'u1', { action: 'open_bills', payee_kind: 'service_provider', payee_name: RTM });
   var obV = await call(route, 'u1', { action: 'open_bills', payee_kind: 'vendor', payee_name: '' });
+  var obWrongKind = await call(route, 'u1', { action: 'open_bills', payee_kind: 'affiliate', payee_name: RTM });
+  db.failLinks = true;
+  var obVendorFailed = await call(route, 'u1', { action: 'open_bills', payee_kind: 'vendor', payee_name: '' });
+  db.failLinks = false;
+  check('AAZ: an RTM name paired with affiliate does not expose Nextrade bills, and a failed link lookup exposes no vendor wire candidates',
+    obWrongKind.ok && ids(obWrongKind.bills).indexOf(NT4) < 0 && obVendorFailed._status === 503, [obWrongKind, obVendorFailed]);
   check('29: RTM and vendor wires never offer a Nextrade bill (not even the attached one with no paid-via)', obR.ok && ids(obR.bills).indexOf(NT4) < 0 && ids(obR.bills).indexOf(RV) >= 0 && obV.ok && ids(obV.bills).indexOf(NT4) < 0 && ids(obV.bills).indexOf(RV) >= 0, [ids(obR.bills), ids(obV.bills)]);
 
   // save_draft
@@ -224,12 +230,23 @@ function payRows(billId) { return db.t.vendor_bill_payments.filter(function (p) 
   var lst = await call(route, 'u1', { action: 'list' }); var mine = (lst.packages || []).filter(function (p) { return p.id === sv.id; })[0];
   check('38: the Wires list shows it READY to send (the list’s fingerprint carries the same Nextrade mark as the signed one)', mine && mine.status === 'ready_to_send', mine);
   var bl = await call(bills, 'u1', { action: 'list' }); var bRow = (bl.bills || []).filter(function (b) { return b.id === NT1; })[0] || {};
+  var directRow = (bl.bills || []).find(function (b) { return b.id === RV; });
+  check('AAZ: the Bills list excludes a linked Nextrade bill from bank payment selection and keeps an ordinary bill eligible',
+    bRow.bank_payment_eligible === false && directRow && directRow.bank_payment_eligible === true, [bRow.id, directRow && directRow.id]);
+  var bankMatches = await call(bills, 'u1', { action: 'bill_match_candidates', bank_transaction_id: WIRE_LINE });
+  var legacyMatches = await call(bills, 'u1', { action: 'rtm_open_bills', payer: NT });
+  check('AAZ: bank matching and the legacy paid-through picker omit bills that record_payment cannot pay',
+    bankMatches.ok && bankMatches.candidates.some(function (b) { return b.bill_id === RV; })
+    && !bankMatches.candidates.some(function (b) { return b.bill_id === NT4; })
+    && legacyMatches.ok && ids(legacyMatches.bills).indexOf(NT1) < 0, [bankMatches, legacyMatches]);
   check('39: the Bills list says READY for that bill too (same fingerprint)', bRow.wire_state && bRow.wire_state.state === 'ready', bRow.wire_state || bl.error);
   check('40: opening / preparing a wire never pays anything by itself', payRows(NT1).length === 0);
   var sent = await call(route, 'u1', { action: 'mark_sent', id: sv.id, sent_date: '2026-11-11', bank_reference: 'FED-NT-1', proof_path: 'pv/wire-nt-1-conf.pdf', proof_name: 'conf.pdf' });
   check('41: marked SENT with the bank confirmation', sent.ok, sent);
   var at = await call(route, 'u1', { action: 'attach', id: sv.id, bank_transaction_id: WIRE_LINE });
-  check('42: attached to its bank line → the unvalidated Nextrade bill is PAID by the NextTrade wire (complete path)', at.ok && payRows(NT1).length === 1 && Number(payRows(NT1)[0].amount) === 500, [at, payRows(NT1)]);
+  var attachmentSucceeded = sent.matched ? at._status === 409 && /Already attached/.test(at.error) : at.ok;
+  check('42: the matched bank line pays the Nextrade bill once, including when marking the wire sent auto-matches it',
+    attachmentSucceeded && payRows(NT1).length === 1 && Number(payRows(NT1)[0].amount) === 500 && payRows(NT1)[0].bank_transaction_id === WIRE_LINE, [sent, at, payRows(NT1)]);
 
   // a removed link voids the signatures
   var sv2 = await call(route, 'u1', { action: 'save_draft', payee_kind: 'affiliate', payee_name: NT, lines: [{ bill_id: NT2, amount: 300 }] });
@@ -299,6 +316,10 @@ function payRows(billId) { return db.t.vendor_bill_payments.filter(function (p) 
   var rpR = await callRaw(funds, 'u1', { action: 'record_paid', party: RTM, bank_transaction_id: 'T9', bills: [{ bill_id: 'F2', amount: 900 }], paid_date: '2026-09-10', reference: 'RTM statement 4', already_paid: true, reason: 'reconciling', request_id: 'click-xx-rp1' });
   check('59: "bills RTM already paid out of a transfer" refuses a Nextrade bill, nothing called', rpR._status === 409 && /Nextrade bill/.test(rpR.error) && fdb.calls.length === 3, rpR);
   var cand = await callRaw(funds, 'u1', { action: 'opening_pay_candidates', party: RTM }); var candN = await callRaw(funds, 'u1', { action: 'opening_pay_candidates', party: NT });
+  fdb.fail.company_bill_links = { select: 'connection reset' };
+  var candFailed = await callRaw(funds, 'u1', { action: 'opening_pay_candidates', party: RTM });
+  delete fdb.fail.company_bill_links;
+  check('AAZ: a failed link lookup exposes no RTM opening balance candidates', candFailed._status === 503 && !candFailed.bills, candFailed);
   check('60: RTM’s pick list does not list the Nextrade bill with no paid-via; NextTrade’s does', cand.ok && (cand.bills || []).map(function (b) { return b.id; }).indexOf('F2') < 0 && (cand.bills || []).map(function (b) { return b.id; }).indexOf('F3') >= 0 && candN.ok && (candN.bills || []).map(function (b) { return b.id; }).indexOf('F2') >= 0, [cand.bills, candN.bills]);
   permsMode.fake = false; global.__db = db;
 
@@ -310,7 +331,7 @@ function payRows(billId) { return db.t.vendor_bill_payments.filter(function (p) 
   check('62: "From a KTC transfer" fires hub-open-nextrade-wire with the bill; the starting balance fires hub-pay-nextrade-opening', NP.indexOf('new CustomEvent(NEXTRADE_OPEN_WIRE_EVENT, { detail: { payee: b.paid_via || \'NextTrade Industries\', bill_id: b.id, bill_number: b.bill_number } })') > 0 && NP.indexOf('new CustomEvent(NEXTRADE_PAY_OPENING_EVENT, { detail: { party:') > 0 && NG.NEXTRADE_OPEN_WIRE_EVENT === 'hub-open-nextrade-wire' && NG.NEXTRADE_PAY_OPENING_EVENT === 'hub-pay-nextrade-opening');
   check('63: the panel is grouped with the Bills screen’s category labels (BillsTab passes cats + the super-admin flag)', NP.indexOf('var groups = groupNextradeBills(list, catLabelOf);') > 0 && BT.indexOf('<NextradeBillsPanel userProfile={userProfile} isSuperAdmin={isSuperAdmin} cats={cats}') > 0 && NP.indexOf('canGroupTotals ? \'$\' + fmt(g.owed_cents / 100)') > 0);
   check('64: Accounting listens for hub-open-nextrade-wire, keeps a Back button (goFrom), and passes the preset to Wires; leaving Wires forgets it', AT.indexOf("window.addEventListener('hub-open-nextrade-wire', onOpenWire)") > 0 && AT.indexOf("goFrom('wires');") > 0 && AT.indexOf('<WiresTab {...props} wirePreset={wirePreset} openWire={!back && props.onReturn ? wireOpen : null} />') > 0 /* v55.83-AAA adds openWire */ && AT.indexOf("if (sub !== 'wires' && wirePreset) { setWirePreset(null); }") > 0);
-  check('65: Wires opens the builder tab and hands the preset to the wire builder', WTX.indexOf("useEffect(function () { if (wirePreset) { setMode('prepared'); } }") > 0 && WTX.indexOf('perms={perms} preset={wirePreset} openWire={openWire} />') > 0 /* v55.83-AAA adds openWire */);
+  check('65: Wires opens the builder tab and hands the preset to the wire builder', WTX.indexOf("useEffect(function () { if (wirePreset) { setMode('prepared'); } }") > 0 && WTX.indexOf('preset={wirePreset} openWire={openWire}') > 0);
   check('66: the builder opens a NEW wire to NextTrade (the affiliate) with that bill, ticks it with presetPick once its bills arrive, and never picks the transfer', WP.indexOf("setEd({ id: null, kind: 'affiliate', payee: hit.name,") > 0 && WP.indexOf('fundId: null') > 0 && WP.indexOf('var pp = presetPick(nx.picks, nx.bills, e.presetBill);') > 0 && WP.indexOf('presetBill: pr.bill_id') > 0);
   check('67: the builder shows "Nextrade bill - no validation needed" instead of the validate box, on the list and on the wire', WP.split("NEXTRADE_BILL_NOTE").length >= 4 && WP.indexOf('var notValid = !wireReady(b);') > 0 && WP.indexOf("P.payee_kind === 'affiliate' && validationExempt(b) ?") > 0);
   check('68: Funds with RTM / NextTrade uses the selected source and ticks the bill', FH.indexOf('window.addEventListener(NEXTRADE_PAY_OPENING_EVENT, onPayOpening)') > 0 && FH.indexOf('startingBalanceToPay(j, base.party, d.source)') > 0 && FH.indexOf('openOpeningPay(pick.party, pick.sb, base.bill_id);') > 0 && FH.indexOf('openingPickAmount(hitB, sb.left)') > 0 && FH.indexOf('offerWire: true') > 0 && FH.indexOf('id="nt-funds-held"') > 0);

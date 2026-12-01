@@ -73,14 +73,14 @@ export default function NextradeBillsPanel(props) {
           })}
           <button onClick={function () { setChooser(null); }} className="px-2 py-1 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>Cancel</button>
         </div>
-        <div className="text-[10px] mt-1" style={{ color: '#64748b' }}>Nextrade bills need no validation and are paid only through NextTrade — never recorded from a KTC bank line.</div>
+        <div className="text-[10px] mt-1" style={{ color: '#64748b' }}>Pay through NextTrade by transfer or from an available NextTrade balance.</div>
       </td></tr>}
     </React.Fragment>;
   }
   return <div className="rounded-xl p-3 mb-3" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #93c5fd' }}>
     <div className="flex items-center gap-2 flex-wrap mb-2">
       <div className="text-[13px] font-extrabold" style={{ color: '#1e3a8a' }}>🟦 Nextrade bills</div>
-      <div className="text-[10px]" style={{ color: '#64748b' }}>Made at once when a Nextrade expense is categorized — owed to Nextrade, due at the end of the month. No validation needed; paid only through NextTrade.</div>
+      <div className="text-[10px]" style={{ color: '#64748b' }}>Made at once when a Nextrade expense is categorized — owed to Nextrade, due at the end of the month. Generated bills are validated automatically and paid through NextTrade.</div>
       <div className="flex-1" />
       {canTotals && <span className="text-[11px] font-bold">Still owed: ${fmt(open)}{billsNote ? ' — ' + billsNote : ''}</span>}
       {groups.length > 1 && <span><button onClick={function () { var o = {}; groups.forEach(function (g) { o[g.key] = true; }); setOpenG(o); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#1d4ed8' }}>open all</button><button onClick={function () { setOpenG({}); }} className="text-[10px] underline font-bold" style={{ color: '#1d4ed8' }}>close all</button></span>}

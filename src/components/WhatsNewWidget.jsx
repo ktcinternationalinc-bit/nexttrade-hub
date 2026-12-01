@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABC',
+    date: '2026-12-01',
+    title: 'Choose how to pay Nextrade expense bills',
+    items: [
+      { text: 'KTC bills generated from categorized Nextrade expenses validate automatically, including existing active bills.' },
+      { text: 'Select these bills only on a payment to NextTrade or when using an available NextTrade balance.' },
+    ]
+  },
+  {
     version: 'v55.83-ABB',
     date: '2026-12-01',
     title: 'Open and complete Nextrade product costs',
