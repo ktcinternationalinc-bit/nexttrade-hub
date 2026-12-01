@@ -147,7 +147,77 @@ function verifyAccountingBillBridge() {
   assert.equal(destination().onBackFromBill, state.props.onReturn);
   console.log('AccountingTab bill bridge: target, labels, Back restoration, Waiting/work-feed compatibility passed');
 }
+function verifyMergedReviewInterface() {
+  const React = req('react'), { renderToStaticMarkup } = req('react-dom/server');
+  const parser = req('@babel/parser');
+  function declarations(file) {
+    const source = read(file), nodes = [];
+    function visit(node) {
+      if (!node || typeof node !== 'object') return;
+      if (node.type) nodes.push(node);
+      Object.values(node).forEach(value => {
+        if (Array.isArray(value)) value.forEach(visit);
+        else if (value && typeof value.type === 'string') visit(value);
+      });
+    }
+    visit(parser.parse(source, { sourceType: 'module', plugins: ['jsx'] }));
+    return { nodes, functionCode: name => {
+      const node = nodes.find(node => node.type === 'FunctionDeclaration' && node.id.name === name);
+      assert(node, `${name} must survive the merge`); return source.slice(node.start, node.end);
+    } };
+  }
+  const parent = declarations('src/components/ProfitabilityCashFlowTab.jsx');
+  const expense = declarations('src/components/ProfitabilityExpenseSelection.jsx');
+  const helper = {};
+  new Function('exports', compile('src/lib/profitability-cash-drilldown.js'))(helper);
+  const code = ['formatCents', 'words', 'list', 'SourceRows', 'MetricValue'].map(parent.functionCode)
+    .concat(['reviewSourceAmounts', 'reviewTreatment', 'linkedExpenseEvidence', 'formatAmount'].map(expense.functionCode)).join('\n');
+  const transformed = babel.transformSync(code, { babelrc: false, configFile: false, presets: [req('next/dist/compiled/babel/preset-react')] }).code;
+  const ui = new Function('React', 'styles', 'categoryTarget', 'sourceLabel', 'FileText', 'Pencil',
+    transformed + '\nreturn {SourceRows,MetricValue,linkedExpenseEvidence};')(
+    React, {}, helper.categoryTarget, helper.sourceLabel, req('lucide-react').FileText, req('lucide-react').Pencil);
+  const ktc = { id: 'ktc-bill', company: 'KTC', bill_id: 'bill-1', sourceId: 'bill-1', sourceType: 'vendor_bill',
+    category: 'rent', currency: 'USD', included: true, nexttrade_bill_copy: false, source_treatment: 'ktc_preferred',
+    cents: 10000, source_amount_cents: 10000, report_contribution_cents: 10000, signed_cents: -10000 };
+  const nt = { ...ktc, id: 'nt-source', company: 'NextTrade', sourceType: 'nexttrade_expense', included: false,
+    cents: 0, report_contribution_cents: 0, source_treatment: 'already_ktc', reason: 'KTC source already counted' };
+  const render = props => renderToStaticMarkup(React.createElement(ui.SourceRows, {
+    onOpen() {}, canBill: true, canInvoice: true, editPermissions: {}, context: 'profitability', ...props,
+  }));
+  const html = render({ rows: [ktc], expenseEvidence: row => ui.linkedExpenseEvidence(row, [ktc, nt]) });
+  for (const text of ['Original source amount', 'Counted in expenses', 'Counted / KTC preferred source',
+    'NextTrade / Rent', '$0.00 counted / Duplicate source / KTC covered', 'Open bill evidence: bill-1']) assert(html.includes(text), text);
+  assert(!html.includes('KTC copy of a NextTrade expense'));
+  assert(!html.includes('The report uses the underlying NextTrade expense'));
+  const unknown = render({ rows: [{ ...ktc, cents: null, source_amount_cents: null, report_contribution_cents: null, signed_cents: null }], expenseEvidence: () => [] });
+  assert(unknown.includes('Not available')); assert(!unknown.includes('$0.00'));
+  const income = render({ context: 'cash', reviewKind: 'income', selectionControl: () => null,
+    rows: [{ id: 'income', company: 'KTC', sourceType: 'bank_transaction', included: true, currency: 'USD',
+      cents: 900, source_amount_cents: 900, signed_cents: 900, management_income_cents: 700, management_expense_cents: 0 }] });
+  assert(income.includes('$7.00')); assert(!income.includes('$0.00'));
+
+  const focus = { selection: 'old', expense: null, grouping: null };
+  const openMetric = new Function('view', 'setSelection', 'setExpenseFocus', 'setGrouping',
+    parent.functionCode('openMetric') + '\nreturn openMetric;')('profitability', value => { focus.selection = value; },
+    value => { focus.expense = value; }, value => { focus.grouping = value; });
+  openMetric('nexttrade_expenses_cents', '2026-11');
+  assert.deepEqual(focus.expense, { company: 'NextTrade', month: '2026-11' }); assert.equal(focus.selection, null);
+  openMetric('operating_expenses_cents'); assert.deepEqual(focus.expense, { company: 'KTC', month: null });
+  const components = name => parent.nodes.filter(node => node.type === 'JSXOpeningElement' && node.name.name === name);
+  const attribute = (node, name) => node.attributes.find(attr => attr.type === 'JSXAttribute' && attr.name.name === name);
+  const selections = components('ProfitabilityExpenseSelection');
+  assert.equal(selections.length, 2, 'Income and expense editors remain separate');
+  selections.concat(components('ProfitabilitySalesSelection')).forEach(node => {
+    assert(attribute(node, 'onSavedDocument')); assert(attribute(node, 'onBusyChange')); assert(attribute(node, 'externalStale'));
+  });
+  const expenseEditor = selections.find(node => !attribute(node, 'kind'));
+  for (const prop of ['loadedAt', 'onRefresh', 'renderTotal', 'focus']) assert(attribute(expenseEditor, prop), prop);
+  assert(components('SourceRows').some(node => attribute(node, 'expenseEvidence')));
+  assert(components('SourceRows').some(node => attribute(node, 'reviewKind')?.value?.value === 'income'));
+  console.log('PASS merged review interface: KTC-first linked evidence, unknown amounts, income units, expense focus and shared CAS callbacks');
+}
 verifyAccountingBillBridge();
+verifyMergedReviewInterface();
 const partialProfitFixture = verifyDrilldowns();
 const pTotals = { revenue_cents: 24850000, shipment_cost_cents: 18235000, confirmed_cost_cents: 17895000, shipment_profit_cents: 6615000, operating_expenses_cents: null, known_operating_expenses_cents: 1240000, nexttrade_sales_cents: 0, nexttrade_expenses_cents: 0, operating_result_cents: null, known_operating_result_cents: 5375000, estimated_cost_cents: 340000, missing_cost_count: 2, provisional: true };
 pTotals.goods_revenue_cents = 22000000;
@@ -272,13 +342,13 @@ function report(options) {
     const loaded = async () => { await page.getByRole('status').filter({ hasText: 'Report loaded' }).waitFor(); };
     const waitNoReport = async () => { await page.getByRole('status').filter({ hasText: 'No report loaded' }).waitFor(); };
     let manualRefreshes = 0;
-    const startRefresh = async () => {
+    const startRefresh = async (button = 'Refresh report') => {
       manualRefreshes++;
-      await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+      await page.getByRole('button', { name: button, exact: true }).click();
     };
-    const refreshReport = async () => {
+    const refreshReport = async (button) => {
       const refreshed = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
-      await startRefresh();
+      await startRefresh(button);
       await refreshed;
       await loaded();
       assert.equal(requests.length, manualRefreshes, 'Every report request needs an explicit Refresh click');
@@ -300,11 +370,19 @@ function report(options) {
       await withoutFetch('Mount', async () => { await page.reload(); await waitNoReport(); });
       await refreshReport();
     };
+    const testExpenseControls = () => require('./test-profitability-expense-selection-ui')({ page, report, row, compile, refreshReport, reloadReport,
+      withoutFetch, requests, output, setFixture: value => { drillFixture = value; } });
     await page.clock.install();
     await page.goto('http://127.0.0.1:' + port);
     await page.getByRole('status').filter({ hasText: 'No report loaded' }).waitFor();
     assert.equal(requests.length, 0, 'Mount must not fetch before Refresh');
     await refreshReport();
+    if (process.argv.includes('--expense-controls')) {
+      await testExpenseControls();
+      assert.deepEqual(errors, []);
+      assert.equal(requests.length, manualRefreshes);
+      return;
+    }
     if (eliteReport) {
       await page.getByLabel('Period', { exact: true }).selectOption('custom');
       await page.getByLabel('From', { exact: true }).fill('2026-06-01');
@@ -718,8 +796,9 @@ function report(options) {
       await page.getByRole('tab', { name: view, exact: true }).click();
       if (view === 'Cash Movement') await refreshReport();
       const splits = page.getByRole('region', { name: 'Bank split allocations', exact: true });
-      const group = splits.locator('details').filter({ has: page.locator('summary').filter({ hasText: bankId }) });
-      await group.locator('summary').click();
+      const summary = splits.locator('summary').filter({ hasText: bankId });
+      const group = summary.locator('..');
+      await summary.click();
       await group.getByRole('button', { name: 'Edit category', exact: true }).click();
       await editor.getByLabel('Source category', { exact: true }).selectOption(category);
       await editor.getByRole('button', { name: 'Save category', exact: true }).click();
@@ -728,8 +807,7 @@ function report(options) {
       assert.deepEqual(categoryRequests.at(-1).payload, { split_id: splitId, bank_id: bankId, category, expected_category: expected });
     }
     console.log('PASS browser regressions: in-flight invalidation, partial profits, linked bills, category stale/conflict/unconfirmed saves and duplicate-submit guard');
-    await require('./test-profitability-expense-selection-ui')({ page, report, row, compile, refreshReport, reloadReport,
-      withoutFetch, requests, output, setFixture: value => { drillFixture = value; } });
+    await testExpenseControls();
     assert.deepEqual(errors, []);
     assert.equal(requests.length, manualRefreshes, 'Only explicit Refresh clicks issue report requests');
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, screenshots: fs.readdirSync(output).filter(name => name.endsWith('.png')), requests: requests.length, tests: ['AccountingTab bill target, labels, Back restoration and existing origin compatibility', 'desktop/mobile 1440/390/320 layout', 'no page overflow or overlapping totals', 'authenticated POST', 'per-view inclusion preferences', 'NextTrade sales independent of expense toggle', 'grouping does not refetch', 'CSV download and injection escaping', '503 stale preservation', '401 erases report and disables export', 'read-only BillPeek fallback and Escape', 'bill workflow callback receives exact target without modal', 'bill callback requires existing bill permissions', 'wire refunds', 'engine category rows substitute bank parents', 'valid/invalid split explanations', 'cash CSV explicitly separates explanation rows', 'expense-change manual reload', 'in-flight invalidation survives older response', 'inactive cleanup and resume', 'no automatic polling or focus refresh', '300 internal coverage keys suppressed', 'eight elimination toggle combinations', 'known partial monthly/full-period product and shipping profits', 'cost bill links independent of invoice permissions', 'category duplicate-submit and in-flight dismissal guards', 'category expected bill category and no-rule-learning payloads', 'category stale/conflict/unconfirmed saves require refresh', 'no browser page errors'] }, null, 2));

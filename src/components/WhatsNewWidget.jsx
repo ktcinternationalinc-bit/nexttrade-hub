@@ -33,7 +33,7 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
-    version: 'v55.83-AAY',
+    version: 'v55.83-AAZ',
     date: '2026-12-01',
     title: 'Nextrade invoice quantities and product cost mapping',
     items: [
@@ -44,6 +44,15 @@ export const BUILD_HISTORY = [
       { text: 'Missing product quantities or cost links are shown explicitly. Imported sales are never presented as profit when their product cost is unknown. Original accounting records remain unchanged.' },
       { text: 'Nextrade invoices show captured product quantities, units, prices and original Wave links. Map each product code and unit to an existing cost group under Nextrade\'s own books.' },
       { text: 'Eligible unvalidated operating bills count provisionally. Linked KTC and Nextrade expenses are reconciled once, with source explanations and separate missing-cost notices.' },
+    ]
+  },
+  {
+    version: 'v55.83-AAY',
+    date: '2026-12-01',
+    title: 'Review and select operating expenses in one place',
+    items: [
+      { text: 'Click either expense total to see which KTC or NextTrade records made up the amount. Check or uncheck individual expenses right there and recalculate the report.' },
+      { text: 'When KTC has a copy of a NextTrade expense, the KTC row shows how the report handled the linked NextTrade records and how much each one contributed.' },
     ]
   },
   {

@@ -565,6 +565,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       : fullyAllocated ? 'Already included in order costs; $0 added to operating expenses here.'
         : 'Included in order cost allocations; not added again as an operating expense. Any unallocated remainder requires review.' : null;
     const isShipment = !!bill.release_number || !!bill.release || expenseKind === 'cogs' || mappedCategory.in_profit === true || shipmentCategory(category);
+    const nexttradeBillCopy = !nexttrade && ntBillIds.has(id);
     let reason = !date ? 'Expense/service date missing' : currency !== settings.currency ? 'Different native currency'
       : bill.record_status && bill.record_status !== 'active' ? 'Inactive bill' : bill.disputed ? 'Disputed bill'
       : bill.ktc_pnl_excluded ? 'Excluded by source reporting decision' : nonExpense({ kind: expenseKind, category }) ? 'Not an operating expense'
@@ -582,7 +583,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       date, currency, company: nexttrade ? 'NextTrade' : 'KTC', category, label: bill.label || category,
       cents: amount, signed_cents: amount === null ? null : -amount, included: !reason, reason,
       status: reason ? 'excluded' : unvalidated ? 'unvalidated_bill' : raw ? 'reviewed_bill' : 'reported_bill' },
-    { bill_id: bill.bill_id || (raw ? bill.id : null) || null, ref: bill.bill_number || bill.ref || null, who: bill.vendor_name || bill.who || null,
+    { bill_id: bill.bill_id || (raw ? bill.id : null) || (nexttradeBillCopy ? id : null), ref: bill.bill_number || bill.ref || null, who: bill.vendor_name || bill.who || null,
       unvalidated_bill: unvalidated, bill_review_status: raw ? bill.validation_status || 'not supplied' : null,
       review_note: unvalidated ? 'Unvalidated bill; amount is provisional until reviewed' : null,
       ...(raw ? { bill_category: bill.category || null } : {}),
@@ -593,9 +594,10 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         && !consumptionConflict && !(consumed && amount === 0)
         && (!nexttrade || billDate >= '2026-06-01' && !bill.payroll_restricted),
       source_transaction_id: bill.source_transaction_id || bill.nextrade_transaction_id || null,
-      source_amount_cents: raw ? minor(bill.total_amount) : integer(bill.cents),
+      source_amount_cents: nexttrade && bill.payroll_restricted ? null : raw ? minor(bill.total_amount) : integer(bill.cents ?? bill.included_cents),
       source_reporting_excluded: bill.ktc_pnl_excluded === true,
       nextrade_category: bill.nextrade_category || null,
+      nexttrade_bill_copy: false,
       split_category: bill.split_category || null, release: bill.release_number || bill.release || null,
       order_cost_references: [...costReferences, ...(consumed?.references || [])],
       original_expense_cents: originalAmount, nexttrade_product_cost_consumed_cents: consumptionConflict ? null : consumed?.cents || 0,

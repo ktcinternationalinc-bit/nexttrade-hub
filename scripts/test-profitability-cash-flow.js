@@ -223,6 +223,10 @@ async function main() {
     assert.equal(mirror.ktc_covered_cents, 25000);
     assert.equal(mirror.report_contribution_cents, 0);
     assert.equal(mirror.source_treatment, 'already_ktc');
+    const preferred = r.profitability.expenseSelectionRows.find(row => row.sourceType === 'vendor_bill');
+    assert.equal(preferred.nexttrade_bill_copy, false);
+    assert.equal(preferred.bill_id, mirror.bill_id);
+    assert.equal(mirror.source_amount_cents, 25000);
     assert.equal(r.cash.totals.nexttrade_payments_cents, 25000);
     assert.equal(r.cash.totals.internal_reimbursement_eliminated_cents, 25000);
     assert.equal(r.cash.totals.management_net_cents, -25000);

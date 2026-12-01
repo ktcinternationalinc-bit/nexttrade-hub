@@ -637,3 +637,31 @@ inbound is an allowance. Do not call it fully confirmed.
 - Sales and expense editors share the latest saved monthly revision. Alternate
   edits without automatic report reloads or overwriting an earlier choice.
 - The release 1003 switch above is explicitly deferred, not part of this release.
+
+### December 1 cost-mapping verification update
+
+- This entry supersedes older deployment statuses above. The mapping section and
+  original invoice evidence have been deployed and exercised in the live Hub.
+  AF2C / lb was saved against the existing Grade A Seconds / AF2C group and
+  survived reload; its first revision and audit event were verified. Other
+  mappings remain unset rather than guessed. Group choices show their existing
+  product alias where display names repeat.
+- Included/excluded invoice headers remain unchanged: 63 included, 16 excluded;
+  selection/source fingerprint 5ca4a474ee044c86552f7af79f87a6f0. Evidence is
+  separate from original books and does not rewrite imported invoice lines.
+- June live report includes USD 40,064.52 of Nextrade sales in USD 441,069.28
+  total sales. Incomplete Nextrade product costs withhold combined order profit,
+  not silently value those costs at zero. Older report contracts lacking the
+  Nextrade cost metrics must also display an explicit incomplete-cost notice.
+- Merge the concurrent AAY expense selection improvements before final AAZ
+  release. Retain the owner's KTC-first linked-expense rule, unvalidated-bill
+  inclusion, explicit saved selections and manual refresh. Do not reintroduce
+  the older blanket exclusion of a KTC mirror bill merely because an NT link
+  exists. Linked records explain the counted portion; they are not extra costs.
+- Focused mapping tests: 18 pass; original evidence tests: 27 pass; NT adapter,
+  conservation and mapping UI checks: 33 pass; core profitability checks: 52
+  pass. Repeat affected UI checks after merging concurrent expense controls.
+- Broad accounting runner is NOT green: AAX d3e5aea8 and mapping b98559db each
+  produce 292/347 passes and the same 55 normalized failures, with no new
+  failures in that comparison. This is not certification of all accounting.
+  Later merged changes still require their own focused checks and live QA.

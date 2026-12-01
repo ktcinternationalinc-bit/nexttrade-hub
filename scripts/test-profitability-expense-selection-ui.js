@@ -21,11 +21,16 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
       row('expense-cad', 'rent', -5000, { currency: 'CAD', account_id: 'cad', account_label: 'Canadian checking' }),
       row('expense-ineligible', 'shipment_cost', -40000, { selection_eligible: false, reason: 'Shipment overlap allocation is not verified', included: false }),
     ];
-    if (includeNtFixture) expenses.push(row('nt-a', 'rent', -5000, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: null, source_transaction_id: 'nt-a' }),
-      row('nt-b', 'rent', -6000, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: null, source_transaction_id: 'nt-b' }));
+    if (includeNtFixture) expenses.push(row('nt-a', 'rent', -5000, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: 'rent-origin', who: 'Rent vendor', source_transaction_id: 'nt-a' }),
+      row('nt-b', 'rent', -6000, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: null, source_transaction_id: 'nt-b' }),
+      row('ktc-copy', 'rent', -5000, { sourceType: 'vendor_bill', bill_id: 'rent-origin', nexttrade_bill_copy: true, included: false, selection_eligible: false, reason: 'Excluded reimbursement bridge' }),
+      row('ktc-preferred', 'office', -7000, { sourceType: 'vendor_bill', bill_id: 'preferred-bill', who: 'Preferred KTC vendor', nexttrade_bill_copy: false, source_treatment: 'ktc_preferred' }),
+      row('nt-covered', 'office', 0, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: 'preferred-bill', who: 'Covered NT source',
+        source_amount_cents: 7000, included: false, selection_eligible: false, source_treatment: 'already_ktc', report_contribution_cents: 0, reason: 'Already included in preferred KTC expense' }));
     for (const basis of ['profitability', 'cash']) {
       data[basis].expenseSelectionRows = expenses.map(expense => ({ ...expense, source_included: expense.included, management_expense_cents: expense.credit_card ? 0 : expense.cents,
         ...reportSelectionMetadata(expense, basis, [...documents.values()], expense.selection_eligible !== false && !(basis === 'cash' && expense.credit_card)) }));
+      data[basis].expenseSelectionRows.forEach(expense => { if (expense.report_excluded) expense.included = false; });
       if (basis === 'profitability') data[basis].totals.operating_expenses_cents = data[basis].expenseSelectionRows.filter(expense => expense.currency === 'USD' && expense.selection_eligible && expense.report_selected).reduce((sum, expense) => sum + expense.cents, 0);
       else {
         const eligible = data[basis].expenseSelectionRows.filter(expense => expense.currency === 'USD' && expense.selection_eligible);
@@ -90,12 +95,13 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert(await item('expense-a').isEnabled(), 'All-month review can edit the item in its own month');
   assert(await category().isEnabled(), 'Each category is scoped to its displayed month');
   assert.equal(await category().inputValue(), 'mixed');
-  assert(await category().getByRole('option', { name: 'Mixed', exact: true }).isDisabled());
+  const mixedOption = category().getByRole('option', { name: 'Mixed', exact: true });
+  assert.deepEqual(await mixedOption.evaluate(option => ({ disabled: option.disabled, attribute: option.hasAttribute('disabled') })),
+    { disabled: true, attribute: true }, 'Mixed is a disabled native option, not a selectable decision');
   assert(await review.getByText('Operating checking - 4821', { exact: false }).first().isVisible());
   assert.equal(await review.getByRole('button', { name: 'Bill', exact: true }).count(), 4, 'USD source bill links remain present');
   assert.equal(await review.getByRole('button', { name: 'Edit category', exact: true }).count(), 2);
-  await chooseMonth('2026-11');
-  assert(await item('expense-ineligible').isDisabled());
+  assert(await item('expense-ineligible').isDisabled(), 'Shipment overlap cannot be forced into expenses');
   const metric = page.getByRole('button', { name: 'KTC operating expenses breakdown', exact: true });
   const beforeTotal = await metric.innerText();
   let release;
@@ -108,6 +114,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert(await item('expense-a').isDisabled());
   assert(await page.getByRole('button', { name: 'Refresh report', exact: true }).isDisabled());
   assert.equal(saves.length, 1);
+  assert.equal(saves[0].month, '2026-11', 'Full-period list uses the selected expense’s own month');
   hold = null; release();
   await review.getByRole('status').filter({ hasText: 'Selection saved.' }).waitFor();
   assert.equal(await item('expense-b').inputValue(), 'include', 'Excluded item can be included again');
@@ -123,7 +130,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert.equal(await item('expense-b').inputValue(), 'include');
   await save(item('expense-a'));
   assert.equal(await metric.innerText(), beforeTotal, 'Totals remain unchanged until explicit Refresh');
-  await refreshReport();
+  await refreshReport('Recalculate report totals');
   assert.notEqual(await metric.innerText(), beforeTotal);
   await chooseMonth('2026-11');
   assert.equal(await item('expense-a').inputValue(), 'exclude', 'Saved exclusion survives report refresh');
@@ -187,7 +194,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   await reloadReport();
   await chooseMonth('2026-11');
   assert(await item('expense-a').isDisabled(), 'Server permission is required even for a local super-admin profile');
-  assert.equal(await review.getByRole('combobox', { name: /^Include expense/ }).count(), 4, 'Read-only users still see every visible record');
+  assert.equal(await review.getByRole('combobox', { name: /^Include expense/ }).count(), 4, 'Read-only users retain visible records and disabled source controls');
   assert.equal(await item('expense-a').inputValue(), fixture({ include_ktc: true }).profitability.expenseSelectionRows[0].report_selected ? 'include' : 'exclude');
   canManage = true; includeNtFixture = true;
   await reloadReport(); await chooseMonth('2026-11');
@@ -205,6 +212,28 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   await refreshReport(); await chooseMonth('2026-11');
   assert.equal(await item('nt-a').inputValue(), 'include', 'Nextrade inclusion persists');
   assert.equal(await item('nt-b').inputValue(), 'exclude', 'Nextrade exclusion persists');
+  await withoutFetch('Expense totals open the shared editable details', async () => {
+    await metric.click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Expense company"]')?.value === 'KTC');
+    assert.equal(await page.getByRole('region', { name: 'Selected total breakdown', exact: true }).count(), 0);
+    await review.getByLabel('Expense treatment').selectOption('excluded');
+    await openGroups();
+    const copy = review.getByText('KTC copy of a NextTrade expense', { exact: true });
+    assert(await copy.isVisible());
+    assert.match(await copy.locator('..').innerText(), /NextTrade.*Rent vendor.*\$50\.00 counted/i);
+    assert(await item('ktc-copy').isDisabled());
+    await review.getByLabel('Expense treatment').selectOption('counted');
+    await openGroups();
+    assert(await item('ktc-preferred').isEnabled(), 'Preferred KTC bill remains included and editable');
+    const preferred = item('ktc-preferred').locator('xpath=ancestor::tr');
+    assert.match(await preferred.innerText(), /Covered NT source.*\$0\.00 counted.*KTC covered/i);
+    assert.doesNotMatch(await preferred.innerText(), /KTC copy of a NextTrade expense/);
+    await page.getByRole('button', { name: 'NextTrade expenses breakdown', exact: true }).click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Expense company"]')?.value === 'NextTrade');
+    assert.equal(await review.getByLabel('Selection month').inputValue(), '');
+    await openGroups();
+    assert(await item('nt-a').isEnabled());
+  });
   await withoutFetch('Company filter', async () => {
     await review.getByLabel('Expense company').selectOption('NextTrade');
     await openGroups();
@@ -213,3 +242,65 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   });
   console.log('PASS expense selection UI: KTC/Nextrade category/item isolation, persistence, company filter, monthly CAS, reinclude, basis/currency isolation, manual refresh, source links, read-only, stale failures, desktop/mobile');
 };
+
+// Direct execution runs only merge-focused Node checks. The exported function
+// above remains the browser regression invoked by the parent UI harness.
+if (require.main === module) {
+  const fs = require('node:fs');
+  const React = require('react');
+  const babel = require('next/dist/compiled/babel/core');
+  const compile = file => babel.transformSync(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), {
+    babelrc: false, configFile: false, presets: [require('next/dist/compiled/babel/preset-react')],
+    plugins: [require('next/dist/compiled/babel/plugin-transform-modules-commonjs')],
+  }).code;
+  const selections = {}, drilldown = {}, component = {};
+  new Function('exports', compile('src/lib/profitability-report-selections.js'))(selections);
+  new Function('exports', compile('src/lib/profitability-cash-drilldown.js'))(drilldown);
+  let fetches = 0, refreshes = 0;
+  const effects = [];
+  const hooks = { ...React, useState: value => [value, () => {}], useMemo: fn => fn(),
+    useRef: value => ({ current: value }), useEffect: fn => { effects.push(fn); } };
+  new Function('require', 'exports', compile('src/components/ProfitabilityExpenseSelection.jsx'))(name => {
+    if (name === 'react') return hooks;
+    if (name.endsWith('.module.css')) return {};
+    if (name === '../lib/profitability-report-selections') return selections;
+    if (name === '../lib/profitability-cash-drilldown') return drilldown;
+    if (name === '../lib/hub-fetch') return { hubFetch: () => { fetches++; assert.fail('No automatic selection request'); } };
+    throw new Error('Unexpected dependency: ' + name);
+  }, component);
+  const ktc = { id: 'ktc', company: 'KTC', month: '2026-11', category: 'rent', currency: 'USD', bill_id: 'shared',
+    included: true, cents: 7000, source_amount_cents: 7000, report_contribution_cents: 7000, source_treatment: 'ktc_preferred', selection_eligible: true };
+  const nt = { ...ktc, id: 'nt', company: 'NextTrade', included: false, cents: 0, source_treatment: 'already_ktc', report_contribution_cents: 0 };
+  assert.equal(component.reviewTreatment(ktc), 'Counted / KTC preferred source');
+  assert.equal(component.reviewTreatment(nt), 'Duplicate source / KTC covered');
+  assert.match(component.linkedExpenseEvidence(ktc, [nt])[0], /NextTrade.*\$0\.00 counted.*KTC covered/);
+  assert.match(component.linkedExpenseEvidence(nt, [ktc])[0], /KTC.*\$70\.00 counted.*KTC preferred source/);
+  console.log('PASS preferred KTC and covered NT evidence use actual engine contribution/treatment');
+  const incremental = { ...nt, included: true, cents: 3000, report_contribution_cents: 3000, source_treatment: 'incremental_nexttrade' };
+  assert.match(component.linkedExpenseEvidence(ktc, [incremental])[0], /\$30\.00 counted.*incremental Nextrade/);
+  assert.match(component.linkedExpenseEvidence(nt, [{ ...ktc, included: false, report_excluded: true, report_contribution_cents: 0 }])[0], /\$0\.00 counted.*User excluded/);
+  console.log('PASS incremental portions and explicit exclusions do not claim whole bill counted');
+  assert.deepEqual(component.linkedExpenseEvidence(ktc, [{ ...nt, status: 'restricted' }, { ...nt, currency: 'CAD' }, { ...nt, bill_id: 'other' }]), []);
+  assert.deepEqual(component.linkedExpenseEvidence({ ...ktc, nexttrade_bill_copy: true }, []), [], 'Included KTC never becomes an excluded bridge label');
+  assert.match(component.linkedExpenseEvidence({ ...ktc, included: false, nexttrade_bill_copy: true }, [])[0], /unavailable/);
+  console.log('PASS linked evidence respects exact bill/currency identity, restrictions and actual bridge exclusion');
+  const report = { selection_preferences: [], can_manage_selections: true, profitability: { expenseSelectionRows: [ktc, nt] } };
+  const totals = [];
+  const tree = component.default({ report, view: 'profitability', active: true, stale: true, loadedAt: 1, focus: { company: 'KTC', month: '2026-11' },
+    onBusyChange: () => {}, onRefresh: () => { refreshes++; }, renderTotal: (company, month) => { totals.push([company, month]); return null; }, renderRows: () => null });
+  let focused = 0, scrolled = 0;
+  tree.ref.current = { scrollIntoView: () => { scrolled++; }, focus: () => { focused++; } };
+  effects.forEach(fn => fn());
+  assert.equal(focused, 1); assert.equal(scrolled, 1);
+  assert.deepEqual(totals, [['KTC', ''], ['NextTrade', '']]);
+  function nodes(node, all = []) {
+    if (Array.isArray(node)) node.forEach(child => nodes(child, all));
+    else if (React.isValidElement(node)) { all.push(node); nodes(node.props.children, all); }
+    return all;
+  }
+  const refresh = nodes(tree).find(node => node.type === 'button' && node.props.children === 'Recalculate report totals');
+  assert(refresh); assert.equal(refresh.props.disabled, false); assert.equal(refreshes, 0); assert.equal(fetches, 0);
+  refresh.props.onClick(); assert.equal(refreshes, 1); assert.equal(fetches, 0);
+  console.log('PASS focus, totals and loaded reset never auto-fetch; recalculation is explicit');
+  console.log('4 merge-focused Node checks passed. Browser fixture not executed.');
+}

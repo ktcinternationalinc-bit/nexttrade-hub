@@ -114,11 +114,11 @@ function Disclosure({ title, children }) {
   return <details className={styles.details} onToggle={event => setOpen(event.currentTarget.open)}><summary>{title}</summary>{open && children}</details>;
 }
 
-function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, onEditCategory, editPermissions, disabled, selectionControl, reviewKind = 'expense' }) {
+function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, onEditCategory, editPermissions, disabled, selectionControl, reviewKind = 'expense', expenseEvidence }) {
   if (!rows.length) return <p className={styles.empty}>No source rows returned for this scope.</p>;
-  const reviewing = !!selectionControl || context === 'profitability' && rows.every(row => ['vendor_bill', 'bank_expense', 'nexttrade_expense', 'rtm_fee_expense'].includes(row.sourceType));
+  const reviewing = !!selectionControl || !!expenseEvidence || context === 'profitability' && rows.every(row => ['vendor_bill', 'bank_expense', 'nexttrade_expense', 'rtm_fee_expense'].includes(row.sourceType));
   return <div className={styles.scroll} tabIndex={0} role="region" aria-label="Source records"><table className={styles.table}>
-    <thead><tr><th scope="col">Date / owner</th><th scope="col">Source / invoice line</th><th scope="col">Reporting category / counterparty</th><th scope="col">Treatment at last refresh</th>{reviewing && <th scope="col">Original source amount</th>}<th scope="col">{reviewing ? 'Counted in loaded report' : context === 'unknown' ? 'Source amount' : rows.some(row => Object.hasOwn(row, 'contribution_cents')) ? 'Contribution to total' : 'Amount'}</th><th scope="col">Signed source amount</th></tr></thead>
+    <thead><tr><th scope="col">{expenseEvidence ? 'Include / date' : 'Date / owner'}</th><th scope="col">Source / invoice line</th><th scope="col">Reporting category / counterparty</th><th scope="col">{expenseEvidence ? 'How the report uses it' : 'Treatment at last refresh'}</th>{reviewing && <th scope="col">Original source amount</th>}<th scope="col">{expenseEvidence ? 'Counted in expenses' : reviewing ? 'Counted in loaded report' : context === 'unknown' ? 'Source amount' : rows.some(row => Object.hasOwn(row, 'contribution_cents')) ? 'Contribution to total' : 'Amount'}</th><th scope="col">Signed source amount</th></tr></thead>
     <tbody>{rows.map((row, index) => <tr key={`${row.id || row.sourceId || 'row'}-${index}`}>
       <td>{selectionControl?.(row)}{row.date || 'Not supplied'}<small>{row.company || 'Owner not supplied'}</small>{row.review_note && <small>{row.review_note}</small>}</td>
       <td><strong>{row.ref || row.label || row.sourceId || 'Source record'}</strong>{['invoice_line', 'nexttrade_invoice_line'].includes(row.sourceType) && <><small>{row.who || 'Customer unavailable'}</small><p className={styles.lineDescription}>{row.description || row.product || 'Invoice-line description not supplied'}</p></>}<small>{sourceLabel(row.category)} / {sourceLabel(row.sourceType)}</small>
@@ -136,7 +136,7 @@ function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, on
         {categoryTarget(row, editPermissions) && <button type="button" disabled={disabled} className={styles.sourceButton} title="Edit original source category" onClick={() => onEditCategory(row)}><Pencil size={14} />Edit category</button>}
         {row.split_category && <small>Split category is maintained in NextTrade books.</small>}
       </td>
-      <td>{reviewing ? reviewTreatment(row) : context === 'unknown' ? 'Incomplete evidence; outside known subtotal' : context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}{row.included === false && ['vendor_bill', 'bank_expense', 'nexttrade_expense'].includes(row.sourceType) && <small>Added to operating expenses here: {formatCents(0, row.currency)}</small>}<small>{words(row.status)}</small><small>{row.reason}</small>{row.source_reason && row.source_reason !== row.reason && <small>Source treatment: {row.source_reason}</small>}</td>
+      <td>{reviewing ? reviewTreatment(row) : context === 'unknown' ? 'Incomplete evidence; outside known subtotal' : context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}{row.included === false && ['vendor_bill', 'bank_expense', 'nexttrade_expense'].includes(row.sourceType) && <small>Added to operating expenses here: {formatCents(0, row.currency)}</small>}<small>{words(row.status)}</small><small>{row.reason}</small>{row.source_reason && row.source_reason !== row.reason && <small>Source treatment: {row.source_reason}</small>}{expenseEvidence && <>{row.nexttrade_bill_copy && <small>KTC copy of a NextTrade expense</small>}{expenseEvidence(row).map((reason, index) => <small key={index}>{reason}</small>)}</>}</td>
       {reviewing && <td className={styles.numeric}>{formatCents(reviewSourceAmounts(row, context, reviewKind).original, row.currency)}{Object.hasOwn(row, 'ktc_covered_cents') && row.ktc_covered_cents !== 0 && <small>KTC-covered portion: {formatCents(row.ktc_covered_cents, row.currency)}</small>}{Object.hasOwn(row, 'nexttrade_product_cost_consumed_cents') && row.nexttrade_product_cost_consumed_cents !== 0 && <small>Allocated to product costs: {formatCents(row.nexttrade_product_cost_consumed_cents, row.currency)}</small>}</td>}
       <td className={styles.numeric}>{formatCents(reviewing ? reviewSourceAmounts(row, context, reviewKind).counted : context !== 'unknown' && Object.hasOwn(row, 'contribution_cents') ? row.contribution_cents : row.cents, row.currency)}<small>{row.currency || 'Currency not supplied'}</small>{typeof row.estimate_before_bill_cents === 'number' && <small>Before bill: {formatCents(row.estimate_before_bill_cents, row.currency)}<br />Difference: {formatCents(row.bill_variance_cents, row.currency)}</small>}</td>
       <td className={styles.numeric}>{formatCents(row.signed_cents, row.currency)}</td>
@@ -305,6 +305,11 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     </React.Fragment>;
   }
   function openMetric(metric, month = null) {
+    if (view === 'profitability' && ['operating_expenses_cents', 'nexttrade_expenses_cents'].includes(metric)) {
+      setSelection(null);
+      setExpenseFocus({ company: metric === 'operating_expenses_cents' ? 'KTC' : 'NextTrade', month });
+      return;
+    }
     setSelection({ metric, month });
     setGrouping(['goods_revenue_cents', 'transport_revenue_cents', 'nexttrade_sales_cents'].includes(metric) ? 'invoice' : 'category');
   }
@@ -344,7 +349,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
 
   useEffect(() => { setResults({}); }, [accessKey]);
   useEffect(() => { setPeek(null); }, [requestKey, isActive]);
-  useEffect(() => { setSelection(null); setEditing(null); }, [requestKey, view]);
+  useEffect(() => { setSelection(null); setExpenseFocus(null); setEditing(null); }, [requestKey, view]);
   useEffect(() => {
     const changed = () => {
       sourceRevision.current += 1;
@@ -484,7 +489,9 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         {view === 'cash' && <p className={styles.notice}>Bank movement is separate from filtered management movement. Opening and closing cash are not reconciled unless supported by the source coverage.</p>}
         {view === 'profitability' && section?.totals?.unvalidated_expense_count > 0 && <p className={styles.notice}>Includes unvalidated bills: {formatCents(section.totals.unvalidated_expense_cents, currency)} across {section.totals.unvalidated_expense_count} bills. These expenses are included provisionally, not confirmed. <button type="button" className={styles.sourceButton} onClick={() => openMetric('operating_expenses_cents')}>Review included expenses</button></p>}
         {view === 'profitability' && list(section.rows).some(row => row.included && row.sourceType === 'nexttrade_product_cost' && row.cents == null) && <p className={styles.notice}>Nextrade sales are included, but product-cost evidence is incomplete. Combined order profit is not yet available. <button type="button" className={styles.sourceButton} onClick={() => openMetric('nexttrade_product_cost_cents')}>Review missing Nextrade costs</button></p>}
-        {metricSections.map(([title, keys]) => <section className={styles.metricSection} aria-label={title} key={title}><h3>{title}</h3><div className={styles.metrics}>{keys.map(metric => <div key={metric}><button type="button" className={styles.metricButton} aria-label={`${metricLabel(metric)} breakdown`} onClick={() => openMetric(metric)}><span className={styles.metricLabel}>{metricLabel(metric)}</span><strong><MetricValue totals={section?.totals} metric={metric} currency={currency} /></strong></button></div>)}</div></section>)}
+        {metricSections.map(([title, keys]) => <section className={styles.metricSection} aria-label={title} key={title}><h3>{title}</h3><div className={styles.metrics}>{keys.map(metric => <div key={metric}><button type="button" className={styles.metricButton} aria-label={`${metricLabel(metric)} breakdown`} onClick={() => openMetric(metric)}><span className={styles.metricLabel}>{metricLabel(metric)}</span><strong><MetricValue totals={section?.totals} metric={metric} currency={currency} /></strong></button></div>)}</div>
+          {keys.includes('operating_expenses_cents') && <p className={styles.meta}>Click either expense total to review and select the expenses behind it.</p>}
+        </section>)}
         {view === 'profitability' && <p className={styles.meta}>Missing cost records: {section?.totals?.missing_cost_count ?? 'Not supplied'}</p>}
         <section className={styles.band} aria-label="Monthly comparison"><header className={styles.header}><h3>Monthly comparison</h3>{view === 'profitability' && <label className={styles.expenseChoice}><input type="checkbox" checked={expandedMonths} onChange={event => setExpandedMonths(event.target.checked)} />All monthly columns</label>}</header>
           <div className={styles.scroll} tabIndex={0} role="region" aria-label="Monthly comparison table"><table className={styles.table}><thead><tr><th scope="col">Month</th>{monthlyMetrics.map(([key, label]) => <th scope="col" key={key}>{label}</th>)}</tr></thead><tbody>
@@ -516,11 +523,14 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           busy={result.busy || !!result.error || selectionBusy} active={isActive}
           onChanged={selectionChanged} onSavedDocument={selectionDocumentSaved} onBusyChange={setSelectionBusy}
           renderRows={(rows, selectionControl) => <SourceRows rows={rows} {...sourceProps} selectionControl={selectionControl} reviewKind="income" />} />}
-        <ProfitabilityExpenseSelection key={`${requestKey}:${result.successfulAt}:${view}`} report={report} view={view} userId={userId} focus={expenseFocus}
+        <ProfitabilityExpenseSelection key={`${requestKey}:${view}`} report={report} view={view} userId={userId} focus={expenseFocus}
+          loadedAt={result.successfulAt} onRefresh={() => setRefresh(value => value + 1)}
+          renderTotal={(company, month) => <MetricValue totals={month ? report.monthly.find(period => period.month === month)?.[view] : section.totals}
+            metric={company === 'KTC' ? 'operating_expenses_cents' : 'nexttrade_expenses_cents'} currency={currency} />}
           stale={sourceChanged && selectionEdits !== `${requestKey}:${result.successfulAt}`} externalStale={selectionExternalStale} busy={result.busy || !!result.error || selectionBusy} active={isActive}
           onSavedDocument={selectionDocumentSaved}
           onChanged={selectionChanged} onBusyChange={setSelectionBusy}
-          renderRows={(rows, selectionControl) => <SourceRows rows={rows} {...sourceProps} selectionControl={selectionControl} />} />
+          renderRows={(rows, selectionControl, expenseEvidence) => <SourceRows rows={rows} {...sourceProps} selectionControl={selectionControl} expenseEvidence={expenseEvidence} />} />
         <section className={styles.band} aria-label="Source drilldown"><h3>Source records <span className={styles.count}>{groups.reduce((count, group) => count + group.rows.length, 0)}</span></h3>
           {view === 'cash' && grouping === 'category' && Array.isArray(section?.groups) && <p className={styles.meta}>Category explanations replace their bank parents in this breakdown; bank totals are unchanged.</p>}
           {view === 'profitability' && grouping === 'shipment' && <ProfitabilityOrderCosts rows={list(section.rows)} format={formatCents} {...sourceProps} />}
