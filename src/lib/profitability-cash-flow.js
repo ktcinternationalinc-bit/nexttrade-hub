@@ -478,11 +478,12 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       : fullyAllocated ? 'Already included in order costs; $0 added to operating expenses here.'
         : 'Included in order cost allocations; not added again as an operating expense. Any unallocated remainder requires review.' : null;
     const isShipment = !!bill.release_number || !!bill.release || expenseKind === 'cogs' || mappedCategory.in_profit === true || shipmentCategory(category);
+    const nexttradeBillCopy = !nexttrade && ntBillIds.has(id);
     let reason = !date ? 'Expense/service date missing' : currency !== settings.currency ? 'Different native currency'
       : bill.record_status && bill.record_status !== 'active' ? 'Inactive bill' : bill.disputed ? 'Disputed bill'
       : bill.ktc_pnl_excluded ? 'Excluded by source reporting decision' : nonExpense({ kind: expenseKind, category }) ? 'Not an operating expense'
       : nexttrade && (!billDate || billDate < '2026-06-01') ? 'Before proposed June 1 expense cutoff'
-      : !nexttrade && ntBillIds.has(id) ? 'NextTrade underlying expense; bill/reimbursement is a bridge'
+      : nexttradeBillCopy ? 'NextTrade underlying expense; bill/reimbursement is a bridge'
       : overlapReason || isShipment ? overlapReason || 'Possible order cost overlap; not added to expenses until allocation is verified'
       : !(overheadCategory(category) || ['expense', 'other_expense'].includes(expenseKind)) ? 'Operating expense classification requires review'
       : amount === null ? 'Expense amount missing'
@@ -493,14 +494,16 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       date, currency, company: nexttrade ? 'NextTrade' : 'KTC', category, label: bill.label || category,
       cents: amount, signed_cents: amount === null ? null : -amount, included: !reason, reason,
       status: reason ? 'excluded' : raw ? 'reviewed_bill' : 'reported_bill' },
-    { bill_id: bill.bill_id || (raw ? bill.id : null) || null, ref: bill.bill_number || bill.ref || null, who: bill.vendor_name || bill.who || null,
+    { bill_id: bill.bill_id || (raw ? bill.id : null) || (nexttradeBillCopy ? id : null), ref: bill.bill_number || bill.ref || null, who: bill.vendor_name || bill.who || null,
       ...(raw ? { bill_category: bill.category || null } : {}),
       account_id: bill.account_id || null, account_label: bill.account_label || null,
       selection_eligible: !!(bill.bill_id || bill.id || bill.source_transaction_id) && !!date && currency === settings.currency
         && (!bill.record_status || bill.record_status === 'active') && !bill.ktc_pnl_excluded
-        && !nonExpense({ kind: expenseKind, category }) && (nexttrade || !ntBillIds.has(id)) && !isShipment && !costReferences.length
+        && !nonExpense({ kind: expenseKind, category }) && !nexttradeBillCopy && !isShipment && !costReferences.length
         && (!nexttrade || billDate >= '2026-06-01' && !bill.payroll_restricted),
       source_transaction_id: bill.source_transaction_id || null, nextrade_category: bill.nextrade_category || null,
+      nexttrade_bill_copy: nexttradeBillCopy,
+      ...(nexttrade ? { source_amount_cents: bill.payroll_restricted ? null : integer(bill.cents ?? bill.included_cents) } : {}),
       split_category: bill.split_category || null, release: bill.release_number || bill.release || null,
       order_cost_references: costReferences,
       date_basis: day(bill.service_date || bill.expense_date) ? 'service_date' : 'bill_date_fallback',

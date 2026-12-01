@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAY',
+    date: '2026-12-01',
+    title: 'Review and select operating expenses in one place',
+    items: [
+      { text: 'Click either expense total to see which KTC or NextTrade records made up the amount. Check or uncheck individual expenses right there and recalculate the report.' },
+      { text: 'When KTC has a copy of a NextTrade expense, the KTC row shows how the report handled the linked NextTrade records and how much each one contributed.' },
+    ]
+  },
+  {
     version: 'v55.83-AAX',
     date: '2026-12-01',
     title: 'Split shipment weights from the Work Feed',

@@ -120,6 +120,8 @@
 .reviewCost { padding: 12px 0; border-bottom: 1px solid #d4dce0; }
 .reviewCost small { display: block; color: #536571; margin-top: 4px; }
 .expenseGroup { min-width: 0; border-top: 1px solid var(--pcf-line); margin-top: 12px; }
+.expenseTotals { display: flex; flex-wrap: wrap; gap: 12px 28px; padding: 10px 12px; margin: 10px 0; background: var(--pcf-soft, #f3f6f6); }
+.expenseTotals > div { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .expenseGroupHeader { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 4px; cursor: pointer; }
 .expenseGroupHeader::before { content: '+'; width: 16px; flex: 0 0 16px; text-align: center; }
 .expenseGroup[open] > .expenseGroupHeader::before { content: '-'; }

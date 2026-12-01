@@ -716,8 +716,9 @@ function report(options) {
       await page.getByRole('tab', { name: view, exact: true }).click();
       if (view === 'Cash Movement') await refreshReport();
       const splits = page.getByRole('region', { name: 'Bank split allocations', exact: true });
-      const group = splits.locator('details').filter({ has: page.locator('summary').filter({ hasText: bankId }) });
-      await group.locator('summary').click();
+      const summary = splits.locator('summary').filter({ hasText: bankId });
+      const group = summary.locator('..');
+      await summary.click();
       await group.getByRole('button', { name: 'Edit category', exact: true }).click();
       await editor.getByLabel('Source category', { exact: true }).selectOption(category);
       await editor.getByRole('button', { name: 'Save category', exact: true }).click();

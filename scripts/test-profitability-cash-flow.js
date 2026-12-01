@@ -173,6 +173,14 @@ async function main() {
     const r = report(stats, { includeNexttrade: true });
     assert.equal(totals(r).known_nexttrade_expenses_cents, 25000);
     assert.equal(totals(r).known_operating_expenses_cents, 0);
+    const copy = r.profitability.expenseSelectionRows.find(row => row.sourceType === 'vendor_bill');
+    const underlying = r.profitability.expenseSelectionRows.find(row => row.sourceType === 'nexttrade_expense');
+    assert.equal(copy.nexttrade_bill_copy, true);
+    assert.equal(copy.selection_eligible, false);
+    assert.equal(copy.bill_id, underlying.bill_id);
+    assert.equal(copy.cents, 40000);
+    assert.equal(underlying.source_amount_cents, 25000);
+    assert.equal(underlying.included, true);
     assert.equal(r.cash.totals.nexttrade_payments_cents, 25000);
     assert.equal(r.cash.totals.internal_reimbursement_eliminated_cents, 25000);
     assert.equal(r.cash.totals.management_net_cents, -25000);

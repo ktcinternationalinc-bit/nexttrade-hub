@@ -103,10 +103,10 @@ function Disclosure({ title, children }) {
   return <details className={styles.details} onToggle={event => setOpen(event.currentTarget.open)}><summary>{title}</summary>{open && children}</details>;
 }
 
-function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, onEditCategory, editPermissions, disabled, selectionControl }) {
+function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, onEditCategory, editPermissions, disabled, selectionControl, expenseEvidence }) {
   if (!rows.length) return <p className={styles.empty}>No source rows returned for this scope.</p>;
   return <div className={styles.scroll} tabIndex={0} role="region" aria-label="Source records"><table className={styles.table}>
-    <thead><tr><th scope="col">Date / owner</th><th scope="col">Source / invoice line</th><th scope="col">Reporting category / counterparty</th><th scope="col">Treatment</th><th scope="col">{context === 'unknown' ? 'Source amount' : rows.some(row => Object.hasOwn(row, 'contribution_cents')) ? 'Contribution to total' : 'Amount'}</th><th scope="col">Signed source amount</th></tr></thead>
+    <thead><tr><th scope="col">{expenseEvidence ? 'Include / date' : 'Date / owner'}</th><th scope="col">Source / invoice line</th><th scope="col">Reporting category / counterparty</th><th scope="col">{expenseEvidence ? 'How the report uses it' : 'Treatment'}</th><th scope="col">{expenseEvidence ? 'Counted in expenses' : context === 'unknown' ? 'Source amount' : rows.some(row => Object.hasOwn(row, 'contribution_cents')) ? 'Contribution to total' : 'Amount'}</th><th scope="col">{expenseEvidence ? 'Source amount' : 'Signed source amount'}</th></tr></thead>
     <tbody>{rows.map((row, index) => <tr key={`${row.id || row.sourceId || 'row'}-${index}`}>
       <td>{selectionControl?.(row)}{row.date || 'Not supplied'}<small>{row.company || 'Owner not supplied'}</small></td>
       <td><strong>{row.ref || row.label || row.sourceId || 'Source record'}</strong>{['invoice_line', 'nexttrade_invoice_line'].includes(row.sourceType) && <><small>{row.who || 'Customer unavailable'}</small><p className={styles.lineDescription}>{row.description || row.product || 'Invoice-line description not supplied'}</p></>}<small>{sourceLabel(row.category)} / {sourceLabel(row.sourceType)}</small>
@@ -123,9 +123,12 @@ function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, on
         {categoryTarget(row, editPermissions) && <button type="button" disabled={disabled} className={styles.sourceButton} title="Edit original source category" onClick={() => onEditCategory(row)}><Pencil size={14} />Edit category</button>}
         {row.split_category && <small>Split category is maintained in NextTrade books.</small>}
       </td>
-      <td>{context === 'unknown' ? 'Incomplete evidence; outside known subtotal' : context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}{row.included === false && ['vendor_bill', 'bank_expense', 'nexttrade_expense'].includes(row.sourceType) && <small>Added to operating expenses here: {formatCents(0, row.currency)}</small>}<small>{words(row.status)}</small><small>{row.reason}</small></td>
-      <td className={styles.numeric}>{formatCents(context !== 'unknown' && Object.hasOwn(row, 'contribution_cents') ? row.contribution_cents : row.cents, row.currency)}<small>{row.currency || 'Currency not supplied'}</small>{typeof row.estimate_before_bill_cents === 'number' && <small>Before bill: {formatCents(row.estimate_before_bill_cents, row.currency)}<br />Difference: {formatCents(row.bill_variance_cents, row.currency)}</small>}</td>
-      <td className={styles.numeric}>{formatCents(row.signed_cents, row.currency)}</td>
+      {expenseEvidence ? <td><strong>{row.nexttrade_bill_copy ? 'KTC copy of a NextTrade expense' : row.included ? 'Counted' : row.report_excluded ? 'Excluded by report selection' : 'Excluded'}</strong>
+        <small>{row.nexttrade_bill_copy ? 'The report uses the underlying NextTrade expense when eligible.' : row.reason}</small>
+        {expenseEvidence(row).map((reason, index) => <small key={index}>{reason}</small>)}
+      </td> : <td>{context === 'unknown' ? 'Incomplete evidence; outside known subtotal' : context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}{row.included === false && ['vendor_bill', 'bank_expense', 'nexttrade_expense'].includes(row.sourceType) && <small>Added to operating expenses here: {formatCents(0, row.currency)}</small>}<small>{words(row.status)}</small><small>{row.reason}</small></td>}
+      <td className={styles.numeric}>{formatCents(expenseEvidence && !row.included ? 0 : context !== 'unknown' && Object.hasOwn(row, 'contribution_cents') ? row.contribution_cents : row.cents, row.currency)}<small>{row.currency || 'Currency not supplied'}</small>{typeof row.estimate_before_bill_cents === 'number' && <small>Before bill: {formatCents(row.estimate_before_bill_cents, row.currency)}<br />Difference: {formatCents(row.bill_variance_cents, row.currency)}</small>}</td>
+      <td className={styles.numeric}>{formatCents(expenseEvidence ? Object.hasOwn(row, 'source_amount_cents') ? row.source_amount_cents : row.cents : row.signed_cents, row.currency)}</td>
     </tr>)}</tbody>
   </table></div>;
 }
@@ -245,6 +248,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const [peek, setPeek] = useState(null);
   const [sourceChangedSinceLoad, setSourceChanged] = useState(false);
   const [selection, setSelection] = useState(null);
+  const [expenseFocus, setExpenseFocus] = useState(null);
   const [expandedMonths, setExpandedMonths] = useState(false);
   const [editing, setEditing] = useState(null);
   const [selectionBusy, setSelectionBusy] = useState(false);
@@ -287,6 +291,11 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     </React.Fragment>;
   }
   function openMetric(metric, month = null) {
+    if (view === 'profitability' && ['operating_expenses_cents', 'nexttrade_expenses_cents'].includes(metric)) {
+      setSelection(null);
+      setExpenseFocus({ company: metric === 'operating_expenses_cents' ? 'KTC' : 'NextTrade', month });
+      return;
+    }
     setSelection({ metric, month });
     setGrouping(['goods_revenue_cents', 'transport_revenue_cents', 'nexttrade_sales_cents'].includes(metric) ? 'invoice' : 'category');
   }
@@ -313,7 +322,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
 
   useEffect(() => { setResults({}); }, [accessKey]);
   useEffect(() => { setPeek(null); }, [requestKey, isActive]);
-  useEffect(() => { setSelection(null); setEditing(null); }, [requestKey, view]);
+  useEffect(() => { setSelection(null); setExpenseFocus(null); setEditing(null); }, [requestKey, view]);
   useEffect(() => {
     const changed = () => {
       sourceRevision.current += 1;
@@ -446,7 +455,9 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         </div>
         {(report.scope?.history_limited || report.scope?.private_accounts_filtered) && <p className={styles.notice}>{report.scope.history_limited && 'History is limited to the authorized period. '}{report.scope.private_accounts_filtered && 'Private accounts are excluded from this authorized scope.'}</p>}
         {view === 'cash' && <p className={styles.notice}>Bank movement is separate from filtered management movement. Opening and closing cash are not reconciled unless supported by the source coverage.</p>}
-        {metricSections.map(([title, keys]) => <section className={styles.metricSection} aria-label={title} key={title}><h3>{title}</h3><div className={styles.metrics}>{keys.map(metric => <div key={metric}><button type="button" className={styles.metricButton} aria-label={`${metricLabel(metric)} breakdown`} onClick={() => openMetric(metric)}><span className={styles.metricLabel}>{metricLabel(metric)}</span><strong><MetricValue totals={section?.totals} metric={metric} currency={currency} /></strong></button></div>)}</div></section>)}
+        {metricSections.map(([title, keys]) => <section className={styles.metricSection} aria-label={title} key={title}><h3>{title}</h3><div className={styles.metrics}>{keys.map(metric => <div key={metric}><button type="button" className={styles.metricButton} aria-label={`${metricLabel(metric)} breakdown`} onClick={() => openMetric(metric)}><span className={styles.metricLabel}>{metricLabel(metric)}</span><strong><MetricValue totals={section?.totals} metric={metric} currency={currency} /></strong></button></div>)}</div>
+          {keys.includes('operating_expenses_cents') && <p className={styles.meta}>Click either expense total to review and select the expenses behind it.</p>}
+        </section>)}
         {view === 'profitability' && <p className={styles.meta}>Missing cost records: {section?.totals?.missing_cost_count ?? 'Not supplied'}</p>}
         <section className={styles.band} aria-label="Monthly comparison"><header className={styles.header}><h3>Monthly comparison</h3>{view === 'profitability' && <label className={styles.expenseChoice}><input type="checkbox" checked={expandedMonths} onChange={event => setExpandedMonths(event.target.checked)} />All monthly columns</label>}</header>
           <div className={styles.scroll} tabIndex={0} role="region" aria-label="Monthly comparison table"><table className={styles.table}><thead><tr><th scope="col">Month</th>{monthlyMetrics.map(([key, label]) => <th scope="col" key={key}>{label}</th>)}</tr></thead><tbody>
@@ -465,10 +476,13 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           {!!detail.unknown.length && <Disclosure title={<>Unknown amounts / incomplete profit lines<span>{detail.unknown.length} records outside the known subtotal</span></>}><SourceRows rows={detail.unknown} {...sourceProps} context="unknown" /></Disclosure>}
           {!!detail.excluded.length && <Disclosure title={<>Not counted<span>{detail.excluded.length} records</span></>}><SourceRows rows={detail.excluded} {...sourceProps} /></Disclosure>}
         </section>}
-        <ProfitabilityExpenseSelection key={`${requestKey}:${result.successfulAt}`} report={report} view={view} userId={userId}
+        <ProfitabilityExpenseSelection key={requestKey} report={report} view={view} userId={userId} focus={expenseFocus}
+          loadedAt={result.successfulAt} onRefresh={() => setRefresh(value => value + 1)}
+          renderTotal={(company, month) => <MetricValue totals={month ? report.monthly.find(period => period.month === month)?.[view] : section.totals}
+            metric={company === 'KTC' ? 'operating_expenses_cents' : 'nexttrade_expenses_cents'} currency={currency} />}
           stale={sourceChanged} externalStale={selectionExternalStale} busy={result.busy || !!result.error} active={isActive}
           onChanged={selectionChanged} onBusyChange={setSelectionBusy}
-          renderRows={(rows, selectionControl) => <SourceRows rows={rows} {...sourceProps} selectionControl={selectionControl} />} />
+          renderRows={(rows, selectionControl, expenseEvidence) => <SourceRows rows={rows} {...sourceProps} selectionControl={selectionControl} expenseEvidence={expenseEvidence} />} />
         <section className={styles.band} aria-label="Source drilldown"><h3>Source records <span className={styles.count}>{groups.reduce((count, group) => count + group.rows.length, 0)}</span></h3>
           {view === 'cash' && grouping === 'category' && Array.isArray(section?.groups) && <p className={styles.meta}>Category explanations replace their bank parents in this breakdown; bank totals are unchanged.</p>}
           {view === 'profitability' && grouping === 'shipment' && <ProfitabilityOrderCosts rows={list(section.rows)} format={formatCents} {...sourceProps} />}

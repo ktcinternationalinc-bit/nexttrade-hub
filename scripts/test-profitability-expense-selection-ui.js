@@ -21,11 +21,13 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
       row('expense-cad', 'rent', -5000, { currency: 'CAD', account_id: 'cad', account_label: 'Canadian checking' }),
       row('expense-ineligible', 'shipment_cost', -40000, { selection_eligible: false, reason: 'Shipment overlap allocation is not verified', included: false }),
     ];
-    if (includeNtFixture) expenses.push(row('nt-a', 'rent', -5000, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: null, source_transaction_id: 'nt-a' }),
-      row('nt-b', 'rent', -6000, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: null, source_transaction_id: 'nt-b' }));
+    if (includeNtFixture) expenses.push(row('nt-a', 'rent', -5000, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: 'rent-origin', who: 'Rent vendor', source_transaction_id: 'nt-a' }),
+      row('nt-b', 'rent', -6000, { company: 'NextTrade', sourceType: 'nexttrade_expense', bill_id: null, source_transaction_id: 'nt-b' }),
+      row('ktc-copy', 'rent', -5000, { sourceType: 'vendor_bill', bill_id: 'rent-origin', nexttrade_bill_copy: true, included: false, selection_eligible: false }));
     for (const basis of ['profitability', 'cash']) {
       data[basis].expenseSelectionRows = expenses.map(expense => ({ ...expense, source_included: expense.included, management_expense_cents: expense.credit_card ? 0 : expense.cents,
         ...reportSelectionMetadata(expense, basis, [...documents.values()], expense.selection_eligible !== false && !(basis === 'cash' && expense.credit_card)) }));
+      data[basis].expenseSelectionRows.forEach(expense => { if (expense.report_excluded) expense.included = false; });
       if (basis === 'profitability') data[basis].totals.operating_expenses_cents = data[basis].expenseSelectionRows.filter(expense => expense.currency === 'USD' && expense.selection_eligible && expense.report_selected).reduce((sum, expense) => sum + expense.cents, 0);
       else {
         const eligible = data[basis].expenseSelectionRows.filter(expense => expense.currency === 'USD' && expense.selection_eligible);
@@ -86,14 +88,13 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   await withoutFetch('Expand expense groups', openGroups);
   assert(await item('expense-a').isChecked());
   assert(!await item('expense-b').isChecked());
-  assert(await item('expense-a').isDisabled(), 'Full-period review cannot edit');
-  assert(await category().isDisabled());
+  assert(await item('expense-a').isEnabled(), 'Profitability is editable across all report months');
+  assert(await category().isEnabled());
   assert.equal(await category().evaluate(input => input.indeterminate), true);
   assert(await review.getByText('Operating checking - 4821', { exact: false }).first().isVisible());
   assert.equal(await review.getByRole('button', { name: 'Bill', exact: true }).count(), 4, 'USD source bill links remain present');
   assert.equal(await review.getByRole('button', { name: 'Edit category', exact: true }).count(), 2);
-  await chooseMonth('2026-11');
-  assert(await item('expense-ineligible').isDisabled());
+  assert.equal(await item('expense-ineligible').count(), 0, 'Shipment overlap has no include control');
   const metric = page.getByRole('button', { name: 'KTC operating expenses breakdown', exact: true });
   const beforeTotal = await metric.innerText();
   let release;
@@ -106,6 +107,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert(await item('expense-a').isDisabled());
   assert(await page.getByRole('button', { name: 'Refresh report', exact: true }).isDisabled());
   assert.equal(saves.length, 1);
+  assert.equal(saves[0].month, '2026-11', 'Full-period list uses the selected expense’s own month');
   hold = null; release();
   await review.getByRole('status').filter({ hasText: 'Selection saved.' }).waitFor();
   assert(await item('expense-b').isChecked(), 'Excluded item can be included again');
@@ -182,7 +184,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   await reloadReport();
   await chooseMonth('2026-11');
   assert(await item('expense-a').isDisabled(), 'Server permission is required even for a local super-admin profile');
-  assert.equal(await review.getByRole('checkbox', { name: /^Include expense/ }).count(), 4, 'Read-only users still see every visible record');
+  assert.equal(await review.getByRole('checkbox', { name: /^Include expense/ }).count(), 3, 'Only eligible records show checkboxes');
   assert.equal(await item('expense-a').isChecked(), fixture({ include_ktc: true }).profitability.expenseSelectionRows[0].report_selected);
   canManage = true; includeNtFixture = true;
   await reloadReport(); await chooseMonth('2026-11');
@@ -197,6 +199,21 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert(await item('nt-a').isChecked() && !await item('nt-b').isChecked());
   await refreshReport(); await chooseMonth('2026-11');
   assert(await item('nt-a').isChecked() && !await item('nt-b').isChecked(), 'Nextrade choices persist');
+  await withoutFetch('Expense totals open the shared editable details', async () => {
+    await metric.click();
+    assert.equal(await review.getByLabel('Expense company').inputValue(), 'KTC');
+    assert.equal(await page.getByRole('region', { name: 'Selected total breakdown', exact: true }).count(), 0);
+    await review.getByLabel('Expense treatment').selectOption('excluded');
+    await openGroups();
+    assert(await review.getByText('KTC copy of a NextTrade expense', { exact: true }).isVisible());
+    assert(await review.getByText(/NextTrade · Rent · Rent vendor · .*\$50.00 counted/i).isVisible());
+    assert.equal(await item('ktc-copy').count(), 0);
+    await page.getByRole('button', { name: 'NextTrade expenses breakdown', exact: true }).click();
+    assert.equal(await review.getByLabel('Expense company').inputValue(), 'NextTrade');
+    assert.equal(await review.getByLabel('Selection month').inputValue(), '');
+    await openGroups();
+    assert(await item('nt-a').isEnabled());
+  });
   await withoutFetch('Company filter', async () => {
     await review.getByLabel('Expense company').selectOption('NextTrade');
     await openGroups();
