@@ -116,6 +116,7 @@ function verifyAccountingBillBridge() {
   };
   state.setBack = value => { state.back = value; };
   state.setBillTarget = value => { state.billTarget = value; };
+  state.setCostGroupTarget = value => { state.costGroupTarget = value; };
   state.setSub = value => { state.sub = value; };
   const context = vm.createContext(state);
   vm.runInContext(functions, context);
