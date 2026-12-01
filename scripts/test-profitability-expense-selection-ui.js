@@ -155,6 +155,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
     assert(await detail.getByRole('heading', { name: 'Report-excluded expenses (adjustment) / Full period', exact: true }).isVisible());
     await detail.getByRole('button', { name: 'Close breakdown', exact: true }).click();
   });
+  await chooseMonth('2026-10');
   assert.equal(await item('expense-old').inputValue(), 'include', 'Basis choices are independent');
   await save(item('expense-old'));
   assert.equal(await page.getByRole('button', { name: 'KTC bank net movement breakdown', exact: true }).innerText(), bankNet, 'Management selections leave actual bank net unchanged');
