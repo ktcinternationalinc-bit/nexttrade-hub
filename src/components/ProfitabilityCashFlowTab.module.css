@@ -47,6 +47,16 @@
 .componentRow { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--pcf-line); font-variant-numeric: tabular-nums; }
 .lineDescription { margin: 5px 0; white-space: pre-wrap; }
 .orderSummary { padding: 4px 12px 16px; }
+.metricSection { padding-top: 14px; }
+.metricSection:first-of-type .metrics { background: #f4f8f7; padding: 8px 12px; border-top: 2px solid #126a71; }
+.shipment { padding: 18px 0; border-bottom: 1px solid var(--pcf-line); }
+.shipment .header { margin-bottom: 8px; }
+.shipmentMetrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 12px 0; padding: 14px 12px; background: #f4f8f7; border-top: 2px solid #126a71; }
+.shipmentMetrics > div { min-width: 0; }
+.shipmentMetrics dt { font-size: 12px; color: var(--pcf-muted); }
+.shipmentMetrics dd { font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.recordIds { font-size: 11px; color: var(--pcf-muted); margin-top: 8px; }
+.recordIds summary { cursor: pointer; font-weight: 400; }
 .costEvidence { padding: 8px 12px 14px; border-left: 2px solid var(--pcf-line); overflow-wrap: anywhere; }
 .costEvidence p { margin: 8px 0; font-size: 13px; }
 .sourceLinks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
@@ -95,7 +105,7 @@
 .spin { animation: pcf-spin 1s linear infinite; }
 @keyframes pcf-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
-@media (max-width: 900px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 900px) { .metrics, .shipmentMetrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) {
   .root { padding: 12px; }
   .controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

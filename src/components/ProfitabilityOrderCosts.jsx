@@ -74,10 +74,11 @@ export function UnreviewedBillCosts({ rows, format, onOpen, canInvoice, canBill 
   </div>;
 }
 
-export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoice, canBill }) {
+export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoice, canBill, selectedRows, selectedLabel }) {
   const orders = orderCostGroups(rows);
+  const selectedKeys = selectedRows ? new Set(selectedRows.filter(row => row.sourceType === 'invoice_line').map(row => JSON.stringify([row.invoice_id || row.sourceId, row.release || '', row.currency]))) : null;
   return <div aria-label="Order cost breakdown">
-    {orders.map(order => {
+    {orders.filter(order => !selectedKeys || selectedKeys.has(order.key)).map(order => {
       const byCost = new Map();
       order.costRows.forEach(row => { if (!byCost.has(row.category)) byCost.set(row.category, []); byCost.get(row.category).push(row); });
       const money = value => format(value, order.currency);
@@ -90,7 +91,21 @@ export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoi
       };
       const separatelyDeducted = shippingCosts.filter(row => !row.included_shipping_cost);
       const separateTransportCost = separatelyDeducted.every(row => numeric(row.cents)) ? separatelyDeducted.reduce((sum, row) => sum + row.cents, 0) : null;
-      return <Expand key={order.key} title={<>{order.ref || 'Invoice'} / {order.release || 'No release'} / {order.customer}<span>Total order costs: {money(order.costCents)} / Order profit: {money(order.profitCents)}</span></>}>
+      const selectedAmount = selectedRows?.filter(row => JSON.stringify([row.invoice_id || row.sourceId, row.release || '', row.currency]) === order.key).reduce((sum, row) => sum + (row.contribution_cents || 0), 0);
+      return <section key={order.key} className={styles.shipment} aria-label={`${order.ref || 'Invoice'} shipment profitability`}>
+        <header className={styles.header}>
+          <div><h3>{order.customer}</h3><div className={styles.meta}>Release {order.release || 'not supplied'} / {order.rows[0]?.date}</div></div>
+          {canInvoice && order.rows[0]?.invoice_id ? <button type="button" className={styles.sourceButton} onClick={() => onOpen(order.rows[0])}><FileText size={15} />Invoice {order.ref}</button> : <strong>{order.ref || 'Invoice unavailable'}</strong>}
+        </header>
+        {selectedLabel && <div className={styles.componentRow}><span>{selectedLabel}</span><strong>{money(selectedAmount)}</strong></div>}
+        <dl className={styles.shipmentMetrics}>
+          <div><dt>Gross product P&amp;L</dt><dd>{money(order.grossProductCents)}</dd><small>Goods less supplier cost and included CNF transport</small></div>
+          <div><dt>Shipment expenses</dt><dd>{money(order.shipmentExpenseCents)}</dd><small>Commission, inbound, bond and brokerage</small></div>
+          <div><dt>Transport P&amp;L</dt><dd>{money(order.transportProfitCents)}</dd><small>Shipping charged less separately deducted transport costs</small></div>
+          <div><dt>Net shipment P&amp;L</dt><dd>{money(order.profitCents)}</dd><small>Gross product P&amp;L - shipment expenses + transport P&amp;L</small></div>
+        </dl>
+        <p className={styles.meta}>Shipment costs only; company operating expenses remain separate. Costs may include estimates.</p>
+        <Expand title={`${order.ref || 'Invoice'} / Cost breakdown and supporting bills`}>
         <div className={styles.orderSummary}>
           <div className={styles.componentRow}><strong>Goods sales</strong><span>{money(order.goodsCents)}</span></div>
           <div className={styles.componentRow}><strong>Shipping charged to customer</strong><span>{money(order.shippingCents)}</span></div>
@@ -107,9 +122,9 @@ export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoi
           <div className={styles.componentRow}><strong>Total order profit</strong><span>{money(order.goodsCents)} + {money(order.shippingCents)} - {money(order.costCents)} = <strong>{money(order.profitCents)}</strong></span></div>
           <p className={styles.meta}>Trucking and freight within order costs: {money(transportCost)}. Included once, not added again.</p>
           {order.rows.some(row => row.cnf_shipping_included) && <p className={styles.notice}>CNF: included transport costs reduce product profit. Additional customer shipping charges contribute to transport profit; the included transport cost is not deducted twice.</p>}
-          {canInvoice && order.rows[0]?.invoice_id && <button type="button" className={styles.sourceButton} onClick={() => onOpen(order.rows[0])}><FileText size={14} />Invoice {order.ref}</button>}
         </div>
-      </Expand>;
+        </Expand>
+      </section>;
     })}
     {!orders.length && <p className={styles.empty}>No included order records in this period.</p>}
   </div>;

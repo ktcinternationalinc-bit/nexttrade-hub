@@ -21,7 +21,20 @@ export function orderCostGroups(rows) {
     const costCents = costRows.length ? completeSum(costRows, 'cents') : null;
     const profitKnown = group.rows.every(row => row.profit_component_known !== false);
     const customer = [...new Set(group.rows.map(row => row.who?.trim()).filter(Boolean))].join(', ') || 'Customer unavailable';
+    const supplierRows = costRows.filter(row => row.category === 'base_cost');
+    const transportRows = costRows.filter(row => ['trucking_cost', 'freight_cost', 'shipping_other', 'shipping_combined_share'].includes(row.category));
+    const shipmentExpenses = costRows.filter(row => row.category !== 'base_cost' && !transportRows.includes(row));
+    const supplierCents = supplierRows.length ? completeSum(supplierRows, 'cents') : null;
+    const includedTransportCents = completeSum(transportRows.filter(row => row.included_shipping_cost), 'cents');
+    const shipmentExpenseCents = costRows.length ? completeSum(shipmentExpenses, 'cents') : null;
+    const margin = component => {
+      const parts = group.rows.filter(row => row.profit_component === component);
+      return parts.length && parts.every(row => row.profit_component_known !== false && number(row.signed_cents)) ? sum(parts, 'signed_cents') : null;
+    };
     return { ...group, customer, costRows, goodsCents, shippingCents, costCents, knownCostCents: sum(costRows, 'cents'),
+      supplierCents, includedTransportCents, shipmentExpenseCents,
+      grossProductCents: margin('goods') !== null && [goodsCents, supplierCents, includedTransportCents].every(number) ? goodsCents - supplierCents - includedTransportCents : null,
+      productProfitCents: margin('goods'), transportProfitCents: margin('transport'),
       profitCents: profitKnown && [goodsCents, shippingCents, costCents].every(number) ? goodsCents + shippingCents - costCents : null };
   });
 }

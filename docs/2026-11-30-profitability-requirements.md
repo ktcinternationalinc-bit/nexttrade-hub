@@ -373,3 +373,24 @@ inbound is an allowance. Do not call it fully confirmed.
   $8,000 bill expense in December; cash remains one $10,000 withdrawal.
 - Local app compilation passed. Windows Vercel output packaging failed on an
   existing Plaid route; hosted production build and live verification still required.
+
+### Shipment presentation (December 1)
+
+- Shipment and KTC invoice drilldowns start with the customer, release, date and
+  immediately accessible invoice. Internal record IDs are expandable technical
+  references, not the primary label.
+- Gross product P&L = goods billed - supplier product cost - included CNF transport.
+  Shipment expenses = commission + inbound allowance + bond + brokerage.
+  Transport P&L = separately billed shipping - transport costs not already deducted
+  for CNF. Net shipment P&L = gross product P&L - shipment expenses + transport P&L.
+- Company-wide overhead is not silently allocated to shipments. These figures
+  remain management estimates where costs are not confirmed, and unknown costs
+  remain unknown. Calculations explain existing order totals; no book entries change.
+- Primary report groups: period result, sales/transport, profit/cost review and
+  operating expenses. Monthly comparison starts with six essential totals, with
+  an optional full-column view. RTM wire explanations appear in both report bases.
+- December 1 QA: all 95 focused engine/selection/order/invoice tests passed (11 +
+  20 + 48 + 16). Full isolated browser suite passed, including mixed shipment
+  source groups, invoice/bill actions, expense choices and manual refresh. Saved
+  Elite/AMERICA 1736 snapshot replay passed at 1440/390/320 pixels using the
+  Texas-only supplier pool. This is not a claim of authenticated live verification.

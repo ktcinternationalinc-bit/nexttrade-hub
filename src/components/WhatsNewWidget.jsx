@@ -34,9 +34,11 @@ import { supabase } from '../lib/supabase';
 export const BUILD_HISTORY = [
   {
     version: 'v55.83-AAS',
-    date: '2026-11-30',
+    date: '2026-12-01',
     title: 'Clear total sales and expense breakdowns',
     items: [
+      { text: 'Shipment breakdowns show the customer, a directly accessible invoice, gross product profit, shipment expenses, transport profit and net shipment profit. Supporting bills and calculations sit below each shipment.' },
+      { text: 'The report is organized into period results, sales and transport, cost review and operating expenses. Monthly comparisons start with the essential totals; technical references and warnings are expandable.' },
       { text: 'Total sales includes KTC goods, customer shipping charges and selected Nextrade invoice sales. The included Nextrade portion appears directly below the total.' },
       { text: 'Invoice and release breakdowns show customer names. KTC and Nextrade expenses have separate category groups and saved monthly group or individual choices.' },
       { text: 'Bills already represented in order costs are not added again as operating expenses. RTM breakdowns explain the bills paid without adding the payment a second time.' },

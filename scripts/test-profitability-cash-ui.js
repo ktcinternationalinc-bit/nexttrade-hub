@@ -19,10 +19,12 @@ function compile(file) {
   return babel.transformSync(read(file), { babelrc: false, configFile: false, presets: [req('next/dist/compiled/babel/preset-react')], plugins: [req('next/dist/compiled/babel/plugin-transform-modules-commonjs')] }).code;
 }
 function verifyDrilldowns() {
-  const helper = {}, engine = {}, selections = {};
+  const helper = {}, engine = {}, selections = {}, funds = {};
   new Function('exports', compile('src/lib/profitability-report-selections.js'))(selections);
+  new Function('exports', compile('src/lib/party-funds.js'))(funds);
   new Function('exports', compile('src/lib/profitability-cash-drilldown.js'))(helper);
   new Function('exports', 'require', compile('src/lib/profitability-cash-flow.js'))(engine, name => {
+    if (name === './party-funds') return funds;
     assert.equal(name, './profitability-report-selections'); return selections;
   });
   const { metricDrilldown: drill, categoryTarget, sourceLabel } = helper;
@@ -239,9 +241,9 @@ function report(options) {
       const ids = new Set(source.cells.filter(c => c.invoice === 'AMERICA 1758').map(c => c.invoice_id));
       source.cells = source.cells.filter(c => ids.has(c.invoice_id)).map(c => ({ ...c, customer: 'ELITE PAPER' }));
       eliteReport = buildProfitabilityCashFlow({ profitability: source }, { from: '2026-06-01', to: '2026-06-30', currency: 'USD', include_ktc: false });
-      assert.equal(eliteReport.profitability.totals.goods_profit_cents, 106653);
+      assert.equal(eliteReport.profitability.totals.goods_profit_cents, 130719);
       assert.equal(eliteReport.profitability.totals.transport_profit_cents, 15000);
-      assert.equal(eliteReport.profitability.totals.shipment_profit_cents, 121653);
+      assert.equal(eliteReport.profitability.totals.shipment_profit_cents, 145719);
       const safeScript = value => String(value).replace(/<\/script/gi, '<\\/script');
       const offline = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Elite Paper 1758 - Profitability review</title><style>' + assets['/style.css'] + '</style></head><body><header class="fixture-header">ELITE PAPER / AMERICA 1758 - saved-data review, not live. Expand totals and groups below. Source editing is disabled.</header><main class="fixture-main" id="app"></main>'
         + '<script>' + safeScript(assets['/react.js']) + '</script><script>window.react=React;</script><script>' + safeScript(assets['/react-dom.js']) + '</script><script>' + safeScript(assets['/lucide.js']) + '</script>'
@@ -299,7 +301,28 @@ function report(options) {
       await page.getByLabel('To', { exact: true }).fill('2026-06-30');
       await page.getByLabel('Include KTC transactions').uncheck();
       await waitNoReport(); await refreshReport();
-      await page.getByRole('button', { name: 'Product profit breakdown', exact: true }).getByText('$1,066.53', { exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Product profit breakdown', exact: true }).getByText('$1,307.19', { exact: true }).waitFor();
+      const beforeShipment = requests.length;
+      await page.getByRole('button', { name: 'Goods sales breakdown', exact: true }).click();
+      await page.getByLabel('Breakdown grouping', { exact: true }).selectOption('shipment');
+      const shipment = page.getByRole('region', { name: 'Selected total breakdown', exact: true });
+      await shipment.getByRole('button', { name: 'Invoice AMERICA 1758', exact: true }).waitFor();
+      assert.match(await shipment.innerText(), /Gross product P&L/);
+      assert.match(await shipment.innerText(), /Net shipment P&L/);
+      assert.match(await shipment.locator('.shipmentMetrics').innerText(), /\$1,457\.19/);
+      assert.match(await shipment.locator('.shipmentMetrics').innerText(), /\$150\.00/);
+      assert(!/49eb1985|9f44aa84/.test(await shipment.innerText()), 'Technical IDs must not be the shipment label');
+      await shipment.getByRole('button', { name: 'Invoice AMERICA 1758', exact: true }).click();
+      await page.locator('dialog[open][aria-label="Invoice evidence"]').waitFor({ state: 'attached' });
+      await page.keyboard.press('Escape');
+      assert.equal(requests.length, beforeShipment, 'Shipment grouping and invoice action do not refresh the report');
+      for (const width of [1440, 390, 320]) {
+        await page.setViewportSize({ width, height: 1000 });
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+        await shipment.screenshot({ path: path.join(output, `elite-shipment-${width}.png`) });
+      }
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await shipment.getByRole('button', { name: 'Close breakdown', exact: true }).click();
       await page.screenshot({ path: path.join(output, 'elite-overview.png'), fullPage: true });
       await page.getByRole('button', { name: 'Product profit breakdown', exact: true }).click();
       await page.getByRole('heading', { name: /Product profit/ }).waitFor();
@@ -313,19 +336,20 @@ function report(options) {
       const orderBreakdown = page.getByRole('region', { name: 'Selected total breakdown', exact: true });
       await orderBreakdown.locator('summary').filter({ hasText: /^AMERICA 1736/ }).click();
       await orderBreakdown.getByText('Total order costs', { exact: true }).waitFor();
-      assert.match(await orderBreakdown.innerText(), /\$21,297\.93/);
-      assert.match(await orderBreakdown.innerText(), /\$11,005\.67/);
+      assert.match(await orderBreakdown.innerText(), /\$20,608\.96/);
+      assert.match(await orderBreakdown.innerText(), /\$11,694\.64/);
       assert.equal(await orderBreakdown.getByRole('region', { name: 'Supporting cost bills' }).count(), 0, 'Bill lists are hidden until a cost is expanded');
       const beforeExpansion = requests.length;
       await orderBreakdown.locator('summary').filter({ hasText: /^Product cost/ }).click();
       await orderBreakdown.getByText('Method: quantity-weighted purchase average from the 90 days up to the invoice date.', { exact: true }).waitFor();
-      assert.match(await orderBreakdown.innerText(), /\$52,625\.26/);
-      assert.match(await orderBreakdown.innerText(), /206,499\.075/);
-      assert.match(await orderBreakdown.innerText(), /\$0\.254845\/lb/);
-      assert.match(await orderBreakdown.innerText(), /\$12,963\.81/);
-      assert.equal(await orderBreakdown.getByRole('region', { name: 'Supporting cost bills' }).getByRole('row').count(), 24);
-      await orderBreakdown.getByRole('button', { name: 'Bill 14350', exact: true }).click();
-      assert.equal(await page.evaluate(() => window.billOpenCalls.at(-1).bill_number), '14350');
+      assert.match(await orderBreakdown.innerText(), /\$15,032\.12/);
+      assert.match(await orderBreakdown.innerText(), /61,910\.075/);
+      assert.match(await orderBreakdown.innerText(), /\$0\.242806\/lb/);
+      assert.match(await orderBreakdown.innerText(), /\$12,351\.38/);
+      assert.match(await orderBreakdown.innerText(), /Texas \(1002\)/);
+      assert.equal(await orderBreakdown.getByRole('region', { name: 'Supporting cost bills' }).getByRole('row').count(), 8);
+      await orderBreakdown.getByRole('button', { name: 'Bill 14363', exact: true }).click();
+      assert.equal(await page.evaluate(() => window.billOpenCalls.at(-1).bill_number), '14363');
       assert.equal(requests.length, beforeExpansion, 'Expanding order costs must not reload the report');
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: 1000 });
@@ -333,7 +357,7 @@ function report(options) {
         await page.screenshot({ path: path.join(output, `america-1736-cost-evidence-${width}.png`), fullPage: true });
       }
       assert.deepEqual(errors, []);
-      console.log('PASS Elite and AMERICA 1736 order-first breakdown, pool formula, 23 bill lines, bill action, no reload and desktop/mobile. Screenshots: ' + output);
+      console.log('PASS Elite shipment P&L and invoice action; AMERICA 1736 Texas pool formula, 7 bill lines, bill action, no reload and desktop/mobile. Screenshots: ' + output);
       return;
     }
     assert.equal(requests[0].authorization, 'Bearer fixture-bearer');
@@ -361,8 +385,11 @@ function report(options) {
     assert.equal(nameGroups[0][0].rows.length, 2);
     await page.locator('.metrics > div').filter({ hasText: 'Goods sales' }).getByText('$220,000.00', { exact: true }).waitFor();
     await page.locator('.metrics > div').filter({ hasText: 'Shipping charged' }).getByText('$28,500.00', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('columnheader', { name: 'Goods sales', exact: true }).count(), 0, 'Monthly overview starts with the essential totals');
+    await withoutFetch('Expanded monthly columns', () => page.getByLabel('All monthly columns', { exact: true }).check());
     assert.equal(await page.getByRole('columnheader', { name: 'Goods sales', exact: true }).count(), 1);
     assert.equal(await page.getByRole('columnheader', { name: 'Shipping charged', exact: true }).count(), 1);
+    await withoutFetch('Compact monthly columns', () => page.getByLabel('All monthly columns', { exact: true }).uncheck());
     await page.screenshot({ path: path.join(output, 'desktop-profitability.png'), fullPage: true });
     await withoutFetch('Custom date edits', async () => {
       await page.getByLabel('Period', { exact: true }).selectOption('custom');
@@ -518,6 +545,25 @@ function report(options) {
     await page.getByText(/Source records changed. Displayed amounts/).waitFor({ state: 'detached' });
 
     drillFixture = structuredClone(partialProfitFixture);
+    drillFixture.settings.includeNexttradeSales = true;
+    drillFixture.profitability.rows.forEach(row => { row.release = ''; });
+    drillFixture.profitability.rows.push({ id: 'nt-no-release', sourceId: 'nt-no-release', sourceType: 'nexttrade_invoice_line',
+      company: 'NEXTTRADE', category: 'nexttrade_sales', currency: 'USD', date: '2026-11-18', month: '2026-11',
+      included: true, ref: 'NT-UNASSIGNED', who: 'NextTrade customer', cents: 500, signed_cents: 500 });
+    drillFixture.profitability.totals.nexttrade_sales_cents = 500;
+    drillFixture.profitability.totals.total_sales_cents += 500;
+    await reloadReport();
+    await page.getByRole('button', { name: 'Total sales breakdown', exact: true }).click();
+    await page.getByRole('button', { name: '+ Goods sales', exact: true }).click();
+    await page.getByLabel('Breakdown grouping', { exact: true }).selectOption('shipment');
+    const mixedDetail = page.getByRole('region', { name: 'Selected total breakdown', exact: true });
+    await mixedDetail.getByRole('button', { name: 'Invoice INV-2026-184', exact: true }).waitFor();
+    const mixedSource = page.getByRole('region', { name: 'Source drilldown', exact: true });
+    await mixedSource.locator('summary').filter({ hasText: /^No shipment supplied/ }).click();
+    await mixedSource.getByText('NT-UNASSIGNED', { exact: true }).waitFor();
+    assert.match(await mixedSource.innerText(), /\$5\.00/);
+    console.log('PASS mixed shipment group preserves imported Nextrade contributions alongside KTC shipment summaries');
+    drillFixture = structuredClone(partialProfitFixture);
     const linkedCost = drillFixture.profitability.rows.find(row => row.category === 'base_cost' && row.line_id === 'known');
     linkedCost.bill_ids = ['cost-bill-1', 'cost-bill-2'];
     linkedCost.cost_evidence = { method: 'window', allocation_kind: 'purchase_average', pool_cost_cents: 8000, pool_weight_lb: 200,
@@ -565,6 +611,7 @@ function report(options) {
     await breakdown.getByText('Not available', { exact: true }).first().waitFor();
     await breakdown.getByText('Incomplete evidence; outside known subtotal').first().waitFor();
     await page.screenshot({ path: path.join(output, 'partial-product-profit.png'), fullPage: true });
+    await page.getByLabel('All monthly columns', { exact: true }).check();
     await page.getByRole('button', { name: '2026-11 Transport profit breakdown', exact: true }).click();
     await breakdown.getByText('Source subtotal: $20.00 / Reconciles to the supplied total or known subtotal', { exact: true }).waitFor();
     await changeAccess({ role: 'staff', modulePerms: { 'bills.view': true } });

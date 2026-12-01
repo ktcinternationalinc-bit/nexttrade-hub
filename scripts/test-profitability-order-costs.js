@@ -51,6 +51,11 @@ async function main() {
     assert.equal(g.costCents, 1225000);
     assert.equal(g.knownCostCents, 1225000);
     assert.equal(g.profitCents, 925000);
+    assert.equal(g.grossProductCents, 1000000);
+    assert.equal(g.shipmentExpenseCents, 25000);
+    assert.equal(g.productProfitCents, 975000);
+    assert.equal(g.transportProfitCents, -50000);
+    assert.equal(g.profitCents, g.grossProductCents - g.shipmentExpenseCents + g.transportProfitCents);
     assert.equal(g.costRows.length, 7);
     assert.equal(g.costCents, r.profitability.totals.shipment_cost_cents);
     assert.equal(g.profitCents, r.profitability.totals.shipment_profit_cents);
@@ -85,6 +90,7 @@ async function main() {
     assert.equal(g.costCents, null);
     assert.equal(g.knownCostCents, 225000);
     assert.equal(g.profitCents, null);
+    assert.equal(g.grossProductCents, null);
   });
   await test('unknown profit evidence and hidden margin are not reconstructed', () => {
     const [unknown] = orderCostGroups(report([cell({ goods_profit: null, profit: null })]).profitability.rows);
@@ -94,6 +100,8 @@ async function main() {
     assert.equal(hidden.costRows.length, 0);
     assert.equal(hidden.costCents, null);
     assert.equal(hidden.profitCents, null);
+    assert.equal(hidden.grossProductCents, null);
+    assert.equal(hidden.shipmentExpenseCents, null);
   });
   await test('weighted purchase average remains estimated even when all supporting bills are validated', () => {
     const sources = [purchase('pool-a', 30000, 6000), purchase('pool-b', 70000, 21000)];
@@ -183,10 +191,26 @@ async function main() {
       assert.equal(g.shippingCents, 0);
       assert.equal(g.costCents, 1225000);
       assert.equal(g.profitCents, 775000);
+      assert.equal(g.grossProductCents, 800000);
+      assert.equal(g.shipmentExpenseCents, 25000);
+      assert.equal(g.transportProfitCents, 0);
+      assert.equal(g.profitCents, g.grossProductCents - g.shipmentExpenseCents + g.transportProfitCents);
       assert.equal(sum(g.costRows.filter(row => row.included_shipping_cost), 'cents'), 200000);
       assert.equal(g.costRows.filter(row => ['trucking_cost', 'freight_cost', 'shipping_combined_share'].includes(row.category)).length, combined ? 1 : 2);
       assert.equal(g.profitCents, r.profitability.totals.shipment_profit_cents);
     }
+  });
+  await test('multi-line CNF shipment surcharge is transport profit and costs are deducted once', () => {
+    const rows = report([cell({ cnf_shipping_included: true, cnf_shipping_cost: 2000,
+      transport_revenue: 150, goods_profit: 7750, transport_profit: 150, profit: 7900 }),
+      cell({ line_id: 'line-2', cnf_shipping_included: true, cnf_shipping_cost: 2000,
+        transport_revenue: 300, goods_profit: 7750, transport_profit: 300, profit: 8050 })]).profitability.rows;
+    const [g] = orderCostGroups(rows);
+    assert.equal(g.grossProductCents, 1600000);
+    assert.equal(g.shipmentExpenseCents, 50000);
+    assert.equal(g.transportProfitCents, 45000);
+    assert.equal(g.profitCents, 1595000);
+    assert.equal(g.profitCents, g.grossProductCents - g.shipmentExpenseCents + g.transportProfitCents);
   });
   await test('history floor removes private bill details and prevents a misleading partial pool rate', () => {
     const c = cell({ cost_method: 'window', cost_sources: [purchase('private', 30000, 6000),
