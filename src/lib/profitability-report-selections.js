@@ -25,7 +25,7 @@ export function resolveReportSelection(documents, scope) {
   const valid = value => object(value) && typeof value.included === 'boolean' && revision(value.revision)
     && value.revision <= document.revision;
   const category = own(document?.decisions?.categories, scope.category);
-  const item = own(document?.decisions?.items, scope.id);
+  const item = own(document?.decisions?.items, scope.id) ?? own(document?.decisions?.items, scope.previousId);
   const categoryChoice = valid(category) ? category : null;
   const itemChoice = valid(item) ? item : null;
   const choice = itemChoice && (!categoryChoice || itemChoice.revision > categoryChoice.revision) ? 'item' : categoryChoice ? 'category' : 'default';
@@ -47,5 +47,5 @@ export function reportSelectionMetadata(row, basis, documents, eligible = row.se
 // Nextrade overlay choices share the report document, never KTC's category keys.
 export function reportSelectionKeys(row) {
   const prefix = row.company === 'NextTrade' ? 'nexttrade:' : '';
-  return { id: prefix + row.id, category: prefix + row.category };
+  return { id: prefix + row.id, category: prefix + row.category, previousId: row.previous_selection_id };
 }

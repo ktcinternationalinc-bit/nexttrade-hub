@@ -378,7 +378,6 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       if (card && r.activity_included) warn('card_expense_link_unverified', 'Card activity is separate from bank cash. Expense recognition requires its bill/service-date evidence.', id, date);
       if (!posted && !bank.pending && !duplicate) warn('posting_date_missing', 'Transaction date is visible, but its settled posting date is not verified.', id, date);
       if (signed === null || !bank.id) warn('bank_amount_unavailable', 'Bank amount, direction or stable identity is missing.', id, date);
-      if (category === 'uncategorized' && r.activity_included) warn('uncategorized_movement', 'Cash movement is visible; its income/expense purpose is unresolved.', id, date);
     });
     list(stats.spending?.party_funds).forEach(party => {
       list(party.duplicate_bank_lines).forEach(d => {
@@ -514,17 +513,54 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   }
   seenBills.forEach(({ bill, raw }, key) => expense(bill, raw, key));
   seenNt.forEach((charge, key) => expense(charge, false, key, true));
+  const splitGroups = [];
+  const splitByBank = new Map();
+  const validSplits = new Map();
+  splits.forEach(split => {
+    if (!splitByBank.has(split.bank_transaction_id)) splitByBank.set(split.bank_transaction_id, []);
+    splitByBank.get(split.bank_transaction_id).push(split);
+  });
+  splitByBank.forEach((parts, id) => {
+    const parent = seenBank.get(id);
+    if (!parent) return;
+    parent.has_bank_splits = true;
+    if (parent.cents === null || !parent.activity_included) return;
+    const valid = parts.every(p => minor(p.split_amount) !== null && minor(p.split_amount) >= 0)
+      && parts.reduce((n, p) => n + minor(p.split_amount), 0) <= parent.cents;
+    const children = parts.map(part => row({ id: 'split:' + part.id, sourceId: part.id, sourceType: 'bank_split', date: parent.date,
+      currency: parent.currency, category: bankCategory({ category: part.category, wave_account_name: part.wave_account_name }),
+      cents: minor(part.split_amount), signed_cents: minor(part.split_amount) === null ? null : minor(part.split_amount) * Math.sign(parent.signed_cents),
+      included: false, status: valid ? 'allocated' : 'conflict', reason: 'Explains parent bank line; not another cash movement' },
+    { bank_id: id, account_id: parent.account_id, account_label: parent.account_label, who: parent.who,
+      bank_split_category: part.category ?? null, transfer_group_id: parent.transfer_group_id, original_category: part.wave_account_name || null,
+      linked_type: part.linked_type || null, linked_id: part.linked_id || null }));
+    if (valid) {
+      const remaining = parent.cents - sum(children, 'cents');
+      if (remaining) children.push(row({ id: 'split:' + id + ':remainder', sourceId: id, sourceType: 'bank_split_remainder', date: parent.date,
+        currency: parent.currency, category: 'uncategorized', cents: remaining, signed_cents: remaining * Math.sign(parent.signed_cents),
+        included: false, status: 'unresolved', reason: 'Unallocated part of parent bank line' },
+      { bank_id: id, account_id: parent.account_id, account_label: parent.account_label, who: parent.who }));
+      validSplits.set(id, children);
+    } else warn('bank_split_conflict', 'Bank splits exceed the parent amount or contain invalid amounts; parent cash remains counted once.', id, parent.date);
+    splitGroups.push({ id, date: parent.date, currency: parent.currency, cents: parent.cents, valid, counted: false, rows: children });
+  });
   const paidByBank = new Map();
   paymentLinks.forEach(link => {
     const amount = minor(link.amount);
-    const existing = paidByBank.get(link.bank_transaction_id) || { cents: 0, valid: true, bills: new Set() };
+    const existing = paidByBank.get(link.bank_transaction_id) || { cents: 0, valid: true, bills: new Map() };
     if (amount === null || amount < 0) existing.valid = false;
-    else existing.cents += amount;
-    existing.bills.add(link.bill_id);
+    else {
+      existing.cents += amount;
+      existing.bills.set(link.bill_id, (existing.bills.get(link.bill_id) || 0) + amount);
+    }
     paidByBank.set(link.bank_transaction_id, existing);
   });
   seenBank.forEach(bank => {
     if (!bank.activity_included || bank.signed_cents === null || bank.signed_cents === 0 || bank.currency !== settings.currency) return;
+    const parts = validSplits.get(bank.sourceId);
+    if ((parts ? parts.some(part => part.category === 'uncategorized') : bank.category === 'uncategorized')) {
+      warn('uncategorized_movement', 'Cash movement is visible; its income/expense purpose is unresolved.', bank.sourceId, bank.date);
+    }
     const date = bank.transaction_date;
     if (date && !inRange(date)) return;
     const linked = paidByBank.get(bank.sourceId);
@@ -534,28 +570,48 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const refund = bank.signed_cents > 0;
     const remaining = bank.cents - (linked?.cents || 0);
     if (!remaining) return;
-    const category = expenseCategories.get(bank.category) || [...expenseCategories.values()].find(c => c.label === bank.category) || {};
-    const key = category.key || bank.category;
-    if (bank.transfer_group_id || wires.has(bank.sourceId) || bank.funding_payer || nonExpense({ ...category, category: key })
-      || /card.*(repay|payment)|credit_card_payment|funding|advance/i.test(key)) return;
-    const knownExpense = overheadCategory(key) || ['expense', 'other_expense'].includes(category.kind);
-    if (refund && (!knownExpense || bank.invoice_id || /invoice|customer/.test(bank.linked_type || ''))) return;
-    const isShipment = category.in_profit === true || category.kind === 'cogs' || shipmentCategory(key);
-    const reason = !date ? 'Transaction-date expense fallback missing'
-      : !linkSources.has(bank.sourceId) ? 'Bill-payment link evidence missing'
-      : bank.linked_id && (refund || /bill/.test(bank.linked_type || '')) && !linked?.bills.has(bank.linked_id) ? 'Direct bill link allocation evidence missing'
-      : isShipment ? 'Shipment overlap allocation is not verified'
-      : !knownExpense ? 'Expense category requires review'
-      : !settings.includeKtc ? 'KTC expense option off' : null;
-    pRows.push(row({ id: 'bank-expense:' + bank.sourceId, sourceId: bank.sourceId, sourceType: 'bank_expense', date, currency: bank.currency,
-      category: key, label: category.label || key, cents: refund ? -remaining : remaining, signed_cents: refund ? remaining : -remaining,
-      included: !reason, reason, status: reason ? 'unresolved' : 'provisional_expense' },
-    { account_id: bank.account_id, account_label: bank.account_label, who: bank.who, credit_card: bank.credit_card, bank_id: bank.sourceId,
-      selection_eligible: !!date && !isShipment, expense_refund: refund,
-      classification: bank.classification, transfer_group_id: bank.transfer_group_id,
-      date_basis: 'transaction_date_expense_fallback', linked_bill_cents: linked?.cents || 0 }));
-    if (!reason) warn('transaction_date_expense_fallback', 'Unlinked bank/card overhead uses the original transaction date; service-period evidence is unavailable.', bank.sourceId, date);
-    else if (reason !== 'KTC expense option off') warn('bank_expense_unresolved', reason, bank.sourceId, date);
+    if (bank.transfer_group_id || wires.has(bank.sourceId) || bank.funding_payer) return;
+    const coveredParts = new Map();
+    let ambiguousBillSplit = false;
+    if (parts && linked?.cents) {
+      for (const [billId, paid] of linked.bills) {
+        if (!paid) continue;
+        const matching = parts.filter(part => part.linked_id === billId && /bill/.test(part.linked_type || ''));
+        const assigned = sum(matching, 'cents');
+        if (paid === assigned) matching.forEach(part => coveredParts.set(part.id, part.cents));
+        else if (matching.length === 1 && paid < assigned) coveredParts.set(matching[0].id, paid);
+        else ambiguousBillSplit = true;
+      }
+    }
+    (parts || [bank]).forEach(part => {
+      const category = expenseCategories.get(part.category) || [...expenseCategories.values()].find(c => c.label === part.category) || {};
+      const key = category.key || part.category;
+      const covered = parts ? coveredParts.get(part.id) || 0 : linked?.cents || 0;
+      const amount = parts ? part.cents - covered : remaining;
+      if (!amount || nonExpense({ ...category, category: key }) || /card.*(repay|payment)|credit_card_payment|funding|advance/i.test(key)) return;
+      const knownExpense = overheadCategory(key) || ['expense', 'other_expense'].includes(category.kind);
+      if (refund && (!knownExpense || bank.invoice_id || /invoice|customer/.test(bank.linked_type || '') || /invoice|customer/.test(part.linked_type || ''))) return;
+      const isShipment = category.in_profit === true || category.kind === 'cogs' || shipmentCategory(key);
+      const reason = !date ? 'Transaction-date expense fallback missing'
+        : !linkSources.has(bank.sourceId) ? 'Bill-payment link evidence missing'
+        : ambiguousBillSplit ? 'Bill-payment allocation to individual bank splits requires review'
+        : parts && part.linked_id && /bill/.test(part.linked_type || '') && !covered ? 'Split bill link allocation evidence missing'
+        : bank.linked_id && (refund || /bill/.test(bank.linked_type || '')) && !linked?.bills.has(bank.linked_id) ? 'Direct bill link allocation evidence missing'
+        : isShipment ? 'Shipment overlap allocation is not verified'
+        : !knownExpense ? 'Expense category requires review'
+        : !settings.includeKtc ? 'KTC expense option off' : null;
+      pRows.push(row({ id: 'bank-expense:' + (parts ? part.id : bank.sourceId), sourceId: part.sourceId, sourceType: 'bank_expense', date, currency: bank.currency,
+        category: key, label: category.label || key, cents: refund ? -amount : amount, signed_cents: refund ? amount : -amount,
+        included: !reason, reason, status: reason ? 'unresolved' : 'provisional_expense' },
+      { account_id: bank.account_id, account_label: bank.account_label, who: bank.who, credit_card: bank.credit_card, bank_id: bank.sourceId,
+        selection_eligible: !!date && !isShipment, expense_refund: refund,
+        classification: bank.classification, transfer_group_id: bank.transfer_group_id, has_bank_splits: bank.has_bank_splits,
+        ...(parts ? { previous_selection_id: 'bank-expense:' + bank.sourceId } : {}),
+        ...(Object.hasOwn(part, 'bank_split_category') ? { bank_split_category: part.bank_split_category } : {}),
+        date_basis: 'transaction_date_expense_fallback', linked_bill_cents: covered }));
+      if (!reason) warn('transaction_date_expense_fallback', 'Unlinked bank/card overhead uses the original transaction date; service-period evidence is unavailable.', bank.sourceId, date);
+      else if (reason !== 'KTC expense option off') warn('bank_expense_unresolved', reason, bank.sourceId, date);
+    });
   });
   const profitabilityExpenseRows = pRows.filter(r => ['vendor_bill', 'bank_expense', 'nexttrade_expense'].includes(r.sourceType));
   profitabilityExpenseRows.forEach(r => {
@@ -855,31 +911,6 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       known_management_net_cents: settings.includeKtc && !bankAvailable && !bank.length ? null : knownManagement,
       opening_cash_cents: null, closing_cash_cents: null };
   }
-  const splitGroups = [];
-  const splitByBank = new Map();
-  splits.forEach(split => {
-    if (!splitByBank.has(split.bank_transaction_id)) splitByBank.set(split.bank_transaction_id, []);
-    splitByBank.get(split.bank_transaction_id).push(split);
-  });
-  splitByBank.forEach((parts, id) => {
-    const parent = seenBank.get(id);
-    if (!parent || parent.cents === null || !parent.activity_included) return;
-    const valid = parts.every(p => minor(p.split_amount) !== null && minor(p.split_amount) >= 0)
-      && parts.reduce((n, p) => n + minor(p.split_amount), 0) <= parent.cents;
-    const children = parts.map(part => row({ id: 'split:' + part.id, sourceId: part.id, sourceType: 'bank_split', date: parent.date,
-      currency: parent.currency, category: bankCategory({ category: part.category, wave_account_name: part.wave_account_name }),
-      cents: minor(part.split_amount), signed_cents: minor(part.split_amount) === null ? null : minor(part.split_amount) * Math.sign(parent.signed_cents),
-      included: false, status: valid ? 'allocated' : 'conflict', reason: 'Explains parent bank line; not another cash movement' },
-    { bank_id: id, account_id: parent.account_id, who: parent.who, original_category: part.wave_account_name || null,
-      linked_type: part.linked_type || null, linked_id: part.linked_id || null }));
-    if (valid) {
-      const remaining = parent.cents - sum(children, 'cents');
-      if (remaining) children.push(row({ id: 'split:' + id + ':remainder', sourceId: id, sourceType: 'bank_split_remainder', date: parent.date,
-        currency: parent.currency, category: 'uncategorized', cents: remaining, signed_cents: remaining * Math.sign(parent.signed_cents),
-        included: false, status: 'unresolved', reason: 'Unallocated part of parent bank line' }));
-    } else warn('bank_split_conflict', 'Bank splits exceed the parent amount or contain invalid amounts; parent cash remains counted once.', id, parent.date);
-    splitGroups.push({ id, date: parent.date, currency: parent.currency, cents: parent.cents, valid, counted: false, rows: children });
-  });
   const explanations = new Map(splitGroups.filter(g => g.valid).map(g => [g.id, g.rows]));
   wireGroups.filter(g => g.valid).forEach(g => explanations.set(g.id, g.rows));
   const categoryRows = cashRows.flatMap(parent => {
@@ -907,7 +938,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       r.category = category.key || r.category;
       const refund = r.signed_cents > 0;
       const knownExpense = overheadCategory(r.category) || ['expense', 'other_expense', 'cogs'].includes(category.kind) || shipmentCategory(r.category);
-      if (refund && (!knownExpense || parent.invoice_id || /invoice|customer/.test(parent.linked_type || ''))) return;
+      if (refund && (!knownExpense || parent.invoice_id || /invoice|customer/.test(parent.linked_type || '') || /invoice|customer/.test(r.linked_type || ''))) return;
       if (r.signed_cents === 0) return;
       const nonOperating = parent.transfer_group_id || nonExpense({ ...category, category: r.category })
         || /card.*(repay|payment)|credit_card_payment/.test(r.category) || r.sourceType === 'wire_refund_explanation';

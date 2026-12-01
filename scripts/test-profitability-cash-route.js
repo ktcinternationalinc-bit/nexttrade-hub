@@ -148,7 +148,7 @@ function harness(options = {}) {
       if (name === '@supabase/supabase-js') return { createClient: () => db };
       const resolved = name.startsWith('.') ? path.resolve(path.dirname(file), name.endsWith('.js') ? name : name + '.js') : null;
       const is = suffix => resolved === path.join(root, suffix);
-      if (is('src/lib/payroll-bills.js')) return { payrollBillScope: async () => state.payrollError ? { error: 'Payroll scope failed', status: 503 } : { isSuper: state.role === 'super_admin', canSeeLines: true }, payrollFilteredDb };
+      if (is('src/lib/payroll-bills.js')) return { payrollBillScope: async () => state.payrollError ? { error: 'Payroll scope failed', status: 503 } : { isSuper: state.role === 'super_admin', canSeeLines: true, pay: { splitSourceIds: {} } }, payrollFilteredDb };
       if (is('src/lib/nextrade-expenses-server.js')) return { loadNextradeExpenses: async (wrapped, fetchAll, scope) => {
         calls.push({ kind: 'nexttrade-loader', scope });
         assert.notEqual(wrapped, db); assert.equal(typeof fetchAll, 'function'); assert(scope);

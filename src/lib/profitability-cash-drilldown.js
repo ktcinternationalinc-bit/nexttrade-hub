@@ -71,9 +71,9 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
     ? settings.includeKtc !== false && row.report_excluded === true && row.source_included === true && !row.credit_card
     : metric === 'card_activity_cents' ? row.activity_included === true : row.included === true);
   let selected = candidates.filter(included);
-  if (view === 'cash' && grouping === 'category' && ['bank_receipts_cents', 'bank_payments_cents'].includes(metric)) {
+  if (view === 'cash' && ['bank_receipts_cents', 'bank_payments_cents'].includes(metric)) {
     const explanations = new Map(list(section.splitGroups).filter(group => group.valid).map(group => [group.id, group.rows]));
-    list(section.wireGroups).filter(group => group.valid).forEach(group => explanations.set(group.id, group.rows));
+    if (grouping === 'category') list(section.wireGroups).filter(group => group.valid).forEach(group => explanations.set(group.id, group.rows));
     selected = selected.flatMap(parent => {
       const children = explanations.get(parent.sourceId);
       return children ? children.map(child => ({ ...parent, ...child, company: parent.company, included: true, presentation_only: true })) : [parent];
@@ -111,7 +111,11 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
 
 export function categoryTarget(row, permissions = {}) {
   if (!row || row.status === 'restricted' || row.currency !== 'USD' || row.pending || ['pending', 'duplicate', 'conflict'].includes(row.status)) return null;
-  if (row.split_category || ['bank_split', 'bank_split_remainder', 'wire_remainder', 'wire_fee', 'wire_refund_explanation'].includes(row.sourceType)) return null;
+  if (row.split_category || ['bank_split_remainder', 'wire_remainder', 'wire_fee', 'wire_refund_explanation'].includes(row.sourceType)) return null;
+  if (row.company === 'KTC' && Object.hasOwn(row, 'bank_split_category')) {
+    return permissions.bank && row.sourceId && row.bank_id && !row.transfer_group_id
+      ? { kind: 'bank_split', id: row.sourceId, bankId: row.bank_id, current: row.bank_split_category } : null;
+  }
   if (row.company === 'NextTrade') {
     return permissions.nexttrade && row.source_transaction_id ? { kind: 'nexttrade', id: row.source_transaction_id, current: row.nextrade_category || null } : null;
   }
@@ -119,7 +123,7 @@ export function categoryTarget(row, permissions = {}) {
     return permissions.bill && row.bill_id && Object.hasOwn(row, 'bill_category') ? { kind: 'bill', id: row.bill_id, current: row.bill_category } : null;
   }
   if (['bank_transaction', 'bank_expense'].includes(row.sourceType)) {
-    return permissions.bank && row.sourceId && !row.transfer_group_id ? { kind: 'bank', id: row.sourceId, current: row.classification || null } : null;
+    return permissions.bank && row.sourceId && !row.transfer_group_id && !row.has_bank_splits ? { kind: 'bank', id: row.sourceId, current: row.classification || null } : null;
   }
   return null;
 }

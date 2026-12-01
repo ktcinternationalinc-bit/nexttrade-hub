@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAU',
+    date: '2026-12-01',
+    title: 'Edit categories on split bank transactions',
+    items: [
+      { text: 'Edit each split receipt or payment in Cash Movement or Profitability. Save the category and refresh the report to see the change.' },
+      { text: 'Each bank transaction is counted once. The original split amounts and linked invoices or bills are preserved.' },
+    ]
+  },
+  {
     version: 'v55.83-AAT',
     date: '2026-12-01',
     title: 'Warehouse payroll in NextTrade bill splits',

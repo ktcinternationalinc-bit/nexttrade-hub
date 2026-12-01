@@ -485,15 +485,13 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
             </details>)}
             {!list(report.cash.wireGroups).length && <p className={styles.empty}>No wire explanations returned.</p>}
           </section>
-        {view === 'cash' && <>
-          {list(report.cash.splitGroups).length > 0 && <section className={styles.band} aria-label="Split payment explanations"><h3>Split payment explanations</h3>
-            {report.cash.splitGroups.map(split => <details className={styles.details} key={split.id}><summary>{split.date} / {split.id}<span>{formatCents(split.cents, split.currency)} / {split.valid ? 'Allocated breakdown' : 'Allocation needs review'}</span></summary>
-              {!split.valid && <p className={styles.notice}>The parent bank amount remains in category totals; this allocation is not used.</p>}
-              <SourceRows rows={list(split.rows)} {...sourceProps} context="split" />
-            </details>)}
-          </section>}
-          <details className={styles.details}><summary>Card activity<span>{list(report.cash.cardRows).length} records</span></summary><p className={styles.meta}>Card activity is separate from bank cash payments.</p><SourceRows rows={list(report.cash.cardRows)} {...sourceProps} context="card" /></details>
-        </>}
+        {list(report.cash.splitGroups).length > 0 && <section className={styles.band} aria-label="Bank split allocations"><h3>Bank split allocations</h3>
+          {report.cash.splitGroups.map(split => <details className={styles.details} key={split.id}><summary>{split.date} / {split.id}<span>{formatCents(split.cents, split.currency)} / {split.valid ? 'Allocated breakdown' : 'Allocation needs review'}</span></summary>
+            {!split.valid && <p className={styles.notice}>The parent bank amount remains in category totals; this allocation is not used.</p>}
+            <SourceRows rows={list(split.rows)} {...sourceProps} context="split" />
+          </details>)}
+        </section>}
+        {view === 'cash' && <details className={styles.details}><summary>Card activity<span>{list(report.cash.cardRows).length} records</span></summary><p className={styles.meta}>Card activity is separate from bank cash payments.</p><SourceRows rows={list(report.cash.cardRows)} {...sourceProps} context="card" /></details>}
         <section className={styles.band} aria-label="Warnings"><details className={styles.details}><summary>Unresolved items and warnings <span className={styles.count}>{list(report.warnings).length}</span></summary>
           {list(report.warnings).length ? <ul className={styles.warnings}>{report.warnings.map((warning, index) => <li key={`${warning.code}-${index}`}><AlertTriangle size={15} /><div>{warning.message || words(warning.code)}<small>{[warning.month, warning.sourceId, warning.code].filter(Boolean).join(' / ')}</small></div></li>)}</ul> : <p className={styles.empty}>No warnings returned. Source coverage remains authoritative.</p>}
         </details></section>

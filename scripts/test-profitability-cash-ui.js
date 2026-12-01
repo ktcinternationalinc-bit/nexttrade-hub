@@ -73,6 +73,14 @@ function verifyDrilldowns() {
   assert.deepEqual(categoryTarget(bill, { bill: true }), { kind: 'bill', id: 'bill1', current: 'rent' });
   for (const status of ['restricted', 'pending', 'duplicate', 'conflict']) assert.equal(categoryTarget({ ...bill, status }, { bill: true }), null);
   assert.equal(categoryTarget(bill, {}), null);
+  const split = { company: 'KTC', sourceType: 'bank_split', currency: 'USD', sourceId: 'split1', bank_id: 'bank1', bank_split_category: null };
+  for (const [sourceType, signed_cents] of [['bank_split', 100], ['bank_split', -100], ['bank_expense', -100]]) {
+    assert.deepEqual(categoryTarget({ ...split, sourceType, signed_cents }, { bank: true }), { kind: 'bank_split', id: 'split1', bankId: 'bank1', current: null });
+  }
+  assert.equal(categoryTarget(split, {}), null);
+  assert.equal(categoryTarget({ ...split, status: 'conflict' }, { bank: true }), null);
+  assert.equal(categoryTarget({ ...split, transfer_group_id: 'paired' }, { bank: true }), null);
+  assert.equal(categoryTarget({ ...split, sourceType: 'bank_split_remainder' }, { bank: true }), null);
   assert.equal(sourceLabel('base_cost'), 'Product cost');
   assert.equal(sourceLabel('unknown_category'), 'Unknown category');
   console.log('PASS drilldown units: 8 include combinations, full/month partial product/shipping profit, restricted totals, category guards and labels');
@@ -483,7 +491,7 @@ function report(options) {
     await sourceDrill.locator('summary').filter({ hasText: /^Supplier bills/ }).click();
     await sourceDrill.locator('details[open]').getByText('Category explanation; same bank movement').waitFor();
     assert.equal(await sourceDrill.locator('summary').filter({ hasText: /^Unallocated bank payment/ }).count(), 1);
-    await page.getByRole('region', { name: 'Split payment explanations', exact: true }).locator('summary').filter({ hasText: /split-invalid/ }).click();
+    await page.getByRole('region', { name: 'Bank split allocations', exact: true }).locator('summary').filter({ hasText: /split-invalid/ }).click();
     await page.getByText('The parent bank amount remains in category totals; this allocation is not used.', { exact: true }).waitFor();
     await page.locator('summary').filter({ hasText: /^RTM \/ / }).click();
     await page.getByText('Returned funding', { exact: true }).waitFor();
@@ -628,12 +636,13 @@ function report(options) {
       const body = route.request().postDataJSON();
       if (['list', 'categories'].includes(body.action)) return route.fulfill({ json: { ok: true, categories: [
         { key: 'rent', label: 'Rent', active: true, kind: 'expense' }, { key: 'utilities', label: 'Utilities', active: true, kind: 'expense' },
+        { key: 'interest', label: 'Interest', active: true, kind: 'other_income' },
         { key: 'inactive', label: 'Inactive', active: false, kind: 'expense' },
       ] } });
       categoryRequests.push(body);
       if (holdCategory) await holdCategory;
       if (categoryMode === 'conflict') return route.fulfill({ status: 409, json: { ok: false, error: 'The category changed. Refresh the report and try again.' } });
-      return route.fulfill({ json: { ok: true, category: body.category, updated: categoryMode === 'unconfirmed' ? 0 : 1,
+      return route.fulfill({ json: { ok: true, category: body.category || body.payload?.category, updated: categoryMode === 'unconfirmed' ? 0 : 1,
         saved: 1, results: [{ id: body.ids?.[0], ok: true, skipped: categoryMode === 'unconfirmed' }] } });
     });
     drillFixture = report({ include_ktc: true, date_from: '2026-11-01', date_to: '2026-11-30' });
@@ -693,6 +702,28 @@ function report(options) {
         await page.screenshot({ path: path.join(output, 'mobile-category-conflict.png'), fullPage: true });
       }
       await editor.getByRole('button', { name: 'Close category editor', exact: true }).click();
+    }
+    categoryMode = 'success';
+    drillFixture.cash.splitGroups = [
+      { id: 'split-deposit', valid: true, rows: [row('receipt-split', 'uncategorized', 1069079, { sourceType: 'bank_split', bank_id: 'split-deposit', bank_split_category: null })] },
+      { id: 'split-payment', valid: true, rows: [row('payment-split', 'rent', -5000, { sourceType: 'bank_split', bank_id: 'split-payment', bank_split_category: 'rent' })] },
+    ];
+    for (const [view, bankId, splitId, category, expected] of [
+      ['Cash Movement', 'split-deposit', 'receipt-split', 'interest', null],
+      ['Profitability', 'split-payment', 'payment-split', 'utilities', 'rent'],
+    ]) {
+      await reloadReport();
+      await page.getByRole('tab', { name: view, exact: true }).click();
+      if (view === 'Cash Movement') await refreshReport();
+      const splits = page.getByRole('region', { name: 'Bank split allocations', exact: true });
+      const group = splits.locator('details').filter({ has: page.locator('summary').filter({ hasText: bankId }) });
+      await group.locator('summary').click();
+      await group.getByRole('button', { name: 'Edit category', exact: true }).click();
+      await editor.getByLabel('Source category', { exact: true }).selectOption(category);
+      await editor.getByRole('button', { name: 'Save category', exact: true }).click();
+      await editor.waitFor({ state: 'detached' });
+      assert.equal(categoryRequests.at(-1).action, 'set_split_category');
+      assert.deepEqual(categoryRequests.at(-1).payload, { split_id: splitId, bank_id: bankId, category, expected_category: expected });
     }
     console.log('PASS browser regressions: in-flight invalidation, partial profits, linked bills, category stale/conflict/unconfirmed saves and duplicate-submit guard');
     await require('./test-profitability-expense-selection-ui')({ page, report, row, compile, refreshReport, reloadReport,
