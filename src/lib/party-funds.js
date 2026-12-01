@@ -126,7 +126,7 @@ export function partyFundsBreakdown(o) {
     obAll.forEach(function (c) { var s = c.corrects_id ? sbById[c.corrects_id] : null; if (!s) { return; } s.correction_rows.push({ id: c.id, amount: r2(c.amount), reason: c.reason || '', created_at: c.created_at || null }); s.corrections = r2(s.corrections + (Number(c.amount) || 0)); s.amount = r2(s.amount + (Number(c.amount) || 0)); });
     var idOf = {}; var lines = (o.bankLines || []).filter(function (t) { var who = fundingIdentity(t); if (!who || key(who.payer) !== pk) { return false; } idOf[t.id] = who.basis; return true; })
       .sort(function (a, b) { return day(a.date) < day(b.date) ? -1 : day(a.date) > day(b.date) ? 1 : String(a.id) < String(b.id) ? -1 : 1; });
-    var transfers = lines.map(function (t) { return { id: t.id, date: day(t.date), reference: t.name || '', sent: r2(Math.abs(Number(t.amount_abs != null ? t.amount_abs : t.amount) || 0)), identity: idOf[t.id], lifetime_refund_rows: [], lifetime_rows: [], lifetime_fee_rows: [], reserved_now: 0, reserved_rows: [] }; });
+    var transfers = lines.map(function (t) { return { id: t.id, date: day(t.date), reference: t.name || '', sent: r2(Math.abs(Number(t.amount_abs != null ? t.amount_abs : t.amount) || 0)), identity: idOf[t.id], lifetime_refund_rows: [], lifetime_rows: [], lifetime_fee_rows: [], reserved_now: 0, reserved_rows: [], approved_bill_rows: [], approval_evidence_missing: o.requestsComplete === false }; });
     var tById = {}; transfers.forEach(function (t) { tById[t.id] = t; });
     // THE SAME TRANSFER SEEN TWICE (one bank account connected twice gives two bank lines with the bank's own transaction number):
     // it is ONE transfer. The stamped line is kept (else the first); the other is listed, counted nowhere, and anything recorded
@@ -187,14 +187,22 @@ export function partyFundsBreakdown(o) {
     var seenWire = {};
     (o.requests || []).forEach(function (w) {
       if (!w || w.id == null || seenWire[w.id]) { return; } seenWire[w.id] = true;
+      var t = tById[w.funding_txn_id] || null;
+      if (t && w.approval_missing) { t.approval_evidence_missing = true; }
       if (w.status === 'attached') {
         var ta = tById[w.funding_txn_id] || tById[w.bank_transaction_id] || null;
         if (ta) { feeRow(ta, w.fee_amount, w.sent_date || ta.date, w.funding_txn_id ? 'service fee on a request' : 'service fee on a wire', 'request:' + w.id); }
         return;
       }
       // only a request drawn from an EARLIER transfer reserves held money; an ordinary wire not sent yet has sent nothing
-      var t = tById[w.funding_txn_id] || null; if (!t) { return; }
+      if (!t) { return; }
       if (CLOSED[w.status]) { return; }
+      (w.approved_lines || []).forEach(function (line) {
+        if (line.is_open === false || line.payment_id) { return; }
+        t.approved_bill_rows.push({ id: line.id, bill_id: line.bill_id, portion: line.amount,
+          bill_number: line.bill.bill_number, vendor: line.bill.vendor_name, bill_total: line.bill.total_amount,
+          request_id: w.id, request_label: w.label, approved_at: w.approved_at });
+      });
       var held = r2(w.fee_amount); (w.lines || []).forEach(function (l) { if (l.is_open !== false) { held = r2(held + (Number(l.amount) || 0)); } });
       if (held) { t.reserved_now = r2(t.reserved_now + held); t.reserved_rows.push({ request_id: w.id, status: w.status, amount: held, fee: r2(w.fee_amount) }); } // bills AND fee: the whole commitment
     });

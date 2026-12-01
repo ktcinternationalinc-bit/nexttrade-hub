@@ -114,9 +114,20 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
   return result;
 }
 
-export function categoryTarget(row, permissions = {}) {
+export function categoryTarget(row, permissions = {}, linkedExpenses = []) {
   if (!row || row.status === 'restricted' || row.currency !== 'USD' || row.pending || ['pending', 'duplicate', 'conflict'].includes(row.status)) return null;
   if (row.split_category || ['bank_split_remainder', 'wire_remainder', 'wire_fee', 'wire_refund_explanation'].includes(row.sourceType)) return null;
+  if (row.linked_nexttrade_bill) {
+    const linked = linkedExpenses.filter(source => source.company === 'NextTrade' && source.bill_id === row.bill_id
+      && source.currency === row.currency && source.sourceType === 'nexttrade_expense' && source.status !== 'restricted');
+    if (linked.length !== 1) return null;
+    const [source] = linked;
+    if (source.ktc_mapped_category === null && source.nextrade_category && !source.split_category) {
+      return permissions.nexttrade ? { kind: 'nexttrade_mapping', id: source.nextrade_category, current: null,
+        label: source.nextrade_category_label || source.nextrade_category } : null;
+    }
+    return categoryTarget(source, permissions);
+  }
   if (row.company === 'KTC' && Object.hasOwn(row, 'bank_split_category')) {
     return permissions.bank && row.sourceId && row.bank_id && !row.transfer_group_id
       ? { kind: 'bank_split', id: row.sourceId, bankId: row.bank_id, current: row.bank_split_category } : null;

@@ -122,6 +122,31 @@ async function main() {
     assert.equal(r.cash.totals.bank_payments_cents, 600000);
     assert.deepEqual(r.cash.wireGroups.map(w => w.allocated_cents), [200000, 400000]);
   });
+  test('A signed RTM bill reduces provisional fees before posting and moves to payments only once', () => {
+    const transfer = wire('rtm', 10000, [2000]);
+    transfer.approved_bill_rows = [{ id: 'line', bill_id: 'b2', bill_number: 'B-2', portion: 3000, bill_total: 3000, request_label: 'WP-0001' }];
+    const run = () => report({ raw_bank_transactions: [bank('rtm', -10000, '2026-11-12')],
+      raw_bills: [bill({ id: 'b2', bill_date: '2026-11-12', total_amount: 3000 })],
+      spending: { party_funds: [{ party: 'RTM Capital', transfers: [transfer] }] } });
+    const pending = run();
+    const pendingWire = pending.cash.wireGroups[0];
+    assert.equal(pendingWire.allocated_cents, 200000);
+    assert.equal(pendingWire.approved_pending_cents, 300000);
+    assert.equal(pendingWire.provisional_fee_cents, 500000);
+    assert.equal(pendingWire.rows.find(row => row.request_label === 'WP-0001').signed_cents, null);
+    assert.equal(pending.profitability.rows.find(row => row.status === 'approved_payment_pending').included, false);
+    assert.equal(pending.profitability.rows.filter(row => row.bill_id === 'b2' && row.included).length, 1);
+    assert.equal(pending.profitability.rows.find(row => row.bill_id === 'b2' && row.included).category, 'rent');
+    assert.equal(pending.cash.totals.bank_payments_cents, 1000000);
+    transfer.approved_bill_rows = [];
+    transfer.lifetime_rows.push({ payment_id: 'paid-line', bill_id: 'b2', portion: 3000 });
+    const paid = run().cash.wireGroups[0];
+    assert.equal(paid.allocated_cents, 500000);
+    assert.equal(paid.approved_pending_cents, 0);
+    assert.equal(paid.provisional_fee_cents, 500000);
+    transfer.approval_evidence_missing = true;
+    assert.equal(run().cash.wireGroups[0].provisional_fee_cents, null);
+  });
   test('T08 explicit fee changes explanation, refund is a separate actual receipt', () => {
     const r = report({ raw_bank_transactions: [bank('wire', -10000, '2026-11-12'), bank('refund', 1000, '2026-12-01')],
       spending: { party_funds: [{ party: 'RTM Capital', transfers: [wire('wire', 10000, [7000, 2000], [{ id: 'fee', amount: 1000 }])] }] } });

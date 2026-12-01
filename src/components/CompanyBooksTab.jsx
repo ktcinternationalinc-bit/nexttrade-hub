@@ -324,6 +324,13 @@ export default function CompanyBooksTab(props) {
   var manualAccounts = (accounts || []).filter(function (a) { return a.feed_type === 'statement'; });
   var lastFeedSync = feedAccounts.reduce(function (latest, a) { return a.last_synced && a.last_synced > latest ? a.last_synced : latest; }, '');
   var feedNeedsAttention = feedAccounts.some(function (a) { return ['error', 'partial', 'preparing'].indexOf(a.last_sync_status) >= 0; });
+  var mappingRows = (mapping?.rows || []).filter(function (c) { return ['expense', 'cogs', 'other_expense'].includes(c.kind); });
+  function needsKtcMapping(category) {
+    var makesBill = typeof category.makes_ktc_bill === 'boolean' ? category.makes_ktc_bill : !category.is_payroll;
+    return category.active !== false && makesBill && !category.ktc_category;
+  }
+  var missingMappings = mappingRows.filter(needsKtcMapping).length;
+  mappingRows.sort(function (a, b) { return Number(needsKtcMapping(b)) - Number(needsKtcMapping(a)); });
   var tabs = [['lines', '📋 Transactions'], ['totals', '📊 Totals'], ['categories', '🏷 Categories'], ['rules', '📏 Rules'], ['accounts', '🏦 Accounts & cards']];
   if (comp.key === 'nextrade') { tabs.splice(2, 0, ['invoices', 'Invoices'], ['tax_report', 'Tax report']); tabs.push(['mapping', '🔁 Category mapping → KTC']); }
 
@@ -520,11 +527,12 @@ export default function CompanyBooksTab(props) {
 
     {view === 'mapping' && mapping && <div>
       <div className="text-[11px] mb-2" style={{ color: '#475569' }}>Choose the KTC category for new bills and existing bills that follow this Nextrade mapping.</div>
-      {(mapping.rows || []).filter(function (c) { return ['expense', 'cogs', 'other_expense'].indexOf(c.kind) >= 0; }).map(function (c) { return <div key={c.key} className="flex items-center gap-2 text-[11px] py-1" style={{ borderTop: '1px solid #e2e8f0' }}>
+      {missingMappings > 0 && <p className="text-[11px] mb-2 font-semibold" style={{ color: '#92400e' }}>{missingMappings} {missingMappings === 1 ? 'category needs' : 'categories need'} a KTC mapping.</p>}
+      {mappingRows.map(function (c) { return <div key={c.key} className="flex items-center gap-2 text-[11px] py-1" style={{ borderTop: '1px solid #e2e8f0' }}>
         <span className="font-bold" style={{ minWidth: 200 }}>{c.label}</span>
         {(typeof c.makes_ktc_bill === 'boolean' ? !c.makes_ktc_bill : c.is_payroll) ? <span style={{ color: '#64748b' }}>no KTC bill for this category (Categories → ✏ Edit → "KTC pays this" to change)</span>
           : <select aria-label={'KTC category for ' + c.label} className={inp} style={inpS} disabled={!canManage || busy} value={c.ktc_category || ''} onChange={function (e) { pickKtcCategory(c.key, e.target.value); }}>
-            <option value="">— KTC category not set —</option>{(mapping.ktc_categories || []).map(function (k) { return <option key={k.key} value={k.key}>{k.label}</option>; })}{canCreateKtcCategory && <option value="__new">Create KTC category…</option>}</select>}
+            <option value="">{needsKtcMapping(c) ? 'KTC mapping required' : 'KTC category not set'}</option>{(mapping.ktc_categories || []).map(function (k) { return <option key={k.key} value={k.key}>{k.label}</option>; })}{canCreateKtcCategory && <option value="__new">Create KTC category…</option>}</select>}
       </div>; })}
     </div>}
   </div>;

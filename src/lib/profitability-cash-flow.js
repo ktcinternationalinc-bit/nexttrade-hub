@@ -597,7 +597,10 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       source_amount_cents: nexttrade && bill.payroll_restricted ? null : raw ? minor(bill.total_amount) : integer(bill.cents ?? bill.included_cents),
       source_reporting_excluded: bill.ktc_pnl_excluded === true,
       nextrade_category: bill.nextrade_category || null,
+      nextrade_category_label: bill.nextrade_category_label || null,
+      ...(Object.hasOwn(bill, 'ktc_mapped_category') && !bill.payroll_restricted ? { ktc_mapped_category: bill.ktc_mapped_category } : {}),
       nexttrade_bill_copy: false,
+      linked_nexttrade_bill: nexttradeBillCopy,
       split_category: bill.split_category || null, release: bill.release_number || bill.release || null,
       order_cost_references: [...costReferences, ...(consumed?.references || [])],
       original_expense_cents: originalAmount, nexttrade_product_cost_consumed_cents: consumptionConflict ? null : consumed?.cents || 0,
@@ -899,8 +902,9 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const parent = seenBank.get(transfer.id);
     if (!parent || parent.status === 'duplicate' || parent.signed_cents === null || parent.signed_cents >= 0 || !inRange(parent.date)) return;
     const sent = Math.abs(parent.signed_cents);
+    const isRtm = /rtm/i.test(party || parent.third_party_payer || '');
     const details = [], identities = new Set();
-    let allocated = 0, fees = 0, refunded = 0, invalid = false;
+    let allocated = 0, approved = 0, fees = 0, refunded = 0, invalid = false;
     list(transfer.lifetime_rows || transfer.as_of_rows).forEach((allocation, index) => {
       const id = allocation.payment_id || allocation.id || null;
       if (id && identities.has(id)) return;
@@ -915,6 +919,20 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       { bill_id: allocation.bill_id || null, who: allocation.vendor || null, ref: allocation.bill_number || null,
         ...(allocation.source_bill && Object.hasOwn(allocation.source_bill, 'category') ? { bill_category: allocation.source_bill.category || null } : {}),
         selection_id_stable: !!id, paid_date: day(allocation.paid_date), allocation_date: day(allocation.allocation_date), transfer_id: transfer.id }));
+    });
+    if (isRtm) list(transfer.approved_bill_rows).forEach(link => {
+      const id = 'approved:' + link.id;
+      const amount = minor(link.portion);
+      const billTotal = minor(link.bill_total);
+      if (!link.id || !link.bill_id || amount === null || amount <= 0 || billTotal !== null && amount > billTotal) { invalid = true; return; }
+      if (identities.has(id)) return;
+      identities.add(id);
+      approved += amount;
+      details.push(row({ id: transfer.id + ':' + id, sourceId: link.id, sourceType: 'wire_approved_bill',
+        date: parent.date, currency: parent.currency, category: 'bill_funding', cents: amount, signed_cents: null,
+        included: false, status: 'approved_payment_pending', reason: 'Bill linked by two signatures. Payment is pending.' },
+      { bill_id: link.bill_id, who: link.vendor, ref: link.bill_number, request_id: link.request_id,
+        request_label: link.request_label, approved_at: link.approved_at, transfer_id: transfer.id }));
     });
     list(transfer.lifetime_fee_rows || transfer.as_of_fee_rows).forEach((fee, index) => {
       if (fee.id && identities.has('fee:' + fee.id)) return;
@@ -945,22 +963,23 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         date: parent.date, currency: parent.currency, category: 'funding_returned', cents: refunded, signed_cents: -refunded,
         included: false, reason: 'Reported returned funding; refund detail unavailable', status: 'reported_refund' }));
     }
-    if (allocated + fees + refunded > sent) invalid = true;
+    if (allocated + approved + fees + refunded > sent) invalid = true;
     const allocationEvidenceMissing = transfer.allocation_evidence_missing === true
-      || !Array.isArray(transfer.lifetime_rows || transfer.as_of_rows);
-    const remainder = invalid || allocationEvidenceMissing ? null : sent - allocated - fees - refunded;
-    const isRtm = /rtm/i.test(party || parent.third_party_payer || '');
+      || !Array.isArray(transfer.lifetime_rows || transfer.as_of_rows)
+      || isRtm && transfer.approval_evidence_missing === true;
+    const remainder = invalid || allocationEvidenceMissing ? null : sent - allocated - approved - fees - refunded;
     const billLinks = paidByBank.get(transfer.id);
     const feeCoverageUnverified = !!billLinks && (!billLinks.valid || billLinks.cents > allocated);
     if (invalid) warn('wire_overallocated', 'Wire allocations conflict with the available amount or bill/currency; no negative hidden remainder is created.', transfer.id, parent.date);
     if (remainder) warn('rtm_unresolved', isRtm
-      ? 'Unallocated RTM money is provisional Professional Fees in the wire month. Later bill allocations reduce that original month on refresh.'
+      ? 'Open RTM funding remains provisional Professional Fees in the transfer month. Approved bill links and posted payments reduce that amount on refresh.'
       : 'Wire remainder remains uncategorized.', transfer.id, parent.date);
     details.push(row({ id: transfer.id + ':unresolved', sourceId: transfer.id, sourceType: 'wire_remainder', date: parent.date, currency: parent.currency,
       category: isRtm ? 'professional_fees' : 'uncategorized_rtm', label: isRtm ? 'Provisional RTM professional fees' : 'Uncategorized funding amount',
       cents: remainder, signed_cents: remainder === null ? null : -remainder, included: false, status: isRtm ? 'provisional_fee' : 'unresolved', reason: 'Already included in parent bank withdrawal' }));
     wireGroups.push({ id: transfer.id, date: parent.date, party: party || parent.third_party_payer, currency: parent.currency,
-      sent_cents: sent, allocated_cents: allocated, fee_cents: fees, refunded_cents: refunded, uncategorized_cents: remainder,
+      sent_cents: sent, allocated_cents: allocated, approved_pending_cents: isRtm ? allocationEvidenceMissing ? null : approved : undefined,
+      fee_cents: fees, refunded_cents: refunded, uncategorized_cents: remainder,
       provisional_fee_cents: isRtm ? remainder : undefined,
       rows: details, counted: false, valid: !invalid && !allocationEvidenceMissing });
     if (isRtm) details.forEach(part => {
@@ -972,19 +991,21 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         : allocationEvidenceMissing ? 'RTM allocation evidence missing; Professional Fees require review, not assumed zero or the entire wire.'
         : invalid ? 'Wire allocations need review; no extra expense is created.'
         : feeCoverageUnverified && fee ? 'RTM fee requires review: bill-payment links exceed the wire breakdown; no duplicate fee is assumed.'
-        : part.sourceType === 'wire_remainder' ? 'Provisional Professional Fees paid; later bill allocations reduce this original wire month. Not a second cash payment.'
+        : part.sourceType === 'wire_remainder' ? 'Provisional Professional Fees from open RTM funding. Approved bill links and posted payments reduce this amount.'
         : part.sourceType === 'wire_fee' ? 'Explicit RTM fee; included once in the wire month and already part of the bank withdrawal.'
+        : part.sourceType === 'wire_approved_bill' ? 'Bill linked by two signatures. Payment is pending. Adds $0 to Professional Fees.'
         : references.length ? 'Already represented in order costs; $0 added here. This RTM allocation explains payment of the linked bill, not another expense.'
         : part.sourceType === 'wire_allocation' ? 'Payment of the linked bill; $0 added here. The bill or its order allocation determines profitability, not the wire date.'
         : 'Wire payment explanation only; not an additional expense. Review the underlying fee or refund evidence separately.';
       const explanation = row({ ...part, id: 'rtm-explanation:' + part.id, sourceType: fee ? 'rtm_fee_expense' : 'rtm_payment_explanation',
         company: 'KTC', category: 'professional_fees', cents: feeUnknown ? null : part.cents,
         signed_cents: feeUnknown ? null : part.signed_cents,
-        included: fee && sourceEligible && settings.includeKtc && !feeUnknown, status: feeUnknown ? 'allocation_review' : fee ? 'provisional_fee' : 'payment_explanation', reason },
+        included: fee && sourceEligible && settings.includeKtc && !feeUnknown,
+        status: feeUnknown ? 'allocation_review' : fee ? part.status : part.sourceType === 'wire_approved_bill' ? part.status : 'payment_explanation', reason },
       { bill_id: part.bill_id || null, ref: part.ref || null, original_category: part.category,
         wire_id: transfer.id, who: part.who || 'RTM', order_cost_references: references,
         selection_eligible: fee && sourceEligible && !feeUnknown && part.cents > 0, report_selected: false,
-        selection_reason: fee ? null : 'Payment explanation; not a second expense' });
+        selection_reason: fee ? null : 'Transfer reconciliation detail' });
       Object.assign(explanation, { source_included: explanation.included, source_reason: explanation.reason },
         reportSelectionMetadata(explanation, 'profitability', reportSelections));
       if (explanation.report_excluded) { explanation.included = false; explanation.reason = 'Excluded from internal report; ' + reason; }

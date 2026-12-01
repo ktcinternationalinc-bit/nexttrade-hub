@@ -67,8 +67,10 @@ export async function loadNextradeExpenses(db, fetchAll, privateAccounts, restri
     return expandNextradeSplit({ ...transaction, category_split: parts }).map(part => {
       const sourceCategory = categoryByKey.get(part.company_category) || { key: part.company_category, label: part.company_category, kind: 'expense' };
       const expenseCategory = nextradeExpenseCategory(sourceCategory, ktcByKey, ktcCategories);
+      const mappedCategory = ktcByKey.get(sourceCategory.key);
       return { id: part.id, date: part.date, cents: Math.round(Number(part.amount_abs) * 100), who: part.merchant_name || part.name,
         category: expenseCategory.key, nextrade_category: sourceCategory.key, label: expenseCategory.label, kind: expenseCategory.kind,
+        nextrade_category_label: sourceCategory.label, ktc_mapped_category: mappedCategory || null,
         source_transaction_id: transaction.id, split_category: part.split_category,
         ktc_pnl_excluded: part.split_category ? !part.split_include_ktc : excluded.has(transaction.id) || transaction.company_category === MANAGED_REMITTANCE,
         payroll: sourceCategory.is_payroll === true,

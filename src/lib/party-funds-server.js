@@ -10,6 +10,7 @@
 //   • not sent yet and FUNDED → it reserves money on the funding transfer (the helper's own rule)
 //   • not sent yet and NOT funded (an ordinary wire being prepared) → nothing: it reserves no held funds
 import { partyFundsBreakdown, FUNDING_DESTINATIONS, fundingIdentity } from './party-funds';
+import { packageFingerprint, packageLabel, wireStatus, WIRE_FINGERPRINT_BILL_FIELDS } from './wire-audit';
 
 // o: { fetchAll(buildQuery) → rows, businessId, parties, pays, bills (by id), entries, from, to }
 // Returns { funds: partyFundsBreakdown(...) result, lines: the company bank lines found, requests: what was handed to the helper }.
@@ -39,26 +40,60 @@ export async function loadPartyFunds(db, o) {
     seen[t.id] = true; lines.push(line);
   });
   var ids = lines.map(function (x) { return x.id; }); var isLine = {}; ids.forEach(function (id) { isLine[id] = true; });
-  var pkById = {};
+  var pkById = {}; var requestsComplete = true;
   for (var i = 0; i < ids.length; i += 200) {
     var part = ids.slice(i, i + 200);
     var a = await db.from('wire_packages').select('*').in('funding_txn_id', part);
     if (!a.error) { (a.data || []).forEach(function (w) { pkById[w.id] = w; }); }
+    else { requestsComplete = false; }
     var b = await db.from('wire_packages').select('*').in('bank_transaction_id', part);
     if (!b.error) { (b.data || []).forEach(function (w) { pkById[w.id] = w; }); }
+    else { requestsComplete = false; }
   }
   var pkIds = Object.keys(pkById); var pkLines = [];
   for (var j = 0; j < pkIds.length; j += 200) {
-    var l = await db.from('wire_package_lines').select('package_id, bill_id, amount, is_open').in('package_id', pkIds.slice(j, j + 200));
-    if (!l.error) { pkLines = pkLines.concat(l.data || []); }
+    var l = await fetchAll(function () {
+      return db.from('wire_package_lines').select('id, package_id, bill_id, amount, is_open, payment_id')
+        .in('package_id', pkIds.slice(j, j + 200)).order('id', { ascending: true });
+    }).catch(function () { requestsComplete = false; return []; });
+    pkLines = pkLines.concat(l || []);
+  }
+  var linesByPackage = new Map();
+  pkLines.forEach(function (line) {
+    if (!linesByPackage.has(line.package_id)) { linesByPackage.set(line.package_id, []); }
+    linesByPackage.get(line.package_id).push(line);
+  });
+  var signedRequests = new Set(pkIds.filter(function (id) {
+    var w = pkById[id];
+    return w.payee_kind === 'service_provider' && w.status === 'draft' && isLine[w.funding_txn_id]
+      && w.signoff1_by && w.signoff2_by && w.signoff1_by !== w.signoff2_by;
+  }));
+  var signedBillIds = Array.from(new Set(pkLines.filter(function (l) { return signedRequests.has(l.package_id); }).map(function (l) { return l.bill_id; })));
+  var fingerprintBills = new Map();
+  for (var s = 0; s < signedBillIds.length; s += 200) {
+    var result = await (o.approvalDb || db).from('vendor_bills').select(WIRE_FINGERPRINT_BILL_FIELDS).in('id', signedBillIds.slice(s, s + 200));
+    if (result.error) { requestsComplete = false; break; }
+    (result.data || []).forEach(function (bill) { fingerprintBills.set(bill.id, bill); });
   }
   var requests = [];
+  var knownPaymentIds = new Set((o.pays || []).filter(function (p) { return p.voided !== true; }).map(function (p) { return p.id; }));
   pkIds.forEach(function (id) {
     var w = pkById[id]; var funded = w.funding_txn_id && isLine[w.funding_txn_id] ? w.funding_txn_id : null;
     var attachedTo = w.bank_transaction_id && isLine[w.bank_transaction_id] ? w.bank_transaction_id : null;
     var source = funded || (w.status === 'attached' ? attachedTo : null);
     if (!source) { return; } // an ordinary wire that is not sent yet reserves nothing; a package of another line is not ours
-    requests.push({ id: w.id, status: w.status, funding_txn_id: source, bank_transaction_id: w.bank_transaction_id || null, fee_amount: w.fee_amount, sent_date: w.sent_date || w.sent_at || w.attached_at || null, lines: pkLines.filter(function (x) { return String(x.package_id) === String(w.id); }) });
+    var lines = linesByPackage.get(id) || [];
+    var approvedLines = [];
+    var paidRowsMissing = funded && w.payee_kind === 'service_provider' && w.status !== 'reversed' && w.status !== 'cancelled'
+      && lines.some(function (line) { return line.payment_id && !knownPaymentIds.has(line.payment_id); });
+    var approvalMissing = signedRequests.has(id) && (!lines.length || lines.some(function (line) { return !fingerprintBills.has(line.bill_id); }));
+    if (signedRequests.has(id) && !approvalMissing) {
+      var signedLines = lines.map(function (line) { return { ...line, bill: fingerprintBills.get(line.bill_id) }; });
+      if (wireStatus(w, packageFingerprint(w, signedLines)) === 'approved') { approvedLines = signedLines; }
+    }
+    requests.push({ id: w.id, label: packageLabel(w), approved_at: w.signoff2_at, approval_missing: approvalMissing || paidRowsMissing,
+      status: w.status, funding_txn_id: source, bank_transaction_id: w.bank_transaction_id || null, fee_amount: w.fee_amount,
+      sent_date: w.sent_date || w.sent_at || w.attached_at || null, lines: lines, approved_lines: approvedLines });
   });
   // v55.83-WF — the lines of the bills these transfers paid (which lines a portion covers). A failed read is said, never guessed.
   var billIds = []; (o.pays || []).forEach(function (p) { if (isLine[p.bank_transaction_id] && p.bill_id && billIds.indexOf(p.bill_id) < 0) { billIds.push(p.bill_id); } });
@@ -96,6 +131,6 @@ export async function loadPartyFunds(db, o) {
     if (rq.error) { refundLineDates = {}; break; }
     (rq.data || []).forEach(function (x) { refundLineDates[x.id] = String(x.posted_date || x.date || '').substring(0, 10) || null; });
   }
-  var funds = partyFundsBreakdown({ parties: o.parties, bankLines: lines, pays: pays, bills: o.bills || {}, requests: requests, entries: o.entries || [], billLines: billLines, refundLineDates: refundLineDates, openings: openings, from: o.from, to: o.to });
+  var funds = partyFundsBreakdown({ parties: o.parties, bankLines: lines, pays: pays, bills: o.bills || {}, requests: requests, requestsComplete: requestsComplete, entries: o.entries || [], billLines: billLines, refundLineDates: refundLineDates, openings: openings, from: o.from, to: o.to });
   return { funds: funds, lines: lines, requests: requests, openings: openings, openings_installed: openingsInstalled };
 }

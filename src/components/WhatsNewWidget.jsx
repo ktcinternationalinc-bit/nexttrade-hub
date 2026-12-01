@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABA',
+    date: '2026-12-01',
+    title: 'Resolve KTC expense categories and reconcile approved RTM bills',
+    items: [
+      { text: 'Expense review flags missing NextTrade-to-KTC category mappings and lets authorized users set them from the affected bill row.' },
+      { text: 'Changing Include checkboxes leaves category editing available. Refresh to edit when the underlying source changes.' },
+      { text: 'Bills linked by two signatures reduce provisional RTM Professional Fees before payment posts. The transfer breakdown shows pending approvals and posted payments separately.' },
+    ],
+  },
+  {
     version: 'v55.83-AAZ',
     date: '2026-12-01',
     title: 'Nextrade invoice quantities and product cost mapping',

@@ -2385,7 +2385,7 @@ export async function POST(req) {
         try {
           // the reading lives in src/lib/party-funds-server.js (run for real in the test): company lines by mark or destination text,
           // wire packages by funding id OR attached bank line (Codex 13:37), each taken once
-          var pfLoaded = await loadPartyFunds(db, { fetchAll: fetchAll, businessId: US_WAVE_BUSINESS_ID, parties: await loadParties(db), pays: xoPays, bills: billNameById, entries: (typeof pmE !== 'undefined' && pmE && pmE.data) || [], from: pFrom, to: pTo });
+          var pfLoaded = await loadPartyFunds(db, { fetchAll: fetchAll, businessId: US_WAVE_BUSINESS_ID, parties: await loadParties(db), pays: xoPays, bills: billNameById, entries: (typeof pmE !== 'undefined' && pmE && pmE.data) || [], from: pFrom, to: pTo, approvalDb: payrollFilteredDb(db, payZD) });
           partyFunds = pfLoaded.funds;
           // the bill's own file, so the screen can open it (the storage rules decide who may)
           partyFunds.forEach(function (company) {

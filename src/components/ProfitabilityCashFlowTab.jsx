@@ -114,7 +114,7 @@ function Disclosure({ title, children }) {
   return <details className={styles.details} onToggle={event => setOpen(event.currentTarget.open)}><summary>{title}</summary>{open && children}</details>;
 }
 
-function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, onEditCategory, editPermissions, disabled, selectionControl, reviewKind = 'expense', expenseEvidence }) {
+function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, onEditCategory, getCategoryTarget, getMappingNotice, categoryNeedsRefresh, disabled, selectionControl, reviewKind = 'expense', expenseEvidence }) {
   if (!rows.length) return <p className={styles.empty}>No source rows returned for this scope.</p>;
   const reviewing = !!selectionControl || !!expenseEvidence || context === 'profitability' && rows.every(row => ['vendor_bill', 'bank_expense', 'nexttrade_expense', 'rtm_fee_expense'].includes(row.sourceType));
   return <div className={styles.scroll} tabIndex={0} role="region" aria-label="Source records"><table className={styles.table}>
@@ -124,6 +124,8 @@ function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, on
       <td><strong>{row.ref || row.label || row.sourceId || 'Source record'}</strong>{['invoice_line', 'nexttrade_invoice_line'].includes(row.sourceType) && <><small>{row.who || 'Customer unavailable'}</small><p className={styles.lineDescription}>{row.description || row.product || 'Invoice-line description not supplied'}</p></>}<small>{sourceLabel(row.category)} / {sourceLabel(row.sourceType)}</small>
         {row.source_file && <small>Export: {row.source_file}</small>}
         {row.release && <small>Release / order: {row.release}</small>}
+        {row.request_label && <small>{row.request_label}{row.approved_at ? ' · second signature ' + row.approved_at.slice(0, 10) : ''}</small>}
+        {row.paid_date && <small>Payment recorded for {row.paid_date}</small>}
         {row.source_treatment_reason && <small>{row.source_treatment_reason}</small>}
         {!!row.order_cost_references?.length && <small>Order costs: {[...new Set(row.order_cost_references.map(ref => [ref.invoice, ref.release, ref.customer || 'Customer unavailable'].filter(Boolean).join(' / ')))].join('; ')}</small>}
         {row.currency === 'USD' && row.status !== 'restricted' && <div className={styles.sourceLinks}>
@@ -133,7 +135,8 @@ function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, on
         <details className={styles.recordIds}><summary>Source details</summary><small>{sourceLabel(row.sourceType)} / {row.sourceId || row.id || 'Source identity not supplied'}</small>{row.line_id && <small>Line: {row.line_id}</small>}{row.bank_id && <small>Bank record: {row.bank_id}</small>}{row.source_transaction_id && <small>Books transaction: {row.source_transaction_id}</small>}{list(row.order_cost_references).map((reference, index) => <small key={index}>{[reference.invoice, reference.release, reference.customer].filter(Boolean).join(' / ')} / Allocated: {formatCents(reference.allocated_cents, row.currency)}{reference.estimated_pool ? ' / Estimate pool' : ''}</small>)}</details>
       </td>
       <td>{sourceLabel(row.category || 'Uncategorized')}{(row.source_category || row.original_category) && <small>Original: {sourceLabel(row.source_category || row.original_category)}</small>}{row.hub_category && <small>Hub: {sourceLabel(row.hub_category)}</small>}<small>{row.who || ''}</small>{row.account_id && <small>Account: {row.account_label || row.account_id}</small>}
-        {categoryTarget(row, editPermissions) && <button type="button" disabled={disabled} className={styles.sourceButton} title="Edit original source category" onClick={() => onEditCategory(row)}><Pencil size={14} />Edit category</button>}
+        {getMappingNotice?.(row) && <small>{getMappingNotice(row)}</small>}
+        {getCategoryTarget?.(row) && <button type="button" disabled={disabled} className={styles.sourceButton} onClick={() => onEditCategory(row)}><Pencil size={14} />{categoryNeedsRefresh ? 'Refresh to edit category' : getCategoryTarget(row).kind === 'nexttrade_mapping' ? 'Set KTC category mapping' : 'Edit category'}</button>}
         {row.split_category && <small>Split category is maintained in NextTrade books.</small>}
       </td>
       <td>{reviewing ? reviewTreatment(row) : context === 'unknown' ? 'Incomplete evidence; outside known subtotal' : context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}{row.included === false && ['vendor_bill', 'bank_expense', 'nexttrade_expense'].includes(row.sourceType) && <small>Added to operating expenses here: {formatCents(0, row.currency)}</small>}<small>{words(row.status)}</small><small>{row.reason}</small>{row.source_reason && row.source_reason !== row.reason && <small>Source treatment: {row.source_reason}</small>}{expenseEvidence && <>{row.nexttrade_bill_copy && <small>KTC copy of a NextTrade expense</small>}{expenseEvidence(row).map((reason, index) => <small key={index}>{reason}</small>)}</>}</td>
@@ -193,7 +196,13 @@ function Coverage({ coverage }) {
 export function reportCsv(report, view, settings, grouping, successfulAt, error) {
   const output = [];
   const meta = (section, field, value) => output.push({ section, field, value });
-  const source = (section, row) => output.push({ section, ...Object.fromEntries(['id', 'sourceId', 'sourceType', 'date', 'month', 'currency', 'company', 'category', 'source_category', 'original_category', 'hub_category', 'classification', 'company_category', 'category_verified', 'presentation_only', 'label', 'description', 'product', 'line_id', 'cents', 'signed_cents', 'included', 'status', 'reason', 'invoice_id', 'bill_id', 'account_id', 'bank_id', 'wire_id', 'transfer_id', 'release', 'shipment_id', 'who', 'ref'].map(key => [key, row[key] === null ? 'Not available' : row[key]])) });
+  const source = (section, row) => output.push({ section, ...Object.fromEntries([
+    'id', 'sourceId', 'sourceType', 'date', 'month', 'currency', 'company', 'category', 'source_category', 'original_category',
+    'hub_category', 'classification', 'company_category', 'category_verified', 'presentation_only', 'label', 'description',
+    'product', 'line_id', 'cents', 'signed_cents', 'included', 'status', 'reason', 'invoice_id', 'bill_id', 'account_id',
+    'bank_id', 'wire_id', 'transfer_id', 'release', 'shipment_id', 'who', 'ref', 'request_label', 'approved_at', 'paid_date',
+    'nextrade_category_label', 'ktc_mapped_category',
+  ].map(key => [key, row[key] === null ? 'Not available' : row[key]])) });
   Object.entries({ ...settings, view, grouping, revision: report.revision, generated_at: report.generated_at || report.generatedAt, last_successful: successfulAt, stale_error: error || '', status: report.status, basis: report[view]?.basis }).forEach(([key, value]) => meta('settings', key, value));
   coverageEntries(report.scope || {}).forEach(([key, value]) => meta('scope', key, value));
   coverageEntries(report.refresh || {}).forEach(([key, value]) => meta('refresh', key, value));
@@ -265,6 +274,9 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const [selectionEdits, setSelectionEdits] = useState(null);
   const [expandedMonths, setExpandedMonths] = useState(false);
   const [editing, setEditing] = useState(null);
+  const [pendingCategoryEdit, setPendingCategoryEdit] = useState(null);
+  const [categoryMessage, setCategoryMessage] = useState('');
+  const [categoryRevision, setCategoryRevision] = useState(0);
   const [selectionBusy, setSelectionBusy] = useState(false);
   const [selectionExternalStale, setSelectionExternalStale] = useState(false);
   const ownSelectionEvent = useRef(false);
@@ -272,6 +284,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const dialog = useRef(null);
   const generation = useRef(0);
   const sourceRevision = useRef(0);
+  const categorySourceRevision = useRef(0);
   const options = preferences[view];
   const userId = userProfile?.id;
   const accessKey = JSON.stringify([userId, userProfile?.role, isSuperAdmin, Object.keys(modulePerms).sort().map(key => [key, modulePerms[key]])]);
@@ -293,6 +306,28 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const canBill = superUser || modulePerms['bills.view'] === true || modulePerms['bills.manage'] === true;
   const editPermissions = { bank: superUser || modulePerms['bank.classify'] === true,
     bill: superUser || modulePerms['bills.manage'] === true, nexttrade: superUser || modulePerms['company.nextrade.manage'] === true };
+  const linkedExpenses = useMemo(() => {
+    const byBill = new Map();
+    for (const row of list(report?.profitability?.rows)) {
+      if (row.sourceType !== 'nexttrade_expense' || !row.bill_id || row.status === 'restricted') continue;
+      if (!byBill.has(row.bill_id)) byBill.set(row.bill_id, []);
+      byBill.get(row.bill_id).push(row);
+    }
+    return byBill;
+  }, [report]);
+  const getCategoryTarget = row => categoryTarget(row, editPermissions, linkedExpenses.get(row.bill_id));
+  function getMappingNotice(row) {
+    const linked = row.linked_nexttrade_bill ? linkedExpenses.get(row.bill_id) : null;
+    const sources = linked || (row.company === 'NextTrade' ? [row] : []);
+    const missing = [...new Set(sources.filter(source => source.ktc_mapped_category === null)
+      .map(source => source.nextrade_category_label || source.nextrade_category).filter(Boolean))];
+    if (missing.length) return 'KTC category mapping required for NextTrade: ' + missing.join(', ') + '.';
+    if (linked?.length === 1 && linked[0].ktc_mapped_category && linked[0].ktc_mapped_category !== row.bill_category) {
+      return 'Review KTC category mapping. The linked NextTrade category maps to ' + sourceLabel(linked[0].ktc_mapped_category) + '.';
+    }
+    return row.linked_nexttrade_bill && !linked?.length ? 'Edit the linked source in NextTrade Books.' : '';
+  }
+  const categoryNeedsRefresh = result?.categoryRevision !== categoryRevision || !!result?.error;
   const detail = useMemo(() => selection ? metricDrilldown(report, view, selection.metric, selection.month, grouping) : null, [report, view, selection, grouping]);
   const metricLabel = key => [...PROFIT_METRICS, ...CASH_METRICS].find(([metric]) => metric === key)?.[1] || words(key.replace(/_cents$/, ''));
   const detailGroups = useMemo(() => groupSourceRows(detail?.rows || [], grouping), [detail, grouping]);
@@ -327,8 +362,26 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
       }
     }
   }
+  function openCategory(row) {
+    setCategoryMessage('');
+    if (!categoryNeedsRefresh) { setEditing(row); return; }
+    setPendingCategoryEdit({ rowId: row.id, requestKey, view, refresh: refresh + 1 });
+    setRefresh(value => value + 1);
+  }
   const sourceProps = { onOpen: openSource, canInvoice, canBill, context: view, includeKtc: options.include_ktc,
-    editPermissions, onEditCategory: setEditing, disabled: result?.busy || !!result?.error || sourceChanged };
+    getCategoryTarget, getMappingNotice, onEditCategory: openCategory, categoryNeedsRefresh,
+    disabled: result?.busy || selectionBusy };
+  useEffect(() => {
+    if (!pendingCategoryEdit || result?.lastAttempt !== pendingCategoryEdit.refresh) return;
+    setPendingCategoryEdit(null);
+    if (pendingCategoryEdit.requestKey !== requestKey || pendingCategoryEdit.view !== view || categoryNeedsRefresh) return;
+    const candidates = [...list(section?.rows), ...list(section?.cardRows),
+      ...['groups', 'wireGroups', 'splitGroups'].flatMap(key => list(section?.[key]).flatMap(group => list(group.rows)))];
+    const row = candidates.find(candidate => candidate.id === pendingCategoryEdit.rowId
+      && categoryTarget(candidate, editPermissions, linkedExpenses.get(candidate.bill_id)));
+    if (row) setEditing(row);
+    else setCategoryMessage('This row is no longer available to edit in the refreshed report.');
+  }, [pendingCategoryEdit, result?.lastAttempt, requestKey, view, categoryNeedsRefresh, section, linkedExpenses, superUser, modulePerms]); // eslint-disable-line react-hooks/exhaustive-deps
   function selectionChanged(date) {
     ownSelectionEvent.current = true;
     try { notifyKtcExpensesChanged(date); } finally { ownSelectionEvent.current = false; }
@@ -349,11 +402,15 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
 
   useEffect(() => { setResults({}); }, [accessKey]);
   useEffect(() => { setPeek(null); }, [requestKey, isActive]);
-  useEffect(() => { setSelection(null); setExpenseFocus(null); setEditing(null); }, [requestKey, view]);
+  useEffect(() => { setSelection(null); setExpenseFocus(null); setEditing(null); setPendingCategoryEdit(null); setCategoryMessage(''); }, [requestKey, view]);
   useEffect(() => {
     const changed = () => {
       sourceRevision.current += 1;
-      if (!ownSelectionEvent.current) setSelectionExternalStale(true);
+      if (!ownSelectionEvent.current) {
+        categorySourceRevision.current += 1;
+        setCategoryRevision(categorySourceRevision.current);
+        setSelectionExternalStale(true);
+      }
       setSourceChanged(true);
       setResults(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) => [key, { ...value, refresh: -1 }])));
     };
@@ -385,6 +442,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
       const signal = controller.signal;
       const current = ++generation.current;
       const requestedRevision = sourceRevision.current;
+      const requestedCategoryRevision = categorySourceRevision.current;
       setResults(previous => ({ ...previous, [requestKey]: { ...previous[requestKey], busy: true } }));
       try {
         const response = await hubFetch('/api/accounting/profitability-cash-flow', {
@@ -399,14 +457,15 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         }
         if (!body.report || !body.report.profitability || !body.report.cash || body.report.schemaVersion !== 1) throw new Error('The server returned an unsupported report format.');
         const changedDuringLoad = requestedRevision !== sourceRevision.current;
-        setResults(previous => ({ ...previous, [requestKey]: { refresh: changedDuringLoad ? -1 : refresh, report: body.report, busy: false, error: '', successfulAt: new Date().toISOString() } }));
+        setResults(previous => ({ ...previous, [requestKey]: { refresh: changedDuringLoad ? -1 : refresh, lastAttempt: refresh,
+          categoryRevision: requestedCategoryRevision, report: body.report, busy: false, error: '', successfulAt: new Date().toISOString() } }));
         setSourceChanged(changedDuringLoad);
         setSelectionExternalStale(changedDuringLoad);
       } catch (error) {
         if (disposed || signal.aborted || current !== generation.current) return;
         setResults(previous => ({ ...(error.denied ? {} : previous), [requestKey]: {
           ...(!error.denied ? previous[requestKey] : {}),
-          busy: false, error: error.message || 'Unable to load report.',
+          lastAttempt: refresh, busy: false, error: error.message || 'Unable to load report.',
         } }));
       }
     }
@@ -469,6 +528,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
       </div>
       <div className={styles.freshness} role="status" aria-live="polite">{result?.busy ? 'Refreshing report...' : report ? 'Report loaded' : 'No report loaded for these filters. Press Refresh report.'}<span>Last successful: {dateLabel(result?.successfulAt)}</span></div>
       {sourceChanged && <p className={styles.notice}>Source records changed. Displayed amounts have not been recalculated. Press Refresh report when ready.</p>}
+      {categoryMessage && <p className={styles.notice} role="status">{categoryMessage}</p>}
       {!validDates && <p className={styles.error} role="alert">Enter a valid period with the end date on or after the start date.</p>}
       {!userId && <p className={styles.error} role="alert">Sign in to load authorized report data.</p>}
       {result?.error && <div className={styles.error} role="alert"><AlertTriangle size={17} /><div>{report && <strong>Stale report. </strong>}{result.error}</div></div>}
@@ -540,9 +600,15 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           })}
           {!groups.length && <p className={styles.empty}>No source rows returned for this scope.</p>}
         </section>
-          <section className={styles.band} aria-label="Wire allocations"><h3>RTM and wire reconciliation</h3><p className={styles.meta}>Linked bills explain the payment, not a second expense. Unallocated RTM money remains provisional professional fees in the wire month; later bill allocations reduce that remainder.</p>
+          <section className={styles.band} aria-label="Wire allocations"><h3>RTM and wire reconciliation</h3><p className={styles.meta}>Bills linked by two signatures appear as payment pending until the payment is posted. Both amounts reduce the RTM funding left in provisional Professional Fees.</p>
             {list(report.cash.wireGroups).map(wire => <details className={styles.details} key={wire.id}><summary>{wire.party || 'Wire'} / {wire.date}<span>{formatCents(wire.sent_cents, wire.currency)}</span></summary>
-              <dl className={styles.wireTotals}><div><dt>Allocated</dt><dd>{formatCents(wire.allocated_cents, wire.currency)}</dd></div><div><dt>Explicit fee</dt><dd>{formatCents(wire.fee_cents, wire.currency)}</dd></div>{wire.refunded_cents !== undefined && <div><dt>Returned funding</dt><dd>{formatCents(wire.refunded_cents, wire.currency)}</dd></div>}<div><dt>{wire.provisional_fee_cents !== undefined ? 'Provisional RTM professional fees' : 'Uncategorized funding'}</dt><dd>{formatCents(wire.provisional_fee_cents !== undefined ? wire.provisional_fee_cents : wire.uncategorized_cents, wire.currency)}</dd></div></dl>
+              <dl className={styles.wireTotals}>
+                <div><dt>Posted bill payments</dt><dd>{formatCents(wire.allocated_cents, wire.currency)}</dd></div>
+                {wire.approved_pending_cents !== undefined && <div><dt>Two signatures, payment pending</dt><dd>{formatCents(wire.approved_pending_cents, wire.currency)}</dd></div>}
+                <div><dt>Recorded fee</dt><dd>{formatCents(wire.fee_cents, wire.currency)}</dd></div>
+                {wire.refunded_cents !== undefined && <div><dt>Returned funding</dt><dd>{formatCents(wire.refunded_cents, wire.currency)}</dd></div>}
+                <div><dt>{wire.provisional_fee_cents !== undefined ? 'Provisional Professional Fees' : 'Uncategorized funding'}</dt><dd>{formatCents(wire.provisional_fee_cents !== undefined ? wire.provisional_fee_cents : wire.uncategorized_cents, wire.currency)}</dd></div>
+              </dl>
               <SourceRows rows={list(wire.rows)} {...sourceProps} context="wire" />
             </details>)}
             {!list(report.cash.wireGroups).length && <p className={styles.empty}>No wire explanations returned.</p>}
@@ -562,7 +628,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         </details>
       </>}
     </div>
-    {editing && report && isActive && categoryTarget(editing, editPermissions) && <ProfitabilityCategoryEditor key={editing.id} row={editing} target={categoryTarget(editing, editPermissions)} userId={userId} stale={sourceChanged || !!result?.busy || !!result?.error} onClose={() => setEditing(null)} onSaved={row => { setEditing(null); notifyKtcExpensesChanged(row.date); }} />}
+    {editing && report && isActive && getCategoryTarget(editing) && <ProfitabilityCategoryEditor key={editing.id} row={editing} target={getCategoryTarget(editing)} userId={userId} stale={categoryNeedsRefresh || !!result?.busy} onClose={() => setEditing(null)} onSaved={row => { setEditing(null); notifyKtcExpensesChanged(row.date); }} />}
     {peek && report && isActive && typeof document !== 'undefined' && createPortal(<dialog ref={dialog} className={styles.dialog} aria-label={peek.invoice_id ? 'Invoice evidence' : 'Bill evidence'} onCancel={() => setPeek(null)} onClick={event => { if (event.target === dialog.current) setPeek(null); }}>
       {peek.invoice_id && canInvoice ? <InvoicePeek invoiceId={peek.invoice_id} onClose={() => setPeek(null)} /> : canBill ? <BillPeek row={{ bill_number: peek.ref, vendor: peek.who || peek.label, bill_date: peek.date, bill_total_cents: null, cents: peek.cents, comparison_record: true, source: peek.sourceType, bank_ref: peek.reason }} onClose={() => setPeek(null)} /> : null}
     </dialog>, document.body)}

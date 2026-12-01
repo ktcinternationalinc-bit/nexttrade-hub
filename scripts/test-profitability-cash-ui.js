@@ -344,7 +344,8 @@ function report(options) {
     let manualRefreshes = 0;
     const startRefresh = async (button = 'Refresh report') => {
       manualRefreshes++;
-      await page.getByRole('button', { name: button, exact: true }).click();
+      const control = typeof button === 'string' ? page.getByRole('button', { name: button, exact: true }) : button;
+      await control.click();
     };
     const refreshReport = async (button) => {
       const refreshed = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
@@ -714,6 +715,8 @@ function report(options) {
     let categoryMode = 'success', holdCategory = null;
     await page.route(/\/api\/accounting\/(expense-rules|company-books|bills)$/, async route => {
       const body = route.request().postDataJSON();
+      if (body.action === 'mapping') return route.fulfill({ json: { ok: true, rows: [{ key: 'internet', ktc_category: null }],
+        ktc_categories: [{ key: 'utilities', label: 'Utilities', active: true, kind: 'expense' }] } });
       if (['list', 'categories'].includes(body.action)) return route.fulfill({ json: { ok: true, categories: [
         { key: 'rent', label: 'Rent', active: true, kind: 'expense' }, { key: 'utilities', label: 'Utilities', active: true, kind: 'expense' },
         { key: 'interest', label: 'Interest', active: true, kind: 'other_income' },
@@ -744,6 +747,10 @@ function report(options) {
     await page.evaluate(() => window.dispatchEvent(new Event('nt-ktc-expenses-changed')));
     assert(await editor.getByRole('button', { name: 'Save category', exact: true }).isDisabled());
     assert.equal(categoryRequests.length, 0);
+    await editor.getByRole('button', { name: 'Close category editor', exact: true }).click();
+    const staleEdit = page.getByRole('region', { name: 'Source drilldown', exact: true }).getByRole('button', { name: 'Refresh to edit category' }).first();
+    await refreshReport(staleEdit);
+    await editor.waitFor({ state: 'visible' });
     await editor.getByRole('button', { name: 'Close category editor', exact: true }).click();
 
     for (const index of [0, 1, 2]) {
@@ -784,6 +791,19 @@ function report(options) {
       await editor.getByRole('button', { name: 'Close category editor', exact: true }).click();
     }
     categoryMode = 'success';
+    drillFixture.profitability.rows.push(
+      row('spectrum-bill', 'uncategorized', -19342, { bill_id: 'spectrum-shared', bill_category: null, linked_nexttrade_bill: true, included: false }),
+      row('spectrum-source', 'utilities', -19342, { sourceType: 'nexttrade_expense', company: 'NextTrade', bill_id: 'spectrum-shared',
+        source_transaction_id: 'spectrum-tx', nextrade_category: 'internet', nextrade_category_label: 'Internet', ktc_mapped_category: null }));
+    await reloadReport();
+    await sourceDrill.locator('summary').filter({ hasText: /^Uncategorized/ }).click();
+    await sourceDrill.getByText('KTC category mapping required for NextTrade: Internet.').waitFor();
+    await sourceDrill.getByRole('button', { name: 'Set KTC category mapping' }).click();
+    const mappingEditor = page.getByRole('dialog', { name: 'Set KTC category mapping' });
+    await mappingEditor.getByLabel('Source category').selectOption('utilities');
+    await mappingEditor.getByRole('button', { name: 'Save KTC mapping' }).click();
+    await mappingEditor.waitFor({ state: 'detached' });
+    assert.deepEqual(categoryRequests.at(-1), { action: 'save_mapping', company: 'nextrade', category_key: 'internet', ktc_category: 'utilities', user_id: 'fixture-user' });
     drillFixture.cash.splitGroups = [
       { id: 'split-deposit', valid: true, rows: [row('receipt-split', 'uncategorized', 1069079, { sourceType: 'bank_split', bank_id: 'split-deposit', bank_split_category: null })] },
       { id: 'split-payment', valid: true, rows: [row('payment-split', 'rent', -5000, { sourceType: 'bank_split', bank_id: 'split-payment', bank_split_category: 'rent' })] },
