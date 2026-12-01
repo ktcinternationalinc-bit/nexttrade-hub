@@ -1,6 +1,9 @@
 import { unitKey } from './profitability';
 import { validSelectionDate } from './profitability-report-selections-server';
 import { loadNextradeInvoicesForCosts, NEXTRADE_EVIDENCE_BUSINESS as NEXTRADE_WAVE_SOURCE } from './nextrade-invoice-evidence';
+import { nextradeCostAvailability } from './nextrade-cost-availability';
+import { loadCashProfitability, attachNexttradeProductCosts } from './profitability-cash-source';
+import { payrollBillScope, payrollFilteredDb } from './payroll-bills';
 
 export const NEXTRADE_MAPPING_COMPANY = 'NEXTRADE_BOOKS';
 export const NEXTRADE_MAPPING_UNITS = ['lb', 'kg', 't', 'yd', 'lm'];
@@ -120,7 +123,7 @@ export function nextradeProductEvidence(invoices, { from, to }) {
     .sort((a, b) => a.product_code.localeCompare(b.product_code) || String(a.unit).localeCompare(String(b.unit)));
 }
 
-export async function listNextradeCostMappings(db, body, floor = null) {
+export async function listNextradeCostMappings(db, body, floor = null, { userId } = {}) {
   const { from, to } = nextradeMappingPeriod(body, floor);
   if (from > to) return { from, to, products: [], groups: [] };
   const invoices = await pages(() => db.from('nextrade_sales_invoices')
@@ -140,7 +143,42 @@ export async function listNextradeCostMappings(db, body, floor = null) {
       ? `${group.display_name} - ${names[0] || group.id.slice(0, 8)}` : group.display_name;
   }
   const mappings = new Map(rows.map(r => [JSON.stringify([r.product_code, r.unit]), r]));
-  return { from, to, groups, products: products.map(p => ({ ...p, mapping: mappings.get(JSON.stringify([p.product_code, p.unit])) || null })),
+  const mappedProducts = products.map(p => {
+    const mapping = mappings.get(JSON.stringify([p.product_code, p.unit])) || null;
+    return { ...p, mapping, mapping_active: !!mapping?.group_id && groups.some(g => g.id === mapping.group_id) };
+  });
+  let costs = [], unavailable = false;
+  if (mappedProducts.some(p => p.mapping_active && p.included_invoice_count > 0)) {
+    try {
+      // Only the route's verified identity may unlock scoped cost reads. Never
+      // accept body.user_id here as a substitute for the authenticated caller.
+      if (!userId) throw new Error('Verified cost scope unavailable');
+      const payroll = await payrollBillScope(db, userId);
+      if (payroll.error) throw new Error('Payroll cost scope unavailable');
+      const costDb = payrollFilteredDb(db, payroll);
+      // Match the report's full authorized selected population so a narrow month
+      // cannot reuse supplier quantities already consumed by another NT invoice.
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+      const costFrom = floor && floor > '2026-06-01' ? floor : '2026-06-01', costTo = to > today ? to : today;
+      const population = await pages(() => db.from('nextrade_sales_invoices')
+        .select('id,company_id,source_business_id,source_key,source_hash,invoice_number,invoice_date,customer,currency,subtotal,tax,total,status,included,revision,line_items')
+        .eq('company_id', NEXTRADE_MAPPING_COMPANY).eq('source_business_id', NEXTRADE_WAVE_SOURCE).eq('included', true)
+        .gte('invoice_date', costFrom).lte('invoice_date', costTo).order('id'));
+      const full = await loadNextradeInvoicesForCosts(db, population, { floor });
+      const current = new Map(full.invoices.map(i => [i.id, i]));
+      for (const invoice of enriched.invoices.filter(i => i.included)) {
+        const fresh = current.get(invoice.id);
+        if (!fresh || fresh.revision !== invoice.revision || fresh.source_hash !== invoice.source_hash) throw new Error('Cost evidence changed');
+      }
+      const codes = [...new Set(full.invoices.flatMap(i => i.line_items || []).map(l => typeof l.product_code === 'string' ? l.product_code.trim() : '').filter(validCode))];
+      const allMappings = await loadNextradeCostMappings(db, { productCodes: codes });
+      const loaded = await loadCashProfitability(costDb, { from: costFrom, to: costTo, floor, includeNexttradeSales: true });
+      const costed = attachNexttradeProductCosts(loaded, full.invoices, { floor, nexttradeMappings: allMappings });
+      if (!Array.isArray(costed.nexttrade_product_costs)) throw new Error('Cost results unavailable');
+      costs = costed.nexttrade_product_costs;
+    } catch { unavailable = true; }
+  }
+  return { from, to, groups, products: nextradeCostAvailability(mappedProducts, enriched.invoices.filter((invoice, index) => enriched.results[index].applied), costs, { from, to, floor, unavailable }),
     evidence_scope: { selected_invoice_count: invoices.filter(i => i.included === true).length,
       enriched_invoice_count: enriched.results.filter(r => r.applied).length,
       unresolved_invoice_count: enriched.results.filter((r, index) => invoices[index].included === true && !r.applied).length } };

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, RefreshCw, Save } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, RefreshCw, Save } from 'lucide-react';
 import styles from './NextradeCostMappingPanel.module.css';
 
 export const nextradeMappingKey = product => JSON.stringify([product.product_code, product.unit]);
@@ -10,6 +10,13 @@ const validDate = date => /^\d{4}-\d{2}-\d{2}$/.test(date || '') && Number.isFin
   && new Date(date).toISOString().slice(0, 10) === date;
 const sameRange = (left, right) => left && right && left.from === right.from && left.to === right.to;
 const failureMessage = failure => failure?.message || 'The mapping request could not be confirmed.';
+
+export function costStatusLabel(summary) {
+  return ({ available: 'Bill-supported cost available', estimated: 'Estimated product cost available',
+    provisional: 'Bill cost available; awaiting validation', partial: 'Some invoice lines still need costs',
+    missing: 'Product cost missing', unavailable: 'Cost check unavailable', not_included: 'No included invoice lines',
+    refresh_required: 'Mapping saved; refresh cost check' })[summary?.state] || 'Mapped; cost check required';
+}
 
 export function mappingSavePayload(product, groupId, range) {
   if (!product.product_code || !supportedUnit(product.unit)) throw new Error('Original product code and unit are required.');
@@ -30,14 +37,14 @@ export function confirmedMappingRow(result, payload) {
 
 // request(payload, signal) is the parent's authenticated mapping API callback.
 // scopeKey must change with the signed-in identity/access scope; dates refresh manually.
-export default function NextradeCostMappingPanel({ request, from, to, canManage = false, active = true, scopeKey = '', onSaved }) {
+export default function NextradeCostMappingPanel({ request, from, to, canManage = false, active = true, scopeKey = '', onSaved, onOpenCostGroup }) {
   const [products, setProducts] = useState(null), [groups, setGroups] = useState([]);
   const [loadedRange, setLoadedRange] = useState(null), [drafts, setDrafts] = useState({});
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [stale, setStale] = useState(false), [serverCanManage, setServerCanManage] = useState(false);
   const [unresolvedEvidence, setUnresolvedEvidence] = useState(0);
-  const pending = useRef(null), mounted = useRef(false), latest = useRef(null);
-  latest.current = { request, from, to, active, canManage, scopeKey, onSaved };
+  const pending = useRef(null), mounted = useRef(false), latest = useRef(null), initialized = useRef(false);
+  latest.current = { request, from, to, active, canManage, scopeKey, onSaved, onOpenCostGroup };
   const validRange = validDate(from) && validDate(to) && from <= to;
   const rangeChanged = loadedRange && !sameRange(loadedRange, { from, to });
   const editable = canManage && serverCanManage && !busy && !stale && !rangeChanged;
@@ -81,7 +88,14 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
     } catch (failure) { failed(failure, operation); }
     finally { finish(operation); }
   }
-  async function save(product) {
+  function openCostGroup(product, groupId) {
+    if (!groupId || typeof latest.current.onOpenCostGroup !== 'function') return;
+    const key = nextradeMappingKey(product);
+    setProducts(previous => previous?.map(item => nextradeMappingKey(item) === key
+      ? { ...item, cost_status: { state: 'refresh_required' } } : item));
+    latest.current.onOpenCostGroup({ groupId, productCode: product.product_code, unit: product.unit, ...loadedRange });
+  }
+  async function save(product, reviewCost = false) {
     if (!editable || !sameRange(loadedRange, latest.current) || !latest.current.canManage) return;
     const key = nextradeMappingKey(product), groupId = drafts[key] ?? product.mapping?.group_id ?? '';
     if (groupId && !groups.some(group => group.id === groupId)) return;
@@ -91,10 +105,12 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
       const result = await latest.current.request(payload, operation.controller.signal);
       if (!current(operation)) return;
       const row = confirmedMappingRow(result, payload);
-      setProducts(previous => previous?.map(item => nextradeMappingKey(item) === key ? { ...item, mapping: row } : item));
+      setProducts(previous => previous?.map(item => nextradeMappingKey(item) === key
+        ? { ...item, mapping: row, cost_status: { state: 'refresh_required' } } : item));
       setDrafts(previous => { const next = { ...previous }; delete next[key]; return next; });
       setNotice(`${product.product_code} (${product.unit}): ${row.group_id ? 'mapping saved' : 'mapping cleared'}. Report results are unchanged until refreshed.`);
       latest.current.onSaved?.(row);
+      if (reviewCost && row.group_id) openCostGroup(product, row.group_id);
     } catch (failure) { failed(failure, operation); }
     finally { finish(operation); }
   }
@@ -104,9 +120,22 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
     setProducts(null); setGroups([]); setDrafts({}); setLoadedRange(null);
     setUnresolvedEvidence(0);
     setServerCanManage(false); setStale(false); setError(''); setNotice(''); setBusy('');
+    initialized.current = active;
     if (active) void load();
     return () => { mounted.current = false; pending.current?.controller.abort(); pending.current = null; };
     // Filter changes intentionally do not fetch; the parent remounts on access changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopeKey]);
+  useEffect(() => {
+    if (!active) {
+      if (pending.current) {
+        pending.current.controller.abort(); pending.current = null;
+        setBusy(''); setStale(true);
+      }
+    } else if (!initialized.current) {
+      initialized.current = true; void load();
+    }
+    // A return from cost setup keeps the saved mappings and requires explicit Refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, scopeKey]);
 
@@ -133,7 +162,7 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
           const unitKnown = supportedUnit(product.unit), available = groups.some(group => group.id === saved);
           const revisionKnown = !product.mapping || Number.isSafeInteger(product.mapping.revision) && product.mapping.revision >= 0;
           const status = !unitKnown ? 'Original unit missing; cost unknown' : !revisionKnown ? 'Revision unavailable; refresh required'
-            : changed ? 'Unsaved change' : !saved ? 'Unmapped; cost unknown' : !available ? 'Cost group unavailable; cost unknown' : 'Mapped; cost evidence still required';
+            : changed ? 'Unsaved change' : !saved ? 'Unmapped; cost unknown' : !available ? 'Cost group unavailable; cost unknown' : costStatusLabel(product.cost_status);
           return <tr key={key}><td><strong>{product.product_code || 'Code unavailable'}</strong></td>
             <td className={styles.descriptions}>{Array.isArray(product.description_examples) && product.description_examples.length
               ? product.description_examples.map((description, index) => <div key={index}>{description}</div>) : 'Original description unavailable'}</td>
@@ -143,7 +172,23 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
               onChange={event => setDrafts(previous => ({ ...previous, [key]: event.target.value }))}>
               <option value="">Unmapped</option>{saved && !available && <option value={saved} disabled>Unavailable cost group</option>}
               {groups.map(group => <option key={group.id} value={group.id}>{group.display_label || group.display_name}</option>)}
-            </select></td><td><span className={!saved || !unitKnown ? styles.missing : styles.status}>{busy === key ? 'Saving...' : status}</span></td>
+            </select>
+              {selected && typeof onOpenCostGroup === 'function' && <button type="button" className={styles.costAction}
+                aria-label={`${changed ? 'Save and set cost' : 'Set or review cost'} for ${product.product_code} (${product.unit || 'unknown unit'})`}
+                disabled={!!busy || stale || !!rangeChanged || !unitKnown || !revisionKnown
+                  || !groups.some(group => group.id === selected) || (changed && !editable)}
+                onClick={() => changed ? save(product, true) : openCostGroup(product, saved)}>
+                <ArrowUpRight size={15} />{changed ? 'Save & set cost' : 'Set or review cost'}
+              </button>}
+            </td><td><span className={!saved || !unitKnown || ['missing', 'partial', 'unavailable'].includes(product.cost_status?.state) ? styles.missing : styles.status}>{busy === key ? 'Saving...' : status}</span>
+              {!changed && saved && available && <>
+                {product.cost_status?.line_count > 0 && <small>{product.cost_status.known_count ?? 0} of {product.cost_status.line_count} included lines costed</small>}
+                {(product.cost_status?.rates || []).map((rate, index) => <small key={index}>
+                  {Number.isFinite(rate.rate_per_unit) ? `${rate.currency || 'USD'} ${rate.rate_per_unit.toLocaleString('en-US', { maximumFractionDigits: 6 })} / ${rate.unit}` : 'Rate unavailable'}
+                </small>)}
+                {(product.cost_status?.reasons || []).map((reason, index) => <small key={index}>{reason}</small>)}
+              </>}
+            </td>
             <td><button type="button" className={styles.iconButton} title={`Save ${product.product_code} (${product.unit || 'unknown unit'}) mapping`}
               aria-label={`Save ${product.product_code} (${product.unit || 'unknown unit'}) mapping`}
               disabled={!editable || !unitKnown || !revisionKnown || !changed || !product.product_code} onClick={() => save(product)}><Save size={16} /></button></td>

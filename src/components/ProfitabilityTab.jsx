@@ -92,12 +92,15 @@ export default function ProfitabilityTab(props) {
   var feedTask = props.deepLink?.profitabilityTask;
   var userProfile = props.userProfile;
   var toast = props.toast || { success: function () {}, error: function () {} };
-  var s1 = useState('2026-06-01'); var from = s1[0]; var setFrom = s1[1];
-  var s2 = useState(''); var to = s2[0]; var setTo = s2[1];
+  var s1 = useState(props.costGroupTarget?.from || '2026-06-01'); var from = s1[0]; var setFrom = s1[1];
+  var s2 = useState(props.costGroupTarget?.to || ''); var to = s2[0]; var setTo = s2[1];
   var s3 = useState(null); var data = s3[0]; var setData = s3[1];
   var s4 = useState(false); var busy = s4[0]; var setBusy = s4[1];
   var sEF = useState(true); var onlyDiff = sEF[0]; var setOnlyDiff = sEF[1]; // v55.83-TG — Estimate vs Final: show only differences
-  var s5 = useState(feedTask ? 'period' : 'product'); var view = s5[0]; var setView = s5[1];
+  var s5 = useState(props.costGroupTarget ? 'setup' : feedTask ? 'period' : 'product'); var view = s5[0]; var setView = s5[1];
+  var [costGroupError, setCostGroupError] = useState('');
+  var [costGroupNotice, setCostGroupNotice] = useState('');
+  var focusedCostGroup = useRef(null);
   // v55.83-VG (Max, Nov 19: "need a search on this page" · "click on the view invoice and see a copy of the invoice and edit it from there")
   var sQ = useState(''); var searchQ = sQ[0]; var setSearchQ = sQ[1];
   var sPk = useState(null); var peekId = sPk[0]; var setPeekId = sPk[1];
@@ -443,7 +446,37 @@ export default function ProfitabilityTab(props) {
     // dates, the status, busy or a message (two reloads finishing out of order can no longer put old figures under a newer "ok")
     return runReportLoad({ seqRef: loadSeq, call: call, setRefresh: setRefresh, setBusy: setBusy, setData: setData, setApplied: setApplied, toastError: function (m) { toast.error(m); } }, f === undefined ? from : f, t === undefined ? to : t);
   }
-  useEffect(function () { load('2026-06-01', ''); }, []);
+  useEffect(function () { load(from, to); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () {
+    focusedCostGroup.current = null; setCostGroupError(''); setCostGroupNotice('');
+    if (!props.costGroupTarget) { return; }
+    setView('setup'); setOpen(null); setFull(false); setFocusName('');
+    setFixFrom(null); setFixReturned(null); setNameQ(''); setLinkFor(null);
+  }, [props.costGroupTarget]);
+  useEffect(function () {
+    var target = props.costGroupTarget;
+    if (!target || view !== 'setup' || focusedCostGroup.current === target) { return; }
+    if (refresh.state === 'failed') {
+      setCostGroupError('The requested cost group could not be loaded. ' + refresh.error); return;
+    }
+    if (refresh.state !== 'ok' || !data || busy) { return; }
+    var groups = data.groups || [];
+    var group = groups.find(function (g) { return String(g.id) === String(target.groupId); });
+    // The assembler merges persisted same-name IDs into one canonical cost group.
+    var aliases = groups.filter(function (g) { return (g.merged_group_ids || []).some(function (id) { return String(id) === String(target.groupId); }); });
+    if (!group && aliases.length === 1) { group = aliases[0]; }
+    if (!target.groupId || !group) {
+      setCostGroupError('The cost group for ' + (target.productCode || 'this Nextrade product') + ' is unavailable. No alternative group was opened.'); return;
+    }
+    var element = document.getElementById('pl-group-' + group.id);
+    if (!element) {
+      setCostGroupError('The requested cost group could not be displayed. No alternative group was opened.'); return;
+    }
+    setCostGroupError(''); focusedCostGroup.current = target;
+    setCostGroupNotice(String(group.id) !== String(target.groupId)
+      ? 'This mapping uses the shared ' + group.name + ' cost group.' : '');
+    markEl(element); element.focus({ preventScroll: true });
+  }, [props.costGroupTarget, view, data, busy, refresh]);
   var feedTaskOpened = useRef(false);
   useEffect(function () {
     if (!feedTask || !data || feedTaskOpened.current || view !== 'period' || pOpen !== feedTask.month) { return; }
@@ -1196,7 +1229,7 @@ export default function ProfitabilityTab(props) {
           var bq = billQ.trim().toLowerCase();
           var linked = {}; g.bill_names.forEach(function (x) { linked[x.key] = true; });
           var cand = (data.bill_names || []).filter(function (b0) { return !linked[b0.key] && (!bq || (b0.name + ' ' + b0.vendors.join(' ')).toLowerCase().indexOf(bq) >= 0); }).slice(0, 200);
-          return <div key={g.id} id={'pl-group-' + g.id} className="rounded-lg p-2 mb-2" style={{ background: '#f8fafc', border: '1px solid #cbd5e1', color: INK }}>
+          return <div key={g.id} id={'pl-group-' + g.id} tabIndex={-1} className="rounded-lg p-2 mb-2" style={{ background: '#f8fafc', border: '1px solid #cbd5e1', color: INK }}>
             <div className="flex gap-2 items-center flex-wrap mb-1">
               <input value={draft[nk] !== undefined ? draft[nk] : g.name} disabled={!canEdit} onChange={function (e) { d(nk, e.target.value); }} className="nt-light px-2 py-1 rounded text-[12px] font-extrabold" style={Object.assign({ width: 280 }, inp)} />
               {canEdit && draft[nk] !== undefined && draft[nk].trim() !== g.name && <Btn bg="#047857" color="#ffffff" onClick={function () { act({ action: 'group_save', id: g.id, display_name: draft[nk] }, 'Name changed on the report.').then(function (ok) { if (ok) { var o = Object.assign({}, draft); delete o[nk]; setDraft(o); } }); }}>save name</Btn>}
@@ -1208,13 +1241,13 @@ export default function ProfitabilityTab(props) {
             <div className="text-[11px] mb-1"><b>Sold as:</b> {g.invoice_names.length === 0 ? <span style={{ color: '#b45309' }}>no sales descriptions</span> : g.invoice_names.map(function (x) { return <span key={x.key} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded mr-1 mb-1" style={{ background: '#e0e7ff', color: '#312e81' }}>{x.name}{canEdit && <button onClick={function () { act({ action: 'group_remove_name', group_id: g.id, source: 'invoice', name_key: x.key }, 'Taken out of the group.'); }} title="Take this description out of the group" style={{ fontWeight: 900 }}>✕</button>}</span>; })}</div>
             {(function () { var gc = null; (data.group_costs || []).forEach(function (x) { if (x.group_id === g.id) { gc = x; } }); var kc = 'gc:' + g.id; var km = 'gm:' + g.id; var ku = 'gu:' + g.id; var gUnit = draft[ku] !== undefined ? draft[ku] : ((gc && gc.cost_unit) || 'lb'); var gYd = gUnit === 'sold_unit'; // v55.83-VX — per pound, or per yard for goods kept in yards
               return <div className="flex gap-1 items-center flex-wrap text-[11px] mb-1"><b>When no supplier bill gives a cost, use:</b> $
-                <input value={draft[kc] !== undefined ? draft[kc] : (gc ? String(gc.cost_per_lb) : '')} disabled={!canEdit} onChange={function (e) { d(kc, e.target.value); }} placeholder={gYd ? 'cost / yd' : 'cost / lb'} className="nt-light px-1.5 py-0.5 rounded text-[11px]" style={Object.assign({ width: 80 }, inp)} /> {data.keep_unit_ready ? <select value={gUnit} disabled={!canEdit} onChange={function (e) { d(ku, e.target.value); }} aria-label={'Cost unit for ' + g.name} className="nt-light px-1 py-0.5 rounded text-[11px]" style={inp}><option value="lb">per lb</option><option value="sold_unit">per yard (goods kept in yards)</option></select> : 'per lb'} {gYd ? null : '+ commission $'}
+                <input value={draft[kc] !== undefined ? draft[kc] : (gc ? String(gc.cost_per_lb) : '')} disabled={!canEdit} onChange={function (e) { d(kc, e.target.value); }} aria-label={'Product cost rate for ' + g.name} placeholder={gYd ? 'cost / yd' : 'cost / lb'} className="nt-light px-1.5 py-0.5 rounded text-[11px]" style={Object.assign({ width: 80 }, inp)} /> {data.keep_unit_ready ? <select value={gUnit} disabled={!canEdit} onChange={function (e) { d(ku, e.target.value); }} aria-label={'Cost unit for ' + g.name} className="nt-light px-1 py-0.5 rounded text-[11px]" style={inp}><option value="lb">per lb</option><option value="sold_unit">per yard (goods kept in yards)</option></select> : 'per lb'} {gYd ? null : '+ commission $'}
                 <input value={draft[km] !== undefined ? draft[km] : (gc ? String(gc.commission_per_lb || 0) : '')} disabled={!canEdit} onChange={function (e) { d(km, e.target.value); }} placeholder="0" hidden={gYd} className="nt-light px-1.5 py-0.5 rounded text-[11px]" style={Object.assign({ width: 70 }, inp)} /> {gYd ? null : 'per lb'}
                 {canEdit && <Btn disabled={!data.manual_costs_ready} onClick={function () { act({ action: 'set_manual_cost', level: 'group', group_id: g.id, cost_unit: gUnit, cost_per_lb: draft[kc] === undefined ? (gc ? gc.cost_per_lb : '') : draft[kc], commission_per_lb: gYd ? '' : (draft[km] === undefined ? (gc ? gc.commission_per_lb : '') : draft[km]) }, 'Default cost saved for ' + g.name + ' (typed by hand, ' + (gYd ? 'per yard' : 'per pound') + ').').then(function (ok) { if (ok) { var o = Object.assign({}, draft); delete o[kc]; delete o[km]; delete o[ku]; setDraft(o); } }); }}>save</Btn>}
                 <span className="text-[10px]" style={{ color: SUB }}>{data.manual_costs_ready ? 'Used only for sales with no cost from a linked bill; shown as “typed by hand”. A cost typed on one sale wins over this. Empty + save removes it.' : 'Run sql/v55-83-SY-profitability.sql once more to turn this on.'}</span></div>;
             })()}
             {g.link_stats && g.bill_names.length > 0 && <div className="text-[10px] mb-1" style={{ color: g.link_stats.usable ? '#065f46' : '#92400e' }}>{g.link_stats.usable ? g.link_stats.usable + ' supplier bill line(s) can be used for cost; the earliest is dated ' + g.link_stats.first + '. Sales before that date use the price of the first 90 days of purchases (assumed bought earlier).' : (g.link_stats.lines ? '⚠ The ' + g.link_stats.lines + ' linked supplier bill line(s) have no unit (lb / kg / ton …), so they cannot be turned into a cost per pound. Open those bills on the Bills screen and fill in the unit on each line.' : '⚠ No supplier bill in the Hub has a line with these descriptions yet.')}</div>}
-            <div className="text-[11px]"><b>Cost comes from supplier bill lines called:</b> {g.bill_names.length === 0 ? <span className="font-extrabold" style={{ color: '#b45309' }}>nothing linked — the goods cost of this product shows as MISSING</span> : g.bill_names.map(function (x) { var bn = (data.bill_names || []).filter(function (b0) { return b0.key === x.key; })[0]; var okU = bn && bn.usable_lines > 0; return <span key={x.key} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded mr-1 mb-1" style={okU ? { background: '#d1fae5', color: '#065f46' } : { background: '#fef3c7', color: '#78350f', border: '1px solid #f59e0b' }} title={bn ? bn.lines + ' bill line(s), ' + bn.usable_lines + ' with a unit' + (bn.unit_from_name ? ' (unit read from the description)' : '') : 'no bill line with this description'}>{x.name}<span style={{ fontSize: 9, fontWeight: 700 }}>{bn ? ' · ' + bn.lines + ' line(s)' + (okU ? '' : ' · ⚠ no unit') : ' · ⚠ no bill lines'}</span>{canEdit && <button onClick={function () { act({ action: 'group_remove_name', group_id: g.id, source: 'bill', name_key: x.key }, 'Unlinked.'); }} title="Unlink this supplier description" style={{ fontWeight: 900 }}>✕</button>}</span>; })}</div>
+            <div className="text-[11px]"><b>Cost comes from supplier bill lines called:</b> {g.bill_names.length === 0 ? <span className="font-extrabold" style={{ color: '#b45309' }}>No supplier bill descriptions linked</span> : g.bill_names.map(function (x) { var bn = (data.bill_names || []).filter(function (b0) { return b0.key === x.key; })[0]; var okU = bn && bn.usable_lines > 0; return <span key={x.key} className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded mr-1 mb-1" style={okU ? { background: '#d1fae5', color: '#065f46' } : { background: '#fef3c7', color: '#78350f', border: '1px solid #f59e0b' }} title={bn ? bn.lines + ' bill line(s), ' + bn.usable_lines + ' with a unit' + (bn.unit_from_name ? ' (unit read from the description)' : '') : 'no bill line with this description'}>{x.name}<span style={{ fontSize: 9, fontWeight: 700 }}>{bn ? ' · ' + bn.lines + ' line(s)' + (okU ? '' : ' · ⚠ no unit') : ' · ⚠ no bill lines'}</span>{canEdit && <button onClick={function () { act({ action: 'group_remove_name', group_id: g.id, source: 'bill', name_key: x.key }, 'Unlinked.'); }} title="Unlink this supplier description" style={{ fontWeight: 900 }}>✕</button>}</span>; })}</div>
             {isLink && <div className="mt-2 rounded p-2" style={{ background: '#ffffff', border: '1px solid #94a3b8' }}>
               <div className="flex gap-2 items-center flex-wrap mb-1">
                 <input value={billQ} onChange={function (e) { setBillQ(e.target.value); }} placeholder="find a supplier description or vendor…" className="nt-light px-2 py-1 rounded text-[12px]" style={Object.assign({ width: 260 }, inp)} />
@@ -1242,6 +1275,9 @@ export default function ProfitabilityTab(props) {
 
   return <div className="rounded-xl p-3" style={{ background: '#ffffff', color: INK, border: '1px solid ' + LINE }}>
     <style>{SCROLL_CSS}</style>
+    {costGroupError && <div role="alert" className="p-2 mb-2 text-[12px]" style={{ background: '#fef2f2', color: '#991b1b', border: '1px solid #fecaca' }}>{costGroupError}</div>}
+    {props.costGroupTarget && view === 'setup' && <div className="mb-2 text-[12px] font-bold">Nextrade product: {props.costGroupTarget.productCode || 'Unspecified'} ({props.costGroupTarget.unit || 'unit unavailable'})</div>}
+    {costGroupNotice && view === 'setup' && <div role="status" className="p-2 mb-2 text-[12px]" style={{ background: '#eff6ff', color: '#1e40af', border: '1px solid #bfdbfe' }}>{costGroupNotice}</div>}
     <div className="flex gap-2 items-center flex-wrap mb-2">
       <div className="text-sm font-extrabold" style={{ color: INK }}>📊 Profitability — by product, customer and invoice</div>
       {data && data.revenue_hidden === true && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>🔒 Sales, revenue, profit and margin are hidden for you (“P&L: See sales & revenue” is off). Costs, pounds, releases and the list of what remains open are all here.</div>}
@@ -1268,6 +1304,7 @@ export default function ProfitabilityTab(props) {
       <div className="mt-1">It only adds the tables that hold your report choices. It changes no invoice, bill or accounting entry.</div>
     </div>}
 
+    {!tt && data && !data.setup_needed && view === 'setup' && setupView()}
     {tt && <div>
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 mb-2">
         {(showProfit ? [['Goods revenue', money(tt, 'goods_revenue'), '#16a34a']] : []).concat([['Transport charged', money(tt, 'transport_revenue'), '#0284c7'], ['Goods cost', money(tt, 'base_cost'), '#dc2626'], ['Commission', money(tt, 'commission'), '#dc2626'], ['Inbound allowance', money(tt, 'inbound_allowance'), '#ea580c'], ['Outbound transport', money(tt, 'outbound_cost'), '#dc2626']]).concat(showProfit ? [[tt.complete ? 'Profit (goods + transport)' : 'Profit (known lines only)', pf(tt.profit), tt.complete ? '#059669' : '#d97706', tt.complete || !tt.uncounted_lines ? '' : tt.uncounted_lines + ' line(s) · $' + fmt(tt.uncounted_revenue) + ' not counted', tt.complete ? 'Goods profit + transport profit' : 'Goods profit + transport profit, known lines only' + (tt.uncounted_lines ? ' — ' + tt.uncounted_lines + ' line(s) / $' + fmt(tt.uncounted_revenue) + ' revenue not counted until their cost is known' : '')]] : []).map(function (k) {

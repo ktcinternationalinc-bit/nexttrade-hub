@@ -266,6 +266,89 @@ test('pounds sold cannot claim a yard supplier portion through the historical 2.
   assert.deepEqual(cost.allocations, []);
 });
 
+const canonicalManualSetup = () => ({ groups: [
+  { id: 'selected', display_name: 'SECONDS', active: true, created_at: '2026-01-01' },
+  { id: 'canonical', display_name: 'Seconds', active: true, created_at: '2025-01-01' },
+], groupNames: [], nameUnits: [{ name_key: 'af2c', unit: 'kg' }], bills: [], billLines: [],
+groupCosts: [{ group_id: 'canonical', cost_per_lb: 1.75, cost_unit: 'sold_unit', commission_per_lb: 99 },
+  { group_id: 'selected', cost_per_lb: 99, cost_unit: 'sold_unit' }] });
+const manualInvoice = (unit = 'yd') => invoice('manual-original', { invoice_number: '1001-1617', subtotal: 200, total: 200 },
+  { product_code: 'AFOC', description: 'AFOC\nOriginal goods', quantity: 100, unit, unit_price: 2, amount: 200, line_kind: 'product' });
+const manualMapping = (unit = 'yd', group_id = 'selected') => ({ nexttradeMappings: [{ product_code: 'AFOC', unit, group_id, revision: 1 }] });
+
+test('mapped yards use the canonical per-yard group default before typed fallback, without weight or bill claims', () => {
+  const data = canonicalManualSetup(), original = manualInvoice(), before = structuredClone({ data, original });
+  const typed = [{ product_key: 'AFOC', effective_from: '2026-06-01', cost_per_unit: 0.5, unit: 'yd', currency: 'USD' }];
+  const costs = resolve([original], data, typed, manualMapping()), cost = costs[0];
+  assert.equal(cost.cost_cents, 17500); // 100 yards * existing $1.75/yard; no commission or weight conversion.
+  assert.equal(cost.cost_evidence.method, 'manual');
+  assert.equal(cost.cost_evidence.allocation_kind, 'manual_group');
+  assert.equal(cost.cost_evidence.group_id, 'canonical');
+  assert.equal(cost.nexttrade_mapping.group_id, 'selected');
+  assert.equal(cost.cost_evidence.unit, 'yd');
+  assert.equal(cost.cost_evidence.rate_per_unit, 1.75);
+  assert.equal(cost.cost_evidence.estimate, true);
+  assert(!Object.hasOwn(cost.cost_evidence, 'weight_lb'));
+  assert(!Object.hasOwn(cost.cost_evidence, 'rate_per_lb'));
+  assert.deepEqual(cost.cost_evidence.bills, []);
+  assert.deepEqual(cost.allocations, []);
+  const result = run([original], costs);
+  assert.equal(totals(result).nexttrade_product_cost_cents, 17500);
+  assert.equal(totals(result).nexttrade_order_profit_cents, 2500);
+  assert.equal(costRows(result)[0].estimated_cents, 17500);
+  assert.equal(costRows(result)[0].confirmed_cents, null);
+  assert.deepEqual({ data, original }, before);
+  const noGroupRate = { ...data, groupCosts: [] };
+  assert.equal(resolve([original], noGroupRate, typed, manualMapping())[0].cost_cents, 5000, 'Compatible typed fallback remains available');
+});
+
+test('yard manual rates use canonical created-date/id sorting and never a stranded duplicate-group rate', () => {
+  const data = canonicalManualSetup();
+  data.groups.forEach(group => { group.created_at = '2025-01-01'; });
+  data.groups.unshift({ id: 'inactive', display_name: 'Seconds', created_at: '2020-01-01', active: false });
+  data.groupCosts.push({ group_id: 'inactive', cost_per_lb: 0.01, cost_unit: 'sold_unit' });
+  assert.equal(resolve([manualInvoice()], data, [], manualMapping())[0].cost_cents, 17500, 'Equal dates use lexical id; inactive groups are ignored');
+  data.groupCosts = data.groupCosts.filter(rate => rate.group_id !== 'canonical');
+  assert.equal(resolve([manualInvoice()], data, [], manualMapping())[0].cost_cents, null, 'Never borrow the selected noncanonical group rate');
+  data.groupCosts = [{ group_id: 'canonical', cost_per_lb: 1.75, cost_unit: 'sold_unit' },
+    { group_id: 'canonical', cost_per_lb: 2, cost_unit: 'sold_unit' }];
+  assert.equal(resolve([manualInvoice()], data, [], manualMapping())[0].cost_cents, null, 'Duplicate canonical rate records require review');
+});
+
+test('yard group default rejects incompatible units, invalid rates and cleared/unavailable mappings', () => {
+  for (const rate of [null, undefined, 0, -1, NaN, Infinity, true, 'bad']) {
+    const data = canonicalManualSetup(); data.groupCosts[0].cost_per_lb = rate;
+    assert.equal(resolve([manualInvoice()], data, [], manualMapping())[0].cost_cents, null);
+  }
+  for (const cost_unit of ['lb', null, undefined]) {
+    const data = canonicalManualSetup(); data.groupCosts[0].cost_unit = cost_unit;
+    assert.equal(resolve([manualInvoice()], data, [], manualMapping())[0].cost_cents, null);
+  }
+  for (const unit of ['lm', 'lb']) {
+    assert.equal(resolve([manualInvoice(unit)], canonicalManualSetup(), [], manualMapping(unit))[0].cost_cents, null,
+      'sold_unit is yards only, never linear metres or pounds');
+  }
+  for (const group of [null, 'missing']) {
+    const cost = resolve([manualInvoice()], canonicalManualSetup(), [], manualMapping('yd', group))[0];
+    assert.equal(cost.cost_cents, null); assert.match(cost.reason, /cleared|unavailable/); assert.deepEqual(cost.allocations, []);
+  }
+});
+
+test('canonical pounds manual rate still feeds NT profit through a selected alias group', () => {
+  const data = canonicalManualSetup();
+  data.groupCosts[0] = { group_id: 'canonical', cost_per_lb: 0.5, cost_unit: 'lb', commission_per_lb: 0.1 };
+  const original = manualInvoice('lb'), before = structuredClone(data);
+  const costs = resolve([original], data, [], manualMapping('lb'));
+  assert.equal(costs[0].cost_cents, 5000); // 100 lb * $0.50/lb = $50 cost; $200 sales - $50 = $150 profit.
+  assert.equal(costs[0].cost_evidence.group_id, 'canonical');
+  assert.equal(costs[0].nexttrade_mapping.group_id, 'selected');
+  assert.equal(costs[0].cost_evidence.method, 'manual');
+  assert.deepEqual(costs[0].allocations, []);
+  const result = run([original], costs);
+  assert.equal(totals(result).nexttrade_order_profit_cents, 15000);
+  assert.deepEqual(data, before);
+});
+
 test('explicit service rows stay outside goods-cost gaps and do not consume supplier or overhead', () => {
   const original = invoice('service', {}, { line_kind: 'service', description: 'Shipping service', quantity: null, unit: null });
   const cost = resolve([original])[0];

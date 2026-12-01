@@ -75,12 +75,18 @@ export default function AccountingTab(props) {
   }
   function goBack() {
     var b0 = back; if (!b0) { return; }
-    setBack(null); setBillTarget(null); setSub(b0.sub);
+    setBack(null); setBillTarget(null); setCostGroupTarget(null); setSub(b0.sub);
     setTimeout(function () {
       try { window.scrollTo(0, b0.y || 0); window.dispatchEvent(new CustomEvent('nt-acct-returned', { detail: { sub: b0.sub } })); } catch (e2) {}
     }, 60);
   }
-  function pickTab(k) { setBack(null); setBillTarget(null); setWireOpen(null); setSub(k); }
+  function pickTab(k) { setBack(null); setBillTarget(null); setWireOpen(null); setCostGroupTarget(null); setSub(k); }
+  var [costGroupTarget, setCostGroupTarget] = useState(null);
+  function openCostGroup(target) {
+    if (!canOpenProfitability || !hubAllows('profitability') || !target || !target.groupId) { return; }
+    setCostGroupTarget(Object.assign({}, target));
+    goFrom('profitability', { backLabel: 'Nextrade' });
+  }
   // v55.83-XL — "Open this bill" from Waiting for me: Bills opens on that exact bill; the Back button (SO) returns to the list
   // v55.83-AAA — 📋 My work feed (home screen) can open Accounting ON a bill (deepLink.bill) or ON a wire (deepLink.wire); its Back = props.onReturn
   var _dl = props.deepLink || {};
@@ -275,7 +281,7 @@ export default function AccountingTab(props) {
       {alive('waiting') && <div className="p-3" style={shown('waiting')}><WaitingTab {...props} onGo={goFrom} onOpenBill={openBillFrom} /></div>}
       {sub === 'monthend' && <div className="p-3"><MonthEndTab /></div>}
       {sub === 'journals' && <div className="p-3"><JournalEntriesTab /></div>}
-      {sub === 'nextrade' && <div className="p-3"><CompanyBooksTab key="nextrade" company="nextrade" userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.nextrade.manage'] === true} canCreateKtcCategory={isSuper || mp['bank.classify'] === true || mp['bills.manage'] === true} /></div>}
+      {alive('nextrade') && <div className="p-3" style={shown('nextrade')}><CompanyBooksTab key="nextrade" company="nextrade" active={sub === 'nextrade'} userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.nextrade.manage'] === true} canCreateKtcCategory={isSuper || mp['bank.classify'] === true || mp['bills.manage'] === true} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
       {sub === 'rtm' && <div className="p-3"><CompanyBooksTab key="rtm" company="rtm" userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} /></div>}
       {sub === 'bills' && <div className="p-3"><BillsTab {...props} warehousePreset={wcPreset} openBillTarget={(back && back.sub === 'waiting') || profitabilityBill || feedBill ? billTarget : null} onBackFromBill={(back && back.sub === 'waiting') || profitabilityBill ? goBack : (feedBill ? props.onReturn : null)} openedFromLabel={profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? '📋 My work feed' : ''} backFromBillLabel={profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? 'your work feed' : ''} fundsTarget={fundsTarget} /></div>}
       {sub === 'wires' && <div className="p-3"><WiresTab {...props} wirePreset={wirePreset} openWire={!back && props.onReturn ? wireOpen : null} /></div>}
@@ -300,7 +306,7 @@ export default function AccountingTab(props) {
       {alive('orders') && <div className="p-3" style={shown('orders')}><OrderMonitorTab {...props} onGo={goFrom} /></div>}
       {sub === 'arrival_reminders' && <div className="p-3"><ArrivalRemindersTab {...props} /></div>}
       {/* v55.83-ZN — kept alive (hidden) while a fix is made on another screen, so "← Back to the fix list" returns to the same period and row */}
-      {alive('profitability') && <div className="p-3" style={shown('profitability')}><ProfitabilityTab {...props} onGo={goFrom} /></div>}
+      {alive('profitability') && canOpenProfitability && hubAllows('profitability') && <div className="p-3" style={shown('profitability')}><ProfitabilityTab {...props} onGo={goFrom} costGroupTarget={costGroupTarget} /></div>}
       {alive('profitability_cash_flow') && canOpenCashProfit && <div className="p-3" style={shown('profitability_cash_flow')}><ProfitabilityCashFlowTab {...props} active={sub === 'profitability_cash_flow'} onGo={goFrom} onOpenBill={openBillFrom} /></div>}
       {alive('all_invoices') && <div style={shown('all_invoices')}><BusinessBooksTab {...props} onGo={goFrom} /></div>}
       {sub === 'proformas' && <AccountingInvoicesTab key={'acct-pf|' + waveKey} {...props} defaultMode="proformas" />}

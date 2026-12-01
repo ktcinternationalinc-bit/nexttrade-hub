@@ -8,7 +8,7 @@ import { readNextradeCostMappingRequest, listNextradeCostMappings, setNextradeCo
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
-export const maxDuration = 60;
+export const maxDuration = 180;
 const reply = (body, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
 export async function POST(request) {
   try {
@@ -34,7 +34,7 @@ export async function POST(request) {
       body.to = body.to > today ? today : body.to;
     }
     const result = body.action === 'set' ? await setNextradeCostMapping(db, body, caller.userId, window.floor)
-      : await listNextradeCostMappings(db, body, window.floor);
+      : await listNextradeCostMappings(db, body, window.floor, { userId: caller.userId });
     return reply({ ok: true, ...result, can_manage: canManage, visibility_floor: window.floor });
   } catch (error) {
     return reply({ ok: false, error: error.status ? error.message : 'Cost mapping could not be processed. Reload before retrying.' }, error.status || 503);

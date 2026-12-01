@@ -76,7 +76,7 @@ function InvoiceTable({ invoices, preview = false, canManage, disabled, savingId
   </table></div>;
 }
 
-export default function NextradeInvoicesPanel({ userProfile, canManage = false, active = true }) {
+export default function NextradeInvoicesPanel({ userProfile, canManage = false, active = true, onOpenCostGroup }) {
   const initialRange = useRef({ from: CUTOFF, to: today() });
   const [dates, setDates] = useState(initialRange.current), [loadedDates, setLoadedDates] = useState(null);
   const [invoices, setInvoices] = useState(null), [diagnostics, setDiagnostics] = useState({});
@@ -86,6 +86,7 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
   const [fileScope, setFileScope] = useState(null);
   const [preview, setPreview] = useState(null), [importResult, setImportResult] = useState(null);
   const operation = useRef(null), mounted = useRef(false);
+  const initialLoadScope = useRef(null);
   const userId = userProfile?.id;
   const validDates = validDate(dates.from) && validDate(dates.to) && dates.from <= dates.to;
   const filtersChanged = loadedDates && (dates.from !== loadedDates.from || dates.to !== loadedDates.to);
@@ -133,8 +134,21 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
   }, [api, active]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     mounted.current = true;
-    if (active && userId) load(initialRange.current);
-    return () => { mounted.current = false; operation.current?.controller.abort(); operation.current = null; };
+    return () => { mounted.current = false; operation.current?.controller.abort(); operation.current = null; initialLoadScope.current = null; };
+  }, []);
+  useEffect(() => {
+    if (!active) {
+      if (operation.current) {
+        operation.current.controller.abort(); operation.current = null;
+        setBusy(''); setStale(true);
+      }
+      return;
+    }
+    // Returning from cost setup retains the snapshot and filters; only Refresh reloads it.
+    if (userId && initialLoadScope.current !== userId) {
+      initialLoadScope.current = userId;
+      load(initialRange.current);
+    }
   }, [load, active, userId]);
 
   async function chooseFile(event) {
@@ -198,8 +212,7 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
   }
   const totals = invoiceTotals(invoices || []);
   const journal = [...list(invoices), ...list(preview?.invoices)].some(invoice => /^posted$/i.test(invoice.status || ''));
-  if (!active) return null;
-  return <section className={styles.root} aria-label="Nextrade invoices">
+  return <section className={styles.root} aria-label="Nextrade invoices" hidden={!active} style={!active ? { display: 'none' } : undefined}>
     <header className={styles.header}><div><h3>Nextrade invoices</h3><p>Nextrade LLC / Invoice amounts, not cash receipts</p></div><button type="button" className={styles.button} title="Refresh invoices" disabled={!!busy || !userId || !validDates} onClick={() => load({ ...dates })}><RefreshCw size={16} />Refresh invoices</button></header>
     <div className={styles.filters}><label>From<input type="date" value={dates.from} onChange={event => setDates(previous => ({ ...previous, from: event.target.value }))} /></label><label>To<input type="date" value={dates.to} onChange={event => setDates(previous => ({ ...previous, to: event.target.value }))} /></label>
       <span role="status" aria-live="polite">{busy === 'list' ? 'Loading invoices...' : invoices ? `${invoices.length} invoices loaded` : 'No invoices loaded'}</span></div>
@@ -210,7 +223,7 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
     {stale && <p className={styles.warning}>Refresh invoices before making further selections. Displayed records may be out of date.</p>}
     {error && <p role="alert" className={styles.error}><AlertTriangle size={16} />{error}</p>}
     <Issues {...diagnostics} />
-    {userId && <NextradeCostMappingPanel request={mappingApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}`} canManage={canManage && serverCanManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} />}
+    {userId && <NextradeCostMappingPanel request={mappingApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}`} canManage={canManage && serverCanManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} onOpenCostGroup={onOpenCostGroup} />}
     {journal && <p className={styles.warning}>Journal export: invoice dates are journal dates. Full invoice and payment status are unavailable. Only invoice journal entries are shown, not receipts.</p>}
     {canManage && serverCanManage && <section className={styles.importBand} aria-label="Invoice import"><h4>Wave invoice CSV</h4>
       <div className={styles.importControls}><label>CSV file<input type="file" accept=".csv,text/csv" disabled={!!busy} onChange={chooseFile} /></label>

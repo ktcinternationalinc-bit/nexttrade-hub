@@ -19,6 +19,14 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
   const scopedNames = [...list(input.groupNames)], scopedUnits = [...list(input.nameUnits)];
   const knownReleases = new Set(list(input.bills).flatMap(bill => splitReleases(bill.release_number).map(release => release.raw)));
   const activeGroups = new Map(list(input.groups).filter(g => g.active !== false).map(g => [g.id, nameKey(g.display_name) || g.id]));
+  // Match assembleProfitability's oldest-group identity without merging rate rows.
+  const canonicalGroupIds = new Map(), canonicalByName = new Map();
+  list(input.groups).filter(g => g.active !== false).sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || ''))
+    || String(a.id).localeCompare(String(b.id))).forEach(group => {
+    const key = nameKey(group.display_name) || ('id:' + group.id);
+    if (!canonicalByName.has(key)) canonicalByName.set(key, group.id);
+    canonicalGroupIds.set(group.id, canonicalByName.get(key));
+  });
   const aliases = new Map();
   list(input.groupNames).filter(n => n.active !== false && n.source === 'invoice' && activeGroups.has(n.group_id)).forEach(n => {
     if (!aliases.has(n.name_key)) aliases.set(n.name_key, new Set());
@@ -123,6 +131,21 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
       setup_source: 'profitability_product_setup', setup_target: 'profitability', group_id: cell.group_id,
       quantity: record.quantity, unit: record.unit, rate_per_unit: record.cost_cents === null ? null : record.cost_cents / 100 / record.quantity,
       effective_date: null, estimate: cell.cost_method !== 'release', allocations: [] } : null;
+    if (record.cost_cents === null && record.unit === 'yd' && record.nexttrade_mapping?.group_id) {
+      const groupId = canonicalGroupIds.get(record.nexttrade_mapping.group_id);
+      const rates = list(input.groupCosts).filter(rate => rate.group_id === groupId);
+      const manual = rates.length === 1 ? rates[0] : null;
+      const rate = manual && typeof manual.cost_per_lb !== 'boolean' ? amount(manual.cost_per_lb) : null;
+      // This legacy column stores a per-yard rate only when cost_unit is sold_unit.
+      // Linear metres and pounds must not inherit it, and no supplier portion is claimed.
+      if (manual?.cost_unit === 'sold_unit' && rate > 0) {
+        record.cost_cents = cents(record.quantity * rate);
+        record.cost_evidence = { method: 'manual', allocation_kind: 'manual_group',
+          setup_source: 'profitability_product_setup', setup_target: 'profitability', group_id: groupId,
+          quantity: record.quantity, unit: 'yd', rate_per_unit: rate, cost_unit: 'sold_unit',
+          effective_date: null, estimate: true, allocated_cents: record.cost_cents, bills: [], allocations: [] };
+      }
+    }
     const typedCompatible = typed && unitKey(typed.unit) === record.unit && typed.currency === record.currency;
     if (record.cost_cents === null && typedCompatible && amount(typed.cost_per_unit) !== null && amount(typed.cost_per_unit) >= 0) {
       record.cost_cents = cents(record.quantity * Number(typed.cost_per_unit));

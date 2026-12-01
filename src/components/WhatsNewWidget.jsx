@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABB',
+    date: '2026-12-01',
+    title: 'Open and complete Nextrade product costs',
+    items: [
+      { text: 'Select a Nextrade product cost group, then Save & set cost to open that group\'s existing rates and supplier links. Saved mappings have a Set or review cost button.' },
+      { text: 'Cost status distinguishes missing costs, estimates and bill-supported costs. Return to Nextrade without losing your invoice dates or selections, then refresh when ready.' },
+      { text: 'Pounds and yards remain separate. Product costs feed Nextrade profit without creating new bills or changing the source books.' },
+    ],
+  },
+  {
     version: 'v55.83-ABA',
     date: '2026-12-01',
     title: 'Resolve KTC expense categories and reconcile approved RTM bills',
