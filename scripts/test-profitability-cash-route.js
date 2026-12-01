@@ -75,6 +75,7 @@ function harness(options = {}) {
     ];
     if (table === 'accounting_invoices') return [];
     if (table === 'nextrade_sales_invoices') return [];
+    if (table === 'profitability_report_selections') return [];
     if (table === 'company_bill_links') return [];
     if (table === 'bank_transaction_splits' || table === 'vendor_bill_payments') return [];
     if (table === 'expense_categories') return [{ key: 'rent', label: 'Rent', kind: 'expense' }];
@@ -670,4 +671,52 @@ test('201 visible transactions are fetched in two bounded split/payment-link bat
     assert.deepEqual(chunks.flat(), rows.map(row => row.id));
   }
   assert.equal(result.body.report.coverage.byAccount[0].count, 201);
+});
+
+test('saved selections fail closed on read failure, not silently reverting to included', async () => {
+  const h = harness({ queryError: { table: 'profitability_report_selections' } });
+  const result = await h.run();
+  assert.equal(result.status, 503);
+  assert.match(result.body.error, /selections/i);
+  assert(!h.calls.some(c => c.kind === 'profitability-loader'));
+  assert.deepEqual(h.writers, []);
+});
+
+test('selection editing metadata is owner-only while saved decisions participate in revision', async () => {
+  const h = harness();
+  const doc = { company_id: 'KTC', basis: 'profitability', month: '2026-06', currency: 'USD', revision: 1,
+    decisions: { categories: { rent: { included: false, revision: 1 } }, items: {} } };
+  h.state.tables = { profitability_report_selections: [doc] };
+  const before = await h.run();
+  assert.equal(before.status, 200, before.body.error);
+  assert.equal(before.body.report.can_manage_selections, false);
+  assert.deepEqual(before.body.report.selection_preferences, []);
+  assert.equal(before.body.report.profitability.totals.operating_expenses_cents, 0, 'Saved category exclusion applies for permitted staff too');
+  doc.revision = 2; doc.decisions.categories.rent = { included: true, revision: 2 };
+  const after = await h.run();
+  assert.notEqual(before.body.report.revision, after.body.report.revision);
+  assert.equal(after.body.report.profitability.totals.operating_expenses_cents, 2000, 'Reincluding the category restores its eligible bill');
+  assert.equal(before.body.report.cash.totals.bank_net_cents, after.body.report.cash.totals.bank_net_cents, 'Profitability preferences do not change real cash');
+  h.state.role = 'super_admin';
+  const owner = await h.run();
+  assert.equal(owner.status, 200, owner.body.error);
+  assert.equal(owner.body.report.can_manage_selections, true);
+  assert.equal(owner.body.report.selection_preferences[0].revision, 2);
+  assert.deepEqual(h.writers, []);
+});
+
+test('all authorized KTC bank and credit accounts contribute coverage without an active-only filter', async () => {
+  const h = harness();
+  h.state.tables = {
+    plaid_accounts: ['checking', 'savings', 'card', 'retired'].map(id => ({ plaid_account_id: id, name: id,
+      type: id === 'card' ? 'credit' : 'depository', iso_currency: 'USD', wave_business_id: h.business, is_private: false, is_active: id !== 'retired' })),
+    bank_transactions: ['checking', 'savings', 'card', 'retired'].map(id => h.fixtureBank(id + '-expense', id,
+      { direction: 'out', amount_abs: 10, classification: 'rent', wave_category_name: 'Rent', linked_type: null, linked_id: null })),
+  };
+  const result = await h.run({ includeKtc: true });
+  assert.equal(result.status, 200, result.body.error);
+  assert.deepEqual(result.body.report.coverage.byAccount.map(a => a.accountId).sort(), ['card', 'checking', 'retired', 'savings']);
+  assert.equal(result.body.report.coverage.byAccount.reduce((n, a) => n + a.count, 0), 4);
+  assert.equal(result.body.report.coverage.unmappedAccountRows, 0);
+  assert.deepEqual(h.writers, []);
 });

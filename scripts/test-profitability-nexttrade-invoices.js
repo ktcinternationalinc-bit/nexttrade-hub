@@ -4,7 +4,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 async function main() {
-  const load = name => import('data:text/javascript;base64,' + Buffer.from(fs.readFileSync(path.join(__dirname, '../src/lib/', name), 'utf8')).toString('base64'));
+  const selections = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(path.join(__dirname, '../src/lib/profitability-report-selections.js'), 'utf8')).toString('base64');
+  const load = name => import('data:text/javascript;base64,' + Buffer.from(fs.readFileSync(path.join(__dirname, '../src/lib/', name), 'utf8')
+    .replace("'./profitability-report-selections'", JSON.stringify(selections))).toString('base64'));
   const { buildProfitabilityCashFlow: build } = await load('profitability-cash-flow.js');
   const { metricDrilldown, categoryTarget } = await load('profitability-cash-drilldown.js');
   const invoice = (extra = {}) => ({ id: 'nt-invoice-1', source_key: 'wave:invoice:1', company_id: 'NEXTRADE_BOOKS',

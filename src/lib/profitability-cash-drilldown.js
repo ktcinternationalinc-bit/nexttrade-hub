@@ -16,7 +16,7 @@ export const METRIC_COMPONENTS = {
   product_net_revenue_cents: [['goods_revenue_cents', 1], ['cnf_shipping_cost_cents', -1]],
   operating_result_cents: [['shipment_profit_cents', 1], ['operating_expenses_cents', -1], ['nexttrade_expenses_cents', -1], ['nexttrade_sales_cents', 1]],
   bank_net_cents: [['bank_receipts_cents', 1], ['bank_payments_cents', -1]],
-  management_net_cents: [['bank_net_cents', 1], ['nexttrade_receipts_cents', 1], ['nexttrade_payments_cents', -1], ['internal_remittance_eliminated_cents', -1], ['internal_reimbursement_eliminated_cents', 1]],
+  management_net_cents: [['bank_net_cents', 1], ['nexttrade_receipts_cents', 1], ['nexttrade_payments_cents', -1], ['internal_remittance_eliminated_cents', -1], ['internal_reimbursement_eliminated_cents', 1], ['ktc_expense_excluded_cents', 1]],
 };
 
 // Row contributions only explain totals supplied by the server; they never replace an unknown total.
@@ -49,6 +49,7 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
       if (metric === 'nexttrade_expenses_cents') return row.sourceType === 'nexttrade_expense';
     }
     if (metric === 'card_activity_cents') return true;
+    if (['ktc_management_expenses_cents', 'ktc_expense_excluded_cents'].includes(metric)) return true;
     if (metric === 'bank_receipts_cents') return row.company === 'KTC' && row.signed_cents > 0;
     if (metric === 'bank_payments_cents') return row.company === 'KTC' && row.signed_cents < 0;
     if (metric === 'nexttrade_receipts_cents') return row.sourceType === 'nexttrade_receipt';
@@ -57,14 +58,17 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
     if (metric === 'internal_reimbursement_eliminated_cents') return numeric(row.internal_reimbursement_cents) && row.internal_reimbursement_cents !== 0;
     return false;
   };
-  const candidates = list(metric === 'card_activity_cents' ? section.cardRows : section.rows)
+  const expenseMetric = ['ktc_management_expenses_cents', 'ktc_expense_excluded_cents'].includes(metric);
+  const candidates = list(expenseMetric ? section.expenseSelectionRows : metric === 'card_activity_cents' ? section.cardRows : section.rows)
     .filter(row => (!month || row.month === month) && row.status !== 'restricted' && match(row));
   const settings = report?.settings || {};
   const eliminationEnabled = metric === 'internal_remittance_eliminated_cents'
     ? settings.includeKtc !== false && settings.includeNexttradeSales === true
     : metric === 'internal_reimbursement_eliminated_cents'
       ? settings.includeKtc !== false && settings.includeNexttrade === true : true;
-  const included = row => eliminationEnabled && (metric === 'card_activity_cents' ? row.activity_included === true : row.included === true);
+  const included = row => eliminationEnabled && (metric === 'ktc_expense_excluded_cents'
+    ? settings.includeKtc !== false && row.report_excluded === true && row.source_included === true && !row.credit_card
+    : metric === 'card_activity_cents' ? row.activity_included === true : row.included === true);
   let selected = candidates.filter(included);
   if (view === 'cash' && grouping === 'category' && ['bank_receipts_cents', 'bank_payments_cents'].includes(metric)) {
     const explanations = new Map(list(section.splitGroups).filter(group => group.valid).map(group => [group.id, group.rows]));
@@ -74,7 +78,7 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
       return children ? children.map(child => ({ ...parent, ...child, company: parent.company, included: true, presentation_only: true })) : [parent];
     });
   }
-  const contribution = row => metric === 'estimated_cost_cents' ? row.estimated_cents
+  const contribution = row => expenseMetric ? row.management_expense_cents : metric === 'estimated_cost_cents' ? row.estimated_cents
     : metric === 'internal_remittance_eliminated_cents' ? row.internal_remittance_cents
     : metric === 'internal_reimbursement_eliminated_cents' ? row.internal_reimbursement_cents
     : view === 'profitability' ? (['goods_profit_cents', 'transport_profit_cents'].includes(metric) ? row.signed_cents : row.cents)

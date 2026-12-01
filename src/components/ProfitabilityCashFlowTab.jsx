@@ -9,6 +9,7 @@ import { hubFetch } from '../lib/hub-fetch';
 import { KTC_EXPENSES_CHANGED, notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { metricDrilldown, categoryTarget, sourceLabel } from '../lib/profitability-cash-drilldown';
 import ProfitabilityCategoryEditor from './ProfitabilityCategoryEditor';
+import ProfitabilityExpenseSelection from './ProfitabilityExpenseSelection';
 import ProfitabilityOrderCosts, { UnreviewedBillCosts } from './ProfitabilityOrderCosts';
 import { ORDER_METRICS } from '../lib/profitability-order-costs';
 import styles from './ProfitabilityCashFlowTab.module.css';
@@ -31,6 +32,8 @@ const CASH_METRICS = [
   ['bank_net_cents', 'KTC bank net movement'], ['opening_cash_cents', 'Opening KTC cash'],
   ['closing_cash_cents', 'Closing KTC cash'], ['card_activity_cents', 'Card activity'],
   ['nexttrade_receipts_cents', 'NextTrade receipts'], ['nexttrade_payments_cents', 'NextTrade payments'],
+  ['ktc_management_expenses_cents', 'Selected KTC expenses'],
+  ['ktc_expense_excluded_cents', 'Report-excluded expenses (adjustment)'],
   ['management_net_cents', 'Filtered management movement'],
 ];
 
@@ -86,12 +89,12 @@ function Disclosure({ title, children }) {
   return <details className={styles.details} onToggle={event => setOpen(event.currentTarget.open)}><summary>{title}</summary>{open && children}</details>;
 }
 
-function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, onEditCategory, editPermissions, disabled }) {
+function SourceRows({ rows, onOpen, canInvoice, canBill, context, includeKtc, onEditCategory, editPermissions, disabled, selectionControl }) {
   if (!rows.length) return <p className={styles.empty}>No source rows returned for this scope.</p>;
   return <div className={styles.scroll} tabIndex={0} role="region" aria-label="Source records"><table className={styles.table}>
     <thead><tr><th scope="col">Date / owner</th><th scope="col">Source / invoice line</th><th scope="col">Reporting category / counterparty</th><th scope="col">Treatment</th><th scope="col">{context === 'unknown' ? 'Source amount' : rows.some(row => Object.hasOwn(row, 'contribution_cents')) ? 'Contribution to total' : 'Amount'}</th><th scope="col">Signed source amount</th></tr></thead>
     <tbody>{rows.map((row, index) => <tr key={`${row.id || row.sourceId || 'row'}-${index}`}>
-      <td>{row.date || 'Not supplied'}<small>{row.company || 'Owner not supplied'}</small></td>
+      <td>{selectionControl?.(row)}{row.date || 'Not supplied'}<small>{row.company || 'Owner not supplied'}</small></td>
       <td><strong>{row.ref || row.label || row.sourceId || 'Source record'}</strong>{['invoice_line', 'nexttrade_invoice_line'].includes(row.sourceType) && <p className={styles.lineDescription}>{row.description || row.product || 'Invoice-line description not supplied'}</p>}<small>{sourceLabel(row.category)} / {sourceLabel(row.sourceType)}</small>
         {row.source_file && <small>Export: {row.source_file}</small>}
         {row.release && <small>Release / order: {row.release}</small>}{row.line_id && <small>Line: {row.line_id}</small>}
@@ -228,6 +231,9 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const [sourceChangedSinceLoad, setSourceChanged] = useState(false);
   const [selection, setSelection] = useState(null);
   const [editing, setEditing] = useState(null);
+  const [selectionBusy, setSelectionBusy] = useState(false);
+  const [selectionExternalStale, setSelectionExternalStale] = useState(false);
+  const ownSelectionEvent = useRef(false);
   const detailRef = useRef(null);
   const dialog = useRef(null);
   const generation = useRef(0);
@@ -274,6 +280,10 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   }
   const sourceProps = { onOpen: openSource, canInvoice, canBill, context: view, includeKtc: options.include_ktc,
     editPermissions, onEditCategory: setEditing, disabled: result?.busy || !!result?.error || sourceChanged };
+  function selectionChanged(date) {
+    ownSelectionEvent.current = true;
+    try { notifyKtcExpensesChanged(date); } finally { ownSelectionEvent.current = false; }
+  }
 
   useEffect(() => { setResults({}); }, [accessKey]);
   useEffect(() => { setPeek(null); }, [requestKey, isActive]);
@@ -281,6 +291,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   useEffect(() => {
     const changed = () => {
       sourceRevision.current += 1;
+      if (!ownSelectionEvent.current) setSelectionExternalStale(true);
       setSourceChanged(true);
       setResults(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) => [key, { ...value, refresh: -1 }])));
     };
@@ -328,6 +339,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         const changedDuringLoad = requestedRevision !== sourceRevision.current;
         setResults(previous => ({ ...previous, [requestKey]: { refresh: changedDuringLoad ? -1 : refresh, report: body.report, busy: false, error: '', successfulAt: new Date().toISOString() } }));
         setSourceChanged(changedDuringLoad);
+        setSelectionExternalStale(changedDuringLoad);
       } catch (error) {
         if (disposed || signal.aborted || current !== generation.current) return;
         setResults(previous => ({ ...(error.denied ? {} : previous), [requestKey]: {
@@ -375,7 +387,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     <header className={styles.header}>
       <div><h2>Profitability &amp; Cash Flow</h2><div className={styles.meta}>KTC <span>Internal management report</span></div></div>
       <div className={styles.actions}>
-        <button type="button" className={styles.refreshButton} title="Refresh report" aria-label="Refresh report" disabled={!validDates || !userId || result?.busy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} className={result?.busy ? styles.spin : ''} />{result?.busy ? 'Refreshing...' : 'Refresh report'}</button>
+        <button type="button" className={styles.refreshButton} title="Refresh report" aria-label="Refresh report" disabled={!validDates || !userId || result?.busy || selectionBusy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} className={result?.busy ? styles.spin : ''} />{result?.busy ? 'Refreshing...' : 'Refresh report'}</button>
         <button type="button" className={styles.iconButton} title="Export CSV" aria-label="Export CSV" disabled={!report} onClick={exportCsv}><Download size={17} /></button>
       </div>
     </header>
@@ -427,6 +439,10 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           {!!detail.unknown.length && <Disclosure title={<>Unknown amounts / incomplete profit lines<span>{detail.unknown.length} records outside the known subtotal</span></>}><SourceRows rows={detail.unknown} {...sourceProps} context="unknown" /></Disclosure>}
           {!!detail.excluded.length && <Disclosure title={<>Not counted<span>{detail.excluded.length} records</span></>}><SourceRows rows={detail.excluded} {...sourceProps} /></Disclosure>}
         </section>}
+        <ProfitabilityExpenseSelection key={`${requestKey}:${result.successfulAt}`} report={report} view={view} userId={userId}
+          stale={sourceChanged} externalStale={selectionExternalStale} busy={result.busy || !!result.error} active={isActive}
+          onChanged={selectionChanged} onBusyChange={setSelectionBusy}
+          renderRows={(rows, selectionControl) => <SourceRows rows={rows} {...sourceProps} selectionControl={selectionControl} />} />
         <section className={styles.band} aria-label="Source drilldown"><h3>Source records <span className={styles.count}>{groups.reduce((count, group) => count + group.rows.length, 0)}</span></h3>
           {view === 'cash' && grouping === 'category' && Array.isArray(section?.groups) && <p className={styles.meta}>Category explanations replace their bank parents in this breakdown; bank totals are unchanged.</p>}
           {groups.map(group => <Disclosure key={group.key} title={<>{group.label}<span>{group.currency} / {group.rows.length} records{group.cents !== undefined ? ` / ${formatCents(group.cents, group.currency)}` : ''}</span></>}><SourceRows rows={group.rows} {...sourceProps} /></Disclosure>)}

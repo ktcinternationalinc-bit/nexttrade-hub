@@ -14,6 +14,7 @@ import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { fetchAllPagesStrict } from '../../../../lib/paged-fetch';
 import { buildProfitabilityCashFlow } from '../../../../lib/profitability-cash-flow';
 import { summarizeProfitabilityCoverage } from '../../../../lib/profitability-cash-coverage';
+import { loadReportSelections } from '../../../../lib/profitability-report-selections-server';
 import { cashReportRequest, reportReadRequest, readReportResponse } from '../../../../lib/profitability-cash-request';
 
 export const dynamic = 'force-dynamic';
@@ -68,6 +69,7 @@ export async function POST(request) {
 
     const payroll = await payrollBillScope(db, who.userId);
     if (payroll.error) return json({ ok: false, error: payroll.error }, payroll.status || 503);
+    options.reportSelections = await loadReportSelections(db, { from: options.from, to: options.to, floor: window.floor });
     // Independent read-only sources start only after every caller gate has passed.
     const [profitability, stats] = await Promise.all([
       timedRead('order-costs', () => loadCashProfitability(payrollFilteredDb(db, payroll), { ...options, floor: window.floor })),
@@ -157,6 +159,7 @@ export async function POST(request) {
     const report = buildProfitabilityCashFlow({ profitability, periods: [{ from: options.from, to: options.to, stats }], coverage, generatedAt }, options);
     const revision = createHash('sha256').update(JSON.stringify({ profitability, stats, options })).digest('hex').slice(0, 16);
     return json({ ok: true, report: { ...report, revision, generated_at: generatedAt, coverage,
+      selection_preferences: ctx.isSuperAdmin ? options.reportSelections : [], can_manage_selections: ctx.isSuperAdmin === true,
       scope: { company: 'KTC', currency: options.currency, from: options.from, to: options.to, requested_from: requestedFrom,
         history_limited: requestedFrom !== options.from, private_accounts_filtered: !privateAccounts.all },
       refresh: { interval_seconds: null, mode: 'manual_button_only', stored_report_cache: false } } });

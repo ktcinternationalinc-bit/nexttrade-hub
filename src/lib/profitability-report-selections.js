@@ -1,0 +1,43 @@
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const own = (value, key) => object(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+const revision = value => Number.isSafeInteger(value) && value >= 0;
+
+export function selectionScopeKey({ basis, month, currency } = {}) {
+  if (!['profitability', 'cash'].includes(basis) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month || '') || !/^[A-Z]{3}$/.test(currency || '')) return null;
+  return `${basis}:${month}:${currency}`;
+}
+
+export function indexReportSelections(documents = []) {
+  const index = new Map();
+  for (const document of Array.isArray(documents) ? documents : []) {
+    if (!object(document)) continue;
+    const key = selectionScopeKey(document);
+    if (!key || !revision(document.revision) || !object(document.decisions)) continue;
+    if (!index.has(key) || document.revision > index.get(key).revision) index.set(key, document);
+  }
+  return index;
+}
+
+// Documents are shared report preferences, never authority to include an ineligible source.
+export function resolveReportSelection(documents, scope) {
+  const index = documents instanceof Map ? documents : indexReportSelections(documents);
+  const document = index.get(selectionScopeKey(scope));
+  const valid = value => object(value) && typeof value.included === 'boolean' && revision(value.revision)
+    && value.revision <= document.revision;
+  const category = own(document?.decisions?.categories, scope.category);
+  const item = own(document?.decisions?.items, scope.id);
+  const categoryChoice = valid(category) ? category : null;
+  const itemChoice = valid(item) ? item : null;
+  const choice = itemChoice && (!categoryChoice || itemChoice.revision > categoryChoice.revision) ? 'item' : categoryChoice ? 'category' : 'default';
+  const selected = choice === 'item' ? itemChoice : categoryChoice;
+  return { included: selected?.included ?? true, choice, revision: selected?.revision ?? 0, document_revision: document?.revision ?? 0 };
+}
+
+export function reportSelectionMetadata(row, basis, documents, eligible = row.selection_eligible === true) {
+  const scope = { basis, month: row.month, currency: row.currency, id: row.id, category: row.category };
+  const allowed = row.company === 'KTC' && eligible && !!row.id && !!selectionScopeKey(scope);
+  const selected = allowed ? resolveReportSelection(documents, scope) : { included: true, choice: 'default', revision: 0, document_revision: 0 };
+  return { selection_eligible: allowed, report_selected: selected.included, selection_basis: basis,
+    selection_choice: selected.choice, selection_revision: selected.revision, selection_document_revision: selected.document_revision,
+    report_excluded: allowed && !selected.included };
+}

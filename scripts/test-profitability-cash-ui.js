@@ -19,9 +19,12 @@ function compile(file) {
   return babel.transformSync(read(file), { babelrc: false, configFile: false, presets: [req('next/dist/compiled/babel/preset-react')], plugins: [req('next/dist/compiled/babel/plugin-transform-modules-commonjs')] }).code;
 }
 function verifyDrilldowns() {
-  const helper = {}, engine = {};
+  const helper = {}, engine = {}, selections = {};
+  new Function('exports', compile('src/lib/profitability-report-selections.js'))(selections);
   new Function('exports', compile('src/lib/profitability-cash-drilldown.js'))(helper);
-  new Function('exports', compile('src/lib/profitability-cash-flow.js'))(engine);
+  new Function('exports', 'require', compile('src/lib/profitability-cash-flow.js'))(engine, name => {
+    assert.equal(name, './profitability-report-selections'); return selections;
+  });
   const { metricDrilldown: drill, categoryTarget, sourceLabel } = helper;
   for (const includeKtc of [false, true]) for (const includeNexttrade of [false, true]) for (const includeNexttradeSales of [false, true]) {
     const settings = { includeKtc, includeNexttrade, includeNexttradeSales };
@@ -187,9 +190,11 @@ function report(options) {
   define('../lib/expense-report-events',function(require,exports){${compile('src/lib/expense-report-events.js')}});
   define('../lib/cat-picker-state',function(require,exports){${compile('src/lib/cat-picker-state.js')}});
   define('../lib/profitability-cash-drilldown',function(require,exports){${compile('src/lib/profitability-cash-drilldown.js')}});
+  define('../lib/profitability-report-selections',function(require,exports){${compile('src/lib/profitability-report-selections.js')}});
   define('../lib/profitability-order-costs',function(require,exports){${compile('src/lib/profitability-order-costs.js')}});
   define('./ProfitabilityOrderCosts',function(require,exports){${compile('src/components/ProfitabilityOrderCosts.jsx')}});
   define('./ProfitabilityCategoryEditor',function(require,exports){${compile('src/components/ProfitabilityCategoryEditor.jsx')}});
+  define('./ProfitabilityExpenseSelection',function(require,exports){${compile('src/components/ProfitabilityExpenseSelection.jsx')}});
   define('./BillPeek',function(require,exports){${compile('src/components/BillPeek.jsx')}});
   define('component',function(require,exports){${compile('src/components/ProfitabilityCashFlowTab.jsx')}});
   window.billOpenCalls=[];
@@ -247,7 +252,7 @@ function report(options) {
       const request = route.request();
       const options = request.postDataJSON();
       requests.push({ options, method: request.method(), authorization: request.headers().authorization });
-      const payload = mode === 'success' ? { ok: true, report: eliteReport || drillFixture || report(options) } : { ok: false, error: mode === '401' ? 'Session expired. Sign in again.' : 'One source is temporarily unavailable.' };
+      const payload = mode === 'success' ? { ok: true, report: eliteReport || (typeof drillFixture === 'function' ? drillFixture(options) : drillFixture) || report(options) } : { ok: false, error: mode === '401' ? 'Session expired. Sign in again.' : 'One source is temporarily unavailable.' };
       if (holdReport) await holdReport;
       await route.fulfill({ status: mode === 'success' ? 200 : mode === '401' ? 401 : 503, contentType: 'application/json', body: JSON.stringify(payload) });
     });
@@ -623,6 +628,8 @@ function report(options) {
       await editor.getByRole('button', { name: 'Close category editor', exact: true }).click();
     }
     console.log('PASS browser regressions: in-flight invalidation, partial profits, linked bills, category stale/conflict/unconfirmed saves and duplicate-submit guard');
+    await require('./test-profitability-expense-selection-ui')({ page, report, row, compile, refreshReport, reloadReport,
+      withoutFetch, requests, output, setFixture: value => { drillFixture = value; } });
     assert.deepEqual(errors, []);
     assert.equal(requests.length, manualRefreshes, 'Only explicit Refresh clicks issue report requests');
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, screenshots: fs.readdirSync(output).filter(name => name.endsWith('.png')), requests: requests.length, tests: ['AccountingTab bill target, labels, Back restoration and existing origin compatibility', 'desktop/mobile 1440/390/320 layout', 'no page overflow or overlapping totals', 'authenticated POST', 'per-view inclusion preferences', 'NextTrade sales independent of expense toggle', 'grouping does not refetch', 'CSV download and injection escaping', '503 stale preservation', '401 erases report and disables export', 'read-only BillPeek fallback and Escape', 'bill workflow callback receives exact target without modal', 'bill callback requires existing bill permissions', 'wire refunds', 'engine category rows substitute bank parents', 'valid/invalid split explanations', 'cash CSV explicitly separates explanation rows', 'expense-change manual reload', 'in-flight invalidation survives older response', 'inactive cleanup and resume', 'no automatic polling or focus refresh', '300 internal coverage keys suppressed', 'eight elimination toggle combinations', 'known partial monthly/full-period product and shipping profits', 'cost bill links independent of invoice permissions', 'category duplicate-submit and in-flight dismissal guards', 'category expected bill category and no-rule-learning payloads', 'category stale/conflict/unconfirmed saves require refresh', 'no browser page errors'] }, null, 2));

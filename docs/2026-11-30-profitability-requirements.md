@@ -237,3 +237,69 @@ inbound is an allowance. Do not call it fully confirmed.
 - Native signed-in browser verification is currently blocked: the Edge window
   returns a black screenshot and cannot be activated. Do not claim the deployed
   screen or production report timing was verified from these checks alone.
+
+## AAQ deployment outcome
+
+- Commit d0133146d5888143dc66714b76c976bb67c01362 deployed successfully to
+  production as dpl_92em97LS1RFPhYvaKUwFqCLx7BMC; Vercel reports READY and aliases
+  hub.ktcus.com and nexttrade-hub.vercel.app point to it.
+- Production nexttrade-hub.vercel.app returned HTTP 200. The new invoice API
+  rejected an unsigned list request with HTTP 403 and private/no-store caching.
+- Final released invoice-screen fixture suite passed again. Signed-in live
+  import/selection remains unverified because native browser activation failed;
+  actual export file is still pending the controller@ktcus.com download link.
+- No imported invoices or audit events remain after rollback QA. No KTC source
+  accounting records were written by this feature or its tests.
+
+## KTC monthly expense selection requirements
+
+- Include KTC transactions covers every caller-authorized KTC bank and credit-card
+  account with supplied activity, including historical/inactive connections. It
+  must not be limited to the primary checking account or cards alone.
+- Show KTC expense records by category or source account, with a selected month.
+  Save whole-category and individual-expense choices separately for Profitability
+  and Cash Movement and by native currency. Latest category/item decision wins.
+  A later category decision resets older item exceptions; a later item decision
+  overrides that category. Choices remain available for reversal and survive reload.
+- Save management preferences only, with actor/time audit and conflict detection.
+  Do not rewrite transactions, bills, ledger entries, payment matches, categories
+  or either company's statutory books. Initially only the super admin saves these
+  shared choices; permitted viewers see the resulting report without private keys.
+- Inclusion cannot override source eligibility: pending/duplicate transfers,
+  unclear categories, shipment overlap, missing amounts, currencies, private-account
+  and payroll permissions retain their existing protections. Unknown is not zero.
+- Cash exclusions adjust only the filtered internal result. Actual money in/out
+  and net bank movement stay unchanged. RTM and bank split details explain the
+  existing payment once; they cannot create a second cash expense. Card purchases
+  remain distinct from bank repayments and are not a second cash withdrawal.
+- Saving marks the report stale but does not rerun it. Only Refresh report loads
+  new totals; changing grouping or expanding records must not fetch the report.
+- Coverage is not a completeness claim: November 30 database inspection found
+  June-November activity for checking, money-market and card account connections,
+  with no unmapped account rows in that period. The main card data starts October
+  18, and registered M&T/Cash-on-Hand accounts have no supplied transactions.
+  Full Wave-history import and statement reconciliation remain unverified.
+
+## AAR release verification
+
+- Passed: 14 preference/engine/drilldown scenarios, 18 backend/SQL checks,
+  35 report-route cases, 48 existing cash/profitability regressions and 10
+  NextTrade invoice tests. Coverage includes multiple bank/card accounts,
+  category/item precedence, refunds, payment links, RTM/splits and reinclusion.
+- Existing sales parity passed for June-November snapshot replay; 11 CNF cases
+  plus 698 included-freight invoices, 14 origin-cost tests and 16 order-cost
+  tests passed. These replays are not a statement-reconciliation certification.
+- Full browser fixture suite passed at 1440px, 390px and 320px. Category/account
+  grouping and expansion do not fetch; groups render their rows only when opened.
+  Saves persist monthly choices without refreshing totals, errors require a
+  refresh before retry, and actual bank totals remain separate.
+- Production build passed with existing metadata/Browserslist warnings.
+- Dedicated live preference tables installed; production transaction-rollback
+  smoke passed. Follow-up counts: zero preference documents and zero audit
+  events. No KTC or NextTrade accounting source rows were changed.
+- Security advisor reports no-policy notices for the two new tables: intentional
+  service-only storage, verified denied to anon/authenticated. Service role cannot
+  delete preferences or mutate/delete audit events.
+- Signed-in live UI verification remains blocked by native Edge activation
+  failure. Browser fixture checks and live database checks do not certify the
+  complete signed-in production flow; no such claim is made.

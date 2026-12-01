@@ -109,3 +109,11 @@
 .refreshButton:disabled { opacity: .55; cursor: default; }
 .reviewCost { padding: 12px 0; border-bottom: 1px solid #d4dce0; }
 .reviewCost small { display: block; color: #536571; margin-top: 4px; }
+.expenseGroup { min-width: 0; border-top: 1px solid var(--pcf-line); margin-top: 12px; }
+.expenseGroupHeader { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 4px; cursor: pointer; }
+.expenseGroupHeader::before { content: '+'; width: 16px; flex: 0 0 16px; text-align: center; }
+.expenseGroup[open] > .expenseGroupHeader::before { content: '-'; }
+.expenseGroupHeader > span { flex: 1; min-width: 140px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.expenseChoice { display: inline-flex; align-items: flex-start; gap: 8px; font-size: 13px; margin: 0 0 6px; }
+.table .expenseChoice { display: flex; }
+.root .expenseChoice input { width: 16px; height: 16px; flex: 0 0 16px; margin-top: 2px; accent-color: #126a71; color-scheme: light; }

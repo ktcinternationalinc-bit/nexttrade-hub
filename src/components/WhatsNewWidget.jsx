@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAR',
+    date: '2026-11-30',
+    title: 'Choose KTC expenses by month, category and account',
+    items: [
+      { text: 'Profitability & Cash Flow now has KTC expense review across authorized bank and card accounts. Group by category or account and inspect the underlying records.' },
+      { text: 'The super admin can save a whole-category or individual-expense inclusion choice for each month. Profitability and Cash Movement keep separate choices; source books stay unchanged.' },
+      { text: 'Saved choices wait for Refresh report before totals change. Actual bank money in and out remain visible even when an expense is excluded from the internal management view.' },
+    ]
+  },
+  {
     version: 'v55.83-AAQ',
     date: '2026-11-30',
     title: 'NextTrade invoice imports and controlled profitability refresh',
