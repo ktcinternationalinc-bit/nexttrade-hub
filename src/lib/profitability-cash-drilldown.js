@@ -7,17 +7,20 @@ const CATEGORY_LABELS = {
   bonded: 'Bonded warehouse costs', trucking_cost: 'Trucking cost', freight_cost: 'Freight cost',
   shipping_other: 'Other shipping costs', shipping_combined_share: 'Combined shipping allocation',
   nexttrade_sales: 'NextTrade invoice sales',
+  nexttrade_product_cost: 'Nextrade product cost',
 };
 export function sourceLabel(value) {
+  if (typeof value === 'string' && value.startsWith('income:')) return sourceLabel(value.slice(7));
   return CATEGORY_LABELS[value] || String(value ?? '').replace(/[_-]/g, ' ').replace(/^./, letter => letter.toUpperCase());
 }
 export const METRIC_COMPONENTS = {
   total_sales_cents: [['goods_revenue_cents', 1], ['transport_revenue_cents', 1], ['nexttrade_sales_cents', 1]],
-  shipment_profit_cents: [['goods_revenue_cents', 1], ['transport_revenue_cents', 1], ['shipment_cost_cents', -1]],
+  shipment_profit_cents: [['goods_revenue_cents', 1], ['transport_revenue_cents', 1], ['nexttrade_sales_cents', 1], ['shipment_cost_cents', -1]],
+  nexttrade_order_profit_cents: [['nexttrade_sales_cents', 1], ['nexttrade_product_cost_cents', -1]],
   product_net_revenue_cents: [['goods_revenue_cents', 1], ['cnf_shipping_cost_cents', -1]],
-  operating_result_cents: [['shipment_profit_cents', 1], ['operating_expenses_cents', -1], ['nexttrade_expenses_cents', -1], ['nexttrade_sales_cents', 1]],
+  operating_result_cents: [['shipment_profit_cents', 1], ['operating_expenses_cents', -1], ['nexttrade_expenses_cents', -1]],
   bank_net_cents: [['bank_receipts_cents', 1], ['bank_payments_cents', -1]],
-  management_net_cents: [['bank_net_cents', 1], ['nexttrade_receipts_cents', 1], ['nexttrade_payments_cents', -1], ['internal_remittance_eliminated_cents', -1], ['internal_reimbursement_eliminated_cents', 1], ['ktc_expense_excluded_cents', 1]],
+  management_net_cents: [['bank_net_cents', 1], ['nexttrade_receipts_cents', 1], ['nexttrade_payments_cents', -1], ['internal_remittance_eliminated_cents', -1], ['internal_reimbursement_eliminated_cents', 1], ['ktc_expense_excluded_cents', 1], ['income_excluded_cents', -1]],
 };
 
 // Row contributions only explain totals supplied by the server; they never replace an unknown total.
@@ -39,17 +42,19 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
   const match = row => {
     if (view === 'profitability') {
       if (metric === 'nexttrade_sales_cents') return row.sourceType === 'nexttrade_invoice_line';
+      if (metric === 'nexttrade_product_cost_cents') return row.sourceType === 'nexttrade_product_cost';
       if (metric === 'goods_revenue_cents') return row.sourceType === 'invoice_line' && row.category === 'goods_revenue';
       if (metric === 'transport_revenue_cents') return row.sourceType === 'invoice_line' && row.category === 'transport_revenue';
       if (metric === 'cnf_shipping_cost_cents') return row.sourceType === 'invoice_line' && row.included_shipping_cost === true;
-      if (metric === 'unreviewed_bill_cost_cents') return row.sourceType === 'invoice_line' && ['unreviewed', 'disputed'].includes(row.bill_review_status);
+      if (metric === 'unreviewed_bill_cost_cents') return ['invoice_line', 'nexttrade_product_cost'].includes(row.sourceType) && ['unreviewed', 'disputed'].includes(row.bill_review_status);
       if (metric === 'goods_profit_cents') return row.sourceType === 'invoice_line' && row.profit_component === 'goods';
       if (metric === 'transport_profit_cents') return row.sourceType === 'invoice_line' && row.profit_component === 'transport';
-      if (['shipment_cost_cents', 'estimated_cost_cents'].includes(metric)) return row.sourceType === 'invoice_line' && !revenue(row);
+      if (['shipment_cost_cents', 'estimated_cost_cents'].includes(metric)) return row.sourceType === 'nexttrade_product_cost' || row.sourceType === 'invoice_line' && !revenue(row);
       if (metric === 'operating_expenses_cents') return ['vendor_bill', 'bank_expense', 'rtm_fee_expense'].includes(row.sourceType);
       if (metric === 'nexttrade_expenses_cents') return row.sourceType === 'nexttrade_expense';
     }
     if (metric === 'card_activity_cents') return true;
+    if (metric === 'income_excluded_cents') return true;
     if (['ktc_management_expenses_cents', 'ktc_expense_excluded_cents'].includes(metric)) return row.company === 'KTC';
     if (metric === 'bank_receipts_cents') return row.company === 'KTC' && row.signed_cents > 0;
     if (metric === 'bank_payments_cents') return row.company === 'KTC' && row.signed_cents < 0;
@@ -60,26 +65,26 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
     return false;
   };
   const expenseMetric = ['ktc_management_expenses_cents', 'ktc_expense_excluded_cents'].includes(metric);
-  const candidates = list(expenseMetric ? section.expenseSelectionRows : metric === 'card_activity_cents' ? section.cardRows : section.rows)
+  const candidates = list(metric === 'income_excluded_cents' ? section.incomeSelectionRows : expenseMetric ? section.expenseSelectionRows : metric === 'card_activity_cents' ? section.cardRows : section.rows)
     .filter(row => (!month || row.month === month) && row.status !== 'restricted' && match(row));
   const settings = report?.settings || {};
   const eliminationEnabled = metric === 'internal_remittance_eliminated_cents'
     ? settings.includeKtc !== false && settings.includeNexttradeSales === true
     : metric === 'internal_reimbursement_eliminated_cents'
       ? settings.includeKtc !== false && settings.includeNexttrade === true : true;
-  const included = row => eliminationEnabled && (metric === 'ktc_expense_excluded_cents'
+  const included = row => eliminationEnabled && (metric === 'income_excluded_cents' ? row.report_excluded === true && row.source_included === true && row.management_scope_included === true : metric === 'ktc_expense_excluded_cents'
     ? settings.includeKtc !== false && row.report_excluded === true && row.source_included === true && !row.credit_card
     : metric === 'card_activity_cents' ? row.activity_included === true : row.included === true);
   let selected = candidates.filter(included);
-  if (view === 'cash' && grouping === 'category' && ['bank_receipts_cents', 'bank_payments_cents'].includes(metric)) {
+  if (view === 'cash' && ['bank_receipts_cents', 'bank_payments_cents'].includes(metric)) {
     const explanations = new Map(list(section.splitGroups).filter(group => group.valid).map(group => [group.id, group.rows]));
-    list(section.wireGroups).filter(group => group.valid).forEach(group => explanations.set(group.id, group.rows));
+    if (grouping === 'category') list(section.wireGroups).filter(group => group.valid).forEach(group => explanations.set(group.id, group.rows));
     selected = selected.flatMap(parent => {
       const children = explanations.get(parent.sourceId);
       return children ? children.map(child => ({ ...parent, ...child, company: parent.company, included: true, presentation_only: true })) : [parent];
     });
   }
-  const contribution = row => expenseMetric ? row.management_expense_cents : metric === 'estimated_cost_cents' ? row.estimated_cents
+  const contribution = row => metric === 'income_excluded_cents' ? row.management_income_cents : expenseMetric ? row.management_expense_cents : metric === 'estimated_cost_cents' ? row.estimated_cents
     : metric === 'internal_remittance_eliminated_cents' ? row.internal_remittance_cents
     : metric === 'internal_reimbursement_eliminated_cents' ? row.internal_reimbursement_cents
     : view === 'profitability' ? (['goods_profit_cents', 'transport_profit_cents'].includes(metric) ? row.signed_cents : row.cents)
@@ -111,7 +116,11 @@ export function metricDrilldown(report, view, metric, month = null, grouping = '
 
 export function categoryTarget(row, permissions = {}) {
   if (!row || row.status === 'restricted' || row.currency !== 'USD' || row.pending || ['pending', 'duplicate', 'conflict'].includes(row.status)) return null;
-  if (row.split_category || ['bank_split', 'bank_split_remainder', 'wire_remainder', 'wire_fee', 'wire_refund_explanation'].includes(row.sourceType)) return null;
+  if (row.split_category || ['bank_split_remainder', 'wire_remainder', 'wire_fee', 'wire_refund_explanation'].includes(row.sourceType)) return null;
+  if (row.company === 'KTC' && Object.hasOwn(row, 'bank_split_category')) {
+    return permissions.bank && row.sourceId && row.bank_id && !row.transfer_group_id
+      ? { kind: 'bank_split', id: row.sourceId, bankId: row.bank_id, current: row.bank_split_category } : null;
+  }
   if (row.company === 'NextTrade') {
     return permissions.nexttrade && row.source_transaction_id ? { kind: 'nexttrade', id: row.source_transaction_id, current: row.nextrade_category || null } : null;
   }
@@ -119,7 +128,7 @@ export function categoryTarget(row, permissions = {}) {
     return permissions.bill && row.bill_id && Object.hasOwn(row, 'bill_category') ? { kind: 'bill', id: row.bill_id, current: row.bill_category } : null;
   }
   if (['bank_transaction', 'bank_expense'].includes(row.sourceType)) {
-    return permissions.bank && row.sourceId && !row.transfer_group_id ? { kind: 'bank', id: row.sourceId, current: row.classification || null } : null;
+    return permissions.bank && row.sourceId && !row.transfer_group_id && !row.has_bank_splits ? { kind: 'bank', id: row.sourceId, current: row.classification || null } : null;
   }
   return null;
 }

@@ -115,7 +115,8 @@
   .header > div:first-child { flex: 1; min-width: 150px; }
   .coverageMeta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.refreshButton { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 8px 12px; border: 1px solid #087d84; border-radius: 4px; color: #ffffff; background: #087d84; font: inherit; cursor: pointer; white-space: nowrap; }
+.refreshButton { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; max-width: 100%; padding: 8px 12px; border: 1px solid #087d84; border-radius: 4px; color: #ffffff; background: #087d84; font: inherit; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
+.refreshButton svg { flex-shrink: 0; }
 .refreshButton:disabled { opacity: .55; cursor: default; }
 .reviewCost { padding: 12px 0; border-bottom: 1px solid #d4dce0; }
 .reviewCost small { display: block; color: #536571; margin-top: 4px; }
@@ -126,4 +127,5 @@
 .expenseGroupHeader > span { flex: 1; min-width: 140px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .expenseChoice { display: inline-flex; align-items: flex-start; gap: 8px; font-size: 13px; margin: 0 0 6px; }
 .table .expenseChoice { display: flex; }
+.root .expenseChoice select { min-height: 32px; max-width: 180px; padding: 4px 6px; border: 1px solid var(--pcf-line); border-radius: 4px; background: #fff; color: var(--pcf-ink); font: inherit; color-scheme: light; }
 .root .expenseChoice input { width: 16px; height: 16px; flex: 0 0 16px; margin-top: 2px; accent-color: #126a71; color-scheme: light; }

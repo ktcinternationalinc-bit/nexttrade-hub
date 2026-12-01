@@ -31,7 +31,7 @@ export default function ProfitabilityCategoryEditor({ row, target, userId, stale
     const controller = new AbortController();
     setError('');
     api(target.kind === 'nexttrade' ? 'company-books' : 'expense-rules', target.kind === 'nexttrade' ? { action: 'categories', company: 'nextrade' } : { action: 'list' }, controller.signal)
-      .then(result => { if (!controller.signal.aborted) setCategories(pickableCategories(result.categories).filter(category => target.kind === 'bank' || ['expense', 'other_expense', 'cogs'].includes(category.kind || 'expense'))); })
+      .then(result => { if (!controller.signal.aborted) setCategories(pickableCategories(result.categories).filter(category => ['bank', 'bank_split'].includes(target.kind) || ['expense', 'other_expense', 'cogs'].includes(category.kind || 'expense'))); })
       .catch(error => { if (!controller.signal.aborted) setError(error.message); });
     return () => controller.abort();
   }, [target.kind, userId, retry]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -40,14 +40,19 @@ export default function ProfitabilityCategoryEditor({ row, target, userId, stale
     if (saving.current || stale || needsRefresh || !categories?.some(category => category.key === value) || !value || value === target.current) return;
     saving.current = true; setBusy(true); setError('');
     try {
-      const result = target.kind === 'nexttrade'
-        ? await api('company-books', { action: 'set_category', company: 'nextrade', ids: [target.id], category_key: value, expected_category: target.current, learn: false })
-        : target.kind === 'bill'
-          ? await api('bills', { action: 'set_bill_category', id: target.id, category: value, expected_category: target.current })
-          : await api('expense-rules', { action: 'bulk_classify', payload: { ids: [target.id], classification: value, expected_category: target.current, single_pick: true, report_pick: true } });
+      let result;
+      if (target.kind === 'nexttrade') {
+        result = await api('company-books', { action: 'set_category', company: 'nextrade', ids: [target.id], category_key: value, expected_category: target.current, learn: false });
+      } else if (target.kind === 'bill') {
+        result = await api('bills', { action: 'set_bill_category', id: target.id, category: value, expected_category: target.current });
+      } else if (target.kind === 'bank_split') {
+        result = await api('expense-rules', { action: 'set_split_category', payload: { split_id: target.id, bank_id: target.bankId, category: value, expected_category: target.current } });
+      } else {
+        result = await api('expense-rules', { action: 'bulk_classify', payload: { ids: [target.id], classification: value, expected_category: target.current, single_pick: true, report_pick: true } });
+      }
       if (target.kind === 'bank' && result.updated !== 1
         || target.kind === 'nexttrade' && (result.saved !== 1 || !result.results?.some(item => item.id === target.id && item.ok === true && !item.skipped))
-        || target.kind === 'bill' && result.category !== value) throw new Error('No category change was confirmed. Refresh before trying again.');
+        || ['bill', 'bank_split'].includes(target.kind) && result.category !== value) throw new Error('No category change was confirmed. Refresh before trying again.');
       onSaved(row);
     } catch (error) {
       setError(error.message || 'Could not confirm the save. Refresh to check before retrying.');
@@ -58,7 +63,7 @@ export default function ProfitabilityCategoryEditor({ row, target, userId, stale
     <form onSubmit={save}>
       <header className={styles.header}><h3>Edit source category</h3><button type="button" className={styles.iconButton} aria-label="Close category editor" disabled={busy} onClick={onClose}><X size={16} /></button></header>
       <p>{row.ref || row.label || row.who}<small>{row.who} / {row.date} / {row.company}</small></p>
-      <p className={styles.notice}>This changes the original {target.kind === 'bill' ? 'bill' : target.kind === 'nexttrade' ? 'NextTrade transaction and its linked KTC bill' : 'bank transaction'} category, not just this report. Other transactions are not recategorized by this selection.</p>
+      <p className={styles.notice}>This saves a category on the {target.kind === 'bill' ? 'original bill' : target.kind === 'nexttrade' ? 'NextTrade transaction and its linked KTC bill' : target.kind === 'bank_split' ? 'selected bank split' : 'original bank transaction'}.</p>
       <label className={styles.editorField}>Category<select aria-label="Source category" value={value} disabled={busy || !categories} onChange={event => setValue(event.target.value)}>
         {!categories?.some(category => category.key === value) && <option value={value} disabled>{value || (categories ? 'Choose a category' : 'Loading categories...')}</option>}
         {categories?.map(category => <option key={category.key} value={category.key}>{category.label || category.key}</option>)}

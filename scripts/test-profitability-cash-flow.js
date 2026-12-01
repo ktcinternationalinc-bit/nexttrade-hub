@@ -404,6 +404,41 @@ async function main() {
     assert.equal(bad.cash.groups.reduce((n, g) => n + g.cents, 0), -10000);
     assert.ok(has(bad, 'bank_split_conflict'));
   });
+  test('bank split recategorization follows the same source in both views and preserves cash and sales', () => {
+    const stats = { raw_bank_transactions: [bank('deposit', 100, '2026-11-11'), bank('payment', -80, '2026-11-11')],
+      bank_splits: [
+        { id: 'receipt1', bank_transaction_id: 'deposit', split_amount: 60, category: null },
+        { id: 'receipt2', bank_transaction_id: 'deposit', split_amount: 40, category: 'uncategorized', linked_type: 'invoice' },
+        { id: 'expense1', bank_transaction_id: 'payment', split_amount: 50, category: null },
+        { id: 'expense2', bank_transaction_id: 'payment', split_amount: 30, category: 'rent' },
+      ], expense_categories: [{ key: 'interest', kind: 'other_income' }, { key: 'utilities', kind: 'expense' }] };
+    const before = report(stats);
+    stats.bank_splits[0].category = 'interest';
+    stats.bank_splits[2].category = 'utilities';
+    const after = report(stats);
+    assert.equal(after.cash.totals.bank_receipts_cents, before.cash.totals.bank_receipts_cents);
+    assert.equal(after.cash.totals.bank_payments_cents, before.cash.totals.bank_payments_cents);
+    assert.equal(after.profitability.totals.revenue_cents, before.profitability.totals.revenue_cents);
+    const cash = after.cash.groups.flatMap(group => group.rows);
+    assert.equal(cash.find(row => row.sourceId === 'receipt1').category, 'interest');
+    assert.equal(cash.find(row => row.sourceId === 'receipt2').category, 'uncategorized');
+    assert.equal(cash.find(row => row.sourceId === 'expense1').category, 'utilities');
+    const expense = after.profitability.expenseSelectionRows.find(row => row.sourceId === 'expense1');
+    assert.equal(expense.bank_split_category, 'utilities');
+    assert.equal(expense.cents, 5000);
+    assert.equal(after.profitability.totals.known_operating_expenses_cents, 8000);
+    assert.notEqual(after.revision, before.revision);
+
+    const overlap = report({ ...stats, raw_bills: [bill({ total_amount: 30 })],
+      bill_payment_links: [{ id: 'paid', bill_id: 'bill-rent', bank_transaction_id: 'payment', amount: 30 }] });
+    assert.equal(overlap.profitability.totals.known_operating_expenses_cents, 3000);
+    assert.equal(overlap.profitability.totals.operating_expenses_cents, null);
+    Object.assign(stats.bank_splits[3], { linked_type: 'vendor_bill', linked_id: 'bill-rent' });
+    const identified = report({ ...stats, raw_bills: [bill({ total_amount: 30 })],
+      bill_payment_links: [{ id: 'paid', bill_id: 'bill-rent', bank_transaction_id: 'payment', amount: 30 }] });
+    assert.equal(identified.profitability.totals.known_operating_expenses_cents, 8000);
+    assert.equal(identified.profitability.expenseSelectionRows.filter(row => row.sourceId === 'expense2').length, 0);
+  });
   test('returned RTM funding reduces unexplained amount without duplicate bank cash', () => {
     const transfer = wire('wire', 100, [40]);
     transfer.lifetime_refund_rows = [{ id: 'return', incoming_line: 'refund', amount: 20, date: '2026-12-01' }];

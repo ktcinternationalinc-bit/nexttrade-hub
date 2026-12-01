@@ -75,6 +75,7 @@ function harness(options = {}) {
     ];
     if (table === 'accounting_invoices') return [];
     if (table === 'nextrade_sales_invoices') return [];
+    if (table === 'product_costs') return [];
     if (table === 'profitability_report_selections') return [];
     if (table === 'company_bill_links') return [];
     if (table === 'bank_transaction_splits' || table === 'vendor_bill_payments') return [];
@@ -166,7 +167,11 @@ function harness(options = {}) {
         if (state.sourceError) throw new Error('Synthetic source failure');
         return state.loaded || { input: { bills: bills.data }, billsNote: bills.error?.message || null, whNote: null };
       } };
-      if (is('src/lib/profitability-assemble.js') && !state.realProfitability) return { assembleProfitability: input => { calls.push({ kind: 'assemble', input }); return { cells: clone(state.assembledCells || []), period: { from: input.date_from, to: input.date_to } }; } };
+      if (is('src/lib/profitability-assemble.js') && !state.realProfitability) return { assembleProfitability: input => {
+        calls.push({ kind: 'assemble', input });
+        if (state.realNexttradeCosts && input.invoices?.some(invoice => invoice.id.startsWith('nexttrade-cost:'))) return load(resolved).assembleProfitability(input);
+        return { cells: clone(state.assembledCells || []), period: { from: input.date_from, to: input.date_to } };
+      } };
       if (is('src/lib/profitability-window.js')) return { projectForWindow: (report, floor) => { calls.push({ kind: 'project', floor }); return report; } };
       if (is('src/app/api/accounting/bills/route.js')) return { POST: async request => {
         const body = await request.json(); calls.push({ kind: 'period', body, origin: request.headers.get('origin') });
@@ -267,7 +272,7 @@ test('imported invoices require the sales option and company permission, never c
   }
 });
 
-test('invoice reads are scoped to the dedicated company/source and June/report/history boundaries', async () => {
+test('invoice cost reads use authorized June-to-today scope while displayed sales retain report boundaries', async () => {
   const invoices = [importedInvoice(), importedInvoice({ id: 'may', invoice_date: '2026-05-31' }),
     importedInvoice({ id: 'late', invoice_date: '2026-07-01' }), importedInvoice({ id: 'foreign', company_id: 'OTHER' }),
     importedInvoice({ id: 'wrong-source', source_business_id: 'OTHER' }),
@@ -282,12 +287,54 @@ test('invoice reads are scoped to the dedicated company/source and June/report/h
   assert(rows.every(row => !row.invoice_id && ['imported-1', 'unchecked'].includes(row.nextrade_invoice_id)));
   assert(!report.cash.rows.some(row => row.nextrade_invoice_id));
   const query = h.calls.find(call => call.table === 'nextrade_sales_invoices');
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   for (const op of [['eq', 'company_id', 'NEXTRADE_BOOKS'], ['eq', 'source_business_id', importedInvoice().source_business_id],
-    ['gte', 'invoice_date', '2026-06-01'], ['lte', 'invoice_date', '2026-06-30']]) assert(query.ops.some(item => JSON.stringify(item) === JSON.stringify(op)));
+    ['gte', 'invoice_date', '2026-06-01'], ['lte', 'invoice_date', today > '2026-06-30' ? today : '2026-06-30']]) assert(query.ops.some(item => JSON.stringify(item) === JSON.stringify(op)));
   assert.deepEqual(query.range, [0, 999]);
   const limited = harness({ grants: [...GRANTS, 'company.nextrade.view'], floor: '2026-06-15', tables: { nextrade_sales_invoices: invoices } });
   assert.equal((await limited.run({ include_nexttrade_sales: true })).body.report.profitability.totals.nexttrade_sales_cents, 0);
   assert(limited.calls.find(call => call.table === 'nextrade_sales_invoices').ops.some(op => op[0] === 'gte' && op[2] === '2026-06-15'));
+  const futureDate = new Date(today + 'T12:00:00Z'); futureDate.setUTCDate(futureDate.getUTCDate() + 10);
+  const futureTo = futureDate.toISOString().slice(0, 10), future = harness({ grants: [...GRANTS, 'company.nextrade.view'] });
+  const futureResult = await future.run({ include_nexttrade_sales: true, date_to: futureTo });
+  assert.equal(futureResult.status, 200, futureResult.body.error);
+  assert(future.calls.find(call => call.table === 'nextrade_sales_invoices').ops.some(op => op[0] === 'lte' && op[2] === futureTo));
+});
+
+test('cross-month imported invoice reserves its supplier portion without appearing in June sales or creating writes', async () => {
+  const supplier = { id: 'nt-supplier', bill_number: 'B-NT', vendor_name: 'Paper supplier', bill_date: '2026-06-01',
+    total_amount: 100, currency: 'USD', record_status: 'active', validation_status: 'validated', release_number: '1002-test', bill_type: 'supplier' };
+  const imported = importedInvoice({ id: 'july-cost-invoice', source_key: 'wave:july-cost', invoice_number: 'NT-JULY', invoice_date: '2026-07-10',
+    subtotal: 100, tax: 0, total: 100, line_items: [{ id: 'july-product', description: 'Paper product', quantity: 40, unit_price: 2.5, amount: 100, unit: 'lb', release_number: '1002-test' }] });
+  const input = { groups: [{ id: 'paper', display_name: 'Paper', active: true }],
+    groupNames: [{ group_id: 'paper', source: 'invoice', name_key: 'paper product', raw_name: 'Paper product' },
+      { group_id: 'paper', source: 'bill', name_key: 'texas paper', raw_name: 'Texas paper' }],
+    nameUnits: [{ name_key: 'paper product', unit: 'lb' }], bills: [supplier],
+    billLines: [{ id: 'supplier-product', bill_id: supplier.id, line_kind: 'item', description: 'Texas paper', qty: 100,
+      unit: 'lb', amount: 100, cost_amount: 100, commission_amount: 0 }] };
+  const h = harness({ grants: [...GRANTS, 'company.nextrade.view'], realNexttradeCosts: true, loaded: { input },
+    tables: { vendor_bills: [supplier], nextrade_sales_invoices: [imported] },
+    nexttradeExpenses: [{ id: 'nt-expense', bill_id: supplier.id, source_transaction_id: 'nt-bank', date: '2026-06-01',
+      posted_date: '2026-06-01', cents: 10000, included_cents: 10000, category: 'professional_fees', kind: 'expense', currency: 'USD', direction: 'out' }] });
+  const opts = { include_nexttrade: true, include_nexttrade_sales: true };
+  const june = await h.run(opts);
+  assert.equal(june.status, 200, june.body.error);
+  assert.equal(june.body.report.profitability.totals.nexttrade_sales_cents, 0);
+  assert.equal(june.body.report.profitability.totals.nexttrade_product_cost_cents, 0);
+  assert.equal(june.body.report.profitability.totals.nexttrade_expenses_cents, 6000);
+  assert(!june.body.report.profitability.rows.some(row => ['nexttrade_invoice_line', 'nexttrade_product_cost'].includes(row.sourceType)));
+  const remaining = june.body.report.profitability.expenseSelectionRows.find(row => row.sourceType === 'nexttrade_expense');
+  assert.equal(remaining.nexttrade_product_cost_consumed_cents, 4000);
+  const full = await h.run({ ...opts, date_to: '2026-07-31' });
+  assert.equal(full.status, 200, full.body.error);
+  assert.equal(full.body.report.profitability.totals.nexttrade_sales_cents, 10000);
+  assert.equal(full.body.report.profitability.totals.nexttrade_product_cost_cents, 4000);
+  assert.equal(full.body.report.monthly.find(row => row.month === '2026-06').profitability.nexttrade_expenses_cents, 6000);
+  h.state.tables.nextrade_sales_invoices[0].included = false;
+  const excluded = await h.run(opts);
+  assert.equal(excluded.status, 200, excluded.body.error);
+  assert.equal(excluded.body.report.profitability.totals.nexttrade_expenses_cents, 10000);
+  assert.deepEqual(h.writers, []);
 });
 
 test('invoice pagination reads all rows; first/later-page errors fail closed without a partial report', async () => {

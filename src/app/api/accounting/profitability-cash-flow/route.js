@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { POST as periodReport } from '../bills/route';
-import { loadCashProfitability } from '../../../../lib/profitability-cash-source';
+import { loadCashProfitability, attachNexttradeProductCosts } from '../../../../lib/profitability-cash-source';
 import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bills';
 import { loadNextradeExpenses } from '../../../../lib/nextrade-expenses-server';
 import { verifiedCaller } from '../../../../lib/verified-caller';
@@ -84,12 +84,17 @@ export async function POST(request) {
 
     stats.nexttrade_invoice_sources = [];
     stats.nexttrade_invoices_available = false;
+    let nexttradeCostInvoices = [];
     if (canNexttrade && options.includeNexttradeSales) {
-      stats.nexttrade_invoice_sources = await timedRead('nexttrade-invoices', () => fetchAllPagesStrict((start, end) => db.from('nextrade_sales_invoices')
+      // Cost reservations span authorized invoice months; displayed sales do not.
+      const costFloor = window.floor && window.floor > '2026-06-01' ? window.floor : '2026-06-01';
+      const costThrough = options.to > today ? options.to : today;
+      nexttradeCostInvoices = await timedRead('nexttrade-invoices', () => fetchAllPagesStrict((start, end) => db.from('nextrade_sales_invoices')
         .select('id,company_id,source_business_id,source_key,invoice_number,invoice_date,customer,currency,status,subtotal,tax,total,line_items,included,revision')
         .eq('company_id', 'NEXTRADE_BOOKS').eq('source_business_id', 'ab963999-2347-4d70-9c92-1795c39c6f21')
-        .gte('invoice_date', options.from < '2026-06-01' ? '2026-06-01' : options.from).lte('invoice_date', options.to)
+        .gte('invoice_date', costFloor).lte('invoice_date', costThrough)
         .order('id').range(start, end)));
+      stats.nexttrade_invoice_sources = nexttradeCostInvoices.filter(invoice => invoice.invoice_date >= options.from && invoice.invoice_date <= options.to);
       stats.nexttrade_invoices_available = true;
     }
 
@@ -156,10 +161,13 @@ export async function POST(request) {
     const coverage = summarizeProfitabilityCoverage({ accounts, transactions: visibleTransactions, from: options.from, to: options.to });
     coverage.unmappedAccountRows = dropPrivate(transactions, privateAccounts).filter(row => !byAccount.has(row.account_id)).length;
     const generatedAt = new Date().toISOString();
-    const report = buildProfitabilityCashFlow({ profitability, periods: [{ from: options.from, to: options.to, stats }], coverage, generatedAt }, options);
-    const revision = createHash('sha256').update(JSON.stringify({ profitability, stats, options })).digest('hex').slice(0, 16);
+    const costedProfitability = options.includeNexttradeSales
+      ? attachNexttradeProductCosts(profitability, nexttradeCostInvoices, { floor: window.floor }) : profitability;
+    const report = buildProfitabilityCashFlow({ profitability: costedProfitability, periods: [{ from: options.from, to: options.to, stats }], coverage, generatedAt }, options);
+    const revision = createHash('sha256').update(JSON.stringify({ profitability: costedProfitability, stats, options })).digest('hex').slice(0, 16);
     return json({ ok: true, report: { ...report, revision, generated_at: generatedAt, coverage,
       selection_preferences: ctx.isSuperAdmin ? options.reportSelections : [], can_manage_selections: ctx.isSuperAdmin === true,
+      can_manage_nexttrade_invoices: canNexttrade && userHasPermission(ctx, 'company.nextrade.manage'),
       scope: { company: 'KTC', currency: options.currency, from: options.from, to: options.to, requested_from: requestedFrom,
         history_limited: requestedFrom !== options.from, private_accounts_filtered: !privateAccounts.all },
       refresh: { interval_seconds: null, mode: 'manual_button_only', stored_report_cache: false } } });

@@ -33,6 +33,18 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAT',
+    date: '2026-12-01',
+    title: 'Choose report sales and expenses; see Nextrade product costs',
+    items: [
+      { text: 'Include or exclude KTC and Nextrade invoices directly in Profitability & Cash Flow. Customer names, invoice dates and line descriptions stay alongside your choices.' },
+      { text: 'Expense categories and individual expenses can be selected while viewing all months. Each choice is saved for its own month; totals change only when you press Refresh report.' },
+      { text: 'Cash Movement also has income selections by category or individual receipt. These change the internal comparison, not the actual bank deposits or withdrawals.' },
+      { text: 'Selected Nextrade product costs now belong in total order costs, and Nextrade sales less those costs belong in total order profit. A product cost already counted is not deducted again as an expense.' },
+      { text: 'Missing product quantities or cost links are shown explicitly. Imported sales are never presented as profit when their product cost is unknown. Original accounting records remain unchanged.' },
+    ]
+  },
+  {
     version: 'v55.83-AAS',
     date: '2026-12-01',
     title: 'Clear total sales and expense breakdowns',

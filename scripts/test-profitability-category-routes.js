@@ -15,6 +15,10 @@ function harness(kind, options = {}) {
   const line = { id: 'line1', wave_business_id: company, account_id: 'public', date: '2026-11-18', posted_date: '2026-11-18',
     pending: false, review_status: 'reviewed', direction: 'out', amount_abs: 10, classification: 'rent', company_category: 'rent', ...options.line };
   db.t.bank_transactions = [line];
+  db.t.bank_transaction_splits = [
+    { id: 'split1', bank_transaction_id: 'line1', category: null, split_amount: 6, linked_type: 'invoice', linked_id: 'invoice1' },
+    { id: 'split2', bank_transaction_id: 'line1', category: 'rent', split_amount: 4 },
+  ];
   db.t.expense_categories = [{ key: 'utilities', active: true, kind: 'expense' }];
   db.t.company_categories = [{ company_id: NT, key: 'utilities', active: true, kind: 'expense' }];
   db.t.plaid_accounts = [{ plaid_account_id: 'public', name: 'Operating', mask: '1234' }];
@@ -93,9 +97,9 @@ function harness(kind, options = {}) {
     return module.exports;
   }
   const route = load(path.join(root, 'src/app/api/accounting', kind === 'bank' ? 'expense-rules' : 'company-books', 'route.js'));
-  async function run(extra = {}) {
+  async function run(extra = {}, action = null) {
     const pick = { ids: ['line1'], expected_category: 'rent', ...extra };
-    const body = kind === 'bank'
+    const body = action ? { action, payload: extra } : kind === 'bank'
       ? { action: 'bulk_classify', payload: { classification: 'utilities', report_pick: true, single_pick: true, ...pick } }
       : { action: 'set_category', company: 'nextrade', category_key: 'utilities', learn: false, ...pick };
     const response = await route.POST(new Request('https://example.invalid/api', { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } }));
@@ -103,6 +107,43 @@ function harness(kind, options = {}) {
   }
   return { run, db, line, calls, writes };
 }
+
+const splitPick = { split_id: 'split1', bank_id: 'line1', category: 'utilities', expected_category: null };
+
+test('bank split: receipts and payments use the same category save and preserve allocation and links', async () => {
+  for (const direction of ['in', 'out']) {
+    const h = harness('bank', { line: { direction, iso_currency: 'USD' } });
+    const [selected, sibling] = structuredClone(h.db.t.bank_transaction_splits);
+    const result = await h.run(splitPick, 'set_split_category');
+    assert.equal(result.status, 200, JSON.stringify(result.body));
+    assert.deepEqual(result.body, { ok: true, category: 'utilities' });
+    const [{ updated_at: _timestamp, ...saved }, untouched] = h.db.t.bank_transaction_splits;
+    assert.deepEqual(saved, { ...selected, category: 'utilities' });
+    assert.deepEqual(untouched, sibling);
+    assert.equal(h.line.classification, 'rent');
+    assert.equal(h.writes.length, 2);
+    assert.deepEqual(h.writes[1].audit.slice(2, 4), ['bank_transaction_split', 'split1']);
+    assert.equal((await h.run(splitPick, 'set_split_category')).status, 409);
+  }
+});
+
+test('bank split: enforce parent identity, permission, posted status, and active categories', async () => {
+  for (const [options, payload, status] of [
+    [{ denied: true }, {}, 403], [{ unsigned: true }, {}, 401],
+    [{ line: { account_id: 'private' } }, {}, 404], [{ line: { wave_business_id: 'elsewhere' } }, {}, 404],
+    [{ line: { posted_date: '2026-05-31' } }, {}, 404], [{ line: { review_status: 'duplicate' } }, {}, 404],
+    [{ line: { pending: true } }, {}, 409], [{ line: { transfer_group_id: 'paired' } }, {}, 409],
+    [{ line: { iso_currency: 'CAD' } }, {}, 409], [{}, { category: 'unknown' }, 400],
+    [{}, { expected_category: undefined }, 400], [{}, { split_id: 'unrelated' }, 409],
+  ]) {
+    const h = harness('bank', { ...options, line: { iso_currency: 'USD', ...options.line } });
+    const original = structuredClone(h.db.t.bank_transaction_splits);
+    const result = await h.run({ ...splitPick, ...payload }, 'set_split_category');
+    assert.equal(result.status, status, JSON.stringify(result.body));
+    assert.deepEqual(h.db.t.bank_transaction_splits, original);
+    assert(!h.writes.some(entry => entry.audit));
+  }
+});
 
 for (const kind of ['bank', 'nexttrade']) {
   const field = kind === 'bank' ? 'classification' : 'company_category';

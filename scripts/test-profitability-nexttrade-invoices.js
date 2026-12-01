@@ -41,8 +41,20 @@ async function main() {
     const salesDetail = metricDrilldown(report, 'profitability', 'total_sales_cents');
     assert.deepEqual(salesDetail.components.map(c => c.key), ['goods_revenue_cents', 'transport_revenue_cents', 'nexttrade_sales_cents']);
     assert.equal(salesDetail.components.reduce((n, c) => n + c.value, 0), 60000);
-    assert.equal(totals(report).operating_result_cents, 50000);
-    assert.equal(totals(report).known_operating_result_cents, 50000);
+    assert.equal(totals(report).nexttrade_product_cost_cents, null);
+    assert.equal(totals(report).nexttrade_order_profit_cents, null);
+    assert.equal(totals(report).known_nexttrade_product_cost_cents, 0);
+    assert.equal(totals(report).known_nexttrade_order_profit_cents, 0);
+    assert.equal(totals(report).shipment_cost_cents, null);
+    assert.equal(totals(report).known_shipment_cost_cents, 10000);
+    assert.equal(totals(report).shipment_profit_cents, null);
+    assert.equal(totals(report).known_shipment_profit_cents, 40000);
+    assert.equal(totals(report).operating_result_cents, null);
+    assert.equal(totals(report).known_operating_result_cents, 40000);
+    const uncosted = report.profitability.rows.filter(row => row.sourceType === 'nexttrade_product_cost');
+    assert.equal(uncosted.length, 2);
+    assert(uncosted.every(row => row.included && row.cents === null && row.order_profit_cents === null && row.financial_unknown));
+    assert(warning(report, 'nexttrade_product_cost_missing'));
     assert.deepEqual(detail.rows.map(row => [row.description, row.contribution_cents]), [['Blue fabric', 6000], ['Delivery', 4000]]);
     assert.equal(detail.subtotal, 10000); assert.equal(detail.matches, true);
     for (const row of rows(report)) {
@@ -72,8 +84,15 @@ async function main() {
       const expected = includeNexttradeSales ? 10000 : 0;
       assert.equal(totals(report).nexttrade_sales_cents, expected);
       assert.equal(totals(report).total_sales_cents, 50000 + expected);
-      assert.equal(totals(report).operating_result_cents, 40000 + expected);
-      for (const field of ['revenue_cents', 'goods_revenue_cents', 'transport_revenue_cents', 'shipment_cost_cents', 'shipment_profit_cents']) {
+      assert.equal(totals(report).operating_result_cents, includeNexttradeSales ? null : 40000);
+      assert.equal(totals(report).known_operating_result_cents, 40000);
+      assert.equal(totals(report).nexttrade_product_cost_cents, includeNexttradeSales ? null : 0);
+      assert.equal(totals(report).nexttrade_order_profit_cents, includeNexttradeSales ? null : 0);
+      assert.equal(totals(report).shipment_cost_cents, includeNexttradeSales ? null : 10000);
+      assert.equal(totals(report).shipment_profit_cents, includeNexttradeSales ? null : 40000);
+      assert.equal(totals(report).known_shipment_cost_cents, 10000);
+      assert.equal(totals(report).known_shipment_profit_cents, 40000);
+      for (const field of ['revenue_cents', 'goods_revenue_cents', 'transport_revenue_cents', 'ktc_order_cost_cents', 'ktc_order_profit_cents']) {
         assert.equal(totals(report)[field], totals(base)[field], field);
       }
       const detail = metricDrilldown(report, 'profitability', 'nexttrade_sales_cents');
@@ -157,17 +176,49 @@ async function main() {
     const data = input([invoice()]); const snapshot = structuredClone(data);
     build(data, options); assert.deepEqual(data, snapshot);
   });
-  test('total sales includes billed shipping once, uses invoice months and preserves profit', () => {
+  test('total sales includes billed shipping once; uncosted NT sales preserve only known KTC profit', () => {
     const data = input([invoice(), invoice({ id: 'july', source_key: 'july', invoice_date: '2026-07-01' })]);
     Object.assign(data.profitability.cells[0], { transport_revenue: 50, transport_profit: 20, trucking_cost: 30, profit: 420 });
     const report = build(data, options);
     assert.equal(totals(report).total_sales_cents, 75000);
-    assert.equal(totals(report).operating_result_cents, 62000);
+    assert.equal(totals(report).operating_result_cents, null);
+    assert.equal(totals(report).known_operating_result_cents, 42000);
+    assert.equal(totals(report).ktc_order_profit_cents, 42000);
+    assert.equal(totals(report).nexttrade_order_profit_cents, null);
     assert.deepEqual(report.monthly.map(m => m.profitability.total_sales_cents), [0, 65000, 10000]);
+    assert.deepEqual(report.monthly.map(m => m.profitability.shipment_profit_cents), [0, null, null]);
+    assert.deepEqual(report.monthly.map(m => m.profitability.known_shipment_profit_cents), [0, 42000, 0]);
     for (const month of ['2026-05', '2026-06', '2026-07']) {
       const detail = metricDrilldown(report, 'profitability', 'total_sales_cents', month);
       assert.equal(detail.components.reduce((n, c) => n + c.value, 0), detail.value);
     }
+  });
+  test('known NT profit requires a costed line; full costs restore combined profit without counting sales twice', () => {
+    const source = invoice();
+    const cost = (index, costCents) => ({ invoice_id: source.id, source_key: source.source_key, revision: source.revision,
+      line_index: index, line_id: source.line_items[index].id, invoice_date: source.invoice_date, currency: source.currency,
+      description: source.line_items[index].description, source_line_amount_cents: Math.round(source.line_items[index].amount * 100),
+      eligible: true, cost_cents: costCents, reason: null, allocations: [],
+      cost_evidence: { method: 'typed_effective_cost', estimate: true, bills: [], allocations: [] } });
+    const partial = run([source], {}, {}, { nexttrade_product_costs: [cost(0, 2000)] });
+    assert.equal(totals(partial).nexttrade_sales_cents, 10000);
+    assert.equal(totals(partial).nexttrade_product_cost_cents, null);
+    assert.equal(totals(partial).known_nexttrade_product_cost_cents, 2000);
+    assert.equal(totals(partial).nexttrade_order_profit_cents, null);
+    assert.equal(totals(partial).known_nexttrade_order_profit_cents, 4000);
+    assert.equal(totals(partial).known_shipment_cost_cents, 12000);
+    assert.equal(totals(partial).shipment_profit_cents, null);
+    assert.equal(totals(partial).operating_result_cents, null);
+    assert.equal(totals(partial).known_operating_result_cents, 44000);
+    const complete = run([source], {}, {}, { nexttrade_product_costs: [cost(0, 2000), cost(1, 1000)] });
+    assert.equal(totals(complete).nexttrade_product_cost_cents, 3000);
+    assert.equal(totals(complete).nexttrade_order_profit_cents, 7000);
+    assert.equal(totals(complete).shipment_cost_cents, 13000);
+    assert.equal(totals(complete).shipment_profit_cents, 47000);
+    assert.equal(totals(complete).operating_result_cents, 47000);
+    assert.equal(totals(complete).known_operating_result_cents, 47000);
+    assert.equal(totals(complete).total_sales_cents, 60000);
+    assert.deepEqual(complete.cash, partial.cash);
   });
   console.log('\n' + count + ' NextTrade invoice engine/drilldown tests passed. Synthetic coverage only.');
 }

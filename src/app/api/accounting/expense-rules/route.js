@@ -401,6 +401,42 @@ export async function POST(req) {
       if (!rX.ok) { return NextResponse.json({ ok: false, error: rX.error, needs_sql: rX.needs_sql === true, api_build_marker: API_BUILD_MARKER }, { status: rX.status || 400 }); }
       return NextResponse.json(Object.assign({}, rX, { message: clearWords(rX), api_build_marker: API_BUILD_MARKER }));
     }
+    if (action === 'set_split_category') {
+      const { split_id, bank_id, category, expected_category } = body.payload || {};
+      if (typeof split_id !== 'string' || !split_id || typeof bank_id !== 'string' || !bank_id
+        || typeof category !== 'string' || !category || category === 'needs_clarification'
+        || (expected_category !== null && typeof expected_category !== 'string')) {
+        return NextResponse.json({ ok: false, error: 'Pick one bank split and an active category.' }, { status: 400 });
+      }
+      const [scope, window, parent, selected] = await Promise.all([
+        privateScope(db, by), windowFloorFor(db, gate.ctx),
+        db.from('bank_transactions').select('id,account_id,date,posted_date,wave_business_id,review_status,pending,iso_currency,transfer_group_id')
+          .eq('id', bank_id).eq('wave_business_id', US_WAVE_BUSINESS_ID).maybeSingle(),
+        db.from('expense_categories').select('key,active').eq('key', category).maybeSingle(),
+      ]);
+      if (scope.error || window.error || parent.error || selected.error) {
+        return NextResponse.json({ ok: false, error: 'Could not verify the bank split or category. Try again.' }, { status: 503 });
+      }
+      const bank = parent.data;
+      if (!bank || isPrivateRow(bank, scope) || bank.review_status === 'duplicate'
+        || window.floor && (bank.posted_date || bank.date || '') < window.floor) {
+        return NextResponse.json({ ok: false, error: 'Bank split not found.' }, { status: 404 });
+      }
+      if (bank.pending || bank.transfer_group_id || String(bank.iso_currency || '').toUpperCase() !== 'USD') {
+        return NextResponse.json({ ok: false, error: 'This bank split is unavailable for category editing.' }, { status: 409 });
+      }
+      if (!selected.data || selected.data.active === false) {
+        return NextResponse.json({ ok: false, error: 'Pick an active category.' }, { status: 400 });
+      }
+      const split = db.from('bank_transaction_splits').update({ category }).eq('id', split_id).eq('bank_transaction_id', bank_id);
+      const result = await (expected_category === null ? split.is('category', null) : split.eq('category', expected_category)).select('id,category');
+      if (result.error) return NextResponse.json({ ok: false, error: result.error.message }, { status: 400 });
+      if (result.data?.length !== 1) {
+        return NextResponse.json({ ok: false, error: 'The bank split changed. Refresh the report before saving.' }, { status: 409 });
+      }
+      await audit(db, by, 'category_pick', 'bank_transaction_split', split_id, { bank_id, from: expected_category, to: category });
+      return NextResponse.json({ ok: true, category: result.data[0].category });
+    }
     if (action === 'bulk_classify') {
       var idsB = (body.payload && body.payload.ids) || [];
       var clsB = body.payload && body.payload.classification;

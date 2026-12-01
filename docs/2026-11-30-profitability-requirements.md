@@ -503,3 +503,52 @@ inbound is an allowance. Do not call it fully confirmed.
 - Pre-release: 20 order/helper cases, server-render checks for all four controls
   and panels, and existing bridge/drilldown unit checks pass. Live clicks required
   after deployment; Nextrade product-cost integration remains a separate change.
+- Released a82d6e4c, production deployment dpl_D2aXfwRen78dTV13Zxgoxp2eXv4a READY.
+  Signed-in live verification opened all four metric panels for AMERICA 1736 and
+  AMERICA 1758; formulas match their displayed amounts. Product evidence inside
+  the new 1736 net-profit panel opened Bill 14363 and Back retained that panel.
+  Elite invoice reopened correctly at $6,581.60. June report successful timestamp
+  stayed 06:35:18 ET across these local drills. Desktop screenshot checked; 390px
+  and 320px calculation panels had no horizontal overflow; viewport restored.
+- Scope remains important: these are KTC shipment/invoice drilldowns. The newly
+  clarified Nextrade product-cost/total-profit integration is specified above,
+  not implemented or certified by this presentation-only release.
+
+### December 1 follow-up: cost completeness and report selections
+
+- Total order costs must include selected Nextrade goods costs even when additional
+  Nextrade expenses are switched off. Total order profit includes Nextrade sales
+  less those costs. Internal operating result must not add those sales a second time.
+- Add accessible sales and expense selection controls in this report, not only in
+  the source-company screen. Include excluded records so choices can be reversed.
+  Each expense/category choice remains scoped to its displayed month and basis,
+  including when reviewing all months. Preserve source books and bank movement.
+- An invoice-level management exclusion removes its sales and associated order
+  costs together. It must not reallocate its physical quantity to other invoices.
+- A read-only database check found 26 June Nextrade invoices, 16 selected with
+  sales of $40,064.52, and no imported lines with quantities. Their journal export
+  is not sufficient to calculate per-product cost. Do not infer quantity from
+  sales dollars or copy KTC costs based only on a similar release number.
+- Unknown Nextrade product cost must propagate to total costs and profit, with
+  separate known KTC amounts and actionable missing-evidence detail. An unknown
+  cost is not zero. No existing invoice selections are reset by this upgrade.
+
+### Next build only: release 1003 switch
+
+- After the current release is deployed and verified, add a management-report
+  switch to exclude releases whose number starts with 1003, their revenue, and
+  their directly associated costs and expenses. Do not implement in this release.
+- For shared bills, exclude only the allocation belonging to those releases.
+  Preserve unrelated allocations, source books, and the no-double-counting rules.
+
+### Current release selection acceptance
+
+- Use explicit Include / Exclude dropdowns for sales invoices and income/expense
+  rows; categories also allow group selection with a Mixed state. Keep excluded
+  items available so the user can reverse the choice from the same report.
+- Cash-income exclusions change filtered management movement, not actual bank
+  movement or accrual sales. Refunds stay in expense selections. Transfers and
+  unverified/ambiguous allocations cannot be forced into income or counted twice.
+- Sales and expense editors share the latest saved monthly revision. Alternate
+  edits without automatic report reloads or overwriting an earlier choice.
+- The release 1003 switch above is explicitly deferred, not part of this release.
