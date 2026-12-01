@@ -201,7 +201,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert(await item('nt-a').isChecked() && !await item('nt-b').isChecked(), 'Nextrade choices persist');
   await withoutFetch('Expense totals open the shared editable details', async () => {
     await metric.click();
-    assert.equal(await review.getByLabel('Expense company').inputValue(), 'KTC');
+    await page.waitForFunction(() => document.querySelector('[aria-label="Expense company"]')?.value === 'KTC');
     assert.equal(await page.getByRole('region', { name: 'Selected total breakdown', exact: true }).count(), 0);
     await review.getByLabel('Expense treatment').selectOption('excluded');
     await openGroups();
@@ -210,7 +210,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
     assert.match(await copy.locator('..').innerText(), /NextTrade.*Rent vendor.*\$50\.00 counted/i);
     assert.equal(await item('ktc-copy').count(), 0);
     await page.getByRole('button', { name: 'NextTrade expenses breakdown', exact: true }).click();
-    assert.equal(await review.getByLabel('Expense company').inputValue(), 'NextTrade');
+    await page.waitForFunction(() => document.querySelector('[aria-label="Expense company"]')?.value === 'NextTrade');
     assert.equal(await review.getByLabel('Selection month').inputValue(), '');
     await openGroups();
     assert(await item('nt-a').isEnabled());
