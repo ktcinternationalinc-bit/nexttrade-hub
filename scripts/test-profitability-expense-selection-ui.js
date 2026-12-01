@@ -121,7 +121,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert(await item('expense-b').isChecked());
   await save(item('expense-a'));
   assert.equal(await metric.innerText(), beforeTotal, 'Totals remain unchanged until explicit Refresh');
-  await refreshReport();
+  await refreshReport('Recalculate report totals');
   assert.notEqual(await metric.innerText(), beforeTotal);
   await chooseMonth('2026-11');
   assert(!await item('expense-a').isChecked() && await item('expense-b').isChecked(), 'Saved choices survive report refresh');
@@ -205,8 +205,9 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
     assert.equal(await page.getByRole('region', { name: 'Selected total breakdown', exact: true }).count(), 0);
     await review.getByLabel('Expense treatment').selectOption('excluded');
     await openGroups();
-    assert(await review.getByText('KTC copy of a NextTrade expense', { exact: true }).isVisible());
-    assert(await review.getByText(/NextTrade · Rent · Rent vendor · .*\$50.00 counted/i).isVisible());
+    const copy = review.getByText('KTC copy of a NextTrade expense', { exact: true });
+    assert(await copy.isVisible());
+    assert.match(await copy.locator('..').innerText(), /NextTrade.*Rent vendor.*\$50\.00 counted/i);
     assert.equal(await item('ktc-copy').count(), 0);
     await page.getByRole('button', { name: 'NextTrade expenses breakdown', exact: true }).click();
     assert.equal(await review.getByLabel('Expense company').inputValue(), 'NextTrade');

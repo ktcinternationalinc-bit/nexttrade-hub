@@ -270,13 +270,13 @@ function report(options) {
     const loaded = async () => { await page.getByRole('status').filter({ hasText: 'Report loaded' }).waitFor(); };
     const waitNoReport = async () => { await page.getByRole('status').filter({ hasText: 'No report loaded' }).waitFor(); };
     let manualRefreshes = 0;
-    const startRefresh = async () => {
+    const startRefresh = async (button = 'Refresh report') => {
       manualRefreshes++;
-      await page.getByRole('button', { name: 'Refresh report', exact: true }).click();
+      await page.getByRole('button', { name: button, exact: true }).click();
     };
-    const refreshReport = async () => {
+    const refreshReport = async (button) => {
       const refreshed = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
-      await startRefresh();
+      await startRefresh(button);
       await refreshed;
       await loaded();
       assert.equal(requests.length, manualRefreshes, 'Every report request needs an explicit Refresh click');
@@ -298,11 +298,19 @@ function report(options) {
       await withoutFetch('Mount', async () => { await page.reload(); await waitNoReport(); });
       await refreshReport();
     };
+    const testExpenseControls = () => require('./test-profitability-expense-selection-ui')({ page, report, row, compile, refreshReport, reloadReport,
+      withoutFetch, requests, output, setFixture: value => { drillFixture = value; } });
     await page.clock.install();
     await page.goto('http://127.0.0.1:' + port);
     await page.getByRole('status').filter({ hasText: 'No report loaded' }).waitFor();
     assert.equal(requests.length, 0, 'Mount must not fetch before Refresh');
     await refreshReport();
+    if (process.argv.includes('--expense-controls')) {
+      await testExpenseControls();
+      assert.deepEqual(errors, []);
+      assert.equal(requests.length, manualRefreshes);
+      return;
+    }
     if (eliteReport) {
       await page.getByLabel('Period', { exact: true }).selectOption('custom');
       await page.getByLabel('From', { exact: true }).fill('2026-06-01');
@@ -727,8 +735,7 @@ function report(options) {
       assert.deepEqual(categoryRequests.at(-1).payload, { split_id: splitId, bank_id: bankId, category, expected_category: expected });
     }
     console.log('PASS browser regressions: in-flight invalidation, partial profits, linked bills, category stale/conflict/unconfirmed saves and duplicate-submit guard');
-    await require('./test-profitability-expense-selection-ui')({ page, report, row, compile, refreshReport, reloadReport,
-      withoutFetch, requests, output, setFixture: value => { drillFixture = value; } });
+    await testExpenseControls();
     assert.deepEqual(errors, []);
     assert.equal(requests.length, manualRefreshes, 'Only explicit Refresh clicks issue report requests');
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, screenshots: fs.readdirSync(output).filter(name => name.endsWith('.png')), requests: requests.length, tests: ['AccountingTab bill target, labels, Back restoration and existing origin compatibility', 'desktop/mobile 1440/390/320 layout', 'no page overflow or overlapping totals', 'authenticated POST', 'per-view inclusion preferences', 'NextTrade sales independent of expense toggle', 'grouping does not refetch', 'CSV download and injection escaping', '503 stale preservation', '401 erases report and disables export', 'read-only BillPeek fallback and Escape', 'bill workflow callback receives exact target without modal', 'bill callback requires existing bill permissions', 'wire refunds', 'engine category rows substitute bank parents', 'valid/invalid split explanations', 'cash CSV explicitly separates explanation rows', 'expense-change manual reload', 'in-flight invalidation survives older response', 'inactive cleanup and resume', 'no automatic polling or focus refresh', '300 internal coverage keys suppressed', 'eight elimination toggle combinations', 'known partial monthly/full-period product and shipping profits', 'cost bill links independent of invoice permissions', 'category duplicate-submit and in-flight dismissal guards', 'category expected bill category and no-rule-learning payloads', 'category stale/conflict/unconfirmed saves require refresh', 'no browser page errors'] }, null, 2));
