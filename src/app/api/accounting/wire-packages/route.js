@@ -171,6 +171,11 @@ export async function POST(req) {
     if (action === 'open_bills') {
       var kindO = String(body.payee_kind || ''); var payeeO = normRef(body.payee_name);
       if (!payeeO && kindO !== 'vendor') { return fail('Pick who the wire goes to.'); }
+      if (kindO !== 'vendor') {
+        var partyO = (await loadPayParties(db)).find(function (p) { return normRef(p.name) === payeeO; });
+        if (!partyO) { return fail('Pick a paid-through company.'); }
+        kindO = partyO.kind === 'affiliate' ? 'affiliate' : 'service_provider';
+      }
       var bAll = await pageAll(function () { return db.from('vendor_bills').select('*').eq('record_status', 'active'); });
       if (bAll.error) { return dbErr(bAll.error); }
       // v55.83-RI (Max, Nov 9 10:37: "how to even choose a freaking bill. make it simple") —
@@ -196,6 +201,7 @@ export async function POST(req) {
       // NextTrade a Nextrade bill is offered without validation. Looked up here; a failed lookup = NOT exempt (fail closed, said below).
       // On a wire to RTM or a vendor, Nextrade bills are not offered at all (saving one is refused anyway).
       var nbO = await nextradeBillIds(db, ids);
+      if (!nbO.ok && kindO !== 'affiliate') { return fail('Could not check which bills are Nextrade bills. Try again in a moment.', 503); }
       var rowsO = mine.map(function (b) {
         var open = r2((Number(b.total_amount) || 0) - (paidBy[b.id] || 0) - (resv[b.id] || 0) - (credBy[b.id] || 0)); // v55.83-YD: − vendor credits applied
         return { id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, release_number: b.release_number || null, bill_date: b.bill_date, due_date: b.due_date,

@@ -399,6 +399,9 @@ export async function POST(req) {
     if (action === 'list') {
       var L = await loadBills(db); var enrichWarn = []; // v55.83-WT
       var rows = decorate(L.bills, L.pays, L.credits);
+      var nextradeLinks = await markNextradeBills(db, rows);
+      rows.forEach(function (b) { b.bank_payment_eligible = nextradeLinks.ok && !b.nextrade_bill; });
+      if (!nextradeLinks.ok) { enrichWarn.push('Bank payment selection is unavailable while Nextrade bill links cannot be checked.'); }
       // v55.83-ZD — the super admin sees WHY each payroll bill is payroll; the screen puts them all in one "Payroll" group
       if (payZD.isSuper === true) { rows.forEach(function (b) { var why = payZD.pay.ids[b.id]; if (why && why.length) { b.payroll_reasons = why; } }); }
       var totals = { open: 0, overdue: 0, open_count: 0, payroll_note: payrollBillsNote(payZD) }; // ZD — fixed words for every non-super-admin
@@ -424,10 +427,6 @@ export async function POST(req) {
           var wpR = await db.from('wire_packages').select('*').in('id', wpIds);
           var allWL = await db.from('wire_package_lines').select('*').in('package_id', wpIds);
           var billById = {}; rows.forEach(function (b) { billById[b.id] = b; });
-          // v55.83-XX — bills on a NextTrade wire carry the server's Nextrade-bill mark, so the wire's fingerprint (and READY) matches Wires
-          var ntPkB = {}; ((wpR && wpR.data) || []).forEach(function (p) { if (p.payee_kind === 'affiliate') { ntPkB[p.id] = true; } });
-          var ntBillsB = []; ((allWL && allWL.data) || []).forEach(function (l) { var bx = billById[l.bill_id]; if (ntPkB[l.package_id] && bx && ntBillsB.indexOf(bx) < 0) { ntBillsB.push(bx); } });
-          if (ntBillsB.length) { await markNextradeBills(db, ntBillsB); }
           var wsBy = billWireStates((wpR && wpR.data) || [], (allWL && allWL.data) || [], billById);
           rows.forEach(function (b) { var ws = wsBy[b.id]; if (ws) { b.wire_state = ws; b.wire_state_words = wireStateWords(ws, b.open); } });
         }
@@ -1563,6 +1562,10 @@ export async function POST(req) {
         return { id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, bill_date: b.bill_date,
           due_date: b.due_date, category: b.category, total_amount: r2(b.total_amount), paid: b.paid, open: b.open, paid_via: b.paid_via };
       });
+      // This picker submits record_payment. Nextrade bills use the wire and company-funds workflows.
+      var legacyLinks = await nextradeBillIds(db, rowsR.map(function (b) { return b.id; }));
+      if (!legacyLinks.ok) { return NextResponse.json({ error: 'Could not check which bills are Nextrade bills.' }, { status: 503 }); }
+      rowsR = rowsR.filter(function (b) { return !legacyLinks.ids[String(b.id)]; });
       return NextResponse.json({ ok: true, bills: rowsR });
     }
     // ── v55.83-QF (Max 12:14): ⏳ ADVANCE — money sent before the bills
@@ -1834,6 +1837,9 @@ export async function POST(req) {
         }
       } catch (eAp2) { apBm = 0; }
       var toksBm = String((txBm.data.merchant_name || '') + ' ' + (txBm.data.name || '')).toLowerCase().split(/[^a-z0-9&]+/).filter(function (t0) { return t0.length >= 3; });
+      var matchLinks = await nextradeBillIds(db, openBm.map(function (b) { return b.id; }));
+      if (!matchLinks.ok) { return NextResponse.json({ error: 'Could not check which bills are Nextrade bills.' }, { status: 503 }); }
+      openBm = openBm.filter(function (b) { return !matchLinks.ids[String(b.id)]; });
       var scoredBm = openBm.map(function (b1) {
         var sc = 0;
         if (Math.abs(b1.open - amtBm) <= 0.01) { sc += 100; }

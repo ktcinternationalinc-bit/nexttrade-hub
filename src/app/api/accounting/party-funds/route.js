@@ -64,11 +64,10 @@ async function nextradeOnlyBlock(db, partyRow, billIds) {
   if (!hits.length) { return null; }
   return fail((hits.length === 1 ? 'A bill you ticked is a Nextrade bill' : hits.length + ' bills you ticked are Nextrade bills') + ' — paid only through NextTrade (a wire to NextTrade Industries or the NextTrade starting balance), never through ' + ((partyRow && partyRow.name) || 'another company') + '. Untick ' + (hits.length === 1 ? 'it' : 'them') + '. Nothing was recorded.', 409);
 }
-// the same rule for the read-only pick lists: a company that is not NextTrade does not list Nextrade bills (lookup failed → listed; the write refuses)
 async function dropNextradeBills(db, partyRow, bills) {
   if ((partyRow && partyRow.kind === 'affiliate') || !(bills || []).length) { return bills; }
   var nb = await nextradeBillIds(db, bills.map(function (b) { return b.id; }));
-  if (!nb.ok) { return bills; }
+  if (!nb.ok) { throw new Error(nb.error || 'Nextrade bill lookup failed'); }
   return bills.filter(function (b) { return nb.ids[String(b.id)] !== true; });
 }
 function isDate(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s); }
@@ -160,7 +159,7 @@ export async function POST(req) {
         }
         var ocOut = ocb.map(function (b) { return { id: b.id, vendor: b.vendor_name || '', bill_number: b.bill_number || '', bill_date: b.bill_date || null, total: r2(b.total_amount), open: r2((Number(b.total_amount) || 0) - (ocPaid[b.id] || 0) - (ocWire[b.id] || 0)), via: b.paid_via || null }; })
           .filter(function (b) { return b.open > 0.005; }).sort(function (a, b) { return String(a.bill_date || '') < String(b.bill_date || '') ? -1 : 1; });
-        ocOut = await dropNextradeBills(db, obParty, ocOut); // v55.83-XX
+        try { ocOut = await dropNextradeBills(db, obParty, ocOut); } catch (e) { return readFail('Nextrade bill links', e); }
         return NextResponse.json({ ok: true, bills: ocOut.slice(0, 500) });
       }
       var obRid = typeof body.request_id === 'string' && body.request_id.trim().length >= 8 ? body.request_id.trim().substring(0, 80) : null;
@@ -216,7 +215,7 @@ export async function POST(req) {
       var pcCur = String(pcT.data.iso_currency || 'USD').toUpperCase();
       var vbq; try { vbq = await fetchAllRows(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, total_amount, paid_via, record_status, currency').eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('record_status', 'active').order('id', { ascending: true }); }); } catch (eVb) { return readFail('the bills', eVb); }
       var vbs = vbq.filter(function (b) { return !b.paid_via || String(b.paid_via).toLowerCase() === pcParty.name.toLowerCase(); });
-      vbs = await dropNextradeBills(db, pcParty, vbs); // v55.83-XX — a Nextrade bill is never listed for RTM
+      try { vbs = await dropNextradeBills(db, pcParty, vbs); } catch (e) { return readFail('Nextrade bill links', e); }
       var vIds = vbs.map(function (b) { return b.id; }); var paidB = {}; var onWire = {};
       for (var vi = 0; vi < vIds.length; vi += 200) {
         var ppq = await db.from('vendor_bill_payments').select('bill_id, amount, voided').in('bill_id', vIds.slice(vi, vi + 200));

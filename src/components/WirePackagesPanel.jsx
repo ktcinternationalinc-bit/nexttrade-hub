@@ -787,7 +787,7 @@ export default function WirePackagesPanel(props) {
         {ed.fillMsg && <div className="mt-2 rounded-lg px-3 py-2 text-[12px] font-bold" style={ed.fillMsg.bad ? { background: '#fef2f2', color: '#991b1b', border: '1px solid #fca5a5' } : { background: '#ecfdf5', color: '#065f46', border: '1px solid #6ee7b7' }}>{(ed.fillMsg.bad ? '⚠ ' : '✓ ') + ed.fillMsg.text}</div>}
       </div>}
       {ed.kind && <div className="rounded-lg px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#fffbeb', border: '1px solid #fcd34d', color: '#78350f' }}>
-        {'Only VALIDATED bills are listed here — a bill has to be validated (Inbound / Outbound, 3 checks, how you verified it) before it can be wired.' + (ed.kind === 'affiliate' ? ' Nextrade bills (made from Nextrade expense lines) are the exception on a wire to NextTrade: no validation needed.' : '')}
+        {'Only VALIDATED bills are listed here — a bill has to be validated (Inbound / Outbound, 3 checks, how you verified it) before it can be wired.' + (ed.kind === 'affiliate' ? ' Bills generated from Nextrade expenses validate automatically.' : '')}
         {ed.nextradeErr ? <div className="mt-1" style={{ color: '#991b1b' }}>{'⚠ ' + ed.nextradeErr}</div> : null}
         {(ed.waiting || []).length > 0 && <span>{' '}<button onClick={function () { setEd(Object.assign({}, ed, { showWaiting: !ed.showWaiting })); }} className="underline font-extrabold" style={{ color: '#1d4ed8' }}>
           {(ed.showWaiting ? '▾ hide ' : '▸ ') + ed.waiting.length + ' open bill(s) waiting for validation'}</button></span>}
