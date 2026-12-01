@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 require('sucrase/register');
-const { orderCostGroups, costEvidence, costStatus } = require('../src/lib/profitability-order-costs');
+const { orderCostGroups, orderMetricDetail, costEvidence, costStatus } = require('../src/lib/profitability-order-costs');
 const { buildProfitabilityCashFlow } = require('../src/lib/profitability-cash-flow');
 
 let passed = 0, failed = 0;
@@ -36,6 +36,95 @@ const cost = (r, category = 'base_cost') => r.profitability.rows.find(row => row
 const sum = (rows, field) => rows.reduce((total, row) => total + (row[field] ?? 0), 0);
 
 async function main() {
+  await test('metric details reconcile cents and group shipment expenses across lines without mutation', () => {
+    const [order] = orderCostGroups(report([cell(), cell({ line_id: 'line-2' })]).profitability.rows);
+    const before = structuredClone(order);
+    const expected = { gross: 2000000, expenses: 50000, transport: -100000, net: 1850000 };
+    for (const metric of Object.keys(expected)) {
+      const detail = orderMetricDetail(order, metric);
+      assert.equal(detail.value, expected[metric]);
+      assert.equal(detail.components.reduce((n, part) => n + part.sign * part.value, 0), detail.value);
+      assert(detail.rows.every(row => order.costRows.includes(row)));
+      assert(detail.revenueRows.every(row => order.rows.includes(row) && ['goods_revenue', 'transport_revenue'].includes(row.category)));
+    }
+    const expenses = orderMetricDetail(order, 'expenses');
+    assert.equal(expenses.components.length, 4);
+    assert(expenses.components.every(part => part.sign === 1));
+    assert.deepEqual(expenses.revenueRows, []);
+    assert.equal(expenses.components.find(part => part.label === 'Commission').value, 20000);
+    assert.deepEqual(order, before);
+    assert.equal(orderMetricDetail(order, 'unsupported'), null);
+  });
+  await test('metric details count CNF transport once, including a mixed CNF and separate-transport order', () => {
+    const cnf = cell({ cnf_shipping_included: true, cnf_shipping_cost: 2000, goods_profit: 7750, transport_profit: 1500 });
+    for (const cells of [[cnf], [cnf, cell({ line_id: 'separate-line' })]]) {
+      const [order] = orderCostGroups(report(cells).profitability.rows);
+      const gross = orderMetricDetail(order, 'gross');
+      const expenses = orderMetricDetail(order, 'expenses');
+      const transport = orderMetricDetail(order, 'transport');
+      const net = orderMetricDetail(order, 'net');
+      for (const detail of [gross, expenses, transport, net]) {
+        assert.equal(detail.components.reduce((n, part) => n + part.sign * part.value, 0), detail.value);
+      }
+      assert.equal(gross.value - expenses.value + transport.value, net.value);
+      assert.equal(gross.components[2].value, 200000);
+      assert(transport.rows.every(row => !row.included_shipping_cost));
+      assert(gross.rows.filter(row => row.category !== 'base_cost').every(row => row.included_shipping_cost));
+      const partition = [...gross.rows, ...expenses.rows, ...transport.rows];
+      assert.equal(new Set(partition).size, order.costRows.length);
+      assert.equal(partition.length, order.costRows.length);
+      assert.equal(net.rows.length, order.costRows.length);
+      if (cells.length === 1) assert.equal(transport.components[1].value, 0);
+    }
+  });
+  await test('metric details preserve unknown costs, revenue and profit evidence as null', () => {
+    for (const [extra, metric, componentIndex] of [
+      [{ base_cost: null, goods_profit: null, profit: null }, 'gross', 1],
+      [{ trucking_cost: null, transport_profit: null, profit: null }, 'transport', 1],
+      [{ transport_revenue: null, transport_profit: null, profit: null }, 'transport', 0],
+    ]) {
+      const [order] = orderCostGroups(report([cell(extra)]).profitability.rows);
+      const detail = orderMetricDetail(order, metric);
+      assert.equal(detail.value, null);
+      assert.equal(detail.components[componentIndex].value, null);
+      assert.equal(orderMetricDetail(order, 'net').value, null);
+    }
+    const [partial] = orderCostGroups(report([cell(), cell({ line_id: 'partial', commission: null, goods_profit: null, profit: null })]).profitability.rows);
+    const expenses = orderMetricDetail(partial, 'expenses');
+    assert.equal(expenses.value, null);
+    assert.equal(expenses.components.find(part => part.label === 'Commission').value, null);
+    assert.equal(expenses.components.find(part => part.label === 'Brokerage').value, 5000);
+    const [unknown] = orderCostGroups(report([cell({ goods_profit: null, profit: null })]).profitability.rows);
+    assert.equal(orderMetricDetail(unknown, 'net').value, null);
+    const [hidden] = orderCostGroups(report([cell()], { can_see_margin: false }).profitability.rows);
+    for (const metric of ['gross', 'expenses', 'transport', 'net']) {
+      const detail = orderMetricDetail(hidden, metric);
+      assert.equal(detail.value, null);
+      assert.deepEqual(detail.rows, []);
+    }
+    assert.equal(orderMetricDetail(hidden, 'transport').components[1].value, null);
+  });
+  await test('metric details isolate invoices, releases and currencies and exclude unauthorized rows', () => {
+    const rows = report([cell(), cell({ invoice_id: 'order-2', line_id: 'line-2' }),
+      cell({ release: null, line_id: 'line-3' })]).profitability.rows;
+    const extra = rows.map(row => ({ ...row, currency: 'CAD' }));
+    const excluded = rows.map(row => ({ ...row, included: false }));
+    const restricted = rows.map(row => ({ ...row, status: 'restricted' }));
+    const groups = orderCostGroups([...rows, ...extra, ...excluded, ...restricted]);
+    assert.equal(groups.length, 6);
+    for (const order of groups) {
+      for (const metric of ['gross', 'expenses', 'transport', 'net']) {
+        const detail = orderMetricDetail(order, metric);
+        for (const row of [...detail.rows, ...detail.revenueRows]) {
+          assert(order.rows.includes(row));
+          assert.equal(row.included, true);
+          assert.notEqual(row.status, 'restricted');
+          assert.equal(JSON.stringify([row.invoice_id || row.sourceId, row.release || '', row.currency]), order.key);
+        }
+      }
+      assert.equal(orderMetricDetail(order, 'net').value, 925000);
+    }
+  });
   await test('all cost components and order profit reconcile without mutating source rows', () => {
     const r = report([cell({ customer: 'Eastern Materials' })]);
     const before = structuredClone(r.profitability.rows);

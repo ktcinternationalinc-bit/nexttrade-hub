@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
-import { FileText } from 'lucide-react';
-import { orderCostGroups, costStatus } from '../lib/profitability-order-costs';
+import { FileText, X } from 'lucide-react';
+import { orderCostGroups, orderMetricDetail, costStatus } from '../lib/profitability-order-costs';
 import { sourceLabel } from '../lib/profitability-cash-drilldown';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
@@ -75,6 +75,7 @@ export function UnreviewedBillCosts({ rows, format, onOpen, canInvoice, canBill 
 }
 
 export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoice, canBill, selectedRows, selectedLabel }) {
+  const [selectedMetric, setSelectedMetric] = useState(null);
   const orders = orderCostGroups(rows);
   const selectedKeys = selectedRows ? new Set(selectedRows.filter(row => row.sourceType === 'invoice_line').map(row => JSON.stringify([row.invoice_id || row.sourceId, row.release || '', row.currency]))) : null;
   return <div aria-label="Order cost breakdown">
@@ -92,6 +93,10 @@ export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoi
       const separatelyDeducted = shippingCosts.filter(row => !row.included_shipping_cost);
       const separateTransportCost = separatelyDeducted.every(row => numeric(row.cents)) ? separatelyDeducted.reduce((sum, row) => sum + row.cents, 0) : null;
       const selectedAmount = selectedRows?.filter(row => JSON.stringify([row.invoice_id || row.sourceId, row.release || '', row.currency]) === order.key).reduce((sum, row) => sum + (row.contribution_cents || 0), 0);
+      const detail = selectedMetric?.key === order.key ? orderMetricDetail(order, selectedMetric.metric) : null;
+      const metricButton = (metric, label, value) => <button type="button" className={styles.metricButton}
+        aria-label={`${order.ref} ${label} breakdown`} aria-expanded={selectedMetric?.key === order.key && selectedMetric.metric === metric}
+        onClick={() => setSelectedMetric(previous => previous?.key === order.key && previous.metric === metric ? null : { key: order.key, metric })}>{money(value)}</button>;
       return <section key={order.key} className={styles.shipment} aria-label={`${order.ref || 'Invoice'} shipment profitability`}>
         <header className={styles.header}>
           <div><h3>{order.customer}</h3><div className={styles.meta}>Release {order.release || 'not supplied'} / {order.rows[0]?.date}</div></div>
@@ -99,11 +104,28 @@ export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoi
         </header>
         {selectedLabel && <div className={styles.componentRow}><span>{selectedLabel}</span><strong>{money(selectedAmount)}</strong></div>}
         <dl className={styles.shipmentMetrics}>
-          <div><dt>Gross product P&amp;L</dt><dd>{money(order.grossProductCents)}</dd><small>Goods less supplier cost and included CNF transport</small></div>
-          <div><dt>Shipment expenses</dt><dd>{money(order.shipmentExpenseCents)}</dd><small>Commission, inbound, bond and brokerage</small></div>
-          <div><dt>Transport P&amp;L</dt><dd>{money(order.transportProfitCents)}</dd><small>Shipping charged less separately deducted transport costs</small></div>
-          <div><dt>Net shipment P&amp;L</dt><dd>{money(order.profitCents)}</dd><small>Gross product P&amp;L - shipment expenses + transport P&amp;L</small></div>
+          <div><dt>Gross product P&amp;L</dt><dd>{metricButton('gross', 'Gross product P&L', order.grossProductCents)}</dd><small>Goods less supplier cost and included CNF transport</small></div>
+          <div><dt>Shipment expenses</dt><dd>{metricButton('expenses', 'Shipment expenses', order.shipmentExpenseCents)}</dd><small>Commission, inbound, bond and brokerage</small></div>
+          <div><dt>Transport P&amp;L</dt><dd>{metricButton('transport', 'Transport P&L', order.transportProfitCents)}</dd><small>Shipping charged less separately deducted transport costs</small></div>
+          <div><dt>Net shipment P&amp;L</dt><dd>{metricButton('net', 'Net shipment P&L', order.profitCents)}</dd><small>Gross product P&amp;L - shipment expenses + transport P&amp;L</small></div>
         </dl>
+        {detail && <section className={styles.orderSummary} aria-label={`${order.ref} ${detail.label} calculation`}>
+          <header className={styles.header}><h3>{detail.label} / {order.ref} / {order.customer}</h3>
+            <button type="button" className={styles.iconButton} aria-label={`Close ${order.ref} calculation`} title="Close calculation" onClick={() => setSelectedMetric(null)}><X size={16} /></button></header>
+          {detail.components.map((component, index) => <div className={styles.componentRow} key={`${component.label}-${index}`}>
+            <span>{component.sign < 0 ? '- ' : index ? '+ ' : ''}{component.label}</span><strong>{money(component.value)}</strong>
+          </div>)}
+          <div className={styles.componentRow}><strong>= {detail.label}</strong><strong>{money(detail.value)}</strong></div>
+          {!numeric(detail.value) && <p className={styles.notice}>This result is not available while required costs or profit evidence remain unknown. Missing amounts are not zero.</p>}
+          {!!detail.revenueRows.length && <Expand title="Customer invoice lines">
+            {detail.revenueRows.map(row => <div key={row.id} className={styles.componentRow}><span>{row.description || row.product || sourceLabel(row.category)}<small>{sourceLabel(row.category)} / {row.ref}</small></span><strong>{money(row.cents)}</strong></div>)}
+          </Expand>}
+          {detail.rows.map(row => <Expand key={row.id} title={<>{sourceLabel(row.category)} / {row.description || row.product || 'Product line'}<span>{money(row.cents)} / {costStatus(row)}</span></>}>
+            <CostCalculation row={row} format={format} onOpen={onOpen} canBill={canBill} />
+          </Expand>)}
+          {selectedMetric.metric === 'transport' && order.includedTransportCents > 0 && <p className={styles.notice}>{money(order.includedTransportCents)} of CNF transport is already deducted in gross product P&amp;L. It is not deducted here again.</p>}
+          <p className={styles.meta}>These amounts are already in the shipment totals, not additional deductions. Company operating expenses remain separate.</p>
+        </section>}
         <p className={styles.meta}>Shipment costs only; company operating expenses remain separate. Costs may include estimates.</p>
         <Expand title={`${order.ref || 'Invoice'} / Cost breakdown and supporting bills`}>
         <div className={styles.orderSummary}>

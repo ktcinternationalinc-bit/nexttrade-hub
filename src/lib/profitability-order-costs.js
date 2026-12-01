@@ -39,6 +39,43 @@ export function orderCostGroups(rows) {
   });
 }
 
+export function orderMetricDetail(order, metric) {
+  const costs = list(order.costRows);
+  const goods = list(order.rows).filter(row => row.category === 'goods_revenue');
+  const shipping = list(order.rows).filter(row => row.category === 'transport_revenue');
+  const transport = costs.filter(row => ['trucking_cost', 'freight_cost', 'shipping_other', 'shipping_combined_share'].includes(row.category));
+  const includedTransport = transport.filter(row => row.included_shipping_cost);
+  const separateTransport = transport.filter(row => !row.included_shipping_cost);
+  const component = (label, value, sign = 1) => ({ label, value: number(value) ? value : null, sign });
+  if (metric === 'gross') return {
+    label: 'Gross product P&L', value: order.grossProductCents,
+    components: [component('Goods sales', order.goodsCents), component('Supplier cost', order.supplierCents, -1),
+      component('Included CNF transport', order.includedTransportCents, -1)],
+    rows: costs.filter(row => row.category === 'base_cost' || includedTransport.includes(row)), revenueRows: goods,
+  };
+  if (metric === 'expenses') {
+    const rows = costs.filter(row => row.category !== 'base_cost' && !transport.includes(row));
+    const categories = [...new Set(rows.map(row => row.category))];
+    const labels = { commission: 'Commission', inbound_allowance: 'Inbound allowance', brokerage: 'Brokerage', bonded: 'Bonded warehouse' };
+    return { label: 'Shipment expenses', value: order.shipmentExpenseCents,
+      components: categories.map(category => component(labels[category] || String(category).replace(/_/g, ' '),
+        completeSum(rows.filter(row => row.category === category), 'cents'))), rows, revenueRows: [] };
+  }
+  if (metric === 'transport') return {
+    label: 'Transport P&L', value: order.transportProfitCents,
+    components: [component('Shipping charged to customer', order.shippingCents),
+      component('Separately deducted transport', costs.length ? completeSum(separateTransport, 'cents') : null, -1)],
+    rows: separateTransport, revenueRows: shipping,
+  };
+  if (metric === 'net') return {
+    label: 'Net shipment P&L', value: order.profitCents,
+    components: [component('Goods sales', order.goodsCents), component('Shipping charged to customer', order.shippingCents),
+      component('Total order costs', order.costCents, -1)],
+    rows: costs, revenueRows: [...goods, ...shipping],
+  };
+  return null;
+}
+
 // Evidence explains existing allocated amounts. It never recalculates the report total.
 export function costEvidence(cell, category, reviews = new Map(), floor = null) {
   const product = ['base_cost', 'commission'].includes(category);

@@ -426,6 +426,20 @@ inbound is an allowance. Do not call it fully confirmed.
   changed accessKey; fix must canonicalize ordering but still clear financial data
   on real permission, user or role changes. Other bill returns and switching
   cash/profit views retained the successful report timestamp without recalculation.
+- Fix 92c1dd4b deployed READY at dpl_7xcwKeXPhq8t7U2uPKXsyDBJxMFr on the
+  production hostname. Seven permission-key regressions passed, plus rerun
+  engine 48, order 16, RTM/selection 20, route 35, imported-invoice 11, origin 12,
+  backend 18 and drilldown/bridge unit checks. After reload, live June totals and
+  AMERICA 1736 -> Bill 14618 -> Back retained the report and expanded cost evidence.
+  Rechecked after more than two minutes: Last successful remained 06:26:16 ET,
+  totals and shipment drilldown remained loaded, with no manual recalculation.
+- Post-deploy live expense drill: RTM provisional fees contribute $62,552.64 once.
+  Professional fees total $72,802.64 also contains two separately categorized
+  bank expenses ($10,000 and $250); their classification was not certified or edited.
+  Skeen 5132 appears under Not counted with Added to operating expenses here: $0.00
+  and Possible order cost overlap; not added to expenses until allocation is verified.
+  Do not relabel this pending evidence as confirmed matching. Original wire rows,
+  allocation explanations and supplier bills must never become three deductions.
 - Financial completeness is NOT certified: account coverage remains unverified,
   pending bills make the full operating result unknown, and November still has
   unresolved shipping/unit inputs. These are not zero amounts.
@@ -434,8 +448,17 @@ inbound is an allowance. Do not call it fully confirmed.
 
 - Add a distinct Nextrade order profit metric and include it in Total order profit.
   Below the combined total, show a smaller Included Nextrade profit figure.
+- Latest clarification: the EXISTING product-cost setup is the reference for
+  Nextrade P&L, not a separate new cost-entry system or ad hoc invoice/bill match.
+  Map each imported product to that established product identity, then resolve
+  its rate using the existing applicable cost rules, date, location and unit.
+  Relevant existing surfaces: ProfitabilityTab.jsx product Set-up and supplier
+  description links; PnLTab.jsx dated Product costs. Do not silently interchange
+  their precedence: disclose the selected source and reuse the established resolver.
 - Nextrade order profit = selected Nextrade invoice sales minus ONLY the product
-  cost allocated to those sales, usually the associated NexPac bill product lines.
+  cost allocated to those sales through that setup, with NexPac product bills as
+  underlying evidence where configured. Show quantity x applicable rate, unit,
+  source/effective date, estimate/review state and a link to the existing cost setup.
   Do not use all monthly Nextrade expenses as that product cost. Freight, trucking,
   commissions and general overhead remain separately classified; do not silently
   absorb non-product lines of a supplier bill into product cost.
@@ -452,11 +475,31 @@ inbound is an allowance. Do not call it fully confirmed.
   expense treatment must be recalculated from included allocations, not stale flags.
   Product cost is required even when the general Include NextTrade expenses switch
   is off. That switch controls additional expenses, not whether margin has costs.
-- Missing/ambiguous product links show Cost needs linking and unknown profit,
+- Missing/ambiguous product mappings or costs show Cost needs linking and unknown profit,
   never sales-as-profit or a fabricated zero cost. Display known subtotal separately.
-  Current sales-only import does not prove such links; implementing this metric
-  requires the association/allocation workflow before publishing reliable totals.
+  Current sales-only import does not prove those mappings; implementing this metric
+  requires reusing the product-cost setup and retaining allocation evidence before
+  publishing reliable totals. An estimated product rate alone is not evidence
+  that an entire supplier bill was consumed; expense suppression must remain tied
+  to the identified portion so unrelated costs are not removed.
 - Acceptance: one invoice/one bill, multiple invoices sharing a bill, partial bill
   allocation, sale/bill in different months, excluded invoice, included KTC/NT
   overlap, missing cost, and cash view (payment counted once, independently of
   profitability reclassification). No source-company book entries are rewritten.
+
+### Invoice-level P&L drilldowns (December 1)
+
+- Every shipment's Gross product P&L, Shipment expenses, Transport P&L and Net
+  shipment P&L amount opens its own calculation beneath the summary. Scope is the
+  exact invoice, release and currency, not all bills sharing a customer or month.
+- Gross shows goods less supplier cost and included CNF transport; expenses shows
+  commission, inbound, bond and brokerage; transport shows billed shipping less
+  transport not already deducted as CNF; net shows goods plus billed shipping less
+  total order costs. Each expands only its relevant cost evidence and bill links.
+- Customer invoice descriptions remain available. Purchase-average allocations
+  remain estimated even when source bills are validated. Missing costs do not
+  become zero. No new calculation fetch, accounting mutation or duplicate expense
+  is triggered by opening/closing a drilldown.
+- Pre-release: 20 order/helper cases, server-render checks for all four controls
+  and panels, and existing bridge/drilldown unit checks pass. Live clicks required
+  after deployment; Nextrade product-cost integration remains a separate change.
