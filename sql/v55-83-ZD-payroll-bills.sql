@@ -11,12 +11,26 @@ CREATE OR REPLACE FUNCTION hub_private.link_is_payroll(p_company text, p_categor
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT coalesce(p_status, '') = 'active' AND EXISTS (SELECT 1 FROM public.company_categories cc WHERE cc.company_id = p_company AND cc.key = p_category AND cc.is_payroll IS TRUE);
 $$;
+CREATE OR REPLACE FUNCTION hub_private.bill_split_is_payroll(p_bill uuid) RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY INVOKER SET search_path = '' AS $$
+BEGIN
+  IF pg_catalog.to_regclass('public.nextrade_bill_category_splits') IS NULL THEN RETURN false; END IF;
+  RETURN EXISTS (
+    SELECT 1 FROM public.company_bill_links l
+      JOIN public.nextrade_bill_category_splits s ON s.transaction_id = l.source_bank_transaction_id AND s.bill_id = l.bill_id
+      CROSS JOIN LATERAL jsonb_array_elements(s.allocations) AS a(part)
+      JOIN public.company_categories c ON c.company_id = l.company_id AND c.key = a.part->>'category'
+    WHERE l.bill_id = p_bill AND l.status = 'active' AND l.company_id = 'NEXTRADE_BOOKS' AND c.is_payroll IS TRUE
+  );
+END;
+$$;
 CREATE OR REPLACE FUNCTION hub_private.bill_is_payroll(p_bill uuid) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT p_bill IS NOT NULL AND (
     EXISTS (SELECT 1 FROM public.vendor_bills b WHERE b.id = p_bill AND hub_private.values_are_payroll(b.vendor_name, b.category))
     OR EXISTS (SELECT 1 FROM public.vendor_bill_lines l WHERE l.bill_id = p_bill AND coalesce(l.description, '') ILIKE '%payroll%')
-    OR EXISTS (SELECT 1 FROM public.company_bill_links cl WHERE cl.bill_id = p_bill AND hub_private.link_is_payroll(cl.company_id, cl.category_key, cl.status)));
+    OR EXISTS (SELECT 1 FROM public.company_bill_links cl WHERE cl.bill_id = p_bill AND hub_private.link_is_payroll(cl.company_id, cl.category_key, cl.status))
+    OR hub_private.bill_split_is_payroll(p_bill));
 $$;
 CREATE OR REPLACE FUNCTION hub_private.package_is_payroll(p_package uuid) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
@@ -34,6 +48,7 @@ CREATE OR REPLACE FUNCTION public.hub_payroll_bills_guard_installed() RETURNS bo
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$ SELECT true; $$;
 REVOKE ALL ON ALL FUNCTIONS IN SCHEMA hub_private FROM public, anon;
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA hub_private TO authenticated, service_role;
+REVOKE EXECUTE ON FUNCTION hub_private.bill_split_is_payroll(uuid) FROM authenticated;
 REVOKE ALL ON FUNCTION public.hub_payroll_bills_guard_installed() FROM public, anon;
 GRANT EXECUTE ON FUNCTION public.hub_payroll_bills_guard_installed() TO authenticated, service_role;
 DO $$

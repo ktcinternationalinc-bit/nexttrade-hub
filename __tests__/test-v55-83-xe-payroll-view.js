@@ -89,6 +89,19 @@ function hasFullOut(j) { var s = JSON.stringify(j); var full = Math.round((SAL1 
   // v55.83-ZD (Max 25 Nov: "should only be displayed to superadmin") — the old "payroll.view" holder no longer sees payroll amounts
   check('ZD: an old payroll.view holder sees payroll lines like everyone else — no amount (super admin only now)', (rh.j.lines || []).some(function (l) { return l.id === 'P1' && l.amount_abs === null && l.payroll_restricted === true; }), rh.j.lines);
   check('super admin lines: payroll amount shown', (rs.j.lines || []).some(function (l) { return l.id === 'P2' && l.amount_abs === SAL2; }));
+  check('only super admins can select payroll in the bill split editor', rs.j.can_split_payroll === true && rh.j.can_split_payroll === false);
+
+  var mixedParts = [{ category: 'electricity', cents: 100, include_ktc: true }, { category: 'warehouse_staff', cents: Math.round(ELEC * 100) - 100, include_ktc: false }];
+  world.db.t.nextrade_bill_category_splits = [{ transaction_id: 'E1', bill_id: 'B2', allocations: mixedParts, revision: 1 }];
+  var mixedStaff = await call('tok-staff', { action: 'lines' });
+  var mixedSuper = await call('tok-super', { action: 'lines' });
+  var mixedBills = await call('tok-staff', { action: 'nextrade_bills' });
+  var mixedTotals = await call('tok-staff', { action: 'totals' });
+  var mixedLine = (mixedStaff.j.lines || []).find(function (l) { return l.id === 'E1'; });
+  check('staff cannot read the allocations or total of a mixed payroll split', mixedLine?.payroll_restricted && mixedLine.amount_abs === null && !mixedLine.category_split && !mixedLine.ktc_bill);
+  check('super admin can read both saved allocations', (mixedSuper.j.lines || []).find(function (l) { return l.id === 'E1'; })?.category_split?.length === 2);
+  check('mixed payroll is excluded from staff bill lists and NextTrade totals', mixedBills.status === 200 && !mixedBills.j.rows.some(function (r) { return r.link.bill_id === 'B2'; }) && mixedTotals.j.totals?.outTotal === 0);
+  fresh();
 
   // ── totals ──
   var ts = await call('tok-staff', { action: 'totals' });

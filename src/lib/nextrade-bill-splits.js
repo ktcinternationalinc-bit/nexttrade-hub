@@ -1,8 +1,8 @@
 export const NEXTRADE_BILL_SPLITS = 'nextrade_bill_category_splits';
 
-export function canSplitInto(category) {
+export function canSplitInto(category, canSplitPayroll = false) {
   return category?.active === true && ['expense', 'other_expense', 'cogs'].includes(category.kind) &&
-    category.direction !== 'in' && category.is_payroll !== true &&
+    category.direction !== 'in' && (category.is_payroll !== true || canSplitPayroll) &&
     category.key !== 'sales_ktc_managed_income';
 }
 

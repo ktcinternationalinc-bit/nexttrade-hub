@@ -22,6 +22,7 @@
 // bill / funds a payroll wire. For a person without P&L access the same filtered connection leaves those lines (their splits and
 // history) out, refuses a categorization INTO payroll, and a request naming one answers 404.
 import { assertPermission, loadUserPermissions, userHasPermission } from './server-permissions';
+import { NEXTRADE_BILL_SPLITS } from './nextrade-bill-splits';
 
 export var PAYROLL_GROUP = 'Payroll';
 export var EXCLUDING_PAYROLL = 'excluding payroll';
@@ -38,6 +39,7 @@ export function payrollReasons(bill, ctx) {
   else if (b.category && c.catLabels && has(c.catLabels[b.category])) { out.push('category “' + c.catLabels[b.category] + '” contains “payroll”'); }
   if (c.linesBy && (c.linesBy[b.id] || []).some(has)) { out.push('a line on the bill says “payroll”'); }
   if (c.linked && c.linked[b.id]) { out.push('made from a Nextrade payroll line'); }
+  if (c.splitBills && c.splitBills.has(b.id)) { out.push('a NextTrade split includes payroll'); }
   return out;
 }
 
@@ -52,6 +54,37 @@ async function readAll(q) {
     if (typeof b.range !== 'function' || !r.data || r.data.length < 1000) { break; }
   }
   return { data: out };
+}
+
+async function loadPayrollBillSplits(db, payrollCategories) {
+  var sourceIds = new Set(); var billIds = new Set();
+  if (!payrollCategories.size) { return { sourceIds, billIds }; }
+  var splits = await readAll(function () {
+    return opt(db.from(NEXTRADE_BILL_SPLITS).select('transaction_id,bill_id,allocations'), 'order', ['transaction_id']);
+  });
+  if (splits.error) {
+    // Instances without the split table cannot have saved payroll splits.
+    if (splits.error.code === '42P01' || splits.error.code === 'PGRST205') { return { sourceIds, billIds }; }
+    return { error: splits.error };
+  }
+  var payrollSplitBySource = new Map();
+  (splits.data || []).forEach(function (split) {
+    if (split.allocations.some(function (part) { return payrollCategories.has(part.category); })) {
+      payrollSplitBySource.set(split.transaction_id, split.bill_id);
+    }
+  });
+  var ids = [...payrollSplitBySource.keys()];
+  for (var i = 0; i < ids.length; i += 200) {
+    var links = await db.from('company_bill_links').select('source_bank_transaction_id,bill_id,status,company_id')
+      .eq('company_id', 'NEXTRADE_BOOKS').eq('status', 'active').in('source_bank_transaction_id', ids.slice(i, i + 200));
+    if (links.error) { return { error: links.error }; }
+    (links.data || []).forEach(function (link) {
+      if (link.company_id === 'NEXTRADE_BOOKS' && link.status === 'active' && link.bill_id && payrollSplitBySource.get(link.source_bank_transaction_id) === link.bill_id) {
+        sourceIds.add(link.source_bank_transaction_id); billIds.add(link.bill_id);
+      }
+    });
+  }
+  return { sourceIds, billIds };
 }
 
 // Every payroll bill, with its reasons, and everything hanging off them. Read with the UNFILTERED server connection.
@@ -81,10 +114,12 @@ export async function loadPayrollBills(db) {
       (lk.data || []).forEach(function (l) { if (l.bill_id && l.status === 'active' && pk[l.company_id + '|' + l.category_key]) { linked[l.bill_id] = true; } });
     }
     var linesBy = {}; (lines.data || []).forEach(function (l) { (linesBy[l.bill_id] = linesBy[l.bill_id] || []).push(l.description); });
-    var ctx = { catLabels: catLabels, linesBy: linesBy, linked: linked };
+    var payrollSplits = await loadPayrollBillSplits(db, new Set(pcats.data.filter(function (c) { return c.company_id === 'NEXTRADE_BOOKS'; }).map(function (c) { return c.key; })));
+    if (payrollSplits.error) { return { error: 'NextTrade bill splits: ' + payrollSplits.error.message }; }
+    var ctx = { catLabels: catLabels, linesBy: linesBy, linked: linked, splitBills: payrollSplits.billIds };
     var ids = {}; var need = {};
     (byField.data || []).forEach(function (b) { var r = payrollReasons(b, ctx); if (r.length) { ids[b.id] = r; } });
-    Object.keys(linesBy).concat(Object.keys(linked)).forEach(function (id) { if (!ids[id]) { need[id] = true; } });
+    Object.keys(linesBy).concat(Object.keys(linked), [...payrollSplits.billIds]).forEach(function (id) { if (!ids[id]) { need[id] = true; } });
     var needIds = Object.keys(need);
     for (var i = 0; i < needIds.length; i += 200) {
       var more = await opt(db.from('vendor_bills').select('id, vendor_name, category'), 'in', ['id', needIds.slice(i, i + 200)]);
@@ -105,7 +140,7 @@ export async function loadPayrollBills(db) {
     var recurring = {}; (rec.data || []).forEach(function (r) { if (payrollReasons(r, ctx).length) { recurring[r.id] = true; } });
     // what a WRITE is checked against (Codex 25 Nov: the proposed values, not only the rows already stored)
     var payLinkKeys = {}; (pcats.data || []).forEach(function (c) { payLinkKeys[c.company_id + '|' + c.key] = true; payLinkKeys['*|' + c.key] = true; });
-    return { ids: ids, packages: packages, recurring: recurring, catLabels: catLabels, payLinkKeys: payLinkKeys };
+    return { ids: ids, packages: packages, recurring: recurring, catLabels: catLabels, payLinkKeys: payLinkKeys, splitSourceIds: payrollSplits.sourceIds };
   } catch (e) { return { error: (e && e.message) || 'error' }; }
 }
 

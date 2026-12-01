@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAT',
+    date: '2026-12-01',
+    title: 'Warehouse payroll in NextTrade bill splits',
+    items: [
+      { text: 'Super admins can select Warehouse Staff and other active payroll expense categories when splitting a NextTrade bill.' },
+      { text: 'All eligible expense categories stay visible in each row. Categories assigned to another row are disabled.' },
+      { superAdminOnly: true, text: 'Apply sql/v55-83-ZD-payroll-bills.sql and sql/nextrade-bill-category-splits.sql with this release.' },
+    ]
+  },
+  {
     version: 'v55.83-AAS',
     date: '2026-12-01',
     title: 'Clear total sales and expense breakdowns',

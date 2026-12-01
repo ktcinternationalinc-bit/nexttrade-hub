@@ -163,9 +163,10 @@ export async function POST(req) {
         // v55.83-ZD — the super admin sees why a bill is payroll (the screen groups them under "Payroll"); nobody else gets payroll rows
         var whyZD = b0 && payZD.isSuper === true ? payZD.pay.ids[b0.id] : null;
         var categoriesSplit = ln0 && l.status === 'active' ? activeSplit(ln0, nbSplits.splits.get(l.source_bank_transaction_id), l.bill_id) : [];
+        if (!payZD.isSuper && categoriesSplit.some(function (part) { return payKeys[part.category] === true; })) { return null; }
         return { link: l, bill: b0, line: ln0, paid: paid0, payroll_reasons: whyZD?.length ? whyZD : undefined,
           category_split: categoriesSplit.length ? categoriesSplit.map(function (part) { return { ...part, label: labelByKey.get(part.category) || part.category }; }) : undefined };
-      });
+      }).filter(Boolean);
       var gTotN = await assertPermission(db, userId, 'accounting.view_totals', req); // the 'still owed' sum is a sensitive total (Codex P1-1)
       // XE — the "still owed" sum would contain the hidden payroll bills (or reveal them by subtraction): withheld when any is hidden
       // v55.83-XX — per-category "still owed" (the grouped list): the same totals permission, but a hidden payroll bill is simply left out of
@@ -191,6 +192,9 @@ export async function POST(req) {
       var source = await db.from('bank_transactions').select('id,account_id').eq('wave_business_id', cid).eq('id', body.transaction_id).maybeSingle();
       if (source.error) return readFail('the NextTrade transaction', source.error);
       if (!source.data || isPrivateRow(source.data, scope)) return fail('NextTrade bill transaction not found.', 404);
+      if (!payZD.isSuper && (payZD.pay.splitSourceIds?.has(source.data.id) || body.allocations.some(function (part) {
+        return payZD.pay.payLinkKeys?.[cid + '|' + part.category] === true;
+      }))) return fail('Only the super admin can edit a split that includes payroll.', 403);
       var saved = await db.rpc('hub_save_nextrade_bill_category_split', { p: {
         transaction_id: source.data.id, allocations: body.allocations.map(function (part) { return { category: part.category, cents: part.cents, include_ktc: part.include_ktc !== false }; }),
         revision: body.revision, actor: userId,
@@ -411,10 +415,12 @@ export async function POST(req) {
       var linesOut = (pl.data || []).map(function (l) { var c = byKey[l.company_category]; return (c && c.is_payroll) ? Object.assign({}, l, { name: 'Warehouse staff', merchant_name: null }) : l; });
       // v55.83-XE — without 'payroll.view' a payroll line keeps its date, account and category, but not its amount
       var payK = payrollKeys(catsL.data || []); var hiddenPay = 0;
-      if (!pay.canSee) {
+      if (!pay.canSee || !payZD.isSuper) {
         linesOut = linesOut.map(function (l) {
           var sourcePayroll = l.bank_source === NEXTRADE_WAVE_TD_SOURCE && /\b(?:payroll|salar(?:y|ies)|wages|adp|gusto)\b/i.test(l.name || '');
-          if (payK[l.company_category] || sourcePayroll) { hiddenPay++; return maskPayrollLine(l); }
+          if ((!pay.canSee && (payK[l.company_category] || sourcePayroll)) || (!payZD.isSuper && payZD.pay.splitSourceIds?.has(l.id))) {
+            hiddenPay++; return maskPayrollLine(l);
+          }
           return l;
         });
       }
@@ -432,6 +438,9 @@ export async function POST(req) {
         linesOut = linesOut.map(function (line) {
           var split = splitResult.splits.get(line.id);
           if (!split) return line;
+          if (!payZD.isSuper && split.bill_id === links[line.id]?.bill_id && split.allocations.some(function (part) { return payK[part.category] === true; })) {
+            hiddenPay++; delete links[line.id]; return maskPayrollLine(line);
+          }
           var allocations = activeSplit(line, split, links[line.id]?.bill_id);
           return { ...line, category_split: allocations, bill_split_revision: split.revision,
             bill_split_stale: split.bill_id === links[line.id]?.bill_id && split.allocations.length > 0 && !allocations.length };
@@ -450,7 +459,7 @@ export async function POST(req) {
           payroll_restricted: !pay.canSee || payZD.canSeeLines === false, accounts_restricted: !scope.all });
       }
       if (action === 'totals') {
-        if (pay.canSee || !hiddenPay) { return NextResponse.json({ ok: true, totals: companyTotals(reportLines, catsL.data || []), from: from, to: to, capped: !!pl.capped }); }
+        if (!hiddenPay) { return NextResponse.json({ ok: true, totals: companyTotals(reportLines, catsL.data || []), from: from, to: to, capped: !!pl.capped }); }
         // XE (Codex 11:24: an exact total a payroll amount can be subtracted out of is not shown) — totals WITHOUT payroll, labelled
         // as such; the payroll row itself is listed with no amounts. Never presented as the company's full money out.
         var totNp = companyTotals(reportLines.filter(function (l) { return !l.payroll_restricted; }), catsL.data || []);
@@ -494,6 +503,7 @@ export async function POST(req) {
         delete row.plaid_transaction_id;
         return row;
       }), categories: catsL.data || [], capped: !!pl.capped, ktc_map: ktcMapL || undefined, ktc_categories: ktcCatsL || undefined,
+        can_split_payroll: comp.key === 'nextrade' && payZD.isSuper === true,
         ktc_pnl_error: pnlChoiceError || undefined, payroll_restricted: hiddenPay ? PAYROLL_NOTE : undefined });
     }
 

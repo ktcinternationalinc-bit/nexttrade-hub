@@ -51,7 +51,7 @@ export function buildPaidComparison({ bills, payments, customerPayments = [], pa
     const category = row.category;
     const label = labels[category] || row.label;
     const source = 'NextTrade expense · transaction date';
-    if (privateBills[row.bill_id] || row.payroll && !showPayrollDetails) return { date: row.date, cents: row.cents, category, label, kind: row.kind, source, source_company: 'NextTrade' };
+    if (privateBills[row.bill_id] || (row.payroll || row.split_contains_payroll) && !showPayrollDetails) return { date: row.date, cents: row.cents, category, label, kind: row.kind, source, source_company: 'NextTrade' };
     return { ...row, category, label, source, source_company: 'NextTrade', nextrade_transaction_id: row.source_transaction_id || row.id, ...(isActive(bill) ? { ref: bill.bill_number, bill_date: bill.bill_date,
       bill_total_cents: cents(bill.total_amount), attachment_path: bill.attachment_path } : { bill_id: undefined }) };
   });

@@ -23,6 +23,7 @@ declare
   source record;
   linked record;
   existing record;
+  includes_payroll boolean;
 begin
   if actor is null or expected_revision is null or coalesce(jsonb_typeof(parts), '') <> 'array' then
     raise exception 'HUB_GUARD: Pick the bill and its category amounts.';
@@ -44,6 +45,14 @@ begin
     raise exception 'HUB_GUARD: Payroll bills use the payroll workflow.';
   end if;
   select s.revision,s.bill_id,s.allocations into existing from public.nextrade_bill_category_splits s where s.transaction_id=source_id;
+  select exists (
+    select from jsonb_array_elements(coalesce(existing.allocations,'[]'::jsonb) || parts) as a(part)
+      join public.company_categories c on c.company_id='NEXTRADE_BOOKS' and c.key=a.part->>'category'
+      where c.is_payroll is true
+  ) into includes_payroll;
+  if includes_payroll and not exists(select from public.users u where u.id=actor and u.role='super_admin') then
+    raise exception 'HUB_GUARD: Only the super admin can edit a split that includes payroll.';
+  end if;
   if coalesce(existing.revision,0) <> expected_revision then
     if existing.bill_id=linked.id and existing.allocations=parts then return jsonb_build_object('revision',existing.revision); end if;
     raise exception 'HUB_GUARD: Someone changed this split. Reload the transaction before saving.';
@@ -57,7 +66,7 @@ begin
       or coalesce(jsonb_typeof(item->'include_ktc'),'') <> 'boolean'
       or not exists(select from public.company_categories c where c.company_id='NEXTRADE_BOOKS' and c.key=item->>'category'
         and c.active is true and c.kind in ('expense','other_expense','cogs') and c.direction is distinct from 'in'
-        and c.is_payroll is not true and c.key <> 'sales_ktc_managed_income') then
+        and c.key <> 'sales_ktc_managed_income') then
       raise exception 'HUB_GUARD: Use different eligible NextTrade categories and positive amounts.';
     end if;
     categories := array_append(categories,item->>'category');
@@ -70,7 +79,9 @@ begin
   insert into public.nextrade_bill_category_splits(transaction_id,bill_id,allocations,revision) values(source_id,linked.id,parts,next_revision)
     on conflict (transaction_id) do update set bill_id=excluded.bill_id,allocations=excluded.allocations,revision=excluded.revision;
   insert into public.hub_audit_log(actor_id,action,entity,entity_id,details)
-    values(actor,'nextrade_bill_category_split','vendor_bill',linked.id::text,jsonb_build_object('transaction_id',source_id,'previous',existing.allocations,'allocations',parts,'revision',next_revision));
+    values(actor,'nextrade_bill_category_split','vendor_bill',linked.id::text,
+      case when includes_payroll then jsonb_build_object('transaction_id',source_id,'includes_payroll',true,'revision',next_revision)
+        else jsonb_build_object('transaction_id',source_id,'previous',existing.allocations,'allocations',parts,'revision',next_revision) end);
   return jsonb_build_object('revision',next_revision);
 end
 $$;
