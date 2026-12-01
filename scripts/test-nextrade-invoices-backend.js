@@ -14,7 +14,8 @@ function load(file, dependencies = {}) {
   return exports;
 }
 const parser = load('src/lib/nextrade-invoice-import.js');
-const server = load('src/lib/nextrade-invoices-server.js', { './nextrade-invoice-import': parser });
+const server = load('src/lib/nextrade-invoices-server.js', { './nextrade-invoice-import': parser,
+  './nextrade-invoice-evidence': load('src/lib/nextrade-invoice-evidence.js') });
 const history = load('src/lib/visibility-window-server.js', { './visibility-window': load('src/lib/visibility-window.js') });
 const permissions = load('src/lib/server-permissions.js', {
   './permission-aliases.js': load('src/lib/permission-aliases.js'),
@@ -148,7 +149,7 @@ async function apiTests() {
       calls = []; await post({ action: 'list', from: '2026-02-30', to: '2026-12-01' }, 400); assert.deepEqual(calls, []);
     });
     await test('detail returns line items, remains company scoped, handles missing rows', async () => {
-      calls = []; result = { data: { ...invoice(), id: actor } }; access.manage = false;
+      calls = []; result = { data: { ...invoice(), id: actor, revision: 0, included: false, company_id: 'NEXTRADE_BOOKS' } }; access.manage = false;
       const out = await post({ action: 'detail', id: actor }); assert.equal(out.row.line_items.length, 1);
       assert(calls.find(c => c[0] === 'select')[1].includes('line_items'));
       assert(calls.some(c => c[0] === 'eq' && c[1] === 'source_business_id' && c[2] === business));

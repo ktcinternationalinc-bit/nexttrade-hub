@@ -1,20 +1,23 @@
 import { loadProfitabilityInput, fetchAllRows } from './profitability-load-server';
-import { assembleProfitability } from './profitability-assemble';
+import { assembleProfitability, splitReleases } from './profitability-assemble';
 import { projectForWindow } from './profitability-window';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { costEvidence } from './profitability-order-costs';
-import { nameKey, unitKey } from './profitability';
+import { billLineUnit, nameKey, unitKey } from './profitability';
 import { normalizeProductKey, pickCost } from './product-cost';
 
 const nexttradeContexts = new WeakMap();
 const amount = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
 const cents = value => amount(value) === null ? null : Math.round(Number(value) * 100);
 const list = value => Array.isArray(value) ? value : [];
+const weightUnit = unit => ['lb', 'kg', 't'].includes(unit);
 
 // Exact configured identities only. Imported ledger text is never parsed into a
 // product, release, or quantity. This output is management evidence, not a posting.
 export function buildNexttradeProductCosts(invoices, input, typedCosts = [], options = {}) {
   const records = [], syntheticInvoices = [], items = [], lineUnits = [];
+  const scopedNames = [...list(input.groupNames)], scopedUnits = [...list(input.nameUnits)];
+  const knownReleases = new Set(list(input.bills).flatMap(bill => splitReleases(bill.release_number).map(release => release.raw)));
   const activeGroups = new Map(list(input.groups).filter(g => g.active !== false).map(g => [g.id, nameKey(g.display_name) || g.id]));
   const aliases = new Map();
   list(input.groupNames).filter(n => n.active !== false && n.source === 'invoice' && activeGroups.has(n.group_id)).forEach(n => {
@@ -28,15 +31,34 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
     if (options.floor && invoice.invoice_date < options.floor) continue;
     list(invoice.line_items).forEach((line, index) => {
       const quantity = amount(line.quantity), description = String(line.description || '').trim();
-      const candidates = aliases.get(nameKey(description));
-      const typed = pickCost(typedCosts.filter(c => normalizeProductKey(c.product_key) === normalizeProductKey(description)), invoice.invoice_date);
-      const configuredUnit = list(input.nameUnits).find(u => u.name_key === nameKey(description))?.unit;
-      const unit = unitKey(line.unit || configuredUnit);
+      const productCode = String(line.product_code || '').trim();
+      const lookup = productCode || description;
+      const unit = unitKey(line.unit);
+      const mappings = list(options.nexttradeMappings).filter(mapping => productCode
+        && String(mapping.product_code || '').trim() === productCode && unitKey(mapping.unit) === unit && unit);
+      const mapping = mappings.length === 1 ? mappings[0] : null;
+      const mappedGroup = mapping?.group_id ? activeGroups.get(mapping.group_id) : null;
+      const candidates = mapping ? (mappedGroup ? new Set([mappedGroup]) : null) : aliases.get(nameKey(lookup));
+      const typed = pickCost(typedCosts.filter(c => normalizeProductKey(c.product_key) === normalizeProductKey(lookup)), invoice.invoice_date);
+      const configuredUnit = unitKey(list(input.nameUnits).find(u => u.name_key === nameKey(lookup))?.unit);
+      // A KTC alias unit describes its setup, not the original NextTrade invoice.
+      const lineKind = String(line.line_kind || '').trim().toLowerCase();
+      const exactInvoiceRelease = knownReleases.has(String(invoice.invoice_number || '').trim()) ? String(invoice.invoice_number).trim() : null;
+      const release = line.release_number || invoice.release_number || exactInvoiceRelease;
+      const releaseResolution = line.release_number ? 'explicit_line' : invoice.release_number ? 'explicit_invoice'
+        : exactInvoiceRelease ? 'exact_invoice_number' : 'unresolved';
       const identity = 'nexttrade-cost:' + invoice.id + ':' + index;
       const record = { invoice_id: invoice.id, source_key: invoice.source_key, revision: invoice.revision ?? null,
         line_index: index, line_id: line.id || null, invoice_date: invoice.invoice_date, invoice_number: invoice.invoice_number,
         customer: invoice.customer, currency: invoice.currency, invoice_included: invoice.included === true,
-        invoice_status: invoice.status, description, quantity, unit: unit || null, source_line_amount_cents: cents(line.amount),
+        invoice_status: invoice.status, description, product_code: productCode || null, line_kind: lineKind || null,
+        quantity, unit: unit || null, configured_unit: configuredUnit || null, source_line_amount_cents: cents(line.amount),
+        release_number: release || null, release_resolution: releaseResolution,
+        cost_scope: 'goods_only', product_cost_applicable: lineKind !== 'service',
+        nexttrade_mapping: mapping ? { product_code: productCode, unit, group_id: mapping.group_id, revision: mapping.revision } : null,
+        source_evidence: structuredClone({ evidence: line.evidence ?? null, evidence_id: line.evidence_id ?? null,
+          unit_provenance: line.unit_provenance ?? null, unit_evidence: line.unit_evidence ?? null,
+          original_invoice_evidence: invoice.original_invoice_evidence ?? null }),
         cost_cents: null, reason: null, allocations: [], cost_evidence: null };
       records.push(record);
       const totals = list(invoice.line_items).map(l => cents(l.amount));
@@ -45,40 +67,64 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
       record.eligible = invoice.company_id === 'NEXTRADE_BOOKS' && invoice.source_business_id === 'ab963999-2347-4d70-9c92-1795c39c6f21'
         && invoice.included === true && invoiceValid && invoice.invoice_date >= '2026-06-01'
         && !/^(VOID|VOIDED|DELETED|CANCELLED|CANCELED|SAVED)$/i.test(invoice.status || '');
+      if (lineKind === 'service') {
+        record.cost_cents = 0;
+        record.scope_note = 'Service revenue is outside goods product cost; service expenses remain in their existing source scope';
+        record.cost_evidence = { method: 'not_applicable', cost_scope: 'goods_only', product_cost_applicable: false,
+          note: record.scope_note, estimate: false, allocated_cents: 0, bills: [], allocations: [] };
+        return;
+      }
       record.reason = quantity === null ? 'Product quantity missing from imported invoice line'
         : quantity <= 0 || amount(line.amount) < 0 ? 'Product quantity must be positive; returns require review'
         : invoice.currency !== 'USD' ? 'Product cost setup has no verified rate in this currency'
+        : mappings.length > 1 ? 'Conflicting NextTrade product mappings require review'
+        : options.nexttradeMappings !== undefined && !mapping ? 'Explicit NextTrade product code and unit mapping is required'
+        : mapping && !mappedGroup ? 'NextTrade product mapping is cleared or its cost group is unavailable'
         : candidates?.size > 1 ? 'Ambiguous configured product mapping'
         : !candidates?.size && !typed ? 'Product description has no exact configured mapping'
-        : !unit ? 'Product unit missing from imported line and existing setup'
-        : line.unit && configuredUnit && unitKey(configuredUnit) !== unit ? 'Imported product unit conflicts with existing setup'
+        : !unit ? 'Product unit missing or unsupported in original invoice evidence'
+        : !mapping && configuredUnit && configuredUnit !== unit && !(weightUnit(configuredUnit) && weightUnit(unit)) ? 'Imported product unit conflicts with existing setup; no length-to-weight conversion applied'
+        : lineKind && !['product', 'goods', 'item'].includes(lineKind) ? 'Invoice line kind requires review before goods costing'
         : !Number.isFinite(Date.parse(invoice.invoice_date + 'T00:00:00Z')) ? 'Invoice date missing or invalid' : null;
       if (record.reason) return;
       record._identity = identity;
       record._typed = typed;
+      // Length-only costing must not enter the legacy pounds-based assembler.
+      if (!weightUnit(unit)) return;
+      let syntheticName = productCode || null;
+      if (mapping) {
+        syntheticName = identity;
+        scopedNames.push({ source: 'invoice', name_key: nameKey(syntheticName), raw_name: syntheticName,
+          group_id: mapping.group_id, active: true });
+        scopedUnits.push({ name_key: nameKey(syntheticName), unit, keep_unit: false });
+      }
       syntheticInvoices.push({ id: identity, invoice_number: invoice.invoice_number, invoice_date: invoice.invoice_date,
-        currency: invoice.currency, record_status: 'active', release_number: line.release_number || invoice.release_number || null });
-      items.push({ id: identity, invoice_id: identity, description, quantity, unit_price: amount(line.unit_price) ?? (amount(line.amount) / quantity) });
+        currency: invoice.currency, record_status: 'active', release_number: release || null });
+      items.push({ id: identity, invoice_id: identity, description, wave_product_name: syntheticName,
+        quantity, unit_price: amount(line.unit_price) ?? (amount(line.amount) / quantity) });
       lineUnits.push({ invoice_item_id: identity, unit });
     });
   }
-  const assembled = assembleProfitability({ ...input, invoices: syntheticInvoices, items,
+  const assembled = assembleProfitability({ ...input, groupNames: scopedNames, nameUnits: scopedUnits, invoices: syntheticInvoices, items,
     lineUnits, lineCosts: [], lineReleasePounds: [], terms: [], customerTerms: [], warehouseRows: [], warehouseOn: false });
   const byIdentity = new Map();
   assembled.cells.forEach(c => { if (!byIdentity.has(c.invoice_id)) byIdentity.set(c.invoice_id, []); byIdentity.get(c.invoice_id).push(c); });
   const claims = new Map();
   for (const record of records) {
-    if (record.reason) continue;
+    if (record.reason || !record.product_cost_applicable) continue;
     const cells = byIdentity.get(record._identity) || [];
-    if (cells.length !== 1) { record.reason = 'Product or release mapping requires review'; continue; }
-    const cell = cells[0];
+    const lengthOnly = !weightUnit(record.unit);
+    if (!lengthOnly && cells.length !== 1) { record.reason = 'Product or release mapping requires review'; continue; }
+    const cell = lengthOnly ? null : cells[0];
     const typed = record._typed;
-    record.cost_cents = cents(cell.base_cost);
-    record.cost_evidence = { ...costEvidence(cell, 'base_cost', options.billReviews || new Map(), options.floor),
+    const incompatibleSource = list(cell?.cost_sources).some(source => !weightUnit(billLineUnit(source)));
+    record.cost_cents = incompatibleSource ? null : cents(cell?.base_cost);
+    record.cost_evidence = cell && !incompatibleSource ? { ...costEvidence(cell, 'base_cost', options.billReviews || new Map(), options.floor),
       setup_source: 'profitability_product_setup', setup_target: 'profitability', group_id: cell.group_id,
       quantity: record.quantity, unit: record.unit, rate_per_unit: record.cost_cents === null ? null : record.cost_cents / 100 / record.quantity,
-      effective_date: null, estimate: cell.cost_method !== 'release', allocations: [] };
-    if (record.cost_cents === null && typed && amount(typed.cost_per_unit) !== null && amount(typed.cost_per_unit) >= 0) {
+      effective_date: null, estimate: cell.cost_method !== 'release', allocations: [] } : null;
+    const typedCompatible = typed && unitKey(typed.unit) === record.unit && typed.currency === record.currency;
+    if (record.cost_cents === null && typedCompatible && amount(typed.cost_per_unit) !== null && amount(typed.cost_per_unit) >= 0) {
       record.cost_cents = cents(record.quantity * Number(typed.cost_per_unit));
       record.cost_evidence = { method: 'typed_effective_cost', setup_source: 'product_costs', setup_target: 'pnl',
         product_key: typed.product_key, cost_id: options.floor && typed.effective_from < options.floor ? null : typed.id,
@@ -88,9 +134,13 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
         allocated_cents: record.cost_cents, bills: [], allocations: [] };
     }
     if (!Number.isSafeInteger(record.cost_cents) || record.cost_cents < 0) {
-      record.cost_cents = null; record.reason = 'Applicable product cost missing from existing setup'; continue;
+      record.cost_cents = null;
+      record.reason = typed && !typedCompatible ? 'Typed product cost requires a verified matching unit and currency'
+        : lengthOnly || incompatibleSource ? 'Product cost requires compatible source units; no length-to-weight conversion applied'
+        : 'Applicable product cost missing from existing setup';
+      continue;
     }
-    if (cell.cost_method !== 'release') continue;
+    if (record.cost_evidence?.method === 'typed_effective_cost' || cell?.cost_method !== 'release') continue;
     if (cell.keep_unit || !(cell.pounds > 0)) { record.reason = 'Release product portion needs a verified compatible quantity'; record.cost_cents = null; continue; }
     for (const source of list(cell.cost_sources)) {
       const matches = list(input.billLines).filter(l => l.bill_id === source.bill_id && l.line_kind === 'item'
@@ -136,19 +186,25 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
     if (record.reason) record.allocations = [];
     else if (record.allocations.length) record.cost_cents = record.allocations.reduce((n, a) => n + a.allocated_cents, 0);
     if (record.cost_evidence) {
+      record.cost_evidence.product_code = record.product_code;
+      record.cost_evidence.nexttrade_mapping = record.nexttrade_mapping;
+      record.cost_evidence.release_number = record.release_number;
+      record.cost_evidence.release_resolution = record.release_resolution;
+      record.cost_evidence.source_evidence = record.source_evidence;
       record.cost_evidence.allocated_cents = record.cost_cents;
       record.cost_evidence.allocations = record.allocations;
-      record.cost_evidence.rate_per_unit = record.cost_cents === null ? null : record.cost_cents / 100 / record.quantity;
+      record.cost_evidence.rate_per_unit = record.cost_cents === null || !(record.quantity > 0) || !record.product_cost_applicable
+        ? null : record.cost_cents / 100 / record.quantity;
     }
   });
   return records;
 }
 
-export function attachNexttradeProductCosts(profitability, invoices, { floor } = {}) {
+export function attachNexttradeProductCosts(profitability, invoices, { floor, nexttradeMappings } = {}) {
   const context = nexttradeContexts.get(profitability);
   if (!context) throw new Error('Product-cost setup context is unavailable');
   return { ...profitability, nexttrade_product_costs: buildNexttradeProductCosts(invoices, context.input, context.typedCosts,
-    { floor, ktcCells: context.ktcCells, reportSelections: context.reportSelections, billReviews: context.billReviews }) };
+    { floor, nexttradeMappings, ktcCells: context.ktcCells, reportSelections: context.reportSelections, billReviews: context.billReviews }) };
 }
 
 // Cost confirmation must not change which customer invoices count as sales.
@@ -219,7 +275,7 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
     warehouse_note: loaded.whNote, cost_confirmation_rule: 'unreviewed_bills_provisional_recheck_on_validation' };
   if (includeNexttradeSales) {
     const typedCosts = await fetchAllRows(() => db.from('product_costs')
-      .select('id,product_key,product_label,cost_per_unit,effective_from').order('effective_from'));
+      .select('id,product_key,product_label,cost_per_unit,effective_from,currency').order('effective_from'));
     nexttradeContexts.set(result, { input: { ...loaded.input, bills: loaded.input.bills.filter(b => billReviews.has(b.id)) },
       typedCosts, ktcCells: sales.cells, reportSelections, billReviews });
   }

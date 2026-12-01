@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const React = require('react');
+const { renderToStaticMarkup } = require('react-dom/server');
 const babel = require('next/dist/compiled/babel/core');
 const parser = require('@babel/parser');
 const root = path.resolve(__dirname, '..');
@@ -16,6 +17,15 @@ const helpers = {}, drilldown = {};
 new Function('exports', compile('src/lib/profitability-report-selections.js'))(helpers);
 new Function('exports', compile('src/lib/profitability-cash-drilldown.js'))(drilldown);
 const { selectionScopeKey, reportSelectionMetadata } = helpers;
+const reviewUi = {};
+new Function('require', 'exports', componentCode)(name => {
+  if (name === 'react') return React;
+  if (name.endsWith('.module.css')) return {};
+  if (name === '../lib/profitability-report-selections') return helpers;
+  if (name === '../lib/profitability-cash-drilldown') return drilldown;
+  if (name === '../lib/hub-fetch') return { hubFetch: () => assert.fail('Rendering must not fetch') };
+  throw new Error('Unexpected rendering dependency: ' + name);
+}, reviewUi);
 
 const parentSource = read('src/components/ProfitabilityCashFlowTab.jsx');
 const parentNodes = [];
@@ -29,6 +39,13 @@ function visit(node) {
 }
 visit(parser.parse(parentSource, { sourceType: 'module', plugins: ['jsx'] }));
 const code = node => { assert(node, 'Expected real parent source node'); return parentSource.slice(node.start, node.end); };
+const sourceDeclarations = ['formatCents', 'words', 'list', 'MetricValue', 'SourceRows'].map(name => code(parentNodes.find(node => node.type === 'FunctionDeclaration' && node.id.name === name))).join('\n');
+const sourceRenderCode = babel.transformSync(sourceDeclarations, { babelrc: false, configFile: false,
+  presets: [require('next/dist/compiled/babel/preset-react')] }).code;
+const sourceUi = new Function('React', 'styles', 'sourceLabel', 'categoryTarget', 'FileText', 'Pencil', 'reviewSourceAmounts', 'reviewTreatment',
+  sourceRenderCode + '\nreturn { SourceRows, MetricValue, formatCents };')(React, {}, drilldown.sourceLabel, drilldown.categoryTarget,
+  require('lucide-react').FileText, require('lucide-react').Pencil, reviewUi.reviewSourceAmounts, reviewUi.reviewTreatment);
+const markup = (component, props) => renderToStaticMarkup(React.createElement(component, props));
 
 function parentBridge() {
   const state = { reports: { cached: { refresh: 5, report: { totals: { amount: 123 } } } }, stale: false, externalStale: false, notifications: [] };
@@ -194,6 +211,102 @@ let passed = 0;
 async function test(name, run) { await run(); passed++; console.log('PASS ' + name); }
 
 (async () => {
+  await test('Real source amount formatter preserves zero, unknowns, refunds, and explicit engine contributions', () => {
+    const amount = reviewUi.reviewSourceAmounts;
+    assert.deepEqual(amount({ included: true, source_amount_cents: 0, original_expense_cents: 999, cents: 999, report_contribution_cents: 0 }, 'profitability'), { original: 0, counted: 0 });
+    assert.deepEqual(amount({ included: true, source_amount_cents: null, cents: 999, report_contribution_cents: null }, 'profitability'), { original: null, counted: null });
+    assert.deepEqual(amount({ included: true, cents: -120, signed_cents: 120 }, 'profitability'), { original: -120, counted: -120 });
+    assert.deepEqual(amount({ included: false, cents: 10000 }, 'profitability'), { original: 10000, counted: 0 });
+    assert.equal(amount({ cents: 10000 }, 'profitability').counted, null, 'Absent inclusion is not assumed counted or zero');
+    assert.equal(amount({ included: true, cents: 10000, management_expense_cents: 6000 }, 'cash').counted, 6000);
+    assert.equal(amount({ included: true, cents: 10000, management_income_cents: 7000 }, 'cash', 'income').counted, 7000);
+  });
+  await test('Real group summary distinguishes counted, duplicate, user-excluded, order-cost and review rows without silent zeros', () => {
+    const base = { company: 'KTC', currency: 'USD', category: 'rent' };
+    const rows = [
+      { ...base, included: true, source_amount_cents: 0, cents: 0, report_contribution_cents: 0, unvalidated_bill: true },
+      { ...base, included: true, source_amount_cents: null, cents: null, report_contribution_cents: null, unvalidated_bill: true },
+      { ...base, included: true, source_amount_cents: 2500, cents: 2500, report_contribution_cents: 2500, unvalidated_bill: true },
+      { ...base, included: false, source_amount_cents: 1000, report_contribution_cents: 0, report_excluded: true },
+      { ...base, included: false, source_amount_cents: 1000, report_contribution_cents: 0, source_treatment: 'already_ktc' },
+      { ...base, included: false, source_amount_cents: 1000, report_contribution_cents: 0, source_treatment: 'already_order_cost' },
+      { ...base, included: false, source_amount_cents: null, report_contribution_cents: 0, source_treatment: 'review' },
+    ];
+    const html = markup(reviewUi.ReviewGroupSummary, { rows, company: 'KTC', currency: 'USD', view: 'profitability' });
+    for (const text of ['Original source amounts (before overlap adjustments): Not available (known subtotal $55.00; 2 unknown)',
+      'KTC counted in loaded report: Not available (known subtotal $25.00; 1 unknown)', 'Includes 3 unvalidated bills',
+      'Counted provisionally: Not available (known subtotal $25.00; 1 unknown)', 'User excluded: 1', 'Duplicate source / KTC covered: 1', 'Order-cost overlap: 1', 'Requires review: 1']) assert(html.includes(text), text);
+    const nt = markup(reviewUi.ReviewGroupSummary, { rows: [{ included: true, cents: 2000, source_amount_cents: 10000,
+      report_contribution_cents: 2000, ktc_covered_cents: 7000, nexttrade_product_cost_consumed_cents: 1000 }], company: 'NextTrade', currency: 'USD', view: 'profitability' });
+    for (const text of ['$100.00', 'Incremental Nextrade counted in loaded report: $20.00', 'KTC-covered source portion: $70.00', 'Allocated to Nextrade product costs: $10.00']) assert(nt.includes(text), text);
+    const zero = markup(reviewUi.ReviewGroupSummary, { rows: [rows[0]], company: 'KTC', currency: 'USD', view: 'profitability' });
+    assert(zero.includes('Includes 1 unvalidated bills / Counted provisionally: $0.00'));
+  });
+  await test('Real source table retains notes, bill evidence, source details and original/countable amounts', () => {
+    const rows = [
+      { id: 'bill1', sourceId: 'bill1', sourceType: 'vendor_bill', company: 'KTC', currency: 'USD', date: '2026-11-10',
+        ref: 'B-1001', bill_id: 'bill1', included: true, cents: 9000, source_amount_cents: 10000, signed_cents: -9000,
+        report_contribution_cents: 7000, unvalidated_bill: true, review_note: 'Unvalidated bill; amount is provisional until reviewed',
+        source_treatment_reason: 'KTC expense preferred over the exact linked NextTrade bill/source', category: 'rent' },
+      { id: 'order1', sourceType: 'vendor_bill', company: 'KTC', currency: 'USD', bill_id: 'bill2', included: false, cents: 20000,
+        source_amount_cents: 20000, report_contribution_cents: 0, category: 'freight', reason: 'Already included in order costs; $0 added to operating expenses here.',
+        order_cost_references: [{ invoice: 'INV-199', release: '1002-30', customer: 'Customer A', allocated_cents: 20000 }] },
+      { id: 'bank1', sourceType: 'bank_expense', bank_id: 'bank-source-1', company: 'KTC', currency: 'USD', included: true,
+        source_amount_cents: null, cents: null, report_contribution_cents: null, account_id: 'a1', account_label: 'Operating checking - 4821', category: 'rent' },
+    ];
+    const props = { rows, context: 'profitability', canBill: true, canInvoice: false, editPermissions: {}, onOpen() {} };
+    const html = markup(sourceUi.SourceRows, props);
+    for (const text of ['Original source amount', 'Counted in loaded report', '$100.00', '$70.00', 'Not available',
+      'Unvalidated bill; amount is provisional until reviewed', 'Included provisionally / unvalidated bill',
+      'KTC expense preferred', 'Order-cost overlap', 'INV-199', '1002-30', 'Customer A', 'Allocated: $200.00',
+      'Added to operating expenses here: $0.00', 'Operating checking - 4821', 'Bank record: bank-source-1']) assert(html.includes(text), text);
+    assert.equal((html.match(/<summary>Source details<\/summary>/g) || []).length, rows.length, 'Every source row has an evidence disclosure');
+    assert.equal((html.match(/title="Open bill evidence:/g) || []).length, 2);
+    assert(!markup(sourceUi.SourceRows, { ...props, canBill: false }).includes('title="Open bill evidence:'), 'Existing bill permission still applies');
+    const unknown = markup(sourceUi.SourceRows, { ...props, rows: [rows[2]] });
+    assert(!unknown.includes('$0.00'), 'Unknown included source never appears as zero');
+  });
+  await test('Real metric renders included Nextrade sales and known costs beside the cost gap, not zero profit', () => {
+    const totals = { nexttrade_sales_cents: 10000, nexttrade_order_profit_cents: null, known_nexttrade_order_profit_cents: 0,
+      nexttrade_product_cost_cents: null, known_nexttrade_product_cost_cents: 0 };
+    const html = markup(sourceUi.MetricValue, { totals, metric: 'nexttrade_order_profit_cents', currency: 'USD' });
+    for (const text of ['Not available', 'Nextrade sales included: $100.00', 'Known Nextrade product costs: $0.00', 'Cost gap: incomplete evidence; total profit unavailable.']) assert(html.includes(text), text);
+    assert(!html.includes('Known subtotal: $0.00'));
+    const zero = markup(sourceUi.MetricValue, { totals: { ...totals, nexttrade_product_cost_cents: 10000, nexttrade_order_profit_cents: 0 }, metric: 'nexttrade_order_profit_cents', currency: 'USD' });
+    assert(zero.includes('<span>$0.00</span>')); assert(!zero.includes('Cost gap'));
+    const hidden = markup(sourceUi.MetricValue, { totals: { ...totals, known_nexttrade_product_cost_cents: null }, metric: 'nexttrade_order_profit_cents', currency: 'USD' });
+    assert(!hidden.includes('Known Nextrade product costs: $0.00'), 'Restricted known costs are not replaced with zero');
+  });
+  await test('Existing unvalidated bill banner still renders the supplied subtotal, count and review action', () => {
+    const banner = parentNodes.find(node => node.type === 'JSXElement' && node.children.some(child => child.type === 'JSXText' && child.value.includes('Includes unvalidated bills:')));
+    const compiled = babel.transformSync(`const banner = (${code(banner)});`, { babelrc: false, configFile: false, presets: [require('next/dist/compiled/babel/preset-react')] }).code;
+    const element = new Function('React', 'styles', 'section', 'currency', 'formatCents', 'openMetric', compiled + '\nreturn banner;')(
+      React, {}, { totals: { unvalidated_expense_cents: 12345, unvalidated_expense_count: 2 } }, 'USD', sourceUi.formatCents, () => {});
+    const html = renderToStaticMarkup(element);
+    for (const text of ['Includes unvalidated bills: $123.45 across 2 bills', 'included provisionally, not confirmed', 'Review included expenses']) assert(html.includes(text), text);
+  });
+  await test('Eligible selections default to Include while explicit saved exclusions remain authoritative', () => {
+    const f = fixture();
+    const fresh = { ...f.report, selection_preferences: [], profitability: { ...f.report.profitability,
+      expenseSelectionRows: [{ ...expense('default', '2026-11'), report_selected: undefined }, { ...expense('excluded', '2026-11'), report_selected: false }] } };
+    f.h.update({ report: fresh });
+    assert.equal(f.h.find(item('default')).props.value, 'include');
+    assert.equal(f.h.find(item('excluded')).props.value, 'exclude');
+    f.h.unmount();
+  });
+  await test('Category review keeps undated/restricted records visible and sorts paired KTC/Nextrade sources together', () => {
+    const f = fixture();
+    f.h.update({ report: { ...f.report, profitability: { ...f.report.profitability, expenseSelectionRows: [
+      { ...expense('nt', '2026-11'), company: 'NextTrade' },
+      { ...expense('undated', null), selection_eligible: false, included: false, reason: 'Expense date missing' },
+      expense('ktc', '2026-11'),
+    ] } } });
+    assert.equal(f.h.find(item('undated')).props.disabled, true);
+    const groups = f.h.nodes().filter(node => node.props.control && node.props.title).map(node => content(node.props.title));
+    assert(groups[1].startsWith('KTC / 2026-11 / Rent'));
+    assert(groups[2].startsWith('NextTrade / 2026-11 / Rent'));
+    assert.equal(f.calls.length, 0); f.h.unmount();
+  });
   await test('Individual and category controls expose explicit Include/Exclude selects and disabled Mixed option', () => {
     const f = fixture();
     for (const [label, values] of [[item('nov-a'), ['include', 'exclude']], [category('2026-11'), ['include', 'exclude', 'mixed']]]) {
@@ -215,7 +328,7 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
     assert(!f.h.nodes().some(node => /^Include expense /.test(node.props['aria-label'])));
     const group = f.h.nodes().find(node => node.props.control && content(node.props.title).includes('KTC / 2026-11 / Customer receipts'));
     assert(group, 'Income category group is present');
-    assert(content(group.props.title).includes('$150.00'), 'Summary uses management_income_cents, not source cents or expense amount');
+    assert(renderToStaticMarkup(group.props.title).includes('$150.00'), 'Summary uses management_income_cents, not source cents or expense amount');
     assert.equal(f.h.find(incomeItem('receipt-ineligible')).props.disabled, true);
     await f.change(incomeCategory(), false);
     assert.equal(f.calls[0].kind, 'category');

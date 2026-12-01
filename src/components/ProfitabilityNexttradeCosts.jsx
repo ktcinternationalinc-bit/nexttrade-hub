@@ -27,6 +27,7 @@ export default function ProfitabilityNexttradeCosts({ rows = [], format, onOpen,
           <div className={styles.componentRow}><span>Selected invoice sales, excluding tax</span><strong>{money(sales)}</strong></div>
           <div className={styles.componentRow}><span>Less product cost</span><strong>{money(cost)}</strong></div>
           <div className={styles.componentRow}><span>Nextrade order profit</span><strong>{money(profit)}</strong></div>
+          {invoice.costs[0]?.original_invoice_evidence?.observed_url && <a href={invoice.costs[0].original_invoice_evidence.observed_url} target="_blank" rel="noopener noreferrer">Original invoice {invoice.ref}</a>}
           {!finite(cost) && <p className={styles.notice}>Product cost needs linking. Sales are not treated as profit.</p>}
           {invoice.sales.map(sale => {
             const source = invoice.costs.find(row => row.line_index === sale.line_index);
@@ -35,6 +36,7 @@ export default function ProfitabilityNexttradeCosts({ rows = [], format, onOpen,
               <summary>{sale.description || 'Invoice line'}<span>Sales {money(sale.cents)} / Product cost {money(source?.cents)}</span></summary>
               <div className={styles.costEvidence}>
                 <p>{source?.reason || 'Product cost from the existing cost setup.'}</p>
+                {source?.quantity != null && <p>Original quantity: {source.quantity.toLocaleString('en-US')} {source.unit || ''}{source.product_code ? ` / ${source.product_code}` : ''}</p>}
                 {evidence && <>
                   <p>Quantity: {evidence.quantity ?? 'Not supplied'} {evidence.unit || ''} / Rate: {finite(evidence.rate_per_unit) ? evidence.rate_per_unit.toFixed(6) : 'Not supplied'} / Product cost: <strong>{money(source.cents)}</strong></p>
                   <p>{evidence.estimate ? 'Estimated product cost' : 'Supplier-bill product allocation'}{evidence.effective_date ? ` / Effective from ${evidence.effective_date}` : ''}</p>

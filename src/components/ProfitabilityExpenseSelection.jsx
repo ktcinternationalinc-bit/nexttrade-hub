@@ -6,6 +6,56 @@ import { indexReportSelections, resolveReportSelection, selectionScopeKey, repor
 import { sourceLabel } from '../lib/profitability-cash-drilldown';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
+export function reviewSourceAmounts(row, view, kind = 'expense') {
+  const original = Object.hasOwn(row, 'source_amount_cents') ? row.source_amount_cents : Object.hasOwn(row, 'original_expense_cents') ? row.original_expense_cents : row.cents;
+  const amount = kind === 'income' ? row.management_income_cents : view === 'cash' ? row.management_expense_cents : row.cents;
+  return { original, counted: Object.hasOwn(row, 'report_contribution_cents') ? row.report_contribution_cents : row.included === false ? 0 : row.included === true ? amount : null };
+}
+
+export function reviewTreatment(row) {
+  if (row.included === true) return row.unvalidated_bill ? 'Included provisionally / unvalidated bill' : row.source_treatment === 'ktc_preferred' ? 'Counted / KTC preferred source' : row.source_treatment === 'incremental_nexttrade' ? 'Counted / incremental Nextrade' : 'Counted';
+  if (row.report_excluded === true || row.linked_report_excluded === true) return 'User excluded';
+  if (row.source_treatment === 'already_ktc') return 'Duplicate source / KTC covered';
+  if (row.source_treatment === 'already_order_cost' || row.order_cost_references?.length) return 'Order-cost overlap';
+  if (row.source_treatment === 'review') return 'Requires review';
+  const reason = [row.source_reason, row.reason, row.selection_reason].filter(Boolean).join(' ');
+  if (row.status === 'duplicate' || /duplicate|already counted in KTC|covered by KTC/i.test(reason)) return 'Duplicate source';
+  if (/review|pending|missing|unverified|unresolved|disputed|not verified/i.test(reason)) return 'Requires review';
+  if (/option off|report settings/i.test(reason)) return 'Report option off';
+  return row.included === false ? 'Other source exclusion' : 'Treatment not supplied';
+}
+
+function reviewAmountTotal(values, currency) {
+  const known = values.filter(Number.isSafeInteger);
+  const unknown = values.length - known.length;
+  const format = amount => {
+    try { return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(amount / 100); }
+    catch { return `${(amount / 100).toFixed(2)} ${currency || 'Currency not supplied'}`; }
+  };
+  const subtotal = known.reduce((sum, amount) => sum + amount, 0);
+  if (!Number.isSafeInteger(subtotal)) return 'Not available';
+  return unknown ? `Not available (${known.length ? `known subtotal ${format(subtotal)}; ` : ''}${unknown} unknown)` : format(subtotal);
+}
+
+export function ReviewGroupSummary({ rows, view, kind = 'expense', company, currency }) {
+  const amounts = rows.map(row => reviewSourceAmounts(row, view, kind));
+  const unvalidated = view === 'profitability' ? rows.filter(row => row.included === true && row.unvalidated_bill) : [];
+  const excluded = new Map();
+  rows.filter(row => row.included !== true).forEach(row => {
+    const reason = reviewTreatment(row);
+    excluded.set(reason, (excluded.get(reason) || 0) + 1);
+  });
+  const countedLabel = company === 'NextTrade' && view === 'profitability' && kind === 'expense' ? 'Incremental Nextrade counted' : `${company === 'NextTrade' ? 'Nextrade' : company || 'Source'} counted`;
+  return <>
+    <small>Original source amounts (before overlap adjustments): {reviewAmountTotal(amounts.map(amount => amount.original), currency)}</small>
+    <small>{countedLabel} in loaded report: {reviewAmountTotal(amounts.map(amount => amount.counted), currency)}</small>
+    {rows.some(row => Object.hasOwn(row, 'ktc_covered_cents') && row.ktc_covered_cents !== 0) && <small>KTC-covered source portion: {reviewAmountTotal(rows.filter(row => Object.hasOwn(row, 'ktc_covered_cents')).map(row => row.ktc_covered_cents), currency)}</small>}
+    {rows.some(row => Object.hasOwn(row, 'nexttrade_product_cost_consumed_cents') && row.nexttrade_product_cost_consumed_cents !== 0) && <small>Allocated to Nextrade product costs: {reviewAmountTotal(rows.filter(row => Object.hasOwn(row, 'nexttrade_product_cost_consumed_cents')).map(row => row.nexttrade_product_cost_consumed_cents), currency)}</small>}
+    {unvalidated.length > 0 && <small>Includes {unvalidated.length} unvalidated bills / Counted provisionally: {reviewAmountTotal(unvalidated.map(row => reviewSourceAmounts(row, view, kind).counted), currency)}</small>}
+    {excluded.size > 0 && <small>Not counted: {[...excluded].map(([reason, count]) => `${reason}: ${count}`).join(' / ')}</small>}
+  </>;
+}
+
 function ExpenseGroup({ title, control, children }) {
   const [open, setOpen] = useState(false);
   return <details className={styles.expenseGroup} onToggle={event => setOpen(event.currentTarget.open)}>
@@ -49,7 +99,7 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
   function selected(row) {
     const scope = { basis: view, month: row.month, currency: row.currency, ...reportSelectionKeys(row) };
     if (row.selection_eligible === true && currentPreferences.has(selectionScopeKey(scope))) return resolveReportSelection(currentPreferences, scope).included;
-    return row.report_selected === true;
+    return row.report_selected === true || (row.report_selected !== false && row.report_excluded !== true && eligibleRow(row));
   }
   const groups = new Map();
   rows.filter(row => (!month || row.month === month) && (company === 'all' || row.company === company)).forEach(row => {
@@ -122,14 +172,11 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
     {!canManage && <p className={styles.meta}>Report selections are read-only.</p>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {(saving || message) && <p className={styles.meta} role="status">{saving ? 'Saving report selection...' : message}</p>}
-    {[...groups.values()].map(group => {
+    {[...groups.values()].sort((a, b) => String(a.month || '').localeCompare(String(b.month || '')) || a.label.localeCompare(b.label) || String(a.currency).localeCompare(String(b.currency)) || Number(b.company === 'KTC') - Number(a.company === 'KTC') || String(a.company).localeCompare(String(b.company))).map(group => {
       const eligible = group.rows.filter(eligibleRow);
       const count = eligible.filter(selected).length;
-      const counted = group.rows.filter(row => row.included);
-      const amounts = counted.map(row => income ? row.management_income_cents : view === 'cash' ? row.management_expense_cents : row.cents);
-      const total = amounts.every(Number.isSafeInteger) ? new Intl.NumberFormat('en-US', { style: 'currency', currency: group.currency }).format(amounts.reduce((n, amount) => n + amount, 0) / 100) : 'Not available';
       return <ExpenseGroup key={group.key}
-        title={<span>{group.company} / {group.month} / {group.label}<small>In loaded report: {total} / {group.rows.length} records / {count} of {eligible.length} eligible selected</small></span>}
+        title={<span>{group.company} / {group.month} / {group.label}<ReviewGroupSummary rows={group.rows} view={view} kind={noun} company={group.company} currency={group.currency} /><small>{group.rows.length} records / {count} of {eligible.length} eligible selected</small></span>}
         control={grouping === 'category' && <label className={styles.expenseChoice} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
             <select aria-label={`Include ${income ? 'income ' : ''}category ${group.company === 'NextTrade' ? 'NextTrade ' : ''}${group.category} ${group.month} ${group.currency}`} value={count === eligible.length && count > 0 ? 'include' : count > 0 ? 'mixed' : 'exclude'} disabled={!editable || !eligible.length || !group.category}
               onChange={event => save('category', group.selectionCategory, event.target.value === 'include', group)}>

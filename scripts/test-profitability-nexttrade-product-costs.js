@@ -26,6 +26,11 @@ const resolve = (invoices, data = setup(), typed = [], options = {}) => buildNex
   { billReviews: new Map([['supplier', 'validated']]), ...options });
 const expense = (extra = {}) => ({ id: 'expense-1', bill_id: 'supplier', source_transaction_id: 'nt-transaction',
   date: '2026-06-01', cents: 10000, included_cents: 10000, category: 'professional_fees', currency: 'USD', ...extra });
+// Supply the exact supplier mirror: its release makes it non-operating KTC cost,
+// while only the explicitly consumed product portion is reserved from NT expense.
+const linkedExpenseStats = () => ({ nexttrade_expense_sources: [expense()], raw_bills: [
+  { ...setup().bills[0], category: 'professional_fees', currency: 'USD', validation_status: 'validated' },
+] });
 const run = (invoices, costs, options = {}, stats = {}, cells = [ktc()]) => build({ profitability: {
   cells, reviewed_costs_only: true, cost_review_available: true, nexttrade_product_costs: costs,
 }, periods: [{ from: '2026-06-01', to: '2026-07-31', stats: { raw_bank_transactions: [], raw_bills: [],
@@ -70,13 +75,13 @@ test('unmapped descriptions, ambiguous aliases, unit conflicts and foreign rates
   data.groups.push({ id: 'other', display_name: 'Other' });
   data.groupNames.push({ group_id: 'other', source: 'invoice', name_key: 'paper product' });
   assert.match(resolve([invoice()], data)[0].reason, /Ambiguous/);
-  assert.match(resolve([invoice('units', {}, { unit: 'kg' })])[0].reason, /unit conflicts/);
+  assert.match(resolve([invoice('units', {}, { unit: 'yd' })])[0].reason, /unit conflicts/);
   assert.match(resolve([invoice('cad', { currency: 'CAD' })])[0].reason, /currency/);
 });
 test('dated typed fallback reuses pickCost, remains estimated, and never consumes a bill', () => {
   const data = setup(); data.bills = []; data.billLines = [];
-  const typed = [{ id: 'early', product_key: 'paper product', cost_per_unit: 0.5, effective_from: '2026-06-01' },
-    { id: 'late', product_key: 'paper product', cost_per_unit: 2, effective_from: '2026-07-01' }];
+  const typed = [{ id: 'early', product_key: 'paper product', cost_per_unit: 0.5, effective_from: '2026-06-01', unit: 'lb', currency: 'USD' },
+    { id: 'late', product_key: 'paper product', cost_per_unit: 2, effective_from: '2026-07-01', unit: 'lb', currency: 'USD' }];
   const invoices = [invoice()], costs = resolve(invoices, data, typed), result = run(invoices, costs);
   assert.equal(costs[0].cost_cents, 2000);
   assert.equal(costs[0].cost_evidence.cost_id, 'early');
@@ -85,6 +90,179 @@ test('dated typed fallback reuses pickCost, remains estimated, and never consume
   assert.equal(costRows(result)[0].estimated_cents, 2000);
   assert.equal(totals(result).estimated_cost_cents, 4000); // KTC source cost is provisional too.
   assert.equal(resolve([invoice()], data, [typed[1]])[0].cost_cents, null);
+});
+
+test('explicit NT pounds override the KTC kg default and retain code, description and evidence', () => {
+  const data = setup();
+  data.groupNames[0] = { group_id: 'paper', source: 'invoice', name_key: 'af2c', raw_name: 'AF2C' };
+  data.nameUnits = [{ name_key: 'af2c', unit: 'kg' }];
+  data.billLines[0].unit = 'kg';
+  const before = structuredClone(data);
+  const original = invoice('actual', {}, { product_code: 'AF2C', description: 'AF2C original assorted stock description',
+    quantity: 22.0462, unit: 'lbs', line_kind: 'product',
+    unit_provenance: { kind: 'user_confirmation', reference: 'owner-confirmation' } });
+  const cost = resolve([original], data)[0];
+  assert.equal(cost.cost_cents, 1000); // 22.0462 lb = 10 kg out of 100 kg costing $100.
+  assert.equal(cost.unit, 'lb');
+  assert.equal(cost.configured_unit, 'kg');
+  assert.equal(cost.product_code, 'AF2C');
+  assert.equal(cost.description, original.line_items[0].description);
+  assert.equal(cost.cost_evidence.source_evidence.unit_provenance.kind, 'user_confirmation');
+  assert.equal(cost.allocations[0].quantity, 22.0462);
+  assert.deepEqual(data, before);
+  assert.equal(run([original], [cost]).profitability.totals.nexttrade_product_cost_cents, 1000);
+});
+
+test('an explicit product code is exact, never guessed from description or overridden by its alias', () => {
+  const cost = resolve([invoice('unmapped-code', {}, { product_code: 'ARPC' })])[0];
+  assert.equal(cost.cost_cents, null);
+  assert.match(cost.reason, /exact configured mapping/);
+  const descriptionOnly = resolve([invoice()])[0];
+  assert.equal(descriptionOnly.cost_cents, 4000);
+});
+
+test('NT mappings are code-plus-unit scoped synthetic aliases and never change KTC setup', () => {
+  const data = setup(), before = structuredClone(data);
+  const originals = [invoice('lb-map', {}, { product_code: 'AFOC', description: 'Original AFOC goods', unit: 'lb' }),
+    invoice('yd-map', {}, { product_code: 'AFOC', description: 'Original AFOC yards', unit: 'yd' })];
+  const nexttradeMappings = [{ product_code: 'AFOC', unit: 'lb', group_id: 'paper', revision: 2 },
+    { product_code: 'AFOC', unit: 'yd', group_id: null, revision: 3 }];
+  const costs = resolve(originals, data, [], { nexttradeMappings });
+  assert.equal(costs[0].cost_cents, 4000);
+  assert.deepEqual(costs[0].cost_evidence.nexttrade_mapping, nexttradeMappings[0]);
+  assert.equal(costs[0].description, 'Original AFOC goods');
+  assert.equal(costs[1].cost_cents, null);
+  assert.match(costs[1].reason, /cleared/);
+  assert.deepEqual(data, before);
+  assert.equal(resolve([invoice()], data)[0].cost_cents, 4000);
+  assert.equal(resolve([originals[0]], data)[0].cost_cents, null);
+  assert.match(resolve([originals[0]], data, [], { nexttradeMappings: [nexttradeMappings[0], nexttradeMappings[0]] })[0].reason, /Conflicting/);
+  assert.match(resolve([originals[0]], data, [], { nexttradeMappings: [{ ...nexttradeMappings[0], group_id: 'missing' }] })[0].reason, /unavailable/);
+});
+
+test('cleared NT mapping cannot resurrect a global alias or dated fallback', () => {
+  const original = invoice('cleared', {}, { product_code: 'Paper product' });
+  const cost = resolve([original], setup(), [{ product_key: 'paper product', unit: 'lb', currency: 'USD',
+    effective_from: '2026-06-01', cost_per_unit: 0.5 }], {
+    nexttradeMappings: [{ product_code: 'Paper product', unit: 'lb', group_id: null, revision: 4 }],
+  })[0];
+  assert.equal(cost.cost_cents, null);
+  assert.match(cost.reason, /cleared/);
+});
+
+test('an authoritative empty NT mapping list cannot silently cost through a KTC alias', () => {
+  const cost = resolve([invoice('not-mapped', {}, { product_code: 'Paper product' })], setup(), [], { nexttradeMappings: [] })[0];
+  assert.equal(cost.cost_cents, null);
+  assert.match(cost.reason, /Explicit NextTrade/);
+});
+
+test('original invoice number matches only an exact known supplier release, never a substring', () => {
+  const data = setup();
+  data.bills[0].release_number = '1001-1630';
+  data.billLines[0].description = 'Cambridge paper';
+  data.groupNames[1] = { group_id: 'paper', source: 'bill', name_key: 'cambridge paper' };
+  const original = invoice('original-1630', { invoice_number: '1001-1630' }, { release_number: null });
+  const cost = resolve([original], data)[0];
+  assert.equal(cost.release_number, '1001-1630');
+  assert.equal(cost.release_resolution, 'exact_invoice_number');
+  assert.equal(cost.cost_cents, 4000);
+  assert.equal(cost.cost_evidence.method, 'release');
+  assert.equal(cost.allocations[0].allocated_cents, 4000);
+  const multiRelease = structuredClone(data);
+  multiRelease.bills[0].release_number = '1001-other / 1001-1630';
+  const pooled = resolve([original], multiRelease)[0];
+  assert.equal(pooled.cost_evidence.method, 'window');
+  assert.equal(pooled.cost_evidence.estimate, true);
+  assert.deepEqual(pooled.allocations, []);
+  for (const invoice_number of ['Invoice 1001-1630', '1001-163', '1001-16300']) {
+    const unmatched = resolve([invoice('unmatched', { invoice_number }, { release_number: null })], data)[0];
+    assert.equal(unmatched.release_resolution, 'unresolved');
+    assert.equal(unmatched.release_number, null);
+    assert.deepEqual(unmatched.allocations, []);
+  }
+  const houston = setup(); houston.bills[0].release_number = '1002-1630';
+  const matched = resolve([invoice('original-houston', { invoice_number: '1002-1630' }, { release_number: null })], houston)[0];
+  assert.equal(matched.cost_cents, 4000);
+  assert.equal(matched.cost_evidence.method, 'release');
+  assert.equal(matched.cost_evidence.release_resolution, 'exact_invoice_number');
+});
+
+test('missing original units cannot inherit a KTC alias unit or a typed rate unit', () => {
+  const cost = resolve([invoice('missing-unit', {}, { unit: null })])[0];
+  assert.equal(cost.unit, null);
+  assert.equal(cost.cost_cents, null);
+  assert.match(cost.reason, /unit missing/);
+});
+
+test('typed fallback requires explicit matching native unit and currency, including zero rates', () => {
+  const data = setup(); data.bills = []; data.billLines = [];
+  const rate = { product_key: 'paper product', effective_from: '2026-06-01', cost_per_unit: 0.5, unit: 'lb', currency: 'USD' };
+  for (const override of [{ unit: undefined }, { currency: undefined }, { unit: 'kg' }, { currency: 'CAD' },
+    { unit: undefined, cost_per_unit: 0 }]) {
+    const cost = resolve([invoice()], data, [{ ...rate, ...override }])[0];
+    assert.equal(cost.cost_cents, null);
+    assert.match(cost.reason, /verified matching unit and currency/);
+    assert.deepEqual(cost.allocations, []);
+  }
+  assert.equal(resolve([invoice()], data, [{ ...rate, cost_per_unit: 0 }])[0].cost_cents, 0);
+});
+
+test('1001-1617 AFOC remains in yards without an invented weight or unverified cost', () => {
+  const data = setup();
+  data.groupNames[0] = { group_id: 'paper', source: 'invoice', name_key: 'afoc' };
+  data.nameUnits = [{ name_key: 'afoc', unit: 'yd', keep_unit: false }];
+  const original = invoice('yards', { invoice_number: '1001-1617' }, { product_code: 'AFOC', description: 'Original yard goods',
+    release_number: '1001-1617', quantity: 40, unit: 'yd', line_kind: 'product' });
+  const cost = resolve([original], data)[0];
+  assert.equal(cost.unit, 'yd');
+  assert.equal(cost.quantity, 40);
+  assert.equal(cost.cost_cents, null);
+  assert.match(cost.reason, /no length-to-weight conversion/);
+  assert.deepEqual(cost.allocations, []);
+  assert.equal(cost.cost_evidence, null);
+  const safeRate = { product_key: 'AFOC', unit: 'yd', currency: 'USD', cost_per_unit: 0.5, effective_from: '2026-06-01' };
+  const typed = resolve([original], data, [safeRate])[0];
+  assert.equal(typed.cost_cents, 2000);
+  assert.equal(typed.cost_evidence.unit, 'yd');
+  assert.deepEqual(typed.allocations, []);
+});
+
+test('pounds sold cannot claim a yard supplier portion through the historical 2.5 factor', () => {
+  const data = setup(); data.billLines[0].unit = 'yd';
+  const cost = resolve([invoice()], data)[0];
+  assert.equal(cost.cost_cents, null);
+  assert.match(cost.reason, /no length-to-weight conversion/);
+  assert.deepEqual(cost.allocations, []);
+});
+
+test('explicit service rows stay outside goods-cost gaps and do not consume supplier or overhead', () => {
+  const original = invoice('service', {}, { line_kind: 'service', description: 'Shipping service', quantity: null, unit: null });
+  const cost = resolve([original])[0];
+  assert.equal(cost.cost_cents, 0);
+  assert.equal(cost.reason, null);
+  assert.equal(cost.product_cost_applicable, false);
+  assert.equal(cost.cost_evidence.method, 'not_applicable');
+  assert.equal(cost.cost_evidence.rate_per_unit, null);
+  assert.deepEqual(cost.allocations, []);
+  const result = run([original], [cost], {}, { nexttrade_expense_sources: [expense({ bill_id: null })] });
+  assert.equal(totals(result).nexttrade_product_cost_cents, 0);
+  assert.equal(totals(result).nexttrade_expenses_cents, 10000);
+  assert(costRows(result).every(row => !row.financial_unknown));
+  assert.equal(totals(result).operating_result_cents, 8000);
+  assert.match(resolve([invoice('other-kind', {}, { line_kind: 'unknown' })])[0].reason, /line kind requires review/);
+});
+
+test('an absent KTC mirror cannot prove the unconsumed NT expense is incremental', () => {
+  const invoices = [invoice()], costs = resolve(invoices);
+  const result = run(invoices, costs, {}, { nexttrade_expense_sources: [expense()] });
+  const row = result.profitability.expenseSelectionRows.find(r => r.sourceType === 'nexttrade_expense');
+  assert.equal(row.nexttrade_product_cost_consumed_cents, 4000);
+  assert.equal(row.source_treatment, 'review');
+  assert.equal(row.cents, 6000); // Preserve the source remainder, but do not count unproven incremental coverage.
+  assert.equal(row.included, false);
+  assert.equal(row.report_contribution_cents, 0);
+  assert.match(row.reason, /coverage is not supplied/);
+  assert.equal(totals(result).nexttrade_expenses_cents, null);
 });
 test('selected invoices share a product line with conserved cents and quantity', () => {
   const data = setup(); data.billLines[0].qty = 3; data.billLines[0].amount = 1; data.billLines[0].cost_amount = 1;
@@ -98,25 +276,25 @@ test('selected invoices share a product line with conserved cents and quantity',
 });
 test('partial/full product portions suppress only consumed expense; expenses-off retains COGS', () => {
   const invoices = [invoice()], costs = resolve(invoices);
-  let result = run(invoices, costs, {}, { nexttrade_expense_sources: [expense()] });
+  let result = run(invoices, costs, {}, linkedExpenseStats());
   let row = result.profitability.expenseSelectionRows.find(r => r.sourceType === 'nexttrade_expense');
   assert.equal(row.nexttrade_product_cost_consumed_cents, 4000);
   assert.equal(row.cents, 6000);
   assert.equal(totals(result).nexttrade_expenses_cents, 6000);
   assert.equal(totals(result).operating_result_cents, 8000);
-  result = run(invoices, costs, { includeNexttrade: false }, { nexttrade_expense_sources: [expense()] });
+  result = run(invoices, costs, { includeNexttrade: false }, linkedExpenseStats());
   assert.equal(totals(result).nexttrade_product_cost_cents, 4000);
   assert.equal(totals(result).nexttrade_order_profit_cents, 6000);
   assert.equal(totals(result).nexttrade_expenses_cents, 0);
   const full = [invoice('full', {}, { quantity: 100 })];
-  result = run(full, resolve(full), {}, { nexttrade_expense_sources: [expense()] });
+  result = run(full, resolve(full), {}, linkedExpenseStats());
   row = result.profitability.expenseSelectionRows.find(r => r.sourceType === 'nexttrade_expense');
   assert.equal(row.cents, 0); assert.equal(row.included, false);
   assert.match(row.reason, /Already included in Nextrade product cost/);
 });
 test('invoice exclusion recomputes consumed expense from selected portions, not old flags', () => {
   const invoices = [invoice('off', { included: false })];
-  const result = run(invoices, resolve(invoices), {}, { nexttrade_expense_sources: [expense()] });
+  const result = run(invoices, resolve(invoices), {}, linkedExpenseStats());
   assert.equal(totals(result).nexttrade_product_cost_cents, 0);
   assert.equal(totals(result).nexttrade_order_profit_cents, 0);
   assert.equal(totals(result).nexttrade_expenses_cents, 10000);
@@ -124,7 +302,7 @@ test('invoice exclusion recomputes consumed expense from selected portions, not 
 });
 test('invoice-month cost and bill-month suppression remain stable when filtering months', () => {
   const invoices = [invoice('july', { invoice_date: '2026-07-10' })], costs = resolve(invoices);
-  const stats = { nexttrade_expense_sources: [expense()] };
+  const stats = linkedExpenseStats();
   const full = run(invoices, costs, {}, stats);
   assert.equal(full.monthly[0].profitability.nexttrade_product_cost_cents, 0);
   assert.equal(full.monthly[0].profitability.nexttrade_expenses_cents, 6000);
@@ -157,7 +335,7 @@ test('KTC invoice decisions exclude all components without shifting physical sha
 });
 test('RTM linked bill allocation and bank payment never become another product-cost deduction', () => {
   const invoices = [invoice()], costs = resolve(invoices);
-  const stats = { nexttrade_expense_sources: [expense()], raw_bank_transactions: [{ id: 'wire', amount_abs: 100,
+  const stats = { ...linkedExpenseStats(), raw_bank_transactions: [{ id: 'wire', amount_abs: 100,
     direction: 'out', date: '2026-06-01', posted_date: '2026-06-01', iso_currency: 'USD', account_type: 'depository',
     classification: 'vendor_payment', third_party_payer: 'RTM' }],
     spending: { party_funds: [{ party: 'RTM', transfers: [{ id: 'wire', lifetime_rows: [{ id: 'a', bill_id: 'supplier', portion: 100, bill_total: 100 }], lifetime_fee_rows: [], lifetime_refund_rows: [] }] }] } };
@@ -227,4 +405,132 @@ test('null typed costs cannot invent zero and a conflicting invoice revision can
   assert.equal(totals(result).nexttrade_product_cost_cents, null);
   assert.equal(result.profitability.expenseSelectionRows.find(r => r.sourceType === 'nexttrade_expense').nexttrade_product_cost_consumed_cents, 0);
 });
-console.log(`\n${passed} passed; synthetic read-only setup and engine checks.`);
+async function mappingPanelTests() {
+  const React = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/components/NextradeCostMappingPanel.jsx'), 'utf8');
+  const compiled = require('sucrase').transform(source, { transforms: ['jsx', 'imports'] }).code;
+  function component(react) {
+    const module = { exports: {} };
+    new Function('require', 'module', 'exports', compiled)(name => {
+      if (name === 'react') return react;
+      if (name.endsWith('.module.css')) return {};
+      if (name === 'lucide-react') return require(name);
+      throw new Error('Unexpected mapping panel dependency: ' + name);
+    }, module, module.exports);
+    return module.exports;
+  }
+  const ui = component(React);
+  const products = [
+    { product_code: 'AFOC', unit: 'lb', line_count: 2, invoice_count: 1, description_examples: ['Original AFOC description'],
+      mapping: { product_code: 'AFOC', unit: 'lb', group_id: 'paper', revision: 2 } },
+    { product_code: 'AFOC', unit: 'yd', line_count: 1, invoice_count: 1, description_examples: ['Original yard goods'], mapping: null },
+    { product_code: 'ARPC', unit: null, line_count: 1, invoice_count: 1, mapping: null },
+  ];
+  const response = { ok: true, products, groups: [{ id: 'paper', display_name: 'Paper' }, { id: 'other', display_name: 'Other' }],
+    can_manage: true, evidence_scope: { unresolved_invoice_count: 1 } };
+  test('mapping payload separates unit revisions and requires a confirmed CAS response', () => {
+    const payload = ui.mappingSavePayload(products[0], '', { from: '2026-06-01', to: '2026-07-31' });
+    assert.equal(payload.revision, 2); assert.equal(payload.group_id, null); assert.equal(payload.unit, 'lb');
+    assert.equal(ui.mappingSavePayload(products[1], 'paper', {}).revision, 0);
+    assert.throws(() => ui.mappingSavePayload(products[2], 'paper', {}), /unit/);
+    assert.throws(() => ui.confirmedMappingRow({ ok: true, row: { ...payload, revision: 2 } }, payload), /could not be confirmed/);
+    assert.equal(ui.confirmedMappingRow({ ok: true, row: { ...payload, revision: 3 } }, payload).revision, 3);
+    assert.throws(() => ui.confirmedMappingRow({ ok: true, row: { ...payload, unit: 'yd', revision: 3 } }, payload), /could not be confirmed/);
+    const html = renderToStaticMarkup(React.createElement(ui.default, { active: false }));
+    assert.equal(html, '');
+  });
+
+  // Real component handlers with a minimal React hook scheduler; no browser or API.
+  function harness(initialProps) {
+    const slots = []; let index = 0, dirty = true, effects = [], props = initialProps, tree, alive = true;
+    const hooks = { ...React,
+      useState(initial) {
+        const at = index++;
+        if (!slots[at]) slots[at] = { value: initial, set: value => {
+          assert(alive, 'No state update after unmount');
+          const next = typeof value === 'function' ? value(slots[at].value) : value;
+          if (!Object.is(next, slots[at].value)) { slots[at].value = next; dirty = true; }
+        } };
+        return [slots[at].value, slots[at].set];
+      },
+      useRef(initial) { const at = index++; if (!slots[at]) slots[at] = { current: initial }; return slots[at]; },
+      useEffect(effect, deps) {
+        const at = index++, old = slots[at];
+        if (!old || !deps.every((value, i) => Object.is(value, old.deps[i]))) {
+          slots[at] = { deps, cleanup: old?.cleanup };
+          effects.push(() => { old?.cleanup?.(); slots[at].cleanup = effect(); });
+        }
+      },
+    };
+    const Panel = component(hooks).default;
+    function flush() {
+      let renders = 0;
+      while (dirty) { assert(++renders < 25); index = 0; dirty = false; effects = []; tree = Panel(props); effects.forEach(effect => effect()); }
+      return tree;
+    }
+    function nodes(node = flush(), result = []) {
+      if (Array.isArray(node)) node.forEach(child => nodes(child, result));
+      else if (React.isValidElement(node)) { result.push(node); if (node.props.children !== undefined) nodes(node.props.children, result); }
+      return result;
+    }
+    return { nodes, flush, find: label => nodes().find(node => node.props['aria-label'] === label),
+      props(next) { props = { ...props, ...next }; dirty = true; flush(); },
+      async settle() { for (let i = 0; i < 5; i++) { await Promise.resolve(); flush(); } },
+      unmount() { slots.forEach(slot => slot?.cleanup?.()); alive = false; },
+    };
+  }
+  const calls = [], saved = [];
+  let rejectSave = false;
+  const request = async payload => {
+    calls.push(payload);
+    if (payload.action === 'list') return structuredClone(response);
+    if (rejectSave) throw Object.assign(new Error('Mapping changed elsewhere'), { status: 409 });
+    return { ok: true, row: { product_code: payload.product_code, unit: payload.unit, group_id: payload.group_id, revision: payload.revision + 1 } };
+  };
+  const h = harness({ request, from: '2026-06-01', to: '2026-07-31', canManage: true, active: true, scopeKey: 'owner', onSaved: row => saved.push(row) });
+  h.flush(); await h.settle();
+  assert.equal(calls.length, 1);
+  assert.equal(h.find('Cost group for ARPC (unknown unit)').props.disabled, true);
+  h.find('Cost group for AFOC (lb)').props.onChange({ target: { value: 'other' } });
+  assert.equal(calls.length, 1, 'Changing a selector must not save');
+  await h.find('Save AFOC (lb) mapping').props.onClick(); await h.settle();
+  assert.deepEqual(calls[1], { action: 'set', from: '2026-06-01', to: '2026-07-31', product_code: 'AFOC', unit: 'lb', group_id: 'other', revision: 2 });
+  assert.equal(calls.length, 2, 'Saving must not automatically refresh');
+  assert.equal(saved.length, 1);
+  assert.equal(h.find('Cost group for AFOC (lb)').props.value, 'other');
+  assert.equal(h.find('Cost group for AFOC (yd)').props.value, '');
+  const html = renderToStaticMarkup(h.flush());
+  assert.match(html, /Original AFOC description/); assert.match(html, /Unmapped; cost unknown/);
+  assert.match(html, /Quantity unit/); assert.doesNotMatch(html, /\$0\.00/);
+  assert.match(html, /lack current original evidence/);
+  test('mapping panel uses explicit Save, preserves unit-specific choices and renders originals', () => {});
+
+  h.props({ to: '2026-08-31' }); await h.settle();
+  assert.equal(calls.length, 2); assert.equal(h.find('Cost group for AFOC (lb)').props.disabled, true);
+  await h.find('Refresh cost mappings').props.onClick(); await h.settle();
+  assert.equal(calls[2].to, '2026-08-31');
+  rejectSave = true;
+  h.find('Cost group for AFOC (lb)').props.onChange({ target: { value: 'other' } });
+  await h.find('Save AFOC (lb) mapping').props.onClick(); await h.settle();
+  assert.equal(saved.length, 1); assert.equal(calls.length, 4);
+  assert.equal(h.find('Cost group for AFOC (lb)').props.disabled, true);
+  assert.match(renderToStaticMarkup(h.flush()), /Mapping changed elsewhere/);
+  assert.match(renderToStaticMarkup(h.flush()), /Mapping data is stale/);
+  h.props({ canManage: false });
+  await h.find('Refresh cost mappings').props.onClick(); await h.settle();
+  assert.equal(h.find('Cost group for AFOC (lb)').props.disabled, true);
+  test('filter changes are manual and conflict/read-only states cannot save', () => {});
+  h.unmount();
+
+  let release, signal;
+  const pendingHarness = harness({ request: (_payload, receivedSignal) => { signal = receivedSignal; return new Promise(resolve => { release = resolve; }); },
+    from: '2026-06-01', to: '2026-07-31', active: false });
+  pendingHarness.flush(); assert.equal(release, undefined);
+  pendingHarness.props({ active: true }); assert(release);
+  pendingHarness.unmount(); assert.equal(signal.aborted, true);
+  release(response); await Promise.resolve(); await Promise.resolve();
+  test('inactive mapping panels do not fetch and unmounted requests cannot update state', () => {});
+}
+mappingPanelTests().then(() => console.log(`\n${passed} passed; synthetic read-only adapter, engine and mapping UI checks.`))
+  .catch(error => { console.error(error); process.exitCode = 1; });

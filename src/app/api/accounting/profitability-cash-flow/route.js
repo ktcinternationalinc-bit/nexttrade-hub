@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { POST as periodReport } from '../bills/route';
 import { loadCashProfitability, attachNexttradeProductCosts } from '../../../../lib/profitability-cash-source';
+import { loadNextradeInvoicesForCosts } from '../../../../lib/nextrade-invoice-evidence';
+import { loadNextradeCostMappings } from '../../../../lib/nextrade-cost-mapping-server';
 import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bills';
 import { loadNextradeExpenses } from '../../../../lib/nextrade-expenses-server';
 import { verifiedCaller } from '../../../../lib/verified-caller';
@@ -85,15 +87,19 @@ export async function POST(request) {
     stats.nexttrade_invoice_sources = [];
     stats.nexttrade_invoices_available = false;
     let nexttradeCostInvoices = [];
+    let nexttradeMappings = [];
     if (canNexttrade && options.includeNexttradeSales) {
       // Cost reservations span authorized invoice months; displayed sales do not.
       const costFloor = window.floor && window.floor > '2026-06-01' ? window.floor : '2026-06-01';
       const costThrough = options.to > today ? options.to : today;
       nexttradeCostInvoices = await timedRead('nexttrade-invoices', () => fetchAllPagesStrict((start, end) => db.from('nextrade_sales_invoices')
-        .select('id,company_id,source_business_id,source_key,invoice_number,invoice_date,customer,currency,status,subtotal,tax,total,line_items,included,revision')
+        .select('id,company_id,source_business_id,source_key,source_hash,invoice_number,invoice_date,customer,currency,status,subtotal,tax,total,line_items,included,revision')
         .eq('company_id', 'NEXTRADE_BOOKS').eq('source_business_id', 'ab963999-2347-4d70-9c92-1795c39c6f21')
         .gte('invoice_date', costFloor).lte('invoice_date', costThrough)
         .order('id').range(start, end)));
+      const evidence = await timedRead('nexttrade-original-lines', () => loadNextradeInvoicesForCosts(db, nexttradeCostInvoices, { floor: window.floor }));
+      nexttradeCostInvoices = evidence.invoices;
+      nexttradeMappings = await loadNextradeCostMappings(db, { productCodes: [...new Set(nexttradeCostInvoices.flatMap(invoice => invoice.line_items || []).map(line => line.product_code).filter(Boolean))] });
       stats.nexttrade_invoice_sources = nexttradeCostInvoices.filter(invoice => invoice.invoice_date >= options.from && invoice.invoice_date <= options.to);
       stats.nexttrade_invoices_available = true;
     }
@@ -160,10 +166,20 @@ export async function POST(request) {
     if (stats.paid_comparison) stats.paid_comparison.nextrade_charges = { rows: [] };
     const coverage = summarizeProfitabilityCoverage({ accounts, transactions: visibleTransactions, from: options.from, to: options.to });
     coverage.unmappedAccountRows = dropPrivate(transactions, privateAccounts).filter(row => !byAccount.has(row.account_id)).length;
+    // A mapped feed inventory is not an independent Wave ledger reconciliation.
+    coverage.complete = false;
+    coverage.sourceScope = {
+      ktcActivity: 'bank_transactions', accountInventory: 'plaid_accounts',
+      waveLedger: 'NOT_LOADED_OR_RECONCILED',
+      cashOnHand: { movementSource: 'bank_transactions', auditSource: 'cash_entries', auditRowsAdded: false },
+    };
     const generatedAt = new Date().toISOString();
     const costedProfitability = options.includeNexttradeSales
-      ? attachNexttradeProductCosts(profitability, nexttradeCostInvoices, { floor: window.floor }) : profitability;
+      ? attachNexttradeProductCosts(profitability, nexttradeCostInvoices, { floor: window.floor, nexttradeMappings }) : profitability;
     const report = buildProfitabilityCashFlow({ profitability: costedProfitability, periods: [{ from: options.from, to: options.to, stats }], coverage, generatedAt }, options);
+    report.warnings.push({ code: 'ktc_wave_coverage_unverified',
+      message: 'KTC bank, card and cash activity covers only authorized Hub bank transactions and the supplied account inventory. Wave-only or archived ledger activity has not been independently loaded or reconciled. Mapped accounts and periods with no supplied activity do not establish complete coverage or zero balances.',
+      sourceId: null, month: null });
     const revision = createHash('sha256').update(JSON.stringify({ profitability: costedProfitability, stats, options })).digest('hex').slice(0, 16);
     return json({ ok: true, report: { ...report, revision, generated_at: generatedAt, coverage,
       selection_preferences: ctx.isSuperAdmin ? options.reportSelections : [], can_manage_selections: ctx.isSuperAdmin === true,

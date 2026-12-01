@@ -75,6 +75,7 @@ function harness(options = {}) {
     ];
     if (table === 'accounting_invoices') return [];
     if (table === 'nextrade_sales_invoices') return [];
+    if (table === 'nextrade_invoice_evidence' || table === 'nextrade_cost_mappings') return [];
     if (table === 'product_costs') return [];
     if (table === 'profitability_report_selections') return [];
     if (table === 'company_bill_links') return [];
@@ -167,7 +168,7 @@ function harness(options = {}) {
         if (state.sourceError) throw new Error('Synthetic source failure');
         return state.loaded || { input: { bills: bills.data }, billsNote: bills.error?.message || null, whNote: null };
       } };
-      if (is('src/lib/profitability-assemble.js') && !state.realProfitability) return { assembleProfitability: input => {
+      if (is('src/lib/profitability-assemble.js') && !state.realProfitability) return { splitReleases: load(resolved).splitReleases, assembleProfitability: input => {
         calls.push({ kind: 'assemble', input });
         if (state.realNexttradeCosts && input.invoices?.some(invoice => invoice.id.startsWith('nexttrade-cost:'))) return load(resolved).assembleProfitability(input);
         return { cells: clone(state.assembledCells || []), period: { from: input.date_from, to: input.date_to } };
@@ -252,12 +253,23 @@ test('canonical NextTrade sources load only for an authorized selected option an
   assert.equal(failure.status, 503); assert.equal(failure.body.report, undefined);
 });
 
-const importedInvoice = (extra = {}) => ({ id: 'imported-1', company_id: 'NEXTRADE_BOOKS',
-  source_business_id: 'ab963999-2347-4d70-9c92-1795c39c6f21', source_key: 'wave:invoice:1', invoice_number: 'NT-1',
+const fixtureUuid = value => {
+  if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) return value;
+  const hash = require('node:crypto').createHash('sha256').update(String(value)).digest('hex');
+  return hash.slice(0, 8) + '-' + hash.slice(8, 12) + '-4' + hash.slice(13, 16) + '-8' + hash.slice(17, 20) + '-' + hash.slice(20, 32);
+};
+const importedInvoice = (extra = {}) => {
+  const row = { id: 'imported-1', company_id: 'NEXTRADE_BOOKS',
+  source_business_id: 'ab963999-2347-4d70-9c92-1795c39c6f21', invoice_number: 'NT-1',
   invoice_date: '2026-06-01', customer: 'Imported customer', currency: 'USD', status: 'SENT',
   subtotal: 100, tax: 8, total: 108, included: true, revision: 1,
   line_items: [{ id: 'one', description: 'First product', amount: 60, quantity: 2, unit_price: 30 },
-    { id: 'two', description: 'Second product', amount: 40, quantity: 1, unit_price: 40 }], ...extra });
+    { id: 'two', description: 'Second product', amount: 40, quantity: 1, unit_price: 40 }], ...extra };
+  row.source_hash = extra.source_hash || require('node:crypto').createHash('sha256').update(String(row.id)).digest('hex');
+  row.source_key = 'wave:' + row.source_business_id + ':invoice:' + (extra.source_key || row.id);
+  row.id = fixtureUuid(row.id);
+  return row;
+};
 
 test('imported invoices require the sales option and company permission, never child-injected sources', async () => {
   const grants = [...GRANTS, 'company.nextrade.view'];
@@ -284,7 +296,7 @@ test('invoice cost reads use authorized June-to-today scope while displayed sale
   assert.equal(report.profitability.totals.nexttrade_sales_cents, 10000);
   const rows = report.profitability.rows.filter(row => row.sourceType === 'nexttrade_invoice_line');
   assert.equal(rows.length, 4); assert.equal(rows.filter(row => row.included).length, 2);
-  assert(rows.every(row => !row.invoice_id && ['imported-1', 'unchecked'].includes(row.nextrade_invoice_id)));
+  assert(rows.every(row => !row.invoice_id && ['imported-1', 'unchecked'].map(fixtureUuid).includes(row.nextrade_invoice_id)));
   assert(!report.cash.rows.some(row => row.nextrade_invoice_id));
   const query = h.calls.find(call => call.table === 'nextrade_sales_invoices');
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -304,16 +316,18 @@ test('invoice cost reads use authorized June-to-today scope while displayed sale
 test('cross-month imported invoice reserves its supplier portion without appearing in June sales or creating writes', async () => {
   const supplier = { id: 'nt-supplier', bill_number: 'B-NT', vendor_name: 'Paper supplier', bill_date: '2026-06-01',
     total_amount: 100, currency: 'USD', record_status: 'active', validation_status: 'validated', release_number: '1002-test', bill_type: 'supplier' };
+  const groupId = fixtureUuid('paper-group');
   const imported = importedInvoice({ id: 'july-cost-invoice', source_key: 'wave:july-cost', invoice_number: 'NT-JULY', invoice_date: '2026-07-10',
-    subtotal: 100, tax: 0, total: 100, line_items: [{ id: 'july-product', description: 'Paper product', quantity: 40, unit_price: 2.5, amount: 100, unit: 'lb', release_number: '1002-test' }] });
-  const input = { groups: [{ id: 'paper', display_name: 'Paper', active: true }],
-    groupNames: [{ group_id: 'paper', source: 'invoice', name_key: 'paper product', raw_name: 'Paper product' },
-      { group_id: 'paper', source: 'bill', name_key: 'texas paper', raw_name: 'Texas paper' }],
+    subtotal: 100, tax: 0, total: 100, line_items: [{ id: 'july-product', description: 'Paper product', product_code: 'PAPER', line_kind: 'product', quantity: 40, unit_price: 2.5, amount: 100, unit: 'lb', release_number: '1002-test' }] });
+  const input = { groups: [{ id: groupId, display_name: 'Paper', active: true }],
+    groupNames: [{ group_id: groupId, source: 'invoice', name_key: 'paper product', raw_name: 'Paper product' },
+      { group_id: groupId, source: 'bill', name_key: 'texas paper', raw_name: 'Texas paper' }],
     nameUnits: [{ name_key: 'paper product', unit: 'lb' }], bills: [supplier],
     billLines: [{ id: 'supplier-product', bill_id: supplier.id, line_kind: 'item', description: 'Texas paper', qty: 100,
       unit: 'lb', amount: 100, cost_amount: 100, commission_amount: 0 }] };
   const h = harness({ grants: [...GRANTS, 'company.nextrade.view'], realNexttradeCosts: true, loaded: { input },
-    tables: { vendor_bills: [supplier], nextrade_sales_invoices: [imported] },
+    tables: { vendor_bills: [supplier], nextrade_sales_invoices: [imported], nextrade_cost_mappings: [
+      { company_id: 'NEXTRADE_BOOKS', product_code: 'PAPER', unit: 'lb', group_id: groupId, revision: 1 }] },
     nexttradeExpenses: [{ id: 'nt-expense', bill_id: supplier.id, source_transaction_id: 'nt-bank', date: '2026-06-01',
       posted_date: '2026-06-01', cents: 10000, included_cents: 10000, category: 'professional_fees', kind: 'expense', currency: 'USD', direction: 'out' }] });
   const opts = { include_nexttrade: true, include_nexttrade_sales: true };
@@ -346,7 +360,8 @@ test('invoice pagination reads all rows; first/later-page errors fail closed wit
   const result = await h.run({ include_nexttrade_sales: true });
   assert.equal(result.status, 200, result.body.error);
   assert.equal(result.body.report.profitability.totals.nexttrade_sales_cents, 10010000);
-  assert.deepEqual(h.calls.filter(call => call.table === 'nextrade_sales_invoices').map(call => call.range), [[0, 999], [1000, 1999]]);
+  assert.deepEqual(h.calls.filter(call => call.table === 'nextrade_sales_invoices' && call.range?.[1] - call.range?.[0] === 999)
+    .map(call => call.range), [[0, 999], [1000, 1999]]);
   for (const start of [0, 1000]) {
     const failed = await harness({ grants, tables, queryError: { table: 'nextrade_sales_invoices', start } }).run({ include_nexttrade_sales: true });
     assert.equal(failed.status, 503); assert.equal(failed.body.report, undefined);
@@ -359,6 +374,56 @@ test('invoice pagination reads all rows; first/later-page errors fail closed wit
   assert.deepEqual(h.writers, []);
 });
 
+test('route enriches journal-only imports from original evidence with mapped product cost and no service weight', async () => {
+  const groupId = fixtureUuid('evidence-paper-group');
+  const supplier = { id: 'evidence-supplier', bill_number: 'B-EVIDENCE', vendor_name: 'Synthetic supplier', bill_date: '2026-06-01',
+    total_amount: 100, currency: 'USD', record_status: 'active', validation_status: 'validated', release_number: '1002-evidence', bill_type: 'supplier' };
+  const invoice = importedInvoice({ id: 'evidence-invoice', invoice_number: '1002-evidence',
+    line_items: [{ id: 'journal-only', description: 'Original journal summary', amount: 100, quantity: null, unit_price: null }] });
+  const original = clone(invoice);
+  const h = harness({ grants: [...GRANTS, 'company.nextrade.view'], realNexttradeCosts: true,
+    loaded: { input: { groups: [{ id: groupId, display_name: 'Paper', active: true }],
+      groupNames: [{ group_id: groupId, source: 'bill', name_key: 'texas paper', raw_name: 'Texas paper' }],
+      bills: [supplier], billLines: [{ id: 'evidence-supplier-line', bill_id: supplier.id, line_kind: 'item', description: 'Texas paper',
+        qty: 100, unit: 'lb', amount: 100, cost_amount: 100, commission_amount: 0 }] } },
+    tables: { vendor_bills: [supplier], nextrade_sales_invoices: [invoice], nextrade_cost_mappings: [
+      { company_id: 'NEXTRADE_BOOKS', product_code: 'PAPER', unit: 'lb', group_id: groupId, revision: 1 }] } });
+  const capture = [['PAPER\nOriginal product description', 2, 35, 70], ['Freight service', 1, 30, 30]];
+  const p = h.load('src/lib/nextrade-invoice-evidence.js').prepareNextradeInvoiceEvidence(invoice, {
+    source_key: invoice.source_key, invoice_number: invoice.invoice_number, invoice_date: invoice.invoice_date, customer: invoice.customer,
+    currency: invoice.currency, subtotal: 100, tax: 8, total: 108, source_kind: 'wave_rendered_table', observed_date: '2026-06-02',
+    observed_url: 'https://next.waveapps.com/' + invoice.source_business_id + '/invoices/synthetic-evidence/view',
+    original_table: { invoice_number: invoice.invoice_number, wave_invoice_id: 'synthetic-evidence',
+      columns: ['description', 'quantity', 'unit_price', 'amount'], rows: capture },
+    lines: capture.map(([description, quantity, unit_price, amount], index) => ({ description, quantity, unit_price, amount,
+      line_kind: index ? 'service' : 'product', unit: index ? null : 'lb',
+      ...(index ? {} : { unit_provenance: { kind: 'user_confirmation', actor_id: PROFILE, confirmed_date: '2026-06-02',
+        statement: 'Synthetic owner confirms product quantity in pounds.', reference: 'Synthetic chat fixture' } }) })) }, { actor: PROFILE });
+  h.state.tables.nextrade_invoice_evidence = [{ ...p, id: fixtureUuid('original-evidence'), evidence_hash: 'b'.repeat(64) }];
+  const withoutSales = await h.run();
+  const result = await h.run({ include_nexttrade_sales: true });
+  assert.equal(result.status, 200, result.body.error);
+  const rows = result.body.report.profitability.rows;
+  const sales = rows.filter(row => row.sourceType === 'nexttrade_invoice_line');
+  assert.equal(sales.length, 2); assert.equal(sales.reduce((n, row) => n + row.cents, 0), 10000);
+  assert(sales.some(row => row.description === capture[0][0] && row.quantity === 2));
+  assert(sales.some(row => row.description === 'Freight service' && row.quantity === null));
+  const costs = rows.filter(row => row.sourceType === 'nexttrade_product_cost');
+  const product = costs.find(row => row.product_code === 'PAPER');
+  assert(product); assert.equal(product.quantity, 2); assert.equal(product.unit, 'lb'); assert.equal(product.cents, 200);
+  assert.equal(product.original_invoice_evidence.id, fixtureUuid('original-evidence'));
+  const service = costs.find(row => row.description === 'Freight service');
+  assert(service); assert.equal(service.cents, 0); assert.equal(service.quantity, null); assert.equal(service.product_code, null);
+  assert.equal(result.body.report.cash.totals.bank_net_cents, withoutSales.body.report.cash.totals.bank_net_cents);
+  assert.deepEqual(h.state.tables.nextrade_sales_invoices[0], original);
+  assert(h.calls.some(call => call.table === 'nextrade_invoice_evidence'));
+  assert(h.calls.some(call => call.table === 'nextrade_cost_mappings'));
+  assert.deepEqual(h.writers, []);
+  h.state.queryError = { table: 'nextrade_invoice_evidence' };
+  const failed = await h.run({ include_nexttrade_sales: true });
+  assert.equal(failed.status, 503); assert.equal(failed.body.report, undefined);
+});
+
 test('canonical NextTrade cost and its linked KTC reimbursement bill are not deducted twice', async () => {
   const h = harness({ grants: [...GRANTS, 'company.nextrade.view'], nexttradeExpenses: [{ id: 'nt-cost', source_transaction_id: 'nt-bank',
     bill_id: 'rent', date: '2026-06-05', category: 'rent', currency: 'USD', cents: 2000, kind: 'expense' }] });
@@ -366,7 +431,23 @@ test('canonical NextTrade cost and its linked KTC reimbursement bill are not ded
     bank_transactions: [h.fixtureBank('nt-bank', 'nexttrade-account', { wave_business_id: 'NEXTRADE_BOOKS', amount_abs: 20, direction: 'out' })] };
   const result = await h.run({ include_nexttrade: true }); assert.equal(result.status, 200, result.body.error);
   const totals = result.body.report.profitability.totals;
-  assert.equal(totals.known_operating_expenses_cents, 0); assert.equal(totals.known_nexttrade_expenses_cents, 2000);
+  assert.equal(totals.operating_expenses_cents, 2000); assert.equal(totals.nexttrade_expenses_cents, 0);
+  const mirror = result.body.report.profitability.expenseSelectionRows.find(row => row.sourceType === 'nexttrade_expense');
+  assert.equal(mirror.source_treatment, 'already_ktc');
+  assert.equal(mirror.ktc_covered_cents, 2000);
+  assert.equal(mirror.report_contribution_cents, 0);
+  const ktcOnly = await h.run({ include_nexttrade: false });
+  assert.equal(ktcOnly.status, 200, ktcOnly.body.error);
+  assert.equal(ktcOnly.body.report.profitability.totals.operating_expenses_cents, 2000);
+  assert.equal(ktcOnly.body.report.profitability.totals.nexttrade_expenses_cents, 0);
+  h.state.tables.profitability_report_selections = [{ company_id: 'KTC', basis: 'profitability', month: '2026-06', currency: 'USD', revision: 1,
+    decisions: { categories: {}, items: { 'bill:rent': { included: false, revision: 1 } } } }];
+  const excluded = await h.run({ include_nexttrade: true });
+  assert.equal(excluded.status, 200, excluded.body.error);
+  assert.equal(excluded.body.report.profitability.totals.operating_expenses_cents, 0);
+  assert.equal(excluded.body.report.profitability.totals.nexttrade_expenses_cents, 0);
+  assert.deepEqual(excluded.body.report.cash, result.body.report.cash);
+  assert.deepEqual(h.writers, []);
   const evidenceQuery = h.calls.find(c => c.table === 'bank_transactions' && c.ops.some(op => op[0] === 'in'));
   assert(evidenceQuery); assert(evidenceQuery.ops.some(op => op[0] === 'eq' && op[1] === 'wave_business_id' && op[2] === 'NEXTRADE_BOOKS'));
 });
@@ -462,14 +543,18 @@ test('coverage query supplies real original-category/match fields and never none
   assert.equal(coverage.status, 'NOT_VERIFIED');
 });
 
-test('raw bills retain review state and pending bill costs are not included as confirmed overhead', async () => {
+test('raw bills retain review state and pending overhead is included provisionally', async () => {
   const h = harness();
   h.state.tables = { vendor_bills: [{ id: 'unreviewed-rent', bill_date: '2026-06-05', currency: 'USD', total_amount: 500,
     category: 'rent', record_status: 'active', validation_status: 'pending', disputed: false, wave_business_id: h.business }] };
   const result = await h.run(); assert.equal(result.status, 200, result.body.error);
   const row = result.body.report.profitability.rows.find(r => r.sourceId === 'unreviewed-rent');
-  assert(row); assert.equal(row.included, false); assert.match(row.reason, /review pending/i);
-  assert.equal(result.body.report.profitability.totals.known_operating_expenses_cents, 0);
+  assert(row); assert.equal(row.included, true); assert.equal(row.reason, null);
+  assert.equal(row.bill_review_status, 'pending'); assert.equal(row.status, 'unvalidated_bill');
+  assert.match(row.review_note, /unvalidated/i);
+  assert.equal(result.body.report.profitability.totals.known_operating_expenses_cents, 50000);
+  assert.equal(result.body.report.profitability.totals.unvalidated_expense_cents, 50000);
+  assert.equal(result.body.report.profitability.totals.unvalidated_expense_count, 1);
   const queries = h.calls.filter(c => c.table === 'vendor_bills' && c.range);
   assert(queries.some(c => c.columns.includes('validation_status') && c.columns.includes('disputed')));
 });
@@ -766,4 +851,80 @@ test('all authorized KTC bank and credit accounts contribute coverage without an
   assert.equal(result.body.report.coverage.byAccount.reduce((n, a) => n + a.count, 0), 4);
   assert.equal(result.body.report.coverage.unmappedAccountRows, 0);
   assert.deepEqual(h.writers, []);
+});
+
+test('fully mapped Hub accounts do not certify Wave coverage or trust child archive claims', async () => {
+  const h = harness({ periodOverrides: { coverage: { complete: true, status: 'RECONCILED' },
+    sourceEvidence: [{ source: 'wave_account_export', account_id: 'public-bank' }],
+    wave_transactions: [{ id: 'unreconciled-wave-row', amount_abs: 9999 }] } });
+  const result = await h.run();
+  assert.equal(result.status, 200, result.body.error);
+  const { coverage, warnings, cash } = result.body.report;
+  assert.equal(coverage.unmappedAccountRows, 0);
+  assert.equal(coverage.complete, false);
+  assert.equal(coverage.status, 'NOT_VERIFIED');
+  assert.equal(coverage.inventoryStatus, 'SUPPLIED_INVENTORY_NOT_INDEPENDENTLY_VERIFIED');
+  assert.deepEqual(coverage.sourceScope, {
+    ktcActivity: 'bank_transactions', accountInventory: 'plaid_accounts', waveLedger: 'NOT_LOADED_OR_RECONCILED',
+    cashOnHand: { movementSource: 'bank_transactions', auditSource: 'cash_entries', auditRowsAdded: false },
+  });
+  const warning = warnings.filter(row => row.code === 'ktc_wave_coverage_unverified');
+  assert.equal(warning.length, 1);
+  assert.match(warning[0].message, /do not establish complete coverage or zero balances/);
+  assert.equal(cash.totals.bank_net_cents, 1000);
+  assert(!JSON.stringify(result.body.report).includes('unreconciled-wave-row'));
+  assert(!h.calls.some(call => /^(wave_history|cash_entries|journals|journal_lines)/.test(call.table || '')));
+});
+
+test('authorized Cash on Hand uses bank movements once, not audit or shadow journal copies', async () => {
+  const h = harness({ grants: [...GRANTS, 'bank.view_private'] });
+  const cashId = 'manual-acct-cash-on-hand-us';
+  h.state.tables = {
+    plaid_accounts: [{ plaid_account_id: cashId, name: 'Cash on Hand', mask: 'CASH', type: 'cash', subtype: 'cash',
+      iso_currency: 'USD', wave_business_id: h.business, is_private: true }],
+    bank_transactions: [h.fixtureBank('cash-receipt', cashId, { amount_abs: 100, bank_source: 'Cash on Hand' }),
+      h.fixtureBank('cash-expense', cashId, { direction: 'out', amount_abs: 30, bank_source: 'Cash on Hand',
+        classification: 'rent', wave_category_name: 'Rent', linked_type: null, linked_id: null }),
+      h.fixtureBank('voided-cash', cashId, { amount_abs: 999, review_status: 'duplicate', bank_source: 'Cash on Hand' })],
+    cash_entries: [{ id: 'cash-audit', bank_transaction_id: 'cash-receipt', amount: 100 }],
+    journals: [{ id: 'shadow-journal', source_kind: 'bank_transaction', source_id: 'cash-receipt' }],
+  };
+  const result = await h.run();
+  assert.equal(result.status, 200, result.body.error);
+  const { coverage, cash } = result.body.report;
+  assert.equal(coverage.byAccount.length, 1);
+  assert.equal(coverage.byAccount[0].count, 2);
+  assert.equal(coverage.byAccount[0].duplicateCount, 1);
+  assert.equal(cash.totals.bank_receipts_cents, 10000);
+  assert.equal(cash.totals.bank_payments_cents, 3000);
+  assert.equal(cash.totals.bank_net_cents, 7000);
+  assert(!h.calls.some(call => ['cash_entries', 'journals'].includes(call.table)));
+  assert.deepEqual(h.writers, []);
+
+  h.state.grants = [...GRANTS];
+  const restricted = await h.run();
+  assert.equal(restricted.status, 200, restricted.body.error);
+  for (const secret of [cashId, 'cash-receipt', 'cash-expense', 'voided-cash', 'Cash on Hand']) {
+    assert(!JSON.stringify(restricted.body.report).includes(secret), secret);
+  }
+  assert.equal(restricted.body.report.coverage.byAccount.length, 0);
+  assert.equal(restricted.body.report.coverage.unmappedAccountRows, 0);
+});
+
+test('empty authorized cash inventory remains unverified rather than a reconciled zero balance', async () => {
+  const h = harness({ grants: [...GRANTS, 'bank.view_private'] });
+  h.state.tables = {
+    plaid_accounts: [{ plaid_account_id: 'manual-acct-cash-on-hand-us', name: 'Cash on Hand', mask: 'CASH', type: 'cash',
+      iso_currency: 'USD', wave_business_id: h.business, is_private: true }],
+    bank_transactions: [],
+  };
+  const result = await h.run();
+  assert.equal(result.status, 200, result.body.error);
+  const { coverage, cash } = result.body.report;
+  assert.equal(coverage.byAccount[0].availability, 'NO_SUPPLIED_ACTIVITY');
+  assert.equal(coverage.byAccount[0].status, 'NOT_VERIFIED');
+  assert.equal(coverage.complete, false);
+  assert.equal(cash.totals.opening_cash_cents, null);
+  assert.equal(cash.totals.closing_cash_cents, null);
+  assert(result.body.report.warnings.some(row => row.code === 'ktc_wave_coverage_unverified'));
 });

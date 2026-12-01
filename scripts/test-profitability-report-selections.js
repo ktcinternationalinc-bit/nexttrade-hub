@@ -62,7 +62,7 @@ test('profit category choices span accounts; later item restores one row without
   assert.equal(r.monthly[0].profitability.operating_expenses_cents, 5000);
 });
 test('reviewable exclusions remove unknown blockers and preserve original reasons; include cannot validate', () => {
-  for (const extra of [{ validation_status: 'pending' }, { disputed: true }, { total_amount: null }, { category: 'unmapped' }]) {
+  for (const extra of [{ disputed: true }, { total_amount: null }, { category: 'unmapped' }]) {
     const stats = { raw_bills: [bill('a', extra)] };
     const base = report(stats), r = report(stats, [doc('profitability', {}, { 'bill:a': choice(false) })]);
     assert.equal(expense(base), null);
@@ -72,11 +72,32 @@ test('reviewable exclusions remove unknown blockers and preserve original reason
     assert.equal(rows(report(stats, [doc('profitability', {}, { 'bill:a': choice(true) })]))[0].included, false);
   }
 });
-test('inactive, bridge, foreign currency and shipment bills cannot be forced into expenses', () => {
+
+test('pending validation is included provisionally unless the user excludes it', () => {
+  const stats = { raw_bills: [bill('a', { validation_status: 'pending' })] };
+  assert.equal(expense(report(stats)), 10000);
+  const excluded = report(stats, [doc('profitability', {}, { 'bill:a': choice(false) })]);
+  assert.equal(expense(excluded), 0);
+  const included = report(stats, [doc('profitability', {}, { 'bill:a': choice(true) })]);
+  assert.equal(expense(included), 10000);
+  assert.equal(rows(included)[0].bill_review_status, 'pending');
+  assert.equal(rows(included)[0].unvalidated_bill, true);
+});
+test('eligible KTC mirror is selectable; inactive, foreign and shipment bills remain blocked', () => {
   const stats = { nexttrade_bill_ids: ['bridge'], raw_bills: [bill('inactive', { record_status: 'deleted' }), bill('bridge'), bill('foreign', { currency: 'CAD' }), bill('shipment', { release_number: '123' })] };
   const r = report(stats, [doc('profitability', { rent: choice(true) })]);
-  assert.ok(rows(r).every(r => !r.selection_eligible && !r.included));
-  assert.equal(expense(r), 0);
+  const bridge = rows(r).find(row => row.id === 'bill:bridge');
+  assert.equal(bridge.selection_eligible, true);
+  assert.equal(bridge.included, true);
+  assert.equal(bridge.report_contribution_cents, 10000);
+  assert.ok(rows(r).filter(row => row !== bridge).every(row => !row.selection_eligible && !row.included));
+  assert.equal(expense(r), 10000);
+  for (const prefs of [doc('profitability', { rent: choice(false) }), doc('profitability', {}, { 'bill:bridge': choice(false) })]) {
+    const excluded = report(stats, [prefs]);
+    assert.equal(expense(excluded), 0);
+    assert.equal(rows(excluded).find(row => row.id === 'bill:bridge').report_contribution_cents, 0);
+    assert.deepEqual(actual(excluded), actual(r));
+  }
 });
 test('positive bank and card expense refunds credit expense, never sales or extra bank cash', () => {
   const stats = { expense_categories: [{ key: 'travel', kind: 'expense' }], raw_bank_transactions: [bank('purchase', -100, { classification: 'travel' }), bank('refund', 20, { classification: 'travel' }), bank('card-refund', 10, { classification: 'travel', is_credit_card: true }), bank('receipt', 30, { classification: 'travel', matched_invoice_id: 'invoice' })] };

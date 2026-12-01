@@ -148,6 +148,50 @@ async function main() {
     assert.equal(off.cash.totals.management_net_cents, 0);
     assert.ok(has(on, 'bill_date_fallback'));
   });
+  test('unvalidated operating bill is included by default with a provisional review note', () => {
+    const stats = { raw_bills: [bill({ total_amount: 15000, category: 'Professional Fees - Management', validation_status: 'pending' })] };
+    const r = report(stats);
+    const expense = r.profitability.expenseSelectionRows[0];
+    assert.equal(totals(r).operating_expenses_cents, 1500000);
+    assert.equal(totals(r).unvalidated_expense_cents, 1500000);
+    assert.equal(totals(r).unvalidated_expense_count, 1);
+    assert.equal(totals(r).provisional, true);
+    assert.equal(expense.included, true);
+    assert.equal(expense.report_selected, true);
+    assert.equal(expense.selection_eligible, true);
+    assert.equal(expense.reason, null);
+    assert.match(expense.review_note, /Unvalidated bill/);
+    assert.equal(r.monthly[0].profitability.unvalidated_expense_count, 1);
+    assert.equal(r.monthly[1].profitability.unvalidated_expense_count, 0);
+    assert.equal(r.cash.totals.bank_payments_cents, 0);
+    const validated = report({ raw_bills: [bill({ ...stats.raw_bills[0], validation_status: 'validated' })] });
+    assert.equal(totals(validated).operating_expenses_cents, 1500000);
+    assert.equal(totals(validated).unvalidated_expense_count, 0);
+  });
+  test('unvalidated bill remains user-excludable by category and item without changing cash', () => {
+    const stats = { raw_bills: [bill({ validation_status: 'pending' })] };
+    const base = report(stats).profitability.expenseSelectionRows[0];
+    for (const [kind, key] of [['categories', base.selection_category_key], ['items', base.selection_item_key]]) {
+      const selections = [{ basis: 'profitability', month: '2026-11', currency: 'USD', revision: 1,
+        decisions: { [kind]: { [key]: { included: false, revision: 1 } } } }];
+      const r = report(stats, { reportSelections: selections });
+      assert.equal(totals(r).operating_expenses_cents, 0);
+      assert.equal(totals(r).unvalidated_expense_count, 0);
+      assert.equal(r.profitability.expenseSelectionRows[0].report_excluded, true);
+      assert.equal(r.cash.totals.bank_payments_cents, 0);
+    }
+    const off = report(stats, { includeKtc: false });
+    assert.equal(totals(off).operating_expenses_cents, 0);
+    assert.equal(totals(off).unvalidated_expense_count, 0);
+  });
+  test('unvalidated status does not bypass dispute, inactive, currency or order-cost safeguards', () => {
+    for (const extra of [{ disputed: true }, { record_status: 'void' }, { currency: 'CAD' }, { release_number: '1001-1' }]) {
+      const r = report({ raw_bills: [bill({ validation_status: 'pending', ...extra })] });
+      assert.equal(r.profitability.expenseSelectionRows[0].included, false);
+      assert.equal(totals(r).known_operating_expenses_cents, 0);
+      assert.equal(totals(r).unvalidated_expense_count, 0);
+    }
+  });
   test('T10 card expense once with bank repayment separate; account uses plaid identity', () => {
     const r = report({ raw_bills: [bill({ total_amount: 500, category: 'software' })], accounts: [{ id: 'db-id', plaid_account_id: 'card-1', type: 'credit' }],
       raw_bank_transactions: [bank('purchase', -500, '2026-11-10', { account_id: 'card-1' }), bank('statement', -500, '2026-12-01', { classification: 'card_repayment' })] });
@@ -166,25 +210,41 @@ async function main() {
   });
   const ntSource = (extra = {}) => ({ id: 'nt-split', source_transaction_id: 'nt-bank', split_category: 'office', date: '2026-11-10', posted_date: '2026-11-11',
     direction: 'out', cents: 25000, iso_currency: 'USD', category: 'office', kind: 'expense', bill_id: 'mirror-bill', ...extra });
-  test('T12 canonical partial NextTrade expense and KTC reimbursement counted once', () => {
+  test('T12 KTC bill covers the partial NextTrade expense without changing reimbursement cash', () => {
     const stats = { nexttrade_expense_sources: [ntSource()], nexttrade_bill_ids: ['mirror-bill'], raw_bills: [bill({ id: 'mirror-bill', total_amount: 400, category: 'office' })],
       raw_bank_transactions: [bank('reimburse', -250, '2026-12-01')], paid_comparison: comparison({
         nextrade_charges: { rows: [ntSource()] }, nextrade_reimbursements: { rows: [{ id: 'reimb-allocation', bill_id: 'mirror-bill', bank_id: 'reimburse', cents: 25000 }] } }) };
     const r = report(stats, { includeNexttrade: true });
-    assert.equal(totals(r).known_nexttrade_expenses_cents, 25000);
-    assert.equal(totals(r).known_operating_expenses_cents, 0);
+    // The $250 NT portion is inside the preferred $400 bill, not an additional expense.
+    assert.equal(totals(r).nexttrade_expenses_cents, 0);
+    assert.equal(totals(r).operating_expenses_cents, 40000);
+    const mirror = r.profitability.expenseSelectionRows.find(row => row.sourceType === 'nexttrade_expense');
+    assert.equal(mirror.original_expense_cents, 25000);
+    assert.equal(mirror.ktc_covered_cents, 25000);
+    assert.equal(mirror.report_contribution_cents, 0);
+    assert.equal(mirror.source_treatment, 'already_ktc');
     assert.equal(r.cash.totals.nexttrade_payments_cents, 25000);
     assert.equal(r.cash.totals.internal_reimbursement_eliminated_cents, 25000);
     assert.equal(r.cash.totals.management_net_cents, -25000);
     assert.equal(r.cash.totals.bank_net_cents, -25000);
     assert.equal(r.monthly[1].cash.management_net_cents, 0);
     const off = report(stats, { includeNexttrade: false });
-    assert.equal(totals(off).known_operating_expenses_cents, 0);
+    assert.equal(totals(off).operating_expenses_cents, 40000);
+    assert.equal(totals(off).nexttrade_expenses_cents, 0);
     assert.equal(off.cash.totals.management_net_cents, -25000);
+    const ntOnly = report(stats, { includeKtc: false, includeNexttrade: true });
+    assert.equal(totals(ntOnly).operating_expenses_cents, 0);
+    assert.equal(totals(ntOnly).nexttrade_expenses_cents, 25000);
+    const excluded = report(stats, { includeNexttrade: true, reportSelections: [{ basis: 'profitability', month: '2026-11',
+      currency: 'USD', revision: 1, decisions: { categories: {}, items: { 'bill:mirror-bill': { included: false, revision: 1 } } } }] });
+    assert.equal(totals(excluded).operating_expenses_cents, 0);
+    assert.equal(totals(excluded).nexttrade_expenses_cents, 0);
+    assert.deepEqual(excluded.cash, r.cash);
   });
-  test('mirror IDs exclude earlier NextTrade expense even absent current charges', () => {
+  test('mirror IDs alone do not exclude an eligible KTC bill when NT charges are absent', () => {
     const r = report({ nexttrade_bill_ids: ['older-mirror'], raw_bills: [bill({ id: 'older-mirror', total_amount: 800 })] });
-    assert.equal(totals(r).known_operating_expenses_cents, 0);
+    assert.equal(totals(r).operating_expenses_cents, 80000);
+    assert.equal(totals(r).nexttrade_expenses_cents, 0);
     assert.equal(JSON.stringify(r).includes('nexttrade_bill_ids'), false);
   });
   test('T13 managed receipts and internal remittance remain individual cash histories', () => {

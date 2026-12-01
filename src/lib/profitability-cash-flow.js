@@ -410,7 +410,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const rawBills = Array.isArray(stats.raw_bills);
     const billed = rawBills ? stats.raw_bills : comparisonVisible ? list(comparison.billed?.rows) : [];
     billed.forEach((bill, index) => {
-      if (bill.source_company === 'NextTrade' || bill.nextrade_transaction_id) return;
+      if (bill.source_company === 'NextTrade') return;
       const id = bill.bill_id || bill.id;
       const key = rawBills ? id : bill.id || id;
       if (key && seenBills.has(key)) return;
@@ -477,7 +477,9 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
           reason: costReason, status: reason ? 'excluded' : costAmount === null ? 'cost_needs_linking' : 'provisional_product_cost' },
         { nextrade_invoice_id: invoice.id || null, source_key: invoice.source_key || null, line_index: index, line_id: line?.id || null,
           ref: invoice.invoice_number || null, who: invoice.customer || null, description: line?.description || null,
-          quantity: number(line?.quantity), cost_evidence: evidence, financial_unknown: !reason && costAmount === null,
+          quantity: number(line?.quantity), unit: line?.unit || null, product_code: line?.product_code || null,
+          original_invoice_evidence: invoice.original_invoice_evidence ? clone(invoice.original_invoice_evidence) : null,
+          cost_evidence: evidence, financial_unknown: !reason && costAmount === null,
           estimated_cents: costAmount === null ? null : estimated ? costAmount : 0,
           confirmed_cents: costAmount !== null && !estimated && review === 'validated' ? costAmount : null,
           unreviewed_bill_cents: review === 'disputed' || review === 'unreviewed' ? costAmount : 0,
@@ -567,7 +569,6 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       : bill.record_status && bill.record_status !== 'active' ? 'Inactive bill' : bill.disputed ? 'Disputed bill'
       : bill.ktc_pnl_excluded ? 'Excluded by source reporting decision' : nonExpense({ kind: expenseKind, category }) ? 'Not an operating expense'
       : nexttrade && (!billDate || billDate < '2026-06-01') ? 'Before proposed June 1 expense cutoff'
-      : !nexttrade && ntBillIds.has(id) ? 'NextTrade underlying expense; bill/reimbursement is a bridge'
       : consumptionConflict ? 'Product cost allocation exceeds or ambiguously spans this expense; requires review'
       : ntEstimatedBills.has(id) ? 'Estimated NextTrade product rate references this bill; consumed portion requires review'
       : consumed && amount === 0 ? 'Already included in Nextrade product cost; $0 added to expenses here'
@@ -575,21 +576,26 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       : !(overheadCategory(category) || ['expense', 'other_expense'].includes(expenseKind)) ? 'Operating expense classification requires review'
       : amount === null ? 'Expense amount missing'
       : nexttrade && integer(bill.included_cents) !== null && integer(bill.cents) !== null && Math.abs(amount) > Math.abs(integer(bill.cents)) ? 'Included portion requires review: exceeds source amount'
-      : raw && bill.validation_status !== 'validated' ? 'Bill review pending'
       : nexttrade ? !settings.includeNexttrade ? 'NextTrade option off' : null : !settings.includeKtc ? 'KTC expense option off' : null;
+    const unvalidated = raw && bill.validation_status !== 'validated';
     const r = row({ id: (nexttrade ? 'nexttrade:' : 'bill:') + key, sourceId: bill.source_transaction_id || id, sourceType: nexttrade ? 'nexttrade_expense' : 'vendor_bill',
       date, currency, company: nexttrade ? 'NextTrade' : 'KTC', category, label: bill.label || category,
       cents: amount, signed_cents: amount === null ? null : -amount, included: !reason, reason,
-      status: reason ? 'excluded' : raw ? 'reviewed_bill' : 'reported_bill' },
+      status: reason ? 'excluded' : unvalidated ? 'unvalidated_bill' : raw ? 'reviewed_bill' : 'reported_bill' },
     { bill_id: bill.bill_id || (raw ? bill.id : null) || null, ref: bill.bill_number || bill.ref || null, who: bill.vendor_name || bill.who || null,
+      unvalidated_bill: unvalidated, bill_review_status: raw ? bill.validation_status || 'not supplied' : null,
+      review_note: unvalidated ? 'Unvalidated bill; amount is provisional until reviewed' : null,
       ...(raw ? { bill_category: bill.category || null } : {}),
       account_id: bill.account_id || null, account_label: bill.account_label || null,
       selection_eligible: !!(bill.bill_id || bill.id || bill.source_transaction_id) && !!date && currency === settings.currency
         && (!bill.record_status || bill.record_status === 'active') && !bill.ktc_pnl_excluded
-        && !nonExpense({ kind: expenseKind, category }) && (nexttrade || !ntBillIds.has(id)) && !isShipment && !costReferences.length
+        && !nonExpense({ kind: expenseKind, category }) && !isShipment && !costReferences.length
         && !consumptionConflict && !(consumed && amount === 0)
         && (!nexttrade || billDate >= '2026-06-01' && !bill.payroll_restricted),
-      source_transaction_id: bill.source_transaction_id || null, nextrade_category: bill.nextrade_category || null,
+      source_transaction_id: bill.source_transaction_id || bill.nextrade_transaction_id || null,
+      source_amount_cents: raw ? minor(bill.total_amount) : integer(bill.cents),
+      source_reporting_excluded: bill.ktc_pnl_excluded === true,
+      nextrade_category: bill.nextrade_category || null,
       split_category: bill.split_category || null, release: bill.release_number || bill.release || null,
       order_cost_references: [...costReferences, ...(consumed?.references || [])],
       original_expense_cents: originalAmount, nexttrade_product_cost_consumed_cents: consumptionConflict ? null : consumed?.cents || 0,
@@ -704,12 +710,145 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     });
   });
   const profitabilityExpenseRows = pRows.filter(r => ['vendor_bill', 'bank_expense', 'nexttrade_expense'].includes(r.sourceType));
+  // Pick the source before applying saved choices. Coverage remains reserved even
+  // when the preferred row is excluded, so its mirror cannot restore the cost.
+  const expenseChoices = new Map(profitabilityExpenseRows.map(r => [r, reportSelectionMetadata(r, 'profitability', reportSelections)]));
+  const linkedExpenseGroups = [];
+  const groupForIdentity = new Map();
   profitabilityExpenseRows.forEach(r => {
-    Object.assign(r, { source_included: r.included, source_reason: r.reason }, reportSelectionMetadata(r, 'profitability', reportSelections));
+    r.source_treatment = !r.included && r.order_cost_references?.length ? 'already_order_cost' : r.included
+      ? r.company === 'KTC' ? 'ktc_preferred' : 'nexttrade_source'
+      : /requires review|missing|Disputed/.test(r.reason || '') ? 'review' : 'excluded';
+    r.source_treatment_reason = r.reason || (r.company === 'KTC' ? 'KTC expense source preferred' : 'NextTrade expense has no supplied competing KTC source');
+    r.source_choice_amount_cents = r.cents;
+    r.ktc_covered_cents = 0;
+    r.incremental_nexttrade_cents = r.company === 'NextTrade' && r.included ? r.cents : 0;
+    if (!['vendor_bill', 'nexttrade_expense'].includes(r.sourceType)) return;
+    const identities = [r.bill_id && 'bill:' + r.bill_id, r.source_transaction_id && 'transaction:' + r.source_transaction_id].filter(Boolean);
+    if (!identities.length) return;
+    const existing = [...new Set(identities.map(id => groupForIdentity.get(id)).filter(Boolean))];
+    const group = existing[0] || { rows: [], identities: new Set(), merged: false };
+    if (!existing.length) linkedExpenseGroups.push(group);
+    existing.slice(1).forEach(other => {
+      group.rows.push(...other.rows);
+      other.identities.forEach(id => { group.identities.add(id); groupForIdentity.set(id, group); });
+      other.merged = true;
+    });
+    identities.forEach(id => { group.identities.add(id); groupForIdentity.set(id, group); });
+    group.rows.push(r);
+  });
+  function sourceTreatment(r, treatment, reason, value = null) {
+    r.source_treatment = treatment;
+    r.source_treatment_reason = reason;
+    r.reason = reason;
+    r.incremental_nexttrade_cents = 0;
+    if (treatment === 'incremental_nexttrade') {
+      r.cents = value; r.signed_cents = -value; r.incremental_nexttrade_cents = value;
+    } else {
+      r.included = false;
+      if (treatment === 'already_ktc') { r.cents = 0; r.signed_cents = 0; }
+    }
+    if (treatment === 'review') {
+      r.status = 'source_overlap_review';
+      warn('expense_source_overlap_review', reason, r.bill_id || r.sourceId, r.date);
+    }
+  }
+  linkedExpenseGroups.filter(g => !g.merged).forEach(group => {
+    const ktc = group.rows.filter(r => r.company === 'KTC' && r.currency === settings.currency);
+    const nt = group.rows.filter(r => r.company === 'NextTrade' && r.currency === settings.currency);
+    if (!nt.length) return;
+    if (!ktc.length && !nt.some(r => r.bill_id)) return;
+    if (!settings.includeKtc) {
+      const excluded = ktc.filter(r => expenseChoices.get(r).report_excluded || r.source_reporting_excluded);
+      if (!excluded.length) return;
+      const covered = sum(excluded, 'source_choice_amount_cents');
+      const candidates = nt.filter(r => r.included);
+      if (excluded.length === 1 && Number.isSafeInteger(covered) && covered >= 0
+        && candidates.every(r => Number.isSafeInteger(r.cents) && r.cents >= 0) && sum(candidates, 'cents') <= covered) {
+        candidates.forEach(r => {
+          r.ktc_covered_cents = r.cents;
+          sourceTreatment(r, 'excluded', 'Linked KTC cost was explicitly excluded; switching to NextTrade does not restore the same portion');
+        });
+      } else {
+        candidates.forEach(r => sourceTreatment(r, 'review', 'Explicitly excluded KTC coverage overlaps the NT-only source; incremental portion requires review'));
+      }
+      return;
+    }
+    const eligibleKtc = ktc.filter(r => r.included && Number.isSafeInteger(r.cents) && r.cents >= 0);
+    const ktcAmount = sum(eligibleKtc, 'cents');
+    const ntCandidates = nt.filter(r => r.included && Number.isSafeInteger(r.cents) && r.cents >= 0);
+    const excludedNt = nt.filter(r => expenseChoices.get(r).report_excluded || r.source_reporting_excluded);
+    const excludedKtc = ktc.some(r => r.source_reporting_excluded);
+    if (eligibleKtc.length > 1) {
+      [...eligibleKtc, ...ntCandidates].forEach(r => sourceTreatment(r, 'review', 'Multiple KTC expenses claim the same linked source; distinct portion coverage requires review'));
+      return;
+    }
+    nt.filter(r => r.included && r.cents < 0).forEach(r => sourceTreatment(r, 'review', 'Linked credit or refund source coverage requires review; no duplicate expense reversal is added'));
+    if (excludedKtc) {
+      ntCandidates.forEach(r => sourceTreatment(r, 'excluded', 'Linked KTC source reporting decision excludes this cost; not restored through NextTrade'));
+      return;
+    }
+    if (!eligibleKtc.length) {
+      const nonOperatingMirror = ktc.length > 0 && ktc.every(r => !orderCostBills.get(r.bill_id)?.length
+        && r.reason === 'Possible order cost overlap; not added to expenses until allocation is verified'
+        && Number.isSafeInteger(r.original_expense_cents));
+      if (nonOperatingMirror) {
+        ntCandidates.forEach(r => {
+          r.source_treatment = 'nexttrade_source';
+          r.source_treatment_reason = 'Linked KTC supplier row is not an eligible operating expense; retain the eligible NextTrade source after explicit product-cost consumption';
+          r.incremental_nexttrade_cents = r.cents;
+        });
+        return;
+      }
+      ntCandidates.forEach(r => sourceTreatment(r, 'review', ktc.length
+        ? 'Linked KTC expense is ineligible or unresolved; incremental NextTrade coverage requires review'
+        : 'Linked KTC expense coverage is not supplied; incremental NextTrade amount requires review'));
+      return;
+    }
+    eligibleKtc.forEach(r => {
+      r.source_treatment = 'ktc_preferred';
+      r.source_treatment_reason = 'KTC expense preferred over the exact linked NextTrade bill/source; saved exclusions do not activate its mirror';
+    });
+    const ntAmount = sum(ntCandidates, 'cents');
+    const comparable = ntCandidates.every(r => Number.isSafeInteger(r.original_expense_cents) && r.original_expense_cents >= 0)
+      && !nt.some(r => r.cents === null || r.source_treatment === 'review');
+    if (comparable && ntAmount <= ktcAmount) {
+      ntCandidates.forEach(r => {
+        r.ktc_covered_cents = r.cents;
+        sourceTreatment(r, 'already_ktc', 'Already included in the preferred KTC expense; zero additional NextTrade deduction');
+      });
+    } else if (comparable && ntCandidates.length === 1 && eligibleKtc.length === 1
+      && ntCandidates[0].source_transaction_id && ntCandidates[0].source_transaction_id === eligibleKtc[0].source_transaction_id
+      && ntCandidates[0].original_expense_cents === ntCandidates[0].source_amount_cents) {
+      const r = ntCandidates[0];
+      r.ktc_covered_cents = ktcAmount;
+      sourceTreatment(r, 'incremental_nexttrade', 'Verified whole source transaction less its exact linked KTC portion; only incremental NextTrade cost is added', ntAmount - ktcAmount);
+    } else {
+      ntCandidates.forEach(r => sourceTreatment(r, 'review', 'Shared or partial bill/source amounts do not prove which NextTrade portion is incremental; requires review'));
+    }
+    if (excludedNt.length) {
+      const excludedAmount = sum(excludedNt, 'source_choice_amount_cents');
+      const allExcluded = nt.every(r => excludedNt.includes(r));
+      const provesWholeKtc = allExcluded && excludedNt.every(r => Number.isSafeInteger(r.source_choice_amount_cents) && r.source_choice_amount_cents >= 0)
+        && excludedAmount >= ktcAmount;
+      eligibleKtc.forEach(r => {
+        r.linked_report_excluded = provesWholeKtc;
+        sourceTreatment(r, provesWholeKtc ? 'excluded' : 'review', provesWholeKtc
+          ? 'Exact linked NextTrade source was explicitly excluded; not restored through its KTC mirror'
+          : 'An excluded NextTrade split overlaps this KTC expense; remaining included portion requires review');
+      });
+    }
+  });
+  profitabilityExpenseRows.forEach(r => {
+    Object.assign(r, { source_included: r.included, source_reason: r.reason }, expenseChoices.get(r));
     if (r.report_excluded) {
       r.included = false;
       r.reason = ['Excluded from internal report by saved ' + r.selection_choice + ' choice', r.source_reason].filter(Boolean).join('; ');
+      r.source_treatment = 'excluded';
+      r.source_treatment_reason = r.reason;
     }
+    r.report_contribution_cents = r.included ? r.cents : 0;
+    if (r.included && r.unvalidated_bill) warn('unvalidated_expense_included', 'Includes an unvalidated bill; expense amount is provisional until reviewed.', r.bill_id, r.date);
   });
   if (settings.includeNexttrade && !sourcePeriods.every(p => p.nexttradeCashAvailable)) warn('nexttrade_cash_unavailable', 'NextTrade expense projections do not establish settled bank dates or reimbursement cash legs.');
   if (settings.includeNexttrade || settings.includeNexttradeSales) warn('nexttrade_overlay_scope', 'NextTrade is a selected eligible-activity overlay, not its full bank cash history or official books.');
@@ -922,6 +1061,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const profit = available && !marginHidden && !profitability.bills_note ? addKnown(subset.map(r => r.profit)) : null;
     const knownProfit = available && !marginHidden ? sum(subset, 'profit') : null;
     const knownOverhead = sum(overhead, 'cents');
+    const unvalidatedExpenses = overhead.filter(r => r.unvalidated_bill);
     const knownNt = sum(nt, 'cents');
     const periodsHere = sourcePeriods.filter(p => !month || (!p.from || p.from.slice(0, 7) <= month) && (!p.to || p.to.slice(0, 7) >= month));
     const unresolved = pRows.filter(r => !r.report_excluded && (!month || r.month === month) && r.currency === settings.currency && r.reason && /requires review|pending|missing|Disputed/.test(r.reason));
@@ -966,6 +1106,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       nexttrade_product_cost_cents: ntCost, known_nexttrade_product_cost_cents: knownNtCost,
       nexttrade_order_profit_cents: ntProfit, known_nexttrade_order_profit_cents: knownNtProfit,
       operating_expenses_cents: overheadTotal, known_operating_expenses_cents: knownOverhead,
+      unvalidated_expense_cents: sum(unvalidatedExpenses, 'cents'), unvalidated_expense_count: unvalidatedExpenses.length,
       nexttrade_expenses_cents: ntTotal, known_nexttrade_expenses_cents: knownNt,
       nexttrade_sales_cents: ntSales, known_nexttrade_sales_cents: !settings.includeNexttradeSales ? 0 : invoiceSourcesAvailable ? knownNtSales : null,
       operating_result_cents: combinedProfit === null || overheadTotal === null || ntTotal === null ? null : combinedProfit - overheadTotal - ntTotal,
@@ -973,7 +1114,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       estimated_cost_cents: marginHidden ? null : sum(subset, 'estimated') + sum(ntCostRows, 'estimated_cents'), confirmed_cost_cents: marginHidden ? null : sum(subset, 'confirmed') + sum(ntCostRows, 'confirmed_cents'),
       unreviewed_bill_cost_cents: marginHidden ? null : sum(subset, 'unreviewed') + sum(ntCostRows, 'unreviewed_bill_cents'),
       provisional: !reviewedCostsOnly || sum(subset, 'estimated') !== 0 || profitability.cost_coverage_verified !== true || invoiceRows.some(r => r.provisional)
-        || overhead.some(r => r.sourceType === 'rtm_fee_expense' && r.cents > 0),
+        || unvalidatedExpenses.length > 0 || overhead.some(r => r.sourceType === 'rtm_fee_expense' && r.cents > 0),
       missing_cost_count: marginHidden ? null : sum(subset, 'missing') + ntCostRows.filter(r => r.cents === null).length };
   }
   function cashTotals(month = null) {

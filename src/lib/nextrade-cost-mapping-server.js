@@ -1,0 +1,161 @@
+import { unitKey } from './profitability';
+import { validSelectionDate } from './profitability-report-selections-server';
+import { loadNextradeInvoicesForCosts, NEXTRADE_EVIDENCE_BUSINESS as NEXTRADE_WAVE_SOURCE } from './nextrade-invoice-evidence';
+
+export const NEXTRADE_MAPPING_COMPANY = 'NEXTRADE_BOOKS';
+export const NEXTRADE_MAPPING_UNITS = ['lb', 'kg', 't', 'yd', 'lm'];
+export const NEXTRADE_MAPPING_LIMITS = { request_bytes: 8192, page_size: 200, records: 10000, read_bytes: 20000000, products: 2000 };
+const COLUMNS = 'company_id,product_code,unit,group_id,revision,created_at,updated_at';
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const error = (message, status = 400) => Object.assign(new Error(message), { status });
+const validCode = v => typeof v === 'string' && v.length > 0 && v.length <= 200 && v === v.trim()
+  && !/[\u0000-\u001f\u007f]/.test(v) && !['__proto__', 'prototype', 'constructor'].includes(v.toLowerCase());
+const restricted = line => line.payroll === true || line.payroll_restricted === true || line.private === true
+  || /^(payroll|salary|salaries|wages)$/i.test(line.category || '');
+const money = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))
+  && Number.isSafeInteger(Math.round(Number(v) * 100)) ? Math.round(Number(v) * 100) : null;
+
+export async function readNextradeCostMappingRequest(request) {
+  if (Number(request.headers.get('content-length')) > NEXTRADE_MAPPING_LIMITS.request_bytes) throw error('Mapping request is too large.', 413);
+  if (!request.body) throw error('A JSON request is required.');
+  const reader = request.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > NEXTRADE_MAPPING_LIMITS.request_bytes) { await reader.cancel(); throw error('Mapping request is too large.', 413); }
+      chunks.push(Buffer.from(value));
+    }
+  } finally { reader.releaseLock(); }
+  let body;
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw error('Invalid JSON request.'); }
+  if (!object(body) || !['list', 'set'].includes(body.action)) throw error('Choose list or set.');
+  if (body.company_id !== undefined && body.company_id !== NEXTRADE_MAPPING_COMPANY
+    || body.company !== undefined && body.company !== NEXTRADE_MAPPING_COMPANY) throw error('Only NextTrade mappings are supported.');
+  return body;
+}
+
+export function nextradeMappingPeriod(body, floor = null) {
+  if (!validSelectionDate(body.from) || !validSelectionDate(body.to) || body.from > body.to
+    || body.from < '2019-01-01' || Date.parse(body.to) - Date.parse(body.from) > 3660 * 86400000) throw error('Choose a valid period, no longer than ten years.');
+  if (floor !== null && !validSelectionDate(floor)) throw error('The permitted history window could not be verified.', 503);
+  return { from: floor && body.from < floor ? floor : body.from, to: body.to };
+}
+
+async function pages(query) {
+  const rows = [];
+  let bytes = 0;
+  for (let offset = 0; offset < NEXTRADE_MAPPING_LIMITS.records; offset += NEXTRADE_MAPPING_LIMITS.page_size) {
+    const result = await query().range(offset, offset + NEXTRADE_MAPPING_LIMITS.page_size - 1);
+    if (result.error || !Array.isArray(result.data)) throw error('Cost mapping evidence could not be loaded. Nothing was changed.', 503);
+    bytes += Buffer.byteLength(JSON.stringify(result.data), 'utf8');
+    if (bytes > NEXTRADE_MAPPING_LIMITS.read_bytes) throw error('Choose a shorter period; mapping evidence exceeds the supported size.', 413);
+    rows.push(...result.data);
+    if (result.data.length < NEXTRADE_MAPPING_LIMITS.page_size) return rows;
+  }
+  throw error('Choose a shorter period; mapping evidence exceeds the supported row count.', 413);
+}
+
+function validMapping(row) {
+  return object(row) && row.company_id === NEXTRADE_MAPPING_COMPANY && validCode(row.product_code)
+    && NEXTRADE_MAPPING_UNITS.includes(row.unit) && (row.group_id === null || UUID.test(row.group_id))
+    && Number.isSafeInteger(row.revision) && row.revision > 0;
+}
+
+// Internal adapter read: productCodes must come from already-authorized invoice lines.
+// No aliases, rates, invoice selections or source books are written or returned here.
+export async function loadNextradeCostMappings(db, { productCodes }) {
+  if (!Array.isArray(productCodes) || productCodes.length > NEXTRADE_MAPPING_LIMITS.products || !productCodes.every(validCode)) throw error('Invalid mapping product scope.');
+  const codes = [...new Set(productCodes)], rows = [], seen = new Set();
+  for (let offset = 0; offset < codes.length; offset += 100) {
+    const chunk = codes.slice(offset, offset + 100);
+    const found = await pages(() => db.from('nextrade_cost_mappings').select(COLUMNS).eq('company_id', NEXTRADE_MAPPING_COMPANY)
+      .in('product_code', chunk).order('product_code').order('unit'));
+    for (const row of found) {
+      const key = JSON.stringify([row.product_code, row.unit]);
+      if (!validMapping(row) || !chunk.includes(row.product_code) || seen.has(key)) throw error('Invalid or conflicting saved cost mappings. Reload before retrying.', 503);
+      seen.add(key); rows.push(row);
+    }
+  }
+  return rows;
+}
+
+export function nextradeProductEvidence(invoices, { from, to }) {
+  const products = new Map(), ids = new Set();
+  for (const invoice of invoices) {
+    if (invoice.company_id !== NEXTRADE_MAPPING_COMPANY || invoice.source_business_id !== NEXTRADE_WAVE_SOURCE
+      || invoice.invoice_date < from || invoice.invoice_date > to) continue;
+    if (!invoice.id || ids.has(invoice.id) || !Array.isArray(invoice.line_items)) throw error('Invalid or duplicate invoice evidence.', 503);
+    ids.add(invoice.id);
+    if (restricted(invoice)) continue;
+    for (const line of invoice.line_items) {
+      if (!object(line) || restricted(line) || line.line_kind !== 'product') continue;
+      const code = typeof line.product_code === 'string' ? line.product_code.trim() : '';
+      if (!validCode(code)) continue;
+      const unit = unitKey(line.unit) || null, key = JSON.stringify([code, unit]);
+      if (!products.has(key)) products.set(key, { product_code: code, unit, invoice_ids: new Set(), included_ids: new Set(), line_count: 0,
+        units: new Set(), revenue_cents: {}, included_revenue_cents: {}, examples: [] });
+      if (products.size > NEXTRADE_MAPPING_LIMITS.products) throw error('Choose a shorter period; too many product codes.', 413);
+      const item = products.get(key);
+      item.invoice_ids.add(invoice.id); item.line_count++;
+      if (invoice.included === true) item.included_ids.add(invoice.id);
+      if (typeof line.unit === 'string' && line.unit.trim()) item.units.add(line.unit.trim().slice(0, 80));
+      const currency = ['USD', 'CAD', 'EUR'].includes(invoice.currency) ? invoice.currency : 'UNKNOWN';
+      const amount = money(line.amount);
+      for (const field of ['revenue_cents', ...(invoice.included === true ? ['included_revenue_cents'] : [])]) {
+        const previous = item[field][currency] === undefined ? 0 : item[field][currency];
+        const next = previous === null || amount === null ? null : previous + amount;
+        item[field][currency] = Number.isSafeInteger(next) ? next : null;
+      }
+      if (item.examples.length < 3) item.examples.push({ invoice_number: invoice.invoice_number, invoice_date: invoice.invoice_date,
+        description: String(line.description || '').slice(0, 1000), quantity: line.quantity ?? null, unit: line.unit ?? null });
+    }
+  }
+  return [...products.values()].map(({ invoice_ids, included_ids, units, ...item }) => ({ ...item,
+    invoice_count: invoice_ids.size, included_invoice_count: included_ids.size, units: [...units].sort(),
+    description_examples: [...new Set(item.examples.map(example => example.description))] }))
+    .sort((a, b) => a.product_code.localeCompare(b.product_code) || String(a.unit).localeCompare(String(b.unit)));
+}
+
+export async function listNextradeCostMappings(db, body, floor = null) {
+  const { from, to } = nextradeMappingPeriod(body, floor);
+  if (from > to) return { from, to, products: [], groups: [] };
+  const invoices = await pages(() => db.from('nextrade_sales_invoices')
+    .select('id,company_id,source_business_id,source_key,source_hash,invoice_number,invoice_date,customer,currency,subtotal,tax,total,status,included,revision,line_items')
+    .eq('company_id', NEXTRADE_MAPPING_COMPANY).eq('source_business_id', NEXTRADE_WAVE_SOURCE)
+    .gte('invoice_date', from).lte('invoice_date', to).order('id'));
+  const enriched = await loadNextradeInvoicesForCosts(db, invoices, { floor });
+  // Original-evidence validation, not ledger descriptions, supplies product codes.
+  const products = nextradeProductEvidence(enriched.invoices.filter((invoice, index) => enriched.results[index].applied), { from, to });
+  const rows = await loadNextradeCostMappings(db, { productCodes: [...new Set(products.map(p => p.product_code))] });
+  const groups = await pages(() => db.from('pl_product_groups').select('id,display_name').eq('active', true).order('id'));
+  const mappings = new Map(rows.map(r => [JSON.stringify([r.product_code, r.unit]), r]));
+  return { from, to, groups, products: products.map(p => ({ ...p, mapping: mappings.get(JSON.stringify([p.product_code, p.unit])) || null })),
+    evidence_scope: { selected_invoice_count: invoices.filter(i => i.included === true).length,
+      enriched_invoice_count: enriched.results.filter(r => r.applied).length,
+      unresolved_invoice_count: enriched.results.filter((r, index) => invoices[index].included === true && !r.applied).length } };
+}
+
+export async function setNextradeCostMapping(db, body, actor, floor = null) {
+  const { from, to } = nextradeMappingPeriod(body, floor);
+  if (from > to) throw error('No invoice evidence is visible in this period.', 403);
+  if (!validCode(body.product_code) || !NEXTRADE_MAPPING_UNITS.includes(body.unit)
+    || !(body.group_id === null || typeof body.group_id === 'string' && UUID.test(body.group_id))
+    || !Number.isSafeInteger(body.revision) || body.revision < 0 || body.revision >= 2147483647 || !UUID.test(actor)) throw error('Supply an exact product code, confirmed unit, group and current revision.');
+  const result = await db.rpc('hub_set_nextrade_cost_mapping', { p: { company_id: NEXTRADE_MAPPING_COMPANY,
+    product_code: body.product_code, unit: body.unit, group_id: body.group_id, revision: body.revision, actor, floor, from, to } });
+  if (result.error) {
+    const msg = result.error.message || '';
+    if (/MAPPING_CONFLICT/.test(msg) || result.error.code === '23505') throw error('Mapping changed. Reload before saving.', 409);
+    if (/MAPPING_EVIDENCE/.test(msg)) throw error('No authorized invoice evidence confirms this code and unit.', 403);
+    if (/MAPPING_GROUP|MAPPING_INVALID/.test(msg)) throw error('The mapping or selected active product group is invalid.');
+    throw error('Cost mapping could not be saved. Reload before retrying.', 503);
+  }
+  const row = result.data?.row;
+  if (!validMapping(row) || row.product_code !== body.product_code || row.unit !== body.unit
+    || row.group_id !== body.group_id || row.revision !== body.revision + 1) throw error('Mapping outcome could not be confirmed. Reload before retrying.', 503);
+  return { row };
+}

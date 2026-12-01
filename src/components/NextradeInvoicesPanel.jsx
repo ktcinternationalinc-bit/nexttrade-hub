@@ -5,6 +5,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, FileText, RefreshCw, Upload, 
 import { hubFetch } from '../lib/hub-fetch';
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { scopeNextradeInvoiceCsv } from '../lib/nextrade-invoice-csv-scope';
+import NextradeCostMappingPanel from './NextradeCostMappingPanel';
 import styles from './NextradeInvoicesPanel.module.css';
 
 const CUTOFF = '2026-06-01';
@@ -68,8 +69,8 @@ function InvoiceTable({ invoices, preview = false, canManage, disabled, savingId
         <td>{invoice.invoice_date || '-'}</td><td>{statusLabel(invoice.status)}</td><td>{invoice.currency || '-'}</td>
         <td className={styles.amount}>{money(invoice.subtotal, invoice.currency)}</td><td className={styles.amount}>{money(invoice.tax, invoice.currency)}</td><td className={styles.amount}>{money(invoice.total, invoice.currency)}</td>
       </tr>{open && <tr><td colSpan={preview ? 8 : 9} className={styles.lineCell}>
-        <p className={styles.source}>Source: {invoice.source_key || 'Not supplied'}</p>
-        {loadingId && loadingId === invoice.id ? <p role="status">Loading line items...</p> : !Array.isArray(invoice.line_items) && onExpand ? <button type="button" className={styles.button} disabled={!!loadingId} onClick={() => onExpand(invoice)}><RefreshCw size={16} />Load line items</button> : list(invoice.line_items).length ? <table className={styles.lines} aria-label={`Line items for ${invoice.invoice_number || key}`}><thead><tr><th scope="col">Product / description</th><th scope="col">Quantity</th><th scope="col">Amount</th></tr></thead><tbody>{invoice.line_items.map((line, lineIndex) => <tr key={line.id || lineIndex}><td>{line.product || line.name || '-'}{line.description && <small>{line.description}</small>}</td><td className={styles.amount}>{number(line.quantity ?? line.qty) ?? '-'}</td><td className={styles.amount}>{money(line.amount ?? line.total, invoice.currency)}</td></tr>)}</tbody></table> : <p className={styles.empty}>No line items supplied.</p>}
+        <p className={styles.source}>Source: {invoice.source_key || 'Not supplied'}{invoice.original_invoice_evidence?.observed_url && <> / <a href={invoice.original_invoice_evidence.observed_url} target="_blank" rel="noopener noreferrer">Original Wave invoice</a></>}</p>
+        {loadingId && loadingId === invoice.id ? <p role="status">Loading line items...</p> : !Array.isArray(invoice.line_items) && onExpand ? <button type="button" className={styles.button} disabled={!!loadingId} onClick={() => onExpand(invoice)}><RefreshCw size={16} />Load line items</button> : list(invoice.line_items).length ? <table className={styles.lines} aria-label={`Line items for ${invoice.invoice_number || key}`}><thead><tr><th scope="col">Product / description</th><th scope="col">Quantity</th><th scope="col">Unit</th><th scope="col">Unit price</th><th scope="col">Amount</th></tr></thead><tbody>{invoice.line_items.map((line, lineIndex) => <tr key={line.id || lineIndex}><td>{line.product_code || line.product || line.name || '-'}{line.description && <small>{line.description}</small>}{line.line_kind === 'service' && <small>Service / not product weight</small>}</td><td className={styles.amount}>{number(line.quantity ?? line.observed_quantity ?? line.qty) ?? '-'}</td><td>{line.unit || '-'}{line.unit_provenance?.kind === 'user_confirmation' && <small>Owner confirmed</small>}</td><td className={styles.amount}>{money(line.unit_price, invoice.currency)}</td><td className={styles.amount}>{money(line.amount ?? line.total, invoice.currency)}</td></tr>)}</tbody></table> : <p className={styles.empty}>No line items supplied.</p>}
       </td></tr>}</React.Fragment>;
     })}</tbody>
   </table></div>;
@@ -95,6 +96,12 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
       const failure = new Error(body?.error || `Invoice request could not be confirmed (HTTP ${response.status}).`);
       failure.status = response.status; failure.errors = body?.errors; failure.warnings = body?.warnings; throw failure;
     }
+    return body;
+  }, [userId]);
+  const mappingApi = useCallback(async (payload, signal) => {
+    const response = await hubFetch('/api/accounting/nextrade-cost-mapping', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, user_id: userId }), signal });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || body?.ok !== true) throw Object.assign(new Error(body?.error || `Cost mapping request failed (HTTP ${response.status}).`), { status: response.status });
     return body;
   }, [userId]);
   function begin(kind) {
@@ -221,5 +228,6 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
     {invoices?.length > 0 && <InvoiceTable invoices={invoices} canManage={canManage && serverCanManage} disabled={!!busy || stale || !!filtersChanged} savingId={busy.startsWith('selection:') ? busy.slice(10) : null} loadingId={busy.startsWith('detail:') ? busy.slice(7) : null} onSelect={selectInvoice} onExpand={loadDetail} />}
     {hasMore && <button type="button" className={styles.button} disabled={!!busy || stale || !!filtersChanged} onClick={() => load(loadedDates, invoices.length)}><ChevronDown size={16} />Load more invoices</button>}
     {invoices?.length === 0 && <p className={styles.empty}>No invoices found for {loadedDates.from} to {loadedDates.to}.</p>}
+    {userId && <NextradeCostMappingPanel request={mappingApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}`} canManage={canManage && serverCanManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} />}
   </section>;
 }

@@ -543,6 +543,91 @@ inbound is an allowance. Do not call it fully confirmed.
 
 ### Current release selection acceptance
 
+### December 1 active delivery ledger (later clarifications take precedence)
+
+- PRODUCTION CONFIRMED: Vercel production alias is READY on commit 59e109a8,
+  badge AAU, "edit bank split categories in both reports". Previous live shipment
+  drills and invoice/bill navigation remain the baseline; this check is deployment
+  evidence, not a fresh browser certification of AAU.
+- LOCAL, NOT DEPLOYED: commit 5d0e5f18 adds explicit income/sales/expense choices,
+  shared monthly selection revisions and Nextrade product cost/profit detail.
+  Its cost strategy must be reconciled with the later KTC-pays-bills clarification
+  before release. Do not blindly push this branch over the newer production commit.
+- LOCAL, TESTED, NOT DEPLOYED: active eligible unvalidated bills now count as
+  provisional operating expenses; total and category notices and row review notes
+  explain their status. Saved exclusions and order-cost overlap guards remain.
+  Engine 52 checks, report-selection 21 checks, selection-state 23 checks and
+  cash UI unit drilldowns pass. Full build and live verification remain open.
+- OPEN: with both company switches on, prefer the KTC representation of each
+  linked expense; add only verified Nextrade portions not already counted.
+  Current code instead reserves linked mirror bills for the Nextrade overlay.
+  Reconcile exact identities/portions, not category names or coincident amounts.
+  Document counted KTC, incremental Nextrade, duplicate/order-cost exclusions,
+  user exclusions and unresolved allocations within each category drilldown.
+- OPEN: total order profit = selected total sales (including Nextrade) minus
+  total order costs. Existing product bills must move between cost/expense
+  presentation without a second deduction. Remaining overhead is deducted only
+  in internal operating result. Do not fabricate cost from missing quantities.
+- OPEN: RTM linked bills, residual professional fees, cross-month reconciliation,
+  estimate-to-bill replacement, CNF weight proration and invoice/bill links remain
+  regression requirements alongside the new changes; none is dropped.
+- OPEN ACCOUNT COVERAGE: read-only June-November query found 27 KTC account-feed
+  identities representing these labels/masks: Business Premium Checking 8311;
+  M&T Simple Checking 8303; PLAT BUS CHECKING 6338 and 6353; Money Market KTC 5952;
+  PNC Checking 9704; M. KANDIL cards 3774, 3932 and 6337; Cash on Hand (private).
+  Multiple feed identities are not additional physical accounts. Superadmin can
+  see private accounts. No account-ID orphans found in the queried KTC bank rows.
+  M&T 8303 and Cash on Hand have no bank_transactions in that window; that is not
+  proof of no real activity. Credit-card activity is separate from bank cash.
+  Sources found: Chase 772 rows (266 marked duplicates), PNC CSV 55, M&T PDF 5,
+  M&T Bank 4 (3 duplicates). These are raw rows, not included financial totals.
+  Historical Wave coverage and alternate cash-on-hand storage still need tracing.
+- NEXT BUILD ONLY: the 1003 release/exact-associated-expense exclusion switch.
+- No accounting records, source categories, paid states or validation states
+  were changed by these read-only checks or local report changes.
+
+### Selection controls
+
+### December 1 original invoices and cost mapping
+
+- Captured and separately saved 63 currently included original Wave invoices,
+  83 lines and USD 139,562.62. All 79 imported invoices and 16 exclusions retain
+  their prior source fingerprints and selection revisions. No KTC postings changed.
+- Quantities: 364,705 lb of products; Bal Trading 1001-1617 AFOC is 5,630 yards
+  by explicit owner confirmation. Thirteen service lines are not product weight.
+  Retain source descriptions, unit prices, exact line amounts, original Wave URLs,
+  and owner-confirmed unit provenance. Do not infer weight from sales dollars.
+- PDF download permission was declined. No PDFs were downloaded and no alternate
+  download route is authorized. Saved evidence is the previously read original
+  rendered invoice tables, not a claimed PDF archive.
+- Nextrade's own books must have a Product Cost Mapping section. Match exact
+  product code plus unit to existing active product-cost groups, with explicit
+  Save, revision conflict protection and audit history. Never change KTC aliases,
+  imported invoice values, invoice exclusions or source accounting entries.
+- Mappings are references, not a new manual cost ledger. Show missing mapping,
+  unavailable rate, incompatible units and unresolved bill portions as unknown.
+  Mapping a product does not itself confirm an actual supplier cost. Services
+  remain outside goods-cost mapping; pounds and yards are never interchanged.
+- Report and invoice details must expose the captured original quantities/units
+  and links. Product costs use the existing cost setup; linked supplier portions
+  already counted in order costs must not be deducted again as KTC, Nextrade or
+  RTM expenses. Refresh reports manually after a mapping change.
+- Production rechecked at AAX / d3e5aea8. Preserve AAV Work Feed activity, AAW
+  freight/trucking deduplication and AAX missing-weight queue when releasing.
+  Mapping/report integration remains local until build and live checks pass.
+
+- December 1 clarification: eligible active KTC operating bills are included by
+  default even before validation and regardless of payment status. Show an
+  "Includes unvalidated bills" count and subtotal, plus a review note on each
+  underlying bill. Validation changes evidence status, not a second deduction.
+  Saved category/item exclusions remain authoritative. Disputed, inactive,
+  duplicate/order-cost overlaps and non-expenses keep their separate safeguards.
+  Cash movement still counts actual posted payments, never an unpaid bill.
+- Read-only example checked: PEC-MGMT-2026-06, Premier Executive Consultants,
+  dated June 1, 2026, USD 15,000, active, pending validation, not disputed; no
+  vendor_bill_payments or company_bill_links rows found for this bill. Absence
+  of a recorded payment is not independent proof that no payment occurred.
+
 - Use explicit Include / Exclude dropdowns for sales invoices and income/expense
   rows; categories also allow group selection with a Mixed state. Keep excluded
   items available so the user can reverse the choice from the same report.

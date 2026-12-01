@@ -1,4 +1,5 @@
 import { parseNextradeInvoiceCsv, NEXTRADE_WAVE_SOURCE, NEXTRADE_SALES_CUTOFF } from './nextrade-invoice-import';
+import { loadNextradeInvoicesForCosts } from './nextrade-invoice-evidence';
 
 export const NEXTRADE_INVOICE_COMPANY = 'NEXTRADE_BOOKS';
 export const NEXTRADE_INVOICE_BUSINESS = NEXTRADE_WAVE_SOURCE;
@@ -155,7 +156,8 @@ export async function detailNextradeInvoice(db, body, floor = null) {
   const result = await query.maybeSingle();
   if (result.error) throw databaseError(result.error);
   if (!result.data || floor && result.data.invoice_date < floor) throw invoiceError('NextTrade invoice not found.', 404);
-  return { row: nextradeInvoicePolicy(result.data) };
+  const evidence = await loadNextradeInvoicesForCosts(db, [result.data], { floor });
+  return { row: nextradeInvoicePolicy(evidence.invoices[0]) };
 }
 
 export async function importNextradeInvoices(db, body, actor, floor = null) {
