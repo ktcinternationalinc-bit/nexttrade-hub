@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAW',
+    date: '2026-12-01',
+    title: 'Review shipping costs that match trucking payments',
+    items: [
+      { text: 'Profitability flags imported freight amounts that match the same release’s AMB trucking payment. A separate freight quote or vendor bill can still support a freight cost.' },
+      { text: 'Warehouse payment messages show when someone marked a payment and the Hub has no matching bill.' },
+    ]
+  },
+  {
     version: 'v55.83-AAV',
     date: '2026-12-01',
     title: 'See who completed work from the Work Feed',
