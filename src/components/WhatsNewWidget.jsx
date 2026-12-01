@@ -33,6 +33,12 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-AAX',
+    date: '2026-12-01',
+    title: 'Split shipment weights from the Work Feed',
+    items: [{ text: 'Invoices missing pounds by release appear under Missing shipment costs and units. Enter each product line’s release weights from the task.' }]
+  },
+  {
     version: 'v55.83-AAW',
     date: '2026-12-01',
     title: 'Review shipping costs that match trucking payments',
