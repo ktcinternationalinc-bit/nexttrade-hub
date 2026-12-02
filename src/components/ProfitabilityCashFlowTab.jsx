@@ -120,7 +120,11 @@ function SourceRows({ rows, onOpen, onOpenWire, canInvoice, canBill, context, in
   return <div className={styles.scroll} tabIndex={0} role="region" aria-label="Source records"><table className={styles.table}>
     <thead><tr><th scope="col">{selectionControl ? 'Include / date' : 'Date / owner'}</th><th scope="col">Source / invoice line</th><th scope="col">Reporting category / counterparty</th><th scope="col">{expenseEvidence ? 'How the report uses it' : 'Treatment at last refresh'}</th>{reviewing && <th scope="col">Original source amount</th>}<th scope="col">{expenseEvidence ? selectionControl ? 'Counted in expenses' : 'Additional expense' : reviewing ? 'Counted in loaded report' : context === 'unknown' ? 'Source amount' : rows.some(row => Object.hasOwn(row, 'contribution_cents')) ? 'Contribution to total' : 'Amount'}</th><th scope="col">Signed source amount</th></tr></thead>
     <tbody>{rows.map((row, index) => <tr key={`${row.id || row.sourceId || 'row'}-${index}`}>
-      <td>{selectionControl?.(row)}{row.date || 'Not supplied'}<small>{row.company || 'Owner not supplied'}</small>{row.review_note && <small>{row.review_note}</small>}</td>
+      <td>{selectionControl?.(row)}{row.date || 'Not supplied'}
+        {row.sourceType === 'rtm_payment_explanation' || ['wire_allocation', 'wire_approved_bill'].includes(row.sourceType) ? <small>KTC funding date</small>
+          : row.date_basis === 'service_date' ? <small>Service / expense date</small>
+            : row.date_basis === 'bill_date_fallback' ? <small>Bill date</small> : null}
+        <small>{row.company || 'Owner not supplied'}</small>{row.review_note && <small>{row.review_note}</small>}</td>
       <td><strong>{row.ref || row.label || row.sourceId || 'Source record'}</strong>{['invoice_line', 'nexttrade_invoice_line'].includes(row.sourceType) && <><small>{row.who || 'Customer unavailable'}</small><p className={styles.lineDescription}>{row.description || row.product || 'Invoice-line description not supplied'}</p></>}<small>{sourceLabel(row.category)} / {sourceLabel(row.sourceType)}</small>
         {row.source_file && <small>Export: {row.source_file}</small>}
         {row.sourceType === 'vendor_bill' && row.description && <small>{row.description}</small>}
@@ -130,7 +134,8 @@ function SourceRows({ rows, onOpen, onOpenWire, canInvoice, canBill, context, in
         </small>}
         {row.release && <small>Release / order: {row.release}</small>}
         {row.request_label && <small>{row.request_label}{row.approved_at ? ' · second signature ' + row.approved_at.slice(0, 10) : ''}</small>}
-        {row.paid_date && <small>Payment recorded for {row.paid_date}</small>}
+        {(row.bill_date || row.date_basis === 'service_date' && row.source_date && row.source_date !== row.date) && <small>Bill dated {row.bill_date || row.source_date}</small>}
+        {row.paid_date && <small>Recorded payment date {row.paid_date}</small>}
         {row.source_treatment_reason && <small>{row.source_treatment_reason}</small>}
         {row.currency === 'USD' && row.status !== 'restricted' && <div className={styles.sourceLinks}>
           {row.invoice_id && canInvoice && <button type="button" className={styles.sourceButton} title="Open invoice" onClick={() => onOpen(row)}><FileText size={14} />Invoice</button>}
@@ -208,7 +213,7 @@ export function reportCsv(report, view, settings, grouping, successfulAt, error)
     'id', 'sourceId', 'sourceType', 'date', 'month', 'currency', 'company', 'category', 'source_category', 'original_category',
     'hub_category', 'classification', 'company_category', 'category_verified', 'presentation_only', 'label', 'description',
     'product', 'line_id', 'cents', 'signed_cents', 'included', 'status', 'reason', 'invoice_id', 'bill_id', 'account_id',
-    'bank_id', 'wire_id', 'transfer_id', 'release', 'shipment_id', 'who', 'ref', 'request_label', 'approved_at', 'paid_date',
+    'bank_id', 'wire_id', 'transfer_id', 'release', 'shipment_id', 'who', 'ref', 'request_label', 'approved_at', 'paid_date', 'bill_date', 'date_basis', 'source_date',
     'nextrade_category_label', 'ktc_mapped_category',
   ].map(key => [key, row[key] === null ? 'Not available' : row[key]])) });
   Object.entries({ ...settings, view, grouping, revision: report.revision, generated_at: report.generated_at || report.generatedAt, last_successful: successfulAt, stale_error: error || '', status: report.status, basis: report[view]?.basis }).forEach(([key, value]) => meta('settings', key, value));
@@ -548,6 +553,9 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     </header>
     <div className={styles.tabs} role="tablist" aria-label="Report view">{VIEWS.map(([key, label], index) => <button type="button" role="tab" key={key} id={`${id}-${key}`} aria-selected={view === key} aria-controls={`${id}-panel`} tabIndex={view === key ? 0 : -1} onClick={() => setView(key)} onKeyDown={event => tabKey(event, index)}>{label}</button>)}</div>
     <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${view}`}>
+      <p className={styles.meta}>{view === 'profitability'
+        ? 'Operating bills use their service or expense date when available, then the bill date. Shipment costs follow the related sale in sales margin.'
+        : 'KTC cash follows the bank posting date. RTM bill payments explain how KTC funding was used.'}</p>
       <div className={styles.controls}>
         <label>Period<select aria-label="Period" value={period} onChange={event => updatePeriod(event.target.value)}><option value="month">Month</option><option value="quarter">Quarter</option><option value="year">Year</option><option value="custom">Custom dates</option></select></label>
         <label>From<input type="date" value={dates.date_from} onChange={event => { setPeriod('custom'); setDates(previous => ({ ...previous, date_from: event.target.value })); }} /></label>
@@ -641,6 +649,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           <section className={styles.band} aria-label="Wire allocations"><h3>RTM and wire reconciliation</h3><p className={styles.meta}>RTM funding stays in Professional Fees until a validated bill is linked through two signatures or a posted payment. The bill then follows its own category.</p>
             {list(report.cash.wireGroups).map(wire => <details className={styles.details} key={wire.id} id={`profitability-wire-${wire.id}`}><summary>{wire.party || 'Wire'} / {wire.date}<span>{formatCents(wire.sent_cents, wire.currency)}</span></summary>
               <dl className={styles.wireTotals}>
+                <div><dt>Original KTC transfer</dt><dd>{formatCents(wire.sent_cents, wire.currency)}</dd></div>
                 <div><dt>Posted bill payments</dt><dd>{formatCents(wire.allocated_cents, wire.currency)}</dd></div>
                 {wire.approved_pending_cents !== undefined && <div><dt>Two signatures, payment pending</dt><dd>{formatCents(wire.approved_pending_cents, wire.currency)}</dd></div>}
                 {wire.validated_fee_reduction_cents !== undefined && <div><dt>Reduction from validated linked bills</dt><dd>{formatCents(wire.validated_fee_reduction_cents, wire.currency)}</dd></div>}
@@ -648,6 +657,13 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
                 {wire.refunded_cents !== undefined && <div><dt>Returned funding</dt><dd>{formatCents(wire.refunded_cents, wire.currency)}</dd></div>}
                 <div><dt>{wire.provisional_fee_cents !== undefined ? 'Provisional Professional Fees' : 'Uncategorized funding'}</dt><dd>{formatCents(wire.provisional_fee_cents !== undefined ? wire.provisional_fee_cents : wire.uncategorized_cents, wire.currency)}</dd></div>
               </dl>
+              <details className={styles.recordIds}>
+                <summary>How these amounts were calculated</summary>
+                <small>KTC bank transaction ID {wire.id}</small>
+                <small>Posted bill payments add up the recorded portions assigned to this transfer. Open the bill on each row for its source document and use the recorded payment date to trace settlement.</small>
+                {wire.validated_fee_reduction_cents !== undefined && <small>The reduction includes the linked portions of active, validated, undisputed bills. Provisional Professional Fees equal the original transfer less that reduction, recorded fees, and returned funding. Recorded fees are shown separately.</small>}
+                {wire.provisional_fee_cents === null && <small>The report needs complete, reconciled allocation evidence to calculate the provisional fee.</small>}
+              </details>
               <SourceRows rows={list(wire.rows)} {...sourceProps} context="wire" />
             </details>)}
             {!list(report.cash.wireGroups).length && <p className={styles.empty}>No wire explanations returned.</p>}

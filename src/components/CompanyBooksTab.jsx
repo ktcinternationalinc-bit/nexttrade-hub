@@ -30,11 +30,12 @@ var KTC_BILL_WORDS = { created: '🧾 KTC bill made', attached: '🔗 attached t
 
 export default function CompanyBooksTab(props) {
   var comp = companyByKey(props.company);
+  const rtmWirePortal = props.rtmWirePortal === true && comp?.key === 'rtm';
   var userProfile = props.userProfile; var canManage = props.canManage === true;
   var canCreateKtcCategory = canManage && props.canCreateKtcCategory === true;
   var [ktcCategoryForm, setKtcCategoryForm] = useState(null);
   var toast = props.toast || { success: function () {}, error: function () {} };
-  var s1 = useState('lines'); var view = s1[0]; var setView = s1[1];
+  var s1 = useState(rtmWirePortal ? 'rtm_wires' : 'lines'); var view = s1[0]; var setView = s1[1];
   var s2 = useState(null); var lines = s2[0]; var setLines = s2[1];
   var s3 = useState([]); var cats = s3[0]; var setCats = s3[1];
   var s4 = useState(false); var busy = s4[0]; var setBusy = s4[1];
@@ -46,6 +47,9 @@ export default function CompanyBooksTab(props) {
   var s22 = useState(null); var ruleWait = s22[0]; var setRuleWait = s22[1]; // lines shown that a rule covers (count only — nothing is written on open)
   var s21 = useState({ map: {}, cats: [] }); var ktc = s21[0]; var setKtc = s21[1]; // Nextrade: KTC category per Nextrade category
   var s9 = useState(''); var q = s9[0]; var setQ = s9[1];
+  const [wireSearch, setWireSearch] = useState('');
+  const [onlyWireDescriptions, setOnlyWireDescriptions] = useState(true);
+  const [linesCapped, setLinesCapped] = useState(false);
   var s10 = useState({}); var sel = s10[0]; var setSel = s10[1];
   var s11 = useState(''); var bulkCat = s11[0]; var setBulkCat = s11[1];
   var s12 = useState(null); var rules = s12[0]; var setRules = s12[1];
@@ -78,17 +82,17 @@ export default function CompanyBooksTab(props) {
   }
   // v55.83-VK (Codex 19 Nov 20:27 P1 / P3) — opening the page WRITES NOTHING. It only counts the lines shown that a rule
   // covers and says so in a bar; a rule categorizes lines only when a person presses Apply and answers the question.
-  function loadLines(start, end) {
+  function loadLines(start, end, previewRules = true) {
     start = start || from; end = end || to;
     setBusy(true); setRuleWait(null);
     return api({ action: 'lines', from: start, to: end }).then(function (j) {
       if (j && j.ok) {
-        setLines(j.lines || []); setCats(j.categories || cats); setErr(''); setSqlMissing(j.sql_missing || ''); setSel({});
+        setLines(j.lines || []); setLinesCapped(j.capped === true); setCats(j.categories || cats); setErr(''); setSqlMissing(j.sql_missing || ''); setSel({});
         setPnlChoiceError(j.ktc_pnl_error || '');
         setCanSplitPayroll(j.can_split_payroll === true);
         if (j.ktc_categories) { setKtc({ map: j.ktc_map || {}, cats: j.ktc_categories || [] }); }
         var waiting = (j.lines || []).some(function (l) { return !l.company_category && !l.pending && !l.transfer_group_id; });
-        if (canManage && waiting && !j.sql_missing) {
+        if (previewRules && canManage && waiting && !j.sql_missing) {
           return api({ action: 'apply_rules', from: start, to: end, preview: true }).then(function (a) { if (a && a.ok && a.would > 0) { setRuleWait({ would: a.would, bills: a.would_bills || 0 }); } });
         }
       }
@@ -118,6 +122,7 @@ export default function CompanyBooksTab(props) {
   function loadView(v) {
     setView(v);
     if (v === 'lines') { loadLines(); if (comp.key === 'nextrade') { loadAccounts(); } }
+    if (v === 'rtm_wires') { loadLines(from, to, false); }
     if (v === 'rules') { loadCats(); api({ action: 'rules' }).then(function (j) { if (j && j.ok) { setRules(j.rules || []); } else { setErr((j && j.error) || ''); } }); }
     if (v === 'categories') { loadCats(); }
     if (v === 'totals') { setBusy(true); loadTotals(from, to).finally(function () { setBusy(false); }); }
@@ -132,7 +137,10 @@ export default function CompanyBooksTab(props) {
       } else { setErr((j && (j.error || j.sql_missing)) || 'Totals could not refresh. Use Show to try again.'); }
     });
   }
-  useEffect(function () { if (comp) { loadCats(); loadView('lines'); loadCutoff(); } }, [props.company]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () {
+    if (rtmWirePortal) { loadView('rtm_wires'); }
+    else if (comp) { loadCats(); loadView('lines'); loadCutoff(); }
+  }, [props.company, rtmWirePortal, userId]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-XN (Max, 21 Nov: "JUST ONE BUTTON TO IGNORE ALL OF THEM FROM CREATING KTC BILLS PRIOR TO JUNE 1 2026") — the super admin's
   // one button. ON: the KTC bills made from Nextrade lines before 1 June 2026 are voided (kept, never deleted) and no earlier line
   // makes one again. OFF: exactly those bills come back. A bill with money on it or on a wire is left alone and named.
@@ -316,7 +324,7 @@ export default function CompanyBooksTab(props) {
   var nCat = 0; var nUncat = 0; (lines || []).forEach(function (l) { if (l.company_category) { nCat++; } else { nUncat++; } });
   var shown = (lines || []).filter(function (l) {
     if (!lineShown(show, l)) { return false; }
-    if (q && (String(l.name || '') + ' ' + String(l.merchant_name || '') + ' ' + l.amount_abs).toLowerCase().indexOf(q.toLowerCase()) < 0) { return false; }
+    if (q && (String(l.name || '') + ' ' + String(l.merchant_name || '') + ' ' + l.amount_abs + ' ' + l.id).toLowerCase().indexOf(q.toLowerCase()) < 0) { return false; }
     return true;
   });
   var selIds = Object.keys(sel).filter(function (k) { return sel[k]; });
@@ -333,15 +341,29 @@ export default function CompanyBooksTab(props) {
   mappingRows.sort(function (a, b) { return Number(needsKtcMapping(b)) - Number(needsKtcMapping(a)); });
   var tabs = [['lines', '📋 Transactions'], ['totals', '📊 Totals'], ['categories', '🏷 Categories'], ['rules', '📏 Rules'], ['accounts', '🏦 Accounts & cards']];
   if (comp.key === 'nextrade') { tabs.splice(2, 0, ['invoices', 'Invoices'], ['tax_report', 'Tax report']); tabs.push(['mapping', '🔁 Category mapping → KTC']); }
+  if (rtmWirePortal) {
+    tabs = [['rtm_wires', 'After sending'], ['rtm_prepare', 'Before sending'], ['accounts', 'Bank feed']];
+    if (view === 'lines') { tabs.push(['lines', 'Source transaction']); }
+  }
+  const wireRows = view === 'rtm_wires' ? (lines || []).filter(line => {
+    if (line.direction !== 'out' || line.pending || line.is_card || line.transfer_group_id || line.amount_abs == null || line.payroll_restricted) return false;
+    const description = `${line.merchant_name || ''} ${line.name || ''}`;
+    return (!onlyWireDescriptions || /\b(?:wire|fedwire|swift|wt)\b/i.test(description))
+      && `${description} ${line.account_label || ''} ${fmt(line.amount_abs)} ${line.amount_abs} ${line.id}`.toLowerCase().includes(wireSearch.trim().toLowerCase());
+  }) : [];
 
   return <div className="rounded-xl p-3" style={panel}>
     <div className="flex items-center gap-2 flex-wrap mb-2">
-      <div className="text-[14px] font-extrabold">{comp.icon} {comp.label} — own books</div>
+      <h2 className="text-[14px] font-extrabold">{rtmWirePortal ? 'RTM Wires' : `${comp.icon} ${comp.label} — own books`}</h2>
       {comp.key === 'nextrade' && <div className="text-[10px]" style={{ color: '#64748b' }}>Money-out transactions in categories KTC pays can create KTC bills owed to Nextrade.</div>}
     </div>
     {sqlMissing && <div className="text-[11px] p-2 rounded mb-2" style={{ background: '#fef2f2', color: '#991b1b' }}>{sqlMissing}</div>}
     {err && <div className="text-[11px] p-2 rounded mb-2" style={{ background: '#fef2f2', color: '#991b1b' }}>{err}</div>}
-    <div className="flex gap-1 flex-wrap mb-3">{tabs.map(function (t) { return <button key={t[0]} onClick={function () { setErr(''); loadView(t[0]); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold" style={view === t[0] ? btn('#0f172a', '#ffffff') : btn('#f1f5f9', '#334155')}>{t[1]}</button>; })}</div>
+    <div className="flex gap-1 flex-wrap mb-3">{tabs.map(function (t) { return <button type="button" key={t[0]} aria-pressed={view === t[0]} onClick={function () { setErr(''); loadView(t[0]); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold" style={view === t[0] ? btn('#0f172a', '#ffffff') : btn('#f1f5f9', '#334155')}>{t[1]}</button>; })}</div>
+    {view === 'rtm_prepare' && <section aria-label="Before sending an RTM wire" className="text-xs">
+      <p>Draft an RTM payment to a vendor from validated bills. The draft will wait for a matching posted debit from RTM’s bank feed.</p>
+      <p role="status" className="mt-2 font-semibold">Draft creation and matching are still in development.</p>
+    </section>}
     {comp.key === 'nextrade' && view === 'invoices' && <NextradeInvoicesPanel key={`${userId}:${canManage}`} userProfile={userProfile} canManage={canManage} active={props.active !== false && props.isActive !== false} onOpenCostGroup={props.onOpenCostGroup} />}
     {canCreateKtcCategory && ktcCategoryForm && (view === 'lines' || view === 'mapping') && <form onSubmit={saveKtcCategory} className="flex flex-wrap items-center gap-2 p-2 mb-2 rounded text-[11px]" style={btn('#eff6ff', '#1e3a8a')}>
       <label className="font-bold">New KTC category for {(catByKey[ktcCategoryForm.nextradeKey] || {}).label || ktcCategoryForm.nextradeKey} <input autoFocus className={inp} style={inpS} value={ktcCategoryForm.label} onChange={function (e) { setKtcCategoryForm(Object.assign({}, ktcCategoryForm, { label: e.target.value })); }} placeholder="Category name" /></label>
@@ -350,11 +372,43 @@ export default function CompanyBooksTab(props) {
       <button type="button" disabled={busy} onClick={function () { setKtcCategoryForm(null); }} className="px-2 py-1 rounded font-bold">Cancel</button>
     </form>}
 
-    {(view === 'lines' || view === 'totals') && <div className="flex gap-2 items-center flex-wrap mb-2">
-      <span className="text-[10px] font-bold">From</span><input type="date" className={inp} style={inpS} value={from} onChange={function (e) { setFrom(e.target.value); }} />
-      <span className="text-[10px] font-bold">to</span><input type="date" className={inp} style={inpS} value={to} onChange={function (e) { setTo(e.target.value); }} />
+    {(view === 'lines' || view === 'totals' || view === 'rtm_wires') && <div className="flex gap-2 items-center flex-wrap mb-2">
+      <label className="text-[10px] font-bold">From <input type="date" className={inp} style={inpS} value={from} onChange={function (e) { setFrom(e.target.value); }} /></label>
+      <label className="text-[10px] font-bold">To <input type="date" className={inp} style={inpS} value={to} onChange={function (e) { setTo(e.target.value); }} /></label>
       <button onClick={function () { loadView(view); }} disabled={busy} className="px-2 py-1 rounded text-[10px] font-bold" style={btn('#e0f2fe', '#075985')}>{busy ? 'Loading…' : '↻ Show'}</button>
     </div>}
+
+    {view === 'rtm_wires' && <section aria-label="RTM outgoing bank payments">
+      <p className="mb-2 text-xs">Find the posted RTM payment and open its bank record. Linking validated bills to the payment is still in development.</p>
+      <div className="mb-2 flex flex-wrap items-center gap-3 text-[11px]">
+        <input type="search" aria-label="Find an RTM payment" placeholder="Payee, account, amount or record ID" className={`${inp} min-w-64`} style={inpS} value={wireSearch} onChange={event => setWireSearch(event.target.value)} />
+        <label className="flex items-center gap-1"><input type="checkbox" checked={onlyWireDescriptions} onChange={event => setOnlyWireDescriptions(event.target.checked)} /> Wire descriptions only</label>
+      </div>
+      {!busy && !err && !sqlMissing && lines && <>
+        {linesCapped && <p role="status" className="mb-2 text-xs text-amber-800">Some bank rows are outside the load limit. Narrow the date range.</p>}
+        {wireRows.length ? <div className="overflow-x-auto"><table className="w-full text-left text-xs">
+          <thead><tr className="border-b border-slate-300">
+            <th scope="col" className="p-2">Bank date</th><th scope="col" className="p-2">Payee and bank description</th><th scope="col" className="p-2">RTM account</th><th scope="col" className="p-2 text-right">Money out</th><th scope="col" className="p-2">Source record</th>
+          </tr></thead>
+          <tbody>{wireRows.map(line => <tr key={line.id} className="border-b border-slate-100">
+            <td className="whitespace-nowrap p-2">{line.date}{line.posted_date && line.posted_date !== line.date && <small className="block">Posted {line.posted_date}</small>}</td>
+            <td className="p-2">{line.merchant_name || line.name || 'Payee unavailable'}{line.merchant_name && line.name && line.name !== line.merchant_name && <small className="block">{line.name}</small>}</td>
+            <td className="p-2">{line.account_label}</td><td className="p-2 text-right tabular-nums">{fmt(line.amount_abs)}</td>
+            <td className="p-2"><details>
+              <summary className="cursor-pointer">Bank transaction</summary>
+              <p className="mt-1">Amount and description come from this RTM bank record.</p>
+              <p className="mt-1 break-all font-mono text-[10px]">{line.id}</p>
+              <button type="button" className="mt-1 font-semibold text-blue-800 underline" onClick={() => {
+                setQ(line.id);
+                setShow('all');
+                setRowPanel(null);
+                setView('lines');
+              }}>Open in Transactions</button>
+            </details></td>
+          </tr>)}</tbody>
+        </table></div> : <p role="status" className="text-xs">No outgoing bank payments match these filters.</p>}
+      </>}
+    </section>}
 
     {view === 'lines' && <div>
       {pnlChoiceError && <p role="alert" className="mb-2 text-[11px]" style={{ color: '#991b1b' }}>{pnlChoiceError}</p>}
@@ -509,6 +563,7 @@ export default function CompanyBooksTab(props) {
     </div>}
 
     {view === 'accounts' && <div>
+      {rtmWirePortal && <p className="mb-2 text-xs">RTM Wires reads payments from the accounts assigned to RTM below. Check the account’s latest pull before looking for a recently sent wire.</p>}
       <div className="text-[11px] mb-2 p-2 rounded" style={{ background: '#eff6ff', color: '#1e3a8a' }}>
         <b>Connect a {comp.label} bank account or credit card (Plaid):</b> Bank (top menu) → 🔗 Connect a bank → when asked which books, pick <b>{comp.label}</b> → sign in to the bank in the Plaid window → choose the accounts and cards. They then show here and update every 2 hours.
         <br /><b>Or from a statement file:</b> below → ➕ add the account (Company = {comp.label}, Bank account or Credit card) → import its CSV.
@@ -517,6 +572,7 @@ export default function CompanyBooksTab(props) {
         {a.is_card ? '💳 Credit card' : '🏦 Bank'} · <b>{a.institution || ''} {a.name}</b>{a.mask ? ' ••' + a.mask : ''}
         {a.feed_type === 'statement' ? ' · Statement imports (CSV or PDF)' : a.feed_type === 'plaid' ? ' · Plaid automatic feed' : ' · No connected feed'}
         {a.feed_type === 'plaid' && a.last_synced && ' · Latest pull ' + new Date(a.last_synced).toLocaleString()}
+        {rtmWirePortal && a.feed_type === 'plaid' && !a.last_synced && ' · No pull recorded yet'}
         {a.last_sync_status === 'error' && ' · Sync failed'}
         {a.last_sync_status === 'preparing' && ' · Bank is preparing transactions'}
         {a.last_sync_status === 'partial' && ' · Sync needs review'}

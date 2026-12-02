@@ -149,6 +149,7 @@ export default function AccountingTab(props) {
     ['rtm', '🟪 RTM'], // v55.83-TW — RTM's own books (no Wave)
     ['bills', '💸 Bills'], // v55.83-PB — vendor bills (AP): what we owe, pay from the bank feed
     ['wires', '🏦 Wires'], // v55.83-RG — wires sent: audit + AI + two-person sign-off, click → every bill paid
+    ['rtm_wires', 'RTM Wires'],
     ['forecast', '📈 Forecast'], // v55.83-PD — 30/60/90 in vs out, shortages, click-through drill
     ['journals', '✍️ Journal entries'], // v55.83-SL — written by one person, approved by another, then in the ledger
     ['monthend', '📅 Month-end'], // v55.83-SK — reconcile each bank account to its statement, then close the month
@@ -190,10 +191,12 @@ export default function AccountingTab(props) {
   var canOpenProfitability = isSuper || mp['pnl.view'] === true;
   var canOpenCashProfit = isSuper || (mp['pnl.view'] === true && mp['pnl.view_margin'] === true && mp['pnl.view_revenue'] !== false && mp['accounting.view_totals'] === true && mp['accounting.view_invoicing'] === true);
   var canOpenPnl = canOpenTypedPnl(isSuper, mp);
+  var canOpenRtmWires = isSuper || (mp['pnl.view_revenue'] !== false && (mp['company.rtm.view'] === true || mp['company.rtm.manage'] === true));
   tabs = tabs.filter(function (tab) {
     if (tab[0] === 'profitability_cash_flow') { return canOpenCashProfit; }
     if (tab[0] === 'profitability') { return canOpenProfitability; }
     if (tab[0] === 'pnl') { return canOpenPnl; }
+    if (tab[0] === 'rtm_wires') { return canOpenRtmWires; }
     return true;
   });
   // v55.83-YF — Cash on Hand is a PRIVATE account: the tab shows for the super admin or "Bank: See private accounts" (the server decides again)
@@ -211,7 +214,7 @@ export default function AccountingTab(props) {
   var TAB_GROUPS = [
     ['📥 DAILY WORK — handle the money', ['books_home', 'all_txns', 'review', 'cash', 'categories']],
     ['🧾 SELLING — customers & what they owe', ['orders', 'arrival_reminders', 'invoices', 'all_invoices', 'proformas', 'recon', 'customers', 'arhistory', 'ledger', 'customers_overview', 'balances']],
-    ['🛒 BUYING — vendors & what we owe', ['waiting', 'bills', 'wires', 'purchaseorders']],
+    ['🛒 BUYING — vendors & what we owe', ['waiting', 'bills', 'wires', 'rtm_wires', 'purchaseorders']],
     ['📊 REPORTS · SALES & CUSTOMERS', ['dashboard', 'sales_report', 'profitability', 'profitability_cash_flow', 'pnl']],
     ['📊 REPORTS · MONEY & CASH', ['period_stats', 'forecast', 'monthend']],
     ['📊 REPORTS · LEDGER (ClickBooks)', ['clickbooks_reports', 'journals']],
@@ -265,7 +268,7 @@ export default function AccountingTab(props) {
           </div>;
         })}
       </div>
-      {sub !== 'profitability_cash_flow' && sub !== 'wavehistory' && sub !== 'books_home' && sub !== 'nextrade' && sub !== 'rtm' && sub !== 'bills' && sub !== 'wires' && sub !== 'waiting' && sub !== 'monthend' && sub !== 'journals' && sub !== 'forecast' && sub !== 'period_stats' && sub !== 'categories' && sub !== 'all_txns' && sub !== 'clickbooks_reports' && sub !== 'clickbooks_admin' && <div className="px-3 pt-3">
+      {sub !== 'profitability_cash_flow' && sub !== 'wavehistory' && sub !== 'books_home' && sub !== 'nextrade' && sub !== 'rtm' && sub !== 'bills' && sub !== 'wires' && sub !== 'rtm_wires' && sub !== 'waiting' && sub !== 'monthend' && sub !== 'journals' && sub !== 'forecast' && sub !== 'period_stats' && sub !== 'categories' && sub !== 'all_txns' && sub !== 'clickbooks_reports' && sub !== 'clickbooks_admin' && <div className="px-3 pt-3">
         <WaveBusinessFilter onChange={function (b) { setWaveKey(b || ''); }} />
       </div>}
       {/* v55.83-SO — the obvious way back after a quick jump, or after arriving from another part of the Hub */}
@@ -285,6 +288,7 @@ export default function AccountingTab(props) {
       {sub === 'rtm' && <div className="p-3"><CompanyBooksTab key="rtm" company="rtm" userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} /></div>}
       {sub === 'bills' && <div className="p-3"><BillsTab {...props} warehousePreset={wcPreset} openBillTarget={(back && back.sub === 'waiting') || profitabilityBill || feedBill ? billTarget : null} onBackFromBill={(back && back.sub === 'waiting') || profitabilityBill ? goBack : (feedBill ? props.onReturn : null)} openedFromLabel={profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? '📋 My work feed' : ''} backFromBillLabel={profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? 'your work feed' : ''} fundsTarget={fundsTarget} /></div>}
       {sub === 'wires' && <div className="p-3"><WiresTab {...props} wirePreset={wirePreset} openWire={!back && props.onReturn ? wireOpen : null} /></div>}
+      {sub === 'rtm_wires' && canOpenRtmWires && <div className="p-3"><CompanyBooksTab key="rtm_wires" company="rtm" rtmWirePortal userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} /></div>}
       {alive('forecast') && <div className="p-3" style={shown('forecast')}><CashForecastTab {...props} onGo={goFrom} /></div>}
       {alive('period_stats') && <div className="p-3" style={shown('period_stats')}><PeriodStatsTab {...props} onGo={goFrom} /></div>}
       {sub === 'categories' && <div className="p-3"><ExpenseRulesTab {...props} /></div>}

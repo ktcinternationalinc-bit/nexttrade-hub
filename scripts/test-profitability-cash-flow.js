@@ -224,7 +224,7 @@ async function main() {
     const transfer = wire('rtm', 10000, [2000]);
     transfer.reserved_rows = [{ request_id: 'first-signer-only', amount: 3000 }];
     const run = (validation_status = 'validated') => report({ raw_bank_transactions: [bank('rtm', -10000, '2026-11-12')],
-      raw_bills: [bill({ id: 'b2', bill_date: '2026-11-12', total_amount: 3000, validation_status })],
+      raw_bills: [bill({ id: 'b2', bill_date: '2026-11-14', service_date: '2026-11-13', total_amount: 3000, validation_status })],
       spending: { party_funds: [{ party: 'RTM Capital', transfers: [transfer] }] } });
     assert.equal(run().cash.wireGroups[0].provisional_fee_cents, 800000);
     transfer.approved_bill_rows = [{ id: 'line', bill_id: 'b2', bill_number: 'B-2', portion: 3000, bill_total: 3000, request_label: 'WP-0001' }];
@@ -241,11 +241,17 @@ async function main() {
     assert.equal(pending.profitability.rows.find(row => row.bill_id === 'b2' && row.included).category, 'rent');
     assert.equal(pending.cash.totals.bank_payments_cents, 1000000);
     transfer.approved_bill_rows = [];
-    transfer.lifetime_rows.push({ payment_id: 'paid-line', bill_id: 'b2', portion: 3000 });
-    const paid = run().cash.wireGroups[0];
+    transfer.lifetime_rows.push({ payment_id: 'paid-line', bill_id: 'b2', portion: 3000, paid_date: '2026-12-03' });
+    const paidReport = run();
+    const paid = paidReport.cash.wireGroups[0];
     assert.equal(paid.allocated_cents, 500000);
     assert.equal(paid.approved_pending_cents, 0);
     assert.equal(paid.provisional_fee_cents, 500000);
+    const payment = paidReport.profitability.rows.find(row => row.sourceType === 'rtm_payment_explanation' && row.bill_id === 'b2');
+    assert.deepEqual([payment.date, payment.bill_date, payment.paid_date], ['2026-11-12', '2026-11-14', '2026-12-03']);
+    assert.equal(payment.included, false);
+    assert.equal(paidReport.profitability.rows.find(row => row.id === 'bill:b2').date, '2026-11-13');
+    assert.equal(paidReport.monthly[1].cash.bank_payments_cents, 0);
     assert.equal(run('pending').cash.wireGroups[0].provisional_fee_cents, 800000);
     assert.equal(run('pending').cash.wireGroups[0].allocated_cents, 500000);
     transfer.approval_evidence_missing = true;

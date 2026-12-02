@@ -1035,6 +1035,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         status: disputedBills.has(allocation.bill_id) ? 'disputed_bill' : 'allocation' },
       { bill_id: allocation.bill_id || null, who: allocation.vendor || null, ref: allocation.bill_number || null,
         ...(allocation.source_bill && Object.hasOwn(allocation.source_bill, 'category') ? { bill_category: allocation.source_bill.category || null } : {}),
+        bill_date: day(rawBillById.get(allocation.bill_id)?.bill_date || allocation.source_bill?.bill_date),
         reduces_professional_fees: isRtm && !!id && validatedRtmBill(allocation),
         selection_id_stable: !!id, paid_date: day(allocation.paid_date), allocation_date: day(allocation.allocation_date), transfer_id: transfer.id }));
     });
@@ -1051,6 +1052,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         included: false, status: 'approved_payment_pending', reason: 'Bill linked by two signatures. Payment is pending.' },
       { bill_id: link.bill_id, who: link.vendor, ref: link.bill_number, request_id: link.request_id,
         request_label: link.request_label, approved_at: link.approved_at, transfer_id: transfer.id,
+        bill_date: day(rawBillById.get(link.bill_id)?.bill_date || link.source_bill?.bill_date),
         reduces_professional_fees: validatedRtmBill(link) }));
     });
     list(transfer.lifetime_fee_rows || transfer.as_of_fee_rows).forEach((fee, index) => {
@@ -1139,6 +1141,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         status: feeUnknown ? 'allocation_review' : fee || part.status === 'disputed_bill' || part.sourceType === 'wire_approved_bill' ? part.status : 'payment_explanation', reason },
       { bill_id: part.bill_id || null, ref: part.ref || null, original_category: part.category,
         wire_id: transfer.id, who: part.who || 'RTM', order_cost_references: references,
+        bill_date: part.bill_date || null, paid_date: part.paid_date || null,
         reduces_professional_fees: part.reduces_professional_fees === true,
         selection_eligible: fee && sourceEligible && !feeUnknown && feeAmount > 0, report_selected: false,
         selection_reason: fee ? null : 'Transfer reconciliation detail' });
