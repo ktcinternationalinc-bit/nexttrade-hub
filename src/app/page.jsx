@@ -2121,13 +2121,18 @@ function HubApp() {
   const [acctSub, setAcctSub] = useState('dashboard'); // the Accounting screen showing now (told by AccountingTab)
   const [frameAcctSub, setFrameAcctSub] = useState(null); // { k, n } | null — an Accounting screen picked in the new menu
   const [frameLastTab, setFrameLastTab] = useState({}); // menu line → the tab last used there
-  useEffect(() => { setHubFrame(readFrameChoice(typeof window !== 'undefined' ? window.localStorage : null, mayUseNewFrame)); }, [mayUseNewFrame]);
+  // The browser's storage is touched ONLY for a person who may use the switch, and never unguarded: where site storage is blocked the
+  // property access itself throws, and that must not take the Hub down (review, 2 Dec). No storage = the old menu.
+  const frameStorage = () => { try { return typeof window !== 'undefined' ? window.localStorage : null; } catch (e) { return null; } };
+  useEffect(() => { setHubFrame(mayUseNewFrame ? readFrameChoice(frameStorage(), true) : 'old'); }, [mayUseNewFrame]); // eslint-disable-line react-hooks/exhaustive-deps
   const newFrameOn = mayUseNewFrame && hubFrame === 'new';
   const frameMenu = useHubFrameMenu({ enabled: newFrameOn, visibleTabs, user, userProfile, modulePerms, isSuperAdmin });
   const frameCurrent = currentDestKey(tab, acctSub);
   const toggleHubFrame = () => {
     const next = hubFrame === 'new' ? 'old' : 'new';
-    writeFrameChoice(typeof window !== 'undefined' ? window.localStorage : null, next); setHubFrame(next);
+    writeFrameChoice(frameStorage(), next); setHubFrame(next);
+    // flipping the switch forgets what the new menu last asked Accounting for, so an old pick can never replay later (review, 2 Dec)
+    setFrameAcctSub(null); setAcctDeepLink(null);
   };
   const openFrameTab = (tb, sc) => {
     if (!tb) return;

@@ -101,6 +101,9 @@ ok(/\{!newFrameOn && \(\s*<div className="mb-1">[\s\S]{0,400}NT WAREHOUSE/.test(
 ok(/frameNav=\{newFrameOn\} frameSub=\{newFrameOn \? frameAcctSub : null\} onSubChange=\{setAcctSub\}/.test(page), 'Accounting hears the new menu only when it is on');
 ok(/\{!props\.frameNav && <div className="p-3 border-b border-slate-800">\s*\{TAB_GROUPS\.map/.test(acc), 'the Accounting button strip is hidden only when the new menu replaces it');
 ok(/frameSeen\.current = frameN; pickTab\(props\.frameSub\.k\);/.test(acc), 'a pick in the new menu is the same pickTab as a strip button');
+ok(!/readFrameChoice\(typeof window|writeFrameChoice\(typeof window/.test(page) && /const frameStorage = \(\) => \{ try \{ return typeof window !== 'undefined' \? window\.localStorage : null; \} catch \(e\) \{ return null; \} \};/.test(page), 'the browser storage is only ever reached through a guarded getter (blocked storage cannot crash the Hub)');
+ok(/setHubFrame\(mayUseNewFrame \? readFrameChoice\(frameStorage\(\), true\) : 'old'\)/.test(page), 'a person who may not use the switch never touches the storage and always gets the old menu');
+ok(/writeFrameChoice\(frameStorage\(\), next\); setHubFrame\(next\);[\s\S]{0,260}setFrameAcctSub\(null\); setAcctDeepLink\(null\);/.test(page), 'flipping the switch forgets the last Accounting pick of the new menu');
 var nav = p('src/components/HubFrameNav.jsx');
 ok(/import registry from '\.\.\/lib\/hub-nav-registry\.json';/.test(nav) && /accountingScreenVisible\(tb\.s, ctx\)/.test(nav) && /if \(!top\[tb\.t\]\) \{ return false; \}/.test(nav), 'the new menu is drawn from the registry, through visibleTabs and the Accounting rules');
 ok(/if \(tb\.only === 'super_admin' && !isSuper\) \{ return false; \}/.test(nav), 'a line marked super admin only is hidden from everyone else');
