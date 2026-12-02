@@ -1,0 +1,382 @@
+{
+  "version": 1,
+  "note": "The NEW Hub menu. Every destination points at an EXISTING screen: t = top tab id in page.jsx TABS, s = Accounting sub-tab key. Nothing here changes what a screen does or who may open it.",
+  "groups": [
+    {
+      "id": "myday",
+      "label": "My day",
+      "screens": [
+        {
+          "id": "mywork",
+          "label": "My work",
+          "tabs": [
+            { "id": "feed", "label": "Work feed & home", "t": "dashboard" },
+            { "id": "waiting", "label": "Waiting for me (bills & wires)", "t": "accounting", "s": "waiting" }
+          ]
+        },
+        {
+          "id": "calendar",
+          "label": "Calendar",
+          "tabs": [
+            { "id": "calendar", "label": "Calendar", "t": "calendar" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "usa_in",
+      "label": "USA · Money in",
+      "screens": [
+        {
+          "id": "invoices",
+          "label": "Invoices",
+          "tabs": [
+            { "id": "invoices", "label": "Invoices", "t": "accounting", "s": "invoices" },
+            { "id": "all_invoices", "label": "All invoices", "t": "accounting", "s": "all_invoices" },
+            { "id": "proformas", "label": "Proformas", "t": "accounting", "s": "proformas" }
+          ]
+        },
+        {
+          "id": "customers_usa",
+          "label": "Customers & balances",
+          "tabs": [
+            { "id": "customers", "label": "Customers", "t": "accounting", "s": "customers" },
+            { "id": "customers_overview", "label": "Overview (invoiced · paid · owed)", "t": "accounting", "s": "customers_overview" },
+            { "id": "balances", "label": "Open balances", "t": "accounting", "s": "balances" },
+            { "id": "ledger", "label": "Customer ledger", "t": "accounting", "s": "ledger" },
+            { "id": "arhistory", "label": "AR history", "t": "accounting", "s": "arhistory" }
+          ]
+        },
+        {
+          "id": "arrivals",
+          "label": "Arrivals & payments",
+          "tabs": [
+            { "id": "arrival_reminders", "label": "Arrival & final-payment reminders", "t": "accounting", "s": "arrival_reminders" }
+          ]
+        },
+        {
+          "id": "bank_usa",
+          "label": "Bank & matching",
+          "tabs": [
+            { "id": "books_home", "label": "Books (today's money)", "t": "accounting", "s": "books_home" },
+            { "id": "bank", "label": "Bank accounts", "t": "bank" },
+            { "id": "review", "label": "Bank review & matching", "t": "accounting", "s": "review" },
+            { "id": "all_txns", "label": "All transactions", "t": "accounting", "s": "all_txns" },
+            { "id": "categories", "label": "Categories & rules", "t": "accounting", "s": "categories" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "usa_out",
+      "label": "USA · Money out",
+      "screens": [
+        {
+          "id": "bills",
+          "label": "Bills",
+          "tabs": [
+            { "id": "bills", "label": "Bills", "t": "accounting", "s": "bills" },
+            { "id": "purchaseorders", "label": "Purchase orders", "t": "accounting", "s": "purchaseorders" }
+          ]
+        },
+        {
+          "id": "wires",
+          "label": "Wires",
+          "tabs": [
+            { "id": "wires", "label": "Wires", "t": "accounting", "s": "wires" }
+          ]
+        },
+        {
+          "id": "cash",
+          "label": "Cash on hand",
+          "tabs": [
+            { "id": "cash", "label": "Cash on hand", "t": "accounting", "s": "cash" }
+          ]
+        },
+        {
+          "id": "companies",
+          "label": "Nextrade & RTM books",
+          "tabs": [
+            { "id": "nextrade", "label": "Nextrade", "t": "accounting", "s": "nextrade" },
+            { "id": "rtm", "label": "RTM", "t": "accounting", "s": "rtm" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "usa_orders",
+      "label": "USA · Orders & warehouse",
+      "screens": [
+        {
+          "id": "orders",
+          "label": "Orders",
+          "tabs": [
+            { "id": "orders", "label": "Orders: stage & what is missing", "t": "accounting", "s": "orders" },
+            { "id": "recon", "label": "Order reconciliation", "t": "accounting", "s": "recon" }
+          ]
+        },
+        {
+          "id": "ntwarehouse",
+          "label": "NT Warehouse",
+          "tabs": [
+            { "id": "ntwarehouse", "label": "Live warehouse", "t": "ntwarehouse" },
+            { "id": "ntwarehouse-staging", "label": "Test copy (staging)", "t": "ntwarehouse-staging" }
+          ]
+        },
+        {
+          "id": "customs",
+          "label": "Customs",
+          "tabs": [
+            { "id": "customs", "label": "Customs", "t": "customs" }
+          ]
+        },
+        {
+          "id": "shipping",
+          "label": "Shipping rates",
+          "tabs": [
+            { "id": "shipping", "label": "Shipping rates", "t": "shipping" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "usa_reports",
+      "label": "USA · Reports",
+      "screens": [
+        {
+          "id": "acct_overview",
+          "label": "Overview",
+          "tabs": [
+            { "id": "dashboard", "label": "Accounting dashboard", "t": "accounting", "s": "dashboard" }
+          ]
+        },
+        {
+          "id": "pnl_cash",
+          "label": "P&L & cash",
+          "tabs": [
+            { "id": "pnl", "label": "P&L (typed costs)", "t": "accounting", "s": "pnl" },
+            { "id": "profitability_cash_flow", "label": "Profitability & cash flow", "t": "accounting", "s": "profitability_cash_flow" },
+            { "id": "period_stats", "label": "Stats & income statement (cash)", "t": "accounting", "s": "period_stats" },
+            { "id": "forecast", "label": "Forecast", "t": "accounting", "s": "forecast" }
+          ]
+        },
+        {
+          "id": "profitability",
+          "label": "Profitability",
+          "tabs": [
+            { "id": "profitability", "label": "Profitability (product · customer · invoice)", "t": "accounting", "s": "profitability" }
+          ]
+        },
+        {
+          "id": "sales_report",
+          "label": "Sales report",
+          "tabs": [
+            { "id": "sales_report", "label": "Sales report", "t": "accounting", "s": "sales_report" }
+          ]
+        },
+        {
+          "id": "books_close",
+          "label": "Books & month-end",
+          "tabs": [
+            { "id": "clickbooks_reports", "label": "Financial reports", "t": "accounting", "s": "clickbooks_reports" },
+            { "id": "journals", "label": "Journal entries", "t": "accounting", "s": "journals" },
+            { "id": "monthend", "label": "Month-end", "t": "accounting", "s": "monthend" }
+          ]
+        },
+        {
+          "id": "history",
+          "label": "History",
+          "tabs": [
+            { "id": "canadahistory", "label": "Canada history", "t": "canadahistory" },
+            { "id": "wavehistory", "label": "Wave history", "t": "accounting", "s": "wavehistory" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "both",
+      "label": "USA + Egypt",
+      "screens": [
+        {
+          "id": "openaccounts",
+          "label": "Open accounts",
+          "tabs": [
+            { "id": "openaccounts", "label": "Open accounts", "t": "openaccounts" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "egypt",
+      "label": "Egypt",
+      "screens": [
+        {
+          "id": "eg_sales",
+          "label": "Sales & quotes",
+          "tabs": [
+            { "id": "sales", "label": "Sales", "t": "sales" },
+            { "id": "quotes", "label": "Quotes", "t": "quotes" }
+          ]
+        },
+        {
+          "id": "eg_customers",
+          "label": "Customers",
+          "tabs": [
+            { "id": "customers", "label": "Customers", "t": "customers" }
+          ]
+        },
+        {
+          "id": "eg_treasury",
+          "label": "Treasury & bank",
+          "tabs": [
+            { "id": "treasury", "label": "Treasury", "t": "treasury" },
+            { "id": "egyptbank", "label": "Egypt bank", "t": "egyptbank" }
+          ]
+        },
+        {
+          "id": "eg_checks",
+          "label": "Checks & debts",
+          "tabs": [
+            { "id": "checks", "label": "Checks", "t": "checks" },
+            { "id": "debts", "label": "Debts", "t": "debts" }
+          ]
+        },
+        {
+          "id": "eg_reports",
+          "label": "Reports",
+          "tabs": [
+            { "id": "reports", "label": "Reports", "t": "reports" }
+          ]
+        },
+        {
+          "id": "eg_stock",
+          "label": "Warehouse & inventory",
+          "tabs": [
+            { "id": "warehouse", "label": "Warehouse", "t": "warehouse" },
+            { "id": "inventory", "label": "Inventory", "t": "inventory" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "team",
+      "label": "Team",
+      "screens": [
+        {
+          "id": "tickets",
+          "label": "Tickets",
+          "tabs": [
+            { "id": "tickets", "label": "Tickets", "t": "tickets" }
+          ]
+        },
+        {
+          "id": "comms",
+          "label": "Messages",
+          "tabs": [
+            { "id": "comms", "label": "Messages", "t": "comms" }
+          ]
+        },
+        {
+          "id": "dailylog",
+          "label": "Daily log",
+          "tabs": [
+            { "id": "dailylog", "label": "Daily log", "t": "dailylog" }
+          ]
+        },
+        {
+          "id": "crm",
+          "label": "CRM",
+          "tabs": [
+            { "id": "crm", "label": "CRM", "t": "crm" }
+          ]
+        },
+        {
+          "id": "sourcing",
+          "label": "Sourcing desk",
+          "tabs": [
+            { "id": "sourcing", "label": "Sourcing desk", "t": "sourcing" }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "setup",
+      "label": "Set-up",
+      "screens": [
+        {
+          "id": "settings",
+          "label": "Settings & access",
+          "tabs": [
+            { "id": "settings", "label": "Settings & access", "t": "settings" }
+          ]
+        },
+        {
+          "id": "admin",
+          "label": "Admin & HR",
+          "tabs": [
+            { "id": "admin", "label": "Admin & HR", "t": "admin" }
+          ]
+        },
+        {
+          "id": "import",
+          "label": "Import",
+          "tabs": [
+            { "id": "import", "label": "Import", "t": "import" }
+          ]
+        },
+        {
+          "id": "acct_setup",
+          "label": "Accounting set-up",
+          "tabs": [
+            { "id": "company", "label": "Company profile", "t": "accounting", "s": "company" },
+            { "id": "wavehub", "label": "Wave", "t": "accounting", "s": "wavehub" },
+            { "id": "clickbooks_admin", "label": "ClickBooks admin", "t": "accounting", "s": "clickbooks_admin" }
+          ]
+        },
+        {
+          "id": "audit",
+          "label": "Audit trail",
+          "tabs": [
+            { "id": "audit", "label": "Audit trail", "t": "accounting", "s": "audit" }
+          ]
+        },
+        {
+          "id": "releases",
+          "label": "Change schedule",
+          "tabs": [
+            { "id": "releases", "label": "Change schedule", "t": "releases" }
+          ]
+        },
+        {
+          "id": "systemtickets",
+          "label": "System tickets",
+          "tabs": [
+            { "id": "systemtickets", "label": "System tickets", "t": "systemtickets" }
+          ]
+        },
+        {
+          "id": "tools",
+          "label": "Tools",
+          "tabs": [
+            { "id": "ai", "label": "AI assistant", "t": "ai" },
+            { "id": "social", "label": "Social studio", "t": "social", "only": "super_admin" },
+            { "id": "brand", "label": "Brand learning", "t": "brand", "only": "super_admin" },
+            { "id": "seo", "label": "SEO audit", "t": "seo", "only": "super_admin" }
+          ]
+        }
+      ]
+    }
+  ],
+  "always": [
+    {
+      "id": "header",
+      "label": "Top bar (on every screen)",
+      "what": "Search, notification bell, phone, quick-add, keyboard shortcuts, language, the build badge"
+    },
+    {
+      "id": "accounting_shell",
+      "label": "Every USA accounting screen",
+      "what": "The Back bar that returns you where you came from, with your filters kept"
+    }
+  ]
+}

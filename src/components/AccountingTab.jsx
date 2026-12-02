@@ -1,6 +1,6 @@
 // v55.83-AD — Accounting tab: groups the accounting screens under one tab.
 // (The Plaid bank connection/import stays in the Bank tab.)
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import WaveBusinessFilter from './WaveBusinessFilter';
 import AccountingDashboard from './AccountingDashboard';
 import { acctAccess, screenHub } from '../lib/accounting-access'; // v55.83-RE / RF
@@ -129,6 +129,17 @@ export default function AccountingTab(props) {
   useEffect(function () { if (sub !== 'bills' && fundsTarget) { setFundsTarget(null); } }, [sub]); // eslint-disable-line react-hooks/exhaustive-deps -- leaving Bills forgets it
   function alive(k) { return sub === k || (back && back.sub === k); }
   function shown(k) { return { display: sub === k ? 'block' : 'none' }; }
+  // v55.83-ABG — the NEW Hub menu (HubFrameNav, behind the super admin's switch) can drive this screen. All three props are optional;
+  // without them nothing here changes. props.frameSub { k, n } = "show this screen": a fresh pick, exactly like pressing its strip button
+  // (the same pickTab; the same guards below still refuse a screen this person may not open). props.onSubChange tells the menu which
+  // screen is showing (also after a jump made inside a screen). props.frameNav hides the button strip, because the menu replaces it.
+  var frameN = props.frameSub ? props.frameSub.n : 0;
+  var frameSeen = useRef(frameN); // a pick that was already there when this screen opened was honoured through deepLink.sub
+  useEffect(function () {
+    if (!props.frameSub || !props.frameSub.k || frameN === frameSeen.current) { return; }
+    frameSeen.current = frameN; pickTab(props.frameSub.k);
+  }, [frameN]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { if (props.onSubChange) { props.onSubChange(sub); } }, [sub]); // eslint-disable-line react-hooks/exhaustive-deps
   var [waveKey, setWaveKey] = useState('');
   var [historyAccess, setHistoryAccess] = useState(null);
   var authUserId = props.user?.id;
@@ -249,7 +260,7 @@ export default function AccountingTab(props) {
   }
   return (
     <div>
-      <div className="p-3 border-b border-slate-800">
+      {!props.frameNav && <div className="p-3 border-b border-slate-800">
         {TAB_GROUPS.map(function (g) {
           var keep = {};
           tabs.filter(function (t) { return hubAllows(t[0]) && (isSuper || mp['pnl.view_revenue'] !== false || t[0] === 'profitability' || t[0] === 'pnl') /* v55.83-XK — a researcher sees only Profitability and P&L (the server refuses the rest) */ &&(t[0] !== 'clickbooks_reports' || (reportsEnabled && canClickbooks)) && (t[0] !== 'clickbooks_admin' || (clickbooksEnabled && financialAccess.isVerifiedSuperAdmin === true)) && (t[0] !== 'bills' || bossA || mp['bills.view'] === true || mp['bills.manage'] === true) && (t[0] !== 'journals' || bossA || mp['journals.prepare'] === true || mp['journals.approve'] === true) && (t[0] !== 'waiting' || bossA || mp['bills.view'] === true || mp['bills.manage'] === true || mp['wires.view'] === true || mp['wires.prepare'] === true || mp['wires.signoff'] === true || mp['wires.send'] === true) && (t[0] !== 'wires' || isSuper || mp['wires.view'] === true || mp['wires.prepare'] === true || mp['wires.signoff'] === true || mp['wires.send'] === true) && (t[0] !== 'forecast' || acctV.access) && (t[0] !== 'period_stats' || acctV.access) && (t[0] !== 'categories' || bossA || mp['bank.classify'] === true) && (t[0] !== 'all_txns' || bossA || mp['bank.classify'] === true) && (t[0] !== 'audit' || bossA || mp['audit.view'] === true) && (t[0] !== 'nextrade' || isSuper || mp['company.nextrade.view'] === true || mp['company.nextrade.manage'] === true) && (t[0] !== 'rtm' || isSuper || mp['company.rtm.view'] === true || mp['company.rtm.manage'] === true) && (t[0] !== 'orders' || bossA || mp['orders.monitor'] === true || mp['orders.manage'] === true); }).forEach(function (t2) { keep[t2[0]] = t2[1]; });
@@ -267,7 +278,7 @@ export default function AccountingTab(props) {
             </div>
           </div>;
         })}
-      </div>
+      </div>}
       {sub !== 'profitability_cash_flow' && sub !== 'wavehistory' && sub !== 'books_home' && sub !== 'nextrade' && sub !== 'rtm' && sub !== 'bills' && sub !== 'wires' && sub !== 'rtm_wires' && sub !== 'waiting' && sub !== 'monthend' && sub !== 'journals' && sub !== 'forecast' && sub !== 'period_stats' && sub !== 'categories' && sub !== 'all_txns' && sub !== 'clickbooks_reports' && sub !== 'clickbooks_admin' && <div className="px-3 pt-3">
         <WaveBusinessFilter onChange={function (b) { setWaveKey(b || ''); }} />
       </div>}
