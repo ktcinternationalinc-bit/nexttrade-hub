@@ -8,7 +8,7 @@ import { acctAccess, screenHub } from './accounting-access';
 import { canOpenTypedPnl } from './margin-visibility';
 
 // every Accounting screen key, in the order AccountingTab lists them
-export var ACCOUNTING_KEYS = ['dashboard', 'books_home', 'waiting', 'nextrade', 'rtm', 'bills', 'wires', 'forecast', 'journals', 'monthend', 'period_stats', 'categories', 'all_txns',
+export var ACCOUNTING_KEYS = ['dashboard', 'books_home', 'waiting', 'nextrade', 'rtm', 'bills', 'wires', 'rtm_wires', 'forecast', 'journals', 'monthend', 'period_stats', 'categories', 'all_txns',
   'clickbooks_reports', 'clickbooks_admin', 'audit', 'company', 'arhistory', 'ledger', 'customers', 'invoices', 'orders', 'arrival_reminders', 'recon', 'customers_overview', 'balances', 'cash',
   'sales_report', 'profitability', 'profitability_cash_flow', 'pnl', 'all_invoices', 'proformas', 'purchaseorders', 'review', 'wavehub', 'wavehistory'];
 
@@ -40,6 +40,7 @@ export function accountingScreenVisible(k, ctx) {
   if (k === 'audit') { return bossA || mp['audit.view'] === true; }
   if (k === 'nextrade') { return isSuper || mp['company.nextrade.view'] === true || mp['company.nextrade.manage'] === true; }
   if (k === 'rtm') { return isSuper || mp['company.rtm.view'] === true || mp['company.rtm.manage'] === true; }
+  if (k === 'rtm_wires') { return isSuper || ((mp['company.rtm.view'] === true || mp['company.rtm.manage'] === true) && mp['accounting.view_totals'] === true && (mp['bills.view'] === true || mp['bills.manage'] === true)); }
   if (k === 'orders') { return bossA || mp['orders.monitor'] === true || mp['orders.manage'] === true; }
   return true;
 }

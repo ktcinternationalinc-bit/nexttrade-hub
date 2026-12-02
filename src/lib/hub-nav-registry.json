@@ -83,7 +83,8 @@
           "id": "wires",
           "label": "Wires",
           "tabs": [
-            { "id": "wires", "label": "Wires", "t": "accounting", "s": "wires" }
+            { "id": "wires", "label": "Wires", "t": "accounting", "s": "wires" },
+            { "id": "rtm_wires", "label": "RTM Wires", "t": "accounting", "s": "rtm_wires" }
           ]
         },
         {

@@ -127,7 +127,7 @@ function verifyAccountingBillBridge() {
   assert.equal(state.back.sub, 'profitability_cash_flow');
   assert.equal(state.billTarget.id, target.id);
   assert.equal(typeof state.billTarget.n, 'number');
-  const destination = () => vm.runInContext(declaration('feedBill') + declaration('profitabilityBill') + `(${billProps})`, context);
+  const destination = () => vm.runInContext(declaration('feedBill') + declaration('profitabilityBill') + declaration('rtmBill') + `(${billProps})`, context);
   const props = destination();
   assert.equal(props.openBillTarget, state.billTarget);
   assert.equal(props.onBackFromBill, state.goBack);
