@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABG',
+    date: '2026-12-02',
+    title: 'A new menu to try (super admin only)',
+    items: [
+      { text: 'The super admin has a new switch at the top of the left menu: New menu ON / OFF. ON shows the reorganised menu: My day, four USA groups, a neutral USA + Egypt group, Egypt, Team and Set-up. OFF brings the old menu back.' },
+      { text: 'Nobody else sees the switch or the new menu. For everyone else the Hub is exactly as before.' },
+      { text: 'Every screen is the same screen with the same data and the same permissions. Only the way to reach it is new.' },
+    ]
+  },
+  {
     version: 'v55.83-ABE',
     date: '2026-12-01',
     title: 'Edit shipping charges on U.S. invoices',

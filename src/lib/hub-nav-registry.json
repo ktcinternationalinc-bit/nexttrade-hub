@@ -194,6 +194,19 @@
       ]
     },
     {
+      "id": "both",
+      "label": "USA + Egypt",
+      "screens": [
+        {
+          "id": "openaccounts",
+          "label": "Open accounts",
+          "tabs": [
+            { "id": "openaccounts", "label": "Open accounts", "t": "openaccounts" }
+          ]
+        }
+      ]
+    },
+    {
       "id": "egypt",
       "label": "Egypt",
       "screens": [
@@ -226,13 +239,6 @@
           "tabs": [
             { "id": "checks", "label": "Checks", "t": "checks" },
             { "id": "debts", "label": "Debts", "t": "debts" }
-          ]
-        },
-        {
-          "id": "eg_open",
-          "label": "Open accounts",
-          "tabs": [
-            { "id": "openaccounts", "label": "Open accounts", "t": "openaccounts" }
           ]
         },
         {
@@ -289,13 +295,6 @@
           "label": "Sourcing desk",
           "tabs": [
             { "id": "sourcing", "label": "Sourcing desk", "t": "sourcing" }
-          ]
-        },
-        {
-          "id": "ai",
-          "label": "AI assistant",
-          "tabs": [
-            { "id": "ai", "label": "AI assistant", "t": "ai" }
           ]
         }
       ]
@@ -359,6 +358,7 @@
           "id": "tools",
           "label": "Tools",
           "tabs": [
+            { "id": "ai", "label": "AI assistant", "t": "ai" },
             { "id": "social", "label": "Social studio", "t": "social", "only": "super_admin" },
             { "id": "brand", "label": "Brand learning", "t": "brand", "only": "super_admin" },
             { "id": "seo", "label": "SEO audit", "t": "seo", "only": "super_admin" }

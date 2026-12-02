@@ -8,7 +8,7 @@
 //   5. a screen in the code is missing from the register (the register went stale)
 // Run: node __tests__/test-v55-83-abg-nothing-lost.js
 var fs = require('fs'); var path = require('path');
-function p(f) { return fs.readFileSync(path.join(__dirname, '..', f), 'utf8'); }
+function p(f) { return fs.readFileSync(path.join(__dirname, '..', f), 'utf8').replace(/\r\n/g, '\n'); }
 var pass = 0, fail = 0; function ok(c, m) { if (c) { pass++; } else { fail++; console.log('  ✗ ' + m); } }
 
 var page = p('src/app/page.jsx'); var acc = p('src/components/AccountingTab.jsx');
@@ -27,7 +27,7 @@ while ((m = reA.exec(accBlock))) { if (accKeys.indexOf(m[1]) < 0) { accKeys.push
 ok(accKeys.length >= 37, 'AccountingTab tabs read (' + accKeys.length + ' accounting screens; 37 on 2 Dec)');
 // ... and every key that has a render branch (a screen that can be shown even when no strip button lists it)
 var accRendered = []; var reR = /(?:alive\('([a-z_]+)'\)|sub === '([a-z_]+)' &&)/g;
-while ((m = reR.exec(acc.substring(acc.indexOf('return (\n    <div>\n      <div className="p-3 border-b'))))) { var k0 = m[1] || m[2]; if (accRendered.indexOf(k0) < 0) { accRendered.push(k0); } }
+while ((m = reR.exec(acc.substring(acc.indexOf('return (\n    <div>\n      {!props.frameNav && <div className="p-3 border-b'))))) { var k0 = m[1] || m[2]; if (accRendered.indexOf(k0) < 0) { accRendered.push(k0); } }
 accRendered.forEach(function (k) { ok(accKeys.indexOf(k) >= 0, 'Accounting screen "' + k + '" is rendered but is not in the tabs list'); });
 
 var codeDest = {}; // every destination that exists in the code
@@ -36,7 +36,7 @@ accKeys.forEach(function (k) { codeDest['accounting:' + k] = 1; });
 
 // ── the new menu ──
 var home = {}; var dup = [];
-ok(Array.isArray(reg.groups) && reg.groups.length === 8, 'the new menu has the 8 approved groups (has ' + (reg.groups || []).length + ')');
+ok(Array.isArray(reg.groups) && reg.groups.length === 9, 'the new menu has its 9 groups: the 8 approved + the neutral "USA + Egypt" group Max asked for on 2 Dec (has ' + (reg.groups || []).length + ')');
 (reg.groups || []).forEach(function (g) {
   ok(g.id && g.label && Array.isArray(g.screens) && g.screens.length > 0, 'group ' + g.id + ' has a label and at least one screen');
   g.screens.forEach(function (sc) {
@@ -61,13 +61,16 @@ Object.keys(home).forEach(function (k) { ok(!!codeDest[k], 'the new menu entry "
 // 3. one home each
 ok(dup.length === 0, 'screens with two homes: ' + dup.join(', '));
 // USA and Egypt stay apart (Max): no Egypt screen in a USA group, no Accounting (USA) screen in the Egypt group
-var EGYPT = ['sales', 'quotes', 'customers', 'treasury', 'egyptbank', 'checks', 'debts', 'openaccounts', 'reports', 'warehouse', 'inventory'];
+// Max, 2 Dec: Reports, Customers, Warehouse, Inventory are the Egypt ones; Open accounts is NEUTRAL (some Egypt, some American) and has its own group
+var EGYPT = ['sales', 'quotes', 'customers', 'treasury', 'egyptbank', 'checks', 'debts', 'reports', 'warehouse', 'inventory'];
 (reg.groups || []).forEach(function (g) {
   g.screens.forEach(function (sc) { sc.tabs.forEach(function (tb) {
     if (g.id === 'egypt') { ok(EGYPT.indexOf(tb.t) >= 0 && !tb.s, 'Egypt group holds only Egypt screens (found ' + tb.t + (tb.s ? ':' + tb.s : '') + ')'); }
+    else if (g.id === 'both') { ok(tb.t === 'openaccounts' && !tb.s, 'the neutral USA + Egypt group holds only Open accounts (found ' + tb.t + ')'); }
     else { ok(EGYPT.indexOf(tb.t) < 0, 'Egypt screen "' + tb.t + '" sits outside the Egypt group (in ' + g.label + ')'); }
   }); });
 });
+ok(String(home.openaccounts || '').indexOf('USA + Egypt') === 0, 'Open accounts sits in the neutral group (home: ' + (home.openaccounts || '') + ')');
 var customsHome = home.customs || ''; ok(/^USA/.test(customsHome), 'Customs is USA only (home: ' + customsHome + ')');
 ok(/Arrivals & payments/.test(home['accounting:arrival_reminders'] || ''), 'Arrivals & payments keeps its own place');
 
@@ -86,6 +89,35 @@ ok(lost.length === 0, lost.length + ' register line(s) with NO reachable home: '
 Object.keys(codeDest).forEach(function (k) { ok(!!regScreens[k], 'the screen "' + k + '" exists in the code but is missing from the register: add it (and what is inside it) to the register'); });
 // every function line hangs under a screen the register lists
 rows.filter(function (r) { return r.l === 2; }).forEach(function (r) { ok(!!regScreens[r.d], 'register line #' + r.n + ' hangs under an unknown screen "' + r.d + '"'); });
+
+// ── the switch: super admin only, the old menu intact, the screens untouched ──
+ok(/const mayUseNewFrame = userProfile\?\.role === 'super_admin';/.test(page), 'only the super admin may use the new-menu switch');
+ok(/const newFrameOn = mayUseNewFrame && hubFrame === 'new';/.test(page), 'the new menu is on only for a person who may use the switch AND turned it on');
+ok(/\{mayUseNewFrame && \(\s*<div className="px-3 pb-2">\s*<button type="button" onClick=\{toggleHubFrame\}/.test(page), 'the switch is drawn only for a person who may use it');
+ok(/\{newFrameOn && <HubFrameNav /.test(page) && /\{newFrameOn && <HubFrameTabs /.test(page), 'the new menu and its tab strip are drawn only when the new menu is on');
+ok(/\{!newFrameOn && \[\s*\{ group: 'OVERVIEW', items: \['dashboard'\] \},\s*\{ group: '🇺🇸 USA FINANCE', items: \['bank', 'accounting'\] \},/.test(page), 'the old menu groups are still there, shown whenever the new menu is off');
+ok(/\{ group: 'SYSTEM', items: \['admin', 'ai', 'settings', 'import', 'systemtickets', 'releases'\] \},/.test(page), 'the old menu still lists its SYSTEM group');
+ok(/\{!newFrameOn && \(\s*<div className="mb-1">[\s\S]{0,400}NT WAREHOUSE/.test(page), 'the old NT WAREHOUSE block is still there, shown whenever the new menu is off');
+ok(/frameNav=\{newFrameOn\} frameSub=\{newFrameOn \? frameAcctSub : null\} onSubChange=\{setAcctSub\}/.test(page), 'Accounting hears the new menu only when it is on');
+ok(/\{!props\.frameNav && <div className="p-3 border-b border-slate-800">\s*\{TAB_GROUPS\.map/.test(acc), 'the Accounting button strip is hidden only when the new menu replaces it');
+ok(/frameSeen\.current = frameN; pickTab\(props\.frameSub\.k\);/.test(acc), 'a pick in the new menu is the same pickTab as a strip button');
+var nav = p('src/components/HubFrameNav.jsx');
+ok(/import registry from '\.\.\/lib\/hub-nav-registry\.json';/.test(nav) && /accountingScreenVisible\(tb\.s, ctx\)/.test(nav) && /if \(!top\[tb\.t\]\) \{ return false; \}/.test(nav), 'the new menu is drawn from the registry, through visibleTabs and the Accounting rules');
+ok(/if \(tb\.only === 'super_admin' && !isSuper\) \{ return false; \}/.test(nav), 'a line marked super admin only is hidden from everyone else');
+// the helpers, run for real
+var H = (function () { var names = []; var src = p('src/lib/hub-nav.js').replace(/export function ([a-zA-Z0-9_]+)/g, function (m0, n) { names.push(n); return 'function ' + n; }).replace(/export var ([a-zA-Z0-9_]+)/g, function (m0, n) { names.push(n); return 'var ' + n; });
+  var mod = { exports: {} }; new Function('module', src + '\n;module.exports = {' + names.map(function (n) { return n + ': ' + n; }).join(',') + '};')(mod); return mod.exports; })(); // eslint-disable-line no-new-func
+var fakeStore = { v: 'new', getItem: function () { return this.v; }, setItem: function (k, v) { this.v = v; } };
+ok(H.readFrameChoice(fakeStore, false) === 'old', 'a person who may not use the switch always gets the old menu, whatever their browser remembers');
+ok(H.readFrameChoice(fakeStore, true) === 'new' && H.readFrameChoice(null, true) === 'old' && H.readFrameChoice({ getItem: function () { throw new Error('blocked'); } }, true) === 'old', 'the choice is read from the browser; none or blocked = the old menu');
+H.writeFrameChoice(fakeStore, 'old'); ok(H.readFrameChoice(fakeStore, true) === 'old', 'turning the switch off is remembered');
+var all = H.buildFrameMenu(reg, function () { return true; }); var none = H.buildFrameMenu(reg, function () { return false; });
+ok(all.length === reg.groups.length && none.length === 0, 'a person with every screen sees every group; a person with none sees no group');
+var onlyBills = H.buildFrameMenu(reg, function (tb) { return tb.s === 'bills'; });
+ok(onlyBills.length === 1 && onlyBills[0].screens.length === 1 && onlyBills[0].screens[0].tabs.length === 1, 'a person with only Bills sees one group, one line, one tab');
+ok(H.findHome(all, 'accounting:bills').screen.id === 'bills' && H.findHome(all, 'treasury').group.id === 'egypt' && H.findHome(all, 'nope') === null, 'the menu knows where a screen lives');
+ok(H.currentDestKey('accounting', 'wires') === 'accounting:wires' && H.currentDestKey('treasury', 'wires') === 'treasury', 'the menu knows which screen is showing');
+ok(/v55\.83-ABG<\/span>/.test(page) && /version: 'v55\.83-ABG'/.test(p('src/components/WhatsNewWidget.jsx')), 'badge and What\'s New say ABG');
 
 console.log('\nv55.83-ABG nothing lost: ' + Object.keys(codeDest).length + ' screens in the code, ' + rows.length + ' register lines, ' + Object.keys(home).length + ' menu destinations — ' + pass + ' passed, ' + fail + ' failed');
 if (fail > 0) { process.exit(1); } console.log('ALL PASS');

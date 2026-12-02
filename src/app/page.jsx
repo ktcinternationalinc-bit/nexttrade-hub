@@ -53,6 +53,8 @@ import { DashboardSkeleton, TableSkeleton, CardGridSkeleton } from '../component
 import NotificationBell from '../components/NotificationBell';
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
+import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
+import { currentDestKey, readFrameChoice, writeFrameChoice } from '../lib/hub-nav';
 import QuotesTab from '../components/QuotesTab';
 import EgyptBankTab from '../components/EgyptBankTab';
 import OpenAccountsTab from '../components/OpenAccountsTab';
@@ -2109,6 +2111,32 @@ function HubApp() {
       return true;
     });
   }, [userProfile, modulePerms]);
+
+  // v55.83-ABG — Hub rebuild step 1 (Max, 2 Dec: "build the new menu so I can see what it looks like" / "turn it on for myself and no
+  // one else"). The NEW menu is a second way to reach the SAME screens. Only the super admin sees its switch; the choice is kept in that
+  // person's own browser; everyone else keeps the old menu with nothing changed. What the new menu lists is decided by visibleTabs
+  // (above) and by the same rules as the Accounting strip (src/lib/accounting-nav-visibility.js): it gives nobody a screen.
+  const mayUseNewFrame = userProfile?.role === 'super_admin';
+  const [hubFrame, setHubFrame] = useState('old'); // 'old' | 'new'
+  const [acctSub, setAcctSub] = useState('dashboard'); // the Accounting screen showing now (told by AccountingTab)
+  const [frameAcctSub, setFrameAcctSub] = useState(null); // { k, n } | null — an Accounting screen picked in the new menu
+  const [frameLastTab, setFrameLastTab] = useState({}); // menu line → the tab last used there
+  useEffect(() => { setHubFrame(readFrameChoice(typeof window !== 'undefined' ? window.localStorage : null, mayUseNewFrame)); }, [mayUseNewFrame]);
+  const newFrameOn = mayUseNewFrame && hubFrame === 'new';
+  const frameMenu = useHubFrameMenu({ enabled: newFrameOn, visibleTabs, user, userProfile, modulePerms, isSuperAdmin });
+  const frameCurrent = currentDestKey(tab, acctSub);
+  const toggleHubFrame = () => {
+    const next = hubFrame === 'new' ? 'old' : 'new';
+    writeFrameChoice(typeof window !== 'undefined' ? window.localStorage : null, next); setHubFrame(next);
+  };
+  const openFrameTab = (tb, sc) => {
+    if (!tb) return;
+    if (sc) setFrameLastTab(m => ({ ...m, [sc.id]: tb.id }));
+    setSidebarOpen(false);
+    if (!tb.s) { navigate(tb.t); return; }
+    if (tab === 'accounting') { setAcctReturn(null); setFeedReturn(null); setFrameAcctSub({ k: tb.s, n: Date.now() }); return; } // already there: a fresh pick, like its strip button
+    navigate('accounting'); setAcctDeepLink({ sub: tb.s }); // opens Accounting ON that screen (the same door "Match in Bank Review" uses)
+  };
 
   const filteredInvoices = useMemo(() => {
     let arr = invoices.filter(s => inRange(s.invoice_date, mode, df, dt));
@@ -5651,7 +5679,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-ABE</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-ABG</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -6031,7 +6059,20 @@ function HubApp() {
           style={{ width: 220, height: 'calc(100vh - 56px)', background: '#0a0a0a', paddingTop: 'env(safe-area-inset-top, 0px)', fontFamily: '"Inter Tight", "Inter", system-ui, sans-serif' }}>
           <div className="h-6 lg:h-0"></div>
           <div className="py-2">
-            {[
+            {/* v55.83-ABG — the switch only the super admin sees: the new menu ON / OFF, kept on this device. OFF = the menu below, unchanged. */}
+            {mayUseNewFrame && (
+              <div className="px-3 pb-2">
+                <button type="button" onClick={toggleHubFrame} data-hub-frame="switch" aria-pressed={newFrameOn}
+                  title="Only you (super admin) see this switch. It changes the menu on this device only. Nobody else is affected."
+                  className="w-full text-left px-2 py-1.5 text-[11px] font-extrabold uppercase tracking-wider"
+                  style={{ borderRadius: 2, border: '1px solid #f5b800', background: newFrameOn ? '#f5b800' : 'transparent', color: newFrameOn ? '#000000' : '#f5b800' }}>
+                  {newFrameOn ? 'New menu: ON · tap for the old one' : 'New menu: OFF · tap to try it'}
+                </button>
+                <div className="text-[10px] mt-1" style={{ color: '#c9d2dc' }}>Only you see this. Same screens, same data.</div>
+              </div>
+            )}
+            {newFrameOn && <HubFrameNav menu={frameMenu} current={frameCurrent} lastTab={frameLastTab} onOpen={openFrameTab} />}
+            {!newFrameOn && [
               { group: 'OVERVIEW', items: ['dashboard'] },
               { group: '🇺🇸 USA FINANCE', items: ['bank', 'accounting'] },
               { group: '🇪🇬 EGYPT FINANCE', items: ['sales', 'quotes', 'treasury', 'checks', 'debts', 'egyptbank'] },
@@ -6079,7 +6120,7 @@ function HubApp() {
                 its own IN-HUB panel (tab 'ntwarehouse-staging', v55.83-XI) — both have an
                 "open in its own window" fallback. Neither logs anyone in — the warehouse
                 keeps its own sign-in. */}
-            {true && (
+            {!newFrameOn && (
               <div className="mb-1">
                 <div className="px-3 pt-3 pb-1.5 text-[9px] font-bold uppercase tracking-[0.18em] text-zinc-600 font-mono"
                   style={{ fontFamily: '"JetBrains Mono", monospace' }}>
@@ -6129,6 +6170,8 @@ function HubApp() {
         {/* Content */}
         <main role="main" aria-label="Content area" className={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' ? 'flex-1 p-2 w-full max-w-none' : 'flex-1 p-4 max-w-7xl mx-auto lg:ml-0'} style={{ minWidth: 0 }}>
 
+          {/* v55.83-ABG — new menu ON: where you are (group › screen) and the tabs of that screen. The screen below is untouched. */}
+          {newFrameOn && <HubFrameTabs menu={frameMenu} current={frameCurrent} onOpen={openFrameTab} />}
           {/* Breadcrumb */}
           {tab !== 'dashboard' && tab !== 'ntwarehouse' && tab !== 'ntwarehouse-staging' && (
             <div className="flex items-center gap-2 mb-3 text-xs">
@@ -14847,7 +14890,7 @@ function HubApp() {
 
         {tab === 'accounting' && (
           <SafeSection label="Accounting">
-            <AccountingTab toast={toast} user={user} userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} onReload={loadAllData} deepLink={acctDeepLink} onReturn={acctReturn ? returnFromAccounting : null} returnLabel={acctReturn ? acctReturn.label : ''} returnNote={acctReturn ? (acctReturn.note || '') : ''} workFeed={acctReturn?.workFeed} />
+            <AccountingTab toast={toast} user={user} userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} onReload={loadAllData} deepLink={acctDeepLink} onReturn={acctReturn ? returnFromAccounting : null} returnLabel={acctReturn ? acctReturn.label : ''} returnNote={acctReturn ? (acctReturn.note || '') : ''} workFeed={acctReturn?.workFeed} frameNav={newFrameOn} frameSub={newFrameOn ? frameAcctSub : null} onSubChange={setAcctSub} />
           </SafeSection>
         )}
 

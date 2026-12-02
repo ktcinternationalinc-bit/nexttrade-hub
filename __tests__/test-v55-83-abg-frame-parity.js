@@ -1,8 +1,8 @@
 // v55.83-ABG — the new menu shows each person EXACTLY the Accounting screens the old button strip shows them.
 // The old rules are not copied here: they are cut out of the real AccountingTab.jsx source and run. The new rules are the real
 // src/lib/accounting-nav-visibility.js. Both are run over thousands of permission mixes and must agree on every screen.
-// The one intended difference: Cash on Hand. Today it has no strip button at all (it is missing from the strip's groups); the new
-// menu shows it to the people AccountingTab already builds that screen for (super admin, or "Bank: See private accounts").
+// Cash on Hand is checked a second way as well: the menu shows it exactly to the people AccountingTab builds that screen for
+// (super admin, or "Bank: See private accounts").
 // Run: node __tests__/test-v55-83-abg-frame-parity.js
 var fs = require('fs'); var path = require('path');
 var R = function (f) { return fs.readFileSync(path.join(__dirname, '..', f), 'utf8').replace(/\r\n/g, '\n'); };
@@ -56,11 +56,9 @@ function check(isSuper, mp, role, fin, env, wave) {
   N.ACCOUNTING_KEYS.forEach(function (k) {
     var inNew = neu.indexOf(k) >= 0;
     if (k === 'cash') {
-      // intended: shown exactly when AccountingTab builds that screen for this person and Accounting is open to them
       var want = old.access && old.built.indexOf('cash') >= 0 && (isSuper || mp['pnl.view_revenue'] !== false);
       if (inNew) { cashShown++; }
       ok(inNew === want, 'Cash on Hand: menu ' + inNew + ', expected ' + want + ' for ' + who);
-      return;
     }
     ok(inNew === (old.strip.indexOf(k) >= 0), k + ': new menu ' + inNew + ' but the old strip ' + (old.strip.indexOf(k) >= 0) + ' for ' + who);
   });

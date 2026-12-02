@@ -12,6 +12,8 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-v55-83-abg-nothing-lost.js', label: 'new', why: 'ABG Hub rebuild step 1 (Max 2 Dec): every screen in the code and every line of the screen register (70 screens, 677 functions) has a reachable home in the new menu; no dead menu line, no screen with two homes; USA / Egypt apart; the switch is super admin only and the old menu is intact' },
+  { f: 'test-v55-83-abg-frame-parity.js', label: 'new', why: 'ABG the new menu lists exactly the Accounting screens the old strip lists, for 6,000 permission mixes (the old rules are cut out of the real AccountingTab and run)' },
   { f: 'test-us-invoice-edit.js', label: 'new', why: 'Scoped U.S. invoice edit, return for review, and approval permission separation' },
   { f: 'test-v55-83-aah-work-assignments.js', label: 'new', why: 'AAH Work assignments (Max 27 Nov): real route with a fake db — staff read names only, admin / super admin save owner + backup, inactive people and unknown tasks refused, stale saves refused, one app_settings row, audit with the diff, unreadable setting refuses; feed labels / orders only and never grants; panel warnings' },
   { f: 'test-v55-83-aaa-work-feed-lifecycle.js', label: 'new', why: 'AAA rev3/rev4 (Codex): the real WorkFeed under a hook driver loads when sign-in + switches are ready, starts fresh for another person; same invoice before/after its bank match moves to Resolved; the real strict invoice loader fails on an error in any page, the page keeps the last good list, the feed resolves nothing and says Invoices: unavailable' },
