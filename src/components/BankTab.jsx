@@ -224,10 +224,17 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         const _vr = await fetch('/api/admin/visibility').then(r => r.json()).catch(() => null);
         if (_vr && _vr.value) { setVisCfg(_vr.value); _visFloor = floorDateFor({ window: _vr.value.window, customDays: _vr.value.customDays, customFrom: _vr.value.customFrom, isSuperAdmin }, new Date()); }
       } catch (eVis) {}
-      let _txq = supabase.from('bank_transactions').select('*').order('posted_date', { ascending: false, nullsFirst: false });
-      if (_activeBizScope) { _txq = _txq.eq('wave_business_id', _activeBizScope); }
-      if (_visFloor) { _txq = _txq.gte('posted_date', _visFloor); }
-      const { data: txns } = await _txq.limit(500);
+      const txns = [];
+      for (let offset = 0; ; offset += 500) {
+        let _txq = supabase.from('bank_transactions').select('*').order('posted_date', { ascending: false, nullsFirst: false }).order('id');
+        if (_activeBizScope) { _txq = _txq.eq('wave_business_id', _activeBizScope); }
+        if (_visFloor) { _txq = _txq.gte('posted_date', _visFloor); }
+        const page = await (_activeBizScope === 'RTM_BOOKS' ? _txq.range(offset, offset + 499) : _txq.limit(500));
+        if (page.error) throw page.error;
+        const rows = page.data || [];
+        txns.push(...rows);
+        if (_activeBizScope !== 'RTM_BOOKS' || rows.length < 500) break;
+      }
       setTransactions(scopeIfRegistered(txns || [], getActiveWaveBusiness(), bizRegistry, true));
       // v55.83-GG — auto-select this silo's default bank account (only while the filter is still
       // "all", so it never overrides a manual choice). Mirrors Bank Review's auto-load.
@@ -253,7 +260,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
 
       const { data: invs } = await supabase.from('invoices').select('*').order('date', { ascending: false }).limit(200);
       setInvoices(invs || []);
-    } catch (e) { console.error(e); }
+    } catch (e) { console.error(e); setError('Could not load the bank transactions. Try again.'); }
     setLoading(false);
   }, [supabase, bizRegistry]);
 
@@ -263,10 +270,15 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
 
   // v55.83-KG (Max — "where is the toggle to go from one silo to the next") — keep the page-level silo
   // switcher in sync with the active accounting silo, and switching it re-scopes the whole Bank page.
-  useEffect(() => { setSiloSel(getActiveWaveBusiness() || ''); }, []);
+  useEffect(() => {
+    const company = getActiveWaveBusiness() || '';
+    setSiloSel(company);
+    if (company === 'RTM_BOOKS') setBackfillWin('all');
+  }, []);
   function switchSilo(id) {
     setActiveWaveBusiness(id || '');
     setSiloSel(id || '');
+    setBackfillWin(id === 'RTM_BOOKS' ? 'all' : '90');
     try { if (typeof window !== 'undefined') window.dispatchEvent(new Event('wave-business-changed')); } catch (e) {}
     setShowOtherSilos(false);
     loadData();
@@ -510,6 +522,12 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const instOf = (c) => (c && (c.institution_id || c.institution_name || c.id)) || '?';
   const acctKey = (a) => JSON.stringify([accountCompany(a, connById[a.connection_id]), instOf(connById[a.connection_id]), a.mask || a.plaid_account_id]);
   const excludedAccountIds = new Set(plaidAccts.filter(a => accountIsUnlinked(a, connById[a.connection_id])).map(a => a.plaid_account_id));
+  const keptRtmAccountIds = new Set(plaidAccts.filter(a =>
+    siloSel === 'RTM_BOOKS' && a.excluded_wave_business_id === siloSel && !a.hide_unlinked_transactions
+  ).map(a => a.plaid_account_id));
+  const hiddenRtmAccountIds = new Set(plaidAccts.filter(a =>
+    siloSel === 'RTM_BOOKS' && a.excluded_wave_business_id === siloSel && a.hide_unlinked_transactions
+  ).map(a => a.plaid_account_id));
   const linkedAccounts = plaidAccts.filter(a => !excludedAccountIds.has(a.plaid_account_id));
   const canonicalByKey = {}; const supersededAcctIds = {}; const aliasIdsByKey = {};
   linkedAccounts.filter(a => activeConnIds[a.connection_id]).sort((a, b) => (((connById[b.connection_id] || {}).last_synced || '') < ((connById[a.connection_id] || {}).last_synced || '') ? -1 : 1)).forEach(a => {
@@ -526,8 +544,9 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   // so they see the fresh data (v55.83-KM — an archived link's account must never stay selected/listed).
   const effAcctFilter = (function () {
     if (acctFilter === 'all') { return 'all'; }
+    if (keptRtmAccountIds.has(acctFilter)) { return acctFilter; }
     if (supersededAcctIds[acctFilter]) { return 'all'; }
-    if (excludedAccountIds.has(acctFilter)) { return 'all'; }
+    if (excludedAccountIds.has(acctFilter) || hiddenRtmAccountIds.has(acctFilter)) { return 'all'; }
     var _a = null; plaidAccts.forEach(function (x) { if (x.plaid_account_id === acctFilter) { _a = x; } });
     if (_a && _a.connection_id && !activeConnIds[_a.connection_id]) { return 'all'; } // belongs to an archived link
     return acctFilter;
@@ -544,7 +563,10 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const txnFp = (t) => String(t.posted_date || t.date || '').slice(0, 10) + '|' + Math.round(Number(t.amount || 0) * 100) + '|' + normName(t.name);
   const canonFp = {}; transactions.forEach(t => { if (t.account_id && !supersededAcctIds[t.account_id]) { canonFp[txnFp(t)] = true; } });
   let reconHiddenDup = 0; let reconKeptUnique = 0; let reconKeptMatched = 0;
-  const reconciledTxns = transactions.map(t => {
+  const bankRows = siloSel === 'RTM_BOOKS'
+    ? transactions.filter(t => t.wave_business_id === siloSel && !hiddenRtmAccountIds.has(t.account_id))
+    : transactions;
+  const reconciledTxns = bankRows.map(t => {
     if (!t.account_id || !supersededAcctIds[t.account_id]) { return t; }
     var dup = !!canonFp[txnFp(t)];
     if (dup && !t.matched_invoice_id) { reconHiddenDup++; return null; } // clean re-pulled duplicate → drop
@@ -553,8 +575,14 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   }).filter(Boolean);
   const reconKeptOld = reconKeptUnique + reconKeptMatched;
   const scopedTxns = reconciledTxns.filter(t => {
-    if (excludedAccountIds.has(t.account_id)) return false;
-    if (t.connection_id && !activeConnIds[t.connection_id]) return false; // archived link
+    if (siloSel === 'RTM_BOOKS') {
+      if (t.wave_business_id !== 'RTM_BOOKS') return false;
+      if (excludedAccountIds.has(t.account_id) && !keptRtmAccountIds.has(t.account_id)) return false;
+      if (t.connection_id && !activeConnIds[t.connection_id] && !keptRtmAccountIds.has(t.account_id)) return false;
+    } else {
+      if (excludedAccountIds.has(t.account_id)) return false;
+      if (t.connection_id && !activeConnIds[t.connection_id]) return false;
+    }
     if (effAcctFilter !== 'all' && t.account_id !== effAcctFilter) return false;
     if (rangeCutoff) {
       const td = t.date ? new Date(t.date) : null;
@@ -578,6 +606,12 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const fmtMoney = (n) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Math.abs(n || 0));
   const unlinkedRtmAccounts = getActiveWaveBusiness() === 'RTM_BOOKS' && canManageLinks
     ? plaidAccts.filter(a => a.excluded_wave_business_id === 'RTM_BOOKS') : [];
+  const viewAccountHistory = (accountId) => {
+    setAcctFilter(accountId);
+    setView('all');
+    setViewRange('all');
+    requestAnimationFrame(() => document.getElementById('bank-transaction-filters')?.scrollIntoView({ block: 'start' }));
+  };
 
   return (
     <div>
@@ -605,10 +639,13 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           {unlinkedRtmAccounts.map(a => (
             <div key={a.plaid_account_id} className="mt-2 flex flex-wrap gap-2 items-center justify-between text-sm">
               <span>{a.name || a.official_name || 'Bank account'}{a.mask ? ' ••' + a.mask : ''} · {a.hide_unlinked_transactions ? 'Past transactions hidden' : 'Past transactions kept'}</span>
-              <button type="button" disabled={assigning || syncing} className="border rounded px-2 py-1 disabled:opacity-50"
-                onClick={() => removeBankLink({ id: a.connection_id }, a, !a.hide_unlinked_transactions, true)}>
-                {a.hide_unlinked_transactions ? 'Show past transactions' : 'Hide past transactions'}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                {!a.hide_unlinked_transactions && <button type="button" className="rounded border px-2 py-1" onClick={() => viewAccountHistory(a.plaid_account_id)}>View history</button>}
+                <button type="button" disabled={assigning || syncing} className="border rounded px-2 py-1 disabled:opacity-50"
+                  onClick={() => removeBankLink({ id: a.connection_id }, a, !a.hide_unlinked_transactions, true)}>
+                  {a.hide_unlinked_transactions ? 'Show past transactions' : 'Hide past transactions'}
+                </button>
+              </div>
             </div>
           ))}
         </details>
@@ -677,6 +714,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
 
       {(function () {
         var active = getActiveWaveBusiness();
+        if (active === 'RTM_BOOKS') return null;
         var reg = null; bizRegistry.forEach(function (b) { if (b.wave_business_id === active) reg = b; });
         return (
           <SiloBanner
@@ -701,7 +739,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         </div>
       )}
 
-      {plaidStatus && (
+      {plaidStatus && (siloSel !== 'RTM_BOOKS' || plaidEnv !== 'production' || plaidStatus.hasKeys === false) && (
         <div className={'text-[11px] font-bold p-2.5 rounded-lg mb-3 border ' + (plaidEnv === 'production' ? 'bg-emerald-100 border-emerald-300 text-emerald-950' : 'bg-amber-100 border-amber-300 text-amber-950')}>
           {plaidEnv === 'production'
             ? '🔒 Production mode — "Connect Bank" will link your real bank accounts.'
@@ -715,10 +753,10 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       {/* Connected Banks */}
       <div className="bg-white rounded-xl p-4 mb-3 shadow-sm border">
         <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-          <h3 className="font-bold text-sm">Connected Accounts / حسابات متصلة</h3>
+          <h3 className="font-bold text-sm">{siloSel === 'RTM_BOOKS' ? 'RTM bank accounts' : 'Connected Accounts / حسابات متصلة'}</h3>
           <div className="flex items-center gap-2">
             {/* v55.83-KG — silo switcher: flip silos and see each one's accounts as the primary view. */}
-            <label className="text-[11px] font-bold text-slate-500">Silo:</label>
+            <label className="text-[11px] font-bold text-slate-500">Company</label>
             <select value={siloSel} onChange={function (e) { switchSilo(e.target.value); }} className="px-2 py-1.5 border border-slate-300 rounded-lg text-xs font-semibold text-slate-900 bg-white" title="Switch the accounting silo — the bank accounts below update to that silo">
               {bizRegistry.length === 0 ? <option value="">(loading silos…)</option> : null}
               {bizRegistry.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' · Test' : ' · Prod')}</option>; })}
@@ -753,9 +791,9 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           var acctsByConn = function (c) { return linkedAccounts.filter(function (a) { return a.connection_id === c.id; }); };
           var hasKnownAccounts = c => plaidAccts.some(a => a.connection_id === c.id);
           var isSharedLink = c => new Set(plaidAccts.filter(a => a.connection_id === c.id).map(a => effSilo(a, c))).size > 1;
-          var acctActive = function (a, c) { var s = effSilo(a, c); return !s || s === activeBiz; };
+          var acctActive = function (a, c) { var s = effSilo(a, c); return activeBiz === 'RTM_BOOKS' ? s === activeBiz : !s || s === activeBiz; };
           var acctOther = function (a, c) { var s = effSilo(a, c); return s && s !== activeBiz; };
-          var connHasActive = function (c) { var x = acctsByConn(c); if (!x.length) { return !hasKnownAccounts(c) && (!c.wave_business_id || c.wave_business_id === activeBiz); } return x.some(function (a) { return acctActive(a, c); }); };
+          var connHasActive = function (c) { var x = acctsByConn(c); if (!x.length) { return !hasKnownAccounts(c) && (c.wave_business_id === activeBiz || (!c.wave_business_id && activeBiz !== 'RTM_BOOKS')); } return x.some(function (a) { return acctActive(a, c); }); };
           var connHasOther = function (c) { var x = acctsByConn(c); if (!x.length) { return !hasKnownAccounts(c) && c.wave_business_id && c.wave_business_id !== activeBiz; } return x.some(function (a) { return acctOther(a, c); }); };
           // v55.83-KK (Codex: ONE LINE PER REAL ACCOUNT) — render every connection that still owns a
           // CANONICAL account (account-level identity = institution+mask, computed above). A connection
@@ -763,7 +801,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           // (listed under Duplicate bank links). A genuinely different account in an older link stays.
           var thisSilo = connections.filter(function (c) { return connHasActive(c) && !supersededConnIds[c.id]; });
           var otherSilo = connections.filter(function (c) { return connHasOther(c) && !supersededConnIds[c.id]; });
-          var dupConns = connections.filter(function (c) { return supersededConnIds[c.id]; });
+          var dupConns = connections.filter(function (c) { return supersededConnIds[c.id] && connHasActive(c); });
           var renderConnCard = function (c, dimmed, mode) {
             var allAccts = acctsByConn(c);
             var companyAccounts = allAccts.filter(a => mode === 'other' ? acctOther(a, c) : acctActive(a, c));
@@ -825,18 +863,21 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                           <div className="text-xs text-slate-900">
                             <span className="font-semibold">{nm}</span>{a.mask ? <span className="font-mono text-slate-600"> ··{a.mask}</span> : null}
                             {a.subtype ? <span className="text-[10px] text-slate-400"> · {a.subtype}</span> : null}
-                            <span className="ml-2 text-[10px] text-slate-500">→ silo: <span className="font-semibold">{bizLabel(a.wave_business_id)}</span></span>
+                            {activeBiz !== 'RTM_BOOKS' && <span className="ml-2 text-[10px] text-slate-500">→ silo: <span className="font-semibold">{bizLabel(a.wave_business_id)}</span></span>}
                             {isSuperAdmin && <button type="button" onClick={function () { togglePrivate(a); }} title={privNote || 'Only you (and people you give “Bank: See private accounts”) see a private account’s transactions'} className="ml-2 text-[10px] font-bold px-1.5 py-0.5 rounded" style={privAcc[a.plaid_account_id] ? { background: '#7f1d1d', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155' }}>{privAcc[a.plaid_account_id] ? '🔒 Private' : 'Make private'}</button>}
                             {privMsg[a.plaid_account_id] && <span className="ml-2 text-[10px] font-bold" style={{ color: privMsg[a.plaid_account_id].ok ? '#065f46' : '#991b1b' }}>{privMsg[a.plaid_account_id].text}</span>}
                           </div>
                           <div className="flex items-center gap-1">
                             <span className={'text-[10px] ' + (_stale ? 'text-amber-700 font-bold' : 'text-slate-500')}>{cnt} txn{cnt === 1 ? '' : 's'}{newestD ? (' · newest ' + newestD + (_stale ? ' ⚠ ' + _agoDays + 'd ago — Sync or Reconnect' : '')) : ' · none yet'}</span>
-                            <select value={acctAssignSel[a.plaid_account_id] || a.wave_business_id || ''} onChange={function (e) { var v = e.target.value; setAcctAssignSel(function (p) { var n = Object.assign({}, p); n[a.plaid_account_id] = v; return n; }); }} className="px-1 py-0.5 border border-slate-300 rounded text-[10px] text-slate-900 bg-white" title="Move THIS account to a silo (6338 → Real KTC, 6353 → Kandil) and re-tag its transactions">
+                            {canManageLinks && <details className="text-[10px]">
+                              <summary className="cursor-pointer px-2 py-1 font-semibold">Manage account</summary>
+                            <select value={acctAssignSel[a.plaid_account_id] || a.wave_business_id || ''} onChange={function (e) { var v = e.target.value; setAcctAssignSel(function (p) { var n = Object.assign({}, p); n[a.plaid_account_id] = v; return n; }); }} className="px-1 py-0.5 border border-slate-300 rounded text-[10px] text-slate-900 bg-white" title="Move this account and its transactions to another company">
                               <option value="">— silo —</option>
                               {bizRegistry.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' (Test)' : ' (Prod)')}</option>; })}
                             </select>
                             <button onClick={function () { var bizId = acctAssignSel[a.plaid_account_id] || a.wave_business_id; if (!bizId) { setError('Choose a silo for this account.'); return; } if (window.confirm('Move account ··' + (a.mask || a.plaid_account_id) + ' to ' + bizLabel(bizId) + ' and re-tag its ' + cnt + ' transaction(s)?')) { assignAccount(a); } }} disabled={assigning} className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-[10px] font-bold rounded" title="Move this account to the chosen silo + restamp its existing transactions">{assigning ? '…' : 'Move account to silo & repair'}</button>
                             {unlinkAccountButton(a, c)}
+                            </details>}
                           </div>
                         </div>
                       );
@@ -857,7 +898,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           };
           return (
             <div className="space-y-3">
-              <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">Bank accounts for {bizLabel(activeBiz)}</div>
+              {activeBiz !== 'RTM_BOOKS' && <div className="text-[11px] font-bold text-slate-600 uppercase tracking-wide">Bank accounts for {bizLabel(activeBiz)}</div>}
               {/* v55.83-KL — never silently drop: report exactly how a reconnected link was reconciled. */}
               {(reconHiddenDup > 0 || reconKeptOld > 0) && (
                 <div className="text-[10px] text-slate-500 bg-slate-50 border border-slate-200 rounded px-2 py-1">
@@ -865,7 +906,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                 </div>
               )}
               {/* v55.83-ABM (Max, 3 Dec) — says what each duplicate link holds and removes it safely (kept lines are moved first) */}
-              <BankLinkCleanup canManage={canManageLinks} bizLabel={bizLabel} onDone={loadData} reloadKey={connections.length} />
+              <BankLinkCleanup key={activeBiz} canManage={canManageLinks} companyId={activeBiz} onDone={loadData} reloadKey={connections.length} />
               {canManageLinks && dupConns.length > 0 && (
                 <div className="space-y-1 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
                   <div className="text-[11px] text-amber-900 font-semibold">Duplicate bank links</div>
@@ -874,7 +915,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                     <div key={c.id} className="flex items-center justify-between gap-2 text-xs">
                       <span>{c.institution_name || 'Bank'} · {bizLabel(c.wave_business_id)} · Connected {c.created_at ? fmtET(c.created_at, 'datetime') : 'date unavailable'}</span>
                       {!isSharedLink(c) && deleteLinkButton(c)}
-                      {acctsByConn(c).map(a => <div key={a.plaid_account_id} className="flex items-center gap-2">
+                      {acctsByConn(c).filter(a => acctActive(a, c)).map(a => <div key={a.plaid_account_id} className="flex items-center gap-2">
                         <span>{a.mask ? '··' + a.mask : a.name || 'Account'}</span>
                         {unlinkAccountButton(a, c)}
                       </div>)}
@@ -883,7 +924,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                 </div>
               )}
               {thisSilo.length === 0 ? <div className="text-[11px] text-slate-400 italic">No bank accounts assigned to this silo yet. Click “Connect Bank” above (choose this silo), or use “Move account to silo &amp; repair” on an account below.</div> : thisSilo.map(function (c) { return renderConnCard(c, false, 'active'); })}
-              {canViewAllAccounts && otherSilo.length > 0 && (
+              {activeBiz !== 'RTM_BOOKS' && canViewAllAccounts && otherSilo.length > 0 && (
                 <div className="mt-2 border-t border-slate-200 pt-2">
                   <button onClick={() => setShowOtherSilos(!showOtherSilos)} className="text-[11px] font-bold text-slate-500 hover:text-slate-700">
                     {showOtherSilos ? '▾' : '▸'} Other silos / admin diagnostics ({otherSilo.length} bank{otherSilo.length === 1 ? '' : 's'} with accounts not in {bizLabel(activeBiz)})
@@ -903,7 +944,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
 
       {/* Summary Cards */}
       {(function () {
-        var unassigned = connections.filter(function (c) { return !c.wave_business_id; });
+        var unassigned = siloSel === 'RTM_BOOKS' ? [] : connections.filter(function (c) { return !c.wave_business_id; });
         if (unassigned.length === 0) { return null; }
         return (
           <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3">
@@ -960,12 +1001,12 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           when a bank (M&T) won't give Plaid its history. bank.connections
           permission; super admins always. */}
       {/* v55.83-SO — after a sync or a statement upload: look for the same bank line recorded twice */}
-      <DuplicateCheckPanel userProfile={userProfile} />
-      <StatementImport userProfile={userProfile} canUse={isSuperAdmin || !!(modulePerms && modulePerms['bank.connections'] === true)} />
+      {siloSel !== 'RTM_BOOKS' && <DuplicateCheckPanel userProfile={userProfile} />}
+      <StatementImport key={siloSel} companyId={siloSel === 'RTM_BOOKS' ? siloSel : undefined} userProfile={userProfile} canUse={isSuperAdmin || !!(modulePerms && modulePerms['bank.connections'] === true)} />
 
       {/* Pull range (changes Plaid import) vs display filters (change only what you see) */}
       {transactions.length > 0 && (
-        <div className="flex items-center gap-2 mb-3 flex-wrap">
+        <div id="bank-transaction-filters" className="flex items-center gap-2 mb-3 flex-wrap">
           <div className="flex items-center gap-1 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
             <label className="text-[10px] text-amber-800 font-bold">⟳ BACKFILL</label>
             <select value={backfillWin} onChange={e => setBackfillWin(e.target.value)} className="text-xs bg-transparent border-0 focus:ring-0 text-amber-900 font-semibold" title="How far back 'Deep re-pull history' (and Connect Bank) will backfill. Normal 'Sync (incremental)' ignores this and pulls forward from the last synced date.">
@@ -991,12 +1032,15 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                 reconciledTxns.forEach(function (t) { // v55.83-KL — reconciled set: superseded aliases are re-stamped to canonical
                   if (!t.account_id || seen[t.account_id]) { return; }
                   if (supersededAcctIds[t.account_id]) { return; }
-                  if (t.connection_id && !activeConnIds[t.connection_id]) { return; } // v55.83-KM — only ACTIVE (non-archived) accounts in the picker
-                  if (excludedAccountIds.has(t.account_id)) return;
+                  if (siloSel === 'RTM_BOOKS' && t.wave_business_id !== siloSel) return;
+                  if (!keptRtmAccountIds.has(t.account_id)) {
+                    if (t.connection_id && !activeConnIds[t.connection_id]) { return; }
+                    if (excludedAccountIds.has(t.account_id)) return;
+                  }
                   seen[t.account_id] = true;
                   var a = paMap[t.account_id];
                   var label = a ? ((a.name || a.official_name || 'Account') + (a.mask ? (' ••' + a.mask) : '')) : ('Account ••' + String(t.account_id).slice(-4));
-                  opts.push(<option key={t.account_id} value={t.account_id}>{label}</option>);
+                  opts.push(<option key={t.account_id} value={t.account_id}>{label}{keptRtmAccountIds.has(t.account_id) ? ' · History only' : ''}</option>);
                 });
                 return opts;
               })()}

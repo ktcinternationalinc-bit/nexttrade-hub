@@ -102,7 +102,7 @@ export default function StatementImport(props) {
 
   function api(payload) {
     return hubFetch('/api/accounting/statement-import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(Object.assign({ user_id: userProfile && userProfile.id }, payload)) })
+      body: JSON.stringify(Object.assign({ user_id: userProfile && userProfile.id, company_scope: props.companyId }, payload)) })
       .then(function (r) { return r.json(); });
   }
   // v55.83-QS (Max, Nov 8 01:00): add a bank Plaid can't connect (PNC) as a
@@ -127,7 +127,11 @@ export default function StatementImport(props) {
   function openPanel() {
     setOpen(true); setErr(''); setResult(null);
     api({ action: 'targets' }).then(function (j) {
-      if (j && j.ok) { setTargets(j.accounts || []); }
+      if (j && j.ok) {
+        var eligible = (j.accounts || []).filter(function (a) { return !props.companyId || a.wave_business_id === props.companyId; });
+        setTargets(eligible);
+        setTarget(function (current) { return eligible.some(function (a) { return a.plaid_account_id === current; }) ? current : ''; });
+      }
       else { setErr((j && j.error) || 'Could not load the account list.'); }
     });
   }
@@ -269,7 +273,7 @@ export default function StatementImport(props) {
       <input value={newAcct.institution} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { institution: e.target.value })); }} placeholder="Bank (e.g. PNC)" className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light" style={{ width: 120 }} />
       <input value={newAcct.name} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { name: e.target.value })); }} placeholder="Account name (e.g. Business Checking)" className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light" style={{ width: 210 }} />
       {/* v55.83-TW — which company the account belongs to (always picked, never assumed) and bank vs credit card */}
-      <select value={newAcct.company || ''} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { company: e.target.value })); }} disabled={!!props.companyId} className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light"><option value="">Company…</option>{COMPANY_LIST.map(function (c) { return <option key={c.id} value={c.id}>{c.label}</option>; })}</select>
+      {!props.companyId && <select value={newAcct.company || ''} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { company: e.target.value })); }} className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light"><option value="">Company…</option>{COMPANY_LIST.map(function (c) { return <option key={c.id} value={c.id}>{c.label}</option>; })}</select>}
       <select value={newAcct.card ? 'credit' : 'bank'} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { card: e.target.value === 'credit' })); }} className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light"><option value="bank">Bank account</option><option value="credit">Credit card</option></select>
       <input value={newAcct.mask} onChange={function (e) { setNewAcct(Object.assign({}, newAcct, { mask: e.target.value })); }} placeholder="Last 4 digits" maxLength={4} className="px-1.5 py-1 rounded border border-slate-300 text-[10px] nt-light" style={{ width: 90 }} />
       <button onClick={createManual} disabled={busy} className="px-2 py-1 rounded-lg text-[10px] font-extrabold" style={{ background: '#0f766e', color: '#ffffff', opacity: busy ? 0.5 : 1 }}>Add account ✓</button>

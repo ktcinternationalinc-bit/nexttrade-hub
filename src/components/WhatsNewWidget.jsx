@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABX',
+    date: '2026-12-03',
+    title: 'RTM bank accounts and transaction history',
+    items: [
+      { text: 'Bank shows the selected company’s duplicate links. RTM also keeps other companies’ account controls out of the way.' },
+      { text: 'RTM Transactions opens with all available history. Choose an RTM bank account to view its transactions, including history you chose to keep after unlinking.' },
+    ],
+  },
+  {
     version: 'v55.83-ABW',
     date: '2026-12-03',
     label: 'Choose bills for a wire and see daily reminder delivery',

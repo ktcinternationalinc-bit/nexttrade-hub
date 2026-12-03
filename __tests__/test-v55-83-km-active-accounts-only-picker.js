@@ -16,7 +16,7 @@ function rd(p) { return fs.readFileSync(path.join(__dirname, '..', p), 'utf8'); 
 var bank = rd('src/components/BankTab.jsx');
 
 ok('1: the VIEW account picker skips accounts whose connection is archived (active accounts only)',
-  /if \(t\.connection_id && !activeConnIds\[t\.connection_id\]\) \{ return; \} \/\/ v55\.83-KM/.test(bank));
+  /if \(!keptRtmAccountIds\.has\(t\.account_id\)\) \{\s*if \(t\.connection_id && !activeConnIds\[t\.connection_id\]\) \{ return; \}/.test(bank));
 ok('2: a selected account belonging to an ARCHIVED link falls back to All (not stuck on a hidden account)',
   /if \(_a && _a\.connection_id && !activeConnIds\[_a\.connection_id\]\) \{ return 'all'; \}/.test(bank));
 ok('3: a selected SUPERSEDED (old alias) account also falls back to All',

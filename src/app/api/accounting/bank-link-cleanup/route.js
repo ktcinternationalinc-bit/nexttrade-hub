@@ -31,13 +31,14 @@ export async function POST(req) {
     }
     var by = access.profileId;
     var action = body.action || '';
+    var company = typeof body.wave_business_id === 'string' && body.wave_business_id.trim() ? body.wave_business_id.trim() : null;
     var verifiedSuper = false;
     try { verifiedSuper = bankSuperAdminIds(process.env).includes(access.authUserId); } catch (eS) { verifiedSuper = false; }
     var gate = verifiedSuper ? { ok: true } : await assertPermission(db, by, 'bank.connections', req);
     if (!gate.ok) { return NextResponse.json({ ok: false, error: gate.error, api_build_marker: API_BUILD_MARKER }, { status: gate.status }); }
 
     if (action === 'picture') {
-      var pic = await loadPicture(db);
+      var pic = await loadPicture(db, company);
       return NextResponse.json(Object.assign({ ok: true, api_build_marker: API_BUILD_MARKER }, publicPicture(pic)));
     }
 
@@ -48,7 +49,7 @@ export async function POST(req) {
       if (!verifiedSuper && pay.canSeeLines !== true) {
         return NextResponse.json({ ok: false, error: 'Cleaning a duplicate bank link moves every line on it, and some lines may be restricted. It needs P&L access or the super admin. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 403 });
       }
-      var res = await cleanDuplicateLink(db, body.connection_id, by, typeof body.confirmation === 'string' ? body.confirmation : null);
+      var res = await cleanDuplicateLink(db, body.connection_id, by, typeof body.confirmation === 'string' ? body.confirmation : null, company);
       if (!res.ok) { return NextResponse.json(Object.assign({ api_build_marker: API_BUILD_MARKER }, res), { status: res.status || 409 }); }
       return NextResponse.json(Object.assign({ api_build_marker: API_BUILD_MARKER }, res));
     }
@@ -61,5 +62,5 @@ export async function POST(req) {
 }
 
 export async function GET() {
-  return NextResponse.json({ ok: true, api_build_marker: API_BUILD_MARKER, route: '/api/accounting/bank-link-cleanup' });
+  return NextResponse.json({ ok: true, api_build_marker: API_BUILD_MARKER, route: '/api/accounting/bank-link-cleanup', company_scoped: true });
 }

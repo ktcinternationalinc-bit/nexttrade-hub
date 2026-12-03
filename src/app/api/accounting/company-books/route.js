@@ -286,9 +286,20 @@ export async function POST(req) {
     }
 
     if (action === 'accounts') {
-      var ac = await db.from('plaid_accounts').select('plaid_account_id, name, official_name, mask, type, subtype, connection_id, current_balance, updated_at').eq('wave_business_id', cid);
+      var acctCols = 'plaid_account_id, name, official_name, mask, type, subtype, connection_id, current_balance, updated_at';
+      if (cid === 'RTM_BOOKS') { acctCols += ', excluded_wave_business_id, hide_unlinked_transactions'; }
+      var ac = await db.from('plaid_accounts').select(acctCols).eq('wave_business_id', cid);
       if (ac.error) { return readFail('the accounts', ac.error); }
       ac.data = dropPrivate(ac.data || [], scope, 'plaid_account_id');
+      if (cid === 'RTM_BOOKS') {
+        ac.data = ac.data.filter(function (a) { return a.excluded_wave_business_id !== cid || a.hide_unlinked_transactions !== true; })
+          .map(function (a) {
+            if (a.excluded_wave_business_id !== cid) { return a; }
+            var historical = Object.assign({}, a, { history_only: true });
+            delete historical.current_balance;
+            return historical;
+          });
+      }
       var connIds = (ac.data || []).map(function (a) { return a.connection_id; }).filter(Boolean);
       var conns = {};
       if (connIds.length) {

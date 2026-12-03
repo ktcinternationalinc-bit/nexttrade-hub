@@ -151,8 +151,10 @@ export async function loadWorkIds(db, ids) {
   return { work: work, limited: limited };
 }
 
-export async function loadPicture(db) {
-  var cr = await db.from('bank_connections').select('id, institution_id, institution_name, status, wave_business_id, created_at, last_synced, last_sync_status');
+export async function loadPicture(db, company) {
+  var query = db.from('bank_connections').select('id, institution_id, institution_name, status, wave_business_id, created_at, last_synced, last_sync_status');
+  if (company) { query = query.eq('wave_business_id', company); }
+  var cr = await query;
   if (cr.error) { throw new Error(cr.error.message); }
   var conns = (cr.data || []).filter(isPlaidLink);
   // only banks with more than one link for the same company can hold duplicates
@@ -163,6 +165,13 @@ export async function loadPicture(db) {
   var ar = await db.from('plaid_accounts').select('connection_id, plaid_account_id, mask, name, wave_business_id').in('connection_id', ids);
   if (ar.error) { throw new Error(ar.error.message); }
   var txns = await allRows(function () { return db.from('bank_transactions').select(TXN_COLS).in('connection_id', ids).order('id', { ascending: true }); }, 1000);
+  if (company) {
+    var shared = new Set((ar.data || []).concat(txns)
+      .filter(function (row) { return row.wave_business_id && row.wave_business_id !== company; })
+      .map(function (row) { return row.connection_id; }));
+    cand = cand.filter(function (c) { return !shared.has(c.id); });
+    txns = txns.filter(function (row) { return !shared.has(row.connection_id); });
+  }
   var wk = await loadWorkIds(db, txns.map(function (t) { return t.id; }));
   var pic = buildPicture(cand, ar.data || [], txns, wk.work);
   pic.limited = wk.limited;
@@ -170,8 +179,8 @@ export async function loadPicture(db) {
 }
 
 // remove one duplicate link: archive it, then move every line kept on it to the same account on the kept link.
-export async function cleanDuplicateLink(db, linkId, actor, confirmation) {
-  var pic = await loadPicture(db);
+export async function cleanDuplicateLink(db, linkId, actor, confirmation, company) {
+  var pic = await loadPicture(db, company);
   var group = null; var link = null;
   pic.groups.forEach(function (g) { g.links.forEach(function (l) { if (l.id === linkId) { group = g; link = l; } }); });
   if (!link) { return { ok: false, status: 404, error: 'That bank link is not a duplicate of another link (or it no longer exists).' }; }
@@ -184,6 +193,7 @@ export async function cleanDuplicateLink(db, linkId, actor, confirmation) {
 
   // 1. remove the link first (archived — its lines and history stay); a sync can no longer run on it
   var up = db.from('bank_connections').update({ status: 'archived' }).eq('id', link.id);
+  if (company) { up = up.eq('wave_business_id', company); }
   up = link.status == null ? up.is('status', null) : up.eq('status', link.status);
   var ur = await up.select('id');
   if (ur.error) { return { ok: false, status: 400, error: ur.error.message }; }

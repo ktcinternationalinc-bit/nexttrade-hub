@@ -29,9 +29,11 @@ var inpS = { background: '#ffffff', color: '#0f172a', borderColor: '#cbd5e1' };
 function btn(bg, fg) { return { background: bg, color: fg }; }
 var DIR_WORDS = { any: 'money in or out', 'in': 'money in only', out: 'money out only' }; // v55.83-UB
 var KTC_BILL_WORDS = { created: '🧾 KTC bill made', attached: '🔗 attached to a KTC bill' };
+const RTM_HISTORY_START = '2000-01-01';
 
 export default function CompanyBooksTab(props) {
   var comp = companyByKey(props.company);
+  const isRtm = comp?.key === 'rtm';
   const rtmWirePortal = props.rtmWirePortal === true && comp?.key === 'rtm';
   const [showVendorBalances, setShowVendorBalances] = useState(!!props.vendorBalancesOnReturn);
   var userProfile = props.userProfile; var canManage = props.canManage === true;
@@ -44,13 +46,14 @@ export default function CompanyBooksTab(props) {
   var s4 = useState(false); var busy = s4[0]; var setBusy = s4[1];
   var s5 = useState(''); var err = s5[0]; var setErr = s5[1];
   var t0 = new Date(); var f0 = new Date(t0.getFullYear(), t0.getMonth() - 2, 1);
-  var s6 = useState(rtmWirePortal ? '2026-06-01' : iso(f0)); var from = s6[0]; var setFrom = s6[1];
+  var s6 = useState(rtmWirePortal ? '2026-06-01' : isRtm ? RTM_HISTORY_START : iso(f0)); var from = s6[0]; var setFrom = s6[1];
   var s7 = useState(iso(t0)); var to = s7[0]; var setTo = s7[1];
   var s8 = useState('all'); var show = s8[0]; var setShow = s8[1]; // v55.83-VK — a line stays on the page after it is categorized (Max 19 Nov: "i don't see them")
   var s22 = useState(null); var ruleWait = s22[0]; var setRuleWait = s22[1]; // lines shown that a rule covers (count only — nothing is written on open)
   var s21 = useState({ map: {}, cats: [] }); var ktc = s21[0]; var setKtc = s21[1]; // Nextrade: KTC category per Nextrade category
   var s9 = useState(''); var q = s9[0]; var setQ = s9[1];
   const [wireSearch, setWireSearch] = useState('');
+  const [rtmAccount, setRtmAccount] = useState('');
   const [rtmPaymentId, setRtmPaymentId] = useState(null);
   const [onlyWireDescriptions, setOnlyWireDescriptions] = useState(true);
   const [linesCapped, setLinesCapped] = useState(false);
@@ -125,7 +128,7 @@ export default function CompanyBooksTab(props) {
   }
   function loadView(v) {
     setView(v);
-    if (v === 'lines') { loadLines(); if (comp.key === 'nextrade') { loadAccounts(); } }
+    if (v === 'lines') { loadLines(); if (comp.key === 'nextrade' || isRtm) { loadAccounts(); } }
     if (v === 'rtm_wires') { loadLines(from, to, false); }
     if (v === 'rules') { loadCats(); api({ action: 'rules' }).then(function (j) { if (j && j.ok) { setRules(j.rules || []); } else { setErr((j && j.error) || ''); } }); }
     if (v === 'categories') { loadCats(); }
@@ -325,15 +328,29 @@ export default function CompanyBooksTab(props) {
   }
   var catByKey = {}; cats.forEach(function (c) { catByKey[c.key] = c; });
   var activeCats = cats.filter(function (c) { return c.active; });
-  var nCat = 0; var nUncat = 0; (lines || []).forEach(function (l) { if (l.company_category) { nCat++; } else { nUncat++; } });
-  var shown = (lines || []).filter(function (l) {
+  const rtmLineAccounts = new Map();
+  if (isRtm) {
+    const names = new Map((accounts || []).map(a => [a.plaid_account_id, a]));
+    for (const line of lines || []) {
+      if (!line.account_id || rtmLineAccounts.has(line.account_id)) continue;
+      const account = names.get(line.account_id);
+      rtmLineAccounts.set(line.account_id, account
+        ? [account.institution, account.name || account.official_name || 'Bank account', account.mask ? '••' + account.mask : null, account.history_only ? 'History only' : null].filter(Boolean).join(' · ')
+        : line.account_label || 'Bank account');
+    }
+  }
+  const selectedRtmAccount = rtmLineAccounts.has(rtmAccount) ? rtmAccount : '';
+  const accountLines = (lines || []).filter(l => !selectedRtmAccount || l.account_id === selectedRtmAccount);
+  var nCat = 0; var nUncat = 0;
+  accountLines.forEach(function (l) { if (l.company_category) { nCat++; } else { nUncat++; } });
+  var shown = accountLines.filter(function (l) {
     if (!lineShown(show, l)) { return false; }
     if (q && (String(l.name || '') + ' ' + String(l.merchant_name || '') + ' ' + l.amount_abs + ' ' + l.id).toLowerCase().indexOf(q.toLowerCase()) < 0) { return false; }
     return true;
   });
   var selIds = Object.keys(sel).filter(function (k) { return sel[k]; });
-  var feedAccounts = (accounts || []).filter(function (a) { return a.feed_type === 'plaid'; });
-  var manualAccounts = (accounts || []).filter(function (a) { return a.feed_type === 'statement'; });
+  var feedAccounts = (accounts || []).filter(function (a) { return a.feed_type === 'plaid' && !a.history_only; });
+  var manualAccounts = (accounts || []).filter(function (a) { return a.feed_type === 'statement' && !a.history_only; });
   var lastFeedSync = feedAccounts.reduce(function (latest, a) { return a.last_synced && a.last_synced > latest ? a.last_synced : latest; }, '');
   var feedNeedsAttention = feedAccounts.some(function (a) { return ['error', 'partial', 'preparing'].indexOf(a.last_sync_status) >= 0; });
   var mappingRows = (mapping?.rows || []).filter(function (c) { return ['expense', 'cogs', 'other_expense'].includes(c.kind); });
@@ -373,9 +390,19 @@ export default function CompanyBooksTab(props) {
     </form>}
 
     {(view === 'lines' || view === 'totals' || view === 'rtm_wires') && <div className="flex gap-2 items-center flex-wrap mb-2">
-      <label className="text-[10px] font-bold">From <input type="date" className={inp} style={inpS} value={from} onChange={function (e) { setFrom(e.target.value); }} /></label>
+      <label className="text-[10px] font-bold">From <input type="date" className={inp} style={inpS} value={isRtm && from === RTM_HISTORY_START ? '' : from} onChange={function (e) { setFrom(e.target.value || (isRtm ? RTM_HISTORY_START : '')); }} /></label>
       <label className="text-[10px] font-bold">To <input type="date" className={inp} style={inpS} value={to} onChange={function (e) { setTo(e.target.value); }} /></label>
       <button onClick={function () { loadView(view); }} disabled={busy} className="px-2 py-1 rounded text-[10px] font-bold" style={btn('#e0f2fe', '#075985')}>{busy ? 'Loading…' : '↻ Show'}</button>
+      {isRtm && !rtmWirePortal && <button type="button" disabled={busy} className="px-2 py-1 rounded text-[10px] font-bold" style={btn('#f1f5f9', '#334155')} onClick={function () {
+        const end = iso(new Date());
+        setFrom(RTM_HISTORY_START); setTo(end);
+        if (view === 'totals') { setBusy(true); loadTotals(RTM_HISTORY_START, end).finally(function () { setBusy(false); }); }
+        else loadLines(RTM_HISTORY_START, end);
+      }}>All history</button>}
+      {isRtm && view === 'lines' && <label className="text-[10px] font-bold">Account <select className={inp} style={inpS} value={selectedRtmAccount} onChange={e => { setRtmAccount(e.target.value); setSel({}); }}>
+        <option value="">All RTM accounts</option>
+        {[...rtmLineAccounts].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+      </select></label>}
     </div>}
 
     {view === 'rtm_wires' && <section aria-label="RTM outgoing bank payments">
@@ -576,12 +603,12 @@ export default function CompanyBooksTab(props) {
       </div>
       {(accounts || []).map(function (a) { return <div key={a.plaid_account_id} className="text-[11px] py-1" style={{ borderTop: '1px solid #e2e8f0' }}>
         {a.is_card ? '💳 Credit card' : '🏦 Bank'} · <b>{a.institution || ''} {a.name}</b>{a.mask ? ' ••' + a.mask : ''}
-        {a.feed_type === 'statement' ? ' · Statement imports (CSV or PDF)' : a.feed_type === 'plaid' ? ' · Plaid automatic feed' : ' · No connected feed'}
-        {a.feed_type === 'plaid' && a.last_synced && ' · Latest pull ' + new Date(a.last_synced).toLocaleString()}
-        {rtmWirePortal && a.feed_type === 'plaid' && !a.last_synced && ' · No pull recorded yet'}
-        {a.last_sync_status === 'error' && ' · Sync failed'}
-        {a.last_sync_status === 'preparing' && ' · Bank is preparing transactions'}
-        {a.last_sync_status === 'partial' && ' · Sync needs review'}
+        {a.history_only ? ' · History only' : a.feed_type === 'statement' ? ' · Statement imports (CSV or PDF)' : a.feed_type === 'plaid' ? ' · Plaid automatic feed' : ' · No connected feed'}
+        {!a.history_only && a.feed_type === 'plaid' && a.last_synced && ' · Latest pull ' + new Date(a.last_synced).toLocaleString()}
+        {!a.history_only && rtmWirePortal && a.feed_type === 'plaid' && !a.last_synced && ' · No pull recorded yet'}
+        {!a.history_only && a.last_sync_status === 'error' && ' · Sync failed'}
+        {!a.history_only && a.last_sync_status === 'preparing' && ' · Bank is preparing transactions'}
+        {!a.history_only && a.last_sync_status === 'partial' && ' · Sync needs review'}
       </div>; })}
       {accounts && !accounts.length && <div className="text-[11px]" style={{ color: '#64748b' }}>No {comp.label} accounts yet.</div>}
       <div className="mt-3"><StatementImport userProfile={userProfile} canUse={canManage} companyId={comp.id} /></div>

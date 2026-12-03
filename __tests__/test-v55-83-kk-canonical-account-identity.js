@@ -24,11 +24,11 @@ ok('3: a connection is FULLY superseded only when ALL its accounts are aliases (
   /const connHasCanonical = \{\}; linkedAccounts\.forEach\(a => \{ if \(!supersededAcctIds\[a\.plaid_account_id\]\) \{ connHasCanonical\[a\.connection_id\] = true; \} \}\)/.test(bank) &&
   /const has = linkedAccounts\.some\(a => a\.connection_id === c\.id\); if \(has && !connHasCanonical\[c\.id\]\) \{ supersededConnIds\[c\.id\] = true; \}/.test(bank));
 ok('4: superseded alias transactions are reconciled (deduped) into the canonical account — no double-count (see KL)',
-  /const reconciledTxns = transactions\.map\(t => \{/.test(bank) &&
+  /const reconciledTxns = bankRows\.map\(t => \{/.test(bank) &&
   /if \(dup && !t\.matched_invoice_id\) \{ reconHiddenDup\+\+; return null; \}/.test(bank));
 ok('5: the main list shows canonical accounts and the cleanup controls can target individual duplicates',
   /var thisSilo = connections\.filter\(function \(c\) \{ return connHasActive\(c\) && !supersededConnIds\[c\.id\]; \}\)/.test(bank) &&
-  /var dupConns = connections\.filter\(function \(c\) \{ return supersededConnIds\[c\.id\]; \}\)/.test(bank) &&
+  /var dupConns = connections\.filter\(function \(c\) \{ return supersededConnIds\[c\.id\] && connHasActive\(c\); \}\)/.test(bank) &&
   /companyAccounts\.filter\(a => !supersededAcctIds\[a\.plaid_account_id\]\)/.test(bank) &&
   /unlinkAccountButton\(a, c\)/.test(bank));
 ok('6: newest posted date is computed across ALL aliases of the real account',

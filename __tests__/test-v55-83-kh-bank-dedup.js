@@ -15,7 +15,7 @@ function rd(p) { return fs.readFileSync(path.join(__dirname, '..', p), 'utf8'); 
 var bank = rd('src/components/BankTab.jsx');
 
 ok('1: fully superseded connections are collected for cleanup',
-  /var dupConns = connections\.filter\(function \(c\) \{ return supersededConnIds\[c\.id\]; \}\)/.test(bank));
+  /var dupConns = connections\.filter\(function \(c\) \{ return supersededConnIds\[c\.id\] && connHasActive\(c\); \}\)/.test(bank));
 ok('2: each duplicate link is reviewed individually and shared links offer account-level removal',
   /dupConns\.map\(c =>/.test(bank) &&
   /!isSharedLink\(c\) && deleteLinkButton\(c\)/.test(bank) &&

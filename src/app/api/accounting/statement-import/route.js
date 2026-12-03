@@ -68,7 +68,7 @@ export async function POST(req) {
         return { plaid_account_id: a.plaid_account_id, name: a.name || 'account', mask: a.mask || '',
           institution: c.institution_name || '(bank)', connection_status: c.status || '',
           wave_business_id: a.wave_business_id || c.wave_business_id || null };
-      }).filter(function (a) { return !!a.wave_business_id; }); // never offer an unassigned target
+      }).filter(function (a) { return !!a.wave_business_id && (!body.company_scope || a.wave_business_id === body.company_scope); });
       return NextResponse.json({ ok: true, accounts: out });
     }
 
@@ -140,6 +140,7 @@ export async function POST(req) {
       var conn = (connQ && connQ.data) || {};
       if (conn.status === 'archived') return NextResponse.json({ ok: false, error: 'This bank link was deleted. Choose an active account.' }, { status: 409 });
       var silo = acc.data.wave_business_id || conn.wave_business_id || null;
+      if (body.company_scope && silo !== body.company_scope) return NextResponse.json({ ok: false, error: 'Choose an account for the company shown.' }, { status: 409 });
       if (!silo) { return NextResponse.json({ ok: false, error: 'That account is not assigned to an accounting silo yet — assign it in the Bank tab first (imports must land in a silo).' }, { status: 409 }); }
       if (acc.data.excluded_wave_business_id === silo) return NextResponse.json({ ok: false, error: 'This account was removed from that company. Choose an active account.' }, { status: 409 });
 

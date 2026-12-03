@@ -86,6 +86,13 @@ console.log('ABM — duplicate bank links: what each link holds, the kept lines 
   // ── 1. the picture
   var S = seed(); var db = S.db; var total0 = db.t.bank_transactions.length;
   var pic = await BC.loadPicture(db);
+  var rtmPicture = await BC.loadPicture(db, RTM);
+  check('company view: RTM with one link sees no KTC cleanup groups', rtmPicture.groups.length === 0);
+  var outOfScope = await BC.cleanDuplicateLink(db, D, 'actor', null, RTM);
+  check('company view: RTM cannot clean a KTC duplicate', outOfScope.status === 404 && conn(db, D).status === 'active');
+  var mixed = seed().db;
+  mixed.t.plaid_accounts.push({ connection_id: D, plaid_account_id: 'mixed', mask: '9909', wave_business_id: RTM });
+  check('company view: a company-scoped cleanup skips shared connections', !linkOf(await BC.loadPicture(mixed, KTC), D));
   var gC = groupOf(pic, D); var gM = groupOf(pic, MT);
   check('1a: two banks have more than one link for the same company; the other company’s link and the cash account are not part of it', pic.groups.length === 2 && !!gC && !!gM && !linkOf(pic, RL) && !linkOf(pic, CASH) && gC.links.length === 3 && gM.links.length === 2, pic.groups.map(function (g) { return [g.key, g.links.length]; }));
   check('1b: the Hub keeps the live link that holds the most kept lines', gC.keeper_id === K && linkOf(pic, K).keeper === true && linkOf(pic, K).verdict === 'keep' && linkOf(pic, K).kept === 8 && linkOf(pic, K).copies === 2 && linkOf(pic, K).categorised === 3, linkOf(pic, K));
@@ -188,12 +195,12 @@ console.log('ABM — duplicate bank links: what each link holds, the kept lines 
   [['src/lib/bank-link-cleanup.js', libCode], ['src/app/api/accounting/bank-link-cleanup/route.js', routeCode]].forEach(function (f) {
     check('10f: ' + f[0] + ' keeps the API code style (var + string joins only)', !/\b(let|const)\s/.test(f[1]) && !/=>/.test(f[1]) && f[1].indexOf('`') < 0 && !/\?\./.test(f[1]), f[0]);
   });
-  check('10g: the Bank screen shows the box to people who may manage bank links, and reloads after a clean-up', /import BankLinkCleanup from '\.\/BankLinkCleanup'/.test(tab) && /<BankLinkCleanup canManage=\{canManageLinks\} bizLabel=\{bizLabel\} onDone=\{loadData\}/.test(tab));
+  check('10g: Bank scopes cleanup to the selected company and reloads afterwards', /import BankLinkCleanup from '\.\/BankLinkCleanup'/.test(tab) && /<BankLinkCleanup key=\{activeBiz\} canManage=\{canManageLinks\} companyId=\{activeBiz\} onDone=\{loadData\}/.test(tab));
   check('10h: the box asks before it acts, in plain words, and sends the confirmation back', /window\.confirm\(text\)/.test(box) && /confirmation: first\.confirmation/.test(box) && /Nothing is deleted/.test(box) && /Every match and category stays exactly as it is/.test(box));
   var sql = R('sql/v55-83-ABM-reconnect-duplicate-self-alias.sql');
   check('10i: the database fix applied on 3 Dec is on record, safe to run twice, and changes nothing unless it finds its one place', /if keeper = new\.id then return new; end if;/.test(sql) && /already fixed/.test(sql) && /if n <> 1 then raise exception/.test(sql) && !/drop |delete from|truncate/i.test(sql));
-  var page = R('src/app/page.jsx'); var wn = R('src/components/WhatsNewWidget.jsx');
-  check('10j: badge v55.83-ABM and its What’s New entry sit above ABL', />v55\.83-ABM<\/span>/.test(page) && wn.indexOf("version: 'v55.83-ABM'") > 0 && wn.indexOf("version: 'v55.83-ABM'") < wn.indexOf("version: 'v55.83-ABL'"));
+  var wn = R('src/components/WhatsNewWidget.jsx');
+  check('10j: the ABM release note follows ABL', wn.indexOf("version: 'v55.83-ABM'") > 0 && wn.indexOf("version: 'v55.83-ABM'") < wn.indexOf("version: 'v55.83-ABL'"));
 
   console.log('\nABM bank link clean-up: ' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

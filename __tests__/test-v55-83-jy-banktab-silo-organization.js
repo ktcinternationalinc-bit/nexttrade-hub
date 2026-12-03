@@ -29,6 +29,9 @@ ok('3: other silos are collapsed behind a super-admin toggle (admin diagnostics)
   /showOtherSilos &&/.test(bank));
 ok('4: cross-silo cards carry a clear warning when expanded',
   /These accounts belong to other companies/.test(bank));
+ok('RTM skips the other-company section and sends its selected company to duplicate cleanup',
+  /activeBiz !== 'RTM_BOOKS' && canViewAllAccounts && otherSilo\.length > 0/.test(bank) &&
+  /<BankLinkCleanup key=\{activeBiz\}[^>]*companyId=\{activeBiz\}/.test(bank));
 
 // Business-language buttons
 ok('5: buttons use business language for sync, link removal, and account assignment',

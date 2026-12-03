@@ -10,7 +10,7 @@ import { bankSessionHeaders } from '../lib/bank-visibility-client';
 
 function n(x, one, many) { return x + ' ' + (x === 1 ? one : many); }
 
-export default function BankLinkCleanup({ canManage, bizLabel, onDone, reloadKey }) {
+export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKey }) {
   const [pic, setPic] = useState(null);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState(null);       // { ok, text }
@@ -19,14 +19,14 @@ export default function BankLinkCleanup({ canManage, bizLabel, onDone, reloadKey
   const call = useCallback(async function (payload) {
     const { supabase } = await import('../lib/supabase');
     const headers = await bankSessionHeaders(supabase, true);
-    const r = await fetch('/api/accounting/bank-link-cleanup', { method: 'POST', headers: headers, body: JSON.stringify(payload) });
+    const r = await fetch('/api/accounting/bank-link-cleanup', { method: 'POST', headers: headers, body: JSON.stringify({ ...payload, wave_business_id: companyId }) });
     return r.json().catch(function () { return { ok: false, error: 'HTTP ' + r.status }; });
-  }, []);
+  }, [companyId]);
   const load = useCallback(async function () {
-    if (!canManage) { return; }
+    if (!canManage || !companyId) { return; }
     try { var j = await call({ action: 'picture' }); if (j && j.ok) { setPic(j); } else { setPic({ groups: [], error: (j && j.error) || 'Could not read the bank links.' }); } }
     catch (e) { setPic({ groups: [], error: (e && e.message) || 'Could not read the bank links.' }); }
-  }, [canManage, call]);
+  }, [canManage, companyId, call]);
   useEffect(function () { load(); }, [load, reloadKey]);
 
   const made = function (l) { return l.created_at ? fmtET(l.created_at, 'date') : 'date unknown'; };
@@ -71,9 +71,9 @@ export default function BankLinkCleanup({ canManage, bizLabel, onDone, reloadKey
 
   if (!canManage || !pic) { return null; }
   var groups = (pic.groups || []);
-  if (!groups.length && !pic.error && !msg) { return null; }
   var liveGroups = groups.filter(function (g) { return g.live_duplicates > 0; });
-  var quietGroups = groups.filter(function (g) { return g.live_duplicates === 0; });
+  var previousGroups = groups.filter(function (g) { return g.live_duplicates === 0; });
+  if (!groups.length && !pic.error && !msg) { return null; }
 
   var linkRow = function (g, l) {
     var tone = l.keeper ? { bg: '#ecfdf5', bd: '#6ee7b7', tag: '✅ KEEP', tc: '#065f46' } : l.live ? { bg: '#fffbeb', bd: '#fcd34d', tag: '⚠ DUPLICATE', tc: '#92400e' } : { bg: '#f8fafc', bd: '#e2e8f0', tag: 'REMOVED', tc: '#64748b' };
@@ -109,7 +109,7 @@ export default function BankLinkCleanup({ canManage, bizLabel, onDone, reloadKey
     var removedMatched = removed.reduce(function (s, l) { return s + l.matched; }, 0);
     return (
       <div key={g.key} className="mb-2">
-        <div className="text-xs font-bold text-slate-800 mb-1">{g.institution_name + ' · ' + bizLabel(g.company) + ' — ' + (g.live_duplicates > 0 ? n(live.length, 'live link', 'live links') + ' to the same accounts' : 'one live link')}</div>
+        <div className="text-xs font-bold text-slate-800 mb-1">{g.institution_name + ' · ' + n(live.length, 'live link', 'live links')}</div>
         {live.map(function (l) { return linkRow(g, l); })}
         {removed.length > 0 && (
           <div>
@@ -132,10 +132,12 @@ export default function BankLinkCleanup({ canManage, bizLabel, onDone, reloadKey
       {pic.error && <div className="text-xs font-bold text-rose-700 mb-1">{'⛔ ' + pic.error}</div>}
       {pic.limited === true && <div className="text-xs font-bold text-amber-800 mb-1">⚠ The Hub could not read everything that points at these bank lines, so the buttons are off. Press “Look again”.</div>}
       {msg && <div className={'text-xs font-bold mb-1 ' + (msg.ok ? 'text-emerald-700' : 'text-rose-700')}>{msg.text}</div>}
-      {liveGroups.length === 0 && !pic.error && <div className="text-xs text-slate-600 mb-1">No bank has two live links to the same accounts. Nothing to clean up.</div>}
       {liveGroups.length > 0 && <div className="text-[11px] text-slate-600 mb-1">Two live links to the same accounts bring every line in twice. The Hub keeps the link that holds the most lines. A duplicate link is removed only after the lines kept on it are moved to the kept link.</div>}
       {liveGroups.map(groupBox)}
-      {quietGroups.map(groupBox)}
+      {previousGroups.length > 0 && <details className="text-xs text-slate-600">
+        <summary className="cursor-pointer font-semibold">Past duplicate links</summary>
+        <div className="mt-2">{previousGroups.map(groupBox)}</div>
+      </details>}
     </div>
   );
 }
