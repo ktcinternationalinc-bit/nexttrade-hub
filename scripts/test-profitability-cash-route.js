@@ -150,8 +150,8 @@ function harness(options = {}) {
       if (name === '@supabase/supabase-js') return { createClient: () => db };
       const resolved = name.startsWith('.') ? path.resolve(path.dirname(file), name.endsWith('.js') ? name : name + '.js') : null;
       const is = suffix => resolved === path.join(root, suffix);
-      if (is('src/lib/payroll-bills.js')) return { payrollBillScope: async () => state.payrollError ? { error: 'Payroll scope failed', status: 503 } : { isSuper: state.role === 'super_admin', canSeeLines: true, pay: { splitSourceIds: {} } }, payrollFilteredDb };
-      if (is('src/lib/nextrade-expenses-server.js')) return { loadNextradeExpenses: async (wrapped, fetchAll, scope) => {
+      if (is('src/lib/payroll-bills.js')) return { payrollBillScope: async () => state.payrollError ? { error: 'Payroll scope failed', status: 503 } : { isSuper: state.role === 'super_admin', canSeeLines: true, pay: { splitSourceIds: new Set() } }, payrollFilteredDb };
+      if (is('src/lib/nextrade-expenses-server.js') && !state.realNexttradeExpenses) return { loadNextradeExpenses: async (wrapped, fetchAll, scope) => {
         calls.push({ kind: 'nexttrade-loader', scope });
         assert.notEqual(wrapped, db); assert.equal(typeof fetchAll, 'function'); assert(scope);
         if (state.nexttradeError) throw new Error('Synthetic NextTrade source failure');
@@ -468,6 +468,106 @@ test('canonical NextTrade cost and its linked KTC reimbursement bill are not ded
   assert.deepEqual(h.writers, []);
   const evidenceQuery = h.calls.find(c => c.table === 'bank_transactions' && c.ops.some(op => op[0] === 'in'));
   assert(evidenceQuery); assert(evidenceQuery.ops.some(op => op[0] === 'eq' && op[1] === 'wave_business_id' && op[2] === 'NEXTRADE_BOOKS'));
+});
+
+test('June NextTrade split flows through the linked KTC bill and an exactly matched cash payment', async () => {
+  const h = harness({ grants: [...GRANTS, 'company.nextrade.view'], realNexttradeExpenses: true });
+  const categories = [
+    ['rent', 'Rent', 1827290, true],
+    ['other_expense', 'Other expense', 2233000, false],
+    ['bank_fees', 'Bank Fees', 89392, false],
+    ['accounting_software', 'Accounting Software', 62900, true],
+  ];
+  h.state.tables = {
+    bank_transactions: [
+      h.fixtureBank('nt-bank', 'nexttrade-account', { date: '2026-06-08', wave_business_id: 'NEXTRADE_BOOKS',
+        amount_abs: 42125.82, direction: 'out', company_category: 'rent' }),
+      h.fixtureBank('ktc-payment', 'public-bank', { amount_abs: 42125.82, direction: 'out', classification: 'rent',
+        wave_category_name: 'Rent', linked_type: null, linked_id: null }),
+    ],
+    vendor_bills: [{ id: 'rent', bill_date: '2026-06-08', currency: 'USD', total_amount: 42125.82,
+      category: 'rent', record_status: 'active', validation_status: 'validated', wave_business_id: h.business }],
+    company_bill_links: [{ id: 'link', bill_id: 'rent', source_bank_transaction_id: 'nt-bank', status: 'active', company_id: 'NEXTRADE_BOOKS' }],
+    company_categories: categories.map(([key, label]) => ({ key, label, kind: 'expense', company_id: 'NEXTRADE_BOOKS' })),
+    company_category_map: [],
+    nextrade_ktc_pnl_exclusions: [],
+    nextrade_bill_category_splits: [{ transaction_id: 'nt-bank', bill_id: 'rent',
+      allocations: categories.map(([category, , cents, include_ktc]) => ({ category, cents, include_ktc })) }],
+    expense_categories: categories.map(([key, label]) => ({ key, label, kind: 'expense' })),
+    vendor_bill_payments: [{ id: 'payment', bill_id: 'rent', bank_transaction_id: 'ktc-payment', amount: 42125.82, voided: false }],
+  };
+  for (const include_nexttrade of [false, true]) {
+    const result = await h.run({ include_nexttrade });
+    assert.equal(result.status, 200, result.body.error);
+    const { profitability, cash } = result.body.report;
+    assert.equal(profitability.totals.operating_expenses_cents, 1890190);
+    assert.equal(profitability.totals.nexttrade_expenses_cents, 0);
+    assert.equal(cash.totals.bank_payments_cents, 4212582);
+    assert.equal(cash.totals.ktc_management_expenses_cents, 1890190);
+    assert.equal(cash.totals.ktc_expense_excluded_cents, 2322392);
+    assert.equal(cash.totals.nexttrade_payments_cents, include_nexttrade ? 1890190 : 0);
+    for (const rows of [profitability.expenseSelectionRows, cash.expenseSelectionRows]) {
+      const ktc = rows.filter(row => row.company === 'KTC' && row.bill_id === 'rent');
+      assert.equal(ktc.length, categories.length);
+      for (const [category, , cents, included] of categories) {
+        const part = ktc.find(row => row.category === category);
+        assert.equal(part?.cents, cents);
+        assert.equal(part?.included, included);
+      }
+    }
+  }
+
+  h.state.tables.profitability_report_selections = [{ company_id: 'KTC', basis: 'profitability', month: '2026-06',
+    currency: 'USD', revision: 1, decisions: { categories: {}, items: { 'bill:rent': { included: false, revision: 1 } } } }];
+  const excluded = await h.run({ include_nexttrade: true });
+  assert.equal(excluded.body.report.profitability.totals.operating_expenses_cents, 0);
+  assert.equal(excluded.body.report.profitability.totals.nexttrade_expenses_cents, 0);
+
+  Object.assign(h.state.tables.bank_transactions[1], { date: '2026-07-02', posted_date: '2026-07-02' });
+  const paidInJuly = await h.run({ date_from: '2026-07-01', date_to: '2026-07-31' });
+  assert.equal(paidInJuly.status, 200, paidInJuly.body.error);
+  assert.equal(paidInJuly.body.report.profitability.totals.operating_expenses_cents, 0);
+  assert.equal(paidInJuly.body.report.cash.totals.bank_payments_cents, 4212582);
+  assert.equal(paidInJuly.body.report.cash.totals.ktc_management_expenses_cents, 1890190);
+
+  // A subsequent Run reads the current transaction split and category mappings.
+  h.state.tables.profitability_report_selections = [];
+  h.state.tables.company_categories[0].makes_ktc_bill = false;
+  h.state.tables.company_categories.push({ key: 'software_subscription', label: 'Software subscription',
+    kind: 'expense', company_id: 'NEXTRADE_BOOKS' });
+  h.state.tables.company_category_map.push({ company_id: 'NEXTRADE_BOOKS', category_key: 'software_subscription', ktc_category: 'utilities' });
+  h.state.tables.expense_categories.push({ key: 'utilities', label: 'Utilities', kind: 'expense' });
+  const split = h.state.tables.nextrade_bill_category_splits[0];
+  split.allocations = [
+    { category: 'rent', cents: 1777290, include_ktc: true },
+    { category: 'other_expense', cents: 2233000, include_ktc: false },
+    { category: 'bank_fees', cents: 89392, include_ktc: true },
+    { category: 'software_subscription', cents: 112900, include_ktc: true },
+  ];
+  const recategorized = await h.run({ include_nexttrade: true });
+  assert.equal(recategorized.status, 200, recategorized.body.error);
+  const june = recategorized.body.report.profitability;
+  const ktc = june.expenseSelectionRows.filter(row => row.company === 'KTC' && row.included);
+  assert.deepEqual(Object.fromEntries(ktc.map(row => [row.category, row.cents])), {
+    rent: 1777290, bank_fees: 89392, utilities: 112900,
+  });
+  assert.equal(june.totals.operating_expenses_cents, 1979582);
+  assert.equal(june.totals.nexttrade_expenses_cents, 0);
+
+  const updatedCash = await h.run({ date_from: '2026-07-01', date_to: '2026-07-31' });
+  assert.equal(updatedCash.status, 200, updatedCash.body.error);
+  const july = updatedCash.body.report.cash;
+  assert.equal(july.totals.bank_payments_cents, 4212582);
+  assert.equal(july.totals.ktc_management_expenses_cents, 1979582);
+  assert(july.expenseSelectionRows.some(row => row.category === 'utilities' && row.included && row.cents === 112900));
+  assert(!july.expenseSelectionRows.some(row => row.category === 'accounting_software'));
+
+  h.state.tables.nextrade_bill_category_splits[0].allocations = [];
+  h.state.tables.company_categories[0].makes_ktc_bill = true;
+  const cleared = await h.run();
+  assert.equal(cleared.status, 200, cleared.body.error);
+  assert.equal(cleared.body.report.profitability.totals.operating_expenses_cents, 4212582);
+  assert.equal(cleared.body.report.profitability.expenseSelectionRows.filter(row => row.bill_id === 'rent').length, 1);
 });
 
 test('non-super payroll amounts cannot return through anonymous legacy comparison rows alongside masked canonical sources', async () => {

@@ -372,6 +372,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   const rtmFundingBank = new Map();
   const rtmLinkedBills = new Map();
   const ntBillIds = new Set();
+  const nexttradeSplitsByBill = new Map();
   const comparisons = [];
   const ntCashSources = new Map();
   const ntInvoices = new Map();
@@ -408,6 +409,12 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       if (p.bank_transaction_id && p.bill_id) paymentLinks.set(p.id || JSON.stringify([p.bank_transaction_id, p.bill_id, p.amount]), p);
     });
     list(stats.nexttrade_bill_ids).forEach(id => ntBillIds.add(id));
+    list(stats.ktc_nextrade_expense_splits).forEach(part => {
+      if (!part.bill_id || !part.id) return;
+      if (!nexttradeSplitsByBill.has(part.bill_id)) nexttradeSplitsByBill.set(part.bill_id, new Map());
+      const parts = nexttradeSplitsByBill.get(part.bill_id);
+      parts.set(part.id, part);
+    });
     list(stats.nexttrade_expense_sources).forEach((r, index) => {
       if (r.bill_id) ntBillIds.add(r.bill_id);
       const key = (r.id || r.source_transaction_id || 'unidentified:' + index) + ':' + (r.split_category || '');
@@ -628,6 +635,34 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     expenseLinesByBill.get(line.bill_id).push(line);
   }
   const historicalExpenses = [];
+  const splitKtcBills = new Set();
+  function reconciledNexttradeParts(billId, total) {
+    const parts = [...(nexttradeSplitsByBill.get(billId)?.values() || [])];
+    if (!parts.length || new Set(parts.map(part => part.nextrade_category)).size !== parts.length) return [];
+    const sourceId = parts[0].source_transaction_id;
+    return sourceId && parts.every(part => part.split_category && part.source_transaction_id === sourceId && part.nextrade_category
+      && part.category && Number.isSafeInteger(part.cents) && part.cents > 0
+      && (!profitability.window_floor || day(part.date) >= profitability.window_floor))
+      && sum(parts, 'cents') === total ? parts : [];
+  }
+
+  function ktcExpense(bill, raw, key, coverageOnly = false) {
+    const billId = bill.bill_id || bill.id || key;
+    const parts = raw && bill.record_status === 'active' && currencyOf(bill, 'UNKNOWN') === 'USD'
+      && !bill.disputed && !disputedBills.has(billId) && !bill.release_number && !bill.release && !/^credit/i.test(bill.bill_type || '')
+      && !orderCostBills.has(billId) && !ntConsumed.has(billId) && !ntEstimatedBills.has(billId)
+      ? reconciledNexttradeParts(billId, minor(bill.total_amount)) : [];
+    if (!parts.length) return expense(bill, raw, key, false, coverageOnly);
+
+    splitKtcBills.add(billId);
+    for (const part of parts) {
+      expense({ ...bill, total_amount: part.cents / 100, category: part.category, label: part.label, kind: part.kind,
+        ktc_pnl_excluded: bill.ktc_pnl_excluded || part.ktc_pnl_excluded,
+        split_category: true, nextrade_category: part.nextrade_category, previous_selection_id: 'bill:' + key,
+      }, raw, key + ':nexttrade-split:' + part.nextrade_category, false, coverageOnly);
+    }
+  }
+
   function expense(bill, raw, key, nexttrade = false, coverageOnly = false) {
     const billDate = day(nexttrade ? bill.date : bill.bill_date || (raw ? null : bill.date));
     const date = day(bill.service_date || bill.expense_date) || billDate;
@@ -740,6 +775,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       ...(Object.hasOwn(bill, 'ktc_mapped_category') && !bill.payroll_restricted ? { ktc_mapped_category: bill.ktc_mapped_category } : {}),
       nexttrade_bill_copy: false,
       linked_nexttrade_bill: nexttradeBillCopy,
+      previous_selection_id: bill.previous_selection_id,
       split_category: bill.split_category || null, release: bill.release_number || bill.release || null,
       order_cost_references: [...costReferences, ...(consumed?.references || [])],
       original_expense_cents: originalAmount, nexttrade_product_cost_consumed_cents: consumptionConflict ? null : consumed?.cents || 0,
@@ -751,8 +787,8 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     if (r.included && !raw) warn('bill_review_unavailable', 'The source projection does not expose bill review status.', id, date);
     if (reason && !/option off|Different native currency|Inactive bill|Before proposed|bridge/.test(reason)) warn('expense_unresolved', reason, id, date);
   }
-  seenBills.forEach(({ bill, raw }, key) => expense(bill, raw, key));
-  rtmLinkedBills.forEach((bill, key) => expense(bill, true, key, false, true));
+  seenBills.forEach(({ bill, raw }, key) => ktcExpense(bill, raw, key));
+  rtmLinkedBills.forEach((bill, key) => ktcExpense(bill, true, key, true));
   seenNt.forEach((charge, key) => expense(charge, false, key, true));
   const splitGroups = [];
   const splitByBank = new Map();
@@ -878,7 +914,9 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     r.ktc_covered_cents = 0;
     r.incremental_nexttrade_cents = r.company === 'NextTrade' && r.included ? r.cents : 0;
     if (!['vendor_bill', 'nexttrade_expense'].includes(r.sourceType)) return;
-    const identities = [r.bill_id && 'bill:' + r.bill_id, r.source_transaction_id && 'transaction:' + r.source_transaction_id].filter(Boolean);
+    const identities = splitKtcBills.has(r.bill_id) && r.split_category && r.nextrade_category
+      ? [JSON.stringify(['nexttrade-split', r.bill_id, r.nextrade_category])]
+      : [r.bill_id && 'bill:' + r.bill_id, r.source_transaction_id && 'transaction:' + r.source_transaction_id].filter(Boolean);
     if (!identities.length) return;
     const existing = [...new Set(identities.map(id => groupForIdentity.get(id)).filter(Boolean))];
     const group = existing[0] || { rows: [], identities: new Set(), merged: false };
@@ -1566,7 +1604,8 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const ntReceiptsVerified = !settings.includeNexttradeSales || comparisons.length > 0 && comparisons.every(c => Array.isArray(c.managed_sales_receipts?.rows)) && nt.filter(r => r.sourceType === 'nexttrade_receipt').every(r => r.posting_verified);
       const expenses = cashExpenseRows.filter(r => r.company === 'KTC' && (!month || r.month === month));
     const selectedExpenses = expenses.filter(r => r.included);
-    const excludedExpenses = expenses.filter(r => r.report_excluded && r.source_included && !r.credit_card);
+      const excludedExpenses = expenses.filter(r => (r.report_excluded || r.source_reporting_excluded)
+        && r.source_included && !r.credit_card && r.management_expense_cents !== null);
     const excludedAdjustment = settings.includeKtc ? sum(excludedExpenses, 'management_expense_cents') : 0;
     const knownSelectedExpenses = sum(selectedExpenses, 'management_expense_cents');
     const expenseVerified = verified && selectedExpenses.every(r => r.posting_verified && r.management_expense_cents !== null);
@@ -1592,6 +1631,28 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   }
   const explanations = new Map(splitGroups.filter(g => g.valid).map(g => [g.id, g.rows]));
   wireGroups.filter(g => g.valid).forEach(g => explanations.set(g.id, g.rows));
+  // A fully matched payment can show the bill's categories on its bank date.
+  // Partial payments and payments covering several bills lack that allocation.
+  [...cashRows, ...cardRows].forEach(parent => {
+    if (parent.company !== 'KTC' || !parent.activity_included || !(parent.signed_cents < 0)
+      || parent.transfer_group_id || parent.has_bank_splits || explanations.has(parent.sourceId) || wires.has(parent.sourceId)) return;
+    const payment = paidByBank.get(parent.sourceId);
+    if (!payment?.valid || payment.bills.size !== 1 || payment.cents !== -parent.signed_cents) return;
+    const [billId] = payment.bills.keys();
+    if (parent.currency !== 'USD' || disputedBills.has(billId)
+      || rawBillById.has(billId) && !splitKtcBills.has(billId)) return;
+    const parts = reconciledNexttradeParts(billId, payment.cents);
+    if (!parts.length) return;
+    const rows = parts.map(part => row({ id: parent.id + ':nexttrade-split:' + part.nextrade_category,
+      sourceId: parent.sourceId, sourceType: 'nextrade_bill_payment_split', date: parent.date,
+      currency: parent.currency, category: part.category, label: part.label, cents: part.cents, signed_cents: -part.cents,
+      included: false, status: parent.status, reason: 'Saved NextTrade bill split' },
+    { bill_id: billId, bank_id: parent.sourceId, who: parent.who, split_category: true,
+      source_reporting_excluded: part.ktc_pnl_excluded === true, previous_selection_id: parent.id }));
+    explanations.set(parent.sourceId, rows);
+    splitGroups.push({ id: parent.sourceId, date: parent.date, currency: parent.currency,
+      cents: payment.cents, valid: true, counted: false, rows });
+  });
   const categoryRows = cashRows.flatMap(parent => {
     const explanation = parent.company === 'KTC' && parent.included && explanations.get(parent.sourceId);
     return explanation ? explanation.map(r => ({ ...r, included: true, presentation_only: true })) : [parent];
@@ -1607,7 +1668,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         posting_verified: parent.posting_verified, presentation_only: true } : { ...part, parent_id: parent.id };
       const billId = r.bill_id || (/bill/.test(r.linked_type || '') ? r.linked_id : null);
       const reimbursement = !children ? parent.internal_reimbursement_cents || 0
-        : Math.min(Math.max(0, -r.signed_cents), reimbursements.get(billId) || 0);
+        : r.source_reporting_excluded ? 0 : Math.min(Math.max(0, -r.signed_cents), reimbursements.get(billId) || 0);
       if (children && reimbursement) reimbursements.set(billId, reimbursements.get(billId) - reimbursement);
       return { r, reimbursement };
     });
@@ -1629,17 +1690,18 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         || parent.transfer_group_id || nonExpense({ ...category, category: r.category })
         || /card.*(repay|payment)|credit_card_payment/.test(r.category) || r.sourceType === 'wire_refund_explanation';
       const eligible = parent.activity_included === true && !r.credit_card && r.currency === settings.currency && !nonOperating
-        && !ambiguousReimbursement && r.selection_id_stable !== false && Number.isSafeInteger(r.signed_cents);
+        && !r.source_reporting_excluded && !ambiguousReimbursement && r.selection_id_stable !== false && Number.isSafeInteger(r.signed_cents);
       Object.assign(r, { source_included: parent.included, source_reason: r.reason, expense_refund: refund,
         internal_reimbursement_cents: reimbursement,
         management_expense_cents: r.credit_card || nonOperating ? 0 : ambiguousReimbursement || r.signed_cents === null ? null : -r.signed_cents - disputedPaid - reimbursement,
         selection_reason: r.credit_card ? 'Card activity only; no bank withdrawal. Expense choices apply in profitability.'
           : ambiguousReimbursement ? 'Reimbursement cannot be assigned to these expense explanations; selection is unavailable' : null,
       }, reportSelectionMetadata(r, 'cash', reportSelections, eligible, true));
-      r.included = parent.included === true && !nonOperating && settings.includeKtc && !r.report_excluded;
+      r.included = parent.included === true && !nonOperating && settings.includeKtc && !r.report_excluded && !r.source_reporting_excluded;
       if (r.report_excluded) r.reason = ['Excluded from internal report by saved ' + r.selection_choice + ' choice', r.source_reason].filter(Boolean).join('; ');
       else if (disputed || disputedPaid) r.reason = 'Posted cash payment includes a disputed bill portion excluded from selected expenses';
       else if (r.selection_reason) r.reason = r.selection_reason;
+      else if (r.source_reporting_excluded) r.reason = 'Excluded from KTC P&L by saved NextTrade split';
       else if (!settings.includeKtc) r.reason = 'KTC management option off';
       cashExpenseRows.push(r);
     });

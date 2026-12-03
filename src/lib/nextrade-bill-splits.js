@@ -12,9 +12,13 @@ export function billSplitCents(value) {
 }
 
 export function activeSplit(line, split, linkedBillId) {
-  if (!split || split.bill_id !== linkedBillId || !Array.isArray(split.allocations)) return [];
-  return split.allocations.reduce((sum, part) => sum + part.cents, 0) === Math.round(Number(line.amount_abs) * 100)
-    ? split.allocations : [];
+  if (!linkedBillId || split?.bill_id !== linkedBillId || !Array.isArray(split.allocations)) return [];
+  const parts = split.allocations;
+  if (!parts.every(part => typeof part?.category === 'string' && part.category
+    && Number.isSafeInteger(part.cents) && part.cents > 0
+    && (part.include_ktc == null || typeof part.include_ktc === 'boolean'))
+    || new Set(parts.map(part => part.category)).size !== parts.length) return [];
+  return parts.reduce((sum, part) => sum + part.cents, 0) === Math.round(Number(line.amount_abs) * 100) ? parts : [];
 }
 
 export function expandNextradeSplit(line) {

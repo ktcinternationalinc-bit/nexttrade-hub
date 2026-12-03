@@ -7,10 +7,14 @@ import { activeSplit, expandNextradeSplit, NEXTRADE_BILL_SPLITS } from './nextra
 export const NEXTRADE_KTC_PNL_FROM = '2026-06-01';
 export const NEXTRADE_KTC_PNL_EXCLUSIONS = 'nextrade_ktc_pnl_exclusions';
 
-export function isNextradeKtcExpense(line, category) {
-  return isExpenseKind(category?.kind) && wantsBill(line, category) && !!line.date && line.date >= NEXTRADE_KTC_PNL_FROM
+function isReportablePayment(line) {
+  return line.direction === 'out' && !!line.date && line.date >= NEXTRADE_KTC_PNL_FROM
     && !line.transfer_group_id && line.pending !== true && line.review_status !== 'duplicate'
     && String(line.iso_currency || 'USD').toUpperCase() === 'USD' && Math.round(Number(line.amount_abs) * 100) > 0;
+}
+
+export function isNextradeKtcExpense(line, category) {
+  return isExpenseKind(category?.kind) && wantsBill(line, category) && isReportablePayment(line);
 }
 
 const fallbackCategories = new Map([
@@ -54,16 +58,18 @@ export async function loadNextradeExpenses(db, fetchAll, privateAccounts, restri
   const ktcCategories = new Map(classification.map(category => [category.key, category]));
   const excluded = new Set(exclusions.map(row => row.transaction_id));
   return dropPrivate(transactions, privateAccounts).flatMap(transaction => {
-    const category = categoryByKey.get(transaction.company_category);
-    if (!isNextradeKtcExpense(transaction, category)) return [];
     const billId = billBySource.get(transaction.id);
     const split = splitsBySource.get(transaction.id);
-    const splitContainsPayroll = split?.bill_id === billId && split?.allocations.some(part => categoryByKey.get(part.category)?.is_payroll);
+    const parts = activeSplit(transaction, split, billId);
+    const category = categoryByKey.get(transaction.company_category);
+    // A saved split belongs to an existing bill. Its categories govern the
+    // expense even after the parent category's bill-creation rule changes.
+    if (!(parts.length ? isReportablePayment(transaction) : isNextradeKtcExpense(transaction, category))) return [];
+    const splitContainsPayroll = billId && split?.bill_id === billId && split.allocations?.some(part => categoryByKey.get(part?.category)?.is_payroll);
     if (restrictedPayrollSplits && (restrictedPayrollSplits.has(transaction.id) || splitContainsPayroll)) {
       return [{ id: transaction.id, date: transaction.date, cents: null, category: 'payroll', label: 'Payroll', kind: 'expense',
         source_transaction_id: transaction.id, payroll: true, credit_card: transaction.account_subtype === 'credit card' }];
     }
-    const parts = activeSplit(transaction, split, billId);
     return expandNextradeSplit({ ...transaction, category_split: parts }).map(part => {
       const sourceCategory = categoryByKey.get(part.company_category) || { key: part.company_category, label: part.company_category, kind: 'expense' };
       const expenseCategory = nextradeExpenseCategory(sourceCategory, ktcByKey, ktcCategories);
