@@ -56,8 +56,8 @@ console.log('RO — validate first, then wire; delete a wire in progress');
 (async function () {
   // ── 1. "only validated bills should be displayed for the bills that can be wired"
   var ob = await call(route, 'u1', { action: 'open_bills', payee_kind: 'service_provider', payee_name: 'RTM Capital' });
-  check('1a: the wire picker lists ONLY validated bills; the unvalidated one is counted apart ("waiting for validation")',
-    ob.ok && ob.bills.map(function (b) { return b.id; }).sort().join() === [B2, B3].sort().join() && ob.not_validated.length === 1 && ob.not_validated[0].id === B1, ob);
+  check('1a: all open bills stay visible; the unvalidated bill is identified and not payable',
+    ob.ok && ob.bills.map(function (b) { return b.id; }).sort().join() === [B1, B2, B3].sort().join() && ob.not_validated.length === 1 && ob.not_validated[0].id === B1 && !W.wireReady(ob.bills.find(function (b) { return b.id === B1; })), ob);
   var sv0 = await call(route, 'u1', { action: 'save_draft', payee_kind: 'service_provider', payee_name: 'RTM Capital', lines: [{ bill_id: B1, amount: 1000 }, { bill_id: B2, amount: 500 }] });
   check('1b: the server refuses to put a bill that is not validated on a wire (even if sent by hand)', !sv0.ok && /not validated yet/.test(sv0.error) && db.t.wire_packages.length === 0, sv0);
   // ── 2. validate — inbound / outbound is part of it
@@ -92,8 +92,8 @@ console.log('RO — validate first, then wire; delete a wire in progress');
   check('3c: the server refuses the override, and nobody can sign while it is not validated', !ov.ok && !s1.ok, { ov: ov, s1: s1 });
   var ob3 = await call(route, 'u1', { action: 'open_bills', payee_kind: 'service_provider', payee_name: 'RTM Capital', package_id: sv.id });
   var keep = await call(route, 'u1', { action: 'save_draft', id: sv.id, payee_kind: 'service_provider', payee_name: 'RTM Capital', lines: [{ bill_id: B1, amount: 1000 }, { bill_id: B2, amount: 500 }] });
-  check('3d: changing that wire still shows the bill already on it (so it can be unticked) and saving it is allowed — the check keeps blocking',
-    ob3.bills.some(function (b) { return b.id === B1; }) && keep.ok && keep.audit && keep.audit.pass === false, { ob3: ob3.bills && ob3.bills.length, keep: keep });
+  check('3d: changing a wire keeps the reopened bill visible but refuses saving that unvalidated allocation',
+    ob3.bills.some(function (b) { return b.id === B1; }) && !keep.ok && /not validated/.test(keep.error), { ob3: ob3.bills && ob3.bills.length, keep: keep });
   await call(bills, 'u1', { action: 'validate_bill', id: B1, checks: CK, notes: 'right receipt found, load 7781 matches' });
   await call(route, 'u1', { action: 'run_check', id: sv.id });
   await call(route, 'u1', { action: 'signoff', id: sv.id, note: 'second check of the totals' });
@@ -117,11 +117,11 @@ console.log('RO — validate first, then wire; delete a wire in progress');
 
   // ── 5. on screen
   var U = R('src/components/WirePackagesPanel.jsx'); var BT = R('src/components/BillsTab.jsx');
-  check('5a: the progress bar starts with "Bills validated"; the picker says only VALIDATED bills are listed and offers the waiting ones apart',
-    U.indexOf("[['Bills validated', allValid], ['Prepared', true]") > 0 && U.indexOf('Only VALIDATED bills are listed here') > 0 && U.indexOf("' open bill(s) waiting for validation'") > 0);
-  check('5b: a waiting bill can be validated right there (Inbound / Outbound + 3 checks + HOW, same endpoint) and then joins the list; a kept unvalidated bill cannot be ticked',
-    U.indexOf('(notValid && !on)') > 0 && U.indexOf('function ValidateInline(p)') > 0 && U.indexOf("action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir") > 0 &&
-    U.indexOf("'mark it Inbound or Outbound'") > 0 && U.indexOf("bills: (e.bills || []).concat([nb])") > 0);
+  check('5a: progress starts with validation; unvalidated bills are visible in the main list, not hidden behind a toggle',
+    U.indexOf("[['Bills validated', allValid], ['Prepared', true]") > 0 && U.indexOf('Only validated bills are payable.') > 0 && U.indexOf('ed.showWaiting') < 0);
+  check('5b: inline validation uses the real endpoint and refreshes server state; existing picks cannot bypass validation',
+    U.indexOf('|| notValid;') > 0 && U.indexOf('function ValidateInline(p)') > 0 && U.indexOf("action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir") > 0 &&
+    U.indexOf("'mark it Inbound or Outbound'") > 0 && U.indexOf('loadBills(ed.kind, ed.payee, ed.id)') > 0 && U.indexOf('>Unvalidated</div>') > 0);
   check('5c: a bill on a draft wire can be validated from the wire too, then the wire re-checks itself', U.indexOf("onDone={function () { toast.success('✓ Validated.'); recheck(); }}") > 0);
   check('5d: in 💸 Bills, validating asks Inbound / Outbound first; "Mark validated" says what is still missing and a refusal shows in red (no silent fail)',
     BT.indexOf('This bill is for:') > 0 && BT.indexOf("shipment_direction: validating.dir") > 0 && BT.indexOf("'mark what it is for: Inbound, Outbound or Operational'") > 0 /* v55.83-ZY */ &&

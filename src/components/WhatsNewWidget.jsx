@@ -33,6 +33,18 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABN',
+    date: '2026-12-03',
+    title: 'See what RTM funding covers without counting the same cost twice',
+    items: [
+      { text: 'Profitability now separates RTM funding, linked bills, costs already counted in orders, and the remaining Professional Fees. A bill awaiting validation stays clearly marked.' },
+      { text: 'A bill cost shared by transfers in different months is counted only once. Part-paid bills and money still unassigned remain visible.' },
+      { text: 'Identified supplier-goods funding outside sold costs is shown separately, not counted as Professional Fees. Stock quantities that still need reconciliation are marked for review.' },
+      { text: 'Only validated bills can go on a new payable wire, including NextTrade bills. Unvalidated bills stay visible but cannot be selected, signed or sent.' },
+      { text: 'Open the RTM breakdown to see each bill, its related order costs, and the invoice links. Changes elsewhere no longer reload and collapse this report; use Refresh report when ready.' },
+    ],
+  },
+  {
     version: 'v55.83-ABM',
     date: '2026-12-03',
     title: 'Duplicate bank links: see what each one holds, move the kept lines, remove the duplicate',

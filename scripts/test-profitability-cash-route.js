@@ -842,19 +842,22 @@ test('RTM history: separate funding months share one supplier coverage budget be
     bill.validation_status = status;
     states[status] = [];
     for (const [from, to] of [['2026-06-01', '2026-06-30'], ['2026-07-01', '2026-07-31'], ['2026-06-01', '2026-07-31']]) {
-      states[status].push(rtmHistoryMoney(await rtmHistoryReport(h, from, to)));
+      const report = await rtmHistoryReport(h, from, to);
+      states[status].push(rtmHistoryMoney(report));
+      assert.equal(report.cash.wireGroups.reduce((total, wire) => total + wire.inventory_funding_cents, 0),
+        to === '2026-06-30' ? 0 : 20000, 'The remaining 200 lb are stock funding, not a fee or sold cost');
     }
   }
   assert.deepEqual(states.pending, states.validated, 'Validation cannot expand the represented $800 cost');
   for (const [status, [june, july, combined]] of Object.entries(states)) {
     assert.equal(june.overlap + july.overlap, combined.overlap, status + ': separate months must not reuse cost coverage');
-    assert.equal(june.expenses + july.expenses, combined.expenses, status + ': separate months must retain the $200 residual');
+    assert.equal(june.expenses + july.expenses, combined.expenses, status + ': stock funding must not become a monthly expense');
     assert.equal(june.fees + july.fees, combined.fees);
     assert.equal(june.cash + july.cash, combined.cash);
     assert.deepEqual([june, july, combined], [
       { overlap: 50000, fees: 0, expenses: 0, cash: 50000 },
-      { overlap: 30000, fees: 20000, expenses: 20000, cash: 50000 },
-      { overlap: 80000, fees: 20000, expenses: 20000, cash: 100000 },
+      { overlap: 30000, fees: 0, expenses: 0, cash: 50000 },
+      { overlap: 80000, fees: 0, expenses: 0, cash: 100000 },
     ]);
   }
 });
@@ -908,7 +911,9 @@ for (const scope of ['authorized', 'private', 'history']) {
       bill.validation_status = status;
       const report = await rtmHistoryReport(h, '2026-08-01', '2026-08-31');
       assert.deepEqual(rtmHistoryMoney(report), { overlap: scope === 'authorized' ? 30000 : 50000,
-        fees: scope === 'authorized' ? 20000 : 0, expenses: scope === 'authorized' ? 20000 : 0, cash: 50000 });
+        fees: 0, expenses: 0, cash: 50000 });
+      assert.equal(report.cash.wireGroups[0].inventory_funding_cents, scope === 'authorized' ? 20000 : 0,
+        'Only the authorized prior payment consumes the sold-cost budget; remaining evidenced stock is not a fee');
       assert.deepEqual(report.cash.wireGroups.map(wire => wire.id), ['b-visible-august-wire']);
       const output = JSON.stringify(report);
       for (const hidden of [priorId, 'payment-' + priorId, scope + '-prior-only-payment', 'private-bank', 'PRIVATE ACCOUNT']) {

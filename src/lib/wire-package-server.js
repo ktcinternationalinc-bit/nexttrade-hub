@@ -2,7 +2,7 @@
 // audit needs about a set of bills: the bills, EVERY payment ever made on them,
 // other bills sharing a release / reference number, releases known from the
 // orders and invoices, and which bills already sit on another open package.
-import { normRef, packageLabel } from './wire-audit';
+import { normRef, packageLabel, wireReady } from './wire-audit';
 import { sameIdentityFor } from './bill-identity-server'; // v55.83-WZ
 
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
@@ -17,6 +17,22 @@ export async function inChunks(db, table, cols, col, ids) {
     if (r.data) { out = out.concat(r.data); }
   }
   return out;
+}
+
+// Re-read immediately before a new allocation/signature/send. Never trust the
+// picker, a stored passing audit, or a package loaded earlier in an auto-close run.
+export async function checkWireBillValidation(db, lines) {
+  var ids = Array.from(new Set((lines || []).map(function (l) { return l.bill_id; })));
+  if (!ids.length) { return { ok: false, status: 409, error: 'A wire must contain validated bills.' }; }
+  var bills;
+  try { bills = await inChunks(db, 'vendor_bills', 'id, vendor_name, bill_number, validation_status', 'id', ids); }
+  catch (e) { return { ok: false, status: 503, error: 'Could not verify bill validation. Nothing was authorized. ' + e.message }; }
+  var by = {}; bills.forEach(function (b) { by[b.id] = b; });
+  var blocked = ids.filter(function (id) { return !wireReady(by[id]); });
+  if (blocked.length) {
+    return { ok: false, status: 409, error: 'Unvalidated: ' + blocked.map(function (id) { var b = by[id]; return b ? (b.vendor_name || 'Bill') + ' ' + (b.bill_number || id) : 'missing bill ' + id; }).join(', ') + '. Only validated bills can be allocated, approved or sent on a wire.' };
+  }
+  return { ok: true };
 }
 
 // pkgLines = [{ id, bill_id, amount, ... }] of ONE package

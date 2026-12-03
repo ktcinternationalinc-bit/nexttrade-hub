@@ -2,7 +2,7 @@
 // from the wire-packages route so the bank sync can ask the SAME question the Wires screen asks: is this wire approved and ready?
 import { auditPackage, packageFingerprint, packageStatus, applyOverrides } from './wire-audit';
 import { packageContext } from './wire-package-server';
-import { markNextradeBills } from './nextrade-bill-links-server'; // v55.83-XX — Nextrade bills: no validation step on a NextTrade wire
+import { markNextradeBills } from './nextrade-bill-links-server';
 
 export async function loadPackage(db, id) {
   var pr = await db.from('wire_packages').select('*').eq('id', id).maybeSingle();
@@ -12,9 +12,8 @@ export async function loadPackage(db, id) {
   if (lr.error) { return { error: lr.error }; }
   var ctx = await packageContext(db, id, lr.data || []);
   var pkg = pr.data;
-  // v55.83-XX — which bills are Nextrade bills (looked up here, never from the screen). On a wire to NextTrade such a bill needs no
-  // validation step; on any other wire it blocks (NEXTRADE_BILL_ONLY). A failed lookup marks nothing: on a NextTrade wire the bill stays
-  // NOT exempt; on another wire the check blocks until the lookup works (NEXTRADE_CHECK_FAILED).
+  // Server-owned NextTrade identity preserves historical fingerprints and payee
+  // restrictions. It never exempts an unsent wire from bill validation.
   var nbP = await markNextradeBills(db, ctx.billBy || {});
   var input = { pkg: pkg, lines: ctx.lines, sameRelease: ctx.sameRelease, sameNumber: ctx.sameNumber, sameIdentity: ctx.sameIdentity, sameOther: ctx.sameOther, knownReleases: ctx.knownReleases, otherOpen: ctx.otherOpen, nextradeCheckFailed: !nbP.ok };
   var hash = packageFingerprint(pkg, ctx.lines);

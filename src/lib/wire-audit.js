@@ -28,8 +28,9 @@ function sameDay(a, b) { if (!a || !b) { return null; } return String(a).substri
 // else, and for every other bill, validation is unchanged. A failed lookup marks nothing, so the bill is NOT exempt (fail closed).
 export var NEXTRADE_BILL_NOTE = 'Nextrade bill - no validation needed';
 export function validationExempt(b) { return !!b && b.nextrade_bill === true; }
-// may this bill go on a wire now? validated, or a Nextrade bill (the server marks it only on a wire to NextTrade)
-export function wireReady(b) { return !!b && (b.validation_status === 'validated' || validationExempt(b)); }
+// New payments require validation, including NextTrade bills. Keep the legacy
+// exemption marker above only for historical fingerprints and payee restrictions.
+export function wireReady(b) { return !!b && b.validation_status === 'validated'; }
 
 // One fingerprint of exactly what was checked and signed: every payment, its
 // bill, amount, release and reference. Any change → a different fingerprint →
@@ -313,7 +314,9 @@ export function auditPackage(input) {
   var pkg = (input && input.pkg) || {};
   var lines = (input && input.lines) || [];
   var tot = packageTotals(pkg, lines);
-  var base = auditWire(Object.assign({}, input, { wire: { id: pkg.id, amount: tot.bills, direction: 'out' }, releaseOptional: pkg.payee_kind === 'affiliate', directionRules: true, companyBills: pkg.payee_kind === 'affiliate' })); // XX: Nextrade bills only on a NextTrade wire
+  // Preserve historical audits; an unsent package never inherits the old NextTrade exemption.
+  var historical = ['sent', 'attached', 'reversed', 'cancelled'].indexOf(pkg.status) >= 0;
+  var base = auditWire(Object.assign({}, input, { wire: { id: pkg.id, amount: tot.bills, direction: 'out' }, releaseOptional: pkg.payee_kind === 'affiliate', directionRules: true, companyBills: historical && pkg.payee_kind === 'affiliate' }));
   var checks = base.checks.filter(function (c) { return c.code !== 'ALL_CLEAR'; });
   var curBill = null;
   function add(level, code, text) { checks.push({ level: level, code: code, text: text, bill_id: curBill }); }

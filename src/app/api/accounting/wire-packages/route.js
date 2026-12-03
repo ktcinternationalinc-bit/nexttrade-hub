@@ -25,7 +25,7 @@ import { audit } from '../../../../lib/audit-server';
 import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server';
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { auditPackage, packageFingerprint, packageStatus, packageTotals, packageLabel, normRef, samePayee, applyOverrides, checkKey, OVERRIDABLE, NOT_OVERRIDABLE_WHY, WIRE_FINGERPRINT_BILL_FIELDS, wireReady } from '../../../../lib/wire-audit';
-import { packageContext, inChunks, loadPayParties, aiReviewPackage } from '../../../../lib/wire-package-server';
+import { packageContext, inChunks, loadPayParties, aiReviewPackage, checkWireBillValidation } from '../../../../lib/wire-package-server';
 import { loadPackage } from '../../../../lib/wire-package-load'; // v55.83-ABK — moved to a lib, unchanged (the bank sync uses it too)
 import { autoCloseVendorWires, vendorWireCandidates, sendVendorWireFromBank, isVendorBankWire, sentFromBankFeed, whyNotAuto } from '../../../../lib/wire-vendor-auto-close'; // v55.83-ABK — a vendor wire is closed from the bank feed
 import { attachWire, autoMatchSentWires, wireCandidates, AUTO_FEE_MAX, fileAsProfessionalFees } from '../../../../lib/wire-auto-match'; // v55.83-RZ
@@ -181,8 +181,7 @@ export async function POST(req) {
       openLines.forEach(function (l) { if (l.is_open && l.package_id !== body.package_id) { (onPkg[l.bill_id] = onPkg[l.bill_id] || []).push({ pkg: l.package_id, amount: r2(l.amount) }); resv[l.bill_id] = r2((resv[l.bill_id] || 0) + (Number(l.amount) || 0)); if (pkIds.indexOf(l.package_id) < 0) { pkIds.push(l.package_id); } } });
       var pks = pkIds.length ? await inChunks(db, 'wire_packages', 'id, seq, status', 'id', pkIds) : [];
       var pkLab = {}; pks.forEach(function (p) { pkLab[p.id] = packageLabel(p); });
-      // v55.83-XX (Max, 23 Nov: "no need to validate these bills / will be available for only Nextrade payments wires") — on a wire to
-      // NextTrade a Nextrade bill is offered without validation. Looked up here; a failed lookup = NOT exempt (fail closed, said below).
+      // NextTrade ownership still restricts the payee, but never exempts a new payment from validation.
       // On a wire to RTM or a vendor, Nextrade bills are not offered at all (saving one is refused anyway).
       var nbO = await nextradeBillIds(db, ids);
       if (!nbO.ok && kindO !== 'affiliate') { return fail('Could not check which bills are Nextrade bills. Try again in a moment.', 503); }
@@ -195,14 +194,12 @@ export async function POST(req) {
           other_reference: b.other_reference || null, shipment_direction: b.shipment_direction || null, bill_type: b.bill_type || null,
           nextrade_bill: kindO === 'affiliate' && nbO.ok && nbO.ids[String(b.id)] === true ? true : undefined };
       }).filter(function (b) { return b.open > 0.005 && !(kindO !== 'affiliate' && nbO.ok && nbO.ids[String(b.id)] === true); }).sort(function (a, b) { return (a.needs_mark - b.needs_mark) || String(a.due_date || a.bill_date || '').localeCompare(String(b.due_date || b.bill_date || '')); });
-      // v55.83-RO (Max 20:54) — only VALIDATED bills are offered for a wire (plus any already on the wire being changed);
-      // the open bills still waiting for validation are counted apart so nobody wonders where they went
+      // Unvalidated open bills remain visible; the picker disables them. This is
+      // display data only: save/sign/send independently re-read validation.
       // v55.83-RZ — recording a PAST wire: those bills were paid before validation existed — every open bill is offered
       if (body.past === true && g1 && g1.ctx && g1.ctx.isSuperAdmin) { return NextResponse.json({ ok: true, bills: rowsO, not_validated: [] }); }
-      var keepO = {}; openLines.forEach(function (l) { if (l.is_open && body.package_id && l.package_id === body.package_id) { keepO[l.bill_id] = true; } });
-      var okO = rowsO.filter(function (b) { return wireReady(b) || keepO[b.id]; });
-      var waitO = rowsO.filter(function (b) { return !wireReady(b) && !keepO[b.id] && !b.on_package; });
-      return NextResponse.json({ ok: true, bills: okO, not_validated: waitO, nextrade_check_error: nbO.ok ? undefined : 'Could not check which bills are Nextrade bills (' + (nbO.error || 'read failed') + ') — ' + (kindO === 'affiliate' ? 'they are treated as ordinary bills (validate first) until the check works again.' : 'saving this wire is refused until the check works again.') });
+      var waitO = rowsO.filter(function (b) { return !wireReady(b); });
+      return NextResponse.json({ ok: true, bills: rowsO, not_validated: waitO, nextrade_check_error: nbO.ok ? undefined : 'Could not check which bills are Nextrade bills (' + (nbO.error || 'read failed') + ') — ' + (kindO === 'affiliate' ? 'validation is still required for every bill.' : 'saving this wire is refused until the check works again.') });
     }
 
     // ── list every package
@@ -285,10 +282,6 @@ export async function POST(req) {
       }
       if (!clean.length) { return fail('Tick at least one bill — a wire is prepared from the bills it pays.'); }
       var bS = await inChunks(db, 'vendor_bills', 'id, vendor_name, bill_number, total_amount, record_status, paid_via, validation_status', 'id', clean.map(function (c) { return c.bill_id; }));
-      // v55.83-RO (Max 20:54: "only validated bills should be displayed for the bills that can be wired") — a bill is
-      // ADDED to a wire only once validated; a bill already on this draft whose validation was reopened stays (the check blocks it)
-      var alreadyOn = {};
-      if (body.id) { var aoR = await db.from('wire_package_lines').select('bill_id, is_open').eq('package_id', body.id); ((aoR && aoR.data) || []).forEach(function (l) { if (l.is_open) { alreadyOn[l.bill_id] = true; } }); }
       var pS = await inChunks(db, 'vendor_bill_payments', 'bill_id, amount, voided', 'bill_id', clean.map(function (c) { return c.bill_id; }));
       var credS = await loadBillCredits(db, clean.map(function (c) { return c.bill_id; })); if (credS.error) { return fail(credS.error + ' Nothing was saved.', 503); } // v55.83-YD
       var bSBy = {}; bS.forEach(function (b) { bSBy[b.id] = b; });
@@ -303,8 +296,8 @@ export async function POST(req) {
       // v55.83-RJ (review gap 8) — a bill without a "paid through" that is ticked for an RTM / NextTrade wire is only
       // MARKED when the wire is SENT; until then it stays in what-we-owe like any unpaid bill
       var willMark = {};
-      // v55.83-XX — on a wire to NextTrade a Nextrade bill needs no validation step. Server lookup only; a failed lookup = NOT exempt.
-      // On any other wire a Nextrade bill is refused (paid only through NextTrade); there a failed lookup refuses the save (fails closed).
+      // NextTrade bills still cannot be paid through another payee. This lookup
+      // does not establish validation; that comes only from vendor_bills.
       var nbS = await nextradeBillIds(db, clean.map(function (c) { return c.bill_id; }));
       if (kindS !== 'affiliate') {
         if (!nbS.ok) { return fail('Could not check whether these bills are Nextrade bills (' + (nbS.error || 'read failed') + ') — nothing was saved. Try again in a moment.', 503); }
@@ -316,8 +309,7 @@ export async function POST(req) {
         if (!bb) { return fail('A bill on this wire was not found.', 404); }
         var whoB = (bb.vendor_name || 'A bill') + ' ' + (bb.bill_number || '');
         if (bb.record_status !== 'active') { return fail(whoB + ' is void — untick it.', 409); }
-        var exemptB = nbS.ok && nbS.ids[String(bb.id)] === true;
-        if (bb.validation_status !== 'validated' && !alreadyOn[bb.id] && !exemptB) { return fail(whoB + ' is not validated yet — only validated bills can go on a wire. Validate it first (type of bill, inbound / outbound, 3 checks, how you verified it).' + (nbS.ok ? '' : ' (Could not check whether it is a Nextrade bill: ' + (nbS.error || 'read failed') + '.)'), 409); }
+        if (!wireReady(bb)) { return fail(whoB + ' is not validated yet — only validated bills can go on a wire. Validate it first (type of bill, inbound / outbound, 3 checks, how you verified it).', 409); }
         if (kindS !== 'vendor') {
           if (!bb.paid_via) { willMark[bb.id] = true; }
           else if (!samePayee(bb.paid_via, payeeS)) { return fail(whoB + ' is paid through ' + bb.paid_via + ' — it goes on THAT company\'s wire. Untick it.', 409); }
@@ -375,6 +367,8 @@ export async function POST(req) {
       if (planS !== undefined) { headS.planned_send_date = planS; }
       const openedPreWire = body.work_feed?.task === 'wire_fix' && body.work_feed.record === pkgId
         ? await loadPackage(db, pkgId) : null;
+      var validationS = await checkWireBillValidation(db, clean);
+      if (!validationS.ok) { return fail(validationS.error, validationS.status); }
       if (pkgId) {
         // v55.83-RJ (review gap 7) — change a draft WITHOUT ever leaving it empty: add new bills first, then update kept
         // ones, then remove unticked ones; a failure part-way leaves the old wire intact (signatures void via fingerprint)
@@ -840,6 +834,7 @@ export async function POST(req) {
       if (!gS) { return fail('Signing off needs "Wires: Sign Off" — Settings → 🏦 Banking & Accounting Access.', 403); }
       if (pkg.status !== 'draft') { return fail('This wire is already ' + pkg.status + '.', 409); }
       var noteS = String(body.note || '').trim().substring(0, 1000);
+      if (!P.live || P.live.pass !== true) { return fail('This wire no longer passes its checks — fix the current bills and re-run the audit before signing.', 409); }
       if (!pkg.checked_at || pkg.check_hash !== P.hash) { return fail('Run the 🤖 audit first — the bills, amounts or fee changed since it ran (or it never ran).', 409); }
       if (pkg.check_pass !== true) { return fail('The audit found blocking problems — fix them and re-run the audit before anyone can sign.', 409); }
       if (pkg.ai_ok !== true && noteS.length < 10) { return fail(pkg.ai_ok === false ? 'The AI review raised concerns — write what you verified about them (at least 10 characters) to sign.' : 'The AI review did not run — write what you verified (at least 10 characters) to sign.'); }
@@ -857,6 +852,8 @@ export async function POST(req) {
         updS = { signoff2_by: userId, signoff2_at: nowIso(), signoff2_note: noteS || null, signoff2_hash: P.hash };
       }
       updS.updated_at = nowIso();
+      var validationSign = await checkWireBillValidation(db, P.rawLines);
+      if (!validationSign.ok) { return fail(validationSign.error, validationSign.status); }
       var su = await db.from('wire_packages').update(updS).eq('id', pkg.id).eq('status', 'draft').eq('updated_at', pkg.updated_at).select('id');
       if (su.error) { return fail(su.error.message + (/two_different/.test(su.error.message) ? ' — the same person cannot sign twice.' : ''), 400); }
       if (!su.data || !su.data.length) { return fail('Someone signed or changed this wire at the same moment — reload it and check again.', 409); }
@@ -874,6 +871,8 @@ export async function POST(req) {
       if (!isDate(body.sent_date)) { return fail('The date the wire was sent is required.'); }
       // v55.83-SP — a planned date never sends anything; "sent" means it already happened
       if (String(body.sent_date) > businessToday()) { return fail('That date is in the future. Put a future date in the wire date; mark it sent on the day it goes.'); }
+      var validationSend = await checkWireBillValidation(db, P.rawLines);
+      if (!validationSend.ok) { return fail(validationSend.error, validationSend.status); }
       // v55.83-SP — a REQUEST drawn from a transfer: no bank confirmation (no wire leaves our bank). One database step records
       // each bill's payment against the transfer (dated the day that money left) and marks the request attached — or nothing.
       if (pkg.funding_txn_id) {

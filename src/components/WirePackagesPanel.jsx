@@ -12,6 +12,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { fillToAmount, fillVendors } from '../lib/wire-fill'; // v55.83-SC — build a wire for an amount
 import { requestFit } from '../lib/wire-funding';
 import { wireBillsToShow, groupByVendor, groupTotals, tickGroup } from '../lib/wire-bill-tree'; // v55.83-VK — the company's bills as a tree
+import { validatedPicks } from '../lib/wire-bill-tree';
 import { requestCopyModel, requestCopyHtml } from '../lib/wire-request-print'; // v55.83-SQ — the two printable copies of a request // v55.83-SP — a request drawn from a transfer never goes over it
 import { supabase } from '../lib/supabase';
 import { todayET, fmtET } from '../lib/et-time';
@@ -452,7 +453,7 @@ export default function WirePackagesPanel(props) {
       var current = true;
       setEd(function (e) {
         if (!e || e.kind !== kind || String(e.payee || '') !== String(payee || '')) { current = false; return e; } // review gap 10
-        var nx = Object.assign({}, e, { bills: (j && j.ok) ? j.bills : [], waiting: (j && j.ok) ? (j.not_validated || []) : [], nextradeErr: (j && j.ok && j.nextrade_check_error) || '' });
+        var nx = Object.assign({}, e, { bills: (j && j.ok) ? j.bills : [], picks: (j && j.ok) ? validatedPicks(e.picks, j.bills) : e.picks, nextradeErr: (j && j.ok && j.nextrade_check_error) || '' });
         // v55.83-XX — opened from 🟦 Nextrade bills → Pay ▸: tick that one bill for what is still owed (never the transfer); else say why
         if (e.presetBill && j && j.ok) { var pp = presetPick(nx.picks, nx.bills, e.presetBill); nx.picks = pp.picks; nx.presetBill = null; nx.presetMsg = pp.ticked ? { bad: false, text: (pp.bill.vendor_name || 'The bill') + ' ' + (pp.bill.bill_number || '') + ' is ticked for $' + fmt(pp.bill.open) + '. Pick the KTC transfer to NextTrade it is paid from (below), or leave it as an ordinary wire, then Save & check.' } : { bad: true, text: pp.why } }
         return nx;
@@ -489,6 +490,7 @@ export default function WirePackagesPanel(props) {
     setEd(Object.assign({}, ed, { picks: f.picks, fillMsg: { bad: f.short > 0.005, text: text } }));
   }
   function togglePick(b) {
+    if (!wireReady(b)) { return; }
     var pk = Object.assign({}, ed.picks);
     if (pk[b.id] != null) { delete pk[b.id]; } else { pk[b.id] = String(b.open); }
     setEd(Object.assign({}, ed, { picks: pk }));
@@ -521,6 +523,8 @@ export default function WirePackagesPanel(props) {
     }).finally(function () { setBusy(false); });
   }
   function saveWire() {
+    var billBy = {}; (ed.bills || []).forEach(function (b) { billBy[b.id] = b; });
+    if (Object.keys(ed.picks).some(function (id) { return !wireReady(billBy[id]); })) { toast.error('Unvalidated or unavailable bills cannot be paid. Refresh the bills before saving.'); return; }
     var lines = []; var bad = null;
     Object.keys(ed.picks).forEach(function (k) {
       var typed = String(ed.picks[k] == null ? '' : ed.picks[k]).trim();
@@ -707,20 +711,21 @@ export default function WirePackagesPanel(props) {
     var mineT = groupTotals(mineB, ed.picks); var mineGroups = groupByVendor(mineB, ed.picks);
     var renderRow = function (b) {
       var on = ed.picks[b.id] != null;
-      var notValid = !wireReady(b); // v55.83-RO — validate first, then wire; v55.83-XX — a Nextrade bill on a NextTrade wire needs no validation
-      var off = (ed.kind === 'vendor' && pickedVendor && b.vendor_name !== pickedVendor && !on) || (notValid && !on);
-      return <tr key={b.id} onClick={function () { if (!off) { togglePick(b); } }} style={{ borderTop: '1px solid #e2e8f0', background: on ? '#ecfdf5' : '#ffffff', cursor: off ? 'not-allowed' : 'pointer', opacity: off ? 0.45 : 1 }}>
-        <td className="px-2 py-2" style={{ width: 28 }}><input type="checkbox" readOnly checked={on} disabled={off} style={{ width: 18, height: 18 }} /></td>
+      var notValid = !wireReady(b);
+      var off = (ed.kind === 'vendor' && pickedVendor && b.vendor_name !== pickedVendor && !on) || notValid;
+      return <tr key={b.id} onClick={function () { if (!off) { togglePick(b); } }} style={{ borderTop: '1px solid #e2e8f0', background: notValid ? '#f8fafc' : on ? '#ecfdf5' : '#ffffff', cursor: off ? 'not-allowed' : 'pointer', opacity: off && !notValid ? 0.45 : 1 }}>
+        <td className="px-2 py-2" style={{ width: 28 }}><input type="checkbox" readOnly checked={on && !notValid} disabled={off} title={notValid ? 'Unvalidated - not payable' : 'Select bill'} aria-label={(notValid ? 'Unvalidated - ' : 'Select ') + b.vendor_name + ' ' + (b.bill_number || '')} style={{ width: 18, height: 18 }} /></td>
         <td className="px-2 py-2"><div className="text-[13px] font-extrabold" style={{ color: INK }}>{b.vendor_name}</div>
+          {notValid && <div className="text-[12px] font-extrabold" style={{ color: '#92400e' }}>Unvalidated</div>}
           {notValid ? <ValidateInline billId={b.id} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function (d, t) {
             toast.success('✓ ' + b.vendor_name + ' ' + (b.bill_number || '') + ' validated — you can tick it now.');
-            setEd(function (e) { return (e && e.bills) ? Object.assign({}, e, { bills: e.bills.map(function (x) { return x.id === b.id ? Object.assign({}, x, { validation_status: 'validated', shipment_direction: d || x.shipment_direction, bill_type: t || x.bill_type }) : x; }) }) : e; });
-          }} /> : (b.validation_status !== 'validated' && validationExempt(b)) ? <div className="text-[10px] font-extrabold" style={{ color: '#1e40af' }}>{'🟦 ' + NEXTRADE_BILL_NOTE}</div> : <div className="text-[10px] font-extrabold" style={{ color: '#065f46' }}>✓ validated</div>}
+            loadBills(ed.kind, ed.payee, ed.id);
+          }} /> : <div className="text-[10px] font-extrabold" style={{ color: '#065f46' }}>✓ validated</div>}
           <div className="text-[11px]" style={{ color: MUTED }}>{'Bill ' + (b.bill_number || '—') + (b.due_date ? ' · due ' + b.due_date : b.bill_date ? ' · ' + b.bill_date : '')}{b.on_package ? ' · ' + b.on_package + ' already — left for this wire: $' + fmt(b.open) : ''}{b.disputed ? ' · DISPUTED' : ''}</div></td>
         <td className="px-2 py-2"><BillFields bill={b} editable={!!perms.prepare} busy={busy} releaseOptional={b.release_optional} onSave={function (field, value, done) { saveField(b.id, field, value, done); }} /></td>
         <td className="px-2 py-2 text-right text-[12px] tabular-nums" style={{ color: SUB }}>${fmt(b.open)}</td>
-        <td className="px-2 py-2 text-right" onClick={function (e) { e.stopPropagation(); }}>{on ? <input value={ed.picks[b.id]} onChange={function (e) { var pk = Object.assign({}, ed.picks); pk[b.id] = e.target.value; setEd(Object.assign({}, ed, { picks: pk })); }}
-          className="px-1.5 py-1 rounded border text-[12px] text-right nt-light" style={{ width: 100, color: INK, background: '#ffffff', borderColor: '#cbd5e1' }} /> : <span className="text-[11px]" style={{ color: MUTED }}>tick to pay</span>}</td>
+        <td className="px-2 py-2 text-right" onClick={function (e) { e.stopPropagation(); }}>{on && !notValid ? <input value={ed.picks[b.id]} onChange={function (e) { var pk = Object.assign({}, ed.picks); pk[b.id] = e.target.value; setEd(Object.assign({}, ed, { picks: pk })); }}
+          className="px-1.5 py-1 rounded border text-[12px] text-right nt-light" style={{ width: 100, color: INK, background: '#ffffff', borderColor: '#cbd5e1' }} /> : <span className="text-[11px]" style={{ color: MUTED }}>{notValid ? 'Not payable' : 'tick to pay'}</span>}</td>
       </tr>;
     };
     var head = <thead><tr style={{ background: '#f1f5f9', color: SUB }}><th></th><th className="px-2 py-1.5 text-left text-[11px]">Vendor · bill</th><th className="px-2 py-1.5 text-left text-[11px]">In / Out · Release # · Reference</th><th className="px-2 py-1.5 text-right text-[11px]">Still owed</th><th className="px-2 py-1.5 text-right text-[11px]">Pay now</th></tr></thead>;
@@ -813,22 +818,9 @@ export default function WirePackagesPanel(props) {
         {ed.fillMsg && <div className="mt-2 rounded-lg px-3 py-2 text-[12px] font-bold" style={ed.fillMsg.bad ? { background: '#fef2f2', color: '#991b1b', border: '1px solid #fca5a5' } : { background: '#ecfdf5', color: '#065f46', border: '1px solid #6ee7b7' }}>{(ed.fillMsg.bad ? '⚠ ' : '✓ ') + ed.fillMsg.text}</div>}
       </div>}
       {ed.kind && <div className="rounded-lg px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#fffbeb', border: '1px solid #fcd34d', color: '#78350f' }}>
-        {'Only VALIDATED bills are listed here — a bill has to be validated (Inbound / Outbound, 3 checks, how you verified it) before it can be wired.' + (ed.kind === 'affiliate' ? ' Bills generated from Nextrade expenses validate automatically.' : '')}
+        Only validated bills are payable. Unvalidated bills remain visible and cannot be selected.
         {ed.nextradeErr ? <div className="mt-1" style={{ color: '#991b1b' }}>{'⚠ ' + ed.nextradeErr}</div> : null}
-        {(ed.waiting || []).length > 0 && <span>{' '}<button onClick={function () { setEd(Object.assign({}, ed, { showWaiting: !ed.showWaiting })); }} className="underline font-extrabold" style={{ color: '#1d4ed8' }}>
-          {(ed.showWaiting ? '▾ hide ' : '▸ ') + ed.waiting.length + ' open bill(s) waiting for validation'}</button></span>}
-        {ed.showWaiting && (ed.waiting || []).length > 0 && <div className="mt-2 grid gap-1">
-          {ed.waiting.map(function (b) {
-            return <div key={b.id} className="rounded px-2 py-1.5 flex gap-2 items-start flex-wrap" style={{ background: '#ffffff', border: '1px solid #fde68a' }}>
-              <div className="text-[12px]" style={{ color: INK, minWidth: 220 }}><b>{b.vendor_name}</b>{' · Bill ' + (b.bill_number || '—') + (b.bill_date ? ' · ' + b.bill_date : '') + ' · $' + fmt(b.open)}</div>
-              <ValidateInline billId={b.id} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function (d, t) {
-                toast.success('✓ ' + b.vendor_name + ' ' + (b.bill_number || '') + ' validated — it is in the list now.');
-                setEd(function (e) { if (!e) { return e; } var nb = Object.assign({}, b, { validation_status: 'validated', shipment_direction: d || b.shipment_direction, bill_type: t || b.bill_type });
-                  return Object.assign({}, e, { bills: (e.bills || []).concat([nb]), waiting: (e.waiting || []).filter(function (x) { return x.id !== b.id; }) }); });
-              }} />
-            </div>;
-          })}
-        </div>}</div>}
+      </div>}
       {ed.kind && <div>
         <div className="flex gap-2 items-center flex-wrap mb-2">
           <div className="text-[13px] font-extrabold" style={{ color: INK }}>2 · Tick the bills this wire pays</div>
@@ -908,7 +900,7 @@ export default function WirePackagesPanel(props) {
     var P = det.package; var st = P.status; var A = det.audit;
     var blocks = (det.checks.checks || []).filter(function (c) { return c.level === 'block'; });
     var warnsL = (det.checks.checks || []).filter(function (c) { return c.level === 'warn' || c.level === 'info'; });
-    var allValid = det.lines.every(function (l) { return (l.bill || {}).validation_status === 'validated' || (P.payee_kind === 'affiliate' && validationExempt(l.bill)); }); // XX: Nextrade bills on a NextTrade wire
+    var allValid = det.lines.every(function (l) { return wireReady(l.bill) || (P.raw_status !== 'draft' && P.payee_kind === 'affiliate' && validationExempt(l.bill)); });
     var steps = [['Bills validated', allValid], ['Prepared', true], ['Checked', st !== 'needs_check' && st !== 'flagged'], ['1st signature', !!(A.signoff1 && A.signoff1.valid)], ['2nd signature', !!(A.signoff2 && A.signoff2.valid)], [sentWords(P), !!P.sent], ['Bank line attached', !!P.attached]];
     if (P.paid_through) { steps.push([P.payee_name + ' proof', st === 'complete']); }
     var amountNow = P.approved_total != null ? P.approved_total : P.total;
@@ -949,7 +941,7 @@ export default function WirePackagesPanel(props) {
         {!perms.signoff ? <div style={{ color: SUB }}>Waiting for someone with “Wires: Sign Off”.</div>
           : (st === 'awaiting_2nd' && A.i_signed_first) ? <div className="font-bold" style={{ color: '#9a3412' }}>You signed first — the 2nd signature must be someone else.</div>
           : <div className="flex gap-2 items-center flex-wrap"><input value={note} onChange={function (e) { setNote(e.target.value); }} placeholder={A.ai_ok === true ? 'what you checked (optional)' : 'what you checked (required)'} className={inp} style={Object.assign({ flex: '1 1 280px' }, inpS)} />
-            <Btn big color="#047857" onClick={sign} disabled={busy}>{'✍ I verified it — sign as ' + who}</Btn>
+            <Btn big color="#047857" onClick={sign} disabled={busy || !allValid}>{'✍ I verified it — sign as ' + who}</Btn>
             {(function () { var mine = A.my_reviewed || []; var n = det.lines.filter(function (l) { return mine.indexOf(l.bill_id) >= 0; }).length; return <span className="text-[12px] font-extrabold" style={{ color: n === det.lines.length ? '#065f46' : '#b45309' }}>{n === det.lines.length ? '✓ You checked all ' + n + ' bill(s)' : '👁 You checked ' + n + ' of ' + det.lines.length + ' bills — open and check each one below before signing'}</span>; })()}</div>}</div>;
     } else if (st === 'ready_to_send' && P.funding_txn_id) {
       nextBox = <div><div className="mb-1 text-[15px] font-extrabold" style={{ color: '#065f46' }}>{'📤 Send this request to ' + P.payee_name + ' — $' + fmt(P.total)}</div>
@@ -1184,7 +1176,7 @@ export default function WirePackagesPanel(props) {
               {canTick ? <td className="px-2 py-1.5">{!l.rtm.confirmed_at ? <input type="checkbox" style={{ width: 16, height: 16 }} checked={!!proofF.ticks[l.line_id]} onChange={function (e) { var t2 = Object.assign({}, proofF.ticks); t2[l.line_id] = e.target.checked; setProofF(Object.assign({}, proofF, { ticks: t2 })); }} /> : '✓'}</td> : null}
               <td className="px-2 py-1.5 whitespace-nowrap"><button onClick={function () { setViewLine(l); }} className="px-2 py-1 rounded-lg text-[11px] font-extrabold" style={mineRv ? { background: '#dcfce7', color: '#14532d', border: '1px solid #86efac' } : { background: '#4f46e5', color: '#ffffff' }}>{mineRv ? '✓ Checked · view' : '👁 Open & check'}</button>
                 {revs.length > 0 && <div className="text-[10px] mt-0.5" style={{ color: MUTED }}>{'checked by ' + revs.map(function (r) { return r.by; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ')}</div>}</td>
-              <td className="px-2 py-1.5 font-bold">{b.vendor_name || '?'}{b.validation_status !== 'validated' && P.payee_kind === 'affiliate' && validationExempt(b) ? <div className="text-[10px] font-extrabold" style={{ color: '#1e40af' }}>{'🟦 ' + NEXTRADE_BILL_NOTE}</div> : b.validation_status !== 'validated' && P.raw_status === 'draft' ? <ValidateInline billId={l.bill_id} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function () { toast.success('✓ Validated.'); recheck(); }} /> : null}{l.will_mark && P.raw_status === 'draft' ? <div className="text-[10px] font-bold" style={{ color: '#0e7490' }}>{'becomes “paid through ' + P.payee_name + '” when sent'}</div> : null}</td><td className="px-2 py-1.5">{b.bill_number || '—'}</td>
+              <td className="px-2 py-1.5 font-bold">{b.vendor_name || '?'}{!wireReady(b) && P.raw_status === 'draft' ? <div><div className="text-[12px] font-extrabold" style={{ color: '#92400e' }}>Unvalidated</div><ValidateInline billId={l.bill_id} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function () { toast.success('✓ Validated.'); recheck(); }} /></div> : b.validation_status !== 'validated' && P.payee_kind === 'affiliate' && validationExempt(b) ? <div className="text-[10px] font-extrabold" style={{ color: '#1e40af' }}>{'🟦 ' + NEXTRADE_BILL_NOTE}</div> : null}{l.will_mark && P.raw_status === 'draft' ? <div className="text-[10px] font-bold" style={{ color: '#0e7490' }}>{'becomes “paid through ' + P.payee_name + '” when sent'}</div> : null}</td><td className="px-2 py-1.5">{b.bill_number || '—'}</td>
               <td className="px-2 py-1.5"><BillFields bill={b} editable={P.raw_status === 'draft' && !!perms.prepare} busy={busy} releaseOptional={P.payee_kind === 'affiliate'} onSave={function (field, value, done) { saveField(l.bill_id, field, value, done); }} /></td>
               <td className="px-2 py-1.5 whitespace-nowrap">{b.bill_date || <span style={{ color: '#b91c1c', fontWeight: 800 }}>missing</span>}</td><td className="px-2 py-1.5 whitespace-nowrap">{b.due_date || '—'}</td>
               <td className="px-2 py-1.5">{b.category ? String(b.category).replace(/_/g, ' ') : '—'}</td>

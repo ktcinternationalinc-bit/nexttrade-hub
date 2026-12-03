@@ -1,6 +1,6 @@
 # RTM Cost Coverage - Package 2 Candidate QA
 
-Status: implemented and locally verified; Claude review and live acceptance pending.
+Status: implemented and independently verified locally; live acceptance pending.
 No deployment, migration, bill validation, payment or other financial-data write.
 
 ## December 3 Review Corrections
@@ -19,19 +19,46 @@ wrong and have been corrected, not discarded. Cash and sold order costs are unch
 Funding reservations now consume budgets by bank posting date (transaction date
 fallback), then source ID for same-day ties. Changing the IDs cannot move a fee
 between June and July. Dedicated tests pin separate/combined period results.
-Focused results after corrections: source 27/27; overlap 21/21. Full retest follows.
+Focused results after corrections: source 27/27; overlap 21/21; route 47/47.
+The two route expectations corrected after Claude's review concern a purchase of
+1,000 lb and sale of 800 lb, not the separate itemized-fee fixture. They now assert
+$200 of remaining stock funding explicitly. The separate $200 inspection-fee
+test retains its existing pending/validated expectations and passes unchanged.
+An independent read-only review also passed partial payments ($250/$700 against
+$1,000 purchased/$400 sold), NT shared-line allocation and funding-order/privacy
+checks. No files or live data were changed by that reviewer.
 
 Max clarified that only validated bills may be payable in new wires. Pending
 allocation handling in this report is a historical safety net, not permission to
 pay. Unvalidated linked bills now raise a review warning and a visible blocked-for-new-wire
-notice. UI/server payment-gate changes are being tested separately in this candidate.
+notice. UI/server payment-gate changes passed the targeted checks below.
+
+### Validated-only new wires
+
+The picker now displays pending bills with an Unvalidated label and disabled
+selection/amount entry. Group selection, amount-fill, presets and old reopened
+selections cannot bypass this rule. The server checks the bill again before
+saving a payable draft, signing and marking sent; bank-feed auto-send reloads the
+package and checks validation again. NextTrade ownership does not exempt a new
+payment. Historical sent-wire fingerprints and intentional super-admin recording
+of an already-paid wire remain unchanged. Direct bank `record_payment` is outside
+this change and awaits the separately raised business decision.
+
+Worker verification: 469 checks across 12 targeted suites passed, including 46
+new real-route/helper/render checks, 81 NextTrade cases, 36 package cases and 70
+vendor-auto-close cases. No production payment, validation or SQL was used.
+Final reads are application guards, not an atomic database lock: a concurrent
+reopen after the last check and direct database RPC enforcement remain separate
+database hardening work. This release does not claim to establish that SQL guard.
 
 Worktree: `.codex-pnl-receipt-costing`, branch `codex/pnl-receipt-costing`.
 Integrated base: `51ea63914513915fb22d71704415c79a588f0a2b` (ABM).
 Package 2 `8bab7077` rebased without conflicts to `dcddab10`;
 companion foundation `d5f91f70` rebased to `6e29985e`.
 ABN is reserved in the shared production-move ledger. Max authorized coordinated
-passed/agreed releases; Claude review, integrated retest and live acceptance remain gates.
+passed/agreed releases. His latest direction permits proceeding after ten minutes
+without a Claude response using independent QA; silence is not a Claude PASS.
+Unresolved failures still block release; integrated retest and live acceptance remain gates.
 
 ## What Changed
 
@@ -99,7 +126,7 @@ All financial examples are isolated fixtures, not production writes.
 | Command | Result |
 | --- | --- |
 | `node scripts/test-profitability-rtm-source.js` | 27/27, real loader/assembler/engine with synthetic DB input |
-| `node scripts/test-profitability-rtm-overlap.js` | 19/19 |
+| `node scripts/test-profitability-rtm-overlap.js` | 21/21 |
 | `node scripts/test-profitability-cash-flow.js` | 56/56 |
 | `node scripts/test-profitability-cash-route.js` | 47/47, including five new cross-month/privacy cases |
 | `node scripts/test-profitability-order-costs.js` | 23/23; two earlier baseline failures resolved |
@@ -129,6 +156,12 @@ all three widths, zero browser errors and zero external requests. Evidence is in
 Codex also inspected desktop/390/320 screenshots. All fixture servers and browsers
 were closed. These browser fixtures are not live authenticated QA.
 
+The corrected stock/date candidate repeated the complete browser suite successfully
+at all three widths, with screenshots/results in
+`C:/Users/KTCIN/AppData/Local/Temp/profitability-cash-ui-FdNeb1/`.
+Desktop and 320px RTM disclosures were visually inspected; narrow tables retain
+horizontal scrolling and all controls remain accessible. Fixture servers closed.
+
 Independent review reproduced two financial errors before the final source fix:
 separate monthly funding consumed $1,000 of the same $800 represented cost;
 and a prior $200 supplier fee reappeared in a later funding month. The route now
@@ -145,6 +178,22 @@ corrections also passed, including all 116 static pages and build traces.
 Synthetic values do not establish production credentials, connectivity or data
 completeness. Existing Browserslist and metadata viewport/themeColor warnings
 remain outside this patch.
+
+Final integrated candidate: all 13 profitability/RTM suites passed, the new wire
+payability suite independently reran 46/46, feed consumer 10/10, inactive receipt
+engine 38/38, and the stable production build completed all 117 pages with exit 0.
+The shared accounting/bank runner now registers the new payability suite. The
+entire large accounting/bank manifest was not rerun; this is scoped release QA,
+not a claim that every pre-existing legacy test or every Hub feature passes.
+
+Additional legacy-suite cautions reproduced against pre-patch HEAD in memory:
+`test-v55-83-rj-wire-end-to-end.js` remains 23 pass/4 fail: two expected-error-text
+assertions meet newer payment/overpayment guards, and two assume a wire is still
+unattached after the existing auto-match already attached it. No new regression.
+`test-v55-83-th-wire-list-status.js` remains 6 pass/1 fail: its source slice includes
+intervening bill-identity helpers and demands unrelated fields in the wire
+fingerprint list; actual fingerprint parity and reopened-validation checks pass.
+These tests were not deleted, relabeled or weakened to make the full runner green.
 
 ## Release Gate and Next Work
 

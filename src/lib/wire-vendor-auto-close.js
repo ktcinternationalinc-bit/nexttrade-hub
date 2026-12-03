@@ -23,7 +23,7 @@
 import { audit } from './audit-server';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { packageLabel } from './wire-audit';
-import { inChunks } from './wire-package-server';
+import { inChunks, checkWireBillValidation } from './wire-package-server';
 import { loadPackage } from './wire-package-load';
 import { attachWire, AUTO_FEE_MAX, MATCH_DAYS_AFTER, MATCH_DAYS_BEFORE } from './wire-auto-match';
 import { bankLineNamesAny } from './wire-vendor-match';
@@ -124,6 +124,10 @@ export function whyNotAuto(c, o) {
 // mark an approved vendor wire SENT from its bank line and record its bills paid on it — the bank line is the proof.
 // actorId = the person who pressed "This is it"; null = the Hub did it by itself (then "sent by" is the second signer, see the top).
 export async function sendVendorWireFromBank(db, P, bankRow, actorId, opts) {
+  // Auto-close gathers candidates before sending. Reload so a reopened bill or
+  // changed signature during that search cannot authorize a new payment.
+  P = await loadPackage(db, P.pkg.id);
+  if (!P || P.error || P.missing) { return { ok: false, status: 409, error: (P && P.error) || 'Could not reload this wire before sending.' }; }
   var o = opts || {}; var pkg = P.pkg; var t0 = bankRow;
   if (!isVendorBankWire(pkg)) { return { ok: false, status: 409, error: 'Only a wire straight to a vendor from our own bank is closed from the bank feed.' }; }
   if (pkg.status !== 'draft' || P.status !== 'ready_to_send') { return { ok: false, status: 409, error: pkg.status === 'draft' ? 'Not approved yet: it needs a passing audit on the current bills and BOTH signatures.' : 'This wire is already ' + pkg.status + '.' }; }
@@ -147,6 +151,8 @@ export async function sendVendorWireFromBank(db, P, bankRow, actorId, opts) {
   if (sentDate > todayET()) { return { ok: false, status: 409, error: 'That bank line is dated in the future — it counts once that day has come.' }; }
   var ref = BANK_FEED_REF + ' ' + sentDate;
   var now = new Date().toISOString();
+  var validation = await checkWireBillValidation(db, P.rawLines);
+  if (!validation.ok) { return validation; }
   var upS = await db.from('wire_packages').update({ status: 'sent', approved_total: total, sent_by: actorId || pkg.signoff2_by, sent_at: now, sent_date: sentDate, bank_reference: ref, updated_at: now })
     .eq('id', pkg.id).eq('status', 'draft').eq('updated_at', pkg.updated_at).select('*');
   if (upS.error) { return { ok: false, status: 400, error: upS.error.message }; }

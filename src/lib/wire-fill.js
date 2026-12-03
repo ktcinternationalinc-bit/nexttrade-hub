@@ -4,7 +4,7 @@
 // Pure. target = the WHOLE wire (bills + the party's service fee). Oldest due first (then oldest bill date); the last bill is
 // paid in part so the wire lands exactly on the amount. It only PROPOSES ticks — the person can change any of them, and the
 // wire still needs the check and both signatures.
-import { wireReady } from './wire-audit'; // v55.83-XX — a Nextrade bill the server offered on a NextTrade wire counts like a validated one
+import { wireReady } from './wire-audit'; // Every new payment, including NextTrade bills, requires validation.
 function cents(x) { return Math.round((Number(String(x == null ? '' : x).replace(/,/g, '')) || 0) * 100); }
 
 // bills: [{ id, vendor_name, open, due_date, bill_date, validation_status, on_package, needs_mark }]

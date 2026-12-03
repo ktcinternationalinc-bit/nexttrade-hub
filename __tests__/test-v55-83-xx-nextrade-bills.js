@@ -4,9 +4,10 @@
 // existing nextrade balance.")
 // A "Nextrade bill" = a vendor_bills row with an ACTIVE company_bill_links row for NEXTRADE_BOOKS, looked up on the server only.
 // Part 1 runs the REAL pure helpers (wire-audit, wire-bill-tree, wire-fill, nextrade-bill-groups).
+// Dec 3: new wires require validated bills, including NextTrade. Historical fingerprints and non-wire payment paths remain unchanged.
 // Part 2 runs the REAL wire-packages + bills routes on an in-memory database (same harness as the RJ / US tests): the whole NextTrade
-//   wire (open_bills → save_draft → check → two signatures → sent → attached = bill PAID) with an UNVALIDATED Nextrade bill, an ordinary
-//   unvalidated bill still refused, a failed link lookup = not exempt, a removed link voids the signatures, the paid-via lock, record_payment
+//   wire (open_bills → validation → save_draft → check → two signatures → sent → attached = bill PAID),
+//   unvalidated bills refused, a reopened validation blocks approval/send, the paid-via lock, record_payment
 //   / pay_bills_from_bank refused, RTM / vendor wires refuse a Nextrade bill.
 // Part 3 runs the REAL party-funds route (fake permissions, in-memory database): the NextTrade starting balance pays a Nextrade bill;
 //   RTM's starting balance / transfer never does (fails closed on a lookup error).
@@ -30,7 +31,7 @@ var WF = require(path.join(root, 'src/lib/wire-fill.js'));
 var NG = require(path.join(root, 'src/lib/nextrade-bill-groups.js'));
 var NL = require(path.join(root, 'src/lib/nextrade-bill-links-server.js'));
 
-console.log('XX — Nextrade bills: grouped, no validation step, NextTrade only, Pay from a transfer or the starting balance');
+console.log('XX — Nextrade bills: validated-only new wires, preserved history and non-wire payment paths');
 console.log(' Part 1 — the pure helpers');
 (function () {
   var nb = { id: 'n1', vendor_name: 'ACME POWER', bill_number: 'NXT-1', total_amount: 500, record_status: 'active', paid_via: 'NextTrade Industries', validation_status: 'pending', bill_date: '2026-10-01', nextrade_bill: true };
@@ -41,7 +42,9 @@ console.log(' Part 1 — the pure helpers');
   function lines(b) { return [{ line_id: 'l1', bill_id: b.id, amount: 100, bill: b, other_payments: [] }]; }
   function codes(r) { return r.checks.map(function (c) { return c.level + ':' + c.code; }); }
   var a1 = WA.auditPackage({ pkg: NTP, lines: lines(nb) });
-  check('1: NextTrade wire + unvalidated Nextrade bill → no BILL_NOT_VALIDATED, an info line "Nextrade bill - no validation needed", the check passes', codes(a1).indexOf('block:BILL_NOT_VALIDATED') < 0 && codes(a1).indexOf('info:NEXTRADE_BILL') >= 0 && a1.pass === true && /Nextrade bill - no validation needed/.test(JSON.stringify(a1.checks)), codes(a1));
+  check('1: new NextTrade wire + unvalidated Nextrade bill blocks without the historical exemption', codes(a1).indexOf('block:BILL_NOT_VALIDATED') >= 0 && codes(a1).indexOf('info:NEXTRADE_BILL') < 0 && a1.pass === false, codes(a1));
+  var historical = WA.auditPackage({ pkg: Object.assign({}, NTP, { status: 'sent' }), lines: lines(nb) });
+  check('1b: historical sent NextTrade wire keeps its original exemption audit', historical.pass && codes(historical).indexOf('info:NEXTRADE_BILL') >= 0 && codes(historical).indexOf('block:BILL_NOT_VALIDATED') < 0, codes(historical));
   var a2 = WA.auditPackage({ pkg: NTP, lines: lines(plain) });
   check('2: the same bill WITHOUT the server mark (lookup failed / no link) → BILL_NOT_VALIDATED blocks (fail closed)', codes(a2).indexOf('block:BILL_NOT_VALIDATED') >= 0 && a2.pass === false, codes(a2));
   var a3 = WA.auditPackage({ pkg: NTP, lines: lines(ord) });
@@ -60,14 +63,14 @@ console.log(' Part 1 — the pure helpers');
   var s = WA.wireFingerprint({ id: 'x', amount: 1 }, lines(nb), { validation: true, companyBills: true }); var s2 = WA.wireFingerprint({ id: 'x', amount: 1 }, lines(nb), { validation: true });
   check('9: the token is only used for a wire to NextTrade (companyBills); otherwise |NOT-VALIDATED as before', s !== s2 && s2 === WA.wireFingerprint({ id: 'x', amount: 1 }, lines(plain), { validation: true }));
   // the screen helpers
-  check('10: canTick — a Nextrade bill the server offered can be ticked; an ordinary unvalidated one cannot; a validated one can', WT.canTick(nb, {}) === true && WT.canTick(ord, {}) === false && WT.canTick(v2, {}) === true);
+  check('10: canTick requires validation for NextTrade and ordinary bills alike', WT.canTick(nb, {}) === false && WT.canTick(nb, { n1: '100' }) === false && WT.canTick(ord, {}) === false && WT.canTick(v2, {}) === true);
   var tg = WT.tickGroup({}, [Object.assign({}, nb, { open: 500 }), Object.assign({}, ord, { open: 200 })], true);
-  check('11: tickGroup ticks the Nextrade bill (for what is owed) and skips the unvalidated ordinary bill', tg.n1 === '500' && tg.o1 === undefined, tg);
+  check('11: tickGroup skips both unvalidated NextTrade and ordinary bills', tg.n1 === undefined && tg.o1 === undefined, tg);
   var fv = WF.fillVendors([Object.assign({}, nb, { open: 500 }), Object.assign({}, ord, { open: 200 })]);
   var ff = WF.fillToAmount([Object.assign({}, nb, { open: 500 }), Object.assign({}, ord, { open: 200 })], 300, {});
-  check('12: build-a-wire-for-an-amount uses Nextrade bills like validated ones, never the unvalidated ordinary bill', fv.length === 1 && fv[0].vendor === 'ACME POWER' && ff.ok && ff.picks.n1 === '300.00' && !ff.picks.o1, [fv, ff]);
+  check('12: build-a-wire-for-an-amount cannot use unvalidated NextTrade bills', fv.length === 0 && !ff.ok && /validated/.test(ff.error), [fv, ff]);
   var pp1 = WT.presetPick({}, [Object.assign({}, nb, { open: 450 })], 'n1'); var pp2 = WT.presetPick({}, [Object.assign({}, ord, { open: 200 })], 'o1'); var pp3 = WT.presetPick({}, [], 'zz');
-  check('13: presetPick (Pay ▸ → New wire) ticks that one bill for what is still owed; an untickable or missing bill is NOT ticked and says why', pp1.ticked && pp1.picks.n1 === '450' && !pp2.ticked && !pp2.picks.o1 && /validat/.test(pp2.why) && !pp3.ticked && /not in the list/.test(pp3.why), [pp1, pp2, pp3]);
+  check('13: presetPick cannot bypass NextTrade validation and explains why', !pp1.ticked && !pp1.picks.n1 && /validat/.test(pp1.why) && !pp2.ticked && !pp2.picks.o1 && /validat/.test(pp2.why) && !pp3.ticked && /not in the list/.test(pp3.why), [pp1, pp2, pp3]);
   // grouping
   var rows = [
     { link: { id: 'L1', status: 'active' }, bill: { id: 'B1', category: 'utilities', total_amount: 100, record_status: 'active' }, paid: 0 },
@@ -188,11 +191,11 @@ function payRows(billId) { return db.t.vendor_bill_payments.filter(function (p) 
   // open_bills on a NextTrade wire
   var ob = await call(route, 'u1', { action: 'open_bills', payee_kind: 'affiliate', payee_name: NT });
   var obNT1 = (ob.bills || []).filter(function (b) { return b.id === NT1; })[0];
-  check('25: open_bills (NextTrade): the unvalidated Nextrade bills are offered, marked nextrade_bill; validated bills too', ob.ok && ids(ob.bills).join() === [NT1, NT2, NT4, RV].sort().join() && obNT1 && obNT1.nextrade_bill === true, [ids(ob.bills), ob.not_validated && ids(ob.not_validated)]);
-  check('26: … the ordinary unvalidated bill and the bill whose link was voided wait for validation as before', ids(ob.not_validated).join() === [NT3, ORD].sort().join() && !(ob.not_validated || []).some(function (b) { return b.nextrade_bill; }), ids(ob.not_validated));
-  check('27: … and the screen helper can tick the offered Nextrade bill', WT.canTick(obNT1, {}) === true && WT.canTick((ob.not_validated || [])[0], {}) === false);
+  check('25: open_bills displays all open bills, including unvalidated NextTrade and ordinary bills', ob.ok && ids(ob.bills).join() === [NT1, NT2, NT3, NT4, ORD, RV].sort().join() && obNT1 && obNT1.nextrade_bill === true, [ids(ob.bills), ob.not_validated && ids(ob.not_validated)]);
+  check('26: every unvalidated bill is identified, including NextTrade bills', ids(ob.not_validated).join() === [NT1, NT2, NT3, ORD].sort().join(), ids(ob.not_validated));
+  check('27: displayed unvalidated NextTrade bill cannot be selected', WT.canTick(obNT1, {}) === false && WT.canTick((ob.not_validated || [])[0], {}) === false);
   db.failLinks = true; var obF = await call(route, 'u1', { action: 'open_bills', payee_kind: 'affiliate', payee_name: NT }); db.failLinks = false;
-  check('28: lookup failed → no bill is exempt: the Nextrade bills wait for validation, and the screen is told why', obF.ok && ids(obF.bills).join() === [NT4, RV].sort().join() && ids(obF.not_validated).indexOf(NT1) >= 0 && /Could not check which bills are Nextrade bills/.test(obF.nextrade_check_error || ''), obF);
+  check('28: lookup failed → bills remain displayed but unvalidated bills are not payable; failure is visible', obF.ok && ids(obF.bills).join() === [NT1, NT2, NT3, NT4, ORD, RV].sort().join() && ids(obF.not_validated).indexOf(NT1) >= 0 && /Could not check which bills are Nextrade bills/.test(obF.nextrade_check_error || ''), obF);
   var obR = await call(route, 'u1', { action: 'open_bills', payee_kind: 'service_provider', payee_name: RTM });
   var obV = await call(route, 'u1', { action: 'open_bills', payee_kind: 'vendor', payee_name: '' });
   var obWrongKind = await call(route, 'u1', { action: 'open_bills', payee_kind: 'affiliate', payee_name: RTM });
@@ -208,7 +211,7 @@ function payRows(billId) { return db.t.vendor_bill_payments.filter(function (p) 
   var sOld = await call(route, 'u1', { action: 'save_draft', payee_kind: 'affiliate', payee_name: NT, lines: [{ bill_id: NT3, amount: 90 }] });
   check('30: save_draft — an ordinary unvalidated bill is still refused ("not validated yet"); so is a bill whose link was voided', !sOrd.ok && /is not validated yet/.test(sOrd.error) && !sOld.ok && /is not validated yet/.test(sOld.error) && db.t.wire_packages.length === 0, [sOrd, sOld]);
   db.failLinks = true; var sFail = await call(route, 'u1', { action: 'save_draft', payee_kind: 'affiliate', payee_name: NT, lines: [{ bill_id: NT1, amount: 500 }] }); db.failLinks = false;
-  check('31: lookup failed → the unvalidated Nextrade bill is refused like any unvalidated bill (fail closed), and says the check failed', !sFail.ok && /is not validated yet/.test(sFail.error) && /Could not check whether it is a Nextrade bill/.test(sFail.error) && db.t.wire_packages.length === 0, sFail);
+  check('31: lookup failed → unvalidated NextTrade bill is refused with the validation reason', !sFail.ok && /is not validated yet/.test(sFail.error) && db.t.wire_packages.length === 0, sFail);
   var sRtm = await call(route, 'u1', { action: 'save_draft', payee_kind: 'service_provider', payee_name: RTM, lines: [{ bill_id: NT4, amount: 1200 }] });
   var sVen = await call(route, 'u1', { action: 'save_draft', payee_kind: 'vendor', payee_name: '', lines: [{ bill_id: NT4, amount: 1200 }] });
   db.failLinks = true; var sRtmF = await call(route, 'u1', { action: 'save_draft', payee_kind: 'service_provider', payee_name: RTM, lines: [{ bill_id: RV, amount: 400 }] }); db.failLinks = false;
@@ -216,14 +219,21 @@ function payRows(billId) { return db.t.vendor_bill_payments.filter(function (p) 
   var pw = await call(route, 'u1', { action: 'record_past_wire', payee_kind: 'vendor', sent_date: '2026-10-20', reason: 'old wire before the Hub had wires', lines: [{ bill_id: NT4, amount: 1200 }] });
   check('33: a past wire straight to a vendor cannot carry a Nextrade bill either (super admin only path refuses earlier for staff)', !pw.ok, pw);
 
+  var svNo = await call(route, 'u1', { action: 'save_draft', payee_kind: 'affiliate', payee_name: NT, lines: [{ bill_id: NT1, amount: 500 }] });
+  check('34a: even with an active NextTrade link the unvalidated bill cannot enter a new wire', !svNo.ok && svNo._status === 409 && /not validated/.test(svNo.error) && db.t.wire_packages.length === 0, svNo);
+  for (var validateId of [NT1, NT2]) {
+    var vr = await call(bills, 'u1', { action: 'validate_bill', id: validateId, bill_type: 'other_services', shipment_direction: 'operational',
+      checks: { matches_records: true, goods_received: true, charges_accurate: true }, notes: 'Matched utility statement and confirmed services and charges.' });
+    check('34b: validate NextTrade test bill through the actual validation endpoint: ' + validateId, vr.ok && vr.validated, vr);
+  }
   var sv = await call(route, 'u1', { action: 'save_draft', payee_kind: 'affiliate', payee_name: NT, lines: [{ bill_id: NT1, amount: 500 }] });
-  check('34: save_draft — the UNVALIDATED Nextrade bill goes on a NextTrade wire, and the automatic check passes', sv.ok && !!sv.id && sv.audit && sv.audit.pass === true, sv);
+  check('34: validated NextTrade bill can enter a new wire and pass the automatic audit', sv.ok && !!sv.id && sv.audit && sv.audit.pass === true, sv);
   var g1 = await call(route, 'u1', { action: 'get', id: sv.id });
-  check('35: the wire: no "not validated" block, an info line "Nextrade bill - no validation needed", status awaiting the 1st signature', g1.ok && codesOf(g1).indexOf('block:BILL_NOT_VALIDATED') < 0 && codesOf(g1).indexOf('info:NEXTRADE_BILL') >= 0 && g1.package.status === 'awaiting_1st' && g1.lines[0].bill.nextrade_bill === true, [codesOf(g1), g1.package && g1.package.status]);
-  // the exemption is ONLY the validation gate: overpaying, a second wire for more than is left, duplicates still block
+  check('35: validated wire awaits the first signature without claiming a validation exemption', g1.ok && codesOf(g1).indexOf('block:BILL_NOT_VALIDATED') < 0 && codesOf(g1).indexOf('info:NEXTRADE_BILL') < 0 && g1.package.status === 'awaiting_1st' && g1.lines[0].bill.nextrade_bill === true, [codesOf(g1), g1.package && g1.package.status]);
+  // Validation does not bypass overpayment or reservation guards.
   var over = await call(route, 'u1', { action: 'save_draft', payee_kind: 'affiliate', payee_name: NT, lines: [{ bill_id: NT2, amount: 300.01 }] });
   var again = await call(route, 'u1', { action: 'save_draft', payee_kind: 'affiliate', payee_name: NT, lines: [{ bill_id: NT1, amount: 1 }] });
-  check('36: the exemption is only the validation step — paying more than is owed, or the same bill on a second wire, is still refused', !over.ok && /more than what is still owed/.test(over.error) && !again.ok, [over, again]);
+  check('36: validated NextTrade bills still cannot be overpaid or over-reserved', !over.ok && /more than what is still owed/.test(over.error) && !again.ok, [over, again]);
   var s1 = await call(route, 'u2', { action: 'signoff', id: sv.id, note: 'checked the Nextrade statement line' });
   var s2 = await call(route, 'u1', { action: 'signoff', id: sv.id, note: 'amount matches the ACME bill' });
   check('37: two different people sign it (the two signatures are NOT skipped)', s1.ok && s1.slot === 1 && s2.ok && s2.approved === true, [s1, s2]);
@@ -248,20 +258,24 @@ function payRows(billId) { return db.t.vendor_bill_payments.filter(function (p) 
   check('42: the matched bank line pays the Nextrade bill once, including when marking the wire sent auto-matches it',
     attachmentSucceeded && payRows(NT1).length === 1 && Number(payRows(NT1)[0].amount) === 500 && payRows(NT1)[0].bank_transaction_id === WIRE_LINE, [sent, at, payRows(NT1)]);
 
-  // a removed link voids the signatures
+  // A validated bill does not rely on the link exemption. Reopening its actual
+  // validation, however, must block sending even with that link restored.
   var sv2 = await call(route, 'u1', { action: 'save_draft', payee_kind: 'affiliate', payee_name: NT, lines: [{ bill_id: NT2, amount: 300 }] });
   var sg1 = await call(route, 'u2', { action: 'signoff', id: sv2.id, note: 'checked the CITY WATER statement line' }); var sg2 = await call(route, 'u1', { action: 'signoff', id: sv2.id, note: 'amount matches the water bill' });
   var before = await call(route, 'u1', { action: 'get', id: sv2.id });
   db.t.company_bill_links.filter(function (l) { return l.id === 'k2'; })[0].status = 'voided'; // the Nextrade line was re-categorized: no longer a Nextrade bill
+  var linkRemoved = await call(route, 'u1', { action: 'get', id: sv2.id });
+  check('43a: removing a NextTrade link does not fabricate or undo actual bill validation', linkRemoved.ok && linkRemoved.package.status === 'ready_to_send' && linkRemoved.lines[0].bill.validation_status === 'validated', linkRemoved.package);
+  var reopened = await call(bills, 'u1', { action: 'reopen_validation', id: NT2, reason: 'Utility statement requires a second verification.' });
   var after = await call(route, 'u1', { action: 'get', id: sv2.id });
   var lst2 = await call(route, 'u1', { action: 'list' }); var mine2 = (lst2.packages || []).filter(function (p) { return p.id === sv2.id; })[0];
   var send2 = await call(route, 'u1', { action: 'mark_sent', id: sv2.id, sent_date: '2026-11-11', bank_reference: 'FED-NT-2', proof_path: 'pv/wire-nt-2-conf.pdf', proof_name: 'conf.pdf' });
-  check('43: a removed Nextrade link changes what was signed: READY → the signatures no longer count, the check blocks "not validated", it cannot be sent', sg1.ok && sg2.ok && sg2.approved === true && before.package.status === 'ready_to_send' && after.package.status !== 'ready_to_send' && codesOf(after).indexOf('block:BILL_NOT_VALIDATED') >= 0 && mine2 && mine2.status !== 'ready_to_send' && !send2.ok && payRows(NT2).length === 0, [before.package.status, after.package.status, mine2 && mine2.status, send2]);
+  check('43: reopened NextTrade validation changes what was signed, blocks the audit and refuses sending', reopened.ok && sg1.ok && sg2.ok && sg2.approved === true && before.package.status === 'ready_to_send' && after.package.status !== 'ready_to_send' && codesOf(after).indexOf('block:BILL_NOT_VALIDATED') >= 0 && mine2 && mine2.status !== 'ready_to_send' && !send2.ok && payRows(NT2).length === 0, [before.package.status, after.package.status, mine2 && mine2.status, send2]);
   db.t.company_bill_links.filter(function (l) { return l.id === 'k2'; })[0].status = 'active';
   db.failLinks = true; var gFail = await call(route, 'u1', { action: 'get', id: sv2.id }); db.failLinks = false;
-  check('44: the lookup failing while the wire is open → not exempt (blocks), and the wire says the check failed', codesOf(gFail).indexOf('block:BILL_NOT_VALIDATED') >= 0 && gFail.package.status !== 'ready_to_send' && /connection reset/.test(gFail.package.nextrade_check_error || ''), [codesOf(gFail), gFail.package && gFail.package.nextrade_check_error]);
+  check('44: failed link lookup never exempts a reopened bill, and the failure is visible', codesOf(gFail).indexOf('block:BILL_NOT_VALIDATED') >= 0 && gFail.package.status !== 'ready_to_send' && /connection reset/.test(gFail.package.nextrade_check_error || ''), [codesOf(gFail), gFail.package && gFail.package.nextrade_check_error]);
   var back = await call(route, 'u1', { action: 'get', id: sv2.id });
-  check('45: the link back → the same fingerprint as signed: ready to send again (nothing was lost)', back.package.status === 'ready_to_send', back.package.status);
+  check('45: restoring the link cannot make an unvalidated bill payable again', back.package.status !== 'ready_to_send' && codesOf(back).indexOf('block:BILL_NOT_VALIDATED') >= 0, back.package.status);
 
   // ── bills route: paid-via lock + refusals ──
   function edit(id, via) { var b = db.t.vendor_bills.filter(function (x) { return x.id === id; })[0]; return { action: 'save_bill', bill: { id: id, vendor_name: b.vendor_name, bill_number: b.bill_number, bill_date: b.bill_date, total_amount: b.total_amount, category: b.category, paid_via: via } }; }
@@ -333,7 +347,9 @@ function payRows(billId) { return db.t.vendor_bill_payments.filter(function (p) 
   check('64: Accounting listens for hub-open-nextrade-wire, keeps a Back button (goFrom), and passes the preset to Wires; leaving Wires forgets it', AT.indexOf("window.addEventListener('hub-open-nextrade-wire', onOpenWire)") > 0 && AT.indexOf("goFrom('wires');") > 0 && AT.indexOf('<WiresTab {...props} wirePreset={wirePreset} openWire={!back && props.onReturn ? wireOpen : null} onOpenRtmWires={') > 0 /* v55.83-AAA adds openWire; v55.83-ABK adds onOpenRtmWires (the link to RTM Wires) */ && AT.indexOf("if (sub !== 'wires' && wirePreset) { setWirePreset(null); }") > 0);
   check('65: Wires opens the builder tab and hands the preset to the wire builder', WTX.indexOf("useEffect(function () { if (wirePreset) { setMode('prepared'); } }") > 0 && WTX.indexOf('preset={wirePreset} openWire={openWire}') > 0);
   check('66: the builder opens a NEW wire to NextTrade (the affiliate) with that bill, ticks it with presetPick once its bills arrive, and never picks the transfer', WP.indexOf("setEd({ id: null, kind: 'affiliate', payee: hit.name,") > 0 && WP.indexOf('fundId: null') > 0 && WP.indexOf('var pp = presetPick(nx.picks, nx.bills, e.presetBill);') > 0 && WP.indexOf('presetBill: pr.bill_id') > 0);
-  check('67: the builder shows "Nextrade bill - no validation needed" instead of the validate box, on the list and on the wire', WP.split("NEXTRADE_BILL_NOTE").length >= 4 && WP.indexOf('var notValid = !wireReady(b);') > 0 && WP.indexOf("P.payee_kind === 'affiliate' && validationExempt(b) ?") > 0);
+  check('67: the builder disables unvalidated bills and labels them; the legacy exemption note is only after the draft validation branch',
+    WP.indexOf('var notValid = !wireReady(b);') > 0 && WP.indexOf('|| notValid;') > 0 && WP.indexOf('>Unvalidated</div>') > 0 && WP.indexOf('checked={on && !notValid} disabled={off}') > 0 &&
+    WP.indexOf("!wireReady(b) && P.raw_status === 'draft'") > 0 && WP.indexOf("P.raw_status !== 'draft' && P.payee_kind === 'affiliate' && validationExempt(l.bill)") > 0 && WP.indexOf('Bills generated from Nextrade expenses validate automatically.') < 0);
   check('68: Funds with RTM / NextTrade uses the selected source and ticks the bill', FH.indexOf('window.addEventListener(NEXTRADE_PAY_OPENING_EVENT, onPayOpening)') > 0 && FH.indexOf('startingBalanceToPay(j, base.party, d.source)') > 0 && FH.indexOf('openOpeningPay(pick.party, pick.sb, base.bill_id);') > 0 && FH.indexOf('openingPickAmount(hitB, sb.left)') > 0 && FH.indexOf('offerWire: true') > 0 && FH.indexOf('id="nt-funds-held"') > 0);
   check('69: opening the chooser / prefilling writes nothing (no api write in the preset paths)', (function () { var i = FH.indexOf('function onPayOpening(e)'); var j = FH.indexOf('function payFromTransferInstead'); var seg = FH.slice(i, j); return i > 0 && j > i && seg.indexOf("action: 'opening_pay'") < 0 && seg.indexOf("api({ action: 'funds' })") > 0; })());
   var XO = read('sql/v55-83-XO-starting-balance.sql');
