@@ -428,6 +428,12 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       var totalN = (data.total != null) ? Number(data.total) : null;
       var win = data.window || {};
       var msg = '✅ Sync done — ' + procN + ' transaction(s) processed' + (totalN != null ? (' (Plaid total in window: ' + totalN + ')') : '') + (data.pages > 1 ? (' across ' + data.pages + ' pages') : '') + '.';
+      // v55.83-ABL (Max, 3 Dec: "why isn't the sync new transactions working anymore") — say how many lines are NEW, and when the bank last delivered
+      if (data.new_lines != null) { msg += Number(data.new_lines) > 0 ? (' 🆕 ' + data.new_lines + ' new line(s) added.') : ' Nothing new from the bank — every line it sent was already on the Hub.'; }
+      var bfresh = data.bank_freshness || null;
+      if (bfresh && bfresh.last_update_text) { msg += ' The bank last delivered: ' + bfresh.last_update_text + '.'; }
+      if (bfresh && bfresh.note) { msg += ' ⚠ ' + bfresh.note; }
+      if (Number(data.refused) > 0) { msg += ' ⚠ ' + data.refused + ' line(s) were refused by the database and left out (' + (((data.refused_lines || [])[0] || {}).reason || 'no reason given') + '). Everything else was saved; they are asked for again on the next sync.'; }
       if (win.start) { msg += ' Pulled ' + (win.incremental ? 'forward from ' : 'from ') + win.start + ' → ' + (win.end || 'today') + '.'; }
       if (data.continued_from) { msg += ' Continued from the last transaction already on the Hub (' + data.continued_from + ') — the full history was NOT pulled again. Use “Re-pull history” only if you want it all.'; }
       if (data.newest_posted_date) { msg += ' Newest posted: ' + data.newest_posted_date + '.'; }
@@ -779,6 +785,11 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   {c.last_sync_status === 'error' && c.last_sync_error && !(syncConn === c.id && (error || syncing)) && (
                     <div className="w-full rounded-lg px-3 py-2 text-[12px] font-bold" style={{ background: '#fef2f2', color: '#991b1b', border: '1px solid #fca5a5', order: 3 }}>
                       ⛔ The last sync of this bank failed: {c.last_sync_error}{/login|expir|credential/i.test(c.last_sync_error) ? ' — click “+ Connect Bank” and sign in to this bank again (your transactions and matches are kept).' : ''}</div>
+                  )}
+                  {/* v55.83-ABL — the sync worked, with something to know: the bank has gone quiet, wants a sign-in, or a line was refused */}
+                  {c.last_sync_status === 'ok' && c.last_sync_error && !(syncConn === c.id && (error || syncing)) && (
+                    <div className="w-full rounded-lg px-3 py-2 text-[12px] font-bold" style={{ background: '#fffbeb', color: '#92400e', border: '1px solid #fcd34d', order: 3 }}>
+                      ⚠ {c.last_sync_error}</div>
                   )}
                   {syncConn === c.id && !syncing && error && (
                     <div className="w-full rounded-lg px-3 py-2 text-[12px] font-bold" style={{ background: '#fef2f2', color: '#991b1b', border: '1px solid #fca5a5', order: 3 }}>⛔ {error}</div>

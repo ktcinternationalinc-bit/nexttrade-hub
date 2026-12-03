@@ -30,7 +30,9 @@ var db = new MemDB({
     ['accounting.clickbooks.access', 'wires.view'].map(function (k) { return { user_id: 'u4', module_name: k, has_access: true }; })),
   vendor_bills: [nb(1, 'Kronos Logistics LLC', 1000), nb(2, 'AMB Transport Inc', 2500), nb(3, 'Gamma Freight', 700), nb(4, 'Delta Freight', 600), nb(5, 'Epsilon Freight', 450), nb(6, 'Epsilon Freight', 450),
     nb(7, 'Zeta Freight', 300), nb(8, 'Eta Freight', 820), nb(9, 'Theta Freight', 910), nb(10, 'Iota Freight', 1234.56), nb(11, 'Kappa Freight', 555), nb(12, 'Lambda Freight', 640),
-    nb(13, 'Omega Trucking', 400, { paid_via: 'RTM Capital' }), nb(14, 'Sigma Freight', 777), nb(15, 'Tau Freight', 888)],
+    nb(13, 'Omega Trucking', 400, { paid_via: 'RTM Capital' }), nb(14, 'Sigma Freight', 777), nb(15, 'Tau Freight', 888),
+    nb(16, 'Nupak Corporation', 5000, { bill_date: '2026-09-09' }), nb(17, 'Nupak Corporation', 5000, { bill_date: '2026-09-30' }), nb(18, 'Nupak Corporation', 5000, { bill_date: '2026-06-30' }),
+    nb(19, 'Nupak Corporation', 5000, { bill_date: '2026-10-15' }), nb(20, 'Rho Carriers', 640)],
   vendor_bill_lines: [], vendor_bill_payments: [], vendor_bill_events: [], hub_audit_log: [], expense_categories: [],
   wire_packages: [], wire_package_lines: [], wire_package_files: [], wire_package_overrides: [], wire_bill_reviews: [], expense_rules: [],
   paid_through_parties: [{ name: 'RTM Capital', kind: 'service_provider', active: true }], bank_transactions: [], bill_commission_rules: [], bill_price_rules: [],
@@ -111,16 +113,16 @@ console.log('ABK — a wire straight to a vendor is closed from KTC’s bank fee
   var g3 = await call('u1', { action: 'get', id: W3 });
   check('3e: …and it reads as confirmed by a person, not by the Hub', g3.package.status === 'complete' && g3.package.sent.from_bank === true && g3.package.sent.auto === false && g3.package.sent.by === 'Preparer', g3.package.sent);
 
-  // ── 4. two approved wires to the SAME vendor for the SAME amount, one bank line → the Hub does not choose
+  // ── 4. two approved wires to the SAME vendor for the SAME amount, one bank line → one wire gets it, the other waits (ABL)
   var W5 = await approved(5, 'Epsilon Freight', 450); var W6 = await approved(6, 'Epsilon Freight', 450);
   var l5 = bankLine(TODAY, 450, 'WIRE OUT EPSILON FREIGHT');
   var r5 = await VC.autoCloseVendorWires(db, { actorId: null });
-  check('4a: neither is closed; both are listed with the reason', r5.closed.length === 0 && pkg(W5).status === 'draft' && pkg(W6).status === 'draft' && r5.needs_person.filter(function (x) { return /another approved wire/.test(x.why); }).length === 2, r5);
+  check('4a: the line goes to ONE wire (same bills date → the earlier wire); the other stays open and waits — it is not a problem for a person', r5.closed.length === 1 && r5.closed[0].id === W5 && pkg(W5).bank_transaction_id === l5.id && pkg(W6).status === 'draft' && !r5.needs_person.some(function (x) { return x.id === W6; }) && r5.waiting >= 1, r5);
   var a5 = await call('u1', { action: 'attach', id: W6, bank_transaction_id: l5.id, names_vendor: true });
-  check('4b: a person picks it for the right wire', a5.ok && pkg(W6).status === 'attached' && pays(6).length === 1 && pays(5).length === 0, a5);
+  check('4b: the used line cannot be taken again for the other wire', a5.ok === false && pkg(W6).status === 'draft' && pays(6).length === 0 && pays(5).length === 1, a5);
   var l5b = bankLine(TODAY, 450, 'WIRE OUT EPSILON FREIGHT 2');
   var r5b = await VC.autoCloseVendorWires(db, { actorId: null });
-  check('4c: with one wire left, the next line closes it by itself', r5b.closed.length === 1 && r5b.closed[0].id === W5 && pkg(W5).bank_transaction_id === l5b.id, r5b);
+  check('4c: the next line closes the waiting wire by itself', r5b.closed.length === 1 && r5b.closed[0].id === W6 && pkg(W6).bank_transaction_id === l5b.id && pays(6).length === 1, r5b);
 
   // ── 5. the extra-charge rule is unchanged: up to $100 over closes by itself; more than that is not this wire
   var W4 = await approved(4, 'Delta Freight', 600);
@@ -141,9 +143,9 @@ console.log('ABK — a wire straight to a vendor is closed from KTC’s bank fee
   var W8 = await approved(8, 'Eta Freight', 820);
   var l8 = bankLine(dayAdd(TODAY, -3), 820, 'WIRE OUT ETA FREIGHT');
   var r8 = await VC.autoCloseVendorWires(db, { actorId: null });
-  check('6c: money that left 3 days BEFORE the second signature is not taken by itself', r8.closed.length === 0 && pkg(W8).status === 'draft' && r8.needs_person.some(function (x) { return x.id === W8 && /before the second signature/.test(x.why); }), r8);
-  var c8 = await call('u1', { action: 'bank_candidates', id: W8 });
-  check('6d: it is still shown for a person, marked as dated before the approval', c8.ok && c8.candidates.length === 1 && c8.candidates[0].id === l8.id && c8.candidates[0].before_approval === true && c8.candidates[0].names_vendor === true, c8);
+  check('6c: (ABL) money that left 3 days BEFORE the second signature IS taken — the wire is dated the day the money left', r8.closed.length === 1 && r8.closed[0].id === W8 && pkg(W8).status === 'attached' && pkg(W8).bank_transaction_id === l8.id && pkg(W8).sent_date === dayAdd(TODAY, -3) && pays(8).length === 1, r8);
+  var h8 = sentRows(W8)[0];
+  check('6d: the history says the Hub took the nearest bank line, and how far from the wire’s date', !!h8 && h8.details && h8.details.matched === 'automatically by the Hub' && /nearest bank line to the wire date .* \(3 days apart\)/.test(String(h8.details.note || '')), h8);
 
   // ── 7. only an APPROVED wire straight to a vendor is touched
   var s9 = await call('u1', { action: 'save_draft', payee_kind: 'vendor', payee_name: 'Theta Freight', lines: [{ bill_id: id(9), amount: 910 }] });
@@ -166,7 +168,8 @@ console.log('ABK — a wire straight to a vendor is closed from KTC’s bank fee
   check('8a: “Enter the proof by hand” (date + reference + confirmation) still marks it sent', m10.ok && pkg(W10).status === 'sent' && pkg(W10).bank_reference === 'FED-10' && pkg(W10).sent_by === 'u1' && db.t.wire_package_files.filter(function (f) { return f.package_id === W10 && f.kind === 'bank_confirmation'; }).length === 1, m10);
   var g10 = await call('u1', { action: 'get', id: W10 });
   check('8b: …and it is NOT shown as proven by the bank feed', g10.package.sent.from_bank === false && g10.package.sent.auto === false && g10.package.sent.by === 'Preparer', g10.package.sent);
-  var bad10 = await call('u1', { action: 'mark_sent', id: (await approved(11, 'Kappa Freight', 555)), sent_date: TODAY, bank_reference: 'FED-11' });
+  var W11 = await approved(11, 'Kappa Freight', 555);
+  var bad10 = await call('u1', { action: 'mark_sent', id: W11, sent_date: TODAY, bank_reference: 'FED-11' });
   check('8c: by hand still requires the bank confirmation', bad10.ok === false && /confirmation/i.test(bad10.error || ''), bad10);
   bankLine(TODAY, 1234.56, 'FEDWIRE OUT IOTA');
   var mm = await WA.autoMatchSentWires(db, { actorId: null });
@@ -201,11 +204,11 @@ console.log('ABK — a wire straight to a vendor is closed from KTC’s bank fee
 
   // ── 11. the lists
   var L = await call('u1', { action: 'list' });
-  var rowK = (L.packages || []).filter(function (p) { return p.id === W8; })[0];
+  var rowK = (L.packages || []).filter(function (p) { return p.id === W11; })[0];
   check('11a: the wires list marks an approved vendor wire as one the bank closes, with its approval time', L.ok && rowK && rowK.bank_auto === true && !!rowK.approved_at && Array.isArray(L.auto_closed) && Array.isArray(L.auto_needs_person), rowK);
   var wf = WL.waitingFor({ userId: 'u1', perms: { send: true }, bills: [], wires: L.packages, funding: [], today: dayAdd(TODAY, 8) });
   var secS = ((wf && wf.sections) || wf || []).filter(function (s) { return s.key === 'wire_send'; })[0];
-  var itK = secS && (secS.items || []).filter(function (x) { return x.id === W8; })[0];
+  var itK = secS && (secS.items || []).filter(function (x) { return x.id === W11; })[0];
   check('11b: “Waiting for me” says it waits for the bank, and marks it stuck a week after the approval', !!itK && /waiting for the bank/.test(itK.detail) && itK.stuck === true, secS || wf);
 
   // ── 12. the screen and the wiring (source)
@@ -224,6 +227,37 @@ console.log('ABK — a wire straight to a vendor is closed from KTC’s bank fee
     check('12f: ' + f + ' keeps the API code style (var + string joins only)', !/\b(let|const)\s/.test(src) && !/=>/.test(src) && src.indexOf('`') < 0 && !/\?\./.test(src), f);
   });
   check('12g: the package loader lives in ONE place (the route imports it, defines none)', /import \{ loadPackage \} from '..\/..\/..\/..\/lib\/wire-package-load'/.test(route) && !/async function loadPackage/.test(route) && /export async function loadPackage/.test(R('src/lib/wire-package-load.js')));
+
+  // ── 13. v55.83-ABL (Max, 3 Dec): "always look to find the closest match from date of wire but can go as far back as 4 months".
+  //        Wires written up weeks after the bank sent them; several to one vendor for one amount.
+  check('13a: four calendar months back', VC.LOOK_BACK_MONTHS === 4 && VC.monthsBack('2026-11-30', 4) === '2026-07-30' && VC.monthsBack('2026-07-31', 1) === '2026-06-30' && VC.monthsBack('2026-02-15', 4) === '2025-10-15', [VC.monthsBack('2026-11-30', 4), VC.monthsBack('2026-07-31', 1), VC.monthsBack('2026-02-15', 4)]);
+  var NU = 'ONLINE INTERNATIONAL WIRE TRANSFER VIA: BANK OF AMERICA, N.A./0959 A/C: TORONTO-DOMINION BANK TORONTO BEN: NUPAK CORPORATION CAMBRIDGE REF: INVOICE PAYMENT';
+  var n13 = bankLine(dayAdd(TODAY, -13), 5000, NU); var n27 = bankLine(dayAdd(TODAY, -27), 5000, NU); var n110 = bankLine(dayAdd(TODAY, -110), 5000, NU);
+  var n130 = bankLine(dayAdd(TODAY, -130), 5000, NU);                                    // more than four months before today
+  var WX = await approved(16, 'Nupak Corporation', 5000);                               // bills up to 9 Sep  (written first)
+  var WY = await approved(17, 'Nupak Corporation', 5000);                               // bills up to 30 Sep
+  var WZ = await approved(18, 'Nupak Corporation', 5000);                               // gets a typed wire date
+  var cY = await call('u1', { action: 'bank_candidates', id: WY });
+  check('13b: the screen lists the lines of the last four months, nearest the wire’s date first, with the days apart', cY.ok && cY.candidates.map(function (x) { return x.id; }).join() === [n13.id, n27.id, n110.id].join() && cY.candidates.map(function (x) { return x.days_off; }).join() === '13,27,110' && cY.searched_from === VC.monthsBack(TODAY, 4) && cY.has_wire_date === false && cY.candidates.every(function (x) { return !x.why_not_auto; }), cY);
+  var swd = await call('u1', { action: 'set_wire_date', id: WZ, wire_date: dayAdd(TODAY, -110), reason: 'the day the bank sent it' });
+  var cZ = await call('u1', { action: 'bank_candidates', id: WZ });
+  check('13c: a typed wire date moves the search: four months before THAT date, nearest it first', swd.ok && cZ.ok && cZ.has_wire_date === true && cZ.wire_day === dayAdd(TODAY, -110) && cZ.candidates[0].id === n110.id && cZ.candidates[0].days_off === 0 && cZ.candidates.some(function (x) { return x.id === n130.id; }) && cZ.searched_from === VC.monthsBack(dayAdd(TODAY, -110), 4), cZ);
+  var r13 = await VC.autoCloseVendorWires(db, { actorId: null });
+  check('13d: all three are closed by the Hub, each on its OWN line', r13.closed.length === 3 && [WX, WY, WZ].every(function (w) { return pkg(w).status === 'attached'; }) && [n13.id, n27.id, n110.id].sort().join() === [pkg(WX).bank_transaction_id, pkg(WY).bank_transaction_id, pkg(WZ).bank_transaction_id].sort().join(), r13);
+  check('13e: the wire with the typed wire date took the line of that day', pkg(WZ).bank_transaction_id === n110.id && pkg(WZ).sent_date === dayAdd(TODAY, -110), pkg(WZ));
+  check('13f: of the other two, the wire with the OLDER bills took the OLDER bank line (not simply the first wire the nearest line)', pkg(WX).bank_transaction_id === n27.id && pkg(WY).bank_transaction_id === n13.id && pkg(WX).sent_date === dayAdd(TODAY, -27) && pkg(WY).sent_date === dayAdd(TODAY, -13), [pkg(WX).bank_transaction_id, pkg(WY).bank_transaction_id]);
+  check('13g: every bill is recorded paid once, on its wire’s own bank line', [16, 17, 18].every(function (n) { return pays(n).length === 1; }) && pays(16)[0].bank_transaction_id === n27.id && pays(17)[0].bank_transaction_id === n13.id && pays(18)[0].bank_transaction_id === n110.id, [pays(16), pays(17), pays(18)]);
+  var WQ = await approved(19, 'Nupak Corporation', 5000);
+  var rQ = await VC.autoCloseVendorWires(db, { actorId: null });
+  var cQ = await call('u1', { action: 'bank_candidates', id: WQ });
+  check('13h: a fourth wire finds only a line older than four months → not taken, it waits for the bank', rQ.closed.length === 0 && pkg(WQ).status === 'draft' && cQ.ok && cQ.candidates.length === 0 && cQ.waiting_for_bank === true && db.t.wire_packages.filter(function (x) { return x.bank_transaction_id === n130.id; }).length === 0, [rQ, cQ]);
+  var rhoFar = bankLine(dayAdd(TODAY, -40), 640, 'WIRE OUT RHO CARRIERS'); var rhoNear = bankLine(dayAdd(TODAY, -5), 640, 'WIRE OUT RHO CARRIERS');
+  var WRho = await approved(20, 'Rho Carriers', 640);
+  var rRho = await VC.autoCloseVendorWires(db, { actorId: null });
+  check('13i: one wire, two fitting lines → the NEAREST one is taken; the other is left free', rRho.closed.length === 1 && rRho.closed[0].id === WRho && pkg(WRho).bank_transaction_id === rhoNear.id && db.t.wire_packages.filter(function (x) { return x.bank_transaction_id === rhoFar.id; }).length === 0, rRho);
+  var libV = R('src/lib/wire-vendor-auto-close.js');
+  check('13j: when an approved wire cannot be read, nothing is closed that round (two wires never race for one line)', /if \(P\.error\) \{ out\.partial = true; continue; \}/.test(libV) && /if \(c\.error\) \{ out\.partial = true; continue; \}/.test(libV) && /if \(out\.partial\) \{ return out; \}/.test(libV) && libV.indexOf('if (out.partial) { return out; }') < libV.indexOf('var closeStart = Date.now();'), 'partial guard');
+  check('13k: the old one-week / “before the second signature” refusals are gone from the engine', !/LOOK_BACK_DAYS/.test(libV) && !/return 'the bank line is dated before the second signature'/.test(libV) && !/x\.contested/.test(libV), 'engine');
 
   console.log('\nABK vendor-wire auto-close: ' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

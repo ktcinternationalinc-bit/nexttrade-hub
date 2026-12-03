@@ -33,6 +33,21 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABL',
+    date: '2026-12-03',
+    title: 'Vendor wires close on the nearest bank line (four months back); bank sync says what is new',
+    items: [
+      { text: 'Bank → Sync new transactions now says how many lines are new. Before, it said “34 processed” even when the bank had sent nothing new.' },
+      { text: 'It also says when the bank last delivered, in Eastern time. If the bank has been quiet for more than a day and a half, or wants a new sign-in, the bank’s card says so in amber with what to do.' },
+      { text: 'One bank line that the database refuses no longer stops the whole bank from syncing. The other lines are saved, the refused one is named, and it is asked for again on the next sync.' },
+      { text: 'Wires: an approved vendor wire is now closed from the bank line nearest the wire’s date, looking back as far as four months. Before, the Hub looked back one week and said “not seen in the bank yet” for money that had left earlier.' },
+      { text: 'The wire’s date is the wire date typed on the wire. If none is typed, it is the day of the second signature. Money that left before the second signature now counts.' },
+      { text: 'Several approved wires to one vendor for one amount each get their own bank line. A wire with a typed wire date goes first. Among the others, the wire with the older bills takes the older bank line.' },
+      { text: 'A person still decides with one click when the bank line does not show the vendor’s name, when a person already verified that line, or when a wire already marked sent could be the same line.' },
+      { superAdminOnly: true, text: 'v55.83-ABL — NO SQL. wire-vendor-auto-close: LOOK_BACK_MONTHS 4 from wireDay (planned_send_date, else the second-signature day in Eastern time); candidates carry days_off and are sorted nearest first; autoCloseVendorWires reads every approved vendor wire first (own load budget, closes nothing when one cannot be read: partial), pairs dated wires nearest-pair first, the rest in approval order, then re-pairs same payee + same amount by latest bill date; the reasons “dated before the second signature” and “another approved wire could claim it” are gone; the audit row carries the note “nearest bank line to the wire date”. plaid/transactions: a fail-soft item/get after the pull (bank_freshness: last_update, hours_since, quiet over BANK_QUIET_HOURS 36, needs_login, note — lib/bank-sync-health.js bankFreshness, pure); new_lines counted against existing plaid_transaction_id before the upsert; a refused batch up to ONE_BY_ONE_MAX 600 is retried line by line (refused, refused_lines), last_successful_posted_date is not advanced when a line was refused, zero saved still answers 500. last_sync_error now also carries an amber note while last_sync_status stays ok. Seen live 3 Dec: the trigger clickbooks_us.auto_mark_reconnect_duplicate (not in this repository) raises bank_transaction_duplicate_aliases_check when the kept copy resolves back to the new row; that froze a duplicate Chase link from 20 Nov. The trigger itself is unchanged.' },
+    ]
+  },
+  {
     version: 'v55.83-ABK',
     date: '2026-12-03',
     title: 'A wire straight to a vendor closes by itself from the bank feed',

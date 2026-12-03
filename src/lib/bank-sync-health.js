@@ -7,6 +7,28 @@ export function settlementWarning(result) {
   return null;
 }
 
+// v55.83-ABL (Max, 3 Dec: "why isn't the sync new transactions working anymore") — a sync can succeed and bring nothing new because
+// the BANK has not given the bank-link provider anything since its last delivery. This turns the provider's own status into plain
+// facts for the screen: when the bank last delivered, how long ago, and whether the bank wants a new sign-in. Pure; var + concat.
+export var BANK_QUIET_HOURS = 36; // banks deliver about once a day; a day and a half without one is worth saying
+var LOGIN_CODES = { ITEM_LOGIN_REQUIRED: 1, PENDING_EXPIRATION: 1, PENDING_DISCONNECT: 1, ACCESS_NOT_GRANTED: 1, NO_ACCOUNTS: 1, ITEM_LOCKED: 1, USER_PERMISSION_REVOKED: 1 };
+function easternText(iso) {
+  try { return new Date(iso).toLocaleString('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET'; }
+  catch (e) { return String(iso || ''); }
+}
+export function bankFreshness(info, now) {
+  var o = info || {};
+  var out = { last_update: o.last_update || null, last_update_text: null, last_failed: o.last_failed || null, hours_since: null, quiet: false, needs_login: false, item_error: o.item_error || null, consent_expires: o.consent_expires || null, note: null };
+  var t = out.last_update ? new Date(out.last_update).getTime() : NaN;
+  var n = now ? new Date(now).getTime() : Date.now();
+  if (!isNaN(t)) { out.last_update_text = easternText(out.last_update); out.hours_since = Math.max(0, Math.round((n - t) / 360000) / 10); out.quiet = out.hours_since > BANK_QUIET_HOURS; }
+  out.needs_login = !!(out.item_error && LOGIN_CODES[out.item_error]);
+  if (out.needs_login) { out.note = 'The bank wants a new sign-in for this link (' + out.item_error + '). Re-connect this bank; your transactions and matches are kept.'; }
+  else if (out.item_error) { out.note = 'The bank link reports a problem (' + out.item_error + (o.item_error_message ? ': ' + String(o.item_error_message).substring(0, 160) : '') + ').'; }
+  else if (out.quiet) { out.note = 'The bank has not sent anything new since ' + out.last_update_text + ' (' + Math.round(out.hours_since) + ' hours). The Hub has everything the bank sent. If this goes on, re-connect this bank.'; }
+  return out;
+}
+
 // Only inspect connections represented by rows the caller is already allowed to see.
 export async function visibleSyncWarning(db, transactions) {
   var ids = Array.from(new Set((transactions || []).map(function (t) { return t.account_id; }).filter(Boolean)));

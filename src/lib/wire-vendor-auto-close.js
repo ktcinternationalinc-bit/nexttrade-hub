@@ -7,11 +7,16 @@
 //   same amount (to the cent, or up to $100 over — the extra-charge rule of Nov 12) AND the bank line names the vendor.
 // Found → the wire is marked SENT (dated the bank line's date), the bank line is attached, its bills are recorded PAID and the wire
 // is complete — nobody types a date, a reference or attaches a confirmation. The bank line itself is the proof.
-// It never guesses. A person confirms with one click (or enters the proof by hand, as before) when:
+// WHICH line (v55.83-ABL — Max, 3 Dec: "always look to find the closest match from date of wire but can go as far back as 4 months
+// to find that first match"): of the lines that name the vendor and fit the amount, the one dated NEAREST the wire's date — the
+// wire date typed on the wire; none typed = the day of the second signature — from four months before that date until today.
+// Money that left before the second signature counts (wires are often written up after the bank sent them).
+// Several approved wires to one vendor for one amount each get their OWN line: a wire with a typed wire date first (nearest
+// pair first), then the others — and among those the wire with the older bills takes the older bank line.
+// A person confirms with one click (or enters the proof by hand, as before) only when:
 //   • no line names the vendor (the amount fits but the bank's words do not show who was paid),
-//   • more than one line fits, or another open wire could claim the same line,
-//   • a person already verified that line's category (automation never touches a verified row),
-//   • the line is dated before the second signature (money that left before the approval is for a person to look at).
+//   • a wire already marked sent could also be that bank line,
+//   • a person already verified that line's category (automation never touches a verified row).
 // Wires to RTM Capital / NextTrade and requests drawn from a transfer are NOT touched here.
 // No database change: the row keeps "sent by" = the person acting, or — when the Hub does it by itself — the second signer, whose
 // signature released the wire (the database requires a person there); the history and the screen say the Hub found it in the bank.
@@ -25,10 +30,20 @@ import { bankLineNamesAny } from './wire-vendor-match';
 import { etDateStr, todayET } from './et-time';
 
 export var BANK_FEED_REF = 'bank feed';   // how a wire's reference starts when the bank feed itself was the proof
-export var LOOK_BACK_DAYS = 7;            // lines up to a week before the approval are LISTED (never taken automatically)
+// v55.83-ABL (Max, 3 Dec: "the transaction is there yet you say you cant find it...make this work") — a wire signed days after the
+// money left was hidden by a one-week look-back and the screen said "not seen in the bank yet". The Hub now looks four months back.
+export var LOOK_BACK_MONTHS = 4;
 
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
 function dayAdd(iso, n) { return new Date(new Date(String(iso).substring(0, 10) + 'T00:00:00Z').getTime() + n * 86400000).toISOString().substring(0, 10); }
+function daysApart(a, b) { return Math.abs(Math.round((new Date(String(a).substring(0, 10) + 'T00:00:00Z').getTime() - new Date(String(b).substring(0, 10) + 'T00:00:00Z').getTime()) / 86400000)); }
+// the same day N calendar months earlier (31 Jul − 1 month = 30 Jun)
+export function monthsBack(iso, n) {
+  var s = String(iso).substring(0, 10); var y = Number(s.substring(0, 4)); var m = Number(s.substring(5, 7)) - 1 - n; var d = Number(s.substring(8, 10));
+  while (m < 0) { m += 12; y -= 1; }
+  var last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().substring(0, 10);
+}
 
 // is this the kind of wire the bank feed can close by itself? (a new wire from our bank straight to a vendor)
 export function isVendorBankWire(pkg) { return !!pkg && pkg.payee_kind === 'vendor' && !pkg.funding_txn_id; }
@@ -41,6 +56,10 @@ export function approvalDay(pkg) {
   return d && !isNaN(d.getTime()) ? etDateStr(d) : todayET();
 }
 
+// the wire's own date: the wire date typed on it; none typed = the day of the second signature
+export function hasWireDate(pkg) { return !!pkg && /^\d{4}-\d{2}-\d{2}/.test(String(pkg.planned_send_date || '')); }
+export function wireDay(pkg) { return hasWireDate(pkg) ? String(pkg.planned_send_date).substring(0, 10) : approvalDay(pkg); }
+
 // every name the bank might show for this wire: the wire's payee and the vendor on each of its bills
 export function vendorNamesOf(P) {
   var names = []; var add = function (n) { var s = String(n || '').trim(); if (s && names.indexOf(s) < 0) { names.push(s); } };
@@ -49,15 +68,17 @@ export function vendorNamesOf(P) {
   return names;
 }
 
-// bank lines that could be this approved vendor wire: money out, US books, settled, from a week before the approval until today,
-// the wire's amount (or up to the extra-charge limit over), not used by anything else
+// bank lines that could be this approved vendor wire: money out, US books, settled, from four months before the wire's date until
+// today, the wire's amount (or up to the extra-charge limit over), not used by anything else. Nearest the wire's date first.
 export async function vendorWireCandidates(db, P, opts) {
   var o = opts || {}; var pkg = P.pkg;
   var want = r2(P.live && P.live.total);
   if (!(want > 0)) { return { want: want, list: [], from: null }; }
   var appr = approvalDay(pkg);
-  var base = pkg.planned_send_date && String(pkg.planned_send_date).substring(0, 10) < appr ? String(pkg.planned_send_date).substring(0, 10) : appr;
-  var from = dayAdd(base, -LOOK_BACK_DAYS);
+  var anchor = wireDay(pkg);
+  var from = monthsBack(anchor < appr ? anchor : appr, LOOK_BACK_MONTHS);
+  var billsLatest = '';
+  ((P.ctx && P.ctx.lines) || []).forEach(function (l) { var bd = String((l && l.bill && l.bill.bill_date) || '').substring(0, 10); if (bd > billsLatest) { billsLatest = bd; } });
   var over = o.wide ? Math.max(AUTO_FEE_MAX, want * 0.02) : AUTO_FEE_MAX;
   var tq = await db.from('bank_transactions').select('id, date, posted_date, amount_abs, direction, pending, name, merchant_name, wave_business_id, review_status, third_party_payer, category_verified')
     .eq('direction', 'out').eq('wave_business_id', US_WAVE_BUSINESS_ID).gte('date', from).gte('amount_abs', r2(want - 0.005)).lte('amount_abs', r2(want + over + 0.005)).order('date', { ascending: true }).limit(500);
@@ -71,12 +92,13 @@ export async function vendorWireCandidates(db, P, opts) {
   }
   var names = vendorNamesOf(P);
   var firstAuto = dayAdd(appr, -MATCH_DAYS_BEFORE); // one day of slack, as for sent wires (banks post overnight)
-  return { want: want, from: from, approved_on: appr, names: names, list: near.filter(function (t) { return !used[t.id]; }).map(function (t) {
+  return { want: want, from: from, approved_on: appr, wire_day: anchor, has_wire_date: hasWireDate(pkg), bills_latest: billsLatest, names: names, list: near.filter(function (t) { return !used[t.id]; }).map(function (t) {
     var amt = r2(t.amount_abs); var text = String(t.name || '') + ' ' + String(t.merchant_name || '');
     return { id: t.id, date: t.posted_date || t.date, amount: amt, fee: r2(amt - want), name: t.merchant_name || t.name || '', exact: Math.abs(amt - want) <= 0.005, row: t,
       verified: t.category_verified === true, names_vendor: bankLineNamesAny(names, text), before_approval: String(t.date || t.posted_date || '').substring(0, 10) < firstAuto,
+      days_off: daysApart(String(t.date || t.posted_date || anchor), anchor),
       looks_like_wire: /\bWIRE\b|\bWT\b|FEDWIRE|SWIFT/i.test(text) };
-  }).sort(function (a, b) { return (b.names_vendor - a.names_vendor) || (b.exact - a.exact) || (a.fee - b.fee) || String(a.date).localeCompare(String(b.date)); }) };
+  }).sort(function (a, b) { return (b.names_vendor - a.names_vendor) || (b.exact - a.exact) || (a.days_off - b.days_off) || (a.fee - b.fee) || String(a.date).localeCompare(String(b.date)); }) };
 }
 
 // could a wire already marked SENT also be waiting for this bank line? (same window the sent-wire matcher uses)
@@ -94,10 +116,8 @@ function sentWireCouldClaim(sentList, c) {
 export function whyNotAuto(c, o) {
   var x = o || {};
   if (!c.names_vendor) { return 'the bank line does not show the vendor’s name'; }
-  if (x.contested) { return 'another approved wire to this vendor for the same amount could be this bank line'; }
   if (x.sentClaim) { return 'a wire already marked sent could also be this bank line'; }
   if (c.verified) { return 'a person already verified that bank line’s category'; }
-  if (c.before_approval) { return 'the bank line is dated before the second signature'; }
   return null;
 }
 
@@ -142,10 +162,11 @@ export async function sendVendorWireFromBank(db, P, bankRow, actorId, opts) {
   return { ok: true, sent_date: sentDate, bills_paid: a.bills_paid, bank_fee: a.bank_fee };
 }
 
-// every approved vendor wire → marked sent + paid from its bank line, by itself, ONLY when exactly one line names the vendor and
-// fits the amount, and none of the "a person confirms" cases at the top applies. Fail-soft: never throws.
+// every approved vendor wire → marked sent + paid from the bank line NEAREST its date that names the vendor and fits the amount
+// (see WHICH line at the top), unless one of the "a person confirms" cases applies. Every approved wire is read BEFORE any is
+// closed, so two wires never race for one line; if they cannot all be read this round, nothing is closed. Fail-soft: never throws.
 export async function autoCloseVendorWires(db, opts) {
-  var o = opts || {}; var started = Date.now(); var budget = o.budgetMs || 20000;
+  var o = opts || {}; var started = Date.now(); var budget = o.budgetMs || 20000; var loadBudget = Math.max(budget, 15000);
   var out = { closed: [], needs_person: [], waiting: 0 };
   try {
     var r = await db.from('wire_packages').select('*').eq('status', 'draft').eq('payee_kind', 'vendor');
@@ -154,31 +175,71 @@ export async function autoCloseVendorWires(db, opts) {
     if (!ready.length) { return out; }
     var sr = await db.from('wire_packages').select('id, approved_total, sent_date').eq('status', 'sent');
     var sentList = (sr && sr.data) || [];
-    var loaded = []; var claims = {};
+    var loaded = [];
     for (var i = 0; i < ready.length; i++) {
-      if (Date.now() - started > budget) { break; }
+      if (Date.now() - started > loadBudget) { out.partial = true; break; }
       var P = await loadPackage(db, ready[i].id);
-      if (!P || P.error || P.missing || P.status !== 'ready_to_send') { continue; }
+      if (!P || P.missing) { continue; }
+      if (P.error) { out.partial = true; continue; }
+      if (P.status !== 'ready_to_send') { continue; }
       var c = await vendorWireCandidates(db, P);
-      if (c.error) { continue; }
-      loaded.push({ P: P, list: c.list });
-      c.list.forEach(function (x) { if (x.names_vendor) { claims[x.id] = (claims[x.id] || 0) + 1; } });
+      if (c.error) { out.partial = true; continue; }
+      var namedL = c.list.filter(function (x) { return x.names_vendor; });
+      var exactL = namedL.filter(function (x) { return x.exact; });
+      loaded.push({ P: P, list: c.list, usable: exactL.length ? exactL : namedL, hasDate: c.has_wire_date === true, day: c.wire_day, bills: c.bills_latest || '',
+        key: String(c.want) + '|' + String(P.pkg.payee_name || '').trim().toLowerCase(), pick: null });
     }
+    if (out.partial) { return out; } // a wire that could not be read may be the one a bank line belongs to — close nothing this round
+    var taken = {};
+    var seqOf = function (L) { return Number(L.P.pkg.seq) || 0; };
+    var closest = function (L) {
+      var best = null;
+      L.usable.forEach(function (x) { if (taken[x.id]) { return; } if (!best || x.days_off < best.days_off || (x.days_off === best.days_off && String(x.date) < String(best.date))) { best = x; } });
+      return best;
+    };
+    // 1. wires with a typed wire date — the nearest wire-and-line pair first
+    var dated = loaded.filter(function (L) { return L.hasDate; });
+    for (var g = 0; g < dated.length; g++) {
+      var bestL = null; var bestC = null;
+      dated.forEach(function (L) {
+        if (L.pick) { return; }
+        var cc = closest(L);
+        if (cc && (!bestC || cc.days_off < bestC.days_off || (cc.days_off === bestC.days_off && seqOf(L) < seqOf(bestL)))) { bestL = L; bestC = cc; }
+      });
+      if (!bestL) { break; }
+      bestL.pick = bestC; taken[bestC.id] = true;
+    }
+    // 2. the others, in the order they were approved: each takes the free line nearest its date
+    var rest = loaded.filter(function (L) { return !L.hasDate; }).sort(function (a, b) { return String(a.day).localeCompare(String(b.day)) || (seqOf(a) - seqOf(b)); });
+    rest.forEach(function (L) { var cc = closest(L); if (cc) { L.pick = cc; taken[cc.id] = true; } });
+    // 3. several of those to one vendor for one amount: the wire with the older bills takes the older bank line
+    var groups = {};
+    rest.forEach(function (L) { if (L.pick) { (groups[L.key] = groups[L.key] || []).push(L); } });
+    Object.keys(groups).forEach(function (k) {
+      var grp = groups[k];
+      if (grp.length < 2) { return; }
+      var ws = grp.slice().sort(function (a, b) { return String(a.bills).localeCompare(String(b.bills)) || (seqOf(a) - seqOf(b)); });
+      var ls = grp.map(function (L) { return L.pick; }).sort(function (a, b) { return String(a.date).localeCompare(String(b.date)) || String(a.id).localeCompare(String(b.id)); });
+      var own = [];
+      ws.forEach(function (L, q) { var mine = L.usable.filter(function (x) { return x.id === ls[q].id; })[0]; if (mine) { own.push(mine); } });
+      if (own.length !== ws.length) { return; } // a line outside one wire's four months — keep the nearest-date pairing
+      ws.forEach(function (L, q) { L.pick = own[q]; });
+    });
+    var closeStart = Date.now();
     for (var j = 0; j < loaded.length; j++) {
       var L = loaded[j]; var pkg = L.P.pkg;
       if (o.packageId && pkg.id !== o.packageId) { continue; }
-      if (Date.now() - started > budget) { break; }
-      var named = L.list.filter(function (x) { return x.names_vendor; });
-      var exact = named.filter(function (x) { return x.exact; });
-      var pick = exact.length === 1 ? exact[0] : (exact.length === 0 && named.length === 1 ? named[0] : null);
+      if (Date.now() - closeStart > budget) { break; }
+      var pick = L.pick;
       var why = null;
-      if (!pick) { why = named.length > 1 ? named.length + ' bank lines to this vendor fit' : (L.list.length ? whyNotAuto(L.list[0], {}) : null); }
-      else { why = whyNotAuto(pick, { contested: claims[pick.id] > 1, sentClaim: sentWireCouldClaim(sentList, pick) }); }
+      if (!pick) { why = L.usable.length ? null : (L.list.length ? whyNotAuto(L.list[0], {}) : null); } // every fitting line belongs to another wire = it waits
+      else { why = whyNotAuto(pick, { sentClaim: sentWireCouldClaim(sentList, pick) }); }
       if (why || !pick) {
         if (why) { out.needs_person.push({ id: pkg.id, label: packageLabel(pkg), candidates: L.list.length, why: why }); } else { out.waiting++; }
         continue;
       }
-      var s = await sendVendorWireFromBank(db, L.P, pick.row, o.actorId || null, { auto: true, vendorNamed: true, work: o.packageId === pkg.id ? o.work : undefined });
+      var s = await sendVendorWireFromBank(db, L.P, pick.row, o.actorId || null, { auto: true, vendorNamed: true, work: o.packageId === pkg.id ? o.work : undefined,
+        why: 'nearest bank line to the wire date ' + L.day + ' (' + pick.days_off + (pick.days_off === 1 ? ' day' : ' days') + ' apart)' });
       if (s.ok) { out.closed.push({ id: pkg.id, label: packageLabel(pkg), bank_transaction_id: pick.id, sent_date: s.sent_date, bills_paid: s.bills_paid, bank_fee: s.bank_fee }); }
       else { out.needs_person.push({ id: pkg.id, label: packageLabel(pkg), candidates: L.list.length, why: s.error, sent: s.sent === true }); }
     }

@@ -929,12 +929,13 @@ export async function POST(req) {
 
     // ── bank lines that could be this wire: money out, same amount, around the sent date, not used yet
     if (action === 'bank_candidates') {
-      // v55.83-ABK — an approved wire straight to a vendor: the lines of its amount since the approval, and whether each names the vendor
+      // v55.83-ABK — an approved wire straight to a vendor: the lines of its amount, and whether each names the vendor.
+      // v55.83-ABL — from four months before the wire's date, nearest that date first (days_off = days between line and wire date)
       if (pkg.status === 'draft' && P.status === 'ready_to_send' && isVendorBankWire(pkg)) {
         var cv = await vendorWireCandidates(db, P, { wide: true });
         if (cv.error) { return fail(cv.error, 500); }
-        var outV = cv.list.map(function (c) { return { id: c.id, date: c.date, amount: c.amount, fee: c.fee, name: c.name, exact: c.exact, looks_like_wire: c.looks_like_wire, names_vendor: c.names_vendor, verified: c.verified, before_approval: c.before_approval, why_not_auto: whyNotAuto(c, {}) }; });
-        return NextResponse.json({ ok: true, waiting_for_bank: true, approved_total: cv.want, searched_from: cv.from, approved_on: cv.approved_on, candidates: outV.slice(0, 30), auto_fee_max: AUTO_FEE_MAX });
+        var outV = cv.list.map(function (c) { return { id: c.id, date: c.date, amount: c.amount, fee: c.fee, name: c.name, exact: c.exact, looks_like_wire: c.looks_like_wire, names_vendor: c.names_vendor, verified: c.verified, before_approval: c.before_approval, days_off: c.days_off, why_not_auto: whyNotAuto(c, {}) }; });
+        return NextResponse.json({ ok: true, waiting_for_bank: true, approved_total: cv.want, searched_from: cv.from, approved_on: cv.approved_on, wire_day: cv.wire_day, has_wire_date: cv.has_wire_date === true, candidates: outV.slice(0, 30), auto_fee_max: AUTO_FEE_MAX });
       }
       if (pkg.status !== 'sent') { return fail('Only a sent wire waits for its bank line.', 409); }
       var cw = await wireCandidates(db, pkg, { before: 3, after: 14, wide: true });

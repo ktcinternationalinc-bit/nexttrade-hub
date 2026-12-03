@@ -10,7 +10,7 @@ import { privateScope, dropPrivate } from '../../../../lib/private-accounts-serv
 import { settlePendingLines, oldestPendingDate } from '../../../../lib/pending-settle-server'; // v55.83-TU — pending lines settled every sync
 import { runRulesAndRecord } from '../../../../lib/expense-rules-server'; // v55.83-UG — category rules run right after every sync
 import { dedupeImportedRows } from '../../../../lib/bank-import-dedupe';
-import { settlementWarning } from '../../../../lib/bank-sync-health';
+import { settlementWarning, bankFreshness } from '../../../../lib/bank-sync-health';
 import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, payrollLinesNote } from '../../../../lib/payroll-bills'; // v55.83-ZD rev3 — payroll bank lines
 
 // v55.83-X — Phase 1 bank ingestion. var + string-concat only (SWC constraint).
@@ -24,6 +24,7 @@ var PLAID_BASE = {
 // v55.83-SF (Max Nov 12 09:57: "i synced new transactions ... not getting new transactions") — this route had NO time limit set,
 // and since RZ it also runs the wire matcher after saving the bank lines. Give it a full minute, and keep the matcher short.
 export var maxDuration = 60;
+var ONE_BY_ONE_MAX = 600; // v55.83-ABL — a refused batch is retried line by line only up to this size (a bigger one fails as before)
 
 export async function POST(req) {
   try {
@@ -139,6 +140,19 @@ export async function POST(req) {
       try { await supabase.from('bank_connections').update({ last_sync_status: 'error', last_sync_error: 'Backfill window too large: ' + totalAvail + ' transactions exceed the ' + (60 * 500) + '-row single-pass cap.' }).eq('id', conn.id); } catch (eCap) {}
       return plaidJson({ error: 'This backfill window has ' + totalAvail + ' transactions — more than one sync can pull in a single pass (' + (60 * 500) + '). Nothing was imported (to avoid a partial/gap). Narrow the backfill start date and try again, or backfill in smaller windows.', total: totalAvail, fetched: allTxns.length, partial: true, api_build_marker: 'v55.83-JU' }, { status: 400 });
     }
+    // v55.83-ABL (Max, 3 Dec: "why isn't the sync new transactions working anymore") — the pull above can succeed and still bring
+    // nothing new, because the BANK has not handed Plaid anything since its last delivery. Ask Plaid when that was, so the screen
+    // can say it instead of looking broken. A free status call; any problem with it never touches the sync (fail-soft).
+    var bankFresh = null;
+    try {
+      var igRes = await fetch(base + '/item/get', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client_id: process.env.PLAID_CLIENT_ID, secret: process.env.PLAID_SECRET, access_token: conn.access_token }) });
+      var ig = await igRes.json();
+      if (ig && !ig.error_code) {
+        var igT = (ig.status && ig.status.transactions) || {};
+        var igE = (ig.item && ig.item.error) || null;
+        bankFresh = bankFreshness({ last_update: igT.last_successful_update || null, last_failed: igT.last_failed_update || null, item_error: igE ? (igE.error_code || 'ERROR') : null, item_error_message: igE ? (igE.error_message || null) : null, consent_expires: (ig.item && ig.item.consent_expiration_time) || null }, new Date());
+      }
+    } catch (eIG) { bankFresh = null; }
     var rawTxns = allTxns; // v55.83-JR — ALL pages, not just the first 500
     // Index Plaid accounts so each transaction knows its account type/subtype
     // (depository vs credit). Credit/loan accounts get flagged unsupported.
@@ -224,16 +238,42 @@ export async function POST(req) {
     } catch (eMD) { manualDeduped = 0; }
 
     var synced = 0;
+    var refused = []; // v55.83-ABL — lines the database would not take (the rest of the pull is still saved)
+    // v55.83-ABL — how many of these lines are NEW to the Hub (the rest were already here and are only refreshed). "34 processed"
+    // read like 34 new lines when the bank had sent nothing new at all. A failed count is null, never a guess.
+    var newLines = 0;
+    try {
+      var haveIds = {};
+      for (var hi = 0; hi < rows.length; hi += 200) {
+        var hv = await supabase.from('bank_transactions').select('plaid_transaction_id').in('plaid_transaction_id', rows.slice(hi, hi + 200).map(function (r) { return r.plaid_transaction_id; }));
+        if (hv.error) { throw new Error('count'); }
+        (hv.data || []).forEach(function (r) { haveIds[r.plaid_transaction_id] = true; });
+      }
+      newLines = rows.filter(function (r) { return !haveIds[r.plaid_transaction_id]; }).length;
+    } catch (eNL) { newLines = null; }
     if (rows.length > 0) {
       // onConflict on plaid_transaction_id => idempotent dedupe. Payload carries
       // only bank-sourced fields, so a re-sync never clobbers a user's review
       // status / classification / links.
       var up = await supabase.from('bank_transactions').upsert(rows, { onConflict: 'plaid_transaction_id' });
       if (up.error) {
+        // v55.83-ABL — the database refused the batch. It used to stop here, so ONE refused line (seen live: the database's own
+        // duplicate rule tripping on a line that two links of the same account both hold) froze the whole link for weeks.
+        // Now the lines are saved one by one: the good ones go in, the refused ones are counted and named, and the link's
+        // continue-date is NOT moved forward (below), so the refused lines are asked for again on every later sync.
         console.error('[plaid] upsert error:', up.error.message);
-        return plaidJson({ error: up.error.message }, { status: 500 });
+        if (rows.length > ONE_BY_ONE_MAX) { return plaidJson({ error: up.error.message }, { status: 500 }); }
+        var savedOne = 0;
+        for (var ri = 0; ri < rows.length; ri++) {
+          var one = await supabase.from('bank_transactions').upsert([rows[ri]], { onConflict: 'plaid_transaction_id' });
+          if (one.error) { refused.push({ date: rows[ri].posted_date || rows[ri].date || null, amount: rows[ri].amount_abs, reason: String(one.error.message || 'refused').substring(0, 200) }); }
+          else { savedOne = savedOne + 1; }
+        }
+        if (savedOne === 0) { return plaidJson({ error: up.error.message, refused: refused.length }, { status: 500 }); }
+        synced = savedOne;
+      } else {
+        synced = rows.length;
       }
-      synced = rows.length;
     }
 
     // v55.83-TU — pending lines that have POSTED (or that the bank dropped) are settled: a person's category / review moves to
@@ -277,8 +317,12 @@ export async function POST(req) {
       if (aid && (!newestByAccount[aid] || d > newestByAccount[aid])) { newestByAccount[aid] = d; }
     });
     var settlementIssue = settlementWarning(pendingSettled);
-    var connPatch = { last_synced: new Date().toISOString(), last_sync_status: settlementIssue ? 'partial' : 'ok', last_sync_error: settlementIssue, last_successful_plaid_sync_at: new Date().toISOString() };
-    if (newestOverall) { connPatch.last_successful_posted_date = newestOverall; }
+    // v55.83-ABL — what the link shows afterwards: refused lines, a bank that needs a new login, or a bank that has gone quiet
+    var refusedNote = refused.length ? (refused.length + ' bank line(s) were refused by the database and are asked for again on the next sync: ' + refused[0].reason) : null;
+    var freshNote = bankFresh && bankFresh.note ? bankFresh.note : null;
+    var linkNote = settlementIssue || refusedNote || freshNote || null;
+    var connPatch = { last_synced: new Date().toISOString(), last_sync_status: settlementIssue ? 'partial' : 'ok', last_sync_error: linkNote, last_successful_plaid_sync_at: new Date().toISOString() };
+    if (newestOverall && !refused.length) { connPatch.last_successful_posted_date = newestOverall; }
     // schema-safe: if the JR columns aren't present yet, retry with the base fields only — but DO NOT
     // pretend the markers saved. v55.83-JT (Codex) — surface markers_persisted:false so the UI warns the
     // admin (otherwise the next sync silently falls back to the legacy 30-day window = the gap we fix).
@@ -288,12 +332,15 @@ export async function POST(req) {
     if (cu && cu.error) {
       markersPersisted = false;
       markerError = cu.error.message || 'marker columns missing';
-      try { await supabase.from('bank_connections').update({ last_synced: new Date().toISOString(), last_sync_status: settlementIssue ? 'partial' : 'ok', last_sync_error: settlementIssue }).eq('id', conn.id); } catch (eBase) {}
+      try { await supabase.from('bank_connections').update({ last_synced: new Date().toISOString(), last_sync_status: settlementIssue ? 'partial' : 'ok', last_sync_error: linkNote }).eq('id', conn.id); } catch (eBase) {}
     }
 
     return plaidJson({
       duplicates_removed: dupCheck ? dupCheck.removed : 0, duplicates_to_review: dupCheck ? dupCheck.to_review : 0, // v55.83-SU
       synced: synced,
+      refused: refused.length, refused_lines: refused.slice(0, 20), // v55.83-ABL
+      new_lines: newLines == null ? null : Math.max(0, Math.min(newLines, synced)), // v55.83-ABL — lines the Hub did not have before this sync
+      bank_freshness: bankFresh, // v55.83-ABL — when the bank last gave Plaid fresh data
       superseded: superseded.length,
       pending_settled: pendingSettled, // v55.83-TU
       settlement_warning: settlementIssue,

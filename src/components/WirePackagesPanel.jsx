@@ -971,15 +971,16 @@ export default function WirePackagesPanel(props) {
         <div className="rounded-lg px-3 py-2 mb-2" style={{ background: listW.length ? '#fff7ed' : '#f1f5f9', border: '1px solid ' + (listW.length ? '#fdba74' : '#cbd5e1'), color: INK }}>
           {!cands ? <div style={{ color: MUTED }}>Looking in the bank feed…</div>
             : cands.error ? <div className="font-bold" style={{ color: '#b91c1c' }}>{'⛔ ' + cands.error}</div>
-            : listW.length === 0 ? <div><b>🕓 Not seen in the bank yet.</b>{' The Hub has looked at every bank line since the second signature. Nothing to do — it looks again on every bank sync.'}</div>
+            : listW.length === 0 ? <div><b>🕓 Not seen in the bank yet.</b>{' The Hub has looked at every bank line from four months before ' + (cands.has_wire_date ? 'the wire date (' + cands.wire_day + ')' : 'the second signature') + ' until today. No unused money-out of this amount is there. Nothing to do — it looks again on every bank sync.'}</div>
             : <div>
-              <div className="font-extrabold mb-1" style={{ color: '#9a3412' }}>{(listW.length === 1 ? 'One bank line of this amount was found, but the Hub did not take it by itself.' : listW.length + ' bank lines of this amount were found. The Hub never guesses.') + (canSend ? ' If one is this wire, press “This is it”:' : '')}</div>
+              <div className="font-extrabold mb-1" style={{ color: '#9a3412' }}>{(listW.length === 1 ? 'One bank line of this amount was found.' : listW.length + ' bank lines of this amount were found — nearest the wire’s date first.') + ' The Hub takes the nearest one that names the vendor by itself: press “Look in the bank now”.' + (canSend ? ' Or pick the line yourself with “This is it”:' : '')}</div>
               {listW.map(function (c) {
                 var over = c.amount - P.total; var okOver = over > 0.005 && over <= feeMaxW + 0.005; var bad = !c.exact && !okOver;
                 return <div key={c.id} className="flex gap-2 items-center flex-wrap rounded-lg px-3 py-2 mb-1" style={{ background: '#ffffff', border: '1px solid ' + (c.names_vendor ? '#a7f3d0' : '#fed7aa') }}>
                   <span className="font-bold">{c.date}</span><span className="font-extrabold tabular-nums">−${fmt(c.amount)}</span><span className="flex-1">{c.name}</span>
                   <span className="text-[11px] font-bold" style={{ color: c.exact ? '#065f46' : okOver ? '#0e7490' : '#9a3412' }}>{c.exact ? 'exact amount' : okOver ? '+$' + fmt(over) + ' extra charge (accepted)' : (over > 0 ? '+' : '') + fmt(over) + ' different — super admin only'}</span>
                   <span className="text-[11px] font-bold" style={{ color: c.names_vendor ? '#065f46' : '#9a3412' }}>{c.names_vendor ? '✓ names the vendor' : '⚠ vendor name not shown'}</span>
+                  {typeof c.days_off === 'number' ? <span className="text-[11px]" style={{ color: SUB }}>{c.days_off === 0 ? 'on the wire’s date' : c.days_off + (c.days_off === 1 ? ' day' : ' days') + ' from the wire’s date'}</span> : null}
                   {c.why_not_auto && c.names_vendor ? <span className="text-[11px]" style={{ color: SUB }}>{c.why_not_auto}</span> : null}
                   {canSend && <Btn color="#1d4ed8" onClick={function () { act({ action: 'attach', id: P.id, bank_transaction_id: c.id, names_vendor: c.names_vendor === true, override_note: bad ? ovr : '' }, function (j) { return '✅ Marked sent (' + j.sent_date + ') and ' + j.bills_paid + ' bill(s) recorded PAID — the bank line is the proof.'; }); }} disabled={busy}>🔗 This is it</Btn>}
                 </div>;
