@@ -139,27 +139,32 @@ let browser, context, page, server;
   if (failures.length || process.argv.includes('--smoke')) return;
 
   await check('group preset selects validated rows only and preserves manually typed partial/comma amounts on group tick', async () => {
-    await fresh(); await preset(['AMOUNT-80', 'PENDING-30'], 1);
+    await fresh(); await preset(['AMOUNT-80', 'SECOND-20', 'PENDING-30'], 1);
     await waitFor(() => held.length === 1, 'Preset did not request bills');
-    await reply(0, [bill('AMOUNT-80', 80), bill('SECOND-20', 20, { vendor_name: 'Synthetic Vendor B' }), bill('PENDING-30', 30, { validation_status: 'pending' })]);
+    await reply(0, [bill('AMOUNT-80', 80), bill('SECOND-20', 20, { vendor_name: 'Synthetic Vendor B' }), bill('PENDING-30', 30, { validation_status: 'pending' }), bill('UNRELATED-90', 90)]);
     await value('AMOUNT-80', '80');
     const pending = row('PENDING-30').getByRole('checkbox');
     assert.equal(await pending.isDisabled(), true); assert.equal(await pending.isChecked(), false);
     assert.equal(await row('PENDING-30').locator('td').last().locator('input').count(), 0);
     await row('PENDING-30').click(); assert.equal(await pending.isChecked(), false);
+    assert.equal(await row('UNRELATED-90').count(), 0);
+    await row('SECOND-20').getByRole('checkbox').uncheck();
     await amount('AMOUNT-80').fill('5');
-    await page.getByTitle('Tick every validated bill paid through NextTrade Industries', { exact: true }).check();
+    await page.getByRole('button', { name: 'Include all payable bills' }).click();
     await value('AMOUNT-80', '5'); await value('SECOND-20', '20');
     assert.match(await page.locator('body').innerText(), /Total to wire: \$25\.00/);
     await amount('AMOUNT-80').fill('1,000.00');
     assert.match(await page.locator('body').innerText(), /Total to wire: \$1,020\.00/);
     await page.screenshot({ path: path.join(output, '02-selected-amounts.png'), fullPage: true });
   });
-  await check('actual vendor groups collapse and reopen without changing selected amounts or fetching', async () => {
+  await check('clearing and selecting the scoped group again leaves unrelated and unvalidated bills out', async () => {
     const before = requests.length;
-    const heading = page.locator('tr').filter({ hasText: /Synthetic Vendor B.*1 bill\(s\)/ }).first().locator('td').nth(1);
-    await heading.click(); assert.equal(await amount('SECOND-20').count(), 0);
-    await heading.click(); await value('SECOND-20', '20'); await value('AMOUNT-80', '1,000.00');
+    await page.getByRole('button', { name: 'Clear selection' }).click();
+    assert.equal(await amount('SECOND-20').count(), 0);
+    await page.getByRole('button', { name: 'Include all payable bills' }).click();
+    await value('SECOND-20', '20'); await value('AMOUNT-80', '80');
+    assert.equal(await row('PENDING-30').getByRole('checkbox').isChecked(), false);
+    assert.equal(await row('UNRELATED-90').count(), 0);
     assert.equal(requests.length, before);
   });
   await check('older same-payee response cannot fill a newer preset while its request is pending', async () => {
@@ -179,8 +184,11 @@ let browser, context, page, server;
     await reply(0, [bill('NEW-80', 40)]); await value('NEW-80', '80');
     assert.match(await row('NEW-80').innerText(), /80\.00/);
   });
-  await check('switching payee clears group preset and rejects previous payee reply', async () => {
+  await check('leaving the scoped editor and opening a vendor wire clears its preset and rejects the previous reply', async () => {
     await fresh(); await preset(['PAYEE-80'], 1, 'Previous affiliate group'); await waitFor(() => held.length === 1, 'First request missing');
+    assert.equal(await page.getByRole('button', { name: /A vendor directly/ }).count(), 0);
+    await page.getByRole('button', { name: /Close/ }).first().click();
+    await page.getByRole('button', { name: /New wire/ }).first().click();
     await page.getByRole('button', { name: /A vendor directly/ }).click();
     await waitFor(() => held.length === 2, 'New payee request missing');
     assert.doesNotMatch(await page.locator('body').innerText(), /Opened from Nextrade bills/);

@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABW',
+    date: '2026-12-03',
+    label: 'Choose bills for a wire and see daily reminder delivery',
+    items: [
+      'Open a Nextrade bill group in Wires, choose which validated bills to include, enter partial amounts, and return directly to Bills.',
+      'Arrival reminders show the combined daily delivery results from both scheduled passes and the past seven days.',
+    ],
+  },
+  {
     version: 'v55.83-ABT',
     date: '2026-12-03',
     label: 'See and correct product costs in shipment profitability',

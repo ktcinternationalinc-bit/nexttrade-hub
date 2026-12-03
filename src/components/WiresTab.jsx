@@ -270,7 +270,7 @@ export default function WiresTab(props) {
       })}
     </div>
     {mode === 'prepared'
-      ? <WirePackagesPanel userProfile={userProfile} toast={toast} perms={perms} preset={wirePreset} openWire={openWire} workFeed={props.workFeed} onOpenRtmWires={props.onOpenRtmWires} />
+      ? <WirePackagesPanel userProfile={userProfile} toast={toast} perms={perms} preset={wirePreset} openWire={openWire} workFeed={props.workFeed} onBackToBills={props.onBackToBills} onOpenRtmWires={props.onOpenRtmWires} />
       : mode === 'vendors' && canSeeVendors ? <WireVendorBalances onOpenBill={props.onOpenBill} initial={props.vendorBalancesOnReturn} /> : <BankWiresView {...props} />}
   </div>;
 }

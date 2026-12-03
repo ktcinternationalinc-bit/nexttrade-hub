@@ -74,11 +74,12 @@ export default function AccountingTab(props) {
     setSub(k);
     try { window.scrollTo(0, 0); } catch (e1) {}
   }
-  function goBack() {
+  function goBack(afterReturn) {
     var b0 = back; if (!b0) { return; }
     setBack(null); setBillTarget(null); setCostGroupTarget(null); setVendorBalancesReturn(b0.vendorBalances || null); setSub(b0.sub);
     setTimeout(function () {
       try { window.scrollTo(0, b0.y || 0); window.dispatchEvent(new CustomEvent('nt-acct-returned', { detail: { sub: b0.sub } })); } catch (e2) {}
+      if (typeof afterReturn === 'function') { afterReturn(); }
     }, 60);
   }
   function pickTab(k) { setBack(null); setBillTarget(null); setWireOpen(null); setCostGroupTarget(null); setVendorBalancesReturn(null); setSub(k); }
@@ -108,7 +109,7 @@ export default function AccountingTab(props) {
       var d = (e && e.detail) || {};
       var ids = Array.isArray(d.bill_ids) ? d.bill_ids.filter(function (x) { return !!x; }) : []; // Nextrade section: Pay ▸ on a whole group (3 Dec)
       if (!d.bill_id && !ids.length) { return; }
-      setWirePreset({ payee: d.payee || 'NextTrade Industries', bill_id: d.bill_id || null, bill_ids: ids.length ? ids : null, bill_number: d.bill_number || '', group_label: d.group_label || '', n: Date.now() });
+      setWirePreset({ payee: d.payee || 'NextTrade Industries', bill_id: d.bill_id || null, bill_ids: ids.length ? ids : null, selected_bills: d.selected_bills || [], selected_picks: d.selected_picks, bill_number: d.bill_number || '', group_label: d.group_label || '', n: Date.now() });
       goFrom('wires');
     }
     try { window.addEventListener('hub-open-nextrade-wire', onOpenWire); } catch (e0) { return undefined; }
@@ -303,8 +304,8 @@ export default function AccountingTab(props) {
       {sub === 'journals' && <div className="p-3"><JournalEntriesTab /></div>}
       {alive('nextrade') && <div className="p-3" style={shown('nextrade')}><CompanyBooksTab key="nextrade" company="nextrade" active={sub === 'nextrade'} userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.nextrade.manage'] === true} canCreateKtcCategory={isSuper || mp['bank.classify'] === true || mp['bills.manage'] === true} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
       {sub === 'rtm' && <div className="p-3"><CompanyBooksTab key="rtm" company="rtm" userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} /></div>}
-      {sub === 'bills' && <div className="p-3"><BillsTab {...props} warehousePreset={wcPreset} openBillTarget={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill || feedBill ? billTarget : null} onBackFromBill={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill ? goBack : (feedBill ? props.onReturn : null)} openedFromLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? '📋 My work feed' : ''} backFromBillLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? 'your work feed' : ''} fundsTarget={fundsTarget} /></div>}
-      {sub === 'wires' && <div className="p-3"><WiresTab {...props} wirePreset={wirePreset} openWire={!back && props.onReturn ? wireOpen : null} onOpenBill={openBillFrom} vendorBalancesOnReturn={vendorBalancesReturn} onOpenRtmWires={canOpenRtmWires ? function () { goFrom('rtm_wires'); } : null} /></div>}
+      {(sub === 'bills' || (sub === 'wires' && wirePreset && back?.sub === 'bills')) && <div className="p-3" style={shown('bills')}><BillsTab {...props} active={sub === 'bills'} warehousePreset={wcPreset} openBillTarget={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill || feedBill ? billTarget : null} onBackFromBill={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill ? goBack : (feedBill ? props.onReturn : null)} openedFromLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? '📋 My work feed' : ''} backFromBillLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? 'your work feed' : ''} fundsTarget={fundsTarget} /></div>}
+      {sub === 'wires' && <div className="p-3"><WiresTab {...props} wirePreset={wirePreset} onBackToBills={wirePreset && back?.sub === 'bills' ? goBack : null} openWire={!back && props.onReturn ? wireOpen : null} onOpenBill={openBillFrom} vendorBalancesOnReturn={vendorBalancesReturn} onOpenRtmWires={canOpenRtmWires ? function () { goFrom('rtm_wires'); } : null} /></div>}
       {sub === 'rtm_wires' && canOpenRtmWires && <div className="p-3"><CompanyBooksTab key="rtm_wires" company="rtm" rtmWirePortal userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} onOpenBill={openBillFrom} vendorBalancesOnReturn={vendorBalancesReturn} onOpenWires={() => goFrom('wires')} /></div>}
       {alive('forecast') && <div className="p-3" style={shown('forecast')}><CashForecastTab {...props} onGo={goFrom} /></div>}
       {alive('period_stats') && <div className="p-3" style={shown('period_stats')}><PeriodStatsTab {...props} onGo={goFrom} /></div>}

@@ -119,6 +119,7 @@ export function lastRunNote(run) {
 // v55.83-XY — the automatic schedule: its switch, what it would do, and what the last morning run did. No state of its own.
 export function AutoPanel(p) {
   var a = p.auto || {}; var run = a.last_run; var on = a.on === true;
+  var outcomes = a.recent_outcomes;
   function n(x) { return (x && x.length) || 0; }
   return <div className="mt-2 px-3 py-2 rounded text-[12px]" style={{ background: on ? '#dcfce7' : '#f1f5f9', color: INK, border: '2px solid ' + (on ? '#15803d' : '#94a3b8') }}>
     <div className="flex items-center gap-2 flex-wrap">
@@ -131,9 +132,22 @@ export function AutoPanel(p) {
     </div>
     <div className="mt-1" style={{ color: SUB }}>{(a.schedule || '') + ' It sends only when nothing needs a person: an invoice with a balance, no warning, a known port of loading and an e-mail on the Hub customer. It writes in the language chosen on the Hub customer (English when none is chosen). Each stage goes out once; past the arrival date it is once a day for at most ' + (a.max_overdue_days || 30) + ' days.'}</div>
     <div className="mt-1"><b>{(a.would_send || 0) + ' reminder(s)'}</b>{on ? ' will go out at the next run.' : ' would go out if it were ON.'}{!a.live_feed && <span style={{ color: '#991b1b', fontWeight: 800 }}>{' The Hub is reading a TEST copy of the warehouse — the automatic run sends nothing from it.'}</span>}</div>
-    {run && <div className="mt-1"><b>Last run</b>{' ' + when(run.at) + ': ' + n(run.sent) + ' sent, ' + n(run.failed) + ' not sent, ' + n(run.unconfirmed) + ' delivery unconfirmed, ' + (run.needs_person || 0) + ' waiting for a person' + (n(run.skipped) ? ', ' + n(run.skipped) + ' left for the next pass' : '') + '.'}{lastRunNote(run) && <span style={lastRunWasTestCopy(run) ? { color: SUB } : { color: '#991b1b', fontWeight: 800 }}>{' ' + lastRunNote(run)}</span>}
+    {outcomes && (outcomes.available ? <div className="mt-2">
+      <b>Today, both scheduled passes</b> · {automaticOutcomeText(outcomes.days[0])}
+      <details className="mt-1"><summary className="cursor-pointer">Past seven days (New York time)</summary>
+        <ul className="ml-4 list-disc">{outcomes.days.map(function (day) {
+          return <li key={day.day}>{day.day} · {automaticOutcomeText(day)}</li>;
+        })}</ul>
+      </details>
+    </div> : <div className="mt-2">Automatic delivery history is temporarily unavailable.</div>)}
+    {run && <div className="mt-1"><b>Most recent scheduled pass</b>{' ' + when(run.at) + ': ' + n(run.sent) + ' sent, ' + n(run.failed) + ' not sent, ' + n(run.unconfirmed) + ' delivery unconfirmed, ' + (run.needs_person || 0) + ' waiting for a person' + (n(run.skipped) ? ', ' + n(run.skipped) + ' skipped' : '') + '.'}{lastRunNote(run) && <span style={lastRunWasTestCopy(run) ? { color: SUB } : { color: '#991b1b', fontWeight: 800 }}>{' ' + lastRunNote(run)}</span>}
       {(run.failed || []).concat(run.unconfirmed || []).slice(0, 8).map(function (x, i) { return <div key={i} style={{ color: '#7c2d12' }}>{'• ' + (x.release || x.order_id) + ' to ' + x.to + ': ' + x.why}</div>; })}</div>}
   </div>;
+}
+
+function automaticOutcomeText(day) {
+  if (!day.sent && !day.failed && !day.unknown && !day.sending) return 'No automatic delivery attempts recorded';
+  return `${day.sent} sent, ${day.failed} not sent, ${day.unknown} delivery unconfirmed${day.sending ? `, ${day.sending} awaiting an outcome` : ''}`;
 }
 
 // v55.83-XY (Max: "cced to Jasmine@ktcus.com hsaad@ktcus.com") — who is copied on every customer reminder. The super admin can change it.
@@ -262,7 +276,7 @@ export default function ArrivalRemindersTab(props) {
         <button onClick={load} disabled={busy} className="px-3 py-1 rounded-lg text-[12px] font-bold" style={{ background: '#e2e8f0', color: INK }}>{busy ? 'Reading…' : 'Refresh'}</button>
         {data && <span className="text-[11px]" style={{ color: SUB }}>{'Warehouse: ' + (data.source === 'nextrade-live' ? 'LIVE' : 'staging copy') + ' · today ' + data.today + ' (New York) · ' + data.counts.ready + ' ready, ' + data.counts.blocked + ' cannot be sent, ' + (data.counts.paid || 0) + ' paid in full (listed last)'}</span>}
       </div>
-      <div className="text-[12px] mt-1" style={{ color: SUB }}>Shipped, open orders arriving in 21 days or less. Each reminder tells the customer the expected arrival and asks for the final payment, with the invoice total, what was received and what is still owed. <b>Nothing is sent automatically</b> — you see the message and press Send.</div>
+      <div className="text-[12px] mt-1" style={{ color: SUB }}>Arrival and final-payment reminders for shipped, open orders. When automatic sending is on, eligible reminders go out on the morning schedule. Orders that need review can be opened and sent individually.</div>
       {data && !data.log_ready && <div className="mt-2 px-3 py-2 rounded text-[12px] font-bold" style={{ background: '#fef3c7', color: '#78350f', border: '1px solid #d97706' }}>{data.sql_hint}</div>}
       {data && data.mailbox && data.mailbox.wrong_from && <div className="mt-2 px-3 py-2 rounded text-[12px] font-bold" style={{ background: '#fee2e2', color: '#7f1d1d', border: '1px solid #dc2626' }}>{'The mailbox connected on the server is ' + data.mailbox.from + ', not info@ktcus.com. Reminders are only sent from info@ktcus.com — nothing can be sent until that setting is corrected in Vercel.'}</div>}
       {data && data.mailbox && !data.mailbox.configured && !data.mailbox.wrong_from && <div className="mt-2 px-3 py-2 rounded text-[12px] font-bold" style={{ background: '#fee2e2', color: '#7f1d1d', border: '1px solid #dc2626' }}>The info@ktcus.com mailbox is not connected on the server — reminders can be read here but not sent.</div>}

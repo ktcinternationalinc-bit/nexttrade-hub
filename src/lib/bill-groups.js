@@ -31,9 +31,27 @@ function numberCompare(a, b) {
   return x.localeCompare(y, undefined, { numeric: true, sensitivity: 'base' });
 }
 var TYPE_ORDER = { trucking: 1, shipping: 2, bonded_brokerage: 3, supplier: 4, other_services: 5 }; // ZY + other services
+var PAYMENT_GROUPS = ['Unpaid', 'Partially paid', 'Paid', 'Inactive'];
+var VALIDATION_GROUPS = ['Unvalidated', 'Validated', 'Inactive'];
+function statusRank(bill, mode) {
+  if (bill.record_status !== 'active') { return mode === 'payment' ? 3 : 2; }
+  if (mode === 'validation') { return bill.validation_status === 'validated' ? 1 : 0; }
+  if (cents(bill.open) <= 0) { return 2; }
+  return cents(bill.paid) > 0 ? 1 : 0;
+}
+
+export function groupBillsByStatus(bills, mode, descending) {
+  var labels = mode === 'payment' ? PAYMENT_GROUPS : VALIDATION_GROUPS;
+  var groups = labels.map(function (label) { return { label: label, bills: [] }; });
+  bills.forEach(function (b) { groups[statusRank(b, mode)].bills.push(b); });
+  var visible = groups.filter(function (group) { return group.bills.length > 0; });
+  return descending ? visible.reverse() : visible;
+}
+
 export var BILL_SORTS = [
   { key: 'due', label: 'due date' }, { key: 'bill_date', label: 'bill date' }, { key: 'bill_number', label: 'bill number' }, { key: 'vendor', label: 'vendor' },
-  { key: 'amount', label: 'amount' }, { key: 'open', label: 'open balance' }, { key: 'type', label: 'type of bill' }, { key: 'direction', label: 'inbound / outbound / operational' }
+  { key: 'amount', label: 'amount' }, { key: 'open', label: 'open balance' }, { key: 'type', label: 'type of bill' }, { key: 'direction', label: 'inbound / outbound / operational' },
+  { key: 'payment', label: 'payment status' }, { key: 'validation', label: 'validation status' }
 ];
 // sortBy = one of BILL_SORTS; dir = 'asc' | 'desc'. A missing date goes last in both directions. Ties: due date, then bill number.
 export function sortBills(bills, sortBy, dir) {
@@ -47,6 +65,7 @@ export function sortBills(bills, sortBy, dir) {
     if (sortBy === 'open') { return d * (cents(a.open) - cents(b.open)); }
     if (sortBy === 'type') { return d * ((TYPE_ORDER[a.bill_type] || 9) - (TYPE_ORDER[b.bill_type] || 9)); }
     if (sortBy === 'direction') { return d * String(a.shipment_direction || 'z').localeCompare(String(b.shipment_direction || 'z')); }
+    if (sortBy === 'payment' || sortBy === 'validation') { return d * (statusRank(a, sortBy) - statusRank(b, sortBy)); }
     return dateCmp(a.due_date, b.due_date);
   }
   return (bills || []).map(function (b, i) { return { b: b, i: i }; }).sort(function (p, q) {

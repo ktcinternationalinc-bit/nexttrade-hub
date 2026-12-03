@@ -4,7 +4,7 @@
 // linking the REAL bank transaction (money out, settled). Writes need the
 // bills.manage permission; nothing is ever deleted — bills void, payments void.
 import React, { useState, useEffect, useRef } from 'react';
-import { searchBills, sortBills, groupByVendor, BILL_SORTS } from '../lib/bill-groups'; // v55.83-VU — grouped by vendor, search, sort
+import { searchBills, sortBills, groupByVendor, groupBillsByStatus, BILL_SORTS } from '../lib/bill-groups'; // v55.83-VU — grouped by vendor, search, sort
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-TO — verified sign-in + one id per click for money actions
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
@@ -126,6 +126,7 @@ export default function BillsTab(props) {
   var sVd = useState('asc'); var sortDir = sVd[0]; var setSortDir = sVd[1];
   var sVq = useState(''); var billQ = sVq[0]; var setBillQ = sVq[1];
   var sVg = useState('grouped'); var listView = sVg[0]; var setListView = sVg[1]; // 'grouped' = one row per vendor, opened to its bills · 'all' = every bill in one list
+  var [closedStatusGroups, setClosedStatusGroups] = useState({});
   var sVo = useState({}); var openVendors = sVo[0]; var setOpenVendors = sVo[1];
   // 3 Dec (Max: "separate section for the next trade ... groupings under category ... then ... grouped by the individual types") —
   // which of the two sections are closed, and which NexTrade categories / vendor sub-groups are open
@@ -210,6 +211,11 @@ export default function BillsTab(props) {
     setFromWaiting({ title: (b.vendor_name || '') + ' · bill ' + (b.bill_number || '—'), validating: needsV });
   }, [xlN, data]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(function () { if (canView) { load(); loadCats(); api({ action: 'paid_through_parties' }).then(function (jp) { if (jp && jp.ok && (jp.parties || []).length) { setParties(jp.parties); } }).catch(function () {}); } }, []); // eslint-disable-line
+  var wasActive = useRef(props.active);
+  useEffect(function () {
+    if (wasActive.current === false && props.active && canView) { load(); }
+    wasActive.current = props.active;
+  }, [props.active, canView]); // eslint-disable-line react-hooks/exhaustive-deps
   function loadCats() {
     // v55.83-PJ (Max): "categories for bills should be a dropdown to select
     // with an ability to add a category". Shared list with expenses. Fail-soft:
@@ -445,6 +451,7 @@ export default function BillsTab(props) {
   var vendorGroups = groupByVendor(ktcShown, TODAY, sortBy === 'vendor' ? sortDir : 'asc'); // v55.83-WK — Vendor ▼ lists the groups Z → A too
   var ntCats = hasNt ? groupNextradeSection(splitNt.nextrade, catLabelOf, TODAY) : [];
   var searching = String(billQ || '').trim() !== '';
+  var byStatus = listView === 'payment' || listView === 'validation';
   function vendorOpen(g) { return searching || vendorGroups.length === 1 || openVendors[g.key] === true; }
   function toggleVendor(g) { var o = Object.assign({}, openVendors); if (o[g.key]) { delete o[g.key]; } else { o[g.key] = true; } setOpenVendors(o); }
   function vendorHead(g) {
@@ -463,7 +470,11 @@ export default function BillsTab(props) {
   // owed. Nothing is paid by opening it — the transfer, the check and the two signatures follow as for any NextTrade wire.
   function payNtGroup(list, label) {
     var ids = payableIds(list); if (!ids.length) { return; }
-    try { window.dispatchEvent(new CustomEvent(NEXTRADE_OPEN_WIRE_EVENT, { detail: { payee: 'NextTrade Industries', bill_ids: ids, group_label: label } })); } catch (eP) { /* old browser */ }
+    var chosen = new Set(ids);
+    var selected = list.filter(function (b) { return chosen.has(b.id); }).map(function (b) {
+      return { id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, bill_date: b.bill_date, open: b.open };
+    });
+    try { window.dispatchEvent(new CustomEvent(NEXTRADE_OPEN_WIRE_EVENT, { detail: { payee: 'NextTrade Industries', bill_ids: ids, selected_bills: selected, group_label: label } })); } catch (eP) { /* old browser */ }
   }
   // Only VALIDATED open bills are offered (Max 3 Dec: "Only validated bills are to be payable as wired"; v55.83-ABN covers Nextrade bills);
   // the ones still waiting are counted next to it and never ticked.
@@ -511,22 +522,44 @@ export default function BillsTab(props) {
       <td className="py-1.5 pr-2 text-right">{'$' + fmt(v.total_cents / 100)}</td><td className="py-1.5 pr-2 text-right">{'$' + fmt(v.paid_cents / 100)}</td><td className="py-1.5 pr-2 text-right font-bold">{'$' + fmt(v.open_cents / 100)}</td>
       <td colSpan={4} className="py-1.5 text-[10px]" style={{ color: '#64748b' }}>{isO ? 'click to close' : 'click to see the bills'}</td></tr>;
   }
+  function renderStatusGroups(rows, section, billRow) {
+    return groupBillsByStatus(rows, listView, sortBy === listView && sortDir === 'desc').flatMap(function (group) {
+      var key = section + '|' + listView + '|' + group.label;
+      var open = searching || !closedStatusGroups[key];
+      var head = <tr key={key} style={{ background: '#e2e8f0', color: '#0f172a' }}>
+        <td colSpan={4} className="px-2 py-2">
+          <button type="button" className="font-extrabold" aria-expanded={open} onClick={function () {
+            setClosedStatusGroups(function (groups) { return Object.assign({}, groups, { [key]: !groups[key] }); });
+          }}>{(open ? '▾ ' : '▸ ') + group.label + ' · ' + group.bills.length}</button>
+          {section === 'nt' && payNtButton(group.bills, group.label)}
+        </td>
+        <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(sumOf(group.bills, 'total_amount'))}</td>
+        <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(sumOf(group.bills, 'paid'))}</td>
+        <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(sumOf(group.bills, 'open'))}</td>
+        <td colSpan={4}></td>
+      </tr>;
+      return open ? [head, ...group.bills.map(billRow)] : [head];
+    });
+  }
   function renderBillList(billRow) {
     if (!hasNt) {
+      if (byStatus) { return renderStatusGroups(shown, 'ktc', billRow); }
       if (listView === 'all') { return shown.map(billRow); }
       var out0 = []; vendorGroups.forEach(function (g) { out0.push(vendorHead(g)); if (vendorOpen(g)) { g.bills.forEach(function (b0) { out0.push(billRow(b0)); }); } }); return out0;
     }
     var out = [];
     out.push(sectionHead('ktc', '🏢 KTC bills', splitNt.ktc, null));
     if (secOpen('ktc')) {
-      if (listView === 'all') { splitNt.ktc.forEach(function (b1) { out.push(billRow(b1)); }); }
+      if (byStatus) { out.push(...renderStatusGroups(splitNt.ktc, 'ktc', billRow)); }
+      else if (listView === 'all') { splitNt.ktc.forEach(function (b1) { out.push(billRow(b1)); }); }
       else { vendorGroups.forEach(function (g) { out.push(vendorHead(g)); if (vendorOpen(g)) { g.bills.forEach(function (b2) { out.push(billRow(b2)); }); } }); }
     }
     var ntOpenAll = <span onClick={function (e) { e.stopPropagation(); }}>{payNtButton(splitNt.nextrade, 'all NexTrade bills shown')}
-      {listView !== 'all' && ntCats.length > 0 && <span className="ml-2"><button onClick={function () { var o = {}; ntCats.forEach(function (c0) { o[c0.key] = true; c0.vendors.forEach(function (v0) { o[v0.key] = true; }); }); setOpenNt(o); setShutSec(Object.assign({}, shutSec, { nt: undefined })); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#bfdbfe' }}>open all</button><button onClick={function () { setOpenNt({}); }} className="text-[10px] underline font-bold" style={{ color: '#bfdbfe' }}>close all</button></span>}</span>;
+      {listView === 'grouped' && ntCats.length > 0 && <span className="ml-2"><button onClick={function () { var o = {}; ntCats.forEach(function (c0) { o[c0.key] = true; c0.vendors.forEach(function (v0) { o[v0.key] = true; }); }); setOpenNt(o); setShutSec(Object.assign({}, shutSec, { nt: undefined })); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#bfdbfe' }}>open all</button><button onClick={function () { setOpenNt({}); }} className="text-[10px] underline font-bold" style={{ color: '#bfdbfe' }}>close all</button></span>}</span>;
     out.push(sectionHead('nt', '🟦 NexTrade bills', splitNt.nextrade, ntOpenAll));
     if (secOpen('nt')) {
       if (!splitNt.nextrade.length) { out.push(<tr key="nt-none"><td colSpan={11} className="py-2 px-3 text-[11px]" style={{ color: '#64748b' }}>No NexTrade bills match the filters above.</td></tr>); }
+      else if (byStatus) { out.push(...renderStatusGroups(splitNt.nextrade, 'nt', billRow)); }
       else if (listView === 'all') { splitNt.nextrade.forEach(function (b3) { out.push(billRow(b3)); }); }
       else {
         ntCats.forEach(function (c) {
@@ -737,7 +770,16 @@ export default function BillsTab(props) {
     <div className="flex gap-2 items-center flex-wrap mb-2">
       <input value={billQ} onChange={function (e) { setBillQ(e.target.value); }} placeholder="🔎 Search bills: vendor, bill number, release, amount…" aria-label="Search bills" className={inp} style={{ minWidth: 300 }} />
       {billQ && <button onClick={function () { setBillQ(''); }} className="text-[10px] underline font-bold" style={{ color: '#1d4ed8' }}>clear search</button>}
-      {[['grouped', '🗂 Grouped by vendor'], ['all', '☰ All bills in one list']].map(function (x) { return <button key={x[0]} onClick={function () { setListView(x[0]); }} className="px-2.5 py-1 rounded-lg text-[10px] font-extrabold" style={listView === x[0] ? { background: '#0f172a', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155' }}>{x[1]}</button>; })}
+      <label className="flex items-center gap-1 text-[10px] font-bold" style={{ color: '#475569' }}>Group by
+        <select className={inp} value={listView} onChange={function (e) {
+          var view = e.target.value;
+          setListView(view);
+          if (view === 'payment' || view === 'validation') { setFilter('all'); }
+          if (view === 'validation') { setValF(''); }
+        }}>
+          <option value="grouped">Category / vendor</option><option value="payment">Payment status</option><option value="validation">Validation status</option><option value="all">No grouping</option>
+        </select>
+      </label>
       {listView === 'grouped' && !searching && vendorGroups.length > 1 && <span><button onClick={function () { var o = {}; vendorGroups.forEach(function (g) { o[g.key] = true; }); setOpenVendors(o); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#1d4ed8' }}>open all</button><button onClick={function () { setOpenVendors({}); }} className="text-[10px] underline font-bold" style={{ color: '#1d4ed8' }}>close all</button></span>}
       <span className="text-[10px] font-bold" style={{ color: '#475569' }}>{shown.length + (shown.length === 1 ? ' bill' : ' bills') + ' · ' + vendorGroups.length + (vendorGroups.length === 1 ? ' vendor' : ' vendors') + (searching ? ' match the search (of ' + beforeSearch + ')' : '')}</span>
     </div>
@@ -903,7 +945,7 @@ export default function BillsTab(props) {
           {th('Bill date', 'bill_date')}{th('Due', 'due')}
           {th('Amount', 'amount', true)}<th className="py-2 pr-2 font-semibold text-right">Paid</th>
           {th('Open', 'open', true)}<th className="py-2 pr-2 font-semibold">Category</th>
-          <th className="py-2 pr-2 font-semibold">Status</th><th className="py-2 pr-2 font-semibold">Validation</th><th className="py-2 font-semibold"><span className="sr-only">Actions</span></th></tr></thead>
+          {th('Status', 'payment')}{th('Validation', 'validation')}<th className="py-2 font-semibold"><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>
           {renderBillList(function (b) {
             var late = b.record_status === 'active' && b.open > 0.005 && b.due_date && b.due_date < TODAY;

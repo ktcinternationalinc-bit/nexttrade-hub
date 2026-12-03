@@ -146,7 +146,9 @@ export async function POST(req) {
     if (action === 'list') {
       // the switch and the last morning run, for the top of the screen (an unreadable switch is shown as unreadable, and counts as OFF)
       var sw = await readSetting(db, AUTO_SWITCH_KEY); var lr = await readSetting(db, AUTO_LAST_RUN_KEY);
+      var outcomes = floor || all.cfg.source !== 'nextrade-live' ? null : await recentAutomaticOutcomes(db, all.today);
       var autoInfo = { on: autoIsOn(sw), unreadable: !!sw.error, by_name: sw.value ? sw.value.by_name || null : null, at: sw.value ? sw.value.at || null : null, last_run: floor ? null : (lr.value || null),
+        recent_outcomes: outcomes,
         can_switch: !!(gate.ctx && gate.ctx.isSuperAdmin === true), live_feed: all.cfg.source === 'nextrade-live', schedule: 'Every morning at 12:00 UTC (7:00 in New York in winter, 8:00 in summer), with a second pass one hour later.', max_overdue_days: AUTO_MAX_OVERDUE_DAYS,
         would_send: all.rows.filter(function (r) { return r.auto && r.auto.eligible; }).length };
       return NextResponse.json({ ok: true, auto: autoInfo, cc: ccNow, language_ready: all.languageReady, source: all.cfg.source, today: all.today, window_floor: floor, rows: all.rows, counts: all.counts, log_ready: all.logReady, sql_hint: all.logReady ? null : SQL_HINT, mailbox: mailbox,
@@ -308,6 +310,30 @@ async function sendDue(db, all, mailCfg, cc, todo, out, who) {
   }
   return out;
 }
+async function recentAutomaticOutcomes(db, today) {
+  var todayUtc = Date.parse(today + 'T00:00:00Z');
+  var days = new Map();
+  for (var offset = 0; offset < 7; offset++) {
+    var day = new Date(todayUtc - offset * 86400000).toISOString().slice(0, 10);
+    days.set(day, { day, sent: 0, failed: 0, unknown: 0, sending: 0 });
+  }
+  var since = Array.from(days.keys()).at(-1) + 'T00:00:00Z';
+  try {
+    var result = await db.from('arrival_reminders').select('created_at,status')
+      .eq('source', 'nextrade-live').eq('mode', 'auto').eq('sent_by_name', 'Automatic schedule')
+      .gte('created_at', since).limit(1000);
+    if (result.error || !Array.isArray(result.data) || result.data.length >= 1000) return { available: false };
+    for (var row of result.data) {
+      var timestamp = Date.parse(row.created_at);
+      var counts = Number.isFinite(timestamp) ? days.get(todayInNewYork(timestamp)) : null;
+      if (counts && Object.hasOwn(counts, row.status) && row.status !== 'day') counts[row.status]++;
+    }
+    return { available: true, days: Array.from(days.values()) };
+  } catch {
+    return { available: false };
+  }
+}
+
 function isTimer(req) { var s = process.env.CRON_SECRET || ''; var h = ''; try { h = (req && req.headers && req.headers.get && req.headers.get('authorization')) || ''; } catch (eH) { h = ''; } return s.length >= 16 && h === 'Bearer ' + s; }
 export async function GET(req) {
   if (!isTimer(req)) { return bad('Timer only.', 401); }
