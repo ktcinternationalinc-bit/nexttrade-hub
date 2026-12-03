@@ -34,7 +34,9 @@ check('7: paid wires still waiting for proof', JSON.stringify(by.wire_proof) ===
 check('8: validated bills not on any wire, due within 7 days or late (late first, marked stuck) — not ones already on a wire or due far ahead', JSON.stringify(by.bill_ready) === JSON.stringify(['f', 'e']), by.bill_ready);
 check('9: the totals: every item counted once; stuck = old bill b, old pre-wire 10, sent wire 7, late bill f', all.total === 13 && all.stuck === 4, { total: all.total, stuck: all.stuck });
 var signer = W.waitingFor({ bills: bills, wires: wires, perms: { signoff: true }, userId: 'me', today: T });
-check('10: a person who can only sign sees only the wires to sign — nothing about bills, sending or building', signer.sections.length === 1 && signer.sections[0].key === 'wire_sign' && signer.total === 2, signer.sections.map(function (s) { return s.key; }));
+// v55.83-ABK (Max, 3 Dec: "2nd signer or anyone else after the seond signature has come it") — a signer may now do the send step of an
+// approved wire, so the approved wires and the sent ones with no bank line are listed for them too; still nothing about bills, building or proof
+check('10: a person who can only sign sees the wires to sign and — ABK — the approved / sent ones they may now send; nothing about bills, building or proof', signer.sections.map(function (s) { return s.key; }).join() === 'wire_sign,wire_send,wire_bank' && signer.total === 4, signer.sections.map(function (s) { return s.key; }));
 var none = W.waitingFor({ bills: [], wires: [], perms: { bills: true, prepare: true, signoff: true, send: true }, userId: 'me', today: T });
 check('11: nothing waiting → an empty list (the screen says "You are all caught up")', none.total === 0 && none.sections.length === 0);
 check('12: bad input never throws', W.waitingFor().total === 0 && W.waitingFor({ bills: [{}], wires: [{}], perms: { bills: true, send: true, prepare: true, signoff: true } }).total >= 0);

@@ -28,6 +28,7 @@ import { accountTwins } from '../../../../lib/account-twins-server'; // v55.83-Q
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { companyById } from '../../../../lib/companies'; // v55.83-TW
 import { autoMatchSentWires } from '../../../../lib/wire-auto-match'; // v55.83-RZ
+import { autoCloseVendorWires } from '../../../../lib/wire-vendor-auto-close'; // v55.83-ABK
 
 function db() {
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
@@ -309,8 +310,10 @@ export async function POST(req) {
       if (inserted > 0) { try { dupC = await autoTwinCheck(d, { actorId: userId, budgetMs: 6000 }); } catch (eDu) { dupC = null; } }
       var wireM = null; // v55.83-RZ — imported lines may be the wires we sent: match them (fail-soft)
       if (inserted > 0 && silo === US_WAVE_BUSINESS_ID) { try { wireM = await autoMatchSentWires(d, { actorId: userId, budgetMs: 10000 }); } catch (eWM) { wireM = null; } }
+      var wireV = null; // v55.83-ABK — an approved wire straight to a vendor that these lines now show closes by itself (the Hub, not the uploader, is on record)
+      if (inserted > 0 && silo === US_WAVE_BUSINESS_ID) { try { wireV = await autoCloseVendorWires(d, { actorId: null, budgetMs: 8000 }); } catch (eWV) { wireV = null; } }
       return NextResponse.json({ ok: true, imported: inserted, skipped_existing: skippedExisting, descriptions_updated: renamed, skipped_bad: bad,
-        wires_matched: wireM ? wireM.matched.length : 0,
+        wires_matched: wireM ? wireM.matched.length : 0, vendor_wires_closed: wireV && wireV.closed ? wireV.closed.length : 0,
         duplicates_removed: dupC ? dupC.removed : 0, duplicates_to_review: dupC ? dupC.to_review : 0,
         bad_examples: badWhy, window: { from: minD, to: maxD },
         us_books: silo === US_WAVE_BUSINESS_ID, // v55.83-RC — ClickBooks (USA) screens list US-silo accounts only

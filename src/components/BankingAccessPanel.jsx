@@ -80,7 +80,7 @@ export var BANKING_GROUPS = [
     { key: 'wires.view', label: 'See wires', desc: 'See every wire, its checks and the bills it paid.', needsKtc: true },
     { key: 'wires.prepare', label: 'Prepare wires', desc: 'Make a wire: who gets the money and which bills it pays.', needsKtc: true },
     { key: 'wires.signoff', label: 'Sign wires (one of the 2)', desc: 'Verify and sign before it is sent. Nobody can sign the same wire twice.', needsKtc: true },
-    { key: 'wires.send', label: 'Send wires', desc: 'Mark it sent with the bank confirmation, attach the bank line, add RTM proof.', needsKtc: true },
+    { key: 'wires.send', label: 'Send wires', desc: 'Add the payer’s proof, change a service fee, work the confirmation inbox. After both signatures anyone who prepares or signs wires can do the send step.', needsKtc: true },
     { key: 'wires.override', label: 'Override wire checks', desc: 'Let a wire go ahead despite a problem a person can judge (e.g. a missing release on an overhead bill) — the reason is kept with this person\'s name.', needsKtc: true },
   ] },
   { title: '5b · Journal entries', note: 'Needs ClickBooks (KTC Hub) in group 1. Two different people: one writes, one approves.', items: [ // v55.83-SL

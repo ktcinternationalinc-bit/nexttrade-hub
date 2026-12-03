@@ -46,7 +46,8 @@ check('8: every item says what to do in plain words', feed.groups.every(function
 check('9: item keys are unique (section + id), so Fixed / Still open never mixes two items up', (function () { var k = {}; var ok = true; feed.groups.forEach(function (g) { g.items.forEach(function (x) { if (k[x.key]) { ok = false; } k[x.key] = 1; }); }); return ok; })());
 // 3. roles: only what the person's switches allow (waitingFor perms)
 var onlySign = F.buildFeed({ waiting: W.waitingFor({ bills: bills, wires: wires, funding: funding, perms: { signoff: true }, userId: 'me', today: today }), invoices: null });
-check('10: a signer sees only the wires waiting for a signature — no bills, no money to send', onlySign.groups.map(function (g) { return g.key; }).join() === 'wire_sign', onlySign.groups.map(function (g) { return g.key; }));
+// v55.83-ABK (Max, 3 Dec) — after both signatures a signer may do the send step, so approved / sent-without-bank-line wires are theirs too
+check('10: a signer sees the wires waiting for a signature and — ABK — approved wires they may now send; no bills, no building, no proof', (function (ks) { return ks.indexOf('wire_sign') >= 0 && ks.every(function (k) { return k === 'wire_sign' || k === 'wire_send' || k === 'wire_bank'; }); })(onlySign.groups.map(function (g) { return g.key; })), onlySign.groups.map(function (g) { return g.key; }));
 var signed = F.buildFeed({ waiting: W.waitingFor({ wires: [{ id: 'w9', label: 'W-9', status: 'awaiting_2nd', signer_ids: ['me'], created_at: today, total: 1 }], perms: { signoff: true }, userId: 'me', today: today }), invoices: null });
 check('11: a wire I already signed is not in MY feed (two different people must sign)', signed.total === 0);
 // 4. invoices awaiting bank confirmation (same filter as the existing home card)

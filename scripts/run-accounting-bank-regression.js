@@ -12,6 +12,7 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-v55-83-abk-vendor-wire-auto-close.js', label: 'new', why: 'ABK (Max 3 Dec): an approved wire straight to a vendor is marked sent + paid from the KTC bank feed (amount + vendor name; real route on the in-memory db) with no copy of the wire; kept open with a one-click confirm / by-hand proof when the Hub cannot be sure; after both signatures anyone with Wires access may send; RTM Capital is no longer a choice for a new wire' },
   { f: 'test-v55-83-abg-nothing-lost.js', label: 'new', why: 'ABG Hub rebuild step 1 (Max 2 Dec): every screen in the code and every line of the screen register (70 screens, 677 functions) has a reachable home in the new menu; no dead menu line, no screen with two homes; USA / Egypt apart; the switch is super admin only and the old menu is intact' },
   { f: 'test-v55-83-abg-frame-parity.js', label: 'new', why: 'ABG the new menu lists exactly the Accounting screens the old strip lists, for 6,000 permission mixes (the old rules are cut out of the real AccountingTab and run)' },
   { f: 'test-us-invoice-edit.js', label: 'new', why: 'Scoped U.S. invoice edit, return for review, and approval permission separation' },

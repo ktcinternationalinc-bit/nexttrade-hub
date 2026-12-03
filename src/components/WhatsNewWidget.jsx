@@ -33,6 +33,22 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABK',
+    date: '2026-12-03',
+    title: 'A wire straight to a vendor closes by itself from the bank feed',
+    items: [
+      { text: 'Wires: a wire we send straight to a vendor no longer needs a copy of the wire. After both signatures it shows “Approved — waiting for the bank”. Send it at the bank and do nothing else.' },
+      { text: 'On every bank sync the Hub looks in KTC’s own bank feed for the same amount going out to that vendor. When it finds it, it marks the wire sent (with the bank’s date), marks the bills paid and closes the wire. The history says it was found in the bank feed.' },
+      { text: 'The Hub never guesses. If the amount is there but the bank line does not show the vendor’s name, or two lines fit, or the line is dated before the second signature, the wire stays open and shows the line with a “This is it” button. One click closes it.' },
+      { text: 'If the bank feed never shows it, press “Enter the proof by hand”. That is the old form: the sent date, the bank’s reference and the confirmation.' },
+      { text: 'A bank line up to $100 over the wire is still accepted as an extra charge, as before.' },
+      { text: 'After the second signature, the second signer or anyone else who prepares or signs wires can do the send step. Someone with only Wires: View still only views. Before the second signature nothing changes.' },
+      { text: 'RTM Capital is no longer a choice under New wire or Record a past wire. What RTM pays for us is matched to its bills in RTM Wires, and there is a link to it. Wires to RTM that already exist still open and finish as before. NextTrade wires are unchanged.' },
+      { text: 'Waiting for me and My work feed: an approved vendor wire now says “waiting for the bank”. It turns red only if the bank has not shown it a week after the second signature.' },
+      { superAdminOnly: true, text: 'v55.83-ABK — NO SQL. New: lib/wire-vendor-match.js (bankLineNamesVendor, pure), lib/wire-vendor-auto-close.js (vendorWireCandidates, sendVendorWireFromBank, autoCloseVendorWires), lib/wire-package-load.js (loadPackage moved out of the wire-packages route unchanged, so the bank sync can use it). Runs after autoMatchSentWires in: Plaid sync, statement import, Wires list; match_now / bank_candidates / attach accept a ready vendor wire. Auto only when exactly one unused settled US money-out line names the vendor and is exact or up to AUTO_FEE_MAX over, dated on or after the approval day minus one, category not verified by a person, not claimable by another approved or sent wire. Database rule wpkg_sent_complete needs a person in sent_by: an automatic close stores the second signer there; the audit row wire_package_sent has actor null, from_bank_feed true, matched automatically by the Hub; bank_reference starts with bank feed. canSendWire = wires.send, or both signatures on the wire plus wires.prepare or wires.signoff (mark_sent, attach, set_sent_date, read_confirmation). Also: the RTM Wires link to Wires is relabelled; the badge had moved to ABH without an entry here.' },
+    ]
+  },
+  {
     version: 'v55.83-ABJ',
     date: '2026-12-03',
     title: 'Choose which bank history appears in RTM',

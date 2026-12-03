@@ -26,6 +26,8 @@ function match(r, f) {
   var v = r[f[1]];
   if (f[0] === 'eq') { return String(v) === String(f[2]); }
   if (f[0] === 'neq') { return String(v) !== String(f[2]); }
+  // v55.83-ABK — two NUMBERS compare as numbers (a money column), everything else as text (dates), as before
+  if ((f[0] === 'gte' || f[0] === 'lte') && typeof v === 'number' && typeof f[2] === 'number') { return f[0] === 'gte' ? v >= f[2] : v <= f[2]; }
   if (f[0] === 'gte') { return v != null && String(v) >= String(f[2]); }
   if (f[0] === 'lte') { return v != null && String(v) <= String(f[2]); }
   if (f[0] === 'in') { return f[2].map(String).indexOf(String(v)) >= 0; }

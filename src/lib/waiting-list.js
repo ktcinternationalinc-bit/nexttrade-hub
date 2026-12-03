@@ -39,11 +39,17 @@ export function waitingFor(input) {
     sec('wire_sign', 'Wires waiting for your signature', 'Open each bill, check it, then sign. Two different people must sign.', 'wires',
       wires.filter(function (w) { return w.status === 'awaiting_1st' || (w.status === 'awaiting_2nd' && (w.signer_ids || []).indexOf(i.userId) < 0); }).map(function (w) { return wireItem(w, w.created_at, STUCK_WIRE_DAYS, w.status === 'awaiting_2nd' ? 'one signature in — needs yours' : 'needs the first signature'); }));
   }
-  if (p.send) {
-    sec('wire_send', 'Approved — ready to send', 'Both signatures are in. Send it at the bank, then mark it sent with the confirmation.', 'wires',
-      wires.filter(function (w) { return w.status === 'ready_to_send'; }).map(function (w) { return wireItem(w, w.created_at, STUCK_WIRE_DAYS, 'approved'); }));
+  // v55.83-ABK (Max, 3 Dec: "2nd signer or anyone else after the seond signature has come it") — once both signatures are in, the
+  // send step is open to everyone who works with wires, so these two lists are too (the proof list stays with “Wires: Send”)
+  if (p.send || p.signoff || p.prepare) {
+    // v55.83-ABK — a wire straight to a vendor needs no confirmation: the Hub closes it when the bank feed shows it. It is only
+    // marked stuck when the bank has not shown it a week after the second signature (then: enter the proof by hand).
+    sec('wire_send', 'Approved — ready to send', 'Both signatures are in. Send it at the bank. A wire straight to a vendor is marked sent and paid by the Hub when the bank shows it — nothing to enter. Any other wire: mark it sent with the confirmation.', 'wires',
+      wires.filter(function (w) { return w.status === 'ready_to_send'; }).map(function (w) { return w.bank_auto ? wireItem(w, w.approved_at || w.created_at, STUCK_BANK_DAYS, 'waiting for the bank') : wireItem(w, w.created_at, STUCK_WIRE_DAYS, 'approved'); }));
     sec('wire_bank', 'Sent — no bank line yet', 'The Hub has not found this wire in the bank after ' + STUCK_BANK_DAYS + ' days. Check the sent date, or pick the bank line by hand.', 'wires',
       wires.filter(function (w) { return w.status === 'sent' && w.sent_date && days(w.sent_date, today) >= STUCK_BANK_DAYS; }).map(function (w) { var it = wireItem(w, w.sent_date, STUCK_BANK_DAYS, 'sent ' + w.sent_date); it.stuck = true; return it; }));
+  }
+  if (p.send) {
     sec('wire_proof', 'Paid — waiting for proof', 'The bank line is matched; the payer’s proof of payment to the vendors is still missing.', 'wires',
       wires.filter(function (w) { return w.status === 'awaiting_proof'; }).map(function (w) { return wireItem(w, w.sent_date || w.created_at, null, (w.rtm_pending || 0) + ' bill(s) without proof'); }));
   }

@@ -17,6 +17,7 @@ var TODO = {
   wire_fix: 'Fix what the wire check says, then press “🤖 Check again”.',
   wire_sign: 'Open each bill on this wire, check it, then sign.',
   wire_send: 'Send this wire at the bank, then press “📤 Mark as sent” with the confirmation.',
+  wire_wait_bank: 'Send this wire at the bank. Nothing to enter — the Hub marks it sent and paid when the bank shows it.', // v55.83-ABK
   wire_bank: 'Check the sent date, or pick the bank line for this wire by hand.',
   wire_proof: 'Attach the payer’s proof of payment and tick the bills it covers.',
   transfer_unused: 'Build a request from this money, or book the rest as their service fee.',
@@ -32,6 +33,7 @@ var STEPS = {
   wire_fix: ['Press Go resolve — Wires opens on this wire.', 'Read what the check found and correct it (bills, amounts or payee).', 'Press “🤖 Check again”. When it passes it goes to signing.'],
   wire_sign: ['Press Go resolve — Wires opens on this wire.', 'Open each bill on it and check it against the paperwork.', 'Sign. A second, different person signs after you.'],
   wire_send: ['Press Go resolve — Wires opens on this wire.', 'Send the wire at the bank.', 'Press “📤 Mark as sent” and attach the bank confirmation.'],
+  wire_wait_bank: ['Send the wire to the vendor at the bank, for the exact amount.', 'Do nothing in the Hub: on the next bank sync it finds the money going out to that vendor, marks the wire sent and the bills paid.', 'Not closed after a week? Press Go resolve — Wires opens on this wire: press “🔗 This is it” on the right bank line, or “✍ Enter the proof by hand”.'],
   wire_bank: ['Press Go resolve — Wires opens on this wire.', 'Check that the sent date is right (correct it if not).', 'If the bank line is there under another date or text, pick it by hand.'],
   wire_proof: ['Press Go resolve — Wires opens on this wire.', 'Attach the payer’s proof that it paid the vendors.', 'Tick the bills that proof covers. When every bill has proof the wire is done.'],
   transfer_unused: ['Press Go resolve — Wires opens.', 'Build a request that uses this transfer’s money for validated bills,', 'or book the rest as the company’s service fee.'],
@@ -47,6 +49,7 @@ function issueFor(key, x) {
   if (key === 'bill_ready') { return t + ': validated but on no wire, and ' + (x.chip ? x.chip.replace(/^late · /, 'late by ') : 'due soon') + '.'; }
   if (key === 'wire_fix') { return t + ': ' + (/problem/.test(d) ? 'the wire check found a problem.' : 'not checked yet.'); }
   if (key === 'wire_sign') { return t + ': waiting for your signature' + (/one signature in/.test(d) ? ' (one signature is already in).' : '.'); }
+  if (key === 'wire_wait_bank') { return t + ': both signatures are in — waiting for the bank to show the money going out.'; }
   if (key === 'wire_send') { return t + ': both signatures are in, but it is not sent yet.'; }
   if (key === 'wire_bank') { return t + ': marked sent, but no bank line found after 7 days.'; }
   if (key === 'wire_proof') { return t + ': paid, but proof of payment to the vendors is missing (' + d.replace(/^.*?(\d+ bill\(s\) without proof).*$/, '$1') + ').'; }
@@ -69,7 +72,8 @@ export function buildFeed(input) {
   var i = input || {}; var groups = [];
   ((i.waiting && i.waiting.sections) || []).forEach(function (s) {
     var items = (s.items || []).map(function (x) {
-      return { key: s.key + ':' + x.id, title: x.title, issue: issueFor(s.key, x), steps: stepsFor(s.key), detail: x.detail, amount: x.amount, age: x.age, chip: x.chip || null, stuck: !!x.stuck, todo: todoFor(s.key), target: targetFor(s, x) };
+      var wk = s.key === 'wire_send' && /waiting for the bank/.test(String(x.detail || '')) ? 'wire_wait_bank' : s.key; // v55.83-ABK — a vendor wire needs no confirmation: its own words
+      return { key: s.key + ':' + x.id, title: x.title, issue: issueFor(wk, x), steps: stepsFor(wk), detail: x.detail, amount: x.amount, age: x.age, chip: x.chip || null, stuck: !!x.stuck, todo: todoFor(wk), target: targetFor(s, x) };
     });
     // Max 27 Nov: "the bills no paid should be in it's own group away for the main feed but can be selected" — validated bills waiting to be
     // put on a wire (paid) go to their own lane, 💸 Bills not paid, chosen with its own count; they are not in the main To do.

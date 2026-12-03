@@ -4,6 +4,7 @@ import { readBankJson, projectPlaidAccountMetadata } from '../../../../lib/bank-
 import { accountTwins } from '../../../../lib/account-twins-server'; // v55.83-QS
 import { hubNewestForConnection } from '../../../../lib/bank-continue'; // v55.83-SH
 import { autoMatchSentWires } from '../../../../lib/wire-auto-match'; // v55.83-RZ — new bank lines → sent wires matched, bills PAID
+import { autoCloseVendorWires } from '../../../../lib/wire-vendor-auto-close'; // v55.83-ABK — new bank lines → approved vendor wires marked sent + paid
 import { autoTwinCheck } from '../../../../lib/duplicates-server'; // v55.83-SU — the duplicate check runs by itself after a sync
 import { privateScope, dropPrivate } from '../../../../lib/private-accounts-server'; // v55.83-TP — private bank accounts
 import { settlePendingLines, oldestPendingDate } from '../../../../lib/pending-settle-server'; // v55.83-TU — pending lines settled every sync
@@ -256,6 +257,9 @@ export async function POST(req) {
     var dupCheck = null;
     if (synced > 0) { try { dupCheck = await autoTwinCheck(supabase, { actorId: null, budgetMs: 5000 }); } catch (eDC) { dupCheck = null; } }
     if (synced > 0) { try { wireMatch = await autoMatchSentWires(supabase, { actorId: null, budgetMs: 4000 }); } catch (eWM) { wireMatch = null; } }
+    // v55.83-ABK — after the sent wires: an approved wire straight to a vendor that the bank now shows (amount + vendor) closes by itself. Fail-soft.
+    var wireClose = null;
+    if (synced > 0) { try { wireClose = await autoCloseVendorWires(supabase, { actorId: null, budgetMs: 4000 }); } catch (eWC) { wireClose = null; } }
     // v55.83-UG — new lines arrive already categorized where a rule matches (blanks only; fail-soft — never blocks the sync)
     var rulesRun = null;
     if (synced > 0) { try { rulesRun = await runRulesAndRecord(supabase, 'bank sync'); } catch (eRR) { rulesRun = null; } }
@@ -304,7 +308,8 @@ export async function POST(req) {
       marker_error: markerError,
       manual_deduped: manualDeduped, // v55.83-QD — flagged + ignored CSV twins (SH: + lines already on the Hub from the older link)
       continued_from: continuedFrom, // v55.83-SH
-      wires_matched: wireMatch ? wireMatch.matched.length : 0 // v55.83-RZ
+      wires_matched: wireMatch ? wireMatch.matched.length : 0, // v55.83-RZ
+      vendor_wires_closed: wireClose && wireClose.closed ? wireClose.closed.length : 0 // v55.83-ABK
     });
   } catch (e) {
     return plaidError(e);

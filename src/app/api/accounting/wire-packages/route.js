@@ -26,6 +26,8 @@ import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server';
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { auditPackage, packageFingerprint, packageStatus, packageTotals, packageLabel, normRef, samePayee, applyOverrides, checkKey, OVERRIDABLE, NOT_OVERRIDABLE_WHY, WIRE_FINGERPRINT_BILL_FIELDS, wireReady } from '../../../../lib/wire-audit';
 import { packageContext, inChunks, loadPayParties, aiReviewPackage } from '../../../../lib/wire-package-server';
+import { loadPackage } from '../../../../lib/wire-package-load'; // v55.83-ABK — moved to a lib, unchanged (the bank sync uses it too)
+import { autoCloseVendorWires, vendorWireCandidates, sendVendorWireFromBank, isVendorBankWire, sentFromBankFeed, whyNotAuto } from '../../../../lib/wire-vendor-auto-close'; // v55.83-ABK — a vendor wire is closed from the bank feed
 import { attachWire, autoMatchSentWires, wireCandidates, AUTO_FEE_MAX, fileAsProfessionalFees } from '../../../../lib/wire-auto-match'; // v55.83-RZ
 import { fundingLines, currencyMismatch } from '../../../../lib/wire-funding-server'; // v55.83-SP — requests drawn from a transfer
 import { requestFit, requestByVendor, payeeKey } from '../../../../lib/wire-funding';
@@ -76,6 +78,16 @@ async function perm(db, userId, keys, req) {
   for (var i = 0; i < keys.length; i++) { var g = await assertPermission(db, userId, keys[i], req); if (g && g.ok) { return g; } }
   return null;
 }
+// v55.83-ABK (Max, 3 Dec: "the 2nd signer can also send the wire click on that button" — then: "2nd signer or anyone else after
+// the seond signature has come it") — the send step of ONE wire: anyone with "Wires: Send", and — once BOTH signatures are on that
+// wire — anyone who WORKS on wires ("Wires: Prepare" or "Wires: Sign Off"), the second signer included. Someone with only
+// "Wires: View" still only views. Before the second signature nothing changes. What a wire must be to be sent (a passing audit,
+// both signatures still valid) is checked by each action as before; this only says WHO may press the button.
+async function canSendWire(db, userId, req, pkg) {
+  if (await perm(db, userId, ['wires.send'], req)) { return true; }
+  if (!(pkg && pkg.signoff1_by && pkg.signoff2_by && userId)) { return false; }
+  return !!(await perm(db, userId, ['wires.prepare', 'wires.signoff'], req));
+}
 // load one package with its lines, the audit input, the live fingerprint and status
 // v55.83-RY (Max, Nov 10 00:11: "should be able to view when you are signing off on a wire. you should be able to view each
 // bill and close the bill as you check before you approve it and sign it") — each signer opens every bill and closes it as
@@ -92,34 +104,6 @@ async function billReviews(db, pkgId, hash) {
     });
   } catch (e) { /* none */ }
   return out;
-}
-
-async function loadPackage(db, id) {
-  var pr = await db.from('wire_packages').select('*').eq('id', id).maybeSingle();
-  if (pr.error) { return { error: pr.error }; }
-  if (!pr.data) { return { missing: true }; }
-  var lr = await db.from('wire_package_lines').select('*').eq('package_id', id).order('created_at', { ascending: true });
-  if (lr.error) { return { error: lr.error }; }
-  var ctx = await packageContext(db, id, lr.data || []);
-  var pkg = pr.data;
-  // v55.83-XX — which bills are Nextrade bills (looked up here, never from the screen). On a wire to NextTrade such a bill needs no
-  // validation step; on any other wire it blocks (NEXTRADE_BILL_ONLY). A failed lookup marks nothing: on a NextTrade wire the bill stays
-  // NOT exempt; on another wire the check blocks until the lookup works (NEXTRADE_CHECK_FAILED).
-  var nbP = await markNextradeBills(db, ctx.billBy || {});
-  var input = { pkg: pkg, lines: ctx.lines, sameRelease: ctx.sameRelease, sameNumber: ctx.sameNumber, sameIdentity: ctx.sameIdentity, sameOther: ctx.sameOther, knownReleases: ctx.knownReleases, otherOpen: ctx.otherOpen, nextradeCheckFailed: !nbP.ok };
-  var hash = packageFingerprint(pkg, ctx.lines);
-  // v55.83-RL — approved overrides (who + why) for THIS exact wire turn their ⛔ into ↷; the rest still block
-  var ovr = [];
-  try { var orq = await db.from('wire_package_overrides').select('*').eq('package_id', id).order('overridden_at', { ascending: true }); if (!orq.error) { ovr = orq.data || []; } } catch (eOv) { ovr = []; }
-  // once attached, the bills ARE paid by this wire — judge the frozen audit, not "paid before" by itself
-  var live = applyOverrides(auditPackage(input), ovr, hash);
-  // v55.83-RJ (review gap 6) — proof that the vendors were paid is asked from RTM-type companies only (NextTrade: bills only, no proof step)
-  var paidThrough = pkg.payee_kind === 'service_provider' || (!!pkg.funding_txn_id && pkg.payee_kind !== 'vendor'); // v55.83-SQ — a request to NextTrade works like one to RTM: their wire copies are expected
-  var rtmPending = paidThrough ? ctx.lines.filter(function (l) { return !l.rtm.confirmed_at; }).length : 0;
-  // v55.83-WZ (Codex 10:22) — a wire approved BEFORE a new block existed (e.g. a duplicate or a disputed bill that could then be
-  // overridden) is re-checked live: while today's checks find a block, it is flagged, not ready to send
-  var stP = packageStatus(pkg, hash, rtmPending); if (stP === 'ready_to_send' && live && live.pass !== true) { stP = 'flagged'; }
-  return { pkg: pkg, rawLines: lr.data || [], ctx: ctx, input: input, live: live, hash: hash, overrides: ovr, status: stP, rtmPending: rtmPending, paidThrough: paidThrough, nextradeCheckError: nbP.ok ? null : (nbP.error || 'read failed') };
 }
 
 // v55.83-US — a wire line refused by the database (hub_wire_line_cap: more than is left on the bill), or the old one-wire rule
@@ -224,6 +208,7 @@ export async function POST(req) {
     // ── list every package
     if (action === 'list') {
       var autoL = team ? { matched: 0, ambiguous: 0 } : await autoMatchSentWires(db, { actorId: null, budgetMs: 8000 }); // RZ — sent wires whose bank line has arrived are matched first
+      var autoV = team ? { closed: [], needs_person: [] } : await autoCloseVendorWires(db, { actorId: null, budgetMs: 8000 }); // ABK — approved vendor wires the bank now shows: marked sent + paid
       var pl = await db.from('wire_packages').select('*').order('created_at', { ascending: false }).limit(300);
       if (pl.error) { return dbErr(pl.error); }
       var pkgs = pl.data || [];
@@ -258,12 +243,13 @@ export async function POST(req) {
           partner_fee: sp ? sp.partner_fee_cents / 100 : null, other_bills: sp ? sp.bills_cents / 100 : null,
           status: packageStatus(p, h, pend), rtm_pending: pend, overridden: 0, sent_date: p.sent_date, bank_reference: p.bank_reference,
           signers: [nm[p.signoff1_by], nm[p.signoff2_by]].filter(Boolean), signer_ids: [p.signoff1_by, p.signoff2_by].filter(Boolean) /* v55.83-SI — for the “Waiting for me” list */, bank_transaction_id: p.bank_transaction_id,
-          funding_txn_id: p.funding_txn_id || null, planned_send_date: p.planned_send_date || null /* v55.83-SP */ };
+          funding_txn_id: p.funding_txn_id || null, planned_send_date: p.planned_send_date || null /* v55.83-SP */,
+          approved_at: p.signoff2_at || null, bank_auto: isVendorBankWire(p), from_bank: sentFromBankFeed(p) /* v55.83-ABK */ };
       });
       // v55.83-SP — money already sent to RTM / NextTrade that nothing has used yet (for “Waiting for me”); never breaks the list
       var fundOpen = [];
       try { var flL = await fundingLines(db, { limit: 300 }); if (!flL.error) { fundOpen = flL.lines.filter(function (x) { return x.remaining > 0.005; }).map(function (x) { return { id: x.id, date: x.date, payee: x.payee, amount: x.amount, used: x.used, remaining: x.remaining, planned: x.planned }; }); } } catch (eFo) { fundOpen = []; }
-      return NextResponse.json({ ok: true, packages: out, auto_matched: autoL.matched, auto_ambiguous: autoL.ambiguous, funding_open: fundOpen });
+      return NextResponse.json({ ok: true, packages: out, auto_matched: autoL.matched, auto_ambiguous: autoL.ambiguous, auto_closed: autoV.closed || [], auto_needs_person: autoV.needs_person || [], funding_open: fundOpen });
     }
 
     // ── save a DRAFT (create or replace its bills) — Wires: Prepare
@@ -642,6 +628,9 @@ export async function POST(req) {
       }
       var frozen = (pkg.status === 'sent' || pkg.status === 'attached');
       var t = packageTotals(pkg, P.ctx.lines);
+      var canSendG = await canSendWire(db, userId, req, pkg); // ABK
+      // ABK — marked sent by the Hub itself (no person pressed anything): its own history row says so
+      var sentAutoG = sentFromBankFeed(pkg) && hist.some(function (h) { return h.action === 'wire_package_sent' && h.details && h.details.from_bank_feed === true && h.details.matched === 'automatically by the Hub'; });
       // v55.83-SP — the transfer this request draws from: its amount, what is used, what is left
       var fundG = null;
       if (pkg.funding_txn_id) {
@@ -684,7 +673,10 @@ export async function POST(req) {
         bills_total: t.bills, total: t.total, approved_total: pkg.approved_total != null ? r2(pkg.approved_total) : null,
         // v55.83-ZP — the bills split in two columns that add up to bills_total: other bills + the partner-fee share (counted once)
         partner_fee: splitWireLines(P.ctx.lines).partner_fee_cents / 100, other_bills: splitWireLines(P.ctx.lines).bills_cents / 100,
-        sent: pkg.sent_by ? { by: nmG[pkg.sent_by] || 'user', at: pkg.sent_at, date: pkg.sent_date, reference: pkg.bank_reference, after_the_fact: pkg.after_the_fact === true, after_the_fact_note: pkg.after_the_fact_note || null } : null,
+        sent: pkg.sent_by ? { by: sentAutoG ? 'the Hub (found in the bank feed)' : (nmG[pkg.sent_by] || 'user'), at: pkg.sent_at, date: pkg.sent_date, reference: pkg.bank_reference, after_the_fact: pkg.after_the_fact === true, after_the_fact_note: pkg.after_the_fact_note || null,
+          from_bank: sentFromBankFeed(pkg), auto: sentAutoG } : null,
+        // v55.83-ABK — a vendor wire from our own bank needs no confirmation: the bank feed closes it; and who may do the send step of THIS wire
+        bank_auto: isVendorBankWire(pkg), can_send: canSendG, approved_at: pkg.signoff2_at || null,
         // RZ — a wire the Hub matched by itself has no person on it: say so
         attached: (pkg.attached_by || pkg.attached_at) ? { by: pkg.attached_by ? (nmG[pkg.attached_by] || 'user') : 'the Hub (automatically)', at: pkg.attached_at, note: pkg.attach_note, bank: bank, bank_fee: r2(pkg.bank_fee), auto: pkg.matched_auto === true } : null,
         cancelled: pkg.cancelled_by ? { by: nmG[pkg.cancelled_by] || 'user', at: pkg.cancelled_at, note: pkg.cancel_note } : null,
@@ -875,8 +867,8 @@ export async function POST(req) {
 
     // ── 📤 sent at the bank — the bank's wire confirmation is REQUIRED and becomes part of the approval record
     if (action === 'mark_sent') {
-      var gT = await perm(db, userId, ['wires.send'], req);
-      if (!gT) { return fail('Marking a wire sent needs "Wires: Send" — Settings → 🏦 Banking & Accounting Access.', 403); }
+      var gT = await canSendWire(db, userId, req, pkg); // ABK — "Wires: Send", or anyone once both signatures are in
+      if (!gT) { return fail('Marking a wire sent needs both signatures on it first — or "Wires: Send" (Settings → 🏦 Banking & Accounting Access).', 403); }
       if (pkg.status === 'draft' && P.live && P.live.pass !== true) { return fail('This wire no longer passes its checks — ' + (P.live.checks || []).filter(function (c) { return c.level === 'block'; }).map(function (c) { return c.text; }).slice(0, 3).join(' · ') + ' Fix it (reopen the wire, take the bill off or resolve it) before it can be sent.', 409); } // v55.83-WZ — re-checked at send time
       if (P.status !== 'ready_to_send') { return fail(pkg.status === 'draft' ? 'Not approved yet: it needs a passing 🤖 audit on the current bills and BOTH sign-offs.' : 'This wire is already ' + pkg.status + '.', 409); }
       if (!isDate(body.sent_date)) { return fail('The date the wire was sent is required.'); }
@@ -937,6 +929,13 @@ export async function POST(req) {
 
     // ── bank lines that could be this wire: money out, same amount, around the sent date, not used yet
     if (action === 'bank_candidates') {
+      // v55.83-ABK — an approved wire straight to a vendor: the lines of its amount since the approval, and whether each names the vendor
+      if (pkg.status === 'draft' && P.status === 'ready_to_send' && isVendorBankWire(pkg)) {
+        var cv = await vendorWireCandidates(db, P, { wide: true });
+        if (cv.error) { return fail(cv.error, 500); }
+        var outV = cv.list.map(function (c) { return { id: c.id, date: c.date, amount: c.amount, fee: c.fee, name: c.name, exact: c.exact, looks_like_wire: c.looks_like_wire, names_vendor: c.names_vendor, verified: c.verified, before_approval: c.before_approval, why_not_auto: whyNotAuto(c, {}) }; });
+        return NextResponse.json({ ok: true, waiting_for_bank: true, approved_total: cv.want, searched_from: cv.from, approved_on: cv.approved_on, candidates: outV.slice(0, 30), auto_fee_max: AUTO_FEE_MAX });
+      }
       if (pkg.status !== 'sent') { return fail('Only a sent wire waits for its bank line.', 409); }
       var cw = await wireCandidates(db, pkg, { before: 3, after: 14, wide: true });
       if (cw.error) { return fail(cw.error, 500); }
@@ -946,8 +945,8 @@ export async function POST(req) {
 
     // ── attach the bank line: the whole approval rides onto it and the bills are recorded paid NOW
     if (action === 'attach') {
-      var gA = await perm(db, userId, ['wires.send'], req);
-      if (!gA) { return fail('Attaching the bank line needs "Wires: Send".', 403); }
+      var gA = await canSendWire(db, userId, req, pkg); // ABK — "Wires: Send", or anyone once both signatures are in
+      if (!gA) { return fail('Attaching the bank line needs both signatures on the wire first — or "Wires: Send".', 403); }
       var txA = String(body.bank_transaction_id || '');
       if (!isUuid(txA)) { return fail('Pick the bank line.'); }
       var tA = await db.from('bank_transactions').select('id, date, posted_date, amount_abs, direction, pending, wave_business_id, review_status, third_party_payer').eq('id', txA).maybeSingle();
@@ -956,8 +955,17 @@ export async function POST(req) {
       var isSupA = !!(g1 && g1.ctx && g1.ctx.isSuperAdmin); // v55.83-UG — only the super admin
       var noteA = String(body.override_note || '').trim().substring(0, 500);
       var diffA = r2(r2(tA.data.amount_abs) - r2(pkg.approved_total));
+      // v55.83-ABK — an approved vendor wire that waits for the bank: the line a person confirms is the proof. One step marks it sent
+      // (dated the bank line) and records its bills paid; the same amount rules apply (measured against the signed total).
+      var waitsV = pkg.status === 'draft' && P.status === 'ready_to_send' && isVendorBankWire(pkg);
+      if (waitsV) { diffA = r2(r2(tA.data.amount_abs) - r2(P.live.total)); }
       var bigDiff = Math.abs(diffA) > 0.005 && !(diffA > 0 && diffA <= AUTO_FEE_MAX + 0.005);
       if (bigDiff && isSupA && noteA.length < 10) { return fail('Write why the amount differs (intermediary bank charge, FX…) — at least 10 characters.'); }
+      if (waitsV) {
+        var sv = await sendVendorWireFromBank(db, P, tA.data, userId, { auto: false, allowDifferent: bigDiff && isSupA, note: noteA || null, vendorNamed: body.names_vendor === true, work: wireWork('wire_bank', 'Confirmed wire in the bank feed', true) });
+        if (!sv.ok) { return fail(sv.error, sv.status || 409); }
+        return NextResponse.json({ ok: true, from_bank: true, sent_date: sv.sent_date, bills_paid: sv.bills_paid, bank_fee: sv.bank_fee });
+      }
       var at = await attachWire(db, pkg, tA.data, userId, { allowDifferent: bigDiff && isSupA, note: noteA || null, work: wireWork('wire_bank', 'Matched wire to bank line', true) });
       if (!at.ok) { return fail(at.error, at.status || 409); }
       return NextResponse.json({ ok: true, bills_paid: at.bills_paid, bank_fee: at.bank_fee, reviewed: at.reviewed });
@@ -965,6 +973,13 @@ export async function POST(req) {
 
     // ── v55.83-RZ — look for this wire's bank line now (the same engine runs by itself on every bank sync)
     if (action === 'match_now') {
+      // v55.83-ABK — an approved vendor wire: look in the bank now; found (amount + vendor) = sent, paid and closed
+      if (pkg.status === 'draft' && P.status === 'ready_to_send' && isVendorBankWire(pkg)) {
+        var mv = await autoCloseVendorWires(db, { packageId: pkg.id, actorId: null, work: wireWork('wire_bank', 'Found wire in the bank feed', true) });
+        var hitV = (mv.closed || []).filter(function (x) { return x.id === pkg.id; })[0];
+        var askV = (mv.needs_person || []).filter(function (x) { return x.id === pkg.id; })[0];
+        return NextResponse.json({ ok: true, matched: !!hitV, from_bank: true, bills_paid: hitV ? hitV.bills_paid : 0, sent_date: hitV ? hitV.sent_date : null, why: askV ? askV.why : null, result: mv });
+      }
       if (pkg.status !== 'sent') { return fail('Only a sent wire waits for its bank line.', 409); }
       var mn = await autoMatchSentWires(db, { packageId: pkg.id, actorId: userId, work: wireWork('wire_bank', 'Matched wire to bank line', true) });
       return NextResponse.json({ ok: true, matched: mn.matched.length > 0, result: mn });
@@ -994,8 +1009,8 @@ export async function POST(req) {
     //    sent on dates") — the bank's confirmation the person just attached is READ (AI) and compared with this wire. Nothing is
     //    written: the screen fills the boxes, the person checks them and presses "Mark as sent", which checks everything again.
     if (action === 'read_confirmation') {
-      var gRc = await perm(db, userId, ['wires.send'], req);
-      if (!gRc) { return fail('Reading the bank confirmation needs "Wires: Send" — Settings → 🏦 Banking & Accounting Access.', 403); }
+      var gRc = await canSendWire(db, userId, req, pkg); // ABK
+      if (!gRc) { return fail('Reading the bank confirmation needs both signatures on the wire first — or "Wires: Send" (Settings → 🏦 Banking & Accounting Access).', 403); }
       var pathRc = String(body.proof_path || '');
       if (pathRc.indexOf('pv/wire-' + pkg.id + '-') !== 0 || pathRc.indexOf('..') >= 0) { return fail('That file is not a confirmation attached to this wire — attach it again.', 400); }
       var rc = await readWireConfirmation(db, pathRc);
@@ -1010,8 +1025,8 @@ export async function POST(req) {
     // ── v55.83-RZ (Max 00:20: "we should be able to update the date of the wire and you will look for the actual wire") —
     //    correct the sent date of a SENT wire (before its bank line is attached), then search around the new date
     if (action === 'set_sent_date') {
-      var gD2 = await perm(db, userId, ['wires.send'], req);
-      if (!gD2) { return fail('Changing the sent date needs "Wires: Send".', 403); }
+      var gD2 = await canSendWire(db, userId, req, pkg); // ABK
+      if (!gD2) { return fail('Changing the sent date needs both signatures on the wire first — or "Wires: Send".', 403); }
       if (pkg.status !== 'sent') {
         // v55.83-WV — say plainly why, in each case (the database also locks the date once the bank line is attached)
         var whyNo = pkg.status === 'attached' ? (pkg.funding_txn_id ? 'This request is already sent and its bills are recorded paid on the date of the transfer it draws from — its sent date can no longer change.' : 'Its bank line is already attached — the wire’s date is now the bank line’s date and can no longer change here.')

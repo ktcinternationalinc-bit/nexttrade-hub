@@ -377,7 +377,7 @@ export default function CompanyBooksTab(props) {
     </div>}
 
     {view === 'rtm_wires' && <section aria-label="RTM outgoing bank payments">
-      <div className="flex items-center justify-between gap-3 mb-3"><h3 className="text-sm font-bold">Posted RTM bank payments</h3>{props.onOpenWires && <button type="button" className="text-xs underline text-blue-800" onClick={props.onOpenWires}>Prepare a new wire</button>}</div>
+      <div className="flex items-center justify-between gap-3 mb-3"><h3 className="text-sm font-bold">Posted RTM bank payments</h3>{props.onOpenWires && <button type="button" className="text-xs underline text-blue-800" onClick={props.onOpenWires}>Open Wires (vendor and NextTrade wires)</button>}</div>
       <div className="mb-2 flex flex-wrap items-center gap-3 text-[11px]">
         <input type="search" aria-label="Find an RTM payment" placeholder="Payee, account, amount or record ID" className={`${inp} min-w-64`} style={inpS} value={wireSearch} onChange={event => setWireSearch(event.target.value)} />
         <label className="flex items-center gap-1"><input type="checkbox" checked={onlyWireDescriptions} onChange={event => setOnlyWireDescriptions(event.target.checked)} /> Wire descriptions only</label>

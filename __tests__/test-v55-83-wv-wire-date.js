@@ -112,8 +112,10 @@ console.log('WV — the real wire date, editing it on past wires, reading the ba
   var off = await call('u1', { action: 'read_confirmation', id: id, proof_path: pathPdf });
   check('AI not switched on → a plain sentence; typing by hand still works', !off.ok && off._status === 503 && /type the reference and pick the date yourself/.test(off.error), off);
   process.env.ANTHROPIC_API_KEY = 'test-key';
-  var rdNoPerm = await call('u2', { action: 'read_confirmation', id: id, proof_path: pathPdf });
-  check('reading needs "Wires: Send" (a signer without it → 403), the AI is not called', !rdNoPerm.ok && rdNoPerm._status === 403 && aiCalls.length === 0, rdNoPerm);
+  // v55.83-ABK (Max, 3 Dec: "2nd signer or anyone else after the seond signature has come it") — after both signatures the send step is
+  // open to people who prepare or sign wires; someone with only "Wires: View" (u3) is still refused
+  var rdNoPerm = await call('u3', { action: 'read_confirmation', id: id, proof_path: pathPdf });
+  check('reading needs "Wires: Send" — or, after both signatures, Prepare / Sign Off (a viewer → 403), the AI is not called', !rdNoPerm.ok && rdNoPerm._status === 403 && aiCalls.length === 0, rdNoPerm);
   var wrong = await call('u1', { action: 'read_confirmation', id: id, proof_path: 'pv/wire-someother-1-x.pdf' });
   var wrong2 = await call('u1', { action: 'read_confirmation', id: id, proof_path: 'pv/wire-' + id + '-../../secret.pdf' });
   check('a file that is not this wire\'s upload (other wire, or a path trick) → refused before anything is read', !wrong.ok && !wrong2.ok && /not a confirmation attached to this wire/.test(wrong.error) && aiCalls.length === 0, [wrong, wrong2]);
@@ -172,8 +174,8 @@ console.log('WV — the real wire date, editing it on past wires, reading the ba
   var sdSame = await call('u1', { action: 'set_sent_date', id: id, sent_date: '2026-07-13', reason: 'typo in the date' });
   var sdBad = await call('u1', { action: 'set_sent_date', id: id, sent_date: '2026-06-31', reason: 'typo in the date' });
   var sdNoWhy = await call('u1', { action: 'set_sent_date', id: id, sent_date: '2026-07-14', reason: '' });
-  var sdNoPerm = await call('u2', { action: 'set_sent_date', id: id, sent_date: '2026-07-14', reason: 'typo in the date' });
-  check('sent date: future, same date, 31 June, no reason, no "Wires: Send" → each refused with its own sentence; date unchanged',
+  var sdNoPerm = await call('u3', { action: 'set_sent_date', id: id, sent_date: '2026-07-14', reason: 'typo in the date' }); // ABK — a viewer (see above)
+  check('sent date: future, same date, 31 June, no reason, only "Wires: View" → each refused with its own sentence; date unchanged',
     !sdFut.ok && /in the future/.test(sdFut.error) && !sdSame.ok && /nothing to change/.test(sdSame.error) && !sdBad.ok && /Pick the date/.test(sdBad.error)
     && !sdNoWhy.ok && /Say why/.test(sdNoWhy.error) && !sdNoPerm.ok && sdNoPerm._status === 403 && pk(id).sent_date === '2026-07-13', [sdFut, sdSame, sdBad, sdNoWhy, sdNoPerm]);
   var sdOk = await call('u1', { action: 'set_sent_date', id: id, sent_date: '2026-07-14', reason: 'the bank executed it on the 14th' });

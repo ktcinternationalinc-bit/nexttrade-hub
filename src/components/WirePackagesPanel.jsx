@@ -54,6 +54,20 @@ function sentWords(p) {
   if (!p) { return 'Sent'; }
   return 'Sent to ' + (p.payee_kind === 'vendor' ? 'the vendor' : (p.payee_name || '?'));
 }
+// v55.83-ABK (Max, 3 Dec: "the wires thru RTM has changed as we have created a new workflow thru RTM Wires ... we can remove the RTM
+// wire from that selection") — RTM Capital (a paid-through company that is not NextTrade) is no longer a choice for a NEW wire or a
+// past wire here: what RTM pays for us is matched to its bills in RTM Wires. Wires to RTM already made stay in the list and still
+// open, change and finish exactly as before — nothing is removed.
+function movedToRtmWires(x) { return !!x && x.kind !== 'affiliate'; }
+function RtmMovedNote(p) {
+  var names = (p.parties || []).filter(movedToRtmWires).map(function (x) { return x.name; });
+  if (!names.length) { return null; }
+  var who = names.join(' / ');
+  return <div className="rounded-lg px-3 py-2 mb-3 text-[12px]" style={{ background: '#eff6ff', color: '#1e3a8a', border: '1px solid #93c5fd' }}>
+    <b>{'🏢 ' + who + ' is no longer chosen here.'}</b>{' What ' + who + ' pays for us is matched to its bills in RTM Wires.'}
+    {p.onOpen ? <button onClick={p.onOpen} className="ml-2 underline font-extrabold" style={{ color: '#1d4ed8' }}>Open RTM Wires →</button> : <span>{' Open it from Accounting → BUYING → RTM Wires.'}</span>}
+  </div>;
+}
 var PRE_WIRE = { needs_check: 1, flagged: 1, awaiting_1st: 1, awaiting_2nd: 1 }; // v55.83-SD — a wire nobody has fully approved yet: still the preparer's to change or delete
 var NEXT_WORDS = {
   needs_check: 'Check it', flagged: 'Fix the problems', awaiting_1st: '1st person signs', awaiting_2nd: '2nd person signs',
@@ -290,11 +304,12 @@ function PastWireForm(p) {
       <button onClick={function () { p.onPick('vendor', ''); }} className="rounded-lg px-3 py-2 text-[12px] font-extrabold" style={{ background: past.kind === 'vendor' ? '#0f766e' : '#ffffff', color: past.kind === 'vendor' ? '#ffffff' : INK, border: '1px solid #94a3b8' }}>🧾 A vendor directly<div className="text-[10px] font-bold" style={{ opacity: 0.85 }}>we wired the vendor from our own bank</div></button>
       {/* v55.83-SV (Max, Nov 16: "how to send a previous wire sent thru RTM? makes 0 sense") — the companies are choices again. They open the steps for
           bills a company paid FOR us out of money we had already sent it (two signatures) — never the no-signature past wire. */}
-      {(payees.parties || []).map(function (x) {
+      {(payees.parties || []).filter(function (x) { return !movedToRtmWires(x); }).map(function (x) {
         var k = x.kind === 'affiliate' ? 'affiliate' : 'service_provider';
         return <button key={x.name} onClick={function () { p.onParty(k, x.name); }} className="rounded-lg px-3 py-2 text-[12px] font-extrabold text-left" style={{ background: '#ffffff', color: INK, border: '1px solid #94a3b8' }}>{'🏢 ' + x.name + ' paid the vendors for us'}<div className="text-[10px] font-bold" style={{ color: SUB }}>{'out of money we had already sent to ' + x.name}</div></button>;
       })}
     </div>
+    <RtmMovedNote parties={payees.parties} onOpen={p.onOpenRtmWires} />
     {past.kind && <div>
       <div className="text-[12px] font-extrabold mb-1" style={{ color: INK }}>2 · The bills that wire paid (change the amount for a part payment)</div>
       {!past.bills ? <div className="text-[12px]" style={{ color: MUTED }}>Loading the open bills…</div> : past.bills.length === 0 ? <div className="text-[12px]" style={{ color: SUB }}>No open bills for this choice.</div>
@@ -343,6 +358,7 @@ export default function WirePackagesPanel(props) {
   var a22 = useState(null); var vCopy = a22[0]; var setVCopy = a22[1];     // SQ — attaching the company's wire copy for one vendor
   var a21 = useState(null); var feeAsk = a21[0]; var setFeeAsk = a21[1];   // SP — changing the service fee of a sent request
   var a20 = useState(null); var past = a20[0]; var setPast = a20[1];         // RZ — recording a wire sent before the Hub had wires
+  var a24 = useState(false); var manualProof = a24[0]; var setManualProof = a24[1]; // ABK — a vendor wire: the by-hand proof form, opened on request
   var a23 = useState(false); var inboxOpen = a23[0]; var setInboxOpen = a23[1]; // XC — the bank-confirmation inbox shown above the list
   var a18 = useState(null); var viewLine = a18[0]; var setViewLine = a18[1]; // RY — the bill opened from the wire // v55.83-RO — the delete / undo question, inline // v55.83-RL — reasons being typed, per check
 
@@ -353,11 +369,12 @@ export default function WirePackagesPanel(props) {
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer properly (HTTP ' + r.status + '). Reload and check the wire list before trying again.' }; }); })
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
   }
-  function load() { api({ action: 'list' }).then(function (j) { if (j && j.ok) { setList(j.packages || []); (j.auto_matched || []).forEach(function (m) { toast.success('🔗 ' + m.label + ' found in the bank — ' + m.bills_paid + ' bill(s) now PAID' + (m.bank_fee ? ' (extra charge $' + fmt(m.bank_fee) + ')' : '') + '.'); }); } else { setList([]); if (j && j.error) { toast.error(j.error); } } }).catch(function () { setList([]); }); }
+  function load() { api({ action: 'list' }).then(function (j) { if (j && j.ok) { setList(j.packages || []); (j.auto_matched || []).forEach(function (m) { toast.success('🔗 ' + m.label + ' found in the bank — ' + m.bills_paid + ' bill(s) now PAID' + (m.bank_fee ? ' (extra charge $' + fmt(m.bank_fee) + ')' : '') + '.'); });
+    (j.auto_closed || []).forEach(function (m) { toast.success('✅ ' + m.label + ' found in the bank — marked sent (' + m.sent_date + '), ' + m.bills_paid + ' bill(s) now PAID' + (m.bank_fee ? ' (extra charge $' + fmt(m.bank_fee) + ')' : '') + '. Nothing to enter.'); }); } else { setList([]); if (j && j.error) { toast.error(j.error); } } }).catch(function () { setList([]); }); }
   function open(id) {
     setBusy(true); setNote(''); setCands(null); setOvr(''); setRelDraft({}); setDelAsk(null); setDateAsk(null); setFeeAsk(null); setVCopy(null);
     api({ action: 'get', id: id }).then(function (j) {
-      if (j && j.ok) { setDet(j); setEd(null); setProofF({ ticks: {}, date: '', ref: '', file: null }); setSendF({ pkgId: j.package.id, date: sendDateFor(j.package), ref: '', file: null, path: null, read: null, reading: false, typed: {} }); setWireDateAsk(null); if (j.package.raw_status === 'sent') { loadCands(id); } }
+      if (j && j.ok) { setDet(j); setEd(null); setProofF({ ticks: {}, date: '', ref: '', file: null }); setSendF({ pkgId: j.package.id, date: sendDateFor(j.package), ref: '', file: null, path: null, read: null, reading: false, typed: {} }); setWireDateAsk(null); setManualProof(false); if (j.package.raw_status === 'sent' || (j.package.status === 'ready_to_send' && j.package.bank_auto)) { loadCands(id); } }
       else { toast.error((j && j.error) || 'Could not open the wire.'); }
     }).finally(function () { setBusy(false); });
   }
@@ -617,7 +634,9 @@ export default function WirePackagesPanel(props) {
   // v55.83-RZ — look in the bank feed now (the Hub also does this on every bank sync / statement import / opening Wires)
   function matchNow() {
     return act({ action: 'match_now', id: det.package.id }, function (j) {
-      var r = j.result || {}; if (j.matched) { return '🔗 Found it in the bank — the bills are now PAID.'; }
+      var r = j.result || {};
+      if (j.from_bank) { return j.matched ? '✅ Found in the bank — marked sent (' + j.sent_date + ') and ' + j.bills_paid + ' bill(s) recorded PAID. Nothing to enter.' : (j.why ? 'Not closed by itself: ' + j.why + '. If a line below is this wire, press “This is it”.' : 'Not in the bank feed yet. It is checked again on every bank sync (every 2 hours).'); }
+      if (j.matched) { return '🔗 Found it in the bank — the bills are now PAID.'; }
       return (r.ambiguous || []).length ? 'Not matched by itself: ' + (r.ambiguous[0].why || 'more than one bank line fits') + '. Pick the right line below.' : 'Not in the bank feed yet. It is checked again on every bank sync (every 2 hours).';
     }, function () { open(det.package.id); });
   }
@@ -724,14 +743,15 @@ export default function WirePackagesPanel(props) {
       {/* step 1 */}
       <div className="text-[13px] font-extrabold mb-2" style={{ color: INK }}>1 · Who receives the money?</div>
       <div className="flex gap-2 flex-wrap mb-4">
-        {(payees.parties || []).map(function (p) {
+        {(payees.parties || []).filter(function (p) { return !movedToRtmWires(p) || (ed.kind === 'service_provider' && ed.payee === p.name); }).map(function (p) {
           var k = p.kind === 'affiliate' ? 'affiliate' : 'service_provider'; var on = ed.kind === k && ed.payee === p.name;
           return <button key={p.name} onClick={function () { pickPayee(k, p.name); }} className="rounded-xl px-4 py-3 text-left" style={{ minWidth: 200, background: on ? '#0f766e' : '#ffffff', color: on ? '#ffffff' : INK, border: '2px solid ' + (on ? '#0f766e' : '#cbd5e1') }}>
             <div className="text-[14px] font-extrabold">🏢 {p.name}</div><div className="text-[11px]" style={{ opacity: 0.85 }}>{k === 'affiliate' ? 'pays the vendors for us · optional service fee' : 'pays the vendors for us · optional service fee'}</div></button>;
         })}
         <button onClick={function () { pickPayee('vendor', ''); }} className="rounded-xl px-4 py-3 text-left" style={{ minWidth: 200, background: ed.kind === 'vendor' ? '#0f766e' : '#ffffff', color: ed.kind === 'vendor' ? '#ffffff' : INK, border: '2px solid ' + (ed.kind === 'vendor' ? '#0f766e' : '#cbd5e1') }}>
-          <div className="text-[14px] font-extrabold">🧾 A vendor directly</div><div className="text-[11px]" style={{ opacity: 0.85 }}>we wire the vendor ourselves · one vendor</div></button>
+          <div className="text-[14px] font-extrabold">🧾 A vendor directly</div><div className="text-[11px]" style={{ opacity: 0.85 }}>we wire the vendor ourselves · one vendor · closes by itself from the bank feed</div></button>
       </div>
+      {ed.kind !== 'service_provider' && <RtmMovedNote parties={payees.parties} onOpen={props.onOpenRtmWires} />}
       {/* v55.83-SP — where the money comes from: a transfer already sent, or a new wire */}
       {ed.kind && ed.kind !== 'vendor' && <div className="rounded-xl p-3 mb-3" style={{ background: '#ffffff', border: '2px solid ' + (ed.fundId ? '#0f766e' : '#cbd5e1') }}>
         <div className="text-[13px] font-extrabold mb-1" style={{ color: INK }}>{ed.paidFor ? 'Which transfer paid these bills? (Where does the money come from?)' : 'Where does the money come from?'}</div>
@@ -892,6 +912,7 @@ export default function WirePackagesPanel(props) {
     var steps = [['Bills validated', allValid], ['Prepared', true], ['Checked', st !== 'needs_check' && st !== 'flagged'], ['1st signature', !!(A.signoff1 && A.signoff1.valid)], ['2nd signature', !!(A.signoff2 && A.signoff2.valid)], [sentWords(P), !!P.sent], ['Bank line attached', !!P.attached]];
     if (P.paid_through) { steps.push([P.payee_name + ' proof', st === 'complete']); }
     var amountNow = P.approved_total != null ? P.approved_total : P.total;
+    var canSend = perms.send || P.can_send === true; // ABK — “Wires: Send”, or anyone once both signatures are on THIS wire (decided on the server)
     var canTick = P.paid_through && (P.raw_status === 'sent' || P.raw_status === 'attached') && P.rtm_pending > 0;
     var nextBox = null;
     if (st === 'cancelled') { nextBox = <div style={{ color: SUB }}>{'Cancelled by ' + (P.cancelled && P.cancelled.by) + ': ' + (P.cancelled && P.cancelled.note)}</div>; }
@@ -934,15 +955,49 @@ export default function WirePackagesPanel(props) {
       nextBox = <div><div className="mb-1 text-[15px] font-extrabold" style={{ color: '#065f46' }}>{'📤 Send this request to ' + P.payee_name + ' — $' + fmt(P.total)}</div>
         <div className="mb-2 font-bold" style={{ color: '#065f46' }}>{'Approved by ' + A.signoff1.name + ' and ' + A.signoff2.name + '. The money is already with ' + P.payee_name + (P.funding && P.funding.date ? ' (transfer of ' + P.funding.date + ')' : '') + ' — no wire leaves our bank. When you send, each bill’s payment is recorded against that transfer, dated ' + ((P.funding && P.funding.date) || 'the transfer date') + '.'}</div>
         {P.planned_send_date && <div className="mb-1 text-[12px]" style={{ color: SUB }}>{'Planned for ' + P.planned_send_date + ' (a label — it does not send by itself).'}</div>}
-        {perms.send ? <div className="flex gap-2 items-center flex-wrap">
+        {canSend ? <div className="flex gap-2 items-center flex-wrap">
           <label className="text-[12px] font-bold" style={{ color: SUB }}>Request sent on <input type="date" value={sendF.date} max={localToday()} onChange={function (e) { setSendF(Object.assign({}, sendF, { date: e.target.value })); }} className={inp} style={inpS} /></label>
           <Btn big color="#1d4ed8" onClick={sendRequest} disabled={busy}>{'📤 Send request ' + P.label + ' to ' + P.payee_name}</Btn></div>
           : <div style={{ color: SUB }}>Waiting for someone with “Wires: Send”.</div>}</div>;
+    } else if (st === 'ready_to_send' && P.bank_auto && !manualProof) {
+      // v55.83-ABK (Max, 3 Dec) — a wire straight to a vendor: nothing to type or attach. The Hub finds the money-out in KTC's own bank
+      // feed (same amount + the vendor's name), marks the wire sent, records the bills PAID and closes it. A person steps in only when
+      // the Hub cannot be sure (one click on the right line) or the bank feed never shows it (the proof entered by hand, as before).
+      var listW = (cands && cands.candidates) || [];
+      var feeMaxW = (cands && cands.auto_fee_max) || 100;
+      nextBox = <div>
+        <div className="mb-1 text-[15px] font-extrabold" style={{ color: '#065f46' }}>{'✅ Approved — waiting for the bank · $' + fmt(P.total) + ' to ' + P.payee_name}</div>
+        <div className="mb-2" style={{ color: INK }}>{'Approved by ' + A.signoff1.name + ' and ' + A.signoff2.name + '. Send exactly $' + fmt(P.total) + ' to ' + P.payee_name + ' at the bank. '}<b>There is nothing to fill in here.</b>{' The Hub checks KTC’s bank feed on every bank sync. When it sees this amount going out to ' + P.payee_name + ', it marks the wire sent, records the bills PAID and closes it.'}</div>
+        <div className="rounded-lg px-3 py-2 mb-2" style={{ background: listW.length ? '#fff7ed' : '#f1f5f9', border: '1px solid ' + (listW.length ? '#fdba74' : '#cbd5e1'), color: INK }}>
+          {!cands ? <div style={{ color: MUTED }}>Looking in the bank feed…</div>
+            : cands.error ? <div className="font-bold" style={{ color: '#b91c1c' }}>{'⛔ ' + cands.error}</div>
+            : listW.length === 0 ? <div><b>🕓 Not seen in the bank yet.</b>{' The Hub has looked at every bank line since the second signature. Nothing to do — it looks again on every bank sync.'}</div>
+            : <div>
+              <div className="font-extrabold mb-1" style={{ color: '#9a3412' }}>{(listW.length === 1 ? 'One bank line of this amount was found, but the Hub did not take it by itself.' : listW.length + ' bank lines of this amount were found. The Hub never guesses.') + (canSend ? ' If one is this wire, press “This is it”:' : '')}</div>
+              {listW.map(function (c) {
+                var over = c.amount - P.total; var okOver = over > 0.005 && over <= feeMaxW + 0.005; var bad = !c.exact && !okOver;
+                return <div key={c.id} className="flex gap-2 items-center flex-wrap rounded-lg px-3 py-2 mb-1" style={{ background: '#ffffff', border: '1px solid ' + (c.names_vendor ? '#a7f3d0' : '#fed7aa') }}>
+                  <span className="font-bold">{c.date}</span><span className="font-extrabold tabular-nums">−${fmt(c.amount)}</span><span className="flex-1">{c.name}</span>
+                  <span className="text-[11px] font-bold" style={{ color: c.exact ? '#065f46' : okOver ? '#0e7490' : '#9a3412' }}>{c.exact ? 'exact amount' : okOver ? '+$' + fmt(over) + ' extra charge (accepted)' : (over > 0 ? '+' : '') + fmt(over) + ' different — super admin only'}</span>
+                  <span className="text-[11px] font-bold" style={{ color: c.names_vendor ? '#065f46' : '#9a3412' }}>{c.names_vendor ? '✓ names the vendor' : '⚠ vendor name not shown'}</span>
+                  {c.why_not_auto && c.names_vendor ? <span className="text-[11px]" style={{ color: SUB }}>{c.why_not_auto}</span> : null}
+                  {canSend && <Btn color="#1d4ed8" onClick={function () { act({ action: 'attach', id: P.id, bank_transaction_id: c.id, names_vendor: c.names_vendor === true, override_note: bad ? ovr : '' }, function (j) { return '✅ Marked sent (' + j.sent_date + ') and ' + j.bills_paid + ' bill(s) recorded PAID — the bank line is the proof.'; }); }} disabled={busy}>🔗 This is it</Btn>}
+                </div>;
+              })}
+              {canSend && listW.some(function (c) { var o2 = c.amount - P.total; return !c.exact && !(o2 > 0.005 && o2 <= feeMaxW + 0.005); }) && <input value={ovr} onChange={function (e) { setOvr(e.target.value); }} placeholder="if the amount is different — super admin only: why (bank fee, FX…)" className={inp} style={Object.assign({ width: '100%' }, inpS)} />}
+            </div>}
+        </div>
+        {canSend ? <div className="flex gap-2 items-center flex-wrap">
+          <Btn color="#0f766e" onClick={matchNow} disabled={busy}>🔎 Look in the bank now</Btn>
+          <Btn light onClick={function () { setManualProof(true); }}>✍ Not in the bank feed? Enter the proof by hand</Btn>
+          <span className="text-[11px]" style={{ color: SUB }}>By hand = the sent date, the bank’s reference and its confirmation, as before.</span></div>
+          : <div style={{ color: SUB }}>Nothing to do here — the Hub closes it when the bank shows it.</div>}
+      </div>;
     } else if (st === 'ready_to_send') {
-      nextBox = <div><div className="mb-1 text-[15px] font-extrabold" style={{ color: '#065f46' }}>{'📤 ' + sendWords(P) + ' — $' + fmt(P.total)}</div>
+      nextBox = <div>{P.bank_auto ? <div className="mb-2"><button onClick={function () { setManualProof(false); }} className="underline font-bold text-[12px]" style={{ color: '#1d4ed8' }}>← Back — let the Hub find it in the bank feed</button></div> : null}<div className="mb-1 text-[15px] font-extrabold" style={{ color: '#065f46' }}>{'📤 ' + sendWords(P) + ' — $' + fmt(P.total)}</div>
         <div className="mb-2 font-bold" style={{ color: '#065f46' }}>{'Approved by ' + A.signoff1.name + ' and ' + A.signoff2.name + '. Wire exactly $' + fmt(P.total) + ' to ' + P.payee_name + (P.payee_kind === 'vendor' ? ' (the vendor, directly)' : '') + ' from the bank, then fill this in:'}</div>
-        {perms.send && det.inbox_confirmation && !(sendF.file && sendF.file.inbox) && <div className="mb-2"><Btn color="#0f766e" disabled={busy} onClick={takeInboxConfirmation}>{'📥 Use the confirmation from the inbox: ' + (det.inbox_confirmation.file_name || 'bank confirmation')}</Btn></div>}
-        {perms.send ? <div className="flex gap-2 items-center flex-wrap">
+        {canSend && det.inbox_confirmation && !(sendF.file && sendF.file.inbox) && <div className="mb-2"><Btn color="#0f766e" disabled={busy} onClick={takeInboxConfirmation}>{'📥 Use the confirmation from the inbox: ' + (det.inbox_confirmation.file_name || 'bank confirmation')}</Btn></div>}
+        {canSend ? <div className="flex gap-2 items-center flex-wrap">
           <label className="text-[12px] font-bold rounded-lg px-2 py-1.5" style={{ color: INK, background: '#f1f5f9', border: '1px dashed #94a3b8', cursor: 'pointer' }}>📎 {sendF.file ? sendF.file.name : '1 · Attach the bank confirmation (PDF / screenshot) — the Hub reads it'}
             <input type="file" accept="application/pdf,image/*" onChange={function (e) { var f1 = e.target.files && e.target.files[0]; e.target.value = ''; pickConfirmation(f1); }} style={{ display: 'none' }} /></label>
           <label className="text-[12px] font-bold" style={{ color: SUB }}>Sent on <input type="date" value={sendF.date} max={localToday()} onChange={function (e) { setSendF(Object.assign({}, sendF, { date: e.target.value, typed: Object.assign({}, sendF.typed, { date: true }) })); }} className={inp} style={inpS} /></label>
@@ -950,9 +1005,9 @@ export default function WirePackagesPanel(props) {
           <Btn big color="#1d4ed8" onClick={sendIt} disabled={busy || sendF.reading}>{'📤 Mark as sent to ' + (P.payee_kind === 'vendor' ? 'the vendor' : P.payee_name)}</Btn></div>
           : <div style={{ color: SUB }}>Waiting for someone with “Wires: Send”.</div>}
         {/* v55.83-WV — what the Hub read from the bank's confirmation, and anything that does not match this wire */}
-        {perms.send && sendF.reading && <div className="mt-2 text-[12px] font-bold" style={{ color: '#1d4ed8' }}>🔎 Reading the confirmation…</div>}
-        {perms.send && sendF.read && sendF.read.error && <div className="mt-2 text-[12px] font-extrabold" style={{ color: '#b45309' }}>{'⚠ ' + sendF.read.error}</div>}
-        {perms.send && sendF.read && sendF.read.read && <div className="mt-2 rounded-lg p-2 text-[12px]" style={{ background: (sendF.read.warnings || []).length ? '#fff7ed' : '#ecfdf5', border: '1px solid ' + ((sendF.read.warnings || []).length ? '#fdba74' : '#a7f3d0'), color: INK }}>
+        {canSend && sendF.reading && <div className="mt-2 text-[12px] font-bold" style={{ color: '#1d4ed8' }}>🔎 Reading the confirmation…</div>}
+        {canSend && sendF.read && sendF.read.error && <div className="mt-2 text-[12px] font-extrabold" style={{ color: '#b45309' }}>{'⚠ ' + sendF.read.error}</div>}
+        {canSend && sendF.read && sendF.read.read && <div className="mt-2 rounded-lg p-2 text-[12px]" style={{ background: (sendF.read.warnings || []).length ? '#fff7ed' : '#ecfdf5', border: '1px solid ' + ((sendF.read.warnings || []).length ? '#fdba74' : '#a7f3d0'), color: INK }}>
           <div className="font-extrabold mb-0.5">{'🔎 Read from the confirmation — check it before you press “Mark as sent”:'}</div>
           <div>{['Reference ' + (sendF.read.read.reference || '—') + (sendF.read.read.transaction_number ? ' · Transaction ' + sendF.read.read.transaction_number : ''), 'Wire date ' + (sendF.read.read.sent_date || '—'), 'Amount ' + (sendF.read.read.amount != null ? (sendF.read.read.currency ? sendF.read.read.currency + ' ' + fmt(sendF.read.read.amount) : fmt(sendF.read.read.amount) + ' (currency not shown — unverified)') : '—'), 'To ' + (sendF.read.read.beneficiary || '—'), sendF.read.read.status ? 'Status ' + sendF.read.read.status : null].filter(Boolean).join(' · ')}</div>
           {(sendF.read.warnings || []).map(function (w, i) { return <div key={i} className="font-bold" style={{ color: '#9a3412' }}>{'⚠ ' + w}</div>; })}
@@ -962,8 +1017,8 @@ export default function WirePackagesPanel(props) {
       nextBox = <div><div className="mb-1" style={{ color: INK }}>{(P.sent.after_the_fact ? '🕘 Recorded after the fact — sent about ' : 'Sent ') + P.sent.date + ' (ref ' + P.sent.reference + '). The Hub looks for the $' + fmt(amountNow) + ' money-out in the bank feed by itself (every bank sync / statement import) — when exactly one wire-looking line fits, the bills become PAID automatically. You can always pick the line yourself below. A line up to $' + ((cands && cands.auto_fee_max) || 100) + ' more is accepted — the extra is ' + (P.payee_kind === 'vendor' ? 'booked with the bill it paid (that bill’s category — cost of goods by default).' : 'part of the ' + P.payee_name + ' line, filed under professional fees.')}</div>
         {P.sent.after_the_fact && P.sent.after_the_fact_note && <div className="text-[11px] mb-1" style={{ color: SUB }}>{'Why: “' + P.sent.after_the_fact_note + '”'}</div>}
         <div className="flex gap-2 items-center flex-wrap mb-2">
-          {perms.send && <Btn color="#0f766e" onClick={matchNow} disabled={busy}>🔎 Look in the bank now</Btn>}
-          {perms.send && !dateAsk && <Btn light onClick={function () { setDateAsk({ date: P.sent.date || '', reason: '', err: '' }); }}>📅 Wrong date? Change the sent date</Btn>}
+          {canSend && <Btn color="#0f766e" onClick={matchNow} disabled={busy}>🔎 Look in the bank now</Btn>}
+          {canSend && !dateAsk && <Btn light onClick={function () { setDateAsk({ date: P.sent.date || '', reason: '', err: '' }); }}>📅 Wrong date? Change the sent date</Btn>}
         </div>
         {dateAsk && <div className="rounded-lg p-2 mb-2" style={{ background: '#eff6ff', border: '1px solid #93c5fd' }}>
           <div className="flex gap-2 items-center flex-wrap">
@@ -978,7 +1033,7 @@ export default function WirePackagesPanel(props) {
             return <div key={c.id} className="flex gap-2 items-center flex-wrap rounded-lg px-3 py-2 mb-1" style={{ background: c.exact ? '#ecfdf5' : '#fff7ed', border: '1px solid ' + (c.exact ? '#a7f3d0' : '#fed7aa'), color: INK }}>
               <span className="font-bold">{c.date}</span><span className="font-extrabold tabular-nums">−${fmt(c.amount)}</span><span className="flex-1">{c.name}</span>
               <span className="text-[11px] font-bold" style={{ color: c.exact ? '#065f46' : (c.amount - amountNow > 0 && c.amount - amountNow <= ((cands && cands.auto_fee_max) || 100) + 0.005) ? '#0e7490' : '#9a3412' }}>{c.exact ? 'exact amount' : (c.amount - amountNow > 0 && c.amount - amountNow <= ((cands && cands.auto_fee_max) || 100) + 0.005) ? '+$' + fmt(c.amount - amountNow) + ' extra charge (accepted)' : (c.amount - amountNow > 0 ? '+' : '') + fmt(c.amount - amountNow) + ' different — super admin only'}</span>
-              {perms.send && <Btn color="#1d4ed8" onClick={function () { act({ action: 'attach', id: P.id, bank_transaction_id: c.id, override_note: c.exact ? '' : ovr }, function (j) { return '🔗 Attached — ' + j.bills_paid + ' bill(s) now recorded paid.'; }); }} disabled={busy}>🔗 This is it</Btn>}
+              {canSend && <Btn color="#1d4ed8" onClick={function () { act({ action: 'attach', id: P.id, bank_transaction_id: c.id, override_note: c.exact ? '' : ovr }, function (j) { return '🔗 Attached — ' + j.bills_paid + ' bill(s) now recorded paid.'; }); }} disabled={busy}>🔗 This is it</Btn>}
             </div>;
           })}{cands.candidates.some(function (c) { return !c.exact && !(c.amount - amountNow > 0 && c.amount - amountNow <= ((cands && cands.auto_fee_max) || 100) + 0.005); }) && <input value={ovr} onChange={function (e) { setOvr(e.target.value); }} placeholder="if the amount is different — super admin only: why (bank fee, FX…)" className={inp} style={Object.assign({ width: '100%' }, inpS)} />}</div>}</div>;
     } else if (st === 'awaiting_proof') {
@@ -989,7 +1044,7 @@ export default function WirePackagesPanel(props) {
           <label className="text-[12px] font-bold rounded-lg px-2 py-1.5" style={{ color: INK, background: '#f1f5f9', border: '1px dashed #94a3b8', cursor: 'pointer' }}>📎 {proofF.file ? proofF.file.name : 'their proof (PDF / screenshot)'}
             <input type="file" accept="application/pdf,image/*" onChange={function (e) { setProofF(Object.assign({}, proofF, { file: e.target.files && e.target.files[0] })); }} style={{ display: 'none' }} /></label>
           <Btn big color="#a21caf" onClick={addProof} disabled={busy}>📎 Save proof</Btn></div> : <div style={{ color: SUB }}>Waiting for someone with “Wires: Send”.</div>}</div>;
-    } else if (st === 'complete') { nextBox = <div className="font-bold" style={{ color: '#065f46' }}>🏁 Done — approved, sent, in the bank{P.paid_through ? ', and every bill has ' + P.payee_name + '’s proof' : ''}.</div>; }
+    } else if (st === 'complete') { nextBox = <div className="font-bold" style={{ color: '#065f46' }}>🏁 Done — approved, sent, in the bank{P.paid_through ? ', and every bill has ' + P.payee_name + '’s proof' : ''}.{P.sent && P.sent.from_bank ? ' Proof: KTC’s own bank feed — ' + (P.sent.auto ? 'found by the Hub, nothing was typed.' : 'the bank line was confirmed by ' + P.sent.by + '.') : ''}</div>; }
 
     return <div className="nt-paper rounded-xl p-4" style={{ border: '2px solid #6366f1' }}>
       {PRE_WIRE[st] && <div className="rounded-lg px-3 py-2 mb-3 text-[12px] font-bold" style={{ background: '#f1f5f9', color: '#0f172a', border: '1px solid #cbd5e1' }}>
@@ -999,7 +1054,7 @@ export default function WirePackagesPanel(props) {
         <div className="text-[16px] font-extrabold" style={{ color: INK }}><span className="font-mono">{P.label}</span>{' · $' + fmt(amountNow) + ' to ' + P.payee_name}</div>
         {/* v55.83-SD (Max Nov 12 09:44: "after creating the wire from bills it is seen as a prewire status that can be cancelled or modified by the user") */}
         {PRE_WIRE[st] && <span className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: '#0f172a', color: '#ffffff' }}>PRE-WIRE</span>}
-        <span className="px-2 py-1 rounded text-[11px] font-extrabold" style={PST[st]}>{PKG_STATUS_LABEL[st]}</span>
+        <span className="px-2 py-1 rounded text-[11px] font-extrabold" style={PST[st]}>{st === 'ready_to_send' && P.bank_auto ? 'approved — waiting for the bank' : PKG_STATUS_LABEL[st]}</span>
         <div className="flex-1" />
         {perms.prepare && P.raw_status === 'draft' && <Btn light onClick={function () { startChange(det); }}>✏ Change</Btn>}
         {/* v55.83-RL (Max 12:17: "ability to delete the wire and everything return to previous state") */}
@@ -1168,6 +1223,7 @@ export default function WirePackagesPanel(props) {
             if (h.action === 'wire_check_overridden') { extra = (d0.check || d0.code) + ' — “' + d0.reason + '”'; }
             if (h.action === 'wire_package_reversed' || h.action === 'wire_package_cancelled') { extra = '“' + (d0.reason || d0.note || '') + '”'; }
             if (h.action === 'wire_package_sent') { extra = 'ref ' + (d0.bank_reference || ''); }
+            if (h.action === 'wire_package_sent' && d0.from_bank_feed) { extra = 'from the bank feed, ' + (d0.matched || '') + ' — ' + (d0.sent_date || '') + ' · $' + fmt(d0.bank_amount) + (d0.bank_line ? ' · ' + d0.bank_line : '') + (d0.vendor_named ? '' : ' · vendor name not shown in the bank line'); } // ABK
             if (h.action === 'wire_sent_date_changed') { extra = (d0.from || '?') + ' → ' + d0.to + ' — “' + (d0.reason || '') + '”'; } // RZ
             if (h.action === 'wire_date_changed') { extra = (d0.from || 'none') + ' → ' + (d0.to || 'none') + (d0.reason ? ' — “' + d0.reason + '”' : ''); } // WV
             if (h.action === 'wire_package_sent' && d0.server_read) { extra += (d0.date_as_read === false ? ' · sent date typed over the one read (' + d0.server_read.sent_date + ')' : (d0.date_as_read ? ' · sent date as read from the bank confirmation' : ' · bank confirmation read')) + (d0.reference_as_read === false ? ' · reference typed over the one read' : ''); } // WV
@@ -1191,8 +1247,8 @@ export default function WirePackagesPanel(props) {
       {perms.prepare && <Btn big color="#0f766e" onClick={startNew} disabled={busy}>＋ New wire</Btn>}
     </div>
     {inboxOpen && <div className="mb-3"><WireInboxPanel api={function (pl) { return api(pl).then(function (j) { if (j && j.ok && (pl.action === 'inbox_link' || pl.action === 'inbox_dismiss')) { load(); } return j; }); }} toast={toast} supabase={supabase} perms={perms} /></div>}
-    {past && payees && <PastWireForm past={past} setPast={setPast} payees={payees} busy={busy} onPick={pastPick} onParty={startPaidFor} onSave={savePast} />}
-    <div className="text-[12px] mb-3" style={{ color: SUB }}><b>Paying a vendor now:</b> ＋ New wire → pick who gets the money → tick the bills → it checks itself → 2 people sign → send it at the bank → attach the bank line. <b>Already paid, before the Hub had wires:</b> 🕘 Record a past wire → pick who paid (us, or a company that paid for us).</div>
+    {past && payees && <PastWireForm past={past} setPast={setPast} payees={payees} busy={busy} onPick={pastPick} onParty={startPaidFor} onSave={savePast} onOpenRtmWires={props.onOpenRtmWires} />}
+    <div className="text-[12px] mb-3" style={{ color: SUB }}><b>Paying a vendor now:</b> ＋ New wire → pick who gets the money → tick the bills → it checks itself → 2 people sign → send it at the bank. A wire straight to a vendor then closes by itself when the bank shows it; a NextTrade wire still needs its bank line attached. <b>Already paid, before the Hub had wires:</b> 🕘 Record a past wire → pick who paid (us, or a company that paid for us).</div>
     {/* v55.83-RJ (review gaps 7, 15) — anything that would stop a wire, said up front */}
     {setup && (function () {
       var warnsS = [];
@@ -1232,7 +1288,7 @@ export default function WirePackagesPanel(props) {
               <td className="px-2 py-2">{p.vendors.join(', ')}<span style={{ color: MUTED }}>{' · ' + p.bills + ' bill(s)'}</span></td>
               <td className="px-2 py-2 text-right tabular-nums font-extrabold">${fmt(p.total)}</td>
               <td className="px-2 py-2 text-right tabular-nums" style={{ color: p.partner_fee > 0 ? '#7c2d12' : MUTED }}>{p.partner_fee == null ? '—' : p.partner_fee > 0 ? '$' + fmt(p.partner_fee) : ''}</td>
-              <td className="px-2 py-2"><span className="px-2 py-1 rounded text-[11px] font-extrabold whitespace-nowrap" style={PST[p.status]}>{(PRE_WIRE[p.status] ? 'PRE-WIRE · ' : '') + (p.status === 'ready_to_send' ? sendWords(p) : NEXT_WORDS[p.status])}</span></td>
+              <td className="px-2 py-2"><span className="px-2 py-1 rounded text-[11px] font-extrabold whitespace-nowrap" style={PST[p.status]}>{(PRE_WIRE[p.status] ? 'PRE-WIRE · ' : '') + (p.status === 'ready_to_send' && p.bank_auto ? 'Send at the bank — closes by itself' : (p.status === 'ready_to_send' ? sendWords(p) : NEXT_WORDS[p.status]))}</span></td>
               <td className="px-2 py-2 text-right font-extrabold whitespace-nowrap" style={{ color: '#1d4ed8' }}>
                 {perms.prepare && OPEN_ST[p.status] && p.status !== 'sent' && p.status !== 'awaiting_proof' && (p.status !== 'ready_to_send' || perms.superAdmin) ? <button onClick={function (e) { e.stopPropagation(); open(p.id); setDelAsk({ mode: 'erase', reason: '' }); }} title="Delete this wire (not sent yet)" className="mr-2 px-1.5 py-0.5 rounded text-[11px] font-extrabold" style={{ background: '#fee2e2', color: '#b91c1c' }}>🗑</button> : null}
                 open →</td>
