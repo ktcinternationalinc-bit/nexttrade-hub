@@ -12,6 +12,7 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-v55-83-abp-look-scope.js', label: 'new', why: 'ABP Hub rebuild step 2 (Max 3 Dec): the new look applies only where the content area carries the look mark; every rule of the look sheet is scoped to it; the mark needs the super admin switch ON and a rolled-out area (Team, Set-up); Accounting screens are held back; white-paper screens stay paper' },
   { f: 'test-wire-validated-payability.js', label: 'new', why: 'Validated-only new wire allocations, approvals and sends, including NextTrade and reopened bills; visible disabled picker rows; authoritative fail-closed server rechecks; stale bank-feed approvals refused; historical records and permission/signature guards preserved (real routes on MemDB, no live data or SQL)' },
   { f: 'test-v55-83-abm-bank-link-cleanup.js', label: 'new', why: 'ABM (Max 3 Dec): duplicate bank links — what each link holds (copies / kept / matched / categorised), which link is kept, a duplicate is archived first and its kept lines move to the same account on the kept link with every match untouched; two-step confirmation; nothing deleted' },
   { f: 'test-v55-83-abl-bank-sync-fixes.js', label: 'new', why: 'ABL (Max 3 Dec): the real Plaid transactions route says how many lines are new, says when the bank last delivered (fresh / quiet / wants a sign-in; fail-soft), and saves the rest of a pull when the database refuses one line (continue-date not moved)' },

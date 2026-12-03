@@ -35,6 +35,18 @@ export function findHome(menu, key) {
 export function currentDestKey(tab, acctSub) { return tab === 'accounting' ? 'accounting:' + (acctSub || 'dashboard') : String(tab || ''); }
 
 // The old menu or the new one, remembered on this computer only. 'new' only when the person may use the switch.
+// v55.83-ABP — the new look is rolled out area by area. A screen gets it only when (1) the new menu is ON for this person and
+// (2) its home in the new menu is in one of these groups. Add a group id here to roll the look out to that area.
+export var HUB_LOOK_AREAS = ['team', 'setup'];
+export function frameLookFor(menu, key, on) {
+  if (!on) { return null; }
+  // An Accounting screen keeps the old look until the Accounting pass: those screens carry their own white-paper panels and are
+  // being edited by other work, so they are restyled together, later. (Set-up > Accounting set-up and Audit trail are the ones held.)
+  if (String(key || '').indexOf('accounting:') === 0) { return null; }
+  var h = findHome(menu, key);
+  return h && h.group && HUB_LOOK_AREAS.indexOf(h.group.id) >= 0 ? 'black' : null;
+}
+
 export var FRAME_STORAGE_KEY = 'hub_frame_v1';
 export function readFrameChoice(storage, mayUse) {
   if (!mayUse) { return 'old'; }

@@ -54,7 +54,7 @@ import NotificationBell from '../components/NotificationBell';
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
-import { currentDestKey, readFrameChoice, writeFrameChoice } from '../lib/hub-nav';
+import { currentDestKey, readFrameChoice, writeFrameChoice, frameLookFor } from '../lib/hub-nav';
 import QuotesTab from '../components/QuotesTab';
 import EgyptBankTab from '../components/EgyptBankTab';
 import OpenAccountsTab from '../components/OpenAccountsTab';
@@ -2128,6 +2128,8 @@ function HubApp() {
   const newFrameOn = mayUseNewFrame && hubFrame === 'new';
   const frameMenu = useHubFrameMenu({ enabled: newFrameOn, visibleTabs, user, userProfile, modulePerms, isSuperAdmin });
   const frameCurrent = currentDestKey(tab, acctSub);
+  // v55.83-ABP — the new look: only with the new menu ON, and only on a screen whose area has been rolled out (hub-nav HUB_LOOK_AREAS).
+  const hubLook = frameLookFor(frameMenu, frameCurrent, newFrameOn);
   const toggleHubFrame = () => {
     const next = hubFrame === 'new' ? 'old' : 'new';
     writeFrameChoice(frameStorage(), next); setHubFrame(next);
@@ -5684,7 +5686,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-ABO</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-ABP</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -6173,9 +6175,10 @@ function HubApp() {
         </aside>
 
         {/* Content */}
-        <main role="main" aria-label="Content area" className={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' ? 'flex-1 p-2 w-full max-w-none' : 'flex-1 p-4 max-w-7xl mx-auto lg:ml-0'} style={{ minWidth: 0 }}>
+        <main role="main" aria-label="Content area" data-hub-look={hubLook || undefined} className={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' ? 'flex-1 p-2 w-full max-w-none' : 'flex-1 p-4 max-w-7xl mx-auto lg:ml-0'} style={{ minWidth: 0 }}>
 
           {/* v55.83-ABG — new menu ON: where you are (group › screen) and the tabs of that screen. The screen below is untouched. */}
+          {newFrameOn && <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" />}
           {newFrameOn && <HubFrameTabs menu={frameMenu} current={frameCurrent} onOpen={openFrameTab} />}
           {/* Breadcrumb */}
           {tab !== 'dashboard' && tab !== 'ntwarehouse' && tab !== 'ntwarehouse-staging' && (

@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABP',
+    date: '2026-12-03',
+    title: 'New look for Team and Set-up (super admin only, behind the New menu switch)',
+    items: [
+      { text: 'With the New menu switch ON, the Team screens (Tickets, Messages, Daily log, CRM, Sourcing desk) and the Set-up screens (Settings, Admin, Import, Change schedule, System tickets, AI assistant and the other tools) show in the new look: true black, square edges, clear lines, solid colour labels, and gold for the main button.' },
+      { text: 'Switch OFF, or anyone who is not the super admin: nothing changes. Every other area keeps the look it has today until its turn.' },
+      { text: 'Only the look changed. Every button, box and number on those screens is the same and does the same thing.' },
+    ]
+  },
+  {
     version: 'v55.83-ABO',
     date: '2026-12-03',
     title: 'Trace product costs to bills and warehouse loads',

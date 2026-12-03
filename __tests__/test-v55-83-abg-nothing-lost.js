@@ -120,7 +120,7 @@ var onlyBills = H.buildFrameMenu(reg, function (tb) { return tb.s === 'bills'; }
 ok(onlyBills.length === 1 && onlyBills[0].screens.length === 1 && onlyBills[0].screens[0].tabs.length === 1, 'a person with only Bills sees one group, one line, one tab');
 ok(H.findHome(all, 'accounting:bills').screen.id === 'bills' && H.findHome(all, 'treasury').group.id === 'egypt' && H.findHome(all, 'nope') === null, 'the menu knows where a screen lives');
 ok(H.currentDestKey('accounting', 'wires') === 'accounting:wires' && H.currentDestKey('treasury', 'wires') === 'treasury', 'the menu knows which screen is showing');
-ok(/v55\.83-ABG<\/span>/.test(page) && /version: 'v55\.83-ABG'/.test(p('src/components/WhatsNewWidget.jsx')), 'badge and What\'s New say ABG');
+ok(/version: 'v55\.83-ABG'/.test(p('src/components/WhatsNewWidget.jsx')), 'What\'s New still lists ABG (the badge has moved on with later builds)');
 
 console.log('\nv55.83-ABG nothing lost: ' + Object.keys(codeDest).length + ' screens in the code, ' + rows.length + ' register lines, ' + Object.keys(home).length + ' menu destinations — ' + pass + ' passed, ' + fail + ' failed');
 if (fail > 0) { process.exit(1); } console.log('ALL PASS');

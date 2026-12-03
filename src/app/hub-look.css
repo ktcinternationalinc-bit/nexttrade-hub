@@ -1,0 +1,216 @@
+/* ═══════════════════════════════════════════════════════════════════════════════════════════════════
+   v55.83-ABP — Hub rebuild step 2: THE NEW LOOK (Max's approved look of 25 Nov: true black, square
+   edges, hard lines, solid status blocks, one gold accent).
+
+   THE RULE OF THIS FILE: every rule starts with [data-hub-look="black"]. That mark is put on the
+   content area ONLY when the super admin's "New menu" switch is ON and the screen showing belongs to
+   an area that has been rolled out (src/lib/hub-nav.js, HUB_LOOK_AREAS). With no mark, nothing in
+   this file applies: for every other person, and for every screen not rolled out yet, the Hub looks
+   exactly as before. __tests__/test-v55-83-abp-look-scope.js fails if a rule here is not scoped.
+
+   It only re-colours what the old dark skin (globals.css) already re-colours, so every text / back-
+   ground pair stays a pair that is already readable today. No screen logic is touched.
+   ═══════════════════════════════════════════════════════════════════════════════════════════════════ */
+
+/* ── the palette; the old skin's own names point at it inside the new look ── */
+[data-hub-look="black"] {
+  --hl-panel: #0b0d10;
+  --hl-panel-2: #14181d;
+  --hl-panel-3: #1b2027;
+  --hl-line: #303a46;
+  --hl-line-2: #4a5868;
+  --hl-ink: #ffffff;
+  --hl-ink-2: #c9d2dc;
+  --hl-ink-3: #8b97a6;
+  --hl-gold: #f5b800;
+  --hl-gold-ink: #1a1203;
+  --hl-red: #ff5d5d;
+  --hl-amber: #ffb020;
+  --hl-green: #3ddc97;
+  --hl-blue: #6fb1ff;
+  --hl-violet: #b79bff;
+  --bg-primary: #000000;
+  --bg-secondary: #0b0d10;
+  --bg-card: #0b0d10;
+  --bg-card-solid: #0b0d10;
+  --bg-glass: #14181d;
+  --bg-glass-hover: #1b2027;
+  --border-glass: #303a46;
+  --border-glow: #f5b800;
+  --text-primary: #ffffff;
+  --text-secondary: #c9d2dc;
+  --text-muted: #8b97a6;
+  --accent: #f5b800;
+  --accent-glow: rgba(245, 184, 0, 0.18);
+  --danger: #ff5d5d;
+  --warning: #ffb020;
+  --success: #3ddc97;
+  color: #ffffff;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+
+/* ── panels: flat, solid, one hard line; no glass, no glow ── */
+[data-hub-look="black"] .bg-white:not(.nt-paper),
+[data-hub-look="black"] .bg-slate-50:not(.nt-paper) {
+  background: var(--hl-panel) !important;
+  border: 1px solid var(--hl-line) !important;
+  box-shadow: none !important;
+  transition: none !important;
+}
+[data-hub-look="black"] .bg-white:not(.nt-paper):hover {
+  box-shadow: none !important;
+  border-color: var(--hl-line) !important;
+}
+[data-hub-look="black"] .bg-slate-100:not(.min-h-screen) { background: var(--hl-panel-2) !important; color: var(--hl-ink-2) !important; }
+[data-hub-look="black"] .bg-slate-200 { background: var(--hl-panel-3) !important; color: var(--hl-ink-2) !important; }
+[data-hub-look="black"] .bg-slate-300 { background: #252c35 !important; color: var(--hl-ink-2) !important; }
+[data-hub-look="black"] .bg-slate-400 { background: var(--hl-line-2) !important; color: #ffffff !important; }
+[data-hub-look="black"] :is(.bg-slate-700, .bg-slate-800, .bg-slate-900) { background: var(--hl-panel-2) !important; box-shadow: inset 0 0 0 1px var(--hl-line) !important; }
+[data-hub-look="black"] .bg-white\/10 { background: var(--hl-panel-2) !important; border: 1px solid var(--hl-line) !important; color: #ffffff !important; }
+[data-hub-look="black"] .bg-white\/10:hover { background: var(--hl-panel-3) !important; }
+
+/* ── tinted notes: a flat dark tint with a clear coloured line ── */
+[data-hub-look="black"] :is(.bg-blue-50, .bg-sky-50, .bg-cyan-50) { background: #0e2740 !important; border-color: rgba(111, 177, 255, 0.5) !important; }
+[data-hub-look="black"] :is(.bg-emerald-50, .bg-green-50, .bg-teal-50, .bg-lime-50) { background: #0c2f22 !important; border-color: rgba(61, 220, 151, 0.5) !important; }
+[data-hub-look="black"] :is(.bg-red-50, .bg-rose-50, .bg-pink-50) { background: #3a1114 !important; border-color: rgba(255, 93, 93, 0.55) !important; }
+[data-hub-look="black"] :is(.bg-amber-50, .bg-yellow-50) { background: #3a2806 !important; border-color: rgba(255, 176, 32, 0.55) !important; }
+[data-hub-look="black"] :is(.bg-purple-50, .bg-indigo-50, .bg-violet-50, .bg-fuchsia-50) { background: #1f1a36 !important; border-color: rgba(183, 155, 255, 0.5) !important; }
+[data-hub-look="black"] .bg-orange-50 { background: #3a1e08 !important; border-color: rgba(255, 154, 77, 0.55) !important; }
+/* a light two-colour wash becomes one flat raised panel (its text is already the bright dark-skin text) */
+[data-hub-look="black"] [class*="bg-gradient-to-"][class*="-50 "],
+[data-hub-look="black"] [class*="bg-gradient-to-"][class$="-50"] { background-image: none !important; background-color: var(--hl-panel-2) !important; }
+
+/* ── status chips: SOLID blocks with black text (small labels only: a <span>, or a pill) ── */
+[data-hub-look="black"] :is(span, .rounded-full:not([class*=" w-"]):not([class^="w-"])):is(.bg-red-100, .bg-rose-100, .bg-pink-100, .bg-red-200, .bg-rose-200) { background: var(--hl-red) !important; color: #000000 !important; font-weight: 700; }
+[data-hub-look="black"] :is(span, .rounded-full:not([class*=" w-"]):not([class^="w-"])):is(.bg-amber-100, .bg-yellow-100, .bg-orange-100, .bg-amber-200, .bg-yellow-200, .bg-orange-200) { background: var(--hl-amber) !important; color: #000000 !important; font-weight: 700; }
+[data-hub-look="black"] :is(span, .rounded-full:not([class*=" w-"]):not([class^="w-"])):is(.bg-emerald-100, .bg-green-100, .bg-teal-100, .bg-lime-100, .bg-emerald-200, .bg-green-200, .bg-teal-200) { background: var(--hl-green) !important; color: #000000 !important; font-weight: 700; }
+[data-hub-look="black"] :is(span, .rounded-full:not([class*=" w-"]):not([class^="w-"])):is(.bg-blue-100, .bg-sky-100, .bg-cyan-100, .bg-blue-200, .bg-sky-200) { background: var(--hl-blue) !important; color: #000000 !important; font-weight: 700; }
+[data-hub-look="black"] :is(span, .rounded-full:not([class*=" w-"]):not([class^="w-"])):is(.bg-purple-100, .bg-violet-100, .bg-fuchsia-100, .bg-indigo-100, .bg-purple-200, .bg-violet-200, .bg-indigo-200) { background: var(--hl-violet) !important; color: #000000 !important; font-weight: 700; }
+[data-hub-look="black"] :is(span, .rounded-full:not([class*=" w-"]):not([class^="w-"])):is(.bg-red-100, .bg-rose-100, .bg-pink-100, .bg-red-200, .bg-rose-200, .bg-amber-100, .bg-yellow-100, .bg-orange-100, .bg-amber-200, .bg-yellow-200, .bg-orange-200, .bg-emerald-100, .bg-green-100, .bg-teal-100, .bg-lime-100, .bg-emerald-200, .bg-green-200, .bg-teal-200, .bg-blue-100, .bg-sky-100, .bg-cyan-100, .bg-blue-200, .bg-sky-200, .bg-purple-100, .bg-violet-100, .bg-fuchsia-100, .bg-indigo-100, .bg-purple-200, .bg-violet-200, .bg-indigo-200) *:not(input, select, textarea) { color: #000000 !important; }
+/* the bright native ambers keep their dark text, on the new amber */
+[data-hub-look="black"] :is(.bg-amber-300, .bg-amber-400, .bg-yellow-300, .bg-yellow-400) { background: var(--hl-amber) !important; color: #000000 !important; }
+
+/* ── filled buttons and badges: flat solid colour, dark text. Blue (the main action) becomes the one gold. ── */
+[data-hub-look="black"] :is(.bg-blue-500, .bg-blue-600, .bg-blue-700, .bg-sky-500, .bg-sky-600, .bg-indigo-500, .bg-indigo-600, .bg-indigo-700) { background: var(--hl-gold) !important; background-image: none !important; color: var(--hl-gold-ink) !important; border-color: var(--hl-gold) !important; box-shadow: none !important; }
+[data-hub-look="black"] :is(.bg-emerald-500, .bg-emerald-600, .bg-emerald-700, .bg-green-500, .bg-green-600, .bg-green-700, .bg-teal-500, .bg-teal-600) { background: var(--hl-green) !important; background-image: none !important; color: #000000 !important; border-color: var(--hl-green) !important; box-shadow: none !important; }
+[data-hub-look="black"] :is(.bg-red-500, .bg-red-600, .bg-red-700, .bg-rose-500, .bg-rose-600) { background: var(--hl-red) !important; background-image: none !important; color: #000000 !important; border-color: var(--hl-red) !important; box-shadow: none !important; }
+[data-hub-look="black"] :is(.bg-amber-500, .bg-amber-600, .bg-yellow-500) { background: var(--hl-amber) !important; background-image: none !important; color: #000000 !important; border-color: var(--hl-amber) !important; box-shadow: none !important; }
+[data-hub-look="black"] :is(.bg-orange-500, .bg-orange-600, .bg-orange-700) { background: #ff7a2f !important; background-image: none !important; color: #000000 !important; border-color: #ff7a2f !important; box-shadow: none !important; }
+[data-hub-look="black"] :is(.bg-purple-500, .bg-purple-600, .bg-purple-700, .bg-violet-500, .bg-violet-600) { background: var(--hl-violet) !important; background-image: none !important; color: #000000 !important; border-color: var(--hl-violet) !important; box-shadow: none !important; }
+[data-hub-look="black"] [class*="bg-gradient-to-"].text-white { background-image: none !important; background-color: var(--hl-gold) !important; color: var(--hl-gold-ink) !important; box-shadow: none !important; }
+/* what sits directly on a filled block (and anything marked white text inside it) takes the block's dark ink */
+[data-hub-look="black"] :is(.bg-blue-500, .bg-blue-600, .bg-blue-700, .bg-sky-500, .bg-sky-600, .bg-indigo-500, .bg-indigo-600, .bg-indigo-700, .bg-emerald-500, .bg-emerald-600, .bg-emerald-700, .bg-green-500, .bg-green-600, .bg-green-700, .bg-teal-500, .bg-teal-600, .bg-red-500, .bg-red-600, .bg-red-700, .bg-rose-500, .bg-rose-600, .bg-amber-500, .bg-amber-600, .bg-yellow-500, .bg-orange-500, .bg-orange-600, .bg-orange-700, .bg-purple-500, .bg-purple-600, .bg-purple-700, .bg-violet-500, .bg-violet-600, .bg-amber-300, .bg-amber-400, .bg-yellow-300, .bg-yellow-400) > :not([class*=" bg-"]):not([class^="bg-"]):not(input, select, textarea),
+[data-hub-look="black"] :is(.bg-blue-500, .bg-blue-600, .bg-blue-700, .bg-sky-500, .bg-sky-600, .bg-indigo-500, .bg-indigo-600, .bg-indigo-700, .bg-emerald-500, .bg-emerald-600, .bg-emerald-700, .bg-green-500, .bg-green-600, .bg-green-700, .bg-teal-500, .bg-teal-600, .bg-red-500, .bg-red-600, .bg-red-700, .bg-rose-500, .bg-rose-600, .bg-amber-500, .bg-amber-600, .bg-yellow-500, .bg-orange-500, .bg-orange-600, .bg-orange-700, .bg-purple-500, .bg-purple-600, .bg-purple-700, .bg-violet-500, .bg-violet-600) .text-white:not([class*=" bg-"]):not([class^="bg-"]):not(input, select, textarea),
+[data-hub-look="black"] [class*="bg-gradient-to-"].text-white > :not([class*=" bg-"]):not([class^="bg-"]):not(input, select, textarea) { color: #000000 !important; }
+[data-hub-look="black"] button:is(.bg-blue-500, .bg-blue-600, .bg-emerald-500, .bg-emerald-600, .bg-red-500, .bg-red-600, .bg-amber-500, .bg-purple-500, .bg-purple-600):hover { filter: brightness(1.1); }
+/* the picked tab / dark button: a solid white block, so it cannot be mistaken for the ones not picked */
+[data-hub-look="black"] button:is(.bg-slate-700, .bg-slate-800, .bg-slate-900).text-white { background: #ffffff !important; color: #000000 !important; box-shadow: none !important; }
+[data-hub-look="black"] button:is(.bg-slate-700, .bg-slate-800, .bg-slate-900).text-white > :not([class*=" bg-"]):not([class^="bg-"]):not(input, select, textarea) { color: #000000 !important; }
+/* a switch that is ON shows gold (the track colour rules above must not hide its state) */
+[data-hub-look="black"] .peer:checked ~ [class*="peer-checked:bg-"] { background: var(--hl-gold) !important; }
+/* a button that is switched off looks switched off */
+[data-hub-look="black"] button:disabled { filter: grayscale(1) !important; opacity: 0.45 !important; cursor: not-allowed; }
+[data-hub-look="black"] button:active { transform: none; }
+[data-hub-look="black"] :is(button, a, select, input, textarea):focus-visible { outline: 2px solid var(--hl-gold); outline-offset: 2px; }
+
+/* ── text: pure white, two greys, and the four status colours ── */
+[data-hub-look="black"] .text-slate-400 { color: var(--hl-ink-3) !important; }
+[data-hub-look="black"] .text-slate-300 { color: var(--hl-ink-3) !important; }
+[data-hub-look="black"] :is(.text-blue-400, .text-blue-500, .text-blue-600, .text-blue-700, .text-indigo-600, .text-indigo-700) { color: var(--hl-blue) !important; }
+[data-hub-look="black"] :is(.text-emerald-500, .text-emerald-600, .text-emerald-700, .text-green-500, .text-green-600, .text-green-700) { color: var(--hl-green) !important; }
+[data-hub-look="black"] :is(.text-red-400, .text-red-500, .text-red-600, .text-red-700) { color: var(--hl-red) !important; }
+[data-hub-look="black"] :is(.text-purple-500, .text-purple-600, .text-purple-700) { color: var(--hl-violet) !important; }
+[data-hub-look="black"] :is(.text-blue-800, .text-blue-900, .text-sky-800, .text-sky-900, .text-cyan-800, .text-cyan-900, .text-indigo-800, .text-indigo-900) { color: #a9d0ff !important; }
+[data-hub-look="black"] :is(.text-emerald-800, .text-emerald-900, .text-green-800, .text-green-900, .text-teal-800, .text-teal-900) { color: #8af0c4 !important; }
+[data-hub-look="black"] :is(.text-red-800, .text-red-900, .text-rose-800, .text-rose-900, .text-pink-800, .text-pink-900) { color: #ffa3a3 !important; }
+[data-hub-look="black"] :is(.text-purple-800, .text-purple-900, .text-violet-800, .text-violet-900) { color: #d2c2ff !important; }
+[data-hub-look="black"] :is(.text-orange-800, .text-orange-900) { color: #ffc08a !important; }
+/* amber words on the dark amber tints (the old skin leaves these dark brown) */
+[data-hub-look="black"] :is(.bg-amber-100, .bg-yellow-100, .bg-amber-200, .bg-yellow-200):not(span):not(.rounded-full) { color: #ffd58a !important; }
+[data-hub-look="black"] :is(.bg-amber-100, .bg-yellow-100, .bg-amber-200, .bg-yellow-200):not(span):not(.rounded-full) :is(.text-amber-700, .text-amber-800, .text-amber-900, .text-yellow-800, .text-yellow-900) { color: #ffd58a !important; }
+[data-hub-look="black"] :is(h1, h2, h3) { font-family: "Space Grotesk", "Segoe UI", system-ui, sans-serif; letter-spacing: -0.01em; }
+[data-hub-look="black"] .font-mono { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; }
+[data-hub-look="black"] .gradient-text { background: none; -webkit-text-fill-color: var(--hl-gold); color: var(--hl-gold); }
+
+/* ── lines ── */
+[data-hub-look="black"] :is(.border-slate-300, .border-slate-400) { border-color: var(--hl-line-2) !important; }
+[data-hub-look="black"] :is(.border-blue-200, .border-blue-300, .border-blue-400) { border-color: rgba(111, 177, 255, 0.5) !important; }
+[data-hub-look="black"] :is(.border-emerald-200, .border-green-200, .border-green-300, .border-emerald-400) { border-color: rgba(61, 220, 151, 0.5) !important; }
+[data-hub-look="black"] :is(.border-red-200, .border-red-300, .border-red-400) { border-color: rgba(255, 93, 93, 0.55) !important; }
+[data-hub-look="black"] :is(.border-amber-200, .border-amber-300, .border-amber-400) { border-color: rgba(255, 176, 32, 0.55) !important; }
+[data-hub-look="black"] :is(.border-purple-200, .border-purple-300, .border-indigo-200, .border-indigo-300, .border-indigo-400) { border-color: rgba(183, 155, 255, 0.5) !important; }
+[data-hub-look="black"] .border-dashed { border-color: var(--hl-line-2) !important; }
+
+/* ── square edges everywhere; only true circles (avatars, dots, switches: they carry a width) stay round ── */
+[data-hub-look="black"] [class*="rounded"]:not(.rounded-full):not(.rounded-none) { border-radius: 2px !important; }
+[data-hub-look="black"] .rounded-full:not([class*=" w-"]):not([class^="w-"]):not([class*=" h-"]):not([class^="h-"]) { border-radius: 2px !important; }
+[data-hub-look="black"] [style*="border-radius"]:not([style*="50%"]):not([style*="999"]) { border-radius: 2px !important; }
+[data-hub-look="black"] [class*="shadow"]:not(.shadow-none) { box-shadow: none !important; }
+[data-hub-look="black"] [style*="box-shadow"] { box-shadow: none !important; }
+
+/* ── boxes you type in: black, one line, gold when you are in it ── */
+[data-hub-look="black"] :is(input, textarea, select):not(.nt-light) {
+  background: #000000 !important;
+  color: #ffffff !important;
+  border-color: var(--hl-line) !important;
+  border-radius: 2px !important;
+  accent-color: #f5b800;
+}
+[data-hub-look="black"] :is(input, textarea)::placeholder { color: var(--hl-ink-3) !important; opacity: 0.85; }
+[data-hub-look="black"] :is(input, textarea, select):not(.nt-light):focus {
+  background: #000000 !important;
+  border-color: var(--hl-gold) !important;
+  box-shadow: 0 0 0 1px var(--hl-gold) !important;
+  outline: none;
+}
+[data-hub-look="black"] option { background: #0b0d10; color: #ffffff; }
+[data-hub-look="black"] .dark-input,
+[data-hub-look="black"] .dark-input:focus,
+[data-hub-look="black"] .dark-input:active {
+  background: #000000 !important;
+  background-color: #000000 !important;
+  caret-color: #f5b800 !important;
+  border: 1px solid var(--hl-line) !important;
+  border-radius: 2px !important;
+}
+[data-hub-look="black"] .dark-input:focus { border-color: var(--hl-gold) !important; box-shadow: 0 0 0 1px var(--hl-gold) !important; }
+
+/* ── tables: a solid raised header under a white rule, hard row lines ── */
+[data-hub-look="black"] th {
+  background: var(--hl-panel-2) !important;
+  color: #ffffff !important;
+  border-bottom: 2px solid #ffffff !important;
+  letter-spacing: 0.1em;
+}
+[data-hub-look="black"] td { border-color: var(--hl-line) !important; }
+[data-hub-look="black"] tbody tr { border-color: var(--hl-line) !important; }
+[data-hub-look="black"] tr:hover td { background: rgba(245, 184, 0, 0.06); }
+
+/* ── pop-ups: a solid panel on a near-black veil ── */
+[data-hub-look="black"] .fixed.inset-0 > :is(.bg-white, .bg-slate-50):not(.nt-paper),
+[data-hub-look="black"] .fixed.inset-0 .bg-white.rounded-2xl:not(.nt-paper) {
+  background: var(--hl-panel) !important;
+  border: 1px solid var(--hl-line-2) !important;
+  box-shadow: 0 0 0 1px #000000, 0 30px 80px rgba(0, 0, 0, 0.9) !important;
+}
+[data-hub-look="black"] :is(.bg-black\/40, .bg-black\/50, .bg-black\/60) { background: rgba(0, 0, 0, 0.82) !important; }
+
+/* ── hover rows ── */
+[data-hub-look="black"] :is(.hover\:bg-blue-50, .hover\:bg-emerald-50, .hover\:bg-red-50, .hover\:bg-amber-50, .hover\:bg-purple-50, .hover\:bg-slate-50, .hover\:bg-slate-100):hover { background: var(--hl-panel-2) !important; color: #ffffff !important; }
+[data-hub-look="black"] .recharts-cartesian-grid line { stroke: var(--hl-line) !important; }
+
+/* ── a screen that is deliberately white paper (.nt-paper) stays paper, with its dark text ── */
+[data-hub-look="black"] .nt-paper :is(.text-slate-500, .text-slate-400, .text-slate-300) { color: #475569 !important; }
+[data-hub-look="black"] .nt-paper :is(.text-blue-400, .text-blue-500, .text-blue-600, .text-blue-700, .text-blue-800, .text-blue-900, .text-indigo-600, .text-indigo-700) { color: #1d4ed8 !important; }
+[data-hub-look="black"] .nt-paper :is(.text-emerald-500, .text-emerald-600, .text-emerald-700, .text-emerald-800, .text-green-600, .text-green-700) { color: #047857 !important; }
+[data-hub-look="black"] .nt-paper :is(.text-red-400, .text-red-500, .text-red-600, .text-red-700, .text-red-800, .text-red-900) { color: #b91c1c !important; }
+[data-hub-look="black"] .nt-paper th { background: #f1f5f9 !important; color: #0f172a !important; border-bottom: 2px solid #0f172a !important; }
+[data-hub-look="black"] .nt-paper tr:hover td { background: rgba(15, 23, 42, 0.04); }
+
+[data-hub-look="black"] .nt-paper :is(.bg-amber-100, .bg-yellow-100, .bg-amber-200, .bg-yellow-200):not(span):not(.rounded-full) { color: #78350f !important; }
+[data-hub-look="black"] .nt-paper :is(.bg-amber-100, .bg-yellow-100, .bg-amber-200, .bg-yellow-200):not(span):not(.rounded-full) :is(.text-amber-700, .text-amber-800, .text-amber-900, .text-yellow-800, .text-yellow-900) { color: #78350f !important; }
+
+@media print {
+  [data-hub-look="black"] :is(.bg-white, .bg-slate-50):not(.nt-paper):not(.hl-none) { background: #ffffff !important; color: #000000 !important; border: 1px solid #cccccc !important; }
+  [data-hub-look="black"] th { background: #ffffff !important; color: #000000 !important; border-bottom: 1px solid #000000 !important; }
+}

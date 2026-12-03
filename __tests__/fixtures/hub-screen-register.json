@@ -1,4 +1,4 @@
-{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
+{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
 {"n":2,"l":2,"k":"View","d":"dashboard","nm":"Dashboard"},
 {"n":3,"l":2,"k":"Function","d":"dashboard","nm":"USD/EGP FX rate chip"},
 {"n":4,"l":2,"k":"Function","d":"dashboard","nm":"📢 Send Message to Team (announcement modal, admin)"},
@@ -746,4 +746,15 @@
 {"n":746,"l":2,"k":"View","d":"accounting:clickbooks_reports","nm":"Profit & Loss (cash basis)"},
 {"n":747,"l":2,"k":"Function","d":"accounting:customers_overview","nm":"Light green = $200 or less still owed"},
 {"n":748,"l":2,"k":"Function","d":"accounting:review","nm":"Excluding payroll bank lines"},
-{"n":749,"l":2,"k":"Function","d":"dailylog","nm":"Quick-add “Daily Log”"}]}
+{"n":749,"l":2,"k":"Function","d":"dailylog","nm":"Quick-add “Daily Log”"},
+{"n":750,"l":1,"k":"Screen","d":"accounting:rtm_wires","nm":"RTM Wires"},
+{"n":751,"l":2,"k":"View","d":"accounting:rtm_wires","nm":"After sending: outgoing RTM bank payments"},
+{"n":752,"l":2,"k":"View","d":"accounting:rtm_wires","nm":"Bank feed: the accounts assigned to RTM and their latest pull"},
+{"n":753,"l":2,"k":"View","d":"accounting:rtm_wires","nm":"Source transaction"},
+{"n":754,"l":2,"k":"Function","d":"accounting:rtm_wires","nm":"Search the RTM payments; show wire descriptions only"},
+{"n":755,"l":2,"k":"Function","d":"accounting:rtm_wires","nm":"Date range (starts 1 June 2026)"},
+{"n":756,"l":2,"k":"Pop-up","d":"accounting:rtm_wires","nm":"RTM payment / bill reconciliation"},
+{"n":757,"l":2,"k":"Function","d":"accounting:rtm_wires","nm":"Link a bank payment to bill payments and funding (balanced, confirmed, with a reason)"},
+{"n":758,"l":2,"k":"Function","d":"accounting:rtm_wires","nm":"Unlink bank evidence (with a reason; payments and funding stay recorded)"},
+{"n":759,"l":2,"k":"Function","d":"accounting:rtm_wires","nm":"Open the bill from the reconciliation"},
+{"n":760,"l":2,"k":"Function","d":"accounting:rtm_wires","nm":"Refresh the reconciliation"}]}
