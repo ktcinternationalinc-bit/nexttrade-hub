@@ -71,3 +71,19 @@ export function presetPick(picks, bills, billId) {
   if (pk[b.id] == null) { pk[b.id] = String(b.open); }
   return { picks: pk, ticked: true, why: null, bill: b };
 }
+
+// Nextrade bills in their own section (Max, 3 Dec 2026: "we can make payments all at once, or we can make them as groups") — "Pay ▸" on a
+// category or vendor group opens ONE new NextTrade wire with every bill of the group ticked, each for what is still owed on it. Each bill
+// goes through presetPick (same rules); the ones that could not be ticked are listed with the reason. The transfer is never picked.
+export function presetPickMany(picks, bills, billIds) {
+  var pk = Object.assign({}, picks || {}); var ticked = []; var skipped = []; var seen = {};
+  (billIds || []).forEach(function (id) {
+    if (!id || seen[String(id)]) { return; }
+    seen[String(id)] = true;
+    var r = presetPick(pk, bills, id);
+    pk = r.picks;
+    if (r.ticked) { ticked.push(r.bill); } else { skipped.push({ id: id, why: r.why }); }
+  });
+  var c = 0; ticked.forEach(function (b) { c += Math.round((Number(b.open) || 0) * 100); });
+  return { picks: pk, ticked: ticked, skipped: skipped, total: c / 100 };
+}

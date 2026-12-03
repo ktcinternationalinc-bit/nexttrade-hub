@@ -10,7 +10,8 @@
 // money left, this bill ticked). Nothing is paid from this screen.
 import React, { useState, useEffect } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
-import { groupNextradeBills, nextradeRowState, nextradePayChoices, NEXTRADE_OPEN_WIRE_EVENT, NEXTRADE_PAY_OPENING_EVENT } from '../lib/nextrade-bill-groups';
+import { groupNextradeBills, nextradeRowState, nextradePayChoices, rowOwedCents, NEXTRADE_OPEN_WIRE_EVENT, NEXTRADE_PAY_OPENING_EVENT } from '../lib/nextrade-bill-groups';
+import { vendorFamily } from '../lib/nextrade-bill-sections'; // 3 Dec — Category → Vendor (Amazon, Intuit, …) inside each group
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
@@ -48,6 +49,22 @@ export default function NextradeBillsPanel(props) {
   var catLabelOf = {}; (props.cats || []).forEach(function (c) { catLabelOf[c.key] = c.label; }); // the Bills screen's own category labels
   var groups = groupNextradeBills(list, catLabelOf);
   function isOpen(g) { return groups.length === 1 || openG[g.key] === true; }
+  // 3 Dec (Max: "when you click under the categories, you have them grouped by the individual types. Like office supplies, you'll have
+  // Amazon") — inside an open category, one sub-group per vendor (named bank-descriptor variants folded: "INTUIT 34120526 TAX" → Intuit)
+  function vendorsOf(g) {
+    var by = {}; var order = [];
+    g.rows.forEach(function (r) {
+      var f = vendorFamily(r && r.bill && r.bill.vendor_name); var k = g.key + '|' + f.key;
+      var v = by[k]; if (!v) { v = by[k] = { key: k, label: f.label, rows: [], count: 0, owed_count: 0, owed_cents: 0, hidden: 0 }; order.push(k); }
+      v.rows.push(r); v.count += 1;
+      var st = nextradeRowState(r); if (st === 'owed') { v.owed_count += 1; }
+      if (r && r.payroll_restricted) { if (st === 'owed') { v.hidden += 1; } return; }
+      var oc = rowOwedCents(r); if (oc != null) { v.owed_cents += oc; }
+    });
+    return order.map(function (k) { return by[k]; }).sort(function (a, b) { var x = a.label.toLowerCase(); var y = b.label.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; });
+  }
+  function vOpen(g, v, n) { return n === 1 || openG[v.key] === true; }
+  function vToggle(v, isO) { var o = Object.assign({}, openG); o[v.key] = !isO; setOpenG(o); }
   function toggle(g) { var o = Object.assign({}, openG); o[g.key] = !isOpen(g); setOpenG(o); }
   function billRow(r) {
     var b = r.bill || {}; var l = r.line || {};
@@ -83,7 +100,7 @@ export default function NextradeBillsPanel(props) {
       <div className="text-[10px]" style={{ color: '#64748b' }}>Made at once when a Nextrade expense is categorized — owed to Nextrade, due at the end of the month. Generated bills are validated automatically and paid through NextTrade.</div>
       <div className="flex-1" />
       {canTotals && <span className="text-[11px] font-bold">Still owed: ${fmt(open)}{billsNote ? ' — ' + billsNote : ''}</span>}
-      {groups.length > 1 && <span><button onClick={function () { var o = {}; groups.forEach(function (g) { o[g.key] = true; }); setOpenG(o); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#1d4ed8' }}>open all</button><button onClick={function () { setOpenG({}); }} className="text-[10px] underline font-bold" style={{ color: '#1d4ed8' }}>close all</button></span>}
+      {groups.length > 1 && <span><button onClick={function () { var o = {}; groups.forEach(function (g) { o[g.key] = true; vendorsOf(g).forEach(function (v) { o[v.key] = true; }); }); setOpenG(o); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#1d4ed8' }}>open all</button><button onClick={function () { setOpenG({}); }} className="text-[10px] underline font-bold" style={{ color: '#1d4ed8' }}>close all</button></span>}
       <label className="text-[10px]"><input type="checkbox" checked={showVoid} onChange={function (e) { setShowVoid(e.target.checked); }} /> show voided</label>
       <button onClick={load} className="px-2 py-1 rounded-lg text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>↻</button>
       <button onClick={props.onClose} className="px-2 py-1 rounded-lg text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕ Close</button>
@@ -98,7 +115,18 @@ export default function NextradeBillsPanel(props) {
             <td className="py-2 px-1 font-extrabold" colSpan={3}><span style={{ color: '#1d4ed8' }}>{isO ? '▾ ' : '▸ '}</span><span style={g.key ? null : { color: '#b45309' }}>{g.label}</span><span className="ml-2 font-bold" style={{ color: '#475569' }}>{g.count + (g.count === 1 ? ' bill' : ' bills') + (g.owed_count ? ' · ' + g.owed_count + ' owed' : '')}</span></td>
             <td className="py-2 px-1 text-right font-extrabold">{canGroupTotals ? '$' + fmt(g.owed_cents / 100) : ''}</td>
             <td colSpan={2} className="py-2 px-1 text-[10px]" style={{ color: '#475569' }}>{(canGroupTotals ? 'still owed' + (g.hidden ? ' — ' + g.hidden + ' payroll bill' + (g.hidden === 1 ? '' : 's') + ' 🔒 not counted' : '') + ' · ' : '') + (isO ? 'click to close' : 'click to see the bills')}</td></tr>
-          {isO && g.rows.map(billRow)}
+          {isO && (function () {
+            var vs = vendorsOf(g); var out = [];
+            vs.forEach(function (v) {
+              var vO = vOpen(g, v, vs.length);
+              out.push(<tr key={'nv:' + v.key} onClick={function () { vToggle(v, vO); }} title={vO ? 'Close this vendor' : 'Show this vendor’s bills'} style={{ background: vO ? '#e0f2fe' : '#f8fafc', borderBottom: '1px solid #e2e8f0', cursor: 'pointer' }}>
+                <td className="py-1.5 pr-1 font-bold" colSpan={3} style={{ paddingLeft: 24 }}><span style={{ color: '#0369a1' }}>{vO ? '▾ ' : '▸ '}</span>{v.label}<span className="ml-2 font-semibold" style={{ color: '#475569' }}>{v.count + (v.count === 1 ? ' bill' : ' bills') + (v.owed_count ? ' · ' + v.owed_count + ' owed' : '')}</span></td>
+                <td className="py-1.5 px-1 text-right font-bold">{canGroupTotals ? '$' + fmt(v.owed_cents / 100) : ''}</td>
+                <td colSpan={2} className="py-1.5 px-1 text-[10px]" style={{ color: '#64748b' }}>{(canGroupTotals ? 'still owed' + (v.hidden ? ' — ' + v.hidden + ' payroll bill' + (v.hidden === 1 ? '' : 's') + ' 🔒 not counted' : '') + ' · ' : '') + (vO ? 'click to close' : 'click to see the bills')}</td></tr>);
+              if (vO) { v.rows.forEach(function (r) { out.push(billRow(r)); }); }
+            });
+            return out;
+          })()}
         </tbody>;
       })}</table></div>
     {payNote && <div className="text-[10px] mt-2 font-bold" style={{ color: '#92400e' }}>🔒 {payNote} The “Still owed” sum is not shown while payroll is hidden; each group’s sum leaves the hidden payroll bills out.</div>}

@@ -105,8 +105,10 @@ export default function AccountingTab(props) {
   var [wirePreset, setWirePreset] = useState(null); // { payee, bill_id, bill_number, n } | null
   useEffect(function () {
     function onOpenWire(e) {
-      var d = (e && e.detail) || {}; if (!d.bill_id) { return; }
-      setWirePreset({ payee: d.payee || 'NextTrade Industries', bill_id: d.bill_id, bill_number: d.bill_number || '', n: Date.now() });
+      var d = (e && e.detail) || {};
+      var ids = Array.isArray(d.bill_ids) ? d.bill_ids.filter(function (x) { return !!x; }) : []; // Nextrade section: Pay ▸ on a whole group (3 Dec)
+      if (!d.bill_id && !ids.length) { return; }
+      setWirePreset({ payee: d.payee || 'NextTrade Industries', bill_id: d.bill_id || null, bill_ids: ids.length ? ids : null, bill_number: d.bill_number || '', group_label: d.group_label || '', n: Date.now() });
       goFrom('wires');
     }
     try { window.addEventListener('hub-open-nextrade-wire', onOpenWire); } catch (e0) { return undefined; }

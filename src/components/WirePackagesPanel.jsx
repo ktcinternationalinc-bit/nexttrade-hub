@@ -18,7 +18,7 @@ import { supabase } from '../lib/supabase';
 import { todayET, fmtET } from '../lib/et-time';
 import { applyConfirmationAnswer, startConfirmationFile, confirmationSendProblem } from '../lib/wire-confirmation';
 import { PKG_STATUS_LABEL, wireReady, validationExempt, NEXTRADE_BILL_NOTE } from '../lib/wire-audit';
-import { presetPick } from '../lib/wire-bill-tree'; // v55.83-XX — "Pay ▸ From a KTC transfer to NextTrade" ticks that one bill
+import { presetPick, presetPickMany } from '../lib/wire-bill-tree'; // v55.83-XX — "Pay ▸ From a KTC transfer to NextTrade" ticks that one bill
 import { BILL_TYPES, BILL_TYPE_LABEL, BILL_DIRECTIONS, BILL_DIRECTION_LABEL } from '../lib/bill-extract'; // ZY + directions
 import BillLinesPanel, { PriceCheckBox } from './BillLinesPanel';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
@@ -455,6 +455,13 @@ export default function WirePackagesPanel(props) {
         if (!e || e.kind !== kind || String(e.payee || '') !== String(payee || '')) { current = false; return e; } // review gap 10
         var nx = Object.assign({}, e, { bills: (j && j.ok) ? j.bills : [], picks: (j && j.ok) ? validatedPicks(e.picks, j.bills) : e.picks, nextradeErr: (j && j.ok && j.nextrade_check_error) || '' });
         // v55.83-XX — opened from 🟦 Nextrade bills → Pay ▸: tick that one bill for what is still owed (never the transfer); else say why
+        // Nextrade section (3 Dec) — Pay ▸ on a whole category / vendor group: every bill of it ticked for what is still owed; the ones that
+        // could not be ticked are said, with the reason (same rules as one bill). Never the transfer.
+        if (e.presetBills && j && j.ok) {
+          var pm = presetPickMany(nx.picks, nx.bills, e.presetBills); nx.picks = pm.picks; nx.presetBills = null;
+          var skipWords = pm.skipped.length ? ' ' + pm.skipped.length + ' of the ' + e.presetBills.length + ' could not be ticked: ' + pm.skipped.map(function (s) { var sb = (nx.bills || []).filter(function (x) { return String(x.id) === String(s.id); })[0]; return (sb ? (sb.vendor_name || '') + ' ' + (sb.bill_number || '') + ' — ' : '') + (s.why || 'not tickable'); }).slice(0, 5).join('; ') + (pm.skipped.length > 5 ? '; …' : '') + '.' : '';
+          nx.presetMsg = pm.ticked.length ? { bad: pm.skipped.length > 0, text: pm.ticked.length + ' Nextrade bill' + (pm.ticked.length === 1 ? ' is' : 's are') + ' ticked' + (e.presetLabel ? ' from “' + e.presetLabel + '”' : '') + ' for $' + fmt(pm.total) + '. Pick the KTC transfer to NextTrade they are paid from (below), or leave it as an ordinary wire, then Save & check.' + skipWords } : { bad: true, text: 'None of the ' + e.presetBills.length + ' bills could be ticked.' + skipWords };
+        }
         if (e.presetBill && j && j.ok) { var pp = presetPick(nx.picks, nx.bills, e.presetBill); nx.picks = pp.picks; nx.presetBill = null; nx.presetMsg = pp.ticked ? { bad: false, text: (pp.bill.vendor_name || 'The bill') + ' ' + (pp.bill.bill_number || '') + ' is ticked for $' + fmt(pp.bill.open) + '. Pick the KTC transfer to NextTrade it is paid from (below), or leave it as an ordinary wire, then Save & check.' } : { bad: true, text: pp.why } }
         return nx;
       });
@@ -468,13 +475,14 @@ export default function WirePackagesPanel(props) {
   useEffect(function () { var ow = props.openWire; if (ow && ow.id) { open(ow.id); } }, [openWireN]); // eslint-disable-line react-hooks/exhaustive-deps
   var presetN = props.preset ? props.preset.n : 0;
   useEffect(function () {
-    var pr = props.preset; if (!pr || !pr.bill_id) { return; }
+    var pr = props.preset; var many = pr && Array.isArray(pr.bill_ids) && pr.bill_ids.length ? pr.bill_ids : null;
+    if (!pr || (!pr.bill_id && !many)) { return; }
     withPayees(function (pj) {
       var hit = null; ((pj && pj.parties) || []).forEach(function (p) { if (!hit && p.kind === 'affiliate' && (!pr.payee || String(p.name).toLowerCase() === String(pr.payee).toLowerCase())) { hit = p; } });
       if (!hit) { ((pj && pj.parties) || []).forEach(function (p) { if (!hit && p.kind === 'affiliate') { hit = p; } }); }
       if (!hit) { toast.error('NextTrade Industries is not set up as a paid-through company — open ＋ New wire by hand.'); return; }
       setDet(null); setQ('');
-      setEd({ id: null, kind: 'affiliate', payee: hit.name, fee: '', fee_note: '', memo: '', picks: {}, bills: null, fundId: null, fund: null, planned: '', presetBill: pr.bill_id, presetMsg: null, onlyTheirs: undefined, shut: {} });
+      setEd({ id: null, kind: 'affiliate', payee: hit.name, fee: '', fee_note: '', memo: '', picks: {}, bills: null, fundId: null, fund: null, planned: '', presetBill: many ? null : pr.bill_id, presetBills: many, presetLabel: pr.group_label || '', presetMsg: null, onlyTheirs: undefined, shut: {} });
       loadBills('affiliate', hit.name, null); loadFunding('affiliate', hit.name);
     });
   }, [presetN]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -735,7 +743,7 @@ export default function WirePackagesPanel(props) {
         <div className="flex-1" />
         <Btn light onClick={function () { setEd(null); }}>✕ Close</Btn>
       </div>
-      {ed.presetBill && <div className="rounded-lg px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#eff6ff', color: '#1e3a8a', border: '1px solid #93c5fd' }}>{'🟦 Opened from Nextrade bills — loading the bill…'}</div>}
+      {(ed.presetBill || ed.presetBills) && <div className="rounded-lg px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#eff6ff', color: '#1e3a8a', border: '1px solid #93c5fd' }}>{ed.presetBills ? '🟦 Opened from Nextrade bills — loading the ' + ed.presetBills.length + ' bills…' : '🟦 Opened from Nextrade bills — loading the bill…'}</div>}
       {ed.presetMsg && <div className="rounded-lg px-3 py-2 mb-2 text-[12px] font-bold" style={ed.presetMsg.bad ? { background: '#fef2f2', color: '#991b1b', border: '1px solid #fca5a5' } : { background: '#eff6ff', color: '#1e3a8a', border: '1px solid #93c5fd' }}>{(ed.presetMsg.bad ? '⚠ ' : '🟦 ') + ed.presetMsg.text}</div>}
       {ed.paidFor && <div className="rounded-xl p-3 mb-3 text-[12px]" style={{ background: '#eff6ff', color: '#1e3a8a', border: '1px solid #93c5fd' }}>
         <div className="font-extrabold mb-1">{'How this works — nothing is sent to the bank from here'}</div>

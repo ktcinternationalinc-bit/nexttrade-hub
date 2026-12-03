@@ -17,6 +17,8 @@ import BillLinesPanel, { PriceCheckBox } from './BillLinesPanel'; // v55.83-RQ
 import PriceRulesPanel from './PriceRulesPanel';
 import RepeatingBillsPanel from './RepeatingBillsPanel'; // v55.83-TV
 import NextradeBillsPanel from './NextradeBillsPanel'; // v55.83-TW
+import { splitKtcNextrade, groupNextradeSection, payableIds, waitingValidation } from '../lib/nextrade-bill-sections'; // 3 Dec — KTC / NexTrade sections, Category → Vendor
+import { NEXTRADE_OPEN_WIRE_EVENT } from '../lib/nextrade-bill-groups';
 import AdvancesPanel from './AdvancesPanel'; // v55.83-TX
 import FundsHeldPanel from './FundsHeldPanel'; // v55.83-WF — funds with RTM / NextTrade, transfer by transfer
 import BillDocViewer, { BillDocToggle } from './BillDocViewer'; // v55.83-SN — the actual bill, on the screen
@@ -125,6 +127,10 @@ export default function BillsTab(props) {
   var sVq = useState(''); var billQ = sVq[0]; var setBillQ = sVq[1];
   var sVg = useState('grouped'); var listView = sVg[0]; var setListView = sVg[1]; // 'grouped' = one row per vendor, opened to its bills · 'all' = every bill in one list
   var sVo = useState({}); var openVendors = sVo[0]; var setOpenVendors = sVo[1];
+  // 3 Dec (Max: "separate section for the next trade ... groupings under category ... then ... grouped by the individual types") —
+  // which of the two sections are closed, and which NexTrade categories / vendor sub-groups are open
+  var sSc = useState({}); var shutSec = sSc[0]; var setShutSec = sSc[1];
+  var sNo = useState({}); var openNt = sNo[0]; var setOpenNt = sNo[1];
   function sortOn(k) { if (sortBy === k) { setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); } else { setSortBy(k); setSortDir(k === 'amount' || k === 'open' ? 'desc' : 'asc'); } }
   var s21 = useState(null); var panel = s21[0]; var setPanel = s21[1]; // 'rules' | 'reports'
   useEffect(function () { if (wcWire && wcWire.wire_id && canWeightCheck) { setPanel('weightcheck'); } }, [wcWire && wcWire.n]); // eslint-disable-line react-hooks/exhaustive-deps -- v55.83-ZL: opened from a wire
@@ -430,7 +436,14 @@ export default function BillsTab(props) {
   // v55.83-VU — search, then sort (one tested place: src/lib/bill-groups.js), then group by vendor
   var beforeSearch = shown.length;
   shown = sortBills(searchBills(shown, billQ, catLabelOf), sortBy, sortDir);
-  var vendorGroups = groupByVendor(shown, TODAY, sortBy === 'vendor' ? sortDir : 'asc'); // v55.83-WK — Vendor ▼ lists the groups Z → A too
+  // 3 Dec (Max: "I need the next trade bills to be separated from all the other bills ... you'll have the KTC, and then there'll be a separate
+  // section for the next trade") — once the Hub has any NexTrade bill (server mark nextrade_bill), the list is two sections: KTC bills
+  // (grouped by vendor, as before) and NexTrade bills (Category → Vendor → bills). Same rows, same buttons; only the arrangement changes.
+  var hasNt = bills.some(function (b) { return b && b.nextrade_bill === true; });
+  var splitNt = splitKtcNextrade(shown);
+  var ktcShown = hasNt ? splitNt.ktc : shown;
+  var vendorGroups = groupByVendor(ktcShown, TODAY, sortBy === 'vendor' ? sortDir : 'asc'); // v55.83-WK — Vendor ▼ lists the groups Z → A too
+  var ntCats = hasNt ? groupNextradeSection(splitNt.nextrade, catLabelOf, TODAY) : [];
   var searching = String(billQ || '').trim() !== '';
   function vendorOpen(g) { return searching || vendorGroups.length === 1 || openVendors[g.key] === true; }
   function toggleVendor(g) { var o = Object.assign({}, openVendors); if (o[g.key]) { delete o[g.key]; } else { o[g.key] = true; } setOpenVendors(o); }
@@ -445,9 +458,85 @@ export default function BillsTab(props) {
       <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(g.total_cents / 100)}</td><td className="py-2 pr-2 text-right font-bold">{'$' + fmt(g.paid_cents / 100)}</td><td className="py-2 pr-2 text-right font-extrabold">{'$' + fmt(g.open_cents / 100)}</td>
       <td colSpan={4} className="py-2 text-[10px]" style={{ color: '#475569' }}>{isO ? 'click to close' : 'click to see the bills'}</td></tr>;
   }
+  // ── NexTrade section (3 Dec) ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+  // "Pay ▸" on a group: ONE new wire to NextTrade Industries (Accounting → Wires) with each open bill of the group ticked for what is still
+  // owed. Nothing is paid by opening it — the transfer, the check and the two signatures follow as for any NextTrade wire.
+  function payNtGroup(list, label) {
+    var ids = payableIds(list); if (!ids.length) { return; }
+    try { window.dispatchEvent(new CustomEvent(NEXTRADE_OPEN_WIRE_EVENT, { detail: { payee: 'NextTrade Industries', bill_ids: ids, group_label: label } })); } catch (eP) { /* old browser */ }
+  }
+  // Only VALIDATED open bills are offered (Max 3 Dec: "Only validated bills are to be payable as wired"; v55.83-ABN covers Nextrade bills);
+  // the ones still waiting are counted next to it and never ticked.
+  function payNtButton(list, label) {
+    var ids = payableIds(list); var waiting = waitingValidation(list);
+    if (!ids.length && !waiting) { return null; }
+    var byId = {}; ids.forEach(function (id) { byId[id] = true; });
+    var c = 0; (list || []).forEach(function (b) { if (byId[b.id]) { c += Math.round((Number(b.open) || 0) * 100); } });
+    var wait = waiting ? <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" title="Open bills that are not validated yet. They cannot go on a wire until they are validated (Validation column → PENDING)." style={{ background: '#ffedd5', color: '#431407', border: '1px dashed #fdba74' }}>{waiting + ' unvalidated — not payable yet'}</span> : null;
+    return <span>{ids.length > 0 && <button onClick={function (e) { e.stopPropagation(); payNtGroup(list, label); }} title={'Opens Wires → ＋ New wire to NextTrade Industries with these ' + ids.length + ' validated open bill(s) ticked. You pick the KTC transfer it is paid from; the usual check and two signatures follow. Nothing is paid by opening it.'}
+      className="ml-2 px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#1d4ed8', color: '#ffffff' }}>{'Pay ' + ids.length + ' ▸ $' + fmt(c / 100)}</button>}{wait}</span>;
+  }
+  function secOpen(k) { return searching || shutSec[k] !== true; }
+  function toggleSec(k) { var o = Object.assign({}, shutSec); if (o[k]) { delete o[k]; } else { o[k] = true; } setShutSec(o); }
+  function sumOf(list, f) { var c = 0; (list || []).forEach(function (b) { if (b.record_status === 'active') { c += Math.round((Number(b[f]) || 0) * 100); } }); return c / 100; }
+  function sectionHead(k, title, list, extra) {
+    var isO = secOpen(k); var nt = k === 'nt';
+    return <tr key={'sec:' + k} onClick={function () { toggleSec(k); }} title={isO ? 'Close this section' : 'Open this section'} style={{ background: nt ? '#1e3a8a' : '#0f172a', color: '#ffffff', cursor: 'pointer' }}>
+      <td className="py-2 px-2 font-extrabold text-[12px]" colSpan={4}>{(isO ? '▾ ' : '▸ ') + title}<span className="ml-2 text-[11px] font-bold" style={{ color: '#cbd5e1' }}>{list.length + (list.length === 1 ? ' bill' : ' bills')}</span>{extra}</td>
+      <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(sumOf(list, 'total_amount'))}</td><td className="py-2 pr-2 text-right font-bold">{'$' + fmt(sumOf(list, 'paid'))}</td><td className="py-2 pr-2 text-right font-extrabold">{'$' + fmt(sumOf(list, 'open'))}</td>
+      <td colSpan={4} className="py-2 text-[10px]" style={{ color: '#cbd5e1' }}>{nt ? 'made from NexTrade expense lines · owed to NextTrade · validated first, then paid on a NextTrade wire' : 'all other bills'}</td></tr>;
+  }
+  function ntIsOpen(key, onlyOne) { return searching || onlyOne || openNt[key] === true; }
+  function toggleNt(key) { var o = Object.assign({}, openNt); if (o[key]) { delete o[key]; } else { o[key] = true; } setOpenNt(o); }
+  function ntCatHead(c) {
+    var isO = ntIsOpen(c.key, ntCats.length === 1);
+    return <tr key={'ntc:' + c.key} onClick={function () { toggleNt(c.key); }} title={isO ? 'Close this category' : 'Show this category’s vendors'} style={{ background: isO ? '#bfdbfe' : '#eff6ff', color: '#0f172a', borderTop: '2px solid #60a5fa', borderBottom: '1px solid #93c5fd', cursor: 'pointer' }}>
+      <td className="py-2 pr-2 pl-2 font-extrabold" colSpan={4}><span style={{ color: '#1d4ed8' }}>{isO ? '▾ ' : '▸ '}</span><span style={c.key === '__none' ? { color: '#b45309' } : null}>{c.label}</span>
+        <span className="ml-2 font-bold" style={{ color: '#475569' }}>{c.count + (c.count === 1 ? ' bill' : ' bills') + ' · ' + c.vendors.length + (c.vendors.length === 1 ? ' vendor' : ' vendors')}</span>
+        {c.payroll && <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#7f1d1d', color: '#ffffff' }}>🔒 super admin only</span>}
+        {c.late > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#c2410c', color: '#ffffff' }}>{c.late + ' late'}</span>}
+        {payNtButton(c.bills, c.label)}</td>
+      <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(c.total_cents / 100)}</td><td className="py-2 pr-2 text-right font-bold">{'$' + fmt(c.paid_cents / 100)}</td><td className="py-2 pr-2 text-right font-extrabold">{'$' + fmt(c.open_cents / 100)}</td>
+      <td colSpan={4} className="py-2 text-[10px]" style={{ color: '#475569' }}>{isO ? 'click to close' : 'click to see the vendors'}</td></tr>;
+  }
+  function ntVendorHead(c, v) {
+    var isO = ntIsOpen(v.key, c.vendors.length === 1);
+    var more = v.names.length > 1 ? v.names.length + ' names on the bills: ' + v.names.join(' · ') : '';
+    return <tr key={'ntv:' + v.key} onClick={function () { toggleNt(v.key); }} title={(isO ? 'Close this vendor' : 'Show this vendor’s bills') + (more ? '\n' + more : '')} style={{ background: isO ? '#e0f2fe' : '#f8fafc', color: '#0f172a', borderBottom: '1px solid #e2e8f0', cursor: 'pointer' }}>
+      <td className="py-1.5 pr-2 font-bold" colSpan={4} style={{ paddingLeft: 28 }}><span style={{ color: '#0369a1' }}>{isO ? '▾ ' : '▸ '}</span>{v.label}
+        <span className="ml-2 font-semibold" style={{ color: '#475569' }}>{v.count + (v.count === 1 ? ' bill' : ' bills')}</span>
+        {v.names.length > 1 && <span className="ml-2 text-[10px] font-semibold" style={{ color: '#64748b' }}>{'(' + v.names.length + ' names on the bills)'}</span>}
+        {v.late > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#c2410c', color: '#ffffff' }}>{v.late + ' late'}</span>}
+        {c.vendors.length > 1 ? payNtButton(v.bills, c.label + ' → ' + v.label) : null}</td>
+      <td className="py-1.5 pr-2 text-right">{'$' + fmt(v.total_cents / 100)}</td><td className="py-1.5 pr-2 text-right">{'$' + fmt(v.paid_cents / 100)}</td><td className="py-1.5 pr-2 text-right font-bold">{'$' + fmt(v.open_cents / 100)}</td>
+      <td colSpan={4} className="py-1.5 text-[10px]" style={{ color: '#64748b' }}>{isO ? 'click to close' : 'click to see the bills'}</td></tr>;
+  }
   function renderBillList(billRow) {
-    if (listView === 'all') { return shown.map(billRow); }
-    var out = []; vendorGroups.forEach(function (g) { out.push(vendorHead(g)); if (vendorOpen(g)) { g.bills.forEach(function (b0) { out.push(billRow(b0)); }); } }); return out;
+    if (!hasNt) {
+      if (listView === 'all') { return shown.map(billRow); }
+      var out0 = []; vendorGroups.forEach(function (g) { out0.push(vendorHead(g)); if (vendorOpen(g)) { g.bills.forEach(function (b0) { out0.push(billRow(b0)); }); } }); return out0;
+    }
+    var out = [];
+    out.push(sectionHead('ktc', '🏢 KTC bills', splitNt.ktc, null));
+    if (secOpen('ktc')) {
+      if (listView === 'all') { splitNt.ktc.forEach(function (b1) { out.push(billRow(b1)); }); }
+      else { vendorGroups.forEach(function (g) { out.push(vendorHead(g)); if (vendorOpen(g)) { g.bills.forEach(function (b2) { out.push(billRow(b2)); }); } }); }
+    }
+    var ntOpenAll = <span onClick={function (e) { e.stopPropagation(); }}>{payNtButton(splitNt.nextrade, 'all NexTrade bills shown')}
+      {listView !== 'all' && ntCats.length > 0 && <span className="ml-2"><button onClick={function () { var o = {}; ntCats.forEach(function (c0) { o[c0.key] = true; c0.vendors.forEach(function (v0) { o[v0.key] = true; }); }); setOpenNt(o); setShutSec(Object.assign({}, shutSec, { nt: undefined })); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#bfdbfe' }}>open all</button><button onClick={function () { setOpenNt({}); }} className="text-[10px] underline font-bold" style={{ color: '#bfdbfe' }}>close all</button></span>}</span>;
+    out.push(sectionHead('nt', '🟦 NexTrade bills', splitNt.nextrade, ntOpenAll));
+    if (secOpen('nt')) {
+      if (!splitNt.nextrade.length) { out.push(<tr key="nt-none"><td colSpan={11} className="py-2 px-3 text-[11px]" style={{ color: '#64748b' }}>No NexTrade bills match the filters above.</td></tr>); }
+      else if (listView === 'all') { splitNt.nextrade.forEach(function (b3) { out.push(billRow(b3)); }); }
+      else {
+        ntCats.forEach(function (c) {
+          out.push(ntCatHead(c));
+          if (!ntIsOpen(c.key, ntCats.length === 1)) { return; }
+          c.vendors.forEach(function (v) { out.push(ntVendorHead(c, v)); if (ntIsOpen(v.key, c.vendors.length === 1)) { v.bills.forEach(function (b4) { out.push(billRow(b4)); }); } });
+        });
+      }
+    }
+    return out;
   }
   function th(label, key, right) { var on = sortBy === key; return <th className={'py-2 pr-2 font-semibold' + (right ? ' text-right' : '')}><button onClick={function () { sortOn(key); }} title={'Sort by ' + label.toLowerCase() + (on ? ' — click again to reverse' : '')} style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', font: 'inherit', fontWeight: on ? 800 : 600, color: on ? '#1d4ed8' : '#475569', textDecoration: 'underline' }}>{label + (on ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '')}</button></th>; }
   function paysOf(id) { return payments.filter(function (p) { return p.bill_id === id; }); }
@@ -839,6 +928,7 @@ export default function BillsTab(props) {
                 <td className="py-1.5 whitespace-nowrap">
                   <button onClick={function () { setExpanded(expanded === b.id ? null : b.id); }} title={b.attachment_path ? 'Show the actual bill next to what the Hub read from it' : 'Show the bill details — no file is attached yet'} className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={b.attachment_path ? { background: '#1e293b', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155' }}>{expanded === b.id ? 'Hide' : (b.attachment_path ? '📄 View bill' : 'View · no file')}</button>
                   {canManage && b.bank_payment_eligible && b.record_status === 'active' && b.open > 0.005 && <button onClick={function () { closePanels(); var pp = { bill: b, picks: [b], amounts: {}, line: null, lines: null }; setPaying(pp); findLines(pp, '', ''); }} title="Pay from a bank line — pick the money-out bank transaction, then the bills it paid" className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={{ background: '#047857', color: '#ffffff' }}>Pay</button>}
+                  {b.nextrade_bill === true && payableIds([b]).length > 0 && <button onClick={function () { payNtGroup([b], (b.vendor_name || '') + ' ' + (b.bill_number || '')); }} title="Opens Wires → ＋ New wire to NextTrade Industries with this bill ticked. Nothing is paid by opening it." className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={{ background: '#1d4ed8', color: '#ffffff' }}>Pay ▸ NextTrade</button>}
                   {canManage && paysOf(b.id).some(function (p0) { return !p0.voided; }) && <button onClick={function () { closePanels(); setRowAsk({ kind: 'undo_pay', bill: b, text: '', payment: null }); }} title="Undo a payment on this bill — it is kept on record as undone, the bill opens again and its bank line is free again" className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={{ background: '#fff7ed', color: '#9a3412', border: '1px solid #fdba74' }}>↩ Undo payment</button>}
                   <button onClick={function () { if (history && history.bill.id === b.id) { setHistory(null); } else { openHistory(b); } }} title="Everything that happened to this bill, in plain words" className="px-2 py-0.5 rounded text-[10px] font-bold mr-1" style={{ background: '#f1f5f9', color: '#334155' }}>🕘 History</button>
                   {canManage && b.record_status === 'active' && <button onClick={function () { closePanels(); setEditing(Object.assign({}, b)); }} className="px-2 py-0.5 rounded text-[10px] font-bold mr-1" style={{ background: '#f1f5f9', color: '#334155' }}>Edit</button>}
