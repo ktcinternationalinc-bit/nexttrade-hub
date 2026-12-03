@@ -8,20 +8,50 @@
 
 import { COST_FEED_KEYS } from './profitability-work-feed';
 import { SHIPPING_QUOTE_TASK, taskOf } from './work-feed-tasks';
-import { INBOUND_BILL_TASK, INBOUND_BILL_BACKFILL } from './inbound-bill-work-feed';
+import { INBOUND_BILL_TASK, INBOUND_BILL_BACKFILL, cannotAssessWords } from './inbound-bill-work-feed';
 
 export const INBOUND_FEED_KEYS = [INBOUND_BILL_TASK, INBOUND_BILL_BACKFILL];
 const array = value => Array.isArray(value) ? value : [];
 const receiptKey = target => target?.source && target?.receipt_id ? target.source + '|' + target.receipt_id : null;
 export function isInboundItem(item) { return item?.target?.kind === 'inbound_cost_mapping' || INBOUND_FEED_KEYS.some(key => item?.key?.startsWith(key + ':')); }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function storedWhen(value) {
+  const time = typeof value === 'string' ? Date.parse(value) : NaN;
+  if (!Number.isFinite(time)) return '';
+  const d = new Date(time), two = n => String(n).padStart(2, '0');
+  return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear() + ', ' + two(d.getUTCHours()) + ':' + two(d.getUTCMinutes()) + ' UTC';
+}
+// What the inbound list covers, in plain words. It is the Hub's stored copy of the
+// warehouse, never "the warehouse up to a date".
+export function inboundCoverageLine(coverage) {
+  const c = coverage || {}, how = ' To fetch loads: Accounting, Bills, Warehouse check (needs Warehouse check: Validate).';
+  if (c.population !== 'stored_receipts_only' || !Number.isSafeInteger(c.count) || c.count < 0) return 'Which warehouse loads were checked could not be confirmed.';
+  if (!c.count) return 'No warehouse loads are stored in the Hub for the dates you may see, so none were checked.' + how;
+  const when = storedWhen(c.newest_stored_at);
+  return 'Checked the ' + c.count + ' warehouse load' + (c.count === 1 ? '' : 's') + ' stored in the Hub' + (when ? '; the newest stored copy is from ' + when : '')
+    + '. A load that was never fetched, or that changed at the warehouse since its copy was stored, is not checked here.' + how;
+}
+function cannotAssessNotice(skipped) {
+  const rows = skipped.filter(item => item && item.receipt_id);
+  if (!rows.length) return '';
+  const names = rows.slice(0, 8).map(item => 'load ' + item.receipt_id + ' (' + cannotAssessWords(item.reason) + ')');
+  return rows.length + ' stored load' + (rows.length === 1 ? '' : 's') + ' could not be checked and ' + (rows.length === 1 ? 'is' : 'are') + ' not in this list: '
+    + names.join('; ') + (rows.length > 8 ? '; and ' + (rows.length - 8) + ' more' : '') + '. This does not say whether a bill is linked.';
+}
+
 // Missing from a response never means completed. Only explicit same-scope receipt
 // coverage can resolve this queue; old evidence is retained as unverified.
-export function inboundFeedState(response, previous, userId) {
-  const r = response || {}, scope = r.scope;
+// subjectId set = a manager's read-only look at that person's feed: nothing is kept
+// from an earlier answer and nothing can resolve.
+export function inboundFeedState(response, previous, userId, subjectId) {
+  const r = response || {}, scope = r.scope, team = !!subjectId;
+  if (team) previous = null;
   const valid = r.ok === true && r.installed === true && r.read_complete === true && r.scope_invalidated !== true
     && !(r.status >= 400) && r.stale !== true && r.unavailable !== true
     && ['nextrade-live', 'nextrade-staging'].includes(r.source) && scope?.user_id === userId && typeof scope.key === 'string' && !!scope.key
+    && ['mapping', 'intake'].includes(r.tier) && scope.tier === r.tier
+    && (team ? r.read_only === true && scope.subject_id === subjectId : r.read_only !== true && !scope.subject_id)
     && ['tasks', 'backfill', 'skipped', 'coverage', 'verified_receipt_keys', 'resolvable_receipt_keys'].every(key => Array.isArray(r[key]));
   const scopeKey = valid ? r.source + '|' + scope.key : null;
   const canKeep = r.scope_invalidated !== true && previous?.scope?.user_id === userId && ![401, 403].includes(r.status)
@@ -32,14 +62,25 @@ export function inboundFeedState(response, previous, userId) {
     backfill: (canKeep ? array(previous.backfill) : []).map(item => ({ ...item, stale: true })),
     notice: r.error || 'Inbound bill coverage could not be verified. No items were marked resolved.' };
   const skipped = new Set(r.skipped.filter(Boolean).map(item => item.source + '|' + item.receipt_id));
+  // Where an item may send the person. A candidate bill opens the cost mapping editor
+  // (mapping tier) or that bill in Bills (intake tier); a load with no candidate opens Bills.
+  // An intake answer carrying money or an editor target is refused, not trimmed.
+  function destination(item) {
+    const target = item.target, ids = target.candidate_bill_ids;
+    if (r.tier === 'intake' && (item.amount || Object.keys(item).some(key => /cents|releases/.test(key)) || target.kind === 'inbound_cost_mapping')) return false;
+    if (item.state === 'bill_not_linked') {
+      if (target.kind === 'inbound_cost_mapping') return r.tier === 'mapping' && Array.isArray(ids) && ids.length > 0 && ids.every(id => typeof id === 'string' && id.length > 0);
+      return target.kind === 'bill' && r.tier === 'intake' && typeof target.id === 'string' && target.id.length > 0;
+    }
+    return item.state === 'bill_review' && target.kind === 'acct' && target.sub === 'bills';
+  }
   function tasks(items, group) {
     const seen = new Set();
-    return items.filter(item => item?.state === 'bill_not_linked' && item.group === group
-      && item.target?.kind === 'inbound_cost_mapping' && item.target.source === r.source && item.target.receipt_id
+    return items.filter(item => item && item.group === group && item.tier === r.tier
+      && item.target && item.target.source === r.source && item.target.receipt_id
       && item.key === group + ':' + r.source + ':' + item.target.receipt_id
-      && Array.isArray(item.target.candidate_bill_ids) && item.target.candidate_bill_ids.length > 0
-      && item.target.candidate_bill_ids.every(id => typeof id === 'string' && id.length > 0)
-      && !skipped.has(receiptKey(item.target)))
+      && (team ? item.read_only === true : item.read_only !== true)
+      && destination(item) && !skipped.has(receiptKey(item.target)))
       .filter(item => { if (seen.has(item.key)) return false; seen.add(item.key); return true; })
       .map(item => ({ ...item, stale: false }));
   }
@@ -47,7 +88,7 @@ export function inboundFeedState(response, previous, userId) {
   const open = new Set([...daily, ...backfill].map(item => receiptKey(item.target)));
   const verified = new Set(r.verified_receipt_keys), covered = new Set(r.coverage
     .filter(item => item?.can_resolve === true && ['covered', 'needs_review'].includes(item.state)).map(item => item.key));
-  const resolvable = r.resolvable_receipt_keys.filter(key => typeof key === 'string' && key.startsWith(r.source + '|')
+  const resolvable = team ? [] : r.resolvable_receipt_keys.filter(key => typeof key === 'string' && key.startsWith(r.source + '|')
     && verified.has(key) && covered.has(key) && !skipped.has(key) && !open.has(key));
   if (previous?.scopeKey === scopeKey) {
     for (const item of [...array(previous.tasks), ...array(previous.backfill)]) {
@@ -58,9 +99,8 @@ export function inboundFeedState(response, previous, userId) {
     }
   }
   daily.sort((a, b) => Number(b.priority === 'high') - Number(a.priority === 'high'));
-  return { ok: true, stale: false, source: r.source, scope, scopeKey, snapshot: r.snapshot, tasks: daily, backfill,
-    skipped: r.skipped, resolvable, notice: r.candidate_search_complete !== true
-      ? 'Candidate bill search is incomplete. Loads without a verified candidate cannot yet be assessed; this is not proof that a bill is missing.' : '',
+  return { ok: true, stale: false, source: r.source, scope, scopeKey, snapshot: r.snapshot, tier: r.tier, readOnly: team, tasks: daily, backfill,
+    skipped: r.skipped, resolvable, notice: cannotAssessNotice(r.skipped), coverageLine: inboundCoverageLine(r.receipt_coverage),
     changedScope: !!previous?.scopeKey && previous.scopeKey !== scopeKey };
 }
 
@@ -127,7 +167,7 @@ export function buildFeed(input) {
   var i = input || {}; var groups = [];
   if (i.inbound) {
     [[INBOUND_BILL_TASK, 'main', i.inbound.tasks], [INBOUND_BILL_BACKFILL, 'backfill', i.inbound.backfill]].forEach(([key, lane, items]) => {
-      if (items?.length) groups.push({ key, lane, priority: key === INBOUND_BILL_TASK ? 'high' : 'normal', area: 'Inbound costs',
+      if (items?.length) groups.push({ key, lane, priority: key === INBOUND_BILL_TASK ? 'high' : 'normal', area: 'Inbound trucking',
         title: taskOf(key).label, items, stale: i.inbound.stale, resolution: 'explicit_receipt' });
     });
   }

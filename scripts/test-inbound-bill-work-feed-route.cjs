@@ -2,7 +2,12 @@
 // Run: D:/NODE.JS/node.exe scripts/test-inbound-bill-work-feed-route.cjs
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { harness, seedReceipt, seedBill, seedMapping, noResolution, ACTOR, AUTH, BILL, SOURCE, REQUIRED, EVIDENCE, ORIGIN } = require('./test-inbound-bill-work-feed-server.cjs');
+const { harness, seedReceipt, seedBill, seedMapping, rehash, noResolution, ACTOR, AUTH, BILL, SOURCE, REQUIRED, INTAKE, MONEY, EVIDENCE, ORIGIN } = require('./test-inbound-bill-work-feed-server.cjs');
+const SUBJECT = '55555555-5555-4555-8555-555555555555';
+const money = out => MONEY.test(JSON.stringify(out).replaceAll('remaining_estimate_weight_lb', 'uncovered_lb'));
+const only = (h, permissions, user = ACTOR) => { h.tables.module_permissions = h.tables.module_permissions.filter(row => row.user_id !== user)
+  .concat(permissions.map(module_name => ({ user_id: user, module_name, has_access: true }))); };
+const report = (h, permissions, extra = {}) => { h.tables.users.push({ id: SUBJECT, role: 'staff', active: true, reports_to: ACTOR, ...extra }); only(h, permissions, SUBJECT); };
 const noEvidence = h => assert(!h.calls.some(call => call.kind === 'query' && EVIDENCE.includes(call.table)));
 const invalidated = out => {
   assert.equal(out.scope_invalidated, true); assert.equal(out.ok, false); assert.equal(out.read_complete, false);
@@ -33,14 +38,129 @@ test('spoofed caller and cross-origin requests are rejected before evidence read
     const h = harness(); invalidated(await h.post(request(h), 403)); noEvidence(h);
   }
 });
-test('feed_for is explicitly rejected even when null, empty, self or false', async () => {
-  for (const feed_for of [null, '', false, ACTOR, BILL]) {
+test('a malformed feed_for is refused before any read; self, a stranger and a non-person are unavailable without evidence', async () => {
+  for (const feed_for of [null, '', false, 0, 'everyone', [SUBJECT], { id: SUBJECT }]) {
     const h = harness(); await h.post({ action: 'list', feed_for }, 400); assert.deepEqual(h.calls, []);
   }
+  for (const feed_for of [ACTOR, BILL]) { const h = harness(); seedReceipt(h); invalidated(await h.post({ action: 'list', feed_for }, 404)); noEvidence(h); }
 });
-test('every exact mapping read/manage permission is enforced before evidence', async () => {
-  for (const permission of REQUIRED) {
-    const h = harness(); h.deny(permission); invalidated(await h.post({ action: 'list' }, 403)); noEvidence(h);
+test('tier matrix: the eight switches give the mapping tier; Bills: Manage + Warehouse check: View give the redacted intake tier; less gives nothing', async () => {
+  // "See sales & revenue" switched OFF makes a researcher: the existing rule refuses Bills for them, so they get no tier at all.
+  const mappingOnly = REQUIRED.filter(permission => !INTAKE.includes(permission) && permission !== 'pnl.view_revenue');
+  const researcher = harness(); seedReceipt(researcher); researcher.deny('pnl.view_revenue'); invalidated(await researcher.post({ action: 'list' }, 403)); noEvidence(researcher);
+  const researcherIntake = harness(); seedReceipt(researcherIntake); only(researcherIntake, INTAKE); researcherIntake.deny('pnl.view_revenue');
+  invalidated(await researcherIntake.post({ action: 'list' }, 403)); noEvidence(researcherIntake);
+  // No row for it at all is the default (on with P&L: View): still the mapping tier.
+  const unset = harness(); seedReceipt(unset); only(unset, REQUIRED.filter(permission => permission !== 'pnl.view_revenue')); assert.equal((await unset.post()).tier, 'mapping');
+  for (const permission of mappingOnly) {
+    const h = harness(); seedReceipt(h); seedBill(h); h.deny(permission); const out = await h.post();
+    assert.equal(out.tier, 'intake', permission); assert.equal(out.scope.tier, 'intake'); assert.equal(out.tasks.length, 1);
+    assert(!money(out), permission); assert.equal(out.tasks[0].target.kind, 'bill'); assert.equal(out.tasks[0].amount, null); noResolution(out);
+  }
+  for (const permission of INTAKE) {
+    const h = harness(); seedReceipt(h); h.deny(permission); invalidated(await h.post({ action: 'list' }, 403)); noEvidence(h);
+    const bare = harness(); seedReceipt(bare); only(bare, INTAKE.filter(key => key !== permission)); invalidated(await bare.post({ action: 'list' }, 403)); noEvidence(bare);
+  }
+  const h = harness(); seedReceipt(h); only(h, INTAKE); const out = await h.post();
+  assert.equal(out.tier, 'intake'); assert.equal(out.tasks.length, 1); assert.equal(out.tasks[0].state, 'bill_review'); assert(!money(out));
+  assert.deepEqual(out.tasks[0].target, { kind: 'acct', sub: 'bills', source: SOURCE, receipt_id: '11' });
+  const full = harness(); seedReceipt(full); const all = await full.post();
+  assert.equal(all.tier, 'mapping'); assert(money(all)); assert.equal(all.tasks[0].state, 'bill_review'); assert.equal(all.tasks[0].amount, '$20.00 estimate');
+  assert.notEqual(all.scope.key, out.scope.key);
+});
+test('a cost switch removed or added while the feed is read invalidates it instead of mixing tiers', async () => {
+  for (const change of [h => h.deny('pnl.view_margin'), h => only(h, REQUIRED)]) {
+    const h = harness(); seedReceipt(h); seedBill(h); if (change.length && change.toString().includes('REQUIRED')) only(h, INTAKE);
+    let reads = 0; h.state.hook = call => { if (call.table === 'wc_receipt_versions' && ++reads === 2) change(h); };
+    const out = await h.post({ action: 'list' }, 503); invalidated(out); assert(!money(out));
+  }
+});
+test('team view: a manager sees a report\'s loads read only at the lower tier, with the report\'s history floor', async () => {
+  for (const [viewer, subject, tier] of [[REQUIRED, INTAKE, 'intake'], [INTAKE, REQUIRED, 'intake'], [REQUIRED, REQUIRED, 'mapping'], [INTAKE, INTAKE, 'intake']]) {
+    const h = harness(); seedReceipt(h); seedBill(h); only(h, viewer); report(h, subject); const before = structuredClone(h.tables);
+    const out = await h.post({ action: 'list', feed_for: SUBJECT });
+    assert.equal(out.ok, true); assert.equal(out.tier, tier); assert.equal(out.read_only, true); assert.equal(out.scope.user_id, ACTOR); assert.equal(out.scope.subject_id, SUBJECT);
+    assert.equal(out.scope.history_floor, '2026-06-01'); assert.equal(out.scope.payroll_excluded, true);
+    assert.equal(out.tasks.length, 1); assert(out.tasks.every(item => item.read_only === true && item.tier === tier));
+    assert.equal(money(out), tier === 'mapping'); assert.deepEqual(h.tables, before); assert.deepEqual(h.violations, []);
+    assert.notEqual(out.scope.key, (await h.post()).scope.key);
+  }
+});
+test('team view: a super admin looking at staff keeps the staff floor and payroll scope; old loads stay hidden', async () => {
+  const h = harness(); seedReceipt(h); seedReceipt(h, { id: '12', date: '2026-05-01' }); h.tables.users[0].role = 'super_admin'; h.tables.module_permissions = []; report(h, INTAKE);
+  const own = await h.post(); assert.equal(own.scope.history_floor, null); assert.equal(own.backfill.length, 1); assert.equal(own.tier, 'mapping');
+  const out = await h.post({ action: 'list', feed_for: SUBJECT });
+  assert.equal(out.tier, 'intake'); assert.equal(out.scope.history_floor, '2026-06-01'); assert.equal(out.scope.payroll_excluded, true);
+  assert.equal(out.backfill.length, 0); assert.equal(out.tasks.length, 1); assert.equal(out.receipt_coverage.count, 1); assert(!money(out));
+  assert(!JSON.stringify(out).includes('LOAD-12'));
+});
+// Codex 16:17 UTC: recursive redaction of the whole answer, reason strings and candidate details included, own feed and team view.
+test('intake answers are redacted at every depth: no money key, no money number, no release, no bill amount, fixed reason codes', async () => {
+  const REASONS = ['receipt_not_ready', 'receipt_hash_unverified', 'receipt_identity_unverified', 'receipt_date_unverified',
+    'coverage_evidence_unavailable', 'coverage_evidence_unverified', 'incomplete_candidate_search'];
+  const KEYS = /cent|dollar|usd|price|cost|margin|revenue|profit|sales|release|allocation|mapping|revision|bill_snapshot|source_total|sold_|estimate(?!_weight_lb)/i;
+  function walk(value, path, seen) {
+    if (Array.isArray(value)) return value.forEach((entry, i) => walk(entry, path + '[' + i + ']', seen));
+    if (value && typeof value === 'object') {
+      for (const [key, entry] of Object.entries(value)) {
+        const here = path + '.' + key;
+        if (key === 'amount') assert.equal(entry, null, here);
+        else assert(!KEYS.test(key), 'money key ' + here);
+        walk(entry, here, seen);
+      }
+      return;
+    }
+    if (typeof value === 'string') {
+      assert(!/\$|estimate|profit|margin|revenue|1002-1159|391|211\.5|21150|39127|8\.74|874/i.test(value),'money text at ' + path + ': ' + value);
+      if (/\.reason$/.test(path)) assert(REASONS.includes(value), 'free-text reason at ' + path + ': ' + value);
+      seen.strings++;
+    }
+    // 391.27 / 211.50 are the bill amounts, 874 / 2000 the estimate cents of the 437 lb and 1,000 lb loads below
+    if (typeof value === 'number') { assert(![391.27, 39127, 211.5, 21150, 874, 8.74, 2000, 20, 1126, 11.26, 12500].includes(value), 'money number at ' + path + ': ' + value); seen.numbers++; }
+  }
+  for (const team of [false, true]) {
+    const h = harness(); only(h, team ? REQUIRED : INTAKE); if (team) report(h, INTAKE);
+    seedReceipt(h);                                                                   // 11: no bill at all
+    const b = seedReceipt(h, { id: '12' }); b.data.logs[0].weight = 437; rehash(h, b);  // 12: candidate bill entered, not linked
+    seedBill(h, { id: 'bill-12', bill_number: 'TRK-77', other_reference: 'LOAD-12-ABC', validation_status: 'pending' }, { id: 'line-12', amount: 391.27, cost_amount: 391.27 });
+    const c = seedReceipt(h, { id: '13' });                                           // 13: fully covered
+    seedMapping(h, c, seedBill(h, { id: 'bill-13', other_reference: 'X13' }, { id: 'line-13', amount: 211.5, cost_amount: 211.5 }), { id: 'm13', cents: 21150 });
+    const d = seedReceipt(h, { id: '14' });                                           // 14: bill covers only part
+    seedMapping(h, d, seedBill(h, { id: 'bill-14', other_reference: 'X14' }, { id: 'line-14' }), { id: 'm14', weight: 437, cents: 12500 });
+    const e = seedReceipt(h, { id: '15' }); e.data.is_draf = 1; rehash(h, e);           // 15: draft, cannot be checked
+    seedReceipt(h, { id: '16', sold: false });                                        // 16: not shipped yet
+    const out = await h.post(team ? { action: 'list', feed_for: SUBJECT } : { action: 'list' });
+    assert.equal(out.tier, 'intake'); assert.equal(out.read_only, team);
+    assert.deepEqual(out.tasks.map(item => [item.receipt.id, item.state, item.priority]).sort(),
+      [['11', 'bill_review', 'high'], ['12', 'bill_not_linked', 'high'], ['14', 'bill_review', 'high'], ['16', 'bill_review', 'normal']]);
+    assert.deepEqual(out.resolvable_receipt_keys, [SOURCE + '|13']); assert.deepEqual(out.skipped.map(row => [row.receipt_id, row.reason]), [['15', 'receipt_not_ready']]);
+    assert.deepEqual(out.tasks.find(item => item.receipt.id === '12').candidate_bills, [{ bill_id: 'bill-12', bill_number: 'TRK-77', vendor: 'Synthetic carrier' }]);
+    assert.deepEqual(out.totals, { loads: 4, weight_lb: 3000, missing: 0, not_linked: 1, review: 3 });
+    const seen = { strings: 0, numbers: 0 }; walk(out, 'answer', seen); assert(seen.strings > 40 && seen.numbers > 10);
+    assert.deepEqual(h.violations, []);
+    // the same loads at the mapping tier do carry the money, so the walk above is not passing on an empty answer
+    const full = harness(); for (const table of Object.keys(h.tables)) full.tables[table] = structuredClone(h.tables[table]); only(full, REQUIRED);
+    const all = await full.post(team ? { action: 'list', feed_for: SUBJECT } : { action: 'list' });
+    if (team) { assert.equal(all.tier, 'intake'); continue; }
+    assert.equal(all.tier, 'mapping'); assert.throws(() => walk(all, 'answer', { strings: 0, numbers: 0 }), /money/);
+    assert.equal(all.totals.estimate_cents, 6000);
+  }
+});
+test('team view is unavailable, with no evidence read, for a non-report, an inactive person, or a person without the feed', async () => {
+  for (const [permissions, extra, status] of [[INTAKE, { reports_to: BILL }, 404], [INTAKE, { reports_to: null }, 404], [INTAKE, { active: false }, 404],
+    [['accounting.clickbooks.access', 'bills.view'], {}, 403], [['accounting.clickbooks.access', 'bills.manage'], {}, 403], [[], {}, 403]]) {
+    const h = harness(); seedReceipt(h); seedBill(h); report(h, permissions, extra);
+    const out = await h.post({ action: 'list', feed_for: SUBJECT }, status); invalidated(out); noEvidence(h); assert(!money(out));
+  }
+  const h = harness(); seedReceipt(h); only(h, ['accounting.clickbooks.access', 'bills.view']); report(h, INTAKE);
+  invalidated(await h.post({ action: 'list', feed_for: SUBJECT }, 403)); noEvidence(h);
+});
+test('team view: a report losing the feed, or leaving the manager, while it is read invalidates the answer', async () => {
+  for (const change of [h => only(h, ['bills.view'], SUBJECT), h => { h.tables.users[1].reports_to = BILL; }, h => only(h, REQUIRED, SUBJECT)]) {
+    const h = harness(); seedReceipt(h); seedBill(h); report(h, INTAKE); let reads = 0;
+    h.state.hook = call => { if (call.table === 'wc_receipt_versions' && ++reads === 2) change(h); };
+    const response = await h.load('src/app/api/work-feed/inbound-bills/route.js').POST(h.request({ action: 'list', feed_for: SUBJECT }));
+    assert([403, 404, 503].includes(response.status)); invalidated(await response.json());
   }
 });
 test('admin and owner roles do not grant mapping permissions; verified superadmin still needs readable scope', async () => {
@@ -79,7 +199,7 @@ test('configured staging source cannot return live candidates, receipt coverage 
 });
 test('payroll candidate bills and line descriptions remain absent from every response field', async () => {
   const h = harness(); seedReceipt(h); seedBill(h, { vendor_name: 'PRIVATE payroll carrier' }, { description: 'Payroll LOAD-11-ABC' });
-  const out = await h.post(); assert.equal(out.tasks.length, 0); noResolution(out);
+  const out = await h.post(); assert.equal(out.tasks.length, 1); assert.equal(out.tasks[0].state, 'bill_review'); assert.deepEqual(out.tasks[0].candidate_bills, []); noResolution(out);
   assert(!JSON.stringify(out).includes(BILL)); assert(!JSON.stringify(out).includes('PRIVATE'));
 });
 test('hidden payroll mapping blocks coverage without leaking hidden bill metadata', async () => {
@@ -90,7 +210,8 @@ test('hidden payroll mapping blocks coverage without leaking hidden bill metadat
 test('history and business filters hide candidates and never turn absence into a missing bill', async () => {
   for (const patch of [{ bill_date: '2026-05-01' }, { wave_business_id: 'OTHER-BUSINESS' }]) {
     const h = harness(); seedReceipt(h); seedBill(h, { ...patch, vendor_name: 'PRIVATE-CARRIER' });
-    const out = await h.post(); assert.equal(out.tasks.length, 0); noResolution(out);
+    const out = await h.post(); assert.equal(out.tasks.length, 1); assert.equal(out.tasks[0].state, 'bill_review'); assert.deepEqual(out.tasks[0].candidate_bills, []); noResolution(out);
+    assert.match(out.tasks[0].issue, /That is not proof that none exists/);
     assert(!JSON.stringify(out).includes(BILL)); assert(!JSON.stringify(out).includes('PRIVATE'));
   }
 });

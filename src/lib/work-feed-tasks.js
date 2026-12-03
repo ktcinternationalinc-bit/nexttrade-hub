@@ -12,16 +12,19 @@ export const SHIPPING_QUOTE_READ_PERMISSIONS = [
 export const SHIPPING_QUOTE_PERMISSIONS = [...SHIPPING_QUOTE_READ_PERMISSIONS, ['orders.manage']];
 export const INBOUND_FEED_PERMISSIONS = ['pnl.view', 'pnl.view_margin', 'pnl.view_revenue', 'accounting.view_totals',
   'bills.weight_check.view', 'pnl.edit_costs', 'bills.manage', 'bills.weight_check.validate'];
+// Seeing the load that needs a trucking bill (no dollars) needs only these two with KTC access; the eight above add the
+// estimate and the cost mapping editor. The server decides the tier again on every read.
+export const INBOUND_INTAKE_FEED_PERMISSIONS = ['bills.manage', 'bills.weight_check.view'];
 
 // live: the feed shows these today. Later ones can be assigned now; their feed items come in later builds.
 // needs: every group must be met; a group is met when ANY switch in it is on.
 var KTC = ['accounting.clickbooks.access', 'accounting.view'];
 var COSTS = [[COST_ENTRY_PERMISSION]];
 export var FEED_TASKS = [
-  { key: 'inbound_bill_missing', label: 'Inbound trucking bill links', job: 'Inbound cost mappings', live: true,
-    needs: [KTC, ...INBOUND_FEED_PERMISSIONS.map(key => [key])], needsWords: 'KTC + Profitability and totals + Cost editing + Bills: Manage + Warehouse check: View/Validate' },
-  { key: 'inbound_bill_backfill', label: 'Historic inbound bill backfill', job: 'Inbound cost mappings', live: true,
-    needs: [KTC, ...INBOUND_FEED_PERMISSIONS.map(key => [key])], needsWords: 'KTC + Profitability and totals + Cost editing + Bills: Manage + Warehouse check: View/Validate' },
+  { key: 'inbound_bill_missing', label: 'Warehouse loads with no trucking bill linked', job: 'Inbound trucking bills', live: true,
+    needs: [KTC, ...INBOUND_INTAKE_FEED_PERMISSIONS.map(key => [key])], needsWords: 'Bills: Manage + Warehouse check: View (mapping the cost also needs the Profitability and cost switches)' },
+  { key: 'inbound_bill_backfill', label: 'Older loads in shipped orders with no trucking bill linked', job: 'Inbound trucking bills', live: true,
+    needs: [KTC, ...INBOUND_INTAKE_FEED_PERMISSIONS.map(key => [key])], needsWords: 'Bills: Manage + Warehouse check: View (mapping the cost also needs the Profitability and cost switches)' },
   { key: 'bill_flags', label: 'Price flags on bills', job: 'Bills', live: true, needs: [KTC, ['bills.manage']], needsWords: 'Bills: Manage' },
   { key: 'bill_validate', label: 'Bills to validate', job: 'Bills', live: true, needs: [KTC, ['bills.manage']], needsWords: 'Bills: Manage' },
   { key: 'bill_ready', label: 'Bills not paid (validated, not on a wire)', job: 'Wires — prepare', live: true, needs: [KTC, ['wires.prepare']], needsWords: 'Wires: Prepare' },

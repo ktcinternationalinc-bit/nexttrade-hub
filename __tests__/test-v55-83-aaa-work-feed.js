@@ -102,7 +102,7 @@ check('26: READ-ONLY: accounting and inbound source loads remain explicit list/r
   U.includes("post('/api/accounting/bills', { action: 'list' })")
   && U.includes("post('/api/accounting/wire-packages', { action: 'list' })")
   && U.includes("post('/api/accounting/profitability', { action: 'cost_work_feed' })")
-  && U.includes("!subject && acc.canInbound ? post('/api/work-feed/inbound-bills', { action: 'list' })")
+  && U.includes("wantInbound ? post('/api/work-feed/inbound-bills', { action: 'list' })")
   && !/\.(insert|update|upsert|delete)\(/.test(U) && !/window\.(alert|confirm|prompt)/.test(U));
 check('27: failed accounting reads and stale Warehouse quotes cannot move their tasks to Resolved', U.includes('if (base && othersOk && (!acc.canCosts || costsOk))') && U.includes('if (!shippingOk) base = dropGroup(base, SHIPPING_QUOTE_TASK)'));
 check('28: Fixed / Still open only right after the Back button (backN moved on by one), not after a menu visit', U.indexOf('Number(props.backN || 0) === j.backN + 1') > 0 && U.indexOf('backN: Number(props.backN || 0)') > 0);

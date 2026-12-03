@@ -159,9 +159,6 @@ var valid = compute(receipt([sold('p-1', 1000)]));
   ['no candidate input', {}, 'candidate_search_not_authorized'],
   ['empty candidates alone', { candidates: { 'nextrade-live|r-1': [] } }, 'candidate_search_not_authorized'],
   ['complete but unauthorized search', { candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'nextrade-live|r-1': { complete: true, authorized: false } } }, 'candidate_search_not_authorized'],
-  ['authorized but incomplete search', { candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'nextrade-live|r-1': { complete: false, authorized: true } } }, 'incomplete_candidate_search'],
-  ['authorized but unknown completeness', { candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'nextrade-live|r-1': { authorized: true } } }, 'incomplete_candidate_search'],
-  ['truthy completeness is not attestation', { candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'nextrade-live|r-1': { complete: 'true', authorized: true } } }, 'incomplete_candidate_search'],
   ['missing explicit result array', { candidate_search: { 'nextrade-live|r-1': { complete: true, authorized: true } } }, 'candidate_search_not_supplied'],
   ['other-source attestation', { candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'other-source|r-1': { complete: true, authorized: true } } }, 'candidate_search_not_authorized'],
   ['malformed candidates are not absence', { candidates: { 'nextrade-live|r-1': [{ vendor: 'Trucker' }] }, candidate_search: { 'nextrade-live|r-1': { complete: true, authorized: true } } }, 'invalid_candidate_evidence'],
@@ -255,6 +252,80 @@ regression('engine: frozen evidence and caller target remain unchanged', functio
   var output = M.inboundBillWorkItems(input, options);
   assert.equal(JSON.stringify({ input: input, options: options }), before);
   assert.deepEqual(output.items[0].target, { kind: 'acct', sub: 'review' });
+});
+// Follow-up to 6281c663: a readable load with uncovered pounds and no reference-matched bill is a named review task.
+[
+  ['authorized but incomplete search', { complete: false, authorized: true }],
+  ['authorized but unknown completeness', { authorized: true }],
+  ['truthy completeness is not attestation', { complete: 'true', authorized: true }]
+].forEach(function (test) {
+  regression('review: ' + test[0] + ' gives a named bill_review task, never bill_missing', function () {
+    var output = M.inboundBillWorkItems(valid, { candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'nextrade-live|r-1': test[1] },
+      facts: { 'nextrade-live|r-1': { date: '2026-06-20', reference: 'REF-77', bonded: false } } });
+    assert.equal(output.skipped.length, 0); assert.equal(output.items.length, 1);
+    var item = output.items[0];
+    assert.equal(item.state, 'bill_review'); assert.equal(item.priority, 'high'); assert.equal(item.stuck, true);
+    assert.equal(item.title, 'Load r-1 (ref REF-77) - no trucking bill linked');
+    assert.deepEqual(item.candidate_bills, []);
+    assert.deepEqual(output.totals, { loads: 1, weight_lb: 1000, estimate_cents: 2000, sold_weight_lb: 1000, sold_estimate_cents: 2000, missing: 0, not_linked: 0, review: 1 });
+    assert.match(item.issue, /^Load r-1 \(ref REF-77\) - received 2026-06-20, non-bonded: 1,000 lb has no trucking bill linked\. Profit is using the estimate \(\$20\.00\) instead\./);
+    assert.match(item.issue, /No bill carrying this load's references was found among the entered bills\. That is not proof that none exists/);
+    assert.match(item.issue, /\$20\.00 of the estimate is already inside shipped order 1002-1159\.$/);
+    assert(!/complete authorized candidate search|no bill exists|is missing/i.test(item.issue + item.issue_plain + item.title + item.steps.join(' ') + item.todo));
+    assert.equal(item.todo, 'Find or enter the trucking bill for load r-1 (reference REF-77).');
+    assert.equal(item.steps.length, 4); assert.match(item.steps[1], /reference REF-77/);
+  });
+});
+regression('review: issue_plain carries no dollars and no release number, in every state', function () {
+  var facts = { 'nextrade-live|r-1': { date: '2026-06-20', reference: 'REF-77' } };
+  [{ candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'nextrade-live|r-1': { authorized: true } } },
+    { candidates: { 'nextrade-live|r-1': [{ bill_id: 'b-9', bill_number: 'TRK-9', vendor: 'Trucker' }] }, candidate_search: { 'nextrade-live|r-1': { authorized: true } } },
+    searched(valid)].forEach(function (o) {
+    var item = M.inboundBillWorkItems(valid, Object.assign({ facts: facts }, o)).items[0];
+    assert.equal(typeof item.issue_plain, 'string'); assert(item.issue_plain.length > 40);
+    assert(!/\$|estimate|1002-1159|profit/i.test(item.issue_plain), item.issue_plain);
+    assert.match(item.issue_plain, /1,000 lb has no trucking bill linked\./); assert.match(item.issue_plain, /Some of it has already shipped to customers\.$/);
+    assert(!/\$|1002-1159/.test(item.title + item.detail + item.todo + item.steps.join(' ')));
+  });
+  var unsold = compute(receipt([stock('p-1', 1000)]));
+  var plain = M.inboundBillWorkItems(unsold, { facts: facts, candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'nextrade-live|r-1': { authorized: true } } }).items[0];
+  assert.equal(plain.priority, 'normal'); assert.equal(plain.stuck, false); assert.match(plain.issue_plain, /None of it has shipped yet\.$/);
+});
+regression('review: unreadable, draft, exempt and fully covered loads still never become review tasks', function () {
+  var open = function (input, facts) { return M.inboundBillWorkItems(input, { facts: facts || {}, candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'nextrade-live|r-1': { authorized: true } } }); };
+  var draft = open(compute(receipt([sold('p-1', 1000)], { is_draf: 1 })));
+  assert.equal(draft.items.length + draft.backfill.length, 0); assert.equal(draft.skipped[0].state, 'cannot_assess');
+  var unread = open(compute(receipt([sold('p-1', 1000)], { read_complete: false })));
+  assert.equal(unread.items.length, 0); assert.equal(unread.skipped[0].reason, 'incomplete_receipt_read');
+  var canada = open(compute(receipt([sold('p-1', 1000)], { warehouse: { name: 'Canada' } })));
+  assert.equal(canada.items.length + canada.backfill.length + canada.skipped.length, 0);
+  var exempt = open(compute(receipt([sold('p-1', 1000, { out_release_number: '1003-22' })])));
+  assert.equal(exempt.items.length + exempt.backfill.length + exempt.skipped.length, 0);
+  var covered = open(compute(receipt([sold('p-1', 1000)]), [allocation()]));
+  assert.equal(covered.items.length + covered.backfill.length, 0);
+});
+regression('review: an older load with sold stock goes to backfill, an older unsold load is left out, and totals count daily work only', function () {
+  var old = { 'nextrade-live|r-1': { date: '2026-05-20' } };
+  var o = { facts: old, candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'nextrade-live|r-1': { authorized: true } } };
+  var soldOld = M.inboundBillWorkItems(valid, o);
+  assert.equal(soldOld.items.length, 0); assert.equal(soldOld.backfill.length, 1); assert.equal(soldOld.backfill[0].state, 'bill_review');
+  assert.equal(soldOld.backfill[0].key, 'inbound_bill_backfill:nextrade-live:r-1'); assert.equal(soldOld.totals.review, 0); assert.equal(soldOld.totals.loads, 0);
+  var unsoldOld = M.inboundBillWorkItems(compute(receipt([stock('p-1', 1000)])), o);
+  assert.equal(unsoldOld.items.length + unsoldOld.backfill.length + unsoldOld.skipped.length, 0);
+});
+regression('review: a candidate still wins over review, and partial cover says so without claiming a bill is missing', function () {
+  var o = { candidates: { 'nextrade-live|r-1': [{ bill_id: 'b-9', bill_number: 'TRK-9' }] }, candidate_search: { 'nextrade-live|r-1': { authorized: true } } };
+  assert.equal(M.inboundBillWorkItems(valid, o).items[0].state, 'bill_not_linked');
+  var part = compute(receipt([sold('p-1', 1000)]), [allocation({ covered_weight_lb: 600, amount_cents: 7500, coverage_kind: 'partial_weight' })]);
+  var out = M.inboundBillWorkItems(part, { candidates: { 'nextrade-live|r-1': [] }, candidate_search: { 'nextrade-live|r-1': { authorized: true } } });
+  if (out.items.length) { assert.equal(out.items[0].state, 'bill_review'); assert.equal(out.items[0].title, 'Load r-1 - bill covers only part'); assert.equal(out.items[0].weight_lb, 400); }
+  else { assert.equal(out.skipped.length, 1); }
+});
+regression('review: plain words exist for every cannot-assess reason the server sends', function () {
+  ['receipt_not_ready', 'receipt_hash_unverified', 'receipt_identity_unverified', 'receipt_date_unverified', 'coverage_evidence_unavailable',
+    'coverage_evidence_unverified', 'incomplete_candidate_search', 'something_new'].forEach(function (reason) {
+    var words = M.cannotAssessWords(reason); assert.equal(typeof words, 'string'); assert(words.length > 10); assert(!/_/.test(words));
+  });
 });
 console.log('\n' + pass + ' passed, ' + failN + ' failed');
 if (failN) { process.exitCode = 1; }

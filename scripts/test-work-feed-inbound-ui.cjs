@@ -15,7 +15,7 @@ const permissions = Object.fromEntries(['accounting.clickbooks.access', 'pnl.vie
   'accounting.view_totals', 'bills.weight_check.view', 'pnl.edit_costs', 'bills.manage', 'bills.weight_check.validate', 'Treasury'].map(p => [p, true]));
 function task(id, historical = false) {
   const group = historical ? 'inbound_bill_backfill' : 'inbound_bill_missing';
-  return { key: `${group}:${source}:${id}`, group, state: 'bill_not_linked', priority: 'high',
+  return { key: `${group}:${source}:${id}`, group, state: 'bill_not_linked', priority: 'high', tier: 'mapping',
     title: 'Inbound receipt ' + id, issue: 'Inbound receipt ' + id + ': candidate bill needs a confirmed load allocation.',
     steps: ['Review the candidate bill and original scan-in pounds.', 'Save the allocation only after checking its evidence.'],
     amount: '$8.00 estimated', receipt: { id, source, date: historical ? '2026-05-20' : '2026-06-01' },
@@ -23,7 +23,10 @@ function task(id, historical = false) {
 }
 function feedFixture() {
   return { ok: true, installed: true, setup_needed: false, unavailable: false, stale: false, read_complete: true,
-    scope_invalidated: false, source, scope: { user_id: user, key: 'user|history|payroll', history_floor: null, payroll_excluded: false },
+    scope_invalidated: false, source, tier: 'mapping', read_only: false,
+    scope: { user_id: user, key: 'user|history|payroll', history_floor: null, payroll_excluded: false, tier: 'mapping', subject_id: null },
+    receipt_coverage: { population: 'stored_receipts_only', count: 3, assessed: 2, cannot_assess: 1, newest_stored_at: '2026-12-01T09:30:00.000Z',
+      oldest_stored_at: '2026-11-25T10:00:00.000Z', stored_at_known_for_all: true, is_warehouse_watermark: false },
     snapshot: { id: 'fixture-snapshot', source, scope_key: 'user|history|payroll', read_started_at: '2026-12-03T15:00:00Z',
       read_finished_at: '2026-12-03T15:00:01Z', receipt_population: 'stored_receipts_only', warehouse_read: false, as_of_snapshot: true },
     receipt_population: 'stored_receipts_only', warehouse_read: false, tasks: [task('r1')], backfill: [task('old1', true)],
@@ -163,12 +166,13 @@ async function main() {
     await reset();
     await test('daily inbound first even when invoice is assigned; backfill separate count', async () => {
       assert.match(await page.locator('[data-feed-item]').first().getAttribute('data-feed-item'), /^inbound_bill_missing/);
-      assert.match(await page.getByRole('button', { name: /Inbound backfill/ }).innerText(), /1/);
-      assert.match(await page.getByTestId('inbound-coverage-notice').innerText(), /Cannot assess: 1 loads/);
+      assert.match(await page.getByRole('button', { name: /Older loads/ }).innerText(), /1/);
+      assert.match(await page.getByTestId('inbound-coverage-notice').innerText(), /1 stored load could not be checked and is not in this list: load unknown \(the search for its bill could not be completed\)/);
+      assert.match(await page.getByTestId('inbound-coverage-line').innerText(), /Checked the 3 warehouse loads stored in the Hub; the newest stored copy is from 1 Dec 2026, 09:30 UTC/);
       assert.equal(feedRequests().length, 1); assert.equal(feedRequests()[0].body.feed_for, undefined);
     });
     await test('historical lane is separate and browsing lanes causes no reads', async () => {
-      await noFetch(async () => { await page.getByRole('button', { name: /Inbound backfill/ }).click(); assert.equal(await page.locator('[data-feed-item^="inbound_bill_backfill"]').count(), 1); await page.getByRole('button', { name: /To do/ }).click(); });
+      await noFetch(async () => { await page.getByRole('button', { name: /Older loads/ }).click(); assert.equal(await page.locator('[data-feed-item^="inbound_bill_backfill"]').count(), 1); await page.getByRole('button', { name: /To do/ }).click(); });
     });
     await test('keyboard open/close focuses actual panel and makes no request', async () => {
       await review().focus(); await noFetch(() => page.keyboard.press('Enter'));
@@ -256,12 +260,12 @@ async function main() {
     await test('scope-invalidated503 clears historic editor, cached task and prior resolved history', async () => {
       await reset(); feed.tasks = []; feed.resolvable_receipt_keys = [source + '|r1']; feed.coverage = [coveredReceipt()];
       await refreshFeed(); assert.match(await page.getByRole('button', { name: /Resolved/ }).innerText(), /1/);
-      await page.getByRole('button', { name: /Inbound backfill/ }).click(); await open(); await refresh(); await draft();
+      await page.getByRole('button', { name: /Older loads/ }).click(); await open(); await refresh(); await draft();
       feed = { ok: false, status: 503, installed: null, unavailable: true, stale: true, scope_invalidated: true,
         source: null, scope: null, snapshot: null, tasks: [], backfill: [], skipped: [], coverage: [], verified_receipt_keys: [], resolvable_receipt_keys: [], error: 'Work feed unavailable. Refresh access.' };
       await refreshFeed(); assert.equal(await panel().count(), 0); assert.equal(await teamSelect().isEnabled(), true);
       assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0);
-      assert.match(await page.getByRole('button', { name: /Inbound backfill/ }).innerText(), /0/);
+      assert.match(await page.getByRole('button', { name: /Older loads/ }).innerText(), /0/);
       await page.getByRole('button', { name: /Resolved/ }).click(); assert.match(await page.locator('#app').innerText(), /Nothing resolved yet/);
       await page.getByRole('button', { name: /To do/ }).click(); assert.equal(await review().count(), 0);
     });
@@ -279,7 +283,7 @@ async function main() {
     await test('team feeds never request or open inbound mapping even with server canInbound', async () => {
       await reset(); const n = feedRequests().length;
       await teamSelect().selectOption('other-person'); await page.waitForTimeout(180);
-      assert.equal(feedRequests().length, n); assert.equal(await review().count(), 0); assert.equal(await page.getByRole('button', { name: /Inbound backfill/ }).count(), 0);
+      assert.equal(feedRequests().length, n); assert.equal(await review().count(), 0); assert.equal(await page.getByRole('button', { name: /Older loads/ }).count(), 0);
     });
     await test('bill and invoice failure notices retain existing unavailable semantics', async () => {
       await reset(); billFailure = true; await page.evaluate(() => window.setFixtureInvoicesStatus({ ok: false, n: 2 })); await refreshFeed();
@@ -305,7 +309,7 @@ async function main() {
       if (releaseSave) releaseSave(); await page.waitForTimeout(120);
       assert.equal(await review().count(), 0); assert.equal(await page.evaluate(() => window.changeEvents), 1);
       assert.match(await page.getByRole('button', { name: /Resolved/ }).innerText(), /0/);
-      assert.match(await page.getByRole('button', { name: /Inbound backfill/ }).innerText(), /0/);
+      assert.match(await page.getByRole('button', { name: /Older loads/ }).innerText(), /0/);
     });
     for (const width of [1440, 390, 320]) await test(width + 'px actual feed/editor fits viewport with reachable controls', async () => {
       await page.setViewportSize({ width, height: 1000 }); await reset(); await open(); await refresh(); await draft();

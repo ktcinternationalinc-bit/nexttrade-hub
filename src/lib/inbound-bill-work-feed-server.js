@@ -5,9 +5,25 @@ import { validSelectionDate } from './profitability-report-selections-server';
 import { canonical, normRef, proposeLinks } from './weight-check';
 import { receiptHash, sha } from './weight-check-server';
 import { US_WAVE_BUSINESS_ID } from './business-of';
+import { acctAccess } from './accounting-access';
+import { userHasPermission } from './server-permissions';
 
 export const INBOUND_WORK_FEED_PERMISSIONS = ['pnl.view', 'pnl.view_margin', 'pnl.view_revenue',
   'accounting.view_totals', 'bills.weight_check.view', 'pnl.edit_costs', 'bills.manage', 'bills.weight_check.validate'];
+// Two tiers, decided only on the server (follow-up to 6281c663; Max, 3 Dec: "put it
+// high on the feed for that person"):
+//   mapping  KTC + all eight switches: the full item, dollars included, opens the cost mapping editor.
+//   intake   KTC + Bills: Manage + Warehouse check: View: the same loads with no dollars, no
+//            release numbers and no mapping data; it opens Bills, never the mapping editor.
+// Warehouse check: View is the existing switch that already shows a bill user the load id,
+// reference, receipt date and scanned pounds. Nothing here grants or changes a permission.
+export const INBOUND_WORK_FEED_INTAKE_PERMISSIONS = ['bills.manage', 'bills.weight_check.view'];
+export const INBOUND_WORK_FEED_TIERS = ['mapping', 'intake'];
+export function inboundWorkFeedTier(ctx) {
+  if (!ctx || !ctx.role || ctx.readError || !acctAccess(ctx.isSuperAdmin, ctx.mp, ctx.role, 'ktc').access) return null;
+  if (INBOUND_WORK_FEED_PERMISSIONS.every(permission => userHasPermission(ctx, permission))) return 'mapping';
+  return INBOUND_WORK_FEED_INTAKE_PERMISSIONS.every(permission => userHasPermission(ctx, permission)) ? 'intake' : null;
+}
 export const INBOUND_WORK_FEED_LIMITS = { rows: 20000, page: 250, batch: 100, bytes: 8000000 };
 const SOURCES = new Set(['nextrade-live', 'nextrade-staging']);
 const BILL_COLUMNS = 'id,bill_number,vendor_name,bill_date,wave_business_id,bill_type,shipment_direction,release_number,other_reference,record_status,currency,disputed,validation_status';
@@ -31,6 +47,7 @@ export function inboundWorkFeedUnavailable(error, { scopeInvalidated = false } =
   return { ok: false, installed: safe && error.setupNeeded ? false : null, setup_needed: safe && error.setupNeeded === true,
     unavailable: true, stale: true, read_complete: false, candidate_search_complete: false, scope_invalidated: scopeInvalidated === true,
     source: null, scope: null, snapshot: null, receipt_population: 'stored_receipts_only', warehouse_read: false,
+    tier: null, read_only: false, receipt_coverage: null,
     tasks: [], backfill: [], skipped: [], coverage: [], verified_receipt_keys: [], resolvable_receipt_keys: [], totals: null,
     error: safe ? error.message : 'Inbound bill evidence could not be verified. No resolution was confirmed.' };
 }
@@ -133,12 +150,16 @@ function candidateBills(receipt, bills, linesByBill, linked) {
 
 // db must already be payroll-filtered and scope must come from verified server
 // permissions. No network, mutations, automatic warehouse checks or absence policy.
-export async function loadInboundBillWorkFeed(db, { source, userId, floor = null, payrollExcluded }) {
-  if (!SOURCES.has(source) || !identity(userId) || (floor !== null && !validSelectionDate(floor)) || typeof payrollExcluded !== 'boolean') {
+// tier and subjectId come only from the route's verified permissions. subjectId set
+// means a manager is looking at that person's feed: everything comes back read only.
+export async function loadInboundBillWorkFeed(db, { source, userId, floor = null, payrollExcluded, tier = 'mapping', subjectId = null }) {
+  if (!SOURCES.has(source) || !identity(userId) || (floor !== null && !validSelectionDate(floor)) || typeof payrollExcluded !== 'boolean'
+    || !INBOUND_WORK_FEED_TIERS.includes(tier) || (subjectId !== null && (typeof subjectId !== 'string' || !identity(subjectId) || subjectId === userId))) {
     throw inboundWorkFeedError('Inbound bill scope could not be verified.');
   }
-  const started = new Date().toISOString(), scope = { user_id: userId, history_floor: floor, payroll_excluded: payrollExcluded };
-  scope.key = sha({ ...scope, source, policy: 'inbound-work-feed-v1' });
+  const mapping = tier === 'mapping', readOnly = subjectId !== null;
+  const started = new Date().toISOString(), scope = { user_id: userId, history_floor: floor, payroll_excluded: payrollExcluded, tier, subject_id: subjectId };
+  scope.key = sha({ ...scope, source, policy: 'inbound-work-feed-v2' });
   const input = await readEvidence(db, { source, floor });
   const receiptRows = latest(input.receiptVersions, 'receipt_id', 'version_no');
   const billMap = new Map(input.bills.map(bill => [bill.id, bill])), linesByBill = new Map(), linked = new Map(), blocked = new Map();
@@ -171,6 +192,7 @@ export async function loadInboundBillWorkFeed(db, { source, userId, floor = null
     candidates[k] = candidateBills(receipt, input.bills, linesByBill, linked.get(k) || new Set());
     // Exhaustive absence is deliberately unavailable: reference searches only
     // establish positive suggestions, even when every authorized page was read.
+    // So an empty result gives a named bill_review task, never bill_missing.
     candidateSearch[k] = { authorized: true, complete: false };
   }
   const evidence = prepareInboundMappingEvidence({ ...input, source, floor });
@@ -195,21 +217,53 @@ export async function loadInboundBillWorkFeed(db, { source, userId, floor = null
     coverage.push({ key: k, source, receipt_id: row.receipt_id, receipt_version: raw.version_no, receipt_hash: raw.content_hash,
       receipt_fetched_at: raw.fetched_at || null, state: covered ? review ? 'needs_review' : 'covered' : 'uncovered',
       review_required: review, source_scanned_weight_lb: pounds, covered_weight_lb: pounds - remaining,
-      remaining_estimate_weight_lb: remaining, remaining_estimate_cents: nonexempt.reduce((n, share) => n + share.remaining_estimate_cents, 0),
+      remaining_estimate_weight_lb: remaining,
+      // Estimate dollars are profitability data: mapping tier only.
+      ...(mapping ? { remaining_estimate_cents: nonexempt.reduce((n, share) => n + share.remaining_estimate_cents, 0) } : {}),
       can_resolve: covered && !skipped.has(k) });
     if (covered && !skipped.has(k)) resolvable.push(k);
   }
+  // One sentence a person can act on: load, reference, date, uncovered pounds, and
+  // where the button goes. Dollars and release numbers only in the mapping tier.
   function task(item) {
-    const candidateIds = item.candidate_bills.map(bill => bill.bill_id);
-    return { ...item,
-      issue: 'Load ' + item.receipt.id + ': ' + item.detail + '. Stored receipt costing retains ' + item.amount
-        + '. Referenced bills may belong to this load; review them before allocating.',
-      target: { kind: 'inbound_cost_mapping', source, receipt_id: item.receipt.id, candidate_bill_ids: candidateIds },
-      steps: ['Open the referenced bill line in the inbound cost mapping editor.',
-        'Confirm the bill belongs to this load and review the original receipt pounds.',
-        'Enter the reviewed allocation and reason, then save explicitly. Return and refresh this feed.'],
-      todo: 'Review the candidate bill and map its inbound cost to load ' + item.receipt.id + '.' };
+    const candidateIds = item.candidate_bills.map(bill => bill.bill_id), first = item.candidate_bills[0];
+    const place = { source, receipt_id: item.receipt.id }, linked = item.state === 'bill_not_linked';
+    const billWords = linked ? String(first.bill_number || 'named here') : '';
+    const target = linked && mapping ? { kind: 'inbound_cost_mapping', ...place, candidate_bill_ids: candidateIds }
+      : linked ? { kind: 'bill', id: first.bill_id, bill_number: first.bill_number || '', title: item.title, section: '', ...place }
+      : { kind: 'acct', sub: 'bills', ...place };
+    const leaves = mapping ? 'Refresh this feed: the bill then shows on this load and its cost can be mapped. The load leaves the list when all its pounds are covered.'
+      : 'The cost is then linked to the load by the person who maps costs. The load leaves this list when all its pounds are covered.';
+    const steps = linked && mapping ? ['Press Review cost mapping - the bill line opens in the cost mapping editor.',
+      'Check the bill is for this load and compare it with the pounds received.',
+      'Enter the amount and the pounds this bill covers, give the reason, and save. Refresh this feed: a fully covered load leaves the list.']
+      : linked ? ['Press Go resolve - Bills opens on bill ' + billWords + '.',
+        "Check it is the trucker's bill for this load. If it is not, enter the right bill with this load's reference.",
+        'Nothing else to enter here: the cost is linked to the load by the person who maps costs. The load leaves this list when all its pounds are covered.']
+      : item.steps.slice(0, -1).concat([leaves]);
+    const todo = linked && mapping ? 'Check the bill and map its cost to load ' + item.receipt.id + '.'
+      : linked ? 'Check this bill is the trucking bill for load ' + item.receipt.id + (item.receipt.reference ? ' (reference ' + item.receipt.reference + ')' : '') + '.'
+      : item.todo;
+    const extra = readOnly ? { read_only: true } : {};
+    if (mapping) {
+      const { issue_plain: _plain, ...full } = item;
+      return { ...full, target, steps, todo, tier, ...extra };
+    }
+    // Explicit list, so a field added to the helper later cannot leak to this tier.
+    return { group: item.group, key: item.key, state: item.state, priority: item.priority, title: item.title, issue: item.issue_plain,
+      steps, todo, detail: item.detail, amount: null, age: null, chip: item.sold_weight_lb > 0 ? 'already shipped' : null, stuck: item.stuck, target,
+      receipt: item.receipt, candidate_bills: item.candidate_bills, weight_lb: item.weight_lb, shipped: item.sold_weight_lb > 0, tier, ...extra };
   }
+  // What this answer covers. It is the Hub's stored copy of the warehouse, not the
+  // warehouse: a load never fetched, or changed since its copy was stored, is not here.
+  const stamps = [...allowed.values()].map(row => typeof row.fetched_at === 'string' && Number.isFinite(Date.parse(row.fetched_at)) ? row.fetched_at : null);
+  const known = stamps.filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b));
+  const receiptCoverage = { population: 'stored_receipts_only', count: allowed.size, assessed: allowed.size - skipped.size, cannot_assess: skipped.size,
+    newest_stored_at: known.length ? known[known.length - 1] : null, oldest_stored_at: known.length ? known[0] : null,
+    stored_at_known_for_all: known.length === stamps.length, is_warehouse_watermark: false,
+    refresh: { where: 'Accounting, Bills, Warehouse check', needs: 'Warehouse check: Validate' } };
+  const totals = mapping ? work.totals : { loads: work.totals.loads, weight_lb: work.totals.weight_lb,
+    missing: work.totals.missing, not_linked: work.totals.not_linked, review: work.totals.review };
   // Optimistic consistency check: changed evidence returns unavailable, never a
   // disappearing task or a confirmed resolution based on mixed query snapshots.
   const again = await readEvidence(db, { source, floor });
@@ -218,6 +272,7 @@ export async function loadInboundBillWorkFeed(db, { source, userId, floor = null
     read_finished_at: new Date().toISOString(), receipt_population: 'stored_receipts_only', warehouse_read: false, as_of_snapshot: true };
   return { ok: true, installed: true, setup_needed: false, unavailable: false, stale: false, read_complete: true, scope_invalidated: false,
     candidate_search_complete: false, source, scope, snapshot, receipt_population: 'stored_receipts_only', warehouse_read: false,
+    tier, read_only: readOnly, receipt_coverage: receiptCoverage,
     tasks: work.items.map(task), backfill: work.backfill.map(task), skipped: [...skipped.values()].sort((a, b) => a.key.localeCompare(b.key)),
-    coverage, verified_receipt_keys: coverage.map(row => row.key), resolvable_receipt_keys: resolvable, totals: work.totals };
+    coverage, verified_receipt_keys: coverage.map(row => row.key), resolvable_receipt_keys: resolvable, totals };
 }

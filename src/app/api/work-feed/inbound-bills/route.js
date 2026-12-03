@@ -1,13 +1,13 @@
 import { createClient } from '@supabase/supabase-js';
 import { verifiedCaller } from '../../../../lib/verified-caller';
-import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
-import { acctAccess } from '../../../../lib/accounting-access';
+import { loadUserPermissions } from '../../../../lib/server-permissions';
+import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
 import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bills';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { receiptsFeedConfig } from '../../../../lib/weight-check-feed-server';
 import { readInboundMappingRequest } from '../../../../lib/profitability-inbound-mappings-server';
 import { canonical } from '../../../../lib/weight-check';
-import { INBOUND_WORK_FEED_PERMISSIONS, INBOUND_WORK_FEED_LIMITS, inboundWorkFeedError,
+import { INBOUND_WORK_FEED_LIMITS, inboundWorkFeedError, inboundWorkFeedTier,
   inboundWorkFeedUnavailable, loadInboundBillWorkFeed } from '../../../../lib/inbound-bill-work-feed-server';
 
 export const dynamic = 'force-dynamic';
@@ -16,7 +16,13 @@ export const maxDuration = 120;
 const reply = (body, status = 200) => Response.json(body, { status,
   headers: { 'Cache-Control': 'private, no-store', Vary: 'Authorization, Origin', 'X-Content-Type-Options': 'nosniff' } });
 
-async function scopeFor(db, userId) {
+const PERSON = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
+
+// feedFor undefined = the caller's own feed. Otherwise a manager's read-only look at
+// one person's feed, through the existing team rule (super admin, or reports_to the
+// caller): the lower tier of the two, the later history floor of the two, and the
+// payroll scope the Bills team feed already uses.
+async function scopeFor(db, userId, feedFor) {
   // Shared scope helpers tolerate null data as empty; that cannot authorize
   // retention of an older feed. Only successful array reads establish scope.
   function checked(query) {
@@ -33,15 +39,27 @@ async function scopeFor(db, userId) {
   db = { from: table => checked(raw.from(table)) };
   const ctx = await loadUserPermissions(db, userId);
   if (!ctx.role || ctx.readError) throw inboundWorkFeedError('Permissions could not be verified.');
-  if (!acctAccess(ctx.isSuperAdmin, ctx.mp, ctx.role, 'ktc').access
-    || !INBOUND_WORK_FEED_PERMISSIONS.every(permission => userHasPermission(ctx, permission))) {
-    throw inboundWorkFeedError('Inbound bill work requires the receipt cost mapping read and management permissions.', 403);
+  let tier = inboundWorkFeedTier(ctx), scopeId = userId, subject = null;
+  if (!tier) throw inboundWorkFeedError('Inbound bill work needs KTC accounting with Bills: Manage and Warehouse check: View.', 403);
+  if (feedFor !== undefined) {
+    const team = await teamFeedSourceScope(raw, userId, feedFor, 'bills');
+    if (team.error) throw inboundWorkFeedError(team.status === 503 ? 'Team access could not be verified.' : 'That work feed is unavailable.', team.status || 503);
+    const theirs = inboundWorkFeedTier(team.subject);
+    if (!theirs) throw inboundWorkFeedError('That work feed is unavailable.', 403);
+    if (theirs === 'intake') tier = 'intake';
+    scopeId = team.scopeId; subject = team.subject;
   }
-  const payroll = await payrollBillScope(db, userId);
+  const payroll = await payrollBillScope(db, scopeId);
   if (payroll.error) throw inboundWorkFeedError('Payroll scope could not be verified.');
   const window = await windowFloorFor(db, ctx);
   if (window.error) throw inboundWorkFeedError('Permitted history could not be verified.');
-  return { payroll, floor: window.floor || null };
+  let floor = window.floor || null;
+  if (subject) {
+    const theirs = await windowFloorFor(db, subject);
+    if (theirs.error) throw inboundWorkFeedError('Permitted history could not be verified.');
+    if (theirs.floor && (!floor || theirs.floor > floor)) floor = theirs.floor;
+  }
+  return { payroll, floor, tier, subject_id: subject ? feedFor : null };
 }
 
 function sourceFor(body) {
@@ -57,22 +75,24 @@ export async function POST(request) {
     let body;
     try { body = await readInboundMappingRequest(request, ['list']); }
     catch (error) { throw inboundWorkFeedError('Provide a bounded inbound bill list request.', error.status === 413 ? 413 : 400); }
-    if (Object.hasOwn(body, 'feed_for')) throw inboundWorkFeedError('Inbound bill work is available only for your own feed.', 400);
-    if (Object.keys(body).some(field => !['action', 'user_id', 'source'].includes(field))) throw inboundWorkFeedError('Unsupported inbound bill request fields.', 400);
+    const feedFor = Object.hasOwn(body, 'feed_for') ? body.feed_for : undefined;
+    if (feedFor !== undefined && (typeof feedFor !== 'string' || !PERSON.test(feedFor))) throw inboundWorkFeedError('Name one person for a team work feed.', 400);
+    if (Object.keys(body).some(field => !['action', 'user_id', 'source', 'feed_for'].includes(field))) throw inboundWorkFeedError('Unsupported inbound bill request fields.', 400);
     const caller = await verifiedCaller(request, body, createClient);
     if (caller.error) throw inboundWorkFeedError(caller.error, caller.status || 401);
     const raw = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY,
       { auth: { persistSession: false, autoRefreshToken: false } });
-    const scope = await scopeFor(raw, caller.userId);
+    const scope = await scopeFor(raw, caller.userId, feedFor);
     const source = sourceFor(body);
     let result, evidenceError;
     try {
       result = await loadInboundBillWorkFeed(payrollFilteredDb(raw, scope.payroll), {
-        source, userId: caller.userId, floor: scope.floor, payrollExcluded: !scope.payroll.isSuper });
+        source, userId: caller.userId, floor: scope.floor, payrollExcluded: !scope.payroll.isSuper,
+        tier: scope.tier, subjectId: scope.subject_id });
     } catch (error) { evidenceError = error; }
     // An evidence outage must not hide a concurrent access restriction. Stale
     // retention is allowed only after the final scope check also succeeds.
-    const current = await scopeFor(raw, caller.userId);
+    const current = await scopeFor(raw, caller.userId, feedFor);
     if (canonical(scope) !== canonical(current) || source !== sourceFor(body)) throw inboundWorkFeedError('Inbound bill permissions, source or history scope changed. Refresh this feed.');
     scopeVerified = true;
     if (evidenceError) throw evidenceError;

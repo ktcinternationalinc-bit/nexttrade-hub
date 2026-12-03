@@ -18,6 +18,8 @@ const LINE = '44444444-4444-4444-8444-444444444444';
 const REQUIRED = ['accounting.clickbooks.access', 'pnl.view', 'pnl.view_margin', 'pnl.view_revenue',
   'accounting.view_totals', 'bills.weight_check.view', 'pnl.edit_costs', 'bills.manage', 'bills.weight_check.validate'];
 const EVIDENCE = ['pnl_inbound_cost_versions', 'pnl_inbound_cost_parts', 'wc_receipt_versions'];
+const INTAKE = ['accounting.clickbooks.access', 'bills.manage', 'bills.weight_check.view'];
+const MONEY = /\$|estimate|cents|profit|1002-1159|release/i;
 const clone = value => structuredClone(value), compiled = new Map();
 
 function harness(options = {}) {
@@ -26,6 +28,8 @@ function harness(options = {}) {
     module_permissions: REQUIRED.map(module_name => ({ user_id: ACTOR, module_name, has_access: true })),
     app_settings: [{ key: 'accounting_visibility_window', value: { window: 'custom', customFrom: '2026-06-01' } }],
     expense_categories: [], company_categories: [], company_bill_links: [], wire_package_lines: [], recurring_bills: [],
+    // Read (never written) by the payroll scope of a person without P&L access: the intake tier.
+    bank_transactions: [], bank_transaction_splits: [], vendor_bill_payments: [],
     vendor_bills: [], vendor_bill_lines: [], pnl_inbound_cost_versions: [], pnl_inbound_cost_parts: [], wc_receipt_versions: [] };
   const state = { now: NOW, errors: {}, authUser: { id: AUTH }, profiles: [{ profile_id: ACTOR }],
     env: { NEXT_PUBLIC_SUPABASE_URL: ORIGIN, NEXT_PUBLIC_SUPABASE_ANON_KEY: 'synthetic-anon', SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service',
@@ -159,7 +163,7 @@ function seedMapping(h, receipt, { bill, line }, { weight = 1000, cents = 12500,
 }
 function rehash(h, row) { row.content_hash = h.load('src/lib/weight-check-server.js').receiptHash(row.data); }
 function noResolution(out) { assert.deepEqual(out.resolvable_receipt_keys, []); assert(out.tasks.every(row => row.state !== 'bill_missing')); }
-module.exports = { harness, seedReceipt, seedBill, seedMapping, rehash, noResolution, ACTOR, AUTH, BILL, LINE, SOURCE, NOW, REQUIRED, EVIDENCE, ORIGIN };
+module.exports = { harness, seedReceipt, seedBill, seedMapping, rehash, noResolution, ACTOR, AUTH, BILL, LINE, SOURCE, NOW, REQUIRED, INTAKE, MONEY, EVIDENCE, ORIGIN };
 
 if (require.main === module) {
   test('positive authorized reference makes one editor-targeted item, never actual coverage or missing', async () => {
@@ -176,8 +180,16 @@ if (require.main === module) {
       const h = harness(); seedReceipt(h);
       if (variant !== 'empty') seedBill(h, { other_reference: variant === 'unmatched' ? 'OTHER' : 'LOAD-11-ABC', validation_status: 'pending' });
       const out = await h.direct(); noResolution(out);
-      if (variant === 'pending') assert.equal(out.tasks.length, 1);
-      else { assert.equal(out.tasks.length, 0); assert.equal(out.skipped[0].reason, 'incomplete_candidate_search'); }
+      assert.equal(out.tasks.length, 1); assert.equal(out.skipped.length, 0);
+      if (variant === 'pending') { assert.equal(out.tasks[0].state, 'bill_not_linked'); continue; }
+      // Follow-up to 6281c663: no reference-matched bill is a named review task that opens Bills, never "missing".
+      assert.equal(out.tasks[0].state, 'bill_review'); assert.deepEqual(out.tasks[0].candidate_bills, []);
+      assert.deepEqual(out.tasks[0].target, { kind: 'acct', sub: 'bills', source: SOURCE, receipt_id: '11' });
+      assert.equal(out.tasks[0].key, 'inbound_bill_missing:nextrade-live:11'); assert.equal(out.tasks[0].priority, 'high');
+      assert.match(out.tasks[0].issue, /^Load 11 \(ref LOAD-11-ABC\) - received 2026-06-20: 1,000 lb has no trucking bill linked\. Profit is using the estimate \(\$20\.00\) instead\. No bill carrying this load's references was found among the entered bills\. That is not proof that none exists/);
+      assert.match(out.tasks[0].steps[0], /Bills opens/); assert.equal(out.tasks[0].steps.length, 4);
+      assert.equal(out.totals.review, 1); assert.equal(out.totals.missing, 0); assert.equal(out.candidate_search_complete, false);
+      assert.equal(out.coverage[0].state, 'uncovered'); assert.equal(out.coverage[0].can_resolve, false);
     }
   });
   test('candidate reader includes other_reference and full line descriptions, without exposing descriptions', async () => {
@@ -188,7 +200,8 @@ if (require.main === module) {
   });
   test('reference substring collisions are not positive description evidence', async () => {
     const h = harness(); seedReceipt(h); seedBill(h, { other_reference: '' }, { description: 'LOAD-11-ABCD' });
-    assert.equal((await h.direct()).tasks.length, 0);
+    const out = await h.direct(); assert.equal(out.tasks.length, 1); assert.equal(out.tasks[0].state, 'bill_review');
+    assert.deepEqual(out.tasks[0].candidate_bills, []); assert(!JSON.stringify(out).includes(BILL)); noResolution(out);
   });
   test('full confirmed coverage emits only the exact same-source resolvable receipt key', async () => {
     const h = harness(), receipt = seedReceipt(h); seedMapping(h, receipt, seedBill(h)); const out = await h.direct();
@@ -203,7 +216,11 @@ if (require.main === module) {
   });
   test('partial mapped coverage is not resolved or mislabelled as an unlinked bill', async () => {
     const h = harness(), receipt = seedReceipt(h); seedMapping(h, receipt, seedBill(h), { weight: 600, cents: 7500 });
-    const out = await h.direct(); noResolution(out); assert.equal(out.tasks.length, 0); assert.equal(out.coverage[0].remaining_estimate_weight_lb, 400);
+    const out = await h.direct(); noResolution(out); assert.equal(out.coverage[0].remaining_estimate_weight_lb, 400);
+    assert.equal(out.tasks.length, 1); assert.equal(out.tasks[0].state, 'bill_review'); assert.equal(out.tasks[0].weight_lb, 400);
+    assert.equal(out.tasks[0].title, 'Load 11 (ref LOAD-11-ABC) - bill covers only part');
+    assert.match(out.tasks[0].issue, /400 lb of 1,000 lb is not covered by the bill on it\..* No other bill carrying this load's references was found/);
+    assert.deepEqual(out.tasks[0].candidate_bills, []); assert.equal(out.tasks[0].target.kind, 'acct');
   });
   test('draft, incomplete, unknown, removed and raw hash mismatch receipts cannot resolve or generate tasks', async () => {
     for (const change of [r => { r.data.is_draf = 1; }, r => { delete r.data.is_draf; }, r => { r.data.read_complete = false; },
@@ -329,6 +346,92 @@ if (require.main === module) {
     h.state.hook = call => call.table === 'vendor_bills' && call.columns.includes('other_reference')
       ? { data: null, error: { code: '42703', message: 'PRIVATE column detail' } } : undefined;
     await assert.rejects(() => h.direct(), error => error.setupNeeded === true && !error.message.includes('PRIVATE'));
+  });
+  test('mapping tier is the default and plain: load, reference, date, pounds, estimate, and the editor for a candidate', async () => {
+    const h = harness(); seedReceipt(h); seedBill(h); const out = await h.direct(), item = out.tasks[0];
+    assert.equal(out.tier, 'mapping'); assert.equal(out.read_only, false); assert.equal(item.tier, 'mapping'); assert.equal(out.scope.tier, 'mapping');
+    assert.equal(item.issue, 'Load 11 (ref LOAD-11-ABC) - received 2026-06-20: 1,000 lb has no trucking bill linked. Profit is using the estimate ($20.00) instead. '
+      + 'A bill that may be for this load is entered but not linked: SYNTHETIC-125 (Synthetic carrier). $20.00 of the estimate is already inside shipped order 1002-1159.');
+    assert(!/Stored receipt costing|allocating|Referenced bills/.test(JSON.stringify(out)));
+    assert.equal(item.amount, '$20.00 estimate'); assert.equal(item.estimate_cents, 2000); assert.deepEqual(item.releases, ['1002-1159']);
+    assert.equal(item.issue_plain, undefined); assert.equal(item.read_only, undefined);
+    assert.equal(item.todo, 'Check the bill and map its cost to load 11.');
+  });
+  test('intake tier: same loads, opens Bills, and no dollars, estimate or release number anywhere in the answer', async () => {
+    for (const variant of ['review', 'candidate', 'old-sold']) {
+      const h = harness(); seedReceipt(h, variant === 'old-sold' ? { date: '2026-05-01' } : {});
+      seedReceipt(h, { id: '12', sold: false }); seedReceipt(h, { id: '13' }); seedMapping(h, h.tables.wc_receipt_versions[2], seedBill(h, { id: 'b13', other_reference: 'X' }, { id: 'l13' }), { id: 'm13' });
+      if (variant === 'candidate') seedBill(h);
+      const full = await h.direct(), out = await h.direct({ tier: 'intake' });
+      assert.equal(out.tier, 'intake'); assert.equal(out.scope.tier, 'intake'); assert.notEqual(out.scope.key, full.scope.key);
+      assert.equal(out.tasks.length, full.tasks.length); assert.equal(out.backfill.length, full.backfill.length);
+      assert.deepEqual(out.tasks.concat(out.backfill).map(item => [item.key, item.state, item.priority]), full.tasks.concat(full.backfill).map(item => [item.key, item.state, item.priority]));
+      assert.deepEqual(out.resolvable_receipt_keys, full.resolvable_receipt_keys); assert.deepEqual(out.resolvable_receipt_keys, [SOURCE + '|13']);
+      // remaining_estimate_weight_lb is pounds still without a bill, not money; every other "estimate" must be gone.
+      const whole = JSON.stringify(out).replaceAll('remaining_estimate_weight_lb', 'uncovered_lb');
+      assert(!MONEY.test(whole), whole.match(MONEY)?.[0]); assert(!whole.includes('inbound_cost_mapping')); assert(!whole.includes('mapping-') && !whole.includes('part-'));
+      assert(MONEY.test(JSON.stringify(full).replaceAll('remaining_estimate_weight_lb', 'uncovered_lb')));
+      for (const item of out.tasks.concat(out.backfill)) {
+        assert.deepEqual(Object.keys(item).sort(), ['age', 'amount', 'candidate_bills', 'chip', 'detail', 'group', 'issue', 'key', 'priority', 'receipt', 'shipped',
+          'state', 'steps', 'stuck', 'target', 'tier', 'title', 'todo', 'weight_lb']);
+        assert.equal(item.amount, null); assert.equal(item.tier, 'intake'); assert.equal(typeof item.shipped, 'boolean');
+        assert(['acct', 'bill'].includes(item.target.kind)); assert.equal(item.target.source, SOURCE); assert.equal(item.target.receipt_id, item.receipt.id);
+        assert.match(item.issue, /^Load 1[12] \(ref LOAD-1[12]-ABC\) - received 2026-0[56]-\d\d: 1,000 lb has no trucking bill linked\./);
+        assert.match(item.steps[item.steps.length - 1], /person who maps costs/);
+      }
+      const first = out.tasks.concat(out.backfill).find(item => item.receipt.id === '11');
+      if (variant === 'candidate') {
+        assert.deepEqual(first.target, { kind: 'bill', id: BILL, bill_number: 'SYNTHETIC-125', title: first.title, section: '', source: SOURCE, receipt_id: '11' });
+        assert.match(first.issue, /A bill that may be for this load is entered but not linked: SYNTHETIC-125 \(Synthetic carrier\)\. Some of it has already shipped to customers\.$/);
+        assert.match(first.steps[0], /Bills opens on bill SYNTHETIC-125/); assert.equal(first.todo, 'Check this bill is the trucking bill for load 11 (reference LOAD-11-ABC).');
+      } else {
+        assert.deepEqual(first.target, { kind: 'acct', sub: 'bills', source: SOURCE, receipt_id: '11' });
+        assert.match(first.issue, /That is not proof that none exists: it may be entered under another reference\. Some of it has already shipped to customers\.$/);
+        assert.equal(first.todo, 'Find or enter the trucking bill for load 11 (reference LOAD-11-ABC).');
+      }
+      assert.equal(first.group, variant === 'old-sold' ? 'inbound_bill_backfill' : 'inbound_bill_missing'); assert.equal(first.chip, 'already shipped');
+      assert.deepEqual(Object.keys(out.totals).sort(), ['loads', 'missing', 'not_linked', 'review', 'weight_lb']);
+      assert(out.coverage.length === full.coverage.length && out.coverage.every(row => !Object.hasOwn(row, 'remaining_estimate_cents')));
+      assert(full.coverage.every(row => Object.hasOwn(row, 'remaining_estimate_cents')));
+      assert.deepEqual(h.violations, []);
+    }
+  });
+  test('intake tier keeps every cannot-assess and hidden-bill protection of the mapping tier', async () => {
+    for (const change of [(h, r) => { r.data.is_draf = 1; rehash(h, r); }, (h, r) => { r.state = 'removed'; }, (h, r) => { r.data.warehouse.name = 'Changed without hashing'; }]) {
+      const h = harness(), r = seedReceipt(h); change(h, r);
+      const out = await h.direct({ tier: 'intake' }); assert.equal(out.tasks.length, 0); assert.equal(out.skipped.length, 1); assert.equal(out.skipped[0].state, 'cannot_assess'); noResolution(out);
+    }
+    const h = harness(), r = seedReceipt(h), b = seedBill(h, { bill_date: '2026-05-01', vendor_name: 'PRIVATE-CARRIER' }); seedMapping(h, r, b);
+    const out = await h.direct({ tier: 'intake', floor: '2026-06-01' });
+    assert.equal(out.tasks.length, 0); assert.equal(out.skipped[0].reason, 'coverage_evidence_unavailable');
+    assert(!JSON.stringify(out).includes(BILL)); assert(!JSON.stringify(out).includes('PRIVATE-CARRIER'));
+    const canada = harness(), c = seedReceipt(canada); c.data.warehouse.name = 'Canada'; rehash(canada, c);
+    assert.equal((await canada.direct({ tier: 'intake' })).tasks.length, 0);
+  });
+  test('team view is read only, keyed to viewer and subject, and never the same scope as a personal feed', async () => {
+    const h = harness(); seedReceipt(h); seedBill(h); const own = await h.direct(), out = await h.direct({ subjectId: AUTH });
+    assert.equal(out.read_only, true); assert.equal(out.scope.subject_id, AUTH); assert.equal(out.scope.user_id, ACTOR); assert.notEqual(out.scope.key, own.scope.key);
+    assert(out.tasks.length === 1 && out.tasks.every(item => item.read_only === true)); assert.equal(own.read_only, false);
+    await assert.rejects(() => h.direct({ subjectId: ACTOR }), /scope could not be verified/);
+    await assert.rejects(() => h.direct({ subjectId: '' }), /scope could not be verified/);
+    await assert.rejects(() => h.direct({ tier: 'admin' }), /scope could not be verified/);
+    await assert.rejects(() => h.direct({ tier: undefined, subjectId: 5 }), /scope could not be verified/);
+  });
+  test('stored-load coverage says what was checked and never claims to be the warehouse', async () => {
+    const h = harness(); let out = await h.direct();
+    assert.deepEqual(out.receipt_coverage, { population: 'stored_receipts_only', count: 0, assessed: 0, cannot_assess: 0, newest_stored_at: null, oldest_stored_at: null,
+      stored_at_known_for_all: true, is_warehouse_watermark: false, refresh: { where: 'Accounting, Bills, Warehouse check', needs: 'Warehouse check: Validate' } });
+    const a = seedReceipt(h), b = seedReceipt(h, { id: '12' }), c = seedReceipt(h, { id: '13', date: '2026-05-01' });
+    a.fetched_at = '2026-11-25T10:00:00.000Z'; b.fetched_at = '2026-12-01T09:30:00.000Z'; c.fetched_at = '2026-12-02T09:30:00.000Z'; b.data.is_draf = 1; rehash(h, b);
+    out = await h.direct();
+    assert.equal(out.receipt_coverage.count, 3); assert.equal(out.receipt_coverage.cannot_assess, 1); assert.equal(out.receipt_coverage.assessed, 2);
+    assert.equal(out.receipt_coverage.newest_stored_at, '2026-12-02T09:30:00.000Z'); assert.equal(out.receipt_coverage.oldest_stored_at, '2026-11-25T10:00:00.000Z');
+    // A restricted history never counts or dates a load outside it.
+    out = await h.direct({ floor: '2026-06-01', tier: 'intake' });
+    assert.equal(out.receipt_coverage.count, 2); assert.equal(out.receipt_coverage.newest_stored_at, '2026-12-01T09:30:00.000Z');
+    c.fetched_at = null; out = await h.direct();
+    assert.equal(out.receipt_coverage.stored_at_known_for_all, false); assert.equal(out.receipt_coverage.newest_stored_at, '2026-12-01T09:30:00.000Z');
+    assert.equal(out.receipt_coverage.is_warehouse_watermark, false); assert.equal(out.warehouse_read, false);
   });
   test('second-page failure cannot return a partial candidate list', async () => {
     const h = harness(); seedReceipt(h);

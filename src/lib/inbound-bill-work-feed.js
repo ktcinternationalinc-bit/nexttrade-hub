@@ -5,6 +5,10 @@
 // Fully covered unreviewed bills belong to existing Bills review, not this queue.
 // Pre-June loads with sold uncovered stock go to backfill, outside daily totals.
 // Exempt pounds (Canada warehouse, 1001/1003 releases) never count.
+// Follow-up to 6281c663 (Max, 3 Dec: "if a bill is missing then you need to put it
+// high on the feed for that person"): a readable load with uncovered pounds and no
+// reference-matched bill is a named bill_review task. It never claims that no bill
+// exists; bill_missing stays reserved for an attested complete search.
 
 export var INBOUND_BILL_TASK = 'inbound_bill_missing';
 export var INBOUND_BILL_BACKFILL = 'inbound_bill_backfill';
@@ -17,6 +21,21 @@ function known(v) { return typeof v === 'number' && isFinite(v) && v >= 0; }
 function lbWords(n) { return (Math.round(num(n) * 10) / 10).toLocaleString('en-US', { maximumFractionDigits: 1 }) + ' lb'; }
 function usd(cents) { return '$' + (Math.round(num(cents)) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function day(v) { var s = String(v || ''); return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.substring(0, 10) : ''; }
+
+// Plain words for a load that could not be checked (shown beside the load id).
+var CANNOT_ASSESS_WORDS = {
+  receipt_not_ready: 'the stored warehouse load is a draft or is incomplete',
+  draft_or_unknown_receipt: 'the stored warehouse load is a draft or is incomplete',
+  receipt_not_present: 'the stored warehouse load is a draft or is incomplete',
+  incomplete_receipt_read: 'the stored warehouse load is a draft or is incomplete',
+  receipt_hash_unverified: 'the stored copy of the load could not be verified',
+  receipt_identity_unverified: 'the stored copy of the load could not be verified',
+  receipt_date_unverified: 'the load has no usable receipt date',
+  coverage_evidence_unavailable: 'a bill linked to this load is outside what you may see',
+  coverage_evidence_unverified: 'the bill link on this load needs review in cost mapping',
+  incomplete_candidate_search: 'the search for its bill could not be completed'
+};
+export function cannotAssessWords(reason) { return CANNOT_ASSESS_WORDS[reason] || 'its stored evidence is incomplete'; }
 
 // Receipt readiness is not implied by numeric estimates. In particular, the
 // engine preserves known scan weights on draft/non-present receipts for review.
@@ -56,10 +75,14 @@ function unreadableReason(row, shares) {
 // that entire load, not a filtered page, date window, failed read or denied scope.
 // An explicit candidates[key] array is required, including [] for no matches.
 // Authorized positive candidates allow bill_not_linked even in a partial search.
-// Empty candidates without both strict true attestations become cannot_assess.
+// An authorized search that found nothing gives bill_review (a named task that
+// does not claim absence); bill_missing needs complete === true as well.
+// A search that is not authorized, not supplied or malformed stays cannot_assess.
 // options also supports from (default INBOUND_BILL_FROM; '' = all dates) and target.
 // Returns { items, backfill, skipped, totals }. items/backfill states are
-// bill_missing / bill_not_linked; skipped states are cannot_assess with a reason.
+// bill_review / bill_not_linked / bill_missing; skipped states are cannot_assess
+// with a reason. issue carries the estimate dollars and release numbers;
+// issue_plain carries neither (for people without the cost switches).
 // Unknown evidence stays in skipped even before the cutoff; it cannot establish
 // whether a historic load feeds sold stock. Only daily items contribute to totals.
 export function inboundBillWorkItems(result, options) {
@@ -67,7 +90,7 @@ export function inboundBillWorkItems(result, options) {
   var from = o.from === undefined ? INBOUND_BILL_FROM : String(o.from || '');
   var target = o.target || { kind: 'acct', sub: 'bills' };
   var items = []; var backfill = []; var skipped = [];
-  var totals = { loads: 0, weight_lb: 0, estimate_cents: 0, sold_weight_lb: 0, sold_estimate_cents: 0, missing: 0, not_linked: 0 };
+  var totals = { loads: 0, weight_lb: 0, estimate_cents: 0, sold_weight_lb: 0, sold_estimate_cents: 0, missing: 0, not_linked: 0, review: 0 };
   var receipts = new Map();
   ((result && result.receipts) || []).forEach(function (row) {
     if (!row || !row.receipt_id) { return; }
@@ -102,34 +125,41 @@ export function inboundBillWorkItems(result, options) {
     if (!Array.isArray(cand[fkey])) { skip('candidate_search_not_supplied'); return; }
     if (cand[fkey].some(function (b) { return !b || !String(b.bill_id || '').trim(); })) { skip('invalid_candidate_evidence'); return; }
     var maybe = cand[fkey];
-    if (!maybe.length && search.complete !== true) { skip('incomplete_candidate_search'); return; }
-    var state = maybe.length ? 'bill_not_linked' : 'bill_missing';
+    var state = maybe.length ? 'bill_not_linked' : search.complete === true ? 'bill_missing' : 'bill_review';
     var part = shares.some(function (s) { return !s.exempt && num(s.covered_weight_lb) > 0; });
     var name = 'Load ' + row.receipt_id + (fact.reference ? ' (ref ' + fact.reference + ')' : '');
     var kind = fact.bonded === true ? 'bonded' : fact.bonded === false ? 'non-bonded' : '';
     var rel = Array.from(releases).sort();
     var where = [date ? 'received ' + date : 'receipt date not known', kind].filter(function (x) { return !!x; }).join(', ');
     var maybeWords = maybe.slice(0, 4).map(function (b) { return String(b.bill_number || b.bill_id) + (b.vendor ? ' (' + b.vendor + ')' : ''); }).join(', ') + (maybe.length > 4 ? ' and ' + (maybe.length - 4) + ' more' : '');
-    var issue = name + ' - ' + where + ': ' + lbWords(lb) + (part ? ' of ' + lbWords(total) + ' is not covered by the bill on it' : ' has no trucking bill linked')
-      + '. Profit is using the estimate (' + usd(cents) + ') instead.'
-      + (state === 'bill_not_linked' ? ' ' + (maybe.length === 1 ? 'A bill that may be for this load is entered but not linked: ' : maybe.length + ' bills that may be for this load are entered but not linked: ') + maybeWords + '.' : ' No bill for it was found in the complete authorized candidate search.')
+    var head = name + ' - ' + where + ': ' + lbWords(lb) + (part ? ' of ' + lbWords(total) + ' is not covered by the bill on it' : ' has no trucking bill linked') + '.';
+    var found = state === 'bill_not_linked' ? ' ' + (maybe.length === 1 ? 'A bill that may be for this load is entered but not linked: ' : maybe.length + ' bills that may be for this load are entered but not linked: ') + maybeWords + '.'
+      : state === 'bill_missing' ? ' No bill for it was found in the complete authorized candidate search.'
+      : ' No ' + (part ? 'other ' : '') + "bill carrying this load's references was found among the entered bills. That is not proof that none exists: it may be entered under another reference.";
+    var issue = head + ' Profit is using the estimate (' + usd(cents) + ') instead.' + found
       + (soldLb > 0 ? ' ' + usd(soldCents) + ' of the estimate is already inside shipped order' + (rel.length === 1 ? ' ' : 's ') + rel.slice(0, 6).join(', ') + (rel.length > 6 ? ' and ' + (rel.length - 6) + ' more' : '') + '.' : ' None of it has shipped yet.');
+    var issuePlain = head + found + (soldLb > 0 ? ' Some of it has already shipped to customers.' : ' None of it has shipped yet.');
+    var refWords = fact.reference ? ' (reference ' + fact.reference + ')' : '';
     var item = { group: old ? INBOUND_BILL_BACKFILL : INBOUND_BILL_TASK, key: (old ? INBOUND_BILL_BACKFILL : INBOUND_BILL_TASK) + ':' + String(row.source || '') + ':' + row.receipt_id,
       state: state, priority: soldLb > 0 ? 'high' : 'normal',
-      title: name + (state === 'bill_not_linked' ? ' - bill not linked to this load' : part ? ' - bill covers only part' : ' - no trucking bill'), issue: issue,
+      title: name + (state === 'bill_not_linked' ? ' - bill not linked to this load' : part ? ' - bill covers only part' : state === 'bill_review' ? ' - no trucking bill linked' : ' - no trucking bill'),
+      issue: issue, issue_plain: issuePlain,
       steps: state === 'bill_not_linked'
         ? ['Press Go resolve - Bills opens.', 'Open the bill named here and check it is for this load.', 'Link it to load ' + row.receipt_id + '. When the whole load is covered it leaves this list.']
+        : state === 'bill_review'
+        ? ['Press Go resolve - Bills opens.', "Search Bills for the trucker's bill for this load" + refWords + '. If it is entered under another reference, correct the reference on the bill.',
+          "If it is not entered, enter it now with this load's reference.", 'When the bill is linked to load ' + row.receipt_id + ' and covers all of it, the load leaves this list.']
         : ['Press Go resolve - Bills opens.', "Enter the trucker's bill for this load.", 'Link the bill to load ' + row.receipt_id + '. When the whole load is covered it leaves this list.'],
-      todo: (state === 'bill_not_linked' ? 'Link the trucking bill to load ' : 'Enter and link the trucking bill for load ') + row.receipt_id + '.',
+      todo: (state === 'bill_not_linked' ? 'Link the trucking bill to load ' : state === 'bill_review' ? 'Find or enter the trucking bill for load ' : 'Enter and link the trucking bill for load ') + row.receipt_id + (state === 'bill_review' ? refWords : '') + '.',
       detail: [where, lbWords(lb) + ' without a bill'].join(' / '), amount: usd(cents) + ' estimate',
       age: null, chip: soldLb > 0 ? 'in shipped orders' : null, stuck: soldLb > 0, target: target,
-      receipt: { source: String(row.source || ''), id: String(row.receipt_id), date: date || null, bonded: fact.bonded === undefined ? null : fact.bonded },
+      receipt: { source: String(row.source || ''), id: String(row.receipt_id), date: date || null, bonded: fact.bonded === undefined ? null : fact.bonded, reference: fact.reference ? String(fact.reference) : null },
       candidate_bills: maybe.map(function (b) { return { bill_id: b.bill_id, bill_number: b.bill_number || null, vendor: b.vendor || null }; }),
       weight_lb: lb, estimate_cents: cents, sold_weight_lb: soldLb, sold_estimate_cents: soldCents, releases: rel };
     if (old) { backfill.push(item); return; }
     items.push(item);
     totals.loads++; totals.weight_lb += lb; totals.estimate_cents += cents; totals.sold_weight_lb += soldLb; totals.sold_estimate_cents += soldCents;
-    if (state === 'bill_missing') { totals.missing++; } else { totals.not_linked++; }
+    if (state === 'bill_missing') { totals.missing++; } else if (state === 'bill_review') { totals.review++; } else { totals.not_linked++; }
   });
   var order = function (a, b) {
     return (b.sold_estimate_cents - a.sold_estimate_cents) || (b.estimate_cents - a.estimate_cents)
