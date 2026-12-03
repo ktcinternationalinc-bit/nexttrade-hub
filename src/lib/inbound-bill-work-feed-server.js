@@ -42,12 +42,28 @@ export function inboundWorkFeedError(message, status = 503, setupNeeded = false)
   return Object.assign(new Error(message), { status, inboundWorkFeedSafe: true, setupNeeded });
 }
 
-export function inboundWorkFeedUnavailable(error, { scopeInvalidated = false } = {}) {
+// The one place a scope and its key are built, so a failed read can still say
+// which verified scope it failed under.
+export function inboundWorkFeedScope({ source, userId, floor = null, payrollExcluded, tier = 'mapping', subjectId = null }) {
+  if (!SOURCES.has(source) || !identity(userId) || (floor !== null && !validSelectionDate(floor)) || typeof payrollExcluded !== 'boolean'
+    || !INBOUND_WORK_FEED_TIERS.includes(tier) || (subjectId !== null && (typeof subjectId !== 'string' || !identity(subjectId) || subjectId === userId))) {
+    throw inboundWorkFeedError('Inbound bill scope could not be verified.');
+  }
+  const scope = { user_id: userId, history_floor: floor, payroll_excluded: payrollExcluded, tier, subject_id: subjectId };
+  scope.key = sha({ ...scope, source, policy: 'inbound-work-feed-v2' });
+  return scope;
+}
+
+// scope + source are given only when the caller's scope was verified before and
+// after the failed read. The browser may keep an earlier list only under that
+// same scope; a failure that names no scope is always scope_invalidated.
+export function inboundWorkFeedUnavailable(error, { scopeInvalidated = false, source = null, scope = null } = {}) {
   const safe = error?.inboundWorkFeedSafe === true;
+  const known = scopeInvalidated !== true && SOURCES.has(source) && !!scope && typeof scope.key === 'string' && !!scope.key;
   return { ok: false, installed: safe && error.setupNeeded ? false : null, setup_needed: safe && error.setupNeeded === true,
-    unavailable: true, stale: true, read_complete: false, candidate_search_complete: false, scope_invalidated: scopeInvalidated === true,
-    source: null, scope: null, snapshot: null, receipt_population: 'stored_receipts_only', warehouse_read: false,
-    tier: null, read_only: false, receipt_coverage: null,
+    unavailable: true, stale: true, read_complete: false, candidate_search_complete: false, scope_invalidated: !known,
+    source: known ? source : null, scope: known ? { ...scope } : null, snapshot: null, receipt_population: 'stored_receipts_only', warehouse_read: false,
+    tier: null, read_only: known && scope.subject_id !== null, receipt_coverage: null,
     tasks: [], backfill: [], skipped: [], coverage: [], verified_receipt_keys: [], resolvable_receipt_keys: [], totals: null,
     error: safe ? error.message : 'Inbound bill evidence could not be verified. No resolution was confirmed.' };
 }
@@ -153,13 +169,9 @@ function candidateBills(receipt, bills, linesByBill, linked) {
 // tier and subjectId come only from the route's verified permissions. subjectId set
 // means a manager is looking at that person's feed: everything comes back read only.
 export async function loadInboundBillWorkFeed(db, { source, userId, floor = null, payrollExcluded, tier = 'mapping', subjectId = null }) {
-  if (!SOURCES.has(source) || !identity(userId) || (floor !== null && !validSelectionDate(floor)) || typeof payrollExcluded !== 'boolean'
-    || !INBOUND_WORK_FEED_TIERS.includes(tier) || (subjectId !== null && (typeof subjectId !== 'string' || !identity(subjectId) || subjectId === userId))) {
-    throw inboundWorkFeedError('Inbound bill scope could not be verified.');
-  }
+  const scope = inboundWorkFeedScope({ source, userId, floor, payrollExcluded, tier, subjectId });
   const mapping = tier === 'mapping', readOnly = subjectId !== null;
-  const started = new Date().toISOString(), scope = { user_id: userId, history_floor: floor, payroll_excluded: payrollExcluded, tier, subject_id: subjectId };
-  scope.key = sha({ ...scope, source, policy: 'inbound-work-feed-v2' });
+  const started = new Date().toISOString();
   const input = await readEvidence(db, { source, floor });
   const receiptRows = latest(input.receiptVersions, 'receipt_id', 'version_no');
   const billMap = new Map(input.bills.map(bill => [bill.id, bill])), linesByBill = new Map(), linked = new Map(), blocked = new Map();

@@ -7,7 +7,7 @@ import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { receiptsFeedConfig } from '../../../../lib/weight-check-feed-server';
 import { readInboundMappingRequest } from '../../../../lib/profitability-inbound-mappings-server';
 import { canonical } from '../../../../lib/weight-check';
-import { INBOUND_WORK_FEED_LIMITS, inboundWorkFeedError, inboundWorkFeedTier,
+import { INBOUND_WORK_FEED_LIMITS, inboundWorkFeedError, inboundWorkFeedScope, inboundWorkFeedTier,
   inboundWorkFeedUnavailable, loadInboundBillWorkFeed } from '../../../../lib/inbound-bill-work-feed-server';
 
 export const dynamic = 'force-dynamic';
@@ -70,7 +70,10 @@ function sourceFor(body) {
 }
 
 export async function POST(request) {
-  let scopeVerified = false;
+  // verified = the scope this caller holds now, checked before and after the read.
+  // A failed read still returns it, so a browser holding a list from an earlier,
+  // wider scope (a switch taken away since) drops that list instead of keeping it.
+  let verified = null;
   try {
     let body;
     try { body = await readInboundMappingRequest(request, ['list']); }
@@ -94,11 +97,12 @@ export async function POST(request) {
     // retention is allowed only after the final scope check also succeeds.
     const current = await scopeFor(raw, caller.userId, feedFor);
     if (canonical(scope) !== canonical(current) || source !== sourceFor(body)) throw inboundWorkFeedError('Inbound bill permissions, source or history scope changed. Refresh this feed.');
-    scopeVerified = true;
+    verified = { source, scope: inboundWorkFeedScope({ source, userId: caller.userId, floor: scope.floor,
+      payrollExcluded: !scope.payroll.isSuper, tier: scope.tier, subjectId: scope.subject_id }) };
     if (evidenceError) throw evidenceError;
     if (Buffer.byteLength(JSON.stringify(result), 'utf8') > INBOUND_WORK_FEED_LIMITS.bytes) throw inboundWorkFeedError('Inbound bill evidence is too large. No partial feed was returned.', 413);
     return reply(result);
   } catch (error) {
-    return reply(inboundWorkFeedUnavailable(error, { scopeInvalidated: !scopeVerified }), error?.inboundWorkFeedSafe ? error.status : 503);
+    return reply(inboundWorkFeedUnavailable(error, verified ? { scopeInvalidated: false, ...verified } : { scopeInvalidated: true }), error?.inboundWorkFeedSafe ? error.status : 503);
   }
 }

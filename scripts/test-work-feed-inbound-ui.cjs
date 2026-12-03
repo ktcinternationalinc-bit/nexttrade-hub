@@ -205,7 +205,7 @@ async function main() {
       page.once('dialog', d => d.accept()); await page.getByRole('button', { name: 'Close inbound cost mappings', exact: true }).click();
       const n = feedRequests().length;
       await teamSelect().selectOption('other-person'); assert.equal(await teamSelect().isEnabled(), true); await page.waitForTimeout(150);
-      assert.equal(await panel().count(), 0); assert.equal(feedRequests().length, n);
+      assert.equal(await panel().count(), 0); assert.equal(feedRequests().length, n + 1); assert.equal(feedRequests().at(-1).body.feed_for, 'other-person');
     });
     await test('explicit save sends source snapshot revision and marks stale once without reads', async () => {
       await reset(); await open(); await refresh(); await draft();
@@ -273,17 +273,58 @@ async function main() {
       await reset(); mapping.source = 'nextrade-staging'; await open(); await page.getByRole('button', { name: 'Refresh mappings', exact: true }).click();
       await page.getByRole('alert').filter({ hasText: 'source changed' }).waitFor(); assert.equal(await line().count(), 0);
     });
-    await test('permission loss removes editor immediately; assignments cannot restore access', async () => {
+    await test('permission loss removes editor and the list with dollars immediately; assignments cannot restore access', async () => {
       await reset(); await open(); const n = feedRequests().length; holdBills = true; releaseBills = null;
       await page.evaluate(p => window.setFixturePerms(p), { ...permissions, 'bills.weight_check.validate': false });
-      await page.waitForTimeout(160); assert.equal(await panel().count(), 0); assert.equal(await review().count(), 0); assert.equal(feedRequests().length, n);
+      await page.waitForTimeout(160); assert.equal(await panel().count(), 0); assert.equal(await review().count(), 0);
+      assert.equal(feedRequests().length, n + 1); assert.equal(feedRequests().at(-1).body.feed_for, undefined); // asked again at the dollar-free level
+      assert(!/\$8\.00 estimated/.test(await page.locator('#app').innerText()));
       assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0); assert.match(await page.getByRole('button', { name: /To do/ }).innerText(), /1/);
       holdBills = false; if (releaseBills) releaseBills();
     });
-    await test('team feeds never request or open inbound mapping even with server canInbound', async () => {
+    await test('team feed is asked read only for that person; a personal-shaped answer is refused and the editor never opens', async () => {
       await reset(); const n = feedRequests().length;
       await teamSelect().selectOption('other-person'); await page.waitForTimeout(180);
-      assert.equal(feedRequests().length, n); assert.equal(await review().count(), 0); assert.equal(await page.getByRole('button', { name: /Older loads/ }).count(), 0);
+      assert.equal(feedRequests().length, n + 1); assert.equal(feedRequests().at(-1).body.feed_for, 'other-person');
+      // the fixture answered as the viewer's own feed (not read only, no subject): nothing of it is shown
+      assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0); assert.equal(await review().count(), 0); assert.equal(await panel().count(), 0);
+      assert(!/\$8\.00 estimated/.test(await page.locator('#app').innerText()));
+      // a proper read-only answer for that person: the load is listed, with no way into the editor
+      const teamTask = { ...task('r1'), read_only: true };
+      feed = { ...feedFixture(), read_only: true, scope: { ...feedFixture().scope, subject_id: 'other-person', key: 'viewer|other-person|mapping' }, tasks: [teamTask], backfill: [] };
+      await refreshFeed();
+      assert.equal(feedRequests().at(-1).body.feed_for, 'other-person');
+      assert.equal(await page.locator('[data-feed-item^="inbound_bill_missing"]').count(), 1); assert.equal(await review().count(), 0); assert.equal(await panel().count(), 0);
+      assert.equal(mappingRequests().length, 0);
+    });
+    await test('a missing revenue row is the default ON: the valid editor-level list stays; an explicit OFF removes it', async () => {
+      await reset(); const unset = { ...permissions }; delete unset['pnl.view_revenue'];
+      await page.evaluate(p => window.setFixturePerms(p), unset); await page.waitForTimeout(200);
+      assert.equal(await page.locator('[data-feed-item^="inbound_bill_missing"]').count(), 1); assert.equal(await review().isEnabled(), true);
+      assert.match(await page.locator('#app').innerText(), /\$8\.00 estimated/);
+      await refreshFeed(); assert.equal(await page.locator('[data-feed-item^="inbound_bill_missing"]').count(), 1); assert.equal(await review().isEnabled(), true);
+      await open(); assert.equal(await panel().count(), 1); await page.keyboard.press('Escape');
+      await page.evaluate(p => window.setFixturePerms(p), { ...permissions, 'pnl.view_revenue': false }); await page.waitForTimeout(200);
+      assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0); assert.equal(await review().count(), 0);
+    });
+    await test('a failed refresh that names a narrower scope drops the list with dollars before the browser permissions catch up', async () => {
+      const failed = extra => ({ ok: false, status: 503, installed: null, unavailable: true, stale: true, read_complete: false, snapshot: null, tier: null, read_only: false,
+        tasks: [], backfill: [], skipped: [], coverage: [], verified_receipt_keys: [], resolvable_receipt_keys: [], totals: null, error: 'Inbound bill evidence could not be verified. No resolution was confirmed.', ...extra });
+      // same verified scope: an ordinary outage keeps the list, marked not refreshed, and the editor stays closed
+      await reset(); feed = failed({ scope_invalidated: false, source, scope: feedFixture().scope }); await refreshFeed();
+      assert.equal(await page.locator('[data-feed-item^="inbound_bill_missing"]').count(), 1); assert.equal(await review().isDisabled(), true);
+      // the margin switch was taken away on the server; the read fails; the browser still holds all eight switches
+      await reset(); assert.match(await page.locator('#app').innerText(), /\$8\.00 estimated/);
+      feed = failed({ scope_invalidated: false, source, scope: { ...feedFixture().scope, tier: 'intake', key: 'user|history|payroll|intake' } }); await refreshFeed();
+      assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0); assert.equal(await review().count(), 0); assert.equal(await panel().count(), 0);
+      assert(!/\$8\.00 estimated|1002-1159/.test(await page.locator('#app').innerText()));
+      assert.match(await page.getByRole('button', { name: /Older loads/ }).innerText(), /0/);
+      // the route answered with a failure that names no scope at all: nothing is kept either
+      await reset(); feed = failed({ scope_invalidated: false, source: null, scope: null }); await refreshFeed();
+      assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0); assert.equal(await review().count(), 0);
+      // an open editor on that list is closed with it
+      await reset(); await open(); feed = failed({ scope_invalidated: false, source, scope: { ...feedFixture().scope, tier: 'intake', key: 'user|history|payroll|intake' } });
+      await refreshFeed(); assert.equal(await panel().count(), 0); assert.equal(await review().count(), 0);
     });
     await test('bill and invoice failure notices retain existing unavailable semantics', async () => {
       await reset(); billFailure = true; await page.evaluate(() => window.setFixtureInvoicesStatus({ ok: false, n: 2 })); await refreshFeed();

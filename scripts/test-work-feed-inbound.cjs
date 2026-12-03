@@ -201,6 +201,43 @@ test('ordinary evidence outage with unchanged verified scope retains stale tasks
   assert.equal(failed.tasks.length, 1); assert.equal(failed.backfill.length, 1); assert.equal(failed.tasks[0].stale, true);
   assert.deepEqual(failed.resolvable, []);
 });
+test('a failed answer from the route keeps the earlier list only when it names the same verified scope', () => {
+  const failed = extra => ({ ok: false, status: 503, unavailable: true, stale: true, read_complete: false, tasks: [], backfill: [], skipped: [], coverage: [],
+    verified_receipt_keys: [], resolvable_receipt_keys: [], ...extra });
+  const nothingKept = state => { assert.equal(state.ok, false); assert.deepEqual(state.tasks, []); assert.deepEqual(state.backfill, []);
+    assert.deepEqual(state.resolvable, []); assert.equal(state.scopeKey, undefined); assert.equal(state.scope, undefined); assert.equal(state.tier, undefined);
+    assert(!/\$|estimate|inbound_cost_mapping/.test(JSON.stringify({ ...state, notice: '' }))); };
+  // The route answered, the read failed and no scope is named: nothing is kept, flag or no flag.
+  for (const scope_invalidated of [false, undefined, true]) nothingKept(inboundFeedState(failed({ scope_invalidated, source: null, scope: null }), beforeState, userId));
+  // It names a narrower scope: the margin switch was taken away after the list with dollars was read.
+  nothingKept(inboundFeedState(failed({ scope_invalidated: false, source, scope: intake().scope }), beforeState, userId));
+  // It names another person, a scope with no usable key, or another warehouse source.
+  for (const scope of [{ ...response().scope, user_id: 'someone-else' }, { ...response().scope, key: undefined }, { ...response().scope, key: '' }, { ...response().scope, key: 7 }])
+    nothingKept(inboundFeedState(failed({ scope_invalidated: false, source, scope }), beforeState, userId));
+  nothingKept(inboundFeedState(failed({ scope_invalidated: false, source: 'nextrade-staging', scope: response().scope }), beforeState, userId));
+  // Same verified scope: the list stays, marked unverified, and nothing resolves.
+  const same = inboundFeedState(failed({ scope_invalidated: false, source, scope: response().scope }), beforeState, userId);
+  assert.equal(same.tasks.length, 1); assert.equal(same.backfill.length, 1); assert(same.tasks.concat(same.backfill).every(x => x.stale === true)); assert.deepEqual(same.resolvable, []);
+  // The request never reached the route (network, gateway): nothing was said about scope, so the list stays as unverified.
+  for (const lost of [{ ok: false, error: 'could not reach the server (network)' }, { ok: false, status: 504, error: 'the server did not answer properly (HTTP 504)' }]) {
+    const state = inboundFeedState(lost, beforeState, userId);
+    assert.equal(state.tasks.length, 1); assert(state.tasks.every(x => x.stale === true)); assert.deepEqual(state.resolvable, []);
+  }
+  // 401 and 403 keep nothing, as before.
+  for (const status of [401, 403]) nothingKept(inboundFeedState({ ok: false, status, error: 'refused' }, beforeState, userId));
+});
+test('the editor level in the browser follows the server revenue rule: on by default with P&L: View, only an explicit OFF removes it', () => {
+  const others = INBOUND_FEED_PERMISSIONS.filter(permission => permission !== 'pnl.view_revenue');
+  const perms = Object.fromEntries(['accounting.clickbooks.access', ...others].map(p => [p, true]));
+  assert.equal(Object.hasOwn(perms, 'pnl.view_revenue'), false);
+  for (const role of ['staff', 'admin']) { assert.equal(feedAccess(false, perms, role).canInboundMapping, true, role); assert.equal(feedAccess(false, perms, role).canInbound, true, role); }
+  for (const empty of [undefined, null]) assert.equal(feedAccess(false, { ...perms, 'pnl.view_revenue': empty }, 'staff').canInboundMapping, true);
+  // an explicit OFF is a researcher: no editor and no list
+  const off = feedAccess(false, { ...perms, 'pnl.view_revenue': false }, 'staff'); assert.equal(off.canInboundMapping, false); assert.equal(off.canInbound, false);
+  // no other switch became optional, and the default needs P&L: View itself
+  for (const permission of others) { const less = { ...perms }; delete less[permission]; assert.equal(feedAccess(false, less, 'staff').canInboundMapping, false, permission); }
+  assert.equal(feedAccess(false, { ...perms, 'accounting.clickbooks.access': false, 'accounting.wavehub.access': true }, 'staff').canInboundMapping, false);
+});
 test('direct addResolved does not accept an unverified inbound completion', () => {
   assert.equal(addResolved([], [{ item: item() }], buildFeed({})).length, 0);
 });

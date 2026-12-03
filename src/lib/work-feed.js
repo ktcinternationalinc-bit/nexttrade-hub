@@ -54,10 +54,15 @@ export function inboundFeedState(response, previous, userId, subjectId) {
     && (team ? r.read_only === true && scope.subject_id === subjectId : r.read_only !== true && !scope.subject_id)
     && ['tasks', 'backfill', 'skipped', 'coverage', 'verified_receipt_keys', 'resolvable_receipt_keys'].every(key => Array.isArray(r[key]));
   const scopeKey = valid ? r.source + '|' + scope.key : null;
+  // An earlier list is kept only under the scope it was read with. A server answer
+  // that failed must name the caller's verified scope (same key = same switches,
+  // history and payroll scope); one that names none keeps nothing. Only a request
+  // that never reached the route (no answer from it at all) keeps the list as unverified.
   const canKeep = r.scope_invalidated !== true && previous?.scope?.user_id === userId && ![401, 403].includes(r.status)
-    && (!scope || scope.user_id === userId && scope.key === previous.scope.key)
+    && (scope ? scope.user_id === userId && typeof scope.key === 'string' && scope.key === previous.scope.key : r.unavailable !== true)
     && (!r.source || r.source === previous.source);
-  if (!valid) return { ...(canKeep ? previous : {}), ok: false, stale: true, scopeInvalidated: r.scope_invalidated === true, resolvable: [],
+  // kept false = no earlier list is held any more, so an editor opened from it must close too.
+  if (!valid) return { ...(canKeep ? previous : {}), ok: false, stale: true, kept: !!canKeep, scopeInvalidated: r.scope_invalidated === true, resolvable: [],
     tasks: (canKeep ? array(previous.tasks) : []).map(item => ({ ...item, stale: true })),
     backfill: (canKeep ? array(previous.backfill) : []).map(item => ({ ...item, stale: true })),
     notice: r.error || 'Inbound bill coverage could not be verified. No items were marked resolved.' };

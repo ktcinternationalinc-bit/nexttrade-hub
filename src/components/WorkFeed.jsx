@@ -42,7 +42,8 @@ export function feedAccess(isSuper, mp, role) {
   var canShipping = boss || (revenueOk && SHIPPING_QUOTE_PERMISSIONS.every(group => group.some(permission => m[permission] === true)));
   // Two levels (the server decides again on every read): all eight switches = the estimate and the cost mapping editor;
   // Bills: Manage + Warehouse check: View = the same loads with no dollars, opening Bills.
-  var canInboundMapping = v.ktc && (boss || INBOUND_FEED_PERMISSIONS.every(permission => m[permission] === true));
+  // Revenue is ON by default with P&L: View and only an explicit OFF removes it: the server's rule (userHasPermission), so a missing row is not a refusal.
+  var canInboundMapping = v.ktc && (boss || INBOUND_FEED_PERMISSIONS.every(permission => permission === 'pnl.view_revenue' ? m[permission] !== false : m[permission] === true));
   var canInbound = canInboundMapping || (v.ktc && canBills && INBOUND_INTAKE_FEED_PERMISSIONS.every(permission => m[permission] === true));
   return { perms: perms, canBills: canBills, canWires: canWires, canInvoices: canInvoices, canCosts: canCosts, canShipping: canShipping, canInbound, canInboundMapping,
     any: canBills || canWires || canInvoices || canCosts || canShipping || canInbound };
@@ -181,7 +182,7 @@ export function WorkFeedView(props) {
       const teamHidden = !!subject && [403, 404].includes(r[4]?.status); // this person has no inbound list you may see: nothing shown, no error
       const inbound = wantInbound && !teamHidden ? inboundFeedState(r[4], subject ? null : lastGood?.inbound, me, subject?.id) : null;
       if (inbound && !inbound.ok) e.push('Trucking bills: ' + inbound.notice);
-      if (inbound?.scopeInvalidated || inbound?.changedScope || !inbound || [401, 403].includes(r[4]?.status)) setInboundTask(null);
+      if (inbound?.scopeInvalidated || inbound?.changedScope || inbound?.kept === false || !inbound || [401, 403].includes(r[4]?.status)) setInboundTask(null);
       setErrs(e);
       let shippingTasks = shippingLoaded ? r[3].tasks : [];
       if (!shippingLoaded && acc.canShipping && !subject && ![401, 403].includes(r[3]?.status)) {

@@ -326,6 +326,37 @@ test('evidence-only outage permits stale retention only after successful final s
   const failedRead = h.calls.findIndex(call => call.table === 'pnl_inbound_cost_versions');
   assert(h.calls.slice(failedRead + 1).some(call => call.table === 'app_settings'));
 });
+test('a failed read names the verified current scope, so a list read under wider switches cannot be kept', async () => {
+  const h = harness(); seedReceipt(h); seedBill(h);
+  const before = await h.post(); assert.equal(before.tier, 'mapping'); assert.equal(before.tasks.length, 1); assert(money(before));
+  // Same switches, the read fails: the same scope and key come back, with no evidence.
+  h.state.errors.wc_receipt_versions = { code: '57014', message: 'PRIVATE' };
+  const same = await h.post({ action: 'list' }, 503);
+  assert.equal(same.scope_invalidated, false); assert.equal(same.unavailable, true); assert.equal(same.source, before.source);
+  assert.deepEqual(same.scope, before.scope); assert.equal(same.read_only, false); assert.equal(same.snapshot, null); assert.equal(same.totals, null);
+  for (const field of ['tasks', 'backfill', 'skipped', 'coverage', 'verified_receipt_keys', 'resolvable_receipt_keys']) assert.deepEqual(same[field], []);
+  assert(!money(same)); assert(!JSON.stringify(same).includes('PRIVATE')); noResolution(same);
+  // The margin switch is taken away and the read still fails: the answer names the narrower scope.
+  h.deny('pnl.view_margin');
+  const narrowed = await h.post({ action: 'list' }, 503);
+  assert.equal(narrowed.scope_invalidated, false); assert.equal(narrowed.scope.user_id, ACTOR); assert.equal(narrowed.scope.tier, 'intake');
+  assert.notEqual(narrowed.scope.key, before.scope.key); assert.deepEqual(narrowed.tasks, []); assert(!money(narrowed)); noResolution(narrowed);
+  // A later history window is a different scope as well.
+  const moved = harness(); seedReceipt(moved); seedBill(moved); const first = await moved.post();
+  moved.state.errors.wc_receipt_versions = { code: '57014', message: 'PRIVATE' }; moved.tables.app_settings[0].value.customFrom = '2026-07-01';
+  const later = await moved.post({ action: 'list' }, 503);
+  assert.equal(later.scope_invalidated, false); assert.equal(later.scope.history_floor, '2026-07-01'); assert.notEqual(later.scope.key, first.scope.key);
+  // A manager's failed look at a report names the team scope: read only, never the manager's own scope.
+  const team = harness(); seedReceipt(team); seedBill(team); report(team, REQUIRED); const own = await team.post();
+  team.state.errors.wc_receipt_versions = { code: '57014', message: 'PRIVATE' };
+  const look = await team.post({ action: 'list', feed_for: SUBJECT }, 503);
+  assert.equal(look.scope_invalidated, false); assert.equal(look.read_only, true); assert.equal(look.scope.subject_id, SUBJECT);
+  assert.notEqual(look.scope.key, own.scope.key); assert.deepEqual(look.tasks, []); assert(!money(look));
+});
+test('a failure that names no scope is always scope-invalidated', async () => {
+  // refused before the scope could be verified: nothing to keep under
+  const h = harness(); seedReceipt(h); h.deny('bills.manage'); invalidated(await h.post({ action: 'list' }, 403));
+});
 test('unverifiable re-authentication and malformed history invalidate cached feed state', async () => {
   for (const options of [{ authError: { message: 'PRIVATE' } }, { profileError: { message: 'PRIVATE' } }]) {
     const h = harness(options); invalidated(await h.post({ action: 'list' }, options.authError ? 401 : 503)); noEvidence(h);
