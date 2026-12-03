@@ -12,6 +12,8 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-v55-83-nt-bill-sections.js', label: 'new', why: 'NexTrade bills in their own Bills section (Category -> Vendor), group Pay to a NextTrade wire, validated bills only' },
+  { f: 'test-v55-83-nt-wire-preset-component.js', label: 'new', why: 'Real WirePackagesPanel: group Pay preset opens with no ReferenceError; an older or other-payee bills answer never fills a newer preset' },
   { f: 'test-bill-shipment-duplicates.js', label: 'new', why: 'Bills duplicate review compares containers, releases, date of service and verified warehouse orders. Imports use the same comparison.' },
   { f: 'test-v55-83-acd-bill-shipments.js', label: 'new', why: 'Bills show outbound releases and inbound references with bond status from the configured warehouse. Ambiguous matches stay unconfirmed.' },
   { f: 'test-wire-warehouse-second-signature.js', label: 'new', why: 'Second signer confirms current Warehouse Check evidence for every wire bill and is recorded in the audit' },

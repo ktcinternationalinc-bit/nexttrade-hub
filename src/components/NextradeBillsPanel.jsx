@@ -24,7 +24,7 @@ export default function NextradeBillsPanel(props) {
   var s4 = useState(false); var canTotals = s4[0]; var setCanTotals = s4[1];
   var s5 = useState(''); var payNote = s5[0]; var setPayNote = s5[1]; // v55.83-XE
   var s6 = useState(false); var canGroupTotals = s6[0]; var setCanGroupTotals = s6[1]; // v55.83-XX
-  var s7 = useState({}); var openG = s7[0]; var setOpenG = s7[1]; // v55.83-XX — which category groups are open
+  var s7 = useState(function () { return Object.create(null); }); var openG = s7[0]; var setOpenG = s7[1]; // v55.83-XX — which category groups are open
   var s8 = useState(null); var chooser = s8[0]; var setChooser = s8[1]; // v55.83-XX — the bill whose Pay ▸ chooser is open (link id)
   var s9 = useState(''); var billsNote = s9[0]; var setBillsNote = s9[1]; // v55.83-ZD — the fixed "excluding any payroll bills" words
   function load() {
@@ -64,8 +64,8 @@ export default function NextradeBillsPanel(props) {
     return order.map(function (k) { return by[k]; }).sort(function (a, b) { var x = a.label.toLowerCase(); var y = b.label.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; });
   }
   function vOpen(g, v, n) { return n === 1 || openG[v.key] === true; }
-  function vToggle(v, isO) { var o = Object.assign({}, openG); o[v.key] = !isO; setOpenG(o); }
-  function toggle(g) { var o = Object.assign({}, openG); o[g.key] = !isOpen(g); setOpenG(o); }
+  function vToggle(v, isO) { var o = Object.assign(Object.create(null), openG); o[v.key] = !isO; setOpenG(o); }
+  function toggle(g) { var o = Object.assign(Object.create(null), openG); o[g.key] = !isOpen(g); setOpenG(o); }
   function billRow(r) {
     var b = r.bill || {}; var l = r.line || {};
     // v55.83-XE — a payroll bill without 'payroll.view': no amount (null is not zero); its paid / owed state comes from the server
@@ -100,7 +100,7 @@ export default function NextradeBillsPanel(props) {
       <div className="text-[10px]" style={{ color: '#64748b' }}>Made at once when a Nextrade expense is categorized — owed to Nextrade, due at the end of the month. Generated bills are validated automatically and paid through NextTrade.</div>
       <div className="flex-1" />
       {canTotals && <span className="text-[11px] font-bold">Still owed: ${fmt(open)}{billsNote ? ' — ' + billsNote : ''}</span>}
-      {groups.length > 1 && <span><button onClick={function () { var o = {}; groups.forEach(function (g) { o[g.key] = true; vendorsOf(g).forEach(function (v) { o[v.key] = true; }); }); setOpenG(o); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#1d4ed8' }}>open all</button><button onClick={function () { setOpenG({}); }} className="text-[10px] underline font-bold" style={{ color: '#1d4ed8' }}>close all</button></span>}
+      {groups.length > 1 && <span><button onClick={function () { var o = Object.create(null); groups.forEach(function (g) { o[g.key] = true; vendorsOf(g).forEach(function (v) { o[v.key] = true; }); }); setOpenG(o); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#1d4ed8' }}>open all</button><button onClick={function () { setOpenG(Object.create(null)); }} className="text-[10px] underline font-bold" style={{ color: '#1d4ed8' }}>close all</button></span>}
       <label className="text-[10px]"><input type="checkbox" checked={showVoid} onChange={function (e) { setShowVoid(e.target.checked); }} /> show voided</label>
       <button onClick={load} className="px-2 py-1 rounded-lg text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>↻</button>
       <button onClick={props.onClose} className="px-2 py-1 rounded-lg text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕ Close</button>

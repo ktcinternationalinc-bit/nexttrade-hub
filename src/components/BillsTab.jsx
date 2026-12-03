@@ -93,6 +93,9 @@ function BillsTableViewport({ children }) {
 // v55.83-RP — where an imported value came from, said plainly to the person validating it
 var SRC_WORDS = { vendor_default: '🏷 this vendor’s bills are always this way', read_from_bill: '🤖 read from the bill', vendor_history: '🧠 from this vendor’s past bills', release_number: '🤖 release # on the bill → outbound', validator: '✓ set at validation', manual: '✍ set by hand' };
 
+// NT sections (Codex 3 Dec 18:42): open/closed state keyed by category / vendor keys — a null-prototype dictionary, so a key like
+// "__proto__" or "constructor" is an ordinary entry that can be opened and closed
+function nullDict() { return Object.create(null); }
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 var TODAY = new Date().toISOString().substring(0, 10);
 
@@ -144,8 +147,8 @@ export default function BillsTab(props) {
   var sVo = useState({}); var openVendors = sVo[0]; var setOpenVendors = sVo[1];
   // 3 Dec (Max: "separate section for the next trade ... groupings under category ... then ... grouped by the individual types") —
   // which of the two sections are closed, and which NexTrade categories / vendor sub-groups are open
-  var sSc = useState({}); var shutSec = sSc[0]; var setShutSec = sSc[1];
-  var sNo = useState({}); var openNt = sNo[0]; var setOpenNt = sNo[1];
+  var sSc = useState(nullDict); var shutSec = sSc[0]; var setShutSec = sSc[1];
+  var sNo = useState(nullDict); var openNt = sNo[0]; var setOpenNt = sNo[1];
   function sortOn(k) { if (sortBy === k) { setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); } else { setSortBy(k); setSortDir(k === 'amount' || k === 'open' ? 'desc' : 'asc'); } }
   var s21 = useState(null); var panel = s21[0]; var setPanel = s21[1]; // 'rules' | 'reports'
   useEffect(function () { if (wcWire && wcWire.wire_id && canWeightCheck) { setPanel('weightcheck'); } }, [wcWire && wcWire.n]); // eslint-disable-line react-hooks/exhaustive-deps -- v55.83-ZL: opened from a wire
@@ -533,7 +536,7 @@ export default function BillsTab(props) {
       className={tableStyles.payButton}>{'Pay ' + ids.length + ' · $' + fmt(c / 100)}</button>}{wait}</span>;
   }
   function secOpen(k) { return searching || shutSec[k] !== true; }
-  function toggleSec(k) { var o = Object.assign({}, shutSec); if (o[k]) { delete o[k]; } else { o[k] = true; } setShutSec(o); }
+  function toggleSec(k) { var o = Object.assign(Object.create(null), shutSec); if (o[k] === true) { delete o[k]; } else { o[k] = true; } setShutSec(o); }
   function sumOf(list, f) { var c = 0; (list || []).forEach(function (b) { if (b.record_status === 'active') { c += Math.round((Number(b[f]) || 0) * 100); } }); return c / 100; }
   function sectionHead(k, title, list, extra) {
     var isO = secOpen(k);
@@ -610,7 +613,7 @@ export default function BillsTab(props) {
       else { vendorGroups.forEach(function (g) { out.push(vendorHead(g)); if (vendorOpen(g)) { g.bills.forEach(function (b2) { out.push(billRow(b2)); }); } }); }
     }
     var ntOpenAll = <div className={tableStyles.groupActions}>{payNtButton(splitNt.nextrade, 'all NexTrade bills shown')}
-      {listView === 'grouped' && ntCats.length > 0 && <span className={tableStyles.groupActions}><button onClick={function () { var o = Object.create(null); ntCats.forEach(function (c0) { o[c0.key] = true; c0.vendors.forEach(function (v0) { o[v0.key] = true; }); }); setOpenNt(o); setShutSec(Object.assign({}, shutSec, { nt: undefined })); }} className={tableStyles.textButton}>Expand all</button><button onClick={function () { setOpenNt(Object.create(null)); }} className={tableStyles.textButton}>Collapse all</button></span>}</div>;
+      {listView === 'grouped' && ntCats.length > 0 && <span className={tableStyles.groupActions}><button onClick={function () { var o = Object.create(null); ntCats.forEach(function (c0) { o[c0.key] = true; c0.vendors.forEach(function (v0) { o[v0.key] = true; }); }); setOpenNt(o); var sh = Object.assign(Object.create(null), shutSec); delete sh.nt; setShutSec(sh); }} className={tableStyles.textButton}>Expand all</button><button onClick={function () { setOpenNt(Object.create(null)); }} className={tableStyles.textButton}>Collapse all</button></span>}</div>;
     out.push(sectionHead('nt', 'NexTrade bills', splitNt.nextrade, ntOpenAll));
     if (secOpen('nt')) {
       if (!splitNt.nextrade.length) { out.push(<tr key="nt-none"><td colSpan={BILL_COLUMN_COUNT} className="py-2 px-3 text-[11px]" style={{ color: '#64748b' }}>No NexTrade bills match the filters above.</td></tr>); }
