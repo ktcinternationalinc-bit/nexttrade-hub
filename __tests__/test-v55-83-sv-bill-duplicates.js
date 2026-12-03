@@ -8,7 +8,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 var path = require('path'); var fs = require('fs');
 var root = path.join(__dirname, '..');
-require(path.join(root, 'node_modules/sucrase/register'));
+require('sucrase/register');
 var R = function (p) { return fs.readFileSync(path.join(root, p), 'utf8'); };
 var S = require(path.join(root, 'src/lib/bill-dup-scan.js'));
 var pass = 0, failN = 0;
@@ -91,11 +91,11 @@ check('E4: a genuinely new bill passes clean', S.checkOne({ vendor_name: 'New Ve
 var route = R('src/app/api/accounting/bills/route.js');
 var tab = R('src/components/BillsTab.jsx');
 check('G1 (pin): the Bills list runs the scan on every load and sends each flag to the screen', /scanBills\(rows, await loadDupDismissed\(db\)\)/.test(route) && /b\.dup_flag = df/.test(route));
-check('G2 (pin): save_bill checks BEFORE saving and refuses a strong duplicate until confirmed', /checkOne\(\{ id: bl\.id \|\| null/.test(route) && /duplicate: true/.test(route) && /confirm_duplicate !== true/.test(route) && route.indexOf('checkOne({ id: bl.id') < route.indexOf("var ins = await db.from('vendor_bills').insert(fields)"));
+check('G2 (pin): save_bill checks BEFORE saving and refuses a strong duplicate until confirmed', /checkOne\(candidate, dupAll\.bills/.test(route) && /duplicate: true/.test(route) && /confirm_duplicate !== true/.test(route) && route.indexOf('checkOne(candidate, dupAll.bills') < route.indexOf("var ins = await db.from('vendor_bills').insert(fields)"));
 check('G3 (pin): overriding is written to the audit trail with the reasons', /bill_duplicate_override/.test(route) && /bill_duplicate_dismissed/.test(route));
 check('G4 (pin): "not a duplicate" needs a written reason and only ADDS an event (nothing deleted)', /dismiss_bill_dup/.test(route) && /ddReason\.length < 10/.test(route) && /kind: 'dup_dismissed'/.test(route) && !/dismiss_bill_dup[\s\S]{0,1500}\.delete\(/.test(route));
-check('G5 (pin): flagged rows get their own background colour (purple), different from late (orange) and normal (white)', /dupStrong \? '#e9d5ff' : '#f3e8ff'/.test(tab) && /'#ffedd5'/.test(tab));
-check('G6 (pin): a POSSIBLE DUPLICATES filter with a count, and the reasons shown under the row', /POSSIBLE DUPLICATES \(' \+ dupN \+ '\)'/.test(tab) && /filter === 'duplicates'/.test(tab) && /b\.dup_flag\.reasons\.map/.test(tab));
+check('G5 (pin): flagged rows show yellow for unlikely duplicates and purple for stronger matches', /dupUnlikely \? '#fef9c3' : \(dupStrong \? '#e9d5ff' : '#f3e8ff'\)/.test(tab) && /'#ffedd5'/.test(tab));
+check('G6 (pin): a Possible duplicates filter with a count, and the reasons shown under the row', /'Possible duplicates'/.test(tab) && /duplicateCount\}>\{dupN\}/.test(tab) && /filter === 'duplicates'/.test(tab) && /b\.dup_flag\.reasons\.map/.test(tab));
 check('G7 (pin): a refused save shows why next to Save, with "Save anyway"', /saveBillAnyway/.test(tab) && /confirm_duplicate: sendForce/.test(tab) && /dupBlockBox/.test(tab));
 check('G8 (pin): a clear Close at the top of the validation panel and of the bill details', /onClick=\{closeV\} title="Close this panel/.test(tab) && /setExpanded\(null\); \}\} title="Close the bill details"/.test(tab));
 check("G9 (pin): a bill file that did not upload is said out loud, never silent", /FILE DID NOT UPLOAD/.test(tab) && /fileLost = true/.test(tab));
@@ -106,7 +106,8 @@ check('H3 (pin): the steps are explained in plain words, including what to do wh
 var lib = R('src/lib/bill-dup-scan.js');
 check('G10 (pin): house rules in the new code — var only, no template strings, no pop-ups', !/\b(let|const)\s/.test(lib) && lib.indexOf('`') < 0 && !/window\.(prompt|confirm|alert)/.test(lib) && !/window\.(prompt|confirm|alert)\([^)]*dup/i.test(tab));
 var wn = R('src/components/WhatsNewWidget.jsx');
-check('G11 (pin): What’s New has v55.83-SV with one technical line; badge at SV or later', /version: 'v55\.83-SV'/.test(wn) && /superAdminOnly: true/.test(wn.substring(wn.indexOf("version: 'v55.83-SV'"), wn.indexOf("version: 'v55.83-SU'"))) && />v55\.83-(?:S[V-Z]|[T-Z][A-Z]|AA[A-Z])<\/span>/.test(R('src/app/page.jsx')));
+var latest = /export const BUILD_HISTORY = \[\s*\{\s*version: '([^']+)'/.exec(wn);
+check('G11 (pin): What’s New has v55.83-SV and the current badge matches its latest entry', /version: 'v55\.83-SV'/.test(wn) && latest && R('src/app/page.jsx').includes('>' + latest[1] + '</span>'));
 
 console.log('\n' + pass + ' passed, ' + failN + ' failed');
 process.exit(failN ? 1 : 0);

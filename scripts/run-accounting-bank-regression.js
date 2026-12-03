@@ -12,6 +12,8 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-bill-shipment-duplicates.js', label: 'new', why: 'Bills duplicate review compares containers, releases, date of service and verified warehouse orders. Imports use the same comparison.' },
+  { f: 'test-v55-83-acd-bill-shipments.js', label: 'new', why: 'Bills show outbound releases and inbound references with bond status from the configured warehouse. Ambiguous matches stay unconfirmed.' },
   { f: 'test-wire-warehouse-second-signature.js', label: 'new', why: 'Second signer confirms current Warehouse Check evidence for every wire bill and is recorded in the audit' },
   { f: 'test-v55-83-abp-look-scope.js', label: 'new', why: 'Hub look stays behind the super-admin switch for Team, Set-up and Egypt, with Accounting held for its own pass and print on white paper' },
   { f: 'test-order-work-feed.js', label: 'new', why: 'Signed-in Orders and team Work Feed routes enforce direct reports, permissions and history scope, require source evidence for completion, and query activity by its recorded actor' },

@@ -194,7 +194,7 @@ export async function POST(req) {
           var rd = await readBillFromBase64(b64, parts[pi].type);
           if (rd.error) { skipped.push({ file: parts[pi].name, reason: rd.error }); await audit(db, byId, 'email_scan_attachment', 'email', attKey, Object.assign({ outcome: 'skipped' }, attNote)); continue; }
           var d = rd.draft;
-          var verdict = await billDupVerdict(db, { vendor_name: d.vendor_name, bill_number: d.bill_number, bill_date: d.bill_date, total_amount: d.total_amount, notes: (d.notes || '') + ' ' + subject });
+          var verdict = await billDupVerdict(db, { ...d, reference_text: subject });
           if (verdict.skip) { skipped.push({ file: parts[pi].name, reason: verdict.skip }); await audit(db, byId, 'email_scan_attachment', 'email', attKey, Object.assign({ outcome: 'skipped' }, attNote)); continue; }
           var safeName = String(parts[pi].name || 'bill').replace(/[^a-zA-Z0-9._-]/g, '_').substring(0, 60);
           var path = 'pv/scan-' + Date.now() + '-' + pi + '-' + safeName;

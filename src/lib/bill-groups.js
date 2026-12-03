@@ -18,7 +18,7 @@ export function searchBills(bills, q, catLabelOf) {
   var labels = catLabelOf || {};
   return (bills || []).filter(function (b) {
     var amounts = [b.total_amount, b.open, b.paid].map(function (v) { var n = Number(v); return isNaN(n) ? '' : n.toFixed(2) + ' ' + String(Math.round(n * 100) / 100); }).join(' ');
-    var hay = norm([b.vendor_name, b.bill_number, b.release_number, b.other_reference, b.warehouse_reference, b.category, labels[b.category], b.bill_type, b.shipment_direction, b.paid_via, b.notes, b.bill_date, b.due_date, amounts].join(' '));
+    var hay = norm([b.vendor_name, b.bill_number, b.release_number, b.shipment_release, b.shipment_reference, b.other_reference, b.warehouse_reference, b.category, labels[b.category], b.bill_type, b.shipment_direction, b.paid_via, b.notes, b.bill_date, b.due_date, amounts].join(' '));
     var plain = hay.replace(/[$,]/g, '');
     return words.every(function (w) { return hay.indexOf(w) >= 0 || plain.indexOf(w.replace(/[$,]/g, '')) >= 0; });
   });

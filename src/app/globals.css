@@ -596,7 +596,7 @@ input.nt-light, select.nt-light, textarea.nt-light {
   font-size: 11px !important;
 }
 select.nt-light option { background: #ffffff !important; color: #0f172a !important; }
-input.nt-light::placeholder { color: #94a3b8 !important; opacity: 1; }
+input.nt-light::placeholder { color: #64748b !important; opacity: 1; }
 input.nt-light:focus, select.nt-light:focus, textarea.nt-light:focus {
   background: #ffffff !important;
   border-color: #1d4ed8 !important;

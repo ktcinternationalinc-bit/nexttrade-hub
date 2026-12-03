@@ -8,6 +8,7 @@ import { saveBillLines, runPriceCheck } from './bill-lines-server';
 import { defaultDirectionFor } from './bill-lines';
 import { exactSameBill, exactSameWords } from './bill-dup-scan'; // v55.83-UQ
 import { askBillReader } from './bill-reader-call'; // v55.83-WT — the one reader call, shared with the vendor statement check
+import { notesWithServiceDate, shipmentDate } from './bill-shipment-evidence';
 
 // v55.83-RP — the bill TYPE every VALIDATED bill of this vendor carries, when they all agree (else null: never guessed)
 export async function vendorBillType(db, vendorName) {
@@ -53,6 +54,7 @@ export async function insertImportedBill(db, row, draft) {
   var defDir = null;
   try { var crR = await db.from('bill_commission_rules').select('*'); defDir = defaultDirectionFor(((crR && crR.data) || []).filter(function (x) { return x.active !== false; }), draft && draft.vendor_name); } catch (eDD) { defDir = null; }
   var srt = importSort(draft, hist, defDir);
+  if (shipmentDate(draft?.service_date)) row = { ...row, notes: notesWithServiceDate(row.notes, draft.service_date) };
   var full = Object.assign({}, row, srt);
   var tries = [full,
     Object.assign({}, row, { release_number: srt.release_number, other_reference: srt.other_reference, shipment_direction: srt.shipment_direction }),

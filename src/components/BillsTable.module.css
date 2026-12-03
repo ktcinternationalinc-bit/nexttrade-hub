@@ -5,14 +5,14 @@
   --bills-surface: #f5f8fc;
   --bills-blue: #184db4;
   min-width: 0;
-  padding: clamp(.75rem, 2vw, 1.25rem);
+  padding: clamp(.55rem, 1vw, 1rem);
   border-radius: 12px;
 }
 
 .header { padding-bottom: .85rem; }
 
 .heading, .actions, .balances, .statusBar, .statusFilters, .searchBar,
-.filterBar, .sort, .listBar, .mailbox, .viewSwitch, .groupMeta, .groupActions {
+.filterBar, .sort, .mailbox, .viewSwitch, .groupMeta, .groupActions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -129,50 +129,10 @@
 .lateTag { background: #fff0e3; color: #9a3412; }
 .tag { background: #e8eef7; color: #364767; }
 
-.tools summary {
-  display: flex;
-  align-items: center;
-  gap: .4rem;
-  list-style: none;
-  cursor: pointer;
-}
-
-.tools summary::-webkit-details-marker { display: none; }
-.tools summary::after { content: '▾'; color: var(--bills-muted); }
-.tools[open] summary::after { content: '▴'; }
-
-.activeTool {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--bills-blue);
-}
-
-.toolBody {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + .25rem);
-  right: 0;
-  width: min(100%, 26rem);
-  padding: .65rem;
-  background: #fff;
-  border: 1px solid var(--bills-line);
-  border-radius: 8px;
-  box-shadow: 0 8px 24px #1422381f;
-}
-
-.toolGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: .35rem;
-}
-
-.toolGrid button { text-align: left; }
-.mailbox {
-  margin-top: .6rem;
-  padding-top: .6rem;
-  border-top: 1px solid var(--bills-line);
-}
+.tools, .mailbox { display: flex; align-items: center; flex-wrap: wrap; gap: .3rem; }
+.tools { margin-block: .4rem; }
+.tools .control { min-height: 28px; }
+.mailbox { padding-inline-start: .35rem; border-inline-start: 1px solid var(--bills-line); }
 
 .searchBar { margin: .65rem 0 .4rem; }
 .search { flex: 1 1 16rem; width: 0; }
@@ -195,14 +155,6 @@
 .dueLookup select { max-width: min(100%, 15rem); }
 .dueLookup input { color-scheme: light; }
 
-.listBar {
-  justify-content: space-between;
-  margin: .75rem 0 .4rem;
-  color: var(--bills-muted);
-  font-size: .75rem;
-  font-weight: 600;
-}
-
 .wrap, .top, .viewport {
   width: 100%;
   min-width: 0;
@@ -210,6 +162,7 @@
 }
 
 .wrap {
+  margin-top: .55rem;
   border: 1px solid var(--bills-line);
   border-radius: 8px;
   overflow: hidden;
@@ -225,14 +178,14 @@
 .spacer { height: 1px; }
 
 .viewport {
-  max-height: clamp(16rem, 67dvh, 55rem);
+  max-height: max(22rem, 82dvh);
   overflow: auto;
   scrollbar-gutter: stable;
   scroll-padding-top: 2.5rem;
 }
 
 .table {
-  min-width: 56rem;
+  min-width: 69rem;
   border-collapse: separate;
   border-spacing: 0;
   font-variant-numeric: tabular-nums;
@@ -246,7 +199,7 @@
 
 /* The Hub applies translucent table colors globally. Keep this sticky header opaque. */
 .screen .wrap .table > thead > tr > th {
-  padding: .55rem .65rem !important;
+  padding: .45rem .5rem !important;
   border-bottom: 1px solid var(--bills-line) !important;
   background: #edf2f9 !important;
   color: #3e506a !important;
@@ -262,14 +215,18 @@
 .sortHead:hover { text-decoration: underline; }
 
 .table > tbody > tr > td {
-  padding: .55rem .65rem !important;
+  padding: .45rem .5rem !important;
   border-bottom: 1px solid #e8edf4 !important;
   font-size: .75rem !important;
 }
 
-.table > tbody > tr > td:nth-child(n + 2):nth-child(-n + 7):not([colspan]) {
+.table > tbody > tr > td:nth-child(n + 2):nth-child(-n + 10):not([colspan], .shipmentCell) {
   white-space: nowrap;
 }
+
+.table > tbody > tr > td.shipmentCell { max-width: 11rem; overflow-wrap: anywhere; padding-inline: .55rem !important; }
+.table > tbody > tr > td.rowActions { min-width: 11rem; }
+.invoiceLink { color: var(--bills-blue); font-weight: 700; text-decoration: underline; text-underline-offset: .15em; }
 
 .group { background: #fff; color: var(--bills-ink); }
 .group[data-expanded='true'] { background: #f2f6fc; }

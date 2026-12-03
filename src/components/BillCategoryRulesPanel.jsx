@@ -100,6 +100,7 @@ export default function BillCategoryRulesPanel(props) {
     });
   }
   var manage = st.can_manage && st.ready;
+  var fieldClass = 'nt-light w-full border rounded px-2 py-1';
   return (
     <div className="rounded-xl p-3 mb-2" style={{ background: '#ffffff', border: '1px solid #a5b4fc', color: '#0f172a' }}>
       <div className="flex items-center gap-2 mb-1">
@@ -111,7 +112,7 @@ export default function BillCategoryRulesPanel(props) {
       {st.loading && <div className="text-[11px]" style={{ color: '#64748b' }}>Loading…</div>}
       {st.error && <div className="text-[11px]" style={{ color: '#991b1b' }}>{st.error}</div>}
       {!st.loading && !st.ready && <div className="text-[11px] px-2 py-1 rounded" style={{ background: '#fffbeb', color: '#78350f' }}>Bill rules need a one-time database step ({st.sql_file || 'sql/v55-83-WX-bill-category-rules.sql'}). Until then new bills keep getting the vendor's remembered category.</div>}
-      {!st.loading && st.ready && <table className="w-full text-[11px] mt-1"><thead><tr style={{ color: '#475569' }}><th className="text-left">Rule</th><th className="text-left">Vendor</th><th className="text-left">Bill total</th><th className="text-left">Words</th><th className="text-left">Category</th><th className="text-left">Weight</th><th /></tr></thead>
+      {!st.loading && st.ready && <table className="nt-solid-head w-full text-[11px] mt-1"><thead><tr><th className="text-left">Rule</th><th className="text-left">Vendor</th><th className="text-left">Bill total</th><th className="text-left">Words</th><th className="text-left">Category</th><th className="text-left">Weight</th><th /></tr></thead>
         <tbody>{st.rules.length === 0 && <tr><td colSpan={7} className="py-1" style={{ color: '#64748b' }}>No rules yet.</td></tr>}
           {st.rules.map(function (r) { return <tr key={r.id} style={{ borderTop: '1px solid #f1f5f9', opacity: r.active === false ? 0.5 : 1 }}>
             <td className="py-1 font-bold">{r.name}{r.active === false ? ' (off)' : ''}</td><td>{r.vendor_match}</td><td>{amountWords(r)}</td><td>{r.words || '—'}</td>
@@ -124,14 +125,14 @@ export default function BillCategoryRulesPanel(props) {
       {manage && !form && <button type="button" onClick={function () { edit(null); }} className="mt-2 px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#312e81', color: '#ffffff' }}>+ New rule</button>}
       {form && <div className="mt-2 p-2 rounded-lg" style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2 text-[11px]">
-          <label>Vendor (part of its name)<input value={form.vendor_match} onChange={function (e) { set('vendor_match', e.target.value); }} className="w-full border rounded px-1 py-0.5" placeholder="e.g. NexPac" /></label>
-          <label>Category<select value={form.category} onChange={function (e) { set('category', e.target.value); }} className="w-full border rounded px-1 py-0.5"><option value="">— pick —</option>{st.categories.map(function (c) { return <option key={c.key} value={c.key}>{c.label}</option>; })}</select></label>
-          <label>Rule name (optional)<input value={form.name} onChange={function (e) { set('name', e.target.value); }} className="w-full border rounded px-1 py-0.5" placeholder="e.g. Monthly partner fee" /></label>
-          <label>Bill total<select value={form.amount_mode} onChange={function (e) { set('amount_mode', e.target.value); }} className="w-full border rounded px-1 py-0.5"><option value="exact">exactly this amount</option><option value="range">between two amounts</option><option value="any">any amount</option></select></label>
-          {form.amount_mode === 'exact' && <label>Amount (USD, the whole bill)<input value={form.amount_exact} onChange={function (e) { set('amount_exact', e.target.value); }} className="w-full border rounded px-1 py-0.5" inputMode="decimal" /></label>}
-          {form.amount_mode === 'range' && <label>From / to (USD)<span className="flex gap-1"><input value={form.amount_min} onChange={function (e) { set('amount_min', e.target.value); }} className="w-full border rounded px-1 py-0.5" inputMode="decimal" /><input value={form.amount_max} onChange={function (e) { set('amount_max', e.target.value); }} className="w-full border rounded px-1 py-0.5" inputMode="decimal" /></span></label>}
-          <label>Words on the bill (optional)<input value={form.words} onChange={function (e) { set('words', e.target.value); }} className="w-full border rounded px-1 py-0.5" placeholder="e.g. partner fee" /></label>
-          <label title="When two rules fit a bill equally well, the higher weight wins. Equal weight and different categories: the bill is left for a person.">Weight (0 = normal)<input value={form.priority} onChange={function (e) { set('priority', e.target.value); }} className="w-full border rounded px-1 py-0.5" inputMode="numeric" /></label>
+          <label>Vendor (part of its name)<input value={form.vendor_match} onChange={function (e) { set('vendor_match', e.target.value); }} className={fieldClass} placeholder="e.g. NexPac" /></label>
+          <label>Category<select value={form.category} onChange={function (e) { set('category', e.target.value); }} className={fieldClass}><option value="">— pick —</option>{st.categories.map(function (c) { return <option key={c.key} value={c.key}>{c.label}</option>; })}</select></label>
+          <label>Rule name (optional)<input value={form.name} onChange={function (e) { set('name', e.target.value); }} className={fieldClass} placeholder="e.g. Monthly partner fee" /></label>
+          <label>Bill total<select value={form.amount_mode} onChange={function (e) { set('amount_mode', e.target.value); }} className={fieldClass}><option value="exact">exactly this amount</option><option value="range">between two amounts</option><option value="any">any amount</option></select></label>
+          {form.amount_mode === 'exact' && <label>Amount (USD, the whole bill)<input value={form.amount_exact} onChange={function (e) { set('amount_exact', e.target.value); }} className={fieldClass} inputMode="decimal" /></label>}
+          {form.amount_mode === 'range' && <label>From / to (USD)<span className="flex gap-1"><input value={form.amount_min} onChange={function (e) { set('amount_min', e.target.value); }} className={fieldClass} inputMode="decimal" /><input value={form.amount_max} onChange={function (e) { set('amount_max', e.target.value); }} className={fieldClass} inputMode="decimal" /></span></label>}
+          <label>Words on the bill (optional)<input value={form.words} onChange={function (e) { set('words', e.target.value); }} className={fieldClass} placeholder="e.g. partner fee" /></label>
+          <label title="When two rules fit a bill equally well, the higher weight wins. Equal weight and different categories: the bill is left for a person.">Weight (0 = normal)<input value={form.priority} onChange={function (e) { set('priority', e.target.value); }} className={fieldClass} inputMode="numeric" /></label>
         </div>
         <div className="text-[10px] mt-1" style={{ color: '#64748b' }}>All conditions must match. A more exact rule wins over a looser one (exact amount, then a range, then words). Only KTC USA bills in US dollars. A bill already counted inside goods or transport profit is never moved into an expense column by a rule.</div>
         <div className="mt-2 flex gap-2"><button type="button" disabled={busy} onClick={save} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#047857', color: '#ffffff' }}>Save rule</button><button type="button" onClick={function () { setForm(null); }} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#e2e8f0', color: '#0f172a' }}>Cancel</button></div>

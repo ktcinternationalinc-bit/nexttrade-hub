@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACG',
+    date: '2026-12-03',
+    label: 'Bills imports, shipment details and duplicate review',
+    items: [
+      'Import bills opens an upload panel on the Bills screen. Drag files into it or choose them from your computer.',
+      'Bills show available shipment references and linked invoices. Duplicate review uses Warehouse evidence to distinguish stronger matches from bills that need a second look.',
+      'Category rules now use readable text on light backgrounds.',
+    ],
+  },
+  {
     version: 'v55.83-ACF',
     date: '2026-12-03',
     label: 'Save warehouse pallet evidence correctly',

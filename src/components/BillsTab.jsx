@@ -3,10 +3,11 @@
 // Enter what the company owes, track OPEN / PARTIAL / PAID, and pay a bill by
 // linking the REAL bank transaction (money out, settled). Writes need the
 // bills.manage permission; nothing is ever deleted — bills void, payments void.
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useId, useRef } from 'react';
 import { searchBills, sortBills, groupByVendor, groupBillsByStatus, BILL_SORTS } from '../lib/bill-groups'; // v55.83-VU — grouped by vendor, search, sort
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-TO — verified sign-in + one id per click for money actions
+import { billServiceDate, notesWithServiceDate, shipmentEvidenceText } from '../lib/bill-shipment-evidence';
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { US_WAVE_BUSINESS_ID } from '../lib/business-of';
 import { BILL_TYPES, BILL_TYPE_LABEL, BILL_DIRECTIONS, BILL_DIRECTION_LABEL, isServiceOnlyBill, isPayrollAutoValidated } from '../lib/bill-extract'; // ZY + directions
@@ -38,6 +39,10 @@ import { allocateBankLine } from '../lib/bill-bank-pay'; // v55.83-TH
 import { describeAudit, niceWhen, niceDate } from '../lib/audit-words'; // v55.83-TH
 import { partnerFeeLookalikes } from '../lib/partner-fee'; // v55.83-ZP — a bill that looks like the monthly partner fee but has no category
 import tableStyles from './BillsTable.module.css';
+import { billShipmentDirection } from '../lib/bill-shipment-details';
+
+const SHIPMENT_COLUMN_COUNT = 3;
+const BILL_COLUMN_COUNT = 11 + SHIPMENT_COLUMN_COUNT;
 
 function BillGroupLabel({ label, expanded, onToggle, title }) {
   if (!onToggle) return <span className={tableStyles.groupLabel} title={title}>{label}</span>;
@@ -103,6 +108,8 @@ export default function BillsTab(props) {
   var canWeightCheck = canView && (bossB || modulePerms['bills.weight_check.view'] === true); // v55.83-XB (the server checks again)
   var wcWire = props.warehousePreset || null; // v55.83-ZL: { wire_id, seq, n } from a wire's "Check these bills against the warehouse"
   var toast = props.toast || { success: function () {}, error: function () {} };
+  const [checkingRelease, setCheckingRelease] = useState(null);
+  const [releaseSuggestion, setReleaseSuggestion] = useState(null);
 
   var s1 = useState(null); var data = s1[0]; var setData = s1[1];
   var sE = useState(''); var loadErr = sE[0]; var setLoadErr = sE[1]; // v55.83-SA — why the list did not load, ON the screen (a toast is missed; an empty list looks like "no bills")
@@ -179,7 +186,9 @@ export default function BillsTab(props) {
   var s18b = useState('14'); var scanDays = s18b[0]; var setScanDays = s18b[1]; // v55.83-QK — how far back the mailbox scan looks
   var s19v = useState(''); var thruVendor = s19v[0]; var setThruVendor = s19v[1]; // v55.83-QR — '' = all vendors
   var s20p = useState([{ name: 'RTM Capital', kind: 'service_provider' }, { name: 'NextTrade Industries', kind: 'affiliate' }]); var parties = s20p[0]; var setParties = s20p[1]; // v55.83-QY
-  var fileInputRef = React.useRef(null);
+  var [importOpen, setImportOpen] = useState(false);
+  var importPanelId = useId();
+  var importButtonRef = useRef(null);
 
   function api(payload) {
     return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -305,22 +314,30 @@ export default function BillsTab(props) {
       .finally(function () { setReading(false); });
   }
   function onPickFiles(e) {
-    var list = Array.prototype.slice.call((e.target.files || []), 0, 20);
+    importFiles(e.target.files);
     e.target.value = '';
+  }
+  function importFiles(files) {
+    if (!canManage || busy || reading) { return; }
+    var list = Array.from(files || []).slice(0, 20);
     if (!list.length) { return; }
     var badT = list.filter(function (f9) { return ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'].indexOf(f9.type) < 0; });
     if (badT.length === list.length) { toast.error('Those files are not photos or PDFs (' + badT.map(function (f8) { return f8.name + ': ' + (f8.type || 'unknown type'); }).join(', ') + ').'); setImportNotes(['✗ Not a JPG/PNG/PDF: ' + badT.map(function (f7) { return f7.name; }).join(', ')]); return; }
     if (list.length === 1) { onPickFile(list[0]); return; }
     var okT = { 'image/jpeg': 1, 'image/png': 1, 'image/webp': 1, 'image/gif': 1, 'application/pdf': 1 };
     var good = list.filter(function (f0) { return okT[f0.type] && f0.size <= 10 * 1024 * 1024; });
-    if (!good.length) { toast.error('Use JPG/PNG photos or PDFs under 10 MB.'); return; }
-    setReading(true); setImportNotes(['⏳ Importing ' + good.length + ' document(s)…']);
+    if (!good.length) { toast.error('Use JPG, PNG, WebP, GIF, or PDF files up to 10 MB each.'); setImportNotes(['✗ No selected bill files meet the file type and size limits.']); return; }
+    setImportOpen(false); setReading(true); setImportNotes(['⏳ Importing ' + good.length + ' document(s)…']);
     var notesQ = []; var madeQ = 0;
     var chainQ = Promise.resolve(true);
     good.forEach(function (f1, qi) {
       chainQ = chainQ.then(function () {
         return new Promise(function (res) {
           var rq = new FileReader();
+          rq.onerror = rq.onabort = function () {
+            notesQ.push('✗ ' + f1.name + ' could not be read from your device.');
+            res(true);
+          };
           rq.onload = function () {
             var b64q = String(rq.result).split(',')[1] || '';
             // v55.83-VV — the real page count goes along (best effort) so the reader's page list can be compared with it
@@ -354,11 +371,21 @@ export default function BillsTab(props) {
     if (!f) { return; }
     var okTypes = { 'image/jpeg': 1, 'image/png': 1, 'image/webp': 1, 'image/gif': 1, 'application/pdf': 1 };
     if (!okTypes[f.type]) { toast.error('Use a JPG/PNG photo or a PDF.'); return; }
-    if (f.size > 10 * 1024 * 1024) { toast.error('Keep the file under 10 MB.'); return; }
+    if (f.size > 10 * 1024 * 1024) { toast.error('Keep the file at 10 MB or less.'); setImportNotes(['✗ ' + f.name + ' is larger than 10 MB.']); return; }
+    setImportOpen(false);
+    setReading(true);
+    setImportPages(null);
+    setImportNotes(['📄 Opening "' + f.name + '"…']);
     var rd = new FileReader();
+    rd.onerror = rd.onabort = function () {
+      var message = 'Could not read "' + f.name + '" from your device. Choose the file again.';
+      setImportNotes(['✗ ' + message]);
+      toast.error(message);
+      setReading(false);
+    };
     rd.onload = function () {
       var b64 = String(rd.result).split(',')[1] || '';
-      setReading(true); setImportPages(null); setImportNotes(['📄 Reading "' + f.name + '" (' + Math.round(f.size / 1024) + ' KB) — the AI is extracting vendor, number, dates and amount…']);
+      setImportNotes(['📄 Reading "' + f.name + '" (' + Math.round(f.size / 1024) + ' KB) — the AI is extracting vendor, number, dates and amount…']);
       // v55.83-VV — count the PDF's pages here first (best effort), then read
       (f.type === 'application/pdf' ? pdfPageCountFromBase64(b64) : Promise.resolve(null)).then(function (n) { readImported(f, b64, n, null); });
     };
@@ -390,6 +417,7 @@ export default function BillsTab(props) {
           setEditing({
             vendor_name: j.draft.vendor_name || '', bill_number: j.draft.bill_number || '',
             bill_date: j.draft.bill_date || TODAY, due_date: j.draft.due_date || '',
+            service_date: j.draft.service_date || undefined,
             total_amount: j.draft.total_amount || '', category: j.draft.category || j.suggested_category || '',
             category_rule_id: !j.draft.category && j.suggested_category_rule ? j.suggested_category_rule.id : null, // v55.83-WX — kept as "set by rule" only if the same rule still gives it
             notes: notesWithReleaseSource(j.draft.notes, j.pages), _imported: true, // VV — where the release came from stays on the bill
@@ -441,7 +469,7 @@ export default function BillsTab(props) {
     return true;
   }).filter(function (b) {
     if (typeF && (typeF === 'none' ? !!b.bill_type : b.bill_type !== typeF)) { return false; }
-    if (dirF && (dirF === 'none' ? !!b.shipment_direction : b.shipment_direction !== dirF)) { return false; }
+    if (dirF && (dirF === 'none' ? !!billShipmentDirection(b) : billShipmentDirection(b) !== dirF)) { return false; }
     if (priceF && (b.price_check_status || 'not_checked') !== priceF) { return false; }
     if (valF && (valF === 'validated' ? b.validation_status !== 'validated' : b.validation_status === 'validated')) { return false; }
     return true;
@@ -464,7 +492,7 @@ export default function BillsTab(props) {
   function vendorHead(g) {
     var isO = vendorOpen(g);
     return <tr key={'vg:' + g.key} className={tableStyles.group} data-expanded={isO}>
-      <td colSpan={4}><div className={tableStyles.groupMeta}>
+      <td colSpan={4 + SHIPMENT_COLUMN_COUNT}><div className={tableStyles.groupMeta}>
         <BillGroupLabel label={g.vendor} expanded={isO} onToggle={searching || vendorGroups.length === 1 ? null : function () { toggleVendor(g); }} />
         <span>{g.count + (g.count === 1 ? ' bill' : ' bills')}</span>
         {g.payroll && <span className={tableStyles.tag} title="Payroll details are restricted to super admins">Super admin only</span>}
@@ -504,7 +532,7 @@ export default function BillsTab(props) {
   function sectionHead(k, title, list, extra) {
     var isO = secOpen(k);
     return <tr key={'sec:' + k} className={tableStyles.sectionRow}>
-      <td colSpan={4}><div className={tableStyles.groupMeta}>
+      <td colSpan={4 + SHIPMENT_COLUMN_COUNT}><div className={tableStyles.groupMeta}>
         <BillGroupLabel label={title} expanded={isO} onToggle={searching ? null : function () { toggleSec(k); }} />
         <span>{list.length + (list.length === 1 ? ' bill' : ' bills')}</span>{extra}
       </div></td>
@@ -517,7 +545,7 @@ export default function BillsTab(props) {
   function ntCatHead(c) {
     var isO = ntIsOpen(c.key, ntCats.length === 1);
     return <tr key={'ntc:' + c.key} className={tableStyles.group} data-expanded={isO}>
-      <td colSpan={4}><div className={tableStyles.groupMeta}>
+      <td colSpan={4 + SHIPMENT_COLUMN_COUNT}><div className={tableStyles.groupMeta}>
         <BillGroupLabel label={c.label} expanded={isO} onToggle={searching || ntCats.length === 1 ? null : function () { toggleNt(c.key); }} />
         <span>{c.count + (c.count === 1 ? ' bill' : ' bills') + ' · ' + c.vendors.length + (c.vendors.length === 1 ? ' vendor' : ' vendors')}</span>
         {c.payroll && <span className={tableStyles.tag}>Super admin only</span>}
@@ -532,7 +560,7 @@ export default function BillsTab(props) {
     var isO = ntIsOpen(v.key, c.vendors.length === 1);
     var more = v.names.length > 1 ? v.names.length + ' names on the bills: ' + v.names.join(' · ') : '';
     return <tr key={'ntv:' + v.key} className={tableStyles.group} data-expanded={isO}>
-      <td colSpan={4}><div className={tableStyles.groupMeta + ' ' + tableStyles.nested}>
+      <td colSpan={4 + SHIPMENT_COLUMN_COUNT}><div className={tableStyles.groupMeta + ' ' + tableStyles.nested}>
         <BillGroupLabel label={v.label} title={more || undefined} expanded={isO} onToggle={searching || c.vendors.length === 1 ? null : function () { toggleNt(v.key); }} />
         <span>{v.count + (v.count === 1 ? ' bill' : ' bills')}</span>
         {v.names.length > 1 && <span title={more}>{v.names.length} names</span>}
@@ -548,7 +576,7 @@ export default function BillsTab(props) {
       var key = section + '|' + listView + '|' + group.label;
       var open = searching || !closedStatusGroups[key];
       var head = <tr key={key} style={{ background: '#e2e8f0', color: '#0f172a' }}>
-        <td colSpan={4} className="px-2 py-2">
+        <td colSpan={4 + SHIPMENT_COLUMN_COUNT} className="px-2 py-2">
           <button type="button" className="font-extrabold" aria-expanded={open} onClick={function () {
             setClosedStatusGroups(function (groups) { return Object.assign({}, groups, { [key]: !groups[key] }); });
           }}>{(open ? '▾ ' : '▸ ') + group.label + ' · ' + group.bills.length}</button>
@@ -579,7 +607,7 @@ export default function BillsTab(props) {
       {listView === 'grouped' && ntCats.length > 0 && <span className={tableStyles.groupActions}><button onClick={function () { var o = Object.create(null); ntCats.forEach(function (c0) { o[c0.key] = true; c0.vendors.forEach(function (v0) { o[v0.key] = true; }); }); setOpenNt(o); setShutSec(Object.assign({}, shutSec, { nt: undefined })); }} className={tableStyles.textButton}>Expand all</button><button onClick={function () { setOpenNt(Object.create(null)); }} className={tableStyles.textButton}>Collapse all</button></span>}</div>;
     out.push(sectionHead('nt', 'NexTrade bills', splitNt.nextrade, ntOpenAll));
     if (secOpen('nt')) {
-      if (!splitNt.nextrade.length) { out.push(<tr key="nt-none"><td colSpan={11} className="py-2 px-3 text-[11px]" style={{ color: '#64748b' }}>No NexTrade bills match the filters above.</td></tr>); }
+      if (!splitNt.nextrade.length) { out.push(<tr key="nt-none"><td colSpan={BILL_COLUMN_COUNT} className="py-2 px-3 text-[11px]" style={{ color: '#64748b' }}>No NexTrade bills match the filters above.</td></tr>); }
       else if (byStatus) { out.push(...renderStatusGroups(splitNt.nextrade, 'nt', billRow)); }
       else if (listView === 'all') { splitNt.nextrade.forEach(function (b3) { out.push(billRow(b3)); }); }
       else {
@@ -635,12 +663,28 @@ export default function BillsTab(props) {
     var priv = String(path).indexOf('pv/') === 0;
     var bucket = priv ? 'bills-private' : 'attachments';
     // v55.83-RV (review #10) — the tab is opened INSIDE the click (a pop-up blocker allows that), then pointed at the private link
-    var w = null; try { w = window.open('', '_blank'); if (w) { w.document.title = 'Opening the bill…'; } } catch (eW) { w = null; }
+    var w = null; try { w = window.open('', '_blank'); if (w) { w.opener = null; w.document.title = 'Opening the bill…'; } } catch (eW) { w = null; }
     supabase.storage.from(bucket).createSignedUrl(path, 3600).then(function (r) {
       var u = r && r.data && r.data.signedUrl;
       if (!u && !priv) { u = (supabase.storage.from('attachments').getPublicUrl(path).data || {}).publicUrl; }
       if (u) { if (w) { w.location.href = u; } else { window.location.assign(u); } } else { if (w) { w.close(); } toast.error('Could not open the file.'); }
-    });
+    }).catch(function () { if (w) w.close(); toast.error('Could not open the file.'); });
+  }
+
+  async function checkAttachedRelease(bill) {
+    setCheckingRelease(bill.id);
+    setReleaseSuggestion(null);
+    try {
+      const result = await api({ action: 'check_bill_release', bill_id: bill.id });
+      if (result?.error) { toast.error(result.error); return; }
+      if (!result?.release?.number) { toast.error('No release number was found in the invoice, packing list, or warehouse references.'); return; }
+      setReleaseSuggestion({ billId: bill.id, path: bill.attachment_path, ...result.release });
+      toast.success(`${result.release.source}: ${result.release.number}. Review the release to save it.`);
+    } catch (error) {
+      toast.error(error?.message || 'Could not check the attached invoice.');
+    } finally {
+      setCheckingRelease(null);
+    }
   }
 
   function saveBill() {
@@ -668,7 +712,7 @@ export default function BillsTab(props) {
       if (j && j.ok) {
         if (j.price_check && j.price_check.status === 'flagged') { toast.error('Bill saved — ⚠ PRICE CHECK FLAGGED: ' + j.price_check.flags[0].text + (j.price_check.flags.length > 1 ? ' (+' + (j.price_check.flags.length - 1) + ' more — open the bill)' : '')); }
         else { toast.success('Bill saved.' + (j.price_check && j.price_check.status === 'ok' ? ' ✅ Prices match the rules.' : '') + (j.warning ? ' ⚠ ' + j.warning : '')); }
-        if (j.duplicate_warning) { toast.error('⚠ ' + j.duplicate_warning + ' — the row is highlighted in purple.'); }
+        if (j.duplicate_warning) { toast.error('⚠ ' + j.duplicate_warning); }
         if (j.category_prefill_removed) { toast.error('🏷 ' + j.category_prefill_removed, { duration: 12000 }); } // v55.83-WX (Codex 09:18)
         else if (j.category_conflict) { toast.error('🏷 No category set: ' + j.category_conflict + ' — pick it on the bill.', { duration: 12000 }); }
         if (fileLost) { toast.error('⚠ The bill was saved, but its FILE DID NOT UPLOAD. Open the bill and use “＋ Attach the bill”.'); }
@@ -680,13 +724,17 @@ export default function BillsTab(props) {
       } else { toast.error((j && j.error) || 'Save failed.'); }
     }).finally(function () { setBusy(false); });
   }
-  function dupSig(d) { return String((d && d.vendor_name) || '').trim().toUpperCase() + '|' + String((d && d.bill_number) || '').trim().toUpperCase() + '|' + String((d && d.total_amount) || '') + '|' + String((d && d.bill_date) || '') + '|' + String((d && d.release_number) || '').trim().toUpperCase() + '|' + String((d && d.bill_type) || ''); }
+  function dupSig(d) {
+    return [d.vendor_name, d.bill_number, d.total_amount, d.bill_date, d.release_number,
+      d.other_reference, d.shipment_direction, d.bill_type, d.service_date ?? billServiceDate(d)]
+      .map(value => String(value || '').trim().toUpperCase()).join('|');
+  }
   function saveBillAnyway() { forceDup.current = true; saveBill(); }
   function dismissDup(b) {
     var why = String((dupAsk && dupAsk.reason) || '').trim();
     if (why.length < 10) { toast.error('Write why these are different bills (a short sentence).'); return; }
     setBusy(true);
-    api({ action: 'dismiss_bill_dup', bill_id: b.id, other_ids: (b.dup_flag && b.dup_flag.others) || [], reason: why }).then(function (j) {
+    api({ action: 'dismiss_bill_dup', bill_id: b.id, other_ids: [dupAsk.otherId], reason: why }).then(function (j) {
       if (j && j.ok) { toast.success('Recorded: not a duplicate. The flag is cleared for that pair.'); setDupAsk(null); load(); }
       else { toast.error((j && j.error) || 'Could not record it.'); }
     }).finally(function () { setBusy(false); });
@@ -743,11 +791,33 @@ export default function BillsTab(props) {
         <h2>Bills</h2>
         <div className={tableStyles.actions}>
           <button type="button" onClick={load} disabled={busy} className={tableStyles.control}>Refresh</button>
-          {canManage && <button type="button" onClick={function () { fileInputRef.current?.click(); }} disabled={busy || reading} className={tableStyles.control}>{reading ? 'Reading…' : 'Import bills'}</button>}
+          {canManage && <button ref={importButtonRef} type="button" onClick={function () { setImportOpen(!importOpen); }}
+            disabled={busy || reading} aria-expanded={importOpen} aria-controls={importOpen ? importPanelId : undefined}
+            className={tableStyles.control}>{reading ? 'Reading…' : 'Import bills'}</button>}
           {canManage && <button type="button" onClick={function () { setEditing({ bill_date: TODAY }); }} disabled={busy} className={tableStyles.primary}>+ Add bill</button>}
-          <input ref={fileInputRef} type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" style={{ display: 'none' }} onChange={onPickFiles} />
         </div>
       </div>
+      {canManage && importOpen && <section id={importPanelId} aria-label="Import bills" className="mt-3 rounded-lg border-2 border-dashed border-slate-300 bg-slate-50 p-3 text-slate-900"
+        onDragOver={function (e) {
+          if (!e.dataTransfer.types.includes('Files')) { return; }
+          e.preventDefault();
+          e.dataTransfer.dropEffect = busy || reading ? 'none' : 'copy';
+        }}
+        onDrop={function (e) {
+          e.preventDefault();
+          importFiles(e.dataTransfer.files);
+        }}>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0">
+            <label htmlFor={importPanelId + '-files'} className="block text-sm font-semibold">Drop bill files here or choose files</label>
+            <p id={importPanelId + '-limits'} className="mt-1 text-xs text-slate-600">Up to 20 PDFs or images (JPG, PNG, WebP, GIF), 10 MB each.</p>
+            <input id={importPanelId + '-files'} type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"
+              aria-describedby={importPanelId + '-limits'} disabled={busy || reading} onChange={onPickFiles}
+              className="mt-2 block max-w-full text-xs file:mr-2 file:rounded-md file:border-0 file:bg-blue-700 file:px-3 file:py-1.5 file:font-semibold file:text-white" />
+          </div>
+          <button type="button" className={tableStyles.control} onClick={function () { setImportOpen(false); importButtonRef.current?.focus(); }}>Close import</button>
+        </div>
+      </section>}
       <dl className={tableStyles.balances}>
         <div><dt>Open balance</dt><dd>${fmt(totals.open)} <span>{totals.open_count} open</span></dd></div>
         <div><dt>Overdue</dt><dd data-overdue={totals.overdue > 0}>${fmt(totals.overdue)}</dd></div>
@@ -762,45 +832,38 @@ export default function BillsTab(props) {
           </button>;
         })}
       </div>
-      <details className={tableStyles.tools}>
-        <summary className={tableStyles.control}>Bill tools{panel && <span className={tableStyles.activeTool} aria-label="Tool open" />}</summary>
-        <div className={tableStyles.toolBody}>
-          <div className={tableStyles.toolGrid}>
-            {[
-              ['reports', 'Reports', true],
-              ['payments', 'Payments', canView],
-              ['repeating', 'Repeating bills', true],
-              ['nextrade', 'NexTrade bills', true],
-              ['vcredits', 'Vendor credits', canView],
-              ['statement', 'Check a vendor statement', canView],
-              ['duplicates', 'Duplicates to resolve', canView],
-              ['weightcheck', 'Warehouse check', canWeightCheck],
-              ['rules', 'Price rules', true],
-              ['catrules', 'Category rules', canView],
-            ].filter(function (tool) { return tool[2]; }).map(function ([key, label]) {
-              return <button type="button" key={key} className={tableStyles.control} aria-pressed={panel === key}
-                data-testid={key === 'payments' ? 'payments-tab' : undefined} onClick={function (event) {
-                  const tools = event.currentTarget.closest('details');
-                  setPanel(panel === key ? null : key);
-                  tools.open = false;
-                  tools.querySelector('summary').focus();
-                }}>{label}</button>;
-            })}
-          </div>
-          {canManage && <div className={tableStyles.mailbox} role="group" aria-label="Bills mailbox">
-              <select value={scanDays} onChange={function (e) { setScanDays(e.target.value); }} title="How far back the mailbox scan looks" className={tableStyles.control + ' nt-light'} aria-label="Mailbox scan period">
-                <option value="14">last 2 weeks</option><option value="30">last month</option><option value="60">last 2 months</option><option value="90">last 3 months</option><option value="120">last 4 months</option>
-              </select>
-            <button type="button" onClick={scanMailbox} disabled={reading || busy} title="Check the bills mailbox NOW (it also runs every hour by itself): searches for your keywords, reads attached bills, enters them as pending validation with the duplicate radar."
-                className={tableStyles.control}>Scan mailbox now</button>
-            <button type="button" onClick={diagnoseMailbox} disabled={reading || busy} title="Investigate the email setup layer by layer: settings present → sign-in → inbox → keyword matches → what the scanner actually sees. Names the exact problem when something is off."
-                className={tableStyles.control}>Test connection</button>
-          </div>}
-        </div>
-      </details>
+    </div>
+    <div className={tableStyles.tools} role="group" aria-label="Bill tools">
+      {[
+        ['reports', 'Reports', true],
+        ['payments', 'Payments', canView],
+        ['repeating', 'Repeating bills', true],
+        ['nextrade', 'NexTrade bills', true],
+        ['vcredits', 'Vendor credits', canView],
+        ['statement', 'Check a vendor statement', canView],
+        ['duplicates', 'Duplicates to resolve', canView],
+        ['weightcheck', 'Warehouse check', canWeightCheck],
+        ['rules', 'Price rules', true],
+        ['catrules', 'Category rules', canView],
+      ].filter(function (tool) { return tool[2]; }).map(function ([key, label]) {
+        return <button type="button" key={key} className={tableStyles.control} aria-pressed={panel === key}
+          data-testid={key === 'payments' ? 'payments-tab' : undefined} onClick={function () {
+            setPanel(panel === key ? null : key);
+          }}>{label}</button>;
+      })}
+      {canManage && <div className={tableStyles.mailbox} role="group" aria-label="Bills mailbox">
+        <select value={scanDays} onChange={function (e) { setScanDays(e.target.value); }} title="How far back the mailbox scan looks" className={tableStyles.control + ' nt-light'} aria-label="Mailbox scan period">
+          <option value="14">last 2 weeks</option><option value="30">last month</option><option value="60">last 2 months</option><option value="90">last 3 months</option><option value="120">last 4 months</option>
+        </select>
+        <button type="button" onClick={scanMailbox} disabled={reading || busy} title="Check the bills mailbox for invoices and import new ones for validation."
+          className={tableStyles.control}>Scan mailbox now</button>
+        <button type="button" onClick={diagnoseMailbox} disabled={reading || busy} title="Check mailbox sign-in and search settings."
+          className={tableStyles.control}>Test mailbox connection</button>
+      </div>}
     </div>
     <div className={tableStyles.searchBar}>
-      <input type="search" value={billQ} onChange={function (e) { setBillQ(e.target.value); }} placeholder="Search vendor, bill #, release or amount" aria-label="Search bills" className={'nt-light ' + tableStyles.control + ' ' + tableStyles.search} />
+      <input type="search" value={billQ} onChange={function (e) { setBillQ(e.target.value); }} placeholder="Search vendor, bill #, release, reference or amount" aria-label="Search bills" className={'nt-light ' + tableStyles.control + ' ' + tableStyles.search} />
+      {billQ && <button type="button" className={tableStyles.textButton} onClick={function () { setBillQ(''); }}>Clear search</button>}
       <select className={tableStyles.control + ' nt-light'} value={listView} aria-label="Group bills by" onChange={function (event) {
         var view = event.target.value;
         setListView(view);
@@ -812,7 +875,7 @@ export default function BillsTab(props) {
         <button type="button" className={tableStyles.textButton} onClick={function () { var next = {}; vendorGroups.forEach(function (group) { next[group.key] = true; }); setOpenVendors(next); }}>Expand vendors</button>
         <button type="button" className={tableStyles.textButton} onClick={function () { setOpenVendors({}); }}>Collapse vendors</button>
       </span>}
-      <span className={tableStyles.resultCount}>{shown.length} {shown.length === 1 ? 'bill' : 'bills'}{searching ? ' of ' + beforeSearch : ''}</span>
+      <span className={tableStyles.resultCount} role="status">{data ? shown.length + (shown.length === 1 ? ' bill' : ' bills') + (searching ? ' of ' + beforeSearch : '') : loadErr ? 'Bills unavailable' : 'Loading bills…'}</span>
     </div>
     <div className={tableStyles.filterBar} role="group" aria-label="Filters and sort">
       <select className={tableStyles.control + ' nt-light'} value={typeF} onChange={function (e) { setTypeF(e.target.value); }} aria-label="Bill type">
@@ -956,6 +1019,7 @@ export default function BillsTab(props) {
         <input className={inp} style={{ width: 140, borderColor: editing.shipment_direction === 'inbound' && !editing.other_reference ? '#f87171' : undefined }} placeholder={'Reference (BOL / PO…)' + (editing.shipment_direction === 'inbound' ? ' *' : '')} title="Any other reference on the bill besides the bill # and release # — needed for INBOUND bills (v55.83-RL)" value={editing.other_reference || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { other_reference: e.target.value })); }} />
         <input className={inp} type="number" step="0.01" style={{ width: 120 }} placeholder="Amount *" value={editing.total_amount || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { total_amount: e.target.value })); }} />
         <label className="text-[10px] font-bold text-slate-600">Bill date<input className={inp + ' ml-1'} type="date" value={editing.bill_date || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { bill_date: e.target.value })); }} /></label>
+        <label className="text-[10px] font-bold text-slate-600">Date of service<input className={inp + ' ml-1'} type="date" value={editing.service_date ?? billServiceDate(editing) ?? ''} onChange={function (e) { setEditing({ ...editing, service_date: e.target.value }); }} /></label>
         <label className="text-[10px] font-bold text-slate-600">Due<input className={inp + ' ml-1'} type="date" value={editing.due_date || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { due_date: e.target.value })); }} /></label>
         {cats ? <span className="inline-flex items-center gap-1">
           <select className={inp} style={{ width: 170 }} value={editing.category || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { category: e.target.value, category_rule_id: null })); }}>
@@ -985,31 +1049,51 @@ export default function BillsTab(props) {
     </div>}
 
 
-    <div className={tableStyles.listBar}>
-      <span role="status">{data ? shown.length + (shown.length === 1 ? ' bill' : ' bills') + (searching ? ' found of ' + beforeSearch : '') : loadErr ? 'Bills unavailable' : 'Loading bills…'}</span>
-      {listView === 'grouped' && !searching && vendorGroups.length > 1 && <div className={tableStyles.actions}>
-        <button type="button" onClick={function () { var o = {}; vendorGroups.forEach(function (g) { o[g.key] = true; }); setOpenVendors(o); }} className={tableStyles.textButton}>Expand vendors</button>
-        <button type="button" onClick={function () { setOpenVendors({}); }} className={tableStyles.textButton}>Collapse vendors</button>
-      </div>}
-    </div>
     <BillsTableViewport>
       <table className={tableStyles.table + ' w-full text-xs text-left'}>
         <thead><tr>
           {th('Vendor', 'vendor')}{th('Bill #', 'bill_number')}
           {th('Bill date', 'bill_date')}{th('Due', 'due')}
+          <th scope="col">Release #</th><th scope="col">Reference #</th><th scope="col">Bonded</th>
           {th('Amount', 'amount', true)}<th className="py-2 pr-2 font-semibold text-right">Paid</th>
           {th('Open', 'open', true)}<th className="py-2 pr-2 font-semibold">Category</th>
           {th('Status', 'payment')}{th('Validation', 'validation')}<th className="py-2 font-semibold"><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>
           {renderBillList(function (b) {
+            const direction = billShipmentDirection(b);
+            const release = direction === 'outbound' ? (b.shipment_release || b.release_number) : null;
+            const reference = direction === 'inbound' ? (b.shipment_reference || b.other_reference) : null;
+            const suggestion = releaseSuggestion?.billId === b.id && releaseSuggestion.path === b.attachment_path ? releaseSuggestion : null;
             var late = b.record_status === 'active' && b.open > 0.005 && b.due_date && b.due_date < TODAY;
             var dupOn = b.record_status === 'active' && !!b.dup_flag; var dupStrong = dupOn && b.dup_flag.level === 'strong'; // v55.83-SV
+            const dupUnlikely = dupOn && b.dup_flag.level === 'unlikely';
+            const dupBackground = dupUnlikely ? '#fef9c3' : (dupStrong ? '#e9d5ff' : '#f3e8ff');
+            const dupColor = dupUnlikely ? '#713f12' : '#3b0764';
+            const dupBorder = dupUnlikely ? '#a16207' : '#7e22ce';
+            const dupLabel = dupUnlikely ? 'UNLIKELY DUPLICATE' : (dupStrong ? 'LIKELY DUPLICATE' : 'POSSIBLE DUPLICATE');
+            const warehouseEvidence = shipmentEvidenceText(b);
+            const serviceDate = billServiceDate(b);
             return <React.Fragment key={b.id}>
-              <tr id={'bill-row-' + b.id} style={dupOn ? { background: dupStrong ? '#e9d5ff' : '#f3e8ff', color: '#3b0764', borderBottom: '1px solid #c084fc', boxShadow: 'inset 4px 0 0 #7e22ce' } : late ? { background: '#ffedd5', color: '#431407', borderBottom: '1px solid #e2e8f0' } : { background: '#ffffff', color: '#0f172a', borderBottom: '1px solid #e2e8f0' }}>
-                <td className="py-1.5 pr-2 font-semibold">{b.vendor_name}{Array.isArray(b.payroll_reasons) && b.payroll_reasons.length > 0 && <div className="text-[9px] font-bold" style={{ color: '#7f1d1d' }}>{'🔒 Payroll: ' + b.payroll_reasons.join(' · ')}</div>}{dupOn && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title={b.dup_flag.reasons.join('\n')} style={{ background: '#6b21a8', color: '#ffffff' }}>{dupStrong ? '⚠ LIKELY DUPLICATE' : '⚠ POSSIBLE DUPLICATE'}</span>}{b.paid_via && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title="Another company pays this — it stays out of what-we-owe and cash forecasts; link it to the payment you send that company (All Transactions → 🔗 → 🏢)" style={{ background: '#fce7f3', color: '#9d174d' }}>🏢 via {b.paid_via}</span>}{b.release_number && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title="Release this bill belongs to" style={{ background: '#e0e7ff', color: '#312e81' }}>REL {b.release_number}</span>}{b.shipment_direction && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title={SRC_WORDS[b.direction_source] || ''} style={{ background: '#f1f5f9', color: '#334155' }}>{b.shipment_direction === 'inbound' ? '⬅ IN' : 'OUT ➡'}</span>}{b.bill_type ? <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title={SRC_WORDS[b.bill_type_source] || ''} style={{ background: '#fef3c7', color: '#7c2d12' }}>{BILL_TYPE_LABEL[b.bill_type]}</span> : (b.validation_status !== 'validated' && b.record_status === 'active' ? <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title="Type not known yet — picked at validation" style={{ background: '#fee2e2', color: '#7f1d1d' }}>type?</span> : null)}{b.other_reference && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title="Other reference" style={{ background: '#ecfeff', color: '#155e75' }}>REF {b.other_reference}</span>}</td>
+              <tr id={'bill-row-' + b.id} style={dupOn ? { background: dupBackground, color: dupColor, borderBottom: '1px solid ' + dupBorder, boxShadow: 'inset 4px 0 0 ' + dupBorder } : late ? { background: '#ffedd5', color: '#431407', borderBottom: '1px solid #e2e8f0' } : { background: '#ffffff', color: '#0f172a', borderBottom: '1px solid #e2e8f0' }}>
+                <td className="py-1.5 pr-2 font-semibold">{b.vendor_name}{Array.isArray(b.payroll_reasons) && b.payroll_reasons.length > 0 && <div className="text-[9px] font-bold" style={{ color: '#7f1d1d' }}>{'🔒 Payroll: ' + b.payroll_reasons.join(' · ')}</div>}{dupOn && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title={b.dup_flag.reasons.join('\n')} style={{ background: dupBorder, color: '#ffffff' }}>{'⚠ ' + dupLabel}</span>}{b.paid_via && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title="Another company pays this — it stays out of what-we-owe and cash forecasts; link it to the payment you send that company (All Transactions → 🔗 → 🏢)" style={{ background: '#fce7f3', color: '#9d174d' }}>🏢 via {b.paid_via}</span>}{direction && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title={SRC_WORDS[b.direction_source] || ''} style={{ background: '#f1f5f9', color: '#334155' }}>{direction === 'inbound' ? 'Inbound' : (direction === 'outbound' ? 'Outbound' : 'Operational')}</span>}{b.bill_type ? <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title={SRC_WORDS[b.bill_type_source] || ''} style={{ background: '#fef3c7', color: '#7c2d12' }}>{BILL_TYPE_LABEL[b.bill_type]}</span> : (b.validation_status !== 'validated' && b.record_status === 'active' ? <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title="Type not known yet — picked at validation" style={{ background: '#fee2e2', color: '#7f1d1d' }}>type?</span> : null)}{direction !== 'inbound' && b.other_reference && <span className="ml-1 px-1 py-0.5 rounded text-[8px] font-extrabold" title="Other reference" style={{ background: '#ecfeff', color: '#155e75' }}>REF {b.other_reference}</span>}</td>
                 <td className="py-1.5 pr-2">{b.bill_number || '—'}</td>
                 <td className="py-1.5 pr-2">{b.bill_date}</td>
                 <td className="py-1.5 pr-2">{b.due_date || '—'}{late ? ' ⚠' : ''}</td>
+                <td className={tableStyles.shipmentCell}>{release ? (b.attachment_path ?
+                  <button type="button" className={tableStyles.invoiceLink} onClick={function () { openDoc(b.attachment_path); }}
+                    title={(b.shipment_release_source || 'Bill') + ' · Open this invoice'} aria-label={'Open invoice for release ' + release}>{release}</button> :
+                  <span title="No invoice attached">{release}</span>) :
+                  direction === 'outbound' && canManage && b.record_status === 'active' && b.attachment_path ?
+                    <button type="button" className={tableStyles.textButton} disabled={!!checkingRelease || busy || reading || !!editing}
+                      title={suggestion ? suggestion.source + ' · ' + suggestion.number : undefined} onClick={function () {
+                        if (!suggestion) { checkAttachedRelease(b); return; }
+                        closePanels();
+                        setExpanded(b.id);
+                        setEditing({ ...b, release_number: suggestion.number });
+                      }}>{suggestion ? 'Review release' : checkingRelease === b.id ? 'Checking…' : 'Check invoice'}</button> : '—'}</td>
+                <td className={tableStyles.shipmentCell}>{reference || '—'}</td>
+                <td className={tableStyles.shipmentCell} title={typeof b.shipment_bonded === 'boolean' ? 'Confirmed by the NT Warehouse receipt' : undefined}>{direction !== 'inbound' ? '—' :
+                  b.shipment_bonded === true ? 'Yes' : b.shipment_bonded === false ? 'No' : 'Unconfirmed'}</td>
                 <td className="py-1.5 pr-2 text-right">${fmt(b.total_amount)}</td>
                 <td className="py-1.5 pr-2 text-right">${fmt(b.paid)}</td>
                 <td className={tableStyles.openAmount}>${fmt(b.open)}</td>
@@ -1021,7 +1105,7 @@ export default function BillsTab(props) {
 </div> : null}{b.category && b.category_source === 'rule' ? <span title="Set by a bill category rule (Bills → 🏷 Category rules). Change it on the bill and it becomes yours." className="ml-1 px-1 rounded text-[9px] font-extrabold" style={{ background: '#e0e7ff', color: '#312e81' }}>rule</span> : null}{!b.category && b.category_source === 'rule_conflict' ? <span title="Bill category rules disagree for this bill (or the rule would count it twice) — pick the category by hand" className="ml-1 px-1 rounded text-[9px] font-extrabold" style={{ background: '#fef2f2', color: '#991b1b' }}>rules disagree</span> : null}</td>
                 <td className="py-1.5 pr-2">{b.wire_state && b.status === 'OPEN' && b.wire_state.state !== 'on_wire' ? null : chip(b.status)}{wireChip(b)}{paidByChips(b)}</td>
                 <td className="py-1.5 pr-2">{b.record_status === 'active' ? valChip(b) : '—'}{b.price_check_status === 'flagged' ? <div title={((b.price_check && b.price_check.flags) || []).map(function (f) { return f.text; }).join('\n')} className="mt-0.5 text-[9px] font-extrabold" style={{ color: b.price_resolved_note ? '#065f46' : '#b91c1c' }}>{b.price_resolved_note ? '✓ price issue resolved' : '⚠ price check'}</div> : b.price_check_status === 'ok' ? <div className="mt-0.5 text-[9px] font-extrabold" style={{ color: '#065f46' }}>✅ prices OK</div> : null}</td>
-                <td className="py-1.5 whitespace-nowrap">
+                <td className={tableStyles.rowActions}>
                   <button onClick={function () { setExpanded(expanded === b.id ? null : b.id); }} title={b.attachment_path ? 'Show the actual bill next to what the Hub read from it' : 'Show the bill details — no file is attached yet'} className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={b.attachment_path ? { background: '#1e293b', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155' }}>{expanded === b.id ? 'Hide' : (b.attachment_path ? '📄 View bill' : 'View · no file')}</button>
                   {canManage && b.bank_payment_eligible && b.record_status === 'active' && b.open > 0.005 && <button onClick={function () { closePanels(); var pp = { bill: b, picks: [b], amounts: {}, line: null, lines: null }; setPaying(pp); findLines(pp, '', ''); }} title="Pay from a bank line — pick the money-out bank transaction, then the bills it paid" className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={{ background: '#047857', color: '#ffffff' }}>Pay</button>}
                   {b.nextrade_bill === true && payableIds([b]).length > 0 && <button onClick={function () { payNtGroup([b], (b.vendor_name || '') + ' ' + (b.bill_number || '')); }} title="Opens Wires → ＋ New wire to NextTrade Industries with this bill ticked. Nothing is paid by opening it." className="px-2 py-0.5 rounded text-[10px] font-extrabold mr-1" style={{ background: '#1d4ed8', color: '#ffffff' }}>Pay ▸ NextTrade</button>}
@@ -1034,7 +1118,7 @@ export default function BillsTab(props) {
                     var span0 = (b.bill_date && b.due_date) ? Math.round((Date.parse(b.due_date) - Date.parse(b.bill_date)) / 86400000) : null;
                     setEditing({ vendor_name: b.vendor_name, bill_number: '', bill_date: TODAY,
                       due_date: (span0 != null && span0 >= 0) ? new Date(Date.parse(TODAY) + span0 * 86400000).toISOString().substring(0, 10) : '',
-                      total_amount: b.total_amount, category: b.category || '', notes: b.notes || '', paid_via: b.paid_via || null, currency: b.currency || 'USD', release_number: b.release_number || '', other_reference: b.other_reference || '', shipment_direction: b.shipment_direction || null, bill_type: b.bill_type || '', bill_type_source: b.bill_type_source || null }); // v55.83-RJ/RL/RP — the release shows when editing (it used to open blank)
+                      total_amount: b.total_amount, category: b.category || '', notes: notesWithServiceDate(b.notes, null), paid_via: b.paid_via || null, currency: b.currency || 'USD', release_number: b.release_number || '', other_reference: b.other_reference || '', shipment_direction: b.shipment_direction || null, bill_type: b.bill_type || '', bill_type_source: b.bill_type_source || null }); // v55.83-RJ/RL/RP — the release shows when editing (it used to open blank)
                     toast.success('Copy opened as a NEW bill — give it its own bill number, change anything, then Save.');
                     setTimeout(function () { try { var ed2 = document.getElementById('nt-bill-editor'); if (ed2) { ed2.scrollIntoView({ behavior: 'smooth', block: 'start' }); } } catch (eS2) {} }, 60);
                   }} title="Duplicate — opens a NEW bill prefilled from this one; edit anything before saving" className="px-2 py-0.5 rounded text-[10px] font-bold mr-1" style={{ background: '#ccfbf1', color: '#115e59' }}>⧉ Duplicate</button>}
@@ -1046,16 +1130,24 @@ export default function BillsTab(props) {
               </tr>
               {/* v55.83-RV (Max 22:47: "the validation section should go BELOW the actual bill ... so we are not scrolling all the way up")
                   — validate / pay / dispute / edit / void open right under the bill they are for */}
-              {dupOn && <tr><td colSpan={11} className="px-3 py-1.5" style={{ background: dupStrong ? '#e9d5ff' : '#f3e8ff', color: '#3b0764', borderBottom: '2px solid #7e22ce', boxShadow: 'inset 4px 0 0 #7e22ce' }}>
-                <div className="text-[11px] font-extrabold">{dupStrong ? '⚠ LIKELY DUPLICATE — do not pay until a person has checked' : '⚠ POSSIBLE DUPLICATE — check before paying'}</div>
+              {dupOn && <tr><td colSpan={BILL_COLUMN_COUNT} className="px-3 py-1.5" style={{ background: dupBackground, color: dupColor, borderBottom: '2px solid ' + dupBorder, boxShadow: 'inset 4px 0 0 ' + dupBorder }}>
+                <div className="text-[11px] font-extrabold">{'⚠ ' + dupLabel + ' — check before paying'}</div>
+                {(warehouseEvidence || serviceDate) && <div className="text-[11px] font-semibold">{['Date of service ' + (serviceDate || 'unrecorded'), warehouseEvidence].filter(Boolean).join(' · ')}</div>}
                 {b.dup_flag.reasons.map(function (r, i) { return <div key={i} className="text-[11px]">{'• ' + r}</div>; })}
                 {canManage && (dupAsk && dupAsk.id === b.id ? <div className="mt-1 flex items-center gap-1 flex-wrap">
-                  <input value={dupAsk.reason} onChange={function (e) { setDupAsk({ id: b.id, reason: e.target.value }); }} placeholder="Why are these different bills? (required — it is kept on record)" className="nt-light px-2 py-1 rounded-lg text-[11px]" style={{ minWidth: 320, flex: 1, background: '#ffffff', color: '#0f172a', border: '1px solid #7e22ce' }} />
-                  <button onClick={function () { dismissDup(b); }} disabled={busy} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#6b21a8', color: '#ffffff' }}>Record: not a duplicate</button>
+                  {b.dup_flag.others.length > 1 && <select aria-label="Bill to compare" value={dupAsk.otherId} onChange={e => setDupAsk({ ...dupAsk, otherId: e.target.value })} className={inp}>
+                    <option value="">Choose the other bill</option>
+                    {b.dup_flag.others.map(id => {
+                      const other = bills.find(bill => bill.id === id);
+                      return <option key={id} value={id}>{other ? [other.vendor_name, other.bill_number, other.bill_date, other.other_reference].filter(Boolean).join(' · ') : id}</option>;
+                    })}
+                  </select>}
+                  <input value={dupAsk.reason} onChange={e => setDupAsk({ ...dupAsk, reason: e.target.value })} placeholder="Why are these different bills? (required — it is kept on record)" className="nt-light px-2 py-1 rounded-lg text-[11px]" style={{ minWidth: 320, flex: 1, background: '#ffffff', color: '#0f172a', border: '1px solid ' + dupBorder }} />
+                  <button onClick={function () { dismissDup(b); }} disabled={busy || !dupAsk.otherId} className="px-3 py-1 rounded-lg text-[11px] font-extrabold disabled:opacity-50" style={{ background: dupBorder, color: '#ffffff' }}>Record: not a duplicate</button>
                   <button onClick={function () { setDupAsk(null); }} className="px-3 py-1 rounded-lg text-[11px] font-bold" style={{ background: '#e2e8f0', color: '#334155' }}>Cancel</button>
-                </div> : <button onClick={function () { setDupAsk({ id: b.id, reason: '' }); }} className="mt-1 px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#ffffff', color: '#6b21a8', border: '1px solid #7e22ce' }}>These are different bills…</button>)}
+                </div> : <button onClick={function () { setDupAsk({ id: b.id, otherId: b.dup_flag.others.length === 1 ? b.dup_flag.others[0] : '', reason: '' }); }} className="mt-1 px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#ffffff', color: dupColor, border: '1px solid ' + dupBorder }}>These are different bills…</button>)}
               </td></tr>}
-              {validating && validating.bill.id === b.id && <tr><td colSpan={11} className="py-2 px-1" style={{ background: '#ffffff' }}>
+              {validating && validating.bill.id === b.id && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-2 px-1" style={{ background: '#ffffff' }}>
 <div className="rounded-xl p-3 mb-3" style={{ background: '#fffbeb', border: '1px solid #f59e0b' }}>
       <div className="flex items-start justify-between gap-2"><div className="text-xs font-extrabold mb-1" style={{ color: '#78350f' }}>Validate: {validating.bill.vendor_name} {validating.bill.bill_number ? '· ' + validating.bill.bill_number : ''} — ${fmt(validating.bill.total_amount)}</div><button onClick={closeV} title="Close this panel — what you entered is kept" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff' }}>✕ Close</button></div>
       <BillDocToggle bill={validating.bill} api={api} toast={toast} canManage={canManage} onChanged={load} />
@@ -1121,7 +1213,7 @@ export default function BillsTab(props) {
       {validating.err && <div className="mt-2 rounded px-2 py-1.5 text-[12px] font-extrabold" style={{ background: '#fee2e2', border: '1px solid #fca5a5', color: '#7f1d1d' }}>⛔ {validating.err}</div>}
     </div>
               </td></tr>}
-              {paying && paying.bill.id === b.id && <tr><td colSpan={11} className="py-2 px-1" style={{ background: '#ffffff' }}>
+              {paying && paying.bill.id === b.id && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-2 px-1" style={{ background: '#ffffff' }}>
 <div className="rounded-xl p-3 mb-3" style={{ background: '#f0fdf4', border: '1px solid #86efac' }}>
       {(function () {
         var pp = paying; var line = pp.line; var amounts = pp.amounts || {};
@@ -1166,7 +1258,7 @@ export default function BillsTab(props) {
       })()}
     </div>
               </td></tr>}
-              {disputing && disputing.bill.id === b.id && <tr><td colSpan={11} className="py-2 px-1" style={{ background: '#ffffff' }}>
+              {disputing && disputing.bill.id === b.id && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-2 px-1" style={{ background: '#ffffff' }}>
 <div className="rounded-xl p-3 mb-3" style={{ background: '#f5f3ff', border: '1px solid #c4b5fd' }}>
       <div className="text-xs font-extrabold mb-1" style={{ color: '#4c1d95' }}>Dispute: {disputing.bill.vendor_name} {disputing.bill.bill_number ? '· ' + disputing.bill.bill_number : ''}</div>
       <div className="text-[11px] mb-2" style={{ color: '#5b21b6' }}>A dispute without a ticket does not exist. This creates a High ticket with a follow-up date; the bill leaves the payable totals until resolved.</div>
@@ -1184,7 +1276,7 @@ export default function BillsTab(props) {
       </div>
     </div>
               </td></tr>}
-              {editing && editing.id === b.id && <tr><td colSpan={11} className="py-2 px-1" style={{ background: '#ffffff' }}>
+              {editing && editing.id === b.id && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-2 px-1" style={{ background: '#ffffff' }}>
 <div id="nt-bill-editor" className="rounded-xl p-3 mb-3" style={{ background: '#eff6ff', border: '1px solid #bfdbfe' }}>
       <div className="text-xs font-extrabold mb-2" style={{ color: '#1e3a8a' }}>{editing.id ? 'Edit bill' : (editing._imported ? '📷 Imported bill — CHECK every field before saving' : 'New bill')}</div>
       {editing._imported && importNotes.length > 0 && <div className="text-[11px] rounded-lg p-2 mb-2" style={{ background: '#ffedd5', color: '#431407', border: '1px solid #fdba74' }}>{importNotes.join(' ')}</div>}
@@ -1219,6 +1311,7 @@ export default function BillsTab(props) {
         <input className={inp} style={{ width: 140, borderColor: editing.shipment_direction === 'inbound' && !editing.other_reference ? '#f87171' : undefined }} placeholder={'Reference (BOL / PO…)' + (editing.shipment_direction === 'inbound' ? ' *' : '')} title="Any other reference on the bill besides the bill # and release # — needed for INBOUND bills (v55.83-RL)" value={editing.other_reference || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { other_reference: e.target.value })); }} />
         <input className={inp} type="number" step="0.01" style={{ width: 120 }} placeholder="Amount *" value={editing.total_amount || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { total_amount: e.target.value })); }} />
         <label className="text-[10px] font-bold text-slate-600">Bill date<input className={inp + ' ml-1'} type="date" value={editing.bill_date || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { bill_date: e.target.value })); }} /></label>
+        <label className="text-[10px] font-bold text-slate-600">Date of service<input className={inp + ' ml-1'} type="date" value={editing.service_date ?? billServiceDate(editing) ?? ''} onChange={function (e) { setEditing({ ...editing, service_date: e.target.value }); }} /></label>
         <label className="text-[10px] font-bold text-slate-600">Due<input className={inp + ' ml-1'} type="date" value={editing.due_date || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { due_date: e.target.value })); }} /></label>
         {cats ? <span className="inline-flex items-center gap-1">
           <select className={inp} style={{ width: 170 }} value={editing.category || ''} onChange={function (e) { setEditing(Object.assign({}, editing, { category: e.target.value, category_rule_id: null })); }}>
@@ -1247,7 +1340,7 @@ export default function BillsTab(props) {
       </div>
     </div>
               </td></tr>}
-              {history && history.bill.id === b.id && <tr><td colSpan={11} className="py-2 px-1" style={{ background: '#ffffff' }}>
+              {history && history.bill.id === b.id && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-2 px-1" style={{ background: '#ffffff' }}>
                 <div className="rounded-xl p-3" style={{ background: '#f8fafc', border: '1px solid #cbd5e1' }}>
                   <div className="flex items-center gap-2 mb-2"><div className="text-[13px] font-extrabold" style={{ color: '#0f172a' }}>{'🕘 History — ' + b.vendor_name + ' bill ' + (b.bill_number || '—')}</div><div className="flex-1" /><button onClick={function () { setHistory(null); }} className="px-2 py-0.5 rounded text-[11px] font-bold" style={{ background: '#e2e8f0', color: '#334155' }}>✕ Close</button></div>
                   {history.rows === null && <div className="text-[11px]" style={{ color: '#64748b' }}>Loading…</div>}
@@ -1259,7 +1352,7 @@ export default function BillsTab(props) {
                       <div className="text-[10px]" style={{ color: '#64748b' }}>{niceWhen(r0.at)}{dsc.facts.length ? ' · ' + dsc.facts.join(' · ') : ''}</div></li>; })}</ol>}
                 </div>
               </td></tr>}
-              {rowAsk && rowAsk.bill.id === b.id && <tr><td colSpan={11} className="py-2 px-1" style={{ background: '#ffffff' }}>
+              {rowAsk && rowAsk.bill.id === b.id && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-2 px-1" style={{ background: '#ffffff' }}>
                 <div className="rounded-xl p-3" style={{ background: rowAsk.kind === 'resolve' ? '#ecfdf5' : '#fee2e2', border: '2px solid ' + (rowAsk.kind === 'resolve' ? '#10b981' : '#dc2626') }}>
                   <div className="text-[13px] font-extrabold mb-1" style={{ color: rowAsk.kind === 'resolve' ? '#065f46' : '#7f1d1d' }}>{rowAsk.kind === 'delete' ? '🗑 Delete ' + rowAsk.bill.vendor_name + ' · ' + (rowAsk.bill.bill_number || '—') + ' ($' + fmt(rowAsk.bill.total_amount) + ')? It disappears from the Hub — lists, reports, wires, duplicate checks. Use this for a bill that should never have been here (e.g. imported twice). For a real bill that was cancelled, use Void instead (it stays visible as VOID). Its history stays on the audit trail.' : rowAsk.kind === 'reopen' ? '↩ Reopen the validation of this bill? It goes back to PENDING (audited) — fix it, then validate it again before it can be wired.' : rowAsk.kind === 'void_bill' ? '🗑 Void this bill? It stays on record as VOID (audited) and leaves what we owe.' : rowAsk.kind === 'void_payment' ? '🗑 Void this payment of $' + fmt(rowAsk.payment.amount) + ' (' + rowAsk.payment.paid_date + ')? The bill becomes open again by that amount.' : rowAsk.kind === 'undo_pay' ? '↩ Undo a payment on ' + rowAsk.bill.vendor_name + ' bill ' + (rowAsk.bill.bill_number || '—') + '. Pick the payment, write why. It stays on record as UNDONE (nothing is deleted), the bill opens again by that amount, and its bank line is free again for that amount.' : '✓ Resolve the dispute — how was it resolved? (goes on the audit trail)'}</div>
                   {rowAsk.kind === 'undo_pay' && <div className="grid gap-1 mb-2">{paysOf(rowAsk.bill.id).filter(function (p0) { return !p0.voided; }).map(function (p0) { var on = rowAsk.payment && rowAsk.payment.id === p0.id;
@@ -1284,7 +1377,7 @@ export default function BillsTab(props) {
                   {rowAsk.err && <div className="mt-2 rounded-lg px-3 py-2 text-[12px] font-extrabold" style={{ background: '#ffffff', color: '#b91c1c', border: '1px solid #fca5a5' }}>{'⛔ ' + rowAsk.err}</div>}
                 </div>
               </td></tr>}
-              {expanded === b.id && <tr><td colSpan={11} className="py-1.5 pl-4" style={{ background: '#f8fafc', color: '#334155' }}>
+              {expanded === b.id && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-1.5 pl-4" style={{ background: '#f8fafc', color: '#334155' }}>
                 {/* v55.83-SN — the actual bill beside what the Hub read (stacked on a phone, the bill first) */}
                 <div className="flex justify-end pr-2 mb-1"><button onClick={function () { setExpanded(null); }} title="Close the bill details" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff' }}>✕ Close</button></div>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pr-2">
@@ -1305,7 +1398,7 @@ export default function BillsTab(props) {
               </td></tr>}
             </React.Fragment>;
           })}
-          {shown.length === 0 && <tr><td colSpan={11} className="py-4 text-center text-slate-500 text-[11px]">{busy ? 'Loading…' : (searching ? 'No bill matches “' + billQ + '”. Clear the search, or look under another tab (Open / Paid / All).' : 'No bills here yet.')}</td></tr>}
+          {shown.length === 0 && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-4 text-center text-slate-500 text-[11px]">{busy ? 'Loading…' : (searching ? 'No bill matches “' + billQ + '”. Clear the search, or look under another tab (Open / Paid / All).' : 'No bills here yet.')}</td></tr>}
         </tbody>
       </table>
     </BillsTableViewport>

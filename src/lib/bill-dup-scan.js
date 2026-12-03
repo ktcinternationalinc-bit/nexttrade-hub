@@ -12,7 +12,10 @@
 //
 // Levels:  'strong'   — almost certainly the same bill, or it breaks the one-trucking-bill-per-release rule
 //          'possible' — similar enough that a person must look
+//          'unlikely' — still merits review because the evidence suggests separate shipments
 // Nothing here deletes, hides or blocks a bill. It only flags. A person decides.
+
+import { billContainers, billServiceDate, shipmentEvidenceText } from './bill-shipment-evidence';
 
 function r2s(x) { return Math.round((Number(x) || 0) * 100) / 100; }
 
@@ -82,8 +85,16 @@ function label(b) { return String(b.vendor_name || '?') + ' ' + String(b.bill_nu
 
 // Everything the comparison needs, worked out ONCE per bill (the scan compares each bill with many others).
 export function prepBill(b) {
+  var evidence = b.shipment_evidence;
+  var order = evidence && evidence.state === 'matched' ? evidence.order : null;
+  var containers = billContainers(b);
+  var writtenRelease = normNum(b.release_number);
+  var release = normNum((containers.includes(writtenRelease) ? '' : writtenRelease) || (order && order.release) ||
+    (b.shipment_release_source === 'Bill reference' && b.shipment_release));
   return { b: b, v: normVendor(b.vendor_name), n: normNum(b.bill_number), amt: r2s(b.total_amount), day: dayNo(b.bill_date),
-    rel: normNum(b.release_number), ref: normNum(b.other_reference), type: String(b.bill_type || '').toLowerCase() };
+    rel: containers.includes(release) ? '' : release, ref: normNum(b.other_reference || b.warehouse_reference),
+    type: String(b.bill_type || '').toLowerCase(), containers: containers.length ? containers : (order?.containers || []),
+    serviceDate: billServiceDate(b), order: order };
 }
 
 // Compare two prepared bills. reasons describe Q as seen from P.
@@ -95,13 +106,21 @@ function verdictPrepared(P, Q) {
   var sameAmt = P.amt > 0 && Math.abs(P.amt - Q.amt) <= 0.01;
   var days = (P.day === null || Q.day === null) ? null : Math.abs(P.day - Q.day);
   var sameRel = !!P.rel && P.rel === Q.rel;
+  var sameType = !!P.type && P.type === Q.type;
+  var sameContainer = P.containers.length && Q.containers.length && P.containers.some(function (container) { return Q.containers.includes(container); });
+  var differentContainers = P.containers.length > 0 && Q.containers.length > 0 && !sameContainer;
+  var sameService = !!P.serviceDate && P.serviceDate === Q.serviceDate;
+  var differentService = !!P.serviceDate && !!Q.serviceDate && !sameService;
+  var differentOrders = !!P.order && !!Q.order && normNum(P.order.release) !== normNum(Q.order.release);
+  var differentShippingDates = !!P.order?.shipped_date && !!Q.order?.shipped_date && P.order.shipped_date !== Q.order.shipped_date;
   // the same code typed as a release # on one bill and as a reference on the other still counts
   var sharedCode = sameRel || (!!P.ref && P.ref === Q.ref) || (!!P.rel && P.rel === Q.ref) || (!!P.ref && P.ref === Q.rel);
 
   // RULE 1 (Max): one trucking bill per release number — any vendor, any amount, any date.
-  if (P.type === 'trucking' && Q.type === 'trucking' && sameRel) {
+  var sameTruckingRelease = P.type === 'trucking' && Q.type === 'trucking' && sameRel;
+  if (sameTruckingRelease) {
     strong = true;
-    reasons.push('SECOND TRUCKING BILL for release ' + String(a.release_number || '').toUpperCase() + ' — only ONE trucking bill is allowed per release. The other one: ' + label(b));
+    reasons.push('SECOND TRUCKING BILL for release ' + String(a.shipment_release || a.release_number || P.order?.release || '').toUpperCase() + ' — only ONE trucking bill is allowed per release. The other one: ' + label(b));
   }
   // RULE 2: same vendor + same bill number.
   if (sameVendor && sameNum) {
@@ -118,16 +137,18 @@ function verdictPrepared(P, Q) {
   }
   // (A bill # that is one character off is NOT a rule by itself: FF-300 / FF-301 at a standard rate is the vendor's next
   //  invoice. A real typing slip shares the bill date and is caught by rule 5.)
-  // RULE 5: same vendor + same amount + the SAME bill date, different number → POSSIBLE (a person looks).
-  // Max, Nov 15: the same vendor billing the same amount a few days apart "can happen and likely to happen" (a trucker's
-  // standard rate), so dates that are merely close are NOT flagged. Two bills that each carry their own, different
-  // release # are two jobs, not a duplicate — not flagged even on the same date.
+  // Same vendor and rate on precisely the same bill or service date deserves review.
+  // Different releases without container evidence continue to count as separate jobs.
   var twoJobs = !!P.rel && !!Q.rel && P.rel !== Q.rel;
-  if (sameVendor && sameAmt && days === 0 && !sameNum && !twoJobs && !reasons.length) {
-    reasons.push('Same vendor, same amount, same bill date: ' + label(b));
+  if (sameVendor && sameAmt && (days === 0 || sameService) && !sameNum && (!twoJobs || differentContainers) && !reasons.length) {
+    reasons.push('Same vendor, same amount, same ' + (sameService ? 'date of service' : 'bill date') + ': ' + label(b));
+  }
+  if (sameContainer && (sameType || (sameAmt && (!P.type || !Q.type)))) {
+    strong = true;
+    reasons.push('Same container ' + P.containers.filter(function (container) { return Q.containers.includes(container); }).join(', ') + ': ' + label(b));
   }
   // RULE 6: same release # / reference + same amount, any vendor.
-  if (sharedCode && sameAmt && !(sameVendor && sameNum)) {
+  if (sharedCode && !sameContainer && sameAmt && !(sameVendor && sameNum)) {
     reasons.push('Same release # / reference and same amount: ' + label(b));
   }
   // RULE 7: same vendor, same type of bill, same release # (two shipping bills for one release, two brokerage bills…).
@@ -135,7 +156,13 @@ function verdictPrepared(P, Q) {
     reasons.push('Same vendor and same type of bill (' + P.type + ') for release ' + String(a.release_number || '').toUpperCase() + ': ' + label(b));
   }
   if (!reasons.length) { return { level: null, reasons: [] }; }
-  return { level: strong ? 'strong' : 'possible', reasons: reasons };
+  if (differentContainers) reasons.push('Different containers: ' + P.containers.join(', ') + ' vs ' + Q.containers.join(', ') + '.');
+  if (twoJobs) reasons.push('Different releases: ' + P.rel + ' vs ' + Q.rel + '.');
+  if (P.serviceDate || Q.serviceDate) reasons.push('Date of service: ' + (P.serviceDate || 'unrecorded') + ' vs ' + (Q.serviceDate || 'unrecorded') + '.');
+  var warehouse = shipmentEvidenceText(b);
+  if (warehouse) reasons.push((b.bill_number || 'Other bill') + ' · ' + warehouse);
+  var distinctShipment = differentContainers || (!sameTruckingRelease && (differentService || differentOrders || differentShippingDates || (sameContainer && twoJobs)));
+  return { level: distinctShipment && !(sameVendor && sameNum) ? 'unlikely' : (strong ? 'strong' : 'possible'), reasons: reasons };
 }
 
 // Compare two bills. Returns { level: 'strong' | 'possible' | null, reasons: [text] } — reasons describe the second bill.
@@ -144,6 +171,18 @@ export function pairVerdict(a, b) { return verdictPrepared(prepBill(a), prepBill
 export function pairKey(idA, idB) { var x = String(idA); var y = String(idB); return x < y ? x + '|' + y : y + '|' + x; }
 
 function isLive(b) { return !!b && (b.record_status === 'active' || b.record_status == null); }
+
+var levels = { unlikely: 1, possible: 2, strong: 3 };
+
+function addVerdict(out, other, verdict) {
+  if (!out.level || levels[verdict.level] > levels[out.level]) {
+    out.level = verdict.level;
+    out.reasons = verdict.reasons.concat(out.reasons).slice(0, 8);
+  } else {
+    out.reasons = out.reasons.concat(verdict.reasons).slice(0, 8);
+  }
+  out.others.push(other.id);
+}
 
 // Compare every live bill with every other live bill that shares a vendor, a number or a code.
 // dismissed = { 'idA|idB': true } pairs a person already marked "not a duplicate".
@@ -160,13 +199,12 @@ export function scanBills(bills, dismissed) {
     if (P.n) { put(byOther, 'N|' + P.n, i); }
     if (P.rel) { put(byOther, 'C|' + P.rel, i); }
     if (P.ref && P.ref !== P.rel) { put(byOther, 'C|' + P.ref, i); }
+    P.containers.forEach(function (container) { put(byOther, 'ISO|' + container, i); });
   }
   var byId = {}; var pairs = 0;
   function add(me, other, v) {
-    var cur = byId[me.id] || (byId[me.id] = { level: 'possible', reasons: [], others: [] });
-    if (v.level === 'strong') { cur.level = 'strong'; }
-    for (var q = 0; q < v.reasons.length && cur.reasons.length < 6; q++) { cur.reasons.push(v.reasons[q]); }
-    if (cur.others.indexOf(other.id) < 0) { cur.others.push(other.id); }
+    var cur = byId[me.id] || (byId[me.id] = { level: null, reasons: [], others: [] });
+    addVerdict(cur, other, v);
   }
   function compare(A, B) {
     if (A.b.id === B.b.id) { return; }
@@ -212,9 +250,7 @@ export function checkOne(cand, bills, dismissed) {
     if (cand.id && skip[pairKey(cand.id, b.id)]) { return; }
     var v = verdictPrepared(C, prepBill(b));
     if (!v.level) { return; }
-    if (v.level === 'strong') { out.level = 'strong'; } else if (!out.level) { out.level = 'possible'; }
-    for (var q = 0; q < v.reasons.length && out.reasons.length < 6; q++) { out.reasons.push(v.reasons[q]); }
-    out.others.push(b.id);
+    addVerdict(out, b, v);
   });
   return out;
 }

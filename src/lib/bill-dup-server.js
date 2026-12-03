@@ -6,14 +6,14 @@
 // Verdicts:
 //   skip — same vendor + same bill number, active: a hard duplicate, never
 //          entered twice (reported, with the existing bill named).
-//   warn — anything SIMILAR: a shared reference / release / container token
-//          (any ≥5-char code with a digit found on the document), or same
-//          vendor + same amount + SAME date (one combined check, Max 12:39).
-//          The bill IS created, carrying a loud ⚠ naming each suspect and
-//          whether that suspect is already PAID — a human validates, always.
+//   warn — use the Bills comparison rules and include recorded payment evidence.
+//          Older bills without shipment references can also match on a reference in their notes.
 // Fail-soft: any lookup error just means fewer flags, never a blocked import.
 
-function r2d(x) { return Math.round((Number(x) || 0) * 100) / 100; }
+import { checkOne, pairVerdict } from './bill-dup-scan';
+import { addBillShipmentDetails } from './bill-shipment-details-server';
+import { billContainers } from './bill-shipment-evidence';
+import { fetchAllPagesStrict } from './paged-fetch';
 
 // reference-looking tokens: ≥5 chars, at least one digit (release numbers,
 // container numbers, invoice refs) — plain words never match.
@@ -22,7 +22,7 @@ export function refTokens(text) {
   var m = String(text || '').toUpperCase().match(/[A-Z0-9][A-Z0-9-]{4,}/g) || [];
   for (var i = 0; i < m.length && out.length < 6; i++) {
     var t = m[i].replace(/^-+|-+$/g, '');
-    if (t.length < 5 || !/\d/.test(t) || seen[t]) { continue; }
+    if (t.length < 5 || !/\d/.test(t) || /^\d{4}-\d{2}-\d{2}$/.test(t) || seen[t]) { continue; }
     seen[t] = true; out.push(t);
   }
   return out;
@@ -49,33 +49,31 @@ export async function billDupVerdict(db, d) {
         return out;
       }
     }
-    var reasons = []; var seenIds = {};
-    // 2. Shared reference / release / container token anywhere on an active bill.
-    var toks = refTokens(String(d.bill_number || '') + ' ' + String(d.notes || ''));
-    for (var ti = 0; ti < toks.length && reasons.length < 3; ti++) {
-      var tok = toks[ti];
-      var hit = await db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, total_amount')
-        .eq('record_status', 'active')
-        .or('bill_number.ilike.%' + tok + '%,notes.ilike.%' + tok + '%').limit(1);
-      if (!hit.error && hit.data && hit.data.length > 0 && !seenIds[hit.data[0].id]) {
-        seenIds[hit.data[0].id] = true;
-        reasons.push('shares reference "' + tok + '" with ' + (hit.data[0].vendor_name || '?') + ' ' + (hit.data[0].bill_number || '') + ' dated ' + (hit.data[0].bill_date || '?') + (await paidNote(db, hit.data[0])));
-      }
+    var fetchAll = build => fetchAllPagesStrict((from, to) => build().range(from, to));
+    var core = 'id, vendor_name, bill_number, bill_date, total_amount, notes';
+    var load = fields => fetchAll(() => db.from('vendor_bills').select(fields).eq('record_status', 'active').order('id'));
+    var bills = await load(core + ', release_number, other_reference, warehouse_reference, shipment_direction, bill_type').catch(() => load(core));
+    var candidate = { ...d };
+    if (candidate.release_number || candidate.other_reference) {
+      try { await addBillShipmentDetails(db, fetchAll, [...bills, candidate], process.env, { includeReceipts: false }); }
+      catch (e) { /* The invoice still provides duplicate evidence. */ }
     }
-    // 3. Same vendor + same amount (±1¢) + SAME date — one combined check
-    //    (Max, 12:39: "same vendor and amount and same date should be
-    //    flagged... not separate"). Less noise, precise flags.
-    if (d.vendor_name && r2d(d.total_amount) > 0 && d.bill_date && reasons.length < 3) {
-      var sus = await db.from('vendor_bills').select('id, bill_number, bill_date, total_amount')
-        .ilike('vendor_name', d.vendor_name).eq('record_status', 'active')
-        .gte('total_amount', r2d(d.total_amount) - 0.01).lte('total_amount', r2d(d.total_amount) + 0.01)
-        .eq('bill_date', d.bill_date).limit(1);
-      if (!sus.error && sus.data && sus.data.length > 0 && !seenIds[sus.data[0].id]) {
-        seenIds[sus.data[0].id] = true;
-        reasons.push('same vendor, same amount, same date as ' + (sus.data[0].bill_number || 'a bill') + ' dated ' + sus.data[0].bill_date + (await paidNote(db, sus.data[0])));
-      }
+    var verdict = checkOne(candidate, bills);
+    if (verdict.level) {
+      var compared = bills.filter(b => verdict.others.includes(b.id) && pairVerdict(candidate, b).level === verdict.level).slice(0, 3);
+      var payments = await Promise.all(compared.map(b => paidNote(db, b)));
+      var paid = compared.filter((b, i) => payments[i]).map(b => b.bill_number || b.vendor_name);
+      var heading = verdict.level === 'unlikely' ? 'UNLIKELY DUPLICATE' : 'POSSIBLE DUPLICATE';
+      out.warn = '⚠ ' + heading + ' — ' + verdict.reasons.join(' · ').slice(0, 350) +
+        (paid.length ? ' · Already paid: ' + paid.join(', ') : '') + '. Check before paying.';
+    } else if (!billContainers(candidate).length) {
+      // Preserve the generic-reference check for older imports without structured shipment references.
+      var tokens = new Set(refTokens(String(d.bill_number || '') + ' ' + String(d.notes || '')));
+      var hit = bills.find(b => !billContainers(b).length &&
+        refTokens(String(b.bill_number || '') + ' ' + String(b.notes || '')).some(token => tokens.has(token)));
+      if (hit) out.warn = '⚠ POSSIBLE DUPLICATE — shared reference with ' + (hit.vendor_name || '') + ' ' +
+        (hit.bill_number || '') + (await paidNote(db, hit)) + '. Check before paying.';
     }
-    if (reasons.length) { out.warn = ('⚠ POSSIBLE DUPLICATE — ' + reasons.join(' · ') + '. Validate carefully.').substring(0, 400); }
   } catch (e) { /* fail-soft: fewer flags, never a blocked import */ }
   return out;
 }

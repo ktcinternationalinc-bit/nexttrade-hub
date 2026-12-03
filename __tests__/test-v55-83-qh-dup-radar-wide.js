@@ -32,16 +32,14 @@ ok('1a: reference tokens — invoice refs, release numbers, container numbers al
 ok('1b: capped at 6 tokens, deduped',
   refTokens('A1234 A1234 B1234 C1234 D1234 E1234 F1234 G1234 H1234').length === 6);
 
-ok('2 (12:39 refinement): the radar flags — hard vendor+number (skip), shared reference token anywhere (bill_number OR notes), and ONE combined vendor+amount+SAME-date check — each suspect named with its paid status',
-  /or\('bill_number\.ilike\.%' \+ tok \+ '%,notes\.ilike\.%' \+ tok \+ '%'\)/.test(src) &&
-  /shares reference "' \+ tok \+ '" with/.test(src) &&
-  /same vendor, same amount, same date as/.test(src) &&
-  /\.eq\('bill_date', d\.bill_date\)/.test(src) &&
-  !/within 10 days/.test(src) &&
-  /already PAID/.test(src));
-ok('3: fail-soft and bounded — any lookup error means fewer flags (never a blocked import); at most 3 reasons, warning capped at 400 chars',
+ok('2: imports keep exact-number rejection and use the Bills review logic with paid status',
+  /out\.skip = 'Duplicate of an existing active bill/.test(src) &&
+  /checkOne\(candidate, bills\)/.test(src) &&
+  /refTokens\(String\(b\.bill_number/.test(src) &&
+  /Already paid: /.test(src));
+ok('3: fail-soft and bounded — lookup errors allow imports; payment details and comparison text are capped',
   /fail-soft: fewer flags, never a blocked import/.test(src) &&
-  /reasons\.length < 3/.test(src) && /\.substring\(0, 400\)/.test(src));
+  /slice\(0, 3\)/.test(src) && /slice\(0, 350\)/.test(src));
 ok('4: ONE lib serves BOTH entry paths (file import + email inbound) — no duplicated radar logic left in either route',
   /billDupVerdict/.test(R('src/app/api/accounting/bills/route.js')) &&
   /billDupVerdict/.test(R('src/app/api/accounting/bills/inbound/route.js')) &&

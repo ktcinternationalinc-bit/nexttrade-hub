@@ -56,6 +56,10 @@ import { maskCashflow, maskPeriodStats, maskForecast, booksOpenInvoices } from '
 import { revenueScope } from '../../../../lib/revenue-visibility'; // v55.83-XK
 import { pairReturnedDeposits } from '../../../../lib/returned-deposit-pairing'; // v55.83-ZO
 import { createPeriodStatsReadSafety } from '../../../../lib/period-stats-read-safety';
+import { billShipmentDirection, outboundRelease } from '../../../../lib/bill-shipment-details';
+import { addBillShipmentDetails, loadOutboundBillReferences } from '../../../../lib/bill-shipment-details-server';
+import { notesWithServiceDate, shipmentDate } from '../../../../lib/bill-shipment-evidence';
+import { docBucket, docKind } from '../../../../lib/bill-doc';
 
 // v55.83-QO (Max 15:53: "attempted to add bill from document and nothing
 // happened") — the AI read of a multi-page PDF outlives Vercel's DEFAULT
@@ -328,7 +332,7 @@ export async function POST(req) {
     function missingRel(e) { return /does not exist|schema cache|Could not find the table/i.test(String((e && e.message) || '')); }
     function reqIdOf(b0) { var v0 = b0 && typeof b0.request_id === 'string' ? b0.request_id.trim() : ''; return v0.length >= 8 ? v0.substring(0, 80) : null; }
 
-    var WRITE_ACTIONS = { pay_bills_from_bank: 1, bank_lines_for_bills: 1, save_bill: 1, set_bill_category: 1, void_bill: 1, record_payment: 1, void_payment: 1, extract_bill: 1, validate_bill: 1, reopen_validation: 1, dispute_bill: 1, resolve_dispute: 1, rtm_flag: 1, advance_flag: 1, ingest_bill_file: 1, delete_bill: 1, save_lines: 1, price_check: 1, save_validation_progress: 1, price_rule_save: 1, price_rule_off: 1, commission_rule_save: 1, attach_bill_file: 1, dismiss_bill_dup: 1 }; // RQ: lines + price rules — v55.83-QB/QF/QG
+    var WRITE_ACTIONS = { pay_bills_from_bank: 1, bank_lines_for_bills: 1, save_bill: 1, set_bill_category: 1, void_bill: 1, record_payment: 1, void_payment: 1, extract_bill: 1, check_bill_release: 1, validate_bill: 1, reopen_validation: 1, dispute_bill: 1, resolve_dispute: 1, rtm_flag: 1, advance_flag: 1, ingest_bill_file: 1, delete_bill: 1, save_lines: 1, price_check: 1, save_validation_progress: 1, price_rule_save: 1, price_rule_off: 1, commission_rule_save: 1, attach_bill_file: 1, dismiss_bill_dup: 1 }; // RQ: lines + price rules — v55.83-QB/QF/QG
     // v55.83-PW (Max, 10:56): three clear LEVELS. Writes still need
     // Bills: Manage. READS accept ANY totals-level permission — the explicit
     // "Accounting: See Money Totals" (ACCT-008), or the older Bills/AR views
@@ -454,11 +458,52 @@ export async function POST(req) {
       } catch (ePW) { enrichWarn.push('which wire paid each bill could not be loaded (' + ((ePW && ePW.message) || 'error') + ')'); } // v55.83-WT
       // v55.83-SV — compare every live bill with every other one, on every load (never only at entry).
       var dupCount = 0;
+      if (!body.feed_for) {
+        try { await addBillShipmentDetails(db, fetchAll, rows); }
+        catch (error) { console.warn('Bills shipment lookup failed:', error.message); }
+      }
       try {
         var dupScan = scanBills(rows, await loadDupDismissed(db));
         rows.forEach(function (b) { var df = dupScan.byId[b.id]; if (df) { b.dup_flag = df; dupCount++; } });
       } catch (eDS) { /* a scan problem never blocks the list */ }
       return NextResponse.json({ ok: true, marker: API_BUILD_MARKER, bills: rows, payments: L.pays, totals: totals, dup_flagged: dupCount, enrich_warnings: enrichWarn }); // v55.83-WT — the statement check says when the wire details are incomplete
+    }
+
+    if (action === 'check_bill_release') {
+      const result = await db.from('vendor_bills').select('id, bill_number, release_number, shipment_direction, other_reference, attachment_path')
+        .eq('id', body.bill_id).eq('record_status', 'active').maybeSingle();
+      if (result.error) return NextResponse.json({ error: 'Could not load the bill.' }, { status: 503 });
+      const bill = result.data;
+      if (!bill || billShipmentDirection(bill) !== 'outbound' || !bill.attachment_path) {
+        return NextResponse.json({ error: 'No attached invoice was found for this outbound bill.' }, { status: 404 });
+      }
+      const existing = outboundRelease(bill);
+      if (existing) return NextResponse.json({ ok: true, release: existing });
+
+      const kind = docKind(bill.attachment_path);
+      if (kind !== 'pdf' && kind !== 'image') return NextResponse.json({ error: 'Use a PDF or an image of the invoice.' }, { status: 415 });
+      // Read storage with the caller's access, just like the invoice viewer.
+      const storage = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, {
+        global: { headers: { Authorization: req.headers.get('authorization') } }, auth: { persistSession: false },
+      }).storage;
+      const file = await storage.from(docBucket(bill.attachment_path)).download(bill.attachment_path);
+      if (file.error || !file.data) return NextResponse.json({ error: 'The invoice could not be opened.' }, { status: 404 });
+      if (file.data.size > 10 * 1024 * 1024) return NextResponse.json({ error: 'The invoice is over the reader’s 10 MB limit.' }, { status: 413 });
+
+      const imageTypes = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
+      const extension = bill.attachment_path.split('?')[0].split('.').pop().toLowerCase();
+      const mediaType = kind === 'pdf' ? 'application/pdf' : imageTypes[extension];
+      const read = await readBillFromBase64(Buffer.from(await file.data.arrayBuffer()).toString('base64'), mediaType, { billPagesOnly: true });
+      if (read.error) return NextResponse.json({ error: read.error }, { status: read.status || 502 });
+      const billKey = value => String(value || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (read.needs_review || (billKey(bill.bill_number) && billKey(read.draft.bill_number) !== billKey(bill.bill_number))) {
+        return NextResponse.json({ error: 'The reader could not verify the invoice pages or bill number. Open the invoice to check the release.' }, { status: 422 });
+      }
+      const extracted = { ...bill, release_number: read.draft.release_number, other_reference: read.draft.other_reference || bill.other_reference };
+      let release = outboundRelease(extracted);
+      if (read.pages?.release_from_attached && release) release.source = 'Attached document';
+      if (!release && extracted.other_reference) release = outboundRelease(extracted, await loadOutboundBillReferences(db, fetchAll));
+      return NextResponse.json({ ok: true, release });
     }
 
     if (action === 'wire_vendor_balances') {
@@ -610,12 +655,23 @@ export async function POST(req) {
       // A new bill that looks like a certain duplicate (or a second trucking bill for one release) is not saved until
       // the person confirms. An edit is never blocked — it carries the warning back instead.
       var dupSave = { level: null, reasons: [], others: [] };
+      if (Object.prototype.hasOwnProperty.call(bl, 'service_date')) {
+        var serviceDate = shipmentDate(bl.service_date);
+        if (bl.service_date && !serviceDate) return NextResponse.json({ error: 'Enter a valid date of service.' }, { status: 400 });
+        fields.notes = notesWithServiceDate(fields.notes, serviceDate) || null;
+      }
       try {
         var dupAll = await loadBills(db);
-        dupSave = checkOne({ id: bl.id || null, vendor_name: vendor, bill_number: fields.bill_number, bill_date: fields.bill_date, total_amount: amt,
+        var candidate = { id: bl.id || null, vendor_name: vendor, bill_number: fields.bill_number, bill_date: fields.bill_date, total_amount: amt, notes: fields.notes,
           release_number: Object.prototype.hasOwnProperty.call(fields, 'release_number') ? fields.release_number : bl.release_number,
           other_reference: Object.prototype.hasOwnProperty.call(fields, 'other_reference') ? fields.other_reference : bl.other_reference,
-          bill_type: Object.prototype.hasOwnProperty.call(fields, 'bill_type') ? fields.bill_type : bl.bill_type }, dupAll.bills, await loadDupDismissed(db));
+          shipment_direction: fields.shipment_direction || bl.shipment_direction,
+          bill_type: Object.prototype.hasOwnProperty.call(fields, 'bill_type') ? fields.bill_type : bl.bill_type };
+        if (candidate.release_number || candidate.other_reference || candidate.shipment_direction) {
+          try { await addBillShipmentDetails(db, fetchAll, [...dupAll.bills.filter(b => b.id !== candidate.id), candidate], process.env, { includeReceipts: false }); }
+          catch (error) { console.warn('Bill shipment lookup failed:', error.message); }
+        }
+        dupSave = checkOne(candidate, dupAll.bills, await loadDupDismissed(db));
       } catch (eDC) { /* a check problem never blocks a save */ }
       // v55.83-UQ (Max: "not accepting them if they are the exact same bill") — the exact same bill is refused outright, "save anyway" or not;
       // an edit that would turn a bill into an exact copy of another one is refused too
@@ -626,7 +682,8 @@ export async function POST(req) {
       if (!bl.id && dupSave.level === 'strong' && body.confirm_duplicate !== true) {
         return NextResponse.json({ error: 'This looks like a duplicate — it was NOT saved. ' + dupSave.reasons.join(' · '), duplicate: true, duplicate_level: dupSave.level, duplicate_reasons: dupSave.reasons }, { status: 409 });
       }
-      var dupWarn = dupSave.level ? ('POSSIBLE DUPLICATE — ' + dupSave.reasons.join(' · ')).substring(0, 600) : null;
+      var dupWarn = dupSave.level ? ((dupSave.level === 'unlikely' ? 'UNLIKELY DUPLICATE' : 'POSSIBLE DUPLICATE') +
+        ' — ' + dupSave.reasons.join(' · ')).substring(0, 600) : null;
       if (!bl.id && dupSave.level === 'strong') { await audit(db, userId, 'bill_duplicate_override', 'vendor_bill', null, { vendor: vendor, bill_number: fields.bill_number, amount: amt, reasons: dupSave.reasons, others: dupSave.others }); }
       if (bl.id) {
         var cur = await db.from('vendor_bills').select('*').eq('id', bl.id).maybeSingle();
@@ -1312,7 +1369,7 @@ export async function POST(req) {
       // vendor+number duplicates SKIP; shared reference/release/container
       // tokens, same amount near-date, and same vendor+date all WARN loudly
       // (incl. already-PAID), and the bill is still created for a human.
-      var gVerdict = await billDupVerdict(db, { vendor_name: gD.vendor_name, bill_number: gD.bill_number, bill_date: gD.bill_date, total_amount: gD.total_amount, notes: gD.notes || '' });
+      var gVerdict = await billDupVerdict(db, gD);
       if (gVerdict.skip) { return NextResponse.json({ ok: true, skipped: true, file: gName, reason: gVerdict.skip }); }
       var gWarn = gVerdict.warn;
       var gCat = gD.category || null; var gProv = {};

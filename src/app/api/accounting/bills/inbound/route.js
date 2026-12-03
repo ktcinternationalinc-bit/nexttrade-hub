@@ -89,7 +89,7 @@ export async function POST(req) {
     // or reference or release number or container number") — ONE shared
     // radar: hard duplicates skipped, look-alikes (shared reference tokens,
     // same amount near-date, same vendor+date) created with a loud ⚠.
-    var verdict2 = await billDupVerdict(db, { vendor_name: d.vendor_name, bill_number: d.bill_number, bill_date: d.bill_date, total_amount: d.total_amount, notes: (d.notes || '') + ' ' + subject });
+    var verdict2 = await billDupVerdict(db, { ...d, reference_text: subject });
     if (verdict2.skip) { skipped.push({ file: file.filename, reason: verdict2.skip }); continue; }
     var warn2 = verdict2.warn;
     // Store the ORIGINAL document privately — the line item carries the proof.
