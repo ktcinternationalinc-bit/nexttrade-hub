@@ -12,6 +12,7 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-v55-83-abm-bank-link-cleanup.js', label: 'new', why: 'ABM (Max 3 Dec): duplicate bank links — what each link holds (copies / kept / matched / categorised), which link is kept, a duplicate is archived first and its kept lines move to the same account on the kept link with every match untouched; two-step confirmation; nothing deleted' },
   { f: 'test-v55-83-abl-bank-sync-fixes.js', label: 'new', why: 'ABL (Max 3 Dec): the real Plaid transactions route says how many lines are new, says when the bank last delivered (fresh / quiet / wants a sign-in; fail-soft), and saves the rest of a pull when the database refuses one line (continue-date not moved)' },
   { f: 'test-v55-83-abk-vendor-wire-auto-close.js', label: 'new', why: 'ABK (Max 3 Dec): an approved wire straight to a vendor is marked sent + paid from the KTC bank feed (amount + vendor name; real route on the in-memory db) with no copy of the wire; kept open with a one-click confirm / by-hand proof when the Hub cannot be sure; after both signatures anyone with Wires access may send; RTM Capital is no longer a choice for a new wire' },
   { f: 'test-v55-83-abg-nothing-lost.js', label: 'new', why: 'ABG Hub rebuild step 1 (Max 2 Dec): every screen in the code and every line of the screen register (70 screens, 677 functions) has a reachable home in the new menu; no dead menu line, no screen with two homes; USA / Egypt apart; the switch is super admin only and the old menu is intact' },

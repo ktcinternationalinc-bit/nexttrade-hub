@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect, useCallback } from 'react';
 import DuplicateCheckPanel from './DuplicateCheckPanel'; // v55.83-SO
+import BankLinkCleanup from './BankLinkCleanup'; // v55.83-ABM — which duplicate bank link holds what; move the kept lines, then remove it
 import { fmtET } from '../lib/et-time';
 import { getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered } from '../lib/wave-business';
 import SiloBanner from './SiloBanner';
@@ -863,9 +864,12 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   ℹ Reconnected link reconciled: {reconHiddenDup} duplicate transaction{reconHiddenDup === 1 ? '' : 's'} hidden (already on the current link){reconKeptOld > 0 ? (', ' + reconKeptOld + ' kept from the old link (' + reconKeptUnique + ' unique' + (reconKeptMatched > 0 ? ', ' + reconKeptMatched + ' matched' : '') + ')') : ''}. Nothing was dropped from totals.
                 </div>
               )}
+              {/* v55.83-ABM (Max, 3 Dec) — says what each duplicate link holds and removes it safely (kept lines are moved first) */}
+              <BankLinkCleanup canManage={canManageLinks} bizLabel={bizLabel} onDone={loadData} reloadKey={connections.length} />
               {canManageLinks && dupConns.length > 0 && (
                 <div className="space-y-1 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
                   <div className="text-[11px] text-amber-900 font-semibold">Duplicate bank links</div>
+                  <div className="text-[11px] text-amber-900">Use the 🧹 box above first — it says which link holds matched lines and moves them before a link is removed.</div>
                   {dupConns.map(c => (
                     <div key={c.id} className="flex items-center justify-between gap-2 text-xs">
                       <span>{c.institution_name || 'Bank'} · {bizLabel(c.wave_business_id)} · Connected {c.created_at ? fmtET(c.created_at, 'datetime') : 'date unavailable'}</span>

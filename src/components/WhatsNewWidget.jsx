@@ -33,6 +33,19 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABM',
+    date: '2026-12-03',
+    title: 'Duplicate bank links: see what each one holds, move the kept lines, remove the duplicate',
+    items: [
+      { text: 'Bank → the new 🧹 Duplicate bank links box shows every bank that has two live links to the same accounts. For each link it says how many lines it has, how many are only copies, and how many are kept there with matches or categories.' },
+      { text: 'The Hub keeps the link that holds the most lines. On the duplicate there is one button: remove it when nothing is kept only there, or move its kept lines to the kept link and then remove it.' },
+      { text: 'A moved line keeps every invoice match, bill payment, wire, split and category. Nothing is deleted: the removed link is archived with its history.' },
+      { text: 'Links removed earlier are listed too, with how many matched lines each still holds in the books.' },
+      { text: 'Database fix (already applied): one bank line could stop a whole bank from syncing when the duplicate rule pointed a line at itself. That rule now skips such a line.' },
+      { superAdminOnly: true, text: 'v55.83-ABM — New: lib/bank-link-cleanup.js (buildPicture pure; loadPicture; cleanDuplicateLink), /api/accounting/bank-link-cleanup (picture, clean; bank.connections or super admin; clean also needs sight of restricted lines), components/BankLinkCleanup.jsx in BankTab. A line is moved by changing bank_transactions.connection_id + account_id only (row id unchanged, so no referencing table is touched); the link is archived BEFORE its lines move so a sync cannot pull them back; audit rows bank_link_deleted + bank_link_lines_moved (full list of id / old account / new account). SQL applied live 3 Dec, recorded in sql/v55-83-ABM-reconnect-duplicate-self-alias.sql: clickbooks_us.auto_mark_reconnect_duplicate returns early when the resolved keeper is the new row itself.' },
+    ]
+  },
+  {
     version: 'v55.83-ABL',
     date: '2026-12-03',
     title: 'Vendor wires close on the nearest bank line (four months back); bank sync says what is new',

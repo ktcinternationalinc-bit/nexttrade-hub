@@ -143,7 +143,7 @@ function conn() { return state.db.t.bank_connections[0]; }
   var added = RT.split('\n').filter(function (l) { return /ABL/.test(l) || /bankFresh|refused|newLines|haveIds|savedOne|igRes|igT|igE|linkNote|refusedNote|freshNote/.test(l); }).join('\n');
   check('5d: the added route code is var + concat (no let / const / arrow / template / ?.)', !/\blet\b|\bconst\b|=>|`|\?\./.test(added), added.match(/\blet\b|\bconst\b|=>|`|\?\./));
   var WN = fs.readFileSync(path.join(root, 'src/components/WhatsNewWidget.jsx'), 'utf8'); var PG = fs.readFileSync(path.join(root, 'src/app/page.jsx'), 'utf8');
-  check('5e: badge and What’s New carry this build', />v55\.83-ABL<\/span>/.test(PG) && WN.indexOf("version: 'v55.83-ABL'") > 0 && WN.indexOf("version: 'v55.83-ABL'") < WN.indexOf("version: 'v55.83-ABK'"));
+  check('5e: badge (this build or a later one) and What’s New carry this build', />v55\.83-AB[L-Z]<\/span>/.test(PG) && WN.indexOf("version: 'v55.83-ABL'") > 0 && WN.indexOf("version: 'v55.83-ABL'") < WN.indexOf("version: 'v55.83-ABK'"));
 
   console.log('\nABL bank sync fixes: ' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);
