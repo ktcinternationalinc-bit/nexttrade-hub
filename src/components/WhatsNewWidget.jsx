@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABR',
+    date: '2026-12-03',
+    label: 'Clearer safeguards for accounting reports and exports',
+    items: [
+      'Accounting reports stop with a clear message when source records cannot be read completely or their currency cannot be safely included in a USD total.',
+      'Reports and exported files now clearly distinguish the records in the Hub from a fully reconciled tax package. Completing categories alone does not confirm that every account and earlier period is present.',
+      'Your existing transactions, categories, bills and payments have not been changed.',
+    ],
+  },
+  {
     version: 'v55.83-ABQ',
     date: '2026-12-03',
     label: 'See paid bills and balances by vendor in Wires',

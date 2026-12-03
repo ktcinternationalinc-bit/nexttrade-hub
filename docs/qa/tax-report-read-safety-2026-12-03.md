@@ -25,8 +25,12 @@ This is not completion of 2025/2026 tax reconciliation.
 - Combined regression run:69/70 Node tests initially passed. The failing legacy
   RTM fixture omitted its historical bill's currency; supplied explicitUSD
   without weakening assertions. Isolated rerun:38/38 checks PASS.
-- Other regression suites passed: cash route48, PH7, PY4, XO50, XR43 and category
-  detail. Final integrated build/release and live checks recorded separately.
+- Final integrated regression after rebasing onto ABQ: 71/71 Node tests PASS,
+  zero failures or skips. Includes cash route, PH/PY/WF/XO/XR, category detail,
+  and the newly deployed wire-vendor balances baseline.
+- Native Next.js production build: 117/117 pages, exit 0. Existing metadata and
+  Browserslist warnings only. No dependency churn. Deployed verification follows
+  separately after the normal Git main deployment.
 - Production read-only compatibility query:422 active2025/2026 bills and150
   nonvoid2025/2026 payments are USD; no financial rows changed.
 - Initial-page category/bill timeouts already return503, not financial totals;
