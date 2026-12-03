@@ -14,7 +14,7 @@ function load(file, dependencies = {}) {
   return exports;
 }
 const parser = load('src/lib/nextrade-invoice-import.js');
-const server = load('src/lib/nextrade-invoices-server.js', { './nextrade-invoice-import': parser,
+const server = load('src/lib/nextrade-invoices-server.js', { './nextrade-invoice-import': parser, './profitability': load('src/lib/profitability.js'),
   './nextrade-invoice-evidence': load('src/lib/nextrade-invoice-evidence.js') });
 const history = load('src/lib/visibility-window-server.js', { './visibility-window': load('src/lib/visibility-window.js') });
 const permissions = load('src/lib/server-permissions.js', {
@@ -59,7 +59,7 @@ async function apiTests() {
       }
       assert.equal(table, 'nextrade_sales_invoices'); calls.push(['from', table]);
       const query = {};
-      for (const method of ['select', 'eq', 'gte', 'lte', 'order']) query[method] = (...args) => { calls.push([method, ...args]); return query; };
+      for (const method of ['select', 'eq', 'gte', 'lte', 'order', 'in']) query[method] = (...args) => { calls.push([method, ...args]); return query; };
       query.range = async (...args) => { calls.push(['range', ...args]); return result; };
       query.maybeSingle = async () => result;
       return query;
@@ -87,6 +87,20 @@ async function apiTests() {
     return data;
   }
   try {
+    await test('unit review is available only to a verified super administrator with NextTrade manage access', async () => {
+      const review = { action: 'review_units', amendments: [], actor, floor: null };
+      const list = { action: 'list', from: '2026-06-01', to: '2026-06-30' };
+      const priorAccess = access;
+      assert.equal((await post(list)).can_amend_units, false);
+      await post(review, 403);
+      access = { view: true, manage: false, isSuperAdmin: true };
+      await post(review, 403);
+      access = { view: true, manage: true, isSuperAdmin: true };
+      assert.equal((await post(list)).can_amend_units, true);
+      await post(review, 400);
+      assert.equal(calls.filter(call => call[0] === 'rpc').length, 0);
+      access = priorAccess; calls = [];
+    });
     await test('unit amendments use the verified super admin, server floor and one batch RPC', async () => {
       const body = { action: 'amend_units', amendments: [{ invoice_id: actor }], actor: business, floor: '2099-01-01' };
       await post(body, 403);
@@ -341,5 +355,9 @@ async function sqlTests() {
   } finally { await db.close(); }
 }
 
-(async () => { await apiTests(); await sqlTests(); console.log(count + ' NextTrade backend/SQL checks passed (no live database).'); })()
+(async () => {
+  await apiTests();
+  if (process.argv.includes('--api-only')) console.log(count + ' NextTrade API checks passed.');
+  else { await sqlTests(); console.log(count + ' NextTrade backend/SQL checks passed (no live database).'); }
+})()
   .catch(error => { console.error(error); process.exitCode = 1; });

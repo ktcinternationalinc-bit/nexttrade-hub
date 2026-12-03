@@ -3,10 +3,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, ChevronDown, ChevronRight, FileText, RefreshCw, Upload, X } from 'lucide-react';
 import { hubFetch } from '../lib/hub-fetch';
-import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
+import { NEXTRADE_COST_UNITS_CHANGED, notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { scopeNextradeInvoiceCsv } from '../lib/nextrade-invoice-csv-scope';
 import NextradeCostMappingPanel from './NextradeCostMappingPanel';
 import NextradeCostMatchPanel from './NextradeCostMatchPanel';
+import NextradeUnitAmendments from './NextradeUnitAmendments';
 import styles from './NextradeInvoicesPanel.module.css';
 
 const CUTOFF = '2026-06-01';
@@ -82,6 +83,7 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
   const [dates, setDates] = useState(initialRange.current), [loadedDates, setLoadedDates] = useState(null);
   const [invoices, setInvoices] = useState(null), [diagnostics, setDiagnostics] = useState({});
   const [hasMore, setHasMore] = useState(false), [serverCanManage, setServerCanManage] = useState(true);
+  const [canAmendUnits, setCanAmendUnits] = useState(false), [unitRevision, setUnitRevision] = useState(0);
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), [stale, setStale] = useState(false);
   const [file, setFile] = useState(null), [currency, setCurrency] = useState(''), [confirmed, setConfirmed] = useState(false);
   const [fileScope, setFileScope] = useState(null);
@@ -135,6 +137,7 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
       if (!current(pending)) return;
       setInvoices(previous => offset ? [...new Map([...(previous || []), ...rows].map(row => [row.id, row])).values()] : rows);
       setHasMore(result.has_more === true); setServerCanManage(result.can_manage !== false);
+      setCanAmendUnits(result.can_amend_units === true);
       setLoadedDates(range); setDiagnostics(result); setStale(false);
     } catch (failure) { failed(failure, pending, true); }
     finally { finish(pending); }
@@ -217,6 +220,16 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
     } catch (failure) { failed(failure, pending); }
     finally { finish(pending); }
   }
+  function unitsSaved(rows) {
+    const ids = new Set(rows.map(row => row.invoice_id));
+    setInvoices(previous => previous?.map(invoice => {
+      if (!ids.has(invoice.id)) return invoice;
+      const { line_items, original_invoice_evidence, ...header } = invoice;
+      return header;
+    }));
+    setUnitRevision(value => value + 1);
+    window.dispatchEvent(new Event(NEXTRADE_COST_UNITS_CHANGED));
+  }
   const totals = invoiceTotals(invoices || []);
   const journal = [...list(invoices), ...list(preview?.invoices)].some(invoice => /^posted$/i.test(invoice.status || ''));
   return <section className={styles.root} aria-label="Nextrade invoices" hidden={!active} style={!active ? { display: 'none' } : undefined}>
@@ -230,8 +243,10 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
     {stale && <p className={styles.warning}>Refresh invoices before making further selections. Displayed records may be out of date.</p>}
     {error && <p role="alert" className={styles.error}><AlertTriangle size={16} />{error}</p>}
     <Issues {...diagnostics} />
-    {userId && <NextradeCostMatchPanel request={matchApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}`} canManage={canManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} />}
-    {userId && <NextradeCostMappingPanel request={mappingApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}`} canManage={canManage && serverCanManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} onOpenCostGroup={onOpenCostGroup} />}
+    {userId && <NextradeCostMatchPanel request={matchApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}:${unitRevision}`} canManage={canManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} />}
+    {userId && <NextradeCostMappingPanel request={mappingApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}:${unitRevision}`} canManage={canManage && serverCanManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} onOpenCostGroup={onOpenCostGroup} />}
+    {active && userId && invoices && canManage && serverCanManage && canAmendUnits && !stale && !filtersChanged &&
+      <NextradeUnitAmendments key={userId} request={api} disabled={!!busy} onSaved={unitsSaved} />}
     {journal && <p className={styles.warning}>Journal export: invoice dates are journal dates. Full invoice and payment status are unavailable. Only invoice journal entries are shown, not receipts.</p>}
     {canManage && serverCanManage && <section className={styles.importBand} aria-label="Invoice import"><h4>Wave invoice CSV</h4>
       <div className={styles.importControls}><label>CSV file<input type="file" accept=".csv,text/csv" disabled={!!busy} onChange={chooseFile} /></label>

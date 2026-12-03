@@ -6,7 +6,7 @@ import { AlertTriangle, Download, FileText, ListTree, RefreshCw, Pencil, X } fro
 import InvoicePeek from './InvoicePeek';
 import BillPeek from './BillPeek';
 import { hubFetch } from '../lib/hub-fetch';
-import { KTC_EXPENSES_CHANGED, notifyKtcExpensesChanged } from '../lib/expense-report-events';
+import { KTC_EXPENSES_CHANGED, NEXTRADE_COST_UNITS_CHANGED, notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { metricDrilldown, categoryTarget, sourceLabel } from '../lib/profitability-cash-drilldown';
 import ProfitabilityCategoryEditor from './ProfitabilityCategoryEditor';
 import ProfitabilityExpenseSelection, { reviewSourceAmounts, reviewTreatment } from './ProfitabilityExpenseSelection';
@@ -532,9 +532,9 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     setEditing(null); setPendingCategoryEdit(null); setCategoryMessage('');
   }, [requestKey, view]);
   useEffect(() => {
-    const changed = () => {
+    const changed = event => {
       sourceRevision.current += 1;
-      if (!ownSelectionEvent.current) {
+      if (event.type === KTC_EXPENSES_CHANGED && !ownSelectionEvent.current) {
         categorySourceRevision.current += 1;
         setCategoryRevision(categorySourceRevision.current);
         setSelectionExternalStale(true);
@@ -543,7 +543,11 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
       setResults(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) => [key, { ...value, refresh: -1 }])));
     };
     window.addEventListener(KTC_EXPENSES_CHANGED, changed);
-    return () => window.removeEventListener(KTC_EXPENSES_CHANGED, changed);
+    window.addEventListener(NEXTRADE_COST_UNITS_CHANGED, changed);
+    return () => {
+      window.removeEventListener(KTC_EXPENSES_CHANGED, changed);
+      window.removeEventListener(NEXTRADE_COST_UNITS_CHANGED, changed);
+    };
   }, []);
   useEffect(() => {
     if (!peek || !dialog.current) return undefined;

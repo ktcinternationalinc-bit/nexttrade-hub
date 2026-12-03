@@ -27,6 +27,7 @@ const invoice = (n, extra = {}) => nextradeInvoicePolicy({ id: `11111111-1111-41
   const definitions = [
     ['../lib/hub-fetch', 'src/lib/hub-fetch.js'], ['../lib/expense-report-events', 'src/lib/expense-report-events.js'],
     ['../lib/nextrade-invoice-csv-scope', 'src/lib/nextrade-invoice-csv-scope.js'],
+    ['./NextradeUnitAmendments', 'src/components/NextradeUnitAmendments.jsx'],
     ['./NextradeInvoicesPanel', 'src/components/NextradeInvoicesPanel.jsx'], ['component', 'src/components/CompanyBooksTab.jsx'],
   ].map(([name, file]) => `define(${JSON.stringify(name)}, function(require,exports){${compile(file)}});`).join('\n');
   const script = `const modules={};function define(name,fn){const exports={};fn(require,exports);modules[name]=exports;}
@@ -38,6 +39,7 @@ const invoice = (n, extra = {}) => nextradeInvoicePolicy({ id: `11111111-1111-41
       if(name.startsWith('../lib/'))return {};if(name.startsWith('./'))return {__esModule:true,default:()=>null};throw Error('Missing fixture module '+name);}
     ${definitions}
     window.expenseEvents=[];window.addEventListener('nt-ktc-expenses-changed',event=>window.expenseEvents.push(event.detail));
+    window.unitEvents=0;window.addEventListener('nt-nextrade-cost-units-changed',()=>window.unitEvents++);
     function App(){const [config,setConfig]=React.useState({company:'nextrade',canManage:true,active:true});window.setFixtureConfig=setConfig;
       return React.createElement(modules.component.default,{...config,key:config.company+':'+config.canManage,userProfile:{id:'fixture-user'}});}
     ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));`;
@@ -67,7 +69,12 @@ const invoice = (n, extra = {}) => nextradeInvoicePolicy({ id: `11111111-1111-41
     page.on('pageerror', error => { errors.push(error.message); console.error('Browser:', error.message); });
     let rows = [invoice(1, { included: true }), invoice(2, { currency: 'CAD' }), invoice(3, { invoice_date: '2026-05-01' }),
       invoice(4, { status: 'void' }), invoice(5, { status: 'draft', currency: 'EUR' })];
-    let mode = 'success', hold = null, hasMore = false;
+    let mode = 'success', hold = null, hasMore = false, canAmend = false, corrected = false;
+    const batch = [1, 2].map(n => ({ invoice_id: invoice(30 + n).id, invoice_number: 'UNIT-' + n, invoice_revision: 2,
+      source_hash: 'c'.repeat(64), evidence_id: invoice(20 + n).id, original_evidence_hash: 'd'.repeat(64),
+      line_position: 1, product_code: 'Fabric', old_unit: 'lb', new_unit: 'yd', quantity: String(n * 10),
+      selling_price_usd: '2.75', line_sales_usd: n * 27.5, source: { kind: 'user_confirmation',
+        confirmed_date: '2026-06-10', statement: 'Sold by the yard.', reference: 'Fixture approval' } }));
     await page.route('**/api/accounting/company-books', route => route.fulfill({ json: { ok: true, lines: [], categories: [], accounts: [] } }));
     await page.route('**/api/accounting/nextrade-invoices', async route => {
       const body = route.request().postDataJSON(); requests.push(body);
@@ -75,8 +82,23 @@ const invoice = (n, extra = {}) => nextradeInvoicePolicy({ id: `11111111-1111-41
       if (hold) await hold;
       if (mode === 'denied') return route.fulfill({ status: 403, json: { ok: false, error: 'NextTrade View permission is required.' } });
       if (mode === 'failure') return route.fulfill({ status: 503, json: { ok: false, error: 'Invoice storage unavailable.' } });
-      if (body.action === 'list') return route.fulfill({ json: { ok: true, rows: (body.offset ? [invoice(6)] : rows).map(({ line_items, ...header }) => header), has_more: hasMore && !body.offset, limit: body.limit, offset: body.offset, can_manage: true } });
-      if (body.action === 'detail') return route.fulfill({ json: { ok: true, row: rows.find(row => row.id === body.id) } });
+      if (body.action === 'list') return route.fulfill({ json: { ok: true, rows: (body.offset ? [invoice(6)] : rows).map(({ line_items, ...header }) => header), has_more: hasMore && !body.offset, limit: body.limit, offset: body.offset, can_manage: true, can_amend_units: canAmend } });
+      if (['review_units', 'amend_units'].includes(body.action)) {
+        assert(canAmend); assert.deepEqual(body.amendments, batch);
+        assert.equal(body.actor, undefined); assert.equal(body.floor, undefined);
+        if (body.action === 'review_units') return route.fulfill({ json: {ok:true,rows:batch.map(item => ({
+          ...item,invoice_date:'2026-11-18',customer:'Fixture customer '+item.invoice_number,unit_price:item.selling_price_usd,amount:item.line_sales_usd,
+          captured_unit:'lb',effective_unit:corrected?'yd':'lb',proposed_unit:'yd',already_recorded:corrected,...item.source }))} });
+        if (mode === 'stale-unit') return route.fulfill({ status:409,json:{ok:false,error:'The invoice source changed.'} });
+        corrected = true;
+        return route.fulfill({ json:{ok:true,inserted:2,amendment_ids:[invoice(40).id,invoice(41).id]} });
+      }
+      if (body.action === 'detail') {
+        const found = rows.find(row => row.id === body.id);
+        const row = corrected && batch.some(item=>item.invoice_id===found.id)
+          ? {...found,line_items:found.line_items.map(line=>({...line,unit:'yd',captured_unit:'lb'}))} : found;
+        return route.fulfill({ json:{ok:true,row} });
+      }
       if (body.action === 'selection') {
         if (mode === 'conflict') return route.fulfill({ status: 409, json: { ok: false, error: 'This invoice changed. Reload it before changing selection.' } });
         const index = rows.findIndex(row => row.id === body.id);
@@ -201,6 +223,60 @@ const invoice = (n, extra = {}) => nextradeInvoicePolicy({ id: `11111111-1111-41
     await panel.getByRole('button', { name: 'Load more invoices', exact: true }).click();
     await panel.getByRole('button', { name: 'Load more invoices', exact: true }).waitFor({ state: 'detached' });
     assert(requests.at(-1).offset > 0); hasMore = false;
+    assert.equal(await panel.getByText('Invoice unit corrections', { exact:true }).count(),0);
+    rows.push(...batch.map((item,i)=>invoice(31+i,{invoice_number:item.invoice_number,customer:'Fixture customer '+item.invoice_number,
+      included:true,revision:2,subtotal:item.line_sales_usd,tax:0,total:item.line_sales_usd,
+      line_items:[{product_code:item.product_code,unit:item.old_unit,quantity:item.quantity,unit_price:item.selling_price_usd,amount:item.line_sales_usd}]})));
+    canAmend = true; await refresh();
+    await saved.getByRole('button',{name:'Expand invoice UNIT-1',exact:true}).click();
+    const expanded = saved.getByRole('table',{name:'Line items for UNIT-1',exact:true});
+    await expanded.getByText('lb',{exact:true}).waitFor();
+    const selection = saved.getByLabel('Include invoice UNIT-1',{exact:true});
+    assert(await selection.isChecked());
+    const invoiceTotal = await selection.locator('xpath=ancestor::tr').getByRole('cell').last().innerText();
+    const activity = [];
+    const expenseEventsBefore = await page.evaluate(()=>window.expenseEvents.length);
+    page.on('request',req=>{if(req.url().includes('/api/accounting/'))activity.push(req);});
+    await panel.getByText('Invoice unit corrections', { exact:true }).click();
+    const draft = panel.getByLabel('Reviewed correction request (JSON)');
+    const reviewLines = panel.getByRole('button', {name:'Review invoice lines'});
+    const confirm = panel.getByRole('button', {name:'Confirm and record 2 corrections'});
+    const original = JSON.stringify({company_id:'NEXTRADE_BOOKS',action:'amend_units',amendments:batch,actor:'untrusted',floor:null});
+    await draft.fill('broken'); await reviewLines.click();
+    await panel.getByRole('alert').filter({hasText:'valid correction request'}).waitFor();
+    assert.equal(await confirm.count(),0);
+    await draft.fill(original); await reviewLines.click(); await confirm.waitFor();
+    const checked = panel.getByRole('region',{name:'Reviewed unit corrections'});
+    await checked.getByRole('rowheader',{name:/UNIT-1.*Fixture customer UNIT-1/}).waitFor();
+    assert.equal(await reviewLines.locator('svg').count(),1);
+    assert.equal(await confirm.locator('svg').count(),1);
+    assert.deepEqual(await checked.getByRole('row').nth(1).getByRole('cell').allTextContents(),
+      ['10','2.75','$27.50','lb','lb','yd','Sold by the yard.2026-06-10 · Fixture approval']);
+    assert.equal(requests.filter(r=>r.action==='amend_units').length,0);
+    await draft.fill(original + ' '); assert.equal(await confirm.count(),0);
+    await reviewLines.click(); mode = 'stale-unit'; await confirm.click();
+    await panel.getByRole('alert').filter({hasText:'The invoice source changed.'}).waitFor();
+    assert.equal(await confirm.count(),0); assert.equal(corrected,false);
+    mode = 'success'; await reviewLines.click(); await confirm.click();
+    await panel.getByText('All reviewed lines use their confirmed units.').waitFor();
+    assert.equal(requests.filter(r=>r.action==='amend_units').length,2);
+    assert.equal(requests.at(-1).action,'review_units');
+    assert.equal(await checked.getByRole('row').nth(2).getByRole('cell').nth(4).innerText(),'yd');
+    await panel.getByText(/The Hub recorded 2 new corrections/).waitFor();
+    assert.equal(await confirm.count(),0);
+    assert(await selection.isChecked());
+    assert.equal(await selection.locator('xpath=ancestor::tr').getByRole('cell').last().innerText(),invoiceTotal);
+    assert.deepEqual(await page.evaluate(()=>[window.unitEvents,window.expenseEvents.length]),[1,expenseEventsBefore]);
+    assert.equal(await expanded.count(),0);
+    await selection.locator('xpath=ancestor::tr/following-sibling::tr[1]').getByRole('button',{name:'Load line items'}).click();
+    await expanded.getByText('yd',{exact:true}).waitFor();
+    await expanded.getByText('$27.50',{exact:true}).waitFor();
+    assert(!activity.some(req=>/\/profitability(?:-cash-flow)?(?:\?|$)/.test(req.url())
+      || req.url().endsWith('/nextrade-invoices') && ['selection','import','list'].includes(req.postDataJSON()?.action)));
+    for (const width of [390,320]) {
+      await page.setViewportSize({width,height:900});
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    }
     const beforeAway = requests.length;
     await page.evaluate(() => window.setFixtureConfig({ company: 'nextrade', canManage: true, active: false }));
     await panel.waitFor({ state: 'detached' }); assert.equal(requests.length, beforeAway);
@@ -210,6 +286,7 @@ const invoice = (n, extra = {}) => nextradeInvoicePolicy({ id: `11111111-1111-41
     await page.evaluate(() => window.setFixtureConfig({ company: 'nextrade', canManage: false, active: true }));
     await page.getByRole('button', { name: 'Invoices', exact: true }).click(); await loaded();
     assert.equal(await panel.getByLabel('CSV file', { exact: true }).count(), 0);
+    assert.equal(await panel.getByText('Invoice unit corrections', {exact:true}).count(),0);
     assert(await saved.getByLabel('Include invoice NT-1', { exact: true }).isDisabled());
     mode = 'failure'; await panel.getByRole('button', { name: 'Refresh invoices', exact: true }).click();
     await panel.getByRole('alert').filter({ hasText: 'Invoice storage unavailable' }).waitFor(); assert(await saved.isVisible());
@@ -218,6 +295,9 @@ const invoice = (n, extra = {}) => nextradeInvoicePolicy({ id: `11111111-1111-41
     mode = 'success'; rows = []; await refresh(); await panel.getByText(/No invoices found for/).waitFor();
     assert.deepEqual(errors, []);
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, requests: requests.length,
+      unit_corrections: ['verified capability', 'customer and charges', 'read-only review', 'changed request clears confirmation',
+        'stale-source conflict', 'atomic two-line request', 'read-back of effective units', 'cached details cleared',
+        'invoice selection and total retained', 'manual profitability refresh', '320px and 390px layout'],
       tests: ['Nextrade-only mounted tab', 'verified hubFetch identity', 'manual date refresh', 'currency-separated tax-inclusive totals', 'pre-cutoff/void selection guards', 'explicit provisional draft selection using real backend policy', 'lazy detail and cached line items', 'selection revision and event without reload', '409/stale/503/403/empty states', 'explicit preview and confirmed import', 'real invoice CSV currency', 'large export scoped before server size limit', 'real journal scoping and parser', 'no receipts or old journal rows', 'posted status and unknown quantity', 'reimport preserves choices', 'manual pagination with partial total label', 'manage-only controls', 'desktop/mobile 1440/390/320', 'no browser errors'] }, null, 2));
     console.log('PASS Nextrade invoices fixture UI. Results/screenshots: ' + output);
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }

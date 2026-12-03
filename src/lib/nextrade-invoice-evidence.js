@@ -146,7 +146,8 @@ export function enrichNextradeInvoiceForCosts(invoice, evidence, { floor = null 
       || projection.ids.length > projection.lines.length)) fail('NT_EVIDENCE_INVALID_AMENDMENT');
     const checked = observation(invoice, projection ? { ...evidence, lines: projection.lines } : evidence);
     return { applied: true, reason: null, invoice: { ...invoice,
-      line_items: checked.lines.map(line => ({ ...line, observed_quantity: line.quantity,
+      line_items: checked.lines.map((line, index) => ({ ...line, observed_quantity: line.quantity,
+        ...(projection && line.unit !== evidence.lines[index].unit ? { captured_unit: evidence.lines[index].unit } : {}),
         product_code: line.line_kind === 'product' ? line.description.split(/\r?\n/)[0].trim() : null,
         // Existing costing falls back to configured units. Withhold its quantity
         // when the original invoice does not document what was measured.

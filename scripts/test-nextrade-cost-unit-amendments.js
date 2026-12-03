@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 require('sucrase/register');
+const { reviewNextradeCostUnits } = require('../src/lib/nextrade-invoices-server');
 const { prepareNextradeInvoiceEvidence, loadNextradeInvoiceForCosts, loadNextradeInvoicesForCosts,
   NEXTRADE_EVIDENCE_BUSINESS: business } = require('../src/lib/nextrade-invoice-evidence');
 let PGlite;
@@ -49,7 +50,7 @@ async function seedInvoice(db, invoice, observed) {
 // Run the loaders against the real Postgres tables and the computed fields
 // declared in their PostgREST select. All filters, sorting and paging run in SQL.
 function client(db, onRead) {
-  const relations = { nextrade_sales_invoices: 'nextrade_invoice_cost_unit_ids', nextrade_invoice_evidence: 'nextrade_cost_unit_projection' };
+  const relations = { nextrade_sales_invoices: 'nextrade_invoice_cost_unit_ids', nextrade_invoice_evidence: 'nextrade_cost_unit_projection', nextrade_cost_matches: null };
   return { from(table) {
     assert(Object.hasOwn(relations,table));
     const where = [], params = [], order = [];
@@ -139,8 +140,24 @@ async function main() {
     assert.equal(await count(),0);
     const api = client(db);
     const before = await loadNextradeInvoicesForCosts(api,invoices);
+    const review = amendments => reviewNextradeCostUnits(api,amendments,null);
+    const batch = requests.slice(0,2);
+    const seen = await review(batch);
+    assert.deepEqual(seen.rows.map(r=>[r.captured_unit,r.effective_unit,r.proposed_unit,r.already_recorded]),[['lb','lb','yd',false],['lb','lb','yd',false]]);
+    assert.deepEqual(seen.rows.map(r=>r.amount),[22,24]);
+    assert.deepEqual(seen.rows.map(r=>r.customer),['Fixture','Fixture']);
+    await assert.rejects(review([requests[2]]),/active supplier allocation/);
+    await assert.rejects(review([batch[0],batch[0]]),/same invoice line twice/);
+    await assert.rejects(review([batch[0],{...batch[1],line_sales_usd:'24.0000000000000001'}]),/differs from/);
+    await assert.rejects(review([batch[0],{...batch[1],original_evidence_hash:'e'.repeat(64)}]),/differs from/);
+    await assert.rejects(review([{...batch[0],old_unit:'yards'}]),/identifiers, units/);
+    await assert.rejects(reviewNextradeCostUnits(api,batch,'2026-07-01'),/permitted history/);
+    assert.equal(await count(),0);
     const saved = await amend(requests.slice(0,2));
     assert.equal(saved.inserted,2); assert.equal(new Set(saved.amendment_ids).size,2);
+    const rechecked = await review(batch);
+    assert.deepEqual(rechecked.rows.map(r=>[r.captured_unit,r.effective_unit,r.already_recorded]),[['lb','yd',true],['lb','yd',true]]);
+    await assert.rejects(review([{...batch[1],source:{...batch[1].source,reference:'Another confirmation'}}]),/different unit confirmation/);
     const after = await loadNextradeInvoicesForCosts(api,invoices);
     for (const [i,row] of after.invoices.entries()) {
       const single = await loadNextradeInvoiceForCosts(api,invoices[i]);

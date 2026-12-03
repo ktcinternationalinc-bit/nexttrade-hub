@@ -1,5 +1,6 @@
 import { parseNextradeInvoiceCsv, NEXTRADE_WAVE_SOURCE, NEXTRADE_SALES_CUTOFF } from './nextrade-invoice-import';
 import { loadNextradeInvoicesForCosts } from './nextrade-invoice-evidence';
+import { unitKey } from './profitability';
 
 export const NEXTRADE_INVOICE_COMPANY = 'NEXTRADE_BOOKS';
 export const NEXTRADE_INVOICE_BUSINESS = NEXTRADE_WAVE_SOURCE;
@@ -64,13 +65,79 @@ export async function readNextradeInvoiceRequest(request) {
   catch { throw invoiceError('Invalid JSON request.'); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw invoiceError('A JSON object is required.');
   if (body.company_id !== undefined && body.company_id !== NEXTRADE_INVOICE_COMPANY) throw invoiceError('This endpoint only accepts NextTrade own books.');
-  if (!['list', 'detail', 'preview', 'import', 'selection', 'amend_units'].includes(body.action)) throw invoiceError('Unknown NextTrade invoice action.');
+  if (!['list', 'detail', 'preview', 'import', 'selection', 'review_units', 'amend_units'].includes(body.action)) throw invoiceError('Unknown NextTrade invoice action.');
   return body;
 }
 
-export async function amendNextradeCostUnits(db, amendments, actor, floor) {
+function checkAmendmentBatch(amendments) {
   if (!Array.isArray(amendments) || amendments.length < 1 || amendments.length > 20
     || bytes(JSON.stringify(amendments)) > 65536) throw invoiceError('Supply 1 to 20 source-pinned invoice lines, up to 64 KiB.');
+}
+
+// Compare the exact observed decimal, including string-valued quantities and prices.
+function decimalKey(value) {
+  if (!['number', 'string'].includes(typeof value) || !/^\d+(\.\d+)?$/.test(String(value))) return null;
+  const [whole, fraction = ''] = String(value).split('.');
+  return whole.replace(/^0+(?=\d)/, '') + '.' + fraction.replace(/0+$/, '');
+}
+
+export async function reviewNextradeCostUnits(db, amendments, floor) {
+  checkAmendmentBatch(amendments);
+  const seen = new Set();
+  for (const item of amendments) {
+    const source = item?.source;
+    if (!UUID.test(item?.invoice_id || '') || !UUID.test(item?.evidence_id || '') || !Number.isInteger(item.line_position)
+      || item.line_position < 1 || item.line_position > 500 || !['lb', 'kg', 't', 'yd', 'lm'].includes(item.new_unit)
+      || !textField(item.old_unit, 40) || unitKey(item.old_unit) === item.new_unit || source?.kind !== 'user_confirmation'
+      || !validDate(source.confirmed_date) || source.confirmed_date > new Date().toISOString().slice(0, 10)
+      || !textField(source.statement, 4000) || !textField(source.reference, 500)) throw invoiceError('Check the line identifiers, units and owner confirmation.', 422);
+    const key = item.invoice_id + ':' + item.line_position;
+    if (seen.has(key)) throw invoiceError('A correction lists the same invoice line twice.', 422);
+    seen.add(key);
+  }
+  const ids = [...new Set(amendments.map(item => item.invoice_id))];
+  const start = floor && floor > NEXTRADE_INVOICE_CUTOFF ? floor : NEXTRADE_INVOICE_CUTOFF;
+  const headers = await db.from(TABLE).select(HEADER_COLUMNS + ',line_items')
+    .eq('company_id', NEXTRADE_INVOICE_COMPANY).eq('source_business_id', NEXTRADE_INVOICE_BUSINESS)
+    .eq('included', true).eq('currency', 'USD').gte('invoice_date', start).in('id', ids).order('id').range(0, ids.length - 1);
+  if (headers.error) throw databaseError(headers.error);
+  if (!Array.isArray(headers.data) || headers.data.length !== ids.length) throw invoiceError('A requested invoice is outside the current selections or permitted history.', 409);
+  const evidence = await loadNextradeInvoicesForCosts(db, headers.data, { floor });
+  const invoices = new Map(evidence.invoices.map(invoice => [invoice.id, invoice]));
+  const rows = amendments.map(item => {
+    const invoice = invoices.get(item.invoice_id), capture = invoice?.original_invoice_evidence;
+    const line = invoice?.line_items?.[item.line_position - 1];
+    const captured = line?.captured_unit ?? line?.unit;
+    if (!capture || capture.id !== item.evidence_id || capture.evidence_hash !== item.original_evidence_hash
+      || invoice.invoice_number !== item.invoice_number || invoice.revision !== item.invoice_revision || invoice.source_hash !== item.source_hash
+      || line?.line_kind !== 'product' || line.position !== item.line_position || line.product_code !== item.product_code
+      || line.unit_provenance?.kind !== 'user_confirmation' || line.unit_evidence !== null || line.weight?.scope === 'per_unit'
+      || captured !== item.old_unit || item.source.confirmed_date < line.unit_provenance.confirmed_date
+      || ![[line.quantity, item.quantity], [line.unit_price, item.selling_price_usd], [line.amount, item.line_sales_usd]]
+        .every(([actual, expected]) => decimalKey(actual) !== null && decimalKey(actual) === decimalKey(expected))) {
+      throw invoiceError('A correction differs from the current invoice or captured line. Review its original evidence.', 409);
+    }
+    const recorded = line.unit !== captured;
+    if (recorded && (line.unit !== item.new_unit || ['confirmed_date', 'statement', 'reference'].some(key => line.unit_provenance[key] !== item.source[key]))) {
+      throw invoiceError('A different unit confirmation already exists on a requested line.', 409);
+    }
+    return { invoice_id: invoice.id, invoice_number: invoice.invoice_number, invoice_date: invoice.invoice_date, customer: invoice.customer, line_position: line.position,
+      product_code: line.product_code, quantity: line.quantity, unit_price: line.unit_price, amount: line.amount,
+      captured_unit: captured, effective_unit: line.unit, proposed_unit: item.new_unit, already_recorded: recorded,
+      confirmed_date: item.source.confirmed_date, statement: item.source.statement, reference: item.source.reference };
+  });
+  // Limit each indexed check to its reviewed line. A later allocation is caught again under the save lock.
+  const matches = await Promise.all(rows.filter(row => !row.already_recorded).map(row => db.from('nextrade_cost_matches')
+    .select('id').eq('nextrade_invoice_id', row.invoice_id).eq('line_position', row.line_position).eq('state', 'active').range(0, 0)));
+  for (const match of matches) {
+    if (match.error || !Array.isArray(match.data)) throw invoiceError('Supplier allocations could not be checked. Review the corrections again.', 503);
+    if (match.data.length) throw invoiceError('A requested line has an active supplier allocation. Review it before changing the sold unit.', 409);
+  }
+  return { rows };
+}
+
+export async function amendNextradeCostUnits(db, amendments, actor, floor) {
+  checkAmendmentBatch(amendments);
   const { data, error } = await db.rpc('hub_amend_nextrade_cost_units', { p_amendments: amendments, p_actor: actor, p_floor: floor });
   if (error) {
     if (error.message === 'NT_UNIT_FORBIDDEN') throw invoiceError('A super administrator must record the unit confirmation.', 403);
@@ -82,6 +149,7 @@ export async function amendNextradeCostUnits(db, amendments, actor, floor) {
   }
   if (!Number.isInteger(data?.inserted) || data.inserted < 0 || data.inserted > amendments.length
     || !Array.isArray(data.amendment_ids) || data.amendment_ids.length !== amendments.length
+    || new Set(data.amendment_ids).size !== amendments.length
     || !data.amendment_ids.every(id => UUID.test(id))) throw invoiceError('The saved unit confirmation could not be verified.', 503);
   return data;
 }

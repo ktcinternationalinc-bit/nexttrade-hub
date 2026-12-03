@@ -4,7 +4,7 @@ import { verifiedCaller } from '../../../../lib/verified-caller';
 import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { readNextradeInvoiceRequest, parseNextradeInvoiceRequest, listNextradeInvoices, importNextradeInvoices,
-  selectNextradeInvoice, detailNextradeInvoice, amendNextradeCostUnits, nextradeInvoicePolicy, nextradeInvoicePolicyInfo } from '../../../../lib/nextrade-invoices-server';
+  selectNextradeInvoice, detailNextradeInvoice, reviewNextradeCostUnits, amendNextradeCostUnits, nextradeInvoicePolicy, nextradeInvoicePolicyInfo } from '../../../../lib/nextrade-invoices-server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -21,16 +21,19 @@ export async function POST(request) {
     const ctx = await loadUserPermissions(db, caller.userId);
     if (ctx.readError) return reply({ ok: false, error: 'NextTrade permissions could not be verified.' }, 503);
     const canManage = userHasPermission(ctx, 'company.nextrade.manage');
-    const write = body.action === 'import' || body.action === 'selection' || body.action === 'amend_units';
-    if (body.action === 'amend_units' && !ctx.isSuperAdmin) return reply({ ok: false, error: 'A super administrator must record the unit confirmation.' }, 403);
-    if (!userHasPermission(ctx, 'company.nextrade.view') || write && !canManage) return reply({ ok: false, error: write
+    const unitAction = body.action === 'amend_units' || body.action === 'review_units';
+    const manageAction = body.action === 'import' || body.action === 'selection' || unitAction;
+    if (unitAction && !ctx.isSuperAdmin) return reply({ ok: false, error: 'A super administrator must review or record the unit confirmation.' }, 403);
+    if (!userHasPermission(ctx, 'company.nextrade.view') || manageAction && !canManage) return reply({ ok: false, error: manageAction
       ? 'NextTrade View and Manage permissions are required.' : 'NextTrade View permission is required.' }, 403);
     const window = await windowFloorFor(db, ctx);
     if (window.error) return reply({ ok: false, error: 'The permitted history window could not be verified. Nothing was shown or changed.' }, 503);
     const floor = window.floor;
+    if (body.action === 'review_units') return reply({ ok: true, ...await reviewNextradeCostUnits(db, body.amendments, floor) });
     if (body.action === 'amend_units') return reply({ ok: true, ...await amendNextradeCostUnits(db, body.amendments, caller.userId, floor) });
     const policy = { ...nextradeInvoicePolicyInfo(), visibility_floor: floor };
-    if (body.action === 'list') return reply({ ok: true, ...await listNextradeInvoices(db, body, floor), can_manage: canManage, policy });
+    if (body.action === 'list') return reply({ ok: true, ...await listNextradeInvoices(db, body, floor),
+      can_manage: canManage, can_amend_units: ctx.isSuperAdmin === true && canManage, policy });
     if (body.action === 'detail') return reply({ ok: true, ...await detailNextradeInvoice(db, body, floor), can_manage: canManage, policy });
     if (body.action === 'preview') {
       const parsed = parseNextradeInvoiceRequest(body, floor);

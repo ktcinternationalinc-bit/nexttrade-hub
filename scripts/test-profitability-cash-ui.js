@@ -468,6 +468,22 @@ function rtmReport(options) {
     await page.getByRole('status').filter({ hasText: 'No report loaded' }).waitFor();
     assert.equal(requests.length, 0, 'Mount must not fetch before Refresh');
     await refreshReport();
+    if (process.argv.includes('--unit-correction')) {
+      const displayed = await page.getByRole('table').allTextContents();
+      assert(displayed.length > 0);
+      const notice = page.getByText(/Source records changed. Displayed amounts/);
+      await withoutFetch('Saved Nextrade unit confirmation', async () => {
+        await page.evaluate(() => window.dispatchEvent(new Event('nt-nextrade-cost-units-changed')));
+        await notice.waitFor();
+      });
+      assert.deepEqual(await page.getByRole('table').allTextContents(), displayed);
+      await refreshReport();
+      await notice.waitFor({state:'detached'});
+      assert.equal(requests.length,2);
+      assert.deepEqual(errors,[]); assert.deepEqual(externalRequests,[]);
+      console.log('PASS: unit correction marks the displayed report stale. Amounts and request count stay fixed until manual Refresh.');
+      return;
+    }
     if (process.argv.includes('--history-notice')) {
       const checks = [], notice = page.getByRole('note', { name: 'Limited-history receipt costing', exact: true });
       const mark = name => { checks.push(name); console.log('PASS history notice: ' + name); };

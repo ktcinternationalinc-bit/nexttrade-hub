@@ -16,6 +16,13 @@
 .root button:focus-visible, .root input:focus-visible, .root select:focus-visible { outline: 2px solid #126a71; outline-offset: 2px; }
 .root button svg, .warning svg, .error svg { flex-shrink: 0; }
 .importBand { padding: 16px 0; border-bottom: 1px solid #d5dcde; }
+.amendments { padding: 12px 0; border-bottom: 1px solid #d5dcde; }
+.amendments summary { cursor: pointer; font-weight: 650; }
+.amendmentInput { display: grid; gap: 4px; margin: 12px 0 8px; }
+.amendmentInput textarea { width: 100%; max-width: 48rem; box-sizing: border-box; resize: vertical; padding: 8px; border: 1px solid #b8c5c9; border-radius: 4px; background: #fff; color: #20282b; font: 12px/1.4 monospace; }
+.amendments summary:focus-visible, .amendmentInput textarea:focus-visible { outline: 2px solid #126a71; outline-offset: 2px; }
+.amendments table { min-width: 740px; }
+.amendments td:last-child { text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .importControls { align-items: flex-end; }
 .root .importControls input[type=file] { font: inherit; width: 280px; max-width: 100%; color: #20282b !important; background: #fff !important; }
 .previewHeader { margin-top: 16px; }
