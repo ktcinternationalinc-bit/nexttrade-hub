@@ -1,5 +1,7 @@
 // v55.83-AAI — 🧹 Wave clean-up worklists. RUNS the real /api/accounting/ktc-worklists route with the real permission resolver, verified
 // sign-in, private-account filter, payroll filter, revenue rule and history window, against in-memory stand-ins (synthetic data only).
+// rev2: Codex AAI-01 (partial -> complete -> reversed; same-number invoices), AAI-02 (bank / invoice dates vs the window; super-admin
+// parity), Max 3 Dec guards (transfer pair, returned check, RTM / Nextrade funds, Nextrade line), already-placed deposits, paging past 1,000.
 var path = require('path'); var Module = require('module');
 var root = path.join(__dirname, '..');
 var SUPER = '11111111-1111-4111-8111-111111111111', STAFF = '33333333-3333-4333-8333-333333333333', OFFU = '55555555-5555-4555-8555-555555555555', NOACC = '66666666-6666-4666-8666-666666666666';
@@ -36,7 +38,7 @@ function fresh(windowValue) {
     line('U4', { amount_abs: 63, classification: 'customer_payment' }),                   // already categorised
     line('X1', { amount_abs: 64, wave_business_id: 'NEXTRADE_BOOKS' })                    // another company
   ];
-  db.t.accounting_invoices = [{ id: 'INV1', invoice_number: 'AMERICA 1', total_amount: 5000, balance_due: 5000, record_status: 'active', wave_business_id: KTC }, { id: 'INV2', invoice_number: 'AMERICA 2', total_amount: 700, balance_due: 0, record_status: 'active', wave_business_id: KTC }];
+  db.t.accounting_invoices = [{ id: 'INV1', invoice_number: 'AMERICA 1', invoice_date: '2026-05-20', total_amount: 5000, balance_due: 5000, record_status: 'active', wave_business_id: KTC }, { id: 'INV2', invoice_number: 'AMERICA 2', invoice_date: '2026-02-20', total_amount: 700, balance_due: 0, record_status: 'active', wave_business_id: KTC }];
   db.t.accounting_invoice_payments = [];
   db.t.ktc_wave_crosswalk = [
     { id: 1, list: 'unlinked_payment', bank_transaction_id: 'P1', wave_date: '2026-06-02', amount: 5000, invoice_number: 'AMERICA 1', customer: 'CUST A', wave_account: 'M&T (8311)' },
@@ -90,8 +92,84 @@ function keys(r) { return ((r.j && r.j.items) || []).map(function (i) { return (
   var d = await j(R.POST(postReq('tok-staff', { list: 'category_diff' })));
   check('category differences: D1 open (Hub transfer vs Wave COGS), D2 done (confirmed)', JSON.stringify(keys(d)) === JSON.stringify(['D1:open', 'D2:done']), keys(d));
   var d1 = d.j.items[0]; check('D1 shows Hub and Wave side', d1.hub_category === 'transfer' && d1.wave_account === 'COST OF GOODS SOLD', d1);
+  check('D1 is a transfer: protected — no one-click category, Bank Review only, with the reason', d1.guarded === true && /transfer/i.test(d1.note || ''), d1);
+  var d2 = d.j.items[1]; check('D2 (customer payment) is not protected', d2.guarded === false, d2);
   var u = await j(R.POST(postReq('tok-staff', { list: 'uncategorized_in' })));
   check('uncategorized money in: KTC only, not pending, not duplicate, not categorised, not private (P1, P2, U1)', JSON.stringify(keys(u)) === JSON.stringify(['P1:open', 'P2:open', 'U1:open']), keys(u));
+  // ---- Codex AAI-01: partial -> complete -> reversed ----
+  fresh();
+  var P = world.db.t.accounting_invoice_payments;
+  P.push({ bank_transaction_id: 'P1', accounting_invoice_id: 'INV1', amount: 1, voided: false, sync_status: 'synced' });
+  var pa = await j(R.POST(postReq('tok-staff', { list: 'unlinked_payment' })));
+  var pp = pa.j.items.find(function (i) { return i.bank_transaction_id === 'P1'; });
+  check('AAI-01: Wave 5,000, Hub linked 1 -> still OPEN, partly linked, 4,999 left', pp && pp.status === 'open' && pp.state === 'partly_linked' && pp.applied === 1 && pp.remaining === 4999, pp);
+  check('AAI-01: the open total counts what is left (4,999 + 700 + 33)', pa.j.counts.open_amount === 5732, pa.j.counts);
+  P.push({ bank_transaction_id: 'P1', accounting_invoice_id: 'INV1', amount: 4999, voided: false, sync_status: 'synced' });
+  var pc = await j(R.POST(postReq('tok-staff', { list: 'unlinked_payment' })));
+  check('AAI-01: 1 + 4,999 linked -> done', keys(pc).indexOf('P1:done') >= 0, keys(pc));
+  P[1].sync_status = 'reversed';
+  var pr = await j(R.POST(postReq('tok-staff', { list: 'unlinked_payment' })));
+  var prr = pr.j.items.find(function (i) { return i.bank_transaction_id === 'P1'; });
+  check('AAI-01: a reversed payment (sync_status reversed, voided false) does not count -> open again, 4,999 left', prr && prr.status === 'open' && prr.remaining === 4999, prr);
+  P[1].sync_status = 'synced'; P[1].amount = 6000;
+  var po = await j(R.POST(postReq('tok-staff', { list: 'unlinked_payment' })));
+  var poo = po.j.items.find(function (i) { return i.bank_transaction_id === 'P1'; });
+  check('AAI-01: more linked than Wave had -> open, over linked', poo && poo.status === 'open' && poo.state === 'over_linked', poo);
+  P.length = 0; P.push({ bank_transaction_id: 'P1', accounting_invoice_id: 'INV_OTHER', amount: 5000, voided: false });
+  var px = await j(R.POST(postReq('tok-staff', { list: 'unlinked_payment' })));
+  check('AAI-01: money from the line linked to a DIFFERENT invoice does not settle this one', px.j.items.find(function (i) { return i.bank_transaction_id === 'P1'; }).status === 'open', keys(px));
+  fresh();
+  world.db.t.accounting_invoices.push({ id: 'INV1B', invoice_number: 'AMERICA 1', invoice_date: '2026-05-21', total_amount: 5000, balance_due: 0, record_status: 'active', wave_business_id: KTC });
+  world.db.t.accounting_invoice_payments.push({ bank_transaction_id: 'P1', accounting_invoice_id: 'INV1', amount: 5000, voided: false });
+  var am = await j(R.POST(postReq('tok-staff', { list: 'unlinked_payment' })));
+  var amm = am.j.items.find(function (i) { return i.bank_transaction_id === 'P1'; });
+  check('AAI-01: two Hub invoices share the number -> never done by number alone (ambiguous, open)', amm && amm.status === 'open' && amm.state === 'ambiguous' && amm.suggested.length === 2, amm);
+  fresh(); world.db.t.ktc_wave_crosswalk[0].amount = null;
+  var na = await j(R.POST(postReq('tok-staff', { list: 'unlinked_payment' })));
+  check('AAI-01: no Wave amount -> open for a person to check', na.j.items.find(function (i) { return i.bank_transaction_id === 'P1'; }).state === 'no_amount', keys(na));
+  // ---- Codex AAI-02: every Hub record against the window ----
+  fresh({ window: 'custom', customFrom: '2026-05-01' });
+  world.db.t.bank_transactions.find(function (t) { return t.id === 'P1'; }).date = '2026-04-30';
+  world.db.t.bank_transactions.find(function (t) { return t.id === 'D1'; }).date = '2026-04-30';
+  var h = await j(R.POST(postReq('tok-staff', { list: 'unlinked_payment' })));
+  check('AAI-02: Wave date 2 Jun but the Hub bank line is 30 Apr (window from 1 May): not shown, and not as a Wave-only line either', h.status === 200 && JSON.stringify(keys(h)) === JSON.stringify(['none:open']) && JSON.stringify(h.j).indexOf('CUST A') < 0, h.j);
+  var hd = await j(R.POST(postReq('tok-staff', { list: 'category_diff' })));
+  check('AAI-02: the same for the category list (D1 dated 30 Apr left out)', keys(hd).indexOf('D1:open') < 0, keys(hd));
+  var hs = await j(R.POST(postReq('tok-super', { list: 'unlinked_payment' })));
+  check('AAI-02: super admin still sees it (all-time parity)', keys(hs).indexOf('P1:open') >= 0, keys(hs));
+  fresh({ window: 'custom', customFrom: '2026-05-01' });
+  world.db.t.ktc_wave_crosswalk[1].wave_date = '2026-06-02'; world.db.t.bank_transactions.find(function (t) { return t.id === 'P2'; }).date = '2026-06-02';
+  var oi = await j(R.POST(postReq('tok-staff', { list: 'unlinked_payment' })));
+  var oii = oi.j.items.find(function (i) { return i.bank_transaction_id === 'P2'; });
+  check('AAI-02: current receipt, invoice dated before the window -> the line shows, the old invoice (total / balance) does not', oii && oii.suggested.length === 0 && JSON.stringify(oi.j).indexOf('INV2') < 0, oii);
+  var ois = await j(R.POST(postReq('tok-super', { list: 'unlinked_payment' })));
+  check('AAI-02: super admin sees the older invoice suggested', ois.j.items.find(function (i) { return i.bank_transaction_id === 'P2'; }).suggested.length === 1, keys(ois));
+  // ---- Max 3 Dec guards + money-in list ----
+  fresh();
+  var BT = world.db.t.bank_transactions;
+  BT.push(line('G1', { amount_abs: 70, transfer_group_id: 'TG1' }));
+  BT.push(line('G2', { amount_abs: 71, name: 'Online Transfer from CHK ...9909 transaction#: 1234567' }));
+  BT.push(line('G3', { amount_abs: 72, company_category: 'nextrade_sales' }));
+  BT.push(line('G4', { amount_abs: 73, matched_invoice_id: 'INV1' }));
+  BT.push(line('G5', { amount_abs: 74 }));
+  BT.push(line('G6', { amount_abs: 75, category_status: 'duplicate_of_other' }));
+  world.db.t.accounting_invoice_payments.push({ bank_transaction_id: 'G5', accounting_invoice_id: 'INV1', amount: 74, voided: false });
+  var gu = await j(R.POST(postReq('tok-staff', { list: 'uncategorized_in' })));
+  var gi = function (id) { return gu.j.items.find(function (i) { return i.bank_transaction_id === id; }); };
+  check('guard: transfer pair -> Bank Review only', gi('G1') && gi('G1').guarded === true && /transfer pair/i.test(gi('G1').note), gi('G1'));
+  check('guard: money in from the RTM account (…9909) -> Bank Review only (funding rules)', gi('G2') && gi('G2').guarded === true && /RTM/i.test(gi('G2').note), gi('G2'));
+  check('guard: a Nextrade line -> Bank Review only (1 June cut-off rules)', gi('G3') && gi('G3').guarded === true && /June/i.test(gi('G3').note), gi('G3'));
+  check('a deposit matched to an invoice is not "no category"', !gi('G4'), gi('G4'));
+  check('a deposit already placed on an invoice payment is not "no category"', !gi('G5'), gi('G5'));
+  check('a duplicate (category_status) is never listed', !gi('G6'), gi('G6'));
+  check('an ordinary deposit is not protected', gi('U1') && gi('U1').guarded === false, gi('U1'));
+  world.db.t.accounting_invoice_payments[0].sync_status = 'void';
+  var gv = await j(R.POST(postReq('tok-staff', { list: 'uncategorized_in' })));
+  check('a void payment does not hide the deposit (G5 listed again)', keys(gv).indexOf('G5:open') >= 0, keys(gv));
+  fresh();
+  for (var n = 0; n < 1500; n++) { world.db.t.bank_transactions.push(line('M' + n, { amount_abs: 1, date: '2026-07-01' })); }
+  var big = await j(R.POST(postReq('tok-super', { list: 'uncategorized_in' })));
+  check('paging: 1,500 + the 4 base deposits (P1, P2, PV, U1) all read past the 1,000-row page (complete)', big.j.counts && big.j.counts.open === 1504 && big.j.complete === true, big.j.counts);
   var bad = await j(R.POST(postReq('tok-staff', { list: 'everything' })));
   check('unknown list refused', bad.status === 400, bad);
   fresh({ window: 'custom', customFrom: '2026-05-01' });
