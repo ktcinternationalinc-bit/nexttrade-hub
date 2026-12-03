@@ -120,10 +120,14 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
   const editable = canManage && !locked;
   const eligibleRow = row => row.selection_eligible === true && !!row.id && !(view === 'cash' && row.credit_card);
   function itemSelection(row) {
-    return resolveReportSelection(currentPreferences, {
+    const scope = {
       basis: view, month: row.month, currency: row.currency, ...reportSelectionKeys(row, !income),
       itemOverride: !income, defaultIncluded: row.selection_default_included,
-    });
+    };
+    if (!currentPreferences.has(selectionScopeKey(scope)) && row.selection_choice) {
+      return { choice: row.selection_choice, included: row.report_selected === true };
+    }
+    return resolveReportSelection(currentPreferences, scope);
   }
   function selected(row) {
     const scope = { basis: view, month: row.month, currency: row.currency, ...reportSelectionKeys(row) };

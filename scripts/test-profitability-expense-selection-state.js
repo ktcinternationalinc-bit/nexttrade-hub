@@ -543,6 +543,21 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
     }
     assert.equal(f.calls.length, 0); f.h.unmount();
   });
+  await test('Read-only rows retain server include, exclude and inherited choices without preference documents', async () => {
+    const f = fixture();
+    const rows = f.report.profitability.expenseSelectionRows.map(row => ({ ...row,
+      selection_choice: row.id === 'nov-b' ? 'category' : 'item',
+      report_selected: row.id !== 'oct-a', report_excluded: row.id === 'oct-a',
+    }));
+    f.h.update({ report: { ...f.report, can_manage_selections: false, selection_preferences: undefined,
+      profitability: { ...f.report.profitability, expenseSelectionRows: rows } } });
+    for (const [id, value] of [['oct-a', 'exclude'], ['nov-a', 'include'], ['nov-b', 'default']]) {
+      assert.equal(f.h.find(item(id)).props.value, value);
+      assert.equal(f.h.find(item(id)).props.disabled, true);
+      await f.change(item(id), false);
+    }
+    assert.equal(f.calls.length, 0); f.h.unmount();
+  });
   await test('Own confirmed stale choices allow another save; external invalidation locks further saves', async () => {
     const f = fixture();
     await f.change(item('nov-a'), false);

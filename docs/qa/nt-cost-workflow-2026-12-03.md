@@ -62,10 +62,13 @@ reverting either release. ACA is reserved for this bounded workbench update;
 RTM banking used ABX while this candidate was being tested and is preserved.
 The concurrent ABY transaction-override release is also preserved. Its expense
 selection engine regression passes on the integrated tree (22 checks).
-The ABZ NextTrade transaction-split release is preserved. Its existing report
-route regression is included in the final integration checks. The merged UI
-test now expects Use default for a read-only inherited choice, matching the
-ABY behavior; application logic and permission guards were not weakened.
+The ABZ NextTrade transaction-split release is preserved. Its report route
+regression passes all 49 cases on the integrated tree. The combined browser
+run exposed an ABY read-only display bug: absent preference documents caused
+an explicit saved choice to appear as Use default. The control now falls back
+to the server-supplied selection metadata while remaining disabled. All 33
+component-state checks pass, including saved include, exclude and inherited
+choices without preference documents. No financial or permission guard changed.
 On the merged tree, product costing 38/38, navigation 13/13 and the existing
 line-cost correction regression pass. Product correction saves now mark the
 retained report stale and require explicit Refresh; a stale repeat save is
