@@ -4,7 +4,8 @@ import { loadUserPermissions, userHasPermission } from '../../../../lib/server-p
 import { privateScope, isPrivateRow } from '../../../../lib/private-accounts-server';
 import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bills';
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
-import { bankSnapshot, allocationSummary } from '../../../../lib/rtm-bank-reconciliation';
+import { bankSnapshot, allocationSummary, moneyCents } from '../../../../lib/rtm-bank-reconciliation';
+import { loadBillCredits } from '../../../../lib/vendor-credits-server';
 
 export const maxDuration = 60;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -28,7 +29,13 @@ async function inRows(db, table, select, field, ids) {
 export async function POST(req) {
   try {
     const body = await req.json();
-    if (!['detail', 'approve', 'reverse'].includes(body.action) || !UUID.test(body.bank_transaction_id || '')) return fail('Select an RTM bank payment.');
+    if (!['detail', 'approve', 'reverse', 'reduce_bill'].includes(body.action) || !UUID.test(body.bank_transaction_id || '')) return fail('Select an RTM bank payment.');
+    const reducingBill = body.action === 'reduce_bill';
+    if (reducingBill) {
+      if (!UUID.test(body.bill_id || '') || !UUID.test(body.request_id || '')) return fail('Choose a bill and start a new reduction.');
+      if (!moneyCents(body.amount)) return fail('Enter a positive reduction amount with up to two decimals.');
+      if (typeof body.reason !== 'string' || body.reason.trim().length < 3 || body.reason.trim().length > 300) return fail('Enter a reason between 3 and 300 characters.');
+    }
     const who = await verifiedCaller(req, body, createClient);
     if (who.error) return fail(who.error, who.status || 401);
     const raw = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } });
@@ -73,15 +80,30 @@ export async function POST(req) {
       return Response.json(r.data);
     }
     const snapshot = bankSnapshot(bank);
+    const bills = await rows(() => {
+      const query = db.from('vendor_bills').select('id,vendor_name,bill_number,bill_date,total_amount,currency,category,release_number,validation_status,disputed,paid_via,record_status')
+        .eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('record_status', 'active');
+      return (reducingBill ? query.eq('id', body.bill_id) : query).order('id');
+    });
+    const otherLinks = await inRows(raw, 'company_bill_links', 'id,bill_id,company_id,status', 'bill_id', bills.map(x => x.id));
+    const ntBills = new Set(otherLinks.filter(x => x.company_id === 'NEXTRADE_BOOKS' && x.status === 'active').map(x => x.bill_id));
+    const eligible = bills.filter(x => x.validation_status === 'validated' && !x.disputed && !ntBills.has(x.id) && (!x.paid_via || x.paid_via === 'RTM Capital') && (x.currency || 'USD').toUpperCase() === snapshot.currency);
+    if (reducingBill) {
+      if (!eligible.length) return fail('This bill is no longer eligible for an RTM reduction.', 409);
+      const reduction = await raw.rpc('hub_rtm_reduce_bill', { p: {
+        bank_transaction_id: bank.id, bill_id: body.bill_id, amount: body.amount,
+        reason: body.reason.trim(), request_id: body.request_id, actor: who.userId,
+      } });
+      if (reduction.error) {
+        if (reduction.error.code === 'PGRST202') return fail('Bill reductions are temporarily unavailable.', 503);
+        return fail(reduction.error.message.replace(/^.*HUB_GUARD:\s*/, ''), 409);
+      }
+      return Response.json(reduction.data);
+    }
     const funding = (await rows(() => db.from('bank_transactions').select('id,date,posted_date,amount_abs,iso_currency,name,account_id,pending,review_status,transfer_group_id')
       .eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('third_party_payer', 'RTM Capital').eq('direction', 'out').order('id')))
       .filter(x => !isPrivateRow(x, scope) && !x.pending && x.review_status !== 'duplicate' && !x.transfer_group_id && (x.posted_date || x.date) <= snapshot.date && (x.iso_currency || 'USD').toUpperCase() === snapshot.currency);
     const fundsById = new Map(funding.map(x => [x.id, x]));
-    const bills = await rows(() => db.from('vendor_bills').select('id,vendor_name,bill_number,bill_date,total_amount,currency,category,release_number,validation_status,disputed,paid_via,record_status')
-      .eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('record_status', 'active').order('id'));
-    const otherLinks = await inRows(raw, 'company_bill_links', 'id,bill_id,company_id,status', 'bill_id', bills.map(x => x.id));
-    const ntBills = new Set(otherLinks.filter(x => x.company_id === 'NEXTRADE_BOOKS' && x.status === 'active').map(x => x.bill_id));
-    const eligible = bills.filter(x => x.validation_status === 'validated' && !x.disputed && !ntBills.has(x.id) && (!x.paid_via || x.paid_via === 'RTM Capital') && (x.currency || 'USD').toUpperCase() === snapshot.currency);
     const pays = await inRows(db, 'vendor_bill_payments', 'id,bill_id,amount,paid_date,bank_transaction_id,voided', 'bill_id', eligible.map(x => x.id));
     const openWires = await inRows(db, 'wire_package_lines', 'id,bill_id,is_open', 'bill_id', eligible.map(x => x.id));
     const reserved = new Set(openWires.filter(x => x.is_open).map(x => x.bill_id));
@@ -100,6 +122,8 @@ export async function POST(req) {
       if (r.error) return fail(r.error.message.replace(/^.*HUB_GUARD:\s*/, ''), 409);
       return Response.json(r.data);
     }
+    const credits = await loadBillCredits(raw, eligible.map(x => x.id));
+    if (credits.error) return fail(credits.error, 503);
     // A single RPC per eligible funding source; only the selected bank payment loads this detail.
     for (const f of funding) {
       const r = await raw.rpc('hub_party_transfer_state', { p_txn: f.id, p_except: null });
@@ -107,7 +131,15 @@ export async function POST(req) {
       f.state = r.data.status;
       f.unallocated = Math.max(0, Math.round((Number(r.data.held) - Number(r.data.reserved)) * 100) / 100);
     }
-    const safeBills = eligible.map(x => ({ ...x, open: Math.max(0, Math.round((Number(x.total_amount) - pays.filter(p => p.bill_id === x.id && !p.voided).reduce((s, p) => s + Number(p.amount), 0)) * 100) / 100), reserved: reserved.has(x.id) }));
+    const paidByBill = new Map();
+    for (const payment of pays) {
+      if (!payment.voided) paidByBill.set(payment.bill_id, (paidByBill.get(payment.bill_id) || 0) + Number(payment.amount));
+    }
+    const safeBills = eligible.map(bill => {
+      const credited = credits.byBill[bill.id] || 0;
+      const remaining = Number(bill.total_amount) - (paidByBill.get(bill.id) || 0) - credited;
+      return { ...bill, credited, open: Math.max(0, Math.round(remaining * 100) / 100), reserved: reserved.has(bill.id) };
+    });
     const approvedLinks = current ? await raw.from('rtm_bank_payment_links').select('payment_id,created_payment').eq('reconciliation_id', current.id).is('reversed_at', null) : { data: [] };
     if (approvedLinks.error) throw new Error(approvedLinks.error.message);
     const evidence = (approvedLinks.data || []).map(l => {

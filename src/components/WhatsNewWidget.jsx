@@ -33,6 +33,14 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACE',
+    date: '2026-12-03',
+    label: 'Reduce a bill in RTM Wires',
+    items: [
+      'Choose Reduce bill, enter the agreed deduction and its reason, then review the new open balance. The Hub records the reduction as a vendor credit in the bill history.',
+    ],
+  },
+  {
     version: 'v55.83-ACD',
     date: '2026-12-03',
     label: 'Orders in your Work Feed and refreshed Egypt screens',

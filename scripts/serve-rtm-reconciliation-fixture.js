@@ -55,6 +55,7 @@ async function main() {
     {id:'fund2',date:'2026-06-11',name:'Earlier KTC to RTM test transfer',amount_abs:2000,unallocated:2000,state:'needs_reconciliation'},
   ];
   let payments=[{id:'pay1',bill_id:'bill1',amount:400,paid_date:'2026-06-14',bank_transaction_id:'fund1'}], current=null, detailCount=0, writes=0;
+  const reductions = new Map();
   const server=http.createServer(async(req,res)=>{
     if(assets[req.url]){res.setHeader('Content-Type',req.url.endsWith('.css')?'text/css':'text/javascript');res.end(assets[req.url]);return;}
     if(req.url==='/'){res.setHeader('Content-Type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><div id="app"></div><script src="/react.js"></script><script>window.react=React;</script><script src="/react-dom.js"></script><script src="/lucide.js"></script><script src="/app.js"></script>');return;}
@@ -71,6 +72,21 @@ async function main() {
     }
     if(req.url!=='/api/accounting/rtm-bank-reconciliation'){res.statusCode=404;res.end('{}');return;}
     let raw='';for await(const part of req)raw+=part;const body=JSON.parse(raw);
+    if(body.action==='reduce_bill'){
+      const previous=reductions.get(body.request_id);
+      if(previous){res.end(JSON.stringify({...previous,repeat:true}));return;}
+      const bill=bills.find(entry=>entry.id===body.bill_id);
+      const amount=Number(body.amount);
+      if(current||!bill||bill.reserved||!(amount>0&&amount<=bill.open)||String(body.reason||'').trim().length<3){
+        res.statusCode=409;res.end(JSON.stringify({ok:false,error:'Invalid bill reduction'}));return;
+      }
+      bill.open=Math.round((bill.open-amount)*100)/100;
+      bill.credited=Math.round(((bill.credited||0)+amount)*100)/100;
+      const result={ok:true,bill_left:bill.open,credited:bill.credited,amount};
+      reductions.set(body.request_id,result);
+      writes++;
+      res.end(JSON.stringify(result));return;
+    }
     if(body.action==='approve'){
       writes++;const used=body.allocations.map((a,i)=>a.payment_id?payments.find(p=>p.id===a.payment_id):{id:'new'+i,bill_id:a.bill_id,bank_transaction_id:a.funding_id,amount:Number(a.amount),paid_date:'2026-06-15'});
       if(used.reduce((s,p)=>s+p.amount,0)+Number(body.bank_fee)!==1000){res.statusCode=409;res.end(JSON.stringify({ok:false,error:'Out of balance'}));return;}

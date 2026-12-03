@@ -4,7 +4,7 @@ const compile=f=>babel.transformSync(fs.readFileSync(f,'utf8'),{babelrc:false,co
 const helper={};new Function('exports',compile('src/lib/rtm-bank-reconciliation.js'))(helper);
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const KTC='ktc-fixture';
-let deny=new Set(),signed=true,privateBank=false,hiddenPayment=false,writeCalls=[], current=false;
+let deny=new Set(),signed=true,privateBank=false,hiddenPayment=false,writeCalls=[], current=false, credited=0;
 const bank={id:id(1),date:'2026-06-15',amount_abs:100,iso_currency:'USD',name:'RTM outgoing',account_id:'rtm',wave_business_id:'RTM_BOOKS',direction:'out',pending:false};
 const fund={...bank,id:id(2),date:'2026-06-01',amount_abs:1000,account_id:'ktc',wave_business_id:KTC,third_party_payer:'RTM Capital'};
 const bill={id:id(3),vendor_name:'Test vendor',bill_number:'T1',total_amount:100,currency:'USD',wave_business_id:KTC,record_status:'active',validation_status:'validated',paid_via:'RTM Capital'};
@@ -19,6 +19,7 @@ new Function('exports','require',compile('src/app/api/accounting/rtm-bank-reconc
  if(name.endsWith('private-accounts-server'))return{privateScope:async()=>({}),isPrivateRow:b=>privateBank&&b.id===bank.id};
  if(name.endsWith('payroll-bills'))return{payrollBillScope:async()=>({}),payrollFilteredDb:()=>connection(true)};
  if(name.endsWith('business-of'))return{US_WAVE_BUSINESS_ID:KTC};
+ if(name.endsWith('vendor-credits-server'))return{loadBillCredits:async()=>({byBill:{[bill.id]:credited}})};
  if(name.endsWith('rtm-bank-reconciliation'))return helper;
  throw Error(name);
 });
@@ -41,5 +42,17 @@ const call=body=>moduleExports.POST(new Request('http://fixture/api',{method:'PO
  assert.equal((await call({...approval,allocations:[null]})).status,400);
  assert.equal((await call({...approval,bank_fee:1})).status,400);
  assert.equal((await call(approval)).status,200);assert.equal(writeCalls.length,1);assert.equal(writeCalls[0].p.actor,id(9));
+ const reduction={action:'reduce_bill',bill_id:bill.id,amount:'25.00',reason:'Vendor agreed to deduct freight',request_id:id(70)};
+ for(const invalid of [{amount:'-25.00'},{amount:0},{amount:'1.005'},{reason:'   '},{bill_id:'bad'}]) {
+   assert.equal((await call({...reduction,...invalid})).status,400);
+ }
+ assert.equal((await call({...reduction,bill_id:id(71)})).status,409);
+ deny=new Set(['bills.manage']);assert.equal((await call(reduction)).status,403);deny=new Set();
+ assert.equal(writeCalls.length,1);
+ assert.equal((await call({...reduction,actor:id(80)})).status,200);
+ assert.deepEqual(writeCalls[1].p,{...Object.fromEntries(Object.entries(reduction).filter(([key])=>key!=='action')),bank_transaction_id:bank.id,actor:id(9)});
+ bill.total_amount=160;credited=25;
+ const reducedDetail=await (await call({})).json();
+ assert.equal(reducedDetail.bills[0].credited,25);assert.equal(reducedDetail.bills[0].open,35);
  console.log('PASS RTM route: authentication, totals/company/bill/funds permissions, private/payroll evidence, read-only loading, exact balancing and authenticated actor.');
 })().catch(e=>{console.error(e);process.exitCode=1;});
