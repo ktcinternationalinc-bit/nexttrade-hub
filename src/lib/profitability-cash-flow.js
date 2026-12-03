@@ -560,6 +560,8 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       if (!marginHidden) {
         const cost = ntCosts.get(JSON.stringify([invoice.id, index]));
         const matching = cost && cost.revision === (invoice.revision ?? null) && cost.source_key === invoice.source_key
+          && JSON.stringify(cost.source_evidence?.original_invoice_evidence?.cost_unit_amendment_ids ?? [])
+            === JSON.stringify(invoice.original_invoice_evidence?.cost_unit_amendment_ids ?? [])
           && cost.currency === currency && cost.source_line_amount_cents === amount && cost.description === String(line?.description || '').trim();
         const disputed = matching && list(cost.cost_evidence?.bills).some(bill => bill.review_status === 'disputed' || disputedBills.has(bill.bill_id));
         const costAmount = matching && !disputed && !invalid && !cost.reason && Number.isSafeInteger(cost.cost_cents) && cost.cost_cents >= 0 ? cost.cost_cents : null;

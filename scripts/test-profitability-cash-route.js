@@ -115,7 +115,7 @@ function harness(options = {}) {
           rows.sort((a, b) => { for (const [, field, opts] of orders) { const order = String(a[field]).localeCompare(String(b[field])); if (order) return opts?.ascending === false ? -order : order; } return 0; });
           if (call.range) rows = rows.slice(call.range[0], call.range[1] + 1);
           if (call.limit !== undefined) rows = rows.slice(0, call.limit);
-          if (call.columns && call.columns !== '*') rows = rows.map(r => Object.fromEntries(call.columns.split(',').map(c => [c.trim(), r[c.trim()]])));
+          if (call.columns && !call.columns.split(',').includes('*')) rows = rows.map(r => Object.fromEntries(call.columns.split(',').map(c => [c.trim(), r[c.trim()]])));
           return { data: call.single ? rows[0] || null : rows, error: null };
         }).then(resolve, reject);
       },
@@ -451,6 +451,27 @@ test('route enriches journal-only imports from original evidence with mapped pro
   const product = costs.find(row => row.product_code === 'PAPER');
   assert(product); assert.equal(product.quantity, 2); assert.equal(product.unit, 'lb'); assert.equal(product.cents, 200);
   assert.equal(product.original_invoice_evidence.id, fixtureUuid('original-evidence'));
+  const amendments = [fixtureUuid('first-unit-confirmation')];
+  const captureRow = h.state.tables.nextrade_invoice_evidence[0];
+  const projected = structuredClone(captureRow.lines);
+  projected[0].unit = 'yd';
+  captureRow.nextrade_cost_unit_projection = { ids: amendments, lines: projected };
+  h.state.tables.nextrade_sales_invoices[0].nextrade_invoice_cost_unit_ids = amendments;
+  const corrected = await h.run({ include_nexttrade_sales: true });
+  assert.equal(corrected.status, 200, corrected.body.error);
+  const amended = corrected.body.report.profitability.rows.find(row => row.sourceType === 'nexttrade_product_cost' && row.product_code === 'PAPER');
+  assert.equal(amended.unit, 'yd');
+  assert.deepEqual(amended.original_invoice_evidence.cost_unit_amendment_ids, amendments);
+  assert.notEqual(corrected.body.report.revision, result.body.report.revision);
+  // Even identical effective amounts and units carry their specific confirmation identity.
+  const secondIds = [fixtureUuid('second-unit-confirmation')];
+  captureRow.nextrade_cost_unit_projection.ids = secondIds;
+  h.state.tables.nextrade_sales_invoices[0].nextrade_invoice_cost_unit_ids = secondIds;
+  const other = await h.run({ include_nexttrade_sales: true });
+  assert.equal(other.status, 200, other.body.error);
+  assert.notEqual(other.body.report.revision, corrected.body.report.revision);
+  delete captureRow.nextrade_cost_unit_projection;
+  delete h.state.tables.nextrade_sales_invoices[0].nextrade_invoice_cost_unit_ids;
   const service = costs.find(row => row.description === 'Freight service');
   assert(service); assert.equal(service.cents, 0); assert.equal(service.quantity, null); assert.equal(service.product_code, null);
   assert.equal(result.body.report.cash.totals.bank_net_cents, withoutSales.body.report.cash.totals.bank_net_cents);

@@ -5,6 +5,7 @@ export const NEXTRADE_EVIDENCE_BUSINESS = 'ab963999-2347-4d70-9c92-1795c39c6f21'
 export const NEXTRADE_EVIDENCE_CUTOFF = '2026-06-01';
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const HASH = /^[0-9a-f]{64}$/;
+const COST_EVIDENCE_COLUMNS = '*,nextrade_cost_unit_projection';
 const STATUSES = ['DRAFT', 'POSTED', 'SENT', 'VIEWED', 'PAID', 'PARTIAL', 'PARTIALLY_PAID', 'OVERDUE', 'UNPAID', 'OPEN', 'APPROVED'];
 const HEADERS = ['source_key', 'invoice_number', 'invoice_date', 'customer', 'currency'];
 const INVOICE_COLUMNS = 'id,company_id,source_business_id,source_key,source_hash,invoice_number,invoice_date,customer,currency,subtotal,tax,total,status,included,revision,line_items';
@@ -138,7 +139,12 @@ export function enrichNextradeInvoiceForCosts(invoice, evidence, { floor = null 
     if (!UUID.test(evidence.id || '') || !HASH.test(evidence.evidence_hash || '')
       || evidence.company_id !== NEXTRADE_EVIDENCE_COMPANY || evidence.source_business_id !== NEXTRADE_EVIDENCE_BUSINESS
       || evidence.invoice_id !== invoice.id || evidence.invoice_source_hash !== invoice.source_hash) fail('NT_EVIDENCE_STALE');
-    const checked = observation(invoice, evidence);
+    const projection = evidence.nextrade_cost_unit_projection;
+    if (projection != null && (!Array.isArray(projection.ids) || !projection.ids.length
+      || !projection.ids.every(id => UUID.test(id)) || new Set(projection.ids).size !== projection.ids.length
+      || !Array.isArray(projection.lines) || !Array.isArray(evidence.lines) || projection.lines.length !== evidence.lines.length
+      || projection.ids.length > projection.lines.length)) fail('NT_EVIDENCE_INVALID_AMENDMENT');
+    const checked = observation(invoice, projection ? { ...evidence, lines: projection.lines } : evidence);
     return { applied: true, reason: null, invoice: { ...invoice,
       line_items: checked.lines.map(line => ({ ...line, observed_quantity: line.quantity,
         product_code: line.line_kind === 'product' ? line.description.split(/\r?\n/)[0].trim() : null,
@@ -147,6 +153,7 @@ export function enrichNextradeInvoiceForCosts(invoice, evidence, { floor = null 
         quantity: line.unit && line.line_kind === 'product' ? line.quantity : null, id: 'nt-evidence:' + evidence.id + ':' + line.position,
         source_format: 'wave_original_invoice_evidence', evidence_id: evidence.id })),
       original_invoice_evidence: { id: evidence.id, evidence_hash: evidence.evidence_hash,
+        ...(projection ? { cost_unit_amendment_ids: projection.ids } : {}),
         observed_url: evidence.observed_url, observed_at: evidence.observed_at, observed_date: checked.observed_date,
         source_kind: checked.source_kind, header_origin: checked.header_origin, provisional: invoice.status === 'DRAFT' } } };
   } catch (error) {
@@ -183,18 +190,27 @@ export async function saveNextradeInvoiceEvidence(db, { invoiceId, expectedRevis
 // and reject a stale report snapshot instead of reviving an excluded invoice.
 export async function loadNextradeInvoiceForCosts(db, invoice, { floor = null } = {}) {
   eligible(invoice, floor);
-  const current = await db.from('nextrade_sales_invoices').select(INVOICE_COLUMNS)
+  const current = await db.from('nextrade_sales_invoices').select(INVOICE_COLUMNS + ',nextrade_invoice_cost_unit_ids')
     .eq('company_id', NEXTRADE_EVIDENCE_COMPANY).eq('source_business_id', NEXTRADE_EVIDENCE_BUSINESS)
     .eq('id', invoice.id).eq('included', true).maybeSingle();
   if (current.error) dbFailure(current.error);
   if (!current.data || current.data.revision !== invoice.revision || current.data.source_hash !== invoice.source_hash) {
     return { applied: false, reason: 'NT_EVIDENCE_STALE_SNAPSHOT', invoice: null };
   }
-  const evidence = await db.from('nextrade_invoice_evidence').select('*')
+  const evidence = await db.from('nextrade_invoice_evidence').select(COST_EVIDENCE_COLUMNS)
     .eq('company_id', NEXTRADE_EVIDENCE_COMPANY).eq('source_business_id', NEXTRADE_EVIDENCE_BUSINESS)
     .eq('invoice_id', invoice.id).eq('invoice_source_hash', current.data.source_hash).maybeSingle();
   if (evidence.error) dbFailure(evidence.error);
-  return enrichNextradeInvoiceForCosts(current.data, evidence.data, { floor });
+  const { nextrade_invoice_cost_unit_ids: ids, ...header } = current.data;
+  if (!sameAmendments(ids, evidence.data)) return { applied: false, reason: 'NT_EVIDENCE_STALE_SNAPSHOT', invoice: null };
+  return enrichNextradeInvoiceForCosts(header, evidence.data, { floor });
+}
+
+function sameAmendments(ids, evidence) {
+  const current = ids ?? [];
+  const projected = evidence?.nextrade_cost_unit_projection?.ids ?? [];
+  return Array.isArray(current) && Array.isArray(projected) && current.length === projected.length
+    && current.every((id, index) => UUID.test(id) && id === projected[index]);
 }
 
 // Authorized snapshots only, maximum 10000 invoices. No discovery of additional
@@ -229,7 +245,7 @@ export async function loadNextradeInvoicesForCosts(db, invoices, { floor = null 
   const scope = query => query.eq('company_id', NEXTRADE_EVIDENCE_COMPANY).eq('source_business_id', NEXTRADE_EVIDENCE_BUSINESS);
   async function currentRows(batch) {
     const expected = new Map(batch.map(row => [row.id, row]));
-    const rows = await pages(() => scope(db.from('nextrade_sales_invoices').select(INVOICE_COLUMNS))
+    const rows = await pages(() => scope(db.from('nextrade_sales_invoices').select(INVOICE_COLUMNS + ',nextrade_invoice_cost_unit_ids'))
       .in('id', [...expected.keys()]).eq('included', true).gte('invoice_date', throughFloor).order('id'), batch.length);
     const current = new Map();
     for (const row of rows) {
@@ -248,7 +264,7 @@ export async function loadNextradeInvoicesForCosts(db, invoices, { floor = null 
   for (let offset = 0; offset < selected.length; offset += pageSize) {
     const batch = selected.slice(offset, offset + pageSize);
     const current = await currentRows(batch), hashes = [...new Set(batch.map(row => row.source_hash))];
-    const evidence = await pages(() => scope(db.from('nextrade_invoice_evidence').select('*'))
+    const evidence = await pages(() => scope(db.from('nextrade_invoice_evidence').select(COST_EVIDENCE_COLUMNS))
       .in('invoice_id', [...current.keys()]).in('invoice_source_hash', hashes).gte('invoice_date', throughFloor)
       .order('invoice_id').order('invoice_source_hash').order('id'), batch.length * hashes.length);
     for (const row of evidence) {
@@ -270,7 +286,10 @@ export async function loadNextradeInvoicesForCosts(db, invoices, { floor = null 
   }
   const results = invoices.map(invoice => {
     if (!invoice.included) return { invoice_id: invoice.id, applied: false, reason: 'NT_EVIDENCE_NOT_SELECTED', invoice };
-    return { invoice_id: invoice.id, ...enrichNextradeInvoiceForCosts({ ...invoice, ...fresh.get(invoice.id) }, evidenceByInvoice.get(invoice.id), { floor }) };
+    const { nextrade_invoice_cost_unit_ids: ids, ...header } = fresh.get(invoice.id);
+    const evidence = evidenceByInvoice.get(invoice.id);
+    if (!sameAmendments(ids, evidence)) fail('NT_EVIDENCE_STALE_SNAPSHOT', 409);
+    return { invoice_id: invoice.id, ...enrichNextradeInvoiceForCosts({ ...invoice, ...header }, evidence, { floor }) };
   });
   return { invoices: results.map(result => result.invoice),
     results: results.map(({ invoice, ...result }) => ({ ...result, evidence_id: result.applied ? invoice.original_invoice_evidence.id : null })) };

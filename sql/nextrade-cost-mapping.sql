@@ -96,7 +96,7 @@ begin
     join public.nextrade_invoice_evidence e on e.invoice_id=i.id and e.invoice_source_hash=i.source_hash
       and (e.company_id,e.source_business_id,e.source_key,e.invoice_number,e.invoice_date,e.customer,e.currency,e.subtotal,e.tax,e.total)
         = (i.company_id,i.source_business_id,i.source_key,i.invoice_number,i.invoice_date,i.customer,i.currency,i.subtotal,i.tax,i.total)
-    cross join lateral jsonb_array_elements(e.lines) l
+    cross join lateral jsonb_array_elements(coalesce(public.nextrade_cost_unit_projection(e)->'lines', e.lines)) l
     where i.company_id='NEXTRADE_BOOKS' and i.source_business_id='ab963999-2347-4d70-9c92-1795c39c6f21'::uuid
       and i.included=true and i.invoice_date>=date '2026-06-01'
       and i.status in ('DRAFT','POSTED','SENT','VIEWED','PAID','PARTIAL','PARTIALLY_PAID','OVERDUE','UNPAID','OPEN','APPROVED')

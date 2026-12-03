@@ -87,6 +87,20 @@ async function apiTests() {
     return data;
   }
   try {
+    await test('unit amendments use the verified super admin, server floor and one batch RPC', async () => {
+      const body = { action: 'amend_units', amendments: [{ invoice_id: actor }], actor: business, floor: '2099-01-01' };
+      await post(body, 403);
+      const previousAccess = access, previousResult = result;
+      access = { ...access, isSuperAdmin: true };
+      result = { data: { inserted: 1, amendment_ids: [actor] } };
+      const saved = await post(body);
+      assert.equal(saved.inserted, 1);
+      assert.deepEqual(calls.at(-1), ['rpc', 'hub_amend_nextrade_cost_units', {
+        p_actor: actor, p_floor: null, p_amendments: body.amendments }]);
+      result = { error: { message: 'NT_UNIT_ACTIVE_MATCH' } };
+      await post(body, 409);
+      result = previousResult; access = previousAccess; calls = [];
+    });
     await test('real parser preserves uppercase SENT/POSTED and canonical 64-hex hashes', () => {
       assert.equal(invoice().status, 'SENT'); assert.equal(invoice(ledger).status, 'POSTED');
       assert.match(invoice().source_hash, /^[0-9a-f]{64}$/);

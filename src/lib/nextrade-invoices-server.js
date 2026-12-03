@@ -64,8 +64,26 @@ export async function readNextradeInvoiceRequest(request) {
   catch { throw invoiceError('Invalid JSON request.'); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw invoiceError('A JSON object is required.');
   if (body.company_id !== undefined && body.company_id !== NEXTRADE_INVOICE_COMPANY) throw invoiceError('This endpoint only accepts NextTrade own books.');
-  if (!['list', 'detail', 'preview', 'import', 'selection'].includes(body.action)) throw invoiceError('Unknown NextTrade invoice action.');
+  if (!['list', 'detail', 'preview', 'import', 'selection', 'amend_units'].includes(body.action)) throw invoiceError('Unknown NextTrade invoice action.');
   return body;
+}
+
+export async function amendNextradeCostUnits(db, amendments, actor, floor) {
+  if (!Array.isArray(amendments) || amendments.length < 1 || amendments.length > 20
+    || bytes(JSON.stringify(amendments)) > 65536) throw invoiceError('Supply 1 to 20 source-pinned invoice lines, up to 64 KiB.');
+  const { data, error } = await db.rpc('hub_amend_nextrade_cost_units', { p_amendments: amendments, p_actor: actor, p_floor: floor });
+  if (error) {
+    if (error.message === 'NT_UNIT_FORBIDDEN') throw invoiceError('A super administrator must record the unit confirmation.', 403);
+    if (error.message === 'NT_UNIT_SCOPE') throw invoiceError('The invoice is outside the permitted scope.', 403);
+    if (error.message === 'NT_UNIT_ACTIVE_MATCH') throw invoiceError('This line has an active supplier allocation. Review it before changing the sold unit.', 409);
+    if (/^NT_UNIT_(STALE_|CONFLICT)/.test(error.message)) throw invoiceError('The source or its recorded confirmation changed. Reload the invoice.', 409);
+    if (/^NT_UNIT_(INVALID|CONFIRMATION|DUPLICATE)$/.test(error.message) || /^(22|23)/.test(error.code || '')) throw invoiceError('Check the source lines, units and owner confirmation.', 422);
+    throw invoiceError('The invoice unit amendment could not be confirmed. Reload before retrying.', 503);
+  }
+  if (!Number.isInteger(data?.inserted) || data.inserted < 0 || data.inserted > amendments.length
+    || !Array.isArray(data.amendment_ids) || data.amendment_ids.length !== amendments.length
+    || !data.amendment_ids.every(id => UUID.test(id))) throw invoiceError('The saved unit confirmation could not be verified.', 503);
+  return data;
 }
 
 export function parseNextradeInvoiceRequest(body, floor = null) {

@@ -103,7 +103,8 @@ begin
     then raise exception 'NT_MATCH_INVOICE'; end if;
   if inv.source_hash is distinct from v_hash then raise exception 'NT_MATCH_STALE'; end if;
 
-  select * into ev from public.nextrade_invoice_evidence
+  select coalesce(public.nextrade_cost_unit_projection(e)->'lines', e.lines) as lines into ev
+    from public.nextrade_invoice_evidence e
     where invoice_id = inv.id and invoice_source_hash = inv.source_hash and company_id = 'NEXTRADE_BOOKS';
   if not found then raise exception 'NT_MATCH_INVOICE'; end if;
   if (select count(*) from jsonb_array_elements(ev.lines) x where (x.value->>'position') = v_pos::text) <> 1 then raise exception 'NT_MATCH_LINE'; end if;

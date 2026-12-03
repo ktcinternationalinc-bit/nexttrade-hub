@@ -31,6 +31,7 @@ const { createRequire } = require('node:module');
     create table public.vendor_bill_lines (id uuid primary key, bill_id uuid references public.vendor_bills(id), line_kind text,
       description text, qty numeric, unit text, amount numeric, cost_amount numeric);
     ${unitFn}
+    create function public.nextrade_cost_unit_projection(public.nextrade_invoice_evidence) returns jsonb language sql as 'select null::jsonb';
   `);
   await db.exec(fs.readFileSync(path.join(root, 'sql/nextrade-exact-cost-matches.sql'), 'utf8'));
   ok('SQL installs on a clean database');

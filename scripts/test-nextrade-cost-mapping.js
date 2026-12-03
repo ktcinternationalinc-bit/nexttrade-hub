@@ -227,6 +227,7 @@ async function sqlTests() {
       create table public.nextrade_invoice_evidence(invoice_id uuid,company_id text,source_business_id uuid,invoice_source_hash text,
         source_key text,invoice_number text,invoice_date date,customer text,currency text,subtotal numeric,tax numeric,total numeric,lines jsonb);
       create table public.accounting_invoices(id int,marker text); insert into public.accounting_invoices values(1,'unchanged');
+      create function public.nextrade_cost_unit_projection(public.nextrade_invoice_evidence) returns jsonb language sql as 'select null::jsonb';
       grant select on public.pl_product_groups,public.nextrade_sales_invoices,public.nextrade_invoice_evidence to service_role;
       insert into public.pl_product_groups values('${group}','Pounds group',true),('${otherGroup}','Yards group',true);`);
     const original = invoice({ subtotal: 64, total: 64, line_items: [{ description: 'Ledger income', amount: 64, quantity: null }] });
