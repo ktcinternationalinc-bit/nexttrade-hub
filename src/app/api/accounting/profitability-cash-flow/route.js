@@ -185,8 +185,15 @@ export async function POST(request) {
     const nexttradeLinks = await fetchAllPagesStrict((start, end) => db.from('company_bill_links').select('id,bill_id')
       .eq('company_id', 'NEXTRADE_BOOKS').eq('status', 'active').order('id').range(start, end));
     stats.nexttrade_bill_ids = nexttradeLinks.map(row => row.bill_id);
-    if (canNexttrade && (options.includeNexttrade || options.includeNexttradeSales)) {
-      const expenses = await loadNextradeExpenses(payrollFilteredDb(db, payroll), build => fetchAllPagesStrict((start, end) => build().range(start, end)), privateAccounts, payroll.isSuper ? null : payroll.pay.splitSourceIds);
+    const nexttradeOverlay = options.includeNexttrade || options.includeNexttradeSales;
+    const paidBillIds = new Set(stats.bill_payment_links.filter(link => !link.voided).map(link => link.bill_id));
+    const linkedKtcExpense = options.includeKtc && nexttradeLinks.some(link => reportBillIds.has(link.bill_id)
+      || paidBillIds.has(link.bill_id) || externalBillIds.includes(link.bill_id));
+    const expenses = canNexttrade && (nexttradeOverlay || linkedKtcExpense)
+      ? await loadNextradeExpenses(payrollFilteredDb(db, payroll), build => fetchAllPagesStrict((start, end) => build().range(start, end)), privateAccounts, payroll.isSuper ? null : payroll.pay.splitSourceIds)
+      : [];
+    stats.ktc_nextrade_expense_splits = expenses.filter(row => row.split_category && (!row.payroll || payroll.isSuper));
+    if (canNexttrade && nexttradeOverlay) {
       const sourceIds = [...new Set(expenses.map(row => row.source_transaction_id))];
       const sourceRows = [];
       for (let index = 0; index < sourceIds.length; index += 200) {

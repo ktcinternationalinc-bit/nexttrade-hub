@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABZ',
+    date: '2026-12-03',
+    label: 'NextTrade splits in Profitability and Cash Flow',
+    items: [
+      'KTC expenses use each saved NextTrade split amount and category, including the choice to exclude a line from KTC P&L.',
+      'Run the report again after editing a split in NextTrade Transactions to see the updated amounts and categories.',
+    ],
+  },
+  {
     version: 'v55.83-ABY',
     date: '2026-12-03',
     label: 'Choose which transactions count in Profitability',

@@ -76,6 +76,9 @@ assert.equal(billSplitCents('45.00'), 4500);
 assert.equal(billSplitCents('45.001'), 0);
 assert.equal(activeSplit(splitSource, { bill_id: 'bill-a', allocations: splitParts }, 'bill-a'), splitParts);
 assert.deepEqual(activeSplit(splitSource, { bill_id: 'bill-a', allocations: splitParts }, 'different-bill'), []);
+assert.deepEqual(activeSplit(splitSource, { bill_id: 'bill-a', allocations: [splitParts[0], { ...splitParts[1], category: 'taxes' }] }, 'bill-a'), []);
+assert.deepEqual(activeSplit(splitSource, { bill_id: 'bill-a', allocations: [{ category: 'taxes', cents: 4600 },
+  { category: 'utilities', cents: -100 }] }, 'bill-a'), []);
 assert.deepEqual(expandNextradeSplit(splitSource).map(part => [part.company_category, part.amount_abs, part.split_include_ktc]), [
   ['taxes', 30, true], ['utilities', 15, false],
 ]);
