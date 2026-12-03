@@ -17,7 +17,13 @@ check('every Intuit tax / payroll / QuickBooks name is one vendor “Intuit” (
 var amazon = ['Amazon', 'Amazon Prime', 'AMAZON MKTPL*5A6XF8XX1 Amzn.com/billWA', 'AMAZON MKTPL*J942K0IT3 Amzn.com/billWA', 'AMAZON RETA* MW75777K3 WWW.AMAZON.COWA'];
 check('every Amazon name is one vendor “Amazon”', amazon.every(function (n) { return fam(n) === 'Amazon'; }), amazon.map(fam));
 check('Nationwide, CPS Energy, San Antonio Hauling, Circle K, NexTrade, Texas Workforce: each one group', fam('NMI*NATIONWIDE') === 'Nationwide' && fam('Nationwide') === 'Nationwide' && fam('CPSENERGY EZPAY WEB') === 'CPS Energy' && fam('CPS Energy') === 'CPS Energy' && fam('WCI*SAN ANTONIO HAULIN') === fam('WM - San Antonio Hauling') && fam('CIRCLEK #2740103') === 'Circle K' && fam('NEXTRADEINDUSTRI ACH TRANS') === 'NexTrade Industries' && fam('ORIG CO NAME:TXWORKFORCECOMM ORIG ID:2146000320 DESC DATE:260610 CO ENTRY DESCR:DEBIT SEC:CCD TRACE#:021000022181752 EED') === 'Texas Workforce Commission');
-check('checks by number are one group “Checks” (each row keeps its own number)', ['CHECK 9865', 'CHECK 9853', 'CHECK 9867'].every(function (n) { return fam(n) === 'Checks'; }));
+check('checks by number stay one group (Max: “Keep them grouped”), labelled as payee unknown, never as one vendor (Codex finding 3)', ['CHECK 9865', 'CHECK 9853', 'CHECK 9867', 'CHECK #9857'].every(function (n) { return fam(n) === 'Checks — payee not on the bank line'; }) && fam('CHECKPOINT SYSTEMS') === 'CHECKPOINT SYSTEMS');
+// Codex finding 2: bounded aliases
+check('look-alike names are NOT folded: Intuitive Logistics ≠ Intuit, Amazonas Freight ≠ Amazon, Spectrum Brands Supply ≠ Spectrum, Nationwide Movers LLC ≠ Nationwide, HEB Plumbing ≠ H-E-B', fam('Intuitive Logistics') === 'Intuitive Logistics' && fam('INTUITIVE LOGISTICS INC') === 'INTUITIVE LOGISTICS INC' && fam('Amazonas Freight') === 'Amazonas Freight' && fam('AMAZONAS FREIGHT LLC') === 'AMAZONAS FREIGHT LLC' && fam('Spectrum Brands Supply') !== 'Spectrum' && fam('Nationwide Movers LLC') !== 'Nationwide' && fam('HEB Plumbing') !== 'H-E-B', [fam('Intuitive Logistics'), fam('Amazonas Freight'), fam('Spectrum Brands Supply'), fam('Nationwide Movers LLC'), fam('HEB Plumbing')]);
+// Codex finding 5: prototype names never throw or borrow Object's properties
+var protoOk = true; var protoCats = null;
+try { protoCats = S.groupNextradeSection([{ id: 'c1', category: 'constructor', vendor_name: 'constructor', record_status: 'active', open: 1, total_amount: 1 }, { id: 'c2', category: '__proto__', vendor_name: '__proto__', record_status: 'active', open: 2, total_amount: 2 }, { id: 'c3', category: 'toString', vendor_name: 'hasOwnProperty', record_status: 'active', open: 3, total_amount: 3 }], {}, ''); } catch (eP) { protoOk = false; }
+check('categories / vendors named constructor, __proto__, toString, hasOwnProperty: no crash, each its own group with a text label and its own total', protoOk && protoCats.length === 3 && protoCats.every(function (c) { return typeof c.label === 'string' && c.vendors.length === 1 && typeof c.vendors[0].label === 'string' && c.count === 1; }) && protoCats.map(function (c) { return c.total_cents; }).sort().join() === '100,200,300', protoCats);
 check('a wire line becomes “Wire to <account holder>”', fam('ONLINE DOMESTIC WIRE TRANSFER VIA: BK OF NYC/021000018 A/C: UNION PROPERTY OPERATIONS NRE VII RICHARDSON TX 75081 US REF') === 'Wire to Union Property Operations NRE VII Richardson' && fam('ONLINE DOMESTIC WIRE TRANSFER VIA: PNCBANK NJ/031207607 A/C: KTC INTERNATIONAL ENTERPRISES LLC 08540 NJ 08540 US REF: BA') === 'Wire to KTC International Enterprises LLC', [fam('ONLINE DOMESTIC WIRE TRANSFER VIA: PNCBANK NJ/031207607 A/C: KTC INTERNATIONAL ENTERPRISES LLC 08540 NJ 08540 US REF: BA')]);
 // Codex 3 Dec: conservative — nothing outside the named aliases is merged by a guess
 check('unrelated payees are NOT merged (no blind prefix / number stripping)', fam('SQ *JOES CAFE') !== fam('SQ *BOBS DINER') && fam('STORE 123 MAIN') !== fam('STORE 456 ELM') && fam('ANALYSIS FEES') !== fam('MAINTENANCE FEE') && fam('Office Depot') === 'Office Depot');
@@ -42,7 +48,7 @@ var labels = { taxes: 'Taxes', office_supplies: 'Office supplies', food_entertai
 var cats = S.groupNextradeSection(sp.nextrade, labels, '2026-11-15');
 check('categories: Payroll first, then A → Z by label, Uncategorized last', cats.map(function (c) { return c.label; }).join(' | ') === 'Payroll | Food & entertainment | Office supplies | Taxes | Uncategorized', cats.map(function (c) { return c.label; }));
 var tax = cats.filter(function (c) { return c.key === 'taxes'; })[0];
-check('Taxes → vendors Checks, Intuit (two Intuit names in one sub-group, both names kept for display)', tax.vendors.map(function (v) { return v.label; }).join() === 'Checks,Intuit' && tax.vendors[1].names.length === 2 && tax.vendors[1].count === 2);
+check('Taxes → vendors Checks, Intuit (two Intuit names in one sub-group, both names kept for display)', tax.vendors.map(function (v) { return v.label; }).join() === 'Checks — payee not on the bank line,Intuit' && tax.vendors[1].names.length === 2 && tax.vendors[1].count === 2);
 check('Taxes totals in cents: total 6492.86, paid 3988.05, open 2504.81, 2 open, 1 late (due 10-31 < 11-15)', tax.total_cents === 649286 && tax.paid_cents === 398805 && tax.open_cents === 250481 && tax.open_count === 2 && tax.late === 1, tax);
 var off = cats.filter(function (c) { return c.key === 'office_supplies'; })[0];
 var amz = off.vendors.filter(function (v) { return v.label === 'Amazon'; })[0];
@@ -64,6 +70,23 @@ var pm = WT.presetPickMany({}, wireBills, ['n1', 'n2', 'n1', 'gone', 'o1', 'n3']
 check('presetPickMany ticks each Nextrade bill for its open amount, once', pm.picks.n1 === '504.81' && pm.picks.n2 === '2000' && pm.ticked.length === 2 && pm.total === 2504.81, pm);
 check('bills it cannot tick are reported with the reason (not on the wire list; unvalidated — ordinary AND Nextrade, ABN), never ticked', pm.skipped.length === 3 && pm.picks.gone === undefined && pm.picks.o1 === undefined && pm.picks.n3 === undefined && /not in the list/.test(pm.skipped[0].why) && /validating/.test(pm.skipped[1].why) && /validating/.test(pm.skipped[2].why), pm.skipped);
 check('existing picks are kept; nothing given → nothing ticked', WT.presetPickMany({ x: '5' }, wireBills, ['n1']).picks.x === '5' && WT.presetPickMany({}, wireBills, []).ticked.length === 0);
+// Codex finding 4: a bill already ticked for part of its balance (5 of 80) keeps 5, and the message total says 5, not 80
+var part = WT.presetPickMany({ n2: '5' }, [{ id: 'n2', nextrade_bill: true, vendor_name: 'Intuit', open: 80, validation_status: 'validated' }, { id: 'n1', nextrade_bill: true, vendor_name: 'Intuit', open: 20, validation_status: 'validated' }], ['n2', 'n1']);
+check('the announced total is the sum of what is ACTUALLY selected: kept partial 5 + new 20 = 25 (not 80 + 20)', part.picks.n2 === '5' && part.picks.n1 === '20' && part.total === 25, part);
+var commaPick = WT.presetPickMany({ n2: '1,000.00' }, [{ id: 'n2', nextrade_bill: true, vendor_name: 'Intuit', open: 2500, validation_status: 'validated' }, { id: 'n1', nextrade_bill: true, vendor_name: 'Intuit', open: 20, validation_status: 'validated' }], ['n2', 'n1']);
+check('a kept amount typed with a comma (1,000.00) counts as 1000, like the wire screen totals: 1000 + 20 = 1020 (Codex 18:20)', commaPick.picks.n2 === '1,000.00' && commaPick.total === 1020 && WT.groupTotals([{ id: 'n2', open: 2500, validation_status: 'validated' }], { n2: '1,000.00' }).pay === 1000, commaPick);
+// Codex finding 1: an older open_bills answer never fills a newer editor (same payee) or another payee's editor
+var edNow = { kind: 'affiliate', payee: 'NextTrade Industries', presetBills: ['n1'] };
+check('bills answer: only the newest request for the payee still open is accepted (older same-payee seq 1 < latest 2 → dropped; payee switched → dropped; no editor → dropped)', WT.isCurrentBillsReply(edNow, 'affiliate', 'NextTrade Industries', 2, 2) === true && WT.isCurrentBillsReply(edNow, 'affiliate', 'NextTrade Industries', 1, 2) === false && WT.isCurrentBillsReply({ kind: 'service_provider', payee: 'RTM Capital' }, 'affiliate', 'NextTrade Industries', 2, 2) === false && WT.isCurrentBillsReply(null, 'affiliate', 'NextTrade Industries', 1, 1) === false);
+// the race Codex reproduced: old answer (bill open 40) arrives after the new one (open 80) → the editor keeps 80
+(function () {
+  var latest = 0; var ed = { kind: 'affiliate', payee: 'NextTrade Industries', picks: {}, presetBills: ['n9'] };
+  function reply(seq, bills) { if (!WT.isCurrentBillsReply(ed, 'affiliate', 'NextTrade Industries', seq, latest)) { return; } var pm2 = WT.presetPickMany(ed.picks, bills, ed.presetBills || []); ed = Object.assign({}, ed, { bills: bills, picks: pm2.picks, presetBills: null }); }
+  var s1 = ++latest; var s2 = ++latest; // request 1 (before the group Pay), then request 2 (the group Pay)
+  reply(s2, [{ id: 'n9', nextrade_bill: true, open: 80, validation_status: 'validated' }]);
+  reply(s1, [{ id: 'n9', nextrade_bill: true, open: 40, validation_status: 'validated' }]);
+  check('reproduced race: the newer answer ticks 80; the older answer (40) arriving later changes nothing', ed.picks.n9 === '80' && ed.bills[0].open === 80, ed);
+})();
 
 console.log('── screen wiring (source checks)');
 var bt = read('src/components/BillsTab.jsx');
@@ -73,6 +96,7 @@ check('BillsTab: group Pay ▸ sends bill_ids on the existing NextTrade wire eve
 check('BillsTab: NexTrade bills use the normal validation cell (no “not required” wording since ABN); group Pay shows the unvalidated count, never ticks them', bt.indexOf('VALIDATION NOT REQUIRED') < 0 && bt.indexOf('var ids = payableIds(list); var waiting = waitingValidation(list);') > 0 && /unvalidated — not payable yet/.test(bt));
 var wp = read('src/components/WirePackagesPanel.jsx');
 check('WirePackagesPanel: a preset with bill_ids ticks them through presetPickMany and says which could not be ticked', /presetPickMany\(nx\.picks, nx\.bills, e\.presetBills\)/.test(wp) && /presetBills: many/.test(wp) && /could not be ticked/.test(wp));
+check('WirePackagesPanel: every open_bills request gets a sequence number and the answer goes through isCurrentBillsReply; changing payee clears presetBills / presetLabel too (Codex finding 1)', wp.indexOf('var seq = ++billsSeq.current;') > 0 && wp.indexOf('if (!isCurrentBillsReply(e, kind, payee, seq, billsSeq.current))') > 0 && wp.indexOf('presetBill: null, presetBills: null, presetLabel: "", presetMsg: null') > 0);
 var at = read('src/components/AccountingTab.jsx');
 check('AccountingTab: the wire event accepts bill_ids (one bill still works)', /bill_ids: ids\.length \? ids : null/.test(at) && /if \(!d\.bill_id && !ids\.length\) \{ return; \}/.test(at));
 var np = read('src/components/NextradeBillsPanel.jsx');

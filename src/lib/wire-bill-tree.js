@@ -76,7 +76,7 @@ export function presetPick(picks, bills, billId) {
 // category or vendor group opens ONE new NextTrade wire with every bill of the group ticked, each for what is still owed on it. Each bill
 // goes through presetPick (same rules); the ones that could not be ticked are listed with the reason. The transfer is never picked.
 export function presetPickMany(picks, bills, billIds) {
-  var pk = Object.assign({}, picks || {}); var ticked = []; var skipped = []; var seen = {};
+  var pk = Object.assign({}, picks || {}); var ticked = []; var skipped = []; var seen = Object.create(null);
   (billIds || []).forEach(function (id) {
     if (!id || seen[String(id)]) { return; }
     seen[String(id)] = true;
@@ -84,6 +84,15 @@ export function presetPickMany(picks, bills, billIds) {
     pk = r.picks;
     if (r.ticked) { ticked.push(r.bill); } else { skipped.push({ id: id, why: r.why }); }
   });
-  var c = 0; ticked.forEach(function (b) { c += Math.round((Number(b.open) || 0) * 100); });
+  // Codex 3 Dec finding 4: the total is what is ACTUALLY selected — a bill already ticked for part of its balance keeps that amount
+  // read the amount the same way groupTotals does: a typed "1,000.00" is 1000.00, not NaN (Codex 3 Dec 18:20)
+  var c = 0; ticked.forEach(function (b) { c += Math.round((Number(String(pk[b.id]).replace(/,/g, '')) || 0) * 100); });
   return { picks: pk, ticked: ticked, skipped: skipped, total: c / 100 };
+}
+
+// Codex 3 Dec finding 1: an open_bills answer may fill the wire editor only if it is for the payee still open AND it is the newest request
+// (seq === latest). An older answer for the same payee — e.g. from before a group "Pay ▸" opened a new wire — is dropped.
+export function isCurrentBillsReply(ed, kind, payee, seq, latest) {
+  if (!ed || ed.kind !== kind || String(ed.payee || '') !== String(payee || '')) { return false; }
+  return seq === latest;
 }

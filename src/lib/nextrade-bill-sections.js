@@ -11,19 +11,22 @@
 function cents(x) { return Math.round((Number(x) || 0) * 100); }
 
 // Bank-descriptor names folded into one vendor. Tested against every vendor name on a live Nextrade bill on 3 Dec 2026.
-// Order matters: the first match wins.
+// Codex 3 Dec finding 2: every alias is BOUNDED to the descriptor's own shape (anchored at the start, followed by a space, "*", a reference
+// or the end) — "Intuitive Logistics" is not Intuit and "Amazonas Freight" is not Amazon. Order matters: the first match wins.
 var FAMILIES = [
-  { key: 'intuit', label: 'Intuit', re: /intuit|quick\s*books|qbooks/i },
-  { key: 'amazon', label: 'Amazon', re: /amazon|amzn/i },
-  { key: 'nationwide', label: 'Nationwide', re: /nationwide/i },
-  { key: 'cps energy', label: 'CPS Energy', re: /cps\s*energy/i },
-  { key: 'san antonio hauling', label: 'San Antonio Hauling (WM)', re: /san\s+antonio\s+haul/i },
-  { key: 'spectrum', label: 'Spectrum', re: /spectrum/i },
-  { key: 'circle k', label: 'Circle K', re: /circle\s*k\b/i },
-  { key: 'h-e-b', label: 'H-E-B', re: /^\s*h-?e-?b\b/i },
-  { key: 'texas workforce commission', label: 'Texas Workforce Commission', re: /tx\s*workforce|texas\s+workforce/i },
-  { key: 'nextrade industries', label: 'NexTrade Industries', re: /nex\s*t?\s*trade\s*industri/i },
-  { key: 'checks', label: 'Checks', re: /^\s*check\s*#?\s*\d+\s*$/i }
+  { key: 'intuit', label: 'Intuit', re: /^(intuit(\s|\*|$)|quick\s*books\s+intuit(\s|$))/i },
+  { key: 'amazon', label: 'Amazon', re: /^(amazon(\s|\*|\.com|$)|amzn(\s|\*|\.|$))/i },
+  { key: 'nationwide', label: 'Nationwide', re: /^(nmi\*\s*)?nationwide$/i },
+  { key: 'cps energy', label: 'CPS Energy', re: /^cps\s*energy(\s|$)/i },
+  { key: 'san antonio hauling', label: 'San Antonio Hauling (WM)', re: /^(wci\*\s*san antonio haulin|wm - san antonio hauling)/i },
+  { key: 'spectrum', label: 'Spectrum', re: /^spectrum$/i },
+  { key: 'circle k', label: 'Circle K', re: /^circle\s*k(\s*#\s*\d+)?$/i },
+  { key: 'h-e-b', label: 'H-E-B', re: /^h-?e-?b$/i },
+  { key: 'texas workforce commission', label: 'Texas Workforce Commission', re: /^orig co name:\s*txworkforcecomm\s/i },
+  { key: 'nextrade industries', label: 'NexTrade Industries', re: /^(nextradeindustri\s|next\s*trade\s+industries(\s|$))/i },
+  // Max 3 Dec: "Keep them grouped". Codex 3 Dec finding 3: the bank line does not say who a check paid, so the group says so — it is
+  // not one vendor. Each check is still its own bill row (own number, own amount, ticked on its own).
+  { key: 'checks', label: 'Checks — payee not on the bank line', re: /^check\s*#?\s*\d+$/i }
 ];
 
 var KEEP_CAPS = /^(KTC|LLC|INC|LP|LTD|NA|USA|II|III|IV|VI|VII|VIII|IX|NRE)$/;
@@ -82,13 +85,14 @@ export var PAYROLL_KEY = '__payroll';
 // Each category / vendor: { key, label, bills, count, total_cents, paid_cents, open_cents, open_count, late }; a vendor also has
 // names = the different vendor names on its bills (so "Intuit" shows it holds "INTUIT 34120526 TAX", …).
 export function groupNextradeSection(bills, catLabelOf, today) {
-  var labels = catLabelOf || {}; var cats = {}; var order = [];
+  var labels = catLabelOf || {}; var cats = Object.create(null); var order = [];
+  function labelOf(k) { return Object.prototype.hasOwnProperty.call(labels, k) && typeof labels[k] === 'string' ? labels[k] : null; }
   (bills || []).forEach(function (b) {
     var pay = isPayroll(b);
     var ck = pay ? PAYROLL_KEY : (String((b && b.category) || '').trim() || NO_CATEGORY_KEY);
     var c = cats[ck];
     if (!c) {
-      c = cats[ck] = emptyTotals({ key: ck, label: pay ? 'Payroll' : ck === NO_CATEGORY_KEY ? 'Uncategorized' : (labels[ck] || titleWords(ck.replace(/_/g, ' '))), payroll: pay || undefined, bills: [], vendors: [], _v: {} });
+      c = cats[ck] = emptyTotals({ key: ck, label: pay ? 'Payroll' : ck === NO_CATEGORY_KEY ? 'Uncategorized' : (labelOf(ck) || titleWords(ck.replace(/_/g, ' '))), payroll: pay || undefined, bills: [], vendors: [], _v: Object.create(null) });
       order.push(ck);
     }
     c.bills.push(b); addBill(c, b, today);

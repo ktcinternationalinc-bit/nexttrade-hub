@@ -487,7 +487,7 @@ export default function BillsTab(props) {
       <td colSpan={4} className="py-2 text-[10px]" style={{ color: '#cbd5e1' }}>{nt ? 'made from NexTrade expense lines · owed to NextTrade · validated first, then paid on a NextTrade wire' : 'all other bills'}</td></tr>;
   }
   function ntIsOpen(key, onlyOne) { return searching || onlyOne || openNt[key] === true; }
-  function toggleNt(key) { var o = Object.assign({}, openNt); if (o[key]) { delete o[key]; } else { o[key] = true; } setOpenNt(o); }
+  function toggleNt(key) { var o = Object.assign({}, openNt); if (o[key] === true) { delete o[key]; } else { o[key] = true; } setOpenNt(o); } // own true only (Codex 3 Dec finding 5)
   function ntCatHead(c) {
     var isO = ntIsOpen(c.key, ntCats.length === 1);
     return <tr key={'ntc:' + c.key} onClick={function () { toggleNt(c.key); }} title={isO ? 'Close this category' : 'Show this category’s vendors'} style={{ background: isO ? '#bfdbfe' : '#eff6ff', color: '#0f172a', borderTop: '2px solid #60a5fa', borderBottom: '1px solid #93c5fd', cursor: 'pointer' }}>

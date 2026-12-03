@@ -52,7 +52,7 @@ export default function NextradeBillsPanel(props) {
   // 3 Dec (Max: "when you click under the categories, you have them grouped by the individual types. Like office supplies, you'll have
   // Amazon") — inside an open category, one sub-group per vendor (named bank-descriptor variants folded: "INTUIT 34120526 TAX" → Intuit)
   function vendorsOf(g) {
-    var by = {}; var order = [];
+    var by = Object.create(null); var order = []; // Codex 3 Dec finding 5
     g.rows.forEach(function (r) {
       var f = vendorFamily(r && r.bill && r.bill.vendor_name); var k = g.key + '|' + f.key;
       var v = by[k]; if (!v) { v = by[k] = { key: k, label: f.label, rows: [], count: 0, owed_count: 0, owed_cents: 0, hidden: 0 }; order.push(k); }

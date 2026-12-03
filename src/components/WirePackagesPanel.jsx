@@ -18,7 +18,7 @@ import { supabase } from '../lib/supabase';
 import { todayET, fmtET } from '../lib/et-time';
 import { applyConfirmationAnswer, startConfirmationFile, confirmationSendProblem } from '../lib/wire-confirmation';
 import { PKG_STATUS_LABEL, wireReady, validationExempt, NEXTRADE_BILL_NOTE } from '../lib/wire-audit';
-import { presetPick, presetPickMany } from '../lib/wire-bill-tree'; // v55.83-XX — "Pay ▸ From a KTC transfer to NextTrade" ticks that one bill
+import { presetPick, presetPickMany, isCurrentBillsReply } from '../lib/wire-bill-tree'; // v55.83-XX — "Pay ▸ From a KTC transfer to NextTrade" ticks that one bill
 import { BILL_TYPES, BILL_TYPE_LABEL, BILL_DIRECTIONS, BILL_DIRECTION_LABEL } from '../lib/bill-extract'; // ZY + directions
 import BillLinesPanel, { PriceCheckBox } from './BillLinesPanel';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
@@ -154,6 +154,7 @@ function ValidateInline(p) {
   var s9 = useState(''); var res = s9[0]; var setRes = s9[1];
   var s10 = useState(''); var savedTxt = s10[0]; var setSavedTxt = s10[1];
   var tRef = useRef(null);
+  var billsSeq = useRef(0); // NT sections (Codex 3 Dec finding 1) — only the NEWEST open_bills answer may fill the editor
   function post(body) {
     return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: p.userId }, body)) })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer (HTTP ' + r.status + ').' }; }); })
@@ -424,7 +425,7 @@ export default function WirePackagesPanel(props) {
     });
   }
   function pickPayee(kind, name) {
-    setEd(Object.assign({}, ed, { kind: kind, payee: name, picks: {}, bills: null, fee: kind !== 'vendor' ? ed.fee : '', fillMsg: null, fillVendors: [], fundId: null, fund: null, onlyTheirs: undefined, shut: {}, presetBill: null, presetMsg: null }));
+    setEd(Object.assign({}, ed, { kind: kind, payee: name, picks: {}, bills: null, fee: kind !== 'vendor' ? ed.fee : '', fillMsg: null, fillVendors: [], fundId: null, fund: null, onlyTheirs: undefined, shut: {}, presetBill: null, presetBills: null, presetLabel: "", presetMsg: null }));
     loadBills(kind, name, ed.id);
     if (kind !== 'vendor') { loadFunding(kind, name); }
   }
@@ -449,10 +450,11 @@ export default function WirePackagesPanel(props) {
     setEd(Object.assign({}, ed, { target: String(fl.remaining), picks: f.picks, fillMsg: { bad: false, text: text } }));
   }
   function loadBills(kind, payee, pkgId) {
+    var seq = ++billsSeq.current;
     api({ action: 'open_bills', payee_kind: kind, payee_name: payee, package_id: pkgId }).then(function (j) {
       var current = true;
       setEd(function (e) {
-        if (!e || e.kind !== kind || String(e.payee || '') !== String(payee || '')) { current = false; return e; } // review gap 10
+        if (!isCurrentBillsReply(e, kind, payee, seq, billsSeq.current)) { current = false; return e; } // review gap 10 + Codex 3 Dec: an older same-payee answer never fills a newer preset
         var nx = Object.assign({}, e, { bills: (j && j.ok) ? j.bills : [], picks: (j && j.ok) ? validatedPicks(e.picks, j.bills) : e.picks, nextradeErr: (j && j.ok && j.nextrade_check_error) || '' });
         // v55.83-XX — opened from 🟦 Nextrade bills → Pay ▸: tick that one bill for what is still owed (never the transfer); else say why
         // Nextrade section (3 Dec) — Pay ▸ on a whole category / vendor group: every bill of it ticked for what is still owed; the ones that
