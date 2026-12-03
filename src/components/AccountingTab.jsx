@@ -69,19 +69,21 @@ export default function AccountingTab(props) {
   function goFrom(k, opts) {
     if (!k || k === sub) { return; }
     var y0 = 0; try { y0 = window.scrollY || 0; } catch (e0) {}
-    setBack({ sub: sub, y: y0, label: (opts && opts.backLabel) || '', note: (opts && opts.note) || '' });
+    setBack({ sub: sub, y: y0, label: (opts && opts.backLabel) || '', note: (opts && opts.note) || '', vendorBalances: opts?.vendorBalances });
+    setVendorBalancesReturn(null);
     setSub(k);
     try { window.scrollTo(0, 0); } catch (e1) {}
   }
   function goBack() {
     var b0 = back; if (!b0) { return; }
-    setBack(null); setBillTarget(null); setCostGroupTarget(null); setSub(b0.sub);
+    setBack(null); setBillTarget(null); setCostGroupTarget(null); setVendorBalancesReturn(b0.vendorBalances || null); setSub(b0.sub);
     setTimeout(function () {
       try { window.scrollTo(0, b0.y || 0); window.dispatchEvent(new CustomEvent('nt-acct-returned', { detail: { sub: b0.sub } })); } catch (e2) {}
     }, 60);
   }
-  function pickTab(k) { setBack(null); setBillTarget(null); setWireOpen(null); setCostGroupTarget(null); setSub(k); }
+  function pickTab(k) { setBack(null); setBillTarget(null); setWireOpen(null); setCostGroupTarget(null); setVendorBalancesReturn(null); setSub(k); }
   var [costGroupTarget, setCostGroupTarget] = useState(null);
+  var [vendorBalancesReturn, setVendorBalancesReturn] = useState(null);
   function openCostGroup(target) {
     if (!canOpenProfitability || !hubAllows('profitability') || !target || !target.groupId) { return; }
     setCostGroupTarget(Object.assign({}, target));
@@ -95,7 +97,8 @@ export default function AccountingTab(props) {
   var feedBill = !back && !!props.onReturn && !!billTarget; // the bill was opened from the work feed, not from Waiting for me
   var profitabilityBill = !!back && back.sub === 'profitability_cash_flow';
   var rtmBill = !!back && back.sub === 'rtm_wires';
-  function openBillFrom(t) { if (!t || !t.id) { return; } setBillTarget(Object.assign({}, t, { n: Date.now() })); goFrom('bills'); }
+  var wireVendorBill = !!back && back.sub === 'wires';
+  function openBillFrom(t, vendorBalances) { if (!t || !t.id) { return; } setBillTarget(Object.assign({}, t, { n: Date.now() })); goFrom('bills', { vendorBalances }); }
   // v55.83-XX (Max, 23 Nov: Nextrade bills "will be available for only Nextrade payments wires") — 🟦 Nextrade bills → Pay ▸ → "From a KTC
   // transfer to NextTrade" asks (window event hub-open-nextrade-wire) for Wires → ＋ New wire to NextTrade with that bill ticked. goFrom keeps
   // the SO Back button. Nothing is written by opening it; the transfer is picked by the person.
@@ -298,9 +301,9 @@ export default function AccountingTab(props) {
       {sub === 'journals' && <div className="p-3"><JournalEntriesTab /></div>}
       {alive('nextrade') && <div className="p-3" style={shown('nextrade')}><CompanyBooksTab key="nextrade" company="nextrade" active={sub === 'nextrade'} userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.nextrade.manage'] === true} canCreateKtcCategory={isSuper || mp['bank.classify'] === true || mp['bills.manage'] === true} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
       {sub === 'rtm' && <div className="p-3"><CompanyBooksTab key="rtm" company="rtm" userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} /></div>}
-      {sub === 'bills' && <div className="p-3"><BillsTab {...props} warehousePreset={wcPreset} openBillTarget={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || feedBill ? billTarget : null} onBackFromBill={(back && back.sub === 'waiting') || profitabilityBill || rtmBill ? goBack : (feedBill ? props.onReturn : null)} openedFromLabel={rtmBill ? 'RTM Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? '📋 My work feed' : ''} backFromBillLabel={rtmBill ? 'RTM Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? 'your work feed' : ''} fundsTarget={fundsTarget} /></div>}
-      {sub === 'wires' && <div className="p-3"><WiresTab {...props} wirePreset={wirePreset} openWire={!back && props.onReturn ? wireOpen : null} onOpenRtmWires={canOpenRtmWires ? function () { goFrom('rtm_wires'); } : null} /></div>}
-      {sub === 'rtm_wires' && canOpenRtmWires && <div className="p-3"><CompanyBooksTab key="rtm_wires" company="rtm" rtmWirePortal userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} onOpenBill={openBillFrom} onOpenWires={() => goFrom('wires')} /></div>}
+      {sub === 'bills' && <div className="p-3"><BillsTab {...props} warehousePreset={wcPreset} openBillTarget={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill || feedBill ? billTarget : null} onBackFromBill={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill ? goBack : (feedBill ? props.onReturn : null)} openedFromLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? '📋 My work feed' : ''} backFromBillLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? 'your work feed' : ''} fundsTarget={fundsTarget} /></div>}
+      {sub === 'wires' && <div className="p-3"><WiresTab {...props} wirePreset={wirePreset} openWire={!back && props.onReturn ? wireOpen : null} onOpenBill={openBillFrom} vendorBalancesOnReturn={vendorBalancesReturn} onOpenRtmWires={canOpenRtmWires ? function () { goFrom('rtm_wires'); } : null} /></div>}
+      {sub === 'rtm_wires' && canOpenRtmWires && <div className="p-3"><CompanyBooksTab key="rtm_wires" company="rtm" rtmWirePortal userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} onOpenBill={openBillFrom} vendorBalancesOnReturn={vendorBalancesReturn} onOpenWires={() => goFrom('wires')} /></div>}
       {alive('forecast') && <div className="p-3" style={shown('forecast')}><CashForecastTab {...props} onGo={goFrom} /></div>}
       {alive('period_stats') && <div className="p-3" style={shown('period_stats')}><PeriodStatsTab {...props} onGo={goFrom} /></div>}
       {sub === 'categories' && <div className="p-3"><ExpenseRulesTab {...props} /></div>}

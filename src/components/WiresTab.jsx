@@ -11,6 +11,7 @@ import { ToastContext } from '../lib/toast-context';
 import { WIRE_STATUS_LABEL } from '../lib/wire-audit';
 import WirePackagesPanel from './WirePackagesPanel'; // v55.83-RH
 import WireQuickView from './WireQuickView'; // v55.83-RM
+import WireVendorBalances from './WireVendorBalances';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -249,7 +250,8 @@ export default function WiresTab(props) {
     undo: isSuperAdmin === true, /* v55.83-SB — the super admin only (Max Nov 12) */ // v55.83-RL — undoing a SENT wire: super admin / owner only
     bills: boss || mp['bills.manage'] === true, // v55.83-SA — owner / admin too ("always (admin)")
     superAdmin: isSuperAdmin }; // v55.83-RZ — after both signatures only the super admin deletes / cancels; recording a past wire // v55.83-RV (review #3) — validating a bill from the wire screen = Bills: Manage, like the server
-  var m0 = useState('prepared'); var mode = m0[0]; var setMode = m0[1];
+  var m0 = useState(props.vendorBalancesOnReturn ? 'vendors' : 'prepared'); var mode = m0[0]; var setMode = m0[1];
+  var canSeeVendors = boss || (mp['accounting.view_totals'] === true && (mp['bills.view'] === true || mp['bills.manage'] === true));
   // v55.83-XX — 🟦 Nextrade bills → Pay ▸ → "From a KTC transfer to NextTrade": open the wire builder with NextTrade + that bill
   var wirePreset = props.wirePreset || null;
   useEffect(function () { if (wirePreset) { setMode('prepared'); } }, [wirePreset ? wirePreset.n : 0]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -262,11 +264,13 @@ export default function WiresTab(props) {
   }
   return <div className="flex flex-col gap-2">
     <div className="flex gap-1.5">
-      {[['prepared', '📤 Wires'], ['bank', '🏦 Already in the bank — check after the fact']].map(function (m) {
+      {[['prepared', '📤 Wires'], ...(canSeeVendors ? [['vendors', 'Vendor balances & paid bills']] : []), ['bank', '🏦 Already in the bank — check after the fact']].map(function (m) {
         return <button key={m[0]} onClick={function () { setMode(m[0]); }} className="px-3 py-1.5 rounded-lg text-[11px] font-extrabold"
           style={mode === m[0] ? { background: '#1e293b', color: '#ffffff' } : { background: '#ffffff', color: '#334155', border: '1px solid #cbd5e1' }}>{m[1]}</button>;
       })}
     </div>
-    {mode === 'prepared' ? <WirePackagesPanel userProfile={userProfile} toast={toast} perms={perms} preset={wirePreset} openWire={openWire} workFeed={props.workFeed} onOpenRtmWires={props.onOpenRtmWires} /> : <BankWiresView {...props} />}
+    {mode === 'prepared'
+      ? <WirePackagesPanel userProfile={userProfile} toast={toast} perms={perms} preset={wirePreset} openWire={openWire} workFeed={props.workFeed} onOpenRtmWires={props.onOpenRtmWires} />
+      : mode === 'vendors' && canSeeVendors ? <WireVendorBalances onOpenBill={props.onOpenBill} initial={props.vendorBalancesOnReturn} /> : <BankWiresView {...props} />}
   </div>;
 }

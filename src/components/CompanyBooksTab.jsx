@@ -19,6 +19,7 @@ import { canSplitInto } from '../lib/nextrade-bill-splits';
 import NextradeBillSplitEditor from './NextradeBillSplitEditor';
 import NextradeInvoicesPanel from './NextradeInvoicesPanel';
 import RtmBankReconciliation from './RtmBankReconciliation';
+import WireVendorBalances from './WireVendorBalances';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -32,6 +33,7 @@ var KTC_BILL_WORDS = { created: '🧾 KTC bill made', attached: '🔗 attached t
 export default function CompanyBooksTab(props) {
   var comp = companyByKey(props.company);
   const rtmWirePortal = props.rtmWirePortal === true && comp?.key === 'rtm';
+  const [showVendorBalances, setShowVendorBalances] = useState(!!props.vendorBalancesOnReturn);
   var userProfile = props.userProfile; var canManage = props.canManage === true;
   var canCreateKtcCategory = canManage && props.canCreateKtcCategory === true;
   var [ktcCategoryForm, setKtcCategoryForm] = useState(null);
@@ -377,6 +379,10 @@ export default function CompanyBooksTab(props) {
     </div>}
 
     {view === 'rtm_wires' && <section aria-label="RTM outgoing bank payments">
+      {rtmWirePortal && <div className="mb-3">
+        <button type="button" className="mb-2 rounded border border-slate-300 px-3 py-1.5 text-xs font-bold" aria-expanded={showVendorBalances} onClick={() => setShowVendorBalances(value => !value)}>Vendor balances &amp; paid bills</button>
+        {showVendorBalances && <WireVendorBalances rtmOnly onOpenBill={props.onOpenBill} initial={props.vendorBalancesOnReturn} />}
+      </div>}
       <div className="flex items-center justify-between gap-3 mb-3"><h3 className="text-sm font-bold">Posted RTM bank payments</h3>{props.onOpenWires && <button type="button" className="text-xs underline text-blue-800" onClick={props.onOpenWires}>Open Wires (vendor and NextTrade wires)</button>}</div>
       <div className="mb-2 flex flex-wrap items-center gap-3 text-[11px]">
         <input type="search" aria-label="Find an RTM payment" placeholder="Payee, account, amount or record ID" className={`${inp} min-w-64`} style={inpS} value={wireSearch} onChange={event => setWireSearch(event.target.value)} />

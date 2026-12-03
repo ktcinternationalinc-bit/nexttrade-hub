@@ -42,6 +42,9 @@ import { bankLineRemaining, checkBankPayment } from '../../../../lib/bill-bank-p
 import { addAuditSubjects, billName, bankName } from '../../../../lib/audit-subjects-server'; // v55.83-TH
 import { billWireStates, wireStateWords } from '../../../../lib/bill-wire-state'; // v55.83-RZ
 import { buildPaymentsReport, hideTotals } from '../../../../lib/bill-payments-report'; // v55.83-ZZ
+import { loadWireVendorBalances } from '../../../../lib/wire-vendor-balances-server';
+import { isRealDate } from '../../../../lib/wire-confirmation';
+import { todayET } from '../../../../lib/et-time';
 import { windowFloorFor } from '../../../../lib/visibility-window-server'; // v55.83-ZZ — employees see only the permitted window, in every number
 import { nextradeBillIds, markNextradeBills, NEXTRADE_PAY_POINTER } from '../../../../lib/nextrade-bill-links-server'; // v55.83-XX — Nextrade bills are paid only through NextTrade
 import { verifiedCaller } from '../../../../lib/verified-caller';
@@ -336,7 +339,7 @@ export async function POST(req) {
     if (!gate || gate.ok !== true) {
       return NextResponse.json({ error: 'This needs "Accounting Access" (P1) — grant it in Settings → 🏦 Banking & Accounting Access.' }, { status: gate && gate.status ? gate.status : 403 });
     }
-    var READ_LIKE_LIST = { list: 1, bill_lines: 1, price_rules_list: 1, bill_reports: 1, bill_history: 1, payments_report: 1 }; // v55.83-ZZ payments_report // v55.83-RQ · TH bill_history
+    var READ_LIKE_LIST = { list: 1, bill_lines: 1, price_rules_list: 1, bill_reports: 1, bill_history: 1, payments_report: 1, wire_vendor_balances: 1 }; // v55.83-ZZ payments_report // v55.83-RQ · TH bill_history
     if (WRITE_ACTIONS[action] || READ_LIKE_LIST[action]) {
       var gate2 = await assertPermission(db, userId, 'bills.manage', req);
       if ((!gate2 || gate2.ok !== true) && !WRITE_ACTIONS[action]) { gate2 = await assertPermission(db, userId, 'bills.view', req); }
@@ -456,6 +459,27 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, marker: API_BUILD_MARKER, bills: rows, payments: L.pays, totals: totals, dup_flagged: dupCount, enrich_warnings: enrichWarn }); // v55.83-WT — the statement check says when the wire details are incomplete
     }
 
+    if (action === 'wire_vendor_balances') {
+      if (!canTotals) return NextResponse.json({ error: 'Vendor totals require See Money Totals.' }, { status: 403 });
+      const rtmOnly = body.rtm_only === true;
+      const allowed = async key => (await assertPermission(db, userId, key, req)).ok === true;
+      const canSeeRtm = await allowed('company.rtm.view') || await allowed('company.rtm.manage');
+      const canSeeWires = rtmOnly ? canSeeRtm : await allowed('accounting.clickbooks.access') &&
+        (await allowed('wires.view') || await allowed('wires.prepare') || await allowed('wires.signoff') || await allowed('wires.send'));
+      if (!canSeeWires) return NextResponse.json({ error: 'Access to this Wires section is required.' }, { status: 403 });
+      const today = todayET();
+      const asOf = body.as_of || today;
+      const since = body.since || null;
+      if (!isRealDate(asOf) || asOf > today || (since && (!isRealDate(since) || since > asOf))) {
+        return NextResponse.json({ error: 'Choose a valid date range ending today or earlier.' }, { status: 400 });
+      }
+      const { floor, error } = await windowFloorFor(db, gate.ctx);
+      if (error) return NextResponse.json({ error }, { status: 503 });
+      if (floor && asOf < floor) return NextResponse.json({ error: 'The end date is outside your accounting history window.' }, { status: 400 });
+      const effectiveSince = floor && (!since || since < floor) ? floor : since;
+      const groups = await loadWireVendorBalances(db, userId, { asOf, since: effectiveSince, floor, rtmOnly, canSeeRtm });
+      return NextResponse.json({ ok: true, groups, asOf, since: effectiveSince, floor });
+    }
     // ── payments_report (v55.83-ZZ, Max 27 Nov): live bill payments with their bank line, the wire that paid them and its bank
     // confirmation (SWIFT proof); by vendor / month / custom dates. READ-ONLY. The same payroll-scoped bills as the list; the history
     // window floor (never a payment before it); a voided payment only when asked, never counted; totals masked without view_totals.

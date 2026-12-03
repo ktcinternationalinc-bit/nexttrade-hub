@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABQ',
+    date: '2026-12-03',
+    label: 'See paid bills and balances by vendor in Wires',
+    items: [
+      'In Wires and RTM Wires, open Vendor balances & paid bills and pick a vendor. Click any amount to see the bills behind it, including confirmed paid and validated bills, overpayments, and amounts still due.',
+      'Total paid opens the vendor’s recorded bill payments. Choose a start date to see payments since then or an end date to review an earlier balance.',
+    ],
+  },
+  {
     version: 'v55.83-ABP',
     date: '2026-12-03',
     title: 'New look for Team and Set-up (super admin only, behind the New menu switch)',
