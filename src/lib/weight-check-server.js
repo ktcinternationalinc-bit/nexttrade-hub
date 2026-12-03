@@ -101,7 +101,7 @@ export async function latestVersions(db, source, ids) {
 export function receiptHash(rec) { return sha({ r: Object.assign({}, rec, { read_complete: undefined }) }); }
 
 // store what came back: a new version only when the content changed; "removed" only on an authoritative not-found
-async function storeAnswer(db, runId, ans) {
+export async function storeAnswer(db, runId, ans) {
   var counts = { stored_new_versions: 0, unchanged: 0, incomplete: 0, removed: 0 };
   var ids = ans.receipts.map(function (r) { return r.id; }).concat(ans.not_found_ids || []);
   var latest = await latestVersions(db, ans.source, ids);

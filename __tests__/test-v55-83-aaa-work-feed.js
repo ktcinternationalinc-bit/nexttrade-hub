@@ -5,6 +5,7 @@
 var path = require('path'); var fs = require('fs'); var Module = require('module');
 var root = path.join(__dirname, '..');
 require(path.join(root, 'node_modules/sucrase/register'));
+require.extensions['.css'] = function (m) { m.exports = {}; }; // CSS layout is covered by browser tests.
 function stub(file, exp) { var id = require.resolve(file); var m0 = new Module(id); m0.filename = id; m0.loaded = true; m0.exports = exp; require.cache[id] = m0; }
 stub('@supabase/supabase-js', { createClient: function () { return {}; } });
 var pass = 0, failN = 0;
@@ -97,7 +98,12 @@ try { h1 = RS.renderToString(React.createElement(WF.default, { userProfile: { id
 check('24: the panel renders nothing for someone with no switches', h0 === '', h0.substring(0, 200));
 check('25: the panel renders (no crash) with its title, Refresh and Hide for someone with a switch', h1.indexOf('CRASH') < 0 && h1.indexOf('MY WORK FEED') > 0 && h1.indexOf('Refresh') > 0 && h1.indexOf('Hide') > 0, h1.substring(0, 300));
 var U = R('src/components/WorkFeed.jsx');
-check('26: READ-ONLY: lists for bills and wires plus the profitability cost report, with no writes or pop-ups', (U.match(/action: '/g) || []).length === 3 && (U.match(/action: 'list'/g) || []).length === 2 && U.includes("action: 'cost_work_feed'") && !/\.(insert|update|upsert|delete)\(/.test(U) && !/window\.(alert|confirm|prompt)/.test(U));
+check('26: READ-ONLY: accounting and inbound source loads remain explicit list/report actions, with no direct writes or pop-ups',
+  U.includes("post('/api/accounting/bills', { action: 'list' })")
+  && U.includes("post('/api/accounting/wire-packages', { action: 'list' })")
+  && U.includes("post('/api/accounting/profitability', { action: 'cost_work_feed' })")
+  && U.includes("!subject && acc.canInbound ? post('/api/work-feed/inbound-bills', { action: 'list' })")
+  && !/\.(insert|update|upsert|delete)\(/.test(U) && !/window\.(alert|confirm|prompt)/.test(U));
 check('27: failed accounting reads and stale Warehouse quotes cannot move their tasks to Resolved', U.includes('if (base && othersOk && (!acc.canCosts || costsOk))') && U.includes('if (!shippingOk) base = dropGroup(base, SHIPPING_QUOTE_TASK)'));
 check('28: Fixed / Still open only right after the Back button (backN moved on by one), not after a menu visit', U.indexOf('Number(props.backN || 0) === j.backN + 1') > 0 && U.indexOf('backN: Number(props.backN || 0)') > 0);
 check('28b: the 💸 Bills not paid group is a count you can click (own view); the main list shows only the main lane; Back returns to the view you left', U.indexOf("stat('💸 Bills not paid', feed ? payN : '…'") > 0 && U.indexOf("function () { setView('pay'); }") > 0 && U.indexOf("feed.groups.filter(function (g) { return (g.lane || 'main') === lane; })") > 0 && U.indexOf("setView(j.view || 'todo');") > 0 && U.indexOf('view: view };') > 0);
@@ -118,7 +124,9 @@ check('36: Accounting shows "What to do here" next to the Back button', P.indexO
 var AT = R('src/components/AccountingTab.jsx');
 check('37: Accounting opens Bills ON the bill from the feed (XL mechanism), its Back goes to the feed', AT.indexOf("var feedBill = !back && !!props.onReturn && !!billTarget;") > 0 && AT.indexOf('|| feedBill ? billTarget : null}') > 0 && AT.indexOf('goBack : (feedBill ? props.onReturn : null)') > 0);
 check('38: the Waiting-for-me path still opens the bill and goes back to the Waiting list', AT.indexOf("onBackFromBill={(back && back.sub === 'waiting')") > 0 && AT.indexOf('onOpenBill={openBillFrom}') > 0);
-check('39: picking a tab forgets the bill / wire (a later visit opens nothing by itself)', AT.indexOf('function pickTab(k) { setBack(null); setBillTarget(null); setWireOpen(null); setSub(k); }') > 0);
+var pickBody = (/function pickTab\(k\)\s*\{([^}]+)\}/.exec(AT) || [])[1] || '';
+check('39: picking a tab forgets the bill / wire and cost target (a later visit opens nothing by itself)',
+  ['setBack(null)', 'setBillTarget(null)', 'setWireOpen(null)', 'setCostGroupTarget(null)', 'setSub(k)'].every(function (step) { return pickBody.includes(step); }));
 check('40: Accounting opens Wires ON the wire only when it came from the feed', AT.indexOf('openWire={!back && props.onReturn ? wireOpen : null}') > 0);
 var BT = R('src/components/BillsTab.jsx');
 check('41: Bills says where it was opened from and where Back goes (defaults unchanged for Waiting for me)', BT.indexOf("{'← Back to ' + (props.backFromBillLabel || 'the Waiting list')}") > 0 && (BT.match(/\(props\.openedFromLabel \|\| '🔔 Waiting for me'\)/g) || []).length === 2);
@@ -128,6 +136,6 @@ check('42: Wires opens that wire with the SAME open() as a click (read only, not
 check('43: badge v55.83-AAA or a later three-letter build (AAG realign)', />v55\.83-[A-Z]{3}<\/span>/.test(P));
 var WN = R('src/components/WhatsNewWidget.jsx');
 check('44: What’s New: the AAA entry is there in plain words, and the newest entry is the badge (AAG realign)', WN.indexOf("    version: 'v55.83-AAA',") > 0 && WN.indexOf('📋 My work feed') > 0 && (function () { var top = /BUILD_HISTORY = \[\s*\{\s*version: '(v55\.83-[A-Z]+)'/.exec(WN); return !!top && P.indexOf('>' + top[1] + '</span>') > 0; })());
-check('45: work feed routes are available without a work-feed migration', ['assignments', 'shipping', 'team'].every(function (name) { return fs.existsSync(path.join(root, 'src/app/api/work-feed', name, 'route.js')); }) && !fs.existsSync(path.join(root, 'sql/v55-83-aaa.sql')) && !fs.existsSync(path.join(root, 'sql/v55-83-AAH-work-assignments.sql')));
+check('45: existing assignment/shipping/team routes retain their migration-free baseline', ['assignments', 'shipping', 'team'].every(function (name) { return fs.existsSync(path.join(root, 'src/app/api/work-feed', name, 'route.js')); }) && !fs.existsSync(path.join(root, 'sql/v55-83-aaa.sql')) && !fs.existsSync(path.join(root, 'sql/v55-83-AAH-work-assignments.sql')));
 
 console.log('\n' + pass + ' passed, ' + failN + ' failed'); if (failN) { process.exit(1); }

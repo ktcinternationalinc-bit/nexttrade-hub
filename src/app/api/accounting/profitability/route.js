@@ -34,6 +34,7 @@ import { keepYardsPreview } from '../../../../lib/keep-yards-preview'; // v55.83
 import { loadProfitabilityInput } from '../../../../lib/profitability-load-server'; // v55.83-UD — shared with the P&L
 import { costEntry } from '../../../../lib/cost-entry-server';
 import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
+import { loadInboundReportContext } from '../../../../lib/profitability-inbound-report-server';
 
 var API_BUILD_MARKER = 'v55.83-SY-profitability';
 var PAGE = 1000; var MAX_ROWS = 40000;
@@ -115,6 +116,7 @@ export async function POST(req) {
       var ld = await loadProfitabilityInput(db);
       if (ld.setup_needed) { return NextResponse.json({ ok: true, setup_needed: true, setup_message: SQL_HINT, api_build_marker: API_BUILD_MARKER }); }
       var billsNote = ld.billsNote; var whNote = ld.whNote;
+      ld.input.inboundCostContext = await loadInboundReportContext(payrollFilteredDb(db, payZD), { ...ld.input, floor: vwin.floor });
       var out = projectForWindow(assembleProfitability(Object.assign({ date_from: body.date_from || null, date_to: body.date_to || null }, ld.input)), vwin.floor);
       var canEdit = await assertPermission(db, userId, 'pnl.edit_costs', req);
       // v55.83-TG (Max) — profit / margin only for people with 'P&L: See profit & margin' (super admin always)

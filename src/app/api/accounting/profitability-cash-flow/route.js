@@ -5,6 +5,7 @@ import { POST as periodReport } from '../bills/route';
 import { loadCashProfitability, attachNexttradeProductCosts } from '../../../../lib/profitability-cash-source';
 import { loadNextradeInvoicesForCosts } from '../../../../lib/nextrade-invoice-evidence';
 import { loadNextradeCostMappings } from '../../../../lib/nextrade-cost-mapping-server';
+import { loadActiveNextradeMatches } from '../../../../lib/nextrade-exact-cost-server';
 import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bills';
 import { loadNextradeExpenses } from '../../../../lib/nextrade-expenses-server';
 import { verifiedCaller } from '../../../../lib/verified-caller';
@@ -18,6 +19,7 @@ import { buildProfitabilityCashFlow } from '../../../../lib/profitability-cash-f
 import { summarizeProfitabilityCoverage } from '../../../../lib/profitability-cash-coverage';
 import { loadReportSelections } from '../../../../lib/profitability-report-selections-server';
 import { cashReportRequest, reportReadRequest, readReportResponse } from '../../../../lib/profitability-cash-request';
+import { inboundBillDateIndex, redactInboundReportEvidence } from '../../../../lib/profitability-window';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -88,6 +90,7 @@ export async function POST(request) {
     stats.nexttrade_invoices_available = false;
     let nexttradeCostInvoices = [];
     let nexttradeMappings = [];
+    let nexttradeExactMatches = null;
     if (canNexttrade && options.includeNexttradeSales) {
       // Cost reservations span authorized invoice months; displayed sales do not.
       const costFloor = window.floor && window.floor > '2026-06-01' ? window.floor : '2026-06-01';
@@ -100,6 +103,8 @@ export async function POST(request) {
       const evidence = await timedRead('nexttrade-original-lines', () => loadNextradeInvoicesForCosts(db, nexttradeCostInvoices, { floor: window.floor }));
       nexttradeCostInvoices = evidence.invoices;
       nexttradeMappings = await loadNextradeCostMappings(db, { productCodes: [...new Set(nexttradeCostInvoices.flatMap(invoice => invoice.line_items || []).map(line => line.product_code).filter(Boolean))] });
+      // NT exact match (Claude) — exact matches to supplier bill lines (null until its SQL is installed = none)
+      nexttradeExactMatches = await timedRead('nexttrade-exact-matches', () => loadActiveNextradeMatches(db));
       stats.nexttrade_invoice_sources = nexttradeCostInvoices.filter(invoice => invoice.invoice_date >= options.from && invoice.invoice_date <= options.to);
       stats.nexttrade_invoices_available = true;
     }
@@ -213,13 +218,14 @@ export async function POST(request) {
     };
     const generatedAt = new Date().toISOString();
     const costedProfitability = options.includeNexttradeSales
-      ? attachNexttradeProductCosts(profitability, nexttradeCostInvoices, { floor: window.floor, nexttradeMappings }) : profitability;
+      ? attachNexttradeProductCosts(profitability, nexttradeCostInvoices, { floor: window.floor, nexttradeMappings, exactMatches: nexttradeExactMatches || undefined }) : profitability;
     const report = buildProfitabilityCashFlow({ profitability: costedProfitability, periods: [{ from: options.from, to: options.to, stats }], coverage, generatedAt }, options);
     report.warnings.push({ code: 'ktc_wave_coverage_unverified',
       message: 'KTC bank, card and cash activity covers only authorized Hub bank transactions and the supplied account inventory. Wave-only or archived ledger activity has not been independently loaded or reconciled. Mapped accounts and periods with no supplied activity do not establish complete coverage or zero balances.',
       sourceId: null, month: null });
     const revision = createHash('sha256').update(JSON.stringify({ profitability: costedProfitability, stats, options })).digest('hex').slice(0, 16);
-    return json({ ok: true, report: { ...report, revision, generated_at: generatedAt, coverage,
+    const visibleReport = redactInboundReportEvidence(report, window.floor, { billDates: inboundBillDateIndex(costedProfitability) });
+    return json({ ok: true, report: { ...visibleReport, revision, generated_at: generatedAt, coverage,
       selection_preferences: ctx.isSuperAdmin ? options.reportSelections : [], can_manage_selections: ctx.isSuperAdmin === true,
       can_manage_nexttrade_invoices: canNexttrade && userHasPermission(ctx, 'company.nextrade.manage'),
       scope: { company: 'KTC', currency: options.currency, from: options.from, to: options.to, requested_from: requestedFrom,

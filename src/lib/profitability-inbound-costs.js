@@ -10,6 +10,8 @@ const flagValue = value => [true, 1, '1'].includes(value) ? true : [false, 0, '0
 const sum = (rows, field) => rows.reduce((total, row) => total + (row[field] ?? 0), 0);
 const completeSum = (rows, field) => rows.every(row => row[field] !== null) ? sum(rows, field) : null;
 const pounds = units => units === null ? null : units / SCALE;
+const cents = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const requiredText = value => typeof value === 'string' && value.trim() ? value.trim() : null;
 
 function units(value) {
   if (!['number', 'string'].includes(typeof value) || !text(value)) return null;
@@ -91,10 +93,73 @@ function normalizeAllocation(row) {
   return { id: text(row?.id), source: text(row?.source), receipt_id: text(row?.receipt_id),
     bill_id: text(row?.bill_id), bill_line_id: text(row?.bill_line_id) || null,
     component: text(row?.component), currency: text(row?.currency),
-    amount_cents: Number.isSafeInteger(row?.amount_cents) && row.amount_cents >= 0 ? row.amount_cents : null,
+    amount_cents: cents(row?.amount_cents),
     covered_units: units(row?.covered_weight_lb), coverage_kind: text(row?.coverage_kind),
     bill_status: text(row?.bill_status), approved: row?.approved === true,
-    receipt_hash: text(row?.receipt_hash) || null, bill_hash: text(row?.bill_hash) || null };
+    receipt_hash: text(row?.receipt_hash) || null, bill_hash: text(row?.bill_hash) || null,
+    ...(row?.bill_line_split !== undefined ? { bill_line_split: normalizeBillLineSplit(row.bill_line_split) } : {}) };
+}
+
+function normalizeBillLineSplit(value) {
+  const split = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  return { version: Number.isSafeInteger(split.version) ? split.version : null,
+    split_id: requiredText(split.split_id), source_total_cents: cents(split.source_total_cents),
+    source_hash: requiredText(split.source_hash) };
+}
+
+// Validate capacity BEFORE receipt/eligibility checks. Unloaded or ineligible
+// participants still reserve their declared cents; no report filter frees them.
+function buildSourceBudgets(entries) {
+  const budgets = [];
+  for (const [, participants] of grouped(entries, entry => key(entry.value.bill_id, entry.value.bill_line_id))) {
+    if (!participants.some(entry => entry.value.bill_line_split)) {
+      if (participants.length > 1) participants.forEach(entry => entry.reasons.push('reused_bill_line'));
+      continue;
+    }
+    const values = participants.map(entry => entry.value);
+    const reasons = participants.flatMap(entry => entry.reasons);
+    const identities = values.map(value => ({ source: value.source, component: value.component,
+      currency: value.currency, bill_hash: value.bill_hash, version: value.bill_line_split?.version ?? null,
+      source_hash: value.bill_line_split?.source_hash ?? null,
+      source_total_cents: value.bill_line_split?.source_total_cents ?? null }));
+    const agreed = field => identities.every(identity => identity[field] === identities[0][field]) ? identities[0][field] : null;
+    if (unique(identities).length > 1) reasons.push('conflicting_split_source');
+    for (const value of values) {
+      const split = value.bill_line_split;
+      if (!split) { reasons.push('mixed_bill_line_split', 'reused_bill_line'); continue; }
+      if (!value.bill_line_id) reasons.push('split_requires_bill_line');
+      if (split.version !== 1) reasons.push('invalid_split_version');
+      if (!split.split_id) reasons.push('missing_split_identity');
+      if (!split.source_hash) reasons.push('missing_split_source_hash');
+      if (split.source_total_cents === null) reasons.push('invalid_split_source_total');
+      if (value.amount_cents === null) reasons.push('invalid_amount_cents');
+      if (value.component !== 'inbound_trucking') reasons.push('wrong_component');
+      if (value.currency !== 'USD') reasons.push('unsupported_currency');
+    }
+    if (grouped(values, value => value.bill_line_split?.split_id).some(([, rows]) => rows.length > 1)) reasons.push('duplicate_bill_line_split');
+    if (grouped(values, value => key(value.source, value.receipt_id)).some(([, rows]) => rows.length > 1)) reasons.push('duplicate_split_receipt');
+    const total = agreed('source_total_cents');
+    const assigned = values.reduce((n, value) => n + BigInt(value.amount_cents ?? 0), 0n);
+    const overflow = assigned > BigInt(Number.MAX_SAFE_INTEGER);
+    if (overflow) reasons.push('source_budget_amount_overflow');
+    if (total !== null && assigned > BigInt(total)) reasons.push('overallocated_bill_line');
+    const flags = [...new Set(reasons)].sort();
+    participants.forEach(entry => entry.reasons.push(...flags));
+    const assignedCents = overflow || values.some(value => value.amount_cents === null) ? null : Number(assigned);
+    budgets.push({ key: key('bill-line-budget', values[0].bill_id, values[0].bill_line_id),
+      bill_id: values[0].bill_id, bill_line_id: values[0].bill_line_id,
+      ...Object.fromEntries(Object.keys(identities[0]).map(field => [field, agreed(field)])),
+      capacity_valid: flags.length === 0, assigned_cents: assignedCents,
+      remaining_cents: flags.length === 0 ? total - assignedCents : null,
+      participants: participants.map(entry => ({ allocation_ids: [...entry.ids],
+        split_id: entry.value.bill_line_split?.split_id ?? null, source: entry.value.source,
+        receipt_id: entry.value.receipt_id, amount_cents: entry.value.amount_cents,
+        covered_weight_lb: pounds(entry.value.covered_units) }))
+        .sort((a, b) => compare(key(a.split_id, a.source, a.receipt_id, a.allocation_ids, a.amount_cents, a.covered_weight_lb),
+          key(b.split_id, b.source, b.receipt_id, b.allocation_ids, b.amount_cents, b.covered_weight_lb))),
+      flags });
+  }
+  return budgets;
 }
 
 function disposition(log, receiptReady) {
@@ -135,10 +200,49 @@ function summarize(shares) {
  * All mappings require approved:true; validated and unreviewed bills are usable.
  * full_receipt must explicitly cover the entire scanned receipt weight.
  * partial_weight is proportionate service coverage, never a payment fraction.
- * A bill line (or whole bill when bill_line_id is null) cannot be reused across
- * receipts/sources. Multiple distinct lines may cover disjoint service slices.
+ * Legacy bill lines (or whole bills when bill_line_id is null) cannot be reused
+ * across receipts/sources. Distinct lines may cover disjoint service slices.
  *
- * Output: sorted { receipts, orders, allocations, totals, flags }. Identities are
+ * EXPLICIT MULTI-RECEIPT SPLIT CONTRACT (opt-in, no inferred allocations):
+ * Each allocation on a shared line supplies bill_line_split: {
+ *   version: 1, split_id: 'stable-part-id', source_total_cents: 72500,
+ *   source_hash: 'caller-verified-authoritative-line-hash'
+ * }. amount_cents is that receipt's assigned cents, NOT the whole line total;
+ * covered_weight_lb / coverage_kind still describe that receipt's service
+ * coverage in original scan-in pounds. No inter-receipt proration is performed.
+ * Split IDs/source hashes are nonblank strings; cents are nonnegative safe integers.
+ * The caller supplies and authenticates the authoritative source total/hash.
+ * version is the contract version; source_hash identifies the source revision.
+ *
+ * Capacity identity is GLOBAL (bill_id, bill_line_id), never component/currency
+ * or report period. All participants must opt in and agree on source namespace,
+ * currency, component, version, source_total_cents, source_hash and bill_hash
+ * (including null). Only USD/inbound_trucking/version 1 is supported. split_id
+ * is stable and unique WITHIN that bill line; one split per (source, receipt_id).
+ * Exact normalized repeats of the SAME allocation id count once and are flagged.
+ * Different allocation ids claiming the same split or receipt fail closed, even
+ * with identical evidence. Legacy mapping-alias behavior is unchanged.
+ * Mixed legacy/split reuse, conflicting identities, malformed splits, invalid
+ * amounts/totals, over-allocation and whole-bill/line overlap block the line.
+ * Missing/unready receipts never redistribute their assigned cents to others.
+ *
+ * source_budgets contains sorted allocation-only summaries for every scope with
+ * an explicit split, including conflicting, unapproved and unloaded participants.
+ * Each has key ['bill-line-budget',bill_id,bill_line_id], agreed source metadata
+ * (null on disagreement), sorted participants, capacity_valid, assigned_cents,
+ * remaining_cents and flags. assigned_cents counts distinct normalized claims,
+ * even rejected ones; it is null for unknown/unsafe sums. remaining_cents is
+ * source_total_cents - assigned_cents ONLY when capacity_valid, otherwise null.
+ * The remainder is unassigned source money, not a receipt cost or weight estimate.
+ * Receipt availability, approval, bill status and coverage do not free capacity;
+ * capacity_valid is NOT costing eligibility. These summaries are independent of
+ * loaded receipts and report filters, NOT proof that all persisted records were
+ * supplied. The caller MUST load full source mappings before report filtering.
+ * Persistence must authorize hashes/totals and enforce capacity against ALL
+ * records for the global line (and whole-bill overlaps), atomically. This
+ * helper does no persistence, source verification, payment accounting or IO.
+ *
+ * Output: sorted { receipts, orders, allocations, source_budgets, totals, flags }. Identities are
  * JSON tuples: ['receipt',source,id], ['order',source,id],
  * ['pallet',source,receipt_id,log_id]. orders[].shares reference receipt evidence.
  * Receipt portions sold/inventory/in_house/unresolved partition ALL shares;
@@ -237,21 +341,20 @@ export function buildProfitabilityInboundCosts({ receipts = [], allocations = []
     }
   }
   const deduped = [];
-  for (const [, copies] of grouped(entries, entry => JSON.stringify({ ...entry.value, id: undefined }))) {
+  for (const [, copies] of grouped(entries, entry => JSON.stringify({ ...entry.value,
+    id: entry.value.bill_line_split ? entry.value.id : undefined }))) {
     const entry = copies[0];
     entry.ids = copies.flatMap(row => row.ids).sort();
     entry.reasons = [...new Set(copies.flatMap(row => row.reasons))];
     if (copies.length > 1) addFlag('duplicate_bill_mapping', { source: entry.value.source, receipt_id: entry.value.receipt_id, bill_id: entry.value.bill_id, bill_line_id: entry.value.bill_line_id });
     deduped.push(entry);
   }
-  for (const [, entriesForLine] of grouped(deduped, entry => key(entry.value.bill_id, entry.value.bill_line_id))) {
-    if (entriesForLine.length > 1) entriesForLine.forEach(entry => entry.reasons.push('reused_bill_line'));
-  }
   for (const [, entriesForBill] of grouped(deduped, entry => entry.value.bill_id)) {
     if (entriesForBill.some(entry => !entry.value.bill_line_id) && entriesForBill.some(entry => entry.value.bill_line_id)) {
       entriesForBill.forEach(entry => entry.reasons.push('overlapping_bill_scope'));
     }
   }
+  const sourceBudgets = buildSourceBudgets(deduped);
 
   const allocationRows = [];
   for (const entry of deduped) {
@@ -319,6 +422,7 @@ export function buildProfitabilityInboundCosts({ receipts = [], allocations = []
         source: row.source, receipt_id: row.receipt_id, bill_id: allocation.row.bill_id, bill_line_id: allocation.row.bill_line_id,
         bill_status: allocation.row.bill_status, coverage_kind: allocation.row.coverage_kind,
         receipt_hash: allocation.row.receipt_hash, bill_hash: allocation.row.bill_hash,
+        ...(allocation.row.bill_line_split ? { bill_line_split: { ...allocation.row.bill_line_split } } : {}),
         source_amount_cents: allocation.row.amount_cents, source_covered_weight_lb: allocation.row.covered_weight_lb,
         allocated_cents: allocation.cents.get(share.key), covered_weight_lb: proportional(allocation.covered_units) }));
       share.confirmed_cents = sum(share.bills.filter(bill => bill.bill_status === 'validated'), 'allocated_cents');
@@ -363,5 +467,6 @@ export function buildProfitabilityInboundCosts({ receipts = [], allocations = []
   for (const field of [...moneyFields, 'remaining_estimate_cents', 'known_remaining_estimate_cents', 'inbound_allowance_cents', 'known_inbound_allowance_cents', 'unallocated_billed_cents']) {
     if (totals[field] !== null && !Number.isSafeInteger(totals[field])) throw new RangeError('Inbound cost total exceeds safe integer cents');
   }
-  return { receipts: receiptRows, orders, allocations: allocationRows.sort((a, b) => compare(a.key, b.key)), totals, flags: unique(flags) };
+  return { receipts: receiptRows, orders, allocations: allocationRows.sort((a, b) => compare(a.key, b.key)),
+    source_budgets: sourceBudgets, totals, flags: unique(flags) };
 }

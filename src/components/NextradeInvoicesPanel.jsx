@@ -6,6 +6,7 @@ import { hubFetch } from '../lib/hub-fetch';
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { scopeNextradeInvoiceCsv } from '../lib/nextrade-invoice-csv-scope';
 import NextradeCostMappingPanel from './NextradeCostMappingPanel';
+import NextradeCostMatchPanel from './NextradeCostMatchPanel';
 import styles from './NextradeInvoicesPanel.module.css';
 
 const CUTOFF = '2026-06-01';
@@ -103,6 +104,12 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
     const response = await hubFetch('/api/accounting/nextrade-cost-mapping', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, user_id: userId }), signal });
     const body = await response.json().catch(() => null);
     if (!response.ok || body?.ok !== true) throw Object.assign(new Error(body?.error || `Cost mapping request failed (HTTP ${response.status}).`), { status: response.status });
+    return body;
+  }, [userId]);
+  const matchApi = useCallback(async (payload, signal) => {
+    const response = await hubFetch('/api/accounting/nextrade-cost-match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...payload, user_id: userId }), signal });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || body?.ok !== true) throw Object.assign(new Error(body?.error || `Cost match request failed (HTTP ${response.status}).`), { status: response.status });
     return body;
   }, [userId]);
   function begin(kind) {
@@ -223,6 +230,7 @@ export default function NextradeInvoicesPanel({ userProfile, canManage = false, 
     {stale && <p className={styles.warning}>Refresh invoices before making further selections. Displayed records may be out of date.</p>}
     {error && <p role="alert" className={styles.error}><AlertTriangle size={16} />{error}</p>}
     <Issues {...diagnostics} />
+    {userId && <NextradeCostMatchPanel request={matchApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}`} canManage={canManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} />}
     {userId && <NextradeCostMappingPanel request={mappingApi} from={dates.from} to={dates.to} active={active} scopeKey={`${userId}:${canManage}`} canManage={canManage && serverCanManage} onSaved={() => notifyKtcExpensesChanged(CUTOFF)} onOpenCostGroup={onOpenCostGroup} />}
     {journal && <p className={styles.warning}>Journal export: invoice dates are journal dates. Full invoice and payment status are unavailable. Only invoice journal entries are shown, not receipts.</p>}
     {canManage && serverCanManage && <section className={styles.importBand} aria-label="Invoice import"><h4>Wave invoice CSV</h4>

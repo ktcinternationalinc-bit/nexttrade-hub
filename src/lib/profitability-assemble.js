@@ -11,6 +11,7 @@
 import { warehouseOutboundForRelease, inferBasis, statedBasis, isWarehouseTestRow } from './warehouse-shipping'; // v55.83-TG
 import { basisOfTerms, invoiceEstimatesByRelease, minShippingCharge, isSurchargeOnlyLine } from './shipping-terms'; // v55.83-TG (+ UE surcharge rule)
 import { billLineUnit, BONDED_PER_HOUSTON_RELEASE, nameKey, relKey, unitKey, buildCells, summarize, reconcile, resolveCost, splitBillAcrossReleases, releaseOrigin, supplierCostOrigin, isTransportLine, suggestBasis, DEFAULT_UNIT_FACTORS, r2, isFoamLine, foamEvidenceConflict, foamFactors, isHeadlinerLine, headlinerFactors, soldUnitOnlyFactors, yardsPerSoldUnit } from './profitability';
+import { projectInboundOrderCosts } from './profitability-inbound-project';
 
 // "1001-1567 / 1001-1570", "1002-88 & 1002-89", "1001-1, 1001-2" → the separate release numbers on one invoice or bill
 export function splitReleases(text) {
@@ -506,6 +507,13 @@ export function assembleProfitability(d) {
         : 'no linked purchase dated on or before this sale (first one: ' + linkStats[c.group_id].first + ')';
     }
   });
+  if (d.inboundCostContext) {
+    var inboundProjection = projectInboundOrderCosts(Object.assign({}, d.inboundCostContext, { cells: full.cells }));
+    full.cells = inboundProjection.cells;
+    inboundProjection.orders.filter(function (order) { return !order.applied; }).forEach(function (order) {
+      flags.push({ kind: 'inbound_receipt_estimate_retained', release: order.release, reasons: order.flags });
+    });
+  }
   var cells = full.cells.filter(function (c) { return periodIds[c.invoice_id]; });
   cells.forEach(function (c) { c.name_key = nameKey(c.description); });
   var inPeriodFlag = function (f) { return !f.invoice_id || periodIds[f.invoice_id]; };
@@ -549,6 +557,8 @@ export function assembleProfitability(d) {
     period: { from: from || null, to: to || null }, totals: totals,
     by_product: byProduct.sort(sortRev), by_product_names: byProductName, by_customer: byCustomer.sort(sortRev), by_invoice: byInvoice.sort(function (a, b) { return String((b.invoice && b.invoice.date) || '').localeCompare(String((a.invoice && a.invoice.date) || '')); }),
     cells: cells, flags: flags, unallocated: unallocated,
+    inbound_stock_sources: inboundProjection ? inboundProjection.stock_sources : [],
+    inbound_order_reviews: inboundProjection ? inboundProjection.orders : [],
     reconciled: { product: reconcile(cells, byProduct).ok, product_names: reconcile(cells.filter(function (c) { return c.product_key.indexOf('g:') === 0; }), byProductName).ok, customer: reconcile(cells, byCustomer).ok, invoice: reconcile(cells, byInvoice).ok },
     groups: Object.keys(groupById).map(function (k) { var g0 = groupById[k]; g0.link_stats = linkStats[k] || { lines: 0, usable: 0, first: '' }; return g0; }).sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); }),
     invoice_names: Object.keys(invNames).map(function (k) { return invNames[k]; }).sort(function (a, b) { return b.invoiced - a.invoiced; }),

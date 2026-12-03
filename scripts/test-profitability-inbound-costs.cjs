@@ -18,6 +18,10 @@ const allocation = (receiptId, weight, amount = 90000, extra = {}) => ({ id: 'al
   source: 'nt-live', receipt_id: receiptId, bill_id: 'bill-' + receiptId, bill_line_id: 'line-' + receiptId,
   component: 'inbound_trucking', currency: 'USD', amount_cents: amount, covered_weight_lb: weight,
   coverage_kind: 'full_receipt', bill_status: 'validated', approved: true, ...extra });
+const splitAllocation = (receiptId, weight, amount, split = {}, extra = {}) => allocation(receiptId, weight, amount, {
+  bill_id: 'bill-multi-load-725', bill_line_id: 'line-inbound', bill_hash: 'bill-revision-1',
+  bill_line_split: { version: 1, split_id: 'split-' + receiptId, source_total_cents: 72500,
+    source_hash: 'line-revision-1', ...split }, ...extra });
 const sum = (rows, field) => rows.reduce((total, row) => total + (row[field] ?? 0), 0);
 const near = (actual, expected) => assert(Math.abs(actual - expected) < 0.000001, `${actual} != ${expected}`);
 const hasFlag = (result, code) => result.flags.some(flag => flag.code === code);
@@ -44,6 +48,20 @@ function invariant(result) {
   }
   assert.equal(sum(result.orders, 'allocated_cents'), sum(all.filter(row => row.disposition === 'sold'), 'allocated_cents'));
   for (const row of result.orders) assert(row.shares.every(share => share.order_key === row.key));
+  for (const budget of result.source_budgets) {
+    if (budget.assigned_cents !== null) assert.equal(budget.assigned_cents, sum(budget.participants, 'amount_cents'));
+    if (budget.capacity_valid) {
+      assert.equal(budget.flags.length, 0);
+      assert.equal(budget.assigned_cents + budget.remaining_cents, budget.source_total_cents);
+      assert(budget.remaining_cents >= 0);
+      assert.equal(new Set(budget.participants.map(row => row.split_id)).size, budget.participants.length);
+    } else {
+      assert.equal(budget.remaining_cents, null);
+      assert(budget.flags.length > 0);
+      assert(result.allocations.filter(row => row.bill_id === budget.bill_id && row.bill_line_id === budget.bill_line_id)
+        .every(row => !row.applied));
+    }
+  }
 }
 
 function fixture(name, fn) {
@@ -482,4 +500,319 @@ fixture('deterministic generated fixtures preserve cent and coverage invariants'
     const reversed = { receipts: [receipt('r', [...logs].reverse())], allocations: [...input.allocations].reverse() };
     assert.deepEqual(run(reversed), r);
   }
+});
+
+fixture('explicit $725 three-load bill conserves assigned cents and per-receipt scanned coverage', run => {
+  const r = run({ receipts: [receipt('load-a', [sold('a1', 10000, 'a'), stock('a2', 30000)]),
+    receipt('load-b', [sold('b1', 30000, 'b')]), receipt('load-c', [sold('c1', 20000, 'c')])], allocations: [
+    splitAllocation('load-a', 40000, 30000), splitAllocation('load-b', 30000, 25000),
+    splitAllocation('load-c', 20000, 17500, {}, { bill_status: 'unreviewed' }),
+  ] });
+  assert.equal(r.totals.allocated_cents, 72500);
+  assert.equal(r.totals.confirmed_cents, 55000);
+  assert.equal(r.totals.unreviewed_cents, 17500);
+  assert.equal(r.totals.covered_weight_lb, 90000);
+  assert.equal(r.totals.remaining_estimate_cents, 0);
+  assert.equal(r.totals.portions.inventory.allocated_cents, 22500);
+  assert.equal(sum(r.orders, 'allocated_cents'), 50000);
+  assert.deepEqual(r.receipts.find(row => row.receipt_id === 'load-a').shares.map(row => row.allocated_cents), [7500, 22500]);
+  assert.equal(r.orders.find(row => row.order_id === 'c').confirmed_cents, 0);
+  assert(hasFlag(r, 'unreviewed_bill'));
+  assert.deepEqual(r.source_budgets, [{
+    key: '["bill-line-budget","bill-multi-load-725","line-inbound"]',
+    bill_id: 'bill-multi-load-725', bill_line_id: 'line-inbound', source: 'nt-live',
+    component: 'inbound_trucking', currency: 'USD', bill_hash: 'bill-revision-1', version: 1,
+    source_hash: 'line-revision-1', source_total_cents: 72500, capacity_valid: true,
+    assigned_cents: 72500, remaining_cents: 0,
+    participants: [
+      { allocation_ids: ['allocation-load-a'], split_id: 'split-load-a', source: 'nt-live', receipt_id: 'load-a', amount_cents: 30000, covered_weight_lb: 40000 },
+      { allocation_ids: ['allocation-load-b'], split_id: 'split-load-b', source: 'nt-live', receipt_id: 'load-b', amount_cents: 25000, covered_weight_lb: 30000 },
+      { allocation_ids: ['allocation-load-c'], split_id: 'split-load-c', source: 'nt-live', receipt_id: 'load-c', amount_cents: 17500, covered_weight_lb: 20000 },
+    ], flags: [],
+  }]);
+  for (const row of r.allocations) {
+    for (const bill of r.receipts.flatMap(rec => rec.shares).flatMap(share => share.bills).filter(bill => bill.allocation_key === row.key)) {
+      assert.deepEqual(bill.bill_line_split, row.bill_line_split);
+    }
+  }
+});
+
+fixture('partial source allocation exposes remainder and budgets do not depend on loaded receipts or report filters', run => {
+  const allocations = [splitAllocation('a', 40000, 30000), splitAllocation('b', 30000, 25000)];
+  const receipts = [receipt('a', [sold('a1', 40000, 'a')]), receipt('b', [sold('b1', 30000, 'b')])];
+  const full = run({ receipts, allocations });
+  const partial = run({ receipts: [receipts[0]], allocations, excludedOrders: ['a'], from: '2099-01-01' });
+  assert.equal(full.source_budgets[0].assigned_cents, 55000);
+  assert.equal(full.source_budgets[0].remaining_cents, 17500);
+  assert.equal(partial.totals.allocated_cents, 30000);
+  assert.equal(partial.totals.unallocated_billed_cents, 25000);
+  assert.equal(partial.allocations.find(row => row.receipt_id === 'b').applied, false);
+  assert.deepEqual(partial.source_budgets, full.source_budgets);
+  assert.deepEqual(run({ receipts: [], allocations }).source_budgets, full.source_budgets);
+  assert.equal(partial.totals.allocated_cents + partial.totals.unallocated_billed_cents + partial.source_budgets[0].remaining_cents, 72500);
+});
+
+fixture('fully assigned missing-receipt portion is reserved, never applied or redistributed', run => {
+  const r = run({ receipts: [receipt('a', [sold('a1', 40000)])], allocations: [
+    splitAllocation('a', 40000, 30000), splitAllocation('unloaded', 40000, 42500),
+  ] });
+  assert.equal(r.totals.allocated_cents, 30000);
+  assert.equal(r.orders[0].allocated_cents, 30000);
+  assert.equal(r.totals.unallocated_billed_cents, 42500);
+  assert.equal(r.source_budgets[0].assigned_cents, 72500);
+  assert.equal(r.source_budgets[0].remaining_cents, 0);
+  assert(hasFlag(r, 'receipt_not_found'));
+});
+
+fixture('one-cent source overrun blocks all splits, including when the excess receipt is unloaded', run => {
+  const allocations = [splitAllocation('a', 40000, 30000), splitAllocation('b', 40000, 42501)];
+  for (const receipts of [[receipt('a', [sold('a1', 40000)])],
+    [receipt('a', [sold('a1', 40000)]), receipt('b', [stock('b1', 40000)])]]) {
+    const r = run({ receipts, allocations });
+    assert.equal(r.totals.allocated_cents, 0);
+    assert.equal(r.source_budgets[0].assigned_cents, 72501);
+    assert.equal(r.source_budgets[0].capacity_valid, false);
+    assert(hasFlag(r, 'overallocated_bill_line'));
+    assert(r.allocations.every(row => row.flags.includes('overallocated_bill_line')));
+  }
+});
+
+fixture('source-line hash, bill hash and total mismatches fail the entire shared line', run => {
+  const a = splitAllocation('a', 40000, 30000);
+  const variants = [splitAllocation('b', 40000, 42500, { source_hash: 'stale-line-revision' }),
+    splitAllocation('b', 40000, 42500, { source_total_cents: 80000 }),
+    splitAllocation('b', 40000, 42500, {}, { bill_hash: 'other-bill-revision' }),
+    splitAllocation('b', 40000, 42500, {}, { bill_hash: null })];
+  for (const b of variants) {
+    const r = run({ receipts: [receipt('a', [sold('a1', 40000)])], allocations: [a, b] });
+    assert.equal(r.totals.allocated_cents, 0);
+    assert.equal(r.source_budgets[0].remaining_cents, null);
+    assert(hasFlag(r, 'conflicting_split_source'));
+  }
+});
+
+fixture('shared-line identity cannot be partitioned by component, currency, source namespace or version', run => {
+  const a = splitAllocation('a', 40000, 30000);
+  for (const b of [splitAllocation('b', 40000, 42500, {}, { component: 'outbound_trucking' }),
+    splitAllocation('b', 40000, 42500, {}, { currency: 'CAD' }),
+    splitAllocation('b', 40000, 42500, {}, { source: 'nt-other' }),
+    splitAllocation('b', 40000, 42500, { version: 2 })]) {
+    const r = run({ receipts: [receipt('a', [sold('a1', 40000)])], allocations: [a, b] });
+    assert.equal(r.totals.allocated_cents, 0);
+    assert.equal(r.source_budgets.length, 1);
+    assert.equal(r.source_budgets[0].capacity_valid, false);
+    assert(hasFlag(r, 'conflicting_split_source'));
+  }
+});
+
+fixture('exact same-ID split reimports reserve and apply once without weakening legacy import deduplication', run => {
+  const receipts = [receipt('a', [sold('a1', 40000)]), receipt('b', [stock('b1', 40000)])];
+  const allocations = [splitAllocation('a', 40000, 30000), splitAllocation('b', 40000, 42500)];
+  const baseline = run({ receipts, allocations });
+  const repeated = run({ receipts: [...receipts, structuredClone(receipts[0])],
+    allocations: [...allocations, ...structuredClone(allocations), structuredClone(allocations[0])] });
+  assert.equal(repeated.allocations.length, 2);
+  assert.equal(repeated.totals.allocated_cents, 72500);
+  assert.deepEqual(repeated.source_budgets, baseline.source_budgets);
+  assert(hasFlag(repeated, 'duplicate_mapping_import'));
+  assert.deepEqual(repeated, run({ receipts: [...receipts, structuredClone(receipts[0])].reverse(),
+    allocations: [...allocations, ...structuredClone(allocations), structuredClone(allocations[0])].reverse() }));
+});
+
+fixture('different mapping IDs cannot alias a split identity, even with identical evidence', run => {
+  const a = splitAllocation('a', 40000, 10000);
+  for (const b of [{ ...a, id: 'alias' }, splitAllocation('b', 40000, 20000, { split_id: a.bill_line_split.split_id })]) {
+    const r = run({ receipts: [receipt('a', [sold('a1', 40000)]), receipt('b', [stock('b1', 40000)])], allocations: [a, b] });
+    assert.equal(r.totals.allocated_cents, 0);
+    assert(hasFlag(r, 'duplicate_bill_line_split'));
+    assert.equal(r.source_budgets[0].assigned_cents, a.amount_cents + b.amount_cents);
+    assert.equal(r.allocations.length, 2);
+  }
+});
+
+fixture('different split identities cannot double-claim the same receipt and source line', run => {
+  const r = run({ receipts: [receipt('a', [sold('a1', 40000)])], allocations: [
+    splitAllocation('a', 20000, 10000, {}, { coverage_kind: 'partial_weight' }),
+    splitAllocation('a', 20000, 10000, { split_id: 'second-split' }, { id: 'second', coverage_kind: 'partial_weight' }),
+  ] });
+  assert.equal(r.totals.allocated_cents, 0);
+  assert(hasFlag(r, 'duplicate_split_receipt'));
+});
+
+fixture('conflicting same-ID split versions block every participant and are deterministic', run => {
+  const a = splitAllocation('a', 40000, 10000);
+  const allocations = [a, { ...a, amount_cents: 10001 }, splitAllocation('b', 40000, 10000)];
+  const receipts = [receipt('a', [sold('a1', 40000)]), receipt('b', [stock('b1', 40000)])];
+  const r = run({ receipts, allocations });
+  assert.equal(r.totals.allocated_cents, 0);
+  assert(hasFlag(r, 'conflicting_allocation_identity'));
+  assert(r.allocations.every(row => row.flags.includes('conflicting_allocation_identity')));
+  assert.deepEqual(r, run({ receipts: [...receipts].reverse(), allocations: [...allocations].reverse() }));
+});
+
+fixture('legacy reused lines stay rejected and cannot be opted in by another participant', run => {
+  const a = allocation('a', 40000, 30000, { bill_id: 'bill-multi-load-725', bill_line_id: 'line-inbound' });
+  for (const b of [allocation('b', 40000, 42500, { bill_id: a.bill_id, bill_line_id: a.bill_line_id }),
+    splitAllocation('b', 40000, 42500)]) {
+    const r = run({ receipts: [receipt('a', [sold('a1', 40000)]), receipt('b', [stock('b1', 40000)])], allocations: [a, b] });
+    assert.equal(r.totals.allocated_cents, 0);
+    assert(hasFlag(r, 'reused_bill_line'));
+    if (b.bill_line_split) assert(hasFlag(r, 'mixed_bill_line_split'));
+    else assert.deepEqual(r.source_budgets, []);
+  }
+});
+
+fixture('explicit splits do not allow whole bills or overlap with whole-bill mappings', run => {
+  const a = splitAllocation('a', 40000, 30000);
+  const receipts = [receipt('a', [sold('a1', 40000)]), receipt('b', [stock('b1', 40000)])];
+  const overlap = run({ receipts, allocations: [a,
+    allocation('b', 40000, 42500, { bill_id: a.bill_id, bill_line_id: null })] });
+  assert.equal(overlap.totals.allocated_cents, 0);
+  assert(hasFlag(overlap, 'overlapping_bill_scope'));
+  assert.equal(overlap.source_budgets[0].capacity_valid, false);
+  const whole = run({ receipts, allocations: [{ ...a, bill_line_id: null }] });
+  assert.equal(whole.totals.allocated_cents, 0);
+  assert(hasFlag(whole, 'split_requires_bill_line'));
+});
+
+fixture('invalid source totals or assigned cents fail closed with no fabricated remaining capacity', run => {
+  for (const value of [null, undefined, -1, 0.5, '72500', NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+    for (const field of ['source_total_cents', 'amount_cents']) {
+      const a = field === 'source_total_cents' ? splitAllocation('a', 40000, 30000, { [field]: value })
+        : splitAllocation('a', 40000, 30000, {}, { amount_cents: value });
+      const r = run({ receipts: [receipt('a', [sold('a1', 40000)])], allocations: [a, splitAllocation('b', 40000, 10000)] });
+      assert.equal(r.totals.allocated_cents, 0);
+      assert.equal(r.source_budgets[0].capacity_valid, false);
+      assert(hasFlag(r, field === 'source_total_cents' ? 'invalid_split_source_total' : 'invalid_amount_cents'));
+    }
+  }
+});
+
+fixture('malformed or incomplete split contracts never silently downgrade to legacy allocations', run => {
+  for (const bill_line_split of [null, false, '', [], {},
+    ...[{ version: '1' }, { version: 2 }, { split_id: '' }, { split_id: 1 },
+      { source_hash: null }, { source_hash: ' ' }, { source_hash: 1 }]
+      .map(extra => ({ ...splitAllocation('a', 40000, 30000).bill_line_split, ...extra }))]) {
+    const r = run({ receipts: [receipt('a', [sold('a1', 40000)])],
+      allocations: [splitAllocation('a', 40000, 30000, {}, { bill_line_split })] });
+    assert.equal(r.totals.allocated_cents, 0);
+    assert.equal(r.source_budgets.length, 1);
+    assert.equal(r.source_budgets[0].capacity_valid, false);
+    assert.equal(r.totals.remaining_estimate_cents, 80000);
+  }
+});
+
+fixture('zero-dollar explicit splits remain evidence and cannot spend a zero-dollar source', run => {
+  const receipts = [receipt('a', [sold('a1', 40000)]), receipt('b', [stock('b1', 40000)])];
+  const allocations = [splitAllocation('a', 40000, 0, { source_total_cents: 0 }),
+    splitAllocation('b', 40000, 0, { source_total_cents: 0 })];
+  const zero = run({ receipts, allocations });
+  assert(zero.allocations.every(row => row.applied));
+  assert.equal(zero.totals.remaining_estimate_cents, 0);
+  assert.equal(zero.source_budgets[0].remaining_cents, 0);
+  const over = run({ receipts, allocations: [allocations[0], { ...allocations[1], amount_cents: 1 }] });
+  assert.equal(over.totals.allocated_cents, 0);
+  assert(hasFlag(over, 'overallocated_bill_line'));
+});
+
+fixture('unapproved, disputed and invalid-coverage portions reserve capacity without becoming actuals', run => {
+  const receipts = [receipt('a', [sold('a1', 40000)]), receipt('b', [stock('b1', 40000)])];
+  for (const extra of [{ approved: false }, { bill_status: 'disputed' }, { bill_status: 'void' },
+    { coverage_kind: 'unknown' }, { covered_weight_lb: null }]) {
+    const r = run({ receipts, allocations: [splitAllocation('a', 40000, 30000), splitAllocation('b', 40000, 42500, {}, extra)] });
+    assert.equal(r.source_budgets[0].capacity_valid, true);
+    assert.equal(r.source_budgets[0].assigned_cents, 72500);
+    assert.equal(r.source_budgets[0].remaining_cents, 0);
+    assert.equal(r.totals.allocated_cents, 30000);
+    assert.equal(r.totals.remaining_estimate_cents, 80000);
+    const over = run({ receipts, allocations: [splitAllocation('a', 40000, 30001), splitAllocation('b', 40000, 42500, {}, extra)] });
+    assert.equal(over.totals.allocated_cents, 0);
+    assert(hasFlag(over, 'overallocated_bill_line'));
+  }
+});
+
+fixture('split coverage and unready receipt checks stay local without transferring reserved cents', run => {
+  for (const change of [{ covered_weight_lb: 20000 }, { covered_weight_lb: 40001 },
+    { receipt: { read_complete: false } }, { receipt: { state: 'removed' } }, { receipt: { is_draf: 1 } },
+    { receipt: { logs: [stock('b1', null)] } }]) {
+    const { receipt: extraReceipt = {}, ...extraAllocation } = change;
+    const r = run({ receipts: [receipt('a', [sold('a1', 40000)]), receipt('b', [stock('b1', 40000)], extraReceipt)],
+      allocations: [splitAllocation('a', 40000, 30000), splitAllocation('b', 40000, 42500, {}, extraAllocation)] });
+    assert.equal(r.totals.allocated_cents, 30000);
+    assert.equal(r.totals.unallocated_billed_cents, 42500);
+    assert.equal(r.source_budgets[0].assigned_cents, 72500);
+    assert.equal(r.source_budgets[0].remaining_cents, 0);
+    assert.equal(r.allocations.find(row => row.receipt_id === 'b').applied, false);
+  }
+});
+
+fixture('split partial service still leaves estimates only on uncovered receipt pounds', run => {
+  const r = run({ receipts: [receipt('a', [sold('a1', 10000), stock('a2', 30000)]), receipt('b', [sold('b1', 40000)])],
+    allocations: [splitAllocation('a', 20000, 30000, {}, { coverage_kind: 'partial_weight' }), splitAllocation('b', 40000, 42500)] });
+  assert.equal(r.totals.allocated_cents, 72500);
+  assert.equal(r.totals.covered_weight_lb, 60000);
+  assert.equal(r.totals.remaining_estimate_cents, 40000);
+  assert.equal(r.totals.inbound_allowance_cents, 112500);
+  assert.equal(r.source_budgets[0].remaining_cents, 0);
+});
+
+fixture('Canada and 1003 split portions retain their budget cents but never gain allowance', run => {
+  const r = run({ receipts: [receipt('a', [sold('a1', 40000, 'ca')], { warehouse: 'Canada' }),
+    receipt('b', [sold('b1', 40000, 'exception', { out_release_number: '10030055' })]),
+    receipt('c', [sold('c1', 40000, 'normal')])], allocations: [
+    splitAllocation('a', 40000, 30000), splitAllocation('b', 40000, 25000), splitAllocation('c', 40000, 17500),
+  ] });
+  assert.equal(r.totals.allocated_cents, 72500);
+  assert.equal(r.totals.exempt_allocated_cents, 55000);
+  assert.equal(r.totals.inbound_allowance_cents, 17500);
+  assert.equal(r.source_budgets[0].assigned_cents, 72500);
+  assert.equal(r.source_budgets[0].remaining_cents, 0);
+});
+
+fixture('safe-integer source budgets use exact sums and fail closed on aggregate overflow', run => {
+  const total = Number.MAX_SAFE_INTEGER;
+  const receipts = [receipt('a', [sold('a1', 1), stock('a2', 2)]), receipt('b', [stock('b1', 3)])];
+  const allocations = [splitAllocation('a', 3, total - 1, { source_total_cents: total }),
+    splitAllocation('b', 3, 1, { source_total_cents: total })];
+  const exact = run({ receipts, allocations });
+  assert.equal(exact.totals.allocated_cents, total);
+  assert.equal(exact.source_budgets[0].assigned_cents, total);
+  assert.equal(exact.source_budgets[0].remaining_cents, 0);
+  const over = run({ receipts, allocations: [allocations[0], { ...allocations[1], amount_cents: 2 }] });
+  assert.equal(over.totals.allocated_cents, 0);
+  assert.equal(over.source_budgets[0].assigned_cents, null);
+  assert(hasFlag(over, 'source_budget_amount_overflow'));
+  assert(hasFlag(over, 'overallocated_bill_line'));
+});
+
+fixture('multiple explicit source lines have independent stable budgets without vendor or release inference', run => {
+  const r = run({ receipts: [receipt('a', [sold('a1', 40000)]), receipt('b', [sold('b1', 40000)]),
+    receipt('unmapped', [sold('c1', 40000)], { vendor_id: 'same-vendor' })], allocations: [
+    splitAllocation('a', 40000, 30000, { split_id: 'part:1' }),
+    splitAllocation('b', 40000, 20000, { split_id: 'part:1', source_hash: 'other-line' }, { bill_line_id: 'other-line' }),
+  ] });
+  assert.equal(r.source_budgets.length, 2);
+  assert.equal(r.totals.allocated_cents, 50000);
+  assert.equal(r.receipts.find(row => row.receipt_id === 'unmapped').allocated_cents, 0);
+  assert.equal(r.totals.remaining_estimate_cents, 80000);
+  assert.deepEqual(r.source_budgets.map(row => row.remaining_cents), [42500, 52500]);
+});
+
+fixture('split outputs are permutation-stable, JSON-safe and do not mutate frozen inputs', run => {
+  const input = { receipts: [receipt('b', [stock('b2', 2), sold('b1', 1)]), receipt('a', [sold('a1', 1), stock('a2', 2)])],
+    allocations: [splitAllocation('b', 3, 36249), splitAllocation('a', 3, 36251)] };
+  const original = structuredClone(input);
+  const freeze = value => { if (value && typeof value === 'object') { Object.values(value).forEach(freeze); Object.freeze(value); } };
+  freeze(input);
+  const baseline = run(input);
+  assert.equal(baseline.totals.allocated_cents, 72500);
+  for (let i = 0; i < 8; i++) {
+    const shuffled = structuredClone(original);
+    if (i & 1) shuffled.receipts.reverse();
+    if (i & 2) shuffled.allocations.reverse();
+    if (i & 4) shuffled.receipts.forEach(row => row.logs.reverse());
+    assert.deepEqual(run(shuffled), baseline);
+  }
+  assert.deepEqual(input, original);
+  assert.deepEqual(JSON.parse(JSON.stringify(baseline)), baseline);
 });

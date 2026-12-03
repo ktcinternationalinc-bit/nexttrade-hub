@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Download, FileText, RefreshCw, Pencil, X } from 'lucide-react';
+import { AlertTriangle, Download, FileText, ListTree, RefreshCw, Pencil, X } from 'lucide-react';
 import InvoicePeek from './InvoicePeek';
 import BillPeek from './BillPeek';
 import { hubFetch } from '../lib/hub-fetch';
@@ -13,6 +13,7 @@ import ProfitabilityExpenseSelection, { reviewSourceAmounts, reviewTreatment } f
 import ProfitabilityOrderCosts, { UnreviewedBillCosts } from './ProfitabilityOrderCosts';
 import ProfitabilityNexttradeCosts from './ProfitabilityNexttradeCosts';
 import ProfitabilitySalesSelection from './ProfitabilitySalesSelection';
+import InboundCostMappingsPanel from './InboundCostMappingsPanel';
 import { ORDER_METRICS } from '../lib/profitability-order-costs';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
@@ -352,6 +353,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const [peek, setPeek] = useState(null);
   const [sourceChangedSinceLoad, setSourceChanged] = useState(false);
   const [selection, setSelection] = useState(null);
+  const [inboundMappingsOpen, setInboundMappingsOpen] = useState(false);
   const [expenseFocus, setExpenseFocus] = useState(null);
   const [salesFocus, setSalesFocus] = useState(null);
   const [salesVisited, setSalesVisited] = useState(false);
@@ -368,6 +370,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const detailRef = useRef(null);
   const salesDisclosure = useRef(null);
   const dialog = useRef(null);
+  const inboundTrigger = useRef(null);
   const generation = useRef(0);
   const sourceRevision = useRef(0);
   const categorySourceRevision = useRef(0);
@@ -390,6 +393,8 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const superUser = isSuperAdmin || userProfile?.role === 'super_admin';
   const canInvoice = superUser || modulePerms['accounting.view_invoicing'] === true;
   const canBill = superUser || modulePerms['bills.view'] === true || modulePerms['bills.manage'] === true;
+  const canMapInbound = canBill && (superUser || ['pnl.view', 'pnl.view_margin', 'pnl.view_revenue', 'accounting.view_totals', 'bills.weight_check.view']
+    .every(key => modulePerms[key] === true));
   const editPermissions = { bank: superUser || modulePerms['bank.classify'] === true,
     bill: superUser || modulePerms['bills.manage'] === true, nexttrade: superUser || modulePerms['company.nextrade.manage'] === true };
   const linkedExpenses = useMemo(() => {
@@ -498,7 +503,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     });
   }
 
-  useEffect(() => { setResults({}); }, [accessKey]);
+  useEffect(() => { setResults({}); setInboundMappingsOpen(false); }, [accessKey]);
   useEffect(() => { setPeek(null); }, [requestKey, isActive]);
   useEffect(() => {
     setSelection(null); setExpenseFocus(null); setSalesFocus(null); setSalesVisited(false);
@@ -609,10 +614,14 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     <header className={styles.header}>
       <div><h2>Profitability &amp; Cash Flow</h2><div className={styles.meta}>KTC <span>Internal management report</span></div></div>
       <div className={styles.actions}>
+        {canMapInbound && <button ref={inboundTrigger} type="button" className={styles.refreshButton} title="Review inbound cost mappings" aria-expanded={inboundMappingsOpen} onClick={() => setInboundMappingsOpen(true)}><ListTree size={17} />Inbound cost mappings</button>}
         <button type="button" className={styles.refreshButton} title="Refresh report" aria-label="Refresh report" disabled={!validDates || !userId || result?.busy || selectionBusy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} className={result?.busy ? styles.spin : ''} />{result?.busy ? 'Refreshing...' : 'Refresh report'}</button>
         <button type="button" className={styles.iconButton} title="Export CSV" aria-label="Export CSV" disabled={!report} onClick={exportCsv}><Download size={17} /></button>
       </div>
     </header>
+    {inboundMappingsOpen && canMapInbound && <InboundCostMappingsPanel userProfile={userProfile} from={dates.date_from} to={dates.date_to} active={isActive}
+      onOpenBill={onOpenBill} onChanged={() => notifyKtcExpensesChanged(dates.date_from)}
+      onClose={() => { setInboundMappingsOpen(false); inboundTrigger.current?.focus(); }} />}
     <div className={styles.tabs} role="tablist" aria-label="Report view">{VIEWS.map(([key, label], index) => <button type="button" role="tab" key={key} id={`${id}-${key}`} aria-selected={view === key} aria-controls={`${id}-panel`} tabIndex={view === key ? 0 : -1} onClick={() => setView(key)} onKeyDown={event => tabKey(event, index)}>{label}</button>)}</div>
     <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${view}`}>
       <p className={styles.meta}>{view === 'profitability'
@@ -650,6 +659,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           <span>Source calculation: {dateLabel(report.generated_at || report.generatedAt)}</span>
         </div>
         {(report.scope?.history_limited || report.scope?.private_accounts_filtered) && <p className={styles.notice}>{report.scope.history_limited && 'History is limited to the authorized period. '}{report.scope.private_accounts_filtered && 'Private accounts are excluded from this authorized scope.'}</p>}
+        {report.inbound_history?.limited === true && <p className={styles.notice} role="note" aria-label="Limited-history receipt costing"><strong>Limited-history receipt costing. </strong>Receipt costs use only bill evidence within your authorized history window{report.inbound_history.floor ? ` (from ${report.inbound_history.floor})` : ''}. Estimates remain where eligible in-window evidence is unavailable. Figures may differ from a full-history report.</p>}
         {view === 'cash' && <p className={styles.notice}>Bank movement is separate from filtered management movement. Opening and closing cash are not reconciled unless supported by the source coverage.</p>}
         {view === 'profitability' && section?.totals?.unvalidated_expense_count > 0 && <p className={styles.notice}>Includes unvalidated bills: {formatCents(section.totals.unvalidated_expense_cents, currency)} across {section.totals.unvalidated_expense_count} bills. These expenses are included provisionally, not confirmed. <button type="button" className={styles.sourceButton} onClick={() => openMetric('operating_expenses_cents')}>Review included expenses</button></p>}
         {view === 'profitability' && list(section.rows).some(row => row.included && row.sourceType === 'nexttrade_product_cost' && row.cents == null) && <p className={styles.notice}>Nextrade sales are included, but product-cost evidence is incomplete. Combined order profit is not yet available. <button type="button" className={styles.sourceButton} onClick={() => openMetric('nexttrade_product_cost_cents')}>Review missing Nextrade costs</button></p>}

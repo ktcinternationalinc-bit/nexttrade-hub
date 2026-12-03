@@ -128,6 +128,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   if (marginHidden) warn('margin_restricted', 'Margin fields are withheld. They are not reconstructed from other values.');
   if (revenueHidden) warn('revenue_restricted', 'Sales fields are withheld.');
   if (profitability.window_floor) warn('history_window', 'The source report is limited by the authorized history window.');
+  if (profitability.inbound_history?.limited) warn('inbound_history_limited', profitability.inbound_history.label);
   if (settings.currency !== 'USD') warn('profitability_currency_scope', 'The existing profitability source covers USD sales only; other-currency sales coverage is unavailable.');
   warn('coverage_unverified', 'Loaded records do not prove complete historical account, invoice, bill or import coverage.');
   warn('opening_closing_unavailable', 'Reconciled opening and closing bank balances are not supplied.');
@@ -303,18 +304,27 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
           || list(cell.cost_evidence?.[category]?.bills).some(bill => disputedBills.has(bill.bill_id)));
         if (disputed) amount = null;
         const pendingBill = review?.status === 'unreviewed' && !disputed;
-        const estimate = coverage ? coverage.estimate > 0 : amount !== null && amount !== 0 && (category === 'inbound_allowance' || category === 'shipping_combined_share'
+        const receipt = category === 'inbound_allowance' && cell.inbound_receipt_cost?.applied === true ? cell.inbound_receipt_cost : null;
+        const receiptPartsValid = !receipt || [receipt.amount_cents, receipt.confirmed_cents, receipt.unreviewed_cents, receipt.estimated_cents]
+          .every(value => Number.isSafeInteger(value) && value >= 0)
+          && receipt.amount_cents === amount && receipt.confirmed_cents + receipt.unreviewed_cents + receipt.estimated_cents === amount
+          && list(receipt.allocations).every(part => part.id && part.bill_id && Number.isSafeInteger(part.actual_cents) && part.actual_cents >= 0)
+          && new Set(list(receipt.allocations).map(part => part.id)).size === list(receipt.allocations).length
+          && sum(list(receipt.allocations), 'actual_cents') === receipt.confirmed_cents + receipt.unreviewed_cents;
+        if (!receiptPartsValid) { amount = null; warn('inbound_cost_parts_conflict', 'Receipt cost details do not reconcile. No complete order cost was produced.', cell.invoice_id, date); }
+        const receiptParts = receipt && receiptPartsValid && !disputed ? receipt : null;
+        const estimate = receiptParts ? receiptParts.estimated_cents > 0 : coverage ? coverage.estimate > 0 : amount !== null && amount !== 0 && (category === 'inbound_allowance' || category === 'shipping_combined_share'
           || /manual|estimate|assumed/.test(kind || '') || ['base_cost', 'commission'].includes(category) && kind !== 'release'
           || category === 'bonded' && /standard|allowance/i.test(cell.bonded_from || ''));
         const r = row({ ...base, id: identity + ':' + category, category, cents: amount, signed_cents: amount === null ? null : -amount,
           status: disputed ? 'disputed_bill' : amount === null ? 'missing' : pendingBill ? 'unreviewed_bill' : estimate ? 'estimate' : coverage ? 'confirmed_allocation' : review?.status === 'validated' ? 'validated_bill' : reviewedCostsOnly ? 'reported' : 'unverified_cost' },
         { ...detail, profit_component: costFields.includes(category) || cell.cnf_shipping_included ? 'goods' : 'transport',
           included_shipping_cost: !costFields.includes(category) && cell.cnf_shipping_included === true,
-          estimated_cents: coverage ? coverage.estimate : estimate ? amount : 0,
-          unreviewed_bill_cents: pendingBill ? amount : 0, bill_review_status: disputed ? 'disputed' : review?.status || null, bill_ids: review?.bill_ids || [],
+          estimated_cents: receiptParts ? receiptParts.estimated_cents : coverage ? coverage.estimate : estimate ? amount : 0,
+          unreviewed_bill_cents: receiptParts ? receiptParts.unreviewed_cents : pendingBill ? amount : 0, bill_review_status: disputed ? 'disputed' : review?.status || null, bill_ids: review?.bill_ids || [],
           estimate_before_bill_cents: minor(review?.estimate_before_bill),
           bill_variance_cents: amount === null || minor(review?.estimate_before_bill) === null ? null : amount - minor(review.estimate_before_bill),
-          confirmed_cents: pendingBill || disputed ? null : coverage ? coverage.actual : review?.status === 'validated' && !estimate ? amount : null, variance_cents: coverage ? coverage.variance : null,
+          confirmed_cents: receiptParts ? receiptParts.confirmed_cents : pendingBill || disputed ? null : coverage ? coverage.actual : review?.status === 'validated' && !estimate ? amount : null, variance_cents: coverage ? coverage.variance : null,
           covered_quantity: coverage?.covered_quantity ?? null, estimated_quantity: coverage?.estimated_quantity ?? null, cost_unit: coverage?.unit || null,
           costing_basis: category === 'base_cost' || category === 'commission' ? kind || 'source_cost' : kind || category });
         r.cost_evidence = coverage ? { ...cell.cost_evidence?.[category], method: 'confirmed_coverage', allocated_cents: amount,
@@ -1092,6 +1102,14 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     stock.sources.push(source);
   }
   supplierStockSources.forEach(reserveStock);
+  list(profitability.inbound_stock_sources).forEach(source => {
+    const overlapsProduct = [...supplierStockSources.values()].some(item => item.bill_id === source.bill_id
+      && item.bill_line_id === source.bill_line_id);
+    const valid = source.component === 'inbound_trucking' && source.status === 'receipt_inventory_snapshot'
+      && source.source && source.receipt_id && source.bill_line_id && list(source.scan_ids).length > 0
+      && new Set(source.scan_ids).size === source.scan_ids.length && !overlapsProduct;
+    reserveStock({ ...source, remaining_cents: valid ? source.remaining_cents : null });
+  });
   ntConsumed.forEach((consumed, billId) => {
     const lines = new Map();
     consumed.references.forEach(ref => {
@@ -1129,6 +1147,36 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     if (total === null || total < 0 || coverage?.conflict || stock.cents + (coverage?.cents || 0) > total) stock.conflict = true;
     if (stock.conflict) warn('rtm_inventory_coverage_conflict', 'Supplier stock funding cannot be established from conflicting or incomplete source amounts; no stock deduction is inferred.', id);
   });
+  // A complete receipt allocation explains the bill even before it is paid.
+  // Keep its source amount visible, but do not report its proven stock share as
+  // either overhead or an unexplained remainder of the sold-order allocation.
+  const receiptBills = new Set((marginHidden ? [] : cells).flatMap(cell =>
+    cell.inbound_receipt_cost?.applied === true
+      ? list(cell.cost_evidence?.inbound_allowance?.allocations).map(part => part.bill_id) : []));
+  const explainedReceiptBills = new Set();
+  [...pRows, ...historicalExpenses].forEach(r => {
+    if (r.sourceType !== 'vendor_bill' || !receiptBills.has(r.bill_id)
+      || !r.reason?.startsWith('Included in order cost allocations;') || r.included) return;
+    const coverage = rtmCoverage.get(r.bill_id), stock = rtmStock.get(r.bill_id);
+    const bill = rawBillById.get(r.bill_id), total = minor(bill?.total_amount);
+    if (!(total > 0) || currencyOf(bill, 'UNKNOWN') !== settings.currency || bill.record_status !== 'active'
+      || bill.disputed || disputedBills.has(r.bill_id) || coverage?.conflict || stock?.conflict
+      || !coverage?.allocations.length || coverage.allocations.some(part => part.component !== 'inbound_allowance')
+      || stock?.sources.some(part => part.status !== 'receipt_inventory_snapshot')
+      || coverage.cents + (stock?.cents || 0) !== total) return;
+    r.status = 'allocated_order_and_stock';
+    r.reason = 'Fully allocated to order costs and remaining inventory; $0 added to operating expenses here.';
+    r.source_reason = r.reason;
+    r.source_treatment_reason = r.reason;
+    r.order_cost_accounted_cents = coverage.cents;
+    r.inventory_accounted_cents = stock?.cents || 0;
+    r.inventory_cost_sources = clone(stock?.sources || []);
+    explainedReceiptBills.add(r.bill_id);
+  });
+  for (let i = warnings.length - 1; i >= 0; i--) {
+    if (explainedReceiptBills.has(warnings[i].sourceId)
+      && ['shipment_overlap_unresolved', 'expense_unresolved'].includes(warnings[i].code)) warnings.splice(i, 1);
+  }
   const reversedFunding = link => link.voided || link.reversed || link.is_open === false
     || /^(void|voided|reversed|cancelled|canceled)$/.test(link.status || '');
   const fundingIds = new Map(), fundingConflicts = new Set(), billFundingTotals = new Map();
@@ -1631,6 +1679,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       groups: groups(categoryRows), cardRows, wireGroups, splitGroups, expenseSelectionRows: cashExpenseRows,
       incomeSelectionRows: cashIncomeRows }, monthly, warnings,
     coverage: { source: clone(input.coverage), complete: false, gaps: [...new Set(warnings.map(w => w.code))], periods: sourcePeriods } };
+  if (profitability.inbound_history) report.inbound_history = clone(profitability.inbound_history);
   report.revision = revisionOf(report);
   report.generatedAt = input.generatedAt || null;
   return report;

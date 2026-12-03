@@ -6,6 +6,8 @@ import { costEvidence } from './profitability-order-costs';
 import { attachRtmServiceCoverage } from './profitability-rtm-coverage';
 import { billLineUnit, nameKey, unitKey } from './profitability';
 import { normalizeProductKey, pickCost } from './product-cost';
+import { combinePartial, exactLineCost, indexMatches, ktcCostSourceKeys } from './nextrade-exact-cost';
+import { loadInboundReportContext } from './profitability-inbound-report-server';
 
 const nexttradeContexts = new WeakMap();
 const amount = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -34,6 +36,12 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
     if (!aliases.has(n.name_key)) aliases.set(n.name_key, new Set());
     aliases.get(n.name_key).add(activeGroups.get(n.group_id));
   });
+  // NT exact match (Claude) — exact matches to supplier bill lines; see nextrade-exact-cost.js.
+  const exactIndex = options.exactMatches ? indexMatches(options.exactMatches) : null;
+  const exactBills = new Map(list(input.bills).map(bill => [bill.id, bill]));
+  const exactBillLines = new Map(list(input.billLines).map(line => [line.id, line]));
+  // Supplier lines any KTC order already uses (same release OR purchase average): the existing shared-source rule, never bypassed (Codex 3 Dec 07:00).
+  const ktcSources = ktcCostSourceKeys(options.ktcCells);
   const seen = new Set();
   for (const invoice of list(invoices)) {
     if (!invoice.id || seen.has(invoice.id)) throw new Error('Duplicate or missing NextTrade invoice identity in cost input');
@@ -84,6 +92,23 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
           note: record.scope_note, estimate: false, allocated_cents: 0, bills: [], allocations: [] };
         return;
       }
+      // NT exact match (Claude) — a line matched by hand to supplier bill lines is costed from those lines only:
+      // it wins over the product mapping, typed costs and purchase averages. A PARTLY matched line keeps going through the
+      // normal rules so its unmatched rest can use its own reliable estimate (combined after the claims loop below).
+      if (exactIndex && quantity > 0 && unit && line.position !== undefined && line.position !== null) {
+        const exact = exactLineCost({ invoice, line, index: exactIndex, bills: exactBills, billLines: exactBillLines, reviews: options.billReviews, ktcSources,
+          sale: { unit, quantity, currency: invoice.currency, release: release || String(invoice.invoice_number || '').trim(), invoice_date: invoice.invoice_date } });
+        if (exact?.partial) record._exactPartial = exact;
+        else if (exact) {
+          record._exact = true;
+          record.cost_cents = exact.cost_cents;
+          record.reason = exact.reason;
+          record.allocations = exact.allocations;
+          record.exact_matched_quantity = exact.matched_qty;
+          record.cost_evidence = exact.evidence ? { ...exact.evidence, setup_source: 'nextrade_exact_match', setup_target: 'profitability', effective_date: null } : null;
+          return;
+        }
+      }
       record.reason = quantity === null ? 'Product quantity missing from imported invoice line'
         : quantity <= 0 || amount(line.amount) < 0 ? 'Product quantity must be positive; returns require review'
         : invoice.currency !== 'USD' ? 'Product cost setup has no verified rate in this currency'
@@ -121,7 +146,7 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
   assembled.cells.forEach(c => { if (!byIdentity.has(c.invoice_id)) byIdentity.set(c.invoice_id, []); byIdentity.get(c.invoice_id).push(c); });
   const claims = new Map();
   for (const record of records) {
-    if (record.reason || !record.product_cost_applicable) continue;
+    if (record._exact || record.reason || !record.product_cost_applicable) continue;
     const cells = byIdentity.get(record._identity) || [];
     const lengthOnly = !weightUnit(record.unit);
     if (!lengthOnly && cells.length !== 1) { record.reason = 'Product or release mapping requires review'; continue; }
@@ -190,8 +215,15 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
   }
   // A shared source needs conserved product portions, not a bill-total match.
   // KTC purchase-pool use does not prove which units remain available to NextTrade.
-  for (const entries of claims.values()) {
+  // NT exact match (Claude) — a bill line already matched exactly cannot also feed a release-method portion.
+  const exactSourceKeys = new Set(records.flatMap(r => r._exactPartial ? r._exactPartial.allocations : r._exact && !r.reason ? r.allocations : [])
+    .map(a => a.bill_id + ':' + a.bill_line_id));
+  for (const [sourceKey, entries] of claims.entries()) {
     const { claim } = entries[0];
+    if (exactSourceKeys.has(sourceKey)) {
+      entries.forEach(({ record }) => { record.cost_cents = null; record.reason = 'This supplier bill line is matched exactly to a NexTrade order — match this line on Match costs too.'; });
+      continue;
+    }
     const ktcOverlap = list(options.ktcCells).some(c => list(c.cost_sources).some(s => s.bill_id === claim.bill_id && s.description === claim.description));
     const used = entries.reduce((n, e) => n + e.claim.quantity, 0);
     if (ktcOverlap || used > claim.source_quantity + 0.000001) {
@@ -206,8 +238,20 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
       ordered.forEach(e => { if (remainder-- > 0) e.claim.allocated_cents++; });
     }
   }
+  // NT exact match (Claude) — partly matched lines: exact part + the line's own reliable estimate for the rest, or unknown.
+  records.filter(r => r._exactPartial).forEach(record => {
+    const combined = combinePartial(record._exactPartial, { cost_cents: record.cost_cents, reason: record.reason,
+      method: record.cost_evidence?.method || null, allocations: record.allocations }, record.quantity, record.unit);
+    record.exact_matched_quantity = record._exactPartial.matched_qty;
+    record.exact_known_cost_cents = combined.known_cents;
+    record.cost_cents = combined.cost_cents;
+    record.reason = combined.reason;
+    record.allocations = combined.reason ? [] : combined.allocations;
+    record.cost_evidence = combined.reason ? null : { ...combined.evidence, setup_source: 'nextrade_exact_match', setup_target: 'profitability', effective_date: null };
+    delete record._exactPartial;
+  });
   records.forEach(record => {
-    delete record._identity; delete record._typed;
+    delete record._identity; delete record._typed; delete record._exact;
     if (record.reason) record.allocations = [];
     else if (record.allocations.length) record.cost_cents = record.allocations.reduce((n, a) => n + a.allocated_cents, 0);
     if (record.cost_evidence) {
@@ -225,11 +269,18 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
   return records;
 }
 
-export function attachNexttradeProductCosts(profitability, invoices, { floor, nexttradeMappings } = {}) {
+export function attachNexttradeProductCosts(profitability, invoices, { floor, nexttradeMappings, exactMatches } = {}) {
   const context = nexttradeContexts.get(profitability);
   if (!context) throw new Error('Product-cost setup context is unavailable');
   return { ...profitability, nexttrade_product_costs: buildNexttradeProductCosts(invoices, context.input, context.typedCosts,
-    { floor, nexttradeMappings, ktcCells: context.ktcCells, reportSelections: context.reportSelections, billReviews: context.billReviews }) };
+    { floor, nexttradeMappings, exactMatches, ktcCells: context.ktcCells, reportSelections: context.reportSelections, billReviews: context.billReviews }) };
+}
+
+// The match screen uses the same all-period KTC source ownership as the report.
+export function nexttradeKtcSourceKeys(profitability) {
+  const context = nexttradeContexts.get(profitability);
+  if (!context) throw new Error('Product-cost setup context is unavailable');
+  return ktcCostSourceKeys(context.ktcCells);
 }
 
 // Cost confirmation must not change which customer invoices count as sales.
@@ -249,11 +300,12 @@ export function confirmedCostDb(db) {
   };
 }
 
-export async function loadCashProfitability(db, { from, to, floor, includeNexttradeSales, reportSelections }) {
+export async function loadCashProfitability(db, { from, to, floor, includeNexttradeSales, reportSelections, inboundCostContext = null }) {
   const loaded = await loadProfitabilityInput(db);
   if (loaded.setup_needed) throw new Error('Shipment cost setup is not available. No profitability total was produced.');
   if (loaded.billsNote) throw new Error('Validated shipment bills could not be read. No profitability total was produced.');
   if (loaded.whNote) throw new Error('Warehouse shipment costs could not be verified. No profitability total was produced.');
+  if (!inboundCostContext) inboundCostContext = await loadInboundReportContext(db, { ...loaded.input, floor });
   // Retain all sale quantities for allocation across invoices; the report engine applies
   // the authorized date range before returning rows. A period must not reuse a whole bill.
   // Customer-billed sales use the legacy invoice population, independently of the
@@ -265,19 +317,19 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
   const billReviews = new Map(eligible.map(bill => [bill.id, bill.disputed ? 'disputed' : bill.validation_status]));
   const costBills = loaded.input.bills.filter(bill => billReviews.has(bill.id) && billReviews.get(bill.id) !== 'disputed');
   const report = projectForWindow(assembleProfitability({ ...loaded.input,
-    bills: costBills }), floor);
+    bills: costBills, inboundCostContext }), floor);
   const estimates = assembleProfitability({ ...loaded.input, bills: [], billLines: [] });
   const estimateByCell = new Map(estimates.cells.map(c => [JSON.stringify([c.invoice_id, c.line_id, c.release]), c]));
   const releaseCells = new Map();
   report.cells.forEach(c => { if (!releaseCells.has(c.release)) releaseCells.set(c.release, []); releaseCells.get(c.release).push(c); });
   report.cells.forEach(c => {
-    c.cost_review = {};
-    c.cost_evidence = {};
+    c.cost_review = { ...c.cost_review };
+    c.cost_evidence = { ...c.cost_evidence };
     c.bonded_bills = c.origin === 'HOUSTON' ? costBills.filter(b => b.bill_type === 'bonded_brokerage'
       && b.shipment_direction !== 'operational' && String(b.release_number || '').replace(/[^a-z0-9]/gi, '') === c.release)
       .map(b => ({ bill_id: b.id, bill_number: b.bill_number, vendor: b.vendor_name, bill_date: b.bill_date, amount: Number(b.total_amount) })) : [];
     for (const category of ['base_cost', 'commission', 'inbound_allowance', 'brokerage', 'bonded', 'trucking_cost', 'freight_cost', 'shipping_other', 'shipping_combined_share']) {
-      c.cost_evidence[category] = costEvidence(c, category, billReviews, floor);
+      if (category !== 'inbound_allowance' || !c.inbound_receipt_cost?.applied) c.cost_evidence[category] = costEvidence(c, category, billReviews, floor);
       if (!['base_cost', 'commission', 'inbound_allowance'].includes(category) && c.release) {
         const peers = releaseCells.get(c.release);
         c.cost_evidence[category].allocation_weight_lb = peers.every(p => Number.isFinite(p.pounds)) ? peers.reduce((n, p) => n + p.pounds, 0) : null;

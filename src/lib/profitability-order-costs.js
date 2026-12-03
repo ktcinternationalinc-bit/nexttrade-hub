@@ -107,6 +107,13 @@ export function costStatus(row) {
   const evidence = row.cost_evidence;
   const disputed = row.bill_review_status === 'disputed' || evidence?.bills?.some(b => b.review_status === 'disputed');
   if (!number(row.cents)) return disputed ? 'Missing cost - disputed bill' : 'Missing cost';
+  if (evidence?.allocation_kind === 'receipt_inbound' && !disputed) {
+    const parts = [];
+    if (row.confirmed_cents > 0) parts.push('Validated bill');
+    if (row.unreviewed_bill_cents > 0) parts.push('Unreviewed bill');
+    if (row.estimated_cents > 0) parts.push('Estimated remainder');
+    return parts.join(' + ') || 'Receipt bill allocation';
+  }
   if (evidence?.allocation_kind === 'purchase_average' && evidence.bills?.length) return 'Estimated - purchase average';
   if (disputed) return 'Bill amount - disputed';
   if (row.bill_review_status === 'unreviewed' || evidence?.bills?.some(b => b.review_status !== 'validated')) return 'Bill amount - awaiting validation';

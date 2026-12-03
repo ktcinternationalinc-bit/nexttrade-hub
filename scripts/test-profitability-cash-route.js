@@ -75,7 +75,7 @@ function harness(options = {}) {
     ];
     if (table === 'accounting_invoices') return [];
     if (table === 'nextrade_sales_invoices') return [];
-    if (table === 'nextrade_invoice_evidence' || table === 'nextrade_cost_mappings') return [];
+    if (table === 'nextrade_invoice_evidence' || table === 'nextrade_cost_mappings' || table === 'nextrade_cost_matches') return [];
     if (table === 'product_costs') return [];
     if (table === 'profitability_report_selections') return [];
     if (table === 'company_bill_links') return [];
@@ -101,7 +101,7 @@ function harness(options = {}) {
       maybeSingle() { call.single = true; return q; },
       then(resolve, reject) {
         return Promise.resolve().then(() => {
-          if (state.queryError?.table === table && (state.queryError.start === undefined || call.range?.[0] === state.queryError.start)) return { data: null, error: { message: 'synthetic query failure' } };
+          if (state.queryError?.table === table && (state.queryError.start === undefined || call.range?.[0] === state.queryError.start)) return { data: null, error: { message: state.queryError.message || 'synthetic query failure', code: state.queryError.code } };
           let rows = clone(tableRows(table));
           for (const [op, field, value] of call.ops) {
             if (op === 'eq') rows = rows.filter(r => r[field] === value);
@@ -173,7 +173,12 @@ function harness(options = {}) {
         if (state.realNexttradeCosts && input.invoices?.some(invoice => invoice.id.startsWith('nexttrade-cost:'))) return load(resolved).assembleProfitability(input);
         return { cells: clone(state.assembledCells || []), period: { from: input.date_from, to: input.date_to } };
       } };
-      if (is('src/lib/profitability-window.js')) return { projectForWindow: (report, floor) => { calls.push({ kind: 'project', floor }); return report; } };
+      if (is('src/lib/profitability-window.js')) {
+        const actual = load(resolved);
+        return { ...actual, projectForWindow: (report, floor) => {
+          calls.push({ kind: 'project', floor }); return actual.projectForWindow(report, floor);
+        } };
+      }
       if (is('src/app/api/accounting/bills/route.js')) return { POST: async request => {
         const body = await request.json(); calls.push({ kind: 'period', body, origin: request.headers.get('origin') });
         if (state.onPeriodRead) await state.onPeriodRead();
@@ -189,7 +194,7 @@ function harness(options = {}) {
           paid_comparison: { rows_visible: true }, spending: { party_funds: [] }, ...state.periodOverrides });
       } };
       if (resolved) return load(resolved);
-      if (name === 'node:crypto') return require(name);
+      if (name === 'node:crypto' || name === 'crypto') return require(name);
       throw new Error('Unexpected external dependency: ' + name);
     };
     const code = transform(fs.readFileSync(file, 'utf8'), { transforms: ['imports', 'jsx'], filePath: file }).code;
@@ -251,6 +256,19 @@ test('canonical NextTrade sources load only for an authorized selected option an
   }
   const failure = await harness({ grants, nexttradeError: true }).run({ include_nexttrade: true });
   assert.equal(failure.status, 503); assert.equal(failure.body.report, undefined);
+});
+
+test('optional exact-cost schema absence differs from permission and connection failures', async () => {
+  const grants = [...GRANTS, 'company.nextrade.view'];
+  for (const code of ['PGRST205', '42P01']) {
+    const h = harness({ grants, queryError: { table: 'nextrade_cost_matches', code, message: 'Missing nextrade_cost_matches' } });
+    assert.equal((await h.run({ include_nexttrade_sales: true })).status, 200);
+  }
+  for (const code of ['42501', '57014', undefined]) {
+    const h = harness({ grants, queryError: { table: 'nextrade_cost_matches', code, message: 'Cannot read nextrade_cost_matches' } });
+    const result = await h.run({ include_nexttrade_sales: true });
+    assert.equal(result.status, 503); assert.equal(result.body.report, undefined);
+  }
 });
 
 const fixtureUuid = value => {

@@ -8,6 +8,61 @@
 
 import { COST_FEED_KEYS } from './profitability-work-feed';
 import { SHIPPING_QUOTE_TASK, taskOf } from './work-feed-tasks';
+import { INBOUND_BILL_TASK, INBOUND_BILL_BACKFILL } from './inbound-bill-work-feed';
+
+export const INBOUND_FEED_KEYS = [INBOUND_BILL_TASK, INBOUND_BILL_BACKFILL];
+const array = value => Array.isArray(value) ? value : [];
+const receiptKey = target => target?.source && target?.receipt_id ? target.source + '|' + target.receipt_id : null;
+export function isInboundItem(item) { return item?.target?.kind === 'inbound_cost_mapping' || INBOUND_FEED_KEYS.some(key => item?.key?.startsWith(key + ':')); }
+
+// Missing from a response never means completed. Only explicit same-scope receipt
+// coverage can resolve this queue; old evidence is retained as unverified.
+export function inboundFeedState(response, previous, userId) {
+  const r = response || {}, scope = r.scope;
+  const valid = r.ok === true && r.installed === true && r.read_complete === true && r.scope_invalidated !== true
+    && !(r.status >= 400) && r.stale !== true && r.unavailable !== true
+    && ['nextrade-live', 'nextrade-staging'].includes(r.source) && scope?.user_id === userId && typeof scope.key === 'string' && !!scope.key
+    && ['tasks', 'backfill', 'skipped', 'coverage', 'verified_receipt_keys', 'resolvable_receipt_keys'].every(key => Array.isArray(r[key]));
+  const scopeKey = valid ? r.source + '|' + scope.key : null;
+  const canKeep = r.scope_invalidated !== true && previous?.scope?.user_id === userId && ![401, 403].includes(r.status)
+    && (!scope || scope.user_id === userId && scope.key === previous.scope.key)
+    && (!r.source || r.source === previous.source);
+  if (!valid) return { ...(canKeep ? previous : {}), ok: false, stale: true, scopeInvalidated: r.scope_invalidated === true, resolvable: [],
+    tasks: (canKeep ? array(previous.tasks) : []).map(item => ({ ...item, stale: true })),
+    backfill: (canKeep ? array(previous.backfill) : []).map(item => ({ ...item, stale: true })),
+    notice: r.error || 'Inbound bill coverage could not be verified. No items were marked resolved.' };
+  const skipped = new Set(r.skipped.filter(Boolean).map(item => item.source + '|' + item.receipt_id));
+  function tasks(items, group) {
+    const seen = new Set();
+    return items.filter(item => item?.state === 'bill_not_linked' && item.group === group
+      && item.target?.kind === 'inbound_cost_mapping' && item.target.source === r.source && item.target.receipt_id
+      && item.key === group + ':' + r.source + ':' + item.target.receipt_id
+      && Array.isArray(item.target.candidate_bill_ids) && item.target.candidate_bill_ids.length > 0
+      && item.target.candidate_bill_ids.every(id => typeof id === 'string' && id.length > 0)
+      && !skipped.has(receiptKey(item.target)))
+      .filter(item => { if (seen.has(item.key)) return false; seen.add(item.key); return true; })
+      .map(item => ({ ...item, stale: false }));
+  }
+  const daily = tasks(r.tasks, INBOUND_BILL_TASK), backfill = tasks(r.backfill, INBOUND_BILL_BACKFILL);
+  const open = new Set([...daily, ...backfill].map(item => receiptKey(item.target)));
+  const verified = new Set(r.verified_receipt_keys), covered = new Set(r.coverage
+    .filter(item => item?.can_resolve === true && ['covered', 'needs_review'].includes(item.state)).map(item => item.key));
+  const resolvable = r.resolvable_receipt_keys.filter(key => typeof key === 'string' && key.startsWith(r.source + '|')
+    && verified.has(key) && covered.has(key) && !skipped.has(key) && !open.has(key));
+  if (previous?.scopeKey === scopeKey) {
+    for (const item of [...array(previous.tasks), ...array(previous.backfill)]) {
+      const key = receiptKey(item.target);
+      if (!open.has(key) && !resolvable.includes(key)) {
+        (item.group === INBOUND_BILL_BACKFILL ? backfill : daily).push({ ...item, stale: true }); open.add(key);
+      }
+    }
+  }
+  daily.sort((a, b) => Number(b.priority === 'high') - Number(a.priority === 'high'));
+  return { ok: true, stale: false, source: r.source, scope, scopeKey, snapshot: r.snapshot, tasks: daily, backfill,
+    skipped: r.skipped, resolvable, notice: r.candidate_search_complete !== true
+      ? 'Candidate bill search is incomplete. Loads without a verified candidate cannot yet be assessed; this is not proof that a bill is missing.' : '',
+    changedScope: !!previous?.scopeKey && previous.scopeKey !== scopeKey };
+}
 
 // The short line shown next to the Back button on the screen the button opens (the ZN "What to do here" line)
 var TODO = {
@@ -70,6 +125,12 @@ function targetFor(section, item) {
 // → { groups: [{ key, lane ('main' | 'pay'), area, title, hint, items: [{ key, title, issue, steps, detail, amount, chip, stuck, todo, target }] }], total, stuck }
 export function buildFeed(input) {
   var i = input || {}; var groups = [];
+  if (i.inbound) {
+    [[INBOUND_BILL_TASK, 'main', i.inbound.tasks], [INBOUND_BILL_BACKFILL, 'backfill', i.inbound.backfill]].forEach(([key, lane, items]) => {
+      if (items?.length) groups.push({ key, lane, priority: key === INBOUND_BILL_TASK ? 'high' : 'normal', area: 'Inbound costs',
+        title: taskOf(key).label, items, stale: i.inbound.stale, resolution: 'explicit_receipt' });
+    });
+  }
   ((i.waiting && i.waiting.sections) || []).forEach(function (s) {
     var items = (s.items || []).map(function (x) {
       var wk = s.key === 'wire_send' && /waiting for the bank/.test(String(x.detail || '')) ? 'wire_wait_bank' : s.key; // v55.83-ABK — a vendor wire needs no confirmation: its own words
@@ -99,12 +160,13 @@ export function buildFeed(input) {
   if (i.shippingTasks?.length) {
     groups.push({ key: SHIPPING_QUOTE_TASK, lane: 'main', area: 'Warehouse', title: taskOf(SHIPPING_QUOTE_TASK).label, items: i.shippingTasks, stale: !!i.shippingStale });
   }
-  return tally(groups);
+  return tally(groups, i.inbound);
 }
 // counts per lane: total / stuck = the main feed only; payTotal / payStuck = 💸 Bills not paid
-export function tally(groups) {
-  var t = { groups: groups || [], total: 0, stuck: 0, payTotal: 0, payStuck: 0 };
-  t.groups.forEach(function (g) { var pay = g.lane === 'pay'; g.items.forEach(function (x) { if (pay) { t.payTotal++; if (x.stuck) { t.payStuck++; } } else { t.total++; if (x.stuck) { t.stuck++; } } }); });
+export function tally(groups, inbound) {
+  var t = { groups: groups || [], total: 0, stuck: 0, payTotal: 0, payStuck: 0, backfillTotal: 0 };
+  if (inbound) t.inbound = inbound;
+  t.groups.forEach(function (g) { var pay = g.lane === 'pay'; g.items.forEach(function (x) { if (g.lane === 'backfill') { t.backfillTotal++; } else if (pay) { t.payTotal++; if (x.stuck) { t.payStuck++; } } else { t.total++; if (x.stuck) { t.stuck++; } } }); });
   return t;
 }
 function fmtNum(n) { return (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -116,7 +178,11 @@ export function compareFeed(before, after, openedKey) {
   ((after && after.groups) || []).forEach(function (g) { g.items.forEach(function (x) { now[x.key] = true; }); });
   var fixed = [];
   ((before && before.groups) || []).forEach(function (g) {
-    g.items.forEach(function (x) { if (!now[x.key]) { fixed.push({ group: g.key, groupTitle: g.title, area: g.area || '', item: x }); } });
+    g.items.forEach(function (x) {
+      if (isInboundItem(x) && !(before.inbound?.scopeKey && before.inbound.scopeKey === after?.inbound?.scopeKey
+        && after.inbound.ok && after.inbound.resolvable.includes(receiptKey(x.target)))) return;
+      if (!now[x.key]) { fixed.push({ group: g.key, groupTitle: g.title, area: g.area || '', item: x }); }
+    });
   });
   return { fixed: fixed, openedKey: openedKey || null, openedStillOpen: !!(openedKey && now[openedKey]) };
 }
@@ -127,7 +193,13 @@ export function addResolved(resolved, fixed, after, at) {
   var now = {};
   ((after && after.groups) || []).forEach(function (g) { g.items.forEach(function (x) { now[x.key] = true; }); });
   var seen = {}; var out = [];
-  (fixed || []).forEach(function (f) { if (f && f.item && !seen[f.item.key] && !now[f.item.key]) { seen[f.item.key] = 1; out.push({ key: f.item.key, title: f.item.title, issue: f.item.issue || '', groupTitle: f.groupTitle, area: f.area || '', at: at || '' }); } });
-  (resolved || []).forEach(function (r) { if (r && !seen[r.key] && !now[r.key]) { seen[r.key] = 1; out.push(r); } });
+  (fixed || []).forEach(function (f) {
+    if (isInboundItem(f?.item) && !(after?.inbound?.ok && after.inbound.resolvable.includes(receiptKey(f.item.target)))) return;
+    if (f && f.item && !seen[f.item.key] && !now[f.item.key]) { seen[f.item.key] = 1; out.push({ key: f.item.key, title: f.item.title, issue: f.item.issue || '', groupTitle: f.groupTitle, area: f.area || '', at: at || '',
+    ...(isInboundItem(f.item) ? { inbound_scope: after?.inbound?.scopeKey, receipt_key: receiptKey(f.item.target) } : {}) }); } });
+  (resolved || []).forEach(function (r) {
+    if (r?.inbound_scope && (!after?.inbound?.ok || r.inbound_scope !== after.inbound.scopeKey || !after.inbound.resolvable.includes(r.receipt_key))) return;
+    if (r && !seen[r.key] && !now[r.key]) { seen[r.key] = 1; out.push(r); }
+  });
   return out.slice(0, 50);
 }

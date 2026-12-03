@@ -4,6 +4,8 @@
 // responses, and writes screenshots/CSV/results only to a temporary artifact directory.
 // InvoicePeek is stubbed (its authenticated data access belongs to integration QA).
 // BillPeek and hubFetch are real. No app route, credentials, database or import is used.
+// InboundCostMappingsPanel is a transparent navigation/event stub here; its actual
+// component, engine, CSS and API interactions run in test-profitability-inbound-mapping-ui.cjs.
 const fs = require('fs');
 const path = require('path');
 const http = require('http');
@@ -335,6 +337,7 @@ function rtmReport(options) {
   define('./ProfitabilitySalesSelection',function(require,exports){${compile('src/components/ProfitabilitySalesSelection.jsx')}});
   define('./ProfitabilityCategoryEditor',function(require,exports){${compile('src/components/ProfitabilityCategoryEditor.jsx')}});
   define('./ProfitabilityExpenseSelection',function(require,exports){${compile('src/components/ProfitabilityExpenseSelection.jsx')}});
+  define('./InboundCostMappingsPanel',function(require,exports){exports.__esModule=true;exports.default=({active,onClose,onChanged})=>active?React.createElement('section',{'aria-label':'Fixture inbound mapping boundary'},React.createElement('button',{type:'button',onClick:onChanged},'Fixture mapping changed'),React.createElement('button',{type:'button',onClick:onClose},'Close inbound mapping fixture')):null;});
   define('./BillPeek',function(require,exports){${compile('src/components/BillPeek.jsx')}});
   define('component',function(require,exports){${compile('src/components/ProfitabilityCashFlowTab.jsx')}});
   window.billOpenCalls=[];
@@ -460,6 +463,64 @@ function rtmReport(options) {
     await page.getByRole('status').filter({ hasText: 'No report loaded' }).waitFor();
     assert.equal(requests.length, 0, 'Mount must not fetch before Refresh');
     await refreshReport();
+    if (process.argv.includes('--history-notice')) {
+      const checks = [], notice = page.getByRole('note', { name: 'Limited-history receipt costing', exact: true });
+      const mark = name => { checks.push(name); console.log('PASS history notice: ' + name); };
+      assert.equal(await notice.count(), 0); mark('unrestricted report has no limited-history claim');
+      drillFixture = options => ({ ...report(options), inbound_history: { basis: 'in_window_evidence', limited: true,
+        floor: '2026-06-01', label: 'Limited history: in-window bill evidence only.' } });
+      await refreshReport();
+      for (const width of [1440, 390, 320]) {
+        await withoutFetch('History notice viewport', () => page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 }));
+        await notice.waitFor({ state: 'visible' });
+        const text = await notice.innerText();
+        assert(text.includes('from 2026-06-01'));
+        assert(text.includes('Estimates remain where eligible in-window evidence is unavailable.'));
+        assert(text.includes('Figures may differ from a full-history report.'));
+        assert(await notice.evaluate(node => !node.closest('details')));
+        const box = await notice.boundingBox();
+        assert(box.x >= 0 && box.x + box.width <= width + 1, 'Notice fits the viewport');
+        assert(await notice.evaluate(node => node.scrollWidth <= node.clientWidth + 1), 'Notice text wraps');
+        await notice.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: path.join(output, `limited-history-${width}.png`), fullPage: false });
+        mark('visible and wrapped outside disclosures at ' + width);
+      }
+      await withoutFetch('Cash view change', () => page.getByRole('tab', { name: 'Cash Movement', exact: true }).click());
+      await refreshReport(); await notice.waitFor({ state: 'visible' });
+      assert((await notice.innerText()).includes('Estimates remain')); mark('cash view shows same costing limitation');
+      drillFixture = options => ({ ...report(options), scope: { ...report(options).scope, history_limited: true } });
+      await refreshReport();
+      assert.equal(await notice.count(), 0);
+      assert(await page.getByText('History is limited to the authorized period.', { exact: false }).isVisible());
+      mark('generic history scope does not invent receipt-cost evidence');
+      assert.equal(requests.length, manualRefreshes); assert.deepEqual(errors, []); assert.deepEqual(externalRequests, []);
+      mark('manual refresh only; no browser errors or external requests');
+      fs.writeFileSync(path.join(output, 'history-notice-results.json'), JSON.stringify({ passed: true, count: checks.length,
+        checks, viewports: [1440, 390, 320], requests: requests.length, errors, externalRequests }, null, 2));
+      console.log('PASS history notice UI: ' + checks.length + '/' + checks.length + '; artifacts: ' + output);
+      return;
+    }
+    if (process.argv.includes('--inbound-entry')) {
+      const inboundEntry = page.getByRole('button', { name: 'Inbound cost mappings', exact: true });
+      await withoutFetch('Opening inbound mappings', async () => {
+        await inboundEntry.click();
+        await page.getByRole('region', { name: 'Fixture inbound mapping boundary' }).waitFor();
+        assert.equal(await inboundEntry.getAttribute('aria-expanded'), 'true');
+      });
+      await withoutFetch('Mapping saved event', async () => {
+        await page.getByRole('button', { name: 'Fixture mapping changed', exact: true }).click();
+        await page.getByText('Source records changed. Displayed amounts have not been recalculated. Press Refresh report when ready.', { exact: true }).waitFor();
+      });
+      await withoutFetch('Closing inbound mappings', async () => {
+        await page.getByRole('button', { name: 'Close inbound mapping fixture', exact: true }).click();
+        assert.equal(await inboundEntry.getAttribute('aria-expanded'), 'false');
+        assert(await inboundEntry.evaluate(node => node === document.activeElement));
+      });
+      console.log('PASS inbound mapping entry: open/change/close never POST a report; focus returns');
+      assert.deepEqual(errors, []);
+      assert.deepEqual(externalRequests, []);
+      return;
+    }
     if (process.argv.includes('--expense-controls')) {
       await testExpenseControls();
       assert.deepEqual(errors, []);

@@ -4,6 +4,7 @@ import { loadNextradeInvoicesForCosts, NEXTRADE_EVIDENCE_BUSINESS as NEXTRADE_WA
 import { nextradeCostAvailability } from './nextrade-cost-availability';
 import { loadCashProfitability, attachNexttradeProductCosts } from './profitability-cash-source';
 import { payrollBillScope, payrollFilteredDb } from './payroll-bills';
+import { loadActiveNextradeMatches } from './nextrade-exact-cost-server';
 
 export const NEXTRADE_MAPPING_COMPANY = 'NEXTRADE_BOOKS';
 export const NEXTRADE_MAPPING_UNITS = ['lb', 'kg', 't', 'yd', 'lm'];
@@ -147,8 +148,10 @@ export async function listNextradeCostMappings(db, body, floor = null, { userId 
     const mapping = mappings.get(JSON.stringify([p.product_code, p.unit])) || null;
     return { ...p, mapping, mapping_active: !!mapping?.group_id && groups.some(g => g.id === mapping.group_id) };
   });
-  let costs = [], unavailable = false;
-  if (mappedProducts.some(p => p.mapping_active && p.included_invoice_count > 0)) {
+  let costs = [], unavailable = false, exactMatches = null;
+  // NT exact match (Claude) — lines matched exactly to supplier bill lines are costed too
+  try { exactMatches = await loadActiveNextradeMatches(db); } catch { unavailable = true; }
+  if (mappedProducts.some(p => p.mapping_active && p.included_invoice_count > 0) || exactMatches?.length) {
     try {
       // Only the route's verified identity may unlock scoped cost reads. Never
       // accept body.user_id here as a substitute for the authenticated caller.
@@ -173,7 +176,7 @@ export async function listNextradeCostMappings(db, body, floor = null, { userId 
       const codes = [...new Set(full.invoices.flatMap(i => i.line_items || []).map(l => typeof l.product_code === 'string' ? l.product_code.trim() : '').filter(validCode))];
       const allMappings = await loadNextradeCostMappings(db, { productCodes: codes });
       const loaded = await loadCashProfitability(costDb, { from: costFrom, to: costTo, floor, includeNexttradeSales: true });
-      const costed = attachNexttradeProductCosts(loaded, full.invoices, { floor, nexttradeMappings: allMappings });
+      const costed = attachNexttradeProductCosts(loaded, full.invoices, { floor, nexttradeMappings: allMappings, exactMatches: exactMatches || undefined });
       if (!Array.isArray(costed.nexttrade_product_costs)) throw new Error('Cost results unavailable');
       costs = costed.nexttrade_product_costs;
     } catch { unavailable = true; }
