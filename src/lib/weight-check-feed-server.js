@@ -22,7 +22,10 @@ var RECEIPT_FIELDS = ['id', 'reference_number', 'nexpac_bill', 'supplier_id', 'w
 var INFO_FIELDS = ['cgt_reference', 'inbound_control_number', 'bill_of_lading_number', 'container_trailer_number', 'invoice_code', 'broker_reference_number', 'entry_id',
   'declared_quantity', 'declared_roll_count', 'uom', 'inbound_weight_gross', 'has_discrepancy', 'discrepancy_type', 'discrepancy_reason', 'discrepancy_note', 'osd_flag', 'signed_off_at'];
 var LOG_FIELDS = ['id', 'scan_in_inventory_id', 'unit', 'skew_number', 'old_skew_number', 'product_type', 'cgt', 'nt', 'color', 'rolls', 'roll_count', 'weight', 'pl_weight', 'yards', 'sqm',
-  'pallet_id', 'lot_number', 'batch_number', 'hs_code', 'description', 'is_scan_out', 'created_at', 'updated_at'];
+  'pallet_id', 'lot_number', 'batch_number', 'hs_code', 'description', 'is_scan_out', 'created_at', 'updated_at',
+  // Current outbound link snapshot. Multiple links remain ambiguous; old feeds may omit all eight fields.
+  // Sold requires one link, a shipped date, not in-house/draft, and shipped/post_loading_documentation/end_stage/closed status.
+  'out_count', 'out_order_id', 'out_release_number', 'out_status', 'out_shipped_date', 'out_in_house', 'out_draft', 'out_releases'];
 var ITEM_FIELDS = ['id', 'scan_in_logs_id', 'pallet_id', 'roll_count', 'uom', 'pl_weight', 'sqm', 'lot_number', 'batch_number', 'hs_code', 'description'];
 var LOOKUP_TABLES = ['product_types', 'cgt_grades', 'nt_grades', 'colors'];
 
