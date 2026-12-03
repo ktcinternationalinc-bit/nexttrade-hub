@@ -276,7 +276,7 @@ export function resolveCost(q, billLines, opts) {
       // v55.83-UL (Codex 20:50) — every applicable purchase is on the FREE list: a validated, known $0 cost (not "missing")
       known_zero: !bad.length && cost === 0 && rows.length > 0 && rows.every(function (x) { return x.free === true; }),
       cost_unknown: bad.length > 0, missing_cost_lines: bad.map(function (x) { return { bill_id: x.l.bill_id, bill_number: x.l.bill_number || null, description: x.l.description }; }),
-      sources: rows.map(function (x) { return { bill_id: x.l.bill_id, bill_number: x.l.bill_number || null, vendor: x.l.vendor || null, bill_date: x.l.bill_date || null, description: x.l.description, qty: Number(x.l.qty) || 0, unit: x.l.unit || null, pounds: x.lb, cost: x.bad ? null : r2(x.cost), commission: x.bad ? null : r2(x.comm) }; }) };
+      sources: rows.map(function (x) { return { line_id: x.l.line_id || null, bill_id: x.l.bill_id, bill_number: x.l.bill_number || null, vendor: x.l.vendor || null, bill_date: x.l.bill_date || null, description: x.l.description, qty: Number(x.l.qty) || 0, unit: x.l.unit || null, pounds: x.lb, cost: x.bad ? null : r2(x.cost), commission: x.bad ? null : r2(x.comm) }; }) };
   }
   var onRel = cand.filter(function (x) { return rels[relKey(x.l.release)] === true; });
   if (onRel.length) { return rate(onRel, 'release'); }

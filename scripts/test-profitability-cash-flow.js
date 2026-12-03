@@ -77,32 +77,32 @@ async function main() {
     assert.equal(totals(awaitingValidation).operating_expenses_cents, 500000);
     assert.equal(fee(awaitingValidation).report_contribution_cents, 0);
     const approved = report(funded, {}, extra);
-    assert.equal(approved.cash.wireGroups[0].provisional_fee_cents, 216900);
-    assert.equal(totals(approved).operating_expenses_cents, 216900);
-    assert.equal(fee(approved).report_contribution_cents, 0);
+    assert.equal(approved.cash.wireGroups[0].provisional_fee_cents, 455900);
+    assert.equal(totals(approved).operating_expenses_cents, 500000);
+    assert.equal(fee(approved).report_contribution_cents, 44100);
     assert.equal(fee(approved).source_amount_cents, 44100);
-    assert.equal(fee(approved).rtm_covered_fee_cents, 44100);
-    assert.equal(fee(approved).status, 'rtm_funded_bill');
-    assert.equal(fee(approved).wire_id, wire.id);
+    assert.equal(approved.cash.wireGroups[0].cost_overlap_cents, 44100);
+    assert.equal(fee(approved).status, 'reviewed_bill');
     assert.equal(approved.cash.totals.bank_payments_cents, 500000);
     transfer.approved_bill_rows = [];
     transfer.lifetime_rows.push({ payment_id: 'paid', bill_id: active.id, bill_total: 2831, portion: 2831 });
     const paid = report(funded, {}, extra);
-    assert.equal(paid.cash.wireGroups[0].provisional_fee_cents, 216900);
-    assert.equal(totals(paid).operating_expenses_cents, 216900);
+    assert.equal(paid.cash.wireGroups[0].provisional_fee_cents, 455900);
+    assert.equal(totals(paid).operating_expenses_cents, 500000);
     const fullyMatched = report({ ...funded, raw_bank_transactions: [{ ...wire, amount_abs: 2831 }] }, {}, extra);
-    assert.equal(fullyMatched.cash.wireGroups[0].provisional_fee_cents, 0);
-    assert.equal(totals(fullyMatched).operating_expenses_cents, 0);
-    assert.equal(fee(fullyMatched).report_contribution_cents, 0);
+    assert.equal(fullyMatched.cash.wireGroups[0].provisional_fee_cents, 239000);
+    assert.equal(totals(fullyMatched).operating_expenses_cents, 283100);
+    assert.equal(fee(fullyMatched).report_contribution_cents, 44100);
     const otherMonth = report({ ...funded, raw_bank_transactions: [],
       rtm_funding_bank: [{ ...wire, date: '2026-10-20', posted_date: '2026-10-20' }] }, {}, extra);
-    assert.equal(fee(otherMonth).report_contribution_cents, 0);
+    assert.equal(fee(otherMonth).report_contribution_cents, 44100);
     assert.equal(otherMonth.cash.wireGroups.length, 0);
     assert.equal(otherMonth.cash.totals.bank_payments_cents, 0);
     transfer.lifetime_rows[0].portion = 2000;
     const partial = report(funded, {}, extra);
-    assert.equal(fee(partial).status, 'fee_review');
-    assert.equal(fee(partial).report_contribution_cents, 0);
+    assert.equal(fee(partial).status, 'reviewed_bill');
+    assert.equal(fee(partial).report_contribution_cents, 44100);
+    assert.equal(partial.cash.wireGroups[0].cost_overlap_cents, 44100);
     transfer.lifetime_rows[0].portion = 2831;
     const disputed = report({ ...funded, raw_bills: [{ ...active, disputed: true }, inactive] }, {}, extra);
     assert.equal(fee(disputed).status, 'disputed_bill');
@@ -228,8 +228,8 @@ async function main() {
       spending: { party_funds: [{ party: 'RTM Capital', transfers: [transfer] }] } });
     assert.equal(run().cash.wireGroups[0].provisional_fee_cents, 800000);
     transfer.approved_bill_rows = [{ id: 'line', bill_id: 'b2', bill_number: 'B-2', portion: 3000, bill_total: 3000, request_label: 'WP-0001' }];
-    assert.equal(run('pending').cash.wireGroups[0].provisional_fee_cents, 800000);
-    assert.equal(run('pending').profitability.rows.find(row => row.id === 'bill:b2').report_contribution_cents, 0);
+    assert.equal(run('pending').cash.wireGroups[0].provisional_fee_cents, 500000);
+    assert.equal(run('pending').profitability.rows.find(row => row.id === 'bill:b2').report_contribution_cents, 300000);
     const pending = run();
     const pendingWire = pending.cash.wireGroups[0];
     assert.equal(pendingWire.allocated_cents, 200000);
@@ -252,7 +252,7 @@ async function main() {
     assert.equal(payment.included, false);
     assert.equal(paidReport.profitability.rows.find(row => row.id === 'bill:b2').date, '2026-11-13');
     assert.equal(paidReport.monthly[1].cash.bank_payments_cents, 0);
-    assert.equal(run('pending').cash.wireGroups[0].provisional_fee_cents, 800000);
+    assert.equal(run('pending').cash.wireGroups[0].provisional_fee_cents, 500000);
     assert.equal(run('pending').cash.wireGroups[0].allocated_cents, 500000);
     transfer.approval_evidence_missing = true;
     assert.equal(run().cash.wireGroups[0].provisional_fee_cents, null);
@@ -264,17 +264,19 @@ async function main() {
     assert.equal(r.cash.wireGroups[0].uncategorized_cents, 0);
     assert.equal(r.cash.totals.bank_net_cents, -900000);
   });
-  test('an RTM-linked supplier amount does not also become a shipment cost before validation', () => {
+  test('RTM funding preserves an unreviewed supplier cost and offsets only explicit coverage', () => {
     const source = bill({ id: 'rtm-supplier', category: 'freight', bill_type: 'shipping', total_amount: 2000, validation_status: 'pending' });
     const stats = { raw_bills: [source], raw_bank_transactions: [bank('supplier-wire', -2000, '2026-11-12')],
       spending: { party_funds: [{ party: 'RTM', transfers: [{ id: 'supplier-wire', lifetime_rows: [{
         id: 'allocation', bill_id: source.id, bill_total: 2000, portion: 2000,
       }] }] }] } };
     const extra = { profitability: { cells: [cell({ freight_cost: 2000,
-      cost_review: { freight_cost: { status: 'unreviewed', bill_ids: [source.id] } } })] } };
+      cost_review: { freight_cost: { status: 'unreviewed', bill_ids: [source.id] } },
+      rtm_cost_coverage: { freight_cost: [{ id: 'freight-allocation', bill_id: source.id, currency: 'USD', represented_cents: 200000 }] } })] } };
     const pending = report(stats, {}, extra);
-    assert.equal(totals(pending).operating_expenses_cents, 200000);
-    assert.equal(pending.profitability.rows.find(row => row.category === 'freight_cost').cents, null);
+    assert.equal(totals(pending).operating_expenses_cents, 0);
+    assert.equal(pending.profitability.rows.find(row => row.category === 'freight_cost').cents, 200000);
+    assert.equal(pending.profitability.rows.find(row => row.category === 'freight_cost').status, 'unreviewed_bill');
     source.validation_status = 'validated';
     const validated = report(stats, {}, extra);
     assert.equal(totals(validated).operating_expenses_cents, 0);

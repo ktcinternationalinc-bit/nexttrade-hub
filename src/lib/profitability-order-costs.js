@@ -104,10 +104,11 @@ export function costEvidence(cell, category, reviews = new Map(), floor = null) 
 }
 
 export function costStatus(row) {
-  if (!number(row.cents)) return 'Missing cost';
   const evidence = row.cost_evidence;
+  const disputed = row.bill_review_status === 'disputed' || evidence?.bills?.some(b => b.review_status === 'disputed');
+  if (!number(row.cents)) return disputed ? 'Missing cost - disputed bill' : 'Missing cost';
   if (evidence?.allocation_kind === 'purchase_average' && evidence.bills?.length) return 'Estimated - purchase average';
-  if (row.bill_review_status === 'disputed' || evidence?.bills?.some(b => b.review_status === 'disputed')) return 'Bill amount - disputed';
+  if (disputed) return 'Bill amount - disputed';
   if (row.bill_review_status === 'unreviewed' || evidence?.bills?.some(b => b.review_status !== 'validated')) return 'Bill amount - awaiting validation';
   if (evidence?.allocation_kind === 'confirmed_coverage') return row.estimated_cents > 0 ? 'Actual + estimated remainder' : 'Actual - confirmed allocation';
   if (evidence?.bills?.length && evidence.bills.every(b => b.review_status === 'validated') && row.estimated_cents === 0) return 'Actual - validated bill allocation';

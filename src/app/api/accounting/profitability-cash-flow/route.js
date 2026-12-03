@@ -141,10 +141,12 @@ export async function POST(request) {
       .gte('bill_date', options.from).lte('bill_date', options.to).order('id').range(start, end));
     const reportBillIds = new Set(stats.raw_bills.map(bill => bill.id));
     const periodBankIds = new Set(transactions.map(transaction => transaction.id));
+    // Reserve a bill's cost across all authorized funding, not just transfers
+    // whose bills happen to be dated in this displayed period.
     const linkedWireIds = [...new Set((stats.spending?.party_funds || []).filter(funds => /^rtm(?: capital)?$/i.test(funds.party))
       .flatMap(funds => (funds.transfers || []).filter(transfer => transfer.id && !periodBankIds.has(transfer.id)
-        && [...(transfer.lifetime_rows || transfer.as_of_rows || []), ...(transfer.approved_bill_rows || [])]
-          .some(allocation => reportBillIds.has(allocation.bill_id))).map(transfer => transfer.id)))];
+        && [...(transfer.lifetime_rows || transfer.as_of_rows || []), ...(transfer.approved_bill_rows || [])].some(allocation => allocation.bill_id))
+        .map(transfer => transfer.id)))];
     stats.rtm_funding_bank = [];
     for (let index = 0; index < linkedWireIds.length; index += 200) {
       const { data, error } = await db.from('bank_transactions').select('id,date,posted_date,account_id,amount_abs,iso_currency,direction,pending,review_status')
@@ -155,6 +157,25 @@ export async function POST(request) {
         const date = bank.posted_date || bank.date;
         return account && account.type !== 'credit' && account.subtype !== 'credit card' && date && (!window.floor || date >= window.floor);
       }));
+    }
+    // Late bill allocations explain the original funding month. Read only the
+    // linked bills behind authorized bank rows, never another company's books.
+    const fundingIds = new Set([...visibleTransactions, ...stats.rtm_funding_bank].map(bank => bank.id));
+    const externalBillIds = [...new Set((stats.spending?.party_funds || []).filter(funds => /^rtm(?: capital)?$/i.test(funds.party))
+      .flatMap(funds => (funds.transfers || []).filter(transfer => fundingIds.has(transfer.id))
+        .flatMap(transfer => [...(transfer.lifetime_rows || transfer.as_of_rows || []), ...(transfer.approved_bill_rows || [])]
+          .map(row => row.bill_id).filter(id => id && !reportBillIds.has(id)))))];
+    stats.rtm_linked_bills = [];
+    for (let index = 0; index < externalBillIds.length; index += 200) {
+      const linked = await fetchAllPagesStrict((start, end) => {
+        let query = payrollFilteredDb(db, payroll).from('vendor_bills')
+          .select('id,bill_number,vendor_name,bill_date,currency,total_amount,category,record_status,validation_status,disputed,release_number,shipment_direction,bill_type,paid_via,attachment_path')
+          .or('wave_business_id.is.null,wave_business_id.eq.' + US_WAVE_BUSINESS_ID)
+          .in('id', externalBillIds.slice(index, index + 200));
+        if (window.floor) query = query.gte('bill_date', window.floor);
+        return query.order('id').range(start, end);
+      });
+      stats.rtm_linked_bills.push(...linked);
     }
     const nexttradeLinks = await fetchAllPagesStrict((start, end) => db.from('company_bill_links').select('id,bill_id')
       .eq('company_id', 'NEXTRADE_BOOKS').eq('status', 'active').order('id').range(start, end));

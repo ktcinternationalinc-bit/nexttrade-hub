@@ -729,8 +729,9 @@ test('report reads attached supplier fee evidence and still exposes the original
   const funded = await h.run();
   assert.equal(funded.status, 200, funded.body.error);
   const linkedFee = funded.body.report.profitability.rows.find(row => row.id === 'bill-fee:inspection');
-  assert.equal(linkedFee.status, 'rtm_funded_bill');
-  assert.equal(linkedFee.report_contribution_cents, 0);
+  assert.equal(linkedFee.status, 'reviewed_bill');
+  assert.equal(linkedFee.report_contribution_cents, 44100, 'Funding does not erase the bill-month expense');
+  assert.equal(funded.body.report.profitability.totals.operating_expenses_cents, 44100);
   assert.equal(funded.body.report.cash.totals.bank_payments_cents, 0);
   assert.equal(funded.body.report.cash.wireGroups.length, 0);
   h.state.tables.bank_transactions[0].account_id = 'private-bank';
@@ -739,6 +740,195 @@ test('report reads attached supplier fee evidence and still exposes the original
   assert.equal(JSON.stringify(hidden.body).includes('prior-rtm-wire'), false);
   assert.equal(h.writers.length, 0);
 });
+
+test('later unvalidated operating bills explain RTM funding without moving bill expense into the funding month', async () => {
+  const h = harness({ realProfitability: true });
+  const wire = h.fixtureBank('june-funding', 'public-bank', { direction: 'out', amount_abs: 10000,
+    third_party_payer: 'RTM', classification: 'professional_fees' });
+  const future = { id: 'july-office', bill_number: 'JULY-OFFICE', vendor_name: 'Office supplier', bill_date: '2026-07-01',
+    total_amount: 6000, category: 'rent', record_status: 'active', validation_status: 'pending', currency: 'USD',
+    wave_business_id: h.business, disputed: false };
+  h.state.tables = { bank_transactions: [wire], vendor_bills: [future] };
+  h.state.periodOverrides.spending = { party_funds: [{ party: 'RTM', transfers: [{ id: wire.id,
+    lifetime_rows: [{ payment_id: 'july-pay', bill_id: future.id, portion: 4000, bill_total: 6000, paid_date: '2026-07-05' }],
+    lifetime_fee_rows: [], approved_bill_rows: [] }] }] };
+  for (const validation_status of ['pending', 'validated']) {
+    future.validation_status = validation_status;
+    const result = await h.run();
+    assert.equal(result.status, 200, result.body.error);
+    const report = result.body.report;
+    assert.equal(report.profitability.totals.operating_expenses_cents, 600000);
+    assert.equal(report.cash.totals.bank_payments_cents, 1000000);
+    assert.equal(report.cash.wireGroups[0].cost_overlap_cents, 400000);
+    const part = report.cash.wireGroups[0].rows.find(row => row.bill_id === future.id);
+    assert.equal(part.bill_unfunded_cents, 200000);
+    assert.equal(part.cost_coverage[0].outside_period, true);
+    assert.equal(report.profitability.rows.some(row => row.id === 'bill:' + future.id), false);
+    assert.equal(h.writers.length, 0);
+  }
+  const linkedReads = h.calls.filter(call => call.table === 'vendor_bills' && call.ops?.some(op => op[0] === 'in' && op[1] === 'id'));
+  assert(linkedReads.length > 0);
+  assert(linkedReads.every(call => call.ops.some(op => op[0] === 'or' && op[1].includes(h.business))));
+  future.disputed = true;
+  const disputed = await h.run();
+  assert.equal(disputed.body.report.cash.wireGroups[0].cost_overlap_cents, 0);
+  assert.equal(disputed.body.report.cash.wireGroups[0].provisional_fee_cents, 1000000);
+  wire.account_id = 'private-bank';
+  const hidden = await h.run();
+  assert.equal(JSON.stringify(hidden.body).includes('JULY-OFFICE'), false);
+});
+
+function rtmSupplierHistoryFixture({ itemizedFee = false, billDate = '2026-05-02', invoiceDate = '2026-05-05', floor = null } = {}) {
+  const h = harness({ realProfitability: true, floor });
+  const { nameKey } = h.load('src/lib/profitability.js');
+  const bill = { id: 'history-supplier', bill_number: 'HISTORY-SUPPLIER', vendor_name: 'Synthetic supplier',
+    bill_date: billDate, currency: 'USD', wave_business_id: h.business, record_status: 'active',
+    validation_status: 'pending', disputed: false, bill_type: 'supplier', shipment_direction: 'outbound',
+    release_number: '1002-1', category: 'purchase', total_amount: 1000, attachment_path: 'synthetic/history-bill.pdf' };
+  const purchased = itemizedFee ? 800 : 1000;
+  h.state.tables = {
+    vendor_bills: [bill], bank_transactions: [],
+    accounting_invoices: [{ id: 'history-invoice', invoice_number: 'HISTORY-INVOICE', invoice_date: invoiceDate,
+      release_number: '1002-1', record_status: 'active', currency: 'USD', wave_business_id: h.business, accounting_customer_id: 'customer' }],
+    accounting_invoice_items: [{ id: 'history-line', invoice_id: 'history-invoice', description: 'Plastic film', quantity: 800, unit_price: 10 }],
+    accounting_customers: [{ id: 'customer', company_name: 'Synthetic customer' }],
+    pl_product_groups: [{ id: 'film', display_name: 'Plastic film', active: true }],
+    pl_group_names: ['invoice', 'bill'].map(source => ({ id: source, group_id: 'film', source,
+      name_key: nameKey('Plastic film'), raw_name: 'Plastic film', active: true })),
+    pl_line_units: [{ invoice_item_id: 'history-line', unit: 'lb' }],
+    pl_group_costs: [{ group_id: 'film', cost_per_lb: 1, commission_per_lb: 0 }],
+    pl_invoice_terms: [{ invoice_id: 'history-invoice', basis: 'EXW', shipping_terms: 'EXW' }],
+    vendor_bill_lines: [{ id: 'history-purchase-line', bill_id: bill.id, line_kind: 'item', description: 'Plastic film',
+      qty: purchased, unit: 'lb', cost_amount: purchased, commission_amount: 0, amount: purchased },
+    ...(itemizedFee ? [{ id: 'history-fee-line', bill_id: bill.id, line_kind: 'charge',
+      description: 'Cambridge Rewinding & Inspection Fee', amount: 200 }] : [])],
+  };
+  const transfers = [];
+  h.state.periodOverrides.spending = { party_funds: [{ party: 'RTM', transfers }] };
+  function addFunding(id, date, amount, extra = {}) {
+    h.state.tables.bank_transactions.push(h.fixtureBank(id, 'public-bank', { date, posted_date: date,
+      direction: 'out', amount_abs: amount, third_party_payer: 'RTM', classification: 'vendor_payment',
+      wave_category_name: null, linked_id: null, linked_type: null, ...extra }));
+    const transfer = { id, lifetime_rows: [{ payment_id: 'payment-' + id, bill_id: bill.id, portion: amount,
+      bill_total: bill.total_amount, paid_date: date }], lifetime_fee_rows: [], approved_bill_rows: [] };
+    transfers.push(transfer);
+    return transfer;
+  }
+  return { h, bill, addFunding };
+}
+
+async function rtmHistoryReport(h, from, to) {
+  const result = await h.run({ date_from: from, date_to: to });
+  assert.equal(result.status, 200, result.body.error);
+  assert.deepEqual(h.writers, []);
+  return result.body.report;
+}
+
+function rtmHistoryMoney(report) {
+  const sum = key => report.cash.wireGroups.reduce((total, wire) => {
+    assert(Number.isSafeInteger(wire[key]), key + ' must remain known');
+    return total + wire[key];
+  }, 0);
+  return { overlap: sum('cost_overlap_cents'), fees: sum('provisional_fee_cents'),
+    expenses: report.profitability.totals.known_operating_expenses_cents, cash: report.cash.totals.bank_payments_cents };
+}
+
+test('RTM history: separate funding months share one supplier coverage budget before and after validation', async () => {
+  const { h, bill, addFunding } = rtmSupplierHistoryFixture();
+  addFunding('a-june-funding', '2026-06-10', 500);
+  addFunding('b-july-funding', '2026-07-10', 500);
+  const states = {};
+  for (const status of ['pending', 'validated']) {
+    bill.validation_status = status;
+    states[status] = [];
+    for (const [from, to] of [['2026-06-01', '2026-06-30'], ['2026-07-01', '2026-07-31'], ['2026-06-01', '2026-07-31']]) {
+      states[status].push(rtmHistoryMoney(await rtmHistoryReport(h, from, to)));
+    }
+  }
+  assert.deepEqual(states.pending, states.validated, 'Validation cannot expand the represented $800 cost');
+  for (const [status, [june, july, combined]] of Object.entries(states)) {
+    assert.equal(june.overlap + july.overlap, combined.overlap, status + ': separate months must not reuse cost coverage');
+    assert.equal(june.expenses + july.expenses, combined.expenses, status + ': separate months must retain the $200 residual');
+    assert.equal(june.fees + july.fees, combined.fees);
+    assert.equal(june.cash + july.cash, combined.cash);
+    assert.deepEqual([june, july, combined], [
+      { overlap: 50000, fees: 0, expenses: 0, cash: 50000 },
+      { overlap: 30000, fees: 20000, expenses: 20000, cash: 50000 },
+      { overlap: 80000, fees: 20000, expenses: 20000, cash: 100000 },
+    ]);
+  }
+});
+
+test('RTM history: off-month itemized supplier fee moves from provisional funding to bill cost only once', async () => {
+  const { h, bill, addFunding } = rtmSupplierHistoryFixture({ itemizedFee: true });
+  addFunding('june-itemized-funding', '2026-06-10', 1000);
+  const states = {};
+  for (const status of ['pending', 'validated']) {
+    bill.validation_status = status;
+    const reports = [];
+    for (const [from, to] of [['2026-05-01', '2026-05-31'], ['2026-06-01', '2026-06-30'], ['2026-05-01', '2026-06-30']]) {
+      reports.push(await rtmHistoryReport(h, from, to));
+    }
+    states[status] = reports.map(rtmHistoryMoney);
+    const fee = reports[0].profitability.rows.find(row => row.id === 'bill-fee:' + bill.id);
+    assert.equal(fee.included, status === 'validated');
+    assert.equal(fee.status, status === 'validated' ? 'reviewed_bill' : 'fee_review');
+    assert.equal(reports[1].profitability.rows.some(row => row.id === fee.id), false, 'May bill expense must not move into June');
+    assert.equal(JSON.stringify(reports).includes(bill.attachment_path), false);
+  }
+  assert.equal(states.pending[2].expenses, states.validated[2].expenses, 'Validation reclassifies the same $200, not another expense');
+  assert.equal(states.pending[2].cash, states.validated[2].cash);
+  for (const [status, [may, june, combined]] of Object.entries(states)) {
+    assert.equal(may.expenses + june.expenses, combined.expenses, status + ': separate months must not duplicate the itemized $200 fee');
+    assert.equal(may.overlap + june.overlap, combined.overlap);
+    assert.equal(may.fees + june.fees, combined.fees);
+    assert.equal(may.cash + june.cash, combined.cash);
+    const validated = status === 'validated';
+    assert.deepEqual(may, { overlap: 0, fees: 0, expenses: validated ? 20000 : 0, cash: 0 });
+    assert.deepEqual(june, { overlap: validated ? 100000 : 80000, fees: validated ? 0 : 20000,
+      expenses: validated ? 0 : 20000, cash: 100000 });
+    assert.deepEqual(combined, { overlap: validated ? 100000 : 80000, fees: validated ? 0 : 20000, expenses: 20000, cash: 100000 });
+  }
+});
+
+for (const scope of ['authorized', 'private', 'history']) {
+  test('RTM history: additional ' + scope + ' funding obeys eligibility without exposing off-period records', async () => {
+    const { h, bill, addFunding } = rtmSupplierHistoryFixture({ billDate: '2026-07-02', invoiceDate: '2026-07-05',
+      floor: scope === 'history' ? '2026-07-01' : null });
+    const priorId = 'a-' + scope + '-prior-wire';
+    const prior = addFunding(priorId, '2026-06-10', 500, scope === 'private' ? { account_id: 'private-bank' } : {});
+    addFunding('b-visible-august-wire', '2026-08-10', 500);
+    // This second bill is reachable only through the additional funding row.
+    const extraBill = { ...bill, id: scope + '-prior-only-bill', bill_number: scope + '-PRIOR-ONLY-BILL',
+      bill_date: '2026-07-03', bill_type: 'expense', release_number: null, category: 'rent', total_amount: 20 };
+    h.state.tables.vendor_bills.push(extraBill);
+    h.state.tables.bank_transactions[0].amount_abs = 520;
+    prior.lifetime_rows.push({ payment_id: scope + '-prior-only-payment', bill_id: extraBill.id, portion: 20, bill_total: 20 });
+    for (const status of ['pending', 'validated']) {
+      bill.validation_status = status;
+      const report = await rtmHistoryReport(h, '2026-08-01', '2026-08-31');
+      assert.deepEqual(rtmHistoryMoney(report), { overlap: scope === 'authorized' ? 30000 : 50000,
+        fees: scope === 'authorized' ? 20000 : 0, expenses: scope === 'authorized' ? 20000 : 0, cash: 50000 });
+      assert.deepEqual(report.cash.wireGroups.map(wire => wire.id), ['b-visible-august-wire']);
+      const output = JSON.stringify(report);
+      for (const hidden of [priorId, 'payment-' + priorId, scope + '-prior-only-payment', 'private-bank', 'PRIVATE ACCOUNT']) {
+        assert.equal(output.includes(hidden), false, hidden + ' must not appear in the displayed report');
+      }
+      if (scope !== 'authorized') {
+        for (const hidden of [extraBill.id, extraBill.bill_number]) assert.equal(output.includes(hidden), false, hidden);
+      }
+    }
+    const bankReads = h.calls.filter(call => call.kind === 'query' && call.table === 'bank_transactions'
+      && call.ops.some(op => op[0] === 'in' && op[1] === 'id' && op[2].includes(priorId)));
+    assert(bankReads.length > 0, 'Exercise the additional-funding read, not only the period transaction filter');
+    assert(bankReads.every(call => call.ops.some(op => op[0] === 'eq' && op[1] === 'wave_business_id' && op[2] === h.business)));
+    if (scope !== 'authorized') {
+      const extraBillReads = h.calls.filter(call => call.kind === 'query' && call.table === 'vendor_bills'
+        && call.ops.some(op => op[0] === 'in' && op[1] === 'id' && op[2].includes(extraBill.id)));
+      assert.equal(extraBillReads.length, 0, 'Ineligible funding must not expand the historical linked-bill lookup');
+    }
+  });
+}
 
 test('real loader uses provisional bills and rechecks unchanged or corrected validated amounts without duplication', async () => {
   const h = harness({ realProfitability: true });

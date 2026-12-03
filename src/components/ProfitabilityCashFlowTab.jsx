@@ -143,21 +143,85 @@ function SourceRows({ rows, onOpen, onOpenWire, canInvoice, canBill, context, in
           {context === 'profitability' && row.wire_id && onOpenWire && <button type="button" className={styles.sourceButton} onClick={() => onOpenWire(row.wire_id)}><FileText size={14} />RTM wire</button>}
         </div>}
         <details className={styles.recordIds}><summary>Source details{row.order_cost_references?.length ? ` · ${row.order_cost_references.length} order-cost references` : ''}</summary><small>{sourceLabel(row.sourceType)} / {row.sourceId || row.id || 'Source identity not supplied'}</small>{row.line_id && <small>Line: {row.line_id}</small>}{row.bank_id && <small>Bank record: {row.bank_id}</small>}{row.source_transaction_id && <small>Books transaction: {row.source_transaction_id}</small>}{list(row.order_cost_references).map((reference, index) => <small key={index}>{[reference.invoice, reference.release, reference.customer].filter(Boolean).join(' / ')}{Number.isSafeInteger(reference.allocated_cents) && ` / Allocated: ${formatCents(reference.allocated_cents, row.currency)}`}{reference.estimated_pool ? ' / Estimate pool' : ''}</small>)}</details>
+        {row.status !== 'restricted' && row.bill_id && list(row.cost_coverage).some(entry => entry.bill_id === row.bill_id) && <details className={styles.recordIds}>
+          <summary>Represented cost evidence</summary>
+          <small>Source cost portions, not additional deductions from this wire.</small>
+          {list(row.cost_coverage).filter(entry => entry.bill_id === row.bill_id).map((entry, index) => <div key={`${entry.id}-${index}`}>
+            <small>{entry.component ? sourceLabel(entry.component) : 'Represented cost'} / {entry.ref || 'Reference not supplied'}{entry.who && ` (${entry.who})`}{entry.release && ` / Release ${entry.release}`}: {formatCents(entry.represented_cents, row.currency)}
+              {entry.date && ` / ${entry.date}`}{entry.outside_period && ' / Outside this period'}{entry.report_excluded && ' / Excluded by saved report selection'}
+            </small>
+            {entry.invoice_id && canInvoice && row.currency === 'USD' && <button type="button" className={styles.sourceButton} title={`Open invoice evidence: ${entry.ref || 'Invoice'}`}
+              onClick={() => onOpen({ invoice_id: entry.invoice_id, ref: entry.ref, who: entry.who, currency: row.currency })}><FileText size={14} />Invoice{entry.ref ? ` ${entry.ref}` : ''}</button>}
+            <details className={styles.recordIds}><summary>Source details</summary>
+              <small>Component: {entry.component_id || 'Not supplied'}</small><small>Source identity: {entry.id || 'Not supplied'}</small>
+            </details>
+          </div>)}
+        </details>}
       </td>
       <td>{sourceLabel(row.category || 'Uncategorized')}{(row.source_category || row.original_category) && <small>Original: {sourceLabel(row.source_category || row.original_category)}</small>}{row.hub_category && <small>Hub: {sourceLabel(row.hub_category)}</small>}<small>{row.who || ''}</small>{row.account_id && <small>Account: {row.account_label || row.account_id}</small>}
         {getMappingNotice?.(row) && <small>{getMappingNotice(row)}</small>}
         {getCategoryTarget?.(row) && <button type="button" disabled={disabled} className={styles.sourceButton} onClick={() => onEditCategory(row)}><Pencil size={14} />{categoryNeedsRefresh ? 'Refresh to edit category' : getCategoryTarget(row).kind === 'nexttrade_mapping' ? 'Set KTC category mapping' : 'Edit category'}</button>}
         {row.split_category && <small>Split category is maintained in NextTrade books.</small>}
       </td>
-      <td>{reviewing ? reviewTreatment(row) : context === 'unknown' ? 'Incomplete evidence; outside known subtotal' : context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}{Number.isSafeInteger(row.rtm_covered_fee_cents)
+      <td>{reviewing ? row.sourceType === 'rtm_payment_explanation' ? 'Wire reconciliation; not an additional expense' : reviewTreatment(row) : context === 'unknown' ? 'Incomplete evidence; outside known subtotal' : context === 'wire' || context === 'split' ? 'Explanation only' : context === 'card' ? 'Card activity; not bank movement' : context === 'cash' && row.company === 'KTC' && row.included && !includeKtc ? 'KTC bank movement; excluded from management' : row.presentation_only ? 'Category explanation; same bank movement' : row.included === true ? 'Included' : row.included === false ? 'Excluded' : 'Inclusion not supplied'}{Number.isSafeInteger(row.rtm_covered_fee_cents)
         ? <small>{formatCents(row.rtm_covered_fee_cents, row.currency)} within the {formatCents(row.bill_total_cents ?? row.original_expense_cents, row.currency)} bill</small>
         : row.included === false && ['vendor_bill', 'bank_expense', 'nexttrade_expense'].includes(row.sourceType) && <small>Added to operating expenses here: {formatCents(0, row.currency)}</small>}
-        {row.status !== 'rtm_funded_bill' && <small>{words(row.status)}</small>}<small>{row.reason}</small>{row.source_reason && row.source_reason !== row.reason && <small>Source treatment: {row.source_reason}</small>}{expenseEvidence && <>{row.nexttrade_bill_copy && <small>KTC copy of a NextTrade expense</small>}{expenseEvidence(row).map((reason, index) => <small key={index}>{reason}</small>)}</>}</td>
+        {row.status !== 'rtm_funded_bill' && <small>{context === 'wire' && row.sourceType === 'wire_remainder' ? 'Unallocated cash; not the provisional fee total' : words(row.status)}</small>}
+        {row.status !== 'restricted' && row.bill_id && (Object.hasOwn(row, 'cost_overlap_cents') || Object.hasOwn(row, 'cost_coverage_status')) && <>
+          <small>Cost coverage: {row.cost_coverage_status ? words(row.cost_coverage_status) : 'Not supplied / restricted'}</small>
+          <small>Validation: {row.reduces_professional_fees === true ? 'active, validated, undisputed bill link' : row.reduces_professional_fees === false ? 'no eligible validated bill link' : 'Not supplied / restricted'}</small>
+          {row.sourceType === 'wire_approved_bill' || row.status === 'approved_payment_pending' ? <small>Two signatures; payment pending. Signatures do not prove bank settlement.</small>
+            : row.sourceType === 'wire_allocation' && <small>Posted payment allocation; bank settlement is separate evidence.</small>}
+        </>}
+        <small>{row.reason}</small>{row.source_reason && row.source_reason !== row.reason && <small>Source treatment: {row.source_reason}</small>}{expenseEvidence && <>{row.nexttrade_bill_copy && <small>KTC copy of a NextTrade expense</small>}{expenseEvidence(row).map((reason, index) => <small key={index}>{reason}</small>)}</>}</td>
       {reviewing && <td className={styles.numeric}>{formatCents(reviewSourceAmounts(row, context, reviewKind).original, row.currency)}{Object.hasOwn(row, 'ktc_covered_cents') && row.ktc_covered_cents !== 0 && <small>KTC-covered portion: {formatCents(row.ktc_covered_cents, row.currency)}</small>}{Object.hasOwn(row, 'nexttrade_product_cost_consumed_cents') && row.nexttrade_product_cost_consumed_cents !== 0 && <small>Allocated to product costs: {formatCents(row.nexttrade_product_cost_consumed_cents, row.currency)}</small>}</td>}
-      <td className={styles.numeric}>{formatCents(reviewing ? reviewSourceAmounts(row, context, reviewKind).counted : context !== 'unknown' && Object.hasOwn(row, 'contribution_cents') ? row.contribution_cents : row.cents, row.currency)}<small>{row.currency || 'Currency not supplied'}</small>{typeof row.estimate_before_bill_cents === 'number' && <small>Before bill: {formatCents(row.estimate_before_bill_cents, row.currency)}<br />Difference: {formatCents(row.bill_variance_cents, row.currency)}</small>}</td>
+      <td className={styles.numeric}>{formatCents(reviewing ? reviewSourceAmounts(row, context, reviewKind).counted : context !== 'unknown' && Object.hasOwn(row, 'contribution_cents') ? row.contribution_cents : row.cents, row.currency)}<small>{row.currency || 'Currency not supplied'}</small>{typeof row.estimate_before_bill_cents === 'number' && <small>Before bill: {formatCents(row.estimate_before_bill_cents, row.currency)}<br />Difference: {formatCents(row.bill_variance_cents, row.currency)}</small>}
+        {row.status !== 'restricted' && row.bill_id && (Object.hasOwn(row, 'cost_overlap_cents') || Object.hasOwn(row, 'cost_coverage_status')) && <>
+          <small>Represented cost within funding: {formatCents(row.cost_overlap_cents, row.currency)}</small>
+          <small>Pending-validation deduction: {formatCents(row.provisional_overlap_reduction_cents, row.currency)}</small>
+          <small>Validated deduction: {formatCents(row.validated_fee_reduction_cents, row.currency)}</small>
+          <small>Funding not represented by costs: {formatCents(row.funding_not_represented_cents, row.currency)}</small>
+          <small>Bill unfunded portion: {formatCents(row.bill_unfunded_cents, row.currency)}</small>
+        </>}
+      </td>
       <td className={styles.numeric}>{formatCents(row.signed_cents, row.currency)}</td>
     </tr>)}</tbody>
   </table></div>;
+}
+
+function WireReconciliation({ wireGroups, sourceProps }) {
+  return <section className={styles.band} aria-label="Wire allocations"><h3>RTM and wire reconciliation</h3>
+    <p className={styles.meta}>Explicit represented costs can reduce provisional RTM Professional Fees before bill validation. Validated bill reductions are separate. Neither cost coverage nor two signatures proves bank settlement.</p>
+    {list(wireGroups).map(wire => {
+      const hasFeeBreakdown = wire.provisional_fee_cents !== undefined || wire.validated_fee_reduction_cents !== undefined || wire.provisional_overlap_reduction_cents !== undefined;
+      return <details className={styles.details} key={wire.id} id={`profitability-wire-${wire.id}`}><summary>{wire.party || 'Wire'} / {wire.date}<span>{formatCents(wire.sent_cents, wire.currency)}</span></summary>
+        <dl className={styles.wireTotals}>
+          <div><dt>Original KTC transfer</dt><dd>{formatCents(wire.sent_cents, wire.currency)}</dd></div>
+          {hasFeeBreakdown && <>
+            <div><dt>Represented cost within funding</dt><dd>{formatCents(wire.cost_overlap_cents, wire.currency)}<small>Already reflected in the deductions below; not an extra deduction.</small></dd></div>
+            <div><dt>Deduction for bills awaiting validation</dt><dd>{formatCents(wire.provisional_overlap_reduction_cents, wire.currency)}</dd></div>
+            <div><dt>Reduction from validated linked bills</dt><dd>{formatCents(wire.validated_fee_reduction_cents, wire.currency)}</dd></div>
+          </>}
+          <div><dt>Recorded fee</dt><dd>{formatCents(wire.fee_cents, wire.currency)}</dd></div>
+          {wire.refunded_cents !== undefined && <div><dt>Returned funding</dt><dd>{formatCents(wire.refunded_cents, wire.currency)}</dd></div>}
+          <div><dt>{hasFeeBreakdown ? 'Remaining provisional Professional Fees' : 'Uncategorized funding'}</dt><dd>{formatCents(hasFeeBreakdown ? wire.provisional_fee_cents : wire.uncategorized_cents, wire.currency)}</dd></div>
+          <div><dt>Posted bill payments</dt><dd>{formatCents(wire.allocated_cents, wire.currency)}</dd></div>
+          {wire.approved_pending_cents !== undefined && <div><dt>Two signatures, payment pending</dt><dd>{formatCents(wire.approved_pending_cents, wire.currency)}</dd></div>}
+          {wire.funding_balance_cents !== undefined && <div><dt>Funding difference after payments, approvals, fees and returns</dt><dd>{formatCents(wire.funding_balance_cents, wire.currency)}<small>Cash allocation difference, not the remaining provisional fee.</small>{wire.valid === false && <small>Unreconciled allocation evidence.</small>}</dd></div>}
+        </dl>
+        {(wire.valid === false || wire.provisional_fee_cents === null) && <p className={styles.notice}>Incomplete or conflicting allocation evidence. Remaining fees are not confirmed; known amounts are not proof of reconciliation.</p>}
+        <details className={styles.recordIds}>
+          <summary>How these amounts were calculated</summary>
+          <small>KTC bank transaction ID {wire.id}</small>
+          <small>Posted bill payments and signature-approved funding describe payment allocations, not additional expenses or proof of bank settlement. Bill validation is a separate status.</small>
+          {hasFeeBreakdown && <small>Remaining provisional Professional Fees equal original funding less the pending-validation deduction, validated reduction, recorded fees and returned funding. Represented cost is already included in those reductions. Missing amounts are not inferred.</small>}
+          <small>Each linked bill shows its own funding portion, represented cost and unfunded bill portion. The full bill and its cost evidence are not additional wire deductions.</small>
+        </details>
+        <SourceRows rows={list(wire.rows)} {...sourceProps} context="wire" />
+      </details>;
+    })}
+    {!list(wireGroups).length && <p className={styles.empty}>No wire explanations returned.</p>}
+  </section>;
 }
 
 function Coverage({ coverage }) {
@@ -300,8 +364,6 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const generation = useRef(0);
   const sourceRevision = useRef(0);
   const categorySourceRevision = useRef(0);
-  const openedFeeBill = useRef(null);
-  const loadedReport = useRef(false);
   const options = preferences[view];
   const userId = userProfile?.id;
   const accessKey = JSON.stringify([userId, userProfile?.role, isSuperAdmin, Object.keys(modulePerms).sort().map(key => [key, modulePerms[key]])]);
@@ -313,7 +375,6 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const result = results[requestKey];
   const sourceChanged = sourceChangedSinceLoad || result?.refresh === -1;
   const report = result?.report;
-  useEffect(() => { loadedReport.current = !!report; }, [report]);
   const section = report?.[view];
   const metrics = view === 'cash' ? CASH_METRICS : PROFIT_METRICS;
   const monthlyMetrics = view === 'profitability' && !expandedMonths ? metrics.filter(([key]) => MONTHLY_SUMMARY.includes(key)) : metrics;
@@ -378,7 +439,6 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
       setPeek(row);
     } else if (row.bill_id && canBill) {
       if (typeof onOpenBill === 'function') {
-        openedFeeBill.current = row.category === 'professional_fees' ? row.bill_id : null;
         setPeek(null);
         onOpenBill({ id: row.bill_id, bill_number: row.ref || '', title: row.who || row.label || 'Bill', ...(row.review_bill ? { section: 'bill_validate' } : {}) });
       } else {
@@ -433,13 +493,12 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
 
   useEffect(() => { setResults({}); }, [accessKey]);
   useEffect(() => { setPeek(null); }, [requestKey, isActive]);
-  useEffect(() => { if (isActive) openedFeeBill.current = null; }, [isActive]);
   useEffect(() => {
     setSelection(null); setExpenseFocus(null); setSalesFocus(null); setSalesVisited(false);
     setEditing(null); setPendingCategoryEdit(null); setCategoryMessage('');
   }, [requestKey, view]);
   useEffect(() => {
-    const changed = event => {
+    const changed = () => {
       sourceRevision.current += 1;
       if (!ownSelectionEvent.current) {
         categorySourceRevision.current += 1;
@@ -448,10 +507,6 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
       }
       setSourceChanged(true);
       setResults(previous => Object.fromEntries(Object.entries(previous).map(([key, value]) => [key, { ...value, refresh: -1 }])));
-      if (loadedReport.current && event.detail?.wireChanged
-        || openedFeeBill.current && event.detail?.billId === openedFeeBill.current) {
-        setRefresh(value => value + 1);
-      }
     };
     window.addEventListener(KTC_EXPENSES_CHANGED, changed);
     return () => window.removeEventListener(KTC_EXPENSES_CHANGED, changed);
@@ -646,28 +701,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           })}
           {!groups.length && <p className={styles.empty}>No source rows returned for this scope.</p>}
         </section>
-          <section className={styles.band} aria-label="Wire allocations"><h3>RTM and wire reconciliation</h3><p className={styles.meta}>RTM funding stays in Professional Fees until a validated bill is linked through two signatures or a posted payment. The bill then follows its own category.</p>
-            {list(report.cash.wireGroups).map(wire => <details className={styles.details} key={wire.id} id={`profitability-wire-${wire.id}`}><summary>{wire.party || 'Wire'} / {wire.date}<span>{formatCents(wire.sent_cents, wire.currency)}</span></summary>
-              <dl className={styles.wireTotals}>
-                <div><dt>Original KTC transfer</dt><dd>{formatCents(wire.sent_cents, wire.currency)}</dd></div>
-                <div><dt>Posted bill payments</dt><dd>{formatCents(wire.allocated_cents, wire.currency)}</dd></div>
-                {wire.approved_pending_cents !== undefined && <div><dt>Two signatures, payment pending</dt><dd>{formatCents(wire.approved_pending_cents, wire.currency)}</dd></div>}
-                {wire.validated_fee_reduction_cents !== undefined && <div><dt>Reduction from validated linked bills</dt><dd>{formatCents(wire.validated_fee_reduction_cents, wire.currency)}</dd></div>}
-                <div><dt>Recorded fee</dt><dd>{formatCents(wire.fee_cents, wire.currency)}</dd></div>
-                {wire.refunded_cents !== undefined && <div><dt>Returned funding</dt><dd>{formatCents(wire.refunded_cents, wire.currency)}</dd></div>}
-                <div><dt>{wire.provisional_fee_cents !== undefined ? 'Provisional Professional Fees' : 'Uncategorized funding'}</dt><dd>{formatCents(wire.provisional_fee_cents !== undefined ? wire.provisional_fee_cents : wire.uncategorized_cents, wire.currency)}</dd></div>
-              </dl>
-              <details className={styles.recordIds}>
-                <summary>How these amounts were calculated</summary>
-                <small>KTC bank transaction ID {wire.id}</small>
-                <small>Posted bill payments add up the recorded portions assigned to this transfer. Open the bill on each row for its source document and use the recorded payment date to trace settlement.</small>
-                {wire.validated_fee_reduction_cents !== undefined && <small>The reduction includes the linked portions of active, validated, undisputed bills. Provisional Professional Fees equal the original transfer less that reduction, recorded fees, and returned funding. Recorded fees are shown separately.</small>}
-                {wire.provisional_fee_cents === null && <small>The report needs complete, reconciled allocation evidence to calculate the provisional fee.</small>}
-              </details>
-              <SourceRows rows={list(wire.rows)} {...sourceProps} context="wire" />
-            </details>)}
-            {!list(report.cash.wireGroups).length && <p className={styles.empty}>No wire explanations returned.</p>}
-          </section>
+        <WireReconciliation wireGroups={report.cash.wireGroups} sourceProps={sourceProps} />
         {list(report.cash.splitGroups).length > 0 && <section className={styles.band} aria-label="Bank split allocations"><h3>Bank split allocations</h3>
           {report.cash.splitGroups.map(split => <details className={styles.details} key={split.id}><summary>{split.date} / {split.id}<span>{formatCents(split.cents, split.currency)} / {split.valid ? 'Allocated breakdown' : 'Allocation needs review'}</span></summary>
             {!split.valid && <p className={styles.notice}>The parent bank amount remains in category totals; this allocation is not used.</p>}

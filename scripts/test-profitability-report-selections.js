@@ -244,6 +244,7 @@ test('linked order-cost bills and RTM allocations never become second profitabil
     source.profitability.cells = [{ invoice_id: 'inv', line_id: 'goods', invoice: 'AMERICA TEST', customer: 'Test customer', release: '1001-TEST',
       invoice_date: '2026-11-01', goods_revenue: 500, transport_revenue: 20, base_cost: 100, commission: 0, inbound_allowance: 0,
       brokerage: 0, bonded: 0, trucking_cost: 0, freight_cost: 100, goods_profit: 400, transport_profit: -80, profit: 320,
+      rtm_cost_coverage: { freight_cost: [{ id: 'freight-portion', bill_id: 'freight-bill', currency: 'USD', represented_cents: 10000 }] },
       cost_evidence: { freight_cost: { allocation_kind: 'release_share', bills: [{ bill_id: 'freight-bill' }] } } }];
     const result = build(source, { from: '2026-11-01', to: '2026-11-30', includeNexttrade: true });
     assert.equal(result.profitability.totals.shipment_cost_cents, 20000);
@@ -255,7 +256,8 @@ test('linked order-cost bills and RTM allocations never become second profitabil
     assert.equal(linked.selection_eligible, false);
     assert.equal(linked.order_cost_references[0].customer, 'Test customer');
     const explanations = rows(result).filter(r => r.sourceType === 'rtm_payment_explanation');
-    assert.match(explanations.find(r => r.bill_id).reason, /\$0 added here/);
+    assert.match(explanations.find(r => r.bill_id).reason, /proven represented cost portion/);
+    assert.equal(explanations.find(r => r.bill_id).cost_overlap_cents, 10000);
     assert.equal(explanations.find(r => r.bill_id).category, 'professional_fees');
     assert.equal(explanations.find(r => r.bill_id).original_category, 'freight');
     assert.equal(rows(result).find(r => r.sourceType === 'rtm_fee_expense').cents, 2000);

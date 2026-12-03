@@ -91,6 +91,7 @@
 .details[open] > summary { background: #f4f7f7; }
 .sourceButton { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: #126a71; background: transparent; border: 0; padding: 3px 0; text-decoration: underline; text-underline-offset: 3px; }
 .wireTotals { display: flex; flex-wrap: wrap; gap: 14px 28px; padding: 12px 8px; }
+.wireTotals > div { flex: 1 1 220px; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .wireTotals dt { font-size: 12px; color: var(--pcf-muted); }
 .wireTotals dd { font-variant-numeric: tabular-nums; font-weight: 600; }
 .coverageMeta { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px 24px; padding: 12px 4px; font-size: 12px; overflow-wrap: anywhere; }

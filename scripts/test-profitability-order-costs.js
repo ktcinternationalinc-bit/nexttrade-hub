@@ -216,7 +216,7 @@ async function main() {
     assert.match(costStatus(base), /Estimated.*purchase average/i);
   });
   await test('matched purchase allocation is actual only after validation, not merely a bill link', () => {
-    for (const review of ['unreviewed', 'disputed', 'validated']) {
+    for (const review of ['unreviewed', 'validated']) {
       const c = evidenceCell({ cost_method: 'release', cost_sources: [purchase('matched', 80000, 20000)],
         cost_review: { base_cost: { status: review, bill_ids: ['matched'] } } }, new Map([['matched', review]]));
       const base = cost(report([c]));
@@ -225,7 +225,9 @@ async function main() {
       assert.equal(base.cost_evidence.allocated_cents, base.cents);
       assert.equal(base.cost_evidence.allocation_kind, 'release_purchase');
       assert.equal(base.cost_evidence.bills[0].review_status, review);
-      assert.match(costStatus(base), review === 'validated' ? /^Actual/ : review === 'disputed' ? /disputed/i : /awaiting validation/i);
+      assert.equal(base.confirmed_cents, review === 'validated' ? 1000000 : null);
+      assert.equal(base.estimated_cents, 0);
+      assert.match(costStatus(base), review === 'validated' ? /^Actual/ : /awaiting validation/i);
     }
   });
   await test('manual estimates and mixed actual/estimate coverage retain distinct labels', () => {
@@ -252,7 +254,7 @@ async function main() {
     assert.equal(base.cost_evidence.rate_per_lb, 0.25);
     assert.match(costStatus(base), /^Actual/);
   });
-  for (const review of ['unreviewed', 'disputed', 'validated']) {
+  for (const review of ['unreviewed', 'validated']) {
     await test(`supplier coverage preserves ${review} review precedence`, () => {
       const c = evidenceCell({ cost_method: 'release', cost_sources: [purchase('matched', 80000, 20000)],
         cost_review: { base_cost: { status: review, bill_ids: ['matched'] } } }, new Map([['matched', review]]));
@@ -266,10 +268,107 @@ async function main() {
       assert.equal(base.confirmed_cents, review === 'validated' ? 1000000 : null);
       const label = costStatus(base);
       assert.match(label, review === 'validated' ? /^Actual.*confirmed allocation/i
-        : review === 'disputed' ? /disputed/i : /awaiting validation/i);
+        : /awaiting validation/i);
       if (review !== 'validated') assert.doesNotMatch(label, /actual|confirmed/i);
     });
   }
+  await test('disputed supplier cost stays unresolved with or without quantity coverage', () => {
+    // aefa55d7 excluded disputed bills. The source loader supplies disputed_bill_ids;
+    // stale supplier evidence must not reinstate a cost when no fallback is supplied.
+    for (const extra of [{}, { estimate_cells: [], disputed_bill_ids: ['matched'] }]) {
+      const c = evidenceCell({ cost_method: 'release', cost_sources: [purchase('matched', 80000, 20000)],
+        cost_review: { base_cost: { status: 'disputed', bill_ids: ['matched'] },
+          commission: { status: 'disputed', bill_ids: ['matched'] } } }, new Map([['matched', 'disputed']]));
+      const cells = [c, cell({ invoice_id: 'unaffected-order', line_id: 'unaffected-line' })];
+      const before = structuredClone(cells);
+      const r = report(cells, extra);
+      const base = cost(r);
+      assert.equal(base.status, 'disputed_bill');
+      assert.equal(base.bill_review_status, 'disputed');
+      assert.deepEqual(base.bill_ids, ['matched']);
+      assert.equal(base.cents, null);
+      assert.equal(base.signed_cents, null);
+      assert.equal(base.confirmed_cents, null);
+      assert.equal(base.unreviewed_bill_cents, 0);
+      assert.equal(base.cost_evidence, null);
+      assert.equal(costStatus(base), 'Missing cost - disputed bill');
+      assert.equal(cost(r, 'commission').cents, null, 'The same disputed supplier bill also backs commission');
+      const orders = orderCostGroups(r.profitability.rows);
+      const disputed = orders.find(order => order.rows.some(row => row.invoice_id === 'order-1'));
+      assert.equal(disputed.goodsCents, 2000000);
+      assert.equal(disputed.shippingCents, 150000);
+      assert.equal(disputed.knownCostCents, 215000, 'Only inbound $50, brokerage $25, bond $75, truck $800 and freight $1200 remain known');
+      assert.equal(disputed.costCents, null);
+      assert.equal(disputed.grossProductCents, null);
+      assert.equal(disputed.profitCents, null);
+      assert.equal(orderMetricDetail(disputed, 'gross').components[1].value, null);
+      assert.equal(orderMetricDetail(disputed, 'net').value, null);
+      const unaffected = orders.find(order => order !== disputed);
+      assert.equal(unaffected.costCents, 1225000);
+      assert.equal(unaffected.profitCents, 925000);
+      assert.equal(r.profitability.totals.known_shipment_cost_cents, 1440000);
+      assert.equal(r.profitability.totals.shipment_cost_cents, null);
+      assert.equal(r.profitability.totals.shipment_profit_cents, null);
+      assert(r.warnings.some(warning => warning.code === 'missing_shipment_cost'));
+      assert.deepEqual(cells, before);
+    }
+  });
+  await test('authoritative dispute identities override stale validated supplier evidence', () => {
+    for (const rawBill of [false, true]) {
+      const c = evidenceCell({ cost_method: 'release', cost_sources: [purchase('matched', 80000, 20000)],
+        cost_review: { base_cost: { status: 'validated', bill_ids: ['matched'] } } }, new Map([['matched', 'validated']]));
+      const input = { profitability: { reviewed_costs_only: true, cells: [c], estimate_cells: [],
+        disputed_bill_ids: rawBill ? [] : ['matched'] },
+        periods: rawBill ? [{ from: options.from, to: options.to, stats: { raw_bills: [{ id: 'matched', disputed: true }] } }] : [] };
+      const before = structuredClone(input);
+      const base = cost(buildProfitabilityCashFlow(input, options));
+      assert.equal(base.cents, null);
+      assert.equal(base.confirmed_cents, null);
+      assert.equal(base.cost_evidence, null);
+      assert.equal(base.bill_review_status, 'disputed');
+      assert.equal(costStatus(base), 'Missing cost - disputed bill');
+      assert.deepEqual(input, before);
+    }
+  });
+  await test('a disputed explicit allocation restores its estimate and preserves other covered cost', () => {
+    const c = cell({ cost_coverage: { trucking_cost: { currency: 'USD', estimate_cents: 80000,
+      allocations: [
+        { id: 'disputed-portion', bill_id: 'held-truck', confirmed: true, actual_cents: 45000, covered_estimate_cents: 40000 },
+        { id: 'valid-portion', bill_id: 'valid-truck', confirmed: true, actual_cents: 22000, covered_estimate_cents: 20000 },
+      ] } } });
+    const before = structuredClone(c);
+    const original = report([c]);
+    assert.equal(cost(original, 'trucking_cost').cents, 87000);
+    assert.equal(original.profitability.totals.shipment_cost_cents, 1232000);
+    assert.equal(original.profitability.totals.shipment_profit_cents, 918000);
+    const r = report([c], { disputed_bill_ids: ['held-truck'] });
+    const truck = cost(r, 'trucking_cost');
+    assert.equal(truck.cents, 82000);
+    assert.equal(truck.estimated_cents, 60000);
+    assert.equal(truck.confirmed_cents, 22000);
+    assert.equal(truck.cost_evidence.allocated_cents, 82000);
+    assert.deepEqual(truck.cost_evidence.allocations, [{ id: 'valid-portion', bill_id: 'valid-truck', actual_cents: 22000 }]);
+    assert.equal(costStatus(truck), 'Actual + estimated remainder');
+    assert.equal(r.profitability.totals.shipment_cost_cents, 1227000);
+    assert.equal(r.profitability.totals.shipment_profit_cents, 923000);
+    assert.equal(r.cash.totals.bank_payments_cents, original.cash.totals.bank_payments_cents);
+    assert.deepEqual(c, before);
+  });
+  await test('cost status preserves unresolved dispute reasons without inventing a bill amount', () => {
+    for (const row of [
+      { cents: null, bill_review_status: 'disputed' },
+      { cents: null, cost_evidence: { bills: [{ review_status: 'disputed' }] } },
+      { cents: null, bill_review_status: 'validated', cost_evidence: { bills: [{ review_status: 'disputed' }] } },
+    ]) {
+      const before = structuredClone(row);
+      assert.equal(costStatus(row), 'Missing cost - disputed bill');
+      assert.deepEqual(row, before);
+    }
+    assert.equal(costStatus({ cents: 1000000, bill_review_status: 'disputed' }), 'Bill amount - disputed');
+    assert.equal(costStatus({ cents: null, bill_review_status: 'unreviewed' }), 'Missing cost');
+    assert.equal(costStatus({ cents: null }), 'Missing cost');
+    assert.equal(costStatus({ cents: 0 }), 'No cost applied');
+  });
   await test('CNF freight and combined shipping are counted once, never as extra sales', () => {
     for (const combined of [false, true]) {
       const r = report([cell({ transport_revenue: 0, cnf_shipping_included: true, cnf_shipping_cost: 2000,

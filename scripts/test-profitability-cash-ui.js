@@ -147,6 +147,7 @@ function verifyAccountingBillBridge() {
   assert.equal(destination().openBillTarget, target);
   assert.equal(destination().onBackFromBill, state.props.onReturn);
   console.log('AccountingTab bill bridge: target, labels, Back restoration, Waiting/work-feed compatibility passed');
+  return { functions, declarations: ['feedBill', 'profitabilityBill', 'rtmBill'].map(declaration).join('\n'), billProps };
 }
 function verifyMergedReviewInterface() {
   const React = req('react'), { renderToStaticMarkup } = req('react-dom/server');
@@ -223,7 +224,7 @@ function verifyMergedReviewInterface() {
   assert(components('SourceRows').some(node => attribute(node, 'reviewKind')?.value?.value === 'income'));
   console.log('PASS merged review interface: KTC-first linked evidence, unknown amounts, income units, expense focus and shared CAS callbacks');
 }
-verifyAccountingBillBridge();
+const billBridge = verifyAccountingBillBridge();
 verifyMergedReviewInterface();
 const partialProfitFixture = verifyDrilldowns();
 const pTotals = { revenue_cents: 24850000, shipment_cost_cents: 18235000, confirmed_cost_cents: 17895000, shipment_profit_cents: 6615000, operating_expenses_cents: null, known_operating_expenses_cents: 1240000, nexttrade_sales_cents: 0, nexttrade_expenses_cents: 0, operating_result_cents: null, known_operating_result_cents: 5375000, estimated_cost_cents: 340000, missing_cost_count: 2, provisional: true };
@@ -261,6 +262,55 @@ function report(options) {
   return result;
 }
 
+function rtmReport(options) {
+  const result = report(options);
+  const pending = row('rtm-approved', 'inbound_allowance', 450000, {
+    sourceType: 'wire_approved_bill', bill_id: 'rtm-pending-bill', ref: 'RTM-PENDING-1',
+    who: 'RTM fixture supplier', included: false, signed_cents: null, status: 'approved_payment_pending',
+    request_label: 'RTM fixture request', approved_at: '2026-11-19T12:00:00Z', bill_date: '2026-11-17',
+    reason: 'Bill linked by two signatures. Payment is pending.', reduces_professional_fees: false,
+    bill_total_cents: 600000, cost_overlap_cents: 300000, provisional_overlap_reduction_cents: 300000,
+    validated_fee_reduction_cents: 0, funding_not_represented_cents: 150000, bill_unfunded_cents: 150000,
+    cost_coverage_status: 'partial', cost_coverage: [{ id: 'rtm-cost-pending', bill_id: 'rtm-pending-bill',
+      component_id: 'fixture-order:inbound_allowance', represented_cents: 300000,
+      component: 'inbound_allowance', invoice_id: 'rtm-invoice-184', ref: 'INV-RTM-184', who: 'Eastern Materials', release: '1001-267',
+      date: '2026-10-20', outside_period: true, report_excluded: true }],
+  });
+  const paid = row('rtm-paid', 'freight_cost', -400000, {
+    sourceType: 'wire_allocation', bill_id: 'rtm-validated-bill', ref: 'RTM-VALIDATED-2',
+    who: 'RTM fixture carrier', included: false, status: 'allocation', paid_date: '2026-11-20',
+    bill_date: '2026-11-16', reason: 'Explains parent wire; not another bank withdrawal',
+    reduces_professional_fees: true, bill_total_cents: 450000, cost_overlap_cents: 250000,
+    provisional_overlap_reduction_cents: 0, validated_fee_reduction_cents: 250000,
+    funding_not_represented_cents: 150000, bill_unfunded_cents: 50000,
+    cost_coverage_status: 'partial', cost_coverage: [],
+  });
+  const remainder = row('rtm-unallocated', 'professional_fees', -90000, {
+    sourceType: 'wire_remainder', bill_id: null, ref: 'Unallocated RTM cash',
+    included: false, status: 'provisional_fee', reason: 'Already included in parent bank withdrawal',
+  });
+  result.cash.wireGroups = [{
+    id: 'wire-rtm', party: 'RTM', date: '2026-11-18', currency: 'USD', valid: true, counted: false,
+    sent_cents: 1000000, allocated_cents: 400000, approved_pending_cents: 450000,
+    fee_cents: 10000, refunded_cents: 50000, cost_overlap_cents: 550000,
+    provisional_overlap_reduction_cents: 300000, validated_fee_reduction_cents: 250000,
+    provisional_fee_cents: 390000, funding_balance_cents: 90000, uncategorized_cents: 90000,
+    rows: [pending, paid, remainder],
+  }, {
+    id: 'wire-rtm-incomplete', party: 'RTM incomplete', date: '2026-11-21', currency: 'USD',
+    valid: false, counted: false, sent_cents: 250000, allocated_cents: null, approved_pending_cents: null,
+    fee_cents: null, refunded_cents: null, provisional_fee_cents: null, uncategorized_cents: null,
+    funding_balance_cents: null, rows: [],
+  }];
+  result.profitability.rows.push(...[pending, paid].map(part => ({ ...part,
+    id: 'explanation:' + part.id, sourceType: 'rtm_payment_explanation', category: 'professional_fees',
+    wire_id: 'wire-rtm', original_category: part.category, report_contribution_cents: 0,
+    report_excluded: true, report_selected: false, selection_eligible: false,
+    reason: 'Represented cost reduces RTM Professional Fees once; payment and validation remain separate.',
+  })), row('unrelated-rtm-bill', 'rent', -12300, { ref: 'UNRELATED-BILL', bill_id: 'unrelated-rtm-bill' }));
+  return result;
+}
+
 (async () => {
   if (process.argv.includes('--unit')) return;
   let playwright;
@@ -273,7 +323,7 @@ function report(options) {
   const globalTree = req('postcss').parse(read('src/app/globals.css'));
   globalTree.walkAtRules('import', rule => rule.remove());
   const globalCss = (await req('postcss')([req('tailwindcss')({ content: [{ raw: source, extension: 'jsx' }, { raw: read('src/components/BillPeek.jsx'), extension: 'jsx' }], theme: { extend: {} }, plugins: [] })]).process(globalTree, { from: undefined })).css;
-  const script = `const modules={};function define(name,fn){const exports={};fn(require,exports);modules[name]=exports;}function require(name){if(name==='react')return React;if(name==='react-dom')return ReactDOM;if(name==='lucide-react')return LucideReact;if(name.endsWith('.module.css'))return ${JSON.stringify(styles)};if(name==='../lib/supabase'||name==='./supabase')return {supabase:{auth:{getSession:async()=>({data:{session:{access_token:'fixture-bearer'}}})}}};if(name==='./InvoicePeek')return {default:()=>null,__esModule:true};if(modules[name])return modules[name];throw Error('Missing module '+name);}
+  const script = `const modules={};function define(name,fn){const exports={};fn(require,exports);modules[name]=exports;}function require(name){if(name==='react')return React;if(name==='react-dom')return ReactDOM;if(name==='lucide-react')return LucideReact;if(name.endsWith('.module.css'))return ${JSON.stringify(styles)};if(name==='../lib/supabase'||name==='./supabase')return {supabase:{auth:{getSession:async()=>({data:{session:{access_token:'fixture-bearer'}}})}}};if(name==='./InvoicePeek')return {default:({invoiceId,onClose})=>React.createElement('section',{'aria-label':'Fixture invoice destination'},React.createElement('p',{'data-invoice-id':invoiceId},'Fixture invoice'),React.createElement('button',{type:'button',onClick:onClose},'Close invoice')),__esModule:true};if(modules[name])return modules[name];throw Error('Missing module '+name);}
   define('../lib/hub-fetch',function(require,exports){${compile('src/lib/hub-fetch.js')}});
   define('../lib/expense-report-events',function(require,exports){${compile('src/lib/expense-report-events.js')}});
   define('../lib/cat-picker-state',function(require,exports){${compile('src/lib/cat-picker-state.js')}});
@@ -288,32 +338,57 @@ function report(options) {
   define('./BillPeek',function(require,exports){${compile('src/components/BillPeek.jsx')}});
   define('component',function(require,exports){${compile('src/components/ProfitabilityCashFlowTab.jsx')}});
   window.billOpenCalls=[];
+  window.billReturnEvents=[];
+  window.addEventListener('nt-acct-returned',event=>window.billReturnEvents.push(event.detail));
   function App(){
     const [active,setActive]=React.useState(true);
     const [billCallback,setBillCallback]=React.useState(false);
+    const [billNavigation,setBillNavigation]=React.useState(false);
+    const [sub,setSub]=React.useState('profitability_cash_flow');
+    const [back,setBack]=React.useState(null);
+    const [billTarget,setBillTarget]=React.useState(null);
+    const [,setCostGroupTarget]=React.useState(null);
+    const props={};
+    ${billBridge.functions}
+    ${billBridge.declarations}
+    const billProps=${billBridge.billProps};
     const [access,setAccess]=React.useState({role:'super_admin',modulePerms:{}});
     window.setFixtureActive=setActive;
     window.setFixtureBillCallback=setBillCallback;
+    window.setFixtureBillNavigation=setBillNavigation;
     window.setFixtureAccess=setAccess;
-    return React.createElement(modules.component.default,{userProfile:{id:'fixture-user',role:access.role},modulePerms:access.modulePerms,active,onOpenBill:billCallback?target=>window.billOpenCalls.push(target):undefined});
+    return React.createElement(React.Fragment,null,
+      React.createElement(modules.component.default,{userProfile:{id:'fixture-user',role:access.role},modulePerms:access.modulePerms,
+        active:active&&sub==='profitability_cash_flow',onOpenBill:billCallback?target=>{window.billOpenCalls.push(target);if(billNavigation)openBillFrom(target);}:undefined}),
+      sub==='bills'&&React.createElement('section',{'aria-label':'Fixture bill destination',className:'root'},
+        React.createElement('h2',null,'Bill '+billProps.openBillTarget.bill_number),
+        React.createElement('p',{'data-bill-id':billProps.openBillTarget.id},billProps.openBillTarget.title),
+        React.createElement('p',null,'Opened from '+billProps.openedFromLabel),
+        React.createElement('button',{type:'button',className:'sourceButton',onClick:billProps.onBackFromBill},'Back to '+billProps.backFromBillLabel)));
   }ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));`;
   const assets = { '/react.js': fs.readFileSync(path.join(path.dirname(req.resolve('react/package.json')), 'umd/react.development.js')), '/react-dom.js': fs.readFileSync(path.join(path.dirname(req.resolve('react-dom/package.json')), 'umd/react-dom.development.js')), '/lucide.js': fs.readFileSync(path.join(path.dirname(req.resolve('lucide-react/package.json')), 'dist/umd/lucide-react.js')), '/app.js': script, '/style.css': globalCss + '\n' + css + '\nbody{margin:0;font-family:Arial,sans-serif}.fixture-header{height:48px;padding:12px 24px;color:#dde4e5;font-size:14px}.fixture-main{margin:0 24px 24px}@media(max-width:600px){.fixture-header{padding:12px}.fixture-main{margin:0 8px 8px}}' };
   const server = http.createServer((request, response) => {
-    if (assets[request.url]) { response.setHeader('Content-Type', request.url.endsWith('.css') ? 'text/css' : 'text/javascript'); response.end(assets[request.url]); }
-    else if (request.url === '/') { response.setHeader('Content-Type', 'text/html'); response.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body><header class="fixture-header">Hub / Accounting <span style="float:right;font-size:12px">UI verification fixture</span></header><main class="fixture-main" id="app"></main><script src="/react.js"></script><script>window.react=React;</script><script src="/react-dom.js"></script><script src="/lucide.js"></script><script src="/app.js"></script></body></html>'); }
+    if (assets[request.url]) { response.setHeader('Content-Type', (request.url.endsWith('.css') ? 'text/css' : 'text/javascript') + '; charset=utf-8'); response.end(assets[request.url]); }
+    else if (request.url === '/') { response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body><header class="fixture-header">Hub / Accounting <span style="float:right;font-size:12px">UI verification fixture</span></header><main class="fixture-main" id="app"></main><script src="/react.js"></script><script>window.react=React;</script><script src="/react-dom.js"></script><script src="/lucide.js"></script><script src="/app.js"></script></body></html>'); }
     else { response.statusCode = 404; response.end(); }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const port = server.address().port;
   console.log('Fixture server: http://127.0.0.1:' + port);
-  let browser;
+  console.log('Fixture artifacts: ' + output);
+  let browser, page;
   try {
     const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
     const executablePath = process.env.PLAYWRIGHT_EXECUTABLE_PATH || (process.platform === 'win32' && fs.existsSync(edge) ? edge : undefined);
     browser = await chromium.launch({ executablePath, headless: true });
-    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
-    const errors = [], requests = [];
+    page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, acceptDownloads: true });
+    const errors = [], requests = [], externalRequests = [];
     page.on('pageerror', error => { errors.push(error.message); console.error('Browser:', error.message); });
+    await page.route('**/*', route => {
+      if (new URL(route.request().url()).origin === 'http://127.0.0.1:' + port) return route.fallback();
+      externalRequests.push(route.request().url());
+      return route.abort('blockedbyclient');
+    });
     let mode = 'success';
     let holdReport = null, drillFixture = null;
     let eliteReport = null, orderReport = null;
@@ -846,11 +921,185 @@ function report(options) {
     }
     console.log('PASS browser regressions: in-flight invalidation, partial profits, linked bills, category stale/conflict/unconfirmed saves and duplicate-submit guard');
     await testExpenseControls();
+
+    drillFixture = rtmReport;
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await reloadReport();
+    await page.evaluate(() => { window.setFixtureBillCallback(true); window.setFixtureBillNavigation(true); });
+    const rtmWire = page.locator('#profitability-wire-wire-rtm');
+    const rtmSummary = rtmWire.locator(':scope > summary');
+    const pendingBill = rtmWire.getByRole('row').filter({ hasText: 'RTM-PENDING-1' });
+    const paidBill = rtmWire.getByRole('row').filter({ hasText: 'RTM-VALIDATED-2' });
+    const incompleteWire = page.locator('#profitability-wire-wire-rtm-incomplete');
+    const sourceFees = sourceDrill.locator(':scope > details').filter({ has: page.locator('summary').filter({ hasText: /^Professional Fees/ }) });
+    const reportRoot = page.locator('section[aria-label="Profitability and Cash Flow"]');
+    const fixtureBill = page.getByRole('region', { name: 'Fixture bill destination', exact: true });
+    for (const width of [1440, 390, 320]) {
+      await withoutFetch('RTM viewport ' + width, () => page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 }));
+      if (await rtmWire.getAttribute('open') !== null) await withoutFetch('Collapse RTM wire', () => rtmSummary.click());
+      if (await sourceFees.getAttribute('open') === null) await withoutFetch('Expand RTM source rows', () => sourceFees.locator(':scope > summary').click());
+      const fundingSource = sourceFees.getByRole('row').filter({ hasText: 'RTM-PENDING-1' });
+      await withoutFetch('RTM wire destination ' + width, () => fundingSource.getByRole('button', { name: 'RTM wire', exact: true }).click());
+      assert.notEqual(await rtmWire.getAttribute('open'), null, 'Wire link expands its exact destination');
+      assert(await rtmSummary.evaluate(el => document.activeElement === el), 'Wire summary receives keyboard focus');
+      const summaryBox = await rtmSummary.boundingBox();
+      assert(summaryBox.y >= -1 && summaryBox.y < 100, 'Wire destination scrolls into view');
+      for (const [label, amount] of [
+        ['Original KTC transfer', '$10,000.00'], ['Represented cost within funding', '$5,500.00'],
+        ['Deduction for bills awaiting validation', '$3,000.00'], ['Reduction from validated linked bills', '$2,500.00'],
+        ['Remaining provisional Professional Fees', '$3,900.00'], ['Posted bill payments', '$4,000.00'],
+        ['Two signatures, payment pending', '$4,500.00'], ['Recorded fee', '$100.00'], ['Returned funding', '$500.00'],
+        ['Funding difference after payments, approvals, fees and returns', '$900.00'],
+      ]) {
+        const value = rtmWire.locator('.wireTotals > div').filter({ has: page.getByText(label, { exact: true }) }).locator('dd');
+        assert((await value.innerText()).startsWith(amount), width + ': ' + label);
+      }
+      for (const text of ['Full bill $6,000.00', 'Pending-validation deduction: $3,000.00',
+        'Funding not represented by costs: $1,500.00', 'Bill unfunded portion: $1,500.00',
+        'Cost coverage: partial', 'Validation: no eligible validated bill link',
+        'Two signatures; payment pending. Signatures do not prove bank settlement.']) {
+        assert((await pendingBill.innerText()).includes(text), width + ': ' + text);
+      }
+      for (const text of ['Validated deduction: $2,500.00', 'Bill unfunded portion: $500.00',
+        'Validation: active, validated, undisputed bill link', 'Recorded payment date 2026-11-20',
+        'Posted payment allocation; bank settlement is separate evidence.']) {
+        assert((await paidBill.innerText()).includes(text), width + ': ' + text);
+      }
+      assert.equal(await rtmWire.getByText('UNRELATED-BILL', { exact: true }).count(), 0);
+      assert.equal(await rtmWire.getByRole('button', { name: 'Bill', exact: true }).count(), 2);
+      assert(!(await rtmWire.innerText()).includes('funding stays in Professional Fees until'));
+      const evidence = pendingBill.locator('details').filter({ has: page.getByText('Represented cost evidence', { exact: true }) });
+      if (await evidence.getAttribute('open') === null) await withoutFetch('RTM cost evidence', () => evidence.locator(':scope > summary').click());
+      for (const text of ['Inbound allowance / INV-RTM-184 (Eastern Materials) / Release 1001-267: $3,000.00',
+        'Outside this period', 'Excluded by saved report selection']) {
+        assert((await evidence.innerText()).includes(text));
+      }
+      assert(!(await evidence.innerText()).includes('fixture-order:inbound_allowance'), 'Opaque component IDs are not the primary evidence label');
+      const evidenceIds = evidence.locator(':scope > div > details');
+      await withoutFetch('RTM source identities', () => evidenceIds.locator('summary').click());
+      assert((await evidenceIds.innerText()).includes('rtm-cost-pending'));
+      assert((await evidenceIds.innerText()).includes('fixture-order:inbound_allowance'));
+      await withoutFetch('Close RTM source identities', () => evidenceIds.locator('summary').click());
+      const billCallsBeforeInvoice = await page.evaluate(() => window.billOpenCalls.length);
+      await withoutFetch('RTM invoice evidence ' + width, async () => {
+        await evidence.getByRole('button', { name: 'Invoice INV-RTM-184', exact: true }).click();
+        const invoice = page.getByRole('region', { name: 'Fixture invoice destination', exact: true });
+        await invoice.waitFor();
+        assert.equal(await invoice.locator('[data-invoice-id]').getAttribute('data-invoice-id'), 'rtm-invoice-184');
+        await invoice.getByRole('button', { name: 'Close invoice', exact: true }).click();
+        await invoice.waitFor({ state: 'detached' });
+      });
+      assert.equal(await page.evaluate(() => window.billOpenCalls.length), billCallsBeforeInvoice, 'Invoice evidence does not open a bill');
+      await checkLayout('RTM wire ' + width);
+      const totalsGeometry = await rtmWire.locator('.wireTotals > div').evaluateAll(nodes => nodes.map(node => {
+        const box = node.getBoundingClientRect();
+        const label = node.querySelector('dt').getBoundingClientRect(), value = node.querySelector('dd').getBoundingClientRect();
+        return { x: box.x, right: box.right, top: box.top, bottom: box.bottom,
+          labelBottom: label.bottom, valueTop: value.top, scroll: node.scrollWidth, width: node.clientWidth };
+      }));
+      for (const cell of totalsGeometry) {
+        assert(cell.x >= 0 && cell.right <= width + 1, 'RTM total stays inside viewport');
+        assert(cell.scroll <= cell.width + 1, 'RTM total text is not clipped');
+        assert(cell.labelBottom <= cell.valueTop + 1, 'RTM label does not overlap its amount');
+      }
+      for (let i = 0; i < totalsGeometry.length; i++) for (let j = i + 1; j < totalsGeometry.length; j++) {
+        const a = totalsGeometry[i], b = totalsGeometry[j];
+        assert(!(a.x < b.right - 1 && b.x < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1), 'RTM totals do not overlap');
+      }
+      await rtmWire.screenshot({ path: path.join(output, `rtm-wire-breakdown-${width}.png`) });
+      await rtmSummary.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: path.join(output, `rtm-wire-summary-${width}.png`) });
+
+      const beforeNavigation = requests.length;
+      const beforeTotals = await page.locator('.metrics').allInnerTexts();
+      const beforeGrouping = await page.getByLabel('Group by', { exact: true }).inputValue();
+      const billButton = pendingBill.getByTitle('Open bill evidence: rtm-pending-bill', { exact: true });
+      await billButton.scrollIntoViewIfNeeded();
+      const beforeScroll = await page.evaluate(() => scrollY);
+      await withoutFetch('RTM bill navigation ' + width, () => billButton.click());
+      await fixtureBill.waitFor();
+      await reportRoot.waitFor({ state: 'hidden' });
+      assert.deepEqual(await page.evaluate(() => window.billOpenCalls.at(-1)), {
+        id: 'rtm-pending-bill', bill_number: 'RTM-PENDING-1', title: 'RTM fixture supplier',
+      });
+      assert.equal(await fixtureBill.locator('[data-bill-id]').getAttribute('data-bill-id'), 'rtm-pending-bill');
+      await page.screenshot({ path: path.join(output, `rtm-bill-destination-${width}.png`) });
+      await withoutFetch('RTM bill Back ' + width, async () => {
+        await fixtureBill.getByRole('button', { name: 'Back to Profitability & Cash Flow', exact: true }).click();
+        await page.clock.fastForward(100);
+        await reportRoot.waitFor({ state: 'visible' });
+        await fixtureBill.waitFor({ state: 'detached' });
+      });
+      assert.equal(await page.evaluate(() => window.billReturnEvents.at(-1).sub), 'profitability_cash_flow');
+      assert(Math.abs(await page.evaluate(() => scrollY) - beforeScroll) <= 3, 'Actual Accounting Back restores scroll');
+      assert.notEqual(await rtmWire.getAttribute('open'), null, 'Back preserves expanded wire');
+      assert.notEqual(await evidence.getAttribute('open'), null, 'Back preserves cost evidence');
+      assert.equal(await page.getByLabel('Group by', { exact: true }).inputValue(), beforeGrouping);
+      assert.deepEqual(await page.locator('.metrics').allInnerTexts(), beforeTotals);
+      await withoutFetch('RTM idle/focus/source-change ' + width, async () => {
+        await page.clock.fastForward(180000);
+        await page.evaluate(() => {
+          window.dispatchEvent(new Event('focus'));
+          document.dispatchEvent(new Event('visibilitychange'));
+          window.dispatchEvent(new CustomEvent('nt-ktc-expenses-changed', { detail: { billId: 'rtm-pending-bill' } }));
+        });
+        await page.getByText(/Source records changed. Displayed amounts/).waitFor();
+      });
+      assert.equal(requests.length, beforeNavigation);
+      assert.deepEqual(await page.locator('.metrics').allInnerTexts(), beforeTotals, 'Source-change notification leaves loaded totals unchanged');
+      await refreshReport();
+      assert.equal(requests.length, beforeNavigation + 1, 'Only explicit Refresh reloads after bill return');
+      if (await incompleteWire.getAttribute('open') === null) await withoutFetch('Incomplete RTM disclosure', () => incompleteWire.locator(':scope > summary').click());
+      assert((await incompleteWire.innerText()).includes('Incomplete or conflicting allocation evidence.'));
+      assert((await incompleteWire.locator('.wireTotals > div').filter({ has: page.getByText('Remaining provisional Professional Fees', { exact: true }) }).innerText()).includes('Not available'));
+      assert((await incompleteWire.locator('.wireTotals > div').filter({ has: page.getByText('Deduction for bills awaiting validation', { exact: true }) }).innerText()).includes('Not supplied / restricted'));
+      assert(!(await incompleteWire.innerText()).includes('$0.00'));
+      await incompleteWire.screenshot({ path: path.join(output, `rtm-wire-incomplete-${width}.png`) });
+      console.log('PASS RTM ' + width + ': expansion, focused destination, source metadata, bill/Back, preserved state and manual-only refresh');
+    }
+    await changeAccess({ role: 'staff', modulePerms: {} });
+    await withoutFetch('Read-only RTM expansion', () => rtmSummary.click());
+    assert.equal(await rtmWire.getByRole('button', { name: 'Bill', exact: true }).count(), 0, 'RTM bill links require existing bill permission');
+    assert.equal(await rtmWire.getByRole('button', { name: 'Invoice INV-RTM-184', exact: true }).count(), 0, 'Invoice evidence requires invoice permission');
+    // Collect every viewport and screenshot before failing this separate event regression.
+    const wireChangeChecks = [];
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 1000 : 844 });
+      const before = requests.length;
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('nt-ktc-expenses-changed',
+        { detail: { wireChanged: true, billId: 'rtm-pending-bill' } })));
+      await page.waitForTimeout(500);
+      wireChangeChecks.push({ width, additionalRequests: requests.length - before });
+    }
+    fs.writeFileSync(path.join(output, 'rtm-observations.json'), JSON.stringify({ wireChangeChecks,
+      screenshots: fs.readdirSync(output).filter(name => name.startsWith('rtm-') && name.endsWith('.png')) }, null, 2));
+    assert.deepEqual(wireChangeChecks, [1440, 390, 320].map(width => ({ width, additionalRequests: 0 })),
+      'Wire-change notifications must mark reports stale without automatic requests');
+    assert.deepEqual(externalRequests, [], 'Harness makes no external network requests');
     assert.deepEqual(errors, []);
     assert.equal(requests.length, manualRefreshes, 'Only a report action or successful category save reloads the report');
+    fs.writeFileSync(path.join(output, 'rtm-results.json'), JSON.stringify({ passed: true, viewports: [1440, 390, 320],
+      screenshots: fs.readdirSync(output).filter(name => name.startsWith('rtm-') && name.endsWith('.png')),
+      externalRequests, browserErrors: errors, checks: ['Exact supplied RTM amounts and bill statuses',
+        'Related bill evidence only', 'Wire expansion, scroll and keyboard focus',
+        'Actual Accounting navigation and Back handlers with mock bill destination',
+        'Preserved disclosure, report totals, grouping and scroll', 'No idle, focus, source-change or return refresh',
+        'One explicit refresh after each return', 'Incomplete values never shown as zero', 'Bill permission guard',
+        'Responsive totals without clipping or overlap'],
+      liveOnly: ['Authenticated report evidence assembly and row redaction', 'Actual BillsTab, private documents and saved bill validation', 'Bank settlement evidence'] }, null, 2));
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, screenshots: fs.readdirSync(output).filter(name => name.endsWith('.png')), requests: requests.length, tests: ['AccountingTab bill target, labels, Back restoration and existing origin compatibility', 'desktop/mobile 1440/390/320 layout', 'no page overflow or overlapping totals', 'authenticated POST', 'per-view inclusion preferences', 'NextTrade sales independent of expense toggle', 'grouping does not refetch', 'CSV download and injection escaping', '503 stale preservation', '401 erases report and disables export', 'read-only BillPeek fallback and Escape', 'bill workflow callback receives exact target without modal', 'bill callback requires existing bill permissions', 'wire refunds', 'engine category rows substitute bank parents', 'valid/invalid split explanations', 'cash CSV explicitly separates explanation rows', 'expense-change manual reload', 'in-flight invalidation survives older response', 'inactive cleanup and resume', 'no automatic polling or focus refresh', '300 internal coverage keys suppressed', 'eight elimination toggle combinations', 'known partial monthly/full-period product and shipping profits', 'cost bill links independent of invoice permissions', 'category duplicate-submit and in-flight dismissal guards', 'category expected bill category and no-rule-learning payloads', 'category stale/conflict/unconfirmed saves require refresh', 'no browser page errors'] }, null, 2));
     console.log('PASS: browser interaction suite. Screenshots and CSV: ' + output);
-  } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }
+  } catch (error) {
+    if (page && !page.isClosed()) {
+      await page.screenshot({ path: path.join(output, 'failure.png'), fullPage: true }).catch(() => {});
+      fs.writeFileSync(path.join(output, 'failure.txt'), String(error.stack || error));
+    }
+    throw error;
+  } finally {
+    try { if (browser) await browser.close(); }
+    finally { await new Promise(resolve => server.close(resolve)); }
+    console.log('Closed fixture browser and localhost server.');
+  }
 })().catch(error => { console.error(error); process.exitCode = 1; });
 
 

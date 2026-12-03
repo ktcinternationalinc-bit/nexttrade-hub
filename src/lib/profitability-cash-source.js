@@ -3,6 +3,7 @@ import { assembleProfitability, splitReleases } from './profitability-assemble';
 import { projectForWindow } from './profitability-window';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { costEvidence } from './profitability-order-costs';
+import { attachRtmServiceCoverage } from './profitability-rtm-coverage';
 import { billLineUnit, nameKey, unitKey } from './profitability';
 import { normalizeProductKey, pickCost } from './product-cost';
 
@@ -284,8 +285,9 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
       }
     }
     const baseline = estimateByCell.get(JSON.stringify([c.invoice_id, c.line_id, c.release]));
-    for (const component of ['base_cost', 'commission', 'trucking_cost', 'freight_cost']) {
+    for (const component of ['base_cost', 'commission', 'trucking_cost', 'freight_cost', 'bonded']) {
       const sources = component === 'base_cost' || component === 'commission' ? c.cost_sources || []
+        : component === 'bonded' ? /^bill /.test(c.bonded_from || '') ? c.bonded_bills : []
         : (c.outbound_bills || []).filter(b => b.type === (component === 'trucking_cost' ? 'trucking' : 'shipping'));
       const ids = [...new Set(sources.map(b => b.bill_id).filter(Boolean))];
       if (!ids.length) continue;
@@ -293,11 +295,14 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
         estimate_before_bill: baseline?.[component] ?? null };
     }
   });
+  // Off-month RTM funding also needs the bill's itemized fee components. The
+  // engine displays only period expenses and reserves historical coverage once.
   const expenseBillIds = new Set(loaded.input.bills.filter(bill => billReviews.has(bill.id) && bill.record_status === 'active'
-    && bill.bill_date >= (floor && floor > from ? floor : from) && bill.bill_date <= to).map(bill => bill.id));
+    && bill.bill_date && (!floor || bill.bill_date >= floor)).map(bill => bill.id));
   const expenseBillLines = list(loaded.input.billLines).filter(line => expenseBillIds.has(line.bill_id))
     .map(({ id, bill_id, line_kind, description, amount }) => ({ id, bill_id, line_kind, description, amount }));
   const result = { ...report, can_see_margin: true, reviewed_costs_only: false, cost_review_available: true, window_floor: floor,
+    cells: attachRtmServiceCoverage(report.cells, costBills, floor),
     expense_bill_lines: expenseBillLines,
     disputed_bill_ids: eligible.filter(bill => bill.disputed).map(bill => bill.id),
     estimate_cells: estimates.cells,

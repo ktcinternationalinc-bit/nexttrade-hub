@@ -72,6 +72,10 @@ function revisionOf(value) {
  * [{id, bill_id, confirmed, actual_cents, covered_estimate_cents}]} describes ONLY
  * this sale line's portion, not an entire multi-shipment bill. Unconfirmed entries
  * retain the estimate. No coverage fields are inferred from bill/payment totals.
+ * Optional cell.rtm_cost_coverage[component] = [{id, bill_id, currency,
+ * represented_cents}] identifies a bill portion ALREADY in that component's
+ * current cost (including estimates). IDs identify disjoint cost allocations,
+ * not payments. This contract does not replace costs or validate a bill.
  * No billed/payment aggregate is reverse-engineered into restricted source detail.
  */
 export function buildProfitabilityCashFlow(input = {}, options = {}) {
@@ -102,7 +106,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   const disputedBills = new Set(list(profitability.disputed_bill_ids));
   const rawBillById = new Map();
   for (const period of periods) {
-    for (const bill of list((period.stats || period).raw_bills)) {
+    for (const bill of [...list((period.stats || period).raw_bills), ...list((period.stats || period).rtm_linked_bills)]) {
       const id = bill.bill_id || bill.id;
       if (!id) continue;
       rawBillById.set(id, bill);
@@ -114,27 +118,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     return !!link.bill_id && !disputedBills.has(link.bill_id) && !source?.disputed
       && source?.record_status === 'active' && source.validation_status === 'validated';
   }
-  const awaitingRtmValidation = new Set();
-  for (const { stats } of periods) {
-    if (!stats || stats.rows_visible === false || stats.spending_restricted || stats.totals_masked || stats.ok === false || stats.error) continue;
-    const eligibleBank = new Set([...list(stats.raw_bank_transactions), ...list(stats.rtm_funding_bank)].filter(bank => bank.direction === 'out'
-      && !bank.pending && !bank.is_credit_card && !bank.credit_card && bank.account_type !== 'credit' && bank.account_subtype !== 'credit card'
-      && bank.review_status !== 'duplicate' && !bank.duplicate_of && !bank.duplicate_of_id
-      && currencyOf(bank, 'UNKNOWN') === settings.currency).map(bank => bank.id));
-    for (const funds of list(stats.spending?.party_funds)) {
-      if (!/^rtm(?: capital)?$/i.test(funds.party)) continue;
-      for (const transfer of list(funds.transfers)) {
-        if (!eligibleBank.has(transfer.id)) continue;
-        const linked = [...list(transfer.lifetime_rows || transfer.as_of_rows), ...list(transfer.approved_bill_rows)];
-        for (const link of linked) {
-          if (link.bill_id && (link.id || link.payment_id) && minor(link.portion) > 0 && !validatedRtmBill(link)) {
-            awaitingRtmValidation.add(link.bill_id);
-          }
-        }
-      }
-    }
-  }
-  const billCostOnHold = id => disputedBills.has(id) || awaitingRtmValidation.has(id);
+  const billCostOnHold = id => disputedBills.has(id);
   const revenueHidden = profitability.revenue_hidden === true || profitability.revenue_restricted === true;
   const marginHidden = revenueHidden || profitability.can_see_margin === false || cells.some(c => c.profit === undefined || c.goods_profit === undefined);
   const salesUnavailable = profitability.ok === false || profitability.setup_needed || !Array.isArray(profitability.cells) || cells.some(c => !day(c.invoice_date));
@@ -183,7 +167,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   if (Array.isArray(profitability.estimate_cells) && !marginHidden) {
     const estimates = new Map(profitability.estimate_cells.map(c => [cellKey(c), c]));
     const pools = new Map(), sourceOwners = new Map();
-    cells.filter(c => c.cost_method === 'release' && cellKey(c) && list(c.cost_sources).length
+    cells.filter(c => c.cost_method === 'release' && !c.cost_sources_hidden && cellKey(c) && list(c.cost_sources).length
       && !c.cost_sources.some(source => billCostOnHold(source.bill_id))).forEach(c => {
       const sources = list(c.cost_sources);
       const sourceKeys = sources.map(s => s.bill_id && (s.line_id ? s.bill_id + ':' + s.line_id
@@ -217,15 +201,22 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         const purchase = pool.sources.reduce((a, s) => a + minor(s[sourceField]), 0);
         const used = Math.round(purchase * Math.min(1, sold / bought));
         const actual = apportion(used, weights, keys);
+        const sourceBudgets = apportion(used, pool.sources.map(s => minor(s[sourceField])), pool.sourceKeys);
         rows.forEach((c, i) => {
           const fallback = estimates.get(cellKey(c));
           const original = fallback?.cost_method === 'manual' ? minor(fallback[component]) : null;
           const remaining = coveredFraction === 1 ? 0 : original === null ? null : Math.round(original * (1 - coveredFraction));
           if (!supplierCoverage.has(cellKey(c))) supplierCoverage.set(cellKey(c), {});
+          const parts = apportion(actual[i], sourceBudgets, pool.sourceKeys);
+          const fundingCoverage = pool.sources.flatMap((source, j) => {
+            sourceBudgets[j] -= parts[j];
+            return source.line_id && parts[j] > 0 ? [{ id: JSON.stringify(['purchase-cost', keys[i], component, source.bill_id, source.line_id]),
+              bill_id: source.bill_id, currency: currencyOf(c), represented_cents: parts[j] }] : [];
+          });
           supplierCoverage.get(cellKey(c))[component] = { cents: remaining === null ? null : actual[i] + remaining,
             actual: actual[i], estimate: remaining, variance: original === null ? null : actual[i] - Math.round(original * coveredFraction),
             covered_quantity: weights[i] * coveredFraction, estimated_quantity: weights[i] * (1 - coveredFraction), unit: 'lb',
-            unsold_source_cost_cents: purchase - used };
+            unsold_source_cost_cents: purchase - used, rtm_cost_coverage: fundingCoverage };
           if (remaining === null) warn('supplier_remainder_missing', 'Confirmed supplier quantity covers only part of sales and the remaining manual estimate is unavailable.', c.invoice_id, day(c.invoice_date));
         });
       });
@@ -300,10 +291,8 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         const disputed = !coverage && (review?.status === 'disputed'
           || list(review?.bill_ids).some(id => disputedBills.has(id))
           || list(cell.cost_evidence?.[category]?.bills).some(bill => disputedBills.has(bill.bill_id)));
-        const deferred = !coverage && (list(review?.bill_ids).some(id => awaitingRtmValidation.has(id))
-          || list(cell.cost_evidence?.[category]?.bills).some(bill => awaitingRtmValidation.has(bill.bill_id)));
-        if (disputed || deferred) amount = null;
-        const pendingBill = review?.status === 'unreviewed' && !disputed && !deferred;
+        if (disputed) amount = null;
+        const pendingBill = review?.status === 'unreviewed' && !disputed;
         const estimate = coverage ? coverage.estimate > 0 : amount !== null && amount !== 0 && (category === 'inbound_allowance' || category === 'shipping_combined_share'
           || /manual|estimate|assumed/.test(kind || '') || ['base_cost', 'commission'].includes(category) && kind !== 'release'
           || category === 'bonded' && /standard|allowance/i.test(cell.bonded_from || ''));
@@ -322,7 +311,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
           allocations: coverage.allocations || [],
           actual_cents: coverage.actual, estimated_cents: coverage.estimate, covered_quantity: coverage.covered_quantity,
           estimated_quantity: coverage.estimated_quantity, unit: coverage.unit, bills: cell.cost_evidence?.[category]?.bills || [], allocation_kind: 'confirmed_coverage' }
-          : disputed || deferred ? null : cell.cost_evidence?.[category] || null;
+          : disputed ? null : cell.cost_evidence?.[category] || null;
         pRows.push(r); costRecords.push(r); costs.push(amount);
         if (included && amount === null) warn('missing_shipment_cost', 'A required shipment cost is unknown, not zero: ' + category + '.', cell.invoice_id || identity, date);
       });
@@ -353,6 +342,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   const seenBank = new Map(), seenBills = new Map(), seenNt = new Map(), wires = new Map(), splits = new Map();
   const expenseCategories = new Map(), paymentLinks = new Map(), linkSources = new Set();
   const rtmFundingBank = new Map();
+  const rtmLinkedBills = new Map();
   const ntBillIds = new Set();
   const comparisons = [];
   const ntCashSources = new Map();
@@ -382,6 +372,10 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     if (stats.internal_expenses_error) warn('nexttrade_source_error', String(stats.internal_expenses_error), null, from);
     list(stats.expense_categories).forEach(c => { if (c.key) expenseCategories.set(c.key, c); });
     list(stats.rtm_funding_bank).forEach(bank => rtmFundingBank.set(bank.id, bank));
+    list(stats.rtm_linked_bills).forEach(bill => {
+      const date = day(bill.bill_date);
+      if (bill.id && date && !inRange(date) && (!profitability.window_floor || date >= profitability.window_floor)) rtmLinkedBills.set(bill.id, bill);
+    });
     list(stats.bill_payment_links).filter(p => !p.voided).forEach(p => {
       if (p.bank_transaction_id && p.bill_id) paymentLinks.set(p.id || JSON.stringify([p.bank_transaction_id, p.bill_id, p.amount]), p);
     });
@@ -513,11 +507,10 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         const matching = cost && cost.revision === (invoice.revision ?? null) && cost.source_key === invoice.source_key
           && cost.currency === currency && cost.source_line_amount_cents === amount && cost.description === String(line?.description || '').trim();
         const disputed = matching && list(cost.cost_evidence?.bills).some(bill => bill.review_status === 'disputed' || disputedBills.has(bill.bill_id));
-        const deferred = matching && list(cost.cost_evidence?.bills).some(bill => awaitingRtmValidation.has(bill.bill_id));
-        const costAmount = matching && !disputed && !deferred && !invalid && !cost.reason && Number.isSafeInteger(cost.cost_cents) && cost.cost_cents >= 0 ? cost.cost_cents : null;
+        const costAmount = matching && !disputed && !invalid && !cost.reason && Number.isSafeInteger(cost.cost_cents) && cost.cost_cents >= 0 ? cost.cost_cents : null;
         const costReason = reason || (invalid ? problem : !matching ? 'Product cost needs linking to the current imported invoice line'
-          : disputed ? 'Supplier bill is disputed' : deferred ? 'Linked RTM bill is awaiting validation' : cost.reason);
-        const evidence = matching && !disputed && !deferred ? clone(cost.cost_evidence) : null;
+          : disputed ? 'Supplier bill is disputed' : cost.reason);
+        const evidence = matching && !disputed ? clone(cost.cost_evidence) : null;
         if (evidence) evidence.allocations = list(evidence.allocations).filter(a => !profitability.window_floor || a.source_date >= profitability.window_floor);
         const estimated = evidence?.estimate !== false;
         const reviews = list(evidence?.bills).map(b => b.review_status);
@@ -590,7 +583,8 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         const consumed = ntConsumed.get(a.bill_id);
         consumed.cents += a.allocated_cents;
         consumed.references.push({ invoice: cost.invoice_number, nextrade_invoice_id: cost.invoice_id, customer: cost.customer,
-          category: 'nexttrade_product_cost', allocated_cents: a.allocated_cents, bill_line_id: a.bill_line_id });
+          category: 'nexttrade_product_cost', allocated_cents: a.allocated_cents, bill_line_id: a.bill_line_id,
+          allocation_id: a.id, invoice_date: cost.invoice_date, line_index: cost.line_index });
       });
     });
   }
@@ -601,10 +595,12 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     if (!expenseLinesByBill.has(line.bill_id)) expenseLinesByBill.set(line.bill_id, []);
     expenseLinesByBill.get(line.bill_id).push(line);
   }
-  function expense(bill, raw, key, nexttrade = false) {
+  const historicalExpenses = [];
+  function expense(bill, raw, key, nexttrade = false, coverageOnly = false) {
     const billDate = day(nexttrade ? bill.date : bill.bill_date || (raw ? null : bill.date));
     const date = day(bill.service_date || bill.expense_date) || billDate;
-    if (date && !inRange(date)) return;
+    if (date && !inRange(date) && !coverageOnly) return;
+    const destination = coverageOnly ? historicalExpenses : pRows;
     let amount = raw ? minor(bill.total_amount) : integer(bill.included_cents ?? bill.cents);
     if (amount !== null && /^credit/i.test(bill.bill_type || '')) amount = -Math.abs(amount);
     const currency = currencyOf(bill, raw ? 'UNKNOWN' : 'USD');
@@ -648,7 +644,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       const feeReason = !date ? 'Expense/service date missing' : currency !== settings.currency ? 'Different native currency'
         : disputed ? 'Disputed bill' : !reconciledFee ? 'Fee line amounts require review against the bill total'
         : feeReview || (!settings.includeKtc ? 'KTC expense option off' : null);
-      pRows.push(row({ id: 'bill-fee:' + key, sourceId: id, sourceType: 'vendor_bill', date, currency, company: 'KTC',
+      destination.push(row({ id: 'bill-fee:' + key, sourceId: id, sourceType: 'vendor_bill', date, currency, company: 'KTC',
         category: 'professional_fees', label: 'Professional Fees', cents: reconciledFee ? cambridgeAmount : null,
         signed_cents: reconciledFee ? -cambridgeAmount : null, included: !feeReason, reason: feeReason,
         status: disputed ? 'disputed_bill' : feeReview ? 'fee_review' : feeReason ? 'excluded' : 'reviewed_bill' },
@@ -709,13 +705,14 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       original_expense_cents: originalAmount, nexttrade_product_cost_consumed_cents: consumptionConflict ? null : consumed?.cents || 0,
       date_basis: day(bill.service_date || bill.expense_date) ? 'service_date' : 'bill_date_fallback',
       source_date: billDate, legal_owner: nexttrade ? 'NextTrade' : 'KTC', payer: bill.payer || null });
-    pRows.push(r);
+    destination.push(r);
     if ((isShipment || costReferences.length) && !ntBillIds.has(id)) warn('shipment_overlap_unresolved', 'Bill is visible but not added to overhead; any part outside order costs requires an explicit reviewed allocation.', id, date);
     if (r.included && r.date_basis === 'bill_date_fallback') warn('bill_date_fallback', 'Expense uses its bill/original expense date because no service date was supplied.', id, date);
     if (r.included && !raw) warn('bill_review_unavailable', 'The source projection does not expose bill review status.', id, date);
     if (reason && !/option off|Different native currency|Inactive bill|Before proposed|bridge/.test(reason)) warn('expense_unresolved', reason, id, date);
   }
   seenBills.forEach(({ bill, raw }, key) => expense(bill, raw, key));
+  rtmLinkedBills.forEach((bill, key) => expense(bill, true, key, false, true));
   seenNt.forEach((charge, key) => expense(charge, false, key, true));
   const splitGroups = [];
   const splitByBank = new Map();
@@ -1004,8 +1001,100 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       wires.set(bank.sourceId, { transfer: { id: bank.sourceId, allocation_evidence_missing: true }, party: 'RTM' });
     }
   });
-  const rtmBillFunding = new Map();
-  wires.forEach(({ transfer, party }) => {
+  // Cost coverage is independent of payment allocations and validation. Reserve
+  // the full authorized cost scope before consuming it across wires, even when
+  // an order is outside the display period or excluded by a report selection.
+  const rtmCoverage = new Map(), costAllocationIds = new Map();
+  function reserveRtmCoverage(entries, owner, amount, date, excluded = false, detail = {}) {
+    const unique = new Map();
+    for (const entry of list(entries)) {
+      if (!entry.bill_id) continue;
+      if (!rtmCoverage.has(entry.bill_id)) rtmCoverage.set(entry.bill_id, { cents: 0, used: 0, conflict: false, allocations: [] });
+      const coverage = rtmCoverage.get(entry.bill_id);
+      const cents = integer(entry.represented_cents);
+      const signature = JSON.stringify([owner, entry.bill_id, entry.currency, cents, entry.status || null]);
+      const old = costAllocationIds.get(entry.id);
+      if (!entry.id || cents === null || cents < 0 || entry.currency !== settings.currency
+        || entry.voided || entry.reversed || entry.disputed || entry.status && entry.status !== 'active'
+        || old && old.signature !== signature) {
+        coverage.conflict = true;
+        if (old) rtmCoverage.get(old.bill_id).conflict = true;
+        continue;
+      }
+      if (old) continue;
+      costAllocationIds.set(entry.id, { signature, bill_id: entry.bill_id });
+      unique.set(entry.id, { id: entry.id, bill_id: entry.bill_id, represented_cents: cents,
+        component_id: owner, date, outside_period: !inRange(date), report_excluded: excluded, ...detail });
+    }
+    const valid = Number.isSafeInteger(amount) && amount >= 0 && sum([...unique.values()], 'represented_cents') <= amount;
+    unique.forEach(entry => {
+      const coverage = rtmCoverage.get(entry.bill_id);
+      if (!valid) coverage.conflict = true;
+      coverage.cents += entry.represented_cents;
+      coverage.allocations.push(entry);
+    });
+  }
+  const coverageCells = new Set(), costRowById = new Map(pRows.map(r => [r.id, r]));
+  if (!marginHidden) cells.forEach(cell => {
+    const key = cellKey(cell), date = day(cell.invoice_date);
+    if (!key || coverageCells.has(key) || !date || profitability.window_floor && date < profitability.window_floor
+      || currencyOf(cell) !== settings.currency || cell.advance_only || cell.recognition_exception
+      || /^(draft|proforma|void|voided|deleted|cancelled)$/i.test(cell.invoice_status || cell.record_status || '')) return;
+    coverageCells.add(key);
+    const derived = Object.fromEntries(Object.entries(supplierCoverage.get(key) || {})
+      .map(([component, coverage]) => [component, coverage.rtm_cost_coverage || []]));
+    Object.entries({ ...derived, ...cell.rtm_cost_coverage }).forEach(([component, entries]) => {
+      if (!['base_cost', 'commission', 'inbound_allowance', 'brokerage', 'bonded', 'trucking_cost', 'freight_cost', 'shipping_other', 'shipping_combined_share'].includes(component)) return;
+      const current = costRowById.get(key + ':' + component);
+      const historical = !inRange(date) ? coveredCost(cell, component, settings.currency, cell.invoice_id, date)
+        || supplierCoverage.get(key)?.[component] : null;
+      const disputed = cell.cost_review?.[component]?.status === 'disputed'
+        || list(cell.cost_evidence?.[component]?.bills).some(b => b.review_status === 'disputed');
+      const amount = disputed ? null : inRange(date) ? current?.cents : historical ? historical.cents : minor(cell[component]);
+      reserveRtmCoverage(entries, key + ':' + component, amount, date, current?.report_excluded === true,
+        { invoice_id: cell.invoice_id, ref: cell.invoice || null, who: cell.customer || null,
+          release: cell.release_raw || cell.release || null, component });
+    });
+  });
+  // Included operating bills already prove their own recognized cost, including
+  // any real unfunded portion. Never remove that expense merely because paid.
+  [...profitabilityExpenseRows, ...historicalExpenses].filter(r => ['vendor_bill', 'nexttrade_expense'].includes(r.sourceType)
+    && r.bill_id && r.cents > 0 && (r.included || r.report_excluded && r.source_included)).forEach(r => {
+    reserveRtmCoverage([{ id: 'expense:' + r.id, bill_id: r.bill_id, currency: r.currency, represented_cents: r.cents }], r.id, r.cents, r.date, r.report_excluded,
+      { ref: r.ref, who: r.who, component: r.category });
+  });
+  ntConsumed.forEach((consumed, billId) => consumed.references.forEach(reference => {
+    const date = day(reference.invoice_date);
+    if (!date || profitability.window_floor && date < profitability.window_floor) return;
+    const identity = JSON.stringify(['nexttrade-product', reference.nextrade_invoice_id, reference.line_index, billId, reference.bill_line_id]);
+    reserveRtmCoverage([{ id: identity, bill_id: billId, currency: settings.currency, represented_cents: reference.allocated_cents }],
+      identity, reference.allocated_cents, date, false, { nextrade_invoice_id: reference.nextrade_invoice_id,
+        ref: reference.invoice, who: reference.customer, component: 'nexttrade_product_cost' });
+  }));
+  rtmCoverage.forEach((coverage, id) => {
+    const total = minor(rawBillById.get(id)?.total_amount);
+    if (total !== null && (total < 0 || coverage.cents > total)) coverage.conflict = true;
+    if (coverage.conflict) warn('rtm_cost_coverage_conflict', 'Explicit RTM cost coverage conflicts with its component, identity, currency or bill total; no overlap reduction is inferred.', id);
+  });
+  const reversedFunding = link => link.voided || link.reversed || link.is_open === false
+    || /^(void|voided|reversed|cancelled|canceled)$/.test(link.status || '');
+  const fundingIds = new Map(), fundingConflicts = new Set(), billFundingTotals = new Map();
+  wires.forEach(({ transfer }) => {
+    [...list(transfer.lifetime_rows || transfer.as_of_rows).map(link => ({ ...link, kind: 'paid', key: link.payment_id || link.id })),
+      ...list(transfer.approved_bill_rows).map(link => ({ ...link, kind: 'approved', key: link.id }))].forEach(link => {
+      if (!link.key || reversedFunding(link) || link.kind === 'approved' && link.payment_id) return;
+      const key = link.kind + ':' + link.key;
+      const signature = JSON.stringify([transfer.id, link.bill_id, minor(link.portion), link.currency || null]);
+      const old = fundingIds.get(key);
+      if (old) {
+        if (old.signature !== signature) { fundingConflicts.add(transfer.id); fundingConflicts.add(old.wireId); }
+        return;
+      }
+      fundingIds.set(key, { signature, wireId: transfer.id });
+      if (link.bill_id) billFundingTotals.set(link.bill_id, (billFundingTotals.get(link.bill_id) || 0) + (minor(link.portion) || 0));
+    });
+  });
+  [...wires.values()].sort((a, b) => String(a.transfer.id).localeCompare(String(b.transfer.id))).forEach(({ transfer, party }) => {
     const periodParent = seenBank.get(transfer.id);
     const fundingBank = periodParent ? null : rtmFundingBank.get(transfer.id);
     const fundingAmount = fundingBank ? minor(fundingBank.amount_abs) : null;
@@ -1019,40 +1108,49 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const sent = Math.abs(parent.signed_cents);
     const isRtm = /rtm/i.test(party || parent.third_party_payer || '');
     const details = [], identities = new Set();
-    let allocated = 0, approved = 0, fees = 0, refunded = 0, invalid = false;
+    let allocated = 0, approved = 0, fees = 0, refunded = 0, invalid = fundingConflicts.has(transfer.id);
     list(transfer.lifetime_rows || transfer.as_of_rows).forEach((allocation, index) => {
+      if (reversedFunding(allocation)) return;
       const id = allocation.payment_id || allocation.id || null;
       if (id && identities.has(id)) return;
       if (id) identities.add(id);
       const amount = minor(allocation.portion);
-      const billTotal = minor(allocation.bill_total);
+      const billTotal = minor(rawBillById.get(allocation.bill_id)?.total_amount ?? allocation.bill_total);
       if (amount === null || amount < 0 || billTotal !== null && amount > billTotal || currencyOf(allocation, parent.currency) !== parent.currency) { invalid = true; return; }
+      if (billTotal !== null && billFundingTotals.get(allocation.bill_id) > billTotal) invalid = true;
       allocated += amount;
       details.push(row({ id: transfer.id + ':allocation:' + (id || index), sourceId: id || allocation.bill_id || transfer.id,
         sourceType: 'wire_allocation', date: parent.date, currency: parent.currency, category: allocation.source_bill?.category || 'uncategorized',
         cents: amount, signed_cents: -amount, included: false,
         reason: disputedBills.has(allocation.bill_id) ? 'Posted cash payment linked to a disputed bill' : 'Explains parent wire; not another bank withdrawal',
         status: disputedBills.has(allocation.bill_id) ? 'disputed_bill' : 'allocation' },
-      { bill_id: allocation.bill_id || null, who: allocation.vendor || null, ref: allocation.bill_number || null,
+      { bill_id: allocation.bill_id || null, bill_total_cents: billTotal, who: allocation.vendor || null, ref: allocation.bill_number || null,
         ...(allocation.source_bill && Object.hasOwn(allocation.source_bill, 'category') ? { bill_category: allocation.source_bill.category || null } : {}),
         bill_date: day(rawBillById.get(allocation.bill_id)?.bill_date || allocation.source_bill?.bill_date),
+        bill_disputed: allocation.source_bill?.disputed === true,
+        bill_record_status: (rawBillById.get(allocation.bill_id) || allocation.source_bill)?.record_status,
         reduces_professional_fees: isRtm && !!id && validatedRtmBill(allocation),
         selection_id_stable: !!id, paid_date: day(allocation.paid_date), allocation_date: day(allocation.allocation_date), transfer_id: transfer.id }));
     });
     if (isRtm) list(transfer.approved_bill_rows).forEach(link => {
+      if (reversedFunding(link) || link.payment_id) return;
       const id = 'approved:' + link.id;
       const amount = minor(link.portion);
-      const billTotal = minor(link.bill_total);
-      if (!link.id || !link.bill_id || amount === null || amount <= 0 || billTotal !== null && amount > billTotal) { invalid = true; return; }
+      const billTotal = minor(rawBillById.get(link.bill_id)?.total_amount ?? link.bill_total);
+      if (!link.id || !link.bill_id || amount === null || amount <= 0 || billTotal !== null && amount > billTotal
+        || currencyOf(link, parent.currency) !== parent.currency) { invalid = true; return; }
+      if (billTotal !== null && billFundingTotals.get(link.bill_id) > billTotal) invalid = true;
       if (identities.has(id)) return;
       identities.add(id);
       approved += amount;
       details.push(row({ id: transfer.id + ':' + id, sourceId: link.id, sourceType: 'wire_approved_bill',
         date: parent.date, currency: parent.currency, category: seenBills.get(link.bill_id)?.bill.category || link.source_bill?.category || 'bill_funding', cents: amount, signed_cents: null,
         included: false, status: 'approved_payment_pending', reason: 'Bill linked by two signatures. Payment is pending.' },
-      { bill_id: link.bill_id, who: link.vendor, ref: link.bill_number, request_id: link.request_id,
+      { bill_id: link.bill_id, bill_total_cents: billTotal, who: link.vendor, ref: link.bill_number, request_id: link.request_id,
         request_label: link.request_label, approved_at: link.approved_at, transfer_id: transfer.id,
         bill_date: day(rawBillById.get(link.bill_id)?.bill_date || link.source_bill?.bill_date),
+        bill_disputed: link.source_bill?.disputed === true,
+        bill_record_status: (rawBillById.get(link.bill_id) || link.source_bill)?.record_status,
         reduces_professional_fees: validatedRtmBill(link) }));
     });
     list(transfer.lifetime_fee_rows || transfer.as_of_fee_rows).forEach((fee, index) => {
@@ -1091,21 +1189,36 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const remainder = invalid || allocationEvidenceMissing ? null : sent - allocated - approved - fees - refunded;
     const billLinks = paidByBank.get(transfer.id);
     const feeCoverageUnverified = !!billLinks && (!billLinks.valid || billLinks.cents > allocated);
-    const validatedReduction = sum(details.filter(part => part.reduces_professional_fees), 'cents');
-    const provisional = remainder === null || feeCoverageUnverified ? null : sent - validatedReduction - fees - refunded;
-    if (isRtm && remainder !== null && !feeCoverageUnverified && parent.activity_included
-      && !parent.credit_card && parent.currency === settings.currency) {
-      for (const part of details) {
-        if (!part.bill_id || !['wire_allocation', 'wire_approved_bill'].includes(part.sourceType) || !part.cents || part.selection_id_stable === false) continue;
-        if (!rtmBillFunding.has(part.bill_id)) rtmBillFunding.set(part.bill_id, new Map());
-        rtmBillFunding.get(part.bill_id).set(part.sourceType + ':' + part.sourceId,
-          { cents: part.cents, wireId: periodParent ? transfer.id : null, validated: part.reduces_professional_fees === true });
-      }
-    }
+    let validatedReduction = 0, overlapReduction = 0, represented = 0;
+    details.filter(part => part.bill_id).forEach(part => {
+      const coverage = rtmCoverage.get(part.bill_id);
+      const bill = rawBillById.get(part.bill_id);
+      const eligible = isRtm && remainder !== null && !feeCoverageUnverified && parent.activity_included
+        && !parent.credit_card && parent.currency === settings.currency && part.selection_id_stable !== false
+        && !disputedBills.has(part.bill_id) && !bill?.disputed && !part.bill_disputed
+        && (!part.bill_record_status || part.bill_record_status === 'active')
+        && !/^credit/i.test(bill?.bill_type || '');
+      const overlap = eligible && coverage && !coverage.conflict ? Math.min(part.cents, Math.max(0, coverage.cents - coverage.used)) : 0;
+      // When coverage is explicit, validation cannot expand it to a whole bill.
+      const validated = eligible && part.reduces_professional_fees ? coverage ? overlap : part.cents : 0;
+      const provisionalOverlap = part.reduces_professional_fees ? 0 : overlap;
+      if (validated > overlap) warn('rtm_classification_without_cost_coverage',
+        'A validated bill classifies this funding under the existing rule, but the amount already used in order or operating costs is not proven. Review the linked bill allocation; validation alone is not cost-coverage evidence.', part.bill_id, parent.date);
+      if (coverage) coverage.used += overlap;
+      represented += overlap;
+      validatedReduction += validated;
+      overlapReduction += provisionalOverlap;
+      Object.assign(part, { cost_overlap_cents: overlap, provisional_overlap_reduction_cents: provisionalOverlap,
+        validated_fee_reduction_cents: validated, funding_not_represented_cents: part.cents - overlap,
+        bill_unfunded_cents: part.bill_total_cents === null ? null : Math.max(0, part.bill_total_cents - (billFundingTotals.get(part.bill_id) || 0)),
+        cost_coverage_status: coverage?.conflict ? 'conflict' : !coverage ? 'not_supplied' : overlap < part.cents ? 'partial' : 'covered',
+        cost_coverage: coverage ? clone(coverage.allocations) : [] });
+    });
+    const provisional = remainder === null || feeCoverageUnverified ? null : sent - validatedReduction - overlapReduction - fees - refunded;
     if (!periodParent) return;
     if (invalid) warn('wire_overallocated', 'Wire allocations conflict with the available amount or bill/currency; no negative hidden remainder is created.', transfer.id, parent.date);
     if (isRtm ? provisional : remainder) warn('rtm_unresolved', isRtm
-      ? 'RTM funding remains in Professional Fees until it is matched to validated bills. Two signatures confirm a pending wire allocation.'
+      ? 'Unexplained RTM funding remains in Professional Fees. Explicit represented costs reduce only the proven overlap without validating a bill.'
       : 'Wire remainder remains uncategorized.', transfer.id, parent.date);
     details.push(row({ id: transfer.id + ':unresolved', sourceId: transfer.id, sourceType: 'wire_remainder', date: parent.date, currency: parent.currency,
       category: isRtm ? 'professional_fees' : 'uncategorized_rtm', label: isRtm ? 'Unallocated RTM cash' : 'Uncategorized funding amount',
@@ -1115,6 +1228,9 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       fee_cents: fees, refunded_cents: refunded, uncategorized_cents: remainder,
       provisional_fee_cents: isRtm ? provisional : undefined,
       validated_fee_reduction_cents: isRtm && provisional !== null ? validatedReduction : undefined,
+      provisional_overlap_reduction_cents: isRtm && provisional !== null ? overlapReduction : undefined,
+      cost_overlap_cents: isRtm && provisional !== null ? represented : undefined,
+      funding_balance_cents: sent - allocated - approved - fees - refunded,
       rows: details, counted: false, valid: !invalid && !allocationEvidenceMissing });
     if (isRtm) details.forEach(part => {
       const fee = ['wire_fee', 'wire_remainder'].includes(part.sourceType);
@@ -1127,10 +1243,11 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         : invalid ? 'Wire allocations need review; no extra expense is created.'
         : feeCoverageUnverified && fee ? 'RTM fee requires review: bill-payment links exceed the wire breakdown; no duplicate fee is assumed.'
         : part.status === 'disputed_bill' ? 'The disputed bill leaves the RTM amount in Professional Fees until the dispute is resolved.'
-        : part.sourceType === 'wire_remainder' ? 'RTM funding still counted in Professional Fees. Validated linked bills reduce this amount.'
+        : part.sourceType === 'wire_remainder' ? 'RTM funding remaining after validated classification and explicit cost overlap; bill validation is unchanged.'
         : part.sourceType === 'wire_fee' ? 'Explicit RTM fee; included once in the wire month and already part of the bank withdrawal.'
-        : part.reduces_professional_fees ? 'The validated bill reduces provisional RTM Professional Fees by this allocation. $0 added here. Costs follow the bill category.'
-        : part.bill_id ? 'This linked bill does not reduce Professional Fees until it is active, validated and free of dispute.'
+        : part.cost_overlap_cents > 0 ? 'The proven represented cost portion reduces RTM Professional Fees once. Payment allocation and bill validation remain separate.'
+        : part.validated_fee_reduction_cents > 0 ? 'The validated bill classifies this funding; no additional expense is created here. Cost coverage was not supplied.'
+        : part.bill_id ? 'No eligible cost overlap or validated classification is available for this linked portion; Professional Fees remain provisional.'
         : 'Wire payment explanation only; not an additional expense. Review the underlying fee or refund evidence separately.';
       const explanation = row({ ...part, id: 'rtm-explanation:' + part.id, sourceType: fee ? 'rtm_fee_expense' : 'rtm_payment_explanation',
         company: 'KTC', category: 'professional_fees',
@@ -1143,6 +1260,10 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         wire_id: transfer.id, who: part.who || 'RTM', order_cost_references: references,
         bill_date: part.bill_date || null, paid_date: part.paid_date || null,
         reduces_professional_fees: part.reduces_professional_fees === true,
+        cost_overlap_cents: part.cost_overlap_cents, provisional_overlap_reduction_cents: part.provisional_overlap_reduction_cents,
+        validated_fee_reduction_cents: part.validated_fee_reduction_cents, funding_not_represented_cents: part.funding_not_represented_cents,
+        bill_total_cents: part.bill_total_cents, bill_unfunded_cents: part.bill_unfunded_cents,
+        cost_coverage_status: part.cost_coverage_status, cost_coverage: part.cost_coverage,
         selection_eligible: fee && sourceEligible && !feeUnknown && feeAmount > 0, report_selected: false,
         selection_reason: fee ? null : 'Transfer reconciliation detail' });
       Object.assign(explanation, { source_included: explanation.included, source_reason: explanation.reason },
@@ -1153,27 +1274,6 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       profitabilityExpenseRows.push(explanation);
     });
   });
-  for (const expense of profitabilityExpenseRows) {
-    if (!['vendor_bill', 'nexttrade_expense'].includes(expense.sourceType) || expense.inactive_bill
-      || expense.status === 'disputed_bill' || expense.currency !== settings.currency) continue;
-    const allocations = rtmBillFunding.get(expense.bill_id);
-    if (!allocations) continue;
-    const funding = [...allocations.values()];
-    const covered = sum(funding.filter(link => link.validated), 'cents');
-    const isFee = professionalFee(expense.category);
-    if ((!isFee || expense.sourceType !== 'vendor_bill') && covered > 0) continue;
-    const billTotal = expense.bill_total_cents ?? expense.original_expense_cents;
-    if (!Number.isSafeInteger(billTotal) || billTotal <= 0) continue;
-    const full = covered === billTotal;
-    const reason = full ? 'The validated RTM allocation covers the full linked bill, including this fee.'
-      : covered === 0 ? 'The RTM amount remains in Professional Fees while the linked bill awaits validation.'
-        : 'RTM funding covers part of this bill or differs from the bill total. Review the linked amounts before counting a separate fee.';
-    Object.assign(expense, { included: false, source_included: false, selection_eligible: false, report_selected: false,
-      report_contribution_cents: 0, status: full ? 'rtm_funded_bill' : 'fee_review',
-      source_treatment: full ? 'rtm_funded_bill' : 'review', source_treatment_reason: reason,
-      rtm_covered_fee_cents: full ? expense.cents : null,
-      reason, source_reason: reason, wire_id: funding.find(link => link.wireId)?.wireId || null });
-  }
 
   // A comparison supplies receipts and matched remittances, never inferred invoice revenue.
   const managed = new Map(), remittances = new Map();
