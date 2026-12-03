@@ -1,4 +1,4 @@
-const CONTAINER = /\b[A-Z]{4}[\s.\-–—]*\d{7}\b/gi;
+const CONTAINER = /\b[A-Z]{4}[\s.\-–—]*\d{6}[\s.\-–—]*\d\b/gi;
 const SERVICE_DATE = /\b(?:date of service|service date)\s*[:#]?\s*(\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})\b/i;
 const SERVICE_DATE_LINE = /^(?:date of service|service date)\s*[:#]?\s*(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})[ \t]*(?:\r?\n|$)/gim;
 

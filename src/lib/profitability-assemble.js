@@ -8,7 +8,7 @@
 //      split across ALL of its goods, not only the ones inside the period;
 //   2. pounds per release are worked out; 3. each transportation / brokerage / bonded bill is split between its releases;
 //   4. the engine splits each release's share across its goods; 5. only THEN are the period's rows summed and grouped.
-import { warehouseOutboundForRelease, inferBasis, statedBasis, isWarehouseTestRow } from './warehouse-shipping'; // v55.83-TG
+import { warehouseOutboundForRelease, inferBasis, statedBasis, isWarehouseTestRow, indexWarehouseShippingReferences, outboundBillReleases, warehouseContainers, outboundBillConflicts, billCanSupplyActual, unresolvedBillOrder } from './warehouse-shipping';
 import { basisOfTerms, invoiceEstimatesByRelease, minShippingCharge, isSurchargeOnlyLine } from './shipping-terms'; // v55.83-TG (+ UE surcharge rule)
 import { billLineUnit, BONDED_PER_HOUSTON_RELEASE, nameKey, relKey, unitKey, buildCells, summarize, reconcile, resolveCost, splitBillAcrossReleases, releaseOrigin, supplierCostOrigin, isTransportLine, suggestBasis, DEFAULT_UNIT_FACTORS, r2, isFoamLine, foamEvidenceConflict, foamFactors, isHeadlinerLine, headlinerFactors, soldUnitOnlyFactors, yardsPerSoldUnit } from './profitability';
 import { projectInboundOrderCosts } from './profitability-inbound-project';
@@ -219,6 +219,8 @@ export function assembleProfitability(d) {
     if (field) { var o = map[rel] || (map[rel] = { actual: null, estimate: null, bills: [] }); o.actual = r2((o.actual || 0) + amount); o.bills.push(bill); }
     else { map[rel] = r2((map[rel] || 0) + amount); }
   }
+  const shippingIndex = indexWarehouseShippingReferences(d.warehouseRows || []);
+  const shippingConflicts = outboundBillConflicts(Object.values(billById), shippingIndex);
   Object.keys(billById).forEach(function (id) {
     var b = billById[id]; var type = b.bill_type;
     if (b.shipment_direction === 'operational') { return; } // v55.83-ZY — Operational = not for a shipment: never on a release or its P&L
@@ -233,10 +235,16 @@ export function assembleProfitability(d) {
       return;
     }
     if (type !== 'trucking' && type !== 'shipping' && type !== 'bonded_brokerage') { return; }
-    var rels = splitReleases(b.release_number);
+    const link = type === 'bonded_brokerage' ? { releases: splitReleases(b.release_number) } : outboundBillReleases(b, shippingIndex);
+    var rels = link.releases;
     var mineRels = rels.filter(function (r) { return relKnown[r.key]; });
     var amount = r2(b.total_amount);
     var info = { bill_id: b.id, bill_number: b.bill_number, vendor: b.vendor_name, bill_date: b.bill_date, amount: amount, type: type };
+    if (link.unresolved && b.shipment_direction !== 'inbound' && inPeriod({ invoice_date: b.bill_date })) {
+      unallocated.push({ what: 'container bill needs review', bill: b.bill_number, vendor: b.vendor_name, bill_date: b.bill_date, amount, why: 'No single warehouse order could be verified for ' + link.unresolved.join(', ') + '. Confirm the release on the bill.' });
+    }
+    if (link.containers) info.matched_containers = link.containers;
+    if (link.invoice) info.matched_invoice = link.invoice;
     if (type === 'bonded_brokerage') {
       var isBonded = /bond/i.test(String(b.vendor_name || ''));
       // v55.83-TC — bonded is the standard $200 per Houston shipment; actual bonded bills are listed for comparison, never added on top
@@ -264,6 +272,15 @@ export function assembleProfitability(d) {
     // trucking / shipping: only OUTBOUND bills are our outbound transportation expense
     if (!mineRels.length) { return; }
     if (b.shipment_direction !== 'outbound') { flags.push({ kind: 'transport_bill_not_marked_outbound', bill: b.bill_number, vendor: b.vendor_name, releases: rels.map(function (r) { return r.raw; }), direction: b.shipment_direction || null, amount: amount }); return; }
+    const orderIssue = unresolvedBillOrder(b);
+    if (orderIssue) {
+      unallocated.push({ what: 'shipment order needs review', bill: b.bill_number, vendor: b.vendor_name, bill_date: b.bill_date, amount, release: rels.map(r => r.raw).join(', '), why: orderIssue.text });
+      return;
+    }
+    if (rels.some(r => !billCanSupplyActual(b, shippingConflicts.get(r.key + ':' + type)))) {
+      unallocated.push({ what: 'duplicate transport bill', bill: b.bill_number, vendor: b.vendor_name, bill_date: b.bill_date, amount, release: rels.map(r => r.raw).join(', '), why: 'Only one ' + (type === 'shipping' ? 'shipping' : 'trucking') + ' bill is allowed per release. Check the other bill before counting this cost.' });
+      return;
+    }
     var sT = splitBillAcrossReleases({ amount: amount, releases: rels.map(function (r) { return { release: r.raw }; }) }, relPounds);
     if (sT.problem && sT.problem !== 'duplicate_release_link') { flags.push({ kind: 'bill_split_unresolved', bill: b.bill_number, vendor: b.vendor_name, why: sT.problem, amount: amount }); unallocated.push({ what: 'outbound_cost', bill: b.bill_number, amount: amount, why: sT.problem }); return; }
     Object.keys(sT.shares).forEach(function (rel) {
@@ -362,7 +379,7 @@ export function assembleProfitability(d) {
       if (relTotal !== null) { return null; } // a total typed by hand for the release is ALSO a manual figure: it beats the warehouse parts
       if (wRow) { // YE rev2 4 — NextTrade warehouse: a typed correction first, then Shipping In Progress
         var wm = numOrNull(wRow['manual_' + name]); if (wm !== null) { return { amount: wm, kind: 'manual', from: 'typed correction (warehouse)' }; }
-        var u = numOrNull(wRow[name + '_used']);
+        var u = numOrNull(wRow[name + (wRow[name + '_kind'] === 'bill' ? '_estimate' : '_used')]);
         if (name === 'freight' && !wRow.freight_invoice && u === numOrNull(wRow.freight_final) && matchesTruckingWire(u)) {
           if (!importedTruckingAsFreight) { flags.push({ kind: 'freight_wire_matches_trucking', release: relRaw[rel] || rel, amount: u, why: 'Warehouse freight wire matches the AMB trucking wire. Verify a separate forwarder invoice or payment.' }); }
           u = numOrNull(wRow.freight_estimate);
@@ -612,7 +629,7 @@ export function assembleProfitability(d) {
           }
           var wire = wRow && wRow[name + '_final'] !== null && wRow[name + '_final'] !== undefined ? r2(wRow[name + '_final']) : null;
           var diff = bill !== null && est !== null ? r2(bill - est) : null;
-          return { estimate: est, estimate_from: from, typed: typed, bill: bill, bills: bl.map(function (b) { return { bill_number: b.bill_number, vendor: b.vendor, date: b.bill_date, amount: b.share !== undefined ? b.share : b.amount }; }),
+          return { estimate: est, estimate_from: from, typed: typed, bill: bill, bills: bl.map(function (b) { return { bill_number: b.bill_number, vendor: b.vendor, date: b.bill_date, amount: b.share !== undefined ? b.share : b.amount, matched_containers: b.matched_containers, matched_invoice: b.matched_invoice }; }),
             used: bill !== null ? bill : est, status: bill !== null ? 'final_billed' : (est !== null ? 'estimate' : 'missing'),
             difference: diff, differs: diff !== null && Math.abs(diff) > 1, warehouse_payment: wire, payment_differs_from_bill: wire !== null && bill !== null && Math.abs(wire - bill) > 1 };
         }
@@ -627,7 +644,7 @@ export function assembleProfitability(d) {
         return { key: k, raw: o.raw, origin: o.origin, pounds: Math.round(o.pounds), invoices: Object.keys(o.invoices), customers: Object.keys(o.customers), parts: parts,
           shipping_actual: ob.actual, shipping_estimate: ob.estimate === undefined ? null : ob.estimate, bills: (ob.bills || []).map(function (b) { return { bill_number: b.bill_number, vendor: b.vendor, amount: b.share !== undefined ? b.share : b.amount, type: b.type }; }),
           status: whUsed[k] ? (whUsed[k].final ? 'warehouse_final' : 'warehouse_estimate') : (ob.actual !== null && ob.actual !== undefined ? 'bill' : (ob.estimate !== null && ob.estimate !== undefined ? 'estimate' : 'missing')),
-          warehouse_used: whUsed[k] ? ob.warehouse : null, warehouse: (whByRel[k] || []).filter(function (w) { return w.section === 'main'; }).map(function (w) { return { id: w.id, order_id: w.order_id, release_number: w.release_number, status: w.status, cost_status: w.cost_status, freight_used: w.freight_used, freight_kind: w.freight_kind, trucking_used: w.trucking_used, trucking_kind: w.trucking_kind, manual_freight: w.manual_freight, manual_trucking: w.manual_trucking, combined_used: w.combined_used, bill_checks: w.bill_checks || [], flags: w.flags || [], link: w.source_link }; }) };
+          warehouse_used: whUsed[k] ? ob.warehouse : null, warehouse: (whByRel[k] || []).filter(function (w) { return w.section === 'main'; }).map(function (w) { return { id: w.id, order_id: w.order_id, release_number: w.release_number, container_numbers: warehouseContainers(w), status: w.status, cost_status: w.cost_status, freight_used: w.freight_used, freight_kind: w.freight_kind, trucking_used: w.trucking_used, trucking_kind: w.trucking_kind, manual_freight: w.manual_freight, manual_trucking: w.manual_trucking, combined_used: w.combined_used, bill_checks: w.bill_checks || [], flags: w.flags || [], link: w.source_link }; }) };
       }).sort(function (a, b) { var r = { missing: 0, estimate: 1, warehouse_estimate: 1, warehouse_final: 2, bill: 2 }; return r[a.status] - r[b.status] || String(a.raw).localeCompare(String(b.raw)); });
     })(),
     counts_container_cost_used: 0, warehouse_on: warehouseOn, warehouse_releases_used: Object.keys(whUsed).length,

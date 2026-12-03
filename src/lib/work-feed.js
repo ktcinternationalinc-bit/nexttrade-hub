@@ -144,7 +144,7 @@ export function stepsFor(sectionKey) { return STEPS[sectionKey] || ['Press Go re
 // THE ISSUE — one exact sentence naming the bill / wire / invoice and what is wrong with it
 function issueFor(key, x) {
   var t = x.title || ''; var d = x.detail || '';
-  if (key === 'bill_flags') { return t + ': the price check flagged a price or amount that does not match the rules.'; }
+  if (key === 'bill_flags') { return t + ': ' + (x.shipping?.length ? x.shipping.join(' ') : 'the price check flagged a price or amount that does not match the rules.'); }
   if (key === 'bill_validate') { return t + ': not validated yet' + (/\bstarted\b/.test(d) ? ' (validation was started but not finished)' : '') + ' — it cannot be paid until it is.'; }
   if (key === 'bill_ready') { return t + ': validated but on no wire, and ' + (x.chip ? x.chip.replace(/^late · /, 'late by ') : 'due soon') + '.'; }
   if (key === 'wire_fix') { return t + ': ' + (/problem/.test(d) ? 'the wire check found a problem.' : 'not checked yet.'); }
@@ -179,7 +179,8 @@ export function buildFeed(input) {
   ((i.waiting && i.waiting.sections) || []).forEach(function (s) {
     var items = (s.items || []).map(function (x) {
       var wk = s.key === 'wire_send' && /waiting for the bank/.test(String(x.detail || '')) ? 'wire_wait_bank' : s.key; // v55.83-ABK — a vendor wire needs no confirmation: its own words
-      return { key: s.key + ':' + x.id, title: x.title, issue: issueFor(wk, x), steps: stepsFor(wk), detail: x.detail, amount: x.amount, age: x.age, chip: x.chip || null, stuck: !!x.stuck, todo: todoFor(wk), target: targetFor(s, x) };
+      const steps = x.shipping?.length ? ['Open bill validation and check the matched Warehouse order.', 'Compare the invoice and any added charge to the estimate. Correct a wrong order or duplicate before validating.', 'Record the outcome in the validation notes.'] : stepsFor(wk);
+      return { key: s.key + ':' + x.id, title: x.title, issue: issueFor(wk, x), steps, detail: x.detail, amount: x.amount, age: x.age, chip: x.chip || null, stuck: !!x.stuck, todo: todoFor(wk), target: targetFor(s, x) };
     });
     // Max 27 Nov: "the bills no paid should be in it's own group away for the main feed but can be selected" — validated bills waiting to be
     // put on a wire (paid) go to their own lane, 💸 Bills not paid, chosen with its own count; they are not in the main To do.
@@ -207,6 +208,7 @@ export function buildFeed(input) {
   }
   return tally(groups, i.inbound);
 }
+
 // counts per lane: total / stuck = the main feed only; payTotal / payStuck = 💸 Bills not paid
 export function tally(groups, inbound) {
   var t = { groups: groups || [], total: 0, stuck: 0, payTotal: 0, payStuck: 0, backfillTotal: 0 };

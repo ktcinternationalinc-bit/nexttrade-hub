@@ -43,7 +43,7 @@ export var FEED_TASKS = [
     needs: [KTC, ...INBOUND_INTAKE_FEED_PERMISSIONS.map(key => [key])], needsWords: 'Bills: Manage + Warehouse check: View (mapping the cost also needs the Profitability and cost switches)' },
   { key: 'inbound_bill_backfill', label: 'Older loads in shipped orders with no trucking bill linked', job: 'Inbound trucking bills', live: true,
     needs: [KTC, ...INBOUND_INTAKE_FEED_PERMISSIONS.map(key => [key])], needsWords: 'Bills: Manage + Warehouse check: View (mapping the cost also needs the Profitability and cost switches)' },
-  { key: 'bill_flags', label: 'Price flags on bills', job: 'Bills', live: true, needs: [KTC, ['bills.manage']], needsWords: 'Bills: Manage' },
+  { key: 'bill_flags', label: 'Price and shipping flags on bills', job: 'Bills', live: true, needs: [KTC, ['bills.manage']], needsWords: 'Bills: Manage' },
   { key: 'bill_validate', label: 'Bills to validate', job: 'Bills', live: true, needs: [KTC, ['bills.manage']], needsWords: 'Bills: Manage' },
   { key: 'bill_ready', label: 'Bills not paid (validated, not on a wire)', job: 'Wires — prepare', live: true, needs: [KTC, ['wires.prepare']], needsWords: 'Wires: Prepare' },
   { key: 'wire_fix', label: 'Pre-wires to finish', job: 'Wires — prepare', live: true, needs: [KTC, ['wires.prepare']], needsWords: 'Wires: Prepare' },

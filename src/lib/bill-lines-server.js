@@ -1,5 +1,6 @@
 // v55.83-RQ — server side of bill lines, the commission split and the price check (rules in ./bill-lines.js).
 import { shapeLine, splitBill, priceCheck, commissionRuleFor } from './bill-lines';
+import { checkShippingBill, isShippingBill } from './shipping-bill-check';
 
 export async function loadCommissionRules(db) {
   try { var r = await db.from('bill_commission_rules').select('*'); return r.error ? [] : (r.data || []).filter(function (x) { return x.active !== false; }); } catch (e) { return []; }
@@ -48,12 +49,32 @@ export async function runPriceCheck(db, billId, pre, opts) {
   var o = opts || {};
   var b = await db.from('vendor_bills').select('*').eq('id', billId).maybeSingle();
   if (b.error || !b.data) { return { error: (b.error && b.error.message) || 'Bill not found.' }; }
+  if (o.shippingIssue && (b.data.record_status !== 'active' || b.data.validation_status === 'validated')) return { error: 'Only an active bill with open validation can be flagged for shipping review.' };
   var L = await loadLines(db, billId);
   if (L.error) { return { error: L.error.message, sql_missing: true }; }
   var rules = pre && pre.rules ? pre.rules : await loadPriceRules(db); var crs = pre && pre.crs ? pre.crs : await loadCommissionRules(db);
   var cr = commissionRuleFor(crs, b.data.vendor_name);
   var pc = priceCheck(b.data, L.lines, rules, cr);
+  const reviewBill = { ...b.data, ...(o.shippingFields || {}) };
+  let shipment = { flags: [], releases: [] };
+  try {
+    shipment = await checkShippingBill(db, reviewBill, L.lines);
+  } catch (error) {
+    if (o.requireShipping) return { error: 'Shipping costs and the Warehouse order could not be checked. Try again before validating.' };
+    shipment.flags = [{ code: 'shipment_check_unavailable', text: 'The Warehouse order and shipping estimate could not be checked. Run the shipping check again.', blocking: true }];
+  }
+  const manualIssue = o.shippingIssue || b.data.price_check?.shipping_issue || null;
+  if (manualIssue) shipment.flags.push({ code: 'shipment_manual', rule_id: manualIssue, text: manualIssue });
+  pc.flags = pc.flags.concat(shipment.flags);
+  if (pc.flags.length) pc.status = 'flagged';
   var stored = { status: pc.status, flags: pc.flags, notes: pc.notes, checked: pc.checked, lines: pc.lines, commission_rule: cr ? { vendor: cr.vendor_match, rate: Number(cr.rate) } : null };
+  if (isShippingBill(reviewBill)) {
+    stored.shipment_releases = shipment.releases;
+    stored.shipment_match = shipment.match;
+    stored.shipment_comparisons = shipment.comparisons;
+    stored.shipment_orders = shipment.orders;
+  }
+  if (manualIssue) stored.shipping_issue = manualIssue;
   if (b.data.validation_status === 'validated' || o.readOnly) { return { ok: true, check: stored, lines: pc.split_lines, commission_rule: cr, bill: b.data, unsaved: true }; }
   // review #9 — the stored split follows the current commission rule (rate changed, vendor added / turned off): rewrite changed lines
   var fixed = 0;

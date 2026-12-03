@@ -633,6 +633,7 @@ export default function ProfitabilityTab(props) {
     return <div>
       <div>{'est. ' + (pp.estimate === null ? 'missing' : usd(pp.estimate))}{pp.estimate_from ? <span style={{ color: SUB }}>{' (' + pp.estimate_from + ')'}</span> : null}</div>
       <div style={{ fontWeight: 800, color: pp.bill !== null ? '#166534' : '#b45309' }}>{pp.bill !== null ? 'BILLED $' + fmt(pp.bill) + ' — final' : 'no bill yet — estimate used'}</div>
+      {(pp.bills || []).filter(bill => bill.matched_containers?.length || bill.matched_invoice).map((bill, index) => <div key={index} style={{ color: SUB, fontSize: 10 }}>{(bill.bill_number || 'Bill') + ' matched by ' + (bill.matched_invoice ? 'invoice ' + bill.matched_invoice : 'container ' + bill.matched_containers.join(', '))}</div>)}
       {pp.differs && <div style={{ color: '#b91c1c', fontWeight: 800 }}>{'⚠ difference ' + (pp.difference > 0 ? '+' : '') + usd(pp.difference)}</div>}
       {pp.payment_differs_from_bill && <div style={{ color: '#b91c1c', fontWeight: 700 }}>{'⚠ warehouse payment $' + fmt(pp.warehouse_payment) + ' ≠ bill'}</div>}
       {partInput(rel, partName, pp)}
@@ -1022,16 +1023,16 @@ export default function ProfitabilityTab(props) {
   function containersView() {
     var list = data.containers || [];
     var miss = list.filter(function (x) { return x.status === 'missing'; }).length;
-    var wPart = function (amt, kind, man) { return man !== null && man !== undefined ? usd(man) + ' (corrected)' : amt === null || amt === undefined ? 'missing' : usd(amt) + (kind === 'final' ? ' final' : ' quote'); };
+    var wPart = function (amt, kind, man) { return man !== null && man !== undefined ? usd(man) + ' (corrected)' : amt === null || amt === undefined ? 'missing' : usd(amt) + (kind === 'bill' ? ' Hub bill' : kind === 'final' ? ' final' : ' quote'); };
     return <div>
       <WarehouseShippingPanel userProfile={userProfile} toast={toast} onChanged={function () { load(); }} warehouseOn={data.warehouse_on === true} />
       <div className="text-[11px] mb-2" style={{ color: SUB }}>{'What each container cost us to ship (outbound trucking / shipping bills with the same release number). Where no bill is in yet, type an estimate; it is replaced, never added to, when the bill arrives. For CNF invoices with no amount typed, this cost is what is taken out of the price. ' + miss + ' of ' + list.length + ' container(s) have no shipping cost yet.'}</div>
       <div className="overflow-auto rounded pl-scroll nt-solid-head" style={{ border: '1px solid ' + LINE, maxHeight: '70vh' }}>
-        <table className="w-full text-[11px]" style={{ minWidth: 1000 }}>
-          <thead><tr>{['Container (release)', 'From', 'Customer(s)', 'Invoice(s)', 'Pounds', 'Shipping cost used', 'Freight / shipping (estimate → bill)', 'Trucking (estimate → bill)', 'Where it comes from', 'Warehouse (Nextrade) order', 'Estimate while the bill is missing'].map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-bold sticky top-0" style={Object.assign({}, th, { zIndex: 2 })}>{h}</th>; })}</tr></thead>
+        <table className="w-full text-[11px]" style={{ minWidth: 1130 }}>
+          <thead><tr>{['Release', 'Container number', 'From', 'Customer(s)', 'Invoice(s)', 'Pounds', 'Shipping cost used', 'Freight / shipping (estimate → bill)', 'Trucking (estimate → bill)', 'Where it comes from', 'Warehouse (Nextrade) order', 'Estimate while the bill is missing'].map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-bold sticky top-0" style={Object.assign({}, th, { zIndex: 2 })}>{h}</th>; })}</tr></thead>
           <tbody>{list.map(function (x, i) { var k = 'x:' + x.key;
             return <tr key={x.key} style={{ background: x.status === 'missing' ? '#fff7ed' : (i % 2 ? '#f8fafc' : '#ffffff'), color: INK, borderTop: '1px solid ' + LINE }}>
-              <td className="px-2 py-1.5 font-bold">{x.raw}</td><td className="px-2 py-1.5">{x.origin || <span style={{ color: '#b45309' }}>unknown</span>}</td>
+              <td className="px-2 py-1.5 font-bold">{x.raw}</td><td className="px-2 py-1.5 font-mono">{[...new Set((x.warehouse || []).flatMap(order => order.container_numbers || []))].join(', ') || '—'}</td><td className="px-2 py-1.5">{x.origin || <span style={{ color: '#b45309' }}>unknown</span>}</td>
               <td className="px-2 py-1.5">{x.customers.join(', ')}</td><td className="px-2 py-1.5">{x.invoices.join(', ')}</td><td className="px-2 py-1.5 text-right tabular-nums">{fmt0(x.pounds)}</td>
               <td className="px-2 py-1.5 text-right tabular-nums font-bold">{x.status === 'bill' || x.status === 'warehouse_final' ? usd(x.shipping_actual) : x.status === 'estimate' || x.status === 'warehouse_estimate' ? usd(x.shipping_estimate) : <span style={{ color: '#b45309' }}>missing</span>}</td>
               <td className="px-2 py-1.5">{partText(x.parts && x.parts.freight, x.raw, 'freight')}</td><td className="px-2 py-1.5">{partText(x.parts && x.parts.trucking, x.raw, 'trucking')}</td>
@@ -1041,7 +1042,7 @@ export default function ProfitabilityTab(props) {
                 {(w.bill_checks || []).filter(function (c) { return c.status === 'bill_above_quote' || c.status === 'bill_below_quote'; }).map(function (c) { return <div key={c.part} style={{ color: '#b91c1c', fontWeight: 700 }}>{'⚠ ' + c.part + ' bill $' + fmt(c.bill_total) + ' vs quote $' + fmt(c.quote) + ' (' + (c.difference > 0 ? '+' : '') + fmt(c.difference) + ') — demurrage? extra charges?'}</div>; })}
               </div>; })}{!data.warehouse_on && (x.warehouse || []).length > 0 && <div style={{ color: SUB, fontSize: 10 }}>shown only — not in the numbers until the switch is on</div>}</td>
               <td className="px-2 py-1.5">{x.status === 'bill' || x.status === 'warehouse_final' ? <span style={{ color: SUB }}>{x.status === 'bill' ? 'bill in — no estimate needed' : 'warehouse final — no estimate needed'}</span> : <span style={{ color: SUB }}>{(x.warehouse || []).length ? 'from Nextrade Shipping In Progress until the bill' : 'not in Nextrade yet — fill it on the order there'}</span>}</td></tr>; })}
-          {list.length === 0 && <tr><td colSpan={11} className="px-2 py-4 text-center" style={{ color: SUB, background: '#ffffff' }}>No invoice in this period has a release number.</td></tr>}</tbody>
+          {list.length === 0 && <tr><td colSpan={12} className="px-2 py-4 text-center" style={{ color: SUB, background: '#ffffff' }}>No invoice in this period has a release number.</td></tr>}</tbody>
         </table></div>
     </div>;
   }

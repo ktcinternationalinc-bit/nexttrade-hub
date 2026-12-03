@@ -80,7 +80,7 @@ export async function loadProfitabilityInput(db) {
   }
   var bills = []; var billLines = []; var billsNote = null;
   try {
-    bills = await fetchAll(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, total_amount, record_status, bill_type, shipment_direction, release_number, disputed'); });
+    bills = await fetchAll(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, total_amount, record_status, validation_status, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, disputed, shipment_releases:price_check->shipment_releases, shipment_match:price_check->shipment_match, shipment_flags:price_check->flags').order('id'); });
     billLines = await fetchAll(function () { return db.from('vendor_bill_lines').select('id, bill_id, line_kind, description, qty, unit, unit_price, amount, cost_amount, commission_amount'); });
   } catch (eB) { billsNote = 'The bills could not be read (' + ((eB && eB.message) || 'error') + ') — every cost shows as missing.'; }
   // v55.83-TG — shipping costs synced from the Nextrade warehouse: always shown on Containers, used in the numbers only when the switch is on
@@ -91,7 +91,7 @@ export async function loadProfitabilityInput(db) {
     whOn = true;
     var whA = await db.from('pl_warehouse_settings').select('value').eq('key', 'active_source').maybeSingle(); if (whA.error) { throw new Error(whA.error.message); }
     var whSource = whA.data ? whA.data.value : 'nextrade-staging';
-    whRows = await fetchAll(function () { return db.from('pl_warehouse_shipping').select('id, source, section, order_id, release_number, release_key, status, shipped_date, in_latest_feed, superseded, conflict, cost_status, freight_used, freight_kind, trucking_used, trucking_kind, freight_estimate, freight_final, freight_invoice, trucking_estimate, trucking_final, manual_freight, manual_trucking, combined_used, bill_checks, flags, source_link').eq('source', whSource).eq('superseded', false).eq('in_latest_feed', true); });
+    whRows = await fetchAll(function () { return db.from('pl_warehouse_shipping').select('id, source, section, order_id, release_number, release_key, status, shipped_date, in_latest_feed, superseded, conflict, cost_status, freight_used, freight_kind, freight_forwarder, trucking_used, trucking_kind, trucker_name, freight_estimate, freight_final, freight_invoice, trucking_estimate, trucking_final, trucking_invoice, manual_freight, manual_trucking, combined_used, invoice_matches, bill_checks, flags, detail, source_link').eq('source', whSource).eq('superseded', false).eq('in_latest_feed', true); });
   } catch (eW) { whRows = []; whOn = false; whNote = /pl_warehouse/.test(String(eW && eW.message)) ? 'Warehouse shipping costs are not set up yet (sql/v55-83-TG-warehouse-shipping.sql).' : 'Warehouse shipping costs could not be read (' + ((eW && eW.message) || 'error') + ') — the report runs without them.'; }
   return { input: Object.assign({ invoices: inv, items: items, customerNames: custNames, bills: bills, billLines: billLines, windowDays: 90, warehouseRows: whRows, warehouseSource: whSource, warehouseOn: whOn }, setup), billsNote: billsNote, whNote: whNote };
 }

@@ -16,7 +16,7 @@
 //     (e.g. Vinyl Trend) who arranges their own transport → KTC shipping cost 0, labelled "inferred", odd cases flagged.
 //   • Max 16 Nov: one wire can pay several orders. The same wire amount + date on several orders is never taken as
 //     any one order's final cost.
-//   • Matching: release number only (relKey for comparison, raw text kept). Never by name, date or amount.
+//   • Invoices match by release. Outbound bills can also match a container from the same warehouse feed.
 import { relKey, r2 } from './profitability';
 import { containerNumbers } from './bill-shipment-evidence';
 
@@ -28,6 +28,103 @@ export function splitReleases(text) {
     if (k && !seen[k]) { seen[k] = true; out.push({ key: k, raw: raw }); }
   });
   return out;
+}
+
+export function warehouseContainers(row) {
+  return row.container_numbers || row.detail?.container_numbers || [];
+}
+
+export function indexWarehouseShippingReferences(rows) {
+  const containers = new Map();
+  const invoices = new Map();
+  const customerInvoices = new Map();
+  const releases = new Map();
+  function add(index, key, row) {
+    if (!key) return;
+    if (!index.has(key)) index.set(key, []);
+    index.get(key).push(row);
+  }
+  for (const row of rows) {
+    if (row.section !== 'main' || row.superseded || row.in_latest_feed === false || row.status === 'cancelled' || isWarehouseTestRow(row)) continue;
+    for (const number of warehouseContainers(row)) add(containers, number, row);
+    add(releases, row.release_key, row);
+    const freightInvoice = relKey(row.freight?.invoice || row.freight_invoice);
+    const truckingInvoice = relKey(row.trucking?.invoice || row.trucking_invoice);
+    if (freightInvoice) add(invoices, 'shipping:' + freightInvoice, row);
+    if (truckingInvoice) add(invoices, 'trucking:' + truckingInvoice, row);
+    for (const invoice of row.invoices || row.invoice_matches || []) add(customerInvoices, relKey(invoice.number), row);
+  }
+  return { containers, invoices, customerInvoices, releases };
+}
+
+export function outboundBillReleases(bill, index) {
+  const releaseParts = splitReleases(String(bill.release_number || '').replace(/\bcontainer\s*(?:(?:no\.?|number)\s*)?[#:]?\s*/gi, ''));
+  const releases = releaseParts.filter(part => !/^[A-Z]{4}\d{7}$/.test(part.key));
+  if (releases.length) return { releases };
+  if (bill.validation_status === 'validated' && bill.shipment_releases?.length) {
+    return { releases: bill.shipment_releases, ...(bill.shipment_match || {}) };
+  }
+  const references = [bill.other_reference, bill.warehouse_reference].map(relKey);
+  const releaseReferences = [...new Set(references)].flatMap(key => {
+    const rows = index.releases.get(key) || [];
+    return rows.length === 1 && !rows[0].conflict ? [{ key, raw: rows[0].release_number }] : [];
+  });
+  if (releaseReferences.length === 1) return { releases: releaseReferences };
+  if (releaseReferences.length > 1) return { releases: [], unresolved: releaseReferences.map(release => release.raw) };
+
+  const containers = containerNumbers([bill.other_reference, bill.warehouse_reference, bill.release_number].join(' / '));
+  const linked = new Map();
+  const unresolved = [];
+  for (const number of containers) {
+    const candidates = index.containers.get(number) || [];
+    const row = candidates.length === 1 ? candidates[0] : null;
+    if (!row?.release_key || row.conflict) {
+      unresolved.push(number);
+      continue;
+    }
+    linked.set(row.release_key, { key: row.release_key, raw: row.release_number });
+  }
+  const invoiceNumber = relKey(bill.bill_number);
+  const vendorInvoiceRows = (index.invoices.get(bill.bill_type + ':' + invoiceNumber) || []).filter(row => {
+    const vendor = bill.bill_type === 'shipping' ? row.freight_forwarder : row.trucker_name;
+    return namesAgree(vendor, bill.vendor_name);
+  });
+  const reference = references.filter(key => /[A-Z]/.test(key) && /\d/.test(key));
+  const invoiceRows = [...new Set(vendorInvoiceRows.concat(reference.flatMap(key => index.customerInvoices.get(key) || [])))];
+  const invoiceOrder = invoiceRows.length === 1 && !invoiceRows[0].conflict && invoiceRows[0].release_key ? invoiceRows[0] : null;
+  if (!unresolved.length && linked.size) {
+    if (invoiceOrder && !linked.has(invoiceOrder.release_key)) return { releases: [], unresolved: containers.concat(bill.bill_number) };
+    return { releases: [...linked.values()], containers };
+  }
+  if (invoiceOrder && (!containers.length || (containers.length === 1 && (index.containers.get(containers[0]) || []).includes(invoiceOrder)))) {
+    const invoice = vendorInvoiceRows.includes(invoiceOrder) ? bill.bill_number : [bill.other_reference, bill.warehouse_reference].filter(ref => (index.customerInvoices.get(relKey(ref)) || []).includes(invoiceOrder)).join(', ');
+    return { releases: [{ key: invoiceOrder.release_key, raw: invoiceOrder.release_number }], invoice };
+  }
+  if (unresolved.length || invoiceRows.length) return { releases: [], unresolved: unresolved.length ? unresolved : [bill.bill_number] };
+  return { releases: [] };
+}
+
+export function outboundBillConflicts(bills, index) {
+  const grouped = new Map();
+  for (const bill of bills) {
+    if (bill.shipment_direction !== 'outbound' || !['shipping', 'trucking'].includes(bill.bill_type)) continue;
+    for (const release of outboundBillReleases(bill, index).releases) {
+      const key = release.key + ':' + bill.bill_type;
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(bill);
+    }
+  }
+  return grouped;
+}
+
+export function billCanSupplyActual(bill, others) {
+  if (!others || others.length < 2) return true;
+  const validated = others.filter(other => other.validation_status === 'validated');
+  return validated.length === 1 && validated[0].id === bill.id;
+}
+
+export function unresolvedBillOrder(bill) {
+  return bill.validation_status !== 'validated' && (bill.shipment_flags || []).find(flag => flag.code?.startsWith('shipment_') && flag.blocking && flag.code !== 'shipment_duplicate_bill');
 }
 
 export var WS_BUILD = 'v55.83-TG';
@@ -176,9 +273,9 @@ export function buildRecords(feed, opts) {
     if (isTest) { flags.push('test_order_not_used'); }
     out.push({
       source: source, section: 'main', order_id: Number(o.id), release_number: rel || null, release_key: relKey(rel) || null,
+      container_numbers: containerNumbers(o.container),
       customer_name: o.customer_name || null, warehouse_name: o.warehouse_name || null, status: o.status || null, is_bonded: Number(o.is_bonded_order) === 1, country: o.country || null,
       order_created: dateOnly(o.created_at), shipped_date: shippedDate, load_date: loadDate, ship_date: shipDate, ship_date_basis: shipBasis,
-      container_numbers: containerNumbers(o.container),
       sailing_date: dateOnly(sip.sailing_date), arrival_date: dateOnly(sip.arrival_date), freight_forwarder: sip.freight_forwarder || null, shipping_line: sip.shipping_line || null,
       trucker_name: sip.truker_name || null, booking_number: sip.booking_number || null,
       freight: freight, trucking: trucking,
@@ -252,15 +349,21 @@ export function matchInvoices(records, invoices, customerNames) {
 // and flag if they are not … it could be demurrage"). type 'shipping' ↔ freight, 'trucking' ↔ trucking.
 export function compareBills(records, bills) {
   var byRel = {};
-  (bills || []).forEach(function (b) {
-    if (b.record_status !== 'active') { return; }
+  const index = indexWarehouseShippingReferences(records);
+  const eligible = (bills || []).filter(bill => bill.record_status === 'active' && bill.disputed !== true);
+  const conflicts = outboundBillConflicts(eligible, index);
+  eligible.forEach(function (b) {
     if (b.bill_type !== 'trucking' && b.bill_type !== 'shipping') { return; }
     if (b.shipment_direction && b.shipment_direction !== 'outbound') { return; }
-    var rels = splitReleases(b.release_number);
-    rels.forEach(function (r) { (byRel[r.key] = byRel[r.key] || []).push({ id: b.id, number: b.bill_number, vendor: b.vendor_name, date: b.bill_date, amount: r2(b.total_amount), type: b.bill_type, releases_on_bill: rels.length }); });
+    const { releases: rels, containers, invoice } = outboundBillReleases(b, index);
+    if ((containers || invoice) && b.shipment_direction !== 'outbound') return;
+    if (unresolvedBillOrder(b)) return;
+    if (rels.some(r => !billCanSupplyActual(b, conflicts.get(r.key + ':' + b.bill_type)))) return;
+    rels.forEach(function (r) { (byRel[r.key] = byRel[r.key] || []).push({ id: b.id, number: b.bill_number, vendor: b.vendor_name, date: b.bill_date, amount: r2(b.total_amount), type: b.bill_type, releases_on_bill: rels.length, matched_containers: containers, matched_invoice: invoice }); });
   });
   records.forEach(function (r) {
     if (r.section !== 'main' || !r.release_key) { r.bill_checks = []; return; }
+    if (['shipping', 'trucking'].some(type => (conflicts.get(r.release_key + ':' + type) || []).length > 1)) r.flags.push('duplicate_outbound_bills');
     var list = byRel[r.release_key] || [];
     r.hub_bills = list;
     r.bill_checks = ['freight', 'trucking'].map(function (part) {
@@ -304,6 +407,7 @@ export function compareBills(records, bills) {
 // The fields a sync compares to decide whether a record changed (and what goes into the history).
 export function comparable(rec) {
   return {
+    container_numbers: warehouseContainers(rec).join(', '),
     release_number: rec.release_number, customer_name: rec.customer_name, status: rec.status, ship_date: rec.ship_date, ship_date_basis: rec.ship_date_basis,
     freight_estimate: rec.freight ? rec.freight.estimate : null, freight_final: rec.freight ? rec.freight.final : null, freight_used: rec.freight ? rec.freight.used : null, freight_kind: rec.freight ? rec.freight.kind : null,
     trucking_estimate: rec.trucking ? rec.trucking.estimate : null, trucking_final: rec.trucking ? rec.trucking.final : null, trucking_used: rec.trucking ? rec.trucking.used : null, trucking_kind: rec.trucking ? rec.trucking.kind : null,
@@ -314,6 +418,7 @@ export function comparable(rec) {
 // the same fields read back from a stored row (so a re-sync of unchanged data writes no history)
 export function rowComparable(row) {
   return {
+    container_numbers: warehouseContainers(row).join(', '),
     release_number: row.release_number, customer_name: row.customer_name, status: row.status, ship_date: row.ship_date, ship_date_basis: row.ship_date_basis,
     freight_estimate: numOrNull(row.freight_estimate), freight_final: numOrNull(row.freight_final), freight_used: numOrNull(row.freight_used), freight_kind: row.freight_kind,
     trucking_estimate: numOrNull(row.trucking_estimate), trucking_final: numOrNull(row.trucking_final), trucking_used: numOrNull(row.trucking_used), trucking_kind: row.trucking_kind,
@@ -341,7 +446,7 @@ export function toRow(rec, nowIso, runId) {
     combined_used: rec.combined_used, combined_estimate: rec.combined_estimate, cost_status: rec.cost_status, currency: rec.currency, currency_confirmed: rec.currency_confirmed,
     is_shipped: rec.is_shipped, is_closed: rec.is_closed, is_open: rec.is_open, in_backfill: rec.in_backfill, conflict: !!rec.conflict,
     invoice_matches: rec.invoices || [], review_only_invoices: rec.review_only_invoices || [], bill_checks: rec.bill_checks || [], flags: rec.flags || [],
-    detail: { freight: rec.freight, trucking: rec.trucking, final_payment: rec.final_payment || null, container_numbers: rec.container_numbers || [] },
+    detail: { freight: rec.freight, trucking: rec.trucking, final_payment: rec.final_payment || null, container_numbers: warehouseContainers(rec) },
     source_link: rec.source_link, last_checked_at: nowIso, last_run_id: runId || null
   };
 }
@@ -356,8 +461,8 @@ export function warehouseOutboundForRelease(rows, billTypesOnRelease) {
   function part(name, billType) {
     if (has[billType]) { return { amount: 0, kind: 'bill', covered_by_bill: true }; } // the Hub bill is already in the P&L — not added again
     var man = r['manual_' + name]; if (man !== null && man !== undefined && man !== '') { return { amount: r2(man), kind: 'manual' }; }
-    var u = r[name + '_used']; if (u === null || u === undefined) { return null; }
     var k = r[name + '_kind'];
+    var u = k === 'bill' ? r[name + '_estimate'] : r[name + '_used']; if (u === null || u === undefined) { return null; }
     return { amount: r2(u), kind: k === 'own_transport' ? 'own_transport' : 'estimate' };
   }
   var f = part('freight', 'shipping'); var t = part('trucking', 'trucking');
@@ -390,6 +495,7 @@ export function inferBasis(hasChargedTransportLine, warehouseHasCost) {
 export var FLAG_TEXT = {
   freight_missing: 'Freight: no quote and no final in the warehouse', trucking_missing: 'Trucking: no quote and no final in the warehouse',
   freight_final_suspicious: 'Freight wire does not look like this order’s payment — quote kept', trucking_final_suspicious: 'Trucking wire does not look like this order’s payment — quote kept',
+  duplicate_outbound_bills: 'More than one shipping or trucking bill matches this release. Review the bills before counting a second cost.',
   freight_final_suspicious_no_quote: 'Freight wire looks unusual and there is no quote to check it against', trucking_final_suspicious_no_quote: 'Trucking wire looks unusual and there is no quote to check it against',
   freight_closed_final_missing: 'Closed, but no freight wire recorded — quote kept', trucking_closed_final_missing: 'Closed, but no trucking wire recorded — quote kept',
   freight_wire_not_marked_paid: 'Freight wire recorded but not marked paid — quote kept until it is', trucking_wire_not_marked_paid: 'Trucking wire recorded but not marked paid — quote kept until it is',

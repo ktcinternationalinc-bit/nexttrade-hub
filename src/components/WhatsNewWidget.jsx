@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACI',
+    date: '2026-12-03',
+    label: 'Shipping bill validation',
+    items: [
+      'Check the Warehouse order and compare its shipping or trucking estimate to the bill before validating.',
+      'Bills needing shipping review appear in the Work Feed. A release can have one validated shipping bill and one validated trucking bill.',
+    ],
+  },
+  {
     version: 'v55.83-ACH',
     date: '2026-12-03',
     label: 'Historical AI reports and monthly vendor bills',

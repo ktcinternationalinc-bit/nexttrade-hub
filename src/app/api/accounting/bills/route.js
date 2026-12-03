@@ -1212,13 +1212,23 @@ export async function POST(req) {
         if (zyNeedsSql(vTU.error)) { return NextResponse.json({ error: ZY_SQL_WORDS }, { status: 409 }); } // v55.83-ZY
         await audit(db, userId, 'bill_validation_progress_saved', 'vendor_bill', body.id, { bill_type: { from: vb2.data.bill_type || null, to: vType } }); // review #15
       }
-      var vPC = await runPriceCheck(db, body.id, null, { actorId: userId });
+      const shipmentValidation = vDir === 'outbound' && (vType === 'shipping' || vType === 'trucking');
+      const shippingFields = { bill_type: vType, shipment_direction: vDir, warehouse_reference: String(body.warehouse_reference || vb2.data.warehouse_reference || '').trim().slice(0, 120) };
+      var vPC = await runPriceCheck(db, body.id, null, { actorId: userId, shippingFields, requireShipping: shipmentValidation });
+      if (shipmentValidation && !vPC?.ok) return NextResponse.json({ error: vPC?.error || 'The shipping check could not be saved. Try again.' }, { status: 503 });
       var vFlagged = !!(vPC && vPC.ok && vPC.check && vPC.check.status === 'flagged');
-      if (vFlagged && vResolution.length < 10 && String(vPC.bill && vPC.bill.price_resolved_note || '').trim().length < 10) {
+      const stopped = vPC?.check?.flags?.find(flag => flag.blocking);
+      if (stopped) return NextResponse.json({ error: stopped.text, price_flags: vPC.check.flags }, { status: 409 });
+      if (vFlagged && vResolution.length < 10 && (vPC.resolution_cleared || String(vPC.bill && vPC.bill.price_resolved_note || '').trim().length < 10)) {
         return NextResponse.json({ error: 'The Hub\'s price check flagged this bill — write how you resolved it (at least a sentence) before validating.', price_flags: vPC.check.flags }, { status: 409 });
       }
       var vPatch = { validation_status: 'validated', validated_by: userId, validated_at: new Date().toISOString(),
         validation_notes: vNotes.substring(0, 1000), updated_at: new Date().toISOString() };
+      if (shipmentValidation) {
+        const ready = await db.rpc('hub_shipping_bill_guard_installed');
+        if (ready.error || ready.data !== true) return NextResponse.json({ error: 'The one-bill-per-release check is unavailable. Install the shipping bill validation update before validating.' }, { status: 503 });
+        vPatch.price_check = vPC.check;
+      }
       if (vFlagged && vResolution.length >= 10) { vPatch.price_resolved_note = vResolution.substring(0, 1000); vPatch.price_resolved_by = userId; vPatch.price_resolved_at = new Date().toISOString(); }
       if (vDir !== vb2.data.shipment_direction) { vPatch.shipment_direction = vDir; vPatch.direction_source = 'validator'; }
       if (vType !== vb2.data.bill_type) { vPatch.bill_type = vType; vPatch.bill_type_source = 'validator'; }
@@ -1234,6 +1244,7 @@ export async function POST(req) {
         else update.eq('validation_status', vb2.data.validation_status);
       }
       var vUp = await update.select('id').maybeSingle();
+      if (vUp.error && /HUB_SHIPPING_BILL:/.test(vUp.error.message)) return NextResponse.json({ error: vUp.error.message.replace(/^.*HUB_SHIPPING_BILL:\s*/, '') }, { status: 409 });
       if (zyNeedsSql(vUp.error)) { return NextResponse.json({ error: ZY_SQL_WORDS }, { status: 409 }); } // v55.83-ZY
       if (vUp.error && /bill_type|direction_source/.test(vUp.error.message || '')) { return NextResponse.json({ error: 'The bill type cannot be stored yet — run sql/v55-83-RP-bill-type.sql in Supabase, then validate again.' }, { status: 400 }); }
       if (vUp.error) { throw new Error(vUp.error.message); }
@@ -1454,11 +1465,12 @@ export async function POST(req) {
       if (vpUp.error && /HUB_EXACT_DUPLICATE/.test(vpUp.error.message || '')) { throw new Error(vpUp.error.message); }
       if (zyNeedsSql(vpUp.error)) { return NextResponse.json({ error: ZY_SQL_WORDS }, { status: 409 }); } // v55.83-ZY // v55.83-WZ — plain 409 (catch below), nothing saved
       if (vpUp.error) { return NextResponse.json({ error: vpUp.error.message }, { status: 500 }); }
+      let progressPriceCheck;
       if (Object.keys(vpChanged).length) {
         await audit(db, userId, 'bill_validation_progress_saved', 'vendor_bill', body.id, vpChanged);
-        if (vpChanged.bill_type) { await runPriceCheck(db, body.id); } // the rules may depend on the type
+        if (vpChanged.bill_type || vpChanged.shipment_direction) progressPriceCheck = await runPriceCheck(db, body.id);
       }
-      return NextResponse.json({ ok: true, saved: Object.keys(vpChanged).concat(vpPatch.validation_draft ? ['draft'] : []), warning: vpWarn || undefined });
+      return NextResponse.json({ ok: true, saved: Object.keys(vpChanged).concat(vpPatch.validation_draft ? ['draft'] : []), warning: vpWarn || undefined, price_check: progressPriceCheck?.check, resolution_cleared: progressPriceCheck?.resolution_cleared });
     }
     if (action === 'save_lines') {
       var slB = await db.from('vendor_bills').select('*').eq('id', body.id).maybeSingle();
@@ -1476,9 +1488,14 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, lines: slR.lines, price_check: slPC && slPC.check ? slPC.check : null });
     }
     if (action === 'price_check') {
-      var pcX = await runPriceCheck(db, body.id, null, { actorId: userId });
+      const shippingIssue = String(body.shipping_issue || '').trim().slice(0, 500);
+      if (body.shipping_issue != null && shippingIssue.length < 10) return NextResponse.json({ error: 'Describe the shipping issue in at least 10 characters.' }, { status: 400 });
+      const opts = { actorId: userId, shippingIssue };
+      if (body.warehouse_reference != null) opts.shippingFields = { warehouse_reference: String(body.warehouse_reference).trim().slice(0, 120) };
+      var pcX = await runPriceCheck(db, body.id, null, opts);
       if (!pcX.ok) { return NextResponse.json({ error: pcX.error + (pcX.sql_missing ? ' — run sql/v55-83-RQ-bill-lines-price-rules.sql.' : '') }, { status: 400 }); }
-      return NextResponse.json({ ok: true, price_check: pcX.check });
+      if (shippingIssue && !pcX.unsaved) await audit(db, userId, 'bill_shipping_flagged', 'vendor_bill', body.id, { reason: shippingIssue });
+      return NextResponse.json({ ok: true, price_check: pcX.check, resolution_cleared: pcX.resolution_cleared === true });
     }
     if (action === 'price_rules_list') {
       var prL = await db.from('bill_price_rules').select('*').order('created_at', { ascending: false });

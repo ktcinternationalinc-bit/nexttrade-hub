@@ -117,12 +117,12 @@ async function runSync(db, trigger, userId) {
     try { var cs = await fetchAll(function () { return db.from('accounting_customers').select('id, company_name, contact_name'); }); cs.forEach(function (c) { custNames[c.id] = c.company_name || c.contact_name || null; }); } catch (eC) { custNames = {}; }
     matchInvoices(recs, inv, custNames);
     var bills = [];
-    try { bills = await fetchAll(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, total_amount, record_status, bill_type, shipment_direction, release_number'); }); }
+    try { bills = await fetchAll(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, total_amount, record_status, validation_status, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, disputed, shipment_releases:price_check->shipment_releases, shipment_match:price_check->shipment_match, shipment_flags:price_check->flags').order('id'); }); }
     catch (eB) { recs.forEach(function (r) { r.flags.push('hub_bills_could_not_be_read'); }); }
     compareBills(recs, bills);
 
     // 3. compare with what is stored
-    var existing = await fetchAll(function () { return db.from('pl_warehouse_shipping').select('id, section, order_id, release_number, customer_name, status, ship_date, ship_date_basis, freight_estimate, freight_final, freight_used, freight_kind, trucking_estimate, trucking_final, trucking_used, trucking_kind, combined_used, cost_status, invoice_matches, flags, last_changed_at').eq('source', cfg.source); });
+    var existing = await fetchAll(function () { return db.from('pl_warehouse_shipping').select('id, section, order_id, release_number, customer_name, status, ship_date, ship_date_basis, freight_estimate, freight_final, freight_used, freight_kind, trucking_estimate, trucking_final, trucking_used, trucking_kind, combined_used, cost_status, invoice_matches, flags, detail, last_changed_at').eq('source', cfg.source); });
     var byKey = {}; existing.forEach(function (r) { byKey[r.section + '|' + r.order_id] = r; });
     var rows = []; var changes = {}; var counts = { orders_in_feed: feed.orders.length, obsolete_in_feed: (feed.obsolete_orders || []).length, records: recs.length, created: 0, changed: 0, unchanged: 0 };
     recs.forEach(function (rec) {

@@ -13,7 +13,8 @@ export var DUE_SOON_DAYS = 7;
 // → { sections: [{ key, title, hint, go, items: [{ id, title, detail, amount, age, stuck }] }], total, stuck }
 export function waitingFor(input) {
   var i = input || {}; var p = i.perms || {}; var today = i.today || new Date().toISOString().substring(0, 10);
-  var bills = (i.bills || []).filter(function (b) { return b.record_status !== 'void' && b.record_status !== 'deleted' && (b.status === 'OPEN' || b.status === 'PARTIAL'); });
+  var activeBills = (i.bills || []).filter(function (b) { return b.record_status !== 'void' && b.record_status !== 'deleted'; });
+  var bills = activeBills.filter(function (b) { return b.status === 'OPEN' || b.status === 'PARTIAL'; });
   var wires = i.wires || [];
   var out = [];
   function sec(key, title, hint, go, items) { if (items.length) { items.sort(function (a, b) { return (b.stuck ? 1 : 0) - (a.stuck ? 1 : 0) || (b.age || 0) - (a.age || 0); }); out.push({ key: key, title: title, hint: hint, go: go, items: items }); } }
@@ -26,8 +27,12 @@ export function waitingFor(input) {
     return { id: w.id, title: w.label + ' → ' + (w.payee_name || '?'), detail: (extra ? extra + ' · ' : '') + (w.bills || 0) + ' bill(s)', amount: money(w.total), age: age, stuck: limit != null && age != null && age >= limit };
   }
   if (p.bills) {
-    sec('bill_flags', 'Price flags to resolve', 'The Hub found a price or amount that does not match the rules. A person has to say what is right.', 'bills',
-      bills.filter(function (b) { return b.validation_status !== 'validated' && b.price_check_status === 'flagged' && !b.price_resolved_at; }).map(function (b) { return billItem(b, b.created_at, STUCK_BILL_DAYS, 'flagged'); }));
+    sec('bill_flags', 'Bill flags to resolve', 'Review price or shipment discrepancies before validating a bill.', 'bills',
+      activeBills.filter(function (b) { return b.validation_status !== 'validated' && b.price_check_status === 'flagged' && !b.price_resolved_at; }).flatMap(function (b) {
+        const shipping = (b.price_check?.flags || []).filter(flag => flag.code?.startsWith('shipment_')).map(flag => flag.text);
+        if (!bills.includes(b) && !shipping.length) return [];
+        return [{ ...billItem(b, b.created_at, STUCK_BILL_DAYS, 'flagged'), shipping }];
+      }));
     sec('bill_validate', 'Bills to validate', 'A bill cannot be wired until it is validated (type, inbound / outbound, 3 checks).', 'bills',
       bills.filter(function (b) { return b.validation_status !== 'validated' && b.status !== 'DISPUTED' && !(b.price_check_status === 'flagged' && !b.price_resolved_at); }).map(function (b) { return billItem(b, b.created_at, STUCK_BILL_DAYS, b.validation_draft ? 'started' : null); }));
   }

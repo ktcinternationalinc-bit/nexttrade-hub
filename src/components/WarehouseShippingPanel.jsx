@@ -3,7 +3,7 @@
 // "Sync Shipping Costs" · "Open Orders — Last 2 Years" · orders shipped since 1 Jun 2026 · the review queue · the P&L switch.
 // Everything is worked out on the server (lib/warehouse-shipping.js). Nothing here changes an invoice, a bill or the warehouse.
 import React, { useState, useEffect } from 'react';
-import { FLAG_TEXT, statusWords } from '../lib/warehouse-shipping';
+import { FLAG_TEXT, statusWords, warehouseContainers } from '../lib/warehouse-shipping';
 import { supabase } from '../lib/supabase';
 
 var INK = '#0f172a'; var SUB = '#475569'; var LINE = '#e2e8f0';
@@ -67,7 +67,7 @@ export default function WarehouseShippingPanel(props) {
   var lastRun = (data.runs || [])[0] || null; var lastOk = data.last_success;
   var isStaging = /staging/i.test(String(data.feed_host || (lastRun && lastRun.source_host) || ''));
   var needle = q.trim().toLowerCase();
-  function matchQ(r) { return !needle || [r.release_number, r.customer_name, String(r.order_id)].concat((r.invoice_matches || []).map(function (x) { return x.number; })).join(' ').toLowerCase().indexOf(needle) >= 0; }
+  function matchQ(r) { return !needle || [r.release_number, r.customer_name, String(r.order_id)].concat(warehouseContainers(r), (r.invoice_matches || []).map(function (x) { return x.number; })).join(' ').toLowerCase().indexOf(needle) >= 0; }
   var openRows = rows.filter(function (r) { return r.is_open && r.order_created && r.order_created >= data.open_from && (!onlyShipped || SHIPPED_WAITING[r.status]) && matchQ(r); });
   var shippedRows = rows.filter(function (r) { return r.in_backfill && matchQ(r); });
   var reviewRows = rows.filter(function (r) { return (r.in_backfill || r.is_open) && (r.flags || []).some(function (f) { return f !== 'currency_not_recorded_assumed_usd'; }) && matchQ(r); });
@@ -82,7 +82,7 @@ export default function WarehouseShippingPanel(props) {
   function part(r, name) {
     var man = money(r['manual_' + name]); var used = money(r[name + '_used']); var est = money(r[name + '_estimate']); var fin = money(r[name + '_final']); var kind = r[name + '_kind'];
     return <div>
-      <div className="font-bold" style={{ color: used === null && man === null ? '#b91c1c' : INK }}>{man !== null ? '$' + fmt(man) + ' corrected' : used === null ? 'missing' : '$' + fmt(used) + (kind === 'final' ? ' final' : ' quote')}</div>
+      <div className="font-bold" style={{ color: used === null && man === null ? '#b91c1c' : INK }}>{man !== null ? '$' + fmt(man) + ' corrected' : used === null ? 'missing' : '$' + fmt(used) + (kind === 'bill' ? ' Hub bill' : kind === 'final' ? ' final' : ' quote')}</div>
       <div style={{ color: SUB, fontSize: 10 }}>{'quote ' + (est === null ? '—' : '$' + fmt(est)) + ' · final ' + (fin === null ? '—' : '$' + fmt(fin)) + (est !== null && fin !== null ? ' · Δ ' + (fin - est > 0 ? '+' : '') + fmt(fin - est) : '')}</div>
     </div>;
   }
@@ -92,7 +92,7 @@ export default function WarehouseShippingPanel(props) {
   }
   function flagList(r) { return (r.flags || []).filter(function (f) { return f !== 'currency_not_recorded_assumed_usd'; }).map(function (f) { return <div key={f}>{'• ' + (FLAG_TEXT[f] || f)}</div>; }); }
   function table(list, withEdit) {
-    var heads = ['Release', 'Customer', 'Hub invoice(s)', 'Ordered', 'Shipped', 'Warehouse status', 'Age (days)', 'Freight', 'Trucking', 'Shipping expense', 'Final / provisional', 'Needs attention', 'Warehouse'];
+    var heads = ['Release', 'Container number', 'Customer', 'Hub invoice(s)', 'Ordered', 'Shipped', 'Warehouse status', 'Age (days)', 'Freight', 'Trucking', 'Shipping expense', 'Final / provisional', 'Needs attention', 'Warehouse'];
     return <div className="overflow-auto rounded pl-scroll mt-2" style={{ border: '1px solid ' + LINE, maxHeight: '60vh' }}>
       <table className="w-full text-[11px]" style={{ minWidth: 1500 }}>
         <thead><tr>{heads.map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-bold sticky top-0" style={Object.assign({}, th, { zIndex: 2 })}>{h}</th>; })}</tr></thead>
@@ -100,6 +100,7 @@ export default function WarehouseShippingPanel(props) {
           var waiting = SHIPPED_WAITING[r.status]; var cmb = combined(r);
           return <tr key={r.id} style={{ background: waiting && r.is_open ? '#eff6ff' : (i % 2 ? '#f8fafc' : '#ffffff'), color: INK, borderTop: '1px solid ' + LINE, verticalAlign: 'top' }}>
             <td className="px-2 py-1.5 font-bold">{r.release_number || <span style={{ color: '#b91c1c' }}>none</span>}</td>
+            <td className="px-2 py-1.5 font-mono">{warehouseContainers(r).join(', ') || '—'}</td>
             <td className="px-2 py-1.5">{r.customer_name || '—'}</td>
             <td className="px-2 py-1.5">{(r.invoice_matches || []).length ? r.invoice_matches.map(function (x) { return x.number; }).join(', ') : <span style={{ color: '#b91c1c' }}>none</span>}{(r.review_only_invoices || []).length > 0 && <div style={{ color: '#b45309', fontSize: 10 }}>{'check: ' + r.review_only_invoices.map(function (x) { return x.number; }).join(', ') + ' (PO/SO field only)'}</div>}</td>
             <td className="px-2 py-1.5">{r.order_created || '—'}</td>
@@ -120,7 +121,7 @@ export default function WarehouseShippingPanel(props) {
               <button onClick={function () { openHistory(r); }} className="mt-1 text-[10px] underline" style={{ color: '#1d4ed8' }}>history</button></td>
             <td className="px-2 py-1.5">{r.source_link ? <a href={r.source_link} target="_blank" rel="noreferrer" style={{ color: '#1d4ed8', fontWeight: 700 }}>{'order ' + r.order_id}</a> : 'order ' + r.order_id}</td>
           </tr>; })}
-          {list.length === 0 && <tr><td colSpan={13} className="px-2 py-4 text-center" style={{ color: SUB, background: '#ffffff' }}>Nothing to show.</td></tr>}</tbody>
+          {list.length === 0 && <tr><td colSpan={14} className="px-2 py-4 text-center" style={{ color: SUB, background: '#ffffff' }}>Nothing to show.</td></tr>}</tbody>
       </table></div>;
   }
   function Btn(p) { return <button onClick={p.onClick} disabled={p.disabled || busy} className="px-3 py-1.5 rounded-lg text-[11px] font-extrabold" style={{ background: p.on ? '#1d4ed8' : (p.bg || '#ffffff'), color: p.on ? '#ffffff' : (p.color || '#1e3a8a'), border: '1px solid #93c5fd', opacity: (p.disabled || busy) ? 0.5 : 1 }}>{p.children}</button>; }
@@ -146,7 +147,7 @@ export default function WarehouseShippingPanel(props) {
       </div>
     </div>
     {show && <div className="mt-2 flex gap-2 items-center flex-wrap text-[11px]">
-      <input value={q} onChange={function (e) { setQ(e.target.value); }} placeholder="find release, customer, invoice" className="nt-light px-2 py-1 rounded" style={Object.assign({ width: 220 }, inp)} />
+      <input value={q} onChange={function (e) { setQ(e.target.value); }} placeholder="find release, container, customer, invoice" aria-label="Find release, container, customer, or invoice" className="nt-light px-2 py-1 rounded" style={Object.assign({ width: 255 }, inp)} />
       <span>Sort:</span><select value={sortBy} onChange={function (e) { setSortBy(e.target.value); }} className="nt-light rounded px-1 py-0.5" style={inp}><option value="oldest">oldest outstanding first</option><option value="newest">newest first</option><option value="cost">largest shipping expense</option><option value="release">release number</option></select>
       {show === 'open' && <label><input type="checkbox" checked={onlyShipped} onChange={function (e) { setOnlyShipped(e.target.checked); }} />{' only shipped orders waiting to be closed (blue rows)'}</label>}
     </div>}

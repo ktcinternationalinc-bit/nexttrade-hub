@@ -35,8 +35,8 @@ check('typing the BOND inside the charge (200) changes NO figure: it is a note �
 check('goods profit + transport profit = total profit, with the bond subtracted exactly once (10,000 − 4,000 − inbound − 200 bond, + 700)', Math.round((withBond.goods_profit + withBond.transport_profit) * 100) === Math.round(withBond.profit * 100) && Math.round(withBond.goods_profit * 100) === Math.round((10000 - 4000 - withBond.inbound_allowance - withBond.commission - 200) * 100), [withBond.goods_profit, withBond.transport_profit, withBond.profit]);
 var afterBill = cell(run({ parts: [part('trucking', 1400), part('freight', 0), part('bond', 200)], bills: [bill('TR-1', 'trucking', 1500)] }));
 check('the trucking BILL arrives (1,500): it replaces ONLY the trucking figure — transport profit 600, the charge is still 2,100, freight still 0 as typed, bond note untouched', afterBill.trucking_cost === 1500 && afterBill.trucking_kind === 'bill' && afterBill.freight_cost === 0 && afterBill.transport_revenue === 2100 && afterBill.transport_profit === 600 && afterBill.bond_inside_shipping === 200 && afterBill.goods_profit === base.goods_profit);
-var twoBills = cell(run({ parts: [part('freight', 0)], bills: [bill('TR-1', 'trucking', 900), bill('TR-2', 'trucking', 600)] }));
-check('two trucking bills for the release add up (900 + 600 = 1,500) — the later one does not replace the earlier', twoBills.trucking_cost === 1500 && twoBills.transport_profit === 600);
+var twoBills = run({ parts: [part('freight', 0)], bills: [bill('TR-1', 'trucking', 900), bill('TR-2', 'trucking', 600)] });
+check('two unresolved trucking bills are held for review instead of being added to the shipment', cell(twoBills).trucking_kind !== 'bill' && twoBills.unallocated.filter(x => x.what === 'duplicate transport bill').length === 2);
 var oth = cell(run({ parts: [part('trucking', 1400), part('freight', 0), part('other', 150, 'chassis fee')] }));
 check('"Other" (150, chassis fee) is a real shipping cost, counted ONCE: shipping cost 1,550, transport profit 550, shown as its own labelled part; trucking + freight + other = shipping cost to the cent', oth.outbound_cost === 1550 && oth.shipping_other === 150 && oth.shipping_other_label === 'chassis fee' && oth.trucking_cost === 1400 && oth.freight_cost === 0 && oth.transport_profit === 550 && Math.round((oth.trucking_cost + oth.freight_cost + oth.shipping_other) * 100) === Math.round(oth.outbound_cost * 100), [oth.outbound_cost, oth.shipping_other, oth.freight_cost]);
 var othBill = cell(run({ parts: [part('trucking', 1400), part('freight', 300), part('other', 150, 'chassis fee')], bills: [bill('TR-1', 'trucking', 1500)] }));
@@ -92,7 +92,7 @@ check('XS: no entry box without Edit permission, without a release, when that pa
 // sources: never printed, permissions, SQL
 var box = fs.readFileSync(path.join(root, 'src/components/ShippingPartsBox.jsx'), 'utf8'); var inv = fs.readFileSync(path.join(root, 'src/components/AccountingInvoicesTab.jsx'), 'utf8'); var route = fs.readFileSync(path.join(root, 'src/app/api/accounting/profitability/route.js'), 'utf8');
 check('the box saves through the Profitability route only (set_part_estimate / release_parts) — it never calls the invoice save, so the invoice, its PDF and Wave are untouched', box.indexOf("'/api/accounting/profitability'") > 0 && box.indexOf('invoice-write') < 0 && box.indexOf("action: 'set_part_estimate'") > 0 && inv.indexOf('releaseText={hdr.release_number} charged={shipAmt} terms={st}') > 0 && inv.indexOf('<ShippingPartsBox key=') > 0);
-check('shipping parts stay in costing and the existing cost-entry service, with read-only use by invoice saves', (function () {
+check('bill validation and invoice saves can read shipping parts without writing them', (function () {
   var hits = [];
   (function walkDir(dir) {
     fs.readdirSync(dir).forEach(function (n) {
@@ -105,7 +105,8 @@ check('shipping parts stay in costing and the existing cost-entry service, with 
   })(path.join(root, 'src'));
   var invRoute = fs.readFileSync(path.join(root, 'src/app/api/accounting/invoice-write/route.js'), 'utf8');
   var partQueries = invRoute.split("from('pl_release_part_estimates').").slice(1);
-  return hits.filter(function (h) { return !/WhatsNewWidget/.test(h); }).sort().join(',') === 'src/app/api/accounting/invoice-write/route.js,src/app/api/accounting/profitability/route.js,src/lib/cost-entry-server.js,src/lib/profitability-load-server.js' &&
+  var shippingReview = fs.readFileSync(path.join(root, 'src/lib/shipping-bill-check.js'), 'utf8').split("from('pl_release_part_estimates').").slice(1);
+  return hits.filter(function (h) { return !/WhatsNewWidget/.test(h); }).sort().join(',') === 'src/app/api/accounting/invoice-write/route.js,src/app/api/accounting/profitability/route.js,src/lib/cost-entry-server.js,src/lib/profitability-load-server.js,src/lib/shipping-bill-check.js' && shippingReview.length === 1 && shippingReview[0].startsWith('select(') &&
     partQueries.length > 0 && partQueries.every(function (query) { return query.startsWith('select('); });
 })());
 check('server: reading the parts sits behind "P&L: View" and before the edit gate; saving any part stays behind "P&L: Edit Product Costs"; a staff member without P&L access gets nothing', route.indexOf("if (action === 'release_parts') {") > route.indexOf("assertPermission(db, userId, 'pnl.view', req)") && route.indexOf("if (action === 'release_parts') {") < route.indexOf("var pe = await assertPermission(db, userId, 'pnl.edit_costs', req);") && route.indexOf("if (action === 'set_part_estimate') {") > route.indexOf("var pe = await assertPermission(db, userId, 'pnl.edit_costs', req);") && (function () { var a = route.indexOf("if (action === 'release_parts') {"); var blk = route.substring(a, route.indexOf("if (action === 'inbound_trucking') {")); return !/\.(insert|update|upsert|delete|rpc)\(/.test(blk); })());

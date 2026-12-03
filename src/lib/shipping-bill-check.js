@@ -1,0 +1,160 @@
+import { fetchAllRows } from './profitability-load-server';
+import { indexWarehouseShippingReferences, outboundBillConflicts, outboundBillReleases, splitReleases } from './warehouse-shipping';
+
+const transportParts = { shipping: 'freight', trucking: 'trucking' };
+const shipmentCostTypes = ['shipping', 'trucking', 'bonded_brokerage', 'other_services'];
+const extraCharge = /\b(demurrage|detention|layover|storage|pre[- ]?pull|overweight|rail swing|chassis|waiting time|redelivery|re[- ]?delivery|surcharge|accessorial|port fees?|fuel|tolls?|extra|additional)\b/i;
+const primaryCharge = /\b(line[ -]?haul|trucking|drayage|freight)\b/i;
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+function cents(amount) {
+  return amount == null || amount === '' || !Number.isFinite(Number(amount)) ? null : Math.round(Number(amount) * 100);
+}
+
+export function isShippingBill(bill) {
+  return shipmentCostTypes.includes(bill.bill_type) && !['inbound', 'operational'].includes(bill.shipment_direction);
+}
+
+function issue(code, text, details = {}) {
+  return { code: 'shipment_' + code, text, ...details };
+}
+
+function receiptOrder(bill) {
+  return (bill.created_at || bill.bill_date || '') + '|' + bill.id;
+}
+
+export function compareShippingBill(bill, lines, { warehouse, estimates, previousBills, combinedEstimates = [] }) {
+  const index = indexWarehouseShippingReferences(warehouse);
+  const link = outboundBillReleases(bill, index);
+  const flags = [];
+  const transport = Boolean(transportParts[bill.bill_type]);
+  const requiresOrder = transport && bill.shipment_direction === 'outbound';
+  const result = { flags, releases: link.releases, match: { containers: link.containers, invoice: link.invoice }, comparisons: [], orders: [] };
+  if (!link.releases.length) {
+    if (requiresOrder) flags.push(issue('order_required', link.unresolved
+      ? 'No unique Warehouse order for ' + link.unresolved.join(', ') + '. Confirm the release on the bill.'
+      : 'No Warehouse order was matched. Enter the release, container, or an invoice number recorded for the order.', { rule_id: link.unresolved?.join(','), blocking: true }));
+    return result;
+  }
+
+  const part = transportParts[bill.bill_type];
+  const releases = link.releases.map(release => release.raw).join(', ');
+  const key = link.releases.map(release => release.key).sort().join(',');
+  const amount = cents(bill.total_amount);
+  if (requiresOrder && bill.release_number) {
+    const alternate = outboundBillReleases({ ...bill, release_number: null }, index);
+    const disagrees = alternate.releases.filter(release => !link.releases.some(primary => primary.key === release.key));
+    if (disagrees.length) flags.push(issue('order_conflict', 'The bill names release ' + releases + ', but its container or invoice number points to ' + disagrees.map(release => release.raw).join(', ') + '. Verify the order before validating.', { rule_id: key + ':' + disagrees.map(release => release.key).join(','), blocking: true }));
+  }
+  const unverified = link.releases.filter(release => {
+    const orders = index.releases.get(release.key) || [];
+    if (orders.length !== 1 || orders[0].conflict) return true;
+    result.orders.push({ release: release.raw, order_id: orders[0].order_id });
+    return false;
+  });
+  if (requiresOrder && unverified.length) {
+    flags.push(issue('order_required', 'Verify the Warehouse order for ' + unverified.map(release => release.raw).join(', ') + ' before validating.', { rule_id: unverified.map(release => release.key).join(','), blocking: true }));
+  }
+  const conflicts = outboundBillConflicts(previousBills, index);
+  for (const release of link.releases) {
+    const previous = (conflicts.get(release.key + ':' + bill.bill_type) || []).filter(other => other.validation_status === 'validated' || receiptOrder(other) < receiptOrder(bill));
+    if (!previous.length) continue;
+    flags.push(issue('duplicate_bill', release.raw + ' already has a ' + part + ' bill (' + previous.map(other => other.bill_number || other.vendor_name || 'unnumbered bill').join(', ') + '). Check whether this is a duplicate, a correction to the first bill, or a different release.', { rule_id: release.key + ':' + previous.map(other => other.id).sort().join(','), actual: amount === null ? undefined : amount / 100, blocking: true }));
+  }
+  if (amount === null || amount <= 0) return result;
+
+  const hasPrimaryLine = lines.some(line => primaryCharge.test(line.description || '') && !extraCharge.test(line.description || ''));
+  for (const line of lines) {
+    const charge = cents(line.amount);
+    if (charge > 0 && (extraCharge.test(line.description || '') || (hasPrimaryLine && line.line_kind === 'charge' && line.description && !primaryCharge.test(line.description)))) {
+      flags.push(issue('extra_charge', releases + ' · ' + line.description + ' (' + (bill.currency || 'USD') + ' ' + (charge / 100).toFixed(2) + '). Verify whether this charge was included in the estimate.', { line_no: line.line_no, rule_id: key + ':' + line.description, actual: charge / 100 }));
+    }
+  }
+
+  if (!part) {
+    if (bill.bill_type === 'other_services' && bill.shipment_direction === 'outbound') {
+      flags.push(issue('additional_service', releases + ' · additional service bill. Confirm that the service belongs to this shipment and was included in the estimate.', { rule_id: key, actual: amount / 100 }));
+    }
+    return result;
+  }
+
+  if (bill.currency && bill.currency !== 'USD') {
+    flags.push(issue('currency', releases + ' · the bill is in ' + bill.currency + '. Compare it to the USD estimate using the applicable exchange rate.', { rule_id: key + ':' + bill.currency, actual: amount / 100 }));
+    return result;
+  }
+
+  const typedByRelease = new Map(estimates.filter(row => row.part === part).map(row => [row.release_key, row.amount]));
+  function quote(release, field) {
+    const orders = index.releases.get(release.key) || [];
+    return orders.length === 1 && !orders[0].conflict ? orders[0][field] : null;
+  }
+  const sources = [
+    ['Hub estimate', release => typedByRelease.get(release.key) ?? quote(release, 'manual_' + part)],
+    ['Nextrade Warehouse estimate', release => quote(release, part + '_estimate')],
+  ];
+  let compared = false;
+  for (const [source, getAmount] of sources) {
+    const values = link.releases.map(release => cents(getAmount(release)));
+    if (values.some(value => value === null)) continue;
+    compared = true;
+    const expected = values.reduce((sum, value) => sum + value, 0);
+    result.comparisons.push({ source, expected: expected / 100, actual: amount / 100 });
+    if (amount === expected) continue;
+    flags.push(issue('amount_differs', releases + ' · ' + part + ' billed ' + dollars.format(amount / 100) + ' vs ' + source + ' ' + dollars.format(expected / 100) + ' (' + (amount > expected ? '+' : '−') + dollars.format(Math.abs(amount - expected) / 100) + ').', { rule_id: key + ':' + source, expected: expected / 100, actual: amount / 100 }));
+  }
+  if (link.releases.length === 1) {
+    const release = link.releases[0];
+    const otherType = bill.bill_type === 'shipping' ? 'trucking' : 'shipping';
+    const counterpart = (conflicts.get(release.key + ':' + otherType) || []).filter(other => other.validation_status === 'validated' && (!other.currency || other.currency === 'USD') && outboundBillReleases(other, index).releases.length === 1);
+    for (const combined of combinedEstimates) {
+      const expected = cents(combined.amount);
+      if (expected === null) continue;
+      const bothBilled = counterpart.length === 1 && cents(counterpart[0].total_amount) !== null;
+      const actual = amount + (bothBilled ? cents(counterpart[0].total_amount) : 0);
+      if (!bothBilled && actual <= expected) continue;
+      compared = true;
+      const source = combined.source;
+      result.comparisons.push({ source, expected: expected / 100, actual: actual / 100 });
+      if (actual !== expected) flags.push(issue('combined_amount_differs', releases + ' · ' + (bothBilled ? 'shipping and trucking bills total ' : 'this bill alone is ') + dollars.format(actual / 100) + ' vs ' + source + ' ' + dollars.format(expected / 100) + '.', { rule_id: key + ':' + source, expected: expected / 100, actual: actual / 100 }));
+    }
+  }
+  if (!compared && !combinedEstimates.length && bill.shipment_direction === 'outbound') {
+    flags.push(issue('estimate_missing', releases + ' · no complete ' + part + ' estimate was found for this bill. Verify whether the billed cost was expected.', { rule_id: key + ':' + part, actual: amount / 100 }));
+  }
+  return result;
+}
+
+export async function checkShippingBill(db, bill, lines) {
+  if (!isShippingBill(bill)) return { flags: [], releases: [] };
+  const source = await db.from('pl_warehouse_settings').select('value').eq('key', 'active_source').maybeSingle();
+  if (source.error) throw new Error(source.error.message);
+  const warehouse = await fetchAllRows(() => db.from('pl_warehouse_shipping')
+    .select('id,section,order_id,release_key,release_number,status,conflict,flags,detail,freight_forwarder,trucker_name,freight_invoice,trucking_invoice,invoice_matches,freight_estimate,trucking_estimate,manual_freight,manual_trucking')
+    .eq('source', source.data?.value || 'nextrade-staging').eq('section', 'main').eq('superseded', false).eq('in_latest_feed', true).order('id'));
+  const link = outboundBillReleases(bill, indexWarehouseShippingReferences(warehouse));
+  if (!link.releases.length) return compareShippingBill(bill, lines, { warehouse, estimates: [], previousBills: [] });
+  const singleRelease = link.releases.length === 1 ? link.releases[0] : null;
+  const order = singleRelease && warehouse.find(row => row.release_key === singleRelease.key && !row.conflict);
+  const invoiceId = order?.invoice_matches?.length === 1 ? order.invoice_matches[0].id : null;
+  const [estimates, previousBills, releaseEstimate, invoiceEstimate] = await Promise.all([
+    fetchAllRows(() => db.from('pl_release_part_estimates').select('release_key,part,amount').in('release_key', link.releases.map(release => release.key)).order('release_key').order('part')),
+    fetchAllRows(() => db.from('vendor_bills').select('id,bill_number,bill_date,vendor_name,created_at,total_amount,currency,bill_type,shipment_direction,validation_status,release_number,other_reference,warehouse_reference,disputed,shipment_releases:price_check->shipment_releases')
+      .eq('record_status', 'active').eq('shipment_direction', 'outbound').in('bill_type', shipmentCostTypes).neq('id', bill.id).order('id')),
+    singleRelease ? db.from('pl_release_estimates').select('outbound_estimate').eq('release_key', singleRelease.key).maybeSingle() : null,
+    invoiceId ? singleInvoiceEstimate(db, invoiceId, singleRelease.key) : null,
+  ]);
+  const combinedEstimates = [
+    { source: 'Hub combined release estimate', amount: releaseEstimate?.data?.outbound_estimate },
+    { source: 'Hub invoice shipping estimate', amount: invoiceEstimate },
+  ].filter(estimate => cents(estimate.amount) !== null);
+  return compareShippingBill(bill, lines, { warehouse, estimates, previousBills: previousBills.filter(other => !other.disputed), combinedEstimates });
+}
+
+async function singleInvoiceEstimate(db, invoiceId, releaseKey) {
+  const [invoice, terms] = await Promise.all([
+    db.from('accounting_invoices').select('release_number').eq('id', invoiceId).maybeSingle(),
+    db.from('pl_invoice_terms').select('shipping_cost_estimate').eq('invoice_id', invoiceId).maybeSingle(),
+  ]);
+  const releases = splitReleases(invoice.data?.release_number);
+  return releases.length === 1 && releases[0].key === releaseKey ? terms.data?.shipping_cost_estimate : null;
+}
