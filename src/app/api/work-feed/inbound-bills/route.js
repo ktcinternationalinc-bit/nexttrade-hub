@@ -7,7 +7,7 @@ import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { receiptsFeedConfig } from '../../../../lib/weight-check-feed-server';
 import { readInboundMappingRequest } from '../../../../lib/profitability-inbound-mappings-server';
 import { canonical } from '../../../../lib/weight-check';
-import { INBOUND_WORK_FEED_LIMITS, inboundWorkFeedError, inboundWorkFeedScope, inboundWorkFeedTier,
+import { INBOUND_WORK_FEED_LIMITS, inboundPayrollScopeKey, inboundWorkFeedError, inboundWorkFeedScope, inboundWorkFeedTier,
   inboundWorkFeedUnavailable, loadInboundBillWorkFeed } from '../../../../lib/inbound-bill-work-feed-server';
 
 export const dynamic = 'force-dynamic';
@@ -59,7 +59,8 @@ async function scopeFor(db, userId, feedFor) {
     if (theirs.error) throw inboundWorkFeedError('Permitted history could not be verified.');
     if (theirs.floor && (!floor || theirs.floor > floor)) floor = theirs.floor;
   }
-  return { payroll, floor, tier, subject_id: subject ? feedFor : null };
+  // payroll_scope_key: which payroll rows are left out, as one opaque value that goes into the scope key.
+  return { payroll, payroll_scope_key: inboundPayrollScopeKey(payroll), floor, tier, subject_id: subject ? feedFor : null };
 }
 
 function sourceFor(body) {
@@ -90,15 +91,15 @@ export async function POST(request) {
     let result, evidenceError;
     try {
       result = await loadInboundBillWorkFeed(payrollFilteredDb(raw, scope.payroll), {
-        source, userId: caller.userId, floor: scope.floor, payrollExcluded: !scope.payroll.isSuper,
+        source, userId: caller.userId, floor: scope.floor, payrollExcluded: !scope.payroll.isSuper, payrollScopeKey: scope.payroll_scope_key,
         tier: scope.tier, subjectId: scope.subject_id });
     } catch (error) { evidenceError = error; }
     // An evidence outage must not hide a concurrent access restriction. Stale
     // retention is allowed only after the final scope check also succeeds.
     const current = await scopeFor(raw, caller.userId, feedFor);
     if (canonical(scope) !== canonical(current) || source !== sourceFor(body)) throw inboundWorkFeedError('Inbound bill permissions, source or history scope changed. Refresh this feed.');
-    verified = { source, scope: inboundWorkFeedScope({ source, userId: caller.userId, floor: scope.floor,
-      payrollExcluded: !scope.payroll.isSuper, tier: scope.tier, subjectId: scope.subject_id }) };
+    verified = { source, scope: inboundWorkFeedScope({ source, userId: caller.userId, floor: current.floor,
+      payrollExcluded: !current.payroll.isSuper, payrollScopeKey: current.payroll_scope_key, tier: current.tier, subjectId: current.subject_id }) };
     if (evidenceError) throw evidenceError;
     if (Buffer.byteLength(JSON.stringify(result), 'utf8') > INBOUND_WORK_FEED_LIMITS.bytes) throw inboundWorkFeedError('Inbound bill evidence is too large. No partial feed was returned.', 413);
     return reply(result);

@@ -353,6 +353,31 @@ test('a failed read names the verified current scope, so a list read under wider
   assert.equal(look.scope_invalidated, false); assert.equal(look.read_only, true); assert.equal(look.scope.subject_id, SUBJECT);
   assert.notEqual(look.scope.key, own.scope.key); assert.deepEqual(look.tasks, []); assert(!money(look));
 });
+test('a bill that becomes payroll changes the scope key, so a failed read cannot keep it on screen', async () => {
+  const h = harness(); seedReceipt(h); seedBill(h);
+  const before = await h.post(); assert.equal(before.tasks.length, 1); assert.equal(before.scope.payroll_excluded, true); assert(JSON.stringify(before).includes(BILL));
+  const steady = await h.post(); assert.equal(steady.scope.key, before.scope.key); // nothing changed: the same key on every read
+  // the candidate bill is reclassified as payroll, and the next read fails on the receipt read
+  h.tables.vendor_bills[0].vendor_name = 'PRIVATE payroll carrier';
+  h.state.errors.wc_receipt_versions = { code: '57014', message: 'PRIVATE' };
+  const failed = await h.post({ action: 'list' }, 503);
+  assert.equal(failed.scope_invalidated, false); assert.equal(failed.scope.payroll_excluded, true); assert.equal(failed.scope.tier, before.scope.tier);
+  assert.equal(failed.scope.history_floor, before.scope.history_floor); assert.notEqual(failed.scope.key, before.scope.key);
+  assert.deepEqual(Object.keys(failed.scope).sort(), Object.keys(before.scope).sort()); // no new field carries the excluded rows
+  assert(!JSON.stringify(failed).includes(BILL)); assert(!JSON.stringify(failed).includes('PRIVATE')); assert.deepEqual(failed.tasks, []); noResolution(failed);
+  // a second failed read under the new payroll scope is steady again: an ordinary outage, same key
+  assert.equal((await h.post({ action: 'list' }, 503)).scope.key, failed.scope.key);
+  // the read works again: the bill is gone and the key is the one the failure named
+  delete h.state.errors.wc_receipt_versions;
+  const after = await h.post(); assert.equal(after.scope.key, failed.scope.key); assert(!JSON.stringify(after).includes(BILL)); assert(!JSON.stringify(after).includes('PRIVATE'));
+  // it stops being payroll: the first key comes back
+  h.tables.vendor_bills[0].vendor_name = 'Fixture Carrier';
+  assert.equal((await h.post()).scope.key, before.scope.key);
+  // the super admin has nothing excluded: reclassifying does not change the key
+  const boss = harness(); seedReceipt(boss); seedBill(boss); boss.tables.users.find(row => row.id === ACTOR).role = 'super_admin';
+  const all = await boss.post(); assert.equal(all.scope.payroll_excluded, false);
+  boss.tables.vendor_bills[0].vendor_name = 'PRIVATE payroll carrier'; assert.equal((await boss.post()).scope.key, all.scope.key);
+});
 test('a failure that names no scope is always scope-invalidated', async () => {
   // refused before the scope could be verified: nothing to keep under
   const h = harness(); seedReceipt(h); h.deny('bills.manage'); invalidated(await h.post({ action: 'list' }, 403));

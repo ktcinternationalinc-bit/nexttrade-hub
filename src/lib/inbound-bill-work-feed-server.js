@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { inboundBillWorkItems } from './inbound-bill-work-feed';
 import { prepareInboundMappingEvidence } from './profitability-inbound-mappings-server';
 import { inboundReceiptBasis } from './profitability-inbound-evidence';
@@ -42,15 +43,36 @@ export function inboundWorkFeedError(message, status = 503, setupNeeded = false)
   return Object.assign(new Error(message), { status, inboundWorkFeedSafe: true, setupNeeded });
 }
 
+// Which payroll rows are left out for this person, as one opaque value. "Payroll
+// is excluded" alone is not a scope: a bill that becomes payroll later narrows
+// what the person may see without changing that yes/no. Keyed with a server
+// secret, so the value cannot be used to test whether a known bill is in the set.
+// null = nothing is excluded (the super admin).
+export function inboundPayrollScopeKey(payroll, secret = process.env.SUPABASE_SERVICE_ROLE_KEY) {
+  const sets = payroll && !payroll.error && payroll.pay && typeof payroll.pay === 'object'
+    ? [payroll.pay.ids, payroll.pay.packages, payroll.pay.recurring] : null;
+  if (!sets || sets.some(set => !set || typeof set !== 'object' || Array.isArray(set))) throw inboundWorkFeedError('Payroll scope could not be verified.');
+  if (payroll.isSuper === true) return null;
+  const lines = payroll.canSeeLines === true ? null : payroll.lines?.ids;
+  if (typeof secret !== 'string' || !secret || (payroll.canSeeLines !== true && (!lines || typeof lines !== 'object' || Array.isArray(lines)))) {
+    throw inboundWorkFeedError('Payroll scope could not be verified.');
+  }
+  const ids = set => Object.keys(set).map(String).sort();
+  return crypto.createHmac('sha256', secret).update(canonical({ policy: 'inbound-payroll-scope-v1', bills: ids(sets[0]), packages: ids(sets[1]),
+    recurring: ids(sets[2]), lines: lines ? ids(lines) : null })).digest('hex');
+}
+
 // The one place a scope and its key are built, so a failed read can still say
-// which verified scope it failed under.
-export function inboundWorkFeedScope({ source, userId, floor = null, payrollExcluded, tier = 'mapping', subjectId = null }) {
+// which verified scope it failed under. payrollScopeKey is part of the key only;
+// it is never returned.
+export function inboundWorkFeedScope({ source, userId, floor = null, payrollExcluded, payrollScopeKey = null, tier = 'mapping', subjectId = null }) {
   if (!SOURCES.has(source) || !identity(userId) || (floor !== null && !validSelectionDate(floor)) || typeof payrollExcluded !== 'boolean'
+    || (payrollExcluded ? typeof payrollScopeKey !== 'string' || !/^[0-9a-f]{64}$/.test(payrollScopeKey) : payrollScopeKey !== null)
     || !INBOUND_WORK_FEED_TIERS.includes(tier) || (subjectId !== null && (typeof subjectId !== 'string' || !identity(subjectId) || subjectId === userId))) {
     throw inboundWorkFeedError('Inbound bill scope could not be verified.');
   }
   const scope = { user_id: userId, history_floor: floor, payroll_excluded: payrollExcluded, tier, subject_id: subjectId };
-  scope.key = sha({ ...scope, source, policy: 'inbound-work-feed-v2' });
+  scope.key = sha({ ...scope, source, payroll_scope: payrollScopeKey, policy: 'inbound-work-feed-v3' });
   return scope;
 }
 
@@ -168,8 +190,8 @@ function candidateBills(receipt, bills, linesByBill, linked) {
 // permissions. No network, mutations, automatic warehouse checks or absence policy.
 // tier and subjectId come only from the route's verified permissions. subjectId set
 // means a manager is looking at that person's feed: everything comes back read only.
-export async function loadInboundBillWorkFeed(db, { source, userId, floor = null, payrollExcluded, tier = 'mapping', subjectId = null }) {
-  const scope = inboundWorkFeedScope({ source, userId, floor, payrollExcluded, tier, subjectId });
+export async function loadInboundBillWorkFeed(db, { source, userId, floor = null, payrollExcluded, payrollScopeKey = null, tier = 'mapping', subjectId = null }) {
+  const scope = inboundWorkFeedScope({ source, userId, floor, payrollExcluded, payrollScopeKey, tier, subjectId });
   const mapping = tier === 'mapping', readOnly = subjectId !== null;
   const started = new Date().toISOString();
   const input = await readEvidence(db, { source, floor });

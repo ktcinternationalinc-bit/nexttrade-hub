@@ -319,6 +319,12 @@ async function main() {
       assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0); assert.equal(await review().count(), 0); assert.equal(await panel().count(), 0);
       assert(!/\$8\.00 estimated|1002-1159/.test(await page.locator('#app').innerText()));
       assert.match(await page.getByRole('button', { name: /Older loads/ }).innerText(), /0/);
+      // same switches, but a bill became payroll since the list was read: the failure names another key and the list goes
+      await reset(); feed = failed({ scope_invalidated: false, source, scope: { ...feedFixture().scope, key: 'user|history|payroll-rows-changed' } }); await refreshFeed();
+      assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0); assert.equal(await review().count(), 0);
+      assert(!/\$8\.00 estimated/.test(await page.locator('#app').innerText()));
+      await reset(); await open(); feed = failed({ scope_invalidated: false, source, scope: { ...feedFixture().scope, key: 'user|history|payroll-rows-changed' } });
+      await refreshFeed(); assert.equal(await panel().count(), 0); assert.equal(await review().count(), 0);
       // the route answered with a failure that names no scope at all: nothing is kept either
       await reset(); feed = failed({ scope_invalidated: false, source: null, scope: null }); await refreshFeed();
       assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0); assert.equal(await review().count(), 0);

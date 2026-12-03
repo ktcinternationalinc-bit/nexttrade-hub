@@ -285,7 +285,42 @@ if (require.main === module) {
     assert.equal(a.snapshot.id, b.snapshot.id); assert.equal(a.snapshot.as_of_snapshot, true);
     assert.equal(a.warehouse_read, false); assert.equal(a.receipt_population, 'stored_receipts_only');
     assert.notEqual(a.scope.key, (await h.direct({ floor: '2026-06-01' })).scope.key);
-    assert.notEqual(a.scope.key, (await h.direct({ payrollExcluded: true })).scope.key);
+    const K1 = 'a'.repeat(64), K2 = 'b'.repeat(64);
+    const p1 = await h.direct({ payrollExcluded: true, payrollScopeKey: K1 }), again = await h.direct({ payrollExcluded: true, payrollScopeKey: K1 });
+    assert.notEqual(a.scope.key, p1.scope.key); assert.equal(p1.scope.key, again.scope.key);
+    // the same person with a different set of excluded payroll rows is a different scope
+    assert.notEqual(p1.scope.key, (await h.direct({ payrollExcluded: true, payrollScopeKey: K2 })).scope.key);
+    // the value itself is never returned
+    assert(!JSON.stringify(p1).includes(K1)); assert.deepEqual(Object.keys(p1.scope).sort(), ['history_floor', 'key', 'payroll_excluded', 'subject_id', 'tier', 'user_id']);
+    // "payroll excluded" without saying which rows, or rows named when nothing is excluded, is not a scope
+    for (const bad of [{ payrollExcluded: true }, { payrollExcluded: true, payrollScopeKey: null }, { payrollExcluded: true, payrollScopeKey: 'short' },
+      { payrollExcluded: true, payrollScopeKey: K1.toUpperCase() }, { payrollExcluded: true, payrollScopeKey: 7 }, { payrollExcluded: false, payrollScopeKey: K1 }]) {
+      await assert.rejects(h.direct(bad), /scope could not be verified/);
+    }
+  });
+  test('payroll scope value: opaque, order-free, secret-keyed, and different whenever the excluded rows differ', () => {
+    const { inboundPayrollScopeKey } = harness().load(SERVER), secret = 'synthetic-secret';
+    const scope = (pay = {}, extra = {}) => ({ isSuper: false, canSeeLines: true, lines: { ids: {} }, pay: { ids: {}, packages: {}, recurring: {}, ...pay }, ...extra });
+    const base = inboundPayrollScopeKey(scope({ ids: { b1: true, b2: true } }), secret);
+    assert.match(base, /^[0-9a-f]{64}$/); assert(!base.includes('b1'));
+    assert.equal(inboundPayrollScopeKey(scope({ ids: { b2: true, b1: true } }), secret), base); // order of rows does not matter
+    assert.equal(inboundPayrollScopeKey(scope({ ids: { b1: true, b2: true }, catLabels: { x: 'Payroll' } }), secret), base); // labels do not exclude rows
+    const different = [scope({ ids: { b1: true } }), scope({ ids: { b1: true, b2: true, b3: true } }), scope({ ids: { b1: true, b2: true }, packages: { p1: true } }),
+      scope({ ids: { b1: true, b2: true }, recurring: { r1: true } }), scope({ ids: { b1: true, b2: true } }, { canSeeLines: false, lines: { ids: {} } }),
+      scope({ ids: { b1: true, b2: true } }, { canSeeLines: false, lines: { ids: { l1: true } } }), scope({ packages: { b1: true, b2: true } })]
+      .map(value => inboundPayrollScopeKey(value, secret));
+    assert.equal(new Set([base, ...different]).size, different.length + 1);
+    assert.notEqual(inboundPayrollScopeKey(scope({ ids: { b1: true, b2: true } }), 'another-secret'), base);
+    // bank lines the person may see anyway are not part of what is excluded
+    assert.equal(inboundPayrollScopeKey(scope({ ids: { b1: true, b2: true } }, { canSeeLines: true, lines: { ids: { l9: true } } }), secret), base);
+    // the super admin has nothing excluded
+    assert.equal(inboundPayrollScopeKey(scope({ ids: { b1: true } }, { isSuper: true }), secret), null);
+    // anything unreadable is refused, never treated as "nothing excluded"
+    for (const bad of [null, undefined, {}, { error: 'x', pay: { ids: {}, packages: {}, recurring: {} } }, { isSuper: false, pay: { ids: {}, packages: {} } },
+      { isSuper: false, pay: { ids: [], packages: {}, recurring: {} } }, scope({}, { canSeeLines: false, lines: null }), scope({}, { canSeeLines: false, lines: { ids: [] } })]) {
+      assert.throws(() => inboundPayrollScopeKey(bad, secret), /Payroll scope could not be verified/);
+    }
+    for (const noSecret of ['', null, 7]) assert.throws(() => inboundPayrollScopeKey(scope(), noSecret), /Payroll scope could not be verified/);
   });
   test('evidence changing between reads fails closed, including bill references and descriptions', async () => {
     for (const table of ['vendor_bills', 'vendor_bill_lines', 'pnl_inbound_cost_versions', 'wc_receipt_versions']) {
