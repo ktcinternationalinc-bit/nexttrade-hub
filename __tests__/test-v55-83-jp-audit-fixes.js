@@ -18,7 +18,8 @@ var rf = rd('src/app/api/wave/registry-flags/route.js');
 
 // Silo isolation (server-side, service-role routes bypass RLS)
 ok('1: match_invoice blocks a cross-silo match (deposit silo != invoice silo), re-read from DB',
-  /Cross-silo match blocked/.test(bw) && /tSilo && iSilo && tSilo !== iSilo/.test(bw));
+  /Cross-silo match blocked/.test(bw) && /tSilo && iSilo && tSilo !== iSilo/.test(bw) &&
+  /if \(tSiloRes\.error \|\| iSiloRes\.error\)/.test(bw));
 ok('2: unmatch blocks a cross-silo void when a silo is declared',
   /Cross-silo unmatch blocked/.test(bw) && /umSilo && umSilo !== body\.wave_business_id/.test(bw));
 

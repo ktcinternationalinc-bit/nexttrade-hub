@@ -72,16 +72,20 @@ export async function POST(req) {
     var names = {};
     try {
       var ids = {}; rows.forEach(function (r) { if (r.actor_id) { ids[r.actor_id] = true; } });
-      var idl = Object.keys(ids).slice(0, 200);
-      if (idl.length) {
+      var idl = Object.keys(ids);
+      for (var i = 0; i < idl.length; i += 150) {
+        var batch = idl.slice(i, i + 150);
         // the Hub's people live in "users" (same ids as sign-in); "profiles" kept as a fallback
-        var ur = await d.from('users').select('id, name, email').in('id', idl);
-        (ur.data || []).forEach(function (p) { names[p.id] = p.name || p.email || p.id; });
-        var pr = await d.from('profiles').select('id, name, email').in('id', idl);
-        (pr.data || []).forEach(function (p) { if (!names[p.id]) { names[p.id] = p.name || p.email || p.id; } });
+        var ur = await d.from('users').select('id, name, email').in('id', batch);
+        (ur.data || []).forEach(function (p) { names[p.id] = p.name || p.email; });
+        var missing = batch.filter(function (id) { return !names[id]; });
+        if (missing.length) {
+          var pr = await d.from('profiles').select('id, name, email').in('id', missing);
+          (pr.data || []).forEach(function (p) { names[p.id] = p.name || p.email; });
+        }
       }
     } catch (eN) {}
-    rows.forEach(function (r) { r.who = r.actor_id ? (names[r.actor_id] || r.actor_id) : 'The Hub (automatic)'; });
+    rows.forEach(function (r) { r.who = r.actor_id ? (names[r.actor_id] || 'User name unavailable') : 'The Hub (automatic)'; });
     try { await addAuditSubjects(d, rows); } catch (eS) { /* names are a nicety — the record still shows */ }
 
     // v55.83-YC — the category labels and Wave account names the plain sentences need (fail-soft: a missing name shows the key in words)

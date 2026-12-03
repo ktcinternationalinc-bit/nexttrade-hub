@@ -46,7 +46,9 @@ async function sentWire(n, vendor, amt) {
   var s = await call('u1', { action: 'save_draft', payee_kind: 'vendor', payee_name: vendor, lines: [{ bill_id: id(n), amount: amt }] });
   if (!s.ok) { console.log('save_draft', JSON.stringify(s).substring(0, 300)); }
   await call('u1', { action: 'review_bill', id: s.id, bill_id: id(n) }); await call('u2', { action: 'review_bill', id: s.id, bill_id: id(n) });
-  await call('u1', { action: 'signoff', id: s.id, note: 'checked every bill against the orders' }); await call('u2', { action: 'signoff', id: s.id, note: 'second check — matches' });
+  await call('u1', { action: 'signoff', id: s.id, note: 'checked every bill against the orders' });
+  await require('./helpers/wire-signature-fixture').reviewForSignature(db, call, 'u2', s.id);
+  await call('u2', { action: 'signoff', id: s.id, note: 'second check — matches' });
   var m = await call('u1', { action: 'mark_sent', id: s.id, sent_date: '2026-11-09', bank_reference: 'FED-' + n, proof_path: 'pv/wire-' + s.id + '-conf.pdf', proof_name: 'conf.pdf' });
   if (!m.ok) { console.log('mark_sent', JSON.stringify(m).substring(0, 300)); }
   return s.id;

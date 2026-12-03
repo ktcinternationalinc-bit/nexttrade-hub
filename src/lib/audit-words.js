@@ -8,6 +8,13 @@
 
 function isNum(v) { return v !== null && v !== undefined && v !== '' && !isNaN(Number(v)); }
 export function money(v) { if (!isNum(v)) { return null; } var n = Number(v); return (n < 0 ? '−$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function auditAmount(v, currency) {
+  if (!isNum(v)) return null;
+  if (/^[A-Z]{3}$/.test(currency || '')) {
+    return Number(v).toLocaleString('en-US', { style: 'currency', currency: currency, currencyDisplay: currency === 'USD' ? 'symbol' : 'code' });
+  }
+  return Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 var MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export function niceDate(d) { var s = String(d || ''); var x = s.match(/^(\d{4})-(\d{2})-(\d{2})/); if (!x) { return s || null; } return MON[Number(x[2]) - 1] + ' ' + Number(x[3]) + ', ' + x[1]; }
 // "2026-11-16T21:45:10Z" → "Nov 16, 2026 · 4:45 PM" in New York time (the business timezone)
@@ -123,8 +130,9 @@ export function describeAudit(row, ctxIn) {
     case 'wire_package_audit_run': s = 'Ran the check on wire ' + (on || '') + ': ' + (d.pass ? 'passed' : 'found problems'); fact(d.blocks ? d.blocks + ' blocking problem(s)' : null); fact(d.warns ? d.warns + ' warning(s)' : null); break;
     case 'wire_check_overridden': s = 'Overrode a check on wire ' + (on || d.wire || ''); fact(d.check ? 'Check: ' + d.check : null); reason(); break;
     case 'wire_package_signoff_1': s = 'Gave the 1st signature on wire ' + (on || ''); fact(money(d.total) ? 'Total ' + money(d.total) : null); break;
-    case 'wire_package_signoff_2': s = 'Gave the 2nd signature on wire ' + (on || '') + ' — approved, ready to send'; fact(money(d.total) ? 'Total ' + money(d.total) : null); break;
+    case 'wire_package_signoff_2': s = 'Gave the 2nd signature on wire ' + (on || '') + ' — approved, ready to send'; fact(money(d.total) ? 'Total ' + money(d.total) : null); fact(d.warehouse_bills_confirmed > 0 ? 'Confirmed ' + d.warehouse_bills_confirmed + (d.warehouse_bills_confirmed === 1 ? ' bill' : ' bills') + ' against warehouse receipts' : null); fact(d.service_bills_confirmed > 0 ? 'Reviewed ' + d.service_bills_confirmed + (d.service_bills_confirmed === 1 ? ' service bill' : ' service bills') : null); break;
     case 'wire_bill_reviewed': s = 'Checked bill ' + ((d.vendor || '') + (d.bill_number ? ' ' + d.bill_number : '')).trim() + ' while signing wire ' + (on || ''); fact(money(d.amount) ? 'Amount on the wire ' + money(d.amount) : null); break;
+    case 'wire_warehouse_bill_confirmed': s = 'Confirmed ' + (d.bill_number ? 'bill ' + d.bill_number : 'a bill') + (d.vendor ? ' from ' + d.vendor : '') + ' in Warehouse Check for the second signature' + (on ? ' on wire ' + on : ''); fact(d.service ? 'Service bill with no warehouse quantities' : 'Billed quantities passed the warehouse comparison'); break;
     case 'wire_package_sent': s = 'Marked wire ' + (on || '') + ' as sent'; fact(money(d.total) ? 'Total ' + money(d.total) : null); fact(d.sent_date ? 'Sent on ' + niceDate(d.sent_date) : null); break;
     case 'wire_package_attached': s = 'Attached wire ' + (on || '') + ' to its bank line — its bills are paid'; break;
     case 'wire_package_cancelled': s = 'Cancelled wire ' + (on || ''); reason(); break;
@@ -174,7 +182,29 @@ export function describeAudit(row, ctxIn) {
       fact(d.source === 'rule' ? 'Done by a rule' : null);
       fact(d.ktc_bill_action && d.ktc_bill_action !== 'none' ? 'KTC bill ' + words(d.ktc_bill_action) : null);
       break;
-    case 'deposit_matched_to_invoice': s = 'Matched a deposit to ' + (refs.invoice ? 'invoice ' + refs.invoice : 'an invoice'); fact(on ? 'Deposit: ' + on : null); fact(money(d.applied) ? 'Applied ' + money(d.applied) : null); fact(Number(d.deposit_remaining) > 0 ? money(d.deposit_remaining) + ' of the deposit still free' : null); fact(money(d.held_credit_used) ? 'Used ' + money(d.held_credit_used) + ' of held customer credit' : null); break;
+    case 'deposit_matched_to_invoice': {
+      var number = [d.invoice_number, refs.invoice].find(function (v) { return v && !UUID.test(String(v)); });
+      var currency = d.deposit_currency || refs.currency;
+      var format = function (v) { return auditAmount(v, currency); };
+      var applied = format(d.applied);
+      s = 'Applied ' + (applied ? applied : 'a deposit payment') + ' to ' + (number ? 'invoice ' + number : 'an invoice');
+      fact(number ? null : 'Invoice number unavailable');
+      if (refs.deposit_name || refs.deposit_date) fact('Deposit from ' + (refs.deposit_name || 'the bank') + (refs.deposit_date ? ' on ' + niceDate(refs.deposit_date) : ''));
+      if (isNum(d.deposit_remaining)) fact(Number(d.deposit_remaining) === 0 ? 'Deposit fully allocated' : format(d.deposit_remaining) + ' left to allocate');
+      fact(d.payment_record === 'restored' ? 'Restored a previous payment record' : d.payment_record === 'created' ? 'Created a payment record' : null);
+      if (isNum(d.invoice_balance_after)) {
+        var balanceFormat = function (v) { return auditAmount(v, d.invoice_currency || currency); };
+        var balanceAfter = balanceFormat(d.invoice_balance_after);
+        fact(isNum(d.invoice_balance_before) && Number(d.invoice_balance_before) !== Number(d.invoice_balance_after)
+          ? 'Invoice balance changed from ' + balanceFormat(d.invoice_balance_before) + ' to ' + balanceAfter
+          : 'Invoice balance now ' + balanceAfter);
+      }
+      if (d.payment_status_after && d.payment_status_after !== d.payment_status_before) fact('Invoice payment status is now ' + words(d.payment_status_after));
+      if (d.review_status_after && d.review_status_after !== d.review_status_before) fact('Bank review status is now ' + words(d.review_status_after));
+      if (isNum(d.held_credit_used) && Number(d.held_credit_used) > 0) fact('Used ' + format(d.held_credit_used) + ' of held customer credit');
+      if (d.balance_refresh_failed) fact('The invoice balance could not be refreshed');
+      break;
+    }
     case 'match_reversed': s = 'Undid the invoice match of ' + line(); fact(isNum(d.invoices) ? d.invoices + ' invoice payment(s) removed' : null); fact(d.splits_removed ? d.splits_removed + ' split line(s) removed' : null); break;
     case 'deposit_split_saved': s = 'Split ' + line() + (d.lines ? ' into ' + d.lines + ' parts' : ''); break;
     case 'transfer_paired': s = 'Paired two bank lines as a transfer between our own accounts'; fact(on ? 'Line: ' + on : null); fact(refs.bank2 ? 'Other side: ' + refs.bank2 : null); fact(d.reviewed ? 'Marked reviewed' : null); break;

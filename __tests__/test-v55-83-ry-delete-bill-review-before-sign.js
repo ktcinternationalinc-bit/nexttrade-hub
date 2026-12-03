@@ -71,7 +71,7 @@ console.log('RY — delete a bill; open and check every bill before signing a wi
   var s2 = await call(wires, 'u1', { action: 'signoff', id: sv.id, note: 'both bills match the NexPac orders' });
   check('2d: both checked → the 1st signature goes through; each check is on the wire’s history with the name', s2.ok && s2.slot === 1 && hist('wire_bill_reviewed').length === 2 && hist('wire_bill_reviewed')[0].actor_id === 'u1', s2);
   var s3 = await call(wires, 'u2', { action: 'signoff', id: sv.id, note: 'second check done' });
-  check('2e: the 2nd signer must open and check the bills too (the 1st signer’s checks are not theirs)', !s3.ok && /2 not checked yet/.test(s3.error), s3);
+  check('2e: the second signer needs their own Warehouse Check confirmations', !s3.ok && /Warehouse Check/.test(s3.error), s3);
   var g2 = await call(wires, 'u2', { action: 'get', id: sv.id });
   check('2f: the 2nd signer sees who already checked each bill', g2.audit.reviews.filter(function (r) { return r.by === 'Preparer'; }).length === 2 && g2.audit.my_reviewed.length === 0, g2.audit.reviews);
   var rbad = await call(wires, 'u2', { action: 'review_bill', id: sv.id, bill_id: D2 });
@@ -86,8 +86,8 @@ console.log('RY — delete a bill; open and check every bill before signing a wi
   // screen
   var U = R('src/components/WirePackagesPanel.jsx');
   check('3a: each bill on the wire has "👁 Open & check" → the bill itself (its document, every fact, its lines + price check, who validated it) with "✓ I checked this bill — close"',
-    U.indexOf("{mineRv ? '✓ Checked · view' : '👁 Open & check'}") > 0 && U.indexOf('function BillReviewModal(p)') > 0 && U.indexOf('<iframe title="bill" src={docUrl}') > 0 && U.indexOf("'✓ I checked this bill — close'") > 0 && U.indexOf('<BillLinesPanel bill={b} api={billsApi} toast={p.toast} canManage={false} />') > 0 && U.indexOf("fact('Validated',") > 0);
-  check('3b: the sign box counts "You checked N of M bills" and the sign button says what is left instead of failing silently', U.indexOf("'👁 You checked ' + n + ' of ' + det.lines.length + ' bills") > 0 && U.indexOf("toast.error('Open and check every bill before you sign — '") > 0);
+    U.indexOf("mineRv ? '✓ Checked · view' : '👁 Open & check'") > 0 && U.indexOf('function BillReviewModal(p)') > 0 && U.indexOf('<iframe title="bill" src={docUrl}') > 0 && U.indexOf("'✓ I checked this bill — close'") > 0 && U.indexOf('<BillLinesPanel bill={b} api={billsApi} toast={p.toast} canManage={false} />') > 0 && U.indexOf("fact('Validated',") > 0);
+  check('3b: each step shows progress, disables signing until complete and takes the second signer to Warehouse Check', U.indexOf('You checked {standardBills.length - standardLeft} of {standardBills.length} bills') > 0 && U.indexOf('disabled={!!signDisabled}') > 0 && U.indexOf('secondSignoff: true') > 0);
   check('3c: no document attached → it says so (check it against the vendor’s bill outside the Hub)', U.indexOf('No document is attached to this bill') > 0);
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   if (failN) { process.exit(1); }

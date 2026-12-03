@@ -39,6 +39,13 @@ import { describeAudit, niceWhen, niceDate } from '../lib/audit-words'; // v55.8
 import { partnerFeeLookalikes } from '../lib/partner-fee'; // v55.83-ZP — a bill that looks like the monthly partner fee but has no category
 import tableStyles from './BillsTable.module.css';
 
+function BillGroupLabel({ label, expanded, onToggle, title }) {
+  if (!onToggle) return <span className={tableStyles.groupLabel} title={title}>{label}</span>;
+  return <button type="button" className={tableStyles.groupLabel} onClick={onToggle} aria-expanded={expanded} title={title}>
+    <span className={tableStyles.chevron} aria-hidden="true">{expanded ? '▾' : '▸'}</span>{label}
+  </button>;
+}
+
 function BillsTableViewport({ children }) {
   const top = useRef(null);
   const spacer = useRef(null);
@@ -456,14 +463,18 @@ export default function BillsTab(props) {
   function toggleVendor(g) { var o = Object.assign({}, openVendors); if (o[g.key]) { delete o[g.key]; } else { o[g.key] = true; } setOpenVendors(o); }
   function vendorHead(g) {
     var isO = vendorOpen(g);
-    return <tr key={'vg:' + g.key} onClick={function () { toggleVendor(g); }} title={isO ? 'Close this vendor' : 'Show this vendor’s bills'} style={{ background: isO ? '#dbeafe' : '#f1f5f9', color: '#0f172a', borderTop: '2px solid #94a3b8', borderBottom: '1px solid #cbd5e1', cursor: 'pointer' }}>
-      <td className="py-2 pr-2 font-extrabold" colSpan={4}><span style={{ color: '#1d4ed8' }}>{isO ? '▾ ' : '▸ '}</span>{g.vendor}<span className="ml-2 font-bold" style={{ color: '#475569' }}>{g.count + (g.count === 1 ? ' bill' : ' bills')}</span>
-        {g.payroll && <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" title="A bill is in Payroll when its vendor, its category or one of its lines contains “payroll” (any case), its vendor is “Warehouse staff”, or it was made from a Nextrade payroll line. Each bill says which." style={{ background: '#7f1d1d', color: '#ffffff' }}>🔒 super admin only — vendor, category or a line says “payroll”</span>}
-        {g.late > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#c2410c', color: '#ffffff' }}>{g.late + ' late'}</span>}
-        {g.duplicates > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#6b21a8', color: '#ffffff' }}>{g.duplicates + ' possible duplicate' + (g.duplicates === 1 ? '' : 's')}</span>}
-        {g.earliest_due && <span className="ml-2 text-[10px] font-semibold" style={{ color: '#475569' }}>{'next due ' + g.earliest_due}</span>}</td>
-      <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(g.total_cents / 100)}</td><td className="py-2 pr-2 text-right font-bold">{'$' + fmt(g.paid_cents / 100)}</td><td className="py-2 pr-2 text-right font-extrabold">{'$' + fmt(g.open_cents / 100)}</td>
-      <td colSpan={4} className="py-2 text-[10px]" style={{ color: '#475569' }}>{isO ? 'click to close' : 'click to see the bills'}</td></tr>;
+    return <tr key={'vg:' + g.key} className={tableStyles.group} data-expanded={isO}>
+      <td colSpan={4}><div className={tableStyles.groupMeta}>
+        <BillGroupLabel label={g.vendor} expanded={isO} onToggle={searching || vendorGroups.length === 1 ? null : function () { toggleVendor(g); }} />
+        <span>{g.count + (g.count === 1 ? ' bill' : ' bills')}</span>
+        {g.payroll && <span className={tableStyles.tag} title="Payroll details are restricted to super admins">Super admin only</span>}
+        {g.late > 0 && <span className={tableStyles.lateTag}>{g.late + ' late'}</span>}
+        {g.duplicates > 0 && <span className={tableStyles.duplicateCount}>{g.duplicates + (g.duplicates === 1 ? ' possible duplicate' : ' possible duplicates')}</span>}
+        {g.earliest_due && <span>{'Next due ' + g.earliest_due}</span>}
+      </div></td>
+      <td className="text-right">{'$' + fmt(g.total_cents / 100)}</td><td className="text-right">{'$' + fmt(g.paid_cents / 100)}</td><td className={tableStyles.openAmount}>{'$' + fmt(g.open_cents / 100)}</td>
+      <td colSpan={4} />
+    </tr>;
   }
   // ── NexTrade section (3 Dec) ─────────────────────────────────────────────────────────────────────────────────────────────────────────
   // "Pay ▸" on a group: ONE new wire to NextTrade Industries (Accounting → Wires) with each open bill of the group ticked for what is still
@@ -483,44 +494,54 @@ export default function BillsTab(props) {
     if (!ids.length && !waiting) { return null; }
     var byId = {}; ids.forEach(function (id) { byId[id] = true; });
     var c = 0; (list || []).forEach(function (b) { if (byId[b.id]) { c += Math.round((Number(b.open) || 0) * 100); } });
-    var wait = waiting ? <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" title="Open bills that are not validated yet. They cannot go on a wire until they are validated (Validation column → PENDING)." style={{ background: '#ffedd5', color: '#431407', border: '1px dashed #fdba74' }}>{waiting + ' unvalidated — not payable yet'}</span> : null;
-    return <span>{ids.length > 0 && <button onClick={function (e) { e.stopPropagation(); payNtGroup(list, label); }} title={'Opens Wires → ＋ New wire to NextTrade Industries with these ' + ids.length + ' validated open bill(s) ticked. You pick the KTC transfer it is paid from; the usual check and two signatures follow. Nothing is paid by opening it.'}
-      className="ml-2 px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#1d4ed8', color: '#ffffff' }}>{'Pay ' + ids.length + ' ▸ $' + fmt(c / 100)}</button>}{wait}</span>;
+    var wait = waiting ? <span className={tableStyles.lateTag} title="Open bills that are not validated yet. They cannot go on a wire until they are validated (Validation column → PENDING).">{waiting + ' awaiting validation'}</span> : null;
+    return <span className={tableStyles.groupActions}>{ids.length > 0 && <button onClick={function () { payNtGroup(list, label); }} title={'Opens Wires → ＋ New wire to NextTrade Industries with these ' + ids.length + ' validated open bill(s) ticked. You pick the KTC transfer it is paid from; the usual check and two signatures follow. Nothing is paid by opening it.'}
+      className={tableStyles.payButton}>{'Pay ' + ids.length + ' · $' + fmt(c / 100)}</button>}{wait}</span>;
   }
   function secOpen(k) { return searching || shutSec[k] !== true; }
   function toggleSec(k) { var o = Object.assign({}, shutSec); if (o[k]) { delete o[k]; } else { o[k] = true; } setShutSec(o); }
   function sumOf(list, f) { var c = 0; (list || []).forEach(function (b) { if (b.record_status === 'active') { c += Math.round((Number(b[f]) || 0) * 100); } }); return c / 100; }
   function sectionHead(k, title, list, extra) {
-    var isO = secOpen(k); var nt = k === 'nt';
-    return <tr key={'sec:' + k} onClick={function () { toggleSec(k); }} title={isO ? 'Close this section' : 'Open this section'} style={{ background: nt ? '#1e3a8a' : '#0f172a', color: '#ffffff', cursor: 'pointer' }}>
-      <td className="py-2 px-2 font-extrabold text-[12px]" colSpan={4}>{(isO ? '▾ ' : '▸ ') + title}<span className="ml-2 text-[11px] font-bold" style={{ color: '#cbd5e1' }}>{list.length + (list.length === 1 ? ' bill' : ' bills')}</span>{extra}</td>
-      <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(sumOf(list, 'total_amount'))}</td><td className="py-2 pr-2 text-right font-bold">{'$' + fmt(sumOf(list, 'paid'))}</td><td className="py-2 pr-2 text-right font-extrabold">{'$' + fmt(sumOf(list, 'open'))}</td>
-      <td colSpan={4} className="py-2 text-[10px]" style={{ color: '#cbd5e1' }}>{nt ? 'made from NexTrade expense lines · owed to NextTrade · validated first, then paid on a NextTrade wire' : 'all other bills'}</td></tr>;
+    var isO = secOpen(k);
+    return <tr key={'sec:' + k} className={tableStyles.sectionRow}>
+      <td colSpan={4}><div className={tableStyles.groupMeta}>
+        <BillGroupLabel label={title} expanded={isO} onToggle={searching ? null : function () { toggleSec(k); }} />
+        <span>{list.length + (list.length === 1 ? ' bill' : ' bills')}</span>{extra}
+      </div></td>
+      <td className="text-right">{'$' + fmt(sumOf(list, 'total_amount'))}</td><td className="text-right">{'$' + fmt(sumOf(list, 'paid'))}</td><td className={tableStyles.openAmount}>{'$' + fmt(sumOf(list, 'open'))}</td>
+      <td colSpan={4} />
+    </tr>;
   }
   function ntIsOpen(key, onlyOne) { return searching || onlyOne || openNt[key] === true; }
   function toggleNt(key) { var o = Object.assign(Object.create(null), openNt); if (o[key] === true) { delete o[key]; } else { o[key] = true; } setOpenNt(o); } // own true only (Codex 3 Dec finding 5)
   function ntCatHead(c) {
     var isO = ntIsOpen(c.key, ntCats.length === 1);
-    return <tr key={'ntc:' + c.key} onClick={function () { toggleNt(c.key); }} title={isO ? 'Close this category' : 'Show this category’s vendors'} style={{ background: isO ? '#bfdbfe' : '#eff6ff', color: '#0f172a', borderTop: '2px solid #60a5fa', borderBottom: '1px solid #93c5fd', cursor: 'pointer' }}>
-      <td className="py-2 pr-2 pl-2 font-extrabold" colSpan={4}><span style={{ color: '#1d4ed8' }}>{isO ? '▾ ' : '▸ '}</span><span style={c.key === '__none' ? { color: '#b45309' } : null}>{c.label}</span>
-        <span className="ml-2 font-bold" style={{ color: '#475569' }}>{c.count + (c.count === 1 ? ' bill' : ' bills') + ' · ' + c.vendors.length + (c.vendors.length === 1 ? ' vendor' : ' vendors')}</span>
-        {c.payroll && <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#7f1d1d', color: '#ffffff' }}>🔒 super admin only</span>}
-        {c.late > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#c2410c', color: '#ffffff' }}>{c.late + ' late'}</span>}
-        {payNtButton(c.bills, c.label)}</td>
-      <td className="py-2 pr-2 text-right font-bold">{'$' + fmt(c.total_cents / 100)}</td><td className="py-2 pr-2 text-right font-bold">{'$' + fmt(c.paid_cents / 100)}</td><td className="py-2 pr-2 text-right font-extrabold">{'$' + fmt(c.open_cents / 100)}</td>
-      <td colSpan={4} className="py-2 text-[10px]" style={{ color: '#475569' }}>{isO ? 'click to close' : 'click to see the vendors'}</td></tr>;
+    return <tr key={'ntc:' + c.key} className={tableStyles.group} data-expanded={isO}>
+      <td colSpan={4}><div className={tableStyles.groupMeta}>
+        <BillGroupLabel label={c.label} expanded={isO} onToggle={searching || ntCats.length === 1 ? null : function () { toggleNt(c.key); }} />
+        <span>{c.count + (c.count === 1 ? ' bill' : ' bills') + ' · ' + c.vendors.length + (c.vendors.length === 1 ? ' vendor' : ' vendors')}</span>
+        {c.payroll && <span className={tableStyles.tag}>Super admin only</span>}
+        {c.late > 0 && <span className={tableStyles.lateTag}>{c.late + ' late'}</span>}
+        {payNtButton(c.bills, c.label)}
+      </div></td>
+      <td className="text-right">{'$' + fmt(c.total_cents / 100)}</td><td className="text-right">{'$' + fmt(c.paid_cents / 100)}</td><td className={tableStyles.openAmount}>{'$' + fmt(c.open_cents / 100)}</td>
+      <td colSpan={4} />
+    </tr>;
   }
   function ntVendorHead(c, v) {
     var isO = ntIsOpen(v.key, c.vendors.length === 1);
     var more = v.names.length > 1 ? v.names.length + ' names on the bills: ' + v.names.join(' · ') : '';
-    return <tr key={'ntv:' + v.key} onClick={function () { toggleNt(v.key); }} title={(isO ? 'Close this vendor' : 'Show this vendor’s bills') + (more ? '\n' + more : '')} style={{ background: isO ? '#e0f2fe' : '#f8fafc', color: '#0f172a', borderBottom: '1px solid #e2e8f0', cursor: 'pointer' }}>
-      <td className="py-1.5 pr-2 font-bold" colSpan={4} style={{ paddingLeft: 28 }}><span style={{ color: '#0369a1' }}>{isO ? '▾ ' : '▸ '}</span>{v.label}
-        <span className="ml-2 font-semibold" style={{ color: '#475569' }}>{v.count + (v.count === 1 ? ' bill' : ' bills')}</span>
-        {v.names.length > 1 && <span className="ml-2 text-[10px] font-semibold" style={{ color: '#64748b' }}>{'(' + v.names.length + ' names on the bills)'}</span>}
-        {v.late > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#c2410c', color: '#ffffff' }}>{v.late + ' late'}</span>}
-        {c.vendors.length > 1 ? payNtButton(v.bills, c.label + ' → ' + v.label) : null}</td>
-      <td className="py-1.5 pr-2 text-right">{'$' + fmt(v.total_cents / 100)}</td><td className="py-1.5 pr-2 text-right">{'$' + fmt(v.paid_cents / 100)}</td><td className="py-1.5 pr-2 text-right font-bold">{'$' + fmt(v.open_cents / 100)}</td>
-      <td colSpan={4} className="py-1.5 text-[10px]" style={{ color: '#64748b' }}>{isO ? 'click to close' : 'click to see the bills'}</td></tr>;
+    return <tr key={'ntv:' + v.key} className={tableStyles.group} data-expanded={isO}>
+      <td colSpan={4}><div className={tableStyles.groupMeta + ' ' + tableStyles.nested}>
+        <BillGroupLabel label={v.label} title={more || undefined} expanded={isO} onToggle={searching || c.vendors.length === 1 ? null : function () { toggleNt(v.key); }} />
+        <span>{v.count + (v.count === 1 ? ' bill' : ' bills')}</span>
+        {v.names.length > 1 && <span title={more}>{v.names.length} names</span>}
+        {v.late > 0 && <span className={tableStyles.lateTag}>{v.late + ' late'}</span>}
+        {c.vendors.length > 1 ? payNtButton(v.bills, c.label + ' → ' + v.label) : null}
+      </div></td>
+      <td className="text-right">{'$' + fmt(v.total_cents / 100)}</td><td className="text-right">{'$' + fmt(v.paid_cents / 100)}</td><td className={tableStyles.openAmount}>{'$' + fmt(v.open_cents / 100)}</td>
+      <td colSpan={4} />
+    </tr>;
   }
   function renderStatusGroups(rows, section, billRow) {
     return groupBillsByStatus(rows, listView, sortBy === listView && sortDir === 'desc').flatMap(function (group) {
@@ -548,15 +569,15 @@ export default function BillsTab(props) {
       var out0 = []; vendorGroups.forEach(function (g) { out0.push(vendorHead(g)); if (vendorOpen(g)) { g.bills.forEach(function (b0) { out0.push(billRow(b0)); }); } }); return out0;
     }
     var out = [];
-    out.push(sectionHead('ktc', '🏢 KTC bills', splitNt.ktc, null));
+    out.push(sectionHead('ktc', 'KTC bills', splitNt.ktc, null));
     if (secOpen('ktc')) {
       if (byStatus) { out.push(...renderStatusGroups(splitNt.ktc, 'ktc', billRow)); }
       else if (listView === 'all') { splitNt.ktc.forEach(function (b1) { out.push(billRow(b1)); }); }
       else { vendorGroups.forEach(function (g) { out.push(vendorHead(g)); if (vendorOpen(g)) { g.bills.forEach(function (b2) { out.push(billRow(b2)); }); } }); }
     }
-    var ntOpenAll = <span onClick={function (e) { e.stopPropagation(); }}>{payNtButton(splitNt.nextrade, 'all NexTrade bills shown')}
-      {listView === 'grouped' && ntCats.length > 0 && <span className="ml-2"><button onClick={function () { var o = {}; ntCats.forEach(function (c0) { o[c0.key] = true; c0.vendors.forEach(function (v0) { o[v0.key] = true; }); }); setOpenNt(o); setShutSec(Object.assign({}, shutSec, { nt: undefined })); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#bfdbfe' }}>open all</button><button onClick={function () { setOpenNt({}); }} className="text-[10px] underline font-bold" style={{ color: '#bfdbfe' }}>close all</button></span>}</span>;
-    out.push(sectionHead('nt', '🟦 NexTrade bills', splitNt.nextrade, ntOpenAll));
+    var ntOpenAll = <div className={tableStyles.groupActions}>{payNtButton(splitNt.nextrade, 'all NexTrade bills shown')}
+      {listView === 'grouped' && ntCats.length > 0 && <span className={tableStyles.groupActions}><button onClick={function () { var o = Object.create(null); ntCats.forEach(function (c0) { o[c0.key] = true; c0.vendors.forEach(function (v0) { o[v0.key] = true; }); }); setOpenNt(o); setShutSec(Object.assign({}, shutSec, { nt: undefined })); }} className={tableStyles.textButton}>Expand all</button><button onClick={function () { setOpenNt(Object.create(null)); }} className={tableStyles.textButton}>Collapse all</button></span>}</div>;
+    out.push(sectionHead('nt', 'NexTrade bills', splitNt.nextrade, ntOpenAll));
     if (secOpen('nt')) {
       if (!splitNt.nextrade.length) { out.push(<tr key="nt-none"><td colSpan={11} className="py-2 px-3 text-[11px]" style={{ color: '#64748b' }}>No NexTrade bills match the filters above.</td></tr>); }
       else if (byStatus) { out.push(...renderStatusGroups(splitNt.nextrade, 'nt', billRow)); }
@@ -571,7 +592,7 @@ export default function BillsTab(props) {
     }
     return out;
   }
-  function th(label, key, right) { var on = sortBy === key; return <th className={'py-2 pr-2 font-semibold' + (right ? ' text-right' : '')}><button onClick={function () { sortOn(key); }} title={'Sort by ' + label.toLowerCase() + (on ? ' — click again to reverse' : '')} style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', font: 'inherit', fontWeight: on ? 800 : 600, color: on ? '#1d4ed8' : '#475569', textDecoration: 'underline' }}>{label + (on ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '')}</button></th>; }
+  function th(label, key, right) { var on = sortBy === key; return <th scope="col" aria-sort={on ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined} className={right ? 'text-right' : undefined}><button onClick={function () { sortOn(key); }} title={'Sort by ' + label.toLowerCase() + (on ? ' — click again to reverse' : '')} className={tableStyles.sortHead} data-active={on}>{label + (on ? (sortDir === 'asc' ? ' ▲' : ' ▼') : '')}</button></th>; }
   function paysOf(id) { return payments.filter(function (p) { return p.bill_id === id; }); }
   // v55.83-RZ (Max 00:17: "it goes from OPEN to READY ... and then ... the status of the bills become PAID") — a bill on a wire shows
   // where the wire is: OPEN (being signed) → READY (both signatures) → SENT (waiting for the bank line) → PAID (matched)
@@ -700,7 +721,7 @@ export default function BillsTab(props) {
   }
 
   var inp = 'px-2 py-1 rounded-lg border border-slate-300 text-xs text-slate-900 bg-white nt-light';
-  return <div className="nt-paper rounded-xl border border-slate-200 p-3" style={{ background: '#ffffff', color: '#0f172a' }}>
+  return <section className={'nt-paper ' + tableStyles.screen} aria-label="Bills">
     {wireQuick && <WireQuickView wire={wireQuick} userProfile={userProfile} onClose={function () { setWireQuick(null); }} />}
     {peekBill && <div onClick={function () { setPeekBill(null); }} style={{ position: 'fixed', inset: 0, zIndex: 320, background: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><div onClick={function (e) { e.stopPropagation(); }}>
       <BillPeek row={{ bill_number: peekBill.bill_number, vendor: peekBill.vendor_name, bill_date: peekBill.bill_date, release: peekBill.release_number, bill_total_cents: Math.round((Number(peekBill.total) || 0) * 100), cents: Math.round((Number(peekBill.paid) || 0) * 100), attachment_path: peekBill.attachment_path }}
@@ -717,71 +738,97 @@ export default function BillsTab(props) {
       {props.onBackFromBill && <button onClick={props.onBackFromBill} className="px-3 py-1.5 rounded-lg text-[12px] font-extrabold" style={{ background: '#1d4ed8', color: '#ffffff', border: '1px solid #1d4ed8' }}>{'← Back to ' + (props.backFromBillLabel || 'the Waiting list')}</button>}
       <span className="text-[12px] font-bold" style={{ color: '#0f172a' }}>{fromWaiting.missing ? 'Opened from ' + (props.openedFromLabel || '🔔 Waiting for me') + ', but ' + fromWaiting.title + ' is no longer in the Bills list (it may have been voided or changed). Go back and press ↻ Refresh.' : 'Opened from ' + (props.openedFromLabel || '🔔 Waiting for me') + ': ' + fromWaiting.title + (fromWaiting.validating ? ' — its validation checks are open below.' : ' — it is shown below.')}</span>
     </div>}
-    <div className="flex gap-2 items-center flex-wrap mb-2">
-      <div className="text-sm font-extrabold text-slate-900 mr-1">💸 Bills — what we owe</div>
-      <span className="px-2 py-1 rounded-lg text-[10px] font-extrabold" style={{ background: '#fee2e2', color: '#7f1d1d' }}>Open: ${fmt(totals.open)} ({totals.open_count}){totals.payroll_note ? ' — ' + totals.payroll_note : ''}</span>
-      {totals.overdue > 0 && <span className="px-2 py-1 rounded-lg text-[10px] font-extrabold" style={{ background: '#ffedd5', color: '#431407' }}>Overdue: ${fmt(totals.overdue)}</span>}
-      <div className="flex-1" />
-      {['open', 'paid', 'duplicates', 'disputed', 'void', 'all'].map(function (f) {
-        return <button key={f} onClick={function () { setFilter(f); }} className="px-2 py-1 rounded-lg text-[10px] font-extrabold"
-          style={filter === f ? { background: '#1e293b', color: '#ffffff' } : (f === 'duplicates' && dupN > 0 ? { background: '#e9d5ff', color: '#3b0764', border: '1px solid #7e22ce' } : { background: '#f1f5f9', color: '#334155' })}>{f === 'duplicates' ? '⚠ POSSIBLE DUPLICATES (' + dupN + ')' : f.toUpperCase()}</button>;
-      })}
-      <button onClick={function () { setPanel(panel === 'rules' ? null : 'rules'); }} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={panel === 'rules' ? { background: '#312e81', color: '#ffffff' } : { background: '#eef2ff', color: '#312e81', border: '1px solid #c7d2fe' }}>📏 Price rules</button>
-      <button onClick={function () { setPanel(panel === 'repeating' ? null : 'repeating'); }} title="Bills that come back every week / month / 3 months / year — set up once, the Hub makes each bill on its date" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={panel === 'repeating' ? { background: '#9a3412', color: '#ffffff' } : { background: '#fff7ed', color: '#9a3412', border: '1px solid #fdba74' }}>🔁 Repeating bills</button>{/* v55.83-TV */}
-      <button onClick={function () { setPanel(panel === 'nextrade' ? null : 'nextrade'); }} title="KTC bills made from Nextrade expenses — owed to Nextrade" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={panel === 'nextrade' ? { background: '#1e3a8a', color: '#ffffff' } : { background: '#eff6ff', color: '#1e3a8a', border: '1px solid #93c5fd' }}>🟦 Nextrade bills</button>{/* v55.83-TW */}
-      <button onClick={function () { setPanel(panel === 'reports' ? null : 'reports'); }} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={panel === 'reports' ? { background: '#14532d', color: '#ffffff' } : { background: '#f0fdf4', color: '#14532d', border: '1px solid #86efac' }}>📊 Reports</button>
-      {canView && <button onClick={function () { setPanel(panel === 'catrules' ? null : 'catrules'); }} title="Rules that put a category on bills: a vendor, an exact amount or a range, words on the bill → category (e.g. a monthly partner fee)" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={panel === 'catrules' ? { background: '#312e81', color: '#ffffff' } : { background: '#e0e7ff', color: '#312e81' }}>🏷 Category rules</button>}
-      {canView && <button onClick={function () { setPanel(panel === 'vcredits' ? null : 'vcredits'); }} title="A vendor's credit memo: apply it to that vendor's open bills, or mark it refunded when the money comes back" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={panel === 'vcredits' ? { background: '#14532d', color: '#ffffff' } : { background: '#dcfce7', color: '#14532d' }}>🧾 Vendor credits</button>}
-      {canView && <button onClick={function () { setPanel(panel === 'duplicates' ? null : 'duplicates'); }} title="Bills with the same vendor and bill number — keep one, void the others" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: panel === 'duplicates' ? '#991b1b' : '#fef2f2', color: panel === 'duplicates' ? '#ffffff' : '#991b1b', border: '1px solid #fca5a5' }}>Duplicates to resolve</button>}
-      {canView && <button onClick={function () { setPanel(panel === 'statement' ? null : 'statement'); }} title="Import a vendor's statement (their list of open bills) and check every line against our bills, payments and wires — read-only, nothing is changed" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={panel === 'statement' ? { background: '#0f766e', color: '#ffffff' } : { background: '#f0fdfa', color: '#134e4a', border: '1px solid #5eead4' }}>🧾 Check a vendor statement</button>}{/* v55.83-WT */}
-      {canView && <button data-testid="payments-tab" onClick={function () { setPanel(panel === 'payments' ? null : 'payments'); }} title="What was paid, when, and by which wire (with its bank confirmation) — by month, custom dates or vendor; CSV and a page to send a vendor" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={panel === 'payments' ? { background: '#0f172a', color: '#ffffff' } : { background: '#f1f5f9', color: '#0f172a' }}>💸 Payments</button>}{/* v55.83-ZZ */}
-      {canWeightCheck && <button onClick={function () { setPanel(panel === 'weightcheck' ? null : 'weightcheck'); }} title="Compare what suppliers billed (lb / yards per product and reference) with what was actually scanned into the NextTrade warehouse, decide every difference, and keep numbered reports" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={panel === 'weightcheck' ? { background: '#0f172a', color: '#ffffff' } : { background: '#f8fafc', color: '#0f172a', border: '1px solid #94a3b8' }}>🏭 Warehouse check</button>}{/* v55.83-XB */}
-      {canManage && <button onClick={function () { if (fileInputRef.current) { fileInputRef.current.click(); } }} disabled={busy || reading}
-        className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#7c3aed', color: '#ffffff' }}>{reading ? 'Reading…' : '📷 Import bill(s)'}</button>}
-      {canManage && <select value={scanDays} onChange={function (e) { setScanDays(e.target.value); }} title="How far back the mailbox scan looks" className="px-1.5 py-1 rounded-lg border border-slate-300 text-[10px] nt-light">
-        <option value="14">last 2 weeks</option><option value="30">last month</option><option value="60">last 2 months</option><option value="90">last 3 months</option><option value="120">last 4 months</option>
-      </select>}
-      {canManage && <button onClick={scanMailbox} disabled={reading || busy} title="Check the bills mailbox NOW (it also runs every hour by itself): searches for your keywords, reads attached bills, enters them as pending validation with the duplicate radar."
-        className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#0e7490', color: '#ffffff', opacity: (reading || busy) ? 0.5 : 1 }}>📧 Scan mailbox now</button>}
-      {canManage && <button onClick={diagnoseMailbox} disabled={reading || busy} title="Investigate the email setup layer by layer: settings present → sign-in → inbox → keyword matches → what the scanner actually sees. Names the exact problem when something is off."
-        className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#475569', color: '#ffffff', opacity: (reading || busy) ? 0.5 : 1 }}>🩺 Test connection</button>}
-      <input ref={fileInputRef} type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" style={{ display: 'none' }} onChange={onPickFiles} />
-      {canManage && <button onClick={function () { setEditing({ bill_date: TODAY }); }} disabled={busy}
-        className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1d4ed8', color: '#ffffff' }}>+ Add bill</button>}
-      <button onClick={load} disabled={busy} className="px-2 py-1 rounded-lg text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>↻</button>
+    <header className={tableStyles.header}>
+      <div className={tableStyles.heading}>
+        <h2>Bills</h2>
+        <div className={tableStyles.actions}>
+          <button type="button" onClick={load} disabled={busy} className={tableStyles.control}>Refresh</button>
+          {canManage && <button type="button" onClick={function () { fileInputRef.current?.click(); }} disabled={busy || reading} className={tableStyles.control}>{reading ? 'Reading…' : 'Import bills'}</button>}
+          {canManage && <button type="button" onClick={function () { setEditing({ bill_date: TODAY }); }} disabled={busy} className={tableStyles.primary}>+ Add bill</button>}
+          <input ref={fileInputRef} type="file" multiple accept="image/jpeg,image/png,image/webp,image/gif,application/pdf" style={{ display: 'none' }} onChange={onPickFiles} />
+        </div>
+      </div>
+      <dl className={tableStyles.balances}>
+        <div><dt>Open balance</dt><dd>${fmt(totals.open)} <span>{totals.open_count} open</span></dd></div>
+        <div><dt>Overdue</dt><dd data-overdue={totals.overdue > 0}>${fmt(totals.overdue)}</dd></div>
+      </dl>
+      {totals.payroll_note && <p className={tableStyles.payrollNote}>{totals.payroll_note}</p>}
+    </header>
+    <div className={tableStyles.statusBar}>
+      <div className={tableStyles.statusFilters} role="group" aria-label="Bill status">
+        {[['open', 'Open'], ['paid', 'Paid'], ['duplicates', 'Possible duplicates'], ['disputed', 'Disputed'], ['void', 'Void'], ['all', 'All']].map(function ([key, label]) {
+          return <button type="button" key={key} aria-pressed={filter === key} onClick={function () { setFilter(key); }}>
+            {label}{key === 'duplicates' && dupN > 0 && <span className={tableStyles.duplicateCount}>{dupN}</span>}
+          </button>;
+        })}
+      </div>
+      <details className={tableStyles.tools}>
+        <summary className={tableStyles.control}>Bill tools{panel && <span className={tableStyles.activeTool} aria-label="Tool open" />}</summary>
+        <div className={tableStyles.toolBody}>
+          <div className={tableStyles.toolGrid}>
+            {[
+              ['reports', 'Reports', true],
+              ['payments', 'Payments', canView],
+              ['repeating', 'Repeating bills', true],
+              ['nextrade', 'NexTrade bills', true],
+              ['vcredits', 'Vendor credits', canView],
+              ['statement', 'Check a vendor statement', canView],
+              ['duplicates', 'Duplicates to resolve', canView],
+              ['weightcheck', 'Warehouse check', canWeightCheck],
+              ['rules', 'Price rules', true],
+              ['catrules', 'Category rules', canView],
+            ].filter(function (tool) { return tool[2]; }).map(function ([key, label]) {
+              return <button type="button" key={key} className={tableStyles.control} aria-pressed={panel === key}
+                data-testid={key === 'payments' ? 'payments-tab' : undefined} onClick={function (event) {
+                  const tools = event.currentTarget.closest('details');
+                  setPanel(panel === key ? null : key);
+                  tools.open = false;
+                  tools.querySelector('summary').focus();
+                }}>{label}</button>;
+            })}
+          </div>
+          {canManage && <div className={tableStyles.mailbox} role="group" aria-label="Bills mailbox">
+              <select value={scanDays} onChange={function (e) { setScanDays(e.target.value); }} title="How far back the mailbox scan looks" className={tableStyles.control + ' nt-light'} aria-label="Mailbox scan period">
+                <option value="14">last 2 weeks</option><option value="30">last month</option><option value="60">last 2 months</option><option value="90">last 3 months</option><option value="120">last 4 months</option>
+              </select>
+            <button type="button" onClick={scanMailbox} disabled={reading || busy} title="Check the bills mailbox NOW (it also runs every hour by itself): searches for your keywords, reads attached bills, enters them as pending validation with the duplicate radar."
+                className={tableStyles.control}>Scan mailbox now</button>
+            <button type="button" onClick={diagnoseMailbox} disabled={reading || busy} title="Investigate the email setup layer by layer: settings present → sign-in → inbox → keyword matches → what the scanner actually sees. Names the exact problem when something is off."
+                className={tableStyles.control}>Test connection</button>
+          </div>}
+        </div>
+      </details>
     </div>
-    {/* v55.83-RQ — filter + sort by type and direction (and the Hub's price check) */}
-    <div className="flex gap-2 items-center flex-wrap mb-2">
-      <span className="text-[10px] font-bold" style={{ color: '#475569' }}>Show:</span>
-      <select className={inp} value={typeF} onChange={function (e) { setTypeF(e.target.value); }} title="Type of bill">
-        <option value="">every type</option>{BILL_TYPES.map(function (t) { return <option key={t} value={t}>{BILL_TYPE_LABEL[t]}</option>; })}<option value="none">❔ type not set</option></select>
-      <select className={inp} value={dirF} onChange={function (e) { setDirF(e.target.value); }} title="Inbound / outbound">
-        <option value="">inbound + outbound + operational</option>{BILL_DIRECTIONS.map(function (k) { return <option key={k} value={k}>{BILL_DIRECTION_LABEL[k]}</option>; })}<option value="none">❔ direction not set</option></select>
-      <select className={inp} value={priceF} onChange={function (e) { setPriceF(e.target.value); }} title="Hub price check">
-        <option value="">any price check</option><option value="flagged">⚠ price flagged</option><option value="ok">✅ prices OK</option><option value="no_rules">— no rule</option><option value="not_checked">not checked</option></select>
-      <select className={inp} value={valF} onChange={function (e) { setValF(e.target.value); }} title="Validated or not">
-        <option value="">validated + not validated</option><option value="validated">✓ Validated</option><option value="not_validated">Not validated</option></select>
-      <span className="text-[10px] font-bold ml-2" style={{ color: '#475569' }}>Sort:</span>
-      <select className={inp} value={sortBy} onChange={function (e) { setSortBy(e.target.value); }} title="Sort the bills (inside each vendor when grouped)">{BILL_SORTS.map(function (o) { return <option key={o.key} value={o.key}>{o.label}</option>; })}</select>
-      <button onClick={function () { setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); }} className="px-2 py-1 rounded-lg text-[10px] font-extrabold" style={{ background: '#f1f5f9', color: '#334155' }} title="Reverse the order">{sortDir === 'asc' ? '▲ first → last' : '▼ last → first'}</button>
-      {(typeF || dirF || priceF || valF || sortBy !== 'due' || sortDir !== 'asc' || billQ) && <button onClick={function () { setTypeF(''); setDirF(''); setPriceF(''); setValF(''); setSortBy('due'); setSortDir('asc'); setBillQ(''); }} className="text-[10px] underline font-bold" style={{ color: '#1d4ed8' }}>clear</button>}
+    <div className={tableStyles.searchBar}>
+      <input type="search" value={billQ} onChange={function (e) { setBillQ(e.target.value); }} placeholder="Search vendor, bill #, release or amount" aria-label="Search bills" className={'nt-light ' + tableStyles.control + ' ' + tableStyles.search} />
+      <select className={tableStyles.control + ' nt-light'} value={listView} aria-label="Group bills by" onChange={function (event) {
+        var view = event.target.value;
+        setListView(view);
+        if (view === 'payment' || view === 'validation') { setFilter('all'); }
+      }}>
+        <option value="grouped">Category / vendor</option><option value="payment">Payment status</option><option value="validation">Validation status</option><option value="all">No grouping</option>
+      </select>
+      {listView === 'grouped' && !searching && vendorGroups.length > 1 && <span className={tableStyles.groupActions}>
+        <button type="button" className={tableStyles.textButton} onClick={function () { var next = {}; vendorGroups.forEach(function (group) { next[group.key] = true; }); setOpenVendors(next); }}>Expand vendors</button>
+        <button type="button" className={tableStyles.textButton} onClick={function () { setOpenVendors({}); }}>Collapse vendors</button>
+      </span>}
+      <span className={tableStyles.resultCount}>{shown.length} {shown.length === 1 ? 'bill' : 'bills'}{searching ? ' of ' + beforeSearch : ''}</span>
     </div>
-    {/* v55.83-VU — search + grouped by vendor / all bills */}
-    <div className="flex gap-2 items-center flex-wrap mb-2">
-      <input value={billQ} onChange={function (e) { setBillQ(e.target.value); }} placeholder="🔎 Search bills: vendor, bill number, release, amount…" aria-label="Search bills" className={inp} style={{ minWidth: 300 }} />
-      {billQ && <button onClick={function () { setBillQ(''); }} className="text-[10px] underline font-bold" style={{ color: '#1d4ed8' }}>clear search</button>}
-      <label className="flex items-center gap-1 text-[10px] font-bold" style={{ color: '#475569' }}>Group by
-        <select className={inp} value={listView} onChange={function (e) {
-          var view = e.target.value;
-          setListView(view);
-          if (view === 'payment' || view === 'validation') { setFilter('all'); }
-          if (view === 'validation') { setValF(''); }
-        }}>
-          <option value="grouped">Category / vendor</option><option value="payment">Payment status</option><option value="validation">Validation status</option><option value="all">No grouping</option>
-        </select>
-      </label>
-      {listView === 'grouped' && !searching && vendorGroups.length > 1 && <span><button onClick={function () { var o = {}; vendorGroups.forEach(function (g) { o[g.key] = true; }); setOpenVendors(o); }} className="text-[10px] underline font-bold mr-2" style={{ color: '#1d4ed8' }}>open all</button><button onClick={function () { setOpenVendors({}); }} className="text-[10px] underline font-bold" style={{ color: '#1d4ed8' }}>close all</button></span>}
-      <span className="text-[10px] font-bold" style={{ color: '#475569' }}>{shown.length + (shown.length === 1 ? ' bill' : ' bills') + ' · ' + vendorGroups.length + (vendorGroups.length === 1 ? ' vendor' : ' vendors') + (searching ? ' match the search (of ' + beforeSearch + ')' : '')}</span>
+    <div className={tableStyles.filterBar} role="group" aria-label="Filters and sort">
+      <select className={tableStyles.control + ' nt-light'} value={typeF} onChange={function (e) { setTypeF(e.target.value); }} aria-label="Bill type">
+        <option value="">All bill types</option>{BILL_TYPES.map(function (t) { return <option key={t} value={t}>{BILL_TYPE_LABEL[t]}</option>; })}<option value="none">❔ type not set</option></select>
+      <select className={tableStyles.control + ' nt-light'} value={dirF} onChange={function (e) { setDirF(e.target.value); }} aria-label="Direction">
+        <option value="">All directions</option>{BILL_DIRECTIONS.map(function (k) { return <option key={k} value={k}>{BILL_DIRECTION_LABEL[k]}</option>; })}<option value="none">❔ direction not set</option></select>
+      <select className={tableStyles.control + ' nt-light'} value={priceF} onChange={function (e) { setPriceF(e.target.value); }} aria-label="Price check">
+        <option value="">Any price check</option><option value="flagged">⚠ price flagged</option><option value="ok">✅ prices OK</option><option value="no_rules">— no rule</option><option value="not_checked">not checked</option></select>
+      <select className={tableStyles.control + ' nt-light'} value={valF} onChange={function (e) { setValF(e.target.value); }} aria-label="Validation">
+        <option value="">Any validation</option><option value="validated">✓ Validated</option><option value="not_validated">Not validated</option></select>
+      <div className={tableStyles.sort}>
+        <span>Sort by</span>
+        <select className={tableStyles.control + ' nt-light'} value={sortBy} onChange={function (e) { setSortBy(e.target.value); }} aria-label="Sort by">{BILL_SORTS.map(function (o) { return <option key={o.key} value={o.key}>{o.label}</option>; })}</select>
+        <button type="button" onClick={function () { setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); }} className={tableStyles.control} aria-label={sortDir === 'asc' ? 'Ascending. Switch to descending' : 'Descending. Switch to ascending'} title={sortDir === 'asc' ? 'Ascending' : 'Descending'}>{sortDir === 'asc' ? '↑' : '↓'}</button>
+      </div>
+      {(typeF || dirF || priceF || valF || sortBy !== 'due' || sortDir !== 'asc' || billQ) && <button type="button" onClick={function () { setTypeF(''); setDirF(''); setPriceF(''); setValF(''); setSortBy('due'); setSortDir('asc'); setBillQ(''); }} className={tableStyles.textButton}>Reset filters</button>}
     </div>
     {canView && <AdvancesPanel userProfile={userProfile} toast={toast} onChanged={load} />}{/* v55.83-TX — advance balances, always visible */}
     {canView && <FundsHeldPanel userProfile={userProfile} toast={toast} onChanged={load} openTarget={props.fundsTarget || null} />}{/* v55.83-WF — funds held, per transfer (closed until opened; reads only when opened) */}
@@ -815,18 +862,18 @@ export default function BillsTab(props) {
 
     {/* v55.83-PE — "If I ask how much we owe through <date>, I should immediately
         receive a complete and accurate list, by vendor, with the total." */}
-    <div className="rounded-xl p-3 mb-3" style={{ background: '#f8fafc', border: '1px solid #cbd5e1' }}>
+    <div className={tableStyles.dueLookup}>
       <div className="flex gap-2 items-center flex-wrap">
-        <span className="text-xs font-extrabold" style={{ color: '#0f172a' }}>What do we owe</span>
+        <span className="font-semibold">What do we owe</span>
         {/* v55.83-QR (Max): one vendor, or all — up to a chosen date */}
-        <select value={thruVendor} onChange={function (e) { setThruVendor(e.target.value); setDueThru(null); }} className={inp} style={{ maxWidth: 240 }} title="Pick a vendor, or leave on All vendors">
+        <select value={thruVendor} onChange={function (e) { setThruVendor(e.target.value); setDueThru(null); }} className={tableStyles.control + ' nt-light'} aria-label="Vendor for balance lookup">
           <option value="">— all vendors —</option>
           {(function () { var seen = {}; var list = []; bills.forEach(function (b0) { var v0 = String(b0.vendor_name || '').trim(); if (v0 && b0.record_status === 'active' && !seen[v0.toLowerCase()]) { seen[v0.toLowerCase()] = true; list.push(v0); } }); return list.sort(function (a, b) { return a.localeCompare(b); }).map(function (v1) { return <option key={v1} value={v1}>{v1}</option>; }); })()}
         </select>
         <span className="text-xs font-extrabold" style={{ color: '#0f172a' }}>through</span>
-        <input type="date" className={inp} value={thruDate} onChange={function (e) { setThruDate(e.target.value); }} />
+        <input type="date" aria-label="Due through date" className={tableStyles.control + ' nt-light'} value={thruDate} onChange={function (e) { setThruDate(e.target.value); }} />
         <button onClick={function () { if (!thruDate) { toast.error('Pick a date.'); return; } setBusy(true); api({ action: 'due_through', through: thruDate, vendor: thruVendor || undefined }).then(function (j) { if (j && j.ok) { setDueThru(j); } else { toast.error((j && j.error) || 'Failed.'); } }).finally(function () { setBusy(false); }); }}
-          disabled={busy} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff' }}>Answer</button>
+          disabled={busy} className={tableStyles.control}>Show balance</button>
         {dueThru && <button onClick={function () {
           var L2 = ['vendor,bill_number,due_date,open_balance,validation'];
           (dueThru.bills || []).forEach(function (b2) { L2.push(['"' + String(b2.vendor).replace(/"/g, '""') + '"', '"' + String(b2.bill_number || '').replace(/"/g, '""') + '"', b2.due_date, b2.open.toFixed(2), b2.validation].join(',')); });
@@ -938,9 +985,16 @@ export default function BillsTab(props) {
     </div>}
 
 
+    <div className={tableStyles.listBar}>
+      <span role="status">{data ? shown.length + (shown.length === 1 ? ' bill' : ' bills') + (searching ? ' found of ' + beforeSearch : '') : loadErr ? 'Bills unavailable' : 'Loading bills…'}</span>
+      {listView === 'grouped' && !searching && vendorGroups.length > 1 && <div className={tableStyles.actions}>
+        <button type="button" onClick={function () { var o = {}; vendorGroups.forEach(function (g) { o[g.key] = true; }); setOpenVendors(o); }} className={tableStyles.textButton}>Expand vendors</button>
+        <button type="button" onClick={function () { setOpenVendors({}); }} className={tableStyles.textButton}>Collapse vendors</button>
+      </div>}
+    </div>
     <BillsTableViewport>
       <table className={tableStyles.table + ' w-full text-xs text-left'}>
-        <thead><tr style={{ borderBottom: '1px solid #cbd5e1', color: '#475569' }}>
+        <thead><tr>
           {th('Vendor', 'vendor')}{th('Bill #', 'bill_number')}
           {th('Bill date', 'bill_date')}{th('Due', 'due')}
           {th('Amount', 'amount', true)}<th className="py-2 pr-2 font-semibold text-right">Paid</th>
@@ -958,7 +1012,7 @@ export default function BillsTab(props) {
                 <td className="py-1.5 pr-2">{b.due_date || '—'}{late ? ' ⚠' : ''}</td>
                 <td className="py-1.5 pr-2 text-right">${fmt(b.total_amount)}</td>
                 <td className="py-1.5 pr-2 text-right">${fmt(b.paid)}</td>
-                <td className="py-1.5 pr-2 text-right font-extrabold">${fmt(b.open)}</td>
+                <td className={tableStyles.openAmount}>${fmt(b.open)}</td>
                 <td className="py-1.5 pr-2">{b.category ? (catLabelOf[b.category] || b.category) : '—'}{/* v55.83-ZP (Max 26 Nov: "if we find a charge for 45250 that is a bill for partner fee. should be placed in the correct column") — said, never set by itself */}
 {pfLike[b.id] ? <div className="mt-0.5 text-[10px] font-bold rounded px-1 py-0.5" style={{ background: '#fff7ed', color: '#9a3412', border: '1px solid #fdba74' }}>
   {'⚠ Looks like the monthly partner fee: same vendor and amount as bill #' + (pfLike[b.id].bill_number || '?') + ', which is a partner fee. This one has no category, so it is not in the partner-fee column.'}
@@ -1255,5 +1309,5 @@ export default function BillsTab(props) {
         </tbody>
       </table>
     </BillsTableViewport>
-  </div>;
+  </section>;
 }

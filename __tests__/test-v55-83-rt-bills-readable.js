@@ -16,7 +16,7 @@ var pass = 0, fail = 0;
 function ok(name, cond, extra) { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ FAIL: ' + name + '  ' + JSON.stringify(extra || '')); } }
 console.log('RT — Bills readable in the dark skin; exact rate check');
 var B = R('src/components/BillsTab.jsx');
-ok('1a: the Bills page is a white .nt-paper panel (no bg-white card the dark skin repaints)', B.indexOf('<div className="nt-paper rounded-xl border border-slate-200 p-3" style={{ background: \'#ffffff\', color: \'#0f172a\' }}>') > 0 && !/className="bg-white rounded/.test(B));
+ok('1a: the Bills page uses the white .nt-paper panel in the dark skin', B.includes("<section className={'nt-paper ' + tableStyles.screen} aria-label=\"Bills\">") && !/className="bg-white rounded/.test(B));
 ok('1b: every bill row paints its own background — white (not overdue) or orange (overdue) — with dark text', B.indexOf("{ background: '#ffedd5', color: '#431407', borderBottom: '1px solid #e2e8f0' } : { background: '#ffffff', color: '#0f172a', borderBottom: '1px solid #e2e8f0' }") > 0);
 ok('1c: the new panels are white panels too (lines on a light row, price rules, reports)', R('src/components/PriceRulesPanel.jsx').indexOf('nt-paper') > 0 && R('src/components/BillReportsPanel.jsx').indexOf('nt-paper') > 0 && B.indexOf("background: '#f8fafc', color: '#334155'") > 0);
 var CSS = R('src/app/globals.css');

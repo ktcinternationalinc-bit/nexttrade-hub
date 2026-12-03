@@ -560,10 +560,15 @@ export async function POST(req) {
       // route bypasses RLS, so a direct call could cross-match a 6338 deposit to a 6353 invoice. Refuse
       // when the deposit and the invoice declare different Wave businesses. Re-read both from the DB so
       // we don't trust client-supplied silo tags.
-      var tSiloRes = await db.from('bank_transactions').select('wave_business_id').eq('id', t.id);
-      var iSiloRes = await db.from('accounting_invoices').select('wave_business_id').eq('id', inv.id);
-      var tSilo = (tSiloRes && tSiloRes.data && tSiloRes.data.length) ? tSiloRes.data[0].wave_business_id : null;
-      var iSilo = (iSiloRes && iSiloRes.data && iSiloRes.data.length) ? iSiloRes.data[0].wave_business_id : null;
+      var tSiloRes = await db.from('bank_transactions').select('wave_business_id, iso_currency, review_status').eq('id', t.id);
+      var iSiloRes = await db.from('accounting_invoices').select('wave_business_id, invoice_number, currency, balance_due, payment_status').eq('id', inv.id);
+      if (tSiloRes.error || iSiloRes.error) {
+        return NextResponse.json({ ok: false, error: 'Could not verify the deposit and invoice businesses. Try again.', api_build_marker: API_BUILD_MARKER }, { status: 503 });
+      }
+      var depositBefore = ((tSiloRes && tSiloRes.data) || [])[0] || {};
+      var invoiceBefore = ((iSiloRes && iSiloRes.data) || [])[0] || {};
+      var tSilo = depositBefore.wave_business_id || null;
+      var iSilo = invoiceBefore.wave_business_id || null;
       if (tSilo && iSilo && tSilo !== iSilo) {
         return NextResponse.json({ ok: false, error: 'Cross-silo match blocked: this deposit belongs to a different Wave business than the invoice. Match within the same silo.', txn_silo: tSilo, invoice_silo: iSilo, api_build_marker: API_BUILD_MARKER }, { status: 409 });
       }
@@ -650,7 +655,15 @@ export async function POST(req) {
       var recomputed = null; var recomputeFailed = false;
       try { recomputed = await recompute(db, inv.id); } catch (eRc) { recomputeFailed = true; }
 
-      await audit(db, by, 'deposit_matched_to_invoice', 'bank_transaction', (body.txn && body.txn.id) || null, { invoice_id: (body.invoice && body.invoice.id) || null, applied: c.applied_to_invoice, deposit_remaining: depositRemaining }); // v55.83-QI
+      await audit(db, by, 'deposit_matched_to_invoice', 'bank_transaction', t.id, {
+        invoice_id: inv.id, invoice_number: invoiceBefore.invoice_number || null,
+        applied: c.applied_to_invoice, deposit_remaining: depositRemaining, deposit_currency: depositBefore.iso_currency || invoiceBefore.currency || null,
+        invoice_currency: invoiceBefore.currency || null, payment_record: pairVoid ? 'restored' : 'created',
+        invoice_balance_before: invoiceBefore.balance_due, invoice_balance_after: recomputed && recomputed.balance_due,
+        payment_status_before: invoiceBefore.payment_status, payment_status_after: recomputed && recomputed.payment_status,
+        review_status_before: depositBefore.review_status, review_status_after: txnRes && !txnRes.error ? nextStatus : null,
+        balance_refresh_failed: recomputeFailed,
+      });
       return NextResponse.json({ ok: true, match_id: matchId, applied: c.applied_to_invoice, overpayment: c.overpayment, type: c.type, invoice: recomputed, recompute_failed: recomputeFailed, deposit_remaining: depositRemaining, fully_allocated: fullyAllocated, review_status: nextStatus, api_build_marker: API_BUILD_MARKER });
     }
 

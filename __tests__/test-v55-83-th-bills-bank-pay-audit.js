@@ -52,9 +52,9 @@ var d1 = A.describeAudit({ action: 'bill_payment_recorded', subject: 'NexPac Cor
 check('payment → "Recorded a payment of $2,831.00 on NexPac Corporation bill 14481"', d1.sentence === 'Recorded a payment of $2,831.00 on NexPac Corporation bill 14481', d1);
 check('…with the date and the bank line as short facts', d1.facts.indexOf('Paid on Jun 2, 2026') >= 0 && d1.facts.indexOf('Bank line: Jun 3, 2026 · $20,000.00 · WIRE OUT') >= 0, d1.facts);
 var d2 = A.describeAudit({ action: 'bill_payment_voided', subject: 'NexPac Corporation bill 14352', details: { amount: 14256.84, paid_date: '2026-06-03', reason: 'linked to the wrong bank line', open_after: 14256.84 } });
-check('undo → names the amount, the bill and the reason', /^Undid a payment of \$14,256\.84 on NexPac Corporation bill 14352$/.test(d2.sentence) && d2.facts.indexOf('Reason: linked to the wrong bank line') >= 0, d2);
+check('undo → names the amount, the bill and the reason', /^Undid \(voided\) a payment of \$14,256\.84 on NexPac Corporation bill 14352$/.test(d2.sentence) && d2.facts.indexOf('Reason: linked to the wrong bank line') >= 0, d2);
 var d3 = A.describeAudit({ action: 'pl_customer_basis_set', subject: 'customer X', details: { from: 'EXW', to: 'CNF' } });
-check('an unknown action still reads as words, with from → to', d3.sentence === 'Pl customer basis set — customer X' && d3.facts[0] === 'EXW → CNF', d3);
+check('the shipping basis action names the customer and the change', d3.sentence === 'Set the shipping basis of customer customer X' && d3.facts[0] === 'EXW → CNF', d3);
 var d4 = A.describeAudit({ action: 'pl_invoice_terms_set', details: { from: { basis: 'EXW', embedded_transport: null }, to: { basis: 'CNF', embedded_transport: 500 } } });
 check('object changes list only what changed', d4.facts.length === 2 && d4.facts[0] === 'basis: EXW → CNF' && d4.facts[1] === 'embedded transport: empty → 500', d4.facts);
 check('time is shown in New York time, readable', A.niceWhen('2026-11-16T21:45:10Z') === 'Nov 16, 2026 · 4:45 PM', A.niceWhen('2026-11-16T21:45:10Z'));

@@ -2,7 +2,7 @@
 
 ## Scope
 
-ACA makes existing product-group/rate and exact supplier-bill mapping tools
+ACB makes existing product-group/rate and exact supplier-bill mapping tools
 available inside Profitability & Cash Flow. Original invoice evidence with a
 strict 1001/1002 release header now supplies Canada/Texas origin when a supplier
 bill does not repeat that release. It does not create a bill allocation or
@@ -58,7 +58,7 @@ application guard was weakened. Production deployment/live checks follow.
 ## Integration Gate
 
 Integrated live ABT product corrections and ABW Bills/reminder changes without
-reverting either release. ACA is reserved for this bounded workbench update;
+reverting either release. ACB is reserved for this bounded workbench update;
 RTM banking used ABX while this candidate was being tested and is preserved.
 The concurrent ABY transaction-override release is also preserved. Its expense
 selection engine regression passes on the integrated tree (22 checks).
@@ -69,6 +69,11 @@ an explicit saved choice to appear as Use default. The control now falls back
 to the server-supplied selection metadata while remaining disabled. All 33
 component-state checks pass, including saved include, exclude and inherited
 choices without preference documents. No financial or permission guard changed.
+The full combined browser suite passed after this fix (exit 0), artifacts
+`Temp/profitability-cash-ui-vqL3w7`, including RTM drilldowns at all three widths.
+The concurrent ACA Bills release is preserved; report engine and cost-workbench
+files remain unchanged from that passing run. Accounting navigation is rechecked
+after integration. No additional SQL is installed by this release.
 On the merged tree, product costing 38/38, navigation 13/13 and the existing
 line-cost correction regression pass. Product correction saves now mark the
 retained report stale and require explicit Refresh; a stale repeat save is

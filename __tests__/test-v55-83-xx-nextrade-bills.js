@@ -173,7 +173,7 @@ var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 var funds = require(path.join(root, 'src/app/api/accounting/party-funds/route.js'));
 async function callRaw(r, user, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
 async function call(r, user, body) {
-  if (body && body.action === 'signoff' && r === route) { var gq = await callRaw(r, user, { action: 'get', id: body.id }); if (gq && gq.ok) { for (var qi = 0; qi < gq.lines.length; qi++) { await callRaw(r, user, { action: 'review_bill', id: body.id, bill_id: gq.lines[qi].bill_id }); } } }
+  if (body && body.action === 'signoff' && r === route) { await require('./helpers/wire-signature-fixture').reviewForSignature(db, callRaw.bind(null, r), user, body.id); }
   return callRaw(r, user, body);
 }
 function ids(list) { return (list || []).map(function (b) { return b.id; }).sort(); }

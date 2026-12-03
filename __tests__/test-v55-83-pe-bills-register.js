@@ -51,7 +51,7 @@ ok('2b: disputed bills leave payable totals everywhere (totals, cashflow, foreca
 ok('2c: resolving requires a written resolution, reopens payability, closes the ticket, and logs the trail',
   /resNote\.length < 10/.test(br) && /kind: 'dispute_resolved'/.test(br) && /status: 'Resolved'/.test(br));
 ok('2d: UI: Dispute button with reason+follow-up, DISPUTED chip, disputed filter, Resolve flow',
-  /Dispute \+ ticket/.test(bt) && /DISPUTED: \['#ede9fe', '#5b21b6'\]/.test(bt) && /'disputed', 'void', 'all'/.test(bt));
+  /Dispute \+ ticket/.test(bt) && /DISPUTED: \['#ede9fe', '#5b21b6'\]/.test(bt) && /\['disputed', 'Disputed'\]/.test(bt));
 
 // ── 3. "What do we owe through <date>" — instant, complete, no double-counting
 ok('3a: due_through returns total, per-vendor breakdown, per-bill rows with validation status, and the disputed list separately',

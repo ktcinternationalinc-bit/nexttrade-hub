@@ -33,7 +33,7 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
-    version: 'v55.83-ACA',
+    version: 'v55.83-ACB',
     date: '2026-12-03',
     label: 'Nextrade product costs directly from the report',
     items: [
@@ -42,6 +42,17 @@ export const BUILD_HISTORY = [
       'Cost changes mark an already loaded report as needing refresh. The report still waits for your Refresh report button.',
       'Inbound trucking allocations is separate from product cost setup. It shows whether saved trucking allocations are active in the report or whether existing estimates are still being used.',
       'Missing mappings remain visible. This release does not invent rates, alter invoices or bills, or change payments and tax books.',
+    ],
+  },
+  {
+    version: 'v55.83-ACA',
+    date: '2026-12-03',
+    label: 'Bills, Warehouse Check, and payment history',
+    items: [
+      'Bills has clearer balances, search, and filters. Choose how to group the list, and find reports, rules, and mailbox actions under Bill tools.',
+      'Before the second wire signature, the signer confirms current Warehouse Check results for goods or reviews the service-bill details.',
+      'The audit trail shows who checked each bill and how a deposit changed the invoice balance.',
+      'Future payroll bills auto-validate only for approved Intuit Payroll names or Warehouse staff linked to NexTrade payroll.',
     ],
   },
   {
