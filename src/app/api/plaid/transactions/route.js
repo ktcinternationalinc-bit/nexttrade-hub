@@ -44,6 +44,7 @@ export async function POST(req) {
     var base = PLAID_BASE[env] || PLAID_BASE.sandbox;
 
     var connRes = await supabase.from('bank_connections').select('*').eq('id', connection_id).single();
+    if (connRes.data?.status === 'archived') return plaidJson({ error: 'This bank link was deleted.' }, { status: 409 });
     // v55.83-QS — a MANUAL (CSV-only) account has nothing to pull from Plaid.
     if (connRes && connRes.data && (connRes.data.status === 'manual' || /^manual-/.test(String(connRes.data.plaid_item_id || '')))) {
       return plaidJson({ ok: true, manual: true, inserted: 0, synced: 0, note: 'Manual (CSV) account — add its transactions with 📄 Import statement CSV.' });
@@ -147,10 +148,19 @@ export async function POST(req) {
     // per-account assignment, so each transaction is stamped by its OWN account (6338 vs 6353), not
     // the whole connection. Also UPSERT plaid_accounts (names/masks) WITHOUT clobbering the assignment.
     var acctSiloMap = {};
-    try {
-      var paRes = await supabase.from('plaid_accounts').select('plaid_account_id, wave_business_id').eq('connection_id', conn.id);
-      ((paRes && paRes.data) || []).forEach(function (a) { if (a && a.plaid_account_id && a.wave_business_id) { acctSiloMap[a.plaid_account_id] = a.wave_business_id; } });
-    } catch (eMap) {}
+    var paRes = await supabase.from('plaid_accounts').select('plaid_account_id, wave_business_id, excluded_wave_business_id').eq('connection_id', conn.id);
+    if (paRes.error?.code === '42703') {
+      paRes = await supabase.from('plaid_accounts').select('plaid_account_id, wave_business_id').eq('connection_id', conn.id);
+    }
+    if (paRes.error) return plaidJson({ error: 'Could not check company assignments for this bank link.' }, { status: 503 });
+    var excludedAccounts = new Set();
+    (paRes.data || []).forEach(function (a) {
+      if (a.wave_business_id) acctSiloMap[a.plaid_account_id] = a.wave_business_id;
+      if (a.excluded_wave_business_id && a.excluded_wave_business_id === (a.wave_business_id || conn.wave_business_id)) {
+        excludedAccounts.add(a.plaid_account_id);
+      }
+    });
+    rawTxns = rawTxns.filter(function (t) { return !excludedAccounts.has(t.account_id); });
     if (acctsFromPlaid && acctsFromPlaid.length) {
       var paRows = acctsFromPlaid.map(function (a) {
         return { connection_id: conn.id, plaid_account_id: a.account_id, name: a.name || null, official_name: a.official_name || null, mask: a.mask || null, type: a.type || null, subtype: a.subtype || null };
@@ -232,8 +242,8 @@ export async function POST(req) {
     var superseded = supersededPendingIds(rawTxns);
     var pendingSettled = null;
     try {
-      var acctSet = {}; ownAccts.forEach(function (a) { acctSet[a] = true; }); rawTxns.forEach(function (t) { if (t && t.account_id) { acctSet[t.account_id] = true; } });
-      var reported = {}; (acctsFromPlaid || []).forEach(function (a1) { if (a1 && a1.account_id) { reported[a1.account_id] = true; } }); // only accounts the bank reported THIS sync
+      var acctSet = {}; ownAccts.forEach(function (a) { if (!excludedAccounts.has(a)) acctSet[a] = true; }); rawTxns.forEach(function (t) { if (t && t.account_id) { acctSet[t.account_id] = true; } });
+      var reported = {}; (acctsFromPlaid || []).forEach(function (a1) { if (a1 && a1.account_id && !excludedAccounts.has(a1.account_id)) { reported[a1.account_id] = true; } }); // only active accounts the bank reported this sync
       pendingSettled = await settlePendingLines(supabase, { rawTxns: rawTxns, accountIds: Object.keys(acctSet), windowStart: effStart, windowEnd: effEnd, reportedAccounts: reported, budgetMs: 6000 });
     } catch (ePS) { pendingSettled = null; }
 
@@ -284,7 +294,7 @@ export async function POST(req) {
       pending_settled: pendingSettled, // v55.83-TU
       settlement_warning: settlementIssue,
       rules_filled: rulesRun && !rulesRun.error ? (rulesRun.applied || 0) : null, // v55.83-UG
-      accounts: projectPlaidAccountMetadata(acctsFromPlaid),
+      accounts: projectPlaidAccountMetadata(acctsFromPlaid.filter(a => !excludedAccounts.has(a.account_id))),
       total: totalAvail,
       pages: pageGuard,
       window: { start: effStart, end: effEnd, incremental: !start_date },

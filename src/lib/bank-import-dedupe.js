@@ -12,7 +12,7 @@ export function dedupeImportedRows(rows, seen, aliases, existingIds) {
     return key(row) + '|' + row.wave_business_id + '|' + (row.iso_currency || 'USD') + '|' + text;
   }
   function key(row) {
-    return ((aliases || {})[row.account_id] || row.account_id) + '|' + (row.posted_date || row.date) + '|' +
+    return (row.wave_business_id || '') + '|' + ((aliases || {})[row.account_id] || row.account_id) + '|' + (row.posted_date || row.date) + '|' +
       (Math.round((Number(row.amount_abs) || 0) * 100) / 100).toFixed(2) + '|' + row.direction;
   }
   (seen || []).filter(countsAsImported).forEach(function (row) { var k = key(row); counts[k] = (counts[k] || 0) + 1; });

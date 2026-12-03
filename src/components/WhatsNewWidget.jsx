@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABI',
+    date: '2026-12-03',
+    title: 'Remove a bank account from one company',
+    items: [
+      { text: 'In Bank, choose Remove from the company shown next to an account. The same account can stay connected in another company.' },
+      { text: 'The confirmation warns you about categorized or matched activity. Removing the account stops future imports for that company and keeps its accounting history.' },
+    ],
+  },
+  {
     version: 'v55.83-ABG',
     date: '2026-12-02',
     title: 'A new menu to try (super admin only)',

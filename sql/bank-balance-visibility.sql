@@ -177,6 +177,10 @@ begin
     grant select (id, connection_id, business_id, plaid_account_id, name, official_name,
       mask, type, subtype, iso_currency, is_read_only, updated_at,
       wave_business_id, assigned_by, assigned_at, assignment_source) on public.plaid_accounts to authenticated;
+    if exists (select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'plaid_accounts' and column_name = 'excluded_wave_business_id') then
+      grant select (excluded_wave_business_id) on public.plaid_accounts to authenticated;
+    end if;
   end if;
 end;
 $$;

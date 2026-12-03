@@ -33,14 +33,14 @@ ok('4: assign_connection_silo action stamps connection + restamps its transactio
   /from\('bank_connections'\)\.update\(\{ wave_business_id: cBiz \}\)\.eq\('id', cid\)/.test(route) &&
   /from\('bank_transactions'\)\.update\(\{ wave_business_id: cBiz, updated_by: by \}\)\.eq\('connection_id', cid\)/.test(route));
 ok('5: archive_connection action hides a duplicate connection (status=archived), data kept',
-  /action === 'archive_connection'/.test(route) && /update\(\{ status: 'archived' \}\)\.eq\('id', acid\)/.test(route));
+  /action === 'archive_connection'/.test(route) && /update\(\{ status: 'archived' \}\)\.eq\('id', id\)/.test(route));
 
 // 6. BankTab wiring
 ok('6: assignConnection routes through the service action (not the old browser write with assigned_at)',
   /action: 'assign_connection_silo'/.test(bank) &&
   !/bank_connections'\)\.update\(\{ wave_business_id: bizId, assigned_by/.test(bank));
-ok('7: archiveConnection wired + duplicate-archive control present + archived filtered from the active list',
-  /action: 'archive_connection'/.test(bank) && /Archive duplicate/.test(bank) && /filter\(c => c\.status !== 'archived'\)/.test(bank));
+ok('7: Delete bank link is wired for duplicates and archived links are filtered from the active list',
+  /action: 'archive_connection'/.test(bank) && /Duplicate bank links/.test(bank) && /Delete bank link/.test(bank) && /filter\(c => c\.status !== 'archived'\)/.test(bank));
 
 console.log('');
 if (failures.length === 0) { console.log('✅ All v55.83-JX bank-connect-silo tests passed'); process.exit(0); }

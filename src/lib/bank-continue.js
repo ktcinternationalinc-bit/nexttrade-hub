@@ -10,8 +10,14 @@ import { accountTwins } from './account-twins-server';
 export async function hubNewestForConnection(db, conn) {
   var out = { date: null, others: [] };
   try {
-    var pa = await db.from('plaid_accounts').select('plaid_account_id').eq('connection_id', conn.id);
-    var own = ((pa && pa.data) || []).map(function (a) { return a.plaid_account_id; }).filter(Boolean);
+    var pa = await db.from('plaid_accounts').select('plaid_account_id, wave_business_id, excluded_wave_business_id').eq('connection_id', conn.id);
+    if (pa.error?.code === '42703') {
+      pa = await db.from('plaid_accounts').select('plaid_account_id, wave_business_id').eq('connection_id', conn.id);
+    }
+    var active = (pa.data || []).filter(function (a) {
+      return !a.excluded_wave_business_id || a.excluded_wave_business_id !== (a.wave_business_id || conn.wave_business_id);
+    });
+    var own = active.map(function (a) { return a.plaid_account_id; }).filter(Boolean);
     if (!own.length) { return out; }
     var tw = await accountTwins(db, own);
     var all = {}; own.forEach(function (a) { (tw[a] || []).forEach(function (t) { if (own.indexOf(t) < 0) { all[t] = true; } }); });
@@ -31,13 +37,17 @@ export async function hubNewestForConnection(db, conn) {
     // ITS OWN newest line on the Hub; the link starts from the OLDEST of those, and if ANY account of the link has nothing on the
     // Hub yet, there is no continue date at all (the normal first window), so a new or older account is never skipped.
     var liveSet = {}; out.others.forEach(function (x) { liveSet[x] = true; });
+    var companyByAccount = new Map(active.map(function (a) { return [a.plaid_account_id, a.wave_business_id || conn.wave_business_id]; }));
     out.by_account = {};
     var oldest = null; var anyMissing = false;
     for (var i = 0; i < own.length; i++) {
       var twins = (tw[own[i]] || []).filter(function (t) { return t !== own[i] && liveSet[t]; });
       var dA = null;
       if (twins.length) {
-        var nq = await db.from('bank_transactions').select('date').in('account_id', twins).order('date', { ascending: false }).limit(1);
+        var newest = db.from('bank_transactions').select('date').in('account_id', twins);
+        var company = companyByAccount.get(own[i]);
+        if (company) newest = newest.eq('wave_business_id', company);
+        var nq = await newest.order('date', { ascending: false }).limit(1);
         dA = nq && nq.data && nq.data[0] && nq.data[0].date ? String(nq.data[0].date).substring(0, 10) : null;
       }
       out.by_account[own[i]] = dA;

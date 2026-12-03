@@ -53,11 +53,16 @@ export async function POST(req) {
     if (!gate.ok) { return NextResponse.json({ ok: false, error: 'Statement import needs the "Bank: Manage Connections" permission — grant it in Settings → 🏦 Banking & Accounting Access.' }, { status: gate.status || 403 }); }
 
     if (action === 'targets') {
-      var accs = await d.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, connection_id');
+      var accs = await d.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, connection_id, excluded_wave_business_id');
+      if (accs.error?.code === '42703') accs = await d.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, connection_id');
       if (accs.error) { return NextResponse.json({ ok: false, error: accs.error.message }, { status: 400 }); }
       var conns = await d.from('bank_connections').select('id, institution_name, status, wave_business_id');
+      if (conns.error) return NextResponse.json({ ok: false, error: conns.error.message }, { status: 400 });
       var cMap = {}; ((conns.data) || []).forEach(function (c) { cMap[c.id] = c; });
-      var out = (accs.data || []).map(function (a) {
+      var out = (accs.data || []).filter(function (a) {
+        var c = cMap[a.connection_id];
+        return c && c.status !== 'archived' && (!a.excluded_wave_business_id || a.excluded_wave_business_id !== (a.wave_business_id || c.wave_business_id));
+      }).map(function (a) {
         var c = cMap[a.connection_id] || {};
         return { plaid_account_id: a.plaid_account_id, name: a.name || 'account', mask: a.mask || '',
           institution: c.institution_name || '(bank)', connection_status: c.status || '',
@@ -82,14 +87,23 @@ export async function POST(req) {
       var isCardM = body.account_type === 'credit'; // v55.83-TW — a credit card account (its statement rows say in/out themselves)
       if (maskM.length !== 4) { return NextResponse.json({ ok: false, error: 'Type the LAST 4 digits of the account — that is how a later Plaid connection is recognized as the same account (no duplicates).' }, { status: 400 }); }
       // same bank + same last-4 already exists → reuse it, never a second copy
-      var exM = await d.from('plaid_accounts').select('plaid_account_id, name, mask, connection_id, wave_business_id').eq('mask', maskM);
+      var manualAccountFields = 'plaid_account_id, name, mask, connection_id, wave_business_id';
+      var exM = await d.from('plaid_accounts').select(manualAccountFields + ',excluded_wave_business_id').eq('mask', maskM);
+      if (exM.error?.code === '42703') exM = await d.from('plaid_accounts').select(manualAccountFields).eq('mask', maskM);
       var instTokM = (instM.toLowerCase().match(/[a-z0-9]+/) || [''])[0];
       if (!exM.error && exM.data && exM.data.length) {
-        var exConns = await d.from('bank_connections').select('id, institution_name').in('id', exM.data.map(function (r) { return r.connection_id; }));
+        var exConns = await d.from('bank_connections').select('id, institution_name, status, wave_business_id').in('id', exM.data.map(function (r) { return r.connection_id; }));
         var exHit = null;
         ((exConns && exConns.data) || []).forEach(function (c0) {
+          if (c0.status === 'archived') return;
           var t0 = (String(c0.institution_name || '').toLowerCase().match(/[a-z0-9]+/) || [''])[0];
-          if (t0 && t0 === instTokM) { exM.data.forEach(function (a0) { if (a0.connection_id === c0.id && !exHit) { exHit = a0; } }); }
+          if (t0 && t0 === instTokM) {
+            exM.data.forEach(function (a0) {
+              var company = a0.wave_business_id || c0.wave_business_id;
+              if (a0.connection_id === c0.id && a0.excluded_wave_business_id !== company &&
+                  (!exHit || company === compM.id)) exHit = { ...a0, wave_business_id: company };
+            });
+          }
         });
         if (exHit && exHit.wave_business_id && exHit.wave_business_id !== compM.id) { var otherC = companyById(exHit.wave_business_id); return NextResponse.json({ ok: false, error: 'That bank + last 4 is already in the Hub under ' + (otherC ? otherC.label : 'another company') + ' — one account belongs to one company. Nothing was added.' }, { status: 409 }); } // v55.83-TW
         if (exHit) { return NextResponse.json({ ok: true, existing: true, account: { plaid_account_id: exHit.plaid_account_id, name: exHit.name, mask: exHit.mask }, note: 'That account is already in the hub — importing into it.' }); }
@@ -112,17 +126,21 @@ export async function POST(req) {
     if (action === 'import_rows') {
       var target = String(body.target_plaid_account_id || '');
       if (!target) { return NextResponse.json({ ok: false, error: 'Pick the account these statement rows belong to.' }, { status: 400 }); }
-      var acc = await d.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, connection_id').eq('plaid_account_id', target).maybeSingle();
+      var acc = await d.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, connection_id, excluded_wave_business_id').eq('plaid_account_id', target).maybeSingle();
+      if (acc.error?.code === '42703') acc = await d.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, connection_id').eq('plaid_account_id', target).maybeSingle();
       if (acc.error || !acc.data) { return NextResponse.json({ ok: false, error: 'Target account not found.' }, { status: 404 }); }
       var fromPdf = body.source_format === 'pdf';
       var statementMask = fromPdf ? String(body.statement_account_last4 || '') : '';
       if (statementMask && (!/^\d{4}$/.test(statementMask) || acc.data.mask !== statementMask)) {
         return NextResponse.json({ ok: false, error: 'The selected account does not match the last four digits on the PDF statement.' }, { status: 409 });
       }
-      var connQ = await d.from('bank_connections').select('id, institution_name, wave_business_id, business_id').eq('id', acc.data.connection_id).maybeSingle();
+      var connQ = await d.from('bank_connections').select('id, institution_name, wave_business_id, business_id, status').eq('id', acc.data.connection_id).maybeSingle();
+      if (connQ.error) return NextResponse.json({ ok: false, error: connQ.error.message }, { status: 400 });
       var conn = (connQ && connQ.data) || {};
+      if (conn.status === 'archived') return NextResponse.json({ ok: false, error: 'This bank link was deleted. Choose an active account.' }, { status: 409 });
       var silo = acc.data.wave_business_id || conn.wave_business_id || null;
       if (!silo) { return NextResponse.json({ ok: false, error: 'That account is not assigned to an accounting silo yet — assign it in the Bank tab first (imports must land in a silo).' }, { status: 409 }); }
+      if (acc.data.excluded_wave_business_id === silo) return NextResponse.json({ ok: false, error: 'This account was removed from that company. Choose an active account.' }, { status: 409 });
 
       var rowsIn = Array.isArray(body.rows) ? body.rows : [];
       if (!rowsIn.length) { return NextResponse.json({ ok: false, error: 'No rows to import.' }, { status: 400 }); }
@@ -171,7 +189,7 @@ export async function POST(req) {
       for (var pgE = 0; pgE < 40; pgE++) {
         var exP = await d.from('bank_transactions')
           .select('id, date, posted_date, amount_abs, direction, name, plaid_transaction_id, review_status, bank_source')
-          .in('account_id', twinsI[target] || [target]).gte('date', minD).lte('date', maxD)
+          .in('account_id', twinsI[target] || [target]).eq('wave_business_id', silo).gte('date', minD).lte('date', maxD)
           .order('id', { ascending: true }).range(pgE * 1000, pgE * 1000 + 999);
         if (exP.error) { return NextResponse.json({ ok: false, error: exP.error.message }, { status: 400 }); }
         exRows = exRows.concat(exP.data || []);

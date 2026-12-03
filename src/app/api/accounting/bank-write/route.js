@@ -115,6 +115,49 @@ async function protectedBankTxnIds(db, rowsOrIds) {
   return protectedIds;
 }
 
+async function bankLinkHasAccountingActivity(db, connectionId, accountIds, companyId) {
+  const pageSize = 200;
+  const ids = accountIds.map(accountId => '"' + accountId.replace(/["\\]/g, '\\$&') + '"').join(',');
+  let afterId;
+  while (true) {
+    // Older deployments can lack optional markers such as wave_transaction_id.
+    let query = db.from('bank_transactions')
+      .select('*')
+      .order('id').limit(pageSize);
+    if (companyId) {
+      query = query.eq('account_id', accountIds[0])
+        .or('connection_id.eq.' + connectionId + ',connection_id.is.null')
+        .or('wave_business_id.eq.' + companyId + ',wave_business_id.is.null');
+    } else if (ids) {
+      // Include legacy account rows without a connection ID. A different link's rows stay separate.
+      query = query.or('connection_id.eq.' + connectionId + ',and(connection_id.is.null,account_id.in.(' + ids + '))');
+    } else {
+      query = query.eq('connection_id', connectionId);
+    }
+    if (afterId) query = query.gt('id', afterId);
+    const { data: rows, error } = await query;
+    if (error) throw error;
+    if (!rows.length) return false;
+    if (rows.some(row => row.classification || row.wave_account_id || row.wave_transaction_id ||
+      row.category_verified || row.transfer_group_id || row.matched_at)) return true;
+    if (Object.keys(await protectedBankTxnIds(db, rows)).length) return true;
+    const transactionIds = rows.map(row => row.id);
+    const references = await Promise.all([
+      db.from('vendor_bill_payments').select('bank_transaction_id').in('bank_transaction_id', transactionIds)
+        .or('voided.is.null,voided.eq.false').limit(1),
+      db.from('wire_packages').select('bank_transaction_id').in('bank_transaction_id', transactionIds)
+        .eq('status', 'attached').limit(1)
+    ]);
+    if (references.some(result => result.data?.length)) return true;
+    for (const result of references) {
+      // These tables only exist in installations with vendor bills or wire packages.
+      if (result.error && !['42P01', 'PGRST205'].includes(result.error.code)) throw result.error;
+    }
+    if (rows.length < pageSize) return false;
+    afterId = rows[rows.length - 1].id;
+  }
+}
+
 export async function POST(req) {
   try {
     var access = await authorizeBankIdentity(req, createClient, process.env);
@@ -131,6 +174,7 @@ export async function POST(req) {
     // payments.match (same as match/unmatch/status), per Codex's launch-safe rule.
     var permKey = (action === 'match_invoice' || action === 'unmatch' || action === 'force_unmatch_wave' || action === 'save_splits' || action === 'create_unapplied' || action === 'update_match' || action === 'mark_review_duplicates') ? 'payments.match'
       : (action === 'set_status' ? 'payments.match' : 'bank.classify');
+    if (action === 'archive_connection' || action === 'unlink_account_company') permKey = 'bank.connections';
     var verifiedSuper = false;
     try { verifiedSuper = bankSuperAdminIds(process.env).includes(access.authUserId); } catch (_) { /* keep ordinary operational grants independent */ }
     var gate = verifiedSuper ? { ok: true } : await assertPermission(db, by, permKey, req);
@@ -846,16 +890,79 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, restamped: (ctRes && ctRes.data) ? ctRes.data.length : 0, connection_id: cid, wave_business_id: cBiz, api_build_marker: API_BUILD_MARKER });
     }
 
-    // ── archive_connection: hide a duplicate/relinked connection without deleting its data (service-role) ──
-    // v55.83-JX (Max: "only one group per silo") — lets the admin clean up duplicate Chase groups.
-    // Sets status='archived' so it drops out of the active list; transactions/matches are untouched.
+    if (action === 'unlink_account_company') {
+      const { connection_id: id, plaid_account_id: accountId, wave_business_id: companyId } = body;
+      if (!id || !accountId || !companyId) {
+        return NextResponse.json({ ok: false, error: 'Choose a bank account and company.' }, { status: 400 });
+      }
+      const [{ data: account, error: accountError }, { data: connection, error: connectionError }] = await Promise.all([
+        db.from('plaid_accounts').select('plaid_account_id, wave_business_id, excluded_wave_business_id, mask')
+          .eq('connection_id', id).eq('plaid_account_id', accountId).maybeSingle(),
+        db.from('bank_connections').select('id, institution_name, status, wave_business_id').eq('id', id).maybeSingle()
+      ]);
+      if (accountError || connectionError) throw accountError || connectionError;
+      if (!account || !connection || connection.status === 'archived' ||
+          (account.wave_business_id || connection.wave_business_id) !== companyId) {
+        return NextResponse.json({ ok: false, error: 'This account is no longer linked to the selected company.' }, { status: 409 });
+      }
+      if (account.excluded_wave_business_id === companyId) return NextResponse.json({ ok: true });
+
+      const hasActivity = await bankLinkHasAccountingActivity(db, connection.id, [account.plaid_account_id], companyId);
+      const confirmation = JSON.stringify([connection.id, accountId, companyId, hasActivity]);
+      if (body.confirmation !== confirmation) {
+        return NextResponse.json({
+          ok: false, confirmation, companies: [companyId], has_activity: hasActivity, activity_check_limited: payZD.canSeeLines !== true,
+          institution_name: connection.institution_name, mask: account.mask
+        }, { status: 409 });
+      }
+
+      let update = db.from('plaid_accounts').update({ excluded_wave_business_id: companyId })
+        .eq('connection_id', id).eq('plaid_account_id', accountId);
+      update = account.wave_business_id == null ? update.is('wave_business_id', null) : update.eq('wave_business_id', account.wave_business_id);
+      const { data: removed, error: removeError } = await update.select('plaid_account_id');
+      if (removeError) throw removeError;
+      if (!removed.length) return NextResponse.json({ ok: false, error: 'The account assignment changed. Refresh and try again.' }, { status: 409 });
+      await audit(db, by, 'bank_account_unlinked', 'plaid_account', accountId, {
+        connection_id: id, wave_business_id: companyId, had_accounting_activity: hasActivity
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    // Remove the live feed while preserving the transaction foreign keys.
     if (action === 'archive_connection') {
-      var acid = body.connection_id;
-      if (!acid) { return NextResponse.json({ ok: false, error: 'connection_id is required.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
-      var arRes = await db.from('bank_connections').update({ status: 'archived' }).eq('id', acid).select('id');
-      if (arRes && arRes.error) { return NextResponse.json({ ok: false, error: 'Could not archive the connection: ' + arRes.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
-      if (!(arRes && arRes.data && arRes.data.length)) { return NextResponse.json({ ok: false, error: 'Connection not found (0 rows).', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
-      return NextResponse.json({ ok: true, connection_id: acid, api_build_marker: API_BUILD_MARKER });
+      const id = body.connection_id;
+      if (!id) return NextResponse.json({ ok: false, error: 'connection_id is required.' }, { status: 400 });
+      const { data: connection, error: connectionError } = await db.from('bank_connections')
+        .select('id, institution_name, status, wave_business_id').eq('id', id).maybeSingle();
+      if (connectionError) throw connectionError;
+      if (!connection) return NextResponse.json({ ok: false, error: 'Bank link not found.' }, { status: 404 });
+      if (connection.status === 'archived') return NextResponse.json({ ok: true, connection_id: id });
+
+      const { data: accounts, error: accountError } = await db.from('plaid_accounts')
+        .select('plaid_account_id, wave_business_id').eq('connection_id', id).order('plaid_account_id');
+      if (accountError) throw accountError;
+      const accountScopes = accounts.map(a => [a.plaid_account_id, a.wave_business_id || connection.wave_business_id || null]);
+      const companies = [...new Set(accountScopes.length ? accountScopes.map(([, company]) => company) : [connection.wave_business_id || null])];
+      if (companies.length > 1) {
+        return NextResponse.json({ ok: false, error: 'This link serves multiple companies. Remove individual accounts from the company you want to clean up.' }, { status: 409 });
+      }
+      const hasActivity = await bankLinkHasAccountingActivity(db, connection.id, accountScopes.map(([accountId]) => accountId));
+      const confirmation = JSON.stringify([id, connection.status, connection.wave_business_id, accountScopes, hasActivity]);
+      if (body.confirmation !== confirmation) {
+        return NextResponse.json({
+          ok: false, confirmation, companies, has_activity: hasActivity, activity_check_limited: payZD.canSeeLines !== true,
+          institution_name: connection.institution_name
+        }, { status: 409 });
+      }
+
+      let update = db.from('bank_connections').update({ status: 'archived' }).eq('id', id);
+      update = connection.status == null ? update.is('status', null) : update.eq('status', connection.status);
+      update = connection.wave_business_id == null ? update.is('wave_business_id', null) : update.eq('wave_business_id', connection.wave_business_id);
+      const { data: removed, error: removeError } = await update.select('id');
+      if (removeError) throw removeError;
+      if (!removed.length) return NextResponse.json({ ok: false, error: 'The bank link changed. Review it again before deleting.' }, { status: 409 });
+      await audit(db, by, 'bank_link_deleted', 'bank_connection', id, { companies, had_accounting_activity: hasActivity });
+      return NextResponse.json({ ok: true, connection_id: id });
     }
 
     return NextResponse.json({ ok: false, error: 'Unknown action: ' + action, api_build_marker: API_BUILD_MARKER }, { status: 400 });
@@ -866,5 +973,5 @@ export async function POST(req) {
 }
 
 export async function GET() {
-  return NextResponse.json({ ok: true, api_build_marker: API_BUILD_MARKER, route: API_ROUTE });
+  return NextResponse.json({ ok: true, api_build_marker: API_BUILD_MARKER, route: API_ROUTE, account_company_unlink: true });
 }

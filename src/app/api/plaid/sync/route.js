@@ -92,6 +92,7 @@ async function runSync(request) {
   var k;
   for (k = 0; k < conns.length; k++) {
     var c = conns[k];
+    if (c.status === 'archived') continue;
     if (c.status === 'manual' || /^manual-/.test(String(c.plaid_item_id || ''))) { continue; } // v55.83-QS — CSV-only account, nothing to pull from Plaid
     if (!c.wave_business_id) { skippedUnassigned = skippedUnassigned + 1; continue; }
     if (!inScope[c.wave_business_id]) { skippedOutOfScope = skippedOutOfScope + 1; continue; }

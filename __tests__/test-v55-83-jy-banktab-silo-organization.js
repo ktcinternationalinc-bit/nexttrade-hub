@@ -19,7 +19,8 @@ var exch = rd('src/app/api/plaid/exchange/route.js');
 ok('1: connections are partitioned this-silo vs other-silo by each ACCOUNT\'s effective silo, excluding fully-superseded relinks (v55.83-KF/KK)',
   /var thisSilo = connections\.filter\(function \(c\) \{ return connHasActive\(c\) && !supersededConnIds\[c\.id\]; \}\)/.test(bank) &&
   /var otherSilo = connections\.filter\(function \(c\) \{ return connHasOther\(c\) && !supersededConnIds\[c\.id\]; \}\)/.test(bank) &&
-  /var effSilo = function \(a, c\) \{ return \(a && a\.wave_business_id\) \|\| \(c && c\.wave_business_id\) \|\| null; \}/.test(bank));
+  /var effSilo = accountCompany/.test(bank) &&
+  /const accountCompany = \(account, connection\) => account\?\.wave_business_id \|\| connection\?\.wave_business_id \|\| null/.test(bank));
 ok('2: the active silo is the PRIMARY section ("Bank accounts for <silo>")',
   /Bank accounts for \{bizLabel\(activeBiz\)\}/.test(bank));
 ok('3: other silos are collapsed behind a super-admin toggle (admin diagnostics), not shown as normal cards',
@@ -27,11 +28,11 @@ ok('3: other silos are collapsed behind a super-admin toggle (admin diagnostics)
   /Other silos \/ admin diagnostics/.test(bank) &&
   /showOtherSilos &&/.test(bank));
 ok('4: cross-silo cards carry a clear warning when expanded',
-  /These accounts belong to OTHER silos/.test(bank));
+  /These accounts belong to other companies/.test(bank));
 
 // Business-language buttons
-ok('5: buttons use business language (Sync new transactions / Re-pull history / Archive duplicate / Move account to silo & repair)',
-  /🔄 Sync new transactions/.test(bank) && /⏬ Re-pull history/.test(bank) && /Archive duplicate/.test(bank) && /Move account to silo & repair/.test(bank));
+ok('5: buttons use business language for sync, link removal, and account assignment',
+  /🔄 Sync new transactions/.test(bank) && /⏬ Re-pull history/.test(bank) && /Delete bank link/.test(bank) && /Move account to silo & repair/.test(bank));
 ok('6: the account move/repair asks for confirmation showing the silo + transaction count',
   /Move account ··' \+ \(a\.mask \|\| a\.plaid_account_id\) \+ ' to ' \+ bizLabel\(bizId\) \+ ' and re-tag its ' \+ cnt/.test(bank));
 

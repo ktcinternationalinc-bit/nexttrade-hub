@@ -14,11 +14,12 @@ function ok(label, cond, hint) {
 function rd(p) { return fs.readFileSync(path.join(__dirname, '..', p), 'utf8'); }
 var bank = rd('src/components/BankTab.jsx');
 
-ok('1: fully-superseded (duplicate relink) connections are collected for one-click archive (account-level — see KK)',
+ok('1: fully superseded connections are collected for cleanup',
   /var dupConns = connections\.filter\(function \(c\) \{ return supersededConnIds\[c\.id\]; \}\)/.test(bank));
-ok('2: a one-click banner archives all duplicate bank links (newest kept, txns/matches preserved)',
-  /duplicate bank link\{dupConns\.length === 1 \? '' : 's'\} detected/.test(bank) &&
-  /dupConns\.forEach\(function \(d\) \{ archiveConnection\(d\); \}\)/.test(bank));
+ok('2: each duplicate link is reviewed individually and shared links offer account-level removal',
+  /dupConns\.map\(c =>/.test(bank) &&
+  /!isSharedLink\(c\) && deleteLinkButton\(c\)/.test(bank) &&
+  /unlinkAccountButton\(a, c\)/.test(bank));
 ok('3: each account row shows its NEWEST transaction date (so "stuck at 6/11" reads as "no newer activity")',
   /var newestD = newestForKey\(acctKey\(a\)\);/.test(bank) &&
   /' · newest ' \+ newestD/.test(bank) && /: ' · none yet'/.test(bank));

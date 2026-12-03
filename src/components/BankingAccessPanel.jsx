@@ -49,7 +49,7 @@ export var BANKING_GROUPS = [
     { key: 'bank.view_private', label: 'See private accounts 🔒', desc: 'Bank accounts the super admin marked private (Bank → account → 🔒 Make private). Only the super admin can switch this on.', sensitive: true },
     { key: 'cash.manage', label: 'Cash on Hand: record 💵', desc: 'Record cash received for invoices, bills paid in cash and cash taken to the bank (Accounting → Cash on Hand). Seeing the box also needs “See private accounts”. Only the super admin can switch this on.', sensitive: true }, // v55.83-YF
     { key: 'bank.add_transactions', label: 'Add transactions by hand 🔒', desc: 'All Transactions → ➕ Add transaction, when the bank or a statement does not have it. Only the super admin can switch this on.', sensitive: true },
-    { key: 'bank.connections', label: 'Connect / reconnect banks', desc: 'Plaid connections, re-pull history, archive duplicates.' },
+    { key: 'bank.connections', label: 'Manage bank connections', desc: 'Connect banks, re-pull history, and remove accounts from a company.' },
   ] },
   { title: '3b · Invoices, customers & payments', note: 'Needs Wave Hub (or ClickBooks) in group 1.', items: [
     { key: 'invoice.view', label: 'See invoices', desc: 'Invoices and proformas, read only.', needsBooks: true },

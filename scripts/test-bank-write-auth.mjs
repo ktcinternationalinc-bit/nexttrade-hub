@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { authorizeBankIdentity, bankSuperAdminIds, readBankJson, BankVisibilityError, bankVisibilityErrorResponse } from '../src/lib/bank-visibility.js';
 import { assertPermission } from '../src/lib/server-permissions.js';
 import * as matching from '../src/lib/payment-matching.js';
+import { mapPlaidTransaction, supersededPendingIds } from '../src/lib/bank-ingest.js';
 
 var SUPER = '11111111-1111-4111-8111-111111111111';
 var STAFF = '22222222-2222-4222-8222-222222222222';
@@ -16,13 +17,16 @@ for (var key of Object.keys(ENV)) process.env[key] = ENV[key];
 // Next's server runtime and all live provider/database calls while preserving
 // the route's actual authorization, action selection and write branches.
 var source = readFileSync(new URL('../src/app/api/accounting/bank-write/route.js', import.meta.url), 'utf8')
-  .replace(/^import .*;\r?\n/gm, '')
+  .replace(/^import .*\r?\n/gm, '')
   .replace(/export async function /g, 'async function ');
 var build = new Function('NextResponse', 'createClient', 'assertPermission', 'authorizeBankIdentity', 'bankSuperAdminIds', 'readBankJson', 'BankVisibilityError', 'bankVisibilityErrorResponse',
-  'classifyApplication', 'roundMoney', 'isPaymentVoid', 'bankAllocationStatus', 'summarizeBankAllocation', source + '\nreturn {POST,GET};');
+  'classifyApplication', 'roundMoney', 'isPaymentVoid', 'bankAllocationStatus', 'summarizeBankAllocation', 'audit',
+  'payrollBillScope', 'requestNamesPayroll', 'payrollFilteredDb', 'refusePending', source + '\nreturn {POST,GET};');
 
 function fixture(options = {}) {
   var writes = [], checks = [], authCalls = [];
+  const connection = options.connection && { ...options.connection };
+  const accounts = (options.accounts || []).map(account => ({ ...account }));
   var db = {
     async rpc(name, args) {
       assert.equal(name, 'bank_visibility_profile_for_identity'); assert.equal(args.p_auth_user_id, options.super ? SUPER : STAFF);
@@ -33,14 +37,34 @@ function fixture(options = {}) {
       var filters = {}, patch = null;
       var query = {
         select() { return query; }, eq(key, value) { filters[key] = value; return query; }, limit() { return query; },
+        is(key, value) { filters[key] = value; return query; }, order() { return query; }, gt() { return query; },
+        in() { return query; }, or() { return query; }, maybeSingle() { return query; },
         update(value) { patch = value; return query; },
         then(resolve, reject) {
           var data;
           if (table === 'users') { assert.equal(filters.id, PROFILE); data = [{ id: PROFILE, role: 'viewer' }]; }
           else if (table === 'module_permissions') { assert.equal(filters.user_id, PROFILE); data = (options.permissions || []).map(function (p) { return { module_name: p, has_access: true }; }); }
+          else if (table === 'bank_connections') {
+            if (patch) {
+              writes.push({ table, filters, patch });
+              Object.assign(connection, patch);
+            }
+            data = patch ? [connection] : connection;
+          }
+          else if (table === 'plaid_accounts') {
+            const account = accounts.find(row => row.plaid_account_id === filters.plaid_account_id);
+            if (patch && account) {
+              writes.push({ table, filters, patch });
+              Object.assign(account, patch);
+            }
+            data = patch ? (account ? [account] : []) : filters.plaid_account_id ? account : accounts;
+          }
           else if (table === 'bank_transactions') {
             if (patch) { writes.push({ table, filters, patch }); data = [{ id: TXN, ...patch }]; }
+            else if (connection) data = options.transaction ? [options.transaction] : [];
             else data = [{ id: TXN, category_status: 'unreviewed', wave_transaction_id: null, wave_account_id: null }];
+          } else if (connection && ['payment_matches', 'accounting_invoice_payments', 'bank_transaction_splits', 'unapplied_deposits', 'customer_credits', 'vendor_bill_payments', 'wire_packages'].includes(table)) {
+            data = options[table] || [];
           } else throw new Error('Unexpected table ' + table);
           return Promise.resolve({ data, error: null }).then(resolve, reject);
         },
@@ -57,7 +81,8 @@ function fixture(options = {}) {
     assert.equal(key, ENV.SUPABASE_SERVICE_ROLE_KEY); return db;
   }
   var route = build({ json: function (body, init) { return Response.json(body, init); } }, createClient, assertPermission, authorizeBankIdentity, bankSuperAdminIds, readBankJson,
-    BankVisibilityError, bankVisibilityErrorResponse, matching.classifyApplication, matching.roundMoney, matching.isPaymentVoid, matching.bankAllocationStatus, matching.summarizeBankAllocation);
+    BankVisibilityError, bankVisibilityErrorResponse, matching.classifyApplication, matching.roundMoney, matching.isPaymentVoid, matching.bankAllocationStatus, matching.summarizeBankAllocation, async () => {},
+    async () => ({ canSeeLines: true }), () => false, db => db, async () => ({ ok: true }));
   return { route, writes, checks, authCalls };
 }
 function request(body, headers = {}) {
@@ -118,4 +143,139 @@ test('cross-site writes are rejected before verification or mutation', async fun
   var f = fixture({ permissions: ['bank.classify'] });
   assert.equal((await f.route.POST(request(classify(), { Origin: 'https://attacker.example' }))).status, 403);
   assert.deepEqual(f.authCalls, []); assert.deepEqual(f.writes, []);
+});
+
+const CONNECTION = { id: TXN, status: 'active', wave_business_id: 'company-a', institution_name: 'Test Bank' };
+const removal = { action: 'archive_connection', connection_id: CONNECTION.id };
+
+test('classification permission alone cannot inspect or delete bank links', async () => {
+  const f = fixture({ permissions: ['bank.classify'], connection: CONNECTION });
+  assert.equal((await f.route.POST(request(removal))).status, 403);
+  assert.equal(f.checks.includes('bank_connections'), false);
+});
+
+test('a whole bank link shared by multiple companies cannot be deleted', async () => {
+  const f = fixture({
+    permissions: ['bank.connections'], connection: CONNECTION,
+    accounts: [{ plaid_account_id: 'a' }, { plaid_account_id: 'b', wave_business_id: 'company-b' }]
+  });
+  const response = await f.route.POST(request(removal));
+  assert.equal(response.status, 409);
+  assert.match((await response.json()).error, /multiple companies/);
+  assert.deepEqual(f.writes, []);
+});
+
+test('removing account 6338 from RTM warns about its categorized activity and leaves KTC linked', async () => {
+  const f = fixture({
+    permissions: ['bank.connections'], connection: { ...CONNECTION, wave_business_id: 'rtm' },
+    accounts: [
+      { plaid_account_id: 'rtm-account', wave_business_id: 'rtm', mask: '6338' },
+      { plaid_account_id: 'ktc-account', wave_business_id: 'ktc', mask: '6338' }
+    ],
+    transaction: { id: TXN, classification: 'freight' }
+  });
+  const unlink = { action: 'unlink_account_company', connection_id: CONNECTION.id, plaid_account_id: 'rtm-account', wave_business_id: 'rtm' };
+  assert.equal((await f.route.POST(request({ ...unlink, plaid_account_id: 'ktc-account' }))).status, 409);
+  const response = await f.route.POST(request(unlink));
+  assert.equal(response.status, 409);
+  const preview = await response.json();
+  assert.equal(preview.has_activity, true);
+  assert.equal(preview.mask, '6338');
+  assert.deepEqual(preview.companies, ['rtm']);
+  assert.deepEqual(f.writes, []);
+  assert.equal((await f.route.POST(request({ ...unlink, confirmation: preview.confirmation }))).status, 200);
+  assert.deepEqual(f.writes, [{
+    table: 'plaid_accounts',
+    filters: { connection_id: CONNECTION.id, plaid_account_id: 'rtm-account', wave_business_id: 'rtm' },
+    patch: { excluded_wave_business_id: 'rtm' }
+  }]);
+});
+
+test('deleting a company-specific bank link warns about categorized activity and preserves transaction rows', async () => {
+  const f = fixture({
+    permissions: ['bank.connections'],
+    connection: CONNECTION,
+    accounts: [{ plaid_account_id: 'a' }],
+    transaction: { id: TXN, classification: 'freight' }
+  });
+  const response = await f.route.POST(request(removal));
+  assert.equal(response.status, 409);
+  const preview = await response.json();
+  assert.equal(preview.has_activity, true);
+  assert.deepEqual(preview.companies, ['company-a']);
+  assert.deepEqual(f.writes, []);
+  assert.equal((await f.route.POST(request({ ...removal, confirmation: preview.confirmation }))).status, 200);
+  assert.deepEqual(f.writes, [{
+    table: 'bank_connections',
+    filters: { id: CONNECTION.id, status: 'active', wave_business_id: 'company-a' },
+    patch: { status: 'archived' }
+  }]);
+});
+
+test('new payment matches invalidate a previous bank link deletion confirmation', async () => {
+  const payments = [];
+  const f = fixture({
+    permissions: ['bank.connections'], connection: CONNECTION,
+    transaction: { id: TXN }, payment_matches: payments
+  });
+  const preview = await (await f.route.POST(request(removal))).json();
+  assert.equal(preview.has_activity, false);
+  payments.push({ bank_transaction_id: TXN, voided: false });
+  const response = await f.route.POST(request({ ...removal, confirmation: preview.confirmation }));
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).has_activity, true);
+  assert.deepEqual(f.writes, []);
+});
+
+test('Plaid sync skips the RTM copy of 6338 and still imports the KTC copy', async () => {
+  const source = readFileSync(new URL('../src/app/api/plaid/transactions/route.js', import.meta.url), 'utf8')
+    .replace(/^import .*\r?\n/gm, '')
+    .replace(/^export /gm, '');
+  const saved = [];
+  let settledAccounts;
+  const connection = { ...CONNECTION, wave_business_id: 'rtm' };
+  const accounts = [
+    { plaid_account_id: 'rtm-account', wave_business_id: 'rtm', excluded_wave_business_id: 'rtm' },
+    { plaid_account_id: 'ktc-account', wave_business_id: 'ktc' }
+  ];
+  const db = {
+    from(table) {
+      const query = {
+        select: () => query, eq: () => query, like: () => query, in: () => query,
+        gte: () => query, lte: () => query, limit: () => query, update: () => query,
+        single: () => ({ data: connection }),
+        upsert(rows) {
+          if (table === 'bank_transactions') saved.push(...rows);
+          return { error: null };
+        },
+        then(resolve) {
+          return Promise.resolve({ data: table === 'plaid_accounts' ? accounts : [], error: null }).then(resolve);
+        }
+      };
+      return query;
+    }
+  };
+  const fetch = async () => Response.json({
+    total_transactions: 2,
+    accounts: accounts.map(a => ({ account_id: a.plaid_account_id, mask: '6338' })),
+    transactions: accounts.map(a => ({
+      transaction_id: 'txn-' + a.plaid_account_id, account_id: a.plaid_account_id, date: '2026-11-04', amount: 100
+    }))
+  });
+  const post = new Function(
+    'authorizePlaidOperation', 'plaidJson', 'plaidError', 'readBankJson', 'projectPlaidAccountMetadata',
+    'mapPlaidTransaction', 'supersededPendingIds', 'hubNewestForConnection', 'accountTwins',
+    'autoTwinCheck', 'autoMatchSentWires', 'oldestPendingDate', 'settlePendingLines', 'settlementWarning',
+    'runRulesAndRecord', 'fetch', source + '\nreturn POST;'
+  )(
+    async () => ({ db }), Response.json.bind(Response), error => { throw error; }, req => req.json(), () => [],
+    mapPlaidTransaction, supersededPendingIds, async () => ({}), async () => ({}), async () => null, async () => null,
+    async () => null, async (_db, options) => { settledAccounts = options.accountIds; return null; },
+    () => null, async () => null, fetch
+  );
+  const response = await post(request({ connection_id: connection.id }));
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).synced, 1);
+  assert.deepEqual(saved.map(row => [row.account_id, row.wave_business_id]), [['ktc-account', 'ktc']]);
+  assert.deepEqual(settledAccounts, ['ktc-account']);
 });

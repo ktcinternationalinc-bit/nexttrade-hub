@@ -39,7 +39,7 @@ ok('3: AR Paid/Partial/Total-paid pills use solid high-contrast classes (readabl
 
 // (4) Bank silo grouping by account effective silo
 ok('4: Bank tab groups by each ACCOUNT\'s effective silo (override → connection → unassigned)',
-  /var effSilo = function \(a, c\) \{ return \(a && a\.wave_business_id\) \|\| \(c && c\.wave_business_id\) \|\| null; \}/.test(bank) &&
+  /var effSilo = accountCompany/.test(bank) &&
   /var acctActive = function \(a, c\) \{ var s = effSilo\(a, c\);/.test(bank) &&
   /var acctOther = function \(a, c\) \{ var s = effSilo\(a, c\);/.test(bank));
 ok('5: a connection spanning silos renders only the silo-matching accounts (mode active/other)',

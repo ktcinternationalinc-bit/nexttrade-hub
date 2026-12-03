@@ -51,10 +51,10 @@ mod.exports.accountTwins(fakeDb(), ['plaid-pnc']).then(function (res) {
     /if \(maskM\.length !== 4\)/.test(si) && /existing: true/.test(si) &&
     /status: 'manual'/.test(si) && /connRowM\.status = 'active';/.test(si) &&
     /'manual_account_created'/.test(si));
-  ok('3: CSV import dedupes across TWINS (and ignores rows already marked duplicate) — re-uploads and Plaid copies both skipped',
+  ok('3: CSV import dedupes across twin accounts in the same company and ignores rows already marked duplicate',
     /var twinsI = await accountTwins\(d, \[target\]\);/.test(si) &&
     // RC: the comparison read is PAGED and duplicates are filtered after reading (rows with no status kept) — realigned
-    /\.in\('account_id', twinsI\[target\] \|\| \[target\]\)\.gte\('date', minD\)/.test(si) &&
+    /\.in\('account_id', twinsI\[target\] \|\| \[target\]\)\.eq\('wave_business_id', silo\)\.gte\('date', minD\)/.test(si) &&
     /exRows = exRows\.filter\(function \(t0\) \{ return t0\.review_status !== 'duplicate'; \}\);/.test(si));
   ok('4: Plaid sync skips what a CSV brought in on a TWIN manual account, keyed as the Plaid account',
     /var twinsMD = await accountTwins\(supabase, Object\.keys\(mdAccts\)\);/.test(tr) &&
@@ -65,7 +65,7 @@ mod.exports.accountTwins(fakeDb(), ['plaid-pnc']).then(function (res) {
     /Manual \(CSV\) account — add its transactions with 📄 Import statement CSV\./.test(tr));
   ok('6: UI — "➕ account not in the list (e.g. PNC)" inline form (bank, name, last 4) in the importer; new account auto-selected; manual accounts labeled in the dropdown',
     /➕ account not in the list \(e\.g\. PNC\)/.test(ui) && /setTarget\(a\.plaid_account_id\)/.test(ui) &&
-    /\(manual — CSV only\)/.test(ui));
+    /connection_status === 'manual' \? ' \(manual\)'/.test(ui));
   console.log('');
   console.log('QS: ' + pass + ' passed, ' + fail + ' failed');
   if (fail > 0) process.exit(1);

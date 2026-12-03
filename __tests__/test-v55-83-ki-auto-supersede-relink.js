@@ -16,7 +16,7 @@ var bank = rd('src/components/BankTab.jsx');
 
 ok('1: older relink accounts are auto-superseded (account-level canonical — newest link instance wins; see KK)',
   /if \(canonicalByKey\[k\]\) \{ supersededAcctIds\[a\.plaid_account_id\] = true; \}/.test(bank) &&
-  /const supersededConnIds = \{\}; connections\.forEach\(c => \{ const has = plaidAccts\.some/.test(bank));
+  /const supersededConnIds = \{\}; connections\.forEach\(c => \{ const has = linkedAccounts\.some/.test(bank));
 ok('2: superseded alias transactions are reconciled out of the canonical totals automatically (no manual archive; see KL)',
   /const reconciledTxns = transactions\.map\(t => \{/.test(bank) &&
   /const scopedTxns = reconciledTxns\.filter/.test(bank));

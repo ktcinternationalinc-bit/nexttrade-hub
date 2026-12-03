@@ -15,21 +15,22 @@ function ok(label, cond, hint) {
 function rd(p) { return fs.readFileSync(path.join(__dirname, '..', p), 'utf8'); }
 var bank = rd('src/components/BankTab.jsx');
 
-ok('1: canonical account identity is (institution + mask), NOT institution alone',
-  /const acctKey = \(a\) => instOf\(connById\[a\.connection_id\]\) \+ '\|' \+ \(a\.mask \|\| a\.plaid_account_id\)/.test(bank));
+ok('1: canonical account identity includes the company as well as the institution and mask',
+  /const acctKey = \(a\) => JSON\.stringify\(\[accountCompany\(a, connById\[a\.connection_id\]\), instOf\(connById\[a\.connection_id\]\), a\.mask \|\| a\.plaid_account_id\]\)/.test(bank));
 ok('2: newest link instance per (institution+mask) is canonical; older same-key instances are superseded aliases',
   /\.sort\(\(a, b\) => \(\(\(connById\[b\.connection_id\] \|\| \{\}\)\.last_synced \|\| ''\) < \(\(connById\[a\.connection_id\] \|\| \{\}\)\.last_synced \|\| ''\)/.test(bank) &&
   /if \(canonicalByKey\[k\]\) \{ supersededAcctIds\[a\.plaid_account_id\] = true; \} else \{ canonicalByKey\[k\] = a\.plaid_account_id; \}/.test(bank));
 ok('3: a connection is FULLY superseded only when ALL its accounts are aliases (different account in an old link is kept)',
-  /const connHasCanonical = \{\}; plaidAccts\.forEach\(a => \{ if \(!supersededAcctIds\[a\.plaid_account_id\]\) \{ connHasCanonical\[a\.connection_id\] = true; \} \}\)/.test(bank) &&
-  /const has = plaidAccts\.some\(a => a\.connection_id === c\.id\); if \(has && !connHasCanonical\[c\.id\]\) \{ supersededConnIds\[c\.id\] = true; \}/.test(bank));
+  /const connHasCanonical = \{\}; linkedAccounts\.forEach\(a => \{ if \(!supersededAcctIds\[a\.plaid_account_id\]\) \{ connHasCanonical\[a\.connection_id\] = true; \} \}\)/.test(bank) &&
+  /const has = linkedAccounts\.some\(a => a\.connection_id === c\.id\); if \(has && !connHasCanonical\[c\.id\]\) \{ supersededConnIds\[c\.id\] = true; \}/.test(bank));
 ok('4: superseded alias transactions are reconciled (deduped) into the canonical account — no double-count (see KL)',
   /const reconciledTxns = transactions\.map\(t => \{/.test(bank) &&
   /if \(dup && !t\.matched_invoice_id\) \{ reconHiddenDup\+\+; return null; \}/.test(bank));
-ok('5: render shows connections with a canonical account; fully-superseded links are offered for archive only',
+ok('5: the main list shows canonical accounts and the cleanup controls can target individual duplicates',
   /var thisSilo = connections\.filter\(function \(c\) \{ return connHasActive\(c\) && !supersededConnIds\[c\.id\]; \}\)/.test(bank) &&
   /var dupConns = connections\.filter\(function \(c\) \{ return supersededConnIds\[c\.id\]; \}\)/.test(bank) &&
-  /&& !supersededAcctIds\[a\.plaid_account_id\]; \}\) : \[\]/.test(bank));
+  /companyAccounts\.filter\(a => !supersededAcctIds\[a\.plaid_account_id\]\)/.test(bank) &&
+  /unlinkAccountButton\(a, c\)/.test(bank));
 ok('6: newest posted date is computed across ALL aliases of the real account',
   /const newestForKey = \(k\) => \{ let nd = ''; const ids = aliasIdsByKey\[k\] \|\| \[\];/.test(bank) &&
   /var newestD = newestForKey\(acctKey\(a\)\);/.test(bank));

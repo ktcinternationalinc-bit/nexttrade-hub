@@ -13,6 +13,9 @@ import StatementImport from './StatementImport'; // v55.83-QC — CSV import whe
 // These operational projections deliberately omit provider tokens and balances.
 const CONNECTION_FIELDS = 'id,institution_id,institution_name,status,last_synced,created_at,wave_business_id,last_sync_status,last_sync_error,initial_backfill_start_date,last_successful_posted_date,last_successful_plaid_sync_at';
 const ACCOUNT_FIELDS = 'id,connection_id,business_id,plaid_account_id,name,official_name,mask,type,subtype,iso_currency,is_read_only,updated_at,wave_business_id';
+const accountCompany = (account, connection) => account?.wave_business_id || connection?.wave_business_id || null;
+const accountIsUnlinked = (account, connection) =>
+  !!account.excluded_wave_business_id && account.excluded_wave_business_id === accountCompany(account, connection);
 
 export default function BankTab({ user, supabase, modulePerms, userProfile, onGoToBankReview }) {
   const { canViewBankBalances: seeBankBalances } = useBankVisibility();
@@ -78,6 +81,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   };
   const canViewAllAccounts = isSuperAdmin || !!(modulePerms && modulePerms['bank.view_all_accounts'] === true); /* v55.83-UG (Max, Nov 18: "the admin should not just have access, i need to give him access") — only the super admin bypasses; admins/owners use their switches */
   const bizLabel = (id) => { if (!id) return 'Unassigned'; const e = bizRegistry.find(b => b.wave_business_id === id); return e ? (e.label || id) : id; };
+  const canManageLinks = isSuperAdmin || modulePerms?.['bank.connections'] === true;
   // v55.83-JX — connection-level assign via the service-role route (RLS-proof + schema-safe; the old
   // browser write tried assigned_at/assigned_by columns that don't exist on the live table → "Assign failed").
   const assignConnection = async (conn) => {
@@ -92,18 +96,65 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     } catch (e) { console.error('[bank-assign]', e); setError('Assign failed: ' + ((e && e.message) || e)); }
     setAssigning(false);
   };
-  // v55.83-JX — archive a duplicate/relinked connection (cleans up the multiple-Chase-groups mess).
-  const archiveConnection = async (conn) => {
-    if (!window.confirm('Archive this bank connection?\n\nIt will be hidden from the active list. Its transactions and matches are kept; you can re-connect later if needed. Use this to remove duplicate/old connection groups.')) return;
-    setAssigning(true); setError('');
+  const removeBankLink = async (conn, account) => {
+    setAssigning(true);
+    setSyncConn(null);
+    setError('');
+    setNotice('');
     try {
-      const res = await fetch('/api/accounting/bank-write', { method: 'POST', headers: await bankSessionHeaders(supabase, true), body: JSON.stringify({ action: 'archive_connection', connection_id: conn.id, user_id: (userProfile && userProfile.id) || null }) });
-      const j = await res.json();
-      if (!j || !j.ok) { setError('Archive failed: ' + ((j && j.error) || 'unknown')); }
-      else { setNotice('Connection archived — duplicate group removed from the active list.'); await loadData(); }
-    } catch (e) { setError('Archive failed: ' + ((e && e.message) || e)); }
-    setAssigning(false);
+      const headers = await bankSessionHeaders(supabase, true);
+      const action = account ? {
+        action: 'unlink_account_company', connection_id: conn.id,
+        plaid_account_id: account.plaid_account_id, wave_business_id: accountCompany(account, conn)
+      } : { action: 'archive_connection', connection_id: conn.id };
+      let confirmation;
+      while (true) {
+        const res = await fetch('/api/accounting/bank-write', {
+          method: 'POST', headers,
+          body: JSON.stringify({ ...action, confirmation })
+        });
+        const result = await res.json();
+        if (result.ok) {
+          setNotice(account
+            ? 'Account removed from ' + bizLabel(action.wave_business_id) + '. Its accounting history was kept.'
+            : 'Bank link deleted. Its accounting history was kept.');
+          await loadData();
+          return;
+        }
+        if (!result.confirmation) throw new Error(result.error || 'Could not check the bank link.');
+        const bank = result.institution_name || 'this bank';
+        const companies = result.companies.map(bizLabel).join(', ');
+        const warning = result.has_activity
+          ? 'Warning: This link has categorized, matched, or otherwise reviewed transactions.\n\n'
+          : result.activity_check_limited ? 'Warning: Your permissions limit which accounting activity can be checked before removal.\n\n' : '';
+        const changed = confirmation ? 'The link changed since your last confirmation.\n\n' : '';
+        const prompt = account
+          ? 'Remove ' + bank + (result.mask ? ' ··' + result.mask : ' account') + ' from ' + companies + '?\n\n' + warning +
+            'Future imports for this account into ' + companies + ' will stop. Existing transactions, categories, and matches stay on file. Links in other companies stay connected.'
+          : 'Delete the ' + bank + ' bank link?\n\n' + warning +
+            'This removes the entire link for ' + companies + ' and stops future imports through it. Existing transactions, categories, and matches stay on file.';
+        if (!window.confirm(changed + prompt)) return;
+        confirmation = result.confirmation;
+      }
+    } catch (e) {
+      setError('Could not remove bank ' + (account ? 'account. ' : 'link. ') + (e.message || e));
+    } finally {
+      setAssigning(false);
+    }
   };
+  const deleteLinkButton = (conn) => canManageLinks && (
+    <button type="button" onClick={() => removeBankLink(conn)} disabled={assigning || syncing}
+      className="px-2 py-1.5 rounded-lg border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-semibold disabled:opacity-50">
+      Delete bank link
+    </button>
+  );
+  const unlinkAccountButton = (account, conn) => canManageLinks && accountCompany(account, conn) && (
+    <button type="button" onClick={() => removeBankLink(conn, account)} disabled={assigning || syncing}
+      aria-label={'Remove ' + (account.mask ? 'account ending in ' + account.mask : account.name || 'account') + ' from ' + bizLabel(accountCompany(account, conn))}
+      className="px-2 py-1 rounded border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-semibold disabled:opacity-50">
+      Remove from {bizLabel(accountCompany(account, conn))}
+    </button>
+  );
   // v55.83-IV — ACCOUNT-LEVEL assignment + repair via the service-role route (RLS-proof). Sets the
   // per-account silo AND restamps existing transactions for that account so 6338/6353 land correctly.
   const assignAccount = async (a) => {
@@ -142,7 +193,11 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       const { data: conns } = await supabase.from('bank_connections').select(CONNECTION_FIELDS).order('created_at', { ascending: false });
       // v55.83-JX — hide archived/duplicate connections from the active list.
       setConnections((conns || []).filter(c => c.status !== 'archived'));
-      try { const pa = await supabase.from('plaid_accounts').select(ACCOUNT_FIELDS); setPlaidAccts((pa && pa.data) || []); } catch (ePA) { setPlaidAccts([]); }
+      try {
+        let pa = await supabase.from('plaid_accounts').select(ACCOUNT_FIELDS + ',excluded_wave_business_id');
+        if (pa.error?.code === '42703') pa = await supabase.from('plaid_accounts').select(ACCOUNT_FIELDS);
+        setPlaidAccts(pa.data || []);
+      } catch (ePA) { setPlaidAccts([]); }
 
       // v55.83-IS (Codex FAIL) — scope by the active silo at the QUERY before the 500 limit, so a
       // silo's freshly-synced rows can't be truncated out by other silos' transactions.
@@ -433,16 +488,18 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   // genuinely DIFFERENT account in an older link is never hidden (the KI/KH institution-level risk).
   const connById = {}; connections.forEach(c => { connById[c.id] = c; });
   const instOf = (c) => (c && (c.institution_id || c.institution_name || c.id)) || '?';
-  const acctKey = (a) => instOf(connById[a.connection_id]) + '|' + (a.mask || a.plaid_account_id);
+  const acctKey = (a) => JSON.stringify([accountCompany(a, connById[a.connection_id]), instOf(connById[a.connection_id]), a.mask || a.plaid_account_id]);
+  const excludedAccountIds = new Set(plaidAccts.filter(a => accountIsUnlinked(a, connById[a.connection_id])).map(a => a.plaid_account_id));
+  const linkedAccounts = plaidAccts.filter(a => !excludedAccountIds.has(a.plaid_account_id));
   const canonicalByKey = {}; const supersededAcctIds = {}; const aliasIdsByKey = {};
-  plaidAccts.slice().sort((a, b) => (((connById[b.connection_id] || {}).last_synced || '') < ((connById[a.connection_id] || {}).last_synced || '') ? -1 : 1)).forEach(a => {
+  linkedAccounts.filter(a => activeConnIds[a.connection_id]).sort((a, b) => (((connById[b.connection_id] || {}).last_synced || '') < ((connById[a.connection_id] || {}).last_synced || '') ? -1 : 1)).forEach(a => {
     const k = acctKey(a);
     if (!aliasIdsByKey[k]) { aliasIdsByKey[k] = []; }
     aliasIdsByKey[k].push(a.plaid_account_id);
     if (canonicalByKey[k]) { supersededAcctIds[a.plaid_account_id] = true; } else { canonicalByKey[k] = a.plaid_account_id; }
   });
-  const connHasCanonical = {}; plaidAccts.forEach(a => { if (!supersededAcctIds[a.plaid_account_id]) { connHasCanonical[a.connection_id] = true; } });
-  const supersededConnIds = {}; connections.forEach(c => { const has = plaidAccts.some(a => a.connection_id === c.id); if (has && !connHasCanonical[c.id]) { supersededConnIds[c.id] = true; } });
+  const connHasCanonical = {}; linkedAccounts.forEach(a => { if (!supersededAcctIds[a.plaid_account_id]) { connHasCanonical[a.connection_id] = true; } });
+  const supersededConnIds = {}; connections.forEach(c => { const has = linkedAccounts.some(a => a.connection_id === c.id); if (has && !connHasCanonical[c.id]) { supersededConnIds[c.id] = true; } });
   // newest posted date across ALL aliases of a real account (so the canonical row tells the true freshness).
   const newestForKey = (k) => { let nd = ''; const ids = aliasIdsByKey[k] || []; transactions.forEach(t => { if (ids.indexOf(t.account_id) >= 0) { const d = String(t.posted_date || t.date || '').slice(0, 10); if (d > nd) { nd = d; } } }); return nd; };
   // if the user had a now-superseded (old alias) OR archived-connection account selected, fall back to All
@@ -450,6 +507,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const effAcctFilter = (function () {
     if (acctFilter === 'all') { return 'all'; }
     if (supersededAcctIds[acctFilter]) { return 'all'; }
+    if (excludedAccountIds.has(acctFilter)) { return 'all'; }
     var _a = null; plaidAccts.forEach(function (x) { if (x.plaid_account_id === acctFilter) { _a = x; } });
     if (_a && _a.connection_id && !activeConnIds[_a.connection_id]) { return 'all'; } // belongs to an archived link
     return acctFilter;
@@ -475,6 +533,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   }).filter(Boolean);
   const reconKeptOld = reconKeptUnique + reconKeptMatched;
   const scopedTxns = reconciledTxns.filter(t => {
+    if (excludedAccountIds.has(t.account_id)) return false;
     if (t.connection_id && !activeConnIds[t.connection_id]) return false; // archived link
     if (effAcctFilter !== 'all' && t.account_id !== effAcctFilter) return false;
     if (rangeCutoff) {
@@ -637,22 +696,26 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           // Moving 6353 → Kandil must surface it under KANDIL even though its Chase login stays tagged Real
           // KTC. A connection whose accounts span silos appears under EACH silo, showing ONLY that silo's
           // accounts — so the header above an account can never contradict the account's own silo.
-          var effSilo = function (a, c) { return (a && a.wave_business_id) || (c && c.wave_business_id) || null; };
-          var acctsByConn = function (c) { return plaidAccts.filter(function (a) { return a.connection_id === c.id; }); };
+          var effSilo = accountCompany;
+          var acctsByConn = function (c) { return linkedAccounts.filter(function (a) { return a.connection_id === c.id; }); };
+          var hasKnownAccounts = c => plaidAccts.some(a => a.connection_id === c.id);
+          var isSharedLink = c => new Set(plaidAccts.filter(a => a.connection_id === c.id).map(a => effSilo(a, c))).size > 1;
           var acctActive = function (a, c) { var s = effSilo(a, c); return !s || s === activeBiz; };
           var acctOther = function (a, c) { var s = effSilo(a, c); return s && s !== activeBiz; };
-          var connHasActive = function (c) { var x = acctsByConn(c); if (!x.length) { return !c.wave_business_id || c.wave_business_id === activeBiz; } return x.some(function (a) { return acctActive(a, c); }); };
-          var connHasOther = function (c) { var x = acctsByConn(c); if (!x.length) { return c.wave_business_id && c.wave_business_id !== activeBiz; } return x.some(function (a) { return acctOther(a, c); }); };
+          var connHasActive = function (c) { var x = acctsByConn(c); if (!x.length) { return !hasKnownAccounts(c) && (!c.wave_business_id || c.wave_business_id === activeBiz); } return x.some(function (a) { return acctActive(a, c); }); };
+          var connHasOther = function (c) { var x = acctsByConn(c); if (!x.length) { return !hasKnownAccounts(c) && c.wave_business_id && c.wave_business_id !== activeBiz; } return x.some(function (a) { return acctOther(a, c); }); };
           // v55.83-KK (Codex: ONE LINE PER REAL ACCOUNT) — render every connection that still owns a
           // CANONICAL account (account-level identity = institution+mask, computed above). A connection
           // whose accounts are ALL stale aliases of a newer relink is fully superseded → not rendered
-          // (offered for one-click archive below). A genuinely different account in an older link stays.
+          // (listed under Duplicate bank links). A genuinely different account in an older link stays.
           var thisSilo = connections.filter(function (c) { return connHasActive(c) && !supersededConnIds[c.id]; });
           var otherSilo = connections.filter(function (c) { return connHasOther(c) && !supersededConnIds[c.id]; });
           var dupConns = connections.filter(function (c) { return supersededConnIds[c.id]; });
           var renderConnCard = function (c, dimmed, mode) {
             var allAccts = acctsByConn(c);
-            var accts = allAccts.length ? allAccts.filter(function (a) { return (mode === 'other' ? acctOther(a, c) : acctActive(a, c)) && !supersededAcctIds[a.plaid_account_id]; }) : [];
+            var companyAccounts = allAccts.filter(a => mode === 'other' ? acctOther(a, c) : acctActive(a, c));
+            var accts = companyAccounts.filter(a => !supersededAcctIds[a.plaid_account_id]);
+            var duplicateAccounts = companyAccounts.filter(a => supersededAcctIds[a.plaid_account_id]);
             var siloSet = {}; accts.forEach(function (a) { siloSet[effSilo(a, c) || '__un'] = true; });
             var siloKeys = Object.keys(siloSet);
             var siloName = allAccts.length === 0 ? bizLabel(c.wave_business_id) : (siloKeys.length === 1 ? bizLabel(siloKeys[0] === '__un' ? null : siloKeys[0]) : (siloKeys.length + ' silos'));
@@ -678,7 +741,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                     <div className="w-full rounded-lg px-3 py-2 text-[12px] font-bold" style={{ background: '#ecfdf5', color: '#065f46', border: '1px solid #6ee7b7', order: 3 }}>{notice}</div>
                   )}
                   <div className="flex items-center gap-1">
-                    <button onClick={() => syncTransactions(c.id)} disabled={syncing} title="Pull new transactions for this bank (forward from the last synced date). The list date filter does not affect this." className="px-3 py-1.5 bg-emerald-500 text-white rounded-lg text-xs font-semibold hover:bg-emerald-600 disabled:opacity-50">
+                    <button onClick={() => syncTransactions(c.id)} disabled={syncing || assigning} title="Pull new transactions for this bank (forward from the last synced date). The list date filter does not affect this." className="px-3 py-1.5 bg-emerald-500 text-white rounded-lg text-xs font-semibold hover:bg-emerald-600 disabled:opacity-50">
                       {syncing ? '⏳ Syncing…' : '🔄 Sync new transactions'}
                     </button>
                     {canViewAllAccounts && (
@@ -686,9 +749,10 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                         ⏬ Re-pull history
                       </button>
                     )}
+                    {!isSharedLink(c) && deleteLinkButton(c)}
                   </div>
                 </div>
-                {accts.length === 0 ? (
+                {companyAccounts.length === 0 ? (
                   <div className="text-[10px] text-amber-700 bg-amber-50 rounded px-2 py-1">Account details pending — click “Sync new transactions” to pull account names &amp; masks.</div>
                 ) : (
                   <div className="space-y-1">
@@ -714,11 +778,21 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                               {bizRegistry.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' (Test)' : ' (Prod)')}</option>; })}
                             </select>
                             <button onClick={function () { var bizId = acctAssignSel[a.plaid_account_id] || a.wave_business_id; if (!bizId) { setError('Choose a silo for this account.'); return; } if (window.confirm('Move account ··' + (a.mask || a.plaid_account_id) + ' to ' + bizLabel(bizId) + ' and re-tag its ' + cnt + ' transaction(s)?')) { assignAccount(a); } }} disabled={assigning} className="px-2 py-0.5 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-[10px] font-bold rounded" title="Move this account to the chosen silo + restamp its existing transactions">{assigning ? '…' : 'Move account to silo & repair'}</button>
+                            {unlinkAccountButton(a, c)}
                           </div>
                         </div>
                       );
                     })}
                   </div>
+                )}
+                {canManageLinks && duplicateAccounts.length > 0 && (
+                  <details className="mt-2 text-[11px]">
+                    <summary className="cursor-pointer text-slate-600">Duplicate accounts</summary>
+                    {duplicateAccounts.map(a => <div key={a.plaid_account_id} className="flex items-center justify-between gap-2 py-1">
+                      <span>{a.name || 'Account'}{a.mask ? ' ··' + a.mask : ''}</span>
+                      {unlinkAccountButton(a, c)}
+                    </div>)}
+                  </details>
                 )}
               </div>
             );
@@ -732,11 +806,19 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   ℹ Reconnected link reconciled: {reconHiddenDup} duplicate transaction{reconHiddenDup === 1 ? '' : 's'} hidden (already on the current link){reconKeptOld > 0 ? (', ' + reconKeptOld + ' kept from the old link (' + reconKeptUnique + ' unique' + (reconKeptMatched > 0 ? ', ' + reconKeptMatched + ' matched' : '') + ')') : ''}. Nothing was dropped from totals.
                 </div>
               )}
-              {/* v55.83-KH — one-click cleanup of duplicate bank links created by reconnecting. */}
-              {canViewAllAccounts && dupConns.length > 0 && (
-                <div className="flex items-center justify-between gap-2 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
-                  <span className="text-[11px] text-amber-900 font-semibold">⚠ {dupConns.length} duplicate bank link{dupConns.length === 1 ? '' : 's'} detected (you reconnected a bank that was already linked). They add no new data — archive so each account shows once.</span>
-                  <button onClick={() => { if (window.confirm('Archive ' + dupConns.length + ' duplicate bank link(s)?\n\nThe newest link of each bank is kept; all transactions and matches are preserved.')) { dupConns.forEach(function (d) { archiveConnection(d); }); } }} disabled={syncing} className="px-3 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[11px] font-bold whitespace-nowrap">Archive duplicate{dupConns.length === 1 ? '' : 's'}</button>
+              {canManageLinks && dupConns.length > 0 && (
+                <div className="space-y-1 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2">
+                  <div className="text-[11px] text-amber-900 font-semibold">Duplicate bank links</div>
+                  {dupConns.map(c => (
+                    <div key={c.id} className="flex items-center justify-between gap-2 text-xs">
+                      <span>{c.institution_name || 'Bank'} · {bizLabel(c.wave_business_id)} · Connected {c.created_at ? fmtET(c.created_at, 'datetime') : 'date unavailable'}</span>
+                      {!isSharedLink(c) && deleteLinkButton(c)}
+                      {acctsByConn(c).map(a => <div key={a.plaid_account_id} className="flex items-center gap-2">
+                        <span>{a.mask ? '··' + a.mask : a.name || 'Account'}</span>
+                        {unlinkAccountButton(a, c)}
+                      </div>)}
+                    </div>
+                  ))}
                 </div>
               )}
               {thisSilo.length === 0 ? <div className="text-[11px] text-slate-400 italic">No bank accounts assigned to this silo yet. Click “Connect Bank” above (choose this silo), or use “Move account to silo &amp; repair” on an account below.</div> : thisSilo.map(function (c) { return renderConnCard(c, false, 'active'); })}
@@ -747,7 +829,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   </button>
                   {showOtherSilos && (
                     <div className="space-y-3 mt-2">
-                      <div className="text-[10px] text-amber-700 bg-amber-50 rounded px-2 py-1">⚠ These accounts belong to OTHER silos. Shown for cleanup/diagnostics only — switch the active silo (top of page) to operate on them normally, or Archive duplicates.</div>
+                      <div className="text-[10px] text-amber-700 bg-amber-50 rounded px-2 py-1">These accounts belong to other companies. Use the company name on each account to check where removal applies.</div>
                       {otherSilo.map(function (c) { return renderConnCard(c, true, 'other'); })}
                     </div>
                   )}
@@ -780,6 +862,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                         {bizRegistry.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' (Test)' : ' (Production)')}</option>; })}
                       </select>
                       <button onClick={function () { assignConnection(c); }} disabled={assigning || !assignSel[c.id]} className="px-3 py-1 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold rounded">{assigning ? 'Assigning…' : 'Assign'}</button>
+                      {deleteLinkButton(c)}
                     </div>
                   </div>
                 );
@@ -848,6 +931,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   if (!t.account_id || seen[t.account_id]) { return; }
                   if (supersededAcctIds[t.account_id]) { return; }
                   if (t.connection_id && !activeConnIds[t.connection_id]) { return; } // v55.83-KM — only ACTIVE (non-archived) accounts in the picker
+                  if (excludedAccountIds.has(t.account_id)) return;
                   seen[t.account_id] = true;
                   var a = paMap[t.account_id];
                   var label = a ? ((a.name || a.official_name || 'Account') + (a.mask ? (' ••' + a.mask) : '')) : ('Account ••' + String(t.account_id).slice(-4));
