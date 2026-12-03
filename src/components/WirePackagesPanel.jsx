@@ -154,7 +154,6 @@ function ValidateInline(p) {
   var s9 = useState(''); var res = s9[0]; var setRes = s9[1];
   var s10 = useState(''); var savedTxt = s10[0]; var setSavedTxt = s10[1];
   var tRef = useRef(null);
-  var billsSeq = useRef(0); // NT sections (Codex 3 Dec finding 1) — only the NEWEST open_bills answer may fill the editor
   function post(body) {
     return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: p.userId }, body)) })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer (HTTP ' + r.status + ').' }; }); })
@@ -338,6 +337,7 @@ function PastWireForm(p) {
 
 export default function WirePackagesPanel(props) {
   var userProfile = props.userProfile; var toast = props.toast; var perms = props.perms || {};
+  var billsSeq = useRef(0);
   var a1 = useState(null); var list = a1[0]; var setList = a1[1];
   var a2 = useState(false); var busy = a2[0]; var setBusy = a2[1];
   var a3 = useState('open'); var fSt = a3[0]; var setFSt = a3[1];

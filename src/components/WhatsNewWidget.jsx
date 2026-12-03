@@ -33,6 +33,19 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABS',
+    date: '2026-12-03',
+    label: 'Grouped Nextrade bills and clearer inbound follow-up',
+    items: [
+      'In Bills, Nextrade bills have their own section: category, then vendor, then each individual bill. Expand a group to see its bills and amounts.',
+      'Select validated bills from a group for a Nextrade wire. Unvalidated bills stay visible but cannot be selected for payment. Checks stay together with their original check numbers.',
+      'My Work Feed now names eligible inbound loads that still need a trucking bill linked, including loads without a suggested bill.',
+      'Authorized bill staff can open the existing bill entry screen without being shown restricted sales, margin or payroll details.',
+      'A failed refresh does not mark work resolved. If your access changes, previously displayed restricted details and editors are cleared.',
+      'Stored warehouse evidence shows when it was read and can be refreshed manually. This does not change inventory, bills or payments.',
+    ],
+  },
+  {
     version: 'v55.83-ABR',
     date: '2026-12-03',
     label: 'Clearer safeguards for accounting reports and exports',
