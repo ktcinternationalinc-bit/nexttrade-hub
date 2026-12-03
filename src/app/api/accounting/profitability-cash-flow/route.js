@@ -15,7 +15,7 @@ import { privateScope, dropPrivate } from '../../../../lib/private-accounts-serv
 import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-server';
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { fetchAllPagesStrict } from '../../../../lib/paged-fetch';
-import { buildProfitabilityCashFlow } from '../../../../lib/profitability-cash-flow';
+import { buildProfitabilityCashFlow, summarizeVendorBills } from '../../../../lib/profitability-cash-flow';
 import { summarizeProfitabilityCoverage } from '../../../../lib/profitability-cash-coverage';
 import { loadReportSelections } from '../../../../lib/profitability-report-selections-server';
 import { cashReportRequest, reportReadRequest, readReportResponse } from '../../../../lib/profitability-cash-request';
@@ -227,6 +227,7 @@ export async function POST(request) {
     const costedProfitability = options.includeNexttradeSales
       ? attachNexttradeProductCosts(profitability, nexttradeCostInvoices, { floor: window.floor, nexttradeMappings, exactMatches: nexttradeExactMatches || undefined }) : profitability;
     const report = buildProfitabilityCashFlow({ profitability: costedProfitability, periods: [{ from: options.from, to: options.to, stats }], coverage, generatedAt }, options);
+    report.vendorBills = summarizeVendorBills(stats.raw_bills, stats.nexttrade_bill_ids, report.monthly.map(row => row.month));
     report.warnings.push({ code: 'ktc_wave_coverage_unverified',
       message: 'KTC bank, card and cash activity covers only authorized Hub bank transactions and the supplied account inventory. Wave-only or archived ledger activity has not been independently loaded or reconciled. Mapped accounts and periods with no supplied activity do not establish complete coverage or zero balances.',
       sourceId: null, month: null });

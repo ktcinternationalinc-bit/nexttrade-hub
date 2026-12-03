@@ -23,6 +23,26 @@ const cambridgeFeeCategory = value => /^cambridge[ _]rewinding[ _]inspection[ _]
 const cambridgeFeeLine = line => line.line_kind === 'charge' && /^Cambridge rewinding (?:&\s*|and\s+)?inspection fee\b/i.test(String(line.description || '').trim());
 const cellKey = c => c.invoice_id && c.line_id ? [c.invoice_id, c.line_id, c.release || ''].join(':') : null;
 
+export function summarizeVendorBills(bills, nexttradeBillIds, months) {
+  const excludedIds = new Set(nexttradeBillIds);
+  const monthRows = new Map(months.map(month => [month, { month, count: 0, missing: 0, amounts: new Map() }]));
+  for (const bill of bills) {
+    if (excludedIds.has(bill.id) || (bill.record_status && bill.record_status !== 'active')) continue;
+    const totals = monthRows.get(day(bill.bill_date)?.slice(0, 7));
+    if (!totals) continue;
+    totals.count++;
+    const currency = currencyOf(bill, '').trim();
+    const amount = minor(bill.total_amount);
+    if (!/^[A-Z]{3}$/.test(currency) || !Number.isSafeInteger(amount)) {
+      totals.missing++;
+      continue;
+    }
+    const signed = /^credit/i.test(bill.bill_type || '') ? -Math.abs(amount) : amount;
+    totals.amounts.set(currency, (totals.amounts.get(currency) || 0) + signed);
+  }
+  return [...monthRows.values()].map(({ amounts, ...row }) => ({ ...row, amounts: Object.fromEntries([...amounts].sort()) }));
+}
+
 function apportion(amount, weights, keys) {
   const total = weights.reduce((a, b) => a + b, 0);
   const values = weights.map(w => Math.floor(amount * w / total));

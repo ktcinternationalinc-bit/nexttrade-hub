@@ -26,11 +26,40 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { assertPermission } from '../../../../lib/server-permissions';
 import { revenueScope, AI_REFUSAL } from '../../../../lib/revenue-visibility'; // v55.83-XK
+import { todayET } from '../../../../lib/et-time';
+import { HISTORICAL_TEMPLATES } from '../../../../lib/historical-report';
+import { runHistoricalReport } from '../../../../lib/historical-report-server';
 
 var API_BUILD_MARKER = 'v55.83-NL-ai-reports';
 var MAX_ROWS = 20000;   // absolute safety cap per tool call
 var PAGE = 1000;
 var MAX_ROUNDS = 4;     // model <-> tools round trips
+
+var HISTORICAL_TOOL = {
+  name: 'historical_report',
+  description: 'Build historical rankings and trends from the Canada archive, warehouse and Hub accounting. Choose customers_weight for shipped pounds, customers_shipments for release counts, customers_paid for dated USD customer payments, inbound_products for product mix including seconds plus thirds, or nextrade_expenses for NexTrade operating expense categories. Use more than one call when asked for several metrics or both overall and per-period views. Each result includes source coverage; missing periods cannot be read as zero.',
+  input_schema: { type: 'object', additionalProperties: false, required: ['template'], properties: {
+    template: { type: 'string', enum: Object.keys(HISTORICAL_TEMPLATES) },
+    date_from: { type: 'string', description: 'Inclusive YYYY-MM-DD, from 2021 onwards' },
+    date_to: { type: 'string', description: 'Inclusive YYYY-MM-DD through today' },
+    period: { type: 'string', enum: ['overall', 'year', 'month'] },
+    warehouse: { type: 'string', enum: ['all', 'Canada', 'Texas'], description: 'Only for shipments, weight and inbound products' },
+    group_filter: { type: 'string', maxLength: 100, description: 'Optional name or partial name of a customer, product or expense category. Leave blank for rankings across all groups.' }
+  } }
+};
+
+function historicalPreview(report) {
+  if (report.error) return report;
+  return {
+    report: report.filters.label, period: report.filters.period, unit: report.filters.unit,
+    date_from: report.filters.from, date_to: report.filters.to, group_filter: report.filters.groupFilter, coverage: report.notes,
+    row_count: report.rows.length, rows_are_preview: true,
+    rows: report.rows.filter(function (row) { return row.rank <= 5; }).slice(0, 40).map(function (row) {
+      return { period: row.period, rank: row.rank, group: row.label, warehouse: row.warehouse, amount: row.amount, prior_year_change_pct: row.yearChange };
+    }),
+    inbound_product_mix_preview: report.familyRows.slice(0, 30)
+  };
+}
 
 function admin() {
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
@@ -280,6 +309,13 @@ export async function POST(req) {
     // v55.83-XK — AI reports read sales and customer money: never for a researcher; a failed permission read refuses
     var rsAI = await revenueScope(db, userId); if (rsAI.error) { return NextResponse.json({ error: rsAI.error }, { status: rsAI.status }); }
     if (!rsAI.canSee) { return NextResponse.json({ error: AI_REFUSAL }, { status: 403 }); }
+    var todayStr = todayET();
+    if (Object.hasOwn(body, 'historical_report')) {
+      if (!payZD.isSuper) return NextResponse.json({ error: 'Historical reports require super admin access.' }, { status: 403 });
+      var historical = await runHistoricalReport(db, body.historical_report, todayStr);
+      if (historical.error) return NextResponse.json({ error: historical.error }, { status: 400 });
+      return NextResponse.json({ ok: true, historical_reports: [historical] });
+    }
     var question = String(body.question || '').trim();
     var history = Array.isArray(body.history) ? body.history.slice(-10) : [];
     if (!userId) { return NextResponse.json({ error: 'user_id required' }, { status: 400 }); }
@@ -288,11 +324,11 @@ export async function POST(req) {
     var apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) { return NextResponse.json({ error: 'AI key not configured.' }, { status: 400 }); }
 
-    var todayStr = new Date().toISOString().substring(0, 10);
     var sys = 'You are the Reports assistant inside KTC NextTrade Hub. You answer business-data questions using ONLY the provided tools.'
       + ' Today is ' + todayStr + '. Resolve relative periods yourself: "last month" = the previous calendar month; "last 3 months" = the 90 days ending today unless the user clearly means calendar months; pass explicit date_from/date_to.'
       + ' The user may write in English or Arabic, often via voice-to-text — interpret charitably, and answer in the language they asked in.'
-      + ' HARD RULES: 1) Every number you state must come from a tool result in this conversation — never from memory, never computed by you across rows; use the totals fields, they are computed by the database over the FULL set. 2) If a tool result says permission_denied, tell the user which permission is missing and stop — do not guess. 3) If a result is empty, say so. 4) End every data answer with a one-line Source citing what the tool reported. 5) Keep answers concise: a short sentence of interpretation, then the key figures; the app renders the full table separately, so do NOT reproduce whole tables in text — mention at most the top handful of rows if useful.';
+      + ' HARD RULES: 1) Every number you state must come from a tool result in this conversation — never from memory, never computed by you across rows; use the totals fields, they are computed by the database over the FULL set. 2) If a tool result says permission_denied, tell the user which permission is missing and stop — do not guess. 3) If a result is empty, say so. 4) End every data answer with a one-line Source citing what the tool reported. 5) Keep answers concise: a short sentence of interpretation, then the key figures; the app renders the full table separately, so do NOT reproduce whole tables in text — mention at most the top handful of rows if useful.'
+      + (payZD.isSuper ? ' For historical rankings or trends use historical_report. For a year-by-year ranking with an overall ranking, request both periods with the same date filters. Call out coverage gaps. The app renders complete report rows and drill-downs; summarize the preview only.' : ' Cross-source historical reports are available to super admins. If the user requests one, explain this limitation.');
 
     var msgs = [];
     for (var h = 0; h < history.length; h++) {
@@ -300,7 +336,8 @@ export async function POST(req) {
     }
     msgs.push({ role: 'user', content: question });
 
-    var tables = []; var sources = []; var toolTrace = [];
+    var tables = []; var sources = []; var toolTrace = []; var historicalReports = [];
+    var allowedTools = payZD.isSuper ? TOOLS.concat([HISTORICAL_TOOL]) : TOOLS;
     var models = ['claude-sonnet-4-6', 'claude-haiku-4-5'];
     var finalText = null; var lastErr = null;
 
@@ -313,7 +350,7 @@ export async function POST(req) {
           var resp = await fetch('https://api.anthropic.com/v1/messages', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-            body: JSON.stringify({ model: models[mi], max_tokens: 1600, system: sys, tools: TOOLS, messages: convo })
+            body: JSON.stringify({ model: models[mi], max_tokens: 1600, system: sys, tools: allowedTools, messages: convo })
           });
           var aj = await resp.json();
           if (aj && aj.error) { throw new Error(aj.error.message || 'model error'); }
@@ -329,12 +366,22 @@ export async function POST(req) {
           for (ti = 0; ti < toolUses.length; ti++) {
             var tu = toolUses[ti];
             var out;
-            try { out = await execTool(db, tu.name, tu.input, userId, req); }
+            try {
+              if (tu.name === HISTORICAL_TOOL.name) {
+                if (!payZD.isSuper) out = { permission_denied: true, message: 'Historical reports require super admin access.' };
+                else if (historicalReports.length >= 5) out = { error: 'Ask for at most five historical reports in one question.' };
+                else {
+                  var report = await runHistoricalReport(db, tu.input, todayStr);
+                  if (!report.error) historicalReports.push(report);
+                  out = historicalPreview(report);
+                }
+              } else out = await execTool(db, tu.name, tu.input, userId, req);
+            }
             catch (eT) { out = { error: (eT && eT.message) || 'tool failed' }; }
             toolTrace.push({ tool: tu.name, input: tu.input, count: out && (out.count != null ? out.count : (out.invoice_count != null ? out.invoice_count : null)), denied: !!(out && out.permission_denied) });
             if (out && out.source) { sources.push(out.source); }
             // Structured tables for the UI (full display slice, CSV-able)
-            if (out && !out.permission_denied && !out.error) {
+            if (tu.name !== HISTORICAL_TOOL.name && out && !out.permission_denied && !out.error) {
               if (out.rows && out.rows.length) { tables.push({ title: tu.name, rows: out.rows, totals: out.totals || null, truncated: !!out.rows_truncated_for_display }); }
               if (out.invoices && out.invoices.length) { tables.push({ title: 'invoices', rows: out.invoices, totals: out.totals || null }); }
               if (out.payments && out.payments.length) { tables.push({ title: 'payments', rows: out.payments }); }
@@ -345,11 +392,11 @@ export async function POST(req) {
           convo.push({ role: 'user', content: resultsBlock });
         }
         if (finalText == null && round >= MAX_ROUNDS) { finalText = 'I hit the safety limit on data lookups for one question — ask it in smaller pieces.'; }
-      } catch (eM) { lastErr = (eM && eM.message) || 'model call failed'; finalText = null; tables = []; sources = []; toolTrace = []; }
+      } catch (eM) { lastErr = (eM && eM.message) || 'model call failed'; finalText = null; tables = []; sources = []; toolTrace = []; historicalReports = []; }
     }
 
     if (finalText == null) { return NextResponse.json({ error: 'AI unavailable: ' + (lastErr || 'unknown') }, { status: 502 }); }
-    return NextResponse.json({ ok: true, answer: finalText, tables: tables, sources: sources, tool_trace: toolTrace, api_build_marker: API_BUILD_MARKER });
+    return NextResponse.json({ ok: true, answer: finalText, tables: tables, sources: sources, tool_trace: toolTrace, historical_reports: historicalReports, api_build_marker: API_BUILD_MARKER });
   } catch (e) {
     return NextResponse.json({ error: (e && e.message) || 'ai-reports failed', api_build_marker: API_BUILD_MARKER }, { status: 500 });
   }

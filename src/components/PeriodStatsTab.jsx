@@ -337,7 +337,7 @@ export default function PeriodStatsTab(props) {
     // necessary to file our taxes" — one click, every hub CSV the accountant
     // needs for the chosen period, consistently named. (Wave remains the 2026
     // book of record until cutover; this is the supporting detail.)
-    var tag = from + '_to_' + to;
+    var tag = data.from + '_to_' + data.to;
     var d = data.drills || {};
     dl('tax-pack-1-revenue-invoiced-' + tag + '.csv', rowsCsv(d.invoiced));
     var col2 = rowsCsv(d.collected);
@@ -375,7 +375,7 @@ export default function PeriodStatsTab(props) {
     var mo = ['month,invoiced,collected,bills_entered,bills_paid,net_cash'];
     (data.months || []).forEach(function (m) { mo.push(m.month + ',' + csvMoney(m.invoiced) + ',' + csvMoney(m.collected) + ',' + csvMoney(m.billed) + ',' + csvMoney(m.bills_paid) + ',' + csvMoney(m.net)); }); // ZD: null → "restricted"
     dl('tax-pack-9-monthly-summary-' + tag + '.csv', mo);
-    toast.success('Accountant pack downloaded — 12 CSVs for ' + from + ' → ' + to + ' (incl. the cash-basis income statement).');
+    toast.success('Accountant pack downloaded — 12 CSVs for ' + data.from + ' → ' + data.to + ' (incl. the cash-basis income statement).');
   }
   var inv = (data && data.invoices) || null;
   var bl = (data && data.bills) || null;
@@ -409,6 +409,9 @@ export default function PeriodStatsTab(props) {
         className="px-2 py-1 rounded-lg text-[10px] font-extrabold" style={{ background: '#7c3aed', color: '#ffffff' }}>🧾 Accountant pack</button>}
     </div>
 
+    {data && data.from && (from !== data.from || to !== data.to) && <div role="status" className="mb-2 text-xs text-slate-700">
+      Report and exports cover {data.from} → {data.to}.{!busy && !data.date_filters_locked && ' Select Go to apply the edited dates.'}
+    </div>}
     {!data ? <div className="text-[11px] text-slate-500">Loading…</div> :
      data.denied ? <div className="text-[11px]" style={{ color: '#92400e' }}>{data.error || 'Not permitted.'}</div> :
      <div>
@@ -502,7 +505,7 @@ export default function PeriodStatsTab(props) {
       {data.spending && <div className="mt-3 rounded-lg p-2" style={{ background: '#f8fafc', border: '1px solid #e2e8f0' }}>
         {data.spending.incomplete && <div className="mb-2 rounded p-2 text-[11px] font-bold" style={{ background: '#fee2e2', color: '#7f1d1d', border: '1px solid #fca5a5' }}>
           ⚠ This report is INCOMPLETE: {data.spending.incomplete.reason} Professional fees and income by category may be wrong, taxable income and deductible spending are not shown, and the Accountant pack cannot be downloaded until this is fixed. Reload to try again.</div>}
-        <div className="text-xs font-extrabold mb-1" style={{ color: '#0f172a' }}>💸 Spending by category — {from} → {to}</div>
+        <div className="text-xs font-extrabold mb-1" style={{ color: '#0f172a' }}>💸 Spending by category — {data.from} → {data.to}</div>
         {ptBlocks().map(function (pb) {
           var onP = ptIsOn(pb);
           var isAff = pb.kind === 'affiliate';
@@ -551,7 +554,7 @@ export default function PeriodStatsTab(props) {
         {/* v55.83-PV (Max): "tax reports need data for all of 2026" — the income
             side, from the bank feed (the only DATED full-year money record). */}
         {data.spending.in_categories && <div className="mt-3">
-          <div className="text-xs font-extrabold mb-1" style={{ color: '#0f172a' }}>💰 Money in by category — {from} → {to} (bank deposits)</div>
+          <div className="text-xs font-extrabold mb-1" style={{ color: '#0f172a' }}>💰 Money in by category — {data.from} → {data.to} (bank deposits)</div>
           <table className="w-full text-[11px]">
             <thead><tr style={{ borderBottom: '1px solid #cbd5e1', color: '#475569' }}>
               <th className="py-1 pr-2 text-left font-semibold">Category</th><th className="py-1 pr-2 text-right font-semibold">Deposits</th>
@@ -584,7 +587,7 @@ export default function PeriodStatsTab(props) {
             expense kinds). Transfers and Not-P&L money excluded on both
             sides. Uncategorized shown as its own line so the gap to a
             filing-ready statement is VISIBLE, never hidden. */}
-        {data.spending.in_categories && incomeStatementBlocked(data.spending) && <IncomeStatementUnavailable why={data.spending.incomplete.reason} from={from} to={to} />}
+        {data.spending.in_categories && incomeStatementBlocked(data.spending) && <IncomeStatementUnavailable why={data.spending.incomplete.reason} from={data.from} to={data.to} />}
         {data.spending.in_categories && !incomeStatementBlocked(data.spending) && (function () {
           var rev = 0; var cogs2 = 0; var exp2 = 0; var oin = 0; var oex = 0;
           (data.spending.in_categories || []).forEach(function (c) {
@@ -607,7 +610,7 @@ export default function PeriodStatsTab(props) {
               <span className="flex-1">{lbl}</span><span className="tabular-nums">{(val < 0 ? '−$' : '$') + fmt(Math.abs(val))}</span></div>;
           }
           return <div className="mt-3 rounded-lg p-3" style={{ background: '#ffffff', border: '2px solid #312e81', maxWidth: 560 }}>
-            <div className="text-xs font-extrabold mb-1" style={{ color: '#312e81' }}>📊 INCOME STATEMENT (cash basis, from the bank record) — {from} → {to}{ptOnNames.length ? ' — BREAKDOWN ON: ' + ptOnNames.join(', ') : ''}</div>
+            <div className="text-xs font-extrabold mb-1" style={{ color: '#312e81' }}>📊 INCOME STATEMENT (cash basis, from the bank record) — {data.from} → {data.to}{ptOnNames.length ? ' — BREAKDOWN ON: ' + ptOnNames.join(', ') : ''}</div>
             {line('Revenue (money received, income categories)', rev)}
             {line('− Cost of goods sold', -cogs2)}
             {line('GROSS PROFIT', gross, true)}

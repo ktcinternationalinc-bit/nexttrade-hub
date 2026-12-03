@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACH',
+    date: '2026-12-03',
+    label: 'Historical AI reports and monthly vendor bills',
+    items: [
+      'Super admins can open historical report templates or ask questions about historical sales, receipts and NexTrade expenses. Reports show their sources and flag gaps in the data.',
+      'Monthly Profitability shows vendor bills by currency as a reference total. Accounting exports use the dates of the report loaded on screen.',
+    ],
+  },
+  {
     version: 'v55.83-ACG',
     date: '2026-12-03',
     label: 'Bills imports, shipment details and duplicate review',

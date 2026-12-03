@@ -294,6 +294,12 @@ export function reportCsv(report, view, settings, grouping, successfulAt, error)
   coverageEntries(report.refresh || {}).forEach(([key, value]) => meta('refresh', key, value));
   Object.entries(report[view]?.totals || {}).forEach(([key, value]) => meta('totals', key, value === null ? 'Not available' : value));
   list(report.monthly).forEach(month => Object.entries(month[view] || {}).forEach(([key, value]) => meta(`month ${month.month}`, key, value === null ? 'Not available' : value)));
+  if (view === 'profitability') list(report.vendorBills).forEach(row => {
+    const section = `KTC vendor bills ${row.month}`;
+    meta(section, 'bill_count', row.count);
+    meta(section, 'missing_amount_or_currency_count', row.missing);
+    Object.entries(row.amounts).forEach(([currency, amount]) => meta(section, `billed_cents_${currency}`, amount));
+  });
   list(report[view]?.rows).forEach(row => source('source', row));
   if (view === 'cash') {
     if (grouping === 'category') list(report.cash?.groups).forEach(group => list(group.rows).forEach(row => source('category_presentation_not_additional_movement', row)));
@@ -692,6 +698,18 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
             {list(report.monthly).map(month => <tr key={month.month}><th scope="row">{month.month}</th>{monthlyMetrics.map(([key, label]) => <td className={styles.numeric} key={key}><button type="button" className={styles.metricButton} aria-label={`${month.month} ${label} breakdown`} onClick={() => openMetric(key, month.month)}><MetricValue totals={month[view]} metric={key} currency={currency} /></button></td>)}</tr>)}
           </tbody></table></div>{!list(report.monthly).length && <p className={styles.empty}>No monthly results returned.</p>}
         </section>
+        {view === 'profitability' && !!report.vendorBills?.length && <section className={styles.band} aria-label="KTC vendor bills">
+          <header className={styles.header}><h3>Total vendor bills</h3></header>
+          <p className={styles.meta}>KTC bills visible to your account, grouped by bill date. Includes unpaid bills and bills for inventory on hand. Credit notes reduce these totals.</p>
+          <div className={styles.scroll} tabIndex={0} role="region" aria-label="Vendor bills by month"><table className={styles.table}>
+            <thead><tr><th scope="col">Month</th><th scope="col">Bills</th><th scope="col">Billed amount</th></tr></thead>
+            <tbody>{report.vendorBills.map(row => <tr key={row.month}>
+              <th scope="row">{row.month}</th><td className={styles.numeric}>{row.count}</td>
+              <td className={styles.numeric}>{Object.entries(row.amounts).map(([code, amount]) => <div key={code}>{code} {formatCents(amount, code)}</div>)}
+                {!row.count && '0'}{row.missing > 0 && <small>Amount or currency unavailable for {row.missing} {row.missing === 1 ? 'bill' : 'bills'}</small>}</td>
+            </tr>)}</tbody>
+          </table></div>
+        </section>}
         {selection && detail && <section ref={detailRef} tabIndex={-1} className={styles.band} aria-label="Selected total breakdown">
           <header className={styles.header}><div><h3>{metricLabel(selection.metric)} / {selection.month || 'Full period'}</h3><MetricValue totals={selection.month ? report.monthly.find(month => month.month === selection.month)?.[view] : section.totals} metric={selection.metric} currency={currency} /></div>
             <button type="button" className={styles.iconButton} aria-label="Close breakdown" onClick={() => setSelection(null)}><X size={16} /></button></header>

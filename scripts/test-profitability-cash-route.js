@@ -246,6 +246,27 @@ test('NextTrade controls require a separate company grant and unauthorized compa
   assert(!JSON.stringify(result.body).includes('restricted-receipt'));
 });
 
+test('the reference total counts scoped bills by bill date independently of P&L costs and payments', async () => {
+  const fixture = (id, bill_date, currency, total_amount, extra = {}) => ({ id, bill_date, currency, total_amount,
+    category: 'supplier', bill_type: 'supplier', record_status: 'active', validation_status: 'unreviewed', ...extra });
+  const h = harness({ tables: {
+    vendor_bills: [fixture('stock', '2026-06-03', 'USD', 1000), fixture('credit', '2026-06-08', 'USD', 125, { bill_type: 'credit_note' }),
+      fixture('cad', '2026-06-09', 'CAD', 60), fixture('void', '2026-06-10', 'USD', 90, { record_status: 'void' }),
+      fixture('payroll-bill', '2026-06-11', 'USD', 8000), fixture('nt', '2026-06-12', 'USD', 9200),
+      fixture('missing', '2026-06-13', null, 5), fixture('outside', '2026-05-25', 'USD', 200),
+      fixture('outside-partial-month', '2026-06-01', 'USD', 456), fixture('july', '2026-07-01', 'USD', 320)],
+    company_bill_links: [{ id: 'nt-link', bill_id: 'nt', company_id: 'NEXTRADE_BOOKS', status: 'active' }],
+  } });
+  const result = await h.run({ date_from: '2026-06-02', date_to: '2026-08-31' });
+  assert.equal(result.status, 200, result.body.error);
+  assert.deepEqual(result.body.report.vendorBills, [
+    { month: '2026-06', count: 4, missing: 1, amounts: { CAD: 6000, USD: 87500 } },
+    { month: '2026-07', count: 1, missing: 0, amounts: { USD: 32000 } },
+    { month: '2026-08', count: 0, missing: 0, amounts: {} },
+  ]);
+  assert.equal(result.body.report.profitability.totals.operating_expenses_cents, 0);
+});
+
 test('canonical NextTrade sources load only for an authorized selected option and failures propagate', async () => {
   const grants = [...GRANTS, 'company.nextrade.view'];
   const off = harness({ grants }); assert.equal((await off.run()).status, 200);

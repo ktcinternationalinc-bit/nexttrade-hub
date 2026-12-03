@@ -2,6 +2,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import { fmtET, todayET } from '../lib/et-time';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
+import { HistoricalReportResult, HistoricalReportTemplates } from './HistoricalReports';
 
 export default function AIAssistant({ user, userProfile, users, customers }) {
   const myId = userProfile?.id || user?.id;
@@ -598,22 +599,22 @@ export default function AIAssistant({ user, userProfile, users, customers }) {
       // A question that smells like business data goes to the Reports engine
       // even in Chat mode, and the toggle flips so the user SEES where they
       // are. Chat stays for personas, drafting, and commands.
-      var DATA_RX = /invoice|payment|balance|outstanding|receivable|check|cheque|shipment|shipping order|release number|customer statement|revenue|sold|collected|treasury|recon|mismatch|فاتورة|فواتير|مدفوع|دفعات|رصيد|أرصدة|مستحق|شيك|شيكات|شحنة|شحنات|تقرير|مبيعات|تحصيل/i;
+      var DATA_RX = /invoice|payment|balance|outstanding|receivable|check|cheque|shipment|shipping order|release number|customer statement|revenue|sold|collected|treasury|recon|mismatch|historical report|inbound weight|inbound product|top customers|operating expenses|paid the most|فاتورة|فواتير|مدفوع|دفعات|رصيد|أرصدة|مستحق|شيك|شيكات|شحنة|شحنات|تقرير|مبيعات|تحصيل/i;
       var routeReports = aiMode === 'reports' || DATA_RX.test(question);
       if (routeReports && aiMode !== 'reports') { setAiMode('reports'); }
       if (routeReports) {
         // v55.83-NL — Reports mode. History passes only role+content text so the
         // model keeps conversational context ("now only the unpaid ones").
-        const hist = [...messages, newMsg].slice(-8).map(m => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: m.text || '' }));
+        const hist = messages.filter(m => m.text?.trim()).slice(-7).map(m => ({ role: m.role === 'ai' ? 'assistant' : 'user', content: m.text }));
         const res = await hubFetch('/api/ai/reports', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ question, history: hist.slice(0, -1), user_id: myId }),
+          body: JSON.stringify({ question, history: hist, user_id: myId }),
         });
         const data = await res.json();
         if (!data || data.ok !== true) {
           setMessages(prev => [...prev, { role: 'ai', text: '❌ ' + ((data && data.error) || 'Reports engine error') }]);
         } else {
-          setMessages(prev => [...prev, { role: 'ai', text: data.answer || 'No response', tables: data.tables || [], sources: data.sources || [] }]);
+          setMessages(prev => [...prev, { role: 'ai', text: data.answer || 'No response', tables: data.tables || [], sources: data.sources || [], historicalReports: data.historical_reports || [] }]);
           speak(data.answer || '');
         }
         setLoading(false);
@@ -861,6 +862,7 @@ ${today}`;
               {m.role === 'user' ? '🎤 You' : '🤖 AI Secretary'}
             </div>
             <div className="text-sm whitespace-pre-wrap" style={{lineHeight: 1.7}}>{m.text}</div>
+            {m.historicalReports?.map((report, reportIndex) => <HistoricalReportResult key={reportIndex} report={report} />)}
             {/* v55.83-NL — report tables: real database rows with totals + CSV.
                 Rendered from structured data, never re-typed by the model. */}
             {m.tables && m.tables.length > 0 && m.tables.map(function (tb, ti) {
@@ -1002,6 +1004,9 @@ ${today}`;
         )}
         <div ref={chatEndRef} />
       </div>
+      {aiMode === 'reports' && (userProfile?.role || user?.role) === 'super_admin' && <HistoricalReportTemplates onReport={historicalReports => {
+        setMessages(prev => [...prev, { role: 'ai', text: '', historicalReports }]);
+      }} />}
 
       {/* Input Bar — Mobile Optimized */}
       <div className="rounded-xl p-2" style={{

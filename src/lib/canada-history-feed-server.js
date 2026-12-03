@@ -26,7 +26,7 @@ function isYm(v) { return typeof v === 'string' && /^\d{4}-\d{2}$/.test(v); }
 var CANADA_WAREHOUSE = /cambridge|canada|ontario/i;
 
 // Pure (tested without a network): the warehouse's answer -> the Canadian flow the Hub uses.
-export function normaliseGradeFlow(ans, cfg) {
+export function normaliseGradeFlow(ans, cfg, options) {
   var idp = feedIdentityProblem(ans, cfg);
   if (idp) { return { state: 'unavailable', reason: idp }; }
   if (!ans || ans.ok !== true || !Array.isArray(ans.grades) || !Array.isArray(ans.inbound) || !Array.isArray(ans.outbound)) {
@@ -79,15 +79,26 @@ export function normaliseGradeFlow(ans, cfg) {
   }
   var rowsIn = rows(ans.inbound, 'in'); var rowsOut = rows(ans.outbound, 'out');
   excluded.usa_lb = Math.round(excluded.usa_lb * 100) / 100; excluded.other_warehouse_lb = Math.round(excluded.other_warehouse_lb * 100) / 100;
-  return { state: 'ok', site: String(ans.site || cfg.host), source: cfg.source, generated_at: gen, through: gen.slice(0, 7),
+  var result = { state: 'ok', site: String(ans.site || cfg.host), source: cfg.source, generated_at: gen, through: gen.slice(0, 7),
     first_in: b.first_in.slice(0, 10), last_in: b.last_in.slice(0, 10), first_out: b.first_out.slice(0, 10), last_out: b.last_out.slice(0, 10),
     rows_in: rowsIn, rows_out: rowsOut, excluded: excluded,
     scope_unknown: Object.keys(scopeUnknown).sort().map(function (k) { return { grade: k, in_lb: Math.round(scopeUnknown[k].in_lb * 100) / 100, out_lb: Math.round(scopeUnknown[k].out_lb * 100) / 100 }; }),
     scope: anyCanada ? 'New-system figures are the Canadian side only: grades named “… Canada”, plus the unnamed grades (Roofing, PVC, TPO …) from the Canadian warehouse.'
       : 'New-system figures: the warehouse list names no Canadian warehouse, so unnamed grades (Roofing, PVC, TPO …) include every warehouse.' };
+  if (options && options.includeTexas === true) {
+    result.texas_rows_in = ans.inbound.flatMap(function (row) {
+      if (!row || !isYm(row.ym) || row.lb == null) return [];
+      var name = gName[String(row.cgt_id)];
+      var warehouse = wName[String(row.warehouse_id)] || '';
+      var pounds = Number(row.lb);
+      if (!name || /\bcanada\b/i.test(name) || !/\b(houston|san antonio|texas|usa|tx)\b/i.test(warehouse) || !isFinite(pounds)) return [];
+      return [{ grade: name, warehouse: warehouse, ym: row.ym, lb: Math.round(pounds * 100) / 100 }];
+    });
+  }
+  return result;
 }
 
-export async function readGradeFlow(env) {
+export async function readGradeFlow(env, options) {
   var cfg = warehouseFeedConfig(env || process.env);
   if (cfg.error) { return { state: 'not_configured', reason: cfg.error }; }
   var url = '';
@@ -101,7 +112,7 @@ export async function readGradeFlow(env) {
     if (!res.ok) { return { state: 'unavailable', reason: 'the warehouse (' + cfg.host + ') answered ' + res.status + '.' }; }
     var ans = null;
     try { ans = await res.json(); } catch (eJ) { return { state: 'unavailable', reason: 'the warehouse answer could not be read.' }; }
-    return normaliseGradeFlow(ans, cfg);
+    return normaliseGradeFlow(ans, cfg, options);
   } catch (e) {
     return { state: 'unavailable', reason: 'the warehouse (' + cfg.host + ') could not be reached.' };
   } finally {

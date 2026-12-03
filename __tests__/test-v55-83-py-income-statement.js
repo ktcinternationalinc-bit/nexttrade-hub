@@ -34,6 +34,12 @@ ok('3: the Accountant pack carries it as CSV #12 with the same warnings (12 CSVs
   /12 CSVs for/.test(ps));
 ok('4: the statement says what cash basis means and defers the basis choice to the accountant — no legal overreach',
   /income when received, expenses when paid/.test(ps) && /your accountant confirms which basis you file on/.test(ps));
+ok('5: both statements, category headings and accountant exports use the period returned by the server',
+  ['Spending by category — {data.from} → {data.to}', 'Money in by category — {data.from} → {data.to}',
+    'from the bank record) — {data.from} → {data.to}', 'from={data.from} to={data.to}',
+    "var tag = data.from + '_to_' + data.to", "12 CSVs for ' + data.from + ' → ' + data.to"].every(function (part) {
+    return ps.includes(part);
+  }));
 
 console.log('');
 console.log('PY: ' + pass + ' passed, ' + fail + ' failed');

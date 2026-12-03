@@ -145,7 +145,7 @@ if (failures.length) {
   okR('NR3: the toggle flips visibly when auto-routed (no silent engine switch)',
     /if \(routeReports && aiMode !== 'reports'\) \{ setAiMode\('reports'\); \}/.test(ui2));
   okR('NR4: Chat mode remains for everything else (the /api/ask path still exists)',
-    /fetch\('\/api\/ask'/.test(ui2));
+    /(?:hubF|f)etch\('\/api\/ask'/.test(ui2));
 
   if (f.length) { console.log('NR FAILED: ' + f.join(' | ')); process.exit(1); }
   else { console.log('ALL NR ADDENDUM CHECKS PASSED'); }
