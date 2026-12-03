@@ -181,6 +181,10 @@ begin
       where table_schema = 'public' and table_name = 'plaid_accounts' and column_name = 'excluded_wave_business_id') then
       grant select (excluded_wave_business_id) on public.plaid_accounts to authenticated;
     end if;
+    if exists (select 1 from information_schema.columns
+      where table_schema = 'public' and table_name = 'plaid_accounts' and column_name = 'hide_unlinked_transactions') then
+      grant select (hide_unlinked_transactions) on public.plaid_accounts to authenticated;
+    end if;
   end if;
 end;
 $$;

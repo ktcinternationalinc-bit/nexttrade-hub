@@ -50,6 +50,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const [assigning, setAssigning] = useState(false);
   const [connectModalOpen, setConnectModalOpen] = useState(false);
   const [connectBizSel, setConnectBizSel] = useState('');
+  const [historyChoice, setHistoryChoice] = useState(null);
   // v55.83-GJ — without bank.view_all_accounts, staff are locked to the silo default account and
   // can't pick "All accounts" or see other silos' connections.
   const isSuperAdmin = !!(userProfile && userProfile.role === 'super_admin');
@@ -96,7 +97,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     } catch (e) { console.error('[bank-assign]', e); setError('Assign failed: ' + ((e && e.message) || e)); }
     setAssigning(false);
   };
-  const removeBankLink = async (conn, account) => {
+  const removeBankLink = async (conn, account, hideHistory = false, changeHistory = false) => {
     setAssigning(true);
     setSyncConn(null);
     setError('');
@@ -104,8 +105,10 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     try {
       const headers = await bankSessionHeaders(supabase, true);
       const action = account ? {
-        action: 'unlink_account_company', connection_id: conn.id,
-        plaid_account_id: account.plaid_account_id, wave_business_id: accountCompany(account, conn)
+        action: changeHistory ? 'unlinked_history_visibility' : 'unlink_account_company', connection_id: conn.id,
+        plaid_account_id: account.plaid_account_id,
+        wave_business_id: changeHistory ? account.excluded_wave_business_id : accountCompany(account, conn),
+        hide_transactions: hideHistory
       } : { action: 'archive_connection', connection_id: conn.id };
       let confirmation;
       while (true) {
@@ -115,8 +118,10 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         });
         const result = await res.json();
         if (result.ok) {
-          setNotice(account
-            ? 'Account removed from ' + bizLabel(action.wave_business_id) + '. Its accounting history was kept.'
+          setNotice(changeHistory
+            ? hideHistory ? 'Past transactions hidden from RTM Transactions and its totals.' : 'Past transactions restored to RTM Transactions and its totals.'
+            : account
+            ? 'Account removed from ' + bizLabel(action.wave_business_id) + (hideHistory ? '. Past transactions are hidden from RTM Transactions and its totals.' : '. Its accounting history was kept.')
             : 'Bank link deleted. Its accounting history was kept.');
           await loadData();
           return;
@@ -128,9 +133,15 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           ? 'Warning: This link has categorized, matched, or otherwise reviewed transactions.\n\n'
           : result.activity_check_limited ? 'Warning: Your permissions limit which accounting activity can be checked before removal.\n\n' : '';
         const changed = confirmation ? 'The link changed since your last confirmation.\n\n' : '';
-        const prompt = account
+        const historyEffect = hideHistory
+          ? 'Past transactions will be hidden from RTM Transactions and its totals. Categories and matches stay on file.'
+          : 'Existing transactions, categories, and matches stay on file.';
+        const prompt = changeHistory
+          ? (hideHistory ? 'Hide' : 'Show') + ' past transactions for ' + bank + (result.mask ? ' ··' + result.mask : ' account') +
+            ' in RTM?\n\n' + warning + (hideHistory ? historyEffect : 'Past transactions will return to RTM Transactions and its totals.')
+          : account
           ? 'Remove ' + bank + (result.mask ? ' ··' + result.mask : ' account') + ' from ' + companies + '?\n\n' + warning +
-            'Future imports for this account into ' + companies + ' will stop. Existing transactions, categories, and matches stay on file. Links in other companies stay connected.'
+            'Future imports for this account into ' + companies + ' will stop. ' + historyEffect + ' Links in other companies stay connected.'
           : 'Delete the ' + bank + ' bank link?\n\n' + warning +
             'This removes the entire link for ' + companies + ' and stops future imports through it. Existing transactions, categories, and matches stay on file.';
         if (!window.confirm(changed + prompt)) return;
@@ -149,7 +160,8 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     </button>
   );
   const unlinkAccountButton = (account, conn) => canManageLinks && accountCompany(account, conn) && (
-    <button type="button" onClick={() => removeBankLink(conn, account)} disabled={assigning || syncing}
+    <button type="button" onClick={() => accountCompany(account, conn) === 'RTM_BOOKS'
+      ? setHistoryChoice({ conn, account }) : removeBankLink(conn, account)} disabled={assigning || syncing}
       aria-label={'Remove ' + (account.mask ? 'account ending in ' + account.mask : account.name || 'account') + ' from ' + bizLabel(accountCompany(account, conn))}
       className="px-2 py-1 rounded border border-red-200 text-red-700 hover:bg-red-50 text-[11px] font-semibold disabled:opacity-50">
       Remove from {bizLabel(accountCompany(account, conn))}
@@ -194,8 +206,9 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       // v55.83-JX — hide archived/duplicate connections from the active list.
       setConnections((conns || []).filter(c => c.status !== 'archived'));
       try {
-        let pa = await supabase.from('plaid_accounts').select(ACCOUNT_FIELDS + ',excluded_wave_business_id');
-        if (pa.error?.code === '42703') pa = await supabase.from('plaid_accounts').select(ACCOUNT_FIELDS);
+        const unlinkFields = ACCOUNT_FIELDS + ',excluded_wave_business_id';
+        let pa = await supabase.from('plaid_accounts').select(unlinkFields + ',hide_unlinked_transactions');
+        if (pa.error?.code === '42703') pa = await supabase.from('plaid_accounts').select(unlinkFields);
         setPlaidAccts(pa.data || []);
       } catch (ePA) { setPlaidAccts([]); }
 
@@ -556,10 +569,43 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const totalOut = seeBankBalances ? countedTxns.filter(t => t.amount > 0).reduce((s, t) => s + t.amount, 0) : null;
 
   const fmtMoney = (n) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(Math.abs(n || 0));
+  const unlinkedRtmAccounts = getActiveWaveBusiness() === 'RTM_BOOKS' && canManageLinks
+    ? plaidAccts.filter(a => a.excluded_wave_business_id === 'RTM_BOOKS') : [];
 
   return (
     <div>
       <h2 className="text-xl font-extrabold mb-3">🏦 Bank / البنك</h2>
+      {historyChoice && (
+        <div className="fixed inset-0 z-[210] bg-black/60 flex items-start justify-center p-4">
+          <div role="dialog" aria-modal="true" aria-labelledby="unlink-history-title" className="max-w-md w-full bg-white text-slate-900 rounded-xl p-4 shadow-xl">
+            <h3 id="unlink-history-title" className="font-bold">Remove {historyChoice.account.mask ? '••' + historyChoice.account.mask : historyChoice.account.name || 'account'} from RTM</h3>
+            <p className="text-sm mt-2">Choose whether past transactions should appear in RTM Transactions and its totals. You can change this later.</p>
+            <div className="flex flex-wrap gap-2 mt-4">
+              {[false, true].map(hide => (
+                <button key={String(hide)} type="button" className="border rounded px-3 py-1.5 text-sm font-semibold"
+                  onClick={() => { setHistoryChoice(null); removeBankLink(historyChoice.conn, historyChoice.account, hide); }}>
+                  {hide ? 'Hide past transactions' : 'Keep past transactions'}
+                </button>
+              ))}
+              <button type="button" className="px-2 text-sm underline" onClick={() => setHistoryChoice(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {unlinkedRtmAccounts.length > 0 && (
+        <details className="mb-3 rounded-lg border border-slate-200 bg-white p-3 text-slate-900">
+          <summary className="cursor-pointer text-sm font-bold">Unlinked RTM accounts ({unlinkedRtmAccounts.length})</summary>
+          {unlinkedRtmAccounts.map(a => (
+            <div key={a.plaid_account_id} className="mt-2 flex flex-wrap gap-2 items-center justify-between text-sm">
+              <span>{a.name || a.official_name || 'Bank account'}{a.mask ? ' ••' + a.mask : ''} · {a.hide_unlinked_transactions ? 'Past transactions hidden' : 'Past transactions kept'}</span>
+              <button type="button" disabled={assigning || syncing} className="border rounded px-2 py-1 disabled:opacity-50"
+                onClick={() => removeBankLink({ id: a.connection_id }, a, !a.hide_unlinked_transactions, true)}>
+                {a.hide_unlinked_transactions ? 'Show past transactions' : 'Hide past transactions'}
+              </button>
+            </div>
+          ))}
+        </details>
+      )}
 
       {connectModalOpen && (
         <div className="fixed inset-0 z-[210] bg-black/70 backdrop-blur-sm flex items-start justify-center" style={{ padding: 16 }} onClick={function () { setConnectModalOpen(false); }}>

@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABJ',
+    date: '2026-12-03',
+    title: 'Choose which bank history appears in RTM',
+    items: [
+      { text: 'When you remove a bank account from RTM, choose whether its past transactions should appear in RTM Transactions and its totals.' },
+      { text: 'Go to Bank → Unlinked RTM accounts to hide or show past transactions at any time.' },
+    ],
+  },
+  {
     version: 'v55.83-ABI',
     date: '2026-12-03',
     title: 'Remove a bank account from one company',

@@ -62,12 +62,25 @@ function fail(msg, st) { return NextResponse.json({ ok: false, error: msg }, { s
 function readFail(what, e) { return NextResponse.json({ ok: false, error: missingRel(e) ? SQL_MISSING : 'Could not read ' + what + ' (' + ((e && e.message) || 'error') + ') — nothing changed.' }, { status: missingRel(e) ? 409 : 503 }); }
 
 async function pageLines(db, companyId, from, to, taxReport) {
+  var hidden = [];
+  if (companyId === 'RTM_BOOKS') {
+    for (var offset = 0; ; offset += 500) {
+      var accountPage = await db.from('plaid_accounts').select('plaid_account_id')
+        .eq('excluded_wave_business_id', companyId).eq('hide_unlinked_transactions', true)
+        .order('plaid_account_id').range(offset, offset + 499);
+      if (accountPage.error) return { error: accountPage.error };
+      hidden = hidden.concat((accountPage.data || []).map(function (a) { return a.plaid_account_id; }).filter(Boolean));
+      if (!accountPage.data || accountPage.data.length < 500) break;
+    }
+  }
+  var hiddenFilter = hidden.map(function (id) { return '"' + id.replace(/["\\]/g, '\\$&') + '"'; }).join(',');
   var out = [];
   for (var pg = 0; pg < 30; pg++) {
     var columns = LINE_COLS + (companyId === NEXTRADE_COMPANY_ID ? ', bank_source, plaid_transaction_id, iso_currency' : '');
     if (taxReport) { columns += ', source_file:raw->>source_file, source_row:raw->>source_row'; }
     var query = db.from('bank_transactions').select(columns).eq('wave_business_id', companyId)
       .or('review_status.is.null,review_status.neq.duplicate');
+    if (hiddenFilter) query = query.or('account_id.is.null,account_id.not.in.(' + hiddenFilter + ')');
     if (taxReport) {
       query = query.not('pending', 'is', true).or('and(posted_date.gte.' + from + ',posted_date.lte.' + to + '),and(posted_date.is.null,date.gte.' + from + ',date.lte.' + to + ')');
     } else {

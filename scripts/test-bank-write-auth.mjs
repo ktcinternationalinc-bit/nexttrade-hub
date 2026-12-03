@@ -63,7 +63,7 @@ function fixture(options = {}) {
             if (patch) { writes.push({ table, filters, patch }); data = [{ id: TXN, ...patch }]; }
             else if (connection) data = options.transaction ? [options.transaction] : [];
             else data = [{ id: TXN, category_status: 'unreviewed', wave_transaction_id: null, wave_account_id: null }];
-          } else if (connection && ['payment_matches', 'accounting_invoice_payments', 'bank_transaction_splits', 'unapplied_deposits', 'customer_credits', 'vendor_bill_payments', 'wire_packages'].includes(table)) {
+          } else if (connection && ['payment_matches', 'accounting_invoice_payments', 'bank_transaction_splits', 'unapplied_deposits', 'customer_credits', 'vendor_bill_payments', 'wire_packages', 'rtm_bank_reconciliations'].includes(table)) {
             data = options[table] || [];
           } else throw new Error('Unexpected table ' + table);
           return Promise.resolve({ data, error: null }).then(resolve, reject);
@@ -278,4 +278,61 @@ test('Plaid sync skips the RTM copy of 6338 and still imports the KTC copy', asy
   assert.equal((await response.json()).synced, 1);
   assert.deepEqual(saved.map(row => [row.account_id, row.wave_business_id]), [['ktc-account', 'ktc']]);
   assert.deepEqual(settledAccounts, ['ktc-account']);
+});
+
+test('RTM history can be hidden and restored without changing the feed or transactions', async () => {
+  const f = fixture({
+    permissions: ['bank.connections'], connection: { ...CONNECTION, wave_business_id: 'RTM_BOOKS' },
+    accounts: [{ plaid_account_id: 'a', wave_business_id: 'RTM_BOOKS', excluded_wave_business_id: 'RTM_BOOKS', hide_unlinked_transactions: false }],
+    transaction: { id: TXN, company_category: 'freight' }
+  });
+  const scope = {
+    action: 'unlinked_history_visibility', wave_business_id: 'RTM_BOOKS',
+    connection_id: CONNECTION.id, plaid_account_id: 'a'
+  };
+  const hide = { ...scope, hide_transactions: true };
+  const warning = await (await f.route.POST(request(hide))).json();
+  assert.equal(warning.has_activity, true);
+  assert.deepEqual(f.writes, []);
+  assert.equal((await f.route.POST(request({ ...hide, confirmation: warning.confirmation }))).status, 200);
+  const show = { ...scope, hide_transactions: false };
+  const preview = await (await f.route.POST(request(show))).json();
+  assert.equal((await f.route.POST(request({ ...show, confirmation: preview.confirmation }))).status, 200);
+  assert.deepEqual(f.writes.map(write => [write.table, write.patch]), [
+    ['plaid_accounts', { hide_unlinked_transactions: true }],
+    ['plaid_accounts', { hide_unlinked_transactions: false }]
+  ]);
+});
+
+test('RTM transaction paging filters hidden accounts before reading rows and preserves rows with no account', async () => {
+  const source = readFileSync(new URL('../src/app/api/accounting/company-books/route.js', import.meta.url), 'utf8');
+  const pageLines = new Function('LINE_COLS', 'NEXTRADE_COMPANY_ID',
+    source.slice(source.indexOf('async function pageLines('), source.indexOf('async function loadCats(')) + '\nreturn pageLines;'
+  )('id, account_id', 'NEXTRADE_BOOKS');
+  const filters = [];
+  const db = { from(table) {
+    const query = {
+      select: () => query, order: () => query, gte: () => query, lte: () => query,
+      eq(key, value) { filters.push([table, key, value]); return query; },
+      or(value) { filters.push([table, 'or', value]); return query; },
+      range() {
+        filters.push([table, 'range']);
+        return { data: table === 'plaid_accounts' ? [{ plaid_account_id: 'old-rtm' }] : [] };
+      }
+    };
+    return query;
+  } };
+  await pageLines(db, 'RTM_BOOKS', '2026-01-01', '2026-12-03', false);
+  assert.deepEqual(filters, [
+    ['plaid_accounts', 'excluded_wave_business_id', 'RTM_BOOKS'],
+    ['plaid_accounts', 'hide_unlinked_transactions', true],
+    ['plaid_accounts', 'range'],
+    ['bank_transactions', 'wave_business_id', 'RTM_BOOKS'],
+    ['bank_transactions', 'or', 'review_status.is.null,review_status.neq.duplicate'],
+    ['bank_transactions', 'or', 'account_id.is.null,account_id.not.in.("old-rtm")'],
+    ['bank_transactions', 'range']
+  ]);
+  filters.length = 0;
+  await pageLines(db, 'NEXTRADE_BOOKS', '2026-01-01', '2026-12-03', false);
+  assert.equal(filters.some(([table]) => table === 'plaid_accounts'), false);
 });

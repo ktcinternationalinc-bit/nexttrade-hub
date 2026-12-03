@@ -138,7 +138,7 @@ async function bankLinkHasAccountingActivity(db, connectionId, accountIds, compa
     const { data: rows, error } = await query;
     if (error) throw error;
     if (!rows.length) return false;
-    if (rows.some(row => row.classification || row.wave_account_id || row.wave_transaction_id ||
+    if (rows.some(row => row.classification || row.company_category || row.wave_account_id || row.wave_transaction_id ||
       row.category_verified || row.transfer_group_id || row.matched_at)) return true;
     if (Object.keys(await protectedBankTxnIds(db, rows)).length) return true;
     const transactionIds = rows.map(row => row.id);
@@ -146,7 +146,11 @@ async function bankLinkHasAccountingActivity(db, connectionId, accountIds, compa
       db.from('vendor_bill_payments').select('bank_transaction_id').in('bank_transaction_id', transactionIds)
         .or('voided.is.null,voided.eq.false').limit(1),
       db.from('wire_packages').select('bank_transaction_id').in('bank_transaction_id', transactionIds)
-        .eq('status', 'attached').limit(1)
+        .eq('status', 'attached').limit(1),
+      ...(companyId === 'RTM_BOOKS' ? [
+        db.from('rtm_bank_reconciliations').select('bank_transaction_id').in('bank_transaction_id', transactionIds)
+          .is('reversed_at', null).limit(1)
+      ] : [])
     ]);
     if (references.some(result => result.data?.length)) return true;
     for (const result of references) {
@@ -174,7 +178,7 @@ export async function POST(req) {
     // payments.match (same as match/unmatch/status), per Codex's launch-safe rule.
     var permKey = (action === 'match_invoice' || action === 'unmatch' || action === 'force_unmatch_wave' || action === 'save_splits' || action === 'create_unapplied' || action === 'update_match' || action === 'mark_review_duplicates') ? 'payments.match'
       : (action === 'set_status' ? 'payments.match' : 'bank.classify');
-    if (action === 'archive_connection' || action === 'unlink_account_company') permKey = 'bank.connections';
+    if (action === 'archive_connection' || action === 'unlink_account_company' || action === 'unlinked_history_visibility') permKey = 'bank.connections';
     var verifiedSuper = false;
     try { verifiedSuper = bankSuperAdminIds(process.env).includes(access.authUserId); } catch (_) { /* keep ordinary operational grants independent */ }
     var gate = verifiedSuper ? { ok: true } : await assertPermission(db, by, permKey, req);
@@ -890,25 +894,32 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, restamped: (ctRes && ctRes.data) ? ctRes.data.length : 0, connection_id: cid, wave_business_id: cBiz, api_build_marker: API_BUILD_MARKER });
     }
 
-    if (action === 'unlink_account_company') {
+    if (action === 'unlink_account_company' || action === 'unlinked_history_visibility') {
       const { connection_id: id, plaid_account_id: accountId, wave_business_id: companyId } = body;
-      if (!id || !accountId || !companyId) {
+      const changeHistory = action === 'unlinked_history_visibility';
+      const rtmHistory = companyId === 'RTM_BOOKS';
+      const hideHistory = body.hide_transactions === true;
+      if (!id || !accountId || !companyId || (changeHistory && (!rtmHistory || typeof body.hide_transactions !== 'boolean')) ||
+          (hideHistory && !rtmHistory)) {
         return NextResponse.json({ ok: false, error: 'Choose a bank account and company.' }, { status: 400 });
       }
+      const accountFields = 'plaid_account_id, wave_business_id, excluded_wave_business_id, mask' +
+        (rtmHistory ? ', hide_unlinked_transactions' : '');
       const [{ data: account, error: accountError }, { data: connection, error: connectionError }] = await Promise.all([
-        db.from('plaid_accounts').select('plaid_account_id, wave_business_id, excluded_wave_business_id, mask')
+        db.from('plaid_accounts').select(accountFields)
           .eq('connection_id', id).eq('plaid_account_id', accountId).maybeSingle(),
         db.from('bank_connections').select('id, institution_name, status, wave_business_id').eq('id', id).maybeSingle()
       ]);
       if (accountError || connectionError) throw accountError || connectionError;
-      if (!account || !connection || connection.status === 'archived' ||
-          (account.wave_business_id || connection.wave_business_id) !== companyId) {
-        return NextResponse.json({ ok: false, error: 'This account is no longer linked to the selected company.' }, { status: 409 });
+      const unlinked = account?.excluded_wave_business_id === companyId;
+      if (!account || !connection || (changeHistory ? !unlinked : connection.status === 'archived' ||
+          (account.wave_business_id || connection.wave_business_id) !== companyId)) {
+        return NextResponse.json({ ok: false, error: 'This account’s association with the selected company changed. Refresh and try again.' }, { status: 409 });
       }
-      if (account.excluded_wave_business_id === companyId) return NextResponse.json({ ok: true });
+      if (unlinked && (!changeHistory || account.hide_unlinked_transactions === hideHistory)) return NextResponse.json({ ok: true });
 
-      const hasActivity = await bankLinkHasAccountingActivity(db, connection.id, [account.plaid_account_id], companyId);
-      const confirmation = JSON.stringify([connection.id, accountId, companyId, hasActivity]);
+      const hasActivity = (!changeHistory || hideHistory) && await bankLinkHasAccountingActivity(db, connection.id, [account.plaid_account_id], companyId);
+      const confirmation = JSON.stringify([action, connection.id, accountId, companyId, hideHistory, hasActivity]);
       if (body.confirmation !== confirmation) {
         return NextResponse.json({
           ok: false, confirmation, companies: [companyId], has_activity: hasActivity, activity_check_limited: payZD.canSeeLines !== true,
@@ -916,14 +927,17 @@ export async function POST(req) {
         }, { status: 409 });
       }
 
-      let update = db.from('plaid_accounts').update({ excluded_wave_business_id: companyId })
+      const patch = changeHistory ? { hide_unlinked_transactions: hideHistory } : { excluded_wave_business_id: companyId };
+      if (rtmHistory) patch.hide_unlinked_transactions = hideHistory;
+      let update = db.from('plaid_accounts').update(patch)
         .eq('connection_id', id).eq('plaid_account_id', accountId);
       update = account.wave_business_id == null ? update.is('wave_business_id', null) : update.eq('wave_business_id', account.wave_business_id);
+      if (changeHistory) update = update.eq('excluded_wave_business_id', companyId).eq('hide_unlinked_transactions', account.hide_unlinked_transactions);
       const { data: removed, error: removeError } = await update.select('plaid_account_id');
       if (removeError) throw removeError;
       if (!removed.length) return NextResponse.json({ ok: false, error: 'The account assignment changed. Refresh and try again.' }, { status: 409 });
-      await audit(db, by, 'bank_account_unlinked', 'plaid_account', accountId, {
-        connection_id: id, wave_business_id: companyId, had_accounting_activity: hasActivity
+      await audit(db, by, changeHistory ? 'bank_account_history_visibility' : 'bank_account_unlinked', 'plaid_account', accountId, {
+        connection_id: id, wave_business_id: companyId, had_accounting_activity: hasActivity, transactions_hidden: hideHistory
       });
       return NextResponse.json({ ok: true });
     }
@@ -973,5 +987,5 @@ export async function POST(req) {
 }
 
 export async function GET() {
-  return NextResponse.json({ ok: true, api_build_marker: API_BUILD_MARKER, route: API_ROUTE, account_company_unlink: true });
+  return NextResponse.json({ ok: true, api_build_marker: API_BUILD_MARKER, route: API_ROUTE, account_company_unlink: true, unlinked_history_visibility: true });
 }
