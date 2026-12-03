@@ -118,6 +118,7 @@ async function approve(wid) {
   var g = await call(wires, 'u1', { action: 'get', id: wid });
   for (var i = 0; i < g.lines.length; i++) { await call(wires, 'u1', { action: 'review_bill', id: wid, bill_id: g.lines[i].bill_id }); await call(wires, 'u2', { action: 'review_bill', id: wid, bill_id: g.lines[i].bill_id }); }
   var s1 = await call(wires, 'u1', { action: 'signoff', id: wid, note: 'checked every bill against the orders' });
+  await require('./helpers/wire-signature-fixture').reviewForSignature(db, call.bind(null, wires), 'u2', wid);
   var s2 = await call(wires, 'u2', { action: 'signoff', id: wid, note: 'second check — matches' });
   return s1.ok && s2.ok && s2.approved;
 }

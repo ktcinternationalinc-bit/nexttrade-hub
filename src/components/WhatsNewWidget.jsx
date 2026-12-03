@@ -33,6 +33,17 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACA',
+    date: '2026-12-03',
+    label: 'Bills, Warehouse Check, and payment history',
+    items: [
+      'Bills has clearer balances, search, and filters. Choose how to group the list, and find reports, rules, and mailbox actions under Bill tools.',
+      'Before the second wire signature, the signer confirms current Warehouse Check results for goods or reviews the service-bill details.',
+      'The audit trail shows who checked each bill and how a deposit changed the invoice balance.',
+      'Future payroll bills auto-validate only for approved Intuit Payroll names or Warehouse staff linked to NexTrade payroll.',
+    ],
+  },
+  {
     version: 'v55.83-ABZ',
     date: '2026-12-03',
     label: 'NextTrade splits in Profitability and Cash Flow',

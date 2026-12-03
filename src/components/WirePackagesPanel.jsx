@@ -79,6 +79,7 @@ var HIST_WORDS = {
   wire_bill_reviewed: '👁 opened and checked a bill', wire_package_deleted: '🗑 deleted the wire', wire_package_prepared: '➕ prepared the wire',
    wire_package_updated: '✏ changed the wire', wire_package_audit_run: '🤖 check ran',
   wire_check_overridden: '↷ overrode a check', wire_package_signoff_1: '✍ signed 1st', wire_package_signoff_2: '✍ signed 2nd (approved)',
+  wire_warehouse_bill_confirmed: 'Confirmed a bill in Warehouse Check for the second signature',
   wire_package_sent: '📤 marked it sent', wire_package_attached: '🔗 attached the bank line', wire_package_rtm_proof: '📎 added RTM proof',
   bill_paid_via_set: '🏢 bills marked “paid through”', wire_package_cancelled: '✕ cancelled', wire_package_reversed: '↩ undid the wire', wire_package_mark_failed: '⚠ marking failed',
   wire_recorded_after_the_fact: '🕘 recorded a wire sent before the Hub had wires', wire_sent_date_changed: '📅 corrected the sent date', wire_date_changed: '📅 changed the wire date', wire_confirmation_read: '🔎 bank confirmation read' /* WV */, bank_line_filed_professional_fees: '🗂 bank line filed under professional fees', // v55.83-RZ
@@ -474,6 +475,10 @@ export default function WirePackagesPanel(props) {
           nx.picks = e.presetAmounts ? Object.fromEntries(result.ticked
             .filter(function (bill) { return Object.hasOwn(e.presetAmounts, bill.id); })
             .map(function (bill) { return [bill.id, e.presetAmounts[bill.id]]; })) : result.picks;
+          if (result.skipped.length) {
+            nx.presetMsg = { bad: true, text: result.skipped.length + ' of the selected bills could not be ticked. ' +
+              [...new Set(result.skipped.map(function (bill) { return bill.why; }))].join(' ') };
+          }
           nx.presetBills = null;
         }
         if (e.presetBill && j && j.ok) { var pp = presetPick(nx.picks, nx.bills, e.presetBill); nx.picks = pp.picks; nx.presetBill = null; nx.presetMsg = pp.ticked ? { bad: false, text: (pp.bill.vendor_name || 'The bill') + ' ' + (pp.bill.bill_number || '') + ' is ticked for $' + fmt(pp.bill.open) + '. Pick the KTC transfer to NextTrade it is paid from (below), or leave it as an ordinary wire, then Save & check.' } : { bad: true, text: pp.why } }
@@ -591,8 +596,6 @@ export default function WirePackagesPanel(props) {
     });
   }
   function sign() {
-    var mine = (det.audit && det.audit.my_reviewed) || []; var left = det.lines.filter(function (l) { return mine.indexOf(l.bill_id) < 0; });
-    if (left.length) { toast.error('Open and check every bill before you sign — ' + left.length + ' not checked yet (👁 Open & check, in the bills list below).'); return; }
     act({ action: 'signoff', id: det.package.id, note: note }, function (j) { return j.approved ? '✅ 2nd signature — APPROVED. It can be sent now.' : '✍ 1st signature recorded — now a DIFFERENT person signs.'; }).then(function () { setNote(''); }); }
   function sendIt() {
     var probS = confirmationSendProblem(sendF, det.package.id, localToday()); // v55.83-WV (Codex 09:09) — one rule set, tested in the library
@@ -993,18 +996,39 @@ export default function WirePackagesPanel(props) {
         })}
         <div className="flex gap-2 mt-2">{perms.prepare && <Btn color="#0f766e" onClick={function () { startChange(det); }}>✏ Change the wire</Btn>}{(perms.prepare || perms.signoff) && <Btn color="#4338ca" onClick={recheck} disabled={busy}>🤖 Check again</Btn>}</div></div>;
     } else if (st === 'awaiting_1st' || st === 'awaiting_2nd') {
-      var who = st === 'awaiting_1st' ? '1st' : '2nd';
+      var second = st === 'awaiting_2nd';
+      var who = second ? '2nd' : '1st';
+      var wc = A.warehouse_signoff;
+      var warehouseBills = (wc && wc.bills) || [];
+      var confirmed = warehouseBills.filter(function (bill) { return bill.confirmed; }).length;
+      var standardBills = second ? [] : det.lines;
+      var standardLeft = standardBills.filter(function (line) { return (A.my_reviewed || []).indexOf(line.bill_id) < 0; }).length;
+      var signDisabled = busy || !allValid || standardLeft > 0 || (second && (!wc || wc.error || confirmed < warehouseBills.length));
       var ovrd = (det.checks.checks || []).filter(function (c) { return c.level === 'overridden'; });
-      nextBox = <div><div className="mb-2" style={{ color: INK }}>{st === 'awaiting_1st' ? 'The check passed. Someone who verified the bills below signs first.' : 'Signed by ' + A.signoff1.name + '. Now a DIFFERENT person verifies and signs.'}</div>
+      var ovrd = (det.checks.checks || []).filter(function (check) { return check.level === 'overridden'; });
+      nextBox = <div><div className="mb-2" style={{ color: INK }}>{second ? 'First signature by ' + A.signoff1.name + '. A different person completes the second signature.' : 'The wire check passed. Open each bill below before signing.'}</div>
+        {ovrd.length > 0 && <div className="rounded-lg p-2 mb-2" style={{ background: '#fff7ed', border: '1px solid #fdba74' }}>
+          <div className="text-[12px] font-extrabold mb-1" style={{ color: '#9a3412' }}>{'↷ ' + ovrd.length + ' problem(s) were OVERRIDDEN — read before signing:'}</div>
+          {ovrd.map(function (c, i) { return <div key={i} className="text-[12px]" style={{ color: '#7c2d12' }}>{'• ' + c.text + ' — overridden by ' + ((c.override && c.override.by_name) || 'someone') + ': “' + ((c.override && c.override.reason) || '') + '”'}</div>; })}</div>}
         {ovrd.length > 0 && <div className="rounded-lg p-2 mb-2" style={{ background: '#fff7ed', border: '1px solid #fdba74' }}>
           <div className="text-[12px] font-extrabold mb-1" style={{ color: '#9a3412' }}>{'↷ ' + ovrd.length + ' problem(s) were OVERRIDDEN — read before signing:'}</div>
           {ovrd.map(function (c, i) { return <div key={i} className="text-[12px]" style={{ color: '#7c2d12' }}>{'• ' + c.text + ' — overridden by ' + ((c.override && c.override.by_name) || 'someone') + ': “' + ((c.override && c.override.reason) || '') + '”'}</div>; })}</div>}
         {A.ai_ok !== true && <div className="text-[12px] mb-2" style={{ color: '#9a3412' }}>{A.ai_ok === false ? 'The AI review raised concerns (see below) — write what you checked.' : 'The AI review did not run — write what you checked.'}</div>}
         {!perms.signoff ? <div style={{ color: SUB }}>Waiting for someone with “Wires: Sign Off”.</div>
           : (st === 'awaiting_2nd' && A.i_signed_first) ? <div className="font-bold" style={{ color: '#9a3412' }}>You signed first — the 2nd signature must be someone else.</div>
-          : <div className="flex gap-2 items-center flex-wrap"><input value={note} onChange={function (e) { setNote(e.target.value); }} placeholder={A.ai_ok === true ? 'what you checked (optional)' : 'what you checked (required)'} className={inp} style={Object.assign({ flex: '1 1 280px' }, inpS)} />
-            <Btn big color="#047857" onClick={sign} disabled={busy || !allValid}>{'✍ I verified it — sign as ' + who}</Btn>
-            {(function () { var mine = A.my_reviewed || []; var n = det.lines.filter(function (l) { return mine.indexOf(l.bill_id) >= 0; }).length; return <span className="text-[12px] font-extrabold" style={{ color: n === det.lines.length ? '#065f46' : '#b45309' }}>{n === det.lines.length ? '✓ You checked all ' + n + ' bill(s)' : '👁 You checked ' + n + ' of ' + det.lines.length + ' bills — open and check each one below before signing'}</span>; })()}</div>}</div>;
+          : <div className="space-y-3">
+            {second && wc && wc.error && <div role="alert" className="text-sm font-semibold" style={{ color: '#9a3412' }}>{wc.error}</div>}
+            {second && warehouseBills.length > 0 && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3" style={{ color: INK }}>
+              <div className="font-extrabold">1. Confirm bills in Warehouse Check</div>
+              <div className="my-1 text-sm">{confirmed} of {warehouseBills.length} confirmed by you.</div>
+              <Btn big color="#1d4ed8" onClick={function () { window.dispatchEvent(new CustomEvent('hub-open-warehouse-check', { detail: { wire_id: P.id, seq: P.seq, secondSignoff: true } })); }}>{confirmed === warehouseBills.length ? 'View Warehouse Check' : 'Open Warehouse Check'}</Btn>
+            </div>}
+            {!second && <div className="text-sm font-semibold" style={{ color: standardLeft ? '#9a3412' : '#065f46' }}>
+              You checked {standardBills.length - standardLeft} of {standardBills.length} bills.{standardLeft > 0 && ' Open the remaining bills below.'}
+            </div>}
+            <div className="flex gap-2 items-center flex-wrap"><input value={note} onChange={function (e) { setNote(e.target.value); }} placeholder={A.ai_ok === true ? 'what you checked (optional)' : 'what you checked (required)'} className={inp} style={Object.assign({ flex: '1 1 280px' }, inpS)} />
+              <Btn big color="#047857" onClick={sign} disabled={!!signDisabled}>{'✍ ' + (second && warehouseBills.length ? '2. ' : '') + 'Sign as ' + who}</Btn></div>
+          </div>}</div>;
     } else if (st === 'ready_to_send' && P.funding_txn_id) {
       nextBox = <div><div className="mb-1 text-[15px] font-extrabold" style={{ color: '#065f46' }}>{'📤 Send this request to ' + P.payee_name + ' — $' + fmt(P.total)}</div>
         <div className="mb-2 font-bold" style={{ color: '#065f46' }}>{'Approved by ' + A.signoff1.name + ' and ' + A.signoff2.name + '. The money is already with ' + P.payee_name + (P.funding && P.funding.date ? ' (transfer of ' + P.funding.date + ')' : '') + ' — no wire leaves our bank. When you send, each bill’s payment is recorded against that transfer, dated ' + ((P.funding && P.funding.date) || 'the transfer date') + '.'}</div>
@@ -1140,7 +1164,7 @@ export default function WirePackagesPanel(props) {
         {delAsk.err && <div className="mt-2 rounded-lg px-3 py-2 text-[12px] font-extrabold" style={{ background: '#ffffff', color: '#b91c1c', border: '1px solid #fca5a5' }}>{'⛔ ' + delAsk.err}</div>}
       </div>}
       {viewLine && <BillReviewModal line={viewLine} userId={userProfile && userProfile.id} toast={toast}
-        canReview={!!perms.signoff && P.raw_status === 'draft'} reviewedByMe={((A && A.my_reviewed) || []).indexOf(viewLine.bill_id) >= 0}
+        canReview={!!perms.signoff && P.raw_status === 'draft' && st !== 'awaiting_2nd'} reviewedByMe={((A && A.my_reviewed) || []).indexOf(viewLine.bill_id) >= 0}
         onReviewed={function () { return reviewBill(viewLine); }} onClose={function () { setViewLine(null); }} />}
       {/* progress */}
       <div className="flex gap-1 flex-wrap mb-3">
@@ -1252,7 +1276,7 @@ export default function WirePackagesPanel(props) {
               {P.partner_fee > 0 && isPartnerFee(b) ? <td className="px-2 py-1.5 text-right tabular-nums" style={{ color: MUTED }}>—</td> : <td className="px-2 py-1.5 text-right tabular-nums font-extrabold">${fmt(l.amount)}</td>}
               {P.partner_fee > 0 ? <td className="px-2 py-1.5 text-right tabular-nums font-extrabold" style={{ color: '#7c2d12' }}>{isPartnerFee(b) ? '$' + fmt(l.amount) : ''}</td> : null}
               <td className="px-2 py-1.5">
-                <button onClick={function () { setViewLine(l); }} className="px-2 py-1 rounded-lg text-[11px] font-extrabold whitespace-nowrap" style={mineRv ? { background: '#dcfce7', color: '#14532d', border: '1px solid #86efac' } : { background: '#4f46e5', color: '#ffffff' }}>{mineRv ? '✓ Checked · view' : perms.signoff && P.raw_status === 'draft' ? '👁 Open & check' : 'View bill'}</button>
+                <button onClick={function () { setViewLine(l); }} className="px-2 py-1 rounded-lg text-[11px] font-extrabold whitespace-nowrap" style={mineRv ? { background: '#dcfce7', color: '#14532d', border: '1px solid #86efac' } : { background: '#4f46e5', color: '#ffffff' }}>{st === 'awaiting_2nd' ? 'View bill' : mineRv ? '✓ Checked · view' : perms.signoff && P.raw_status === 'draft' ? '👁 Open & check' : 'View bill'}</button>
                 {revs.length > 0 && <div className="text-[10px] mt-0.5" style={{ color: SUB }}>{'Checked by ' + revs.map(function (r) { return r.by; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ')}</div>}
                 {before.length > 0 && <div className="text-[11px]" style={{ color: SUB }}>{'Paid before $' + fmt(before.reduce(function (sum, payment) { return sum + (Number(payment.amount) || 0); }, 0))}</div>}
                 <details className="text-[11px] mt-0.5" style={{ color: SUB }}>

@@ -65,7 +65,7 @@ Q.prototype.run = function () {
         if (r.is_open === undefined) { r.is_open = true; }
         if (!db.partialWires && tbl.some(function (x) { return x.is_open && x.bill_id === r.bill_id; })) { return { data: null, error: { message: 'duplicate key value violates unique constraint "uq_wpkg_line_open_bill"' } }; }
       }
-      if (hooks && hooks.insert) { var he = hooks.insert(r); if (he) { return { data: null, error: { message: he } }; } }
+      if (hooks && hooks.insert) { var he = hooks.insert(r); if (he) { return { data: null, error: typeof he === 'string' ? { message: he } : he }; } }
       if (hooks && hooks.after) { hooks.after(r, null); } // v55.83-SW — computed columns (e.g. content_hash) after the write
       made.push(r);
     }

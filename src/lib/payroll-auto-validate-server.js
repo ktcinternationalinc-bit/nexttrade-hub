@@ -57,6 +57,9 @@ export async function autoValidatePayroll(db, billId, opts) {
       return { payroll: true, validated: false, warning: 'Payroll bill: automatic validation did not run (' + m + ') — it waits for validation.' };
     }
     var d = r.data || {};
+    if (d.code === 'not_named_vendor') {
+      return { payroll: true, validated: false, warning: 'Payroll bill waits for manual validation because it does not match a named payroll vendor.' };
+    }
     return { payroll: true, validated: d.ok === true, repeat: d.repeat === true };
   } catch (e) { return { payroll: null, validated: false, warning: 'Payroll check failed (' + ((e && e.message) || 'error') + ') — the bill waits for validation.' }; }
 }

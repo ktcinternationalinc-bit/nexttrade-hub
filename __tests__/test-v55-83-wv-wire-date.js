@@ -57,7 +57,7 @@ var WC = require(path.join(root, 'src/lib/wire-confirmation.js'));
 var ET = require(path.join(root, 'src/lib/et-time.js'));
 async function callRaw(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
 async function call(user, body) {
-  if (body && body.action === 'signoff') { var g = await callRaw(user, { action: 'get', id: body.id }); if (g && g.ok) { for (var i = 0; i < g.lines.length; i++) { await callRaw(user, { action: 'review_bill', id: body.id, bill_id: g.lines[i].bill_id }); } } }
+  if (body && body.action === 'signoff') { await require('./helpers/wire-signature-fixture').reviewForSignature(db, callRaw, user, body.id); }
   return callRaw(user, body);
 }
 var pass = 0, failN = 0;

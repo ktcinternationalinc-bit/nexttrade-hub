@@ -39,6 +39,8 @@ import { nextradeBillIds, markNextradeBills } from '../../../../lib/nextrade-bil
 import { loadBillCredits } from '../../../../lib/vendor-credits-server'; // v55.83-YD — vendor credits applied lower what a bill still owes
 import { splitWireLines } from '../../../../lib/partner-fee'; // v55.83-ZP — partner-fee bills in their own column, counted once
 import { partnerFeeGuard } from '../../../../lib/partner-fee-server';
+import { windowFloorFor } from '../../../../lib/visibility-window-server';
+import { saveWarehouseWireReview, warehouseWireReview } from '../../../../lib/wire-warehouse-review-server';
 var SP_HINT = ' — run sql/v55-83-SP-funded-requests.sql in Supabase first.';
 function spMissing(m) { return /funding_txn_id|planned_send_date|wire_request_|wire_funding_|schema cache/i.test(String(m || '')); }
 
@@ -604,6 +606,51 @@ export async function POST(req) {
     var pkg = P.pkg;
     const wireWork = (task, change, completed) => feedActivity(body.work_feed, task, pkg.id, packageLabel(pkg), change, completed, !!payZD.pay.packages[pkg.id]);
 
+    async function secondWarehouseState() {
+      var view = await perm(db, userId, ['bills.weight_check.view'], req);
+      if (!view || !(await perm(db, userId, ['bills.manage', 'bills.view'], req))) {
+        return { error: 'The second signer needs Bills: View and Warehouse Check: View.', status: 403 };
+      }
+      var window = await windowFloorFor(db, view.ctx || {});
+      if (window.error) return { error: window.error, status: 503 };
+      try {
+        return { bills: await warehouseWireReview(db, P, userId, window.floor || null) };
+      } catch (error) {
+        console.error('[wire Warehouse Check]', error);
+        return { error: 'Warehouse Check could not load. Refresh the wire and try again.', status: 503 };
+      }
+    }
+
+    function publicWarehouseBills(state) {
+      return (state.bills || []).map(function (bill) {
+        return { bill_id: bill.bill_id, bill_number: bill.bill_number, vendor: bill.vendor, reason: bill.reason,
+          service: bill.service, document: bill.document, amount: bill.amount, confirmed: bill.confirmed };
+      });
+    }
+
+    if (action === 'warehouse_review_status' || action === 'confirm_warehouse_bill') {
+      if (!(await perm(db, userId, ['wires.signoff'], req))) return fail('This needs Wires: Sign Off.', 403);
+      if (P.status !== 'awaiting_2nd' || pkg.signoff1_by === userId) return fail('This step is for a different person after the first signature.', 409);
+      var warehouse = await secondWarehouseState();
+      if (warehouse.error) return fail(warehouse.error, warehouse.status);
+      if (action === 'confirm_warehouse_bill') {
+        var review = warehouse.bills.find(function (bill) { return bill.bill_id === body.bill_id; });
+        if (!review) return fail('This bill does not have a Warehouse Check on this wire.', 404);
+        if (review.reason) return fail(review.reason, 409);
+        if (JSON.stringify(body.comparisons) !== JSON.stringify(review.version)) return fail('The Warehouse Check changed. Reload the comparison and check the bill again.', 409);
+        if (!review.confirmed) {
+          var savedWarehouseReview = await saveWarehouseWireReview(db, P, userId, review);
+          if (savedWarehouseReview) {
+            await audit(db, userId, 'wire_warehouse_bill_confirmed', 'wire_package', pkg.id, {
+              bill_id: review.bill_id, bill_number: review.bill_number, vendor: review.vendor, fingerprint: P.hash, service: review.service,
+            });
+          }
+          review.confirmed = true;
+        }
+      }
+      return NextResponse.json({ ok: true, bills: publicWarehouseBills(warehouse) });
+    }
+
     // ── everything about one wire
     if (action === 'get') {
       var fr = await db.from('wire_package_files').select('*').eq('package_id', pkg.id).order('uploaded_at', { ascending: true });
@@ -611,6 +658,8 @@ export async function POST(req) {
       var hist = [];
       try { var hq = await db.from('hub_audit_log').select('at, actor_id, action, details').eq('entity', 'wire_package').eq('entity_id', String(pkg.id)).order('at', { ascending: true }).limit(500); if (!hq.error) { hist = hq.data || []; } } catch (eH) { hist = []; }
       var rvG = await billReviews(db, pkg.id, P.hash); // RY
+      var wcG = P.status === 'awaiting_2nd' && pkg.signoff1_by !== userId && await perm(db, userId, ['wires.signoff'], req)
+        ? await secondWarehouseState() : null;
       var rvNames = await userNames(db, rvG.rows.map(function (r) { return r.by; }));
       var nmG = await userNames(db, [pkg.created_by, pkg.checked_by, pkg.signoff1_by, pkg.signoff2_by, pkg.sent_by, pkg.attached_by, pkg.cancelled_by, pkg.reversed_by]
         .concat(files.map(function (f) { return f.uploaded_by; })).concat(P.ctx.lines.map(function (l) { return l.rtm.confirmed_by; }))
@@ -662,7 +711,7 @@ export async function POST(req) {
         try { var ic = await linkedConfirmation(db, pkg.id); if (ic) { var cmpI = ic.read ? compareWireConfirmation(ic.read, { total: P.live.total, payee_name: pkg.payee_name }, businessToday()) : null; inboxG = { id: ic.id, path: ic.path, file_name: ic.file_name, read: ic.read || null, fill: cmpI ? cmpI.fill : null, warnings: cmpI ? cmpI.warnings : [] }; } } catch (eIc) { inboxG = null; }
       }
       return NextResponse.json({ ok: true, inbox_confirmation: inboxG, package: {
-        id: pkg.id, label: packageLabel(pkg), payee_kind: pkg.payee_kind, payee_name: pkg.payee_name, fee_amount: r2(pkg.fee_amount), fee_note: pkg.fee_note, memo: pkg.memo,
+        id: pkg.id, seq: pkg.seq, label: packageLabel(pkg), payee_kind: pkg.payee_kind, payee_name: pkg.payee_name, fee_amount: r2(pkg.fee_amount), fee_note: pkg.fee_note, memo: pkg.memo,
         status: P.status, raw_status: pkg.status, created_at: pkg.created_at, created_by: nmG[pkg.created_by] || null,
         bills_total: t.bills, total: t.total, approved_total: pkg.approved_total != null ? r2(pkg.approved_total) : null,
         // v55.83-ZP — the bills split in two columns that add up to bills_total: other bills + the partner-fee share (counted once)
@@ -693,6 +742,7 @@ export async function POST(req) {
         audit: { checked_at: pkg.checked_at, checked_by: nmG[pkg.checked_by] || null, stale: !frozen && !!pkg.check_hash && pkg.check_hash !== P.hash, ai_ok: pkg.ai_ok, ai_summary: pkg.ai_summary,
           i_signed_first: !!(pkg.signoff1_by && pkg.signoff1_by === userId && pkg.signoff1_hash === P.hash),
           my_reviewed: Object.keys(rvG.byUser[userId] || {}),
+          warehouse_signoff: wcG ? { bills: publicWarehouseBills(wcG), error: wcG.error || null } : null,
           reviews: rvG.rows.map(function (r) { return { bill_id: r.bill_id, by: rvNames[r.by] || 'user', at: r.at, me: r.by === userId }; }),
           signoff1: pkg.signoff1_by ? { name: nmG[pkg.signoff1_by] || 'user', at: pkg.signoff1_at, note: pkg.signoff1_note, valid: frozen || pkg.signoff1_hash === P.hash } : null,
           signoff2: pkg.signoff2_by ? { name: nmG[pkg.signoff2_by] || 'user', at: pkg.signoff2_at, note: pkg.signoff2_note, valid: frozen || (pkg.signoff2_hash === P.hash && pkg.signoff1_hash === P.hash) } : null },
@@ -706,6 +756,9 @@ export async function POST(req) {
       if (pkg.status !== 'draft') { return fail('This wire is already ' + pkg.status + ' — nothing to sign.', 409); }
       var lnRv = P.ctx.lines.filter(function (l) { return l.bill_id === body.bill_id; })[0];
       if (!lnRv) { return fail('That bill is not on this wire.', 404); }
+      if (P.status === 'awaiting_2nd') {
+        return fail('Confirm this bill in Warehouse Check for the second signature.', 409);
+      }
       await audit(db, userId, 'wire_bill_reviewed', 'wire_package', pkg.id, { bill_id: body.bill_id, fingerprint: P.hash, vendor: (lnRv.bill || {}).vendor_name, bill_number: (lnRv.bill || {}).bill_number, amount: lnRv.amount, note: String(body.note || '').substring(0, 300) || null });
       var rvA = await billReviews(db, pkg.id, P.hash);
       var mine = rvA.byUser[userId] || {};
@@ -838,18 +891,28 @@ export async function POST(req) {
       if (!pkg.checked_at || pkg.check_hash !== P.hash) { return fail('Run the 🤖 audit first — the bills, amounts or fee changed since it ran (or it never ran).', 409); }
       if (pkg.check_pass !== true) { return fail('The audit found blocking problems — fix them and re-run the audit before anyone can sign.', 409); }
       if (pkg.ai_ok !== true && noteS.length < 10) { return fail(pkg.ai_ok === false ? 'The AI review raised concerns — write what you verified about them (at least 10 characters) to sign.' : 'The AI review did not run — write what you verified (at least 10 characters) to sign.'); }
-      var rvS = await billReviews(db, pkg.id, P.hash); var mineS = rvS.byUser[userId] || {}; // RY
-      var notSeen = P.ctx.lines.filter(function (l) { return !mineS[l.bill_id]; });
-      if (notSeen.length) { return fail('Open and check every bill before you sign — ' + notSeen.length + ' not checked yet: ' + notSeen.map(function (l) { return ((l.bill || {}).vendor_name || '?') + ' ' + ((l.bill || {}).bill_number || ''); }).join(', ') + '.', 409); }
       var s1ok = !!(pkg.signoff1_by && pkg.signoff1_hash === P.hash);
+      var warehouseCount = 0;
+      var serviceCount = 0;
       var updS; var slot = 1;
       if (!s1ok) {
         updS = { signoff1_by: userId, signoff1_at: nowIso(), signoff1_note: noteS || null, signoff1_hash: P.hash, signoff2_by: null, signoff2_at: null, signoff2_note: null, signoff2_hash: null };
       } else {
         if (pkg.signoff2_by && pkg.signoff2_hash === P.hash) { return fail('This wire already has both sign-offs.', 409); }
         if (pkg.signoff1_by === userId) { return fail('You signed first — the second sign-off must be a DIFFERENT person.', 409); }
+        var wcS = await secondWarehouseState();
+        if (wcS.error) return fail(wcS.error, wcS.status);
+        var pendingWarehouse = wcS.bills.filter(function (bill) { return !bill.confirmed; });
+        if (pendingWarehouse.length) return fail('Open Warehouse Check and confirm each bill before signing. Still to check: ' + pendingWarehouse.map(function (bill) { return [bill.vendor, bill.bill_number].filter(Boolean).join(' ') || 'a bill outside your Warehouse Check access'; }).join(', ') + '.', 409);
+        serviceCount = wcS.bills.filter(function (bill) { return bill.service; }).length;
+        warehouseCount = wcS.bills.length - serviceCount;
         slot = 2;
         updS = { signoff2_by: userId, signoff2_at: nowIso(), signoff2_note: noteS || null, signoff2_hash: P.hash };
+      }
+      if (slot === 1) {
+        var rvS = await billReviews(db, pkg.id, P.hash); var mineS = rvS.byUser[userId] || {};
+        var notSeen = P.ctx.lines.filter(function (l) { return !mineS[l.bill_id]; });
+        if (notSeen.length) return fail('Open and check every bill before you sign — ' + notSeen.length + ' not checked yet: ' + notSeen.map(function (l) { return ((l.bill || {}).vendor_name || '?') + ' ' + ((l.bill || {}).bill_number || ''); }).join(', ') + '.', 409);
       }
       updS.updated_at = nowIso();
       var validationSign = await checkWireBillValidation(db, P.rawLines);
@@ -857,7 +920,10 @@ export async function POST(req) {
       var su = await db.from('wire_packages').update(updS).eq('id', pkg.id).eq('status', 'draft').eq('updated_at', pkg.updated_at).select('id');
       if (su.error) { return fail(su.error.message + (/two_different/.test(su.error.message) ? ' — the same person cannot sign twice.' : ''), 400); }
       if (!su.data || !su.data.length) { return fail('Someone signed or changed this wire at the same moment — reload it and check again.', 409); }
-      await audit(db, userId, slot === 1 ? 'wire_package_signoff_1' : 'wire_package_signoff_2', 'wire_package', pkg.id, { fingerprint: P.hash, note: noteS || null, total: P.live.total },
+      await audit(db, userId, slot === 1 ? 'wire_package_signoff_1' : 'wire_package_signoff_2', 'wire_package', pkg.id, {
+        fingerprint: P.hash, note: noteS || null, total: P.live.total,
+        warehouse_bills_confirmed: slot === 2 ? warehouseCount : undefined, service_bills_confirmed: slot === 2 ? serviceCount : undefined,
+      },
         wireWork('wire_sign', slot === 1 ? 'Recorded first signature' : 'Recorded second signature', true));
       return NextResponse.json({ ok: true, slot: slot, approved: slot === 2 });
     }

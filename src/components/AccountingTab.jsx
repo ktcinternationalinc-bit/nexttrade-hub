@@ -76,6 +76,7 @@ export default function AccountingTab(props) {
   }
   function goBack(afterReturn) {
     var b0 = back; if (!b0) { return; }
+    if (b0.sub === 'wires' && wcPreset) setWireOpen({ id: wcPreset.wire_id, n: Date.now(), fromWarehouseCheck: true });
     setBack(null); setBillTarget(null); setCostGroupTarget(null); setVendorBalancesReturn(b0.vendorBalances || null); setSub(b0.sub);
     setTimeout(function () {
       try { window.scrollTo(0, b0.y || 0); window.dispatchEvent(new CustomEvent('nt-acct-returned', { detail: { sub: b0.sub } })); } catch (e2) {}
@@ -121,7 +122,7 @@ export default function AccountingTab(props) {
   var [wcPreset, setWcPreset] = useState(null); // { wire_id, seq, n } | null
   useEffect(function () { if (sub !== 'bills' && wcPreset) { setWcPreset(null); } }, [sub]); // eslint-disable-line react-hooks/exhaustive-deps -- leaving Bills forgets the wire (a later visit opens nothing by itself)
   useEffect(function () {
-    function onOpenWc(e) { var d = (e && e.detail) || {}; if (!d.wire_id) { return; } setWcPreset({ wire_id: d.wire_id, seq: d.seq || null, n: Date.now() }); goFrom('bills'); }
+    function onOpenWc(e) { var d = (e && e.detail) || {}; if (!d.wire_id) { return; } setWcPreset({ wire_id: d.wire_id, seq: d.seq || null, secondSignoff: d.secondSignoff === true, n: Date.now() }); goFrom('bills', { backLabel: 'this wire' }); }
     try { window.addEventListener('hub-open-warehouse-check', onOpenWc); } catch (e0) { return undefined; }
     return function () { try { window.removeEventListener('hub-open-warehouse-check', onOpenWc); } catch (e1) {} };
   }, [sub]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -265,9 +266,11 @@ export default function AccountingTab(props) {
   if (!hubAllows(sub) || (sub === 'profitability_cash_flow' && !canOpenCashProfit) || (sub === 'profitability' && !canOpenProfitability) || (sub === 'pnl' && !canOpenPnl)) {
     sub = acctV.ktc ? 'books_home' : 'dashboard';
   }
+  const AccountingNavigation = sub === 'bills' ? 'details' : 'div';
   return (
     <div>
-      {!props.frameNav && <div className="p-3 border-b border-slate-800">
+      {!props.frameNav && <AccountingNavigation className={(sub === 'bills' ? 'px-3 py-2' : 'p-3') + ' border-b border-slate-800'}>
+        {sub === 'bills' && <summary className="cursor-pointer py-1 text-xs font-semibold text-slate-300">Accounting navigation</summary>}
         {TAB_GROUPS.map(function (g) {
           var keep = {};
           tabs.filter(function (t) { return hubAllows(t[0]) && (isSuper || mp['pnl.view_revenue'] !== false || t[0] === 'profitability' || t[0] === 'pnl') /* v55.83-XK — a researcher sees only Profitability and P&L (the server refuses the rest) */ &&(t[0] !== 'clickbooks_reports' || (reportsEnabled && canClickbooks)) && (t[0] !== 'clickbooks_admin' || (clickbooksEnabled && financialAccess.isVerifiedSuperAdmin === true)) && (t[0] !== 'bills' || bossA || mp['bills.view'] === true || mp['bills.manage'] === true) && (t[0] !== 'journals' || bossA || mp['journals.prepare'] === true || mp['journals.approve'] === true) && (t[0] !== 'waiting' || bossA || mp['bills.view'] === true || mp['bills.manage'] === true || mp['wires.view'] === true || mp['wires.prepare'] === true || mp['wires.signoff'] === true || mp['wires.send'] === true) && (t[0] !== 'wires' || isSuper || mp['wires.view'] === true || mp['wires.prepare'] === true || mp['wires.signoff'] === true || mp['wires.send'] === true) && (t[0] !== 'forecast' || acctV.access) && (t[0] !== 'period_stats' || acctV.access) && (t[0] !== 'categories' || bossA || mp['bank.classify'] === true) && (t[0] !== 'all_txns' || bossA || mp['bank.classify'] === true) && (t[0] !== 'audit' || bossA || mp['audit.view'] === true) && (t[0] !== 'nextrade' || isSuper || mp['company.nextrade.view'] === true || mp['company.nextrade.manage'] === true) && (t[0] !== 'rtm' || isSuper || mp['company.rtm.view'] === true || mp['company.rtm.manage'] === true) && (t[0] !== 'orders' || bossA || mp['orders.monitor'] === true || mp['orders.manage'] === true); }).forEach(function (t2) { keep[t2[0]] = t2[1]; });
@@ -285,7 +288,7 @@ export default function AccountingTab(props) {
             </div>
           </div>;
         })}
-      </div>}
+      </AccountingNavigation>}
       {sub !== 'profitability_cash_flow' && sub !== 'wavehistory' && sub !== 'books_home' && sub !== 'nextrade' && sub !== 'rtm' && sub !== 'bills' && sub !== 'wires' && sub !== 'rtm_wires' && sub !== 'waiting' && sub !== 'monthend' && sub !== 'journals' && sub !== 'forecast' && sub !== 'period_stats' && sub !== 'categories' && sub !== 'all_txns' && sub !== 'clickbooks_reports' && sub !== 'clickbooks_admin' && <div className="px-3 pt-3">
         <WaveBusinessFilter onChange={function (b) { setWaveKey(b || ''); }} />
       </div>}
@@ -304,8 +307,8 @@ export default function AccountingTab(props) {
       {sub === 'journals' && <div className="p-3"><JournalEntriesTab /></div>}
       {alive('nextrade') && <div className="p-3" style={shown('nextrade')}><CompanyBooksTab key="nextrade" company="nextrade" active={sub === 'nextrade'} userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.nextrade.manage'] === true} canCreateKtcCategory={isSuper || mp['bank.classify'] === true || mp['bills.manage'] === true} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
       {sub === 'rtm' && <div className="p-3"><CompanyBooksTab key="rtm" company="rtm" userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} /></div>}
-      {(sub === 'bills' || (sub === 'wires' && wirePreset && back?.sub === 'bills')) && <div className="p-3" style={shown('bills')}><BillsTab {...props} active={sub === 'bills'} warehousePreset={wcPreset} openBillTarget={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill || feedBill ? billTarget : null} onBackFromBill={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill ? goBack : (feedBill ? props.onReturn : null)} openedFromLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? '📋 My work feed' : ''} backFromBillLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? 'your work feed' : ''} fundsTarget={fundsTarget} /></div>}
-      {sub === 'wires' && <div className="p-3"><WiresTab {...props} wirePreset={wirePreset} onBackToBills={wirePreset && back?.sub === 'bills' ? goBack : null} openWire={!back && props.onReturn ? wireOpen : null} onOpenBill={openBillFrom} vendorBalancesOnReturn={vendorBalancesReturn} onOpenRtmWires={canOpenRtmWires ? function () { goFrom('rtm_wires'); } : null} /></div>}
+      {(sub === 'bills' || (sub === 'wires' && wirePreset && back?.sub === 'bills')) && <div className="p-3" style={shown('bills')}><BillsTab {...props} active={sub === 'bills'} warehousePreset={wcPreset && { ...wcPreset, onBack: goBack }} openBillTarget={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill || feedBill ? billTarget : null} onBackFromBill={(back && back.sub === 'waiting') || profitabilityBill || rtmBill || wireVendorBill ? goBack : (feedBill ? props.onReturn : null)} openedFromLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? '📋 My work feed' : ''} backFromBillLabel={rtmBill ? 'RTM Wires' : wireVendorBill ? 'Wires' : profitabilityBill ? 'Profitability & Cash Flow' : feedBill ? 'your work feed' : ''} fundsTarget={fundsTarget} /></div>}
+      {sub === 'wires' && <div className="p-3"><WiresTab {...props} wirePreset={wirePreset} onBackToBills={wirePreset && back?.sub === 'bills' ? goBack : null} openWire={!back && (props.onReturn || wireOpen?.fromWarehouseCheck) ? wireOpen : null} onOpenBill={openBillFrom} vendorBalancesOnReturn={vendorBalancesReturn} onOpenRtmWires={canOpenRtmWires ? function () { goFrom('rtm_wires'); } : null} /></div>}
       {sub === 'rtm_wires' && canOpenRtmWires && <div className="p-3"><CompanyBooksTab key="rtm_wires" company="rtm" rtmWirePortal userProfile={props.userProfile} toast={props.toast} canManage={isSuper || mp['company.rtm.manage'] === true} onOpenBill={openBillFrom} vendorBalancesOnReturn={vendorBalancesReturn} onOpenWires={() => goFrom('wires')} /></div>}
       {alive('forecast') && <div className="p-3" style={shown('forecast')}><CashForecastTab {...props} onGo={goFrom} /></div>}
       {alive('period_stats') && <div className="p-3" style={shown('period_stats')}><PeriodStatsTab {...props} onGo={goFrom} /></div>}

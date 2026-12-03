@@ -90,12 +90,12 @@ check('bills answer: only the newest request for the payee still open is accepte
 
 console.log('── screen wiring (source checks)');
 var bt = read('src/components/BillsTab.jsx');
-check('BillsTab: two sections (🏢 KTC bills / 🟦 NexTrade bills), only once the Hub has a NexTrade bill', /sectionHead\('ktc', '🏢 KTC bills'/.test(bt) && /sectionHead\('nt', '🟦 NexTrade bills'/.test(bt) && /if \(!hasNt\) \{/.test(bt));
+check('BillsTab: two sections (KTC bills / NexTrade bills), only once the Hub has a NexTrade bill', /sectionHead\('ktc', 'KTC bills'/.test(bt) && /sectionHead\('nt', 'NexTrade bills'/.test(bt) && /if \(!hasNt\) \{/.test(bt));
 check('BillsTab: KTC vendor groups are built from the KTC bills only; NexTrade is Category → Vendor → the same billRow', /groupByVendor\(ktcShown,/.test(bt) && /groupNextradeSection\(splitNt\.nextrade, catLabelOf, TODAY\)/.test(bt) && /v\.bills\.forEach\(function \(b4\) \{ out\.push\(billRow\(b4\)\)/.test(bt));
-check('BillsTab: group Pay ▸ sends bill_ids on the existing NextTrade wire event; never pays', /bill_ids: ids, group_label: label/.test(bt) && /NEXTRADE_OPEN_WIRE_EVENT/.test(bt));
-check('BillsTab: NexTrade bills use the normal validation cell (no “not required” wording since ABN); group Pay shows the unvalidated count, never ticks them', bt.indexOf('VALIDATION NOT REQUIRED') < 0 && bt.indexOf('var ids = payableIds(list); var waiting = waitingValidation(list);') > 0 && /unvalidated — not payable yet/.test(bt));
+check('BillsTab: group Pay ▸ sends bill_ids on the existing NextTrade wire event; never pays', /bill_ids: ids, selected_bills: selected, group_label: label/.test(bt) && /NEXTRADE_OPEN_WIRE_EVENT/.test(bt));
+check('BillsTab: NexTrade bills use the normal validation cell (no “not required” wording since ABN); group Pay shows the unvalidated count, never ticks them', bt.indexOf('VALIDATION NOT REQUIRED') < 0 && bt.indexOf('var ids = payableIds(list); var waiting = waitingValidation(list);') > 0 && /awaiting validation/.test(bt));
 var wp = read('src/components/WirePackagesPanel.jsx');
-check('WirePackagesPanel: a preset with bill_ids ticks them through presetPickMany and says which could not be ticked', /presetPickMany\(nx\.picks, nx\.bills, e\.presetBills\)/.test(wp) && /presetBills: many/.test(wp) && /could not be ticked/.test(wp));
+check('WirePackagesPanel: a preset ticks only eligible scoped bills and says which could not be ticked', wp.includes('presetPickMany(nx.picks, bills, e.scope)') && wp.includes('presetBills: scope') && wp.includes('result.skipped') && wp.includes('could not be ticked'));
 check('WirePackagesPanel: every open_bills request gets a sequence number and the answer goes through isCurrentBillsReply; changing payee clears presetBills / presetLabel too (Codex finding 1)', wp.indexOf('var seq = ++billsSeq.current;') > 0 && wp.indexOf('if (!isCurrentBillsReply(e, kind, payee, seq, billsSeq.current))') > 0 && wp.indexOf('presetBill: null, presetBills: null, presetLabel: "", presetMsg: null') > 0);
 var at = read('src/components/AccountingTab.jsx');
 check('AccountingTab: the wire event accepts bill_ids (one bill still works)', /bill_ids: ids\.length \? ids : null/.test(at) && /if \(!d\.bill_id && !ids\.length\) \{ return; \}/.test(at));

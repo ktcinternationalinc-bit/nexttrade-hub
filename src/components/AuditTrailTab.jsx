@@ -40,11 +40,12 @@ export default function AuditTrailTab(props) {
   var s6 = useState('all'); var scope = s6[0]; var setScope = s6[1]; // v55.83-RL — All / Wire approvals / Bill approvals
 
   function load(sc) {
-    setBusy(true); setErr(null);
+    setBusy(true); setErr(null); setOpen(null);
     hubFetch('/api/accounting/audit', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'list', q: q, limit: 500, scope: sc || scope, user_id: userProfile && userProfile.id }) })
       .then(function (r) { return r.json(); })
       .then(function (j) { if (j && j.ok) { setData(j); } else { setErr((j && j.error) || 'Could not load the audit trail.'); } })
+      .catch(function () { setErr('Could not load the audit trail. Try again.'); })
       .finally(function () { setBusy(false); });
   }
   useEffect(function () { load(); }, []); // eslint-disable-line
@@ -53,13 +54,13 @@ export default function AuditTrailTab(props) {
     <div className="flex gap-2 items-center flex-wrap mb-2">
       <div className="text-sm font-extrabold" style={{ color: '#0f172a' }}>🧾 Audit Trail — who did what, when</div>
       {[['all', 'Everything'], ['wires', '📤 Wire approvals'], ['bills', '🧾 Bill approvals']].map(function (sc) {
-        return <button key={sc[0]} onClick={function () { setScope(sc[0]); load(sc[0]); }} className="px-2 py-1 rounded-lg text-[10px] font-extrabold"
+        return <button key={sc[0]} aria-pressed={scope === sc[0]} disabled={busy} onClick={function () { setScope(sc[0]); load(sc[0]); }} className="px-2 py-1 rounded-lg text-[10px] font-extrabold"
           style={scope === sc[0] ? { background: '#1e293b', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155' }}>{sc[1]}</button>;
       })}
       <span className="text-[9px] px-1.5 py-0.5 rounded font-extrabold" style={{ background: '#ecfdf5', color: '#064e3b' }}>append-only — nobody can edit or erase this</span>
       <div className="flex-1" />
-      <input value={q} onChange={function (e) { setQ(e.target.value); }} onKeyDown={function (e) { if (e.key === 'Enter') { load(); } }}
-        placeholder="search person, action, vendor, id…" className="px-2 py-1 rounded-lg border border-slate-300 text-[10px] nt-light" style={{ width: 220 }} />
+      <input value={q} onChange={function (e) { setQ(e.target.value); }} onKeyDown={function (e) { if (e.key === 'Enter' && !busy) { load(); } }}
+        aria-label="Search audit activity" placeholder="Person, action, invoice or vendor" className="px-2 py-1 rounded-lg border border-slate-300 text-[11px] nt-light" style={{ width: 220 }} />
       <button onClick={function () { load(); }} disabled={busy} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff', opacity: busy ? 0.5 : 1 }}>Search</button>
     </div>
     {err && <div className="text-[11px] font-bold rounded p-2" style={{ background: '#fef2f2', color: '#7f1d1d' }}>{err}</div>}
@@ -70,7 +71,9 @@ export default function AuditTrailTab(props) {
           <div className="flex gap-2 items-baseline flex-wrap">
             <span className="text-[12px]" style={{ color: '#0f172a' }}><b>{r.who}</b>{' — ' + dsc.sentence}</span>
             <span className="flex-1" /><span className="text-[10px] whitespace-nowrap" style={{ color: '#64748b' }}>{niceWhen(r.at)}</span></div>
-          {dsc.facts.length > 0 && <div className="text-[11px]" style={{ color: '#334155' }}>{dsc.facts.join(' · ')}</div>}
+          {dsc.facts.length > 0 && <ul className="my-1 list-disc space-y-0.5 pl-4 text-xs" style={{ color: '#334155' }}>
+            {dsc.facts.map(function (fact, index) { return <li key={index}>{fact}</li>; })}
+          </ul>}
           {r.details && isSuper && <button type="button" onClick={function () { setOpen(open === i ? null : i); }} className="justify-self-start text-[10px]" style={{ color: '#64748b', background: 'none', border: 0, padding: 0, cursor: 'pointer', textDecoration: 'underline' }}>{open === i ? 'hide the full record' : 'show the full record'}</button>}
           {open === i && r.details && isSuper && <pre className="text-[10px] whitespace-pre-wrap rounded p-2" style={{ background: '#f8fafc', color: '#334155', margin: 0 }}>{JSON.stringify(r.details, null, 2)}</pre>}
         </div>;

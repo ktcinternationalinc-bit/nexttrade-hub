@@ -9,6 +9,8 @@
 import React, { useState, useEffect } from 'react';
 import { wcApi, say, num, when, LinkChooser, warehouseMappingLabel } from './WarehouseCheckBox';
 import { vendorKey, billItemKey } from '../lib/weight-check';
+import { hubFetch } from '../lib/hub-fetch';
+import { wireBillComparisons, wireComparisonVersion } from '../lib/wire-warehouse-review';
 import BillDocViewer from './BillDocViewer'; // v55.83-ZW: the actual invoice, in a pop-up over the card
 
 var INK = '#0f172a'; var SUB = '#475569'; var MUTED = '#64748b'; var LINE = '#e2e8f0'; var SOFT = '#f8fafc';
@@ -176,6 +178,7 @@ export function BillCardBar(props) {
   var inv = props.inv; var cs = cardResult(inv); var tags = cardTags(inv); var isOpen = !!props.isOpen; var outside = outsideWire(inv, props.wireIds || null);
   return <button type="button" data-testid="card-bar" onClick={props.onToggle} aria-expanded={isOpen} style={{ display: 'flex', width: '100%', flexWrap: 'wrap', gap: 10, alignItems: 'center', textAlign: 'left', background: '#000000', color: '#ffffff', border: 'none', borderBottom: isOpen ? '1px solid #3f3f46' : 'none', borderRadius: 0, padding: '9px 12px', cursor: 'pointer' }}>
     <span style={zBlock(cs.bg)}>{cs.label}</span>{tags.map(function (tg) { return <span key={tg.key} style={zTag(tg.color)}>{tg.label}</span>; })}
+    {props.signoffStatus && <span style={zTag(props.signoffStatus === 'Confirmed by you' ? Z_GREEN : Z_AMBER)}>{props.signoffStatus}</span>}
     <span style={{ fontWeight: 800 }}>{inv.bills.map(function (b) { return b.vendor || ''; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(' + ')}</span>
     <span style={{ fontFamily: 'ui-monospace, Menlo, monospace', color: Z_GOLD, fontWeight: 800 }}>{inv.bills.map(function (b) { return 'Bill ' + (b.bill_number || '') + (outside.indexOf(b) >= 0 ? ' (not on this wire)' : ''); }).join(' + ')}</span>
     {outside.length ? <span style={{ fontSize: 11, color: Z_AMBER, width: '100%' }}>{'Compared together with ' + outside.length + ' related bill' + (outside.length === 1 ? '' : 's') + ' NOT on this wire (same warehouse receipt) — only this wire’s bill' + (inv.bills.length - outside.length === 1 ? ' is' : 's are') + ' counted on top.'}</span> : null}
@@ -436,12 +439,29 @@ export default function WeightCheckInvoices(props) {
   var _la = useState(null); var lastAction = _la[0], setLastAction = _la[1]; // v55.83-ZT: the last Approved / Disputed answer, kept above the list (a decided card can leave a filtered view)
   var [mapError, setMapError] = useState(null);
   var [mapNotice, setMapNotice] = useState(null);
+  var [signoffError, setSignoffError] = useState(null);
+  var [viewedCards, setViewedCards] = useState({});
+  var [serviceBill, setServiceBill] = useState(null);
+  var secondSignoff = !!(props.wirePreset && props.wirePreset.secondSignoff);
+
+  function wireReview(action, id, extra) {
+    return hubFetch('/api/accounting/wire-packages', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(Object.assign({ action: action, id: id }, extra)) }).then(function (r) { return r.json(); }, function () {
+      return { ok: false, error: 'The Hub could not be reached. Try again.' };
+    }).catch(function () { return { ok: false, error: 'Warehouse confirmation could not load. Try again.' }; });
+  }
 
   function loadCfg() { return wcApi({ action: 'settings_view' }).then(function (j) { setCfg(j); return j; }); }
   useEffect(function () { loadCfg(); }, []);
   function readPreview(recheck, dates, wid) {
     var w = wid === undefined ? wireId : wid;
-    if (w) { return wcApi({ action: 'report_preview', wire_id: w, all: true, recheck: !!recheck }); } // ZL: a wire ignores the dates
+    if (w) {
+      var preview = wcApi({ action: 'report_preview', wire_id: w, all: true, recheck: !!recheck });
+      return secondSignoff ? preview.then(function (j) {
+        if (!j.ok) return j;
+        return wireReview('warehouse_review_status', w).then(function (s) { return Object.assign({}, j, { signoff: s }); });
+      }) : preview;
+    }
     return wcApi({ action: 'report_preview', date_from: dates.date_from, date_to: dates.date_to, all: true, recheck: !!recheck });
   }
   useEffect(function () { wcApi({ action: 'wires_for_check' }).then(function (j) { setWires(j && j.ok ? { list: j.wires || [], note: j.note || null } : { list: [], note: (j && j.error) || null }); }); }, []);
@@ -462,9 +482,23 @@ export default function WeightCheckInvoices(props) {
   var tol = cfg && cfg.ok ? (cfg.tolerances || [])[0] || null : null;
   var scope = (cfg && cfg.scope) || (data && data.scope) || null;
   var L = (cfg && cfg.lookups) || {};
+  var signoff = secondSignoff && data && data.signoff;
+  var signoffBills = (signoff && signoff.bills) || [];
+  var confirmedBills = signoffBills.filter(function (bill) { return bill.confirmed; }).length;
+  var goodsById = new Map(signoffBills.filter(function (bill) { return !bill.service; }).map(function (bill) { return [bill.bill_id, bill]; }));
   var invoices = data && data.ok ? groupInvoices(data.rows) : [];
+  if (signoff && signoff.ok) invoices = invoices.filter(function (card) { return card.bills.some(function (bill) { return goodsById.has(bill.id); }); });
   var shown = invoices.filter(function (v) { return !only || (only === 'review' ? !v.pass && !v.approved && !v.disputed : only === 'pass' ? v.pass && !v.approved : only === 'open' ? !v.approved && !v.disputed : true); });
   var counts = { all: invoices.length, pass: invoices.filter(function (v) { return v.pass && !v.approved && !v.disputed; }).length, review: invoices.filter(function (v) { return !v.pass && !v.approved && !v.disputed; }).length, approved: invoices.filter(function (v) { return v.approved; }).length, disputed: invoices.filter(function (v) { return v.disputed; }).length };
+
+  async function confirmForSignature(bill) {
+    setBusy('wire-confirm'); setSignoffError(null);
+    var comparisons = bill.service ? [] : wireComparisonVersion(wireBillComparisons(data.rows, bill.bill_id));
+    var result = await wireReview('confirm_warehouse_bill', wireId, { bill_id: bill.bill_id, comparisons: comparisons });
+    setBusy('');
+    if (!result.ok) { setSignoffError({ id: bill.bill_id, text: result.error }); return; }
+    setData(function (current) { return Object.assign({}, current, { signoff: result }); });
+  }
 
   function saveTolerance() {
     var pct = Number(tolPct); if (!(pct >= 0 && pct <= 100)) { say(props.toast, 'Type the tolerance as a percent, e.g. 10.', 'error'); return; }
@@ -592,14 +626,23 @@ export default function WeightCheckInvoices(props) {
 
   var tile = { flex: '1 1 220px', background: '#ffffff', border: '1px solid ' + LINE, borderRadius: 12, padding: 12 };
   return <div style={{ color: INK, fontSize: 13 }}>
+    {secondSignoff && <section className="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-3" aria-label="Second signature">
+      <div className="text-base font-extrabold">Warehouse Check for {props.wirePreset.seq ? 'wire #' + props.wirePreset.seq : 'this wire'}</div>
+      {(!data || (signoff && signoff.ok)) && <div className="mt-1" role="status">{signoff ? confirmedBills + ' of ' + signoffBills.length + ' bills confirmed by you.' : 'Loading the bills for your second signature…'}</div>}
+      {signoff && signoff.error ? <p role="alert" style={{ color: RED }}>{signoff.error}</p> : <p className="mt-1">Open each bill and confirm it after reviewing the comparison or service charge. When finished, select <b>Back to this wire</b> to sign.</p>}
+      {signoffBills.filter(function (bill) { return bill.reason; }).map(function (bill) {
+        var name = [bill.vendor, bill.bill_number].filter(Boolean).join(' ');
+        return <div key={bill.bill_id} className="mt-1 font-semibold" style={{ color: AMBER }}>{name ? name + ' · ' : ''}{bill.reason}</div>;
+      })}
+    </section>}
     {/* controls */}
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
-      <label><span style={LABEL}>Wire</span><select value={wireId} onChange={function (e) { setWireId(e.target.value); setData(null); setOpenCards({}); }} className="nt-light" style={Object.assign({}, FIELD, { maxWidth: 320 })}>
+      {!secondSignoff && <><label><span style={LABEL}>Wire</span><select value={wireId} onChange={function (e) { setWireId(e.target.value); setData(null); setOpenCards({}); }} className="nt-light" style={Object.assign({}, FIELD, { maxWidth: 320 })}>
         <option value="">All bills (by bill date)</option>
         {((wires && wires.list) || []).map(function (w) { return <option key={w.id} value={w.id}>{'Wire #' + w.seq + ' — ' + (w.payee || '') + ' (' + w.bills + ' bill' + (w.bills === 1 ? '' : 's') + ', ' + String(w.status || '').replace(/_/g, ' ') + ')'}</option>; })}
       </select>{wires && wires.note ? <span style={{ display: 'block', fontSize: 11, color: MUTED, marginTop: 2 }}>{wires.note}</span> : null}</label>
       <label style={{ opacity: wireId ? 0.45 : 1 }}><span style={LABEL}>Bill date from</span><input type="date" disabled={!!wireId} value={flt.date_from} onChange={function (e) { setFlt(Object.assign({}, flt, { date_from: e.target.value })); }} className="nt-light" style={FIELD} /></label>
-      <label style={{ opacity: wireId ? 0.45 : 1 }}><span style={LABEL}>to</span><input type="date" disabled={!!wireId} value={flt.date_to} onChange={function (e) { setFlt(Object.assign({}, flt, { date_to: e.target.value })); }} className="nt-light" style={FIELD} /></label>
+      <label style={{ opacity: wireId ? 0.45 : 1 }}><span style={LABEL}>to</span><input type="date" disabled={!!wireId} value={flt.date_to} onChange={function (e) { setFlt(Object.assign({}, flt, { date_to: e.target.value })); }} className="nt-light" style={FIELD} /></label></>}
       <button disabled={!!busy} onClick={function () { load(true); }} style={Object.assign(btn(BLUE, '#ffffff'), { opacity: busy ? 0.6 : 1 })}>{busy === 'recheck' ? 'Reading the warehouse…' : 'Check against the warehouse'}</button>
       <button disabled={!!busy} onClick={function () { load(false); }} style={btn('#334155', '#ffffff', true)}>{busy === 'load' ? 'Loading…' : 'Show (last reading)'}</button>
     </div>
@@ -644,11 +687,11 @@ export default function WeightCheckInvoices(props) {
       <span style={{ color: SUB, fontSize: 13 }}>{counts.approved + ' approved · ' + counts.disputed + ' disputed'}</span>
     </div> : null}
     {!data ? <div style={{ marginTop: 16, padding: 16, borderRadius: 12, background: SOFT, color: SUB, border: '1px solid ' + LINE }}>Choose the bill dates and press <b>Check against the warehouse</b>. Every invoice of the vendors above gets a card: each product billed vs scanned in, the difference, PASS or REVIEW, and Approved / Disputed.</div> : null}
-    {data && data.ok && !invoices.length ? <div style={{ marginTop: 16, color: SUB }}>No invoices from these vendors in these dates.</div> : null}
+    {data && data.ok && !invoices.length && !secondSignoff ? <div style={{ marginTop: 16, color: SUB }}>No invoices from these vendors in these dates.</div> : null}
     {mapNotice && !shown.some(function (inv) { return inv.key === mapNotice.key; }) && mappingNotice()}
 
     {/* v55.83-ZL: one wire — its bills only, with the overall tally */}
-    {data && data.ok && data.wire ? <WireSummaryBar wire={data.wire} invoices={invoices} tol={tol} /> : null}
+    {!secondSignoff && data && data.ok && data.wire ? <WireSummaryBar wire={data.wire} invoices={invoices} tol={tol} /> : null}
 
     {lastAction ? <div role="status" data-testid="last-action" style={{ marginTop: 10, padding: '6px 10px', borderRadius: 2, fontSize: 12, fontWeight: 700, background: lastAction.kind === 'ok' ? '#f0fdf4' : (lastAction.kind === 'warn' ? '#fffbeb' : '#fef2f2'), color: lastAction.kind === 'ok' ? '#14532d' : (lastAction.kind === 'warn' ? '#92400e' : '#991b1b'), border: '1px solid ' + (lastAction.kind === 'ok' ? '#22c55e' : (lastAction.kind === 'warn' ? '#f59e0b' : '#ef4444')) }}>{'Last action (' + when(lastAction.at) + '): ' + lastAction.text}</div> : null}
     {/* one card per invoice — CLOSED by default (v55.83-ZL); click the bar to open its rows */}
@@ -660,7 +703,13 @@ export default function WeightCheckInvoices(props) {
       var canDecide = inv.previewed || inv.rows.some(openForDecision);
       var isOpen = !!openCards[inv.key] || !!(mapNotice && mapNotice.key === inv.key);
       var wireIds = data && data.wire ? (data.wire.bill_ids || []) : null; var outside = outsideWire(inv, wireIds); var gWarn = groupActionWarning(inv, wireIds);
-      var bar = <BillCardBar inv={inv} wireIds={wireIds} isOpen={isOpen} onToggle={function () { toggleCard(inv.key); }} />;
+      var reviews = inv.bills.map(function (bill) { return goodsById.get(bill.id); }).filter(Boolean);
+      var signoffStatus = reviews.length ? (reviews.every(function (bill) { return bill.confirmed; }) ? 'Confirmed by you'
+        : reviews.some(function (bill) { return bill.reason; }) ? 'Action needed' : 'Confirm this bill') : null;
+      var bar = <BillCardBar inv={inv} wireIds={wireIds} isOpen={isOpen} signoffStatus={signoffStatus} onToggle={function () {
+        if (secondSignoff && !isOpen) setViewedCards(function (current) { return Object.assign({}, current, { [inv.key]: fpKey(inv) }); });
+        toggleCard(inv.key);
+      }} />;
       if (!isOpen) { return <div key={inv.key} style={{ marginTop: 6, border: '1px solid #3f3f46', borderRadius: 2 }}>{bar}</div>; }
       return <div key={inv.key} style={{ marginTop: 6, border: '1px solid #3f3f46', borderRadius: 2, background: '#000000' }}>{bar}<div style={{ background: '#ffffff', padding: 14 }}>
         {mapNotice && mapNotice.key === inv.key && mappingNotice()}
@@ -705,9 +754,38 @@ export default function WeightCheckInvoices(props) {
           {ownLineControls(inv).length ? <span data-testid="signoff-waits" style={{ fontSize: 12, fontWeight: 700, color: AMBER }}>{'Approve the bill after each failing line is decided above (' + ownLineControls(inv).length + ' left: ' + ownLineControls(inv).map(function (x) { return x.product_label || x.item_key; }).join(', ') + ')'}</span> : <button data-testid="bill-approve" disabled={cardBusy(inv)} onClick={function () { decideAll(inv, 'approve'); }} style={Object.assign(btn(GREEN, '#ffffff'), { opacity: cardBusy(inv) ? 0.6 : 1 })}>{busy === inv.key ? 'Saving…' : 'Approved'}</button>}
           <button data-testid="bill-dispute" disabled={cardBusy(inv)} onClick={function () { decideAll(inv, 'dispute'); }} style={Object.assign(btn(RED, '#ffffff'), { opacity: cardBusy(inv) ? 0.6 : 1 })}>{ownLineControls(inv).length ? 'Dispute the whole bill' : 'Disputed'}</button>
         </div> : null}
-        <CardMessage msg={cardMsgFor(cardMsg[inv.key], inv)} />
+          <CardMessage msg={cardMsgFor(cardMsg[inv.key], inv)} />
+          {reviews.map(function (bill) {
+            var allViewed = invoices.every(function (card) {
+              return !card.bills.some(function (b) { return b.id === bill.bill_id; }) || viewedCards[card.key] === fpKey(card);
+            });
+            return <div key={bill.bill_id} className="mt-3 rounded-lg border border-blue-200 bg-blue-50 p-3">
+              <div className="font-bold">Bill {bill.bill_number || bill.vendor}</div>
+              {bill.confirmed ? <span style={{ color: GREEN }}>Confirmed by you for the second signature</span> : bill.reason ? <span style={{ color: AMBER }}>{bill.reason}</span>
+                : <button type="button" onClick={function () { confirmForSignature(bill); }} disabled={!!busy || !allViewed} style={Object.assign(btn(BLUE, '#ffffff'), { marginTop: 4, opacity: busy || !allViewed ? 0.5 : 1 })}>Confirm for second signature</button>}
+              {!bill.reason && !bill.confirmed && !allViewed && <div className="mt-1">Open each comparison card for this bill.</div>}
+              {signoffError && signoffError.id === bill.bill_id && <div role="alert" className="mt-1" style={{ color: RED }}>{signoffError.text}</div>}
+            </div>;
+          })}
         {inv.rows.some(reviewRelevant) ? (function () { var q = reviewRecord(inv); return <div data-testid="review-record" style={{ marginTop: 10, paddingTop: 8, borderTop: '1px solid ' + LINE }}><span style={LABEL}>Review record</span>{q.entries.length ? q.entries.map(function (h, i) { return <div key={i} style={{ fontSize: 12, fontWeight: 600, color: h.fam === 'pass' || h.fam === 'resolve' ? GREEN : h.fam === 'reopen' ? AMBER : RED, marginTop: 2 }}>{h.icon + ' ' + h.text}</div>; }) : <div style={{ fontSize: 12, fontWeight: 600, color: AMBER, marginTop: 2 }}>Not reviewed yet</div>}{q.changed ? <div style={{ fontSize: 12, fontWeight: 700, color: AMBER, marginTop: 6 }}>{'↺ The figures changed after the last review on ' + q.changed + ' line' + (q.changed === 1 ? '' : 's') + ' — decide again'}</div> : null}</div>; })() : null}
       </div></div>;
     })}
+    {signoffBills.filter(function (bill) { return bill.service; }).map(function (bill) {
+      var isOpen = serviceBill === bill.bill_id;
+      return <div key={bill.bill_id} className="mt-2 rounded-lg border border-slate-300 p-3">
+        <button type="button" aria-expanded={isOpen} onClick={function () { setServiceBill(isOpen ? null : bill.bill_id); }} className="font-bold">
+          {[bill.vendor, bill.bill_number && 'bill ' + bill.bill_number].filter(Boolean).join(' · ')} · {bill.confirmed ? 'Confirmed by you' : 'Service bill'}
+        </button>
+        {isOpen && <div className="mt-2">
+          <p>Service charge on this wire{bill.amount != null ? ' of $' + num(bill.amount, 2) : ''}. No warehouse quantities apply.</p>
+          {bill.document && <BillDocViewer bill={{ id: bill.bill_id, attachment_path: bill.document }} />}
+          {bill.reason ? <p style={{ color: AMBER }}>{bill.reason}</p> : !bill.confirmed &&
+            <button type="button" disabled={!!busy} onClick={function () { confirmForSignature(bill); }} style={Object.assign(btn(BLUE, '#ffffff'), { marginTop: 8 })}>Confirm service bill</button>}
+          {signoffError && signoffError.id === bill.bill_id && <div role="alert" style={{ color: RED }}>{signoffError.text}</div>}
+        </div>}
+      </div>;
+    })}
+    {secondSignoff && signoffBills.length > 0 && confirmedBills === signoffBills.length && props.wirePreset.onBack &&
+      <button type="button" onClick={props.wirePreset.onBack} style={Object.assign(btn(GREEN, '#ffffff'), { marginTop: 12 })}>Back to this wire to sign</button>}
   </div>;
 }

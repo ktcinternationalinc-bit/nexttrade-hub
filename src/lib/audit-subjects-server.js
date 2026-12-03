@@ -39,8 +39,8 @@ export async function addAuditSubjects(db, rows) {
   Object.keys(items).forEach(function (k) { if (items[k].invoice_id) { need.accounting_invoice.push(items[k].invoice_id); } });
   var bills = await byIds(db, 'vendor_bills', 'id, vendor_name, bill_number, total_amount', need.vendor_bill);
   var wires = await byIds(db, 'wire_packages', 'id, seq, payee_name', need.wire_package);
-  var banks = await byIds(db, 'bank_transactions', 'id, date, posted_date, amount_abs, name, merchant_name', need.bank_transaction);
-  var invs = await byIds(db, 'accounting_invoices', 'id, invoice_number', need.accounting_invoice);
+  var banks = await byIds(db, 'bank_transactions', 'id, date, posted_date, amount_abs, name, merchant_name, iso_currency', need.bank_transaction);
+  var invs = await byIds(db, 'accounting_invoices', 'id, invoice_number, currency', need.accounting_invoice);
   var users = await byIds(db, 'users', 'id, name, email', need.user);
   var groups = await byIds(db, 'pl_product_groups', 'id, display_name', need.pl_product_group);
   rows.forEach(function (r) {
@@ -63,6 +63,11 @@ export async function addAuditSubjects(db, rows) {
     if (r.action === 'bulk_categorized' && Array.isArray(d.ids) && d.ids.length === 1 && banks[d.ids[0]]) { r.subject = 'bank line ' + bankName(banks[d.ids[0]]); }
     if (d.bank_transaction_id && banks[d.bank_transaction_id]) { refs.bank = bankName(banks[d.bank_transaction_id]); }
     if (d.invoice_id && invs[d.invoice_id]) { refs.invoice = invs[d.invoice_id].invoice_number || null; }
+    if (r.action === 'deposit_matched_to_invoice') {
+      refs.currency = (banks[r.entity_id] || {}).iso_currency || (invs[d.invoice_id] || {}).currency || null;
+      if (banks[r.entity_id]) refs.deposit_name = banks[r.entity_id].merchant_name || banks[r.entity_id].name || null;
+      if (banks[r.entity_id]) refs.deposit_date = banks[r.entity_id].posted_date || banks[r.entity_id].date || null;
+    }
     if (!r.subject && d.bill_id && bills[d.bill_id]) { r.subject = billName(bills[d.bill_id]); }
     r.refs = refs;
   });

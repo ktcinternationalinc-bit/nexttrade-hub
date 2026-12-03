@@ -46,14 +46,27 @@ stub(path.join(root, 'src/components/WarehouseCheckBox.jsx'), {
 function save(p) { srv.decided[p.item_key] = p.kind === 'validate_match' ? 'validated' : p.kind === 'accept_discrepancy' ? 'accepted' : 'issue_open'; srv.dec[p.item_key] = { id: 'd-' + p.item_key, kind: p.kind, reason: p.reason, actor: 'u-max', actor_name: 'Max', at: '2026-11-27T13:30:00Z' }; }
 // the real viewer signs storage links; here it only has to show WHICH bill it was given
 stub(path.join(root, 'src/components/BillDocViewer.jsx'), { __esModule: true, default: function (props) { return { type: 'div', props: { 'data-testid': 'doc-viewer', children: 'viewer:' + (props.bill && props.bill.attachment_path) } }; } });
+var signoffFixture = [
+  { bill_id: bill.id, bill_number: bill.bill_number, vendor: bill.vendor, confirmed: false },
+  { bill_id: 'service-1', bill_number: 'S-1', vendor: 'Carrier', service: true, amount: 75, confirmed: false },
+];
+var signoffCalls = [];
+stub(path.join(root, 'src/lib/hub-fetch.js'), { hubFetch: async function (_url, request) {
+  var action = JSON.parse(request.body); signoffCalls.push(action);
+  if (action.action === 'confirm_warehouse_bill') {
+    signoffFixture.find(function (entry) { return entry.bill_id === action.bill_id; }).confirmed = true;
+  }
+  return { json: async function () { return { ok: true, bills: signoffFixture.slice() }; } };
+} });
 var React = require('react');
 var H = { states: [], effects: [], idx: 0, dirty: false, pending: [] };
 React.useState = function (init) { var i = H.idx++; if (!(i in H.states)) { H.states[i] = typeof init === 'function' ? init() : init; } return [H.states[i], function (v) { H.states[i] = typeof v === 'function' ? v(H.states[i]) : v; H.dirty = true; }]; };
 React.useEffect = function (fn, deps) { var i = H.idx++; var prev = H.effects[i]; var changed = !prev || !deps || deps.some(function (d, k) { return d !== prev.deps[k]; }); if (changed) { H.effects[i] = { deps: deps }; H.pending.push(fn); } };
 var INV = require(path.join(root, 'src/components/WeightCheckInvoices.jsx'));
 var tree = null;
+var invoiceProps = { toast: function () {} };
 function expand(n) { if (n === null || n === undefined || typeof n === 'boolean') { return null; } if (typeof n === 'string' || typeof n === 'number') { return String(n); } if (Array.isArray(n)) { return n.map(expand); } if (typeof n.type === 'function') { return expand(n.type(n.props || {})); } if (typeof n.type !== 'string') { return expand(n.props && n.props.children); } return { type: n.type, props: n.props || {}, kids: expand(n.props && n.props.children) }; }
-function render() { H.idx = 0; H.pending = []; tree = expand(INV.default({ toast: function () {} })); var fx = H.pending; H.pending = []; fx.forEach(function (f) { f(); }); }
+function render() { H.idx = 0; H.pending = []; tree = expand(INV.default(invoiceProps)); var fx = H.pending; H.pending = []; fx.forEach(function (f) { f(); }); }
 async function flush() { for (var i = 0; i < 40; i++) { await new Promise(function (r) { setImmediate(r); }); if (H.dirty) { H.dirty = false; render(); i = 0; } } }
 function text(n) { if (n === null) { return ''; } if (typeof n === 'string') { return n; } if (Array.isArray(n)) { return n.map(text).join(''); } return text(n.kids); }
 function all(pred, n, out) { out = out || []; n = n === undefined ? tree : n; if (!n || typeof n === 'string') { return out; } if (Array.isArray(n)) { n.forEach(function (x) { all(pred, x, out); }); return out; } if (pred(n)) { out.push(n); } all(pred, n.kids, out); return out; }
@@ -155,6 +168,21 @@ var FAB = 'Fabrics · Fabrics Canada';
   check('a PREVIEW card (receipt not confirmed) offers no line buttons — the receipt is confirmed first', INV.ownLineControls(prev).length === 0);
   check('lineMsgFor: an answer shows only on the same line + figures; a green "Saved" only while that line is decided', INV.lineMsgFor({ kind: 'ok', text: 'x', fp: 'k-A:fp1' }, { item_key: 'k-A', comparison_fp: 'fp1', state: 'accepted' }) !== null && INV.lineMsgFor({ kind: 'ok', text: 'x', fp: 'k-A:fp1' }, { item_key: 'k-A', comparison_fp: 'fp2', state: 'accepted' }) === null && INV.lineMsgFor({ kind: 'ok', text: 'x', fp: 'k-A:fp1' }, { item_key: 'k-A', comparison_fp: 'fp1', state: 'reopened' }) === null);
   check('billAllPass: a FAIL line already accepted no longer needs a bill note; an open FAIL or a blocked line does', INV.billAllPass({ rows: [{ outcome: 'matched', state: 'unreviewed' }, { outcome: 'discrepancy', state: 'accepted' }] }) === true && INV.billAllPass({ rows: [{ outcome: 'matched', state: 'unreviewed' }, { outcome: 'discrepancy', state: 'unreviewed' }] }) === false && INV.billAllPass({ rows: [{ outcome: 'matched', state: 'unreviewed' }, { outcome: 'mapping_conflict', state: 'blocked' }] }) === false);
+  var returned = false;
+  invoiceProps.wirePreset = { wire_id: 'wire-22', seq: 22, n: 1, secondSignoff: true, onBack: function () { returned = true; } };
+  srv.lines = [['Paper · Paper Canada', 'matched']]; srv.decided = {}; srv.calls = [];
+  H.states = []; H.effects = []; render(); await flush();
+  check('the second-signature link opens the exact wire and starts with its cards closed', srv.calls.some(function (p) { return p.action === 'report_preview' && p.wire_id === 'wire-22'; }) &&
+    /Warehouse Check for wire #22/.test(text(tree)) && !button('Confirm for second signature'));
+  await click(byId('card-bar')[0]);
+  await click(button('Confirm for second signature'));
+  check('the goods card confirms the comparison shown and updates the signer’s progress', signoffCalls.some(function (p) { return p.action === 'confirm_warehouse_bill' && p.bill_id === bill.id && p.comparisons[0] === 'k-Paper · Paper Canada:fp-k-Paper · Paper Canada'; }) &&
+    /1 of 2 bills confirmed by you/.test(text(tree)) && !button('Back to this wire to sign'));
+  await click(button('Carrier'));
+  await click(button('Confirm service bill'));
+  check('a service charge is reviewed in the same flow and the return button reopens signing', /2 of 2 bills confirmed by you/.test(text(tree)) && !!button('Back to this wire to sign'));
+  await click(button('Back to this wire to sign'));
+  check('the return button invokes the original wire navigation', returned);
   var fs = require('fs'); var page = fs.readFileSync(path.join(root, 'src/app/page.jsx'), 'utf8'); var wn = fs.readFileSync(path.join(root, 'src/components/WhatsNewWidget.jsx'), 'utf8');
   var topV = (/version: '([^']+)'/.exec(wn.substring(wn.indexOf('BUILD_HISTORY = ['))) || [])[1];
   check('badge and What\'s New name the newest entry, and the ZW entry exists', wn.indexOf("version: 'v55.83-ZW'") >= 0 && page.indexOf(topV) >= 0, topV);

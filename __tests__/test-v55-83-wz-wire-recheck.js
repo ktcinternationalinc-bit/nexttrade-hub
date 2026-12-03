@@ -33,7 +33,7 @@ var route = require(path.join(root, 'src/app/api/accounting/wire-packages/route.
 var W = require(path.join(root, 'src/lib/wire-audit.js')); var D = require(path.join(root, 'src/lib/bill-duplicates.js'));
 async function callRaw(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
 async function call(user, body) {
-  if (body && body.action === 'signoff') { var gq = await callRaw(user, { action: 'get', id: body.id }); if (gq && gq.ok) { for (var i = 0; i < gq.lines.length; i++) { await callRaw(user, { action: 'review_bill', id: body.id, bill_id: gq.lines[i].bill_id }); } } }
+  if (body && body.action === 'signoff') { await require('./helpers/wire-signature-fixture').reviewForSignature(db, callRaw, user, body.id); }
   return callRaw(user, body);
 }
 var pass = 0, failN = 0;
