@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACJ',
+    date: '2026-12-03',
+    label: 'Review Nextrade invoice unit corrections',
+    items: [
+      'A super administrator can review and confirm a documented invoice unit correction, with the customer, quantity, original unit and corrected costing unit shown together.',
+      'The original import and invoice amounts remain unchanged. Corrected units are used consistently for product costs and supplier matches; profitability changes only when you refresh the report.',
+    ],
+  },
+  {
     version: 'v55.83-ACI',
     date: '2026-12-03',
     label: 'Shipping bill validation',

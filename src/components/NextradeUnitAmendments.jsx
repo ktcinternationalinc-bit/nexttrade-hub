@@ -34,13 +34,21 @@ async function review(request, amendments, signal) {
 export default function NextradeUnitAmendments({ request, disabled, onSaved }) {
   const [draft, setDraft] = useState(''), [reviewed, setReviewed] = useState(null);
   const [busy, setBusy] = useState(''), [error, setError] = useState(''), [saved, setSaved] = useState(null);
-  const pending = useRef(null);
-  useEffect(() => () => { pending.current?.abort(); }, []);
+  const pending = useRef(null), mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (pending.current?.kind === 'review') pending.current.controller.abort();
+    };
+  }, []);
 
   async function run(save) {
-    if (disabled || pending.current || (save && !reviewed?.rows.some(row => !row.already_recorded))) return;
+    if (!mounted.current || disabled || pending.current || (save && !reviewed?.rows.some(row => !row.already_recorded))) return;
     const controller = new AbortController();
-    pending.current = controller;
+    const operation = { kind: save ? 'save' : 'review', controller };
+    const savedRows = reviewed?.rows, invalidate = onSaved;
+    pending.current = operation;
     setBusy(save ? 'save' : 'review'); setError(''); setSaved(null);
     try {
       const amendments = save ? reviewed.amendments : readRequest(draft);
@@ -53,19 +61,23 @@ export default function NextradeUnitAmendments({ request, disabled, onSaved }) {
           || new Set(receipt.amendment_ids).size !== amendments.length || !receipt.amendment_ids.every(id => uuid.test(id))) {
           throw new Error('The save response was incomplete.');
         }
-        if (!controller.signal.aborted) { setSaved(receipt); onSaved(reviewed.rows); }
+        if (mounted.current) setSaved(receipt);
       }
+      if (!mounted.current) return;
+      operation.kind = 'review';
       const rows = await review(request, amendments, controller.signal);
       if (save && rows.some(row => !row.already_recorded)) throw new Error('The saved units could not be verified on the invoices.');
-      if (!controller.signal.aborted) setReviewed({ amendments, rows });
+      if (mounted.current && !controller.signal.aborted) setReviewed({ amendments, rows });
     } catch (failure) {
-      if (!controller.signal.aborted) {
+      if (mounted.current && !controller.signal.aborted) {
         setReviewed(null);
         setError([failure.message, save && 'Review the request again to check the current units.'].filter(Boolean).join(' '));
       }
     } finally {
-      if (pending.current === controller) pending.current = null;
-      if (!controller.signal.aborted) setBusy('');
+      if (pending.current === operation) pending.current = null;
+      if (mounted.current && !controller.signal.aborted) setBusy('');
+      // A failed response can still follow a committed save; invalidate even after navigation.
+      if (save) invalidate(savedRows);
     }
   }
   const locked = Boolean(busy) || disabled;
