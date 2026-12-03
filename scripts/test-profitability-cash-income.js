@@ -87,6 +87,16 @@ test('legitimate income, other income and unclassified incoming cash remain sele
   assert(income(r).every(row => row.selection_eligible));
   assert.equal(adjust(r), 6000); assert.equal(net(r), 0);
 });
+test('Other Income stays on the income side even when its saved category type is Expense', () => {
+  const stats = { expense_categories: [{ key: 'other_income', label: 'Other Income', kind: 'expense' }],
+    raw_bank_transactions: [bank('misc', 75, { classification: 'Other Income' })] };
+  const r = run(stats, [doc({}, { other_income: choice(false) })]);
+  assert.equal(net(r), 7500, 'An expense preference does not remove income');
+  assert.equal(income(r)[0].category, 'income:other_income');
+  assert.equal(income(r)[0].management_income_cents, 7500);
+  assert.equal(r.cash.expenseSelectionRows.length, 0);
+  assert.equal(r.profitability.expenseSelectionRows.length, 0);
+});
 test('pending, duplicate, unposted and card receipts cannot activate income decisions', () => {
   const stats = { raw_bank_transactions: [bank('pending', 10, { pending: true }), bank('duplicate', 20, { review_status: 'duplicate' }),
     bank('unposted', 30, { posted_date: null }), bank('card', 40, { is_credit_card: true })] };

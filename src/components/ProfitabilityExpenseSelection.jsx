@@ -21,6 +21,7 @@ export function reviewTreatment(row) {
     if (row.status === 'approved_payment_pending') return 'Linked bill / payment pending';
     return row.bill_id ? 'Linked bill payment' : 'Wire reconciliation';
   }
+  if (row.included === true && row.selection_can_override && row.selection_choice === 'item') return row.unvalidated_bill ? 'Included by override / unvalidated bill' : 'Included by transaction override';
   if (row.included === true) return row.unvalidated_bill ? 'Included provisionally / unvalidated bill' : row.source_treatment === 'ktc_preferred' ? 'Counted / KTC preferred source' : row.source_treatment === 'incremental_nexttrade' ? 'Counted / incremental Nextrade' : 'Counted';
   if (row.report_excluded === true || row.linked_report_excluded === true) return 'User excluded';
   if (row.source_treatment === 'already_ktc') return 'Duplicate source / KTC covered';
@@ -28,6 +29,7 @@ export function reviewTreatment(row) {
   if (row.source_treatment === 'review') return 'Requires review';
   const reason = [row.source_reason, row.reason, row.selection_reason].filter(Boolean).join(' ');
   if (row.status === 'duplicate' || /duplicate|already counted in KTC|covered by KTC/i.test(reason)) return 'Duplicate source';
+  if (/possible order cost overlap|shipment overlap/i.test(reason)) return 'Possible order-cost overlap';
   if (/review|pending|missing|unverified|unresolved|disputed|not verified/i.test(reason)) return 'Requires review';
   if (/option off|report settings/i.test(reason)) return 'Report option off';
   return row.included === false ? 'Other source exclusion' : 'Treatment not supplied';
@@ -117,9 +119,15 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
   const locked = !active || busy || saving || !!error || externalStale || (stale && saved.size === 0);
   const editable = canManage && !locked;
   const eligibleRow = row => row.selection_eligible === true && !!row.id && !(view === 'cash' && row.credit_card);
+  function itemSelection(row) {
+    return resolveReportSelection(currentPreferences, {
+      basis: view, month: row.month, currency: row.currency, ...reportSelectionKeys(row, !income),
+      itemOverride: !income, defaultIncluded: row.selection_default_included,
+    });
+  }
   function selected(row) {
     const scope = { basis: view, month: row.month, currency: row.currency, ...reportSelectionKeys(row) };
-    if (row.selection_eligible === true && currentPreferences.has(selectionScopeKey(scope))) return resolveReportSelection(currentPreferences, scope).included;
+    if (row.selection_eligible === true && currentPreferences.has(selectionScopeKey(scope))) return itemSelection(row).included;
     return row.report_selected === true || (row.report_selected !== false && row.report_excluded !== true && eligibleRow(row));
   }
   const linkedSources = useMemo(() => {
@@ -191,12 +199,19 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
   }
   function itemControl(row) {
     const eligible = eligibleRow(row);
+    const choice = itemSelection(row);
+    const keys = reportSelectionKeys(row, !income);
+    const current = !income && choice.choice !== 'item' ? 'default' : selected(row) ? 'include' : 'exclude';
     return <label className={styles.expenseChoice}>
-      <select aria-label={`Include ${noun} ${row.id}`} value={selected(row) ? 'include' : 'exclude'} disabled={!editable || !eligible}
-        onChange={event => save('item', reportSelectionKeys(row).id, event.target.value === 'include', row)}>
+      <select aria-label={`Include ${noun} ${row.id}`} value={current} disabled={!editable || !eligible}
+        onChange={event => {
+          const value = event.target.value;
+          return save('item', value === 'default' ? keys.defaultId : keys.id, value !== 'exclude', row);
+        }}>
+        {!income && <option value="default">Use default</option>}
         <option value="include">Include</option><option value="exclude">Exclude</option>
       </select>
-      <span>{!eligible ? 'Not eligible' : selected(row) ? 'Included' : 'Excluded'}<small>{view === 'cash' && row.credit_card ? 'Card activity; no cash movement effect' : row.selection_reason || row.month}</small></span>
+      <span>{!eligible ? 'Not eligible' : row.included ? 'Counted' : 'Not counted'}<small>{view === 'cash' && row.credit_card ? 'Card activity; no cash movement effect' : row.selection_reason || row.month}</small></span>
     </label>;
   }
   function expenseEvidence(row) {
@@ -205,6 +220,7 @@ export default function ProfitabilityExpenseSelection({ report, view, userId, st
   return <section ref={panel} tabIndex={-1} className={styles.band} aria-label={`${label} review`}>
     <h3>{profitability ? 'Operating expense details and selections' : `KTC and Nextrade ${noun} review`}</h3>
     <p className={styles.meta}>Shared management selections / Source books unchanged</p>
+    {!income && canManage && <p className={styles.meta}>Use Include or Exclude on an individual transaction to override its category or report default.</p>}
     <div className={styles.controls}>
       <label>Company<select aria-label={`${label} company`} value={company} disabled={saving} onChange={event => setCompany(event.target.value)}>
         <option value="all">KTC and NextTrade</option><option value="KTC">KTC</option><option value="NextTrade">NextTrade</option>

@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABY',
+    date: '2026-12-03',
+    label: 'Choose which transactions count in Profitability',
+    items: [
+      'Include or exclude one expense at a time. Use default returns that transaction to the report’s usual treatment.',
+      'Contracted labor counts as an operating expense by default, and Other Income receipts appear under income.',
+    ],
+  },
+  {
     version: 'v55.83-ABX',
     date: '2026-12-03',
     title: 'RTM bank accounts and transaction history',
