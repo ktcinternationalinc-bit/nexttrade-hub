@@ -38,7 +38,8 @@ export async function POST(request) {
     const scope = { source: feed.source, floor: window.floor || null, userId: caller.userId };
     const result = body.action === 'save' ? await saveInboundCostMapping(db, body, scope) : await listInboundCostMappings(db, body, scope);
     if (Buffer.byteLength(JSON.stringify(result), 'utf8') > 8000000) return reply({ ok: false, error: 'Evidence is too large for this view. No truncated result was returned.' }, 413);
-    return reply({ ok: true, ...result, can_manage: canManage, history_floor: scope.floor, payroll_excluded: !payroll.isSuper });
+    return reply({ ok: true, ...result, can_manage: canManage, history_floor: scope.floor, payroll_excluded: !payroll.isSuper,
+      report_cost_replacement_active: process.env.PNL_INBOUND_RECEIPT_COSTS === 'yes' });
   } catch (error) {
     return reply({ ok: false, error: error.status ? error.message : 'Receipt cost mapping could not be processed.' }, error.status || 503);
   }

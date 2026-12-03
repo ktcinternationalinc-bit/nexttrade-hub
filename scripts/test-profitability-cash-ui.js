@@ -119,6 +119,7 @@ function verifyAccountingBillBridge() {
   state.setBack = value => { state.back = value; };
   state.setBillTarget = value => { state.billTarget = value; };
   state.setCostGroupTarget = value => { state.costGroupTarget = value; };
+  state.setVendorBalancesReturn = value => { state.vendorBalancesReturn = value; };
   state.setSub = value => { state.sub = value; };
   const context = vm.createContext(state);
   vm.runInContext(functions, context);
@@ -129,7 +130,7 @@ function verifyAccountingBillBridge() {
   assert.equal(state.back.sub, 'profitability_cash_flow');
   assert.equal(state.billTarget.id, target.id);
   assert.equal(typeof state.billTarget.n, 'number');
-  const destination = () => vm.runInContext(declaration('feedBill') + declaration('profitabilityBill') + declaration('rtmBill') + `(${billProps})`, context);
+  const destination = () => vm.runInContext(declaration('feedBill') + declaration('profitabilityBill') + declaration('rtmBill') + declaration('wireVendorBill') + `(${billProps})`, context);
   const props = destination();
   assert.equal(props.openBillTarget, state.billTarget);
   assert.equal(props.onBackFromBill, state.goBack);
@@ -149,7 +150,7 @@ function verifyAccountingBillBridge() {
   assert.equal(destination().openBillTarget, target);
   assert.equal(destination().onBackFromBill, state.props.onReturn);
   console.log('AccountingTab bill bridge: target, labels, Back restoration, Waiting/work-feed compatibility passed');
-  return { functions, declarations: ['feedBill', 'profitabilityBill', 'rtmBill'].map(declaration).join('\n'), billProps };
+  return { functions, declarations: ['feedBill', 'profitabilityBill', 'rtmBill', 'wireVendorBill'].map(declaration).join('\n'), billProps };
 }
 function verifyMergedReviewInterface() {
   const React = req('react'), { renderToStaticMarkup } = req('react-dom/server');
@@ -338,6 +339,9 @@ function rtmReport(options) {
   define('./ProfitabilityCategoryEditor',function(require,exports){${compile('src/components/ProfitabilityCategoryEditor.jsx')}});
   define('./ProfitabilityExpenseSelection',function(require,exports){${compile('src/components/ProfitabilityExpenseSelection.jsx')}});
   define('./InboundCostMappingsPanel',function(require,exports){exports.__esModule=true;exports.default=({active,onClose,onChanged})=>active?React.createElement('section',{'aria-label':'Fixture inbound mapping boundary'},React.createElement('button',{type:'button',onClick:onChanged},'Fixture mapping changed'),React.createElement('button',{type:'button',onClick:onClose},'Close inbound mapping fixture')):null;});
+  define('./NextradeCostMappingPanel',function(require,exports){exports.__esModule=true;exports.default=()=>null;});
+  define('./NextradeCostMatchPanel',function(require,exports){exports.__esModule=true;exports.default=()=>null;});
+  define('./NextradeReportCostsPanel',function(require,exports){${compile('src/components/NextradeReportCostsPanel.jsx')}});
   define('./BillPeek',function(require,exports){${compile('src/components/BillPeek.jsx')}});
   define('component',function(require,exports){${compile('src/components/ProfitabilityCashFlowTab.jsx')}});
   window.billOpenCalls=[];
@@ -351,6 +355,7 @@ function rtmReport(options) {
     const [back,setBack]=React.useState(null);
     const [billTarget,setBillTarget]=React.useState(null);
     const [,setCostGroupTarget]=React.useState(null);
+    const [,setVendorBalancesReturn]=React.useState(null);
     const props={};
     ${billBridge.functions}
     ${billBridge.declarations}
@@ -797,7 +802,11 @@ function rtmReport(options) {
     console.log('PASS mixed shipment group preserves imported Nextrade contributions alongside KTC shipment summaries');
     drillFixture = structuredClone(partialProfitFixture);
     const linkedCost = drillFixture.profitability.rows.find(row => row.category === 'base_cost' && row.line_id === 'known');
+    linkedCost.description = 'Fixture fabric';
     linkedCost.bill_ids = ['cost-bill-1', 'cost-bill-2'];
+    linkedCost.unit_cost = 0.4;
+    linkedCost.unit_cost_unit = 'lb';
+    linkedCost.cost_correction = { rate: 0.4, rate_editable: true, updated_at: '2026-12-03T12:00:00Z' };
     linkedCost.cost_evidence = { method: 'window', allocation_kind: 'purchase_average', pool_cost_cents: 8000, pool_weight_lb: 200,
       rate_per_lb: .4, weight_lb: 100, allocated_cents: 4000, bills: linkedCost.bill_ids.map((bill_id, index) => ({ bill_id, bill_number: String(index + 1), amount_cents: 4000, weight_lb: 100, review_status: 'validated' })) };
     linkedCost.bill_review_status = 'unreviewed';
@@ -843,6 +852,28 @@ function rtmReport(options) {
     await breakdown.getByText('Not available', { exact: true }).first().waitFor();
     await breakdown.getByText('Incomplete evidence; outside known subtotal').first().waitFor();
     await page.screenshot({ path: path.join(output, 'partial-product-profit.png'), fullPage: true });
+    const correctionRequests = [];
+    await page.route('**/api/accounting/profitability', async route => {
+      correctionRequests.push(route.request().postDataJSON());
+      await route.fulfill({ json: { ok: true } });
+    });
+    const beforeCorrection = requests.length;
+    await breakdown.getByRole('button', { name: 'Edit product and cost', exact: true }).click();
+    await breakdown.getByLabel('Entered cost (USD/lb)', { exact: true }).fill('0.42');
+    await breakdown.getByRole('button', { name: 'Save correction', exact: true }).click();
+    await breakdown.getByText('Correction saved.', { exact: true }).waitFor();
+    await page.getByText(/Source records changed. Displayed amounts/).waitFor();
+    assert.equal(correctionRequests.length, 1);
+    assert.equal(correctionRequests[0].rate, '0.42');
+    assert.equal(requests.length, beforeCorrection, 'Product correction marks stale without refreshing the report');
+    await breakdown.getByRole('button', { name: 'Edit product and cost', exact: true }).click();
+    await breakdown.getByRole('button', { name: 'Save correction', exact: true }).click();
+    await breakdown.getByText('Refresh the report before editing another product cost.', { exact: true }).waitFor();
+    assert.equal(correctionRequests.length, 1, 'Stale product corrections cannot be resubmitted');
+    await breakdown.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await refreshReport();
+    assert.equal(requests.length, beforeCorrection + 1, 'Only explicit refresh reloads after product correction');
+    console.log('PASS merged product correction: one save, stale notice, repeat-save guard and manual-only refresh');
     await page.getByLabel('All monthly columns', { exact: true }).check();
     await page.getByRole('button', { name: '2026-11 Transport profit breakdown', exact: true }).click();
     await breakdown.getByText('Source subtotal: $20.00 / Reconciles to the supplied total or known subtotal', { exact: true }).waitFor();

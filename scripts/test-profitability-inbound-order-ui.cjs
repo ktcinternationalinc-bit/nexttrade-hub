@@ -163,7 +163,7 @@ async function main() {
     }
     await test('mount and filter/active/period changes never fetch; initial heading has focus', async () => {
       await reset(); await page.waitForTimeout(150); assert.equal(requests.length, 0);
-      assert(await page.getByRole('heading', { name: 'Order receipt evidence' }).evaluate(node => document.activeElement === node));
+      assert(await page.getByRole('heading', { name: 'Pallet-to-inbound links' }).evaluate(node => document.activeElement === node));
       await noRequest(async () => {
         await page.getByLabel('Shipped from', { exact: true }).fill('2026-05-01');
         await page.evaluate(() => window.setFixtureActive(false)); await page.evaluate(() => window.setFixtureActive(true));
@@ -334,7 +334,7 @@ async function main() {
       assert(await closeButton().isDisabled()); assert(await loadButton().isDisabled()); assert(await selectOrder(1).isDisabled());
       assert(await page.getByLabel('Shipped from', { exact: true }).isDisabled());
       await page.keyboard.press('Escape'); assert.equal(await page.evaluate(() => window.fixtureClosed), 0);
-      await page.evaluate(() => window.setFixtureActive(false)); await page.getByRole('heading', { name: 'Order receipt evidence' }).waitFor({ state: 'hidden' });
+      await page.evaluate(() => window.setFixtureActive(false)); await page.getByRole('heading', { name: 'Pallet-to-inbound links' }).waitFor({ state: 'hidden' });
       assert.deepEqual(await changes(), ['fixture-user']); assert(releaseHeld); releaseHeld(); releaseHeld = null;
       await page.waitForTimeout(100); await page.evaluate(() => window.setFixtureActive(true));
       await page.getByRole('alert').waitFor(); assert.match(await page.getByRole('alert').innerText(), /interrupted.*may have been recorded/);

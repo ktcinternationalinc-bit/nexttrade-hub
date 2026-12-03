@@ -14,6 +14,7 @@ import ProfitabilityOrderCosts, { UnreviewedBillCosts } from './ProfitabilityOrd
 import ProfitabilityNexttradeCosts from './ProfitabilityNexttradeCosts';
 import ProfitabilitySalesSelection from './ProfitabilitySalesSelection';
 import InboundCostMappingsPanel from './InboundCostMappingsPanel';
+import NextradeReportCostsPanel from './NextradeReportCostsPanel';
 import { ORDER_METRICS } from '../lib/profitability-order-costs';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
@@ -339,7 +340,7 @@ function dateLabel(value) {
 }
 
 // isActive is required when the host keeps an inactive tab mounted.
-export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}, isSuperAdmin = false, active = true, isActive = active, onOpenBill }) {
+export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}, isSuperAdmin = false, active = true, isActive = active, onOpenBill, onOpenCostGroup }) {
   const id = useId();
   const [view, setView] = useState('profitability');
   const [period, setPeriod] = useState('month');
@@ -354,6 +355,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const [sourceChangedSinceLoad, setSourceChanged] = useState(false);
   const [selection, setSelection] = useState(null);
   const [inboundMappingsOpen, setInboundMappingsOpen] = useState(false);
+  const [nextradeCostsOpen, setNextradeCostsOpen] = useState(false);
   const [expenseFocus, setExpenseFocus] = useState(null);
   const [salesFocus, setSalesFocus] = useState(null);
   const [salesVisited, setSalesVisited] = useState(false);
@@ -393,6 +395,8 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const superUser = isSuperAdmin || userProfile?.role === 'super_admin';
   const canInvoice = superUser || modulePerms['accounting.view_invoicing'] === true;
   const canBill = superUser || modulePerms['bills.view'] === true || modulePerms['bills.manage'] === true;
+  const canReviewNextradeCosts = superUser || ['company.nextrade.view', 'pnl.view', 'pnl.view_margin',
+    'pnl.view_revenue', 'accounting.view_totals', 'accounting.view_invoicing'].every(key => modulePerms[key] === true);
   const canMapInbound = canBill && (superUser || ['pnl.view', 'pnl.view_margin', 'pnl.view_revenue', 'accounting.view_totals', 'bills.weight_check.view']
     .every(key => modulePerms[key] === true));
   const editPermissions = { bank: superUser || modulePerms['bank.classify'] === true,
@@ -472,6 +476,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     wire.querySelector('summary')?.focus({ preventScroll: true });
   }
   async function saveLineCost(row, description, rate) {
+    if (categoryNeedsRefresh) throw new Error('Refresh the report before editing another product cost.');
     const response = await hubFetch('/api/accounting/profitability', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'correct_line_cost', invoice_item_id: row.line_id, invoice_id: row.invoice_id,
@@ -479,7 +484,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     });
     const body = await response.json().catch(() => null);
     if (!response.ok || !body?.ok) throw new Error(body?.error || 'Unable to save the product correction.');
-    setRefresh(value => value + 1);
+    notifyKtcExpensesChanged(row.date);
   }
   const sourceProps = { onOpen: openSource, onOpenWire: openWire, canInvoice, canBill, context: view, includeKtc: options.include_ktc,
     onSaveCost: superUser || modulePerms['pnl.edit_costs'] === true ? saveLineCost : undefined,
@@ -514,7 +519,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     });
   }
 
-  useEffect(() => { setResults({}); setInboundMappingsOpen(false); }, [accessKey]);
+  useEffect(() => { setResults({}); setInboundMappingsOpen(false); setNextradeCostsOpen(false); }, [accessKey]);
   useEffect(() => { setPeek(null); }, [requestKey, isActive]);
   useEffect(() => {
     setSelection(null); setExpenseFocus(null); setSalesFocus(null); setSalesVisited(false);
@@ -625,11 +630,15 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     <header className={styles.header}>
       <div><h2>Profitability &amp; Cash Flow</h2><div className={styles.meta}>KTC <span>Internal management report</span></div></div>
       <div className={styles.actions}>
-        {canMapInbound && <button ref={inboundTrigger} type="button" className={styles.refreshButton} title="Review inbound cost mappings" aria-expanded={inboundMappingsOpen} onClick={() => setInboundMappingsOpen(true)}><ListTree size={17} />Inbound cost mappings</button>}
+        {canReviewNextradeCosts && <button type="button" className={styles.refreshButton} aria-expanded={nextradeCostsOpen} onClick={() => setNextradeCostsOpen(true)}><ListTree size={17} />Nextrade product costs</button>}
+        {canMapInbound && <button ref={inboundTrigger} type="button" className={styles.refreshButton} title="Review inbound cost mappings" aria-expanded={inboundMappingsOpen} onClick={() => setInboundMappingsOpen(true)}><ListTree size={17} />Inbound trucking allocations</button>}
         <button type="button" className={styles.refreshButton} title="Refresh report" aria-label="Refresh report" disabled={!validDates || !userId || result?.busy || selectionBusy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} className={result?.busy ? styles.spin : ''} />{result?.busy ? 'Refreshing...' : 'Refresh report'}</button>
         <button type="button" className={styles.iconButton} title="Export CSV" aria-label="Export CSV" disabled={!report} onClick={exportCsv}><Download size={17} /></button>
       </div>
     </header>
+    {nextradeCostsOpen && canReviewNextradeCosts && <NextradeReportCostsPanel key={accessKey} userId={userId} from={dates.date_from} to={dates.date_to}
+      active={isActive} scopeKey={accessKey} canManage={editPermissions.nexttrade} onOpenCostGroup={onOpenCostGroup}
+      onSaved={() => notifyKtcExpensesChanged(dates.date_from)} onClose={() => setNextradeCostsOpen(false)} />}
     {inboundMappingsOpen && canMapInbound && <InboundCostMappingsPanel userProfile={userProfile} from={dates.date_from} to={dates.date_to} active={isActive}
       onOpenBill={onOpenBill} onChanged={() => notifyKtcExpensesChanged(dates.date_from)}
       onClose={() => { setInboundMappingsOpen(false); inboundTrigger.current?.focus(); }} />}
@@ -673,7 +682,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         {report.inbound_history?.limited === true && <p className={styles.notice} role="note" aria-label="Limited-history receipt costing"><strong>Limited-history receipt costing. </strong>Receipt costs use only bill evidence within your authorized history window{report.inbound_history.floor ? ` (from ${report.inbound_history.floor})` : ''}. Estimates remain where eligible in-window evidence is unavailable. Figures may differ from a full-history report.</p>}
         {view === 'cash' && <p className={styles.notice}>Bank movement is separate from filtered management movement. Opening and closing cash are not reconciled unless supported by the source coverage.</p>}
         {view === 'profitability' && section?.totals?.unvalidated_expense_count > 0 && <p className={styles.notice}>Includes unvalidated bills: {formatCents(section.totals.unvalidated_expense_cents, currency)} across {section.totals.unvalidated_expense_count} bills. These expenses are included provisionally, not confirmed. <button type="button" className={styles.sourceButton} onClick={() => openMetric('operating_expenses_cents')}>Review included expenses</button></p>}
-        {view === 'profitability' && list(section.rows).some(row => row.included && row.sourceType === 'nexttrade_product_cost' && row.cents == null) && <p className={styles.notice}>Nextrade sales are included, but product-cost evidence is incomplete. Combined order profit is not yet available. <button type="button" className={styles.sourceButton} onClick={() => openMetric('nexttrade_product_cost_cents')}>Review missing Nextrade costs</button></p>}
+        {view === 'profitability' && list(section.rows).some(row => row.included && row.sourceType === 'nexttrade_product_cost' && row.cents == null) && <p className={styles.notice}>Nextrade sales are included, but product-cost evidence is incomplete. Combined order profit is not yet available. <button type="button" className={styles.sourceButton} onClick={() => openMetric('nexttrade_product_cost_cents')}>Review missing Nextrade costs</button>{canReviewNextradeCosts && <button type="button" className={styles.sourceButton} onClick={() => setNextradeCostsOpen(true)}>Set Nextrade product costs</button>}</p>}
         {metricSections.map(([title, keys]) => <section className={styles.metricSection} aria-label={title} key={title}><h3>{title}</h3><div className={styles.metrics}>{keys.map(metric => <div key={metric}><button type="button" className={styles.metricButton} aria-label={`${metricLabel(metric)} breakdown`} onClick={() => openMetric(metric)}><span className={styles.metricLabel}>{metricLabel(metric)}</span><strong><MetricValue totals={section?.totals} metric={metric} currency={currency} /></strong></button></div>)}</div>
           {keys.includes('operating_expenses_cents') && <p className={styles.meta}>Click either expense total to review and select the expenses behind it.</p>}
         </section>)}

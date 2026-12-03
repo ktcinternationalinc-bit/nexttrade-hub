@@ -181,7 +181,7 @@ async function main() {
     // Interaction cases are below; they intentionally exercise the real component.
     await test('panel renders with no automatic requests and heading receives keyboard focus', async () => {
       await page.waitForTimeout(250); assert.equal(requests.length, 0); assert.equal(errors.length, 0);
-      assert(await page.getByRole('heading', { name: 'Inbound cost mappings', exact: true }).evaluate(node => node === document.activeElement));
+      assert(await page.getByRole('heading', { name: 'Inbound trucking allocations', exact: true }).evaluate(node => node === document.activeElement));
     });
     await page.screenshot({ path: path.join(output, 'initial-1440.png'), fullPage: true });
     await test('date changes are local; explicit Refresh sends one authenticated list request', async () => {
@@ -306,7 +306,7 @@ async function main() {
       assert(await page.getByRole('button', { name: 'Close inbound cost mappings', exact: true }).isDisabled());
       await page.keyboard.press('Escape'); assert.equal(await page.evaluate(() => window.fixtureClosed), 0);
       await page.evaluate(() => window.setFixtureActive(false));
-      await page.getByRole('heading', { name: 'Inbound cost mappings', exact: true }).waitFor({ state: 'hidden' });
+      await page.getByRole('heading', { name: 'Inbound trucking allocations', exact: true }).waitFor({ state: 'hidden' });
       assert.equal(await changes(), 1, 'Interrupted save conservatively marks report stale once');
       assert.equal(requests.filter(row => row.body.action === 'save').length, 1);
       assert(releaseSave, 'Held save reached API fixture'); releaseSave(); releaseSave = null;

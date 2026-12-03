@@ -24,7 +24,7 @@
 .iconButton:hover { background: #edf3f3; }
 .tabs { display: flex; gap: 20px; border-bottom: 1px solid var(--pcf-line); }
 .tabs button { font-size: 14px; padding: 8px 0; background: transparent; color: var(--pcf-muted); border-bottom: 2px solid transparent; font-weight: 600; }
-.tabs button[aria-selected="true"] { border-bottom-color: #126a71; color: #126a71; }
+.tabs button[aria-selected="true"], .tabs button[aria-pressed="true"] { border-bottom-color: #126a71; color: #126a71; }
 .controls { display: flex; flex-wrap: wrap; gap: 10px; padding: 14px 0; }
 .controls label { display: flex; flex-direction: column; gap: 4px; color: var(--pcf-muted); font-size: 12px; min-width: 110px; }
 .root .controls input, .root .controls select { font: inherit; font-size: 14px; min-height: 34px; max-width: 100%; border: 1px solid var(--pcf-line) !important; border-radius: 4px; background: #ffffff !important; color: var(--pcf-ink) !important; padding: 4px 8px; color-scheme: light; }

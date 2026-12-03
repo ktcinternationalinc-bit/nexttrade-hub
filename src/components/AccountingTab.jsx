@@ -88,7 +88,7 @@ export default function AccountingTab(props) {
   function openCostGroup(target) {
     if (!canOpenProfitability || !hubAllows('profitability') || !target || !target.groupId) { return; }
     setCostGroupTarget(Object.assign({}, target));
-    goFrom('profitability', { backLabel: 'Nextrade' });
+    goFrom('profitability', { backLabel: sub === 'profitability_cash_flow' ? 'Profitability & Cash Flow' : 'Nextrade' });
   }
   // v55.83-XL — "Open this bill" from Waiting for me: Bills opens on that exact bill; the Back button (SO) returns to the list
   // v55.83-AAA — 📋 My work feed (home screen) can open Accounting ON a bill (deepLink.bill) or ON a wire (deepLink.wire); its Back = props.onReturn
@@ -329,7 +329,7 @@ export default function AccountingTab(props) {
       {sub === 'arrival_reminders' && <div className="p-3"><ArrivalRemindersTab {...props} /></div>}
       {/* v55.83-ZN — kept alive (hidden) while a fix is made on another screen, so "← Back to the fix list" returns to the same period and row */}
       {alive('profitability') && canOpenProfitability && hubAllows('profitability') && <div className="p-3" style={shown('profitability')}><ProfitabilityTab {...props} onGo={goFrom} costGroupTarget={costGroupTarget} /></div>}
-      {alive('profitability_cash_flow') && canOpenCashProfit && <div className="p-3" style={shown('profitability_cash_flow')}><ProfitabilityCashFlowTab {...props} active={sub === 'profitability_cash_flow'} onGo={goFrom} onOpenBill={openBillFrom} /></div>}
+      {alive('profitability_cash_flow') && canOpenCashProfit && <div className="p-3" style={shown('profitability_cash_flow')}><ProfitabilityCashFlowTab {...props} active={sub === 'profitability_cash_flow'} onGo={goFrom} onOpenBill={openBillFrom} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
       {alive('all_invoices') && <div style={shown('all_invoices')}><BusinessBooksTab {...props} onGo={goFrom} /></div>}
       {sub === 'proformas' && <AccountingInvoicesTab key={'acct-pf|' + waveKey} {...props} defaultMode="proformas" />}
       {sub === 'purchaseorders' && <PurchaseOrdersTab {...props} />}

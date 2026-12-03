@@ -218,6 +218,36 @@ test('original invoice number matches only an exact known supplier release, neve
   assert.equal(matched.cost_evidence.release_resolution, 'exact_invoice_number');
 });
 
+test('verified original release header enables the correct Canada estimate without a release-tagged bill', () => {
+  const data = setup();
+  data.bills[0].release_number = null;
+  data.billLines[0] = { ...data.billLines[0], description: 'Cambridge Seconds (LBS)', qty: 4711.5, amount: 1224.99, cost_amount: 1224.99 };
+  data.groupNames[1] = { group_id: 'paper', source: 'bill', name_key: 'cambridge seconds lbs' };
+  const original = invoice('original', { invoice_number: '1001-1584', subtotal: 438.98, total: 438.98,
+    original_invoice_evidence: { id: 'verified-source', evidence_hash: 'verified-hash' } },
+  { product_code: 'AF2C', line_kind: 'product', release_number: null, quantity: 975.5, unit_price: 0.45, amount: 438.98 });
+  const options = { nexttradeMappings: [{ product_code: 'AF2C', unit: 'lb', group_id: 'paper', revision: 1 }] };
+  const before = structuredClone(data), cost = resolve([original], data, [], options)[0];
+  assert.equal(cost.release_number, '1001-1584');
+  assert.equal(cost.release_resolution, 'original_invoice_header');
+  assert.equal(cost.cost_cents, 25363);
+  assert.equal(cost.cost_evidence.estimate, true);
+  assert.equal(cost.cost_evidence.method, 'window');
+  assert.deepEqual(cost.allocations, [], 'A purchase-rate estimate is not an exact supplier quantity claim');
+  assert.deepEqual(data, before);
+  const report = run([original], [cost]);
+  assert.equal(totals(report).nexttrade_product_cost_cents, 25363);
+  assert.equal(totals(report).nexttrade_order_profit_cents, 18535);
+  const wrongOrigin = structuredClone(data);
+  wrongOrigin.billLines[0].description = 'Texas Seconds (LBS)';
+  wrongOrigin.groupNames[1].name_key = 'texas seconds lbs';
+  assert.equal(resolve([original], wrongOrigin, [], options)[0].cost_cents, null);
+  for (const invoice_number of ['Customer 1001-1584', '1001-1584 / 1002-1159', '1003-048']) {
+    assert.equal(resolve([{ ...original, invoice_number }], data, [], options)[0].release_resolution, 'unresolved');
+  }
+  assert.equal(resolve([{ ...original, original_invoice_evidence: null }], data, [], options)[0].release_resolution, 'unresolved');
+});
+
 test('missing original units cannot inherit a KTC alias unit or a typed rate unit', () => {
   const cost = resolve([invoice('missing-unit', {}, { unit: null })])[0];
   assert.equal(cost.unit, null);

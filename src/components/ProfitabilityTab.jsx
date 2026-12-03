@@ -33,7 +33,7 @@ import { pnlFormula, periodInvoices } from '../lib/pnl-expense-detail';
 import { rtmAdjust, foldUnc } from './PeriodStatsTab'; // v55.83-VQ — the Income Statement's own real-cost rule (one copy) // v55.83-VL — P&L by period: periods and the breakdown of one period
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 import { singleLineWords } from '../lib/category-clear-words'; // v55.83-XU (Codex 20:34)
-import { KTC_EXPENSES_CHANGED } from '../lib/expense-report-events';
+import { KTC_EXPENSES_CHANGED, notifyKtcExpensesChanged } from '../lib/expense-report-events';
 
 var INK = '#0f172a'; var SUB = '#475569'; var LINE = '#e2e8f0';
 // v55.83-TC (Max, Nov 16: "you need a bottom and side scroll bar to move within the square") — the Hub's dark theme draws 6 px white
@@ -488,7 +488,7 @@ export default function ProfitabilityTab(props) {
   function act(payload, okMsg) {
     setBusy(true);
     return call(payload).then(function (j) {
-      if (j && j.ok) { if (j.message || okMsg) { toast.success(j.message || okMsg); } load(); return true; } // TB — the server says when it merged into an existing product
+      if (j && j.ok) { if (j.message || okMsg) { toast.success(j.message || okMsg); } notifyKtcExpensesChanged(); load(); return true; } // TB — the server says when it merged into an existing product
       toast.error((j && j.error) || 'Not saved.'); setBusy(false); return false;
     });
   }

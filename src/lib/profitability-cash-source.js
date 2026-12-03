@@ -62,9 +62,14 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
       // A KTC alias unit describes its setup, not the original NextTrade invoice.
       const lineKind = String(line.line_kind || '').trim().toLowerCase();
       const exactInvoiceRelease = knownReleases.has(String(invoice.invoice_number || '').trim()) ? String(invoice.invoice_number).trim() : null;
-      const release = line.release_number || invoice.release_number || exactInvoiceRelease;
+      // Original Wave invoice headers use the warehouse release number. The
+      // purchase pool need not repeat that release to establish Canada/Texas.
+      // Never infer this from imported ledger prose or a partial reference.
+      const originalRelease = invoice.original_invoice_evidence?.id && invoice.original_invoice_evidence?.evidence_hash
+        && /^100[12]-\d+$/.test(String(invoice.invoice_number || '').trim()) ? String(invoice.invoice_number).trim() : null;
+      const release = line.release_number || invoice.release_number || exactInvoiceRelease || originalRelease;
       const releaseResolution = line.release_number ? 'explicit_line' : invoice.release_number ? 'explicit_invoice'
-        : exactInvoiceRelease ? 'exact_invoice_number' : 'unresolved';
+        : exactInvoiceRelease ? 'exact_invoice_number' : originalRelease ? 'original_invoice_header' : 'unresolved';
       const identity = 'nexttrade-cost:' + invoice.id + ':' + index;
       const record = { invoice_id: invoice.id, source_key: invoice.source_key, revision: invoice.revision ?? null,
         line_index: index, line_id: line.id || null, invoice_date: invoice.invoice_date, invoice_number: invoice.invoice_number,

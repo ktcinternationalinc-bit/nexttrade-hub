@@ -7,6 +7,7 @@ const { transform } = require('sucrase');
 require('sucrase/register');
 const { assembleProfitability } = require('../src/lib/profitability-assemble');
 const { buildNexttradeProductCosts } = require('../src/lib/profitability-cash-source');
+const { KTC_EXPENSES_CHANGED } = require('../src/lib/expense-report-events');
 
 let passed = 0;
 const timers = new Map(); let timerId = 0;
@@ -22,7 +23,15 @@ function words(tree) {
   if (React.isValidElement(tree)) return words(tree.props.children);
   return typeof tree === 'string' || typeof tree === 'number' ? String(tree) : '';
 }
-global.window = { scrollY: 420, scrollTo: (...args) => windowScrolls.push(args), addEventListener() {}, removeEventListener() {}, dispatchEvent() {} };
+const windowListeners = new Map();
+global.window = { scrollY: 420, scrollTo: (...args) => windowScrolls.push(args),
+  addEventListener(type, listener) {
+    if (!windowListeners.has(type)) windowListeners.set(type, new Set());
+    windowListeners.get(type).add(listener);
+  },
+  removeEventListener(type, listener) { windowListeners.get(type)?.delete(listener); },
+  dispatchEvent(event) { [...(windowListeners.get(event.type) || [])].forEach(listener => listener(event)); return true; },
+};
 global.CustomEvent = class { constructor(type, options) { this.type = type; this.detail = options.detail; } };
 global.document = { body: { style: {} }, querySelectorAll: () => [], getElementById(id) {
   const node = nodes(currentTree).find(node => node.props.id === id);
@@ -76,6 +85,7 @@ function harness(filename, initialProps, overrides = {}) {
       return [slots[at].value, slots[at].set];
     },
     useRef(initial) { const at = index++; if (!slots[at]) slots[at] = { current: initial }; return slots[at]; },
+    useId() { return hooks.useRef('fixture-' + index).current; },
     useEffect(effect, deps) {
       const at = index++, old = slots[at];
       if (!old || !deps || deps.length !== old.deps?.length || deps.some((value, i) => !Object.is(value, old.deps[i]))) {
@@ -122,6 +132,35 @@ function reportFetch() {
 async function test(name, fn) { await fn(); passed++; console.log('PASS ' + name); }
 
 async function main() {
+  await test('report cost workbench reuses guarded APIs and keeps rate setup separate from exact bill allocation', async () => {
+    const calls = [], saved = [], open = [], closed = [];
+    const p = harness('NextradeReportCostsPanel', { userId: 'reader', from: '2026-06-01', to: '2026-06-30',
+      active: true, canManage: true, scopeKey: 'reader:scope', onSaved: value => saved.push(value),
+      onOpenCostGroup: value => open.push(value), onClose: () => closed.push(true) }, {
+      '../lib/hub-fetch': { hubFetch: async (url, options) => { calls.push({ url, body: JSON.parse(options.body), signal: options.signal }); return { ok: true, json: async () => ({ ok: true }) }; } },
+    });
+    const mapping = p.child('NextradeCostMappingPanel');
+    assert(mapping.props.active); assert.equal(mapping.props.canManage, true); assert.equal(mapping.props.from, '2026-06-01');
+    assert.equal(p.child('NextradeCostMatchPanel'), undefined);
+    await mapping.props.request({ action: 'list', from: '2026-06-01', to: '2026-06-30', user_id: 'spoof' });
+    assert.equal(calls[0].url, '/api/accounting/nextrade-cost-mapping'); assert.equal(calls[0].body.user_id, 'reader');
+    mapping.props.onOpenCostGroup(target); assert.deepEqual(open, [target]);
+    p.find(n => n.type === 'button' && words(n) === 'Exact supplier bill allocations').props.onClick();
+    const match = p.child('NextradeCostMatchPanel'); assert(match.props.active);
+    assert.equal(p.child('NextradeCostMappingPanel').props.active, false);
+    await match.props.request({ action: 'list' }); assert.equal(calls[1].url, '/api/accounting/nextrade-cost-match');
+    match.props.onSaved('changed'); assert.deepEqual(saved, ['changed']); assert.equal(calls.length, 2, 'Saving does not auto-fetch the report');
+    p.find(n => n.props['aria-label'] === 'Close Nextrade product costs').props.onClick(); assert.equal(closed.length, 1);
+    p.props({ active: false }); assert.equal(p.flush(), null); p.unmount();
+  });
+  await test('report opens the same canonical group and returns to the report, not the company books', async () => {
+    const a = harness('AccountingTab', { deepLink: { sub: 'profitability_cash_flow' }, userProfile: { id: 'owner', role: 'super_admin' }, isSuperAdmin: true });
+    a.child('ProfitabilityCashFlowTab').props.onOpenCostGroup(target);
+    assert.deepEqual(a.child('ProfitabilityTab').props.costGroupTarget, target);
+    assert.match(a.text(), /Profitability & Cash Flow/);
+    assert.equal(a.child('ProfitabilityCashFlowTab').props.active, false);
+    a.unmount();
+  });
   await test('callback routes to existing setup, keeps Nextrade alive, Back restores scroll, and fresh tabs clear target', async () => {
     const a = harness('AccountingTab', { deepLink: { sub: 'nextrade' }, userProfile: { id: 'reader' }, modulePerms: { 'accounting.view': true, 'pnl.view': true } });
     const start = a.child('CompanyBooksTab');
@@ -194,6 +233,81 @@ async function main() {
     const costs = buildNexttradeProductCosts([invoice], structuredClone(setup), [], { nexttradeMappings: [{ product_code: 'AF2C', unit: 'lb', group_id: target.groupId, revision: 1 }] });
     assert.equal(costs[0].cost_cents, 250);
   });
+  for (const success of [true, false]) {
+    await test(success ? 'confirmed component cost save emits once; inactive report stays stale until manual Refresh'
+      : 'rejected component cost save emits nothing and leaves the retained report current', async () => {
+      reportFetch();
+      const events = [], cashRequests = [], snapshots = [];
+      const listener = event => events.push(event);
+      window.addEventListener(KTC_EXPENSES_CHANGED, listener);
+      const cash = harness('ProfitabilityCashFlowTab', { userProfile: { id: 'reader' }, active: true }, {
+        '../lib/hub-fetch': { hubFetch: async (url, options) => {
+          assert.equal(url, '/api/accounting/profitability-cash-flow');
+          const body = JSON.parse(options.body); cashRequests.push(body);
+          const snapshot = { schemaVersion: 1, revision: 'synthetic-' + cashRequests.length,
+            scope: { from: body.date_from, to: body.date_to, currency: 'USD' },
+            profitability: { totals: { nexttrade_product_cost_cents: cashRequests.length === 1 ? 250 : 300 }, rows: [] },
+            cash: { totals: {}, rows: [] }, monthly: [] };
+          snapshots.push(snapshot);
+          return { ok: true, json: async () => ({ ok: true, report: snapshot }) };
+        } },
+      });
+      let p;
+      try {
+        await cash.settle(); assert.equal(cashRequests.length, 0, 'Mount must not fetch');
+        cash.find(n => n.props['aria-label'] === 'Refresh report').props.onClick();
+        await cash.settle(); assert.equal(cashRequests.length, 1);
+        assert.doesNotMatch(cash.text(), /Source records changed/);
+        cash.props({ active: false });
+        p = harness('ProfitabilityTab', { userProfile: { id: 'reader' }, costGroupTarget: target });
+        await p.settle(); reply(report()); await p.settle();
+        assert.equal(events.length, 0, 'Loading cost setup must not invalidate reports');
+        p.find(n => n.props['aria-label'] === 'Product cost rate for AF2C').props.onChange({ target: { value: '0.30' } });
+        const group = p.find(n => n.props.id === 'pl-group-older-af2c');
+        const rateParent = nodes(group).find(n => n.type === 'div'
+          && React.Children.toArray(n.props.children).some(c => c?.props?.['aria-label'] === 'Product cost rate for AF2C'));
+        nodes(rateParent).find(n => typeof n.type === 'function' && words(n) === 'save').props.onClick();
+        await p.settle();
+        assert.deepEqual(requests.at(-1), { user_id: 'reader', action: 'set_manual_cost', level: 'group',
+          group_id: 'older-af2c', cost_unit: 'lb', cost_per_lb: '0.30', commission_per_lb: 0 });
+        assert.equal(events.length, 0, 'Pending save must not invalidate reports');
+        reply(success ? { ok: true } : { ok: false, error: 'Synthetic save rejected' });
+        await p.settle(); await cash.settle();
+        assert.equal(events.length, success ? 1 : 0);
+        assert.equal(requests.length, success ? 3 : 2, 'Only a confirmed save reloads cost setup');
+        if (success) {
+          assert.equal(requests.at(-1).action, 'report');
+          const updated = report(); updated.group_costs[0].cost_per_lb = 0.30;
+          reply(updated); await p.settle();
+        }
+        assert.equal(p.find(n => n.props['aria-label'] === 'Product cost rate for AF2C').props.value, success ? '0.3' : '0.30',
+          success ? 'Confirmed cost setup shows the saved rate' : 'Rejected save retains the draft');
+        assert.equal(cashRequests.length, 1, 'Saving while the report is inactive must not fetch it');
+        const retained = cash.child('ProfitabilityExpenseSelection');
+        assert.equal(retained.props.report, snapshots[0], 'Retain the exact pre-save report snapshot');
+        assert.equal(retained.props.stale, success);
+        assert.equal(retained.props.externalStale, success);
+        p.unmount(); p = null;
+        cash.props({ active: true }); await cash.settle();
+        assert.equal(cashRequests.length, 1, 'Returning from cost setup must not fetch');
+        assert.equal(/Source records changed/.test(cash.text()), success);
+        assert.equal(cash.child('ProfitabilityExpenseSelection').props.report, snapshots[0]);
+        if (success) {
+          cash.find(n => n.props['aria-label'] === 'Refresh report').props.onClick();
+          await cash.settle();
+          assert.equal(cashRequests.length, 2, 'Explicit Refresh fetches exactly once');
+          assert.equal(cash.child('ProfitabilityExpenseSelection').props.report, snapshots[1]);
+          assert.equal(cash.child('ProfitabilityExpenseSelection').props.stale, false);
+          assert.equal(cash.child('ProfitabilityExpenseSelection').props.externalStale, false);
+          assert.doesNotMatch(cash.text(), /Source records changed/);
+        }
+        assert.equal(events.length, success ? 1 : 0, 'Reloading or returning must not emit another save event');
+      } finally {
+        p?.unmount(); cash.unmount(); window.removeEventListener(KTC_EXPENSES_CHANGED, listener);
+      }
+      assert.equal(windowListeners.get(KTC_EXPENSES_CHANGED).size, 0, 'Component listeners are cleaned up');
+    });
+  }
   await test('exact group wins, repeated jumps refocus once, read-only server permission still disables cost edits', async () => {
     reportFetch(); scrolls.length = 0;
     const p = harness('ProfitabilityTab', { userProfile: { id: 'reader' }, costGroupTarget: { ...target, groupId: 'older-af2c' } });

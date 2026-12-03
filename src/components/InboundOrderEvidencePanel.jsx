@@ -215,7 +215,7 @@ export default function InboundOrderEvidencePanel({ userProfile, from, to, activ
   if (!active) return null;
   return <section ref={panel} className={styles.panel} aria-labelledby={`${uid}-title`} aria-busy={!!busy}
     onKeyDown={event => { if (event.key === 'Escape' && onClose && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close(); } }}>
-    <header className={styles.header}><div><h2 ref={heading} tabIndex={-1} id={`${uid}-title`}>Order receipt evidence</h2><p>Main warehouse orders / Original scan-in weights</p></div>
+    <header className={styles.header}><div><h2 ref={heading} tabIndex={-1} id={`${uid}-title`}>Pallet-to-inbound links</h2><p>Main warehouse orders / Original scan-in weights</p></div>
       {onClose && <button type="button" className={styles.iconButton} title="Close order receipt evidence" aria-label="Close order receipt evidence" disabled={busy === 'refresh'} onClick={close}><X size={18} /></button>}
     </header>
     <div className={styles.filters}>

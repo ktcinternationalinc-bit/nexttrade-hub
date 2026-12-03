@@ -33,6 +33,18 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABY',
+    date: '2026-12-03',
+    label: 'Nextrade product costs directly from the report',
+    items: [
+      'Profitability & Cash Flow now has a Nextrade product costs button. Select the existing product group, open its cost rate, or review exact supplier bill allocations without searching other screens.',
+      'Verified original Nextrade invoice numbers now identify Canada or Texas for product costs even when a supplier bill does not repeat the release number. Purchase-rate estimates remain labelled estimates.',
+      'Cost changes mark an already loaded report as needing refresh. The report still waits for your Refresh report button.',
+      'Inbound trucking allocations is separate from product cost setup. It shows whether saved trucking allocations are active in the report or whether existing estimates are still being used.',
+      'Missing mappings remain visible. This release does not invent rates, alter invoices or bills, or change payments and tax books.',
+    ],
+  },
+  {
     version: 'v55.83-ABX',
     date: '2026-12-03',
     title: 'RTM bank accounts and transaction history',

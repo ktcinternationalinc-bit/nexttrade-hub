@@ -199,9 +199,12 @@ export default function InboundCostMappingsPanel({ userProfile, from, to, active
   return <section ref={panel} className={styles.panel} aria-labelledby={`${uid}-title`} aria-busy={!!busy}
     onKeyDown={event => { if (event.key === 'Escape' && onClose && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close(); } }}>
     <header className={styles.header}>
-      <div><h2 ref={heading} tabIndex={-1} id={`${uid}-title`}>Inbound cost mappings</h2><p>Bill lines and original warehouse scan-in pounds</p></div>
+      <div><h2 ref={heading} tabIndex={-1} id={`${uid}-title`}>Inbound trucking allocations</h2><p>Bill lines / Original warehouse scan-in pounds</p></div>
       {onClose && <button type="button" className={styles.iconButton} title="Close inbound cost mappings" aria-label="Close inbound cost mappings" disabled={busy === 'save'} onClick={close}><X size={18} /></button>}
     </header>
+    {data && <p className={styles.scope}>Report cost replacement: {data.report_cost_replacement_active === true
+      ? 'Active for supported allocations; unresolved portions retain their estimates.'
+      : 'Not active. The report retains existing inbound estimates.'}</p>}
     {focusTarget && <div className={styles.scope} data-testid="inbound-mapping-focus">
       <strong>Work feed receipt: {focusTarget.receipt_id}</strong>
       <span>{focusTarget.source === 'nextrade-live' ? 'Live warehouse source' : 'Staging warehouse source'}</span>
@@ -209,7 +212,7 @@ export default function InboundCostMappingsPanel({ userProfile, from, to, active
       {data && !choices.some(choice => String(choice.id) === String(focusTarget.receipt_id)) && <strong>Receipt is not in the loaded evidence.</strong>}
     </div>}
     <details open={ordersOpen} onToggle={event => setOrdersOpen(event.currentTarget.open)}>
-      <summary>Order and pallet evidence</summary>
+      <summary>Pallet-to-inbound links</summary>
       <InboundOrderEvidencePanel userProfile={userProfile} from={from} to={to} active={active && ordersOpen}
         onClose={() => setOrdersOpen(false)} onChanged={() => { setStale(true); latest.current.onChanged?.(); }} />
     </details>

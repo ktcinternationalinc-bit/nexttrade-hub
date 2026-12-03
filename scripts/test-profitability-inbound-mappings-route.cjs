@@ -463,8 +463,18 @@ test('valid save passes only verified actor/floor/config source and normalized a
       receipt_hash: 'receipt-hash-1', amount_cents: 12500, covered_weight_lb: 1000, coverage_kind: 'full_receipt' }],
     actor: ACTOR, floor: FLOOR, reason: 'Reviewed inbound allocation' } });
   assert.deepEqual(out, { ok: true, ...fixtureRpcData(h.rpcs()[0].args.p), can_manage: true,
-    history_floor: FLOOR, payroll_excluded: true });
+    history_floor: FLOOR, payroll_excluded: true, report_cost_replacement_active: false });
   assert.deepEqual(h.state.tables, before);
+});
+
+test('report activation status comes only from server configuration, not a requested flag', async () => {
+  const h = harness();
+  const off = await h.post({ ...LIST, report_cost_replacement_active: true });
+  assert.equal(off.report_cost_replacement_active, false);
+  h.env.PNL_INBOUND_RECEIPT_COSTS = 'yes';
+  const on = await h.post({ ...LIST, report_cost_replacement_active: false });
+  assert.equal(on.report_cost_replacement_active, true);
+  assert.equal(h.rpcs().length, 0);
 });
 
 test('omitted request source uses configured staging source and absent verified floor becomes null', async () => {
