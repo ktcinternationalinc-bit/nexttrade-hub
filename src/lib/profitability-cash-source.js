@@ -338,6 +338,7 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
     }
     const baseline = estimateByCell.get(JSON.stringify([c.invoice_id, c.line_id, c.release]));
     for (const component of ['base_cost', 'commission', 'trucking_cost', 'freight_cost', 'bonded']) {
+      if (component === 'base_cost' && c.cost_correction_applied) continue;
       const sources = component === 'base_cost' || component === 'commission' ? c.cost_sources || []
         : component === 'bonded' ? /^bill /.test(c.bonded_from || '') ? c.bonded_bills : []
         : (c.outbound_bills || []).filter(b => b.type === (component === 'trucking_cost' ? 'trucking' : 'shipping'));

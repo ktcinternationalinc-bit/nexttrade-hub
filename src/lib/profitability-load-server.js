@@ -71,6 +71,13 @@ export async function loadProfitabilityInput(db) {
   } catch (eC) { /* names only */ }
   inv = inv.filter(function (i) { return businessOfInvoice(i, custTag) === 'US'; });
   var items = await fetchAll(function () { return db.from('accounting_invoice_items').select('id, invoice_id, description, quantity, unit_price, wave_product_name'); });
+  try {
+    setup.lineCostCorrections = await fetchAll(function () {
+      return db.from('pl_line_cost_corrections').select('invoice_item_id, description, rate, unit, needs_cost, updated_at').order('invoice_item_id');
+    });
+  } catch (error) {
+    if (!missingTable(error.message)) throw error;
+  }
   var bills = []; var billLines = []; var billsNote = null;
   try {
     bills = await fetchAll(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, total_amount, record_status, bill_type, shipment_direction, release_number, disputed'); });

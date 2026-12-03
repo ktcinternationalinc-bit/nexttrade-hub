@@ -78,6 +78,10 @@ export function orderMetricDetail(order, metric) {
 
 // Evidence explains existing allocated amounts. It never recalculates the report total.
 export function costEvidence(cell, category, reviews = new Map(), floor = null) {
+  if (category === 'base_cost' && cell.cost_correction_applied) return {
+    method: 'manual', allocation_kind: 'manual_correction', allocated_cents: cents(cell.base_cost), bills: [],
+    source: cell.base_cost == null ? 'Corrected cost rate needed' : 'Entered for this invoice line',
+  };
   const product = ['base_cost', 'commission'].includes(category);
   const pool = list(cell.cost_sources);
   const sources = product ? pool : category === 'bonded' ? list(cell.bonded_bills)
@@ -88,7 +92,7 @@ export function costEvidence(cell, category, reviews = new Map(), floor = null) 
   const poolCost = !hidden && pool.length && pool.every(b => number(b[field])) ? pool.reduce((n, b) => n + b[field], 0) : null;
   const poolWeight = !hidden && pool.length ? pool.reduce((n, b) => n + (b.pounds || 0), 0) : null;
   const method = product ? cell.cost_method : category === 'trucking_cost' ? cell.trucking_kind : category === 'freight_cost' ? cell.freight_kind : category;
-  const source = product ? cell.cost_note : category === 'trucking_cost' ? cell.trucking_from : category === 'freight_cost' ? cell.freight_from
+  const source = product ? cell.cost_note || (method === 'manual' ? cell.cost_level : null) : category === 'trucking_cost' ? cell.trucking_from : category === 'freight_cost' ? cell.freight_from
     : category === 'bonded' ? cell.bonded_from : category === 'shipping_combined_share' ? cell.shipping_combined_from : category === 'shipping_other' ? cell.shipping_other_label : null;
   return { method, source: hidden ? 'Source details restricted by history access' : source,
     supplier_origin: product ? cell.cost_origin || null : null,
@@ -114,6 +118,7 @@ export function costStatus(row) {
     if (row.estimated_cents > 0) parts.push('Estimated remainder');
     return parts.join(' + ') || 'Receipt bill allocation';
   }
+  if (evidence?.allocation_kind === 'manual_correction') return 'Manually corrected estimate';
   if (evidence?.allocation_kind === 'purchase_average' && evidence.bills?.length) return 'Estimated - purchase average';
   if (disputed) return 'Bill amount - disputed';
   if (row.bill_review_status === 'unreviewed' || evidence?.bills?.some(b => b.review_status !== 'validated')) return 'Bill amount - awaiting validation';

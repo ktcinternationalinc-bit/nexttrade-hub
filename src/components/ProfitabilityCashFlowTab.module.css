@@ -59,6 +59,10 @@
 .recordIds summary { cursor: pointer; font-weight: 400; }
 .costEvidence { padding: 8px 12px 14px; border-left: 2px solid var(--pcf-line); overflow-wrap: anywhere; }
 .costEvidence p { margin: 8px 0; font-size: 13px; }
+.costEditor fieldset { display: flex; flex-wrap: wrap; align-items: end; gap: 8px 12px; margin: 8px 0; padding: 0; border: 0; }
+.costEditor label { display: grid; gap: 4px; font-size: 12px; }
+.costEditor input { max-width: 100%; padding: 5px 7px; border: 1px solid var(--pcf-line); border-radius: 3px; background: #fff; color: #222; }
+.costActions { display: flex; align-items: center; gap: 12px; font-size: 12px; }
 .sourceLinks { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .editDialog { color: #20282b; background: #fff; border: 1px solid #d5dcde; border-radius: 6px; padding: 20px; width: min(560px, calc(100vw - 24px)); max-height: 90vh; overflow: auto; }
 .editDialog::backdrop { background: rgba(20, 28, 30, .55); }

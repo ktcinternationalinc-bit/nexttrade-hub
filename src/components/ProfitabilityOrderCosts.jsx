@@ -13,15 +13,70 @@ function Expand({ title, children }) {
   return <details className={styles.details} onToggle={event => setOpen(event.currentTarget.open)}><summary>{title}</summary>{open && children}</details>;
 }
 
-function CostCalculation({ row, format, onOpen, canBill }) {
+function CostEditor({ row, onSave, disabled }) {
+  const [editing, setEditing] = useState(false);
+  const [description, setDescription] = useState('');
+  const [rate, setRate] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const [saved, setSaved] = useState(false);
+  const correction = row.cost_correction;
+  function edit() {
+    setDescription(row.description || row.product || '');
+    setRate(correction.rate == null ? '' : String(correction.rate));
+    setSaved(false);
+    setError('');
+    setEditing(true);
+  }
+  async function save(event) {
+    event.preventDefault();
+    if (saving || disabled) return;
+    setSaving(true);
+    setError('');
+    try {
+      await onSave(row, description, correction.rate_editable ? rate.trim() || null : correction.rate == null ? null : String(correction.rate));
+      setEditing(false);
+      setSaved(true);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  if (!editing) return <div className={styles.costActions}>
+    <button type="button" className={styles.sourceButton} disabled={disabled} onClick={edit}>Edit product and cost</button>
+    {saved && <span role="status">Correction saved.</span>}
+  </div>;
+  return <form className={styles.costEditor} onSubmit={save}>
+    <fieldset disabled={saving || disabled}>
+      <label>Product description<input value={description} onChange={event => setDescription(event.target.value)} required maxLength={300} /></label>
+      {correction.rate_editable ? <label>Entered cost ({row.currency}/{row.unit_cost_unit})
+        <input type="text" inputMode="decimal" value={rate} onChange={event => setRate(event.target.value)} placeholder="Use source cost" />
+      </label> : <p>Cost comes from linked purchases. Open the supporting bill to review it.</p>}
+      <div className={styles.costActions}>
+        <button className={styles.sourceButton} type="submit">{saving ? 'Saving…' : 'Save correction'}</button>
+        <button className={styles.sourceButton} type="button" onClick={() => setEditing(false)}>Cancel</button>
+      </div>
+    </fieldset>
+    {error && <p role="alert">{error}</p>}
+  </form>;
+}
+
+function CostCalculation({ row, format, onOpen, canBill, onSaveCost, disabled }) {
   const evidence = row.cost_evidence || {};
   const bills = evidence.bills || [];
   const money = value => format(value, row.currency);
-  const averaged = evidence.allocation_kind === 'purchase_average';
+  const averaged = evidence.allocation_kind === 'purchase_average' && (bills.length > 0 || evidence.history_hidden);
   const receiptCost = evidence.allocation_kind === 'receipt_inbound';
+  const productCost = row.category === 'base_cost';
+  const perUnit = productCost && numeric(row.unit_cost) && row.unit_cost_unit
+    ? new Intl.NumberFormat('en-US', { style: 'currency', currency: row.currency, maximumFractionDigits: 9 }).format(row.unit_cost) : null;
   return <div className={styles.costEvidence}>
     <p><strong>{row.description || row.product || 'Product line'}</strong><small>Release: {row.release || 'Not supplied'} / {row.who || 'Customer unavailable'} / Weight: {quantity(row.shipping_weight_lb)} lb</small></p>
     <p className={styles.notice}>{costStatus(row)}{averaged && '. Supporting purchases establish a rate; they are not proof that these exact goods shipped on this order.'}</p>
+    {productCost && <p>Cost per unit: <strong>{perUnit ? `${perUnit}/${row.unit_cost_unit}` : 'Unavailable'}</strong></p>}
+    {productCost && onSaveCost && row.cost_correction && row.unit_cost_unit &&
+      <CostEditor row={row} onSave={onSaveCost} disabled={disabled} />}
     {evidence.method === 'window' && <p>Method: quantity-weighted purchase average from the 90 days up to the invoice date.</p>}
     {evidence.method === 'last_purchase' && <p>Method: most recent linked purchase before the invoice date.</p>}
     {evidence.method === 'assumed_earliest' && <p>Method: assumed rate from the earliest recorded purchase window; not a shipment-matched cost.</p>}
@@ -40,7 +95,7 @@ function CostCalculation({ row, format, onOpen, canBill }) {
           return <tr key={part.id}><td>{part.receipt_id}</td><td>{canBill && bill ? <button type="button" className={styles.sourceButton} onClick={() => onOpen({ ...row, invoice_id: null, bill_id: bill.bill_id, ref: bill.bill_number || '', who: bill.vendor, date: bill.date })}><FileText size={14} />{bill.bill_number || 'Open bill'}</button> : bill?.bill_number || 'Restricted bill'}<small>{bill?.vendor}</small></td><td>{part.review_status === 'validated' ? 'Validated' : 'Unreviewed'}</td><td className={styles.numeric}>{money(part.actual_cents)}</td></tr>;
         })}</tbody>
       </table></div>
-    </> : evidence.allocation_kind !== 'confirmed_coverage' && numeric(evidence.pool_cost_cents) && evidence.pool_weight_lb > 0 ? <>
+    </> : evidence.allocation_kind !== 'confirmed_coverage' && (!productCost || row.unit_cost_unit !== 'yd' && row.unit_cost_unit !== 'lm') && numeric(evidence.pool_cost_cents) && evidence.pool_weight_lb > 0 ? <>
       <p>Purchase {row.category === 'commission' ? 'commission' : 'cost'} pool: <strong>{money(evidence.pool_cost_cents)}</strong> / {quantity(evidence.pool_weight_lb)} lb = <strong>${evidence.rate_per_lb.toFixed(6)}/lb</strong></p>
       <p>{quantity(evidence.weight_lb)} lb x ${evidence.rate_per_lb.toFixed(6)}/lb = <strong>{money(row.cents)}</strong> allocated to this product line.<small>The allocation uses the unrounded rate; displayed dollars are rounded to cents.</small></p>
     </> : evidence.allocation_kind === 'confirmed_coverage' ? <p>Bill-covered amount: {money(evidence.actual_cents)} + estimated remainder: {money(evidence.estimated_cents)} = <strong>{money(row.cents)}</strong><small>Covered quantity: {quantity(evidence.covered_quantity)}; estimated quantity: {quantity(evidence.estimated_quantity)} {evidence.unit || ''}</small></p>
@@ -87,7 +142,7 @@ export function UnreviewedBillCosts({ rows, format, onOpen, canInvoice, canBill 
   </div>;
 }
 
-export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoice, canBill, selectedRows, selectedLabel }) {
+export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoice, canBill, selectedRows, selectedLabel, onSaveCost, disabled }) {
   const [selectedMetric, setSelectedMetric] = useState(null);
   const orders = orderCostGroups(rows);
   const selectedKeys = selectedRows ? new Set(selectedRows.filter(row => row.sourceType === 'invoice_line').map(row => JSON.stringify([row.invoice_id || row.sourceId, row.release || '', row.currency]))) : null;
@@ -134,7 +189,7 @@ export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoi
             {detail.revenueRows.map(row => <div key={row.id} className={styles.componentRow}><span>{row.description || row.product || sourceLabel(row.category)}<small>{sourceLabel(row.category)} / {row.ref}</small></span><strong>{money(row.cents)}</strong></div>)}
           </Expand>}
           {detail.rows.map(row => <Expand key={row.id} title={<>{sourceLabel(row.category)} / {row.description || row.product || 'Product line'}<span>{money(row.cents)} / {costStatus(row)}</span></>}>
-            <CostCalculation row={row} format={format} onOpen={onOpen} canBill={canBill} />
+            <CostCalculation row={row} format={format} onOpen={onOpen} canBill={canBill} onSaveCost={onSaveCost} disabled={disabled} />
           </Expand>)}
           {selectedMetric.metric === 'transport' && order.includedTransportCents > 0 && <p className={styles.notice}>{money(order.includedTransportCents)} of CNF transport is already deducted in gross product P&amp;L. It is not deducted here again.</p>}
           <p className={styles.meta}>These amounts are already in the shipment totals, not additional deductions. Company operating expenses remain separate.</p>
@@ -148,7 +203,7 @@ export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoi
             const total = componentRows.every(row => numeric(row.cents)) ? componentRows.reduce((sum, row) => sum + row.cents, 0) : null;
             const status = [...new Set(componentRows.map(costStatus))].join(' / ');
             return <Expand key={category} title={<>{sourceLabel(category)}<span>{money(total)} / {status}</span></>}>
-              {componentRows.map(row => <CostCalculation key={row.id} row={row} format={format} onOpen={onOpen} canBill={canBill} />)}
+              {componentRows.map(row => <CostCalculation key={row.id} row={row} format={format} onOpen={onOpen} canBill={canBill} onSaveCost={onSaveCost} disabled={disabled} />)}
             </Expand>;
           })}
           <div className={styles.componentRow}><strong>Total order costs</strong><span>{money(order.costCents)}{order.costCents === null && <small>Known costs: {money(order.knownCostCents)}</small>}</span></div>

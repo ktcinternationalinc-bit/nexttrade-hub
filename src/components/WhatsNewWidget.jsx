@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABT',
+    date: '2026-12-03',
+    label: 'See and correct product costs in shipment profitability',
+    items: [
+      'Product cost details show the rate per pound, yard or metre along with the total.',
+      'Edit a product description or enter a corrected cost estimate from its shipment breakdown.',
+    ],
+  },
+  {
     version: 'v55.83-ABS',
     date: '2026-12-03',
     label: 'Grouped Nextrade bills and clearer inbound follow-up',

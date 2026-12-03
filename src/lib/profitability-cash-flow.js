@@ -270,7 +270,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const detail = { ...saleChoice, source_included: !sourceReason, source_reason: sourceReason,
       invoice_id: cell.invoice_id || null, ref: cell.invoice || null, who: cell.customer || null,
       release: cell.release_raw || cell.release || null, line_id: cell.line_id || null,
-      description: cell.description || null, product: cell.product || null,
+      description: cell.cost_correction?.description || cell.description || null, product: cell.product || null,
       cnf_shipping_included: cell.cnf_shipping_included === true, shipping_weight_lb: cell.pounds ?? null };
     const sale = salesCells ? salesCells.get(cellKey(cell)) : cell;
     const revenue = [sale?.goods_revenue, sale?.transport_revenue].map(v => revenueHidden ? null : minor(v));
@@ -296,7 +296,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
         if (!coverage && amount === null && (category === 'shipping_other' || category === 'shipping_combined_share')) return;
         // A supplied combined share replaces absent components, not known components.
         if (!coverage && amount === null && (combined !== null || cell.shipping_total_resolved === true) && ['trucking_cost', 'freight_cost'].includes(category)) return;
-        const kind = category === 'base_cost' || category === 'commission' ? cell.cost_method
+        const kind = category === 'base_cost' && cell.cost_correction_applied ? 'manual' : category === 'base_cost' || category === 'commission' ? cell.cost_method
           : category === 'trucking_cost' ? cell.trucking_kind : category === 'freight_cost' ? cell.freight_kind : null;
         const review = cell.cost_review?.[category];
         const disputed = !coverage && (review?.status === 'disputed'
@@ -332,6 +332,12 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
           actual_cents: coverage.actual, estimated_cents: coverage.estimate, covered_quantity: coverage.covered_quantity,
           estimated_quantity: coverage.estimated_quantity, unit: coverage.unit, bills: cell.cost_evidence?.[category]?.bills || [], allocation_kind: 'confirmed_coverage' }
           : disputed ? null : cell.cost_evidence?.[category] || null;
+        if (category === 'base_cost') {
+          r.unit_cost = amount === null ? null : coverage && cell.goods_cost_quantity > 0
+            ? amount / 100 / cell.goods_cost_quantity : cell.goods_cost_rate;
+          r.unit_cost_unit = cell.goods_cost_unit;
+          if (cell.cost_correction) r.cost_correction = { ...cell.cost_correction, rate_editable: !coverage && kind !== 'release' };
+        }
         pRows.push(r); costRecords.push(r); costs.push(amount);
         if (included && amount === null) warn('missing_shipment_cost', 'A required shipment cost is unknown, not zero: ' + category + '.', cell.invoice_id || identity, date);
       });

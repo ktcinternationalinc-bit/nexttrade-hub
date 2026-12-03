@@ -434,7 +434,10 @@ export function assembleProfitability(d) {
   });
 
   // pass 2 — everything
-  var full = buildCells({ invoices: engineInvoices, groupOf: groupOf, costOf: costOf, outbound: outbound, brokerage: brokerage, bonded: bonded, factors: factors });
+  var lineCostCorrections = Array.isArray(d.lineCostCorrections)
+    ? new Map(d.lineCostCorrections.map(function (row) { return [row.invoice_item_id, row]; })) : null;
+  var full = buildCells({ invoices: engineInvoices, groupOf: groupOf, costOf: costOf, lineCostCorrections: lineCostCorrections,
+    outbound: outbound, brokerage: brokerage, bonded: bonded, factors: factors });
   // Shipping cost shares support markup checks only; they never become revenue.
   var shareOf = {}; var shareKind = {}; var shareBad = {};
   full.cells.forEach(function (c) {
@@ -495,7 +498,8 @@ export function assembleProfitability(d) {
     if (!c.group_id && c.base_cost === null) { c.flags.push('not_grouped_no_cost_source'); }
     // v55.83-TE (Max, Nov 16: "why does the second not have an avg cost") — say WHY a cost is missing, one reason per sale
     if (c.base_cost === null) {
-      c.cost_missing_reason = c.pounds === null ? 'unit not set'
+      c.cost_missing_reason = c.cost_correction_applied ? 'corrected cost rate needed'
+        : c.pounds === null ? 'unit not set'
         : !c.group_id ? 'not in a product group'
         : !(billKeysOfGroup[c.group_id] || []).length ? 'no supplier description linked'
         : c.flags.indexOf('supplier_origin_unknown') >= 0 ? 'release origin is unknown; supplier pool not selected'

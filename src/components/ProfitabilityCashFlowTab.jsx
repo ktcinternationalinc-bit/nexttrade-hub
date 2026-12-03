@@ -471,7 +471,18 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     wire.scrollIntoView({ block: 'start' });
     wire.querySelector('summary')?.focus({ preventScroll: true });
   }
+  async function saveLineCost(row, description, rate) {
+    const response = await hubFetch('/api/accounting/profitability', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'correct_line_cost', invoice_item_id: row.line_id, invoice_id: row.invoice_id,
+        description, rate, unit: row.unit_cost_unit, updated_at: row.cost_correction.updated_at }),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body?.ok) throw new Error(body?.error || 'Unable to save the product correction.');
+    setRefresh(value => value + 1);
+  }
   const sourceProps = { onOpen: openSource, onOpenWire: openWire, canInvoice, canBill, context: view, includeKtc: options.include_ktc,
+    onSaveCost: superUser || modulePerms['pnl.edit_costs'] === true ? saveLineCost : undefined,
     getCategoryTarget, getMappingNotice, onEditCategory: openCategory, categoryNeedsRefresh,
     disabled: result?.busy || selectionBusy };
   useEffect(() => {

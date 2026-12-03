@@ -468,6 +468,27 @@ export function buildCells(input) {
     // v55.83-VX (Max: the $0.02 inbound allowance on goods kept in yards — "NO")
     c.inbound_allowance = (c.inbound_exempt || c.keep_unit === true) ? 0 : (c.pounds !== null ? r2(c.pounds * INBOUND_ALLOWANCE_PER_LB) : null);
     c.base_cost_per_sold_unit = (c.keep_unit === true && c.base_cost !== null && c.sold_qty > 0) ? r4(c.base_cost / c.sold_qty) : null;
+    c.goods_cost_unit = c.keep_unit ? c.sold_unit : 'lb';
+    c.goods_cost_quantity = c.keep_unit ? c.sold_qty : c.pounds;
+    c.goods_cost_rate = costKnown ? (c.keep_unit ? cost.base_per_lb * c.unit_factor : cost.base_per_lb) : null;
+    var correction = input.lineCostCorrections?.get(c.line_id);
+    if (input.lineCostCorrections && c.line_id) {
+      c.cost_correction = { description: correction?.description || null, updated_at: correction?.updated_at || null,
+        rate: correction?.unit === c.goods_cost_unit && correction.rate != null ? Number(correction.rate) : null };
+    }
+    // Release-matched purchase costs take precedence over manually entered estimates.
+    if (correction && c.cost_method !== 'release' && (c.cost_correction.rate != null || correction.needs_cost)) {
+      var correctedRate = c.cost_correction.rate;
+      c.cost_correction_applied = true;
+      c.goods_cost_rate = correctedRate;
+      c.base_cost = correctedRate != null && c.goods_cost_quantity > 0 ? r2(correctedRate * c.goods_cost_quantity) : null;
+      c.base_cost_per_lb = c.base_cost != null && c.pounds > 0 ? r4(correctedRate * c.goods_cost_quantity / c.pounds) : null;
+      c.base_cost_per_sold_unit = c.keep_unit && c.base_cost != null ? r4(correctedRate) : null;
+      if (c.base_cost != null && c.commission == null) {
+        c.commission = 0;
+        c.commission_per_lb = 0;
+      }
+    }
     if (c.base_cost === null) { c.flags.push('cost_missing'); }
     if (c.cost_method === 'manual') { c.flags.push('cost_manual'); }
     if (c.cost_method === 'assumed_earliest') { c.flags.push('cost_assumed_before_first_purchase'); c.cost_first_purchase = cost.first_purchase || null; }

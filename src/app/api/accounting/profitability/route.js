@@ -356,6 +356,51 @@ export async function POST(req) {
     // v55.83-TE — a customer's usual pricing basis ('' = none)
     // v55.83-TE — a goods cost typed by hand, per pound: for one sale ('line') or a product's default ('group'). Blank cost = remove.
     // It is used ONLY when no linked supplier bill gives a cost, and it is labelled "typed by hand" everywhere.
+    if (action === 'correct_line_cost') {
+      const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+      const lineId = body.invoice_item_id;
+      const invoiceId = body.invoice_id;
+      const description = typeof body.description === 'string' ? body.description.trim() : '';
+      const unit = body.unit;
+      const hasRate = body.rate !== null;
+      const rate = hasRate && typeof body.rate === 'string' && /^(?:\d{1,4}(?:\.\d{1,9})?|\.\d{1,9})$/.test(body.rate) ? Number(body.rate) : null;
+      if (typeof lineId !== 'string' || !uuid.test(lineId) || typeof invoiceId !== 'string' || !uuid.test(invoiceId)
+        || !description || description.length > 300 || !['lb', 'yd', 'lm'].includes(unit)
+        || (hasRate && (rate === null || rate > 1000))) {
+        return bad('Enter a product description and a unit cost between 0 and 1,000, or leave the cost blank.');
+      }
+      const [lineResult, invoiceResult] = await Promise.all([
+        db.from('accounting_invoice_items').select('id').eq('id', lineId).eq('invoice_id', invoiceId).maybeSingle(),
+        db.from('accounting_invoices').select('id,invoice_date,accounting_customer_id,record_status,currency,source,wave_invoice_id,wave_business_id')
+          .eq('id', invoiceId).maybeSingle(),
+      ]);
+      if (lineResult.error || invoiceResult.error) return fail(lineResult.error || invoiceResult.error);
+      const invoice = invoiceResult.data;
+      if (!lineResult.data || !invoice || invoice.record_status !== 'active'
+        || (vwin.floor && (!invoice.invoice_date || invoice.invoice_date < vwin.floor))) return bad('Invoice line is unavailable.', 404);
+      const tags = {};
+      if (invoice.accounting_customer_id) {
+        const customer = await db.from('accounting_customers').select('business_tag').eq('id', invoice.accounting_customer_id).maybeSingle();
+        if (customer.error) return fail(customer.error);
+        tags[invoice.accounting_customer_id] = customer.data?.business_tag;
+      }
+      if (businessOfInvoice(invoice, tags) !== 'US') return bad('Invoice line is unavailable.', 404);
+      const corrections = () => db.from('pl_line_cost_corrections');
+      const previous = await corrections().select('description,rate,unit,needs_cost,updated_at').eq('invoice_item_id', lineId).maybeSingle();
+      if (previous.error) return fail(previous.error);
+      const conflict = () => bad('This correction changed. Refresh the report before saving again.', 409);
+      if ((previous.data?.updated_at || null) !== body.updated_at) return conflict();
+      const correction = { description, rate, unit, needs_cost: previous.data?.needs_cost === true, updated_by: userId, updated_at: now };
+      const write = previous.data
+        ? corrections().update(correction).eq('invoice_item_id', lineId).eq('updated_at', previous.data.updated_at)
+        : corrections().insert({ ...correction, invoice_item_id: lineId });
+      const saved = await write.select('invoice_item_id').maybeSingle();
+      if (saved.error?.code === '23505' || (!saved.error && !saved.data)) return conflict();
+      if (saved.error) return fail(saved.error);
+      await audit(db, userId, 'pl_line_cost_corrected', 'accounting_invoice_item', lineId,
+        { invoice_id: invoiceId, from: previous.data, to: correction });
+      return NextResponse.json({ ok: true });
+    }
     if (action === 'set_manual_cost') {
       var lvl = body.level === 'group' ? 'group' : 'line';
       var ref = lvl === 'group' ? body.group_id : body.invoice_item_id;
