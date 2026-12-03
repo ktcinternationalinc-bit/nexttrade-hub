@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACF',
+    date: '2026-12-03',
+    label: 'Save warehouse pallet evidence correctly',
+    items: [
+      'Pallet-to-inbound checks now accept the shipping date and time sent by the warehouse, save the evidence, and match it to the correct order when reloaded.',
+      'Original warehouse weights and receipt history are preserved. This correction does not turn on automatic cost replacement or change any bills, payments, or inventory.',
+    ],
+  },
+  {
     version: 'v55.83-ACE',
     date: '2026-12-03',
     label: 'Reduce a bill in RTM Wires',

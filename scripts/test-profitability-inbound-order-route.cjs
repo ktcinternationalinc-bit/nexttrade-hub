@@ -237,6 +237,23 @@ test('six authorized refresh orders are rejected before warehouse fetch or evide
   assert.match(out.error, /1 and 5/); noWarehouseOrWrites(h);
 });
 
+test('timestamp warehouse refresh is persisted and stays usable after date-only order list reload', async () => {
+  const h = harness();
+  h.state.warehouseFetch = async () => {
+    const answer = warehouse(h.state.now);
+    answer.order_manifests[0].shipped_date = '2026-06-24 06:28:00';
+    answer.logs.filter(log => log.out_order_id).forEach(log => { log.out_shipped_date = '2026-06-24 06:28:00'; });
+    return Response.json(answer);
+  };
+  const out = await h.post(REFRESH);
+  assert.equal(out.complete, true);
+  assert.equal(out.orders[0].shipped_date, '2026-06-24');
+  const listed = await h.post(LIST);
+  assert.equal(listed.orders[0].evidence.usable_for_costing, true);
+  assert.equal(listed.orders[0].evidence.read_id, out.read_id);
+  assert(h.tables.wc_receipt_versions.some(row => row.data.logs.some(log => log.out_shipped_date === '2026-06-24 06:28:00')));
+});
+
 test('five orders sharing customer/release labels get sequential individual proofs, not a merged 345-receipt snapshot', async () => {
   const ids = [105, 101, 103, 102, 104], h = batchHarness(ids);
   h.state.warehouseFetch = async url => {

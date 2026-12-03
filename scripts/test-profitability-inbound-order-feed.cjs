@@ -44,6 +44,31 @@ test('invoice weight, outbound selling unit and tare cannot change original weig
   answer.logs.forEach(log => { log.unit = 'Y'; log.yards = 8888; log.pl_weight = 6666; });
   assert.equal(read(answer).orders[0].source_scanned_weight_lb, 301);
 });
+
+test('warehouse timestamps normalize to the local shipping day, retaining original receipt evidence', () => {
+  for (const sourceDate of ['2026-06-24 06:28:00', '2026-06-24T23:28:00-05:00', '2026-06-24']) {
+    const answer = fixture(); answer.order_manifests[0].shipped_date = sourceDate;
+    answer.logs.filter(log => log.out_order_id).forEach(log => { log.out_shipped_date = sourceDate; });
+    const before = clone(answer), result = read(answer);
+    assert.equal(result.complete, true);
+    assert.equal(result.orders[0].shipped_date, '2026-06-24');
+    assert.equal(result.orders[0].source_scanned_weight_lb, 301);
+    assert.equal(result.receipts[0].logs[0].out_shipped_date, sourceDate);
+    assert.deepEqual(answer, before);
+  }
+});
+
+test('bad warehouse dates and different shipping days never become ready evidence', () => {
+  for (const sourceDate of ['2026-02-30 06:28:00', '2026-06-24 25:00:00', '06/24/2026', '2026-06-24garbage']) {
+    const answer = fixture(); answer.order_manifests[0].shipped_date = sourceDate;
+    answer.logs.filter(log => log.out_order_id).forEach(log => { log.out_shipped_date = sourceDate; });
+    assert.equal(read(answer).complete, false);
+    assert(read(answer).orders[0].flags.includes('order_not_shipped'));
+  }
+  const answer = fixture(); answer.order_manifests[0].shipped_date = '2026-06-24 06:28:00';
+  answer.logs[0].out_shipped_date = '2026-06-25 06:28:00';
+  assert(read(answer).orders[0].flags.includes('outbound_link_conflict'));
+});
 test('legacy warehouse answer is explicit unsupported, not zero or complete', () => {
   const answer = fixture(); answer.mode = 'refs'; delete answer.order_manifests;
   const result = read(answer); assert.equal(result.ok, false); assert.equal(result.not_supported, true); assert.equal(result.complete, false);

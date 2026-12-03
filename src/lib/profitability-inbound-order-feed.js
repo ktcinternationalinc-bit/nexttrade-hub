@@ -1,5 +1,7 @@
 import { normaliseAnswer, receiptsFeedConfig, receiptsUrl } from './weight-check-feed-server';
 import { inboundPounds, inboundReceiptBasis } from './profitability-inbound-evidence';
+import { dateOnly } from './warehouse-shipping';
+import { validSelectionDate } from './profitability-report-selections-server';
 
 const MAX_ORDERS = 100;
 const MAX_LINKS = 20000;
@@ -12,6 +14,14 @@ const identity = value => /^[1-9]\d*$/.test(text(value)) && Number.isSafeInteger
 const count = value => /^\d+$/.test(text(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
 const scanKey = (receiptId, scanId) => JSON.stringify([receiptId, scanId]);
 const failure = error => ({ ok: false, complete: false, error });
+
+// Match the shipping cache's warehouse-local calendar date, without converting
+// it to UTC. Keep the original timestamps in the untouched receipt evidence.
+function shippingDate(value) {
+  const raw = text(value), date = dateOnly(raw);
+  return /^\d{4}-\d{2}-\d{2}(?:[ T](?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?)?$/.test(raw)
+    && validSelectionDate(date) ? date : null;
+}
 
 export function inboundOrderIds(values) {
   if (!Array.isArray(values) || !values.length || values.length > MAX_ORDERS) throw new Error('Choose between 1 and 100 warehouse orders.');
@@ -129,9 +139,9 @@ export function normaliseInboundOrderAnswer(answer, config, requestedIds,
     const isDraft = flag(raw.is_draft), inHouse = flag(raw.in_house_order);
     if (isDraft !== false) push('draft_or_unknown_order');
     if (inHouse !== false) push('in_house_or_unknown_order');
-    const status = text(raw.status).toLowerCase(), release = text(raw.release_number), shipDate = text(raw.shipped_date);
+    const status = text(raw.status).toLowerCase(), release = text(raw.release_number), shipDate = shippingDate(raw.shipped_date);
     if (!release) push('missing_release_label');
-    if (!shipped.has(status) || !shipDate || !Number.isFinite(Date.parse(shipDate))) push('order_not_shipped');
+    if (!shipped.has(status) || !shipDate) push('order_not_shipped');
     let poundsUnits = 0n;
     for (const rawLink of raw.links) {
       const linkId = identity(rawLink?.link_id), scanId = identity(rawLink?.scan_in_id), receiptId = identity(rawLink?.receipt_id);
@@ -148,7 +158,7 @@ export function normaliseInboundOrderAnswer(answer, config, requestedIds,
       else poundsUnits += BigInt(Math.round(weight * 1000000));
       if (log && (Number(log.out_count) !== 1 || identity(log.out_order_id) !== orderId || flag(log.is_scan_out) !== true
         || flag(log.out_draft) !== false || flag(log.out_in_house) !== false || text(log.out_release_number) !== release
-        || text(log.out_status).toLowerCase() !== status || text(log.out_shipped_date) !== shipDate)) push('outbound_link_conflict');
+        || text(log.out_status).toLowerCase() !== status || shippingDate(log.out_shipped_date) !== shipDate)) push('outbound_link_conflict');
       links.push({ link_id: linkId, scan_in_id: scanId, receipt_id: receiptId, scan_in_weight_lb: weight });
     }
     if (poundsUnits > BigInt(Number.MAX_SAFE_INTEGER)) push('order_weight_out_of_range');

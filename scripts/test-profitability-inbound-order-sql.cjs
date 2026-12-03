@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { before, after, test } = require('node:test');
+require('sucrase/register');
+const { normaliseInboundOrderAnswer } = require('../src/lib/profitability-inbound-order-feed');
 const { PGlite } = require(process.env.PGLITE_MODULE_PATH || 'D:/GITHUB/_test-tools/pglite/node_modules/@electric-sql/pglite');
 const migration = fs.readFileSync(path.join(__dirname, '../supabase/migrations/20261203133221_pnl_inbound_cost_mappings.sql'), 'utf8');
 const ACTOR = '11111111-1111-4111-8111-111111111111';
@@ -129,6 +131,28 @@ test('successful and failed evidence inserts are allowed without touching bills,
     assert(good.created_at); assert.equal((await rows('select * from public.pnl_inbound_order_reads where id=$1', [good.id])).length, 1);
   });
   assert.deepEqual(await originalTables(), before);
+});
+
+test('real warehouse timestamp format survives parser then actual service-role proof INSERT', async () => {
+  const sourceDate = '2026-06-24 06:28:00';
+  const feed = { ok: true, mode: 'order_ids', source: SOURCE, site: 'nextradeindustries.com',
+    generated_at: '2026-12-03T14:00:01Z', truncated: false, truncated_ids: [], not_found_ids: [], items: [], lookups: {},
+    order_manifests: [{ ...order(), shipped_date: sourceDate, is_draft: 0, in_house_order: 0 }],
+    receipts: [{ id: 11, reference_number: 'TEST-LOAD', receipt_date: '2026-05-20', is_draf: 0,
+      log_count: 1, item_count: 0, warehouse: { id: 1, name: 'Houston' } }],
+    logs: [{ id: 1001, scan_in_inventory_id: 11, weight: 100, is_scan_out: 1, out_count: 1,
+      out_order_id: 101, out_release_number: '1002-1159', out_status: 'shipped',
+      out_shipped_date: sourceDate, out_in_house: 0, out_draft: 0 }] };
+  const parsed = normaliseInboundOrderAnswer(feed, { source: SOURCE, host: feed.site }, ['101'],
+    { now: Date.parse(feed.generated_at) });
+  assert.equal(parsed.ok, true); assert.equal(parsed.complete, true);
+  await asRole('service_role', async () => {
+    const saved = (await insert(proof({ orders: parsed.orders, generated_at: parsed.generated_at })))[0];
+    assert.equal(saved.orders[0].shipped_date, '2026-06-24');
+    assert.equal(saved.orders[0].source_scanned_weight_lb, 100);
+  });
+  assert.equal(feed.order_manifests[0].shipped_date, sourceDate, 'Original feed is unchanged');
+  assert.equal(parsed.receipts[0].logs[0].out_shipped_date, sourceDate, 'Raw receipt evidence is retained');
 });
 test('immutability triggers stop owner UPDATE, DELETE and TRUNCATE, not just low-privilege callers', async () => {
   const saved = (await insert(proof()))[0];
