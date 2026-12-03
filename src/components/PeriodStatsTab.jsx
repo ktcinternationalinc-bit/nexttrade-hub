@@ -12,6 +12,13 @@ import { acctAccess } from '../lib/accounting-access'; // v55.83-RE
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 // v55.83-ZD — a CSV money cell: a withheld figure (null / missing) is "restricted", never 0 and never a crash
 export function csvMoney(x) { return x === null || x === undefined || isNaN(Number(x)) ? 'restricted' : Number(x).toFixed(2); }
+var HISTORY_WARNING = 'Historical coverage is unverified. Hub records may omit earlier activity. Independent bank and Wave account-period reconciliation is still required; these are supporting records, not a complete filing package.';
+export function historyCoverageCsv(lines, coverage) {
+  return coverage && coverage.status === 'unverified' ? lines.concat(['', '"WARNING: ' + HISTORY_WARNING + '"']) : lines;
+}
+export function HistoryCoverageNotice({ coverage }) {
+  return coverage && coverage.status === 'unverified' ? <div role="status" className="mb-3 border-l-4 border-amber-600 bg-amber-50 p-2 text-xs text-amber-950">{HISTORY_WARNING}</div> : null;
+}
 
 var KIND_LABELS = { income: 'Income', cogs: 'Cost of goods sold', expense: 'Expense', other_income: 'Other income', other_expense: 'Other expense', transfer: 'Transfer', not_pnl: 'Not P&L (loan/owner)' }; // v55.83-PW
 
@@ -281,7 +288,7 @@ export default function PeriodStatsTab(props) {
       L.push([m.month, csvMoney(m.invoiced), m.invoiced_count, csvMoney(m.collected), m.collected_count,
         csvMoney(m.billed), m.billed_count, csvMoney(m.bills_paid), m.bills_paid_count, csvMoney(m.net)].join(','));
     });
-    var blob = new Blob([L.join('\n')], { type: 'text/csv' });
+    var blob = new Blob([historyCoverageCsv(L, data.history_coverage).join('\n')], { type: 'text/csv' });
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
     a.download = 'period-stats-' + data.from + '-to-' + data.to + '.csv'; a.click();
   }
@@ -306,7 +313,7 @@ export default function PeriodStatsTab(props) {
   function drillSum() { var t2 = 0; drillRows().forEach(function (r) { t2 += Number(r.amount) || 0; }); return Math.round(t2 * 100) / 100; }
 
   function dl(name, lines) {
-    var blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+    var blob = new Blob([historyCoverageCsv(lines, data.history_coverage).join('\n')], { type: 'text/csv' });
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
     a.download = name; a.click();
   }
@@ -405,6 +412,7 @@ export default function PeriodStatsTab(props) {
     {!data ? <div className="text-[11px] text-slate-500">Loading…</div> :
      data.denied ? <div className="text-[11px]" style={{ color: '#92400e' }}>{data.error || 'Not permitted.'}</div> :
      <div>
+      <HistoryCoverageNotice coverage={data.history_coverage} />
       <div className="text-[10px] font-extrabold uppercase mb-1" style={{ color: '#065f46' }}>Invoices (money we earn) · {data.from} → {data.to}</div>
       <div className="flex gap-2 flex-wrap mb-3">
         <Card locked={!dV.inv} why="needs P3 · Invoicing & Collections" onClick={function () { openDrill('invoiced', 'Invoiced in period', 'Customer'); }} label={'Invoiced' + (dV.inv ? ' (' + inv.count + ')' : '')} value={'$' + fmt(inv.invoiced)} bg="#d1fae5" border="#a7f3d0" fg="#065f46" sub="invoices dated in period" />
@@ -570,8 +578,8 @@ export default function PeriodStatsTab(props) {
           </table>
           {/* v55.83-PY (Max, Nov 7 11:10: "i need the reports to take over from
             now for 2026. so make it happen.. find a way") — the CASH-BASIS
-            INCOME STATEMENT, assembled from the bank record: the one dated,
-            complete money source for all of 2026. Revenue = money actually
+            INCOME STATEMENT, assembled from the supplied bank records.
+            Historical completeness is separately unverified. Revenue = money actually
             received (P&L income kinds), expenses = money actually spent (P&L
             expense kinds). Transfers and Not-P&L money excluded on both
             sides. Uncategorized shown as its own line so the gap to a
@@ -609,8 +617,8 @@ export default function PeriodStatsTab(props) {
             {oex > 0 && line('− Other expenses', -oex)}
             {line('NET PROFIT (cash basis)', net, true, net >= 0 ? '#065f46' : '#7f1d1d')}
             {(uncIn2 > 0.005 || uncOut2 > 0.005) && <div className="mt-1.5 rounded p-1.5 text-[10px] font-bold" style={{ background: '#fff7ed', color: '#9a3412' }}>
-              ⚠ Not filing-ready yet: ${fmt(uncIn2)} of deposits and ${fmt(uncOut2)} of spending are still UNCATEGORIZED and sit outside this statement. Categorize them (rules + bulk updates do most of it) and this statement is complete.</div>}
-            {(uncIn2 <= 0.005 && uncOut2 <= 0.005) && <div className="mt-1.5 text-[10px] font-bold" style={{ color: '#065f46' }}>✓ Every transaction in the period is categorized — this statement covers the whole period.</div>}
+              ⚠ Not filing-ready yet: ${fmt(uncIn2)} of deposits and ${fmt(uncOut2)} of spending are still UNCATEGORIZED and sit outside this statement. Categorization does not establish complete historical coverage.</div>}
+            {(uncIn2 <= 0.005 && uncOut2 <= 0.005) && <div className="mt-1.5 text-[10px] font-bold" style={{ color: '#065f46' }}>Every supplied Hub transaction is categorized. Historical coverage still requires independent reconciliation.</div>}
             <div className="text-[9px] mt-1" style={{ color: '#64748b' }}>Cash basis = income when received, expenses when paid — the standard filing basis for most LLCs (your accountant confirms which basis you file on). Transfers and Not-P&L money (loans, owner) are excluded by the category types.</div>
           </div>;
         })()}

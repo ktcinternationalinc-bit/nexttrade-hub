@@ -29,7 +29,7 @@ var B = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 function call(body) { return B.POST(new Request('http://x/api', { method: 'POST', body: JSON.stringify(Object.assign({ user_id: 'u1' }, body)), headers: { 'content-type': 'application/json' } })).then(function (r) { return r.json().then(function (j) { j._status = r.status; return j; }); }); }
 var NT = 'NextTrade Industries', RTM = 'RTM Capital';
 
-function ln(id, date, amt, extra) { return Object.assign({ id: id, wave_business_id: US, account_id: 'A1', direction: 'out', amount_abs: amt, date: date, posted_date: date, pending: false, review_status: 'unreviewed', third_party_payer: null, name: 'LINE ' + id, merchant_name: null, classification: null, transfer_group_id: null, matched_invoice_id: null }, extra || {}); }
+function ln(id, date, amt, extra) { return Object.assign({ id: id, wave_business_id: US, account_id: 'A1', direction: 'out', amount_abs: amt, iso_currency: 'USD', date: date, posted_date: date, pending: false, review_status: 'unreviewed', third_party_payer: null, name: 'LINE ' + id, merchant_name: null, classification: null, transfer_group_id: null, matched_invoice_id: null }, extra || {}); }
 function world(extraLines, pays, entries, requests) {
   var db = new FakeDb({});
   db.t.expense_categories = [{ key: 'professional_fees', label: 'Professional fees', kind: 'expense' }, { key: 'trucking', label: 'Trucking', kind: 'expense' }, { key: 'rent', label: 'Rent', kind: 'expense' }, { key: 'customer_payment', label: 'Customer payments', kind: 'income' }];
@@ -48,6 +48,12 @@ function world(extraLines, pays, entries, requests) {
   db.t.vendor_bills = [{ id: 'b1', wave_business_id: US, vendor_name: 'Kronos', bill_number: 'K-1', bill_date: '2026-07-05', due_date: '2026-07-20', currency: 'USD', total_amount: 6000, category: 'trucking', record_status: 'active', paid_via: NT }];
   db.t.vendor_bill_payments = pays || []; db.t.party_money_entries = entries || []; db.t.wire_packages = requests || []; db.t.wire_package_lines = [];
   db.rpcs.hub_party_funds_installed = function () { return { data: false, error: null }; };
+  var rpc = db.rpc;
+  db.rpc = function (name, args, options) {
+    if (name === 'hub_nextrade_managed_sales_lines') { return db.from('synthetic_managed_sales').select('*', options); }
+    if (name === 'hub_nextrade_managed_sales_state') { return Promise.resolve({ data: { held: 0, sales: 0, remitted: 0, reversed: 0, used: 0 }, error: null }); }
+    return rpc(name, args);
+  };
   state.db = db; return db;
 }
 function cat(sp, key) { return (sp.categories || []).filter(function (c) { return c.key === key; })[0] || { total: 0, count: 0 }; }
@@ -77,7 +83,7 @@ async function stats(from, to) { var j = await call({ action: 'period_stats', fr
 
   var historical = { id: 'history-paid', bill_id: 'history-bill', amount: 3000, paid_date: '2026-06-11', bank_transaction_id: 'J2', voided: false, method: 'historical_reconciliation' };
   var hdb = world([], [historical, Object.assign({}, historical, { id: 'history-void', amount: 500, voided: true })]);
-  hdb.t.vendor_bills.push({ id: 'history-bill', wave_business_id: US, vendor_name: 'Vendor', bill_number: 'INV-5132', bill_date: '2026-06-10', total_amount: 3000, category: 'trucking', record_status: 'active', paid_via: null });
+  hdb.t.vendor_bills.push({ id: 'history-bill', wave_business_id: US, vendor_name: 'Vendor', bill_number: 'INV-5132', bill_date: '2026-06-10', currency: 'USD', total_amount: 3000, category: 'trucking', record_status: 'active', paid_via: null });
   hdb.t.party_reconciliations = [{ bank_transaction_id: 'J2', party: RTM, payment_ids: ['history-paid', 'history-void'] }];
   var historyReport = await stats('2026-06-01', '2026-06-30');
   var historyBlock = historyReport.sp.paid_through.find(function (b) { return b.payer === RTM; });

@@ -55,6 +55,7 @@ import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server'; /
 import { maskCashflow, maskPeriodStats, maskForecast, booksOpenInvoices } from '../../../../lib/accounting-access'; // v55.83-RE — unified accounting permissions
 import { revenueScope } from '../../../../lib/revenue-visibility'; // v55.83-XK
 import { pairReturnedDeposits } from '../../../../lib/returned-deposit-pairing'; // v55.83-ZO
+import { createPeriodStatsReadSafety } from '../../../../lib/period-stats-read-safety';
 
 // v55.83-QO (Max 15:53: "attempted to add bill from document and nothing
 // happened") — the AI read of a multi-page PDF outlives Vercel's DEFAULT
@@ -273,6 +274,7 @@ async function loadOpenUsInvoices(db) {
 
 export async function POST(req) {
   var db = admin();
+  var periodStatsSafety = null;
   try {
     var body = await req.json();
     var action = body.action;
@@ -1973,6 +1975,8 @@ export async function POST(req) {
       // v55.83-ZD (Max 25 Nov) — P&L / tax figures COUNT payroll: the super admin and P&L users work from the full connection
       var pnlPS = payZD.isSuper === true || await pnlAccess(dbFullZD, userId, req);
       if (pnlPS) { db = dbFullZD; }
+      periodStatsSafety = createPeriodStatsReadSafety(db);
+      db = periodStatsSafety.db;
       var pFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(body.from || '')) ? body.from : '2026-06-01';
       var pTo = /^\d{4}-\d{2}-\d{2}$/.test(String(body.to || '')) ? body.to : new Date().toISOString().substring(0, 10);
       // v55.83-QI (Max 12:35): date filters beyond the default are their own permission.
@@ -2064,6 +2068,7 @@ export async function POST(req) {
           LS.pays = applyVendorWirePaymentDates(LS.pays || [], proofLines.filter(function (line) { return activeProofIds.has(line.package_id); }));
         } catch (eVendorProof) { vendorProofUnavailable = true; }
       }
+      periodStatsSafety.assertBillCurrencies(LS.bills || [], LS.pays || [], pFrom, pTo);
       var allB = decorate(LS.bills, LS.pays, LS.credits);
       var billed = 0, billCount = 0, billsOpen = 0, billsDisputed = 0;
       var rowsBilled = []; var rowsOpenBills = []; var rowsBillsPaid = [];
@@ -2511,6 +2516,7 @@ export async function POST(req) {
           }
         }
       } catch (eSp) { spend = null; }
+      periodStatsSafety.assertComplete();
       if (xoStop) { return NextResponse.json({ ok: false, unavailable: 'starting_balances', error: 'Could not read ' + xoStop + '. Nothing is shown, so no tax total, P&L or accountant pack is built without them. Try again in a moment.' }, { status: 503 }); }
       if (xoRestrict) { spend = null; } // explicit: spending_restricted below says why — never figures recalculated without the balance
       var psPayload = {
@@ -2547,11 +2553,20 @@ export async function POST(req) {
       if (xoRestrict) { psPayload.spending = null; psPayload.spending_restricted = { reason: xoRestrict.reason, hidden_starting_balances: xoRestrict.hidden_starting_balances, words: 'Spending, tax and P&L figures for these dates are withheld: they ' + xoRestrict.reason + '. Ask the super admin.' }; } // v55.83-XO
       psPayload.totals_masked = !canTotals; psPayload.rows_visible = canRows; psPayload.vis = vis; psPayload.date_filters_locked = pLocked;
       psPayload.from = pFrom; psPayload.to = pTo; psPayload.ok = true; psPayload.marker = API_BUILD_MARKER;
+      periodStatsSafety.assertComplete();
+      psPayload.currency = 'USD';
+      psPayload.history_coverage = { status: 'unverified', complete: false, scope: 'hub_records_only',
+        reason: 'Complete Hub reads do not establish complete historical books. Independent bank and Wave account-period reconciliation has not been supplied.' };
+      if (psPayload.spending) { psPayload.spending.currency = 'USD'; }
       return NextResponse.json(psPayload);
     }
 
     return NextResponse.json({ error: 'Unknown action.' }, { status: 400 });
   } catch (e) {
+    if (periodStatsSafety && periodStatsSafety.failure) {
+      var readFailure = periodStatsSafety.failure;
+      return NextResponse.json({ ok: false, unavailable: 'period_stats', code: readFailure.code, error: readFailure.message }, { status: readFailure.status });
+    }
     // v55.83-UQ — the database refused the exact same bill (two people saving it at the same moment): a plain 409, not a server error
     if (/HUB_EXACT_DUPLICATE/.test(String((e && e.message) || ''))) { return NextResponse.json({ error: exactDupMessage(e.message).replace('It was NOT added again', 'It was NOT saved'), duplicate: true, duplicate_level: 'exact' }, { status: 409 }); }
     // v55.83-US — a database guard refused it (payment over what is left / void while paid): a plain 409 with its own words

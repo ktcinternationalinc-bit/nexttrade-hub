@@ -25,7 +25,9 @@ ok('1: proper statement shape — Revenue − COGS = GROSS, − expenses = OPERA
 ok('2: transfers and Not-P&L money (loans, owner) stay OUT by construction; uncategorized money is flagged as OUTSIDE the statement, never hidden',
   /c\.kind !== 'not_pnl'/.test(ps) &&
   /Not filing-ready yet/.test(ps) && /still UNCATEGORIZED and sit outside this statement/.test(ps) &&
-  /Every transaction in the period is categorized/.test(ps));
+  /Every supplied Hub transaction is categorized/.test(ps) &&
+  /Historical coverage still requires independent reconciliation/.test(ps) &&
+  !/this statement covers the whole period|and this statement is complete/.test(ps));
 ok('3: the Accountant pack carries it as CSV #12 with the same warnings (12 CSVs total)',
   /tax-pack-12-income-statement-cash-basis-/.test(ps) &&
   /WARNING: uncategorized deposits OUTSIDE this statement/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src/lib/tax-pack.js'), 'utf8')) && /incomeStatementCsv\(data\.spending\)/.test(ps) && // v55.83-WI — file 12 is built in src/lib/tax-pack.js
