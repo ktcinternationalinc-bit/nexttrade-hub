@@ -33,6 +33,18 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ABO',
+    date: '2026-12-03',
+    title: 'Trace product costs to bills and warehouse loads',
+    items: [
+      { text: 'NextTrade invoice product costs can be matched to specific supplier bill lines, with quantity, unit and cost evidence kept together. Your invoice exclusions and separate company books are preserved.' },
+      { text: 'Authorized cost reviewers can allocate an inbound trucking bill across warehouse loads and see which pounds still use an estimate. Saved corrections retain the earlier allocation history.' },
+      { text: 'Cost details distinguish estimates, bills awaiting review and validated bills, with links to the supporting records. Pending bills still cannot go on a new payable wire.' },
+      { text: 'Warehouse order checks are manual and show incomplete or conflicting evidence instead of treating it as zero. Automatic replacement of inbound estimates remains off until the warehouse checks are complete.' },
+      { text: 'These management-report changes do not certify tax totals. Saved original-estimate comparisons, broader missing-bill work assignments and grouped NextTrade bill payments are separate follow-up work.' },
+    ],
+  },
+  {
     version: 'v55.83-ABN',
     date: '2026-12-03',
     title: 'See what RTM funding covers without counting the same cost twice',
