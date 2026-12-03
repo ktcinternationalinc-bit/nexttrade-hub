@@ -36,16 +36,20 @@ The browser fixture shows the Work Feed’s navigation target and return behavio
 
 ## Release integration
 
-### ACC integrated acceptance
+### ACD integrated acceptance
 
 Integrated on ACB `73901040d2fc1bc105a04c9839e657235241b282`, retaining the concurrent Bills and bank-split releases. The New menu switch remains super-admin-only and browser-local. No database migration or financial mutation is part of this release.
+
+Before publication, the RTM release `fb5b48f9a137068a00aea4c27d697a43f327f7ec` reached main as ACC. It is retained through a merge; only the release-note entry conflicted. This Work Feed/Egypt release is therefore ACD, with the RTM search and paid-history behavior preserved unchanged.
+
+Post-merge Orders fixtures, RTM route authorization checks, and 14 isolated reconciliation SQL cases passed. The legacy company-books test banned all arrow functions; it now parses the actual route module and retains its no-database-deletes assertion. This does not modify RTM production behavior.
 
 - Independent review found and fixed two Orders projection cases: a current invoice with blocking flags remains actionable until cleared; an explicitly not-applicable checklist requirement counts as complete.
 - Orders route fixtures now pass 9 scenarios, including both additional cases. Work Feed, lifecycle, assignments, team, activity and Orders lifecycle suites passed on the integrated checkout.
 - Integrated browser fixture: 35 passed at desktop and narrow mobile widths. Egypt visual fixture and 316 styling-scope assertions passed.
 - Nothing-lost suite: 1,234 passed. Updated stale static checks for the existing collapsible Bills navigation and Warehouse Check wire target; neither change alters Accounting behavior. The browser fixture now uses the deployed Inbound trucking allocations heading.
 - The earlier 234,774 role-parity result belongs to the candidate owner's run, not a new integrated run.
-- Local full build was stopped during compilation because the shared PC had about 230 MB of free RAM with another build running; no compilation failure had been reported. The existing Git-to-Vercel production build is the full-build gate, and its result must be verified before calling ACC live. Production manager acceptance remains pending: there is no active literal Manager or Accounting Manager profile. An authorized supervisor walkthrough must not be reported as a different production role.
+- Local full build was stopped during compilation because the shared PC had about 230 MB of free RAM with another build running; no compilation failure had been reported. The existing Git-to-Vercel production build is the full-build gate, and its result must be verified before calling ACD live. Production manager acceptance remains pending: there is no active literal Manager or Accounting Manager profile. An authorized supervisor walkthrough must not be reported as a different production role.
 
 The deployment chat owns version allocation, the combined production build and domain checks. Suggested What’s New text is “Try the Egypt screens in New menu. Your Work Feed now points to Orders that need invoices, documents or a stage update.”
 

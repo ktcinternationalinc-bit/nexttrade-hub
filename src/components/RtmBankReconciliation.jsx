@@ -2,17 +2,24 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw, X, Trash2, Plus, Check, Undo2 } from 'lucide-react';
 import { hubFetch } from '../lib/hub-fetch';
-import { allocationSummary } from '../lib/rtm-bank-reconciliation';
+import { allocationSummary, moneyCents } from '../lib/rtm-bank-reconciliation';
 
 const field = 'nt-light border rounded px-2 py-1.5 text-xs';
 const money = value => Number(value || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const searchTerms = value => value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+function matchesBill(bill, terms) {
+  const text = [bill.vendor_name, bill.bill_number, bill.release_number, bill.category].join(' ').toLowerCase();
+  return terms.every(term => text.includes(term));
+}
+const resultLimit = 30;
 const billLabel = b => `${b.vendor_name} / ${b.bill_number || 'No bill number'}${b.release_number ? ' / ' + b.release_number : ''}`;
 
-export default function RtmBankReconciliation({ bankId, userId, onClose, onOpenBill }) {
-  const dialog = useRef(null), pending = useRef(null);
+export default function RtmBankReconciliation({ bankId, userId, onClose, onOpenBill, onSaved }) {
+  const dialog = useRef(null), searchInput = useRef(null), pending = useRef(null), nextRow = useRef(0);
   const [data, setData] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const [allocations, setAllocations] = useState([]), [fee, setFee] = useState('0'), [reason, setReason] = useState('');
   const [confirmed, setConfirmed] = useState(false), [search, setSearch] = useState('');
+  const [paymentSearch, setPaymentSearch] = useState('');
   async function api(body) {
     const r = await hubFetch('/api/accounting/rtm-bank-reconciliation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: userId, bank_transaction_id: bankId, ...body }) });
     const j = await r.json().catch(() => ({ error: `Server response ${r.status}. Reload before retrying.` }));
@@ -33,19 +40,53 @@ export default function RtmBankReconciliation({ bankId, userId, onClose, onOpenB
   }
   function change(index, patch) { setAllocations(a => a.map((x, i) => i === index ? { ...x, ...patch } : x)); }
   async function save(action) {
-    const body = action === 'reverse' ? { action, reconciliation_id: data.current.id, reason } : { action, allocations, bank_fee: fee, reason, already_paid: confirmed, bank_snapshot: data.snapshot };
+    const body = action === 'reverse' ? { action, reconciliation_id: data.current.id, reason } : {
+      action, allocations: allocations.map(({ rowKey, ...allocation }) => allocation),
+      bank_fee: fee, reason, already_paid: confirmed, bank_snapshot: data.snapshot,
+    };
     const fingerprint = JSON.stringify(body);
     if (!pending.current || pending.current.fingerprint !== fingerprint) pending.current = { fingerprint, id: crypto.randomUUID() };
     setBusy(true); setError('');
-    try { await api({ ...body, request_id: pending.current.id }); await load(); }
+    try {
+      await api({ ...body, request_id: pending.current.id });
+      if (onSaved) onSaved(action);
+      else await load();
+    }
     catch (e) { setError(e.message); }
     finally { setBusy(false); }
   }
-  const summary = allocationSummary(allocations, data?.payments || [], data?.bank.amount_abs, fee);
-  const bills = (data?.bills || []).filter(b => `${billLabel(b)} ${b.category || ''}`.toLowerCase().includes(search.toLowerCase()));
+  const bills = data?.bills || [];
+  const billsById = new Map(bills.map(bill => [bill.id, bill]));
+  const payments = data?.payments || [];
+  const paymentsById = new Map(payments.map(payment => [payment.id, payment]));
+  const summary = allocationSummary(allocations, payments, data?.bank.amount_abs, fee);
+  const subtotal = summary.total ?? allocations.reduce((total, row) => total + (moneyCents(row.payment_id ? paymentsById.get(row.payment_id)?.amount : row.amount) || 0), 0);
   const funding = (data?.funding || []).filter(f => f.state !== 'confirmed' && f.unallocated > 0);
-  const available = (data?.bills || []).filter(b => b.open > 0 && !b.reserved && (bills.includes(b) || allocations.some(a => a.bill_id === b.id)));
-  const payments = (data?.payments || []).filter(p => bills.some(b => b.id === p.bill_id));
+  const fundingById = new Map((data?.funding || []).map(transfer => [transfer.id, transfer]));
+  const terms = searchTerms(search);
+  const selectedBills = new Set(allocations.map(row => row.bill_id));
+  const selectedPayments = new Set(allocations.map(row => row.payment_id));
+  const results = bills.filter(bill => bill.open > 0 && !bill.reserved && !selectedBills.has(bill.id) && matchesBill(bill, terms));
+  const unlinked = data?.current ? [] : payments.filter(payment => billsById.has(payment.bill_id));
+  const paymentTerms = searchTerms(paymentSearch);
+  const matchingPayments = unlinked.filter(payment => !selectedPayments.has(payment.id) && matchesBill(billsById.get(payment.bill_id), paymentTerms));
+  const canAdd = !busy && data?.canManage && allocations.length < 100;
+  function addBill(billId, split = false) {
+    const rowKey = nextRow.current++;
+    setAllocations(rows => {
+      const existing = rows.filter(row => row.bill_id === billId);
+      if (rows.length >= 100 || (!split && existing.length)) return rows;
+      const transfer = funding.find(f => !existing.some(row => row.funding_id === f.id));
+      if (!transfer) return rows;
+      return [...rows, { rowKey, bill_id: billId, funding_id: transfer.id, amount: '' }];
+    });
+    if (!split) searchInput.current?.select();
+  }
+  function linkPayment(paymentId) {
+    setAllocations(rows => rows.length >= 100 || rows.some(row => row.payment_id === paymentId)
+      ? rows : [...rows, { payment_id: paymentId }]);
+  }
+
   function openBill(b) { leave(() => onOpenBill?.({ id: b.id, bill_number: b.bill_number, title: billLabel(b) })); }
   return <dialog ref={dialog} aria-labelledby="rtm-reconciliation-heading" onCancel={e => { e.preventDefault(); leave(onClose); }} className="nt-paper rtm-reconciliation rounded-lg p-0" style={{ background: 'white', color: '#152321', width: 'min(1120px, calc(100vw - 32px))', maxHeight: '90vh' }}>
     <style>{`.rtm-reconciliation .text-blue-800{color:#1e40af!important}.rtm-reconciliation th{color:#475569!important}.rtm-reconciliation header{background:#f0f5f4!important;color:#152321!important}`}</style>
@@ -75,25 +116,52 @@ export default function RtmBankReconciliation({ bankId, userId, onClose, onOpenB
             <button type="button" disabled={busy || reason.trim().length < 3} onClick={() => { if (window.confirm('Unlink this bank evidence? Bill payments and funding allocations will remain recorded; they will NOT be paid or reversed again.')) save('reverse'); }} className="border rounded px-3 py-2 flex items-center gap-2 disabled:opacity-50"><Undo2 size={14} /> Unlink bank evidence</button>
           </div>}
         </> : <>
-          {data.reversed_count > 0 && <p className="mb-3 text-amber-800">Earlier bank evidence was unlinked. Its payments remain recorded and can be selected below.</p>}
-          <label className="block mb-4">Find bills by vendor, bill number or release<input type="search" value={search} onChange={e => setSearch(e.target.value)} className={`${field} block mt-1 w-full`} /></label>
-          <h4 className="font-bold text-sm">1. Previously recorded payments</h4>
-          <div className="max-h-56 overflow-auto my-2"><table className="w-full text-left"><thead><tr className="border-b"><th className="p-2">Select / bill</th><th className="p-2">Paid</th><th className="p-2">KTC funding date</th><th className="p-2 text-right">Amount</th></tr></thead><tbody>
-            {payments.map(p => { const b = data.bills.find(b => b.id === p.bill_id), f = data.funding.find(f => f.id === p.bank_transaction_id); return <tr key={p.id} className="border-b"><td className="p-2"><label className="inline-flex gap-2 items-center"><input type="checkbox" disabled={busy || !data.canManage} aria-label={`Use recorded payment ${billLabel(b)} ${p.paid_date} ${p.amount}`} checked={allocations.some(a => a.payment_id === p.id)} onChange={e => setAllocations(a => e.target.checked ? [...a, { payment_id: p.id }] : a.filter(x => x.payment_id !== p.id))} /></label> <button type="button" onClick={() => openBill(b)} className="text-blue-800 underline">{billLabel(b)}</button></td><td className="p-2">{p.paid_date}</td><td className="p-2">{f.posted_date || f.date}</td><td className="p-2 text-right">{money(p.amount)}</td></tr>; })}
-          </tbody></table>{!payments.length && <p className="p-2">No available recorded payments match.</p>}</div>
-          <h4 className="font-bold text-sm mt-5">2. Bills already paid but not yet recorded</h4>
-          <p className="mt-1 mb-3 text-slate-600">Validated, undisputed bills only. The proposed funding is the latest earlier available KTC transfer; confirm it against your records. Split amounts across transfers when needed.</p>
-          {allocations.map((a, i) => a.payment_id ? null : <div key={i} className="grid gap-2 items-end py-3 border-b" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
-            <label>Bill<select aria-label={`Bill ${i + 1}`} className={`${field} block w-full mt-1`} disabled={busy} value={a.bill_id} onChange={e => change(i, { bill_id: e.target.value })}><option value="">Select bill</option>{available.map(b => <option key={b.id} value={b.id}>{billLabel(b)} / open {money(b.open)}</option>)}</select></label>
-            <label>KTC funding transfer<select aria-label={`Funding ${i + 1}`} className={`${field} block w-full mt-1`} disabled={busy} value={a.funding_id} onChange={e => change(i, { funding_id: e.target.value })}><option value="">Select transfer</option>{funding.map(f => <option key={f.id} value={f.id}>{f.posted_date || f.date} / unallocated {money(f.unallocated)} / {f.name}</option>)}</select></label>
-            <label>Bill portion<input aria-label={`Amount ${i + 1}`} className={`${field} block w-full mt-1`} type="number" min="0.01" step="0.01" value={a.amount} disabled={busy} onChange={e => change(i, { amount: e.target.value })} /></label>
-            <div className="flex gap-3 items-center">{a.bill_id && <button type="button" onClick={() => openBill(data.bills.find(b => b.id === a.bill_id))} className="text-blue-800 underline">Open bill</button>}<button type="button" title="Remove allocation" aria-label={`Remove allocation ${i + 1}`} className="p-2 border rounded" disabled={busy} onClick={() => setAllocations(rows => rows.filter((_, j) => i !== j))}><Trash2 size={16} /></button></div>
-          </div>)}
-          {data.canManage && <button type="button" className="flex gap-2 items-center border rounded px-3 py-2 my-3" disabled={busy || allocations.length >= 100 || !available.length || !funding.length} onClick={() => setAllocations(a => [...a, { bill_id: '', funding_id: funding[0]?.id || '', amount: '' }])}><Plus size={14} /> Add bill portion</button>}
-          {!funding.length && <p className="text-amber-800 my-2">No earlier unreconciled KTC funding is available for new payment history. Existing payments above can still be linked. Confirmed transfers must be reviewed in Bills / Funds before adding missing history.</p>}
+          {data.reversed_count > 0 && <p className="mb-3 text-amber-800">Earlier bank evidence was unlinked. Use Link a recorded payment to reuse the payments already entered.</p>}
+          <label className="block font-semibold">Find bills by vendor, bill number or release<input ref={searchInput} type="search" value={search} onChange={e => setSearch(e.target.value)} className={`${field} block mt-1 w-full font-normal`} /></label>
+          <section className="max-h-52 overflow-auto mt-2" aria-label="Bill search results">
+            <ul>{results.slice(0, resultLimit).map(bill => <li key={bill.id} className="flex flex-wrap items-center justify-between gap-2 border-b px-2 py-1.5">
+              <div><span className="font-semibold">{billLabel(bill)}</span><span className="ml-2 text-slate-600">Open {money(bill.open)}</span></div>
+              <button type="button" aria-label={`Add bill ${billLabel(bill)}`} disabled={!canAdd || !funding.length} onClick={() => addBill(bill.id)} className="flex gap-1 items-center border rounded px-2 py-1 disabled:opacity-50"><Plus size={14} /> Add bill</button>
+            </li>)}</ul>
+            {!results.length && <p role="status" className="p-2">{terms.length ? 'No eligible open bills match this search.' : 'No more eligible open bills to add.'}</p>}
+            {results.length > resultLimit && <p className="p-2 text-slate-600">Showing the first {resultLimit} matches. Refine your search to find a specific bill.</p>}
+          </section>
+          {!funding.length && <p className="text-amber-800 my-2">No earlier unreconciled KTC funding is available for new bill portions. Review confirmed transfers in Bills / Funds.</p>}
+          {unlinked.length > 0 && <details className="my-3">
+            <summary className="cursor-pointer font-semibold">Link a recorded payment</summary>
+            <p className="my-2 text-slate-600">Use this for payments already entered in Bills / Funds that still need a wire link.</p>
+            <label className="block">Find an unlinked payment<input type="search" value={paymentSearch} onChange={e => setPaymentSearch(e.target.value)} className={`${field} block mt-1 w-full`} /></label>
+            <ul className="max-h-44 overflow-auto my-2">{matchingPayments.slice(0, resultLimit).map(payment => {
+              const bill = billsById.get(payment.bill_id), transfer = fundingById.get(payment.bank_transaction_id);
+              return <li key={payment.id} className="flex flex-wrap items-center justify-between gap-2 border-b p-2">
+                <div><span className="font-semibold">{billLabel(bill)}</span><span className="ml-2 text-slate-600">{money(payment.amount)} / Paid {payment.paid_date} / KTC funding {transfer?.posted_date || transfer?.date}</span></div>
+                <button type="button" disabled={!canAdd} onClick={() => linkPayment(payment.id)} className="border rounded px-2 py-1 disabled:opacity-50">Link payment</button>
+              </li>;
+            })}</ul>
+            {!matchingPayments.length && <p role="status">No unlinked payments match.</p>}
+            {matchingPayments.length > resultLimit && <p className="text-slate-600">Showing the first {resultLimit} matches. Refine your search to find a specific payment.</p>}
+          </details>}
+          {allocations.length > 0 && <section className="mt-4" aria-label="Selected bill portions">
+            <h4 className="font-bold text-sm">Selected bill portions</h4>
+            <p className="mt-1 text-slate-600">Enter the amount paid for each bill and confirm its KTC funding transfer.</p>
+            {allocations.map((a, i) => {
+              const payment = paymentsById.get(a.payment_id);
+              const bill = billsById.get(payment?.bill_id || a.bill_id);
+              const canSplit = !payment && funding.some(transfer => !allocations.some(row => row.bill_id === bill.id && row.funding_id === transfer.id));
+              return <div key={a.payment_id || a.rowKey} className="grid gap-2 items-end py-3 border-b" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))' }}>
+                <div><button type="button" onClick={() => openBill(bill)} className="font-semibold text-blue-800 underline text-left">{billLabel(bill)}</button><p className="mt-1 text-slate-600">{payment ? `Recorded payment / ${payment.paid_date}` : `Open ${money(bill.open)}`}</p></div>
+                {payment ? <p className="font-semibold">{money(payment.amount)}</p> : <>
+                  <label>KTC funding transfer<select aria-label={`Funding ${i + 1}`} className={`${field} block w-full mt-1`} disabled={busy} value={a.funding_id} onChange={e => change(i, { funding_id: e.target.value })}>{funding.map(f => <option key={f.id} value={f.id}>{f.posted_date || f.date} / unallocated {money(f.unallocated)} / {f.name}</option>)}</select></label>
+                  <label>Bill portion<input aria-label={`Amount ${i + 1}`} className={`${field} block w-full mt-1`} type="number" min="0.01" step="0.01" value={a.amount} disabled={busy} onChange={e => change(i, { amount: e.target.value })} /></label>
+                </>}
+                <div className="flex gap-3 items-center">{canSplit && <button type="button" disabled={!canAdd} onClick={() => addBill(bill.id, true)} className="text-blue-800 underline disabled:opacity-50">Add split</button>}<button type="button" title="Remove allocation" aria-label={`Remove allocation ${i + 1}`} className="p-2 border rounded" disabled={busy} onClick={() => setAllocations(rows => rows.filter(row => row !== a))}><Trash2 size={16} /></button></div>
+              </div>;
+            })}
+          </section>}
+
           <div className="border-t mt-4 pt-4 flex gap-4 flex-wrap items-end">
             <label>Bank fee within RTM debit<input className={`${field} block mt-1`} type="number" min="0" step="0.01" disabled={busy || !data.canManage} value={fee} onChange={e => setFee(e.target.value)} /></label>
-            <p className="font-bold">Bill portions: {money((summary.total || 0) / 100)} / Unallocated: {summary.error ? 'Check entries' : money(summary.difference / 100)} {data.snapshot.currency}</p>
+            <p className="font-bold">Bill portions {money(subtotal / 100)} {data.snapshot.currency} · {summary.error ? 'Complete the entries to check the remaining amount' : `Unallocated ${money(summary.difference / 100)} ${data.snapshot.currency}`}</p>
           </div>
           <label className="block mt-4">Payment reference / evidence note<input className={`${field} block w-full mt-1`} maxLength={500} disabled={busy || !data.canManage} value={reason} onChange={e => setReason(e.target.value)} /></label>
           <label className="flex gap-2 items-center mt-4"><input type="checkbox" checked={confirmed} disabled={busy || !data.canManage} onChange={e => setConfirmed(e.target.checked)} /> I checked the statement and confirm RTM already paid these bill portions.</label>

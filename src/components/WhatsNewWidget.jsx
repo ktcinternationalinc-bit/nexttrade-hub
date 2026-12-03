@@ -33,13 +33,22 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
-    version: 'v55.83-ACC',
+    version: 'v55.83-ACD',
     date: '2026-12-03',
     label: 'Orders in your Work Feed and refreshed Egypt screens',
     items: [
       'Your Work Feed now points to orders that need an issued invoice, documents, or a stage update. Open the exact order and return to check its current status.',
       'Managers see Orders tasks only where both they and their direct report have access. Missing evidence or a failed refresh never marks work as resolved.',
       'The Egypt screens have clearer headers, actions, and row highlights when the super-admin turns on New menu. The switch remains super-admin-only and applies to that browser.',
+    ],
+  },
+  {
+    version: 'v55.83-ACC',
+    date: '2026-12-03',
+    label: 'Faster bill search in RTM Wires',
+    items: [
+      'Search by vendor, bill number or release and add a bill directly from the results. Keep searching while the bills you selected stay in place.',
+      'Find completed payments and vendor payment history in Paid bills & reconciled wires. After sending shows the payments still to reconcile.',
     ],
   },
   {

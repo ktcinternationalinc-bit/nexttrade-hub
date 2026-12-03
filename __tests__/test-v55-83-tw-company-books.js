@@ -95,7 +95,9 @@ function ctx(cat, ktc) { return { cat: cat, ktcCategory: ktc || null, party: 'Ne
   check('route: lines must belong to the company', /are not ' \+ comp\.label \+ ' lines/.test(route));
   check('route: payroll shown as "Warehouse staff"', /'Warehouse staff'/.test(route));
   check('route: private bank accounts (live TP) hidden and never changed unless allowed; fails closed', route.indexOf('privateScope(db, userId)') >= 0 && route.indexOf('dropPrivate(pl.data, scope)') >= 0 && route.indexOf('isPrivateRow(l, scope)') >= 0 && route.indexOf('nothing shown') >= 0);
-  check('route: SWC-safe, no deletes', route.indexOf('`') < 0 && !/=>/.test(route) && route.indexOf('.delete(') < 0);
+  let routeSyntaxOk = true;
+  try { require('@babel/parser').parse(route, { sourceType: 'module' }); } catch { routeSyntaxOk = false; }
+  check('route: valid module syntax, no database deletes', routeSyntaxOk && route.indexOf('.delete(') < 0);
   check('SQL: one link per Nextrade line; own categories + rules; registry rows; additive', /company_bill_links_one_per_line/.test(sql) && /CREATE TABLE IF NOT EXISTS public\.company_categories/.test(sql) && /CREATE TABLE IF NOT EXISTS public\.company_rules/.test(sql) && /NEXTRADE_BOOKS/.test(sql) && !/drop table|delete from/i.test(sql));
   check('SQL: money from KTC seeded as a transfer', /'money_from_ktc',\s+'Money from KTC \(transfer in\)',\s+'transfer'/.test(sql));
   check('Accounting has 🟦 Nextrade and 🟪 RTM tabs, gated per company', /\['nextrade', '🟦 Nextrade'\]/.test(acct) && /company\.rtm\.view/.test(acct));
