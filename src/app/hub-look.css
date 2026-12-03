@@ -97,11 +97,12 @@
 [data-hub-look="black"] :is(.bg-amber-500, .bg-amber-600, .bg-yellow-500) { background: var(--hl-amber) !important; background-image: none !important; color: #000000 !important; border-color: var(--hl-amber) !important; box-shadow: none !important; }
 [data-hub-look="black"] :is(.bg-orange-500, .bg-orange-600, .bg-orange-700) { background: #ff7a2f !important; background-image: none !important; color: #000000 !important; border-color: #ff7a2f !important; box-shadow: none !important; }
 [data-hub-look="black"] :is(.bg-purple-500, .bg-purple-600, .bg-purple-700, .bg-violet-500, .bg-violet-600) { background: var(--hl-violet) !important; background-image: none !important; color: #000000 !important; border-color: var(--hl-violet) !important; box-shadow: none !important; }
-[data-hub-look="black"] [class*="bg-gradient-to-"].text-white { background-image: none !important; background-color: var(--hl-gold) !important; color: var(--hl-gold-ink) !important; box-shadow: none !important; }
+[data-hub-look="black"] :is(button, a)[class*="bg-gradient-to-"].text-white { background-image: none !important; background-color: var(--hl-gold) !important; color: var(--hl-gold-ink) !important; box-shadow: none !important; }
+[data-hub-look="black"] [class*="bg-gradient-to-"].text-white:not(button):not(a) { background-image: none !important; background-color: var(--hl-panel-2) !important; color: #ffffff !important; box-shadow: inset 0 -2px 0 var(--hl-gold) !important; }
 /* what sits directly on a filled block (and anything marked white text inside it) takes the block's dark ink */
 [data-hub-look="black"] :is(.bg-blue-500, .bg-blue-600, .bg-blue-700, .bg-sky-500, .bg-sky-600, .bg-indigo-500, .bg-indigo-600, .bg-indigo-700, .bg-emerald-500, .bg-emerald-600, .bg-emerald-700, .bg-green-500, .bg-green-600, .bg-green-700, .bg-teal-500, .bg-teal-600, .bg-red-500, .bg-red-600, .bg-red-700, .bg-rose-500, .bg-rose-600, .bg-amber-500, .bg-amber-600, .bg-yellow-500, .bg-orange-500, .bg-orange-600, .bg-orange-700, .bg-purple-500, .bg-purple-600, .bg-purple-700, .bg-violet-500, .bg-violet-600, .bg-amber-300, .bg-amber-400, .bg-yellow-300, .bg-yellow-400) > :not([class*=" bg-"]):not([class^="bg-"]):not(input, select, textarea),
 [data-hub-look="black"] :is(.bg-blue-500, .bg-blue-600, .bg-blue-700, .bg-sky-500, .bg-sky-600, .bg-indigo-500, .bg-indigo-600, .bg-indigo-700, .bg-emerald-500, .bg-emerald-600, .bg-emerald-700, .bg-green-500, .bg-green-600, .bg-green-700, .bg-teal-500, .bg-teal-600, .bg-red-500, .bg-red-600, .bg-red-700, .bg-rose-500, .bg-rose-600, .bg-amber-500, .bg-amber-600, .bg-yellow-500, .bg-orange-500, .bg-orange-600, .bg-orange-700, .bg-purple-500, .bg-purple-600, .bg-purple-700, .bg-violet-500, .bg-violet-600) .text-white:not([class*=" bg-"]):not([class^="bg-"]):not(input, select, textarea),
-[data-hub-look="black"] [class*="bg-gradient-to-"].text-white > :not([class*=" bg-"]):not([class^="bg-"]):not(input, select, textarea) { color: #000000 !important; }
+[data-hub-look="black"] :is(button, a)[class*="bg-gradient-to-"].text-white > :not([class*=" bg-"]):not([class^="bg-"]):not(input, select, textarea) { color: #000000 !important; }
 [data-hub-look="black"] button:is(.bg-blue-500, .bg-blue-600, .bg-emerald-500, .bg-emerald-600, .bg-red-500, .bg-red-600, .bg-amber-500, .bg-purple-500, .bg-purple-600):hover { filter: brightness(1.1); }
 /* the picked tab / dark button: a solid white block, so it cannot be mistaken for the ones not picked */
 [data-hub-look="black"] button:is(.bg-slate-700, .bg-slate-800, .bg-slate-900).text-white { background: #ffffff !important; color: #000000 !important; box-shadow: none !important; }
@@ -125,6 +126,17 @@
 [data-hub-look="black"] :is(.text-red-800, .text-red-900, .text-rose-800, .text-rose-900, .text-pink-800, .text-pink-900) { color: #ffa3a3 !important; }
 [data-hub-look="black"] :is(.text-purple-800, .text-purple-900, .text-violet-800, .text-violet-900) { color: #d2c2ff !important; }
 [data-hub-look="black"] :is(.text-orange-800, .text-orange-900) { color: #ffc08a !important; }
+/* amber and orange words: the old skin leaves them to each screen, where the dark shades are brown on black. Here they are always readable.
+   (A solid amber label keeps its black text: its own rule out-ranks these.) */
+[data-hub-look="black"] :is(.text-amber-500, .text-amber-600, .text-orange-500, .text-orange-600) { color: var(--hl-amber) !important; }
+[data-hub-look="black"] :is(.text-amber-700, .text-amber-800, .text-amber-900, .text-yellow-800, .text-yellow-900, .text-orange-700) { color: #ffd58a !important; }
+[data-hub-look="black"] :is(.text-sky-500, .text-sky-600, .text-sky-700, .text-cyan-600, .text-cyan-700) { color: var(--hl-blue) !important; }
+[data-hub-look="black"] :is(.text-teal-600, .text-teal-700) { color: var(--hl-green) !important; }
+[data-hub-look="black"] :is(.text-rose-500, .text-rose-600, .text-rose-700) { color: var(--hl-red) !important; }
+[data-hub-look="black"] :is(.text-violet-600, .text-violet-700) { color: var(--hl-violet) !important; }
+[data-hub-look="black"] .nt-paper :is(.text-amber-500, .text-amber-600, .text-amber-700, .text-amber-800, .text-amber-900, .text-yellow-800, .text-yellow-900, .text-orange-500, .text-orange-600, .text-orange-700) { color: #92400e !important; }
+/* an orange box that is not a small label: the old skin leaves it pale; here it is a dark tint like the other notes */
+[data-hub-look="black"] :is(.bg-orange-100, .bg-orange-200):not(span):not(.rounded-full) { background: rgba(255, 154, 77, 0.2) !important; color: #ffc08a !important; }
 /* amber words on the dark amber tints (the old skin leaves these dark brown) */
 [data-hub-look="black"] :is(.bg-amber-100, .bg-yellow-100, .bg-amber-200, .bg-yellow-200):not(span):not(.rounded-full) { color: #ffd58a !important; }
 [data-hub-look="black"] :is(.bg-amber-100, .bg-yellow-100, .bg-amber-200, .bg-yellow-200):not(span):not(.rounded-full) :is(.text-amber-700, .text-amber-800, .text-amber-900, .text-yellow-800, .text-yellow-900) { color: #ffd58a !important; }
@@ -196,6 +208,30 @@
 [data-hub-look="black"] :is(.bg-black\/40, .bg-black\/50, .bg-black\/60) { background: rgba(0, 0, 0, 0.82) !important; }
 
 /* ── hover rows ── */
+[data-hub-look="black"] :is(
+  .hover\:bg-slate-200, .hover\:bg-slate-300,
+  .hover\:bg-blue-100, .hover\:bg-blue-200, .hover\:bg-blue-300,
+  .hover\:bg-sky-100, .hover\:bg-sky-200, .hover\:bg-sky-300,
+  .hover\:bg-cyan-100, .hover\:bg-cyan-200, .hover\:bg-cyan-300,
+  .hover\:bg-indigo-100, .hover\:bg-indigo-200, .hover\:bg-indigo-300,
+  .hover\:bg-amber-100, .hover\:bg-amber-200, .hover\:bg-amber-300,
+  .hover\:bg-yellow-100, .hover\:bg-yellow-200, .hover\:bg-yellow-300,
+  .hover\:bg-orange-100, .hover\:bg-orange-200, .hover\:bg-orange-300,
+  .hover\:bg-emerald-100, .hover\:bg-emerald-200, .hover\:bg-emerald-300,
+  .hover\:bg-green-100, .hover\:bg-green-200, .hover\:bg-green-300,
+  .hover\:bg-teal-100, .hover\:bg-teal-200, .hover\:bg-teal-300,
+  .hover\:bg-red-100, .hover\:bg-red-200, .hover\:bg-red-300,
+  .hover\:bg-rose-100, .hover\:bg-rose-200, .hover\:bg-rose-300,
+  .hover\:bg-purple-100, .hover\:bg-purple-200, .hover\:bg-purple-300,
+  .hover\:bg-violet-100, .hover\:bg-violet-200, .hover\:bg-violet-300
+):hover:where(:not(
+  .bg-blue-500, .bg-blue-600, .bg-blue-700, .bg-sky-500, .bg-sky-600, .bg-indigo-500, .bg-indigo-600, .bg-indigo-700,
+  .bg-emerald-500, .bg-emerald-600, .bg-emerald-700, .bg-green-500, .bg-green-600, .bg-green-700, .bg-teal-500, .bg-teal-600,
+  .bg-red-500, .bg-red-600, .bg-red-700, .bg-rose-500, .bg-rose-600,
+  .bg-amber-300, .bg-amber-400, .bg-amber-500, .bg-amber-600, .bg-yellow-300, .bg-yellow-400, .bg-yellow-500,
+  .bg-orange-500, .bg-orange-600, .bg-orange-700, .bg-purple-500, .bg-purple-600, .bg-purple-700, .bg-violet-500, .bg-violet-600,
+  .nt-paper, .nt-paper *
+)) { background: var(--hl-panel-3) !important; }
 [data-hub-look="black"] :is(.hover\:bg-blue-50, .hover\:bg-emerald-50, .hover\:bg-red-50, .hover\:bg-amber-50, .hover\:bg-purple-50, .hover\:bg-slate-50, .hover\:bg-slate-100):hover { background: var(--hl-panel-2) !important; color: #ffffff !important; }
 [data-hub-look="black"] .recharts-cartesian-grid line { stroke: var(--hl-line) !important; }
 

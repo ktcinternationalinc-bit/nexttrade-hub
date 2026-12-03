@@ -13,7 +13,8 @@ import { buildFeed, compareFeed, addResolved, tally, inboundFeedState, INBOUND_F
 import { acctAccess, screenHub } from '../lib/accounting-access';
 import { hubFetch } from '../lib/hub-fetch';
 import WorkAssignmentsPanel from './WorkAssignmentsPanel'; // v55.83-AAH — admin / super admin pick who owns each task
-import { canAssign, COST_ENTRY_PERMISSION, SHIPPING_QUOTE_PERMISSIONS, SHIPPING_QUOTE_TASK, INBOUND_FEED_PERMISSIONS, INBOUND_INTAKE_FEED_PERMISSIONS, taskOf } from '../lib/work-feed-tasks';
+import { canAssign, COST_ENTRY_PERMISSION, SHIPPING_QUOTE_PERMISSIONS, SHIPPING_QUOTE_TASK, INBOUND_FEED_PERMISSIONS, INBOUND_INTAKE_FEED_PERMISSIONS, ORDER_FEED_KEYS, orderFeedKey, orderFeedKeys, taskOf } from '../lib/work-feed-tasks';
+import { effectiveSwitch } from '../lib/permission-aliases';
 import { COST_FEED_KEYS } from '../lib/profitability-work-feed';
 import CostEntryForm from './CostEntryForm';
 import WorkFeedActivity from './WorkFeedActivity';
@@ -45,8 +46,23 @@ export function feedAccess(isSuper, mp, role) {
   // Revenue is ON by default with P&L: View and only an explicit OFF removes it: the server's rule (userHasPermission), so a missing row is not a refusal.
   var canInboundMapping = v.ktc && (boss || INBOUND_FEED_PERMISSIONS.every(permission => permission === 'pnl.view_revenue' ? m[permission] !== false : m[permission] === true));
   var canInbound = canInboundMapping || (v.ktc && canBills && INBOUND_INTAKE_FEED_PERMISSIONS.every(permission => m[permission] === true));
-  return { perms: perms, canBills: canBills, canWires: canWires, canInvoices: canInvoices, canCosts: canCosts, canShipping: canShipping, canInbound, canInboundMapping,
-    any: canBills || canWires || canInvoices || canCosts || canShipping || canInbound };
+  const denied = Object.fromEntries(Object.keys(m).filter(key => m[key] === false).map(key => [key, true]));
+  const orderKeys = revenueOk ? orderFeedKeys(permission => {
+    if (boss) return true;
+    const access = effectiveSwitch(m, denied, permission);
+    if (access !== null) return access;
+    return (role === 'accounting_manager' || role === 'ar_lead') && permission === 'invoices.create'
+      || role === 'accounting_manager' && permission === 'invoices.edit';
+  }) : [];
+  return { perms: perms, canBills: canBills, canWires: canWires, canInvoices: canInvoices, canCosts: canCosts, canShipping: canShipping, canInbound, canInboundMapping, orderKeys,
+    any: canBills || canWires || canInvoices || canCosts || canShipping || canInbound || orderKeys.length > 0 };
+}
+
+function orderGroups(tasks) {
+  return ORDER_FEED_KEYS.flatMap(key => {
+    const items = tasks.filter(item => orderFeedKey(item.key) === key);
+    return items.length ? [{ key, lane: 'main', area: 'Orders', title: taskOf(key).label, items }] : [];
+  });
 }
 
 var BG = '#000000'; var PANEL = '#0b0b0b'; var LINE = '#2a2a2a'; var INK = '#fafafa'; var SUB = '#a3a3a3'; var GREEN = '#22c55e'; var RED = '#dc2626'; var AMBER = '#f59e0b';
@@ -120,6 +136,9 @@ export function WorkFeedView(props) {
   const [expandedGroups, setExpandedGroups] = useState({});
   const [activityRefresh, setActivityRefresh] = useState(0);
   const [inboundTask, setInboundTask] = useState(null);
+  const [orders, setOrders] = useState(null);
+  const lastOrders = useRef(null);
+  const orderRequest = useRef(null);
   var prevRef = useRef(null); // the feed now on screen (also read by the invoice watcher)
   var seqRef = useRef(0); var userRef = useRef(null); // which load is the newest; whose feed this is
   const notifyInboundEditor = props.onInboundEditorChange;
@@ -128,13 +147,59 @@ export function WorkFeedView(props) {
     return () => notifyInboundEditor?.(false);
   }, [!!inboundTask, notifyInboundEditor]);
 
-  function post(url, payload) {
-    return hubFetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: me, feed_for: subject?.id }, payload)) })
+  function post(url, payload, signal) {
+    return hubFetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: me, feed_for: subject?.id }, payload)) })
       .then(async function (r) { return { ...await r.json().catch(function () { return { ok: false, error: 'the server did not answer properly (HTTP ' + r.status + ')' }; }), status: r.status }; })
       .catch(function (e) { return { ok: false, error: 'could not reach the server (' + ((e && e.message) || 'network') + ')' }; });
   }
+  async function loadOrders(keys, sequence) {
+    const returned = !subject && lastJump?.user === me && Number(props.backN || 0) === lastJump.backN + 1 ? lastJump : null;
+    const opened = orderFeedKey(returned?.key) ? returned : null;
+    const previous = returned?.orders || lastOrders.current;
+    const verdict = opened && { openedKey: opened.key, openedTitle: opened.title, unverified: true, order: true };
+    if (!keys?.length) {
+      lastOrders.current = null;
+      setOrders(verdict ? { verdict } : null);
+      return;
+    }
+    const controller = new AbortController();
+    orderRequest.current = controller;
+    const checks = previous?.groups.flatMap(group => group.items.map(item => item.key)) || [];
+    if (opened) checks.unshift(opened.key);
+    setOrders({ loading: true });
+    const answer = await post('/api/accounting/order-monitor', { action: 'work_feed', checks: [...new Set(checks)].slice(0, 2000) }, controller.signal);
+    if (sequence !== seqRef.current || controller.signal.aborted) return;
+    if (!answer.ok || !Array.isArray(answer.tasks) || !Array.isArray(answer.resolved) || !Array.isArray(answer.taskKeys)) {
+      lastOrders.current = [401, 403, 404].includes(answer.status) ? null : previous;
+      setOrders({ error: 'Orders could not be verified. Press Refresh to try again.', verdict });
+      return;
+    }
+
+    const taskKeys = keys.filter(key => answer.taskKeys.includes(key));
+    const groups = orderGroups(answer.tasks.filter(item => taskKeys.includes(orderFeedKey(item.key))));
+    const active = new Set(groups.flatMap(group => group.items.map(item => item.key)));
+    const verified = new Set(previous?.source === answer.source ? answer.resolved : []);
+    if (!subject) {
+      const older = resolvedMem.list.filter(item => !orderFeedKey(item.key));
+      const retained = resolvedMem.list.filter(item => taskKeys.includes(orderFeedKey(item.key)) && item.key.split(':')[1] === answer.source);
+      const fixed = compareFeed(previous, { groups }).fixed.filter(({ item }) => verified.has(item.key));
+      const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      resolvedMem.list = [...addResolved(retained, fixed, { groups }, stamp), ...older].slice(0, 50);
+      setResolved(resolvedMem.list);
+    }
+    if (verdict && (active.has(opened.key) || verified.has(opened.key))) {
+      verdict.unverified = false;
+      verdict.openedStillOpen = active.has(opened.key);
+    }
+    const next = { groups, source: answer.source, taskKeys, verdict };
+    lastOrders.current = next;
+    setOrders(next);
+  }
+
   async function load(prev) {
     seqRef.current++; var mySeq = seqRef.current;
+    orderRequest.current?.abort();
+    setOrders(null);
     setBusy(true);
     let acc = personalAccess;
     if (subject) {
@@ -155,6 +220,7 @@ export function WorkFeedView(props) {
         return;
       }
     }
+    loadOrders(acc.orderKeys, mySeq);
     // A team view asks with the viewer's own switches; the server answers at the lower level of the two, read only, or refuses.
     const wantInbound = subject ? personalAccess.canInbound : acc.canInbound;
     Promise.all([acc.canBills ? post('/api/accounting/bills', { action: 'list' }) : Promise.resolve(null), acc.canWires ? post('/api/accounting/wire-packages', { action: 'list' }) : Promise.resolve(null), acc.canCosts ? post('/api/accounting/profitability', { action: 'cost_work_feed' }) : Promise.resolve(null), acc.canShipping ? post('/api/work-feed/shipping', {}) : Promise.resolve(null), wantInbound ? post('/api/work-feed/inbound-bills', { action: 'list' }) : Promise.resolve(null)]).then(function (r) {
@@ -200,6 +266,7 @@ export function WorkFeedView(props) {
       var base = null; var openedKey = null; var openedTitle = '';
       if (!subject && lastJump) { var j = lastJump; lastJump = null; if (Number(props.backN || 0) === j.backN + 1) { base = j.before; openedKey = j.key; openedTitle = j.title || ''; setView(j.view || 'todo'); setTimeout(function () { try { window.scrollTo(0, j.y || 0); } catch (e1) {} }, 60); } }
       if (!base && prev && !subject) { base = prev; }
+      if (base) base = tally(base.groups.filter(group => !orderFeedKey(group.key)), base.inbound);
       const lastShipping = base?.groups.find(group => group.key === SHIPPING_QUOTE_TASK);
       if (!acc.canShipping || (shippingOk && lastShipping?.items.some(item => !item.key.startsWith(SHIPPING_QUOTE_TASK + ':' + r[3].source + ':')))) {
         base = dropGroup(base, SHIPPING_QUOTE_TASK);
@@ -219,7 +286,7 @@ export function WorkFeedView(props) {
         const next = addResolved(resolvedMem.list, changed.fixed, f, stamp);
         resolvedMem.list = next; setResolved(next);
       }
-      setSince(openedKey ? backVerdict(openedKey, openedTitle, f, { invoicesOk: invOk, othersOk: othersOk, costsOk: costsOk }) : null);
+      setSince(openedKey && !orderFeedKey(openedKey) ? backVerdict(openedKey, openedTitle, f, { invoicesOk: invOk, othersOk: othersOk, costsOk: costsOk }) : null);
       if (seqRef.current !== mySeq) { return; } // a newer load (other person / other switches) started meanwhile: drop this answer
       prevRef.current = f; setFeed(f);
       setAt(stamp);
@@ -227,14 +294,14 @@ export function WorkFeedView(props) {
   }
   // Codex AAA-01: on a normal sign-in the page shows before the person and their switches are known. Load when they are ready, and
   // again whenever the signed-in person or their effective access changes (a new person starts with an empty feed and no comparison).
-  var accessKey = (feedUser || '') + '|' + [personalAccess.canBills, personalAccess.canWires, personalAccess.canInvoices, personalAccess.canCosts, personalAccess.canShipping, personalAccess.canInbound, personalAccess.canInboundMapping, personalAccess.perms.bills, personalAccess.perms.prepare, personalAccess.perms.signoff, personalAccess.perms.send].map(function (b) { return b ? 1 : 0; }).join('');
+  var accessKey = (feedUser || '') + '|' + [personalAccess.canBills, personalAccess.canWires, personalAccess.canInvoices, personalAccess.canCosts, personalAccess.canShipping, personalAccess.canInbound, personalAccess.canInboundMapping, personalAccess.perms.bills, personalAccess.perms.prepare, personalAccess.perms.signoff, personalAccess.perms.send].map(function (b) { return b ? 1 : 0; }).join('') + '|' + personalAccess.orderKeys.join(',');
   useEffect(function () {
     setCostTask(null);
     setInboundTask(null);
-    if (!me || (!subject && !personalAccess.any)) { seqRef.current++; prevRef.current = null; setFeed(null); setErrs([]); setSince(null); setBusy(false); return; }
+    if (!me || (!subject && !personalAccess.any)) { seqRef.current++; prevRef.current = null; lastOrders.current = null; setOrders(null); setFeed(null); setErrs([]); setSince(null); setBusy(false); return; }
     if (userRef.current !== me) { userRef.current = me; prevRef.current = null; setFeed(null); setSince(null); if (lastJump && lastJump.user !== me) { lastJump = null; } }
     load(null);
-    return () => { seqRef.current++; };
+    return () => { seqRef.current++; orderRequest.current?.abort(); };
   }, [accessKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-AAH — who owns each task. Read for every signed-in person (names only); a failed read = today's behaviour (no owner tags).
   function loadAssignments() {
@@ -265,7 +332,7 @@ export function WorkFeedView(props) {
     }
     if (item.target?.kind === 'cost_entry') { setCostTask(item.key); return; }
     var y0 = 0; try { y0 = window.scrollY || 0; } catch (e0) {}
-    lastJump = { user: me, before: feed, key: item.key, title: item.title, y: y0, backN: Number(props.backN || 0), view: view };
+    lastJump = { user: me, before: feed, orders: lastOrders.current, key: item.key, title: item.title, y: y0, backN: Number(props.backN || 0), view: view };
     if (props.onOpen) { props.onOpen(item.target, { title: item.title, todo: item.todo, workFeed: feedWork(item) }); }
   }
 
@@ -283,6 +350,11 @@ export function WorkFeedView(props) {
     if (feed) feed = tally(feed.groups.filter(group => !INBOUND_FEED_KEYS.includes(group.key)));
     resolved = resolved.filter(item => !item.inbound_scope);
   }
+  const orderKeys = (orders?.taskKeys || []).filter(key => personalAccess.orderKeys.includes(key) && acc.orderKeys?.includes(key));
+  const visibleOrders = (orders?.groups || []).filter(group => orderKeys.includes(group.key));
+  if (visibleOrders.length) feed = tally([...(feed?.groups || []), ...visibleOrders], feed?.inbound);
+  resolved = resolved.filter(item => !orderFeedKey(item.key) || orderKeys.includes(orderFeedKey(item.key)));
+  since = orders?.verdict || since;
   var total = feed ? feed.total : 0; var stuckN = feed ? feed.stuck : 0; var payN = feed ? (feed.payTotal || 0) : 0;
   var lane = view === 'pay' ? 'pay' : view === 'backfill' ? 'backfill' : 'main';
   function stat(label, n, color, onClick, active) {
@@ -318,6 +390,9 @@ export function WorkFeedView(props) {
           className="px-4 py-2 text-[12px] font-extrabold" style={btnGhost}>Work activity</button>
       </div>
       {view === 'activity' && <WorkFeedActivity key={feedUser} subject={subject} refreshKey={activityRefresh} />}
+      {view === 'todo' && orders?.loading && <p role="status" className="mb-2 text-sm" style={{ color: SUB }}>Checking Warehouse orders…</p>}
+      {view === 'todo' && orders?.error && <p role="status" className="mb-2 text-sm" style={{ color: '#fecaca' }}>{orders.error}</p>}
+      {view === 'todo' && orders?.source === 'nextrade-staging' && <p role="status" className="mb-2 text-sm" style={{ color: '#fde68a' }}>Orders are from the Warehouse test copy.</p>}
       {errs.map(function (e, ix) { return <div key={ix} role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }}>{e + (subject ? ' Press Refresh to try again.' : ' Refresh to verify current work before it moves to Resolved.')}</div>; })}
       {showInbound && feed?.inbound?.notice && <p role="status" className="mb-2 text-sm" style={{ color: '#fde68a' }} data-testid="inbound-coverage-notice">{feed.inbound.notice}</p>}
       {showInbound && feed?.inbound?.coverageLine && <p className="mb-3 text-xs" style={{ color: SUB }} data-testid="inbound-coverage-line">{'Trucking bills: ' + feed.inbound.coverageLine}</p>}
@@ -342,7 +417,7 @@ export function WorkFeedView(props) {
       {/* what happened to the item just opened */}
       {since && since.openedKey && since.unverified && <div className="px-3 py-2 mb-3 flex items-center gap-2 flex-wrap" style={{ background: '#1c1300', border: '1px solid ' + AMBER }} data-testid="feed-back-unverified">
         <span className="px-2 py-0.5 text-[11px] font-extrabold" style={{ background: AMBER, color: '#000000' }}>COULD NOT VERIFY</span>
-        <span className="text-[12px] font-bold" style={{ color: INK }}>{since.openedTitle + ': its list could not be loaded, so the Hub cannot tell whether it is done. It still needs review — it stays in To do until the list loads again.'}</span>
+        <span className="text-[12px] font-bold" style={{ color: INK }}>{since.openedTitle + (since.order ? ': completion could not be confirmed. Check the Order report again.' : ': its list could not be loaded, so the Hub cannot tell whether it is done. It still needs review — it stays in To do until the list loads again.')}</span>
       </div>}
       {since && since.openedKey && !since.unverified && <div className="px-3 py-2 mb-3 flex items-center gap-2 flex-wrap" style={{ background: since.openedStillOpen ? '#1c1300' : '#052e16', border: '1px solid ' + (since.openedStillOpen ? AMBER : GREEN) }} data-testid={since.openedStillOpen ? 'feed-back-still-open' : 'feed-back-resolved'}>
         <span className="px-2 py-0.5 text-[11px] font-extrabold" style={{ background: since.openedStillOpen ? AMBER : GREEN, color: '#000000' }}>{since.openedStillOpen ? 'STILL OPEN' : '✓ RESOLVED'}</span>
@@ -356,12 +431,12 @@ export function WorkFeedView(props) {
         {feed && view === 'pay' && !payN && !errs.length && <div className="px-4 py-6 text-center" style={{ background: PANEL, border: '1px solid ' + LINE }}>
           <div style={{ fontSize: 15, fontWeight: 900, color: GREEN }}>✓ No unpaid bills due</div>
           <div className="text-[12px] mt-1" style={{ color: SUB }}>Every validated bill due within 7 days is already on a wire.</div></div>}
-        {feed && view === 'todo' && !total && !errs.length && !feed.inbound?.notice && <div className="px-4 py-6 text-center" style={{ background: PANEL, border: '1px solid ' + LINE }}>
+        {feed && view === 'todo' && !total && !errs.length && !feed.inbound?.notice && !orders?.loading && !orders?.error && <div className="px-4 py-6 text-center" style={{ background: PANEL, border: '1px solid ' + LINE }}>
           <div style={{ fontSize: 15, fontWeight: 900, color: GREEN }}>{subject ? 'No open work in this view' : '✓ You are all caught up'}</div>
           <div className="text-[12px] mt-1" style={{ color: SUB }}>{subject ? 'No tasks are visible under your shared access.' : 'Nothing is waiting for you on the screens you can open.'}</div></div>}
         {feed && sortMineFirst(feed.groups.filter(function (g) { return (g.lane || 'main') === lane; }), mine).map(function (g) {
           var own = ownerLine(asg, g.key, me);
-          const canExpand = (subject || g.key === SHIPPING_QUOTE_TASK || INBOUND_FEED_KEYS.includes(g.key)) && g.items.length > 15;
+          const canExpand = (subject || g.key === SHIPPING_QUOTE_TASK || INBOUND_FEED_KEYS.includes(g.key) || orderFeedKey(g.key)) && g.items.length > 15;
           const allItems = canExpand && expandedGroups[g.key];
           return <section key={g.key} className="mb-6" aria-labelledby={'work-feed-heading-' + g.key}>
             <header className="mb-2 px-4 py-3 sm:px-5" style={{ background: '#151a23', border: '1px solid #475569', borderLeft: '4px solid #93c5fd' }}>
@@ -454,6 +529,7 @@ export function feedShowsTask(acc, key) {
   if (key === 'wire_send' || key === 'wire_bank' || key === 'wire_proof') { return !!p.send; }
   if (key === 'invoice_bank') { return !!(acc && acc.canInvoices); }
   if (key === SHIPPING_QUOTE_TASK) { return !!acc?.canShipping; }
+  if (orderFeedKey(key)) { return !!acc?.orderKeys?.includes(key); }
   if (INBOUND_FEED_KEYS.includes(key)) { return !!acc?.canInbound; }
   if (COST_FEED_KEYS.includes(key)) { return !!acc?.canCosts; }
   return false; // a task whose feed items are not built yet

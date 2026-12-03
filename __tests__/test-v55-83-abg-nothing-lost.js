@@ -99,7 +99,7 @@ ok(/\{!newFrameOn && \[\s*\{ group: 'OVERVIEW', items: \['dashboard'\] \},\s*\{ 
 ok(/\{ group: 'SYSTEM', items: \['admin', 'ai', 'settings', 'import', 'systemtickets', 'releases'\] \},/.test(page), 'the old menu still lists its SYSTEM group');
 ok(/\{!newFrameOn && \(\s*<div className="mb-1">[\s\S]{0,400}NT WAREHOUSE/.test(page), 'the old NT WAREHOUSE block is still there, shown whenever the new menu is off');
 ok(/frameNav=\{newFrameOn\} frameSub=\{newFrameOn \? frameAcctSub : null\} onSubChange=\{setAcctSub\}/.test(page), 'Accounting hears the new menu only when it is on');
-ok(/\{!props\.frameNav && <div className="p-3 border-b border-slate-800">\s*\{TAB_GROUPS\.map/.test(acc), 'the Accounting button strip is hidden only when the new menu replaces it');
+ok(/const AccountingNavigation = sub === 'bills' \? 'details' : 'div';/.test(acc) && /\{!props\.frameNav && <AccountingNavigation\b[\s\S]*?\{TAB_GROUPS\.map[\s\S]*?<\/AccountingNavigation>\}/.test(acc), 'the Accounting navigation is hidden only when the new menu replaces it, with collapsible Bills navigation');
 ok(/frameSeen\.current = frameN; pickTab\(props\.frameSub\.k\);/.test(acc), 'a pick in the new menu is the same pickTab as a strip button');
 ok(!/readFrameChoice\(typeof window|writeFrameChoice\(typeof window/.test(page) && /const frameStorage = \(\) => \{ try \{ return typeof window !== 'undefined' \? window\.localStorage : null; \} catch \(e\) \{ return null; \} \};/.test(page), 'the browser storage is only ever reached through a guarded getter (blocked storage cannot crash the Hub)');
 ok(/setHubFrame\(mayUseNewFrame \? readFrameChoice\(frameStorage\(\), true\) : 'old'\)/.test(page), 'a person who may not use the switch never touches the storage and always gets the old menu');

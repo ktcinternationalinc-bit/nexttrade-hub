@@ -1,0 +1,285 @@
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const Module = require('node:module');
+require('sucrase/register');
+
+const now = Date.now();
+const day = days => new Date(now + days * 86_400_000).toISOString().slice(0, 10);
+const source = 'nextrade-staging';
+const origin = 'https://hub.example.test';
+const makeId = number => '10000000-0000-4000-8000-' + String(number).padStart(12, '0');
+const manager = makeId(1);
+const invoiceStaff = makeId(2);
+const orderStaff = makeId(3);
+const outsider = makeId(4);
+const inactive = makeId(5);
+const superAdmin = makeId(6);
+const monitorOnly = makeId(7);
+const grant = (user_id, names) => names.map(module_name => ({ user_id, module_name, has_access: true }));
+const viewOrders = ['accounting.clickbooks.access', 'orders.monitor'];
+const table = {
+  users: [
+    { id: manager, name: 'Manager', role: 'manager', active: true },
+    { id: invoiceStaff, name: 'Invoice staff', role: 'staff', active: true, reports_to: manager },
+    { id: orderStaff, name: 'Order staff', role: 'staff', active: true, reports_to: manager },
+    { id: outsider, name: 'Another team', role: 'staff', active: true },
+    { id: inactive, name: 'Inactive', role: 'staff', active: false, reports_to: manager },
+    { id: superAdmin, name: 'Super admin', role: 'super_admin', active: true },
+    { id: monitorOnly, name: 'Orders monitor', role: 'staff', active: true, reports_to: manager },
+  ],
+  module_permissions: [
+    ...grant(manager, [...viewOrders, 'orders.manage', 'invoices.edit', 'wires.view']),
+    ...grant(invoiceStaff, [...viewOrders, 'Invoice: Create']),
+    ...grant(orderStaff, [...viewOrders, 'orders.manage']),
+    ...grant(outsider, [...viewOrders, 'orders.manage']),
+    ...grant(monitorOnly, viewOrders),
+  ],
+  app_settings: [{ key: 'accounting_visibility_window', value: { window: 'custom', customFrom: day(-45) } }],
+  order_report_archive: [{ source, order_id: 107, release_number: '1002-9107', choice: 'non_issue', restored_at: null }],
+  order_invoice_reviews: [{ source, section: 'main', order_id: 112, release_key: '10029112', choice: 'corrected' }],
+  accounting_invoices: [
+    { id: 'draft', release_number: '1002-9101', approval_status: 'draft', record_status: 'active', total_amount: 1234567 },
+    { id: 'approval', release_number: '1002-9102', approval_status: 'internal_review', record_status: 'active' },
+    { id: 'void', release_number: '1002-9103', approval_status: 'approved', record_status: 'void' },
+    { id: 'issued', po_so_number: '1002-9108', approval_status: 'approved', record_status: 'active' },
+  ],
+  hub_audit_log: [],
+};
+const orders = [
+  [100, 'shipped', day(-2)], [101, 'shipped', day(-2)], [102, 'shipped', day(-2)], [103, 'shipped', day(-2)],
+  [104, 'preload'], [105, 'shipping_in_process', day(-2)], [106, 'shipping_in_process', day(-2)],
+  [107, 'shipped', day(-2)], [108, 'shipped', day(-2)], [109, 'shipped', day(-85)],
+  [110, 'shipped', day(-2)], [110, 'shipped', day(-3)], [111, 'closed', day(-2)], [112, 'shipped', day(-2)],
+].map(([id, status, shipped_date], index) => ({
+  id: index === 11 ? 119 : id, status, shipped_date, country: 'United States',
+  release_number: '1002-' + (9000 + id), created_at: shipped_date || day(-5), customer_name: 'Fixture customer',
+}));
+const requirements = [
+  { order_id: 100, order_status: 'post_loading_documentation', customer_email_all_paper_work: 'yes' },
+  { order_id: 104, order_status: 'shipping_in_process', load_date: day(-1) + ' 12:00:00' },
+  { order_id: 105, order_status: 'shipped', item_shipped_scanned_out: 'yes' },
+];
+
+const tokens = new Map(table.users.map((person, index) => ['fixture-' + (index + 1), { auth: makeId(index + 101), person }]));
+const lookup = (row, field) => field.split(/->>?/).reduce((value, key) => value?.[key], row);
+const same = (left, right) => left === right || (typeof left === 'boolean' && String(left) === right);
+let reads = 0;
+let beforeWarehouseReply;
+let badInvoicePage = false;
+let failWindow = false;
+let failedWarehouse = false;
+
+function query(name) {
+  let rows = (table[name] || []).slice();
+  let head = false;
+  let orderings = [];
+  const result = () => {
+    if (name === 'app_settings' && failWindow) return { data: null, error: { message: 'fixture read failure' } };
+    if (name === 'accounting_invoices' && badInvoicePage) return { data: null, error: { message: 'fixture read failure' } };
+    return { data: head ? null : rows, count: head ? rows.length : null, error: null };
+  };
+  const api = {
+    select(_columns, options) { head = !!options?.head; return api; },
+    eq(field, value) { rows = rows.filter(row => same(lookup(row, field), value)); return api; },
+    neq(field, value) { rows = rows.filter(row => !same(lookup(row, field), value)); return api; },
+    is(field, value) { return api.eq(field, value); },
+    in(field, values) { rows = rows.filter(row => values.includes(lookup(row, field))); return api; },
+    gte(field, value) { rows = rows.filter(row => lookup(row, field) >= value); return api; },
+    or() { return api; },
+    order(field, options = {}) { orderings.push({ field, ascending: options.ascending !== false }); return api; },
+    limit(size) { rows = rows.slice(0, size); return api; },
+    range(from, to) {
+      rows.sort((left, right) => {
+        for (const { field, ascending } of orderings) {
+          const compared = String(left[field]).localeCompare(String(right[field]));
+          if (compared) return ascending ? compared : -compared;
+        }
+        return 0;
+      });
+      rows = rows.slice(from, to + 1);
+      return api;
+    },
+    async maybeSingle() { return { ...result(), data: rows[0] || null }; },
+    then(resolve, reject) { return Promise.resolve(result()).then(resolve, reject); },
+    insert() { assert.fail('The Work Feed read made a database write to ' + name); },
+    update() { assert.fail('The Work Feed read made a database write to ' + name); },
+    delete() { assert.fail('The Work Feed read made a database write to ' + name); },
+    upsert() { assert.fail('The Work Feed read made a database write to ' + name); },
+  };
+  return api;
+}
+
+const db = {
+  auth: { getUser: async token => ({ data: { user: tokens.has(token) ? { id: tokens.get(token).auth } : null } }) },
+  from: query,
+  async rpc(name, body) {
+    assert.equal(name, 'bank_visibility_profile_for_identity');
+    const account = [...tokens.values()].find(entry => entry.auth === body.p_auth_user_id);
+    return { data: account?.person.active ? [{ profile_id: account.person.id }] : [] };
+  },
+};
+const reload = new Module(require.resolve('@supabase/supabase-js'));
+reload.loaded = true;
+reload.exports = { createClient: () => db };
+require.cache[reload.id] = reload;
+Object.assign(process.env, {
+  NEXT_PUBLIC_SUPABASE_URL: 'https://supabase.example.test', NEXT_PUBLIC_SUPABASE_ANON_KEY: 'fixture-anon',
+  SUPABASE_SERVICE_ROLE_KEY: 'fixture-server', NEXTRADE_FEED_URL: 'https://qa.nextrade-staging.com/api/hub-feed/shipping',
+  NEXTRADE_FEED_TOKEN: 'fixture-warehouse',
+});
+global.fetch = async address => {
+  assert.equal(new URL(address).hostname, 'qa.nextrade-staging.com');
+  reads++;
+  beforeWarehouseReply?.();
+  return failedWarehouse ? new Response(null, { status: 503 }) : Response.json({ ok: true, source, orders, requirements });
+};
+
+const { POST } = require('../src/app/api/accounting/order-monitor/route');
+const { GET: getTeam } = require('../src/app/api/work-feed/team/route');
+const { GET: getActivity } = require('../src/app/api/work-feed/activity/route');
+const { POST: saveAssignments } = require('../src/app/api/work-feed/assignments/route');
+const { audit } = require('../src/lib/audit-server');
+const { feedActivity, feedWork } = require('../src/lib/work-feed-activity');
+const { ORDER_FEED_KEYS } = require('../src/lib/work-feed-tasks');
+const { orderWorkFeed } = require('../src/lib/order-work-feed');
+
+function request(path, token, body) {
+  const headers = { Origin: origin, 'Content-Type': 'application/json' };
+  if (token) headers.Authorization = 'Bearer ' + token;
+  return new Request(origin + path, { method: body ? 'POST' : 'GET', headers, body: body ? JSON.stringify(body) : undefined });
+}
+const orderList = (token, body) => POST(request('/api/accounting/order-monitor', token, { action: 'work_feed', ...body }));
+const byRelease = (result, release, key) => result.tasks.find(item => item.target.release === release && item.key.startsWith(key + ':'));
+
+test('verified sign-in, role restrictions and inaccessible manager subjects are enforced before reading Warehouse', async () => {
+  const initial = reads;
+  assert.equal((await orderList()).status, 401);
+  assert.equal((await orderList('fixture-1', { user_id: outsider })).status, 403);
+  assert.equal((await orderList('fixture-1', { feed_for: outsider })).status, 404);
+  assert.equal((await orderList('fixture-1', { feed_for: inactive })).status, 404);
+  assert.equal((await orderList('fixture-7')).status, 403);
+  assert.equal((await orderList('fixture-1', { feed_for: monitorOnly })).status, 403);
+  assert.equal((await orderList('fixture-2', { feed_for: orderStaff })).status, 404);
+  assert.equal(reads, initial);
+});
+
+test('signed-in manager roster and source access use direct reports and both permissions', async () => {
+  const roster = await (await getTeam(request('/api/work-feed/team', 'fixture-1'))).json();
+  assert.deepEqual(roster.people.map(person => person.id).sort(), [invoiceStaff, orderStaff, monitorOnly].sort());
+  const invoiceAccess = await (await getTeam(request('/api/work-feed/team?user=' + invoiceStaff, 'fixture-1'))).json();
+  assert.deepEqual(invoiceAccess.access.orderKeys, ['order_no_invoice']);
+  const orderAccess = await (await getTeam(request('/api/work-feed/team?user=' + orderStaff, 'fixture-1'))).json();
+  assert.deepEqual(orderAccess.access.orderKeys, ORDER_FEED_KEYS.slice(1));
+  const save = await saveAssignments(request('/api/work-feed/assignments', 'fixture-1', { tasks: [] }));
+  assert.equal(save.status, 403);
+});
+
+test('invoice cards distinguish missing, drafts, approvals, voids, and the actual paperwork mark', async () => {
+  const response = await orderList('fixture-1', { feed_for: invoiceStaff });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('Cache-Control'), /private, no-store/);
+  const result = await response.json();
+  assert.equal(result.source, source);
+  assert(result.tasks.every(item => item.key.startsWith('order_no_invoice:')));
+  assert.match(byRelease(result, '1002-9100', 'order_no_invoice').issue, /marks the customer paperwork complete/);
+  assert.match(byRelease(result, '1002-9101', 'order_no_invoice').issue, /draft KTC invoice/);
+  assert.match(byRelease(result, '1002-9101', 'order_no_invoice').steps[1], /existing draft/);
+  assert.match(byRelease(result, '1002-9102', 'order_no_invoice').issue, /awaiting approval/);
+  assert.match(byRelease(result, '1002-9103', 'order_no_invoice').issue, /cancelled or void/);
+  assert(!byRelease(result, '1002-9108', 'order_no_invoice'), 'A current invoice linked by P.O./S.O. satisfies the task');
+  assert(!result.tasks.some(item => ['1002-9107', '1002-9109', '1002-9110', '1002-9111', '1002-9112'].includes(item.target.release)));
+  assert.doesNotMatch(JSON.stringify(result), /1234567|Fixture customer|"invoice_number"|"amount"/);
+});
+
+test('order management sees checklist and stage gaps, with unknown physical scan left open for review in Orders', async () => {
+  const result = await (await orderList('fixture-1', { feed_for: orderStaff })).json();
+  assert.deepEqual(result.taskKeys, ORDER_FEED_KEYS.slice(1));
+  assert(!result.tasks.some(item => item.key.startsWith('order_no_invoice:')));
+  const paperwork = byRelease(result, '1002-9100', 'order_paperwork');
+  assert(paperwork);
+  assert.doesNotMatch(paperwork.steps.join(' '), /KTC Invoice Created/);
+  const preload = byRelease(result, '1002-9104', 'order_preload');
+  assert.match(preload.steps.join(' '), /Booking Number/);
+  assert.match(byRelease(result, '1002-9104', 'order_load_stage').issue, /missed the Shipping In Process deadline/);
+  assert(byRelease(result, '1002-9105', 'order_scan_stage'));
+  assert(!byRelease(result, '1002-9106', 'order_scan_stage'));
+});
+
+test('completion requires verified evidence for the same release and Warehouse copy', async () => {
+  const correct = 'order_no_invoice:' + source + ':108:1002-9108';
+  const unknown = 'order_no_invoice:' + source + ':107:1002-9107';
+  const wrongSource = correct.replace(source, 'nextrade-live');
+  const wrongRelease = correct.replace(/9108$/, '9100');
+  const result = await (await orderList('fixture-2', { checks: [correct, unknown, wrongSource, wrongRelease] })).json();
+  assert.deepEqual(result.resolved, [correct]);
+  assert.equal((await orderList('fixture-2', { checks: [] })).status, 200);
+});
+
+test('current invoice with a blocking match warning remains open until the warning clears', () => {
+  const key = 'order_no_invoice:' + source + ':200:1002-9200';
+  const evaluation = { order: { id: 200, release_number: '1002-9200', status: 'shipped', shipped_date: day(-1) },
+    items: [], invoice: { state: 'current', all: [{ id: 'issued' }], blocking_flags: [] } };
+  const options = { source, taskKeys: ['order_no_invoice'], checks: [key], archived: () => false, invoiceReviewed: () => false };
+  for (const flag of ['customer_mismatch', 'wave_sync_pending']) {
+    evaluation.invoice.blocking_flags = [flag];
+    const result = orderWorkFeed([evaluation], options);
+    assert.equal(result.tasks.length, 1);
+    assert.match(result.tasks[0].issue, /invoice match that needs review/);
+    assert.deepEqual(result.resolved, []);
+  }
+  evaluation.invoice.blocking_flags = [];
+  assert.deepEqual(orderWorkFeed([evaluation], options), { tasks: [], resolved: [key] });
+});
+
+test('explicit not-applicable checklist completion resolves, but untracked evidence does not', () => {
+  const key = 'order_preload:' + source + ':201:1002-9201';
+  const evaluation = { order: { id: 201, release_number: '1002-9201', status: 'preload', created_at: day(-1) },
+    items: [{ key: 'booking_number', stage: 'preload', label: 'Booking number', applies: true, status: 'na' }],
+    invoice: { state: 'awaiting' } };
+  const options = { source, taskKeys: ['order_preload'], checks: [key], archived: () => false, invoiceReviewed: () => false };
+  assert.deepEqual(orderWorkFeed([evaluation], options), { tasks: [], resolved: [key] });
+  evaluation.items[0].status = 'untracked';
+  assert.deepEqual(orderWorkFeed([evaluation], options), { tasks: [], resolved: [] });
+});
+
+test('warehouse outage, invoice page failure, unreadable history and in-flight scope withdrawal fail closed', async () => {
+  try {
+    failedWarehouse = true;
+    assert.equal((await orderList('fixture-2')).status, 503);
+    failedWarehouse = false;
+    badInvoicePage = true;
+    assert.equal((await orderList('fixture-2')).status, 503);
+    badInvoicePage = false;
+    failWindow = true;
+    assert.equal((await orderList('fixture-2')).status, 503);
+    failWindow = false;
+    const subject = table.users.find(person => person.id === invoiceStaff);
+    beforeWarehouseReply = () => { subject.reports_to = outsider; };
+    assert.equal((await orderList('fixture-1', { feed_for: invoiceStaff })).status, 404);
+    subject.reports_to = manager;
+  } finally {
+    failedWarehouse = badInvoicePage = failWindow = false;
+    beforeWarehouseReply = null;
+  }
+});
+
+test('manager activity uses the actual recorded actor, skips restricted rows, and gives no credit for Warehouse or Egypt readbacks', async () => {
+  const auditDb = { from: () => ({ insert: async row => {
+    table.hub_audit_log.push({ id: table.hub_audit_log.length + 1, at: day(-1), ...row });
+  } }) };
+  const wire = { task: 'wire_sign', record: 'wire-1' };
+  const evidence = feedActivity(wire, 'wire_sign', 'wire-1', 'Wire checked', 'Signed', true);
+  const restricted = { ...evidence, title: 'Restricted record', restricted: true };
+  await audit(auditDb, invoiceStaff, 'wire_signed', 'wire_package', 'wire-1', {}, evidence);
+  await audit(auditDb, invoiceStaff, 'wire_signed', 'wire_package', 'wire-3', {}, restricted);
+  await audit(auditDb, outsider, 'wire_signed', 'wire_package', 'wire-1', {}, evidence);
+  await audit(auditDb, null, 'wire_automatic', 'wire_package', 'wire-1', {}, evidence);
+  assert.equal(feedWork({ key: 'invoice_bank:synthetic', target: { id: 'synthetic' } }), undefined);
+  assert.equal(feedWork({ key: 'order_scan_stage:' + source + ':105:1002-9105', target: { id: 105 } }), undefined);
+  assert.equal(table.hub_audit_log.at(-1).details.work_feed, undefined);
+  assert.equal((await getActivity(request('/api/work-feed/activity?user=' + outsider, 'fixture-1'))).status, 404);
+  const reply = await getActivity(request('/api/work-feed/activity?user=' + invoiceStaff, 'fixture-1'));
+  assert.equal(reply.status, 200);
+  const result = await reply.json();
+  assert.deepEqual([result.completed, result.updated, result.rows.length], [1, 0, 1]);
+});

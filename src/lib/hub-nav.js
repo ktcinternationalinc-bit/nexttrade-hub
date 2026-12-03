@@ -37,7 +37,7 @@ export function currentDestKey(tab, acctSub) { return tab === 'accounting' ? 'ac
 // The old menu or the new one, remembered on this computer only. 'new' only when the person may use the switch.
 // v55.83-ABP — the new look is rolled out area by area. A screen gets it only when (1) the new menu is ON for this person and
 // (2) its home in the new menu is in one of these groups. Add a group id here to roll the look out to that area.
-export var HUB_LOOK_AREAS = ['team', 'setup'];
+export var HUB_LOOK_AREAS = ['team', 'setup', 'egypt'];
 export function frameLookFor(menu, key, on) {
   if (!on) { return null; }
   // An Accounting screen keeps the old look until the Accounting pass: those screens carry their own white-paper panels and are

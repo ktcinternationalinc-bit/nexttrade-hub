@@ -22,6 +22,9 @@ import { relKey, isTransportLine } from '../../../../lib/profitability';
 import { privateScope, dropPrivate, isPrivateRow } from '../../../../lib/private-accounts-server'; // v55.83-TP — private bank accounts
 import { warehouseFeedConfig, feedIdentityProblem } from '../../../../lib/warehouse-feed-config'; // v55.83-UU — approved warehouse addresses only
 import { readFeedBody } from '../../../../lib/warehouse-feed-read'; // v55.83-YA
+import { fetchAllPagesStrict } from '../../../../lib/paged-fetch';
+import { orderWorkFeed } from '../../../../lib/order-work-feed';
+import { orderWorkFeedScope } from '../../../../lib/team-work-feed-server';
 
 export const maxDuration = 300; // v55.83-YR (Max, Nov 24): the warehouse sends its list slowly — wait up to 150 s for the WHOLE list instead of 40
 var FEED_WAIT_SECONDS = 150; var FEED_WAIT_MS = FEED_WAIT_SECONDS * 1000;
@@ -86,7 +89,10 @@ async function loadAll(db, opts) {
   var obsRel = {}; (feed.obsolete_orders || []).forEach(function (o) { var k = relKey(o.release_number); if (k) { obsRel[k] = true; } });
   var mainRelCount = {}; (feed.orders || []).forEach(function (o) { var k = relKey(o.release_number); if (k && o.status !== 'cancelled') { mainRelCount[k] = (mainRelCount[k] || 0) + 1; } });
   // Hub side
-  var invs = await fetchAll(function () { return db.from('accounting_invoices').select('id, invoice_number, release_number, po_so_number, accounting_customer_id, total_amount, wave_imported_paid, record_status, approval_status, wave_sync_status, invoice_date'); });
+  function invoiceQuery() { return db.from('accounting_invoices').select('id, invoice_number, release_number, po_so_number, accounting_customer_id, total_amount, wave_imported_paid, record_status, approval_status, wave_sync_status, invoice_date'); }
+  var invs = opts?.workFeed
+    ? await fetchAllPagesStrict((from, to) => invoiceQuery().order('id').range(from, to))
+    : await fetchAll(invoiceQuery);
   var custIds = {}; invs.forEach(function (i) { if (i.accounting_customer_id) { custIds[i.accounting_customer_id] = true; } });
   var custs = Object.keys(custIds).length ? await inChunks(db, 'accounting_customers', 'id, company_name, contact_name', 'id', Object.keys(custIds)) : [];
   var custName = {}; custs.forEach(function (c) { custName[c.id] = c.company_name || c.contact_name || null; });
@@ -96,9 +102,9 @@ async function loadAll(db, opts) {
   var paysBy = {}; pays.forEach(function (p) { if (p.voided !== true) { (paysBy[p.accounting_invoice_id] = paysBy[p.accounting_invoice_id] || []).push(p); } });
   var termsBy = {}; try { (await fetchAll(function () { return db.from('pl_invoice_terms').select('invoice_id, shipping_terms'); })).forEach(function (t) { termsBy[t.invoice_id] = t.shipping_terms || null; }); } catch (eT) { termsBy = {}; }
   // v55.83-TO (Codex QA 16 Nov, P1) — an EXW invoice that still carries a shipping line means we DID handle shipping: not a waiver
-  var exwIds = Object.keys(termsBy).filter(function (k) { return termsBy[k] === 'EXW'; }); var shipLineInv = {};
+  var exwIds = opts?.workFeed ? [] : Object.keys(termsBy).filter(function (k) { return termsBy[k] === 'EXW'; }); var shipLineInv = {};
   if (exwIds.length) { (await inChunks(db, 'accounting_invoice_items', 'invoice_id, description, wave_product_name, quantity, unit_price', 'invoice_id', exwIds)).forEach(function (it) { var amtI = (Number(it.quantity) || 0) * (Number(it.unit_price) || 0); if (amtI > 0 && isTransportLine(it.wave_product_name || it.description)) { shipLineInv[it.invoice_id] = true; } }); }
-  var bills = await fetchAll(function () { return db.from('vendor_bills').select('id, bill_number, vendor_name, release_number, bill_type, shipment_direction, record_status, total_amount').in('bill_type', ['shipping', 'trucking']); });
+  var bills = opts?.workFeed ? [] : await fetchAll(function () { return db.from('vendor_bills').select('id, bill_number, vendor_name, release_number, bill_type, shipment_direction, record_status, total_amount').in('bill_type', ['shipping', 'trucking']); });
   var bpays = bills.length ? await inChunks(db, 'vendor_bill_payments', 'bill_id, amount, voided', 'bill_id', bills.map(function (b) { return b.id; })) : [];
   var bPaid = {}; bpays.forEach(function (p) { if (p.voided !== true) { bPaid[p.bill_id] = r2((bPaid[p.bill_id] || 0) + (Number(p.amount) || 0)); } });
   var billsByRel = {}; bills.forEach(function (b) { if (b.record_status !== 'active' || (b.shipment_direction && b.shipment_direction !== 'outbound')) { return; } releasesOf(b.release_number).forEach(function (k) { (billsByRel[k] = billsByRel[k] || []).push({ id: b.id, number: b.bill_number, vendor: b.vendor_name, bill_type: b.bill_type, record_status: b.record_status, total: r2(b.total_amount), paid: bPaid[b.id] || 0 }); }); });
@@ -357,6 +363,37 @@ export async function POST(req) {
     var who = await verifiedCaller(req, body, createClient);
     if (who.error) { return bad(who.error, who.status); }
     var userId = who.userId;
+    if (action === 'work_feed') {
+      try {
+        const scope = await orderWorkFeedScope(db, userId, body.feed_for);
+        if (scope.error) return bad(scope.error, scope.status);
+        const all = await loadAll(db, { workFeed: true });
+        if (all.error || !all.tablesReady || !Array.isArray(all.feed.orders) ||
+            !Array.isArray(all.feed.requirements ?? all.feed.stages)) {
+          return bad('Warehouse orders and their checklist could not be verified.', 503);
+        }
+        const [archive, reviews] = await Promise.all([loadArchive(db, all.cfg.source), loadInvoiceReviews(db, all.cfg.source)]);
+        if (!archive.ready) return bad('The Orders archive could not be verified.', 503);
+        const current = await orderWorkFeedScope(db, userId, body.feed_for);
+        if (current.error) return bad(current.error, current.status);
+        const taskKeys = scope.taskKeys.filter(key => current.taskKeys.includes(key));
+        if (!taskKeys.length) return bad('This Orders work feed is unavailable.', 403);
+        const tasks = orderWorkFeed(all.orders, {
+          source: all.cfg.source,
+          taskKeys,
+          floor: [scope.floor, current.floor].filter(Boolean).sort().pop(),
+          checks: body.checks,
+          archived: order => !!matchingArchive(archive.map, order.id, order.release_number),
+          invoiceReviewed: ({ order, invoice_release_linked: linked }) => {
+            const review = reviewFor(reviews, archive.map, 'main', order.id, order.release_number, linked);
+            return review.origin === 'review' && ['non_issue', 'corrected'].includes(review.choice);
+          },
+        });
+        return NextResponse.json({ ok: true, source: all.cfg.source, taskKeys, ...tasks }, { headers: { 'Cache-Control': 'private, no-store' } });
+      } catch {
+        return bad('Orders could not be verified. Refresh to try again.', 503);
+      }
+    }
     // v55.83-ZD — payroll bills: SUPER ADMIN ONLY. Who is calling + the payroll list, read once (fails closed); for anyone else a request
     // naming a payroll bill / wire package is "not found", and every read below leaves payroll out (so every total excludes it).
     var payZD = await payrollBillScope(db, userId); if (payZD.error) { return Response.json({ ok: false, error: payZD.error }, { status: payZD.status }); }

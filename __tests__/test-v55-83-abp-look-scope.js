@@ -58,6 +58,9 @@ ok(/\.peer:checked ~ \[class\*="peer-checked:bg-"\] \{ background: var\(--hl-gol
 ok(/button:disabled \{ filter: grayscale\(1\) !important; opacity: 0\.45 !important;/.test(bare), 'a button that is switched off looks switched off');
 ok(/@media print \{\n  \[data-hub-look="black"\] :is\(\.bg-white, \.bg-slate-50\):not\(\.nt-paper\):not\(\.hl-none\) \{ background: #ffffff/.test(css), 'the print rule out-ranks the panel rule');
 
+ok(/:is\(button, a\)\[class\*="bg-gradient-to-"\]\.text-white \{[^}]*var\(--hl-gold\)/.test(bare) && /\[class\*="bg-gradient-to-"\]\.text-white:not\(button\):not\(a\) \{[^}]*var\(--hl-panel-2\)[^}]*color: #ffffff/.test(bare), 'a coloured header band stays a dark band with white text (its pale sub-lines stay readable); only a button becomes the gold block');
+ok(/\.hover\\:bg-amber-300,/.test(bare) && /\.hover\\:bg-sky-200,/.test(bare), 'no light hover colour is left to put bright text on a pale block');
+
 // ── 2. the mark is set in one place, from one function ──
 ok(/^import '\.\/globals\.css';\nimport '\.\/hub-look\.css';/.test(layout), 'the look sheet loads right after the old skin');
 ok(globals.indexOf('data-hub-look') < 0 && globals.indexOf('hub-look') < 0, 'the old skin (globals.css) does not know about the new look');
@@ -76,7 +79,7 @@ ok(/\{newFrameOn && <link rel="stylesheet" href="https:\/\/fonts\.googleapis\.co
 // ── 3. frameLookFor, run for real ──
 var H = (function () { var names = []; var src = p('src/lib/hub-nav.js').replace(/export function ([a-zA-Z0-9_]+)/g, function (m0, n) { names.push(n); return 'function ' + n; }).replace(/export var ([a-zA-Z0-9_]+)/g, function (m0, n) { names.push(n); return 'var ' + n; });
   var mod = { exports: {} }; new Function('module', src + '\n;module.exports = {' + names.map(function (n) { return n + ': ' + n; }).join(',') + '};')(mod); return mod.exports; })(); // eslint-disable-line no-new-func
-ok(JSON.stringify(H.HUB_LOOK_AREAS) === JSON.stringify(['team', 'setup']), 'the look is rolled out to Team and Set-up only (widening it is a build of its own)');
+ok(JSON.stringify(H.HUB_LOOK_AREAS) === JSON.stringify(['team', 'setup', 'egypt']), 'the look is rolled out to Team, Set-up and Egypt only (widening it is a build of its own)');
 var groupIds = reg.groups.map(function (g) { return g.id; });
 ok(H.HUB_LOOK_AREAS.every(function (a) { return groupIds.indexOf(a) >= 0; }), 'every rolled-out area is a real group of the new menu');
 var menu = H.buildFrameMenu(reg, function () { return true; });
@@ -88,9 +91,9 @@ menu.forEach(function (g) { g.screens.forEach(function (sc) { sc.tabs.forEach(fu
   ok(H.frameLookFor(menu, key, false) === null, g.id + ' / ' + key + ': the old look with the switch OFF');
   if (want) { seen.black++; } else if (inArea) { seen.held++; } else { seen.plain++; }
 }); }); });
-ok(seen.black >= 13 && seen.plain >= 40 && seen.held === 4, 'the sweep covered rolled-out screens (' + seen.black + '), screens not rolled out (' + seen.plain + ') and the 4 Accounting set-up screens held back (' + seen.held + ')');
-['tickets', 'comms', 'dailylog', 'crm', 'sourcing', 'settings', 'admin', 'import', 'releases', 'systemtickets', 'ai'].forEach(function (k) { ok(H.frameLookFor(menu, k, true) === 'black', k + ' has the new look'); });
-['dashboard', 'accounting:bills', 'accounting:invoices', 'accounting:company', 'accounting:audit', 'treasury', 'sales', 'ntwarehouse', 'openaccounts', 'calendar'].forEach(function (k) { ok(H.frameLookFor(menu, k, true) === null, k + ' keeps the old look for now'); });
+ok(seen.black >= 23 && seen.plain >= 30 && seen.held === 4, 'the sweep covered rolled-out screens (' + seen.black + '), screens not rolled out (' + seen.plain + ') and the 4 Accounting set-up screens held back (' + seen.held + ')');
+['tickets', 'comms', 'dailylog', 'crm', 'sourcing', 'settings', 'admin', 'import', 'releases', 'systemtickets', 'ai', 'sales', 'quotes', 'customers', 'treasury', 'egyptbank', 'checks', 'debts', 'reports', 'warehouse', 'inventory'].forEach(function (k) { ok(H.frameLookFor(menu, k, true) === 'black', k + ' has the new look'); });
+['dashboard', 'accounting:bills', 'accounting:invoices', 'accounting:company', 'accounting:audit', 'accounting:customers', 'ntwarehouse', 'openaccounts', 'calendar', 'customs', 'shipping'].forEach(function (k) { ok(H.frameLookFor(menu, k, true) === null, k + ' keeps the old look for now'); });
 ok(H.frameLookFor(menu, 'no-such-screen', true) === null && H.frameLookFor([], 'tickets', true) === null && H.frameLookFor(null, 'tickets', true) === null, 'an unknown screen, or a person whose menu has no such screen, gets the old look');
 // a person who cannot see Tickets has no Tickets line, so no look can attach to it
 var noTeam = H.buildFrameMenu(reg, function (tb) { return tb.t !== 'tickets'; });
@@ -103,7 +106,8 @@ ok(/\[data-hub-look="black"\] \.nt-paper :is\(\.text-slate-500, \.text-slate-400
 ok(/@media print \{\n  \[data-hub-look="black"\]/.test(css), 'printing still prints black on white');
 
 // ── release marks ──
-ok(/v55\.83-ABP<\/span>/.test(page) && /version: 'v55\.83-ABP'/.test(p('src/components/WhatsNewWidget.jsx')), 'badge and What\'s New say ABP');
+ok(/version: 'v55\.83-ABP'/.test(p('src/components/WhatsNewWidget.jsx')), 'What\'s New still lists ABP, the build that brought the look (the badge moves on with later builds)');
+ok(/:is\(\.text-amber-700, \.text-amber-800, \.text-amber-900, \.text-yellow-800, \.text-yellow-900, \.text-orange-700\) \{ color: #ffd58a !important; \}/.test(bare) && /\.nt-paper :is\(\.text-amber-500,[^{]*\) \{ color: #92400e !important; \}/.test(bare), 'dark amber words are readable on black, and stay dark on white paper');
 
 console.log('\nv55.83-ABP look scope: ' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);

@@ -127,7 +127,7 @@ check('38: the Waiting-for-me path still opens the bill and goes back to the Wai
 var pickBody = (/function pickTab\(k\)\s*\{([^}]+)\}/.exec(AT) || [])[1] || '';
 check('39: picking a tab forgets the bill / wire and cost target (a later visit opens nothing by itself)',
   ['setBack(null)', 'setBillTarget(null)', 'setWireOpen(null)', 'setCostGroupTarget(null)', 'setSub(k)'].every(function (step) { return pickBody.includes(step); }));
-check('40: Accounting opens Wires ON the wire only when it came from the feed', AT.indexOf('openWire={!back && props.onReturn ? wireOpen : null}') > 0);
+check('40: Accounting opens a targeted wire from the feed or Warehouse Check only, with no nested Back context', AT.includes('openWire={!back && (props.onReturn || wireOpen?.fromWarehouseCheck) ? wireOpen : null}'));
 var BT = R('src/components/BillsTab.jsx');
 check('41: Bills says where it was opened from and where Back goes (defaults unchanged for Waiting for me)', BT.indexOf("{'← Back to ' + (props.backFromBillLabel || 'the Waiting list')}") > 0 && (BT.match(/\(props\.openedFromLabel \|\| '🔔 Waiting for me'\)/g) || []).length === 2);
 var WT = R('src/components/WiresTab.jsx'); var WP = R('src/components/WirePackagesPanel.jsx');

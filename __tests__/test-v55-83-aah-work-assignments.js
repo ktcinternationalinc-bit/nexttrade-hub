@@ -6,6 +6,7 @@ var path = require('path'); var fs = require('fs'); var Module = require('module
 var root = path.join(__dirname, '..');
 require(path.join(root, 'node_modules/sucrase/register'));
 function stub(file, exp) { var id = require.resolve(file); var m0 = new Module(id); m0.filename = id; m0.loaded = true; m0.exports = exp; require.cache[id] = m0; }
+stub(path.join(root, 'src/components/InboundCostMappingsPanel.jsx'), { __esModule: true, default: () => null });
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 600))); }
 console.log('AAH — Work assignments: admin / super admin pick an owner + backup per feed task; the feed labels, never grants');
@@ -59,10 +60,12 @@ DB.perms = { 'u-sam': { 'accounting.clickbooks.access': true, 'wires.signoff': t
 (async function () {
   // ── the task list ──
   var keys = T.FEED_TASKS.map(function (t) { return t.key; });
-  check('01: one row per feed task, including the cost topics, shipping quotes and planned tasks', ['bill_flags', 'bill_validate', 'bill_ready', 'wire_fix', 'transfer_unused', 'wire_sign', 'wire_send', 'wire_bank', 'wire_proof', 'invoice_bank', 'supplier_costs_missing', 'shipment_costs_missing', 'shipping_quotes_missing', 'order_no_invoice', 'order_paperwork', 'order_preload', 'collections', 'bank_lines', 'warehouse_check'].every(function (k) { return keys.indexOf(k) >= 0; }) && keys.length === 19);
+  var liveKeys = ['inbound_bill_missing', 'inbound_bill_backfill', 'bill_flags', 'bill_validate', 'bill_ready', 'wire_fix', 'transfer_unused', 'wire_sign', 'wire_send', 'wire_bank', 'wire_proof', 'invoice_bank', 'supplier_costs_missing', 'shipment_costs_missing', 'shipping_quotes_missing', 'order_no_invoice', 'order_paperwork', 'order_preload', 'order_load_stage', 'order_scan_stage'];
+  var expectedKeys = liveKeys.concat(['collections', 'bank_lines', 'warehouse_check']);
+  check('01: one row per feed task, including inbound, Orders and planned tasks', JSON.stringify(keys.slice().sort()) === JSON.stringify(expectedKeys.sort()));
   var WFL = require(path.join(root, 'src/lib/waiting-list.js'));
   var feedKeys = WFL.waitingFor({ bills: [], wires: [], perms: { bills: true, prepare: true, signoff: true, send: true } }).sections.map(function (s) { return s.key; });
-  check('02: the live tasks are exactly the feed group keys (so an assignment lands on the right group)', T.FEED_TASKS.filter(function (t) { return t.live; }).every(function (t) { return t.key === 'invoice_bank' || ['bill_flags', 'bill_validate', 'bill_ready', 'wire_fix', 'transfer_unused', 'wire_sign', 'wire_send', 'wire_bank', 'wire_proof', 'supplier_costs_missing', 'shipment_costs_missing', 'shipping_quotes_missing'].indexOf(t.key) >= 0; }) && feedKeys.length === 0);
+  check('02: the live tasks are exactly the feed group keys (so an assignment lands on the right group)', JSON.stringify(T.FEED_TASKS.filter(t => t.live).map(t => t.key).sort()) === JSON.stringify(liveKeys.sort()) && feedKeys.length === 0);
   check('03: only admin and super admin may assign', T.canAssign('super_admin') && T.canAssign('admin') && !T.canAssign('staff') && !T.canAssign('owner') && !T.canAssign(null));
   check('04: cleanAssignments drops unknown tasks, empty rows and a backup equal to the owner', JSON.stringify(T.cleanAssignments({ tasks: { nope: { primary: 'a' }, wire_sign: { primary: 'a', backup: 'a' }, wire_send: {} } })) === JSON.stringify({ wire_sign: { primary: 'a', backup: null } }));
 
@@ -107,9 +110,9 @@ DB.perms = { 'u-sam': { 'accounting.clickbooks.access': true, 'wires.signoff': t
   var groups = [{ key: 'bill_validate' }, { key: 'wire_fix' }, { key: 'wire_sign' }];
   check('22: your own groups come first (owner, then backup), the rest keep their order', WF.sortMineFirst(groups, { wire_sign: 'primary' }).map(function (g) { return g.key; }).join() === 'wire_sign,bill_validate,wire_fix' && WF.sortMineFirst(groups, {}).map(function (g) { return g.key; }).join() === 'bill_validate,wire_fix,wire_sign');
   var accBea = WF.feedAccess(false, { 'accounting.clickbooks.access': true, 'bills.manage': true }, 'staff');
-  check('23: NEVER GRANTS: assigned wires to sign without Wires: Sign Off → the feed still cannot show them (feedShowsTask false); later tasks show nothing yet', WF.feedShowsTask(accBea, 'wire_sign') === false && WF.feedShowsTask(accBea, 'bill_validate') === true && WF.feedShowsTask(accBea, 'order_preload') === false);
+  check('23: assignments do not grant Wires: Sign Off or Orders: Manage', WF.feedShowsTask(accBea, 'wire_sign') === false && WF.feedShowsTask(accBea, 'bill_validate') === true && WF.feedShowsTask(accBea, 'order_preload') === false);
   var U = fs.readFileSync(path.join(root, 'src/components/WorkFeed.jsx'), 'utf8');
-  check('24: the feed’s requests are unchanged — assignments do not change which lists it asks for or what they return', (U.match(/action: 'list'/g) || []).length === 2 && U.indexOf("hubFetch('/api/work-feed/assignments', { method: 'GET' })") > 0 && !/assign[^\n]*(perms|canBills|canWires|canInvoices)\s*=/.test(U));
+  check('24: assignments are loaded separately from the permission-gated lists', U.includes("hubFetch('/api/work-feed/assignments', { method: 'GET' })") && U.includes('loadOrders(acc.orderKeys, mySeq)') && !/assign[^\n]*(perms|canBills|canWires|canInvoices|orderKeys)\s*=/.test(U));
   check('25: a person assigned a task they cannot see gets a plain note (not the items)', U.indexOf("data-testid=\"feed-assigned-not-visible\"") > 0 && U.indexOf('Being assigned does not open them.') > 0);
   check('26: the ⚙ Work assignments button shows only for admin / super admin (the server checks again)', U.indexOf("var editor = canAssign(userProfile && userProfile.role);") > 0 && U.indexOf("{editor && <button onClick={function () { setAsgOpen(!asgOpen); }}") > 0);
 

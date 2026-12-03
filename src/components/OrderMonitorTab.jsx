@@ -76,6 +76,8 @@ export default function OrderMonitorTab(props) {
   var [reconRefresh, setReconRefresh] = useState(0);
   var s11 = useState(null); var archF = s11[0]; var setArchF = s11[1]; // v55.83-UC — { id, choice, note }: the row being marked Non issue / Corrected
   var s12 = useState(null); var backF = s12[0]; var setBackF = s12[1]; // v55.83-UC — { id, note }: the archived row being put back
+  const orderRead = useRef(0);
+  const orderFocus = props.deepLink?.order;
 
   function call(payload) {
     return supabase.auth.getSession().then(function (sres) {
@@ -88,11 +90,37 @@ export default function OrderMonitorTab(props) {
   }
   // UC (Codex QA 12:05) — load() returns the fresh report (or null when it could not be read), so callers can wait for it
   function load() { setBusy(true); setErr(''); return call({ action: 'report' }).then(function (j) { if (j && j.ok) { setData(j); return j; } setErr((j && j.error) || 'Could not load the orders.'); return null; }).finally(function () { setBusy(false); }); }
-  function openOrder(id) { setOpenId(id); setRep(null); setForm({}); call({ action: 'order', order_id: id }).then(function (j) { if (j && j.ok) { setRep(j); } else { setErr((j && j.error) || 'Could not load the order.'); setOpenId(null); } }); }
+  function openOrder(id, expected) {
+    const request = ++orderRead.current;
+    setOpenId(id);
+    setRep(null);
+    setForm({});
+    call({ action: 'order', order_id: id }).then(result => {
+      if (request !== orderRead.current) return;
+      const changed = expected && (result?.source !== expected.source || Number(result?.report?.id) !== id ||
+        String(result?.report?.release_number || '').trim() !== expected.release);
+      if (result?.ok && !changed) {
+        setRep(result);
+      } else {
+        setErr(result?.error || (changed ? 'The Warehouse order or source changed. Return to the Work Feed and refresh.' : 'Could not load the order.'));
+        setOpenId(null);
+      }
+    });
+  }
   useEffect(function () {
     load();
-    try { var m = String(window.location.search || '').match(/[?&]order=(\d+)/); if (m) { openOrder(Number(m[1])); } } catch (e) { /* no deep link */ }
+    if (orderFocus?.id) {
+      openOrder(Number(orderFocus.id), orderFocus);
+    } else {
+      try { var m = String(window.location.search || '').match(/[?&]order=(\d+)/); if (m) { openOrder(Number(m[1])); } } catch (e) { /* no deep link */ }
+    }
+    return () => { orderRead.current++; };
   }, []); // eslint-disable-line
+  useEffect(() => {
+    if (orderFocus?.id && data && rep && Number(rep.report?.id) === Number(orderFocus.id)) {
+      document.getElementById('nt-order-report')?.scrollIntoView({ block: 'start' });
+    }
+  }, [orderFocus, data, rep]);
   // v55.83-TM (Max, Nov 17: "links should lead to something to fix it") — open an invoice in the editor / start a new one
   function openInvoice(id) { try { window.__ntOpenInvoiceEdit = id; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id })); } catch (e) {} if (props.onGo) { props.onGo('invoices'); } }
   function newInvoice() { if (props.onGo) { props.onGo('invoices'); } else { toast.error('Open Accounting → Invoices → + New invoice.'); } }
@@ -276,7 +304,7 @@ export default function OrderMonitorTab(props) {
       </div>}
       </div>}
     </div>
-    <div id="nt-order-report">{openId && <OrderReport rep={rep} openInvoice={openInvoice} canManage={data.can_manage} busy={busy} act={act} call={call} form={form} setForm={setForm} saveReview={saveInvoiceReview} onClose={function () { setOpenId(null); setRep(null); }} />}</div>
+    <div id="nt-order-report">{openId && <OrderReport rep={rep} openInvoice={openInvoice} canManage={data.can_manage} busy={busy} act={act} call={call} form={form} setForm={setForm} saveReview={saveInvoiceReview} onClose={function () { orderRead.current++; setOpenId(null); setRep(null); }} />}</div>
   </div>;
 }
 

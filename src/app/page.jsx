@@ -489,6 +489,7 @@ function HubApp() {
     if (target.kind === 'bill') { setAcctDeepLink({ sub: 'bills', bill: { id: target.id, bill_number: target.bill_number || '', title: target.title || '', section: target.section || '' } }); }
     else if (target.kind === 'wire') { setAcctDeepLink({ sub: 'wires', wire: { id: target.id } }); }
     else if (target.kind === 'profitability') { setAcctDeepLink({ sub: 'profitability', profitabilityTask: { month: target.month, task: target.task } }); }
+    else if (target.kind === 'order') { setAcctDeepLink({ sub: 'orders', order: { id: target.id, source: target.source, release: target.release } }); }
     else { setAcctDeepLink({ sub: target.sub || 'waiting' }); }
     setTab('accounting');
   };
@@ -5686,7 +5687,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-ACB</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-ACC</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"

@@ -7,6 +7,15 @@ const repo = path.resolve(__dirname, '..'), req = createRequire(path.join(repo, 
 const babel = req('next/dist/compiled/babel/core');
 const output = process.env.WORK_FEED_UI_QA_OUTPUT || fs.mkdtempSync(path.join(os.tmpdir(), 'work-feed-inbound-ui-'));
 const source = 'nextrade-live', user = 'fixture-user';
+const orderKey = 'order_no_invoice:' + source + ':921:1002-9991';
+const orderType = 'order_no_invoice';
+const ordersPermissions = { 'accounting.clickbooks.access': true, 'orders.monitor': true, 'invoices.create': true };
+const orderTarget = { kind: 'order', id: 921, source, release: '1002-9991' };
+function ordersFixture() {
+  return { ok: true, source, taskKeys: [orderType], resolved: [],
+    tasks: [{ key: orderKey, title: 'Release 1002-9991', issue: 'Release 1002-9991 shipped with a draft invoice.',
+      steps: ['Open the existing draft.'], target: orderTarget }] };
+}
 const billId = '10000000-0000-4000-8000-000000000001', lineId = '20000000-0000-4000-8000-000000000001';
 const secondBill = '10000000-0000-4000-8000-000000000002';
 const clone = x => JSON.parse(JSON.stringify(x));
@@ -87,11 +96,13 @@ function bundle() {
     window.billLinks=[];window.changeEvents=0;window.addEventListener('nt-ktc-expenses-changed',()=>window.changeEvents++);
     function App(){const [perms,setPerms]=React.useState(${JSON.stringify(permissions)});
       const [invoiceStatus,setStatus]=React.useState({ok:true,n:1});const [visible,setVisible]=React.useState(true);
+      const [order,setOrder]=React.useState(null);const [backN,setBackN]=React.useState(0);
       window.setFixturePerms=setPerms;window.setFixtureInvoicesStatus=setStatus;window.setFixtureVisible=setVisible;
+      if(order)return React.createElement('button',{onClick:()=>{setOrder(null);setBackN(value=>value+1);}},'Back from order '+order.id);
       return visible?React.createElement(load('src/components/WorkFeed.jsx').default,{
         userProfile:{id:'${user}',role:'staff'},modulePerms:perms,isSuperAdmin:false,
         invoices:[{id:'invoice1',order_number:'EG-1',customer_name:'Fixture customer',total_pending_bank:100}],invoicesStatus:invoiceStatus,
-        onOpen:(target,context)=>window.billLinks.push({target,context})}):null;}
+        backN,onOpen:(target,context)=>{window.billLinks.push({target,context});if(target.kind==='order')setOrder(target);}}):null;}
     ReactDOM.createRoot(document.getElementById('app')).render(React.createElement(App));` };
 }
 async function main() {
@@ -108,7 +119,7 @@ async function main() {
     if (assets[request.url]) { response.setHeader('Content-Type', request.url.endsWith('.css') ? 'text/css' : 'text/javascript'); return response.end(assets[request.url]); }
     response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"></head><body><main id="app"></main><script src="/react.js"></script><script>window.react=React</script><script src="/react-dom.js"></script><script src="/lucide.js"></script><script src="/app.js"></script></body></html>');
   });
-  let browser, releaseSave, releaseBills; const requests = [], results = [], failures = [], errors = [], external = [];
+  let browser, releaseSave, releaseBills, releaseOrders; const requests = [], results = [], failures = [], errors = [], external = [];
   try {
     await new Promise(r => server.listen(0, '127.0.0.1', r)); const origin = 'http://127.0.0.1:' + server.address().port;
     const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
@@ -116,6 +127,7 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(6000);
     page.on('pageerror', e => errors.push(e.message));
     let feed = feedFixture(), mapping = mappingFixture(), mode = 'ok', billFailure = false, holdBills = false;
+    let orders = ordersFixture(), holdOrders = false;
     await page.route('**/*', async route => {
       const request = route.request(), url = new URL(request.url());
       if (url.origin !== origin) { external.push(request.url()); return route.abort('blockedbyclient'); }
@@ -124,8 +136,12 @@ async function main() {
       requests.push({ path: url.pathname, body, authorization: request.headers().authorization });
       if (url.pathname === '/api/work-feed/assignments') return route.fulfill({ json: { ok: true, tasks: { invoice_bank: { primary: user } }, names: {} } });
       if (url.pathname === '/api/work-feed/team') return route.fulfill({ json: url.searchParams.has('user')
-        ? { access: { any: true, canBills: true, canInvoices: true, canInbound: true, perms: { bills: true } } }
+        ? { access: { any: true, canBills: true, canInvoices: true, canInbound: true, perms: { bills: true }, orderKeys: [orderType] } }
         : { people: [{ id: 'other-person', name: 'Other person' }] } });
+      if (url.pathname === '/api/accounting/order-monitor' && body.action === 'work_feed') {
+        if (holdOrders) await new Promise(resolve => { releaseOrders = resolve; });
+        return route.fulfill({ status: orders.status || 200, json: clone(orders) });
+      }
       if (url.pathname === '/api/accounting/bills') {
         if (holdBills) await new Promise(resolve => { releaseBills = resolve; });
         return route.fulfill({ status: billFailure ? 503 : 200, json: billFailure ? { ok: false, error: 'Bills unavailable fixture' } : { ok: true, bills: [] } });
@@ -150,11 +166,11 @@ async function main() {
     }
     const mappingRequests = () => requests.filter(r => r.path.endsWith('/inbound-cost-mappings'));
     const feedRequests = () => requests.filter(r => r.path.endsWith('/inbound-bills'));
-    const panel = () => page.getByRole('region', { name: 'Inbound cost mappings', exact: true });
+    const panel = () => page.getByRole('region', { name: 'Inbound trucking allocations', exact: true });
     const review = () => page.getByRole('button', { name: 'Review cost mapping', exact: true }).first();
     const teamSelect = () => page.getByLabel('View work feed for');
     const refreshFeed = async () => { await page.getByRole('button', { name: /^↻ Refresh$/ }).click(); await page.waitForTimeout(180); };
-    const reset = async () => { mode = 'ok'; billFailure = false; holdBills = false; feed = feedFixture(); mapping = mappingFixture(); requests.length = 0; await page.goto(origin); await review().waitFor(); await page.waitForTimeout(80); };
+    const reset = async () => { mode = 'ok'; billFailure = false; holdBills = false; feed = feedFixture(); mapping = mappingFixture(); orders = ordersFixture(); holdOrders = false; requests.length = 0; await page.goto(origin); await review().waitFor(); await page.waitForTimeout(80); };
     const open = async () => { await review().click(); await panel().waitFor(); };
     const refresh = async () => { await page.getByRole('button', { name: 'Refresh mappings', exact: true }).click(); await page.getByRole('status').filter({ hasText: 'Mappings refreshed.' }).waitFor(); };
     const line = () => page.getByRole('button', { name: /F-14488.*Inbound freight/ });
@@ -176,7 +192,7 @@ async function main() {
     });
     await test('keyboard open/close focuses actual panel and makes no request', async () => {
       await review().focus(); await noFetch(() => page.keyboard.press('Enter'));
-      assert.equal(await page.getByRole('heading', { name: 'Inbound cost mappings', exact: true }).evaluate(n => n === document.activeElement), true);
+      assert.equal(await page.getByRole('heading', { name: 'Inbound trucking allocations', exact: true }).evaluate(n => n === document.activeElement), true);
       assert.match(await page.getByTestId('inbound-mapping-focus').innerText(), /r1/);
       await noFetch(() => page.keyboard.press('Escape')); assert.equal(await panel().count(), 0);
       assert.equal(await review().evaluate(n => n === document.activeElement), true);
@@ -365,12 +381,63 @@ async function main() {
       assert.ok(overflow.width <= width + 1, JSON.stringify(overflow)); assert.deepEqual(overflow.controls, []);
       await page.screenshot({ path: path.join(output, 'feed-mapping-' + width + '.png'), fullPage: true });
     });
+    await test('slow Orders leaves the existing feed usable and Back waits for the same release to be verified', async () => {
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await reset();
+      holdOrders = true;
+      await page.evaluate(switches => window.setFixturePerms(switches), { ...permissions, ...ordersPermissions });
+      await page.getByText('Checking Warehouse orders…', { exact: true }).waitFor();
+      await page.locator('[data-feed-item="invoice_bank:invoice1"]').waitFor();
+      assert.equal(await page.locator('[data-feed-item="' + orderKey + '"]').count(), 0);
+      assert.equal(typeof releaseOrders, 'function');
+      holdOrders = false;
+      releaseOrders();
+      const order = page.locator('[data-feed-item="' + orderKey + '"]');
+      await order.getByRole('button', { name: 'Go resolve →' }).click();
+      assert.deepEqual(await page.evaluate(() => window.billLinks.at(-1).target), orderTarget);
+      orders = { ...ordersFixture(), tasks: [], resolved: [orderKey] };
+      await page.getByRole('button', { name: 'Back from order 921' }).click();
+      await page.getByTestId('feed-back-resolved').waitFor();
+      const reread = requests.filter(entry => entry.body.action === 'work_feed').at(-1);
+      assert(reread.body.checks.includes(orderKey));
+      assert.equal(reread.authorization, 'Bearer local-fixture-only');
+    });
+    await test('a Warehouse outage stays unverified until a later successful check', async () => {
+      await reset();
+      await page.evaluate(switches => window.setFixturePerms(switches), { ...permissions, ...ordersPermissions });
+      const order = page.locator('[data-feed-item="' + orderKey + '"]');
+      await order.getByRole('button', { name: 'Go resolve →' }).click();
+      orders = { ok: false, status: 503 };
+      await page.getByRole('button', { name: 'Back from order 921' }).click();
+      await page.getByTestId('feed-back-unverified').waitFor();
+      assert.equal(await page.getByTestId('feed-back-resolved').count(), 0);
+      orders = { ...ordersFixture(), tasks: [], resolved: [orderKey] };
+      await refreshFeed();
+      await page.getByRole('button', { name: /Resolved/ }).click();
+      await page.getByText('Release 1002-9991', { exact: true }).waitFor();
+      assert(requests.filter(entry => entry.body.action === 'work_feed').at(-1).body.checks.includes(orderKey));
+    });
+    await test('an order that disappears without confirmation is unverified, and team cards are read-only', async () => {
+      await reset();
+      await page.evaluate(switches => window.setFixturePerms(switches), { ...permissions, ...ordersPermissions });
+      const order = page.locator('[data-feed-item="' + orderKey + '"]');
+      await order.getByRole('button', { name: 'Go resolve →' }).click();
+      orders = { ...ordersFixture(), tasks: [] };
+      await page.getByRole('button', { name: 'Back from order 921' }).click();
+      await page.getByTestId('feed-back-unverified').waitFor();
+      assert.equal(await page.getByTestId('feed-back-resolved').count(), 0);
+      orders = ordersFixture();
+      await teamSelect().selectOption('other-person');
+      await order.waitFor();
+      assert.equal(await order.getByRole('button', { name: 'Go resolve →' }).count(), 0);
+      assert.equal(requests.filter(entry => entry.body.action === 'work_feed').at(-1).body.feed_for, 'other-person');
+    });
     await test('no reports, payments, validations, external requests or browser errors', async () => {
       assert.equal(requests.some(r => /profitability-cash-flow|wire|payment|validate/.test(r.path)), false);
       assert.deepEqual(external, []); assert.deepEqual(errors, []);
     });
   } finally {
-    if (releaseSave) releaseSave(); if (releaseBills) releaseBills(); if (browser) await browser.close(); await new Promise(r => server.close(r));
+    if (releaseSave) releaseSave(); if (releaseBills) releaseBills(); if (releaseOrders) releaseOrders(); if (browser) await browser.close(); await new Promise(r => server.close(r));
     fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ results, failures, errors, external, requests }, null, 2));
   }
   console.log(`${results.length} passed; ${failures.length} failed. Artifacts: ${output}`); process.exitCode = failures.length ? 1 : 0;

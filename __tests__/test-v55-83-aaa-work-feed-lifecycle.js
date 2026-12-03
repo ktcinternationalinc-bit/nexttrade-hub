@@ -8,6 +8,7 @@ var root = path.join(__dirname, '..');
 require(path.join(root, 'node_modules/sucrase/register'));
 function stub(file, exp) { var id = require.resolve(file); var m0 = new Module(id); m0.filename = id; m0.loaded = true; m0.exports = exp; require.cache[id] = m0; }
 stub('@supabase/supabase-js', { createClient: function () { return {}; } });
+stub(path.join(root, 'src/components/InboundCostMappingsPanel.jsx'), { __esModule: true, default: () => null });
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 600))); }
 console.log('AAA rev3 — the feed starts when sign-in finishes; invoice changes are seen by content; failed loads never resolve anything');
@@ -18,7 +19,8 @@ stub(path.join(root, 'src/lib/hub-fetch.js'), { hubFetch: function (url, opts) {
   if (url.indexOf('/api/work-feed/assignments') >= 0) { srv.calls.push({ url: url, action: 'assignments' }); var aj = srv.assignments || { ok: true, tasks: {}, names: {} }; return Promise.resolve({ status: 200, json: function () { return Promise.resolve(aj); } }); } // v55.83-AAH
   if (url.startsWith('/api/work-feed/team?')) return Promise.resolve(srv.team);
   var b = JSON.parse(opts.body); srv.calls.push({ url: url, action: b.action, user: b.user_id, subject: b.feed_for });
-  var j = url.endsWith('/shipping') ? srv.shipping : url.indexOf('/bills') >= 0 ? { ok: true, bills: srv.bills } : { ok: true, packages: srv.packages, funding_open: [] };
+  var j = url.endsWith('/order-monitor') ? { ok: true, source: 'nextrade-live', taskKeys: [], tasks: [], resolved: [] }
+    : url.endsWith('/shipping') ? srv.shipping : url.indexOf('/bills') >= 0 ? { ok: true, bills: srv.bills } : { ok: true, packages: srv.packages, funding_open: [] };
   return Promise.resolve({ status: 200, json: function () { return Promise.resolve(j); } });
 } });
 // hook driver

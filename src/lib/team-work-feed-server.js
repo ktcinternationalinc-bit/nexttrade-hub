@@ -1,6 +1,7 @@
 import { isActiveUser } from './active-users';
 import { loadUserPermissions, userHasPermission } from './server-permissions';
-import { COST_ENTRY_PERMISSION, SHIPPING_QUOTE_READ_PERMISSIONS } from './work-feed-tasks';
+import { COST_ENTRY_PERMISSION, SHIPPING_QUOTE_READ_PERMISSIONS, orderFeedKeys } from './work-feed-tasks';
+import { windowFloorFor } from './visibility-window-server';
 
 const WORK_FEED_SOURCES = {
   bills: [['accounting.clickbooks.access'], ['bills.manage', 'bills.view']],
@@ -50,4 +51,24 @@ export async function teamFeedSourceScope(db, viewerId, subjectId, source) {
     return { error: 'This work feed source is unavailable.', status: 403 };
   }
   return scope;
+}
+
+export function managedOrderFeedKeys(viewer, subject = viewer) {
+  const keysFor = context => context?.role && !context.readError
+    ? orderFeedKeys(permission => userHasPermission(context, permission)) : [];
+  const subjectKeys = keysFor(subject);
+  return keysFor(viewer).filter(key => subjectKeys.includes(key));
+}
+
+export async function orderWorkFeedScope(db, viewerId, subjectId) {
+  const scope = subjectId
+    ? await teamFeedScope(db, viewerId, subjectId)
+    : { viewer: await loadUserPermissions(db, viewerId) };
+  if (scope.error) return scope;
+  const { viewer, subject = viewer } = scope;
+  if (viewer.readError || subject.readError) return { error: 'Orders access could not be verified.', status: 503 };
+  const taskKeys = managedOrderFeedKeys(viewer, subject);
+  if (!taskKeys.length) return { error: 'This Orders work feed is unavailable.', status: 403 };
+  const window = await windowFloorFor(db, viewer.isSuperAdmin ? subject : viewer);
+  return window.error ? { error: window.error, status: 503 } : { taskKeys, floor: window.floor };
 }

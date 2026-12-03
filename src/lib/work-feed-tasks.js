@@ -10,6 +10,24 @@ export const SHIPPING_QUOTE_READ_PERMISSIONS = [
   ['orders.monitor'],
 ];
 export const SHIPPING_QUOTE_PERMISSIONS = [...SHIPPING_QUOTE_READ_PERMISSIONS, ['orders.manage']];
+const ORDER_READ = [['accounting.view', 'accounting.clickbooks.access', 'accounting.wavehub.access'], ['orders.monitor']];
+const ORDER_INVOICE = [...ORDER_READ, ['invoices.create', 'invoices.edit']];
+const ORDER_MANAGE = [...ORDER_READ, ['orders.manage']];
+const ORDER_INVOICE_WORDS = 'Accounting Access + Orders: Monitor + Invoices: Create or Edit';
+const ORDER_MANAGE_WORDS = 'Accounting Access + Orders: Monitor + Orders: Manage';
+export const ORDER_FEED_KEYS = ['order_no_invoice', 'order_paperwork', 'order_preload', 'order_load_stage', 'order_scan_stage'];
+
+export function orderFeedKeys(has) {
+  if (!has('accounting.view') || !has('orders.monitor')) return [];
+  return ORDER_FEED_KEYS.filter(key => key === 'order_no_invoice'
+    ? has('invoices.create') || has('invoices.edit')
+    : has('orders.manage'));
+}
+
+export function orderFeedKey(taskId) {
+  const key = String(taskId || '').split(':', 1)[0];
+  return ORDER_FEED_KEYS.includes(key) ? key : null;
+}
 export const INBOUND_FEED_PERMISSIONS = ['pnl.view', 'pnl.view_margin', 'pnl.view_revenue', 'accounting.view_totals',
   'bills.weight_check.view', 'pnl.edit_costs', 'bills.manage', 'bills.weight_check.validate'];
 // Seeing the load that needs a trucking bill (no dollars) needs only these two with KTC access; the eight above add the
@@ -38,9 +56,11 @@ export var FEED_TASKS = [
   { key: 'supplier_costs_missing', label: 'Missing supplier costs', job: 'Cost entry', live: true, needs: COSTS, needsWords: 'Cost Entry' },
   { key: 'shipment_costs_missing', label: 'Missing shipment costs and units', job: 'Cost entry', live: true, needs: COSTS, needsWords: 'Cost Entry' },
   { key: SHIPPING_QUOTE_TASK, label: 'Missing shipping rates or quotes', job: 'Warehouse shipping', live: true, needs: SHIPPING_QUOTE_PERMISSIONS, needsWords: 'Accounting Access + Orders: See orders and Work orders' },
-  { key: 'order_no_invoice', label: 'Shipped orders with no KTC invoice', job: 'Invoices', live: false, needs: [['invoice.create', 'Edit Invoices'], ['orders.monitor']], needsWords: 'Invoices: Create/Edit + Orders: Monitor' },
-  { key: 'order_paperwork', label: 'Shipped orders — NT paperwork not complete', job: 'Order management', live: false, needs: [['orders.manage']], needsWords: 'Orders: Manage' },
-  { key: 'order_preload', label: 'Pre-load orders missing items', job: 'Order management', live: false, needs: [['orders.manage']], needsWords: 'Orders: Manage' },
+  { key: 'order_no_invoice', label: 'Shipped orders awaiting an issued KTC invoice', job: 'Invoices', live: true, needs: ORDER_INVOICE, needsWords: ORDER_INVOICE_WORDS },
+  { key: 'order_paperwork', label: 'Shipped orders with Warehouse paperwork open', job: 'Order management', live: true, needs: ORDER_MANAGE, needsWords: ORDER_MANAGE_WORDS },
+  { key: 'order_preload', label: 'Pre-load orders missing requirements', job: 'Order management', live: true, needs: ORDER_MANAGE, needsWords: ORDER_MANAGE_WORDS },
+  { key: 'order_load_stage', label: 'Orders past the Shipping In Process deadline', job: 'Order management', live: true, needs: ORDER_MANAGE, needsWords: ORDER_MANAGE_WORDS },
+  { key: 'order_scan_stage', label: 'Scanned-out orders awaiting Shipped status', job: 'Order management', live: true, needs: ORDER_MANAGE, needsWords: ORDER_MANAGE_WORDS },
   { key: 'collections', label: 'Customers overdue / arrival and final-payment reminders', job: 'Collections', live: false, needs: [], needsWords: '' },
   { key: 'bank_lines', label: 'Bank deposits to match / expenses to categorize', job: 'Bank', live: false, needs: [], needsWords: '' },
   { key: 'warehouse_check', label: 'Warehouse check FAIL / REVIEW to decide', job: 'Warehouse check', live: false, needs: [], needsWords: '' }
