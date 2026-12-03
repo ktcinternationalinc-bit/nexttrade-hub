@@ -448,6 +448,16 @@ export async function POST(req) {
           return l;
         });
       }
+      const rtmReconciledIds = new Set();
+      if (action === 'lines' && comp.key === 'rtm' && body.rtm_wire_portal === true) {
+        const visibleIds = linesOut.filter(line => line.direction === 'out' && !line.payroll_restricted).map(line => line.id);
+        for (let i = 0; i < visibleIds.length; i += 200) {
+          const result = await db.from('rtm_bank_reconciliations').select('bank_transaction_id')
+            .in('bank_transaction_id', visibleIds.slice(i, i + 200)).is('reversed_at', null);
+          if (result.error) return readFail('the RTM reconciliation status', result.error);
+          for (const entry of result.data || []) rtmReconciledIds.add(entry.bank_transaction_id);
+        }
+      }
       var links = {};
       if (comp.key === 'nextrade' && linesOut.length) {
         var sourceIds = linesOut.filter(function (line) { return !line.payroll_restricted && line.direction === 'out'; }).map(function (line) { return line.id; });
@@ -523,6 +533,7 @@ export async function POST(req) {
         var a = accts[l.account_id] || {};
         var row = Object.assign({}, l, { source: transactionSource(l), account_label: (a.name || 'account') + (a.mask ? ' ••' + a.mask : ''), is_card: a.type === 'credit', ktc_bill: links[l.id] || null, transfer_with: otherLeg(l) });
         if (pnlChoices.has(l.id)) { row.ktc_pnl_excluded = pnlChoices.get(l.id); }
+        if (rtmReconciledIds.has(l.id)) row.rtm_reconciled = true;
         delete row.bank_source;
         delete row.plaid_transaction_id;
         return row;

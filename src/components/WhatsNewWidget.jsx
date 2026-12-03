@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACC',
+    date: '2026-12-03',
+    label: 'Faster bill search in RTM Wires',
+    items: [
+      'Search by vendor, bill number or release and add a bill directly from the results. Keep searching while the bills you selected stay in place.',
+      'Find completed payments and vendor payment history in Paid bills & reconciled wires. After sending shows the payments still to reconcile.',
+    ],
+  },
+  {
     version: 'v55.83-ACB',
     date: '2026-12-03',
     label: 'Nextrade product costs directly from the report',

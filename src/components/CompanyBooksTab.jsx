@@ -40,7 +40,10 @@ export default function CompanyBooksTab(props) {
   var canCreateKtcCategory = canManage && props.canCreateKtcCategory === true;
   var [ktcCategoryForm, setKtcCategoryForm] = useState(null);
   var toast = props.toast || { success: function () {}, error: function () {} };
-  var s1 = useState(rtmWirePortal ? 'rtm_wires' : 'lines'); var view = s1[0]; var setView = s1[1];
+  const initialView = rtmWirePortal ? (props.vendorBalancesOnReturn ? 'rtm_reconciled' : 'rtm_wires') : 'lines';
+  var s1 = useState(initialView); var view = s1[0]; var setView = s1[1];
+  const reconciledWires = view === 'rtm_reconciled';
+  const wireView = view === 'rtm_wires' || reconciledWires;
   var s2 = useState(null); var lines = s2[0]; var setLines = s2[1];
   var s3 = useState([]); var cats = s3[0]; var setCats = s3[1];
   var s4 = useState(false); var busy = s4[0]; var setBusy = s4[1];
@@ -89,10 +92,10 @@ export default function CompanyBooksTab(props) {
   }
   // v55.83-VK (Codex 19 Nov 20:27 P1 / P3) — opening the page WRITES NOTHING. It only counts the lines shown that a rule
   // covers and says so in a bar; a rule categorizes lines only when a person presses Apply and answers the question.
-  function loadLines(start, end, previewRules = true) {
+  function loadLines(start, end, previewRules = true, includeReconciliationStatus = false) {
     start = start || from; end = end || to;
     setBusy(true); setRuleWait(null);
-    return api({ action: 'lines', from: start, to: end }).then(function (j) {
+    return api({ action: 'lines', from: start, to: end, rtm_wire_portal: includeReconciliationStatus }).then(function (j) {
       if (j && j.ok) {
         setLines(j.lines || []); setLinesCapped(j.capped === true); setCats(j.categories || cats); setErr(''); setSqlMissing(j.sql_missing || ''); setSel({});
         setPnlChoiceError(j.ktc_pnl_error || '');
@@ -129,7 +132,7 @@ export default function CompanyBooksTab(props) {
   function loadView(v) {
     setView(v);
     if (v === 'lines') { loadLines(); if (comp.key === 'nextrade' || isRtm) { loadAccounts(); } }
-    if (v === 'rtm_wires') { loadLines(from, to, false); }
+    if (v === 'rtm_wires' || v === 'rtm_reconciled') { loadLines(from, to, false, true); }
     if (v === 'rules') { loadCats(); api({ action: 'rules' }).then(function (j) { if (j && j.ok) { setRules(j.rules || []); } else { setErr((j && j.error) || ''); } }); }
     if (v === 'categories') { loadCats(); }
     if (v === 'totals') { setBusy(true); loadTotals(from, to).finally(function () { setBusy(false); }); }
@@ -145,7 +148,7 @@ export default function CompanyBooksTab(props) {
     });
   }
   useEffect(function () {
-    if (rtmWirePortal) { loadView('rtm_wires'); }
+    if (rtmWirePortal) { loadView(initialView); }
     else if (comp) { loadCats(); loadView('lines'); loadCutoff(); }
   }, [props.company, rtmWirePortal, userId]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-XN (Max, 21 Nov: "JUST ONE BUTTON TO IGNORE ALL OF THEM FROM CREATING KTC BILLS PRIOR TO JUNE 1 2026") — the super admin's
@@ -363,13 +366,14 @@ export default function CompanyBooksTab(props) {
   var tabs = [['lines', '📋 Transactions'], ['totals', '📊 Totals'], ['categories', '🏷 Categories'], ['rules', '📏 Rules'], ['accounts', '🏦 Accounts & cards']];
   if (comp.key === 'nextrade') { tabs.splice(2, 0, ['invoices', 'Invoices'], ['tax_report', 'Tax report']); tabs.push(['mapping', '🔁 Category mapping → KTC']); }
   if (rtmWirePortal) {
-    tabs = [['rtm_wires', 'After sending'], ['accounts', 'Bank feed']];
+    tabs = [['rtm_wires', 'After sending'], ['rtm_reconciled', 'Paid bills & reconciled wires'], ['accounts', 'Bank feed']];
     if (view === 'lines') { tabs.push(['lines', 'Source transaction']); }
   }
-  const wireRows = view === 'rtm_wires' ? (lines || []).filter(line => {
+  const wireRows = wireView ? (lines || []).filter(line => {
     if (line.direction !== 'out' || line.pending || line.is_card || line.transfer_group_id || line.amount_abs == null || line.payroll_restricted) return false;
+    if ((line.rtm_reconciled === true) !== reconciledWires) return false;
     const description = `${line.merchant_name || ''} ${line.name || ''}`;
-    return (!onlyWireDescriptions || /\b(?:wire|fedwire|swift|wt)\b/i.test(description))
+    return (reconciledWires || !onlyWireDescriptions || /\b(?:wire|fedwire|swift|wt)\b/i.test(description))
       && `${description} ${line.account_label || ''} ${fmt(line.amount_abs)} ${line.amount_abs} ${line.id}`.toLowerCase().includes(wireSearch.trim().toLowerCase());
   }) : [];
 
@@ -389,7 +393,7 @@ export default function CompanyBooksTab(props) {
       <button type="button" disabled={busy} onClick={function () { setKtcCategoryForm(null); }} className="px-2 py-1 rounded font-bold">Cancel</button>
     </form>}
 
-    {(view === 'lines' || view === 'totals' || view === 'rtm_wires') && <div className="flex gap-2 items-center flex-wrap mb-2">
+    {(view === 'lines' || view === 'totals' || wireView) && <div className="flex gap-2 items-center flex-wrap mb-2">
       <label className="text-[10px] font-bold">From <input type="date" className={inp} style={inpS} value={isRtm && from === RTM_HISTORY_START ? '' : from} onChange={function (e) { setFrom(e.target.value || (isRtm ? RTM_HISTORY_START : '')); }} /></label>
       <label className="text-[10px] font-bold">To <input type="date" className={inp} style={inpS} value={to} onChange={function (e) { setTo(e.target.value); }} /></label>
       <button onClick={function () { loadView(view); }} disabled={busy} className="px-2 py-1 rounded text-[10px] font-bold" style={btn('#e0f2fe', '#075985')}>{busy ? 'Loading…' : '↻ Show'}</button>
@@ -405,15 +409,15 @@ export default function CompanyBooksTab(props) {
       </select></label>}
     </div>}
 
-    {view === 'rtm_wires' && <section aria-label="RTM outgoing bank payments">
-      {rtmWirePortal && <div className="mb-3">
+    {wireView && <section aria-label={reconciledWires ? 'RTM reconciled payments' : 'RTM outgoing bank payments'}>
+      {rtmWirePortal && reconciledWires && <div className="mb-3">
         <button type="button" className="mb-2 rounded border border-slate-300 px-3 py-1.5 text-xs font-bold" aria-expanded={showVendorBalances} onClick={() => setShowVendorBalances(value => !value)}>Vendor balances &amp; paid bills</button>
         {showVendorBalances && <WireVendorBalances rtmOnly onOpenBill={props.onOpenBill} initial={props.vendorBalancesOnReturn} />}
       </div>}
-      <div className="flex items-center justify-between gap-3 mb-3"><h3 className="text-sm font-bold">Posted RTM bank payments</h3>{props.onOpenWires && <button type="button" className="text-xs underline text-blue-800" onClick={props.onOpenWires}>Open Wires (vendor and NextTrade wires)</button>}</div>
+      <div className="flex items-center justify-between gap-3 mb-3"><h3 className="text-sm font-bold">{reconciledWires ? 'Reconciled RTM bank payments' : 'RTM bank payments to reconcile'}</h3>{!reconciledWires && props.onOpenWires && <button type="button" className="text-xs underline text-blue-800" onClick={props.onOpenWires}>Open Wires (vendor and NextTrade wires)</button>}</div>
       <div className="mb-2 flex flex-wrap items-center gap-3 text-[11px]">
         <input type="search" aria-label="Find an RTM payment" placeholder="Payee, account, amount or record ID" className={`${inp} min-w-64`} style={inpS} value={wireSearch} onChange={event => setWireSearch(event.target.value)} />
-        <label className="flex items-center gap-1"><input type="checkbox" checked={onlyWireDescriptions} onChange={event => setOnlyWireDescriptions(event.target.checked)} /> Wire descriptions only</label>
+        {!reconciledWires && <label className="flex items-center gap-1"><input type="checkbox" checked={onlyWireDescriptions} onChange={event => setOnlyWireDescriptions(event.target.checked)} /> Wire descriptions only</label>}
       </div>
       {!busy && !err && !sqlMissing && lines && <>
         {linesCapped && <p role="status" className="mb-2 text-xs text-amber-800">Some bank rows are outside the load limit. Narrow the date range.</p>}
@@ -425,7 +429,7 @@ export default function CompanyBooksTab(props) {
             <td className="whitespace-nowrap p-2">{line.date}{line.posted_date && line.posted_date !== line.date && <small className="block">Posted {line.posted_date}</small>}</td>
             <td className="p-2">{line.merchant_name || line.name || 'Payee unavailable'}{line.merchant_name && line.name && line.name !== line.merchant_name && <small className="block">{line.name}</small>}</td>
             <td className="p-2">{line.account_label}</td><td className="p-2 text-right tabular-nums">{fmt(line.amount_abs)}</td>
-            <td className="p-2"><button type="button" className="font-semibold text-blue-800 underline mb-2" onClick={() => setRtmPaymentId(line.id)}>Reconcile bills</button><details>
+            <td className="p-2"><button type="button" className="font-semibold text-blue-800 underline mb-2" onClick={() => setRtmPaymentId(line.id)}>{reconciledWires ? 'View reconciled bills' : 'Reconcile bills'}</button><details>
               <summary className="cursor-pointer">Bank transaction</summary>
               <p className="mt-1">Amount and description come from this RTM bank record.</p>
               <p className="mt-1 break-all font-mono text-[10px]">{line.id}</p>
@@ -437,11 +441,15 @@ export default function CompanyBooksTab(props) {
               }}>Open in Transactions</button>
             </details></td>
           </tr>)}</tbody>
-        </table></div> : <p role="status" className="text-xs">No outgoing bank payments match these filters.</p>}
+        </table></div> : <p role="status" className="text-xs">{reconciledWires ? 'No reconciled payments match these filters.' : 'No payments to reconcile match these filters.'}</p>}
       </>}
     </section>}
 
-    {rtmPaymentId && <RtmBankReconciliation bankId={rtmPaymentId} userId={userId} onClose={() => setRtmPaymentId(null)} onOpenBill={props.onOpenBill} />}
+    {rtmPaymentId && <RtmBankReconciliation bankId={rtmPaymentId} userId={userId} onClose={() => setRtmPaymentId(null)} onOpenBill={props.onOpenBill} onSaved={action => {
+      setRtmPaymentId(null);
+      toast.success(action === 'approve' ? 'Payment reconciled. Find it under Paid bills & reconciled wires.' : 'Bank evidence unlinked. The payment is back under After sending.');
+      loadView(view);
+    }} />}
 
     {view === 'lines' && <div>
       {pnlChoiceError && <p role="alert" className="mb-2 text-[11px]" style={{ color: '#991b1b' }}>{pnlChoiceError}</p>}
