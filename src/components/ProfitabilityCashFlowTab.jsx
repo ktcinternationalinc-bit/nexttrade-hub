@@ -170,6 +170,7 @@ function SourceRows({ rows, onOpen, onOpenWire, canInvoice, canBill, context, in
         {row.status !== 'restricted' && row.bill_id && (Object.hasOwn(row, 'cost_overlap_cents') || Object.hasOwn(row, 'cost_coverage_status')) && <>
           <small>Cost coverage: {row.cost_coverage_status ? words(row.cost_coverage_status) : 'Not supplied / restricted'}</small>
           <small>Validation: {row.reduces_professional_fees === true ? 'active, validated, undisputed bill link' : row.reduces_professional_fees === false ? 'no eligible validated bill link' : 'Not supplied / restricted'}</small>
+          {row.bill_validation_status && row.bill_validation_status !== 'validated' && <small>Unvalidated - blocked for new payable wires.</small>}
           {row.sourceType === 'wire_approved_bill' || row.status === 'approved_payment_pending' ? <small>Two signatures; payment pending. Signatures do not prove bank settlement.</small>
             : row.sourceType === 'wire_allocation' && <small>Posted payment allocation; bank settlement is separate evidence.</small>}
         </>}
@@ -181,6 +182,11 @@ function SourceRows({ rows, onOpen, onOpenWire, canInvoice, canBill, context, in
           <small>Pending-validation deduction: {formatCents(row.provisional_overlap_reduction_cents, row.currency)}</small>
           <small>Validated deduction: {formatCents(row.validated_fee_reduction_cents, row.currency)}</small>
           <small>Funding not represented by costs: {formatCents(row.funding_not_represented_cents, row.currency)}</small>
+          {row.inventory_funding_cents !== undefined && <small>Goods funding outside sold costs: {formatCents(row.inventory_funding_cents, row.currency)} (not an expense or fee)</small>}
+          {list(row.inventory_funding_sources).map(source => <small key={source.id}>{source.status === 'goods_classification_review'
+            ? 'Goods-only bill classification; physical stock still needs reconciliation.'
+            : `Remaining source purchase cost: ${formatCents(source.remaining_cents, row.currency)}${source.source_quantity ? ` from ${source.source_quantity} ${source.unit || ''} purchased` : ''}.`}</small>)}
+          {row.funding_unexplained_cents !== undefined && <small>Linked funding still unexplained: {formatCents(row.funding_unexplained_cents, row.currency)}</small>}
           <small>Bill unfunded portion: {formatCents(row.bill_unfunded_cents, row.currency)}</small>
         </>}
       </td>
@@ -191,7 +197,7 @@ function SourceRows({ rows, onOpen, onOpenWire, canInvoice, canBill, context, in
 
 function WireReconciliation({ wireGroups, sourceProps }) {
   return <section className={styles.band} aria-label="Wire allocations"><h3>RTM and wire reconciliation</h3>
-    <p className={styles.meta}>Explicit represented costs can reduce provisional RTM Professional Fees before bill validation. Validated bill reductions are separate. Neither cost coverage nor two signatures proves bank settlement.</p>
+    <p className={styles.meta}>Historical funding, cost coverage and bill validation are separate. Unvalidated bills cannot be selected for a new wire. Identified goods funding outside sold costs is not an expense or fee; neither coverage nor signatures proves bank settlement.</p>
     {list(wireGroups).map(wire => {
       const hasFeeBreakdown = wire.provisional_fee_cents !== undefined || wire.validated_fee_reduction_cents !== undefined || wire.provisional_overlap_reduction_cents !== undefined;
       return <details className={styles.details} key={wire.id} id={`profitability-wire-${wire.id}`}><summary>{wire.party || 'Wire'} / {wire.date}<span>{formatCents(wire.sent_cents, wire.currency)}</span></summary>
@@ -201,6 +207,7 @@ function WireReconciliation({ wireGroups, sourceProps }) {
             <div><dt>Represented cost within funding</dt><dd>{formatCents(wire.cost_overlap_cents, wire.currency)}<small>Already reflected in the deductions below; not an extra deduction.</small></dd></div>
             <div><dt>Deduction for bills awaiting validation</dt><dd>{formatCents(wire.provisional_overlap_reduction_cents, wire.currency)}</dd></div>
             <div><dt>Reduction from validated linked bills</dt><dd>{formatCents(wire.validated_fee_reduction_cents, wire.currency)}</dd></div>
+            {wire.inventory_funding_cents !== undefined && <div><dt>Goods funding outside sold costs</dt><dd>{formatCents(wire.inventory_funding_cents, wire.currency)}<small>Not order cost, operating expense or Professional Fees.</small></dd></div>}
           </>}
           <div><dt>Recorded fee</dt><dd>{formatCents(wire.fee_cents, wire.currency)}</dd></div>
           {wire.refunded_cents !== undefined && <div><dt>Returned funding</dt><dd>{formatCents(wire.refunded_cents, wire.currency)}</dd></div>}
@@ -214,7 +221,7 @@ function WireReconciliation({ wireGroups, sourceProps }) {
           <summary>How these amounts were calculated</summary>
           <small>KTC bank transaction ID {wire.id}</small>
           <small>Posted bill payments and signature-approved funding describe payment allocations, not additional expenses or proof of bank settlement. Bill validation is a separate status.</small>
-          {hasFeeBreakdown && <small>Remaining provisional Professional Fees equal original funding less the pending-validation deduction, validated reduction, recorded fees and returned funding. Represented cost is already included in those reductions. Missing amounts are not inferred.</small>}
+          {hasFeeBreakdown && <small>Remaining provisional Professional Fees equal original funding less the pending-validation deduction, validated reduction, identified goods funding outside sold costs, recorded fees and returned funding. Represented cost is already included in those reductions. Funding is allocated by bank posting date, with source identity breaking same-day ties. Missing amounts are not inferred.</small>}
           <small>Each linked bill shows its own funding portion, represented cost and unfunded bill portion. The full bill and its cost evidence are not additional wire deductions.</small>
         </details>
         <SourceRows rows={list(wire.rows)} {...sourceProps} context="wire" />

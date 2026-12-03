@@ -284,7 +284,8 @@ async function main() {
     const input = await source(tables), report = run(input, bills);
     assert.equal(sum(costRows(report, 'base_cost'), 'cents'), 80000);
     assert.equal(wire(report).cost_overlap_cents, 80000);
-    assert.equal(wire(report).provisional_fee_cents, 40000);
+    assert.equal(wire(report).provisional_fee_cents, 0);
+    assert.equal(wire(report).inventory_funding_cents, 40000);
     assert(part(report, 'supplier').cost_coverage.some(e => e.id.includes('purchase-a')));
     assert(part(report, 'supplier').cost_coverage.some(e => e.id.includes('purchase-b')));
   });
@@ -326,7 +327,8 @@ async function main() {
     for (const report of [normal, repeated]) {
       assert.equal(sum(costRows(report, 'base_cost'), 'cents'), 40001);
       assert.equal(sum(report.cash.wireGroups, 'cost_overlap_cents'), 40001);
-      assert.equal(sum(report.cash.wireGroups, 'provisional_fee_cents'), 60001);
+      assert.equal(sum(report.cash.wireGroups, 'provisional_fee_cents'), 0);
+      assert.equal(sum(report.cash.wireGroups, 'inventory_funding_cents'), 60001);
       assert.equal(report.cash.totals.bank_payments_cents, 100002);
     }
   });
@@ -346,14 +348,17 @@ async function main() {
       }
     }
   });
-  await test('unsold supplier stock is not deducted from RTM provisional fees even after validation', async () => {
+  await test('funded unsold supplier stock is separate from sold cost and Professional Fees in both review states', async () => {
     for (const validation_status of ['pending', 'validated']) {
       const bills = [bill('supplier', 'supplier', 1000, { validation_status })];
       const input = await source(fixture({ bills, billLines: [purchase('purchase-line', 'supplier', 1000, 1000)], sales: [{ id: 'invoice', weights: [400] }] }));
       const report = run(input, bills);
       assert.equal(sum(costRows(report, 'base_cost'), 'cents'), 40000);
       assert.equal(wire(report).cost_overlap_cents, 40000);
-      assert.equal(wire(report).provisional_fee_cents, 60000);
+      assert.equal(wire(report).provisional_fee_cents, 0);
+      assert.equal(wire(report).inventory_funding_cents, 60000);
+      assert.equal(part(report, 'supplier').inventory_funding_sources[0].status, 'source_quantity_remaining');
+      assert.equal(report.profitability.totals.known_operating_expenses_cents, 0);
       assert.equal(part(report, 'supplier').funding_not_represented_cents, 60000);
       assert.equal(report.cash.totals.bank_payments_cents, 100000);
     }
@@ -394,7 +399,8 @@ async function main() {
       const report = run(await source(tables, floor), bills);
       assert.equal(sum(costRows(report, 'base_cost'), 'cents'), 40000);
       assert.equal(wire(report).cost_overlap_cents, floor ? 40000 : 50000);
-      assert.equal(wire(report).provisional_fee_cents, floor ? 60000 : 50000);
+      assert.equal(wire(report).provisional_fee_cents, floor ? 60000 : 0);
+      assert.equal(wire(report).inventory_funding_cents, floor ? 0 : 50000);
       assert.equal(part(report, 'supplier').cost_coverage.some(e => e.outside_period), !floor);
       assert.equal(report.cash.totals.bank_payments_cents, 100000);
     }
@@ -426,9 +432,10 @@ async function main() {
       assert.equal(report.profitability.totals.nexttrade_product_cost_cents, 40000);
       assert.equal(report.profitability.totals.nexttrade_sales_cents, 400000);
       assert.equal(wire(report).cost_overlap_cents, 40000);
-      assert.equal(wire(report).provisional_fee_cents, 60000, 'Unsold stock must not become overlap with sold product costs');
-      assert.equal(report.profitability.totals.operating_expenses_cents, 60000);
-      assert.equal(report.profitability.totals.known_operating_result_cents, 300000);
+      assert.equal(wire(report).provisional_fee_cents, 0);
+      assert.equal(wire(report).inventory_funding_cents, 60000, 'Unsold stock is separate, not overlap with sold product costs');
+      assert.equal(report.profitability.totals.operating_expenses_cents, 0);
+      assert.equal(report.profitability.totals.known_operating_result_cents, 360000);
       assert.equal(report.cash.totals.bank_payments_cents, 100000);
       assert.equal(wire(report).provisional_overlap_reduction_cents, review === 'pending' ? 40000 : 0);
       assert.equal(wire(report).validated_fee_reduction_cents, review === 'validated' ? 40000 : 0);

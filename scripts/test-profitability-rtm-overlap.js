@@ -201,6 +201,40 @@ async function main() {
     assert.equal(wire(r).provisional_fee_cents, null);
     assert.equal(cash(r), 1344725);
   });
+  test('goods-only funded remainder is not fees and does not claim physical stock without quantities', () => {
+    for (const validation_status of ['pending', 'validated']) {
+      const r = run({ bills: [bill({ bill_type: 'goods', category: 'cost_of_goods', validation_status, total_amount: 10000 })],
+        cells: [cell({ base_cost: 6000, inbound_allowance: 0, goods_profit: 14000, profit: 14000,
+          rtm_cost_coverage: { base_cost: [coverage(600000)] } })], banks: [bank('wire', 10000)],
+        transfers: [transfer('wire', 10000, { lifetime_rows: [{ payment_id: 'payment-wire', bill_id: 'bill', portion: 10000, bill_total: 10000 }] })] });
+      assert.equal(wire(r).provisional_fee_cents, 0);
+      assert.equal(wire(r).cost_overlap_cents, 600000);
+      assert.equal(wire(r).inventory_funding_cents, 400000);
+      assert.equal(part(r).inventory_funding_sources[0].status, 'goods_classification_review');
+      assert.equal(total(r).known_operating_result_cents, 1400000);
+      assert.equal(cash(r), 1000000);
+    }
+  });
+  test('funding chronology not wire ids determines monthly residuals', () => {
+    for (const [june, july] of [['a-june', 'b-july'], ['z-june', 'a-july']]) {
+      const banks = [{ ...bank(june, 1000), posted_date: '2026-06-05', date: '2026-06-04' },
+        { ...bank(july, 500), posted_date: '2026-07-08', date: '2026-06-01' }];
+      const transfers = [transfer(july, 500), transfer(june, 1000)];
+      const periods = [['2026-06-01', '2026-06-30'], ['2026-07-01', '2026-07-31'], ['2026-06-01', '2026-07-31']];
+      const reports = periods.map(([from, to]) => {
+        const data = input({ cells: [cell({ invoice_date: '2026-06-10', inbound_allowance: 1000,
+          rtm_cost_coverage: { inbound_allowance: [coverage(100000)] } })], bills: [bill({ total_amount: 1500, bill_date: '2026-06-02' })],
+          banks: banks.filter(b => b.posted_date >= from && b.posted_date <= to), transfers });
+        data.periods[0].stats.rtm_funding_bank = banks.filter(b => b.posted_date < from || b.posted_date > to);
+        data.periods[0].stats.spending.party_funds[0].transfers.forEach(t => t.lifetime_rows[0].bill_total = 1500);
+        return build(data, { from, to });
+      });
+      assert.equal(wire(reports[0]).provisional_fee_cents, 0);
+      assert.equal(wire(reports[1]).provisional_fee_cents, 50000);
+      assert.deepEqual(reports[2].cash.wireGroups.map(w => [w.id, w.provisional_fee_cents]), [[june, 0], [july, 50000]]);
+      assert.equal(cash(reports[0]) + cash(reports[1]), cash(reports[2]));
+    }
+  });
   test('restricted margins cannot reconstruct cost coverage; input is never mutated', () => {
     const data = input(), before = JSON.stringify(data);
     build(data, { from: '2026-11-01', to: '2026-11-30' });

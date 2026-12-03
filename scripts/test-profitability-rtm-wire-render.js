@@ -97,6 +97,18 @@ for (const text of ['Full bill $600.00', 'PENDING-1', 'VALIDATED-2',
 assert(!html.includes('UNRELATED') && !html.includes('unrelated-cost') && !html.includes('unrelated-bill'));
 assert(!html.includes('funding stays in Professional Fees until'));
 assert.equal(JSON.stringify(wire), before, 'Presentation never mutates engine metadata');
+const stockMarkup = render([{ ...wire, inventory_funding_cents: 15000, provisional_fee_cents: 29000,
+  rows: [{ ...pending, bill_validation_status: 'pending', inventory_funding_cents: 15000,
+    funding_unexplained_cents: 0, inventory_funding_sources: [{ id: 'stock-source', remaining_cents: 15000,
+      source_quantity: 500, unit: 'lb', status: 'source_quantity_remaining' }] }] }]);
+assert(stockMarkup.includes('<dt>Goods funding outside sold costs</dt><dd>$150.00'));
+assert(stockMarkup.includes('not an expense or fee'));
+assert(stockMarkup.includes('Remaining source purchase cost: $150.00 from 500 lb purchased'));
+assert(stockMarkup.includes('Unvalidated - blocked for new payable wires.'));
+assert(stockMarkup.includes('Linked funding still unexplained: $0.00'));
+const classifiedGoods = render([{ ...wire, rows: [{ ...pending, inventory_funding_cents: 15000,
+  inventory_funding_sources: [{ id: 'purpose-only', status: 'goods_classification_review' }] }] }]);
+assert(classifiedGoods.includes('physical stock still needs reconciliation'));
 const validatedPending = render([{ ...wire, rows: [{ ...pending, reduces_professional_fees: true,
   provisional_overlap_reduction_cents: 0, validated_fee_reduction_cents: 30000 }] }]);
 assert(validatedPending.includes('Validation: active, validated, undisputed bill link'));

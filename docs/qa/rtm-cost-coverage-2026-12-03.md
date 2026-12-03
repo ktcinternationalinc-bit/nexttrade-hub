@@ -3,10 +3,35 @@
 Status: implemented and locally verified; Claude review and live acceptance pending.
 No deployment, migration, bill validation, payment or other financial-data write.
 
+## December 3 Review Corrections
+
+Claude correctly identified two pre-release defects. Funded unsold supplier goods
+must not be Professional Fees. Separate `inventory_funding_cents` now reserves
+the verified remaining purchase portions once, outside sold order costs and
+operating expenses. Source quantities/line IDs come from the valid KTC or selected
+NT cost allocation, with mixed/conflicting/hidden evidence kept unresolved.
+An explicitly goods-only bill without quantities can establish goods funding,
+but is labeled `goods_classification_review`, never proof of physical stock.
+Bare vendor/release matches and purchase-average references do not establish stock.
+The real source tests now assert this rule; their prior contrary assertions were
+wrong and have been corrected, not discarded. Cash and sold order costs are unchanged.
+
+Funding reservations now consume budgets by bank posting date (transaction date
+fallback), then source ID for same-day ties. Changing the IDs cannot move a fee
+between June and July. Dedicated tests pin separate/combined period results.
+Focused results after corrections: source 27/27; overlap 21/21. Full retest follows.
+
+Max clarified that only validated bills may be payable in new wires. Pending
+allocation handling in this report is a historical safety net, not permission to
+pay. Unvalidated linked bills now raise a review warning and a visible blocked-for-new-wire
+notice. UI/server payment-gate changes are being tested separately in this candidate.
+
 Worktree: `.codex-pnl-receipt-costing`, branch `codex/pnl-receipt-costing`.
-Base: `36971ace26c4f251bc1304f978fe5ae00b5dc5be` (ABJ).
-This is not a claim that ABJ is the current live release. Recheck main and the
-deployed build before assembling a production candidate.
+Integrated base: `51ea63914513915fb22d71704415c79a588f0a2b` (ABM).
+Package 2 `8bab7077` rebased without conflicts to `dcddab10`;
+companion foundation `d5f91f70` rebased to `6e29985e`.
+ABN is reserved in the shared production-move ledger. Max authorized coordinated
+passed/agreed releases; Claude review, integrated retest and live acceptance remain gates.
 
 ## What Changed
 
@@ -17,7 +42,7 @@ deployed build before assembling a production candidate.
   because they await validation. Proven overlap reduces provisional RTM fees
   without validating the bill or manufacturing payment evidence.
 - Partial coverage is conserved across multiple sales and funding transfers.
-  The unmatched fee, unsold inventory and unfunded bill balance remain distinct.
+  The unmatched fee, separately classified goods funding and unfunded bill balance remain distinct.
   Duplicate/conflicting identities, disputed sources and unavailable history
   cannot create new coverage.
 - All authorized RTM funding shares one coverage budget before the display period
@@ -125,8 +150,8 @@ remain outside this patch.
 
 1. Local source, route, browser, build and independent-review corrections are done.
 2. Give Claude the exact candidate diff/commit and evidence for the agreed review.
-   Merge current main and Claude's separately reviewed exact NT matching adapter
-   carefully; do not overwrite either developer's costing work.
+   Preserve current main. Claude's unfinished exact NT matching adapter is excluded
+   from this release; it has separate QA and SQL gates.
 3. Check current badge/history and use the single Git-main-to-Vercel release path
    after the named production gate. Do not start a parallel CLI deployment.
 4. Live read-only acceptance: compare the same June snapshot and options, open
