@@ -42,13 +42,15 @@ test('scope, newest document, malformed decisions and prototype keys are isolate
   assert.equal(nt.report_selected, true, 'KTC category decisions cannot exclude Nextrade');
   assert.equal(nt.selection_category_key, 'nexttrade:rent');
 });
-test('canonical expense kinds recognize travel, marketing, meals and labels, not shipment costs', () => {
+test('canonical expense kinds recognize travel, marketing, meals and labels while shipment costs stay out by default', () => {
   const categories = ['travel', 'marketing', 'meals'].map(key => ({ key, label: key.toUpperCase(), kind: key === 'marketing' ? 'other_expense' : 'expense' }));
   const r = report({ expense_categories: [...categories, { key: 'custom_cogs', kind: 'cogs' }], raw_bills: [
     ...categories.map(c => bill(c.key, { category: c.label })), bill('cogs', { category: 'custom_cogs' }), bill('shipment', { category: 'travel', release_number: '123' })] });
   assert.equal(expense(r), 30000);
   assert.equal(rows(r).find(r => r.id === 'bill:travel').category, 'travel');
-  assert.ok(rows(r).filter(r => ['bill:cogs', 'bill:shipment'].includes(r.id)).every(r => !r.selection_eligible && !r.included));
+  assert.equal(rows(r).find(r => r.id === 'bill:cogs').selection_eligible, false);
+  assert.equal(rows(r).find(r => r.id === 'bill:shipment').selection_eligible, true);
+  assert.ok(rows(r).filter(r => ['bill:cogs', 'bill:shipment'].includes(r.id)).every(r => !r.included));
 });
 test('profit category choices span accounts; later item restores one row without touching actual cash', () => {
   const stats = { raw_bank_transactions: [bank('a', -100), bank('b', -50, { account_id: 'bank-2' }), bank('dec', -20, { date: '2026-12-01', posted_date: '2026-12-01' })] };
@@ -61,7 +63,7 @@ test('profit category choices span accounts; later item restores one row without
   assertDrill(r, 'profitability', 'operating_expenses_cents');
   assert.equal(r.monthly[0].profitability.operating_expenses_cents, 5000);
 });
-test('reviewable exclusions remove unknown blockers and preserve original reasons; include cannot validate', () => {
+test('reviewable exclusions remove blockers and an include requires a known amount', () => {
   for (const extra of [{ total_amount: null }, { category: 'unmapped' }]) {
     const stats = { raw_bills: [bill('a', extra)] };
     const base = report(stats), r = report(stats, [doc('profitability', {}, { 'bill:a': choice(false) })]);
@@ -69,7 +71,7 @@ test('reviewable exclusions remove unknown blockers and preserve original reason
     assert.equal(expense(r), 0);
     assert.ok(rows(r)[0].reason.includes(rows(base)[0].source_reason));
     assert.equal(rows(r)[0].report_selected, false);
-    assert.equal(rows(report(stats, [doc('profitability', {}, { 'bill:a': choice(true) })]))[0].included, false);
+    assert.equal(rows(report(stats, [doc('profitability', {}, { 'bill:a': choice(true) })]))[0].included, extra.category === 'unmapped');
   }
   const disputed = { raw_bills: [bill('a', { disputed: true })] };
   const forcedIn = report(disputed, [doc('profitability', {}, { 'bill:a': choice(true) })]);
@@ -88,14 +90,15 @@ test('pending validation is included provisionally unless the user excludes it',
   assert.equal(rows(included)[0].bill_review_status, 'pending');
   assert.equal(rows(included)[0].unvalidated_bill, true);
 });
-test('eligible KTC mirror is selectable; inactive, foreign and shipment bills remain blocked', () => {
+test('eligible KTC mirror is selectable; inactive, foreign and shipment bills stay out on a category include', () => {
   const stats = { nexttrade_bill_ids: ['bridge'], raw_bills: [bill('inactive', { record_status: 'deleted' }), bill('bridge'), bill('foreign', { currency: 'CAD' }), bill('shipment', { release_number: '123' })] };
   const r = report(stats, [doc('profitability', { rent: choice(true) })]);
   const bridge = rows(r).find(row => row.id === 'bill:bridge');
   assert.equal(bridge.selection_eligible, true);
   assert.equal(bridge.included, true);
   assert.equal(bridge.report_contribution_cents, 10000);
-  assert.ok(rows(r).filter(row => row !== bridge).every(row => !row.selection_eligible && !row.included));
+  assert.ok(rows(r).filter(row => row !== bridge).every(row => !row.included));
+  assert.ok(rows(r).filter(row => ['bill:inactive', 'bill:foreign'].includes(row.id)).every(row => !row.selection_eligible));
   assert.equal(expense(r), 10000);
   for (const prefs of [doc('profitability', { rent: choice(false) }), doc('profitability', {}, { 'bill:bridge': choice(false) })]) {
     const excluded = report(stats, [prefs]);
@@ -103,6 +106,25 @@ test('eligible KTC mirror is selectable; inactive, foreign and shipment bills re
     assert.equal(rows(excluded).find(row => row.id === 'bill:bridge').report_contribution_cents, 0);
     assert.deepEqual(actual(excluded), actual(r));
   }
+});
+test('transaction overrides count one reviewed bill through later category edits and reset to the default', () => {
+  const stats = { raw_bills: [
+    bill('labor', { category: 'contracted_labor', total_amount: 20 }),
+    bill('freight-a', { category: 'freight' }), bill('freight-b', { category: 'freight' }),
+    bill('unknown', { category: 'unmapped' }),
+  ] };
+  const categorized = { contracted_labor: choice(true), freight: choice(true) };
+  assert.equal(expense(report(stats, [doc('profitability', categorized)])), null);
+  const options = { 'bill:freight-a': choice(true), 'bill:unknown': choice(false) };
+  const bulk = { ...categorized, freight: choice(false, 2) };
+  const overridden = report(stats, [doc('profitability', bulk, options, { revision: 2 })]);
+  assert.equal(expense(overridden), 12000);
+  assert.equal(rows(overridden).find(row => row.id === 'bill:freight-a').report_contribution_cents, 10000);
+  assert.equal(rows(overridden).find(row => row.id === 'bill:freight-b').report_contribution_cents, 0);
+  assertDrill(overridden, 'profitability', 'operating_expenses_cents');
+  const reset = report(stats, [doc('profitability', bulk, { ...options, 'default:bill:freight-a': choice(true, 3) }, { revision: 3 })]);
+  assert.equal(expense(reset), 2000);
+  assert.equal(rows(reset).find(row => row.id === 'bill:freight-a').selection_choice, 'category');
 });
 test('positive bank and card expense refunds credit expense, never sales or extra bank cash', () => {
   const stats = { expense_categories: [{ key: 'travel', kind: 'expense' }], raw_bank_transactions: [bank('purchase', -100, { classification: 'travel' }), bank('refund', 20, { classification: 'travel' }), bank('card-refund', 10, { classification: 'travel', is_credit_card: true }), bank('receipt', 30, { classification: 'travel', matched_invoice_id: 'invoice' })] };

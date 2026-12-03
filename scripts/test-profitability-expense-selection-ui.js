@@ -29,7 +29,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
         source_amount_cents: 7000, included: false, selection_eligible: false, source_treatment: 'already_ktc', report_contribution_cents: 0, reason: 'Already included in preferred KTC expense' }));
     for (const basis of ['profitability', 'cash']) {
       data[basis].expenseSelectionRows = expenses.map(expense => ({ ...expense, source_included: expense.included, management_expense_cents: expense.credit_card ? 0 : expense.cents,
-        ...reportSelectionMetadata(expense, basis, [...documents.values()], expense.selection_eligible !== false && !(basis === 'cash' && expense.credit_card)) }));
+        ...reportSelectionMetadata(expense, basis, [...documents.values()], expense.selection_eligible !== false && !(basis === 'cash' && expense.credit_card), true) }));
       data[basis].expenseSelectionRows.forEach(expense => { if (expense.report_excluded) expense.included = false; });
       if (basis === 'profitability') data[basis].totals.operating_expenses_cents = data[basis].expenseSelectionRows.filter(expense => expense.currency === 'USD' && expense.selection_eligible && expense.report_selected).reduce((sum, expense) => sum + expense.cents, 0);
       else {
@@ -74,9 +74,9 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
     await review.getByLabel('Selection month', { exact: true }).selectOption(value);
     await openGroups();
   });
-  const save = async locator => {
+  const save = async (locator, selected) => {
     const before = saves.length;
-    const choice = await locator.inputValue() === 'include' ? 'exclude' : 'include';
+    const choice = selected || (await locator.inputValue() === 'include' ? 'exclude' : 'include');
     await withoutFetch('Report selection save', async () => {
       const response = page.waitForResponse(value => value.url().endsWith('/profitability-report-selections'));
       await locator.selectOption(choice);
@@ -91,7 +91,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert.equal(await review.locator('table').count(), 0, 'Collapsed groups do not render source tables');
   await withoutFetch('Expand expense groups', openGroups);
   assert.equal(await item('expense-a').inputValue(), 'include');
-  assert.equal(await item('expense-b').inputValue(), 'exclude');
+  assert.equal(await item('expense-b').inputValue(), 'default');
   assert(await item('expense-a').isEnabled(), 'All-month review can edit the item in its own month');
   assert(await category().isEnabled(), 'Each category is scoped to its displayed month');
   assert.equal(await category().inputValue(), 'mixed');
@@ -110,7 +110,7 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   await item('expense-b').selectOption('include');
   await started;
   await review.getByRole('status').filter({ hasText: 'Saving report selection' }).waitFor();
-  assert.equal(await item('expense-b').inputValue(), 'exclude', 'No optimistic success during an unconfirmed save');
+  assert.equal(await item('expense-b').inputValue(), 'default', 'No optimistic success during an unconfirmed save');
   assert(await item('expense-a').isDisabled());
   assert(await page.getByRole('button', { name: 'Refresh report', exact: true }).isDisabled());
   assert.equal(saves.length, 1);
@@ -120,15 +120,14 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert.equal(await item('expense-b').inputValue(), 'include', 'Excluded item can be included again');
   await save(category());
   assert.equal(await category().evaluate(select => select.closest('details').open), true, 'Category selector does not toggle disclosure');
-  assert.equal(await item('expense-a').inputValue(), 'exclude', 'Later category choice overrides older item choice');
-  assert.equal(await item('expense-b').inputValue(), 'exclude', 'Later category choice overrides older item choice');
+  assert.equal(await item('expense-a').inputValue(), 'include', 'Later category choice preserves the first item override');
+  assert.equal(await item('expense-b').inputValue(), 'include', 'Later category choice preserves the second item override');
   await save(item('expense-a'));
-  assert.equal(await item('expense-a').inputValue(), 'include', 'Later item overrides category for itself');
-  assert.equal(await item('expense-b').inputValue(), 'exclude', 'Other item keeps its category decision');
+  assert.equal(await item('expense-a').inputValue(), 'exclude', 'One item can be excluded independently');
+  assert.equal(await item('expense-b').inputValue(), 'include', 'Other item keeps its own decision');
   assert.equal(await category().inputValue(), 'mixed');
   await save(category());
   assert.equal(await item('expense-b').inputValue(), 'include');
-  await save(item('expense-a'));
   assert.equal(await metric.innerText(), beforeTotal, 'Totals remain unchanged until explicit Refresh');
   await refreshReport('Recalculate report totals');
   assert.notEqual(await metric.innerText(), beforeTotal);
@@ -136,12 +135,12 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   assert.equal(await item('expense-a').inputValue(), 'exclude', 'Saved exclusion survives report refresh');
   assert.equal(await item('expense-b').inputValue(), 'include', 'Saved inclusion survives report refresh');
   await save(item('expense-a'));
-  await save(item('expense-cad'));
+  await save(item('expense-cad'), 'exclude');
   assert.equal(saves.at(-1).currency, 'CAD');
   assert.equal(saves.at(-1).revision, 0);
   assert.equal(await item('expense-a').inputValue(), 'include', 'Currency choices are independent');
   await chooseMonth('2026-10');
-  await save(item('expense-old'));
+  await save(item('expense-old'), 'exclude');
   assert.equal(saves.at(-1).month, '2026-10');
   assert.equal(saves.at(-1).revision, 0);
   await withoutFetch('Cash view change', () => page.getByRole('tab', { name: 'Cash Movement', exact: true }).click());
@@ -156,8 +155,8 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
     await detail.getByRole('button', { name: 'Close breakdown', exact: true }).click();
   });
   await chooseMonth('2026-10');
-  assert.equal(await item('expense-old').inputValue(), 'include', 'Basis choices are independent');
-  await save(item('expense-old'));
+  assert.equal(await item('expense-old').inputValue(), 'default', 'Basis choices are independent');
+  await save(item('expense-old'), 'exclude');
   assert.equal(await page.getByRole('button', { name: 'KTC bank net movement breakdown', exact: true }).innerText(), bankNet, 'Management selections leave actual bank net unchanged');
   assert.equal(saves.at(-1).basis, 'cash');
   assert.equal(saves.at(-1).revision, 0);
@@ -196,23 +195,25 @@ module.exports = async function testExpenseSelections({ page, report, row, compi
   await chooseMonth('2026-11');
   assert(await item('expense-a').isDisabled(), 'Server permission is required even for a local super-admin profile');
   assert.equal(await review.getByRole('combobox', { name: /^Include expense/ }).count(), 4, 'Read-only users retain visible records and disabled source controls');
-  assert.equal(await item('expense-a').inputValue(), fixture({ include_ktc: true }).profitability.expenseSelectionRows[0].report_selected ? 'include' : 'exclude');
+  const readOnlyExpense = fixture({ include_ktc: true }).profitability.expenseSelectionRows[0];
+  assert.equal(await item('expense-a').inputValue(), readOnlyExpense.selection_choice !== 'item'
+    ? 'default' : readOnlyExpense.report_selected ? 'include' : 'exclude', 'Read-only controls retain the saved/default selection');
   canManage = true; includeNtFixture = true;
   await reloadReport(); await chooseMonth('2026-11');
   const ntCategory = review.getByRole('combobox', { name: 'Include category NextTrade rent 2026-11 USD', exact: true });
   const ktcBefore = await item('expense-a').inputValue();
   await save(ntCategory);
   assert.equal(saves.at(-1).key, 'nexttrade:rent');
-  assert.equal(await item('nt-a').inputValue(), 'exclude');
-  assert.equal(await item('nt-b').inputValue(), 'exclude');
+  assert.equal(await item('nt-a').inputValue(), 'default');
+  assert.equal(await item('nt-b').inputValue(), 'default');
   assert.equal(await item('expense-a').inputValue(), ktcBefore);
   await save(item('nt-a'));
   assert.equal(saves.at(-1).key, 'nexttrade:nt-a');
   assert.equal(await item('nt-a').inputValue(), 'include');
-  assert.equal(await item('nt-b').inputValue(), 'exclude');
+  assert.equal(await item('nt-b').inputValue(), 'default');
   await refreshReport(); await chooseMonth('2026-11');
   assert.equal(await item('nt-a').inputValue(), 'include', 'Nextrade inclusion persists');
-  assert.equal(await item('nt-b').inputValue(), 'exclude', 'Nextrade exclusion persists');
+  assert.equal(await item('nt-b').inputValue(), 'default', 'Nextrade category exclusion still supplies the default');
   await withoutFetch('Expense totals open the shared editable details', async () => {
     await metric.click();
     await page.waitForFunction(() => document.querySelector('[aria-label="Expense company"]')?.value === 'KTC');
@@ -303,6 +304,20 @@ if (require.main === module) {
   assert(refresh); assert.equal(refresh.props.disabled, false); assert.equal(refreshes, 0); assert.equal(fetches, 0);
   refresh.props.onClick(); assert.equal(refreshes, 1); assert.equal(fetches, 0);
   console.log('PASS focus, totals and loaded reset never auto-fetch; recalculation is explicit');
+  const freight = { ...ktc, id: 'freight-a', category: 'freight', included: false, selection_default_included: false };
+  const sibling = { ...freight, id: 'freight-b' };
+  const override = { basis: 'profitability', month: freight.month, currency: 'USD', revision: 2,
+    decisions: { categories: { freight: { included: false, revision: 2 } }, items: { 'freight-a': { included: true, revision: 1 } } } };
+  const overridesTree = component.default({ view: 'profitability', active: true, onBusyChange: () => {},
+    report: { ...report, selection_preferences: [override], profitability: { expenseSelectionRows: [freight, sibling] } },
+    renderRows: (rows, control) => rows.map(row => React.createElement(React.Fragment, { key: row.id }, control(row))) });
+  const firstControl = nodes(overridesTree).find(node => node.props['aria-label'] === 'Include expense freight-a');
+  const secondControl = nodes(overridesTree).find(node => node.props['aria-label'] === 'Include expense freight-b');
+  assert.equal(firstControl.props.value, 'include');
+  assert.equal(secondControl.props.value, 'default');
+  assert.equal(secondControl.props.disabled, false);
+  assert.deepEqual(firstControl.props.children.filter(Boolean).map(option => option.props.value), ['default', 'include', 'exclude']);
+  console.log('PASS eligible freight rows expose their own override and default independently of the category');
   const fee = { ...ktc, category: 'professional_fees', id: 'fee', sourceType: 'vendor_bill' };
   const applied = { ...fee, id: 'applied', sourceType: 'rtm_payment_explanation', included: false,
     report_contribution_cents: 0, status: 'payment_explanation', wire_id: 'rtm-wire', reduces_professional_fees: true };
@@ -321,5 +336,5 @@ if (require.main === module) {
   assert.equal(component.reviewTreatment(applied), 'Linked bill payment');
   assert.equal(component.reviewTreatment(covered), 'Covered within the linked RTM bill');
   console.log('PASS Professional Fees separates fees counted on their own, amounts covered within RTM bills and excluded expenses');
-  console.log('5 merge-focused Node checks passed. Browser fixture not executed.');
+  console.log('6 expense selection UI checks passed. Browser fixture not executed.');
 }

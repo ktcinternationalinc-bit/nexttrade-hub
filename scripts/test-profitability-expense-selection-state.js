@@ -49,17 +49,18 @@ const markup = (component, props) => renderToStaticMarkup(React.createElement(co
 
 function parentBridge() {
   const state = { reports: { cached: { refresh: 5, report: { totals: { amount: 123 } } } }, stale: false, externalStale: false, notifications: [] };
-  const ownSelectionEvent = { current: false }, sourceRevision = { current: 0 };
+  const ownSelectionEvent = { current: false }, sourceRevision = { current: 0 }, categorySourceRevision = { current: 0 };
   const listener = parentNodes.find(node => node.type === 'VariableDeclarator' && node.id.name === 'changed');
   const callback = parentNodes.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'selectionChanged');
   let bridge;
   const notify = date => { state.notifications.push(date); bridge.externalChange(); };
   const forbidden = () => assert.fail('Selection invalidation must not fetch or trigger report refresh');
   bridge = new Function('ownSelectionEvent', 'sourceRevision', 'setSelectionExternalStale', 'setSourceChanged', 'setResults',
-    'notifyKtcExpensesChanged', 'setRefresh', 'hubFetch',
+    'notifyKtcExpensesChanged', 'setRefresh', 'hubFetch', 'categorySourceRevision', 'setCategoryRevision',
     `const changed = ${code(listener.init)}; ${code(callback)}; return { onChanged: selectionChanged, externalChange: changed };`)(
     ownSelectionEvent, sourceRevision, value => { state.externalStale = value; }, value => { state.stale = value; },
-    update => { state.reports = update(state.reports); }, notify, forbidden, forbidden);
+    update => { state.reports = update(state.reports); }, notify, forbidden, forbidden, categorySourceRevision,
+    value => { state.categoryRevision = value; });
   return { ...bridge, state, sourceRevision };
 }
 
@@ -193,7 +194,8 @@ function fixture(overrides = {}) {
   h.flush();
   return { h, props, report, stored, calls, busy, published, control, bridge, onBusyChange,
     async change(label, checked) {
-      const promise = h.find(label).props.onChange({ target: { value: checked ? 'include' : 'exclude' } });
+      const value = typeof checked === 'string' ? checked : checked ? 'include' : 'exclude';
+      const promise = h.find(label).props.onChange({ target: { value } });
       h.flush(); await promise; h.flush();
     },
   };
@@ -260,7 +262,7 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
       'Unvalidated bill; amount is provisional until reviewed', 'Included provisionally / unvalidated bill',
       'KTC expense preferred', 'Order-cost overlap', 'INV-199', '1002-30', 'Customer A', 'Allocated: $200.00',
       'Added to operating expenses here: $0.00', 'Operating checking - 4821', 'Bank record: bank-source-1']) assert(html.includes(text), text);
-    assert.equal((html.match(/<summary>Source details<\/summary>/g) || []).length, rows.length, 'Every source row has an evidence disclosure');
+    assert.equal((html.match(/<summary>Source details[^<]*<\/summary>/g) || []).length, rows.length, 'Every source row has an evidence disclosure');
     assert.equal((html.match(/title="Open bill evidence:/g) || []).length, 2);
     assert(!markup(sourceUi.SourceRows, { ...props, canBill: false }).includes('title="Open bill evidence:'), 'Existing bill permission still applies');
     const unknown = markup(sourceUi.SourceRows, { ...props, rows: [rows[2]] });
@@ -310,8 +312,8 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
     const fresh = { ...f.report, selection_preferences: [], profitability: { ...f.report.profitability,
       expenseSelectionRows: [{ ...expense('default', '2026-11'), report_selected: undefined }, { ...expense('excluded', '2026-11'), report_selected: false }] } };
     f.h.update({ report: fresh });
-    assert.equal(f.h.find(item('default')).props.value, 'include');
-    assert.equal(f.h.find(item('excluded')).props.value, 'exclude');
+    assert.equal(f.h.find(item('default')).props.value, 'default');
+    assert.equal(f.h.find(item('excluded')).props.value, 'default');
     f.h.unmount();
   });
   await test('Category review keeps undated/restricted records visible and sorts paired KTC/Nextrade sources together', () => {
@@ -327,15 +329,25 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
     assert(groups[2].startsWith('NextTrade / 2026-11 / Rent'));
     assert.equal(f.calls.length, 0); f.h.unmount();
   });
+  await test('Use default clears one saved expense override through the real handler', async () => {
+    const f = fixture();
+    await f.change(item('nov-a'), false);
+    await f.change(item('nov-b'), false);
+    await f.change(item('nov-a'), 'default');
+    assert.equal(f.calls.at(-1).key, 'default:nov-a');
+    assert.equal(f.h.find(item('nov-a')).props.value, 'default');
+    assert.equal(f.h.find(item('nov-b')).props.value, 'exclude');
+    f.h.unmount();
+  });
   await test('Individual and category controls expose explicit Include/Exclude selects and disabled Mixed option', () => {
     const f = fixture();
-    for (const [label, values] of [[item('nov-a'), ['include', 'exclude']], [category('2026-11'), ['include', 'exclude', 'mixed']]]) {
+    for (const [label, values] of [[item('nov-a'), ['default', 'include', 'exclude']], [category('2026-11'), ['include', 'exclude', 'mixed']]]) {
       const select = f.h.find(label);
       assert.equal(select.type, 'select');
       const options = React.Children.toArray(select.props.children);
       assert.deepEqual(options.map(option => option.props.value), values);
-      assert(options[0].props.children.startsWith('Include'));
-      assert(options[1].props.children.startsWith('Exclude'));
+      assert(options.find(option => option.props.value === 'include').props.children.startsWith('Include'));
+      assert(options.find(option => option.props.value === 'exclude').props.children.startsWith('Exclude'));
       if (values.includes('mixed')) assert.equal(options[2].props.disabled, true);
     }
     assert.equal(f.calls.length, 0); f.h.unmount();
@@ -430,9 +442,9 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
       ['2026-11', 13, 'category', 'rent'], ['2026-11', 14, 'item', 'nov-a'],
     ]);
     assert.equal(f.h.find(item('nov-a')).props.value, 'exclude');
-    assert.equal(f.h.find(item('nov-b')).props.value, 'include', 'Later category overrides older item');
+    assert.equal(f.h.find(item('nov-b')).props.value, 'exclude', 'Later category preserves the older item override');
     assert.equal(f.h.find(item('oct-a')).props.value, 'exclude', 'November category cannot override October');
-    assert.equal(f.h.find(category('2026-11')).props.value, 'mixed');
+    assert.equal(f.h.find(category('2026-11')).props.value, 'exclude');
     assert.equal(f.published.length, 5, 'Every confirmed save publishes its document');
     assert.equal(JSON.stringify(f.report), snapshot, 'Loaded report/totals are not mutated');
     assert.deepEqual(f.bridge.state.notifications, ['2026-11-01', '2026-10-01', '2026-11-01', '2026-11-01', '2026-11-01']);
@@ -489,7 +501,7 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
     sibling.decisions.items['sales:invoice:other-editor'] = { included: false, revision: 13 };
     f.stored.set(scope, sibling);
     publish(sibling);
-    assert.equal(f.h.find(item('nov-b')).props.value, 'exclude', 'New shared category overrides loaded row flags');
+    assert.equal(f.h.find(item('nov-b')).props.value, 'default', 'The row inherits the shared category');
     assert.equal(f.calls.length, 1, 'Shared report prop updates never fetch');
     await f.change(item('nov-a'), true);
     assert.equal(f.calls.at(-1).revision, 13, 'New shared revision overrides stale local revision 12');
@@ -497,7 +509,7 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
     assert.equal(published.at(-1).decisions.items['sales:invoice:other-editor'].included, false, 'Sibling choice survives expense save');
     const latest = results.scope.report;
     f.h.update({ report: f.report });
-    assert.equal(f.h.find(item('nov-b')).props.value, 'exclude', 'Older prop documents cannot replace newer local choices');
+    assert.equal(f.h.find(item('nov-b')).props.value, 'default', 'The row still inherits the shared category');
     await f.change(item('nov-b'), true);
     assert.equal(f.calls.at(-1).revision, 14, 'New local revision wins over stale props');
     const beforeOldMerge = results;
@@ -545,7 +557,7 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
   for (const failure of ['conflict', 'unavailable', 'network', 'unconfirmed', 'wrong-month']) await test(failure + ' keeps old decision, marks stale, and blocks retry', async () => {
     const f = fixture(); f.control.failure = failure;
     await f.change(item('nov-a'), false);
-    assert.equal(f.h.find(item('nov-a')).props.value, 'include');
+    assert.equal(f.h.find(item('nov-a')).props.value, 'default');
     assert.equal(f.published.length, 0, 'Failed/unconfirmed saves never publish a document');
     assert.equal(f.h.find(item('nov-a')).props.disabled, true);
     assert(f.h.nodes().some(node => node.props.role === 'alert'));
@@ -561,7 +573,7 @@ async function test(name, run) { await run(); passed++; console.log('PASS ' + na
     await handler({ target: { value: 'exclude' } });
     f.h.flush();
     assert.equal(f.calls.length, 1);
-    assert.equal(f.h.find(item('nov-a')).props.value, 'include', 'No optimistic success');
+    assert.equal(f.h.find(item('nov-a')).props.value, 'default', 'No optimistic success');
     f.h.update({ busy: true });
     for (let i = 0; i < 3; i++) f.h.update({ onBusyChange: f.onBusyChange });
     assert.deepEqual(f.busy, [true], 'Stable parent callback does not run effect cleanup');

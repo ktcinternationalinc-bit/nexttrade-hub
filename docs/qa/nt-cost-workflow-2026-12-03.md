@@ -2,7 +2,7 @@
 
 ## Scope
 
-ABY makes existing product-group/rate and exact supplier-bill mapping tools
+ABZ makes existing product-group/rate and exact supplier-bill mapping tools
 available inside Profitability & Cash Flow. Original invoice evidence with a
 strict 1001/1002 release header now supplies Canada/Texas origin when a supplier
 bill does not repeat that release. It does not create a bill allocation or
@@ -58,8 +58,10 @@ application guard was weakened. Production deployment/live checks follow.
 ## Integration Gate
 
 Integrated live ABT product corrections and ABW Bills/reminder changes without
-reverting either release. ABY is reserved for this bounded workbench update;
+reverting either release. ABZ is reserved for this bounded workbench update;
 RTM banking used ABX while this candidate was being tested and is preserved.
+The concurrent ABY transaction-override release is also preserved. Its expense
+selection engine regression passes on the integrated tree (22 checks).
 On the merged tree, product costing 38/38, navigation 13/13 and the existing
 line-cost correction regression pass. Product correction saves now mark the
 retained report stale and require explicit Refresh; a stale repeat save is
