@@ -76,6 +76,8 @@ function harness(options = {}) {
     if (table === 'accounting_invoices') return [];
     if (table === 'nextrade_sales_invoices') return [];
     if (table === 'nextrade_invoice_evidence' || table === 'nextrade_cost_mappings' || table === 'nextrade_cost_matches') return [];
+    // NT typed line costs (Max 4 Dec): installed and empty by default; its absence / failures are tested below.
+    if (table === 'nextrade_line_costs') return [];
     if (table === 'product_costs') return [];
     if (table === 'profitability_report_selections') return [];
     if (table === 'company_bill_links') return [];
@@ -287,6 +289,19 @@ test('optional exact-cost schema absence differs from permission and connection 
   }
   for (const code of ['42501', '57014', undefined]) {
     const h = harness({ grants, queryError: { table: 'nextrade_cost_matches', code, message: 'Cannot read nextrade_cost_matches' } });
+    const result = await h.run({ include_nexttrade_sales: true });
+    assert.equal(result.status, 503); assert.equal(result.body.report, undefined);
+  }
+});
+
+test('typed NextTrade line costs: a missing table reads as nothing typed; permission, timeout and connection failures fail closed', async () => {
+  const grants = [...GRANTS, 'company.nextrade.view'];
+  for (const code of ['PGRST205', '42P01']) {
+    const h = harness({ grants, queryError: { table: 'nextrade_line_costs', code, message: 'Missing nextrade_line_costs' } });
+    assert.equal((await h.run({ include_nexttrade_sales: true })).status, 200);
+  }
+  for (const code of ['42501', '57014', '42703', 'PGRST204', undefined]) {
+    const h = harness({ grants, queryError: { table: 'nextrade_line_costs', code, message: 'Cannot read nextrade_line_costs' } });
     const result = await h.run({ include_nexttrade_sales: true });
     assert.equal(result.status, 503); assert.equal(result.body.report, undefined);
   }

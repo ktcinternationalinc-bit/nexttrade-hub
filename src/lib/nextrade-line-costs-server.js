@@ -2,7 +2,9 @@
 import { NT_LINE_RATE, NT_LINE_UNITS, ntLineKeyOf } from './nextrade-line-costs';
 
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
-const notInstalled = e => ['PGRST205', '42P01', '42703', 'PGRST204', 'PGRST200'].includes(e?.code);
+// Same rule as the exact-cost read: ONLY "table does not exist" means "not installed = nothing typed".
+// Permission, timeout, connection or any other error fails closed (no report).
+const notInstalled = e => ['PGRST205', '42P01'].includes(e?.code);
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const PAGE = 1000, MAX_ROWS = 50000;
 
