@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACT',
+    date: '2026-12-04',
+    label: 'Security: actions run as the signed-in person',
+    items: [
+      'When a screen sends your sign-in, the Hub now always takes your identity from it and refuses a request that names a different person. This closes a gap where knowing another user ID could let someone act as that person.',
+      'Screens that do not send the sign-in yet keep working as before and are logged so they can be moved over next. No data or screen changes.',
+    ],
+  },
+  {
     version: 'v55.83-ACS',
     date: '2026-12-04',
     label: 'Work Feed always shows fresh data; Hub self-checks repaired',
