@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACO',
+    date: '2026-12-04',
+    label: 'Audit Trail: customer and release on deposit matches',
+    items: [
+      'Each "deposit matched to invoice" entry in the Audit Trail now also shows the customer name and the release number of the invoice.',
+      'Looked up when the entry is shown; nothing stored is changed.',
+    ],
+  },
+  {
     version: 'v55.83-ACN',
     date: '2026-12-04',
     label: 'Freeze a month of the management report',
