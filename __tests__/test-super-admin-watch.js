@@ -177,7 +177,7 @@ test('route: verified sign-in, super admin only, fails closed, writes nothing', 
   assert.match(route, /ctx\.readError\)[^\n]*503/);
   assert.match(route, /ctx\.isSuperAdmin !== true\)[^\n]*403/);
   assert.equal(/\.(insert|update|upsert|delete|rpc)\(/.test(route), false, 'no writes, no RPC');
-  assert.equal(/\b(let|const)\b|`/.test(route.replace(/^export const [a-zA-Z]+ = [^;]+;$/gm, '')), false, 'API route stays var + concat (Next config exports aside)');
+  assert.equal(/\b(let|const)\b|`/.test(route.replace(/^export const [a-zA-Z]+ = [^;]+;\r?$/gm, '')), false, 'API route stays var + concat (Next config exports aside)');
   assert.match(route, /import \{ verifiedCaller \} from/);
   assert.match(route, /import \{ loadUserPermissions \} from/);
   assert.match(route, /import \{ fetchAllRows \} from/);
