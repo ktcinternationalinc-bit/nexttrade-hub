@@ -15,7 +15,7 @@ const COLUMNS = 'company_id,product_code,unit,group_id,revision,created_at,updat
 // NT own groups (Claude, Max 4 Dec): nt_group_id exists once sql/nextrade-own-product-groups.sql is run; before that the old columns are read.
 const COLUMNS_NT = COLUMNS + ',nt_group_id';
 const missingColumn = e => ['42703', 'PGRST204'].includes(e?.code) || /nt_group_id/.test(String(e?.message || ''));
-export const NEXTRADE_MAPPING_ACTIONS = ['list', 'set', 'group_save', 'group_bill_name', 'group_estimate', 'group_bill_names'];
+export const NEXTRADE_MAPPING_ACTIONS = ['list', 'set', 'group_save', 'group_bill_name', 'group_estimate', 'group_bill_names', 'line_cost'];
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const error = (message, status = 400) => Object.assign(new Error(message), { status });

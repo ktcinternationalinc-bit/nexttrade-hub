@@ -6,6 +6,7 @@ import { loadCashProfitability, attachNexttradeProductCosts } from '../../../../
 import { loadNextradeInvoicesForCosts } from '../../../../lib/nextrade-invoice-evidence';
 import { loadNextradeCostMappings, safeOwnGroups } from '../../../../lib/nextrade-cost-mapping-server';
 import { loadActiveNextradeMatches } from '../../../../lib/nextrade-exact-cost-server';
+import { loadNtLineCosts } from '../../../../lib/nextrade-line-costs-server';
 import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bills';
 import { loadNextradeExpenses } from '../../../../lib/nextrade-expenses-server';
 import { verifiedCaller } from '../../../../lib/verified-caller';
@@ -92,6 +93,7 @@ export async function POST(request) {
     let nexttradeMappings = [];
     let nexttradeExactMatches = null;
     let nexttradeNtGroups;
+    let nexttradeLineCosts = null;
     if (canNexttrade && options.includeNexttradeSales) {
       // Cost reservations span authorized invoice months; displayed sales do not.
       const costFloor = window.floor && window.floor > '2026-06-01' ? window.floor : '2026-06-01';
@@ -108,6 +110,8 @@ export async function POST(request) {
       nexttradeExactMatches = await timedRead('nexttrade-exact-matches', () => loadActiveNextradeMatches(db));
       // NT own groups (Claude, Max 4 Dec) — NextTrade-only groups (none until their SQL is run = costing unchanged)
       nexttradeNtGroups = await timedRead('nexttrade-own-groups', () => safeOwnGroups(db));
+      // NT typed line costs (Claude, Max 4 Dec) — costs typed on NextTrade lines (null until its SQL is run = costing unchanged)
+      nexttradeLineCosts = await timedRead('nexttrade-line-costs', () => loadNtLineCosts(db));
       stats.nexttrade_invoice_sources = nexttradeCostInvoices.filter(invoice => invoice.invoice_date >= options.from && invoice.invoice_date <= options.to);
       stats.nexttrade_invoices_available = true;
     }
@@ -228,7 +232,7 @@ export async function POST(request) {
     };
     const generatedAt = new Date().toISOString();
     const costedProfitability = options.includeNexttradeSales
-      ? attachNexttradeProductCosts(profitability, nexttradeCostInvoices, { floor: window.floor, nexttradeMappings, exactMatches: nexttradeExactMatches || undefined, ntGroups: nexttradeNtGroups }) : profitability;
+      ? attachNexttradeProductCosts(profitability, nexttradeCostInvoices, { floor: window.floor, nexttradeMappings, exactMatches: nexttradeExactMatches || undefined, ntGroups: nexttradeNtGroups, lineCosts: nexttradeLineCosts || undefined }) : profitability;
     const report = buildProfitabilityCashFlow({ profitability: costedProfitability, periods: [{ from: options.from, to: options.to, stats }], coverage, generatedAt }, options);
     report.vendorBills = summarizeVendorBills(stats.raw_bills, stats.nexttrade_bill_ids, report.monthly.map(row => row.month));
     report.warnings.push({ code: 'ktc_wave_coverage_unverified',

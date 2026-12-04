@@ -9,6 +9,7 @@ import { normalizeProductKey, pickCost } from './product-cost';
 import { combinePartial, exactLineCost, indexMatches, ktcCostSourceKeys } from './nextrade-exact-cost';
 import { ntGroupIndex, ntGroupInjection, pickNtEstimate } from './nextrade-own-groups';
 import { loadInboundReportContext } from './profitability-inbound-report-server';
+import { indexNtLineCosts, ntLineKey, ntLineLatestId, ntLineUnit, pickNtLineCost } from './nextrade-line-costs';
 
 const nexttradeContexts = new WeakMap();
 const amount = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -48,6 +49,29 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
   const exactBillLines = new Map(list(input.billLines).map(line => [line.id, line]));
   // Supplier lines any KTC order already uses (same release OR purchase average): the existing shared-source rule, never bypassed (Codex 3 Dec 07:00).
   const ktcSources = ktcCostSourceKeys(options.ktcCells);
+  // NT typed line costs (Claude, Max 4 Dec) — costs typed on NextTrade lines (none until its SQL is run = costing unchanged).
+  const lineCostIndex = options.lineCosts ? indexNtLineCosts(options.lineCosts) : null;
+  const releaseBills = new Map();
+  list(input.bills).forEach(bill => {
+    const rel = String(bill.release_number || '').trim();
+    if (!rel || !['trucking', 'shipping', 'other_services'].includes(bill.bill_type) || bill.record_status === 'deleted' || bill.record_status === 'void') return;
+    if (options.floor && bill.bill_date && bill.bill_date < options.floor) return;
+    if (!releaseBills.has(rel)) releaseBills.set(rel, []);
+    releaseBills.get(rel).push({ bill_id: bill.id, vendor: bill.vendor_name || null, bill_number: bill.bill_number || null, date: bill.bill_date || null,
+      bill_type: bill.bill_type, amount_cents: cents(bill.total_amount), review_status: bill.disputed ? 'disputed' : bill.validation_status || null });
+  });
+  const typedLine = (record, invoice, line) => {
+    const key = ntLineKey(line), unit = ntLineUnit(record.unit);
+    const pick = lineCostIndex ? pickNtLineCost(lineCostIndex, { invoice_id: invoice.id, line_index: record.line_index, key, unit,
+      invoice_date: invoice.invoice_date, floor: options.floor }) : null;
+    record.typed_line = lineCostIndex ? { key, unit, latest_id: ntLineLatestId(lineCostIndex, invoice.id, record.line_index),
+      kind: pick?.kind || null, rate: pick ? pick.rate : null, from_invoice: pick?.from_invoice || null, from_date: pick?.from_date || null } : null;
+    return pick;
+  };
+  const typedEvidence = (record, pick, qty) => ({ method: pick.kind === 'line' ? 'nextrade_typed_line' : 'nextrade_last_typed',
+    setup_source: 'nextrade_line_costs', setup_target: 'profitability', line_cost_id: pick.row.id, quantity: qty, unit: record.typed_line.unit,
+    rate_per_unit: pick.rate, from_invoice: pick.from_invoice, from_date: pick.from_date, history_hidden: !!pick.history_hidden,
+    effective_date: null, estimate: true, allocated_cents: record.cost_cents, bills: [], allocations: [] });
   const seen = new Set();
   for (const invoice of list(invoices)) {
     if (!invoice.id || seen.has(invoice.id)) throw new Error('Duplicate or missing NextTrade invoice identity in cost input');
@@ -101,6 +125,17 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
         && invoice.included === true && invoiceValid && invoice.invoice_date >= '2026-06-01'
         && !/^(VOID|VOIDED|DELETED|CANCELLED|CANCELED|SAVED)$/i.test(invoice.status || '');
       if (lineKind === 'service') {
+        // NT typed line costs (Max 4 Dec): freight / brokerage / rewinding cost typed on this line, else the last one typed
+        // for the same service and unit; bills on the same release are shown beside it (they are not applied automatically).
+        record.release_bills = release ? releaseBills.get(release) || [] : [];
+        const pick = typedLine(record, invoice, line);
+        if (pick) {
+          const qty = quantity > 0 ? quantity : 1;
+          record.cost_cents = cents(qty * pick.rate);
+          record.scope_note = pick.kind === 'line' ? 'Cost typed for this line' : 'Last cost typed for this service';
+          record.cost_evidence = typedEvidence(record, pick, qty);
+          return;
+        }
         record.cost_cents = 0;
         record.scope_note = 'Service revenue is outside goods product cost; service expenses remain in their existing source scope';
         record.cost_evidence = { method: 'not_applicable', cost_scope: 'goods_only', product_cost_applicable: false,
@@ -136,6 +171,19 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
         : !mapping && configuredUnit && configuredUnit !== unit && !(weightUnit(configuredUnit) && weightUnit(unit)) ? 'Imported product unit conflicts with existing setup; no length-to-weight conversion applied'
         : lineKind && !['product', 'goods', 'item'].includes(lineKind) ? 'Invoice line kind requires review before goods costing'
         : !Number.isFinite(Date.parse(invoice.invoice_date + 'T00:00:00Z')) ? 'Invoice date missing or invalid' : null;
+      // NT typed line costs (Max 4 Dec): "if there's a mapping, use the mapping; if not, use the last manual". Only a line
+      // with NO mapping can use a typed cost; a mapped line never does.
+      if (record.reason && !mapping && quantity > 0 && invoice.currency === 'USD' && unit
+        && /mapping is required|no exact configured mapping/.test(record.reason)) {
+        const pick = typedLine(record, invoice, line);
+        if (pick) {
+          record._line = true;
+          record.reason = null;
+          record.cost_cents = cents(quantity * pick.rate);
+          record.cost_evidence = typedEvidence(record, pick, quantity);
+          return;
+        }
+      }
       if (record.reason) return;
       // NT own groups (Claude) — an ESTIMATE group: quantity × the estimate in force on the invoice date, always marked as an estimate.
       if (ntGroup?.cost_source === 'estimate') {
@@ -175,7 +223,7 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
   assembled.cells.forEach(c => { if (!byIdentity.has(c.invoice_id)) byIdentity.set(c.invoice_id, []); byIdentity.get(c.invoice_id).push(c); });
   const claims = new Map();
   for (const record of records) {
-    if (record._exact || record._nt || record.reason || !record.product_cost_applicable) continue;
+    if (record._exact || record._nt || record._line || record.reason || !record.product_cost_applicable) continue;
     const cells = byIdentity.get(record._identity) || [];
     const lengthOnly = !weightUnit(record.unit);
     if (!lengthOnly && cells.length !== 1) { record.reason = 'Product or release mapping requires review'; continue; }
@@ -280,7 +328,7 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
     delete record._exactPartial;
   });
   records.forEach(record => {
-    delete record._identity; delete record._typed; delete record._exact; delete record._nt;
+    delete record._identity; delete record._typed; delete record._exact; delete record._nt; delete record._line;
     if (record.reason) record.allocations = [];
     else if (record.allocations.length) record.cost_cents = record.allocations.reduce((n, a) => n + a.allocated_cents, 0);
     if (record.cost_evidence) {
@@ -298,11 +346,11 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
   return records;
 }
 
-export function attachNexttradeProductCosts(profitability, invoices, { floor, nexttradeMappings, exactMatches, ntGroups } = {}) {
+export function attachNexttradeProductCosts(profitability, invoices, { floor, nexttradeMappings, exactMatches, ntGroups, lineCosts } = {}) {
   const context = nexttradeContexts.get(profitability);
   if (!context) throw new Error('Product-cost setup context is unavailable');
   return { ...profitability, nexttrade_product_costs: buildNexttradeProductCosts(invoices, context.input, context.typedCosts,
-    { floor, nexttradeMappings, exactMatches, ntGroups, ktcCells: context.ktcCells, reportSelections: context.reportSelections, billReviews: context.billReviews }) };
+    { floor, nexttradeMappings, exactMatches, ntGroups, lineCosts, ktcCells: context.ktcCells, reportSelections: context.reportSelections, billReviews: context.billReviews }) };
 }
 
 // The match screen uses the same all-period KTC source ownership as the report.

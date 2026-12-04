@@ -586,6 +586,9 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
           line_kind: matching ? cost.line_kind || null : null, cost_unit: matching ? cost.unit || null : null,
           nexttrade_mapping: matching && cost.nexttrade_mapping ? clone(cost.nexttrade_mapping) : null,
           mapped_group_name: matching ? cost.mapped_group_name || null : null,
+          // NT typed line costs (Max 4 Dec) — display only: the line's typed-cost box and the bills on the same release.
+          typed_line: matching && cost.typed_line ? clone(cost.typed_line) : null,
+          release_bills: matching ? clone(list(cost.release_bills)) : [],
           estimated_cents: costAmount === null ? null : estimated ? costAmount : 0,
           confirmed_cents: costAmount !== null && !estimated && review === 'validated' ? costAmount : null,
           unreviewed_bill_cents: review === 'unreviewed' ? costAmount : 0,

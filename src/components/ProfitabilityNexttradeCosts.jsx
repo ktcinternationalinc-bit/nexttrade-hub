@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { FileText, Link2, Pencil } from 'lucide-react';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
@@ -11,6 +11,10 @@ const restLines = text => String(text || '').split(/\r?\n/).slice(1).join(' ').t
 const UNIT_WORDS = { yd: 'yard', lb: 'pound', kg: 'kilogram', t: 'ton', lm: 'linear metre' };
 const unitWord = unit => UNIT_WORDS[unit] || unit || 'unit';
 const isService = cost => cost?.line_kind === 'service' || cost?.cost_evidence?.method === 'not_applicable';
+// NT typed line costs (Max 4 Dec): a cost typed on this line, or the last one typed for the same item.
+const typedCost = cost => ['nextrade_typed_line', 'nextrade_last_typed'].includes(cost?.cost_evidence?.method);
+const serviceNoCost = cost => isService(cost) && !typedCost(cost);
+const LINE_RATE = /^\d{1,9}(\.\d{1,6})?$/;
 
 // NT cost reminders (Max 4 Dec): every order without a product cost says, in plain words, what is missing on
 // each line, where to fix it and which button takes you there. Display only: nothing here changes a figure.
@@ -69,7 +73,50 @@ export function FixBox({ fix, onOpenCosts, onOpenCostGroup, costRange }) {
   </div>;
 }
 
-export default function ProfitabilityNexttradeCosts({ rows = [], format, onOpen, canBill, onOpenCosts, onOpenCostGroup, costRange }) {
+// NT typed line costs (Max 4 Dec): "things that are unknown, we have to enter here manually". One box per line:
+// the cost per unit for this line; bills on the same release are shown with a button that fills the box.
+function LineCostBox({ source, money, onSave, disabled }) {
+  const typed = source.typed_line;
+  const [rate, setRate] = useState(typed.kind === 'line' && typed.rate !== null ? String(typed.rate) : '');
+  const [saving, setSaving] = useState(false), [error, setError] = useState(''), [saved, setSaved] = useState(false);
+  const qty = finite(source.quantity) && source.quantity > 0 ? source.quantity : 1;
+  const per = typed.unit === 'each' ? 'each' : unitWord(typed.unit);
+  const preview = LINE_RATE.test(rate.trim()) ? Math.round(qty * Number(rate.trim()) * 100) : null;
+  async function save(value) {
+    if (saving || disabled) return;
+    if (value !== null && !LINE_RATE.test(value)) { setError('Type the cost as a plain number, for example 563 or 0.15.'); return; }
+    setSaving(true); setError('');
+    try { await onSave(source, value); setSaved(true); } catch (failure) { setError(failure.message); } finally { setSaving(false); }
+  }
+  return <form className={styles.costEditor} data-testid="nt-line-cost" aria-label={'Cost for ' + (firstLine(source.description) || 'this line')}
+    onSubmit={event => { event.preventDefault(); void save(rate.trim()); }}>
+    <h4>Cost for {firstLine(source.description) || 'this line'}</h4>
+    <fieldset disabled={saving || disabled}>
+      <p className={styles.costHint}>{typed.kind === 'line' ? 'Typed for this line: ' + money(Math.round(typed.rate * qty * 100)) + (qty !== 1 ? ' (' + typed.rate + ' per ' + per + ')' : '') + '.'
+        : typed.kind === 'last' ? 'Using the last cost typed for this item: ' + typed.rate + ' per ' + per + (typed.from_invoice ? ' (from ' + typed.from_invoice + ', ' + typed.from_date + ')' : ' (from an earlier invoice)') + '. Type a cost to set this line.'
+        : 'No cost entered yet.'}</p>
+      {!!(source.release_bills || []).length && <div className={styles.costHint}>Bills on release {source.release_number}:
+        {source.release_bills.map(bill => <div key={bill.bill_id} className={styles.costActions}>
+          <span>{bill.vendor || 'Vendor'} {bill.bill_number ? '#' + bill.bill_number : ''} / {bill.date} / {money(bill.amount_cents)} / {bill.review_status === 'validated' ? 'validated' : bill.review_status === 'disputed' ? 'disputed' : 'awaiting validation'}</span>
+          {Number.isSafeInteger(bill.amount_cents) && bill.review_status !== 'disputed' && <button type="button" className={styles.sourceButton}
+            onClick={() => setRate(String(Math.round(bill.amount_cents / qty) / 100))}>Use this bill</button>}
+        </div>)}
+        <small>A bill is not applied by itself; press Use this bill, then Save.</small></div>}
+      <label>Cost per {per} (USD)
+        <input className={styles.rateInput} type="text" inputMode="decimal" value={rate} onChange={event => { setRate(event.target.value); setSaved(false); }} placeholder="e.g. 563" />
+      </label>
+      {preview !== null && <p className={styles.costPreview}>{qty} {per} x {rate.trim()} = <strong>{money(preview)}</strong></p>}
+      <div className={styles.costActions}>
+        <button type="submit" className={styles.sourceButton}>{saving ? 'Saving…' : 'Save cost'}</button>
+        {typed.kind === 'line' && <button type="button" className={styles.sourceButton} onClick={() => void save(null)}>Clear typed cost</button>}
+        {saved && <span role="status" className={styles.costSaved}>Cost saved. The report is reloading.</span>}
+      </div>
+    </fieldset>
+    {error && <p role="alert">{error}</p>}
+  </form>;
+}
+
+export default function ProfitabilityNexttradeCosts({ rows = [], format, onOpen, canBill, onOpenCosts, onOpenCostGroup, costRange, onSaveLineCost, disabled }) {
   const invoices = new Map();
   rows.filter(row => row.included && ['nexttrade_invoice_line', 'nexttrade_product_cost'].includes(row.sourceType)).forEach(row => {
     const key = JSON.stringify([row.nextrade_invoice_id, row.currency]);
@@ -113,7 +160,7 @@ export default function ProfitabilityNexttradeCosts({ rows = [], format, onOpen,
                   <td>{firstLine(sale.description) || 'Invoice line'}{restLines(sale.description) && <small>{restLines(sale.description)}</small>}</td>
                   <td>{source?.quantity != null ? source.quantity.toLocaleString('en-US') + ' ' + (source.cost_unit || source.unit || '') : 'Not supplied'}</td>
                   <td>{money(sale.cents)}</td>
-                  <td>{isService(source) ? 'Service, no product cost' : finite(source?.cents) ? money(source.cents) : 'Missing'}</td>
+                  <td>{serviceNoCost(source) ? 'Service, no cost entered' : finite(source?.cents) ? money(source.cents) + (typedCost(source) ? ' (typed)' : '') : 'Missing'}</td>
                 </tr>;
               })}</tbody>
             </table></div>
@@ -122,9 +169,11 @@ export default function ProfitabilityNexttradeCosts({ rows = [], format, onOpen,
             const source = costFor(sale);
             const evidence = source?.cost_evidence;
             return <details className={styles.details} key={sale.id}>
-              <summary>{sale.description || 'Invoice line'}<span>Sales {money(sale.cents)} / Product cost {isService(source) ? 'not applicable (service)' : money(source?.cents)}</span></summary>
+              <summary>{sale.description || 'Invoice line'}<span>Sales {money(sale.cents)} / {isService(source) ? 'Cost' : 'Product cost'} {serviceNoCost(source) ? 'not entered' : money(source?.cents)}{typedCost(source) ? ' (typed)' : ''}</span></summary>
               <div className={styles.costEvidence}>
-                <p>{isService(source) ? 'Service line: it has no product cost. Service expenses stay on their own bills.' : source?.reason || 'Product cost from the existing cost setup.'}</p>
+                <p>{typedCost(source) ? (source.cost_evidence.method === 'nextrade_typed_line' ? 'Cost typed for this line.' : 'Last cost typed for ' + (firstLine(source.description) || 'this item') + '.') : serviceNoCost(source) ? 'Service line: no cost entered yet, so it counts as $0. Type its cost below.' : source?.reason || 'Product cost from the existing cost setup.'}</p>
+                {onSaveLineCost && source?.typed_line && (isService(source) || typedCost(source) || /mapping/i.test(source?.reason || '')) && !source?.nexttrade_mapping?.group_id && !source?.nexttrade_mapping?.nt_group_id
+                  && <LineCostBox source={source} money={money} onSave={onSaveLineCost} disabled={disabled} />}
                 {source?.quantity != null && <p>Original quantity: {source.quantity.toLocaleString('en-US')} {source.cost_unit || source.unit || ''}{source.product_code ? ` / ${source.product_code}` : ''}{source.mapped_group_name ? ` / Linked to KTC product: ${source.mapped_group_name}` : ''}</p>}
                 {evidence && <>
                   <p>Quantity: {evidence.quantity ?? 'Not supplied'} {evidence.unit || ''} / Rate: {finite(evidence.rate_per_unit) ? evidence.rate_per_unit.toFixed(6) : 'Not supplied'} / Product cost: <strong>{money(source.cents)}</strong></p>

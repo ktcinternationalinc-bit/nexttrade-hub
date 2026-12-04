@@ -4,6 +4,7 @@ import { verifiedCaller } from '../../../../lib/verified-caller';
 import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
 import { acctAccess } from '../../../../lib/accounting-access';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
+import { saveNtLineCost } from '../../../../lib/nextrade-line-costs-server';
 import { readNextradeCostMappingRequest, listNextradeCostMappings, setNextradeCostMapping, nextradeMappingPeriod, nextradeGroupChange } from '../../../../lib/nextrade-cost-mapping-server';
 
 export const dynamic = 'force-dynamic';
@@ -33,6 +34,8 @@ export async function POST(request) {
       body.from = body.from < '2026-06-01' ? '2026-06-01' : body.from;
       body.to = body.to > today ? today : body.to;
     }
+    // NT typed line costs (Claude, Max 4 Dec): a cost typed on one NextTrade invoice line (freight, brokerage, unmapped product).
+    if (body.action === 'line_cost') return reply({ ok: true, ...(await saveNtLineCost(db, body, caller.userId, window.floor)), can_manage: canManage, visibility_floor: window.floor });
     // NT own groups (Claude, Max 4 Dec): create / change a NextTrade-only group, its supplier bill names or its estimates.
     if (body.action.startsWith('group_')) return reply({ ok: true, ...(await nextradeGroupChange(db, body, caller.userId, window.floor, caller.userId)), can_manage: canManage, visibility_floor: window.floor });
     const result = body.action === 'set' ? await setNextradeCostMapping(db, body, caller.userId, window.floor)

@@ -51,7 +51,8 @@ assert(html.includes('Set the cost on Obsolete Leather'));
 assert(html.includes('AFOAM (pounds) is not linked to a KTC product yet.'));
 assert(html.includes('Link AFOAM to a KTC product'));
 // 4. Service line reads as a service, not as a $0.00 product cost, and never asks for a fix.
-assert(html.includes('Service, no product cost'));
+// (Max 4 Dec, typed line costs: the wording now says a cost can be entered — changed on purpose.)
+assert(html.includes('Service, no cost entered'));
 assert(!html.includes('Rewinding to 60yd rolls is not linked'));
 // 5. The stored invoice copy is shown line by line.
 assert(html.includes('Invoice copy stored in the Hub') && html.includes('5,646 yd') && html.includes('1,448 lb'));

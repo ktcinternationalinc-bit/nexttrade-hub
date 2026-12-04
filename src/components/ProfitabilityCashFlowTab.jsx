@@ -523,6 +523,20 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     // Max 4 Dec: a saved cost must show at once. Reload the report once, as the category editor does.
     setRefresh(value => value + 1);
   }
+  // NT typed line costs (Max 4 Dec): freight / brokerage / rewinding / unmapped product cost typed on a NextTrade line.
+  async function saveNtLineCost(row, rate) {
+    if (categoryNeedsRefresh) throw new Error('Refresh the report before typing another cost.');
+    const response = await hubFetch('/api/accounting/nextrade-cost-mapping', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'line_cost', from: dates.date_from, to: dates.date_to, invoice_id: row.nextrade_invoice_id,
+        line_index: row.line_index, line_key: row.typed_line.key, unit: row.typed_line.unit, cost_per_unit: rate,
+        expected_latest: row.typed_line.latest_id || null }),
+    });
+    const body = await response.json().catch(() => null);
+    if (!response.ok || !body?.ok) throw new Error(body?.error || 'Unable to save the cost.');
+    notifyKtcExpensesChanged(row.date);
+    setRefresh(value => value + 1);
+  }
   const missingNextradeCostOrders = useMemo(() => [...new Map(list(report?.profitability?.rows)
     .filter(row => row.included && row.sourceType === 'nexttrade_product_cost' && row.cents == null)
     .map(row => [row.nextrade_invoice_id || row.ref, (row.ref || 'Invoice') + ' / ' + (row.who || 'Customer unavailable')])).values()], [report]);
@@ -771,7 +785,8 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           {detail.components.map(component => <div className={styles.componentRow} key={component.key}><button type="button" className={styles.sourceButton} onClick={() => openMetric(component.key, selection.month)}>{component.sign === 1 ? '+' : '-'} {metricLabel(component.key)}</button><span>{formatCents(component.value, currency)}{component.excluded && ' (KTC excluded)'}</span></div>)}
           {view === 'profitability' && selection.metric === 'unreviewed_bill_cost_cents' ? <UnreviewedBillCosts rows={detail.rows} format={formatCents} {...sourceProps} /> : view === 'profitability' && ORDER_METRICS.includes(selection.metric) ? <ProfitabilityOrderCosts rows={list(section.rows).filter(row => !selection.month || row.month === selection.month)} format={formatCents} {...sourceProps} /> : detailGroups.map(renderDetailGroup)}
           {view === 'profitability' && ['shipment_cost_cents', 'shipment_profit_cents', 'nexttrade_product_cost_cents', 'nexttrade_order_profit_cents'].includes(selection.metric) && <ProfitabilityNexttradeCosts rows={list(section.rows).filter(row => !selection.month || row.month === selection.month)} format={formatCents} {...sourceProps}
-            onOpenCosts={canReviewNextradeCosts ? openNextradeCosts : undefined} onOpenCostGroup={onOpenCostGroup} costRange={{ from: dates.date_from, to: dates.date_to }} />}
+            onOpenCosts={canReviewNextradeCosts ? openNextradeCosts : undefined} onOpenCostGroup={onOpenCostGroup} costRange={{ from: dates.date_from, to: dates.date_to }}
+            onSaveLineCost={canReviewNextradeCosts && editPermissions.nexttrade ? saveNtLineCost : undefined} />}
           {detail.subtotal !== null && <p className={styles.meta}>Source subtotal: {formatCents(detail.subtotal, currency)} / {detail.matches ? 'Reconciles to the supplied total or known subtotal' : 'Reconciliation incomplete'}</p>}
           {!!detail.unknown.length && <Disclosure title={<>Unknown amounts / incomplete profit lines<span>{detail.unknown.length} records outside the known subtotal</span></>}><SourceRows rows={detail.unknown} {...sourceProps} context="unknown" /></Disclosure>}
           {!!detail.excluded.length && <Disclosure title={<>Not counted<span>{detail.excluded.length} records</span></>}><SourceRows rows={detail.excluded} {...sourceProps} /></Disclosure>}

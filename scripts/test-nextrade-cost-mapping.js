@@ -172,6 +172,8 @@ async function routeTests() {
     '../../../../lib/accounting-access': require('../src/lib/accounting-access'),
     '../../../../lib/visibility-window-server': { windowFloorFor: async () => window },
     '../../../../lib/nextrade-cost-mapping-server': server,
+    // NT typed line costs (Max 4 Dec) — the route's new line_cost action; its own checks are in test-nextrade-line-costs.js.
+    '../../../../lib/nextrade-line-costs-server': require('../src/lib/nextrade-line-costs-server'),
   };
   const route = {}; new Function('require', 'exports', code)(name => dependencies[name] || require(name), route);
   const old = [process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY];
