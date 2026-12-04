@@ -10,6 +10,7 @@ import { privateScope, dropPrivate } from '../../../../lib/private-accounts-serv
 import { settlePendingLines, oldestPendingDate } from '../../../../lib/pending-settle-server'; // v55.83-TU — pending lines settled every sync
 import { runRulesAndRecord } from '../../../../lib/expense-rules-server'; // v55.83-UG — category rules run right after every sync
 import { dedupeImportedRows } from '../../../../lib/bank-import-dedupe';
+import { guardRowsBeforeWrite } from '../../../../lib/bank-sync-write-guard'; // GM 4 Dec — no write onto a removed link, no pulling a moved line back
 import { settlementWarning, bankFreshness } from '../../../../lib/bank-sync-health';
 import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, payrollLinesNote } from '../../../../lib/payroll-bills'; // v55.83-ZD rev3 — payroll bank lines
 
@@ -237,6 +238,13 @@ export async function POST(req) {
       }
     } catch (eMD) { manualDeduped = 0; }
 
+    // GM 4 Dec (review a04ea90f) — re-checked right before the write: a link removed during this pull saves nothing, and a line that
+    // already sits on another link (moved there by the duplicate-link clean-up) keeps it. lib/bank-sync-write-guard.js
+    var writeGuard = await guardRowsBeforeWrite(supabase, conn.id, rows);
+    if (writeGuard.stop) { return plaidJson({ error: writeGuard.error, archived: writeGuard.archived === true }, { status: writeGuard.status || 409 }); }
+    rows = writeGuard.rows;
+    var keptOnOtherLink = writeGuard.kept_on_other_link;
+
     var synced = 0;
     var refused = []; // v55.83-ABL — lines the database would not take (the rest of the pull is still saved)
     // v55.83-ABL — how many of these lines are NEW to the Hub (the rest were already here and are only refreshed). "34 processed"
@@ -355,6 +363,7 @@ export async function POST(req) {
       marker_error: markerError,
       manual_deduped: manualDeduped, // v55.83-QD — flagged + ignored CSV twins (SH: + lines already on the Hub from the older link)
       continued_from: continuedFrom, // v55.83-SH
+      kept_on_other_link: keptOnOtherLink, // GM 4 Dec — lines already on another link: refreshed, left where they sit
       wires_matched: wireMatch ? wireMatch.matched.length : 0, // v55.83-RZ
       vendor_wires_closed: wireClose && wireClose.closed ? wireClose.closed.length : 0 // v55.83-ABK
     });

@@ -6,6 +6,7 @@ import { fmtET } from '../lib/et-time';
 import { getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered } from '../lib/wave-business';
 import SiloBanner from './SiloBanner';
 import { fetchAllRows } from '../lib/fetch-all-rows';
+import { showOldLinkLines } from '../lib/bank-old-link-lines'; // GM 4 Dec — show (never move) lines still on a removed link
 import { floorDateFor, labelForWindow } from '../lib/visibility-window';
 import { useBankVisibility } from '../lib/use-bank-visibility';
 import { bankSessionHeaders } from '../lib/bank-visibility-client';
@@ -21,6 +22,7 @@ const accountIsUnlinked = (account, connection) =>
 export default function BankTab({ user, supabase, modulePerms, userProfile, onGoToBankReview }) {
   const { canViewBankBalances: seeBankBalances } = useBankVisibility();
   const [connections, setConnections] = useState([]);
+  const [archivedConns, setArchivedConns] = useState([]); // GM 4 Dec — removed links, only so their kept lines can be SHOWN (tagged "old link")
   const [plaidAccts, setPlaidAccts] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [invoices, setInvoices] = useState([]);
@@ -206,6 +208,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       const { data: conns } = await supabase.from('bank_connections').select(CONNECTION_FIELDS).order('created_at', { ascending: false });
       // v55.83-JX — hide archived/duplicate connections from the active list.
       setConnections((conns || []).filter(c => c.status !== 'archived'));
+      setArchivedConns((conns || []).filter(c => c.status === 'archived'));
       try {
         const unlinkFields = ACCOUNT_FIELDS + ',excluded_wave_business_id';
         let pa = await supabase.from('plaid_accounts').select(unlinkFields + ',hide_unlinked_transactions');
@@ -563,9 +566,29 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const txnFp = (t) => String(t.posted_date || t.date || '').slice(0, 10) + '|' + Math.round(Number(t.amount || 0) * 100) + '|' + normName(t.name);
   const canonFp = {}; transactions.forEach(t => { if (t.account_id && !supersededAcctIds[t.account_id]) { canonFp[txnFp(t)] = true; } });
   let reconHiddenDup = 0; let reconKeptUnique = 0; let reconKeptMatched = 0;
-  const bankRows = siloSel === 'RTM_BOOKS'
+  // GM 4 Dec (Max: "more data shown, not less") — lines that still sit on a REMOVED (archived) bank link
+  // used to vanish from this screen although every report (P&L, cash P&L, tax view, Bank Review) already
+  // counts them (they are read by company, not by link). Show them, tagged "old link", under the matching
+  // live account when there is one. DISPLAY ONLY: nothing is moved, re-stamped or changed in the data.
+  // Same rule as KL: an untouched line that is a same-fingerprint copy of a live-link line is a re-pulled
+  // duplicate and stays hidden; a line already marked duplicate stays hidden (it never counts anyway).
+  const archivedConnById = {}; archivedConns.forEach(c => { archivedConnById[c.id] = c; });
+  const liveAcctByKey = {};
+  linkedAccounts.forEach(a => { if (activeConnIds[a.connection_id] && !supersededAcctIds[a.plaid_account_id]) { liveAcctByKey[acctKey(a)] = a.plaid_account_id; } });
+  const oldAcctKey = (a) => JSON.stringify([accountCompany(a, archivedConnById[a.connection_id]), instOf(archivedConnById[a.connection_id]), a.mask || a.plaid_account_id]);
+  const liveFp = {}; transactions.forEach(t => { if (t.connection_id && activeConnIds[t.connection_id] && t.review_status !== 'duplicate') { liveFp[txnFp(t)] = true; } });
+  const oldLinkView = showOldLinkLines(siloSel === 'RTM_BOOKS'
     ? transactions.filter(t => t.wave_business_id === siloSel && !hiddenRtmAccountIds.has(t.account_id))
-    : transactions;
+    : transactions, {
+    archivedConnIds: archivedConnById,
+    keepAsIs: (t) => keptRtmAccountIds.has(t.account_id) || excludedAccountIds.has(t.account_id), // the existing rules decide these
+    liveFp: liveFp,
+    fp: txnFp,
+    liveAccountFor: (t) => { const oa = acctById[t.account_id]; return oa ? (liveAcctByKey[oldAcctKey(oa)] || null) : null; },
+  });
+  const oldLinkShown = oldLinkView.shown; const oldLinkWithWork = oldLinkView.withWork;
+  const oldLinkCopiesHidden = oldLinkView.copiesHidden; const oldLinkDupHidden = oldLinkView.dupHidden;
+  const bankRows = oldLinkView.rows;
   const reconciledTxns = bankRows.map(t => {
     if (!t.account_id || !supersededAcctIds[t.account_id]) { return t; }
     var dup = !!canonFp[txnFp(t)];
@@ -578,10 +601,12 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     if (siloSel === 'RTM_BOOKS') {
       if (t.wave_business_id !== 'RTM_BOOKS') return false;
       if (excludedAccountIds.has(t.account_id) && !keptRtmAccountIds.has(t.account_id)) return false;
-      if (t.connection_id && !activeConnIds[t.connection_id] && !keptRtmAccountIds.has(t.account_id)) return false;
+      if (!t._oldLink && t.connection_id && !activeConnIds[t.connection_id] && !keptRtmAccountIds.has(t.account_id)) return false;
     } else {
       if (excludedAccountIds.has(t.account_id)) return false;
-      if (t.connection_id && !activeConnIds[t.connection_id]) return false;
+      if (!t._oldLink) { // GM 4 Dec — a kept line on a removed link is shown, tagged; copies and marked duplicates stay out
+        if (t.connection_id && !activeConnIds[t.connection_id]) return false;
+      }
     }
     if (effAcctFilter !== 'all' && t.account_id !== effAcctFilter) return false;
     if (rangeCutoff) {
@@ -593,8 +618,10 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const filtered = scopedTxns.filter(t => {
     if (view === 'matched') return t.matched_invoice_id;
     if (view === 'unmatched') return !t.matched_invoice_id;
+    if (view === 'oldlink') return !!t._oldLink;
     return true;
   });
+  const oldLinkInScope = scopedTxns.filter(t => t._oldLink).length;
 
   // v55.83-XT — pending lines and marked duplicate copies never count in these totals (they still show in the list, labelled)
   const countedTxns = scopedTxns.filter(t => t.pending !== true && t.review_status !== 'duplicate');
@@ -830,6 +857,11 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                     <div className="w-full rounded-lg px-3 py-2 text-[12px] font-bold" style={{ background: '#fffbeb', color: '#92400e', border: '1px solid #fcd34d', order: 3 }}>
                       ⚠ {c.last_sync_error}</div>
                   )}
+                  {/* 4 Dec (review a04ea90f) — a sync that ended 'partial' (pending lines it could not settle) said nothing on the bank */}
+                  {c.last_sync_status === 'partial' && !(syncConn === c.id && (error || syncing)) && (
+                    <div className="w-full rounded-lg px-3 py-2 text-[12px] font-bold" style={{ background: '#fffbeb', color: '#92400e', border: '1px solid #fcd34d', order: 3 }}>
+                      ⚠ The last sync of this bank finished, but some pending lines need a person to look at them{c.last_sync_error ? (': ' + c.last_sync_error) : '.'}</div>
+                  )}
                   {syncConn === c.id && !syncing && error && (
                     <div className="w-full rounded-lg px-3 py-2 text-[12px] font-bold" style={{ background: '#fef2f2', color: '#991b1b', border: '1px solid #fca5a5', order: 3 }}>⛔ {error}</div>
                   )}
@@ -855,6 +887,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                     {accts.map(function (a) {
                       var nm = a.name || a.official_name || (a.subtype ? (String(a.subtype).charAt(0).toUpperCase() + String(a.subtype).slice(1)) : 'Account');
                       var cnt = reconciledTxns.filter(function (t) { return t.account_id === a.plaid_account_id; }).length;
+                      var oldCnt = reconciledTxns.filter(function (t) { return t._oldLink && t.account_id === a.plaid_account_id; }).length; // GM 4 Dec — included in cnt, shown apart
                       var newestD = newestForKey(acctKey(a)); // v55.83-KK — newest across all aliases of this real account
                       var _agoDays = newestD ? Math.floor((new Date().getTime() - new Date(newestD + 'T00:00:00').getTime()) / 86400000) : null;
                       var _stale = _agoDays != null && _agoDays > 7;
@@ -868,6 +901,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                             {privMsg[a.plaid_account_id] && <span className="ml-2 text-[10px] font-bold" style={{ color: privMsg[a.plaid_account_id].ok ? '#065f46' : '#991b1b' }}>{privMsg[a.plaid_account_id].text}</span>}
                           </div>
                           <div className="flex items-center gap-1">
+                            {oldCnt > 0 && <button type="button" onClick={function () { setAcctFilter(a.plaid_account_id); setView('oldlink'); }} title="These lines still sit on a removed (archived) bank link for this account. They already count in the reports. Click to list them." className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-900">{oldCnt} on an old link</button>}
                             <span className={'text-[10px] ' + (_stale ? 'text-amber-700 font-bold' : 'text-slate-500')}>{cnt} txn{cnt === 1 ? '' : 's'}{newestD ? (' · newest ' + newestD + (_stale ? ' ⚠ ' + _agoDays + 'd ago — Sync or Reconnect' : '')) : ' · none yet'}</span>
                             {canManageLinks && <details className="text-[10px]">
                               <summary className="cursor-pointer px-2 py-1 font-semibold">Manage account</summary>
@@ -903,6 +937,13 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
               {(reconHiddenDup > 0 || reconKeptOld > 0) && (
                 <div className="text-[10px] text-slate-500 bg-slate-50 border border-slate-200 rounded px-2 py-1">
                   ℹ Reconnected link reconciled: {reconHiddenDup} duplicate transaction{reconHiddenDup === 1 ? '' : 's'} hidden (already on the current link){reconKeptOld > 0 ? (', ' + reconKeptOld + ' kept from the old link (' + reconKeptUnique + ' unique' + (reconKeptMatched > 0 ? ', ' + reconKeptMatched + ' matched' : '') + ')') : ''}. Nothing was dropped from totals.
+                </div>
+              )}
+              {/* GM 4 Dec — never silently hide: lines still on a removed (archived) link are listed, tagged, and counted here */}
+              {(oldLinkShown > 0 || oldLinkCopiesHidden > 0 || oldLinkDupHidden > 0) && (
+                <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded px-2 py-1.5">
+                  ⚠ {oldLinkShown} line{oldLinkShown === 1 ? '' : 's'} for {bizLabel(activeBiz)} still sit{oldLinkShown === 1 ? 's' : ''} on a removed (archived) bank link{oldLinkWithWork > 0 ? (' — ' + oldLinkWithWork + ' of them matched, linked or categorised') : ''}. They are shown in the list tagged OLD LINK (button “On an old link”) and they already count in the P&amp;L, cash P&amp;L, tax view and Bank Review. Nothing has been moved.
+                  {(oldLinkCopiesHidden > 0 || oldLinkDupHidden > 0) && <span className="block text-[10px] text-amber-800 mt-0.5">Not listed: {oldLinkCopiesHidden} untouched {oldLinkCopiesHidden === 1 ? 'copy' : 'copies'} of a line already on the live link{oldLinkDupHidden > 0 ? (' and ' + oldLinkDupHidden + ' line' + (oldLinkDupHidden === 1 ? '' : 's') + ' already marked duplicate') : ''}.</span>}
                 </div>
               )}
               {/* v55.83-ABM (Max, 3 Dec) — says what each duplicate link holds and removes it safely (kept lines are moved first) */}
@@ -1065,6 +1106,12 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
               {v === 'all' ? `All (${scopedTxns.length})` : v === 'unmatched' ? `Unmatched (${unmatchedCount})` : `Matched (${matchedCount})`}
             </button>
           ))}
+          {(oldLinkInScope > 0 || view === 'oldlink') && (
+            <button onClick={() => setView('oldlink')} title="Lines that still sit on a removed (archived) bank link. They already count in the reports; nothing has been moved."
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${view === 'oldlink' ? 'bg-amber-600 text-white' : 'bg-amber-100 text-amber-900'}`}>
+              On an old link ({oldLinkInScope})
+            </button>
+          )}
         </div>
       )}
 
@@ -1084,6 +1131,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                     <div className="text-[10px] text-slate-500">
                       {t.date} • {t.category || 'Uncategorized'}
                       {t.pending && <span className="ml-1 text-amber-500 font-bold">PENDING</span>}
+                      {t._oldLink && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-900 font-bold" title="This line still sits on a removed (archived) bank link. It already counts in the reports. The 🧹 box can move it onto the live link; nothing is moved until someone presses that.">OLD LINK</span>}
                     </div>
                     {matchedInv && (
                       <div className="text-[10px] text-green-600 mt-0.5">

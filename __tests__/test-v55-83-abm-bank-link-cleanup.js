@@ -92,7 +92,12 @@ console.log('ABM — duplicate bank links: what each link holds, the kept lines 
   check('company view: RTM cannot clean a KTC duplicate', outOfScope.status === 404 && conn(db, D).status === 'active');
   var mixed = seed().db;
   mixed.t.plaid_accounts.push({ connection_id: D, plaid_account_id: 'mixed', mask: '9909', wave_business_id: RTM });
-  check('company view: a company-scoped cleanup skips shared connections', !linkOf(await BC.loadPicture(mixed, KTC), D));
+  // CHANGED ON PURPOSE 4 Dec (GM, review a04ea90f): a shared link used to be dropped from the company view, which also dropped the whole
+  // group (so the real duplicate was never listed). It is now SHOWN, marked shared, and still never removed from this company's view.
+  var lMixed = linkOf(await BC.loadPicture(mixed, KTC), D);
+  check('company view: a link shared with another company is SHOWN, marked shared — never removable from this company’s view', !!lMixed && lMixed.shared === true && lMixed.verdict === 'shared', lMixed);
+  var cMixed = await BC.cleanDuplicateLink(mixed, D, 'u1', null, KTC);
+  check('company view: cleaning the shared link from this company is refused, nothing written', cMixed.ok === false && /another company/.test(cMixed.error) && conn(mixed, D).status === 'active' && mixed.t.hub_audit_log.length === 0, cMixed);
   var gC = groupOf(pic, D); var gM = groupOf(pic, MT);
   check('1a: two banks have more than one link for the same company; the other company’s link and the cash account are not part of it', pic.groups.length === 2 && !!gC && !!gM && !linkOf(pic, RL) && !linkOf(pic, CASH) && gC.links.length === 3 && gM.links.length === 2, pic.groups.map(function (g) { return [g.key, g.links.length]; }));
   check('1b: the Hub keeps the live link that holds the most kept lines', gC.keeper_id === K && linkOf(pic, K).keeper === true && linkOf(pic, K).verdict === 'keep' && linkOf(pic, K).kept === 8 && linkOf(pic, K).copies === 2 && linkOf(pic, K).categorised === 3, linkOf(pic, K));
@@ -100,7 +105,9 @@ console.log('ABM — duplicate bank links: what each link holds, the kept lines 
   check('1c: the duplicate link: 7 lines, 2 copies, 5 kept — 2 matched, 1 with a category, 2 with nothing on them', lD.lines === 7 && lD.copies === 2 && lD.kept === 5 && lD.matched === 2 && lD.categorised === 1 && lD.plain === 2, lD);
   check('1d: a voided bill payment does not count as a match; a wire on a COPY is flagged on its own', lD.plain === 2 && lD.copies_with_work === 1, lD);
   check('1e: all 5 kept lines can move (the kept link has the same account endings) → “move, then remove”', lD.movable === 5 && lD.stuck === 0 && lD.verdict === 'move_then_remove' && lD.live === true, lD);
-  check('1f: a link removed earlier is listed with what it still holds (1 matched line), nothing to do on it', linkOf(pic, OLD).verdict === 'removed' && linkOf(pic, OLD).live === false && linkOf(pic, OLD).matched === 1 && linkOf(pic, OLD).copies === 1, linkOf(pic, OLD));
+  // CHANGED ON PURPOSE 4 Dec (GM): a removed link that still holds a kept (here matched) line is NOT "nothing to do" — that line sat
+  // hidden from the Bank screen. It now says "finish moving" (1 line to the same account ending on the kept link).
+  check('1f: a link removed earlier is listed with what it still holds (1 matched line) and offers to finish moving it', linkOf(pic, OLD).verdict === 'finish_move' && linkOf(pic, OLD).live === false && linkOf(pic, OLD).matched === 1 && linkOf(pic, OLD).copies === 1 && linkOf(pic, OLD).movable === 1 && linkOf(pic, OLD).movable_matched === 1 && gC.pending_moves === 1 && gC.hidden_lines === 1, linkOf(pic, OLD));
   check('1g: live duplicates are counted (1 here; the second bank has one live link only)', pic.live_duplicates === 1 && gC.live_duplicates === 1 && gM.live_duplicates === 0 && gM.keeper_id === MT, [pic.live_duplicates, gM]);
   var pub = BC.publicPicture(pic);
   check('1h: what goes to the screen carries counts and a confirmation — never the list of lines', JSON.stringify(pub).indexOf('"moves"') < 0 && JSON.stringify(pub).indexOf(S.d.d1.id) < 0 && typeof linkOf(pub, D).confirmation === 'string' && linkOf(pub, D).movable === 5, linkOf(pub, D));
@@ -115,7 +122,10 @@ console.log('ABM — duplicate bank links: what each link holds, the kept lines 
   var p2c = BC.buildPicture(c2, [{ connection_id: 'a', plaid_account_id: 'a1', mask: '1' }, { connection_id: 'b', plaid_account_id: 'b1', mask: '2' }], [], {});
   check('2c: two links to DIFFERENT accounts of one bank are not duplicates', p2c.groups.length === 0 && p2c.live_duplicates === 0, p2c);
   var p2d = BC.buildPicture([c2[0], Object.assign({}, c2[1], { status: 'archived' })], a2, [{ id: 'x2', connection_id: 'b', account_id: 'b1', classification: 'fees' }], {});
-  check('2d: one live link and one removed link → nothing to clean, the removed one is only listed', p2d.live_duplicates === 0 && p2d.groups[0].keeper_id === 'a' && p2d.groups[0].links.filter(function (l) { return l.verdict === 'removed'; }).length === 1, p2d.groups[0]);
+  // CHANGED ON PURPOSE 4 Dec (GM): the removed link still holds a categorised line → "finish moving", not "only listed"
+  check('2d: one live link and one removed link that still holds a kept line → no live duplicate, the removed one offers “finish moving”', p2d.live_duplicates === 0 && p2d.groups[0].keeper_id === 'a' && p2d.groups[0].pending_moves === 1 && p2d.groups[0].links.filter(function (l) { return l.verdict === 'finish_move' && l.movable === 1; }).length === 1, p2d.groups[0]);
+  var p2d2 = BC.buildPicture([c2[0], Object.assign({}, c2[1], { status: 'archived' })], a2, [{ id: 'x2', connection_id: 'b', account_id: 'b1', review_status: 'duplicate' }], {});
+  check('2d2: a removed link holding only copies → nothing to do, only listed', p2d2.groups[0].pending_moves === 0 && p2d2.groups[0].links.filter(function (l) { return l.verdict === 'removed'; }).length === 1, p2d2.groups[0]);
   check('2e: helpers: what counts as matched / as a category / as a copy', BC.rowIsMatched({ transfer_group_id: 'g' }) && BC.rowIsMatched({ matched_invoice_id: 'i' }) && !BC.rowIsMatched({ classification: 'x' }) && BC.rowHasCategory({ classification: 'x' }) && BC.rowHasCategory({ review_status: 'approved' }) && !BC.rowHasCategory({ review_status: 'unreviewed' }) && BC.isCopy({ review_status: 'duplicate' }) && !BC.isCopy({ review_status: null }));
 
   // ── 3. cleaning asks first; a stale answer writes nothing
@@ -161,10 +171,12 @@ console.log('ABM — duplicate bank links: what each link holds, the kept lines 
 
   // ── 7. a line on an account the kept link does not have stays in the books under the removed link
   var S7 = seed({ stuck: true }); var pic7 = await BC.loadPicture(S7.db); var l7 = linkOf(pic7, D);
-  check('7a: 6 kept, 5 can move, 1 cannot (no such account on the kept link)', l7.kept === 6 && l7.movable === 5 && l7.stuck === 1 && l7.verdict === 'move_then_remove', l7);
-  var a7 = await BC.cleanDuplicateLink(S7.db, D, 'u1', null); var d7 = await BC.cleanDuplicateLink(S7.db, D, 'u1', a7.confirmation);
-  var left7 = S7.db.t.bank_transactions.filter(function (r) { return r.connection_id === D && r.review_status !== 'duplicate'; });
-  check('7b: 5 moved, the sixth stays on the removed link (still in the books, never guessed onto another account)', d7.ok === true && d7.moved === 5 && d7.stayed === 1 && left7.length === 1 && left7[0].account_id === 'dA9' && left7[0].classification === 'fees', [d7, left7]);
+  // CHANGED ON PURPOSE 4 Dec (GM, review a04ea90f): removing the link used to leave the sixth line on a removed link for good (hidden
+  // from the Bank screen while the box said it "stays in the books"). Now the link is NOT removed while a kept line has nowhere to go.
+  check('7a: 6 kept, 5 could move, 1 cannot (no such account on the kept link) → the link is blocked, not removed', l7.kept === 6 && l7.movable === 5 && l7.stuck === 1 && l7.verdict === 'blocked_stuck', l7);
+  var before7 = JSON.stringify(S7.db.t.bank_transactions) + JSON.stringify(S7.db.t.bank_connections);
+  var d7 = await BC.cleanDuplicateLink(S7.db, D, 'u1', null);
+  check('7b: cleaning it is refused, says why, and writes nothing (the sixth line is never guessed onto another account)', d7.ok === false && !d7.needs_confirmation && /nowhere to go/.test(d7.error) && conn(S7.db, D).status === 'active' && JSON.stringify(S7.db.t.bank_transactions) + JSON.stringify(S7.db.t.bank_connections) === before7 && S7.db.t.hub_audit_log.length === 0, d7);
   var S7b = seed({ twoSameMask: true }); var l7b = linkOf(await BC.loadPicture(S7b.db), D);
   check('7c: the kept link has TWO accounts with that ending → the Hub does not guess which; those lines stay', l7b.movable === 2 && l7b.stuck === 3, l7b);
 
@@ -178,11 +190,60 @@ console.log('ABM — duplicate bank links: what each link holds, the kept lines 
 
   // ── 9. the database refuses a move half way
   var S9 = seed(); var a9 = await BC.cleanDuplicateLink(S9.db, D, 'u1', null);
+  var from9 = S9.db.from; // kept so 9b can put the database back to normal
   failing(S9.db, 'bank_transactions', function (q) { return q.op === 'update' && q.payload && q.payload.account_id === 'kA1'; }, { message: 'row refused' });   // the second account's lines
   var d9 = await BC.cleanDuplicateLink(S9.db, D, 'u1', a9.confirmation);
   var on9 = S9.db.t.bank_transactions.filter(function (r) { return r.connection_id === D && r.review_status !== 'duplicate'; }).length;
   var log9 = S9.db.t.hub_audit_log.filter(function (h) { return h.action === 'bank_link_lines_moved'; })[0];
   check('9a: it says so plainly: the link is removed, 3 of 5 moved, 2 stay in the books under the removed link — and the history has exactly that', d9.ok === false && d9.removed === true && d9.moved === 3 && d9.asked === 5 && /3 of 5/.test(d9.error) && conn(S9.db, D).status === 'archived' && on9 === 2 && !!log9 && log9.details.moved === 3 && log9.details.lines.length === 3 && log9.details.error === 'row refused', [d9, on9]);
+
+  // ── 9b. (4 Dec) the half-done move can be finished: the removed link offers "finish moving" and the rest moves, nothing doubled
+  S9.db.from = from9;
+  var pic9 = await BC.loadPicture(S9.db); var l9 = linkOf(pic9, D);
+  check('9b: afterwards the removed link says “finish moving” with exactly the 2 lines left (not “already removed, nothing to do”)', l9.verdict === 'finish_move' && l9.movable === 2 && l9.live === false && groupOf(pic9, D).pending_moves === 3 && pic9.pending_moves === 3, [l9, groupOf(pic9, D).pending_moves]); // 2 here + the older removed link's 1 (see 1f)
+  var a9b = await BC.cleanDuplicateLink(S9.db, D, 'u1', null);
+  var d9b = await BC.cleanDuplicateLink(S9.db, D, 'u1', a9b.confirmation);
+  var all9 = ['d1', 'd2', 'd3', 'd4', 'd5'].map(function (k) { return row(S9.db, S9.d[k].id); });
+  var logs9 = S9.db.t.hub_audit_log.filter(function (h) { return h.action === 'bank_link_lines_moved'; });
+  check('9c: finishing moves the 2 lines, does NOT archive again, and the history now covers all 5 exactly once', d9b.ok === true && d9b.finishing === true && d9b.moved === 2 && all9.every(function (r) { return r.connection_id === K; }) && S9.db.t.hub_audit_log.filter(function (h) { return h.action === 'bank_link_deleted'; }).length === 1 && logs9.length === 2 && logs9[1].details.finishing === true && logs9[0].details.lines.length + logs9[1].details.lines.length === 5, [d9b, logs9.map(function (h) { return h.details.moved; })]);
+  check('9d: the 2 copies still sit on the removed link; no line deleted; then it is really done', S9.db.t.bank_transactions.filter(function (r) { return r.connection_id === D; }).length === 2 && S9.db.t.bank_transactions.length === total0 && /already removed/.test((await BC.cleanDuplicateLink(S9.db, D, 'u1', null)).error));
+
+  // ── 11. (4 Dec, review a04ea90f) the kept link is the one that is UPDATING — the Hub never removes the only working link
+  var NOW = Date.parse('2026-12-04T12:00:00Z');
+  var c11 = [{ id: 'dead', institution_name: 'X', status: 'active', wave_business_id: KTC, created_at: '2026-01-01', last_synced: '2026-11-01T00:00:00Z', last_sync_status: 'error' },
+    { id: 'works', institution_name: 'X', status: 'active', wave_business_id: KTC, created_at: '2026-02-01', last_synced: '2026-12-04T08:00:00Z', last_sync_status: 'ok' }];
+  var a11 = [{ connection_id: 'dead', plaid_account_id: 'd1', mask: '1' }, { connection_id: 'works', plaid_account_id: 'w1', mask: '1' }];
+  var t11 = [{ id: 'y1', connection_id: 'dead', account_id: 'd1' }, { id: 'y2', connection_id: 'dead', account_id: 'd1' }, { id: 'y3', connection_id: 'dead', account_id: 'd1' }, { id: 'y4', connection_id: 'works', account_id: 'w1' }];
+  var p11 = BC.buildPicture(c11, a11, t11, {}, { now: NOW });
+  check('11a: the link that is updating is kept even though the dead one holds more lines; its lines would move to the working one', p11.groups[0].keeper_id === 'works' && p11.groups[0].keeper_syncing === true && linkOf(p11, 'dead').verdict === 'move_then_remove' && linkOf(p11, 'dead').movable === 3, p11.groups[0]);
+  var p11b = BC.buildPicture([Object.assign({}, c11[0]), Object.assign({}, c11[1], { last_synced: '2026-11-20T00:00:00Z' })], a11, t11, {}, { now: NOW });
+  check('11b: when NO link is updating, the one with the most lines is kept and the picture says it is not updating', p11b.groups[0].keeper_id === 'dead' && p11b.groups[0].keeper_syncing === false && p11b.groups[0].keeper_last_sync_status === 'error', p11b.groups[0]);
+  check('11c: “updating” = live, last pull ok, within ' + BC.SYNC_FRESH_DAYS + ' days; a removed link never is', BC.linkSyncing(c11[1], NOW) === true && BC.linkSyncing(c11[0], NOW) === false && BC.linkSyncing(Object.assign({}, c11[1], { status: 'archived' }), NOW) === false && BC.linkSyncing(Object.assign({}, c11[1], { last_synced: null }), NOW) === false);
+  var tok11 = BC.confirmToken(p11.groups[0], linkOf(p11, 'dead')); var tok11b = BC.confirmToken(Object.assign({}, p11.groups[0], { keeper_syncing: false }), linkOf(p11, 'dead'));
+  check('11d: if the kept link stops updating between the two clicks, the confirmation no longer matches (nothing written)', tok11 !== tok11b);
+
+  // ── 12. (4 Dec) a line whose twin (same account ending, day, amount, direction) is already on the kept link never moves (no double count)
+  var c12 = [{ id: 'keep', institution_name: 'X', status: 'active', wave_business_id: KTC, created_at: '2026-01-01', last_synced: '2026-12-04T08:00:00Z', last_sync_status: 'ok' },
+    { id: 'dup', institution_name: 'X', status: 'active', wave_business_id: KTC, created_at: '2026-02-01', last_synced: '2026-11-01T00:00:00Z', last_sync_status: 'error' }];
+  var a12 = [{ connection_id: 'keep', plaid_account_id: 'k1', mask: '7' }, { connection_id: 'dup', plaid_account_id: 'u1', mask: '7' }];
+  var t12 = [
+    { id: 'k-a', connection_id: 'keep', account_id: 'k1', posted_date: '2026-10-01', amount_abs: 100, direction: 'in' },
+    { id: 'u-a', connection_id: 'dup', account_id: 'u1', posted_date: '2026-10-01', amount_abs: 100, direction: 'in', matched_invoice_id: 'inv9' }, // twin of k-a, matched
+    { id: 'u-b', connection_id: 'dup', account_id: 'u1', posted_date: '2026-10-01', amount_abs: 100, direction: 'in' },                             // a SECOND line of that money: only one twin on the kept link
+    { id: 'u-c', connection_id: 'dup', account_id: 'u1', posted_date: '2026-10-02', amount_abs: 55, direction: 'out' },                             // unique
+    { id: 'u-d', connection_id: 'dup', account_id: 'u1', posted_date: null, date: null, amount_abs: 100, direction: 'in' }];                        // no day → never called a twin
+  var p12 = BC.buildPicture(c12, a12, t12, {}, { now: NOW }); var l12 = linkOf(p12, 'dup');
+  var moved12 = (l12.moves || []).map(function (m) { return m.id; }).sort();
+  check('12a: twins are counted per line (one twin on the kept link consumes one line), matched twins flagged, the rest moves', l12.twins === 1 && l12.twins_matched === 1 && moved12.join(',') === 'u-b,u-c,u-d' && l12.movable === 3, [l12.twins, l12.twins_matched, moved12]);
+  var S12 = new MemDB({ bank_connections: c12, plaid_accounts: a12, bank_transactions: JSON.parse(JSON.stringify(t12)), hub_audit_log: [] });
+  var a12c = await BC.cleanDuplicateLink(S12, 'dup', 'u1', null, null, { now: NOW });
+  var d12 = await BC.cleanDuplicateLink(S12, 'dup', 'u1', a12c.confirmation, null, { now: NOW });
+  var r12 = function (id) { return S12.t.bank_transactions.filter(function (r) { return r.id === id; })[0]; };
+  check('12b: done: the matched twin stays on the removed link with its match; the other 3 moved; the history says 1 twin', d12.ok === true && d12.twins === 1 && d12.moved === 3 && r12('u-a').connection_id === 'dup' && r12('u-a').matched_invoice_id === 'inv9' && r12('u-c').connection_id === 'keep' && S12.t.hub_audit_log.filter(function (h) { return h.action === 'bank_link_lines_moved'; })[0].details.copies_of_kept_lines === 1, [d12, r12('u-a')]);
+
+  // ── 13. (4 Dec) a removed link with kept lines and no live link to go to is listed, never acted on
+  var p13 = BC.buildPicture([Object.assign({}, c12[0], { status: 'archived' }), Object.assign({}, c12[1], { status: 'archived' })], a12, t12, {}, { now: NOW });
+  check('13a: two removed links, no live one → “removed, no link to keep”, nothing to move', p13.groups[0].keeper_id === null && p13.groups[0].links.every(function (l) { return l.verdict === 'removed_no_keeper' && l.movable === 0; }) && p13.groups[0].hidden_lines === 5, p13.groups[0]);
 
   // ── 10. the code itself
   var lib = R('src/lib/bank-link-cleanup.js'); var route = R('src/app/api/accounting/bank-link-cleanup/route.js'); var tab = R('src/components/BankTab.jsx'); var box = R('src/components/BankLinkCleanup.jsx');
@@ -197,6 +258,10 @@ console.log('ABM — duplicate bank links: what each link holds, the kept lines 
   });
   check('10g: Bank scopes cleanup to the selected company and reloads afterwards', /import BankLinkCleanup from '\.\/BankLinkCleanup'/.test(tab) && /<BankLinkCleanup key=\{activeBiz\} canManage=\{canManageLinks\} companyId=\{activeBiz\} onDone=\{loadData\}/.test(tab));
   check('10h: the box asks before it acts, in plain words, and sends the confirmation back', /window\.confirm\(text\)/.test(box) && /confirmation: first\.confirmation/.test(box) && /Nothing is deleted/.test(box) && /Every match and category stays exactly as it is/.test(box));
+  check('10k: (4 Dec) the picture says up front whether this person may press the button; the box disables it and says why', /can_clean: canClean/.test(routeCode) && /payP\.canSeeLines === true/.test(routeCode) && /pic\.can_clean === false/.test(box) && /can_clean_note/.test(box));
+  check('10l: (4 Dec) the box offers “Finish moving” for a removed link that still holds kept lines, and warns when the kept link is not updating', /Finish moving: /.test(box) && /l\.verdict === 'finish_move'/.test(box) && /The kept link is not updating/.test(box) && /g\.pending_moves > 0/.test(box));
+  var sync = R('src/app/api/plaid/transactions/route.js').replace(/\/\/[^\n]*/g, '');
+  check('10m: (4 Dec) a bank sync re-checks the link and where each line sits RIGHT BEFORE it writes (no write onto a removed link, no pulling a moved line back)', sync.indexOf('guardRowsBeforeWrite(supabase, conn.id, rows)') > 0 && sync.indexOf('guardRowsBeforeWrite(supabase, conn.id, rows)') < sync.indexOf(".upsert(rows, { onConflict: 'plaid_transaction_id' })") && /if \(writeGuard\.stop\)/.test(sync) && /rows = writeGuard\.rows;/.test(sync));
   var sql = R('sql/v55-83-ABM-reconnect-duplicate-self-alias.sql');
   check('10i: the database fix applied on 3 Dec is on record, safe to run twice, and changes nothing unless it finds its one place', /if keeper = new\.id then return new; end if;/.test(sql) && /already fixed/.test(sql) && /if n <> 1 then raise exception/.test(sql) && !/drop |delete from|truncate/i.test(sql));
   var wn = R('src/components/WhatsNewWidget.jsx');

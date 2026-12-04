@@ -51,15 +51,17 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
       var first = await call({ action: 'clean', connection_id: l.id });
       if (first && first.needs_confirmation) {
         var k = first.link || l;
-        var text = 'Remove the duplicate ' + (l.institution_name || 'bank') + ' link connected ' + made(l) + '?\n\n'
-          + (k.movable > 0 ? '• ' + n(k.movable, 'line', 'lines') + ' kept on it will be MOVED to the link the Hub keeps (' + k.matched + ' matched, ' + k.categorised + ' with a category). Every match and category stays exactly as it is.\n' : '• Nothing is kept only on this link.\n')
-          + (k.stuck > 0 ? '• ' + n(k.stuck, 'line belongs', 'lines belong') + ' to an account the kept link does not have. They stay in the books under the removed link.\n' : '')
+        var finishing = !k.live;
+        var text = (finishing ? 'Finish moving the lines of the removed ' : 'Remove the duplicate ') + (l.institution_name || 'bank') + ' link connected ' + made(l) + '?\n\n'
+          + (k.movable > 0 ? '• ' + n(k.movable, 'line', 'lines') + ' kept on it will be MOVED to the link the Hub keeps (' + (k.movable_matched || 0) + ' matched, ' + (k.movable_categorised || 0) + ' with a category). Every match and category stays exactly as it is.\n' : '• Nothing is kept only on this link.\n')
+          + (k.twins > 0 ? '• ' + n(k.twins, 'line is', 'lines are') + ' already on the kept link (same account, day and amount) — ' + (k.twins === 1 ? 'it stays' : 'they stay') + ' where ' + (k.twins === 1 ? 'it is' : 'they are') + ' so the money is not counted twice' + (k.twins_matched > 0 ? ' (' + k.twins_matched + ' of them matched — check them on the Bank screen, tag OLD LINK)' : '') + '.\n' : '')
           + (k.copies > 0 ? '• Its ' + n(k.copies, 'copy', 'copies') + ' of lines kept elsewhere stay with the removed link.\n' : '')
-          + '• The link is removed from the Bank screen and no longer syncs. Nothing is deleted.';
+          + (g.keeper_syncing ? '' : '• Note: the link the Hub keeps is NOT updating at the moment (last pull ' + (g.keeper_last_synced ? fmtET(g.keeper_last_synced, 'date') : 'never') + '). Reconnect it after this.\n')
+          + (finishing ? '• The link is already removed. Nothing is deleted.' : '• The link is removed from the Bank screen and no longer syncs. Nothing is deleted.');
         if (!window.confirm(text)) { setBusy(''); return; }
         var second = await call({ action: 'clean', connection_id: l.id, confirmation: first.confirmation });
         if (second && second.ok) {
-          setMsg({ ok: true, text: '✅ Duplicate link removed.' + (second.moved > 0 ? ' ' + n(second.moved, 'line', 'lines') + ' moved to the kept link — every match and category is unchanged.' : '') + (second.moved !== second.asked ? ' ' + (second.asked - second.moved) + ' could not be moved and stay in the books under the removed link.' : '') + (second.stayed > 0 ? ' ' + n(second.stayed, 'line stays', 'lines stay') + ' under the removed link (the kept link does not have that account).' : '') });
+          setMsg({ ok: true, text: '✅ ' + (second.finishing ? 'Lines moved.' : 'Duplicate link removed.') + (second.moved > 0 ? ' ' + n(second.moved, 'line', 'lines') + ' moved to the kept link — every match and category is unchanged.' : '') + (second.twins > 0 ? ' ' + n(second.twins, 'line was', 'lines were') + ' already on the kept link and stayed where ' + (second.twins === 1 ? 'it was' : 'they were') + '.' : '') });
         } else { setMsg({ ok: false, text: '⛔ ' + ((second && second.error) || 'Nothing was changed.') + (second && second.needs_confirmation ? ' The link changed while you were deciding — look again.' : '') }); }
       } else if (first && first.ok) { setMsg({ ok: true, text: '✅ Duplicate link removed.' }); }
       else { setMsg({ ok: false, text: '⛔ ' + ((first && first.error) || 'Nothing was changed.') }); }
@@ -71,8 +73,9 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
 
   if (!canManage || !pic) { return null; }
   var groups = (pic.groups || []);
-  var liveGroups = groups.filter(function (g) { return g.live_duplicates > 0; });
-  var previousGroups = groups.filter(function (g) { return g.live_duplicates === 0; });
+  // a bank whose removed link still holds lines to move is work to do, so it is shown open with the live duplicates (never folded away)
+  var liveGroups = groups.filter(function (g) { return g.live_duplicates > 0 || g.pending_moves > 0; });
+  var previousGroups = groups.filter(function (g) { return g.live_duplicates === 0 && !(g.pending_moves > 0); });
   if (!groups.length && !pic.error && !msg) { return null; }
 
   var linkRow = function (g, l) {
@@ -86,17 +89,28 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
           <span className="text-slate-600">{holds(l)}</span>
         </div>
         <div className="text-xs mt-0.5" style={{ color: '#0f172a' }}>
-          {l.keeper ? 'This link holds the most lines, so the Hub keeps it. ' + keptWords(l)
+          {l.keeper ? (g.keeper_syncing ? 'This link is the one that is updating, so the Hub keeps it. ' : 'No link of this bank is updating right now; this one holds the most lines, so the Hub keeps it. ') + keptWords(l)
             : !l.live ? 'Already removed — its history is kept. ' + keptWords(l)
             : keptWords(l)}
+          {l.syncing && !l.keeper ? ' This link is updating.' : ''}
         </div>
-        {l.live && !l.keeper && g.keeper_id && (
+        {l.keeper && !g.keeper_syncing && (
+          <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>⚠ The kept link is not updating (last pull {g.keeper_last_synced ? fmtET(g.keeper_last_synced, 'date') : 'never'}{g.keeper_last_sync_status && g.keeper_last_sync_status !== 'ok' ? ', ' + g.keeper_last_sync_status : ''}). Sync it or reconnect the bank — new lines will not arrive until then.</div>
+        )}
+        {l.twins > 0 && (
+          <div className="text-[11px] text-slate-700 mt-0.5">{n(l.twins, 'line here is', 'lines here are') + ' already on the kept link (same account, day and amount). ' + (l.twins === 1 ? 'It is' : 'They are') + ' never moved, so the money is not counted twice' + (l.twins_matched > 0 ? ' — ' + l.twins_matched + ' of them matched: check them on the Bank screen (tag OLD LINK).' : '.')}</div>
+        )}
+        {l.verdict === 'shared' && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>This link also holds another company’s accounts, so it is not removed from here (that would stop the other company’s feed too).</div>}
+        {l.verdict === 'blocked_stuck' && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>{n(l.stuck, 'line', 'lines') + (l.stuck_matched > 0 ? ' (' + l.stuck_matched + ' matched)' : '') + ' on this link belong to an account the kept link does not have, so this link stays — removing it would leave them with nowhere to go.'}</div>}
+        {l.verdict === 'removed_no_keeper' && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>{n(l.kept, 'line is', 'lines are') + ' still on this removed link and there is no live link of this bank to move ' + (l.kept === 1 ? 'it' : 'them') + ' to. ' + (l.kept === 1 ? 'It is' : 'They are') + ' shown on the Bank screen with the tag OLD LINK and counted in the reports.'}</div>}
+        {g.keeper_id && (l.verdict === 'remove' || l.verdict === 'move_then_remove' || l.verdict === 'finish_move') && (
           <div className="flex items-center gap-2 flex-wrap mt-1">
-            <button onClick={function () { clean(g, l); }} disabled={!!busy || pic.limited === true}
-              className={'px-3 py-1.5 rounded text-xs font-bold text-white disabled:opacity-50 ' + (l.kept === 0 ? 'bg-rose-700 hover:bg-rose-800' : 'bg-blue-700 hover:bg-blue-800')}>
-              {busy === l.id ? 'Working…' : l.kept === 0 ? '🗑 Remove this duplicate link' : '➡ Move ' + n(l.movable, 'line', 'lines') + ' to the kept link, then remove this one'}
+            <button onClick={function () { clean(g, l); }} disabled={!!busy || pic.limited === true || pic.can_clean === false}
+              className={'px-3 py-1.5 rounded text-xs font-bold text-white disabled:opacity-50 ' + (l.verdict === 'remove' ? 'bg-rose-700 hover:bg-rose-800' : 'bg-blue-700 hover:bg-blue-800')}>
+              {busy === l.id ? 'Working…' : l.verdict === 'remove' ? '🗑 Remove this duplicate link' : l.verdict === 'finish_move' ? '➡ Finish moving: ' + n(l.movable, 'line', 'lines') + ' to the kept link' : '➡ Move ' + n(l.movable, 'line', 'lines') + ' to the kept link, then remove this one'}
             </button>
-            <span className="text-[11px] text-slate-600">{l.kept === 0 ? 'Safe: nothing is kept only here.' : 'The lines keep every match and category. Nothing is deleted.'}{l.stuck > 0 ? ' ' + n(l.stuck, 'line stays', 'lines stay') + ' under the removed link (the kept link does not have that account).' : ''}</span>
+            <span className="text-[11px] text-slate-600">{l.verdict === 'remove' ? 'Safe: nothing is kept only here.' : l.verdict === 'finish_move' ? 'These lines still sit on this removed link (the Bank screen shows them tagged OLD LINK). They keep every match and category. Nothing is deleted.' : 'The lines keep every match and category. Nothing is deleted.'}</span>
+            {pic.can_clean === false && <span className="text-[11px] font-bold" style={{ color: '#92400e' }}>{pic.can_clean_note || 'You cannot do this one.'}</span>}
           </div>
         )}
       </div>
@@ -105,7 +119,7 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
   var groupBox = function (g) {
     var live = g.links.filter(function (l) { return l.live; });
     var removed = g.links.filter(function (l) { return !l.live; });
-    var open = showRemoved[g.key] === true;
+    var open = showRemoved[g.key] === true || g.pending_moves > 0; // lines still to move are never folded away
     var removedMatched = removed.reduce(function (s, l) { return s + l.matched; }, 0);
     return (
       <div key={g.key} className="mb-2">
@@ -132,7 +146,8 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
       {pic.error && <div className="text-xs font-bold text-rose-700 mb-1">{'⛔ ' + pic.error}</div>}
       {pic.limited === true && <div className="text-xs font-bold text-amber-800 mb-1">⚠ The Hub could not read everything that points at these bank lines, so the buttons are off. Press “Look again”.</div>}
       {msg && <div className={'text-xs font-bold mb-1 ' + (msg.ok ? 'text-emerald-700' : 'text-rose-700')}>{msg.text}</div>}
-      {liveGroups.length > 0 && <div className="text-[11px] text-slate-600 mb-1">Two live links to the same accounts bring every line in twice. The Hub keeps the link that holds the most lines. A duplicate link is removed only after the lines kept on it are moved to the kept link.</div>}
+      {liveGroups.length > 0 && <div className="text-[11px] text-slate-600 mb-1">Two live links to the same accounts bring every line in twice. The Hub keeps the link that is updating (if none is, the one that holds the most lines). A duplicate link is removed only after the lines kept on it are moved to the kept link.</div>}
+      {pic.pending_moves > 0 && <div className="text-[11px] font-bold mb-1" style={{ color: '#92400e' }}>{'⚠ ' + n(pic.pending_moves, 'line still sits', 'lines still sit') + ' on a removed link and can be moved to the kept link (button “Finish moving” below). Until then the Bank screen shows ' + (pic.pending_moves === 1 ? 'it' : 'them') + ' with the tag OLD LINK; the reports already count ' + (pic.pending_moves === 1 ? 'it' : 'them') + '.'}</div>}
       {liveGroups.map(groupBox)}
       {previousGroups.length > 0 && <details className="text-xs text-slate-600">
         <summary className="cursor-pointer font-semibold">Past duplicate links</summary>

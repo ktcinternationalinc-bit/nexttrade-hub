@@ -39,7 +39,14 @@ export async function POST(req) {
 
     if (action === 'picture') {
       var pic = await loadPicture(db, company);
-      return NextResponse.json(Object.assign({ ok: true, api_build_marker: API_BUILD_MARKER }, publicPicture(pic)));
+      // 4 Dec (review a04ea90f) — say up front whether this person may press the button, instead of a 403 after they press it.
+      // Read only; when the check itself cannot be read the button is shown as not available (never the other way round).
+      var canClean = verifiedSuper;
+      if (!canClean) {
+        try { var payP = await payrollBillScope(db, by); canClean = !payP.error && payP.canSeeLines === true; } catch (eP) { canClean = false; }
+      }
+      return NextResponse.json(Object.assign({ ok: true, api_build_marker: API_BUILD_MARKER, can_clean: canClean,
+        can_clean_note: canClean ? null : 'Removing a duplicate link moves every line on it, and some lines may be restricted, so it needs P&L access or the super admin.' }, publicPicture(pic)));
     }
 
     if (action === 'clean') {
