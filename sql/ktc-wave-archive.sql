@@ -3,7 +3,7 @@
 -- The ledger lines themselves go into the EXISTING wave_history.imports / entries through the EXISTING public.wave_history_save_month
 -- (business_id 'ktc'; Nextrade stays 'nextrade' and is not touched).
 --   source_files       one row per raw Wave file (sha256, size, kind, export date) — the exact bytes are kept in source_file_parts
---   source_file_parts  the raw bytes in parts of at most 1.5 MB; sha256 of all parts joined must equal source_files.sha256 (checked below)
+--   source_file_parts  the raw bytes in parts of at most 1.5 MB; sha256 of all parts joined must equal source_files.sha256 (checked after every load by the loader and by the read-only verify SQL; the database itself does not enforce it)
 --   entry_details      per ledger line, the export columns wave_history.entries has no place for (Wave Transaction ID, Account ID,
 --                      customer, vendor, invoice #, bill #, line description, memo, sales tax, date added / last modified)
 --   source_rows        the rows of customers.csv, vendors.csv and bill_items.csv (column name -> value)
