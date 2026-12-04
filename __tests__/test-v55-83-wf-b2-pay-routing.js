@@ -46,7 +46,7 @@ function stub(rel, ex) { var p = require.resolve(path.join(root, rel)); require.
 stub('src/lib/verified-caller.js', { verifiedCaller: function () { return Promise.resolve({ userId: caller.id }); } });
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 var wires = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
-async function call(r, user, body) { caller.id = user; var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+async function call(r, user, body) { caller.id = user; var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); var j = await res.json(); j._status = res.status; return j; }
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 700))); }
 var summaryCalls = [];

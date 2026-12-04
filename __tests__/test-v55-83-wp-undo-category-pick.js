@@ -38,7 +38,7 @@ function freshDb(extra) {
 freshDb();
 var route = require(path.join(root, 'src/app/api/accounting/expense-rules/route.js'));
 var U = require(path.join(root, 'src/lib/category-undo-server.js'));
-async function call(body, user) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user || 'u1' }, body)); }, headers: { get: function () { return null; } } }); var j = await res.json(); j._status = res.status; return j; }
+async function call(body, user) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user || 'u1' }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user || 'u1') }); var j = await res.json(); j._status = res.status; return j; }
 function row(id) { return global.__db.t.bank_transactions.filter(function (t) { return t.id === id; })[0]; }
 function state(id) { var r = row(id); return [r.classification, r.category_source, r.wave_account_id, r.category_status, r.review_status, r.reviewed_by].join('|'); }
 function rules() { return global.__db.t.us_expense_rules; }

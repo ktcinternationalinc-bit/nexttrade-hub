@@ -1,7 +1,7 @@
 // perm-identity (GM job, 4 Dec — security / data integrity). assertPermission trusted the userId a route passed in, and 13 routes
 // pass the id the browser puts in the request body (e.g. /api/wave/import-customers takes body.userId), so anyone who knew a super
 // admin's id could act as them. Now: a sign-in token present → the caller is the VERIFIED person, a different id is refused; no token →
-// today's behaviour, logged with a count per route; the CRON bearer is unchanged. Runs the REAL server-permissions.js and the REAL
+// REFUSED 403 since step 3 (counted + logged per route; ACT/ACW only logged it); the CRON bearer is unchanged. Runs the REAL server-permissions.js and the REAL
 // import-customers route on the in-memory db (no network: the token check and Wave are stand-ins). No live data, no SQL.
 var assert = require('node:assert/strict');
 var fs = require('fs');
@@ -101,21 +101,26 @@ function ok(label, cond) { assert.ok(cond, label); passed++; console.log('✓ ' 
     ok('2d same request, its own id → allowed', r.ok === true);
     ok('2e remembered identity is per request object only', bv.rememberedRequestIdentity(req('/x', null)) === null && bv.rememberedRequestIdentity(seen).profileId === STAFF);
 
-    // ---- 3. no sign-in token → today's behaviour, logged with a count per route ----
-    sp.resetUnverifiedPermissionCountsForTests(); warnings = [];
+    // ---- 3. no sign-in token → REFUSED (step 3, GM GO 4 Dec, after the production logs showed 0 such calls since ACW) ----
+    // CHANGED ON PURPOSE (step 3): 3a / 3e / 3f used to pin "no token → today's behaviour, allowed for now". They now pin the refusal.
+    sp.resetUnverifiedPermissionCountsForTests(); warnings = []; verifierCalls = 0;
     var nb = req('/api/wave/default-bank-account', null);
     r = await sp.assertPermission(db, SUPER, 'wave.settings.manage', nb);
-    ok('3a no token + super admin id → still allowed for now (no route breaks for real staff)', r.ok === true && r.via === 'super_admin');
-    await sp.assertPermission(db, SUPER, 'wave.import.run', nb);
+    ok('3a no token + super admin id → refused 403 (a body id alone never decides who is calling)', r.ok === false && r.status === 403 && r.error === sp.NO_SIGN_IN_MESSAGE && /Sign in again/.test(r.error));
+    r = await sp.assertPermission(db, SUPER, 'wave.import.run', nb);
+    ok('3a2 the same request asked for another permission → refused again', r.ok === false && r.status === 403);
     r = await sp.assertPermission(db, STAFF, 'wave.import.run', req('/api/wave/default-bank-account', null));
-    ok('3b no token + a person without the switch → still refused', r.ok === false && r.status === 403);
+    ok('3b no token + a person without the switch → refused', r.ok === false && r.status === 403);
     var counts = sp.unverifiedPermissionCounts();
-    ok('3c counted once per request, per route', counts['/api/wave/default-bank-account no-bearer'] === 2);
-    ok('3d one log line per request, naming route + permission + count', warnings.length === 2 && /^\[perm-identity\] unverified no-bearer route=\/api\/wave\/default-bank-account perm=wave\.settings\.manage count=1$/.test(warnings[0]));
+    ok('3c each refused request counted once, per route', counts['/api/wave/default-bank-account no-bearer'] === 2);
+    ok('3d one log line per refused request, naming route + permission + count', warnings.length === 2 && /^\[perm-identity\] refused no-bearer route=\/api\/wave\/default-bank-account perm=wave\.settings\.manage count=1$/.test(warnings[0]));
     r = await sp.assertPermission(db, STAFF, 'wave.settings.manage', req('/api/wave/categories', 'x'));
-    ok('3e a bearer that is not a sign-in token → today\'s behaviour, logged as non-token-bearer', r.ok === true && sp.unverifiedPermissionCounts()['/api/wave/categories non-token-bearer'] === 1);
+    ok('3e a bearer that is not a sign-in token (and not the CRON secret) → refused, logged as non-token-bearer', r.ok === false && r.status === 403 && sp.unverifiedPermissionCounts()['/api/wave/categories non-token-bearer'] === 1);
     r = await sp.assertPermission(db, null, 'wave.settings.manage', req('/api/wave/registry-flags', null));
-    ok('3f no token + no id → refused as before', r.ok === false && r.status === 403 && /no user provided/.test(r.error));
+    ok('3f no token + no id → refused', r.ok === false && r.status === 403 && r.error === sp.NO_SIGN_IN_MESSAGE);
+    r = await sp.assertPermission(db, SUPER, 'wave.settings.manage', undefined);
+    ok('3f2 no request at all + super admin id → refused (fails closed)', r.ok === false && r.status === 403);
+    ok('3f3 a refused call never reaches the token check', verifierCalls === 0);
     var counted = sp.unverifiedPermissionCounts(); counted['x'] = 1;
     ok('3g the count read-out is a copy', sp.unverifiedPermissionCounts()['x'] === undefined);
 
@@ -146,13 +151,18 @@ function ok(label, cond) { assert.ok(cond, label); passed++; console.log('✓ ' 
     res = await route.POST(req('/api/wave/import-customers', JWT_SUPER, { businessId: 'wave-biz', userId: SUPER }));
     jb = await res.json();
     ok('6b super admin token + own id → import runs (1 customer created by the super admin)', res.status === 200 && jb.ok === true && jb.report.created === 1 && db.t.accounting_customers[0].created_by === SUPER);
-    sp.resetUnverifiedPermissionCountsForTests();
+    sp.resetUnverifiedPermissionCountsForTests(); waveCalls = 0;
+    var custBefore = JSON.stringify(db.t.accounting_customers);
     res = await route.POST(req('/api/wave/import-customers', null, { businessId: 'wave-biz', userId: SUPER }));
     jb = await res.json();
-    ok('6c no token (today\'s screens) → still runs, and the call is counted for the route', jb.ok === true && jb.report.updated === 1 && sp.unverifiedPermissionCounts()['/api/wave/import-customers no-bearer'] === 1);
+    // CHANGED ON PURPOSE (step 3): 6c used to pin "no token → still runs"; a call with only a body id is now refused before Wave is read
+    ok('6c no token + super admin userId → 403, Wave never read, nothing written, the refusal is counted', res.status === 403 && jb.ok === false && waveCalls === 0 && JSON.stringify(db.t.accounting_customers) === custBefore && sp.unverifiedPermissionCounts()['/api/wave/import-customers no-bearer'] === 1);
+    res = await route.POST(req('/api/wave/import-customers', 'not-a-sign-in-token', { businessId: 'wave-biz', userId: SUPER }));
+    jb = await res.json();
+    ok('6c2 a made-up bearer + super admin userId → 403, Wave never read', res.status === 403 && jb.ok === false && waveCalls === 0);
     res = await route.POST(req('/api/wave/import-customers', CRON, { businessId: 'wave-biz' }));
     jb = await res.json();
-    ok('6d scheduled pull (CRON bearer, no user) → runs exactly as before', jb.ok === true && jb.report.updated === 1);
+    ok('6d scheduled pull (CRON bearer, no user) → runs exactly as before', jb.ok === true && jb.report.updated === 1 && waveCalls > 0);
     ok('6e still one customer row (updated, never duplicated or deleted)', db.t.accounting_customers.length === 1);
 
     // ---- 8. the REAL token check (no test stand-in): Supabase getUser + the profile RPC, loaded only when a token arrives ----
@@ -188,6 +198,11 @@ function ok(label, cond) { assert.ok(cond, label); passed++; console.log('✓ ' 
     var block = spSrc.slice(spSrc.indexOf('// perm-identity (GM job'), spSrc.lastIndexOf('if (!userId) {'));
     ok('7d new server code is var + concatenation (no let/const/arrow/template)', block.length > 1000 && !/\blet\s|\bconst\s|=>|`/.test(block));
     ok('7e the bank balance check is untouched (comes first, still from the verified token)', spSrc.indexOf("if (perm === 'bank_balances.view')") < spSrc.indexOf('var isCronBearer'));
+    // step 3: the refusal sits inside "not the CRON bearer", right where the old code only logged; nothing in src can switch it off
+    ok('7f no-token refusal: only for non-CRON calls, returned right after the log line', /if \(!isCronBearer\) \{[\s\S]*?noteUnverifiedCall\(request, perm, authHeader \? 'non-token-bearer' : 'no-bearer'\);\s*return \{ ok: false, status: 403, error: NO_SIGN_IN_MESSAGE \};/.test(spSrc));
+    var setters = 0;
+    (function walk(d) { fs.readdirSync(d).forEach(function (f) { var p = path.join(d, f); if (fs.statSync(p).isDirectory()) { walk(p); } else if (/\.jsx?$/.test(f) && p.indexOf('server-permissions.js') < 0) { if (/setPermissionIdentityVerifierForTests/.test(fs.readFileSync(p, 'utf8'))) { setters++; } } }); })(path.join(root, 'src'));
+    ok('7g the token-check stand-in is set by tests only (no file in src calls it)', setters === 0);
   } finally {
     console.warn = realWarn;
   }

@@ -56,7 +56,7 @@ var WA = require(path.join(root, 'src/lib/wire-auto-match.js'));
 var VC = require(path.join(root, 'src/lib/wire-vendor-auto-close.js'));
 var VM = require(path.join(root, 'src/lib/wire-vendor-match.js'));
 var WL = require(path.join(root, 'src/lib/waiting-list.js'));
-async function call(user, body) { var res = await wires.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+async function call(user, body) { var res = await wires.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); return res.json(); }
 async function warehouseConfirm(user, wid) { // ACA: the second signer's Warehouse Check confirmation of every bill on the wire
   var st = await call(user, { action: 'warehouse_review_status', id: wid });
   for (var b of (st.bills || [])) { await call(user, { action: 'confirm_warehouse_bill', id: wid, bill_id: b.bill_id, comparisons: b.service ? [] : ['wh-' + b.bill_id + ':fp-1'] }); }

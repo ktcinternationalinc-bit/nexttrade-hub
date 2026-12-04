@@ -87,7 +87,7 @@ var db = new MemDB({
 global.__db = db;
 var rulesRoute = require(path.join(root, 'src/app/api/accounting/bill-rules/route.js'));
 var billsRoute = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
-async function call(route, user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+async function call(route, user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); var j = await res.json(); j._status = res.status; return j; }
 function row(id) { return db.t.vendor_bills.filter(function (b) { return b.id === id; })[0]; }
 function audits(a) { return db.t.hub_audit_log.filter(function (h) { return h.action === a; }); }
 (async function () {

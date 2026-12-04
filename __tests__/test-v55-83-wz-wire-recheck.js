@@ -31,7 +31,7 @@ global.__db = db;
 db.rpcs = Object.assign({}, db.rpcs || {}, { hub_payment_guards_installed: function () { return true; } });
 var route = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
 var W = require(path.join(root, 'src/lib/wire-audit.js')); var D = require(path.join(root, 'src/lib/bill-duplicates.js'));
-async function callRaw(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+async function callRaw(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); return res.json(); }
 async function call(user, body) {
   if (body && body.action === 'signoff') { await require('./helpers/wire-signature-fixture').reviewForSignature(db, callRaw, user, body.id); }
   return callRaw(user, body);

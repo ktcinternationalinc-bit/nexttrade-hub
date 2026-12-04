@@ -42,7 +42,7 @@ Module._resolveFilename = function (req) {
 };
 global.__db = freshDb();
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
-async function call(body) { var res = await bills.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: { get: function () { return null; } } }); var j = await res.json(); j._status = res.status; return j; }
+async function call(body) { var res = await bills.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); var j = await res.json(); j._status = res.status; return j; }
 function paysIn(d) { return (d.t.vendor_bill_payments || []).length; }
 // a table whose READS fail (the write path must not go on)
 function failReads(d, table) {

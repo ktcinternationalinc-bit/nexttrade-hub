@@ -27,7 +27,7 @@ Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') 
 global.__db = db;
 var wires = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
-async function call(r, user, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+async function call(r, user, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); return res.json(); }
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra || '').substring(0, 600))); }
 console.log('SD — a new wire is a PRE-WIRE: the preparer can change it or delete it');

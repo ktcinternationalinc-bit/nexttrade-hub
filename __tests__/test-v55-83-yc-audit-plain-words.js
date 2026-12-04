@@ -156,23 +156,23 @@ function fresh() {
   var auditRoute = require(path.join(root, 'src/app/api/accounting/audit/route.js'));
   fresh(); global.__db.t.hub_audit_log.push({ id: 'a1', at: '2026-11-23T10:00:00Z', actor_id: 'u1', action: 'pl_part_estimate_set', entity: 'release', entity_id: '10011622', details: { part: 'trucking', amount: 741 } });
   global.__db.t.vendor_bill_events = [];
-  var resA = await auditRoute.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'list', q: 'trucking cost for release 1001-1622' }); }, headers: { get: function () { return null; } } }); var jA = await resA.json();
+  var resA = await auditRoute.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'list', q: 'trucking cost for release 1001-1622' }); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); var jA = await resA.json();
   check('ROUTE: searching the plain words ("trucking cost for release 1001-1622") finds the row; the names (ctx) come back with the rows', jA.ok === true && jA.rows.length === 1 && jA.rows[0].action === 'pl_part_estimate_set' && jA.ctx && jA.ctx.cat.phone === 'Phone', jA);
   fresh(); global.__db.t.vendor_bill_events = [];
   global.__db.t.accounting_invoices = [{ id: IV, invoice_number: 'AMERICA 1791', release_number: '1002-1539', accounting_customer_id: CU }];
   global.__db.t.accounting_customers = [{ id: CU, company_name: 'Acme Paper LLC' }];
   global.__db.t.hub_audit_log.push({ id: 'a2', at: '2026-11-24T10:00:00Z', actor_id: 'u1', action: 'deposit_matched_to_invoice', entity: 'bank_transaction', entity_id: B2, details: { invoice_id: IV, applied: 1000, deposit_remaining: 0 } });
-  var resM = await auditRoute.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'list', q: 'acme paper' }); }, headers: { get: function () { return null; } } }); var jM = await resM.json();
+  var resM = await auditRoute.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'list', q: 'acme paper' }); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); var jM = await resM.json();
   check('ROUTE: a deposit match is found by its CUSTOMER name and comes back naming customer + release', jM.ok === true && jM.rows.length === 1 && jM.rows[0].refs.customer === 'Acme Paper LLC' && jM.rows[0].refs.release === '1002-1539', jM);
 
   // ── 4. the writers record the value BEFORE (real routes)
   var er = require(path.join(root, 'src/app/api/accounting/expense-rules/route.js'));
   fresh();
-  var resB = await er.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'bulk_classify', payload: { ids: [B1], classification: 'phone', single_pick: true } }); }, headers: { get: function () { return null; } } }); var jB = await resB.json();
+  var resB = await er.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'bulk_classify', payload: { ids: [B1], classification: 'phone', single_pick: true } }); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); var jB = await resB.json();
   var auB = global.__db.t.hub_audit_log.filter(function (a) { return a.action === 'bulk_categorized'; })[0];
   check('WRITER bulk_classify (real route): the audit row now names the line and the category BEFORE (utilities), with the count', jB.ok === true && auB && auB.details.before === 'utilities' && auB.details.lines === 1 && JSON.stringify(auB.details.ids) === JSON.stringify([B1]) && auB.details.classification === 'phone', [jB, auB]);
   fresh(); var many = []; for (var k = 0; k < 25; k++) { var idk = '9999999' + String(k).padStart(1, '0') + '-0000-0000-0000-' + String(k).padStart(12, '0'); global.__db.t.bank_transactions.push(tx(idk, 'X' + k)); many.push(idk); }
-  await er.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'bulk_classify', payload: { ids: many, classification: 'phone' } }); }, headers: { get: function () { return null; } } });
+  await er.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'bulk_classify', payload: { ids: many, classification: 'phone' } }); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') });
   var auM = global.__db.t.hub_audit_log.filter(function (a) { return a.action === 'bulk_categorized'; })[0];
   check('WRITER bulk (25 lines): the count is 25, at most 20 ids are kept, and no "before" is claimed for a many-line pick', auM && auM.details.lines === 25 && auM.details.ids.length === 20 && auM.details.before === undefined, auM && auM.details);
 
@@ -182,18 +182,18 @@ function fresh() {
   stub(path.join(root, 'src/lib/bank-visibility.js'), { authorizeBankIdentity: async function () { return { db: global.__db, profileId: 'u1', authUserId: 'u1' }; }, readBankJson: async function (req) { return req.json(); }, bankSuperAdminIds: function () { return ['u1']; }, BankVisibilityError: BVE, bankVisibilityErrorResponse: function (e) { return { status: e.status, json: async function () { return { ok: false, error: e.message }; } }; } });
   var bw = require(path.join(root, 'src/app/api/accounting/bank-write/route.js'));
   fresh();
-  var resC = await bw.POST({ json: function () { return Promise.resolve({ action: 'classify', bank_transaction_id: B1, patch: { classification: 'phone' } }); }, headers: { get: function () { return null; } } }); var jC = await resC.json();
+  var resC = await bw.POST({ json: function () { return Promise.resolve({ action: 'classify', bank_transaction_id: B1, patch: { classification: 'phone' } }); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); var jC = await resC.json(); // perm-identity step 3: signed in as u1, the person the bank check stub returns
   var auC = global.__db.t.hub_audit_log.filter(function (a) { return a.action === 'bank_classify'; })[0];
   check('WRITER bank-write classify (real route): the audit row now holds the category BEFORE (utilities) and the Wave account before', jC.ok === true && auC && auC.details.classification === 'phone' && auC.details.before_classification === 'utilities' && auC.details.before_wave_account_id === null, [jC, auC && auC.details]);
 
   // profitability set_part_estimate
   var pr = require(path.join(root, 'src/app/api/accounting/profitability/route.js'));
   fresh();
-  var resD = await pr.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'set_part_estimate', release: '1001-1622', part: 'trucking', amount: '1500' }); }, headers: { get: function () { return null; } } }); var jD = await resD.json();
+  var resD = await pr.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'set_part_estimate', release: '1001-1622', part: 'trucking', amount: '1500' }); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); var jD = await resD.json();
   var auD = global.__db.t.hub_audit_log.filter(function (a) { return a.action === 'pl_part_estimate_set'; })[0];
   check('WRITER set_part_estimate (real route): the audit row now holds the amount BEFORE ($741 → $1,500), and reads "Trucking cost: $741.00 → $1,500.00"', jD.ok === true && auD && auD.details.was === 741 && auD.details.amount === 1500 && W.describeAudit(auD, CTX).facts.indexOf('Trucking cost: $741.00 → $1,500.00') >= 0, [jD, auD && auD.details]);
   fresh(); global.__db.t.pl_release_part_estimates = [];
-  await pr.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'set_part_estimate', release: '1001-1700', part: 'freight', amount: '900' }); }, headers: { get: function () { return null; } } });
+  await pr.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'set_part_estimate', release: '1001-1700', part: 'freight', amount: '900' }); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') });
   var auE = global.__db.t.hub_audit_log.filter(function (a) { return a.action === 'pl_part_estimate_set'; })[0];
   check('WRITER set_part_estimate, first time: "was" is empty (null), so it reads "Freight cost: empty → $900.00"', auE && auE.details.was === null && W.describeAudit(auE, CTX).facts.indexOf('Freight cost: empty → $900.00') >= 0, auE && auE.details);
 

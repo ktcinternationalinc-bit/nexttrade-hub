@@ -60,7 +60,7 @@ global.__db = db;
 var feedNow = feedLive;
 global.fetch = function () { return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(JSON.parse(JSON.stringify(feedNow))); } }); };
 var route = require(path.join(root, 'src/app/api/accounting/arrival-reminders/route.js'));
-async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); var j = await res.json(); j._status = res.status; return j; }
 async function timer() { var h = new Map(); h.set('authorization', 'Bearer ' + SECRET); var res = await route.GET({ headers: h }); var j = await res.json(); j._status = res.status; return j; }
 function log() { return db.t.arrival_reminders; }
 function reset() { db.t.arrival_reminders = []; sentMail.length = 0; smtp = {}; }

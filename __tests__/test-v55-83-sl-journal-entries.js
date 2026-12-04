@@ -46,7 +46,9 @@ console.log('SL — journal entries: one writes, another approves');
   var route = require(path.join(root, 'src/app/api/accounting/journal-entries/route.js'));
   function acc(profile, auth, boss) { return { db: db, profileId: profile, authUserId: auth, isVerifiedSuperAdmin: boss === true, canViewBankBalances: false }; }
   async function call(access, body) { global.__slAccess = access; var txt = JSON.stringify(body);
-    var res = await route.POST({ method: 'POST', headers: { get: function (k) { return k === 'content-length' ? String(txt.length) : null; } }, text: function () { return Promise.resolve(txt); } }); return res.json(); }
+    // perm-identity step 3 (GM GO 4 Dec): the request also carries the sign-in of the same person the bank check returns (as the screen's bankSessionHeaders does)
+    var signIn = access && access.profileId ? 'Bearer ' + require('./helpers/test-sign-in').tokenFor(access.profileId) : null;
+    var res = await route.POST({ method: 'POST', headers: { get: function (k) { return k === 'content-length' ? String(txt.length) : (k === 'authorization' ? signIn : null); } }, text: function () { return Promise.resolve(txt); } }); return res.json(); }
   var W = acc('p-writer', 'aaaaaaaa-0000-0000-0000-00000000000a'); var A = acc('p-appr', 'aaaaaaaa-0000-0000-0000-00000000000b'); var N = acc('p-none', 'aaaaaaaa-0000-0000-0000-00000000000c'); var BOSS = acc('p-none', 'aaaaaaaa-0000-0000-0000-000000000009', true);
   var ACC1 = 'c0000000-0000-0000-0000-000000000001'; var ACC2 = 'c0000000-0000-0000-0000-000000000002';
   var n0 = await call(N, { action: 'list' });

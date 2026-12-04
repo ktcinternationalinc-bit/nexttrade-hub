@@ -33,7 +33,7 @@ db.rpcs = Object.assign({}, db.rpcs || {}, { hub_payment_guards_installed: funct
 db.partialWires = true; // sql/v55-83-US-partial-wires.sql is run: the one-open-line index is gone
 var route = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
-async function call(r, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: new Map() }); return res.json(); }
+async function call(r, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); return res.json(); }
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra || '').substring(0, 500))); if (!cond) { process.exitCode = 1; } }
 function offer(list, id) { return ((list && list.bills) || []).filter(function (b) { return b.id === id; })[0] || null; }

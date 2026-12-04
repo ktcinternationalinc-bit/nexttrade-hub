@@ -108,7 +108,7 @@ Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') 
 global.__db = db;
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 var wires = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
-async function call(r, user, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+async function call(r, user, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); return res.json(); }
 var pkg = function (i) { return db.t.wire_packages.filter(function (x) { return x.id === i; })[0]; };
 var paysOf = function (billId) { return db.t.vendor_bill_payments.filter(function (p) { return p.bill_id === billId && p.voided !== true; }); };
 var hist = function (a) { return db.t.hub_audit_log.filter(function (h) { return h.action === a; }); };

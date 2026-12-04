@@ -94,7 +94,7 @@ var route = require(path.join(root, 'src/app/api/commercial/route.js'));
 // the route builds its own transport: give it the simulated one
 var nmPath = require.resolve('nodemailer'); require.cache[nmPath] = { id: nmPath, filename: nmPath, loaded: true, exports: { createTransport: function () { return fakeTransport; } } };
 var ifPath = require.resolve('imapflow'); require.cache[ifPath] = { id: ifPath, filename: ifPath, loaded: true, exports: { ImapFlow: function () { return fakeImap(); } } };
-async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); return res.json(); }
 var msg = function (id) { return db.t.commercial_messages.filter(function (m) { return m.id === id; })[0]; };
 function raw(o) { var b = '----b' + Math.random().toString(36).slice(2);
   var h = ['From: ' + o.from, 'To: info@ktcus.com', 'Subject: ' + o.subject, 'Date: ' + new Date().toUTCString(), 'Message-ID: ' + o.id];

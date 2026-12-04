@@ -171,7 +171,7 @@ global.__db = db;
 var route = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 var funds = require(path.join(root, 'src/app/api/accounting/party-funds/route.js'));
-async function callRaw(r, user, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+async function callRaw(r, user, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); var j = await res.json(); j._status = res.status; return j; }
 async function call(r, user, body) {
   if (body && body.action === 'signoff' && r === route) { await require('./helpers/wire-signature-fixture').reviewForSignature(db, callRaw.bind(null, r), user, body.id); }
   return callRaw(r, user, body);

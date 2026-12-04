@@ -38,7 +38,7 @@ Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') 
 global.__db = db;
 db.rpcs = Object.assign({}, db.rpcs || {}, { hub_shipping_bill_guard_installed: function () { return true; } }); // ACI — the one-bill-per-release SQL guard counts as installed here
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
-async function call(body) { var res = await bills.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: new Map() }); var j = await res.json(); j.__status = res.status; return j; }
+async function call(body) { var res = await bills.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); var j = await res.json(); j.__status = res.status; return j; }
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 600))); }
 function row(id) { return db.t.vendor_bills.filter(function (b) { return b.id === id; })[0]; }

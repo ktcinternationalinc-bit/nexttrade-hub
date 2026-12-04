@@ -44,7 +44,7 @@ global.__db = db;
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 var wires = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
 var WS = require(path.join(root, 'src/lib/bill-wire-state.js'));
-async function call(r, user, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+async function call(r, user, body) { var res = await r.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); return res.json(); }
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra || '').substring(0, 600))); }
 var pkg = function (i) { return db.t.wire_packages.filter(function (x) { return x.id === i; })[0]; };

@@ -146,11 +146,12 @@ var CRON_ALLOWED_PERMS = { 'wave.import.run': 1, 'wave.categories.pull': 1 };
 // 13 routes pass the id the browser put in the request body, so anyone who knew a super admin's id could act as them. Now:
 //   • a request that carries a sign-in token (hubFetch / bankSessionHeaders send it) → the caller is the VERIFIED person behind the
 //     token; a different userId is refused (403), a missing one is filled in from the token, a token that fails the check is refused;
-//   • a request with NO sign-in token → exactly today's behaviour for now, but every such call is logged with a count per route
-//     ("[perm-identity] unverified ...") so the remaining screens can be moved onto hubFetch and this path closed next;
+//   • a request with NO sign-in token → REFUSED 403 since step 3 (GM GO 4 Dec; ACT logged these as "[perm-identity] unverified ...",
+//     ACW moved the last Wave screens onto hubFetch, and the production logs then showed 0 such calls). Each refusal is still counted
+//     per route and logged as "[perm-identity] refused <no-bearer|non-token-bearer> route=... perm=... count=n";
 //   • the CRON_SECRET bearer → unchanged (allowed job permissions pass; anything else keeps today's path, nothing is verified).
-// A token is recognised by its shape (three dot-separated parts, as every Supabase sign-in token has); any other bearer counts as
-// "no token" (logged), so no server-to-server caller can break. The check is done once per request: a token already verified by
+// A token is recognised by its shape (three dot-separated parts, as every Supabase sign-in token has); any other bearer that is not
+// the CRON_SECRET counts as "no token" (refused). The check is done once per request: a token already verified by
 // authorizeBankIdentity / verifiedCaller for the same request is reused, never sent to Supabase a second time.
 var SIGN_IN_TOKEN_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 var identityVerifierForTests = null;
@@ -176,8 +177,9 @@ function noteUnverifiedCall(request, perm, kind) {
   var route = permRouteOf(request);
   var key = route + ' ' + kind;
   UNVERIFIED_COUNTS[key] = (UNVERIFIED_COUNTS[key] || 0) + 1;
-  try { console.warn('[perm-identity] unverified ' + kind + ' route=' + route + ' perm=' + perm + ' count=' + UNVERIFIED_COUNTS[key]); } catch (eW) { /* no console */ }
+  try { console.warn('[perm-identity] refused ' + kind + ' route=' + route + ' perm=' + perm + ' count=' + UNVERIFIED_COUNTS[key]); } catch (eW) { /* no console */ }
 }
+export var NO_SIGN_IN_MESSAGE = 'Sign in again — this action needs your Hub sign-in, and none came with the request. Nothing was shown or changed.';
 function signInCheckMessage(status) {
   if (status === 401) { return 'Sign in again — your sign-in could not be verified.'; }
   if (status === 403) { return 'Your sign-in does not resolve to one active Hub user.'; }
@@ -253,7 +255,11 @@ export async function assertPermission(db, userId, perm, request, opts) {
         return { ok: false, status: 403, error: 'The user in the request is not the signed-in user.' };
       }
     } else {
+      // perm-identity step 3 (GM GO 4 Dec): no sign-in token → refused. Opened only after the Vercel production logs showed 0
+      // "[perm-identity] unverified" lines since ACW (11:48 UTC) and a static check found no screen or server caller left without one.
+      // The refusal is still counted + logged ("[perm-identity] refused ...") so anything that breaks shows in the logs at once.
       noteUnverifiedCall(request, perm, authHeader ? 'non-token-bearer' : 'no-bearer');
+      return { ok: false, status: 403, error: NO_SIGN_IN_MESSAGE };
     }
   }
 

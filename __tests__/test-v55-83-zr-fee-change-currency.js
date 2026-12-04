@@ -38,7 +38,7 @@ db.rpcs = Object.assign({}, db.rpcs || {}, {
   wire_request_fee_change: function (a) { rpcCalls.push(a); return { ok: true, from: 100, to: a.p_fee, total: 2000 + a.p_fee, remaining_after: 1000 }; },
 });
 var route = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
-async function call(body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+async function call(body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); var j = await res.json(); j._status = res.status; return j; }
 function feeChange(fee) { return call({ action: 'change_fee', id: PKG, fee_amount: String(fee), reason: 'October handling fee per RTM invoice' }); }
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; process.exitCode = 1; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 600))); }

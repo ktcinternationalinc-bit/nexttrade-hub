@@ -57,7 +57,7 @@ console.log('SC — build a wire for an amount; a service fee on RTM or NextTrad
   Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') { return mockPath; } if (/lib[\/]verified-caller(.js)?$/.test(req)) { return path.join(__dirname, 'helpers', 'stub-verified-caller.js'); } return orig.apply(this, arguments); };
   global.__db = db;
   var wires = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
-  async function call(body) { var res = await wires.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: new Map() }); return res.json(); }
+  async function call(body) { var res = await wires.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); return res.json(); }
   var s1 = await call({ action: 'save_draft', payee_kind: 'affiliate', payee_name: 'NextTrade Industries', fee_amount: 150, fee_note: 'handling fee November', lines: [{ bill_id: 'bd200000-0000-0000-0000-000000000001', amount: 600 }] });
   var g1 = s1.ok ? await call({ action: 'get', id: s1.id }) : {};
   check('8a: a NextTrade wire can carry a listed service fee (and a part payment): bills $600 + fee $150 = $750', s1.ok && db.t.wire_packages[0].fee_amount === 150 && db.t.wire_package_lines[0].amount === 600 && g1.package && g1.package.fee_amount === 150, { s1: s1, p: g1.package && { fee: g1.package.fee_amount } });

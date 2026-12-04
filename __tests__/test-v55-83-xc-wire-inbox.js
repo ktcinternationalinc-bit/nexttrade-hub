@@ -104,7 +104,7 @@ db.rpcs.hub_wire_inbox_link = function (a) {
 var route = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
 var XS = require(path.join(root, 'src/lib/wire-inbox-server.js'));
 var XI = require(path.join(root, 'src/lib/wire-inbox.js'));
-async function callRaw(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+async function callRaw(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); var j = await res.json(); j._status = res.status; return j; }
 async function call(user, body) {
   if (body && body.action === 'signoff') { await require('./helpers/wire-signature-fixture').reviewForSignature(db, callRaw, user, body.id); }
   return callRaw(user, body);

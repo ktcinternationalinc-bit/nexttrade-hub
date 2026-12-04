@@ -75,7 +75,8 @@ Module._load = function (name) {
 };
 const { POST } = require('../src/app/api/accounting/bills/route');
 
-const report = (user, fields = {}) => POST({ json: async () => ({ action: 'wire_vendor_balances', user_id: user, as_of: '2026-08-03', ...fields }) });
+// perm-identity step 3 (GM GO 4 Dec): the call carries the sign-in of the same user the body names (no sign-in is now refused)
+const report = (user, fields = {}) => POST({ json: async () => ({ action: 'wire_vendor_balances', user_id: user, as_of: '2026-08-03', ...fields }), headers: require('./helpers/test-sign-in').signedHeaders(user) });
 const usd = result => result.groups.find(group => group.currency === 'USD' && group.vendor === 'Supply Co');
 async function read(user, fields) {
   const response = await report(user, fields);

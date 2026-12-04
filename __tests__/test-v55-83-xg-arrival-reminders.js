@@ -198,7 +198,7 @@ global.__db = db;
 var feedCalls = []; var feedNow = feed;
 global.fetch = function (url, init) { feedCalls.push({ url: String(url), token: init && init.headers && init.headers['X-Hub-Feed-Token'], method: (init && init.method) || 'GET' }); return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(feedNow); } }); };
 var route = require(path.join(root, 'src/app/api/accounting/arrival-reminders/route.js'));
-async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); var j = await res.json(); j._status = res.status; return j; }
 function logRows() { return db.t.arrival_reminders; }
 
 (async function () {

@@ -33,7 +33,7 @@ var orig = Module._resolveFilename;
 Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') { return mockPath; } if (/lib[\/]verified-caller(.js)?$/.test(req)) { return path.join(__dirname, 'helpers', 'stub-verified-caller.js'); } return orig.apply(this, arguments); };
 global.__db = db;
 var route = require(path.join(root, 'src/app/api/accounting/expense-rules/route.js'));
-async function call(body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: new Map() }); return res.json(); }
+async function call(body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); return res.json(); }
 var pass = 0, fail = 0;
 function ok(name, cond, extra) { if (cond) { pass++; console.log('  ✓ ' + name); } else { fail++; console.log('  ✗ FAIL: ' + name + '  ' + JSON.stringify(extra || '').substring(0, 500)); } }
 console.log('RN — picking a category in All Transactions');

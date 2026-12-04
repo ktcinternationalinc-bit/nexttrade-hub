@@ -92,7 +92,7 @@ Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') 
 setup();
 var SS = require(path.join(root, 'src/lib/sourcing-server.js'));
 var route = require(path.join(root, 'src/app/api/commercial/route.js'));
-async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); return res.json(); }
 var sent = [];
 function aiReply(parts) { return { ok: true, status: 200, json: function () { return Promise.resolve(parts); } }; }
 function simulatedAI(script) {

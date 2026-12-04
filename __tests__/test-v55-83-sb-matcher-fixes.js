@@ -35,7 +35,7 @@ Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') 
 global.__db = db;
 var wires = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
 var WA = require(path.join(root, 'src/lib/wire-auto-match.js'));
-async function call(user, body) { var res = await wires.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+async function call(user, body) { var res = await wires.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); return res.json(); }
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra || '').substring(0, 600))); }
 var pkg = function (i) { return db.t.wire_packages.filter(function (x) { return x.id === i; })[0]; };

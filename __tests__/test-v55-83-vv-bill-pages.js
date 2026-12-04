@@ -141,7 +141,7 @@ var stored = [];
 db.storage = { from: function (bucket) { return { upload: function (p, buf, o) { stored.push({ bucket: bucket, path: p, bytes: buf.length, type: o && o.contentType }); return Promise.resolve({ data: { path: p }, error: null }); } }; } };
 var X = require(path.join(root, 'src/lib/bill-extract-server.js'));
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
-async function call(body) { var res = await bills.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+async function call(body) { var res = await bills.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders('u1') }); var j = await res.json(); j._status = res.status; return j; }
 
 (async function () {
   var r = await X.readBillFromBase64(B64, 'application/pdf', { billPagesOnly: true, pageCount: 4 });

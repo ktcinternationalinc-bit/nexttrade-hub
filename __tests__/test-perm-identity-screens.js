@@ -83,6 +83,9 @@ var realWarn = console.warn; console.warn = function () {};
     await hub.hubFetch('/api/wave/sync-categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
     var s3 = sent[2];
     ok('3e no session → the call still goes out, with no Authorization header (as before)', s3.url === '/api/wave/sync-categories' && !('Authorization' in s3.init.headers) && s3.init.headers['Content-Type'] === 'application/json');
+    // step 3 (GM GO 4 Dec): the server now refuses such a signed-out call, whatever id the body names
+    r = await sp.assertPermission(db, STAFF, 'wave.settings.manage', new Request('https://hub.test' + s3.url, { method: 'POST', headers: s3.init.headers, body: s3.init.body }));
+    ok('3f …and the server refuses that signed-out call (403, sign in again)', r.ok === false && r.status === 403 && /Sign in again/.test(r.error));
   } finally { console.warn = realWarn; }
   console.log('\nperm-identity screens: ' + passed + ' checks passed');
 })().catch(function (e) { console.warn = realWarn; console.error('✗ ' + (e && e.message)); process.exit(1); });

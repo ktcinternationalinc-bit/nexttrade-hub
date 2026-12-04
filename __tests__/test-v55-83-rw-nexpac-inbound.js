@@ -22,7 +22,7 @@ Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') 
 global.__db = db;
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 var L = require(path.join(root, 'src/lib/bill-lines.js'));
-async function call(user, body) { var res = await bills.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+async function call(user, body) { var res = await bills.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); return res.json(); }
 var aiReply = ''; var realFetch = global.fetch;
 global.fetch = function (url) { if (/anthropic/.test(String(url))) { return Promise.resolve({ json: function () { return Promise.resolve({ content: [{ type: 'text', text: require('./helpers/with-one-page.js')(aiReply) /* VV: the reader now also answers which page is the bill */ }] }); } }); } return realFetch.apply(this, arguments); };
 var pass = 0, failN = 0;

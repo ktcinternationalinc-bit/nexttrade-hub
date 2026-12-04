@@ -131,7 +131,9 @@ function norm(x) {
 }
 function post(mod, body) {
   var handler = mod.POST;
-  var req = new Request('http://x/api', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', authorization: 'Bearer t' } });
+  // perm-identity step 3 (GM GO 4 Dec): a real sign-in token for the person this run is "signed in" as (was the stand-in 'Bearer t',
+  // which is not a sign-in token and is now refused like any call without one)
+  var req = new Request('http://x/api', { method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json', authorization: 'Bearer ' + require('./helpers/test-sign-in').tokenFor(state.who && state.who.userId) } });
   return Promise.resolve().then(function () { return handler(req); }).then(function (res) {
     return res.text().then(function (t) { var j; try { j = JSON.parse(t); } catch (e) { j = { raw: t.substring(0, 200) }; } return { status: res.status, json: norm(j) }; });
   }).catch(function (e) { return { status: 'threw', json: String(e && e.message) }; });

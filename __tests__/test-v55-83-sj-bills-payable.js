@@ -44,7 +44,7 @@ console.log('SJ — bills on the books before they are paid; what we owe by age'
   Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') { return mockPath; } if (/lib[\/]verified-caller(.js)?$/.test(req)) { return path.join(__dirname, 'helpers', 'stub-verified-caller.js'); } return orig.apply(this, arguments); };
   global.__db = db;
   var route = require(path.join(root, 'src/app/api/accounting/payables/route.js'));
-  async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+  async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); return res.json(); }
   var s1 = await call('u1', { action: 'status' });
   check('5: anyone who can see bills reads the status; only the super admin is offered the switch', s1.ok && s1.installed === true && s1.start_date === null && s1.can_switch === false && (await call('u9', { action: 'status' })).can_switch === true, s1);
   var n3 = await call('u3', { action: 'status' });

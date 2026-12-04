@@ -59,7 +59,7 @@ freshDb();
 var route = require(path.join(root, 'src/app/api/accounting/expense-rules/route.js'));
 var C = require(path.join(root, 'src/lib/category-clear-server.js'));
 var ER = require(path.join(root, 'src/lib/expense-rules-server.js'));
-async function call(body, user) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user || 'u1' }, body)); }, headers: { get: function () { return null; } } }); var j = await res.json(); j._status = res.status; return j; }
+async function call(body, user) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user || 'u1' }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user || 'u1') }); var j = await res.json(); j._status = res.status; return j; }
 function row(id) { return global.__db.t.bank_transactions.filter(function (t) { return t.id === id; })[0]; }
 function clear(ids, user, o) { return call({ action: 'clear_category', payload: Object.assign({ ids: ids, confirm: true }, o || {}) }, user); }
 function snap() { return JSON.stringify(global.__db.t.bank_transactions); }

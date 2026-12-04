@@ -133,7 +133,7 @@ Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') 
 global.__db = fresh();
 var dupRoute = require(path.join(root, 'src/app/api/accounting/duplicates/route.js'));
 var expRoute = require(path.join(root, 'src/app/api/accounting/expense-rules/route.js'));
-function mk(route, defUser) { return async function (body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: defUser || 'u1' }, body)); }, headers: new Map() }); return res.json(); }; }
+function mk(route, defUser) { return async function (body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: defUser || 'u1' }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(defUser || 'u1') }); return res.json(); }; }
 var dup = mk(dupRoute); var exp = mk(expRoute);
 function sum(dir) { var s = 0; global.__db.t.bank_transactions.forEach(function (t) { if (t.direction === dir && t.pending !== true) { s += Math.round(t.amount_abs * 100); } }); return s / 100; }
 

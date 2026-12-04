@@ -48,7 +48,7 @@ db.rpcs = Object.assign({}, db.rpcs || {}, { hub_payment_guards_installed: funct
 var route = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
 var PF = require(path.join(root, 'src/lib/partner-fee.js'));
 var PFS = require(path.join(root, 'src/lib/partner-fee-server.js'));
-async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); var j = await res.json(); j._status = res.status; return j; }
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; process.exitCode = 1; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 600))); }
 function auditOf(action) { return db.t.hub_audit_log.filter(function (a) { return a.action === action; }); }

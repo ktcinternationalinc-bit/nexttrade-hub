@@ -96,7 +96,7 @@ global.__db = db;
 var feedCalls = 0; var feedNow = feedLive;
 global.fetch = function () { feedCalls++; return Promise.resolve({ ok: true, status: 200, json: function () { return Promise.resolve(JSON.parse(JSON.stringify(feedNow))); } }); };
 var route = require(path.join(root, 'src/app/api/accounting/arrival-reminders/route.js'));
-async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+async function call(user, body) { var res = await route.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); var j = await res.json(); j._status = res.status; return j; }
 async function timer(secret) { var h = new Map(); if (secret) { h.set('authorization', 'Bearer ' + secret); } var res = await route.GET({ headers: h }); var j = await res.json(); j._status = res.status; return j; }
 function log() { return db.t.arrival_reminders; }
 function setting(k) { var r = db.t.app_settings.filter(function (x) { return x.key === k; })[0]; return r ? r.value : null; }
@@ -285,7 +285,7 @@ async function readPdf(buf) {
   // the language choice on the Hub customer (the Customers screen's radio)
   db.t.module_permissions = db.t.module_permissions.concat(perms('u-admin', ['accounting.customers.edit']));
   var langRoute = require(path.join(root, 'src/app/api/accounting/customer-language/route.js'));
-  async function lang(user, body) { var res = await langRoute.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); var j = await res.json(); j._status = res.status; return j; }
+  async function lang(user, body) { var res = await langRoute.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: require('./helpers/test-sign-in').signedHeaders(user) }); var j = await res.json(); j._status = res.status; return j; }
   var g1 = await lang('u-staff', { customer_id: 'c1', language: 'fr' }); var g2 = await lang('u-admin', { customer_id: 'c1', language: 'de' }); var g3 = await lang('u-admin', { customer_id: 'nope', language: 'fr' }); var g4 = await lang('u-admin', { customer_id: 'c1', language: 'fr', _no_token: true }); var g5 = await lang('u-admin', { language: 'fr' });
   check('language: without the customer-edit permission → 403; a language outside the four, an unknown customer, no sign-in, no customer → refused; nothing changed', g1._status === 403 && g2.ok === false && g3._status === 404 && g4._status === 401 && g5.ok === false && !db.t.accounting_customers.filter(function (c) { return c.id === 'c1'; })[0].correspondence_language, [g1, g2, g3, g4, g5]);
   var g6 = await lang('u-admin', { customer_id: 'c1', language: 'fr' }); var g7 = await lang('u-admin', { customer_id: 'c1', language: 'fr' }); var g8 = await lang('u-super', { customer_id: 'c1', language: 'ar' });

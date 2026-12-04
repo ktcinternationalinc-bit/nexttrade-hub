@@ -53,7 +53,7 @@ function seed(kind = 'affiliate', status = 'validated') {
   return { payee_kind: kind, payee_name: payee, lines: [{ bill_id: id(1), amount: 60 }] };
 }
 async function call(body, user = 'u1') {
-  const res = await route.POST({ json: async () => ({ user_id: user, ...body }), headers: new Map() });
+  const res = await route.POST({ json: async () => ({ user_id: user, ...body }), headers: require('./helpers/test-sign-in').signedHeaders(user) });
   return { ...await res.json(), http: res.status };
 }
 const pkg = key => db.t.wire_packages.find(p => p.id === key);

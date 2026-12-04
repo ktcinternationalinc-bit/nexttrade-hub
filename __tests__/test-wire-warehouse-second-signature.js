@@ -38,7 +38,7 @@ stub('../src/lib/weight-check-server.js', Object.assign({}, warehouse, {
 const route = require('../src/app/api/accounting/wire-packages/route.js');
 
 async function call(user, action, params) {
-  const res = await route.POST({ json: async () => Object.assign({ user_id: user, action }, params), headers: new Map() });
+  const res = await route.POST({ json: async () => Object.assign({ user_id: user, action }, params), headers: require('./helpers/test-sign-in').signedHeaders(user) });
   return Object.assign(await res.json(), { status: res.status });
 }
 
