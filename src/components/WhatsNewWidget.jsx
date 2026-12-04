@@ -32,6 +32,7 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-ADH', date: '2026-12-04', title: 'Super admin: Claude’s watch page (/watch)', items: ['New super-admin-only link: open /watch after signing in.', 'Flagged bills — 3rd audit: every bill the Hub or AI flagged at any time (price check at import or now, possible duplicate, file reading trouble, dispute), with what was paid, who resolved it and who validated it. Filter by paid / part paid / unpaid and flag type; download CSV.', 'Out of normal: invoices and bills far from that customer’s or vendor’s usual amount or price, same amount twice, overpaid, paid but not validated, lines not adding up, and invoice bank details seen almost nowhere else (last 4 digits only).', 'Read only — nothing is changed from this page.'] },
   { version: 'v55.83-ADG', date: '2026-12-04', title: 'Safety: Hub actions now need your sign-in', items: ['Any Hub action that arrives without a sign-in is now refused with a plain “Sign in again” message — nothing is shown or changed.', 'Warehouse stage pings and scheduled jobs keep working as before (they use their own secret keys).'] },
   {
     version: 'v55.83-ADF', date: '2026-12-04', label: 'Profitability: wires show original and remaining to allocate',
