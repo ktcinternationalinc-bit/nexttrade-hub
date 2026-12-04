@@ -78,6 +78,8 @@ function harness(options = {}) {
     if (table === 'nextrade_invoice_evidence' || table === 'nextrade_cost_mappings' || table === 'nextrade_cost_matches') return [];
     // NT typed line costs (Max 4 Dec): installed and empty by default; its absence / failures are tested below.
     if (table === 'nextrade_line_costs') return [];
+    // NT own groups (GM 4 Dec, strict read): installed and empty by default; absence / failures tested below.
+    if (['nextrade_product_groups', 'nextrade_product_group_bill_names', 'nextrade_product_group_estimates'].includes(table)) return [];
     if (table === 'product_costs') return [];
     if (table === 'profitability_report_selections') return [];
     if (table === 'company_bill_links') return [];
@@ -291,6 +293,21 @@ test('optional exact-cost schema absence differs from permission and connection 
     const h = harness({ grants, queryError: { table: 'nextrade_cost_matches', code, message: 'Cannot read nextrade_cost_matches' } });
     const result = await h.run({ include_nexttrade_sales: true });
     assert.equal(result.status, 503); assert.equal(result.body.report, undefined);
+  }
+});
+
+test('NextTrade-only groups: a missing table reads as no groups; permission, timeout, column and connection failures fail closed', async () => {
+  const grants = [...GRANTS, 'company.nextrade.view'];
+  for (const code of ['PGRST205', '42P01']) {
+    const h = harness({ grants, queryError: { table: 'nextrade_product_groups', code, message: 'Missing nextrade_product_groups' } });
+    assert.equal((await h.run({ include_nexttrade_sales: true })).status, 200);
+  }
+  for (const table of ['nextrade_product_groups', 'nextrade_product_group_estimates']) {
+    for (const code of ['42501', '57014', '42703', 'PGRST204', undefined]) {
+      const h = harness({ grants, queryError: { table, code, message: 'Cannot read ' + table } });
+      const result = await h.run({ include_nexttrade_sales: true });
+      assert.equal(result.status, 503, table + ' ' + code); assert.equal(result.body.report, undefined);
+    }
   }
 });
 

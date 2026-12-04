@@ -8,13 +8,16 @@ import { NT_COST_SOURCES, validNtGroup } from './nextrade-own-groups';
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
 const notInstalled = e => ['PGRST205', '42P01', '42703', 'PGRST204'].includes(e?.code);
+// Reads (GM 4 Dec, same rule as the exact-cost and typed line-cost reads): ONLY "table does not exist" means
+// "not installed"; a missing column, permission, timeout or connection error fails closed (no report, no list).
+const tableMissing = e => ['PGRST205', '42P01'].includes(e?.code);
 const PAGE = 1000, MAX_ROWS = 50000;
 
 async function pages(query, label) {
   const rows = [];
   for (let offset = 0; offset < MAX_ROWS; offset += PAGE) {
     const result = await query().range(offset, offset + PAGE - 1);
-    if (result.error) { if (notInstalled(result.error)) return null; throw error(label + ' could not be loaded. Nothing was changed.', 503); }
+    if (result.error) { if (tableMissing(result.error)) return null; throw error(label + ' could not be loaded. Nothing was changed.', 503); }
     rows.push(...(result.data || []));
     if (!result.data || result.data.length < PAGE) return rows;
   }

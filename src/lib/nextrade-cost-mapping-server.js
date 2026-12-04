@@ -207,10 +207,10 @@ export async function listNextradeCostMappings(db, body, floor = null, { userId 
       unresolved_invoice_count: enriched.results.filter((r, index) => invoices[index].included === true && !r.applied).length } };
 }
 
-// Never lets a read problem with the new tables break the mapping list or the report: it shows as cost unknown, with a note.
+// NextTrade-only groups for the mapping list and the report. GM 4 Dec: same strict rule as the exact-cost and typed
+// line-cost reads — tables not installed yet = no groups (costing unchanged); ANY other read error fails closed (503).
 export async function safeOwnGroups(db) {
-  try { return await loadNextradeOwnGroups(db); }
-  catch { return { installed: false, failed: true, groups: [], billNames: [], estimates: [] }; }
+  return loadNextradeOwnGroups(db);
 }
 
 // NT own groups (Claude, Max 4 Dec): every unmapped product code since the cut-off (or the person's window), the

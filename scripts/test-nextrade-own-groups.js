@@ -252,10 +252,21 @@ async function serverTests() {
     assert.equal(rows.length, 1); assert.equal(Object.hasOwn(rows[0], 'nt_group_id'), false);
     await assert.rejects(() => ownServer.saveNtGroup(db, { display_name: 'Roofing', cost_source: 'estimate', active: true, revision: 0, id: null }, actor), { status: 503, message: /not switched on yet/ });
   });
-  await test('a broken (not missing) table never breaks the list: safe load degrades to cost unknown', async () => {
-    const db = fakeDb({}, { failSelect: table => table === 'nextrade_product_groups' ? { code: '57014', message: 'timeout' } : null });
-    await assert.rejects(() => ownServer.loadNextradeOwnGroups(db), { status: 503 });
-    assert.equal((await mappingServer.safeOwnGroups(db)).failed, true);
+  // GM 4 Dec (changed on purpose): a broken table now fails closed, like the exact-cost and typed line-cost reads;
+  // only a table that does not exist yet reads as not installed.
+  await test('only a missing table is soft: a missing column, permission, timeout or connection error fails closed', async () => {
+    for (const code of ['PGRST205', '42P01']) {
+      const db = fakeDb({}, { failSelect: table => table === 'nextrade_product_groups' ? { code, message: 'missing' } : null });
+      assert.deepEqual(await mappingServer.safeOwnGroups(db), { installed: false, groups: [], billNames: [], estimates: [] });
+    }
+    for (const table of ['nextrade_product_groups', 'nextrade_product_group_bill_names', 'nextrade_product_group_estimates']) {
+      for (const code of ['57014', '42501', '42703', 'PGRST204', undefined]) {
+        const db = fakeDb({ nextrade_product_groups: [], nextrade_product_group_bill_names: [], nextrade_product_group_estimates: [] },
+          { failSelect: t => t === table ? { code, message: 'broken' } : null });
+        await assert.rejects(() => ownServer.loadNextradeOwnGroups(db), { status: 503 }, table + ' ' + code);
+        await assert.rejects(() => mappingServer.safeOwnGroups(db), { status: 503 }, table + ' ' + code);
+      }
+    }
   });
   await test('database refusals come back in plain words; KTC bill names are refused before the database', async () => {
     const db = fakeDb({}, { rpc: () => ({ error: { message: 'NT_GROUP_NAME_KTC' } }) });
