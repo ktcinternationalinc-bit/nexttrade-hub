@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACN',
+    date: '2026-12-04',
+    label: 'Freeze a month of the management report',
+    items: [
+      'Accounting → Month-end now starts with a reporting freeze (super administrator only). Pick a finished month, preview the KTC report, write a reason and freeze it. The saved figures stay exactly as they were, even if bills change later.',
+      'Reopening a month needs a reason and keeps every earlier frozen version and who did it. The freeze does not lock the books and does not make the month tax-ready; the bank posting lock below it is separate.',
+    ],
+  },
+  {
     version: 'v55.83-ACM',
     date: '2026-12-04',
     label: 'Change Schedule: pause and reopen the Warehouse for database changes',
