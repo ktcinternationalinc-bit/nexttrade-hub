@@ -33,6 +33,18 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ADC',
+    date: '2026-12-04',
+    label: 'Profitability: follow every number from sales to profit',
+    items: [
+      'A new "From sales to profit" block at the top of Profitability walks through the period step by step: sales, KTC goods, KTC transport, KTC order profit, NextTrade, total order profit, then overhead and the operating result.',
+      'Goods sales minus the shipping cost inside CNF prices gives "Products after CNF shipping"; minus the product cost gives product profit. That shipping cost is taken away once, inside product profit. It is never counted again in transport costs.',
+      'KTC order profit is always shown, even while some NextTrade lines still have no cost. NextTrade shows its profit known so far and how much of its sales still have no cost, with links to fix them.',
+      '"Included CNF shipping" is now called "Shipping cost inside CNF prices" and sits with the costs, not with the sales.',
+      'No amount changed. The block only shows the totals the report already had, and every line opens the records behind it.',
+    ],
+  },
+  {
     version: 'v55.83-ADB', date: '2026-12-04', label: 'NextTrade: new product group from each row; product cost saves show at once',
     items: [
       'NextTrade cost mapping: every product row now has "+ New product group". The group you make comes back already picked on that row; press the row Save to link it (for example AFOC on 1001-1617).',

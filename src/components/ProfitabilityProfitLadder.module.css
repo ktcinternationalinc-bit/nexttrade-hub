@@ -1,0 +1,23 @@
+.ladder { margin: 10px 0 6px; padding: 12px 14px 14px; border-top: 2px solid #126a71; background: #f4f8f7; }
+.ladder h3 { font-size: 15px; font-weight: 700; margin: 0; }
+.intro { margin: 2px 0 10px; font-size: 12px; color: #52616a; }
+.steps { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px 18px; }
+.step { background: #ffffff; border: 1px solid #d5dcde; padding: 8px 10px 10px; min-width: 0; }
+.step h4 { font-size: 13px; font-weight: 700; margin: 0 0 4px; color: #20282b; }
+.table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+.table th { text-align: left; font-weight: 400; padding: 3px 6px 3px 0; overflow-wrap: anywhere; vertical-align: top; }
+.table td { padding: 3px 0; vertical-align: top; }
+.sign { width: 16px; color: #52616a; font-weight: 700; }
+.value { text-align: right; white-space: nowrap; }
+.amount small, .partial { display: block; font-size: 11px; color: #805717; font-weight: 400; }
+.missing { color: #852626; font-size: 12px; }
+.subtotal th, .subtotal td { border-top: 1px dashed #d5dcde; }
+.pending th, .pending td { color: #805717; }
+.result th, .result td { border-top: 1px solid #20282b; font-weight: 700; padding-top: 5px; }
+.result .sign { color: #20282b; }
+.link { background: transparent; border: 0; padding: 0; font: inherit; color: #126a71; text-align: left; cursor: pointer; }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.link:focus-visible { outline: 2px solid #126a71; outline-offset: 2px; }
+.warn { margin: 8px 0 0; padding: 6px 8px; border-left: 3px solid #9b772f; background: #fbf7e9; color: #67501f; font-size: 12px; }
+.warn .link { text-decoration: underline; font-size: 12px; }
+.hint { margin: 6px 0 0; font-size: 12px; color: #52616a; }

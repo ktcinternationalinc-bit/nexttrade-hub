@@ -13,6 +13,7 @@ import ProfitabilityExpenseSelection, { reviewSourceAmounts, reviewTreatment } f
 import ProfitabilityOrderCosts, { UnreviewedBillCosts } from './ProfitabilityOrderCosts';
 import ProfitabilityNexttradeCosts, { FixBox, nexttradeSalesCostFixes } from './ProfitabilityNexttradeCosts';
 import ProfitabilitySalesSelection from './ProfitabilitySalesSelection';
+import ProfitabilityProfitLadder from './ProfitabilityProfitLadder';
 import InboundCostMappingsPanel from './InboundCostMappingsPanel';
 import NextradeReportCostsPanel from './NextradeReportCostsPanel';
 import { ORDER_METRICS } from '../lib/profitability-order-costs';
@@ -24,7 +25,7 @@ const GROUPS = ['category', 'shipment', 'invoice', 'counterparty', 'account', 'w
 const PROFIT_METRICS = [
   ['total_sales_cents', 'Total sales'],
   ['goods_revenue_cents', 'Goods sales'], ['transport_revenue_cents', 'Shipping charged'],
-  ['cnf_shipping_cost_cents', 'Included CNF shipping'], ['product_net_revenue_cents', 'Products after CNF shipping'],
+  ['cnf_shipping_cost_cents', 'Shipping cost inside CNF prices'], ['product_net_revenue_cents', 'Products after CNF shipping'],
   ['goods_profit_cents', 'Product profit'], ['transport_profit_cents', 'Transport profit'],
   ['unreviewed_bill_cost_cents', 'Costs awaiting bill review'],
   ['shipment_cost_cents', 'Total order costs'],
@@ -45,8 +46,9 @@ const CASH_METRICS = [
 ];
 const PROFIT_SECTIONS = [
   ['Period result', ['total_sales_cents', 'shipment_cost_cents', 'shipment_profit_cents', 'operating_result_cents']],
-  ['Sales and transport', ['goods_revenue_cents', 'transport_revenue_cents', 'nexttrade_sales_cents', 'cnf_shipping_cost_cents']],
-  ['Profit and cost review', ['product_net_revenue_cents', 'goods_profit_cents', 'transport_profit_cents', 'nexttrade_product_cost_cents', 'nexttrade_order_profit_cents', 'estimated_cost_cents', 'unreviewed_bill_cost_cents']],
+  ['Sales and transport', ['goods_revenue_cents', 'transport_revenue_cents', 'nexttrade_sales_cents']],
+  // Profit ladder (Max 4 Dec): the shipping inside CNF prices is a cost of the goods, not a sale.
+  ['Profit and cost review', ['cnf_shipping_cost_cents', 'product_net_revenue_cents', 'goods_profit_cents', 'transport_profit_cents', 'nexttrade_product_cost_cents', 'nexttrade_order_profit_cents', 'estimated_cost_cents', 'unreviewed_bill_cost_cents']],
   ['Operating expenses', ['operating_expenses_cents', 'nexttrade_expenses_cents']],
 ];
 const MONTHLY_SUMMARY = ['total_sales_cents', 'shipment_cost_cents', 'shipment_profit_cents', 'operating_expenses_cents', 'nexttrade_expenses_cents', 'operating_result_cents'];
@@ -728,6 +730,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         </div>
         {(report.scope?.history_limited || report.scope?.private_accounts_filtered) && <p className={styles.notice}>{report.scope.history_limited && 'History is limited to the authorized period. '}{report.scope.private_accounts_filtered && 'Private accounts are excluded from this authorized scope.'}</p>}
         {report.inbound_history?.limited === true && <p className={styles.notice} role="note" aria-label="Limited-history receipt costing"><strong>Limited-history receipt costing. </strong>Receipt costs use only bill evidence within your authorized history window{report.inbound_history.floor ? ` (from ${report.inbound_history.floor})` : ''}. Estimates remain where eligible in-window evidence is unavailable. Figures may differ from a full-history report.</p>}
+        {view === 'profitability' && <ProfitabilityProfitLadder totals={section?.totals} options={options} currency={currency} format={formatCents} onOpenMetric={metric => openMetric(metric)} onReviewNextradeCosts={() => openMetric('nexttrade_product_cost_cents')} onSetNextradeCosts={canReviewNextradeCosts ? () => setNextradeCostsOpen(true) : undefined} />}
         {view === 'cash' && <p className={styles.notice}>Bank movement is separate from filtered management movement. Opening and closing cash are not reconciled unless supported by the source coverage.</p>}
         {view === 'profitability' && section?.totals?.unvalidated_expense_count > 0 && <p className={styles.notice}>Includes unvalidated bills: {formatCents(section.totals.unvalidated_expense_cents, currency)} across {section.totals.unvalidated_expense_count} bills. These expenses are included provisionally, not confirmed. <button type="button" className={styles.sourceButton} onClick={() => openMetric('operating_expenses_cents')}>Review included expenses</button></p>}
         {view === 'profitability' && list(section.rows).some(row => row.included && row.sourceType === 'nexttrade_product_cost' && row.cents == null) && <p className={styles.notice} data-testid="nt-cost-reminder">Nextrade sales are included, but product-cost evidence is incomplete. Combined order profit is not yet available.{' '}
