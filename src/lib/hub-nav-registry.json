@@ -62,7 +62,8 @@
             { "id": "bank", "label": "Bank accounts", "t": "bank" },
             { "id": "review", "label": "Bank review & matching", "t": "accounting", "s": "review" },
             { "id": "all_txns", "label": "All transactions", "t": "accounting", "s": "all_txns" },
-            { "id": "categories", "label": "Categories & rules", "t": "accounting", "s": "categories" }
+            { "id": "categories", "label": "Categories & rules", "t": "accounting", "s": "categories" },
+            { "id": "wave_cleanup", "label": "Wave clean-up", "t": "accounting", "s": "wave_cleanup" }
           ]
         }
       ]
