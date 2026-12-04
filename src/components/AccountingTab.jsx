@@ -19,6 +19,7 @@ import SalesReportTab from './SalesReportTab';
 import PnLTab from './PnLTab';
 import ArrivalRemindersTab from './ArrivalRemindersTab'; // v55.83-XG — arrival + final-payment reminders (Max, 22 Nov)
 import OrderMonitorTab from './OrderMonitorTab'; // v55.83-TI — order lifecycle, exceptions, deposits, 30-hour deadline
+import ProfitabilityMergedTab from './ProfitabilityMergedTab'; // Profitability merge (4 Dec 2026) — one screen, new skin, super admin try-out
 import ProfitabilityTab from './ProfitabilityTab'; // v55.83-SY — profitability by product / customer / invoice (not the cash report)
 import ProfitabilityCashFlowTab from './ProfitabilityCashFlowTab';
 import { canOpenTypedPnl } from '../lib/margin-visibility';
@@ -194,6 +195,7 @@ export default function AccountingTab(props) {
     ['sales_report', '📈 Sales Report'], // v55.83-ON — by product + customer, avg price, shipping separate
     ['profitability', '📊 Profitability (product · customer · invoice)'], // v55.83-SY — actual bill costs, transportation charged vs paid, by release
     ['profitability_cash_flow', 'Profitability & Cash Flow'],
+    ['profitability_merged', 'Profitability (new · try-out)'], // Profitability merge (4 Dec 2026, Max): both screens in one, new skin — super admin only for now
     ['pnl', '📊 P&L (typed costs)'], // v55.83-OO — effective-dated costs, profit per product/invoice, own permissions
     ['all_invoices', '📚 All Invoices'], // v55.83-OQ — US/Egypt split, open+closed+drafts, nothing hidden
     ['proformas', '📄 Proformas'],
@@ -216,6 +218,7 @@ export default function AccountingTab(props) {
   var canOpenRtmWires = isSuper || (mp['pnl.view_revenue'] !== false && (mp['company.rtm.view'] === true || mp['company.rtm.manage'] === true) && mp['accounting.view_totals'] === true && (mp['bills.view'] === true || mp['bills.manage'] === true));
   tabs = tabs.filter(function (tab) {
     if (tab[0] === 'profitability_cash_flow') { return canOpenCashProfit; }
+    if (tab[0] === 'profitability_merged') { return isSuper; }
     if (tab[0] === 'profitability') { return canOpenProfitability; }
     if (tab[0] === 'pnl') { return canOpenPnl; }
     if (tab[0] === 'rtm_wires') { return canOpenRtmWires; }
@@ -237,7 +240,7 @@ export default function AccountingTab(props) {
     ['📥 DAILY WORK — handle the money', ['books_home', 'all_txns', 'review', 'cash', 'categories', 'wave_cleanup']],
     ['🧾 SELLING — customers & what they owe', ['orders', 'arrival_reminders', 'invoices', 'all_invoices', 'proformas', 'recon', 'customers', 'arhistory', 'ledger', 'customers_overview', 'balances']],
     ['🛒 BUYING — vendors & what we owe', ['waiting', 'bills', 'wires', 'rtm_wires', 'purchaseorders']],
-    ['📊 REPORTS · SALES & CUSTOMERS', ['dashboard', 'sales_report', 'profitability', 'profitability_cash_flow', 'pnl']],
+    ['📊 REPORTS · SALES & CUSTOMERS', ['dashboard', 'sales_report', 'profitability', 'profitability_cash_flow', 'profitability_merged', 'pnl']],
     ['📊 REPORTS · MONEY & CASH', ['period_stats', 'forecast', 'monthend']],
     ['📊 REPORTS · LEDGER (ClickBooks)', ['clickbooks_reports', 'journals']],
     ['📚 HISTORICAL REPORTS', ['wavehistory']],
@@ -266,7 +269,7 @@ export default function AccountingTab(props) {
   }
   // v55.83-RF — never render a screen of a hub this user has no switch for (deep links, card jumps)
   if (sub === 'pnl' && !canOpenPnl && canOpenProfitability) { sub = 'profitability'; }
-  if (!hubAllows(sub) || (sub === 'profitability_cash_flow' && !canOpenCashProfit) || (sub === 'profitability' && !canOpenProfitability) || (sub === 'pnl' && !canOpenPnl)) {
+  if (!hubAllows(sub) || (sub === 'profitability_cash_flow' && !canOpenCashProfit) || (sub === 'profitability_merged' && !isSuper) || (sub === 'profitability' && !canOpenProfitability) || (sub === 'pnl' && !canOpenPnl)) {
     sub = acctV.ktc ? 'books_home' : 'dashboard';
   }
   const AccountingNavigation = sub === 'bills' ? 'details' : 'div';
@@ -337,6 +340,7 @@ export default function AccountingTab(props) {
       {/* v55.83-ZN — kept alive (hidden) while a fix is made on another screen, so "← Back to the fix list" returns to the same period and row */}
       {alive('profitability') && canOpenProfitability && hubAllows('profitability') && <div className="p-3" style={shown('profitability')}><ProfitabilityTab {...props} onGo={goFrom} costGroupTarget={costGroupTarget} /></div>}
       {alive('profitability_cash_flow') && canOpenCashProfit && <div className="p-3" style={shown('profitability_cash_flow')}><ProfitabilityCashFlowTab {...props} active={sub === 'profitability_cash_flow'} onGo={goFrom} onOpenBill={openBillFrom} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
+      {alive('profitability_merged') && isSuper && <div className="p-3" style={shown('profitability_merged')}><ProfitabilityMergedTab {...props} active={sub === 'profitability_merged'} onGo={goFrom} onOpenBill={openBillFrom} onOpenCostGroup={canOpenProfitability && hubAllows('profitability') ? openCostGroup : undefined} /></div>}
       {alive('all_invoices') && <div style={shown('all_invoices')}><BusinessBooksTab {...props} onGo={goFrom} /></div>}
       {sub === 'proformas' && <AccountingInvoicesTab key={'acct-pf|' + waveKey} {...props} defaultMode="proformas" />}
       {sub === 'purchaseorders' && <PurchaseOrdersTab {...props} />}

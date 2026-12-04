@@ -373,13 +373,24 @@ function dateLabel(value) {
 }
 
 // isActive is required when the host keeps an inactive tab mounted.
-export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}, isSuperAdmin = false, active = true, isActive = active, onOpenBill, onOpenCostGroup }) {
+// Profitability merge (4 Dec 2026, Max: "The counterparty, the wire, the account. What is this?") — plain names for the row grouping,
+// used only when the merged screen asks for them (plainGroupNames). Bank account and Wire payment are offered on Cash only, where rows have them.
+export const PLAIN_GROUP_NAMES = { category: 'Type of cost', shipment: 'Release / container', invoice: 'Invoice', counterparty: 'Customer or vendor', account: 'Bank account', wire: 'Wire payment' };
+export function groupChoices(view, plain) { return plain && view !== 'cash' ? GROUPS.filter(key => key !== 'account' && key !== 'wire') : GROUPS; }
+
+export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}, isSuperAdmin = false, active = true, isActive = active, onOpenBill, onOpenCostGroup, view: viewProp, onViewChange, hideViewTabs = false, plainGroupNames = false }) {
   const id = useId();
-  const [view, setView] = useState('profitability');
+  // Profitability merge: the merged screen may drive the view (viewProp) and hide the tab strip; without those props, as before.
+  const [view, setViewRaw] = useState(viewProp || 'profitability');
+  const setView = next => { setViewRaw(next); if (onViewChange) onViewChange(next); };
+  useEffect(() => { if (viewProp && viewProp !== view) setViewRaw(viewProp); }, [viewProp]); // eslint-disable-line react-hooks/exhaustive-deps
   const [period, setPeriod] = useState('month');
   const [dates, setDates] = useState(() => periodDates('month', localDate(new Date())));
   const [preferences, setPreferences] = useState(() => ({ profitability: { ...DEFAULT_OPTIONS }, cash: { ...DEFAULT_OPTIONS } }));
   const [grouping, setGrouping] = useState('category');
+  const groupKeys = groupChoices(view, plainGroupNames);
+  const groupName = key => (plainGroupNames ? PLAIN_GROUP_NAMES[key] : null) || key[0].toUpperCase() + key.slice(1);
+  useEffect(() => { if (!groupKeys.includes(grouping)) setGrouping('category'); }, [view, plainGroupNames]); // eslint-disable-line react-hooks/exhaustive-deps
   const [currency, setCurrency] = useState('USD');
   const [refresh, setRefresh] = useState(0);
   const lastManualRefresh = useRef(0);
@@ -708,7 +719,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     {inboundMappingsOpen && canMapInbound && <InboundCostMappingsPanel userProfile={userProfile} from={dates.date_from} to={dates.date_to} active={isActive}
       onOpenBill={onOpenBill} onChanged={() => notifyKtcExpensesChanged(dates.date_from)}
       onClose={() => { setInboundMappingsOpen(false); inboundTrigger.current?.focus(); }} />}
-    <div className={styles.tabs} role="tablist" aria-label="Report view">{VIEWS.map(([key, label], index) => <button type="button" role="tab" key={key} id={`${id}-${key}`} aria-selected={view === key} aria-controls={`${id}-panel`} tabIndex={view === key ? 0 : -1} onClick={() => setView(key)} onKeyDown={event => tabKey(event, index)}>{label}</button>)}</div>
+    {!hideViewTabs && <div className={styles.tabs} role="tablist" aria-label="Report view">{VIEWS.map(([key, label], index) => <button type="button" role="tab" key={key} id={`${id}-${key}`} aria-selected={view === key} aria-controls={`${id}-panel`} tabIndex={view === key ? 0 : -1} onClick={() => setView(key)} onKeyDown={event => tabKey(event, index)}>{label}</button>)}</div>}
     <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${view}`}>
       <p className={styles.meta}>{view === 'profitability'
         ? 'Operating bills use their service or expense date when available, then the bill date. Shipment costs follow the related sale in sales margin.'
@@ -718,7 +729,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         <label>From<input type="date" value={dates.date_from} onChange={event => { setPeriod('custom'); setDates(previous => ({ ...previous, date_from: event.target.value })); }} /></label>
         <label>To<input type="date" value={dates.date_to} onChange={event => { setPeriod('custom'); setDates(previous => ({ ...previous, date_to: event.target.value })); }} /></label>
         <label>Currency<select aria-label="Currency" value={currency} disabled title="USD report; native-currency coverage is listed separately" onChange={event => setCurrency(event.target.value)}><option value="USD">USD</option></select></label>
-        <label>Group by<select aria-label="Group by" value={grouping} onChange={event => setGrouping(event.target.value)}>{GROUPS.map(key => <option value={key} key={key}>{key[0].toUpperCase() + key.slice(1)}</option>)}</select></label>
+        <label>{plainGroupNames ? 'Show rows by' : 'Group by'}<select aria-label={plainGroupNames ? 'Show rows by' : 'Group by'} value={grouping} onChange={event => setGrouping(event.target.value)}>{groupKeys.map(key => <option value={key} key={key}>{groupName(key)}</option>)}</select></label>
       </div>
       <div className={styles.switches}>
         <label><input type="checkbox" checked={options.include_ktc} onChange={event => updateOption('include_ktc', event.target.checked)} />Include KTC transactions</label>
@@ -779,7 +790,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           <header className={styles.header}><div><h3>{metricLabel(selection.metric)} / {selection.month || 'Full period'}</h3><MetricValue totals={selection.month ? report.monthly.find(month => month.month === selection.month)?.[view] : section.totals} metric={selection.metric} currency={currency} /></div>
             <button type="button" className={styles.iconButton} aria-label="Close breakdown" onClick={() => setSelection(null)}><X size={16} /></button></header>
           <div className={styles.controls}><label>Breakdown month<select aria-label="Breakdown month" value={selection.month || ''} onChange={event => setSelection(previous => ({ ...previous, month: event.target.value || null }))}><option value="">Full period</option>{list(report.monthly).map(month => <option key={month.month} value={month.month}>{month.month}</option>)}</select></label>
-            {!(view === 'profitability' && ORDER_METRICS.includes(selection.metric)) && <label>Breakdown grouping<select aria-label="Breakdown grouping" value={grouping} onChange={event => setGrouping(event.target.value)}>{GROUPS.map(key => <option key={key} value={key}>{words(key)}</option>)}</select></label>}</div>
+            {!(view === 'profitability' && ORDER_METRICS.includes(selection.metric)) && <label>{plainGroupNames ? 'Show rows by' : 'Breakdown grouping'}<select aria-label={plainGroupNames ? 'Show rows by' : 'Breakdown grouping'} value={grouping} onChange={event => setGrouping(event.target.value)}>{groupKeys.map(key => <option key={key} value={key}>{plainGroupNames ? groupName(key) : words(key)}</option>)}</select></label>}</div>
           {detail.note && <p className={styles.notice}>{detail.note}</p>}
           {view === 'cash' && ['bank_receipts_cents', 'nexttrade_receipts_cents', 'income_excluded_cents'].includes(selection.metric) && <button type="button" className={styles.refreshButton} onClick={() => setIncomeFocus({ company: selection.metric === 'bank_receipts_cents' ? 'KTC' : selection.metric === 'nexttrade_receipts_cents' ? 'NextTrade' : 'all', month: selection.month, token: Date.now() })}><Pencil size={16} />Include / exclude this income</button>}
           {view === 'profitability' && ['total_sales_cents', 'goods_revenue_cents', 'transport_revenue_cents', 'nexttrade_sales_cents'].includes(selection.metric) && <button type="button" className={styles.refreshButton} onClick={() => openSales(selection.metric === 'nexttrade_sales_cents' ? 'NextTrade' : 'all', selection.month)}><Pencil size={16} />Include / exclude these sales</button>}

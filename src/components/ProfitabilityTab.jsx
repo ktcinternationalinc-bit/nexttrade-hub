@@ -23,6 +23,7 @@ import { keepUndoBar, undoChangedSomething } from '../lib/undo-bar-state'; // v5
 import CombinedShippingNote from './CombinedShippingNote'; // v55.83-VS — neutral note: a combined transportation cost is known, nothing to fix
 import InboundTruckingView from './InboundTruckingView'; // v55.83-VR — Kronos freight against pounds received (tracking only)
 import { expenseScope, expenseRequests, pendingRequests, loadExpensePeriods, totalExpenses, finalPnl, expensesOffReason } from '../lib/pnl-expenses'; // v55.83-VQ — expense columns and the final P&L per period
+import ProfitabilityMonthly from './ProfitabilityMonthly'; // Profitability merge (4 Dec 2026) — average price and cost per month
 import KeepYardsPreview from './KeepYardsPreview'; // v55.83-VX — before / after of keeping a description in yards
 import BillPeek from './BillPeek'; // v55.83-VY — a bill paid from RTM / NextTrade funds, opened on top
 import ExpenseDetail from './ExpenseDetail'; // v55.83-VT — what is behind one expense figure
@@ -98,7 +99,11 @@ export default function ProfitabilityTab(props) {
   var s3 = useState(null); var data = s3[0]; var setData = s3[1];
   var s4 = useState(false); var busy = s4[0]; var setBusy = s4[1];
   var sEF = useState(true); var onlyDiff = sEF[0]; var setOnlyDiff = sEF[1]; // v55.83-TG — Estimate vs Final: show only differences
-  var s5 = useState(props.costGroupTarget ? 'setup' : feedTask ? 'period' : 'product'); var view = s5[0]; var setView = s5[1];
+  var s5 = useState(props.costGroupTarget ? 'setup' : feedTask ? 'period' : (props.view || 'product')); var view = s5[0]; var setViewRaw = s5[1];
+  // Profitability merge (4 Dec 2026): the merged screen drives the view from its own tabs (props.view) and hears every jump made
+  // inside (a fix button opening Set-up or Containers) through props.onViewChange, so its tab follows. Without these props: as before.
+  var onViewChange = props.onViewChange; var setView = function (v) { setViewRaw(v); if (onViewChange) { onViewChange(v); } };
+  useEffect(function () { if (props.view && props.view !== view) { setViewRaw(props.view); } }, [props.view]); // eslint-disable-line react-hooks/exhaustive-deps
   var [costGroupError, setCostGroupError] = useState('');
   var [costGroupNotice, setCostGroupNotice] = useState('');
   var focusedCostGroup = useRef(null);
@@ -1348,6 +1353,7 @@ export default function ProfitabilityTab(props) {
         </div>}
       </div>}
       <div className="flex gap-1.5 flex-wrap mb-2">
+        {!props.hideViewSwitcher && <>
         {/* v55.83-VL (Max, Nov 19: "Names, units and supplier links should be in a separate place ... different button and look" · "just make them look separated somehow") — three groups: reports, shipping, set-up */}
         <span className="flex gap-1.5 flex-wrap items-center px-1.5 py-1 rounded-lg" style={{ border: '1px solid ' + LINE }}>
           <span className="text-[10px] font-extrabold uppercase" style={{ color: SUB }}>Reports</span>
@@ -1360,6 +1366,7 @@ export default function ProfitabilityTab(props) {
             return <button key={v[0]} onClick={function () { setView(v[0]); setOpen(null); setFixFrom(null); setFixReturned(null); }} className="px-3 py-1.5 rounded-lg text-[12px] font-extrabold" style={view === v[0] ? { background: '#075985', color: '#ffffff' } : { background: '#e0f2fe', color: '#075985' }}>{v[1]}</button>; })}
         </span>
         <button onClick={function () { setView('setup'); setOpen(null); setFixFrom(null); setFixReturned(null); }} className="px-3 py-1.5 rounded-lg text-[12px] font-extrabold" title="Set-up, not a report: product names, units and which supplier bills belong to which product" style={view === 'setup' ? { background: '#7c2d12', color: '#ffffff', border: '2px solid #7c2d12' } : { background: '#ffffff', color: '#7c2d12', border: '2px dashed #c2410c' }}>⚙ Set-up: names, units and supplier links</button>
+        </>}
         {view === 'product' && <span className="text-[11px] self-center" style={{ color: SUB }}>Click a product to see the names that make it up. Click a name to see its shipments.</span>}
         {(view === 'product' || view === 'customer' || view === 'invoice') && <span className="flex items-center gap-1 ml-auto">
           <input type="search" value={searchQ} onChange={function (e) { setSearchQ(e.target.value); setOpen(null); }} placeholder="🔎 Search invoice, customer, release, product…" aria-label="Search the rows of this table" className="nt-light px-2.5 py-1.5 rounded-lg text-[12px]" style={{ width: 290, border: '1px solid ' + LINE, background: '#ffffff', color: INK }} />
@@ -1380,6 +1387,7 @@ export default function ProfitabilityTab(props) {
         <CustomerBalances data={custBal.data} loading={custBal.loading} error={custBal.error} onOpenInvoice={showProfit ? setPeekId : undefined} onApply={function (x) { return creditWrite('apply_credit', x); }} onUndo={function (pid) { return creditWrite('unapply_credit', { payment_id: pid }); }} />
       </details>}
       {view === 'invoice' && viewTable(data.by_invoice || [], 'Invoice', true)}
+      {(view === 'months' || view === 'customer_months') && <ProfitabilityMonthly cells={data.cells || []} by={view === 'customer_months' ? 'customer' : 'product'} showProfit={showProfit} renderLines={function (cells) { return cellsTable(cells, false, false); }} />}
       {view === 'setup' && setupView()}
       {view === 'containers' && containersView()}
       {view === 'estfinal' && estFinalView()}

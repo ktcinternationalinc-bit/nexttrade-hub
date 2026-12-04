@@ -1,4 +1,4 @@
-{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026; + Wave clean-up (added by build AAI) on 4 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
+{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026; + Wave clean-up (added by build AAI) on 4 Dec 2026; + Profitability try-out (merge step 1) on 4 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
 {"n":2,"l":2,"k":"View","d":"dashboard","nm":"Dashboard"},
 {"n":3,"l":2,"k":"Function","d":"dashboard","nm":"USD/EGP FX rate chip"},
 {"n":4,"l":2,"k":"Function","d":"dashboard","nm":"📢 Send Message to Team (announcement modal, admin)"},
@@ -765,4 +765,16 @@
 {"n":765,"l":2,"k":"Function","d":"accounting:wave_cleanup","nm":"✓ Keep the Hub’s category"},
 {"n":766,"l":2,"k":"Function","d":"accounting:wave_cleanup","nm":"Change to… / Pick a category…"},
 {"n":767,"l":2,"k":"Function","d":"accounting:wave_cleanup","nm":"Link in Bank Review ▸ / Open in Bank Review ▸"},
-{"n":768,"l":2,"k":"Function","d":"accounting:wave_cleanup","nm":"↻ Refresh / show done lines too"}]}
+{"n":768,"l":2,"k":"Function","d":"accounting:wave_cleanup","nm":"↻ Refresh / show done lines too"},
+{"n":769,"l":1,"k":"Screen","d":"accounting:profitability_merged","nm":"Profitability (new · try-out)"},
+{"n":770,"l":2,"k":"View","d":"accounting:profitability_merged","nm":"By product (P&L by product)"},
+{"n":771,"l":2,"k":"View","d":"accounting:profitability_merged","nm":"Month by month (product)"},
+{"n":772,"l":2,"k":"View","d":"accounting:profitability_merged","nm":"By customer (P&L by customer)"},
+{"n":773,"l":2,"k":"View","d":"accounting:profitability_merged","nm":"Month by month (customer)"},
+{"n":774,"l":2,"k":"View","d":"accounting:profitability_merged","nm":"By invoice"},
+{"n":775,"l":2,"k":"View","d":"accounting:profitability_merged","nm":"P&L by period"},
+{"n":776,"l":2,"k":"View","d":"accounting:profitability_merged","nm":"Containers & trucking"},
+{"n":777,"l":2,"k":"View","d":"accounting:profitability_merged","nm":"Company result"},
+{"n":778,"l":2,"k":"View","d":"accounting:profitability_merged","nm":"Cash"},
+{"n":779,"l":2,"k":"View","d":"accounting:profitability_merged","nm":"Set-up: names, units, supplier links"},
+{"n":780,"l":2,"k":"Function","d":"accounting:profitability_merged","nm":"Show rows by (plain group names)"}]}

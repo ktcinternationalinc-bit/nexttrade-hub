@@ -166,7 +166,8 @@
           "id": "profitability",
           "label": "Profitability",
           "tabs": [
-            { "id": "profitability", "label": "Profitability (product · customer · invoice)", "t": "accounting", "s": "profitability" }
+            { "id": "profitability", "label": "Profitability (product · customer · invoice)", "t": "accounting", "s": "profitability" },
+            { "id": "profitability_merged", "label": "Profitability (new · try-out)", "t": "accounting", "s": "profitability_merged" }
           ]
         },
         {
