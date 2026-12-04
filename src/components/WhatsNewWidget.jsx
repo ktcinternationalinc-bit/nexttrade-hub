@@ -33,6 +33,14 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ADD', date: '2026-12-04', label: 'NextTrade: type a cost on freight, brokerage, rewinding and unmapped lines',
+    items: [
+      'NextTrade order lines for freight, customs brokerage, rolls rewinding and products with no mapping now have a cost box. A mapped product always uses its mapping; otherwise the cost typed on that line is used, or else the last cost typed for the same thing and unit on an earlier invoice.',
+      'A typed cost is always shown as an ESTIMATE and says where it came from. Trucking or shipping bills on the same release are shown beside the box with a "Use this bill" button; they are never applied by themselves.',
+      'Nothing typed means every number stays exactly as before. Needs a one-time database step before the boxes appear.',
+    ],
+  },
+  {
     version: 'v55.83-ADC',
     date: '2026-12-04',
     label: 'Profitability: follow every number from sales to profit',
