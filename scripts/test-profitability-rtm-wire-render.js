@@ -162,6 +162,10 @@ const legacy = render([{ id: 'wire-old', currency: 'USD', sent_cents: 10000, all
 assert(legacy.includes('<dt>Uncategorized funding</dt><dd>$100.00'));
 assert(!legacy.includes('Remaining provisional Professional Fees'));
 assert(render([]).includes('No wire explanations returned.'));
+// Max 4 Dec: the top line shows the original amount and what is still left to allocate.
+assert(html.includes('<span>Original $1,000.00</span>') && html.includes('<span>Remaining to allocate $290.00</span>'), 'Wire top line shows original and remaining');
+assert(legacy.includes('<span>Remaining to allocate $100.00</span>'), 'Legacy wire top line shows remaining');
+assert(render([{ ...wire, uncategorized_cents: null }]).includes('<span>Remaining to allocate: not confirmed</span>'), 'Unknown remainder is never shown as zero');
 
 function elements(node) {
   if (!node || typeof node !== 'object') return [];

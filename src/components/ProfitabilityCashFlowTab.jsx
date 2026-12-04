@@ -227,7 +227,9 @@ function WireReconciliation({ wireGroups, sourceProps }) {
     <p className={styles.meta}>Historical funding, cost coverage and bill validation are separate. Unvalidated bills cannot be selected for a new wire. Identified goods funding outside sold costs is not an expense or fee; neither coverage nor signatures proves bank settlement.</p>
     {list(wireGroups).map(wire => {
       const hasFeeBreakdown = wire.provisional_fee_cents !== undefined || wire.validated_fee_reduction_cents !== undefined || wire.provisional_overlap_reduction_cents !== undefined;
-      return <details className={styles.details} key={wire.id} id={`profitability-wire-${wire.id}`}><summary>{wire.party || 'Wire'} / {wire.date}<span>{formatCents(wire.sent_cents, wire.currency)}</span></summary>
+      return <details className={styles.details} key={wire.id} id={`profitability-wire-${wire.id}`}><summary>{wire.party || 'Wire'} / {wire.date}<span>Original {formatCents(wire.sent_cents, wire.currency)}</span>
+          {/* Max 4 Dec: show what is still left to allocate on the top line (same unallocated amount as the "Unallocated RTM cash" row). */}
+          <span>{wire.uncategorized_cents === null || wire.uncategorized_cents === undefined ? 'Remaining to allocate: not confirmed' : `Remaining to allocate ${formatCents(wire.uncategorized_cents, wire.currency)}`}</span></summary>
         <dl className={styles.wireTotals}>
           <div><dt>Original KTC transfer</dt><dd>{formatCents(wire.sent_cents, wire.currency)}</dd></div>
           {hasFeeBreakdown && <>

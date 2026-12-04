@@ -33,6 +33,12 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ADF', date: '2026-12-04', label: 'Profitability: wires show original and remaining to allocate',
+    items: [
+      'In RTM and wire reconciliation, each wire's top line now shows the original amount and the amount still left to allocate (for example Original $43,000.00 · Remaining to allocate ...), without opening it. If the remaining amount cannot be confirmed it says so instead of showing zero.',
+    ],
+  },
+  {
     version: 'v55.83-ADE', date: '2026-12-04', label: 'Safety: NextTrade-only groups never shown half-read',
     items: [
       'If the NextTrade-only product groups cannot be read (for example a database problem), Profitability now stops with a clear message instead of showing a report with those costs missing. Nothing changes in normal use.',
