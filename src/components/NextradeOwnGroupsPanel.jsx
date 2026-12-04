@@ -34,15 +34,15 @@ export function freeBillNames(billNames) {
 }
 
 export default function NextradeOwnGroupsPanel({ groups = [], billNames = null, editable = false, installed = true, floor = null,
-  busy = '', send, onChanged, prefill = null, onPrefillUsed }) {
+  busy = '', send, onChanged, onCreated, prefill = null, onPrefillUsed }) {
   const [creating, setCreating] = useState(null), [openId, setOpenId] = useState(''), [error, setError] = useState('');
   const [nameDraft, setNameDraft] = useState({}), [estimateDraft, setEstimateDraft] = useState({}), [removing, setRemoving] = useState(null);
   const free = freeBillNames(billNames);
 
   useEffect(() => {
     if (!prefill) return;
-    setCreating({ display_name: prefill.name || '', cost_source: prefill.bill_name ? 'supplier_bills' : 'estimate', first_bill_name: prefill.bill_name || '',
-      for_code: prefill.product_code || '', for_unit: prefill.unit || '' });
+    setCreating({ display_name: prefill.name || '', cost_source: 'supplier_bills', first_bill_name: prefill.bill_name || '',
+      for_code: prefill.product_code || '', for_unit: prefill.unit || '', for_key: prefill.for_key || '', box: prefill.box || 'main' });
     onPrefillUsed?.();
   }, [prefill]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -61,6 +61,7 @@ export default function NextradeOwnGroupsPanel({ groups = [], billNames = null, 
     let created = null;
     try {
       created = (await send(groupSavePayload(creating)))?.group;
+      if (created) onCreated?.(created, { for_key: creating.for_key, box: creating.box });
       if (creating.cost_source === 'supplier_bills' && creating.first_bill_name && created?.id) {
         await send({ action: 'group_bill_name', group_id: created.id, bill_action: 'add', raw_name: creating.first_bill_name });
       }
@@ -85,7 +86,7 @@ export default function NextradeOwnGroupsPanel({ groups = [], billNames = null, 
     {error && <p role="alert" className={styles.error}><AlertTriangle size={15} />{error}</p>}
 
     {creating && <div className={styles.form} role="group" aria-label="New NextTrade-only group">
-      {creating.for_code && <p className={styles.note}>Suggested for {creating.for_code} ({creating.for_unit}). Nothing is saved until you press Save; then map the code to it below.</p>}
+      {creating.for_code && <p className={styles.note}>Suggested for {creating.for_code} ({creating.for_unit}). After Save group, it is pre-selected for that code in the mapping table — press that row's Save to map it.</p>}
       <label>Name <input value={creating.display_name} maxLength={120} placeholder="e.g. Roofing (Canada)"
         onChange={e => setCreating({ ...creating, display_name: e.target.value })} /></label>
       <fieldset><legend>Where its cost comes from</legend>

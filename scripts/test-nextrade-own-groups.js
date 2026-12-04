@@ -139,12 +139,13 @@ async function costingTests() {
 }
 
 // ---------- screen payloads ----------
-function loadComponent(file, allowed = {}) {
+function loadComponent(file, allowed = {}, react = require('react')) {
   const source = fs.readFileSync(path.join(__dirname, '../src/components', file), 'utf8');
   const compiled = require('sucrase').transform(source, { transforms: ['jsx', 'imports'] }).code;
   const module = { exports: {} };
   new Function('require', 'module', 'exports', compiled)(name => {
-    if (name === 'react' || name === 'lucide-react') return require(name);
+    if (name === 'react') return react;
+    if (name === 'lucide-react') return require(name);
     if (name.endsWith('.module.css')) return {};
     if (allowed[name]) return allowed[name]();
     throw new Error('Unexpected dependency ' + name);
@@ -182,6 +183,42 @@ async function screenTests() {
       assert.throws(() => groupsUi.estimatePayload(g, { unit: 'lb', cost_per_unit: '1', effective_from: '2026-06-01', ...bad }));
     assert.throws(() => groupsUi.estimatePayload(g, { unit: 'lb', cost_per_unit: '1', effective_from: '2026-06-01' }, '2026-07-01'), /permitted dates/);
     assert.deepEqual(groupsUi.freeBillNames([{ raw_name: 'a' }, { raw_name: 'b', ktc_group: 'K' }, { raw_name: 'c', nt_group_id: NT }]).map(b => b.raw_name), ['a']);
+  });
+  await test('"+ New product group" on a row (AFOC like 1001-1617): form opens for that code, the new group comes back pre-selected, Save maps it', async () => {
+    const React = require('react');
+    const slots = []; let index = 0, dirty = true, props, tree;
+    const hooks = { ...React,
+      useState(initial) { const at = index++; if (!slots[at]) slots[at] = { value: initial, set: v => { const next = typeof v === 'function' ? v(slots[at].value) : v; if (!Object.is(next, slots[at].value)) { slots[at].value = next; dirty = true; } } }; return [slots[at].value, slots[at].set]; },
+      useRef(initial) { const at = index++; if (!slots[at]) slots[at] = { current: initial }; return slots[at]; },
+      useEffect(effect, deps) { const at = index++, old = slots[at]; if (!old || !deps.every((v, i) => Object.is(v, old.deps[i]))) { slots[at] = { deps }; pendingEffects.push(effect); } } };
+    let pendingEffects = [];
+    const Panel = loadComponent('NextradeCostMappingPanel.jsx', { './NextradeOwnGroupsPanel': () => groupsUi, '../lib/nextrade-own-groups': () => own }, hooks).default;
+    const flush = () => { let n = 0; while (dirty) { assert(++n < 25); index = 0; dirty = false; pendingEffects = []; tree = Panel(props); pendingEffects.forEach(e => e()); } return tree; };
+    const nodes = (node = flush(), out = []) => { if (Array.isArray(node)) node.forEach(c => nodes(c, out)); else if (React.isValidElement(node)) { out.push(node); if (node.props.children !== undefined) nodes(node.props.children, out); } return out; };
+    const find = label => nodes().find(n => n.props['aria-label'] === label);
+    const settle = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve(); flush(); } };
+    let ntGroups = [];
+    const calls = [];
+    const request = async payload => { calls.push(payload);
+      if (payload.action === 'list') return { ok: true, can_manage: true, groups: [{ id: KTC_GROUP, display_name: 'Grade A Seconds' }], nt_installed: true, nt_groups: ntGroups, nt_notes: [],
+        products: [{ product_code: 'AFOC', unit: 'lb', line_count: 1, invoice_count: 1, description_examples: ['AFOC'], mapping: null }] };
+      if (payload.action === 'group_bill_names') return { ok: true, bill_names: [] };
+      return { ok: true, row: { product_code: payload.product_code, unit: payload.unit, group_id: payload.group_id, nt_group_id: payload.nt_group_id ?? null, revision: payload.revision + 1 } }; };
+    props = { request, from: '2026-08-01', to: '2026-08-31', canManage: true, active: true, scopeKey: 'owner' };
+    flush(); await settle();
+    const button = find('New product group for AFOC (lb)');
+    assert(button, 'the button is on the AFOC row');
+    button.props.onClick(); flush();
+    const child = () => nodes().find(n => n.type === groupsUi.default);
+    assert.equal(child().props.prefill.product_code, 'AFOC'); assert.equal(child().props.prefill.for_key, JSON.stringify(['AFOC', 'lb']));
+    // the group form saves (screen-side) and reports back; the list reloads with the new group
+    ntGroups = [{ id: NT, display_name: 'AFOC foam (Canada)', cost_source: 'supplier_bills', active: true, revision: 1, bill_names: [], estimates: [] }];
+    child().props.onCreated({ id: NT }, { for_key: JSON.stringify(['AFOC', 'lb']), box: 'main' });
+    child().props.onChanged(); await settle();
+    assert.equal(find('Cost group for AFOC (lb)').props.value, 'nt:' + NT, 'new group pre-selected, not saved yet');
+    assert.equal(calls.filter(c => c.action === 'set').length, 0);
+    await find('Save AFOC (lb) mapping').props.onClick(); await settle();
+    assert.deepEqual(calls.filter(c => c.action === 'set'), [{ action: 'set', from: '2026-08-01', to: '2026-08-31', product_code: 'AFOC', unit: 'lb', group_id: null, nt_group_id: NT, revision: 0 }]);
   });
 }
 

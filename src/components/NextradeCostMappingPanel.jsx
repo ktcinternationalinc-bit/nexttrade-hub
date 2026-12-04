@@ -59,7 +59,7 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
   const [stale, setStale] = useState(false), [serverCanManage, setServerCanManage] = useState(false);
   const [unresolvedEvidence, setUnresolvedEvidence] = useState(0);
   const [nt, setNt] = useState(null), [newDrafts, setNewDrafts] = useState({}), [prefill, setPrefill] = useState(null);
-  const ownGroupsRef = useRef(null);
+  const ownGroupsRef = useRef(null), pendingDraft = useRef(null);
   const pending = useRef(null), mounted = useRef(false), latest = useRef(null), initialized = useRef(false);
   latest.current = { request, from, to, active, canManage, scopeKey, onSaved, onOpenCostGroup };
   const validRange = validDate(from) && validDate(to) && from <= to;
@@ -115,6 +115,11 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
         from: result.unmapped_from, to: result.unmapped_to, billNames: Array.isArray(result.bill_names) ? result.bill_names : null,
         notes: Array.isArray(result.nt_notes) ? result.nt_notes : [] });
       setNewDrafts({});
+      // a group just made from a row comes back pre-selected in that row (still unsaved: the person presses Save)
+      const made = pendingDraft.current; pendingDraft.current = null;
+      if (made && (result.nt_groups || []).some(group => group.active && NT + group.id === made.value)) {
+        if (made.box === 'new') setNewDrafts({ [made.key]: made.value }); else setDrafts({ [made.key]: made.value });
+      }
       if (result.nt_installed === true && result.can_manage === true) billNamesFor = { range, groups: result.groups, ntGroups: result.nt_groups || [] };
       setUnresolvedEvidence(Number.isSafeInteger(result.evidence_scope?.unresolved_invoice_count)
         && result.evidence_scope.unresolved_invoice_count > 0 ? result.evidence_scope.unresolved_invoice_count : 0);
@@ -198,9 +203,15 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
       throw failure;
     } finally { finish(operation); }
   }
-  function createFor(item) {
-    setPrefill({ ...item.suggestion, product_code: item.product_code, unit: item.unit });
+  // "+ New product group" from a row: opens the NextTrade-only group form for that code; the new group is then
+  // pre-selected in the same row, so the next click is Save.
+  function createFor(item, box = 'main') {
+    setPrefill({ ...(item.suggestion?.kind === 'new_nt' ? item.suggestion : {}), product_code: item.product_code, unit: item.unit,
+      for_key: nextradeMappingKey(item), box });
     ownGroupsRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }
+  function groupCreated(group, origin) {
+    if (group?.id && origin?.for_key) pendingDraft.current = { key: origin.for_key, value: NT + group.id, box: origin.box };
   }
 
   useEffect(() => {
@@ -259,7 +270,7 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
                 onChange={event => setNewDrafts(previous => ({ ...previous, [key]: event.target.value }))}>
                 <option value="">Choose a group…</option>{targetOptions()}</select>
               {!!item.suggestion && <small>Suggested: {item.suggestion.why}</small>}
-              {nt.installed && canManage && <button type="button" className={styles.costAction} disabled={!newEditable} onClick={() => createFor(item)}>
+              {nt.installed && canManage && <button type="button" className={styles.costAction} disabled={!newEditable} onClick={() => createFor(item, 'new')}>
                 <Plus size={15} />{item.suggestion?.kind === 'new_nt' ? `Create NextTrade-only group "${item.suggestion.name}"` : 'Create NextTrade-only group'}</button>}
             </>}</td>
             <td><button type="button" className={styles.iconButton} title={`Save ${item.product_code} (${item.unit || 'unknown unit'}) mapping`}
@@ -291,6 +302,9 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
               {targetOptions()}
             </select>
               {ntTarget && <small>NextTrade-only group — its cost is set below under NextTrade-only product groups.</small>}
+              {nt?.installed === true && canManage && unitKnown && !!product.product_code && <button type="button" className={styles.costAction}
+                aria-label={`New product group for ${product.product_code} (${product.unit || 'unknown unit'})`}
+                disabled={!editable} onClick={() => createFor(product)}><Plus size={15} />New product group</button>}
               {selected && !ntTarget && typeof onOpenCostGroup === 'function' && <button type="button" className={styles.costAction}
                 aria-label={`${changed ? 'Save and set cost' : 'Set or review cost'} for ${product.product_code} (${product.unit || 'unknown unit'})`}
                 disabled={!!busy || stale || !!rangeChanged || !unitKnown || !revisionKnown
@@ -316,6 +330,6 @@ export default function NextradeCostMappingPanel({ request, from, to, canManage 
     </div>}
     {nt && <div ref={ownGroupsRef}><NextradeOwnGroupsPanel groups={nt.groups} billNames={nt.billNames} installed={nt.installed}
       editable={canManage && serverCanManage && !stale} busy={busy} floor={nt.from && nt.from > '2026-06-01' ? nt.from : null}
-      send={sendGroup} onChanged={() => { void load(); }} prefill={prefill} onPrefillUsed={() => setPrefill(null)} /></div>}
+      send={sendGroup} onChanged={() => { void load(); }} onCreated={groupCreated} prefill={prefill} onPrefillUsed={() => setPrefill(null)} /></div>}
   </section>;
 }
