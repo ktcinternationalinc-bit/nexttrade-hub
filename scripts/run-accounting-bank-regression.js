@@ -57,6 +57,7 @@ var MANIFEST = [
   { f: 'test-v55-83-jj-split-park-serverside.js', label: 'new', why: 'split-save + park-unapplied moved to service route (RLS-proof); full-allocation enforced server-side; reviewed only when complete' },
   { f: 'test-v55-83-cj-unmatch.js', label: 'updated', why: 'unmatch now server-route contract' },
   { f: 'test-v55-83-ho-unmatch-credit-reversal.js', label: 'updated', why: 'overpayment credit reversal now server-side' },
+  { f: 'test-bank-remainder-to-credit.js', label: 'new', why: 'Bank Review: give a deposit leftover / parked no-name money to the customer as a credit without unmatching; Matched box counts parked + credits' },
   { f: 'test-v55-83-ic-active-matches.js', label: 'updated', why: 'only active matches; server-side void' },
   { f: 'test-v55-83-ie-no-local-reverse-of-synced.js', label: 'must-pass', why: 'block local reverse of Wave-synced payments' },
   { f: 'test-v55-83-hn-overpayment-credit.js', label: 'must-pass', why: 'overpayment → customer credit' },

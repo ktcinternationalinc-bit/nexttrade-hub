@@ -45,7 +45,7 @@ function rd(f) { return fs.readFileSync(path.join(root, f), 'utf8'); }
 
   console.log('XT — every reader carries the rule');
   var bw = rd('src/app/api/accounting/bank-write/route.js');
-  check('bank-write: categorize / match / split / park / update match are guarded', /PENDING_GUARDED = \{ create_unapplied: 1, save_splits: 1, classify: 1, set_wave_category: 1, match_invoice: 1, update_match: 1 \}/.test(bw));
+  check('bank-write: categorize / match / split / park / update match are guarded', /PENDING_GUARDED = \{ create_unapplied: 1, save_splits: 1, classify: 1, set_wave_category: 1, match_invoice: 1, update_match: 1(, remainder_to_credit: 1)? \}/.test(bw)); // 3 Dec: the credit button is guarded too
   check('bank-write: reviewed / approved status is guarded', /action === 'set_status' && \(body\.status === 'reviewed' \|\| body\.status === 'approved'\)/.test(bw));
   check('bank-write: the guard runs before any action branch', bw.indexOf('refusePending(db, [body.bank_transaction_id') < bw.indexOf("if (action === 'set_status') {"));
   check('bank-write: unmatch stays open (always undoable)', !/unmatch: 1/.test(bw));

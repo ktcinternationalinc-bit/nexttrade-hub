@@ -49,7 +49,8 @@ ok('5: a connection spanning silos renders only the silo-matching accounts (mode
 
 // (5) remaining-on-deposit warning
 ok('6: matched panel shows remaining-unallocated warning live (Max: warn if full amount not accounted for)',
-  /of this \{fmt\(dep\)\} deposit is still unallocated/.test(br) && /✓ Fully allocated/.test(br));
+  /* 3 Dec 2026: the warning now uses the full allocation (payments + splits + parked + credits), not invoice matches only */
+  /of this \{fmt\(al\.total\)\} deposit is still unallocated/.test(br) && /✓ Fully allocated/.test(br));
 
 // (6) Wave category inline diagnostic + pull
 ok('7: Wave category empty-state shows the silo id + stored counts (live diagnostic)',

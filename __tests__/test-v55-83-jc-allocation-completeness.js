@@ -37,7 +37,7 @@ ok('B3: txnAllocation uses the loaded allocation map + bankAllocationStatus',
 ok('B4: allocation map is built from payments + splits + open unapplied deposits in load()',
   // RB (Max Nov 8 12:23, gap review) moved these loads to fetchAllRows (paged past 1,000) — same columns, same intent; realigned.
   /fetchAllRows\('bank_transaction_splits', 'id, bank_transaction_id, split_amount, linked_type', 'id', true\)/.test(br) &&
-  /fetchAllRows\('unapplied_deposits', 'id, bank_transaction_id, amount, status', 'id', true\)/.test(br) &&
+  /fetchAllRows\('unapplied_deposits', 'id, bank_transaction_id, amount, status(, accounting_customer_id)?', 'id', true\)/.test(br) && // 3 Dec: + customer, for the credit box
   /bucket\(p\.bank_transaction_id\)\.paid/.test(br) && /setAllocByTxn\(allocBy\)/.test(br));
 
 // --- C. saveSplits requires exact allocation before marking reviewed ---
@@ -94,7 +94,7 @@ ok('H3: categorize actions can never write approved (approval is a separate high
   /if \(cPatch\.review_status === 'approved'\) \{ delete cPatch\.review_status; \}/.test(route));
 ok('H4: BankReviewTab loads customer_credits and folds OPEN credits into allocation (schema-safe, status-only)',
   // RB (Max Nov 8 12:23, gap review) moved these loads to fetchAllRows (paged past 1,000) — same columns, same intent; realigned.
-  /fetchAllRows\('customer_credits', 'id, source_transaction_id, amount, status', 'id', true\)/.test(br) &&
+  /fetchAllRows\('customer_credits', 'id, source_transaction_id, amount, status(, accounting_customer_id)?', 'id', true\)/.test(br) && // 3 Dec: + customer
   /if \(c\.status && c\.status !== 'open'\) \{ return; \}/.test(br) &&
   /bucket\(c\.source_transaction_id\)\.unapplied \+= Number\(c\.amount\) \|\| 0/.test(br));
 ok('H6: no schema-fragile customer_credits.voided dependency remains (server or client)',

@@ -117,6 +117,8 @@ export default function BankReviewTab(props) {
   var [mInvoiceId, setMInvoiceId] = useState('');
   var [mAmount, setMAmount] = useState('');
   var [editMatchAmt, setEditMatchAmt] = useState({}); // v55.83-KD — per-match amount editor (reverse & re-apply)
+  var [creditDraft, setCreditDraft] = useState({ id: null, cust: '', amt: null }); // 3 Dec — "give the extra to the customer as a credit" box
+  var [parkedByTxn, setParkedByTxn] = useState({}); // 3 Dec — open parked (unapplied) rows + open customer credits per bank txn, with their customer
   var [mNotes, setMNotes] = useState('');
   var [splitMode, setSplitMode] = useState(false);
   var [splitRows, setSplitRows] = useState([]);
@@ -176,8 +178,8 @@ export default function BankReviewTab(props) {
       supabase.from('wave_business_settings').select('wave_business_id, default_plaid_account_id'),
       fetchAllRows('accounting_invoice_payments', 'id, bank_transaction_id, accounting_invoice_id, amount, voided, sync_status, wave_payment_id', 'id', true),
       fetchAllRows('bank_transaction_splits', 'id, bank_transaction_id, split_amount, linked_type', 'id', true),
-      fetchAllRows('unapplied_deposits', 'id, bank_transaction_id, amount, status', 'id', true),
-      fetchAllRows('customer_credits', 'id, source_transaction_id, amount, status', 'id', true),
+      fetchAllRows('unapplied_deposits', 'id, bank_transaction_id, amount, status, accounting_customer_id', 'id', true),
+      fetchAllRows('customer_credits', 'id, source_transaction_id, amount, status, accounting_customer_id', 'id', true),
     ]).then(function (res) {
       var reg = (res[4] && res[4].data) || []; var t = scopeIfRegistered((res[0] && res[0].data) || [], getActiveWaveBusiness(), reg, true);
       // v55.83-IC (Codex FAIL) — only ACTIVE matches drive the Matched badge / detail panel /
@@ -192,6 +194,8 @@ export default function BankReviewTab(props) {
       // v55.83-JC — accumulate every piecewise disposition per bank txn for the money-conservation
       // gate: invoice payments + saved split lines + open unapplied deposits.
       var allocBy = {};
+      var parkedBy = {}; // 3 Dec — open parked + open credit rows per txn (for the Matched box breakdown + the credit button)
+      function parkedOf(id) { if (!parkedBy[id]) { parkedBy[id] = { unapplied: [], credits: [] }; } return parkedBy[id]; }
       function bucket(id) { if (!allocBy[id]) { allocBy[id] = { paid: 0, split: 0, unapplied: 0 }; } return allocBy[id]; }
       ((res[8] && res[8].data) || []).forEach(function (p) {
         if (!p || !p.bank_transaction_id || isPaymentVoid(p)) { return; }
@@ -215,6 +219,7 @@ export default function BankReviewTab(props) {
         if (!u || !u.bank_transaction_id) { return; }
         if (u.status && u.status !== 'open') { return; } // only open (still-unallocated) deposits count as allocation of the deposit
         bucket(u.bank_transaction_id).unapplied += Number(u.amount) || 0;
+        parkedOf(u.bank_transaction_id).unapplied.push(u);
       });
       // v55.83-JH (Codex P0) — overpayment can land in customer_credits (keyed by source_transaction_id),
       // not unapplied_deposits. Count OPEN, non-void credits too, or an over-paid deposit looks short in
@@ -223,6 +228,7 @@ export default function BankReviewTab(props) {
         if (!c || !c.source_transaction_id) { return; }
         if (c.status && c.status !== 'open') { return; } // reversed credits are status 'void' — excluded (schema-safe: no `voided` column dependency)
         bucket(c.source_transaction_id).unapplied += Number(c.amount) || 0;
+        parkedOf(c.source_transaction_id).credits.push(c);
       });
       var pa = {}; ((res[5] && res[5].data) || []).forEach(function (a) { if (a.plaid_account_id) { pa[a.plaid_account_id] = a; } });
       setPlaidAccts(pa);
@@ -248,7 +254,7 @@ export default function BankReviewTab(props) {
       // source — it paginates and scopes to the active silo, and clears the list on failure.
       void cats;
       setRegistry(reg);
-      setTxns(t); setMatchesByTxn(byTxn); setPaysByTxn(paysBy); setAllocByTxn(allocBy); setSplitCountByTxn(splitCountBy);
+      setTxns(t); setMatchesByTxn(byTxn); setPaysByTxn(paysBy); setAllocByTxn(allocBy); setParkedByTxn(parkedBy); setSplitCountByTxn(splitCountBy);
       // v55.83-JA — load categories via the SERVICE-ROLE route too (bypasses RLS). The client query
       // above can come back empty under RLS even when Sync Center shows "89 loaded". The route returns
       // the usable list + diagnostic counts so the dropdown is authoritative and the empty-state honest.
@@ -893,6 +899,43 @@ export default function BankReviewTab(props) {
       .catch(function (e) { console.error('[save] Match failed: ', e); toast.error('Match failed: ' + ((e && e.message) || 'unknown error') + ' — screenshot this for Claude.'); })
       .finally(function () { setBusy(false); });
   }
+  // 3 Dec 2026 (Max: "apply an overpayment as a credit to the customer directly from the payment without having to
+  // uncategorize it") — what on this deposit can still become a customer credit: the unallocated remainder plus OPEN parked
+  // (unapplied) rows with no customer or the chosen customer. Mirrors bank-write remainder_to_credit, which re-checks it all.
+  function creditInfo(t) {
+    var al = txnAllocation(t);
+    var pk = parkedByTxn[t.id] || { unapplied: [], credits: [] };
+    var ms = matchesByTxn[t.id] || [];
+    var defCust = '';
+    if (ms.length) { var mi = acctInvoices.find(function (i) { return i.id === ms[0].invoice_id; }); if (mi && mi.accounting_customer_id) { defCust = mi.accounting_customer_id; } }
+    if (!defCust && t.accounting_customer_id) { defCust = t.accounting_customer_id; }
+    var cust = (creditDraft.id === t.id) ? creditDraft.cust : defCust;
+    var parkedAll = 0, parkedNoName = 0, parkedUsable = 0, credits = 0;
+    pk.unapplied.forEach(function (u) { var a = Number(u.amount) || 0; parkedAll += a; if (!u.accounting_customer_id) { parkedNoName += a; } if (!u.accounting_customer_id || (cust && u.accounting_customer_id === cust)) { parkedUsable += a; } });
+    pk.credits.forEach(function (c) { credits += Number(c.amount) || 0; });
+    var free = Math.max(0, roundMoney(al.remaining));
+    return { alloc: al, cust: cust, parkedAll: roundMoney(parkedAll), parkedNoName: roundMoney(parkedNoName), credits: roundMoney(credits), free: free, available: roundMoney(free + parkedUsable) };
+  }
+  function giveCredit() {
+    var t = sel; if (!t || !mayMatch) { toast.error('You do not have Payments: Match permission.'); return; }
+    if (isLocked(t)) { toast.error('Approved — reopen first.'); return; }
+    if (isReviewDuplicate(t)) { toast.error('This row is a duplicate in Bank Review. Work from the original transaction row.'); return; }
+    if (t.direction === 'out') { toast.error('This is money OUT — a customer credit can only come from a deposit.'); return; }
+    var ci = creditInfo(t);
+    if (!ci.alloc.hasPiecewise) { toast.error('Match this deposit to an invoice or park it first — a deposit categorized as one whole has nothing left over.'); return; }
+    if (!ci.cust) { toast.error('Pick the customer who gets the credit.'); return; }
+    var amt = roundMoney(Number(creditDraft.id === t.id && creditDraft.amt != null ? creditDraft.amt : ci.available));
+    if (!(amt > 0)) { toast.error('Enter an amount greater than zero.'); return; }
+    if (amt > ci.available + 0.01) { toast.error('Only ' + fmt(ci.available) + ' of this deposit is free or parked without a customer.'); return; }
+    var cu = acctCustomers.find(function (c) { return c.id === ci.cust; });
+    var cuName = (cu && (cu.company_name || cu.contact_name)) || 'this customer';
+    if (!window.confirm('Give ' + fmt(amt) + ' of this deposit to ' + cuName + ' as a customer credit?\n\nThe invoice match on this deposit stays exactly as it is — nothing is unmatched or uncategorized. ' + (ci.parkedNoName > 0 ? 'Money parked without a customer is used first. ' : '') + 'The credit is kept in the Hub (nothing is sent to Wave).')) { return; }
+    setBusy(true);
+    bankWrite('remainder_to_credit', { bank_transaction_id: t.id, customer_id: ci.cust, amount: amt, wave_business_id: t.wave_business_id || getActiveWaveBusiness() || null })
+      .then(function (j) { toast.success(fmt(j.amount) + ' is now a credit for ' + cuName + ((j.leftover_parked > 0) ? ' · ' + fmt(j.leftover_parked) + ' stays parked' : '') + '.'); if (j.warning) { toast.error('Saved, but: ' + j.warning + ' — refresh; screenshot for Claude if it looks off.'); } setCreditDraft({ id: null, cust: '', amt: null }); onReload(); load(); })
+      .catch(function (e) { console.error('[remainder-to-credit]', e); toast.error('Could not move it to a customer credit: ' + ((e && e.message) || 'unknown error')); load(); })
+      .finally(function () { setBusy(false); });
+  }
   function createUnapplied() {
     var t = sel; if (!t || !mayMatch) return;
     if (isLocked(t)) { toast.error('Approved — reopen first.'); return; }
@@ -1175,15 +1218,19 @@ export default function BankReviewTab(props) {
                     </div>
                   );
                 })}
-                {/* v55.83-KF — show how much of the deposit is still unaccounted-for (Max: "warn me if the
-                    full amount is not accounted for"). Live, before they even try to save/approve. */}
+                {/* v55.83-KF — how much of the deposit is still unaccounted-for (Max: "warn me if the full amount is not
+                    accounted for"). 3 Dec — counts EVERYTHING on the deposit (invoice payments + split lines + parked
+                    unapplied money + customer credits), the same math as the review gate; it used to count invoice matches
+                    only, so a deposit whose extra was already parked still showed as "unallocated". */}
                 {(function () {
-                  var dep = roundMoney(Number(sel.amount_abs != null ? sel.amount_abs : Math.abs(Number(sel.amount) || 0)));
-                  var matchedSum = (matchesByTxn[sel.id] || []).reduce(function (a, m) { return a + (Number(m.matched_amount) || 0); }, 0);
-                  var rem = roundMoney(dep - matchedSum);
-                  if (rem > 0.005) { return <div className="mt-1 px-2 py-1 rounded bg-amber-200 text-amber-950 text-[11px] font-bold">⚠ {fmt(rem)} of this {fmt(dep)} deposit is still unallocated — apply it to another invoice (split below), park it, or mark the remainder Needs review before approving.</div>; }
-                  if (rem < -0.005) { return <div className="mt-1 px-2 py-1 rounded bg-rose-200 text-rose-950 text-[11px] font-bold">⚠ Over-allocated by {fmt(Math.abs(rem))} — reduce a match amount.</div>; }
-                  return <div className="mt-1 text-[10px] text-emerald-700 font-bold">✓ Fully allocated ({fmt(dep)}).</div>;
+                  var ci = creditInfo(sel); var al = ci.alloc;
+                  var parts = [];
+                  if (ci.parkedAll > 0.005) { parts.push(fmt(ci.parkedAll) + ' parked as unapplied' + (ci.parkedNoName > 0.005 ? (ci.parkedNoName === ci.parkedAll ? ' (no customer)' : (' (' + fmt(ci.parkedNoName) + ' with no customer)')) : '')); }
+                  if (ci.credits > 0.005) { parts.push(fmt(ci.credits) + ' customer credit'); }
+                  var extra = parts.length ? <div className="text-[10px] mt-0.5">Also on this deposit: {parts.join(' · ')}.</div> : null;
+                  if (al.remaining > 0.005) { return <div className="mt-1 px-2 py-1 rounded bg-amber-200 text-amber-950 text-[11px] font-bold">⚠ {fmt(al.remaining)} of this {fmt(al.total)} deposit is still unallocated — give it to the customer as a credit (green box below), apply it to another invoice (split below), park it, or mark the remainder Needs review before approving.{extra}</div>; }
+                  if (al.overAllocated) { return <div className="mt-1 px-2 py-1 rounded bg-rose-200 text-rose-950 text-[11px] font-bold">⚠ Over-allocated by {fmt(Math.abs(al.remaining))} — reduce a match amount.{extra}</div>; }
+                  return <div className="mt-1 text-[10px] text-emerald-700 font-bold">✓ Fully allocated ({fmt(al.total)}).{extra}</div>;
                 })()}
                 {/* v55.83-KE — show the REAL current attachment + Wave sync state (Codex). */}
                 {(function () {
@@ -1196,6 +1243,27 @@ export default function BankReviewTab(props) {
                 {isLocked(sel) && <div className="text-[10px] mt-1">Reopen the transaction to unmatch.</div>}
               </div>
             )}
+
+            {/* 3 Dec 2026 — give the deposit's extra (unallocated or parked without a customer) to the customer as a credit,
+                straight from the payment: the invoice match stays as it is, nothing is unmatched or uncategorized. */}
+            {mayMatch && !isLocked(sel) && !isReviewDuplicate(sel) && sel.direction !== 'out' && (function () {
+              var ci = creditInfo(sel);
+              if (!ci.alloc.hasPiecewise || !(ci.available > 0.005)) { return null; } // a deposit categorized as one whole has nothing left over
+              var amtVal = (creditDraft.id === sel.id && creditDraft.amt != null) ? creditDraft.amt : String(ci.available);
+              return (
+                <div className="border border-emerald-500 rounded p-2 mb-2 bg-slate-900">
+                  <div className="text-[11px] font-bold text-emerald-300 mb-1">Give the extra to the customer as a credit</div>
+                  <div className="text-[10px] text-slate-300 mb-1">{fmt(ci.available)} of this deposit is not on an invoice{ci.parkedNoName > 0.005 ? (' (' + fmt(ci.parkedNoName) + ' of it is parked without a customer)') : ''}. Move it to the customer&apos;s credit — the invoice match stays exactly as it is.</div>
+                  <Typeahead items={acctCustomers} value={ci.cust} allowClear={true} placeholder="Customer who gets the credit…"
+                    getLabel={function (c) { return (c.company_name || c.contact_name || c.id) + (c.email ? ' · ' + c.email : ''); }}
+                    onPick={function (id) { setCreditDraft({ id: sel.id, cust: id || '', amt: creditDraft.id === sel.id ? creditDraft.amt : null }); }} />
+                  <div className="flex gap-1">
+                    <input value={amtVal} onChange={function (e) { var v = e.target.value; setCreditDraft({ id: sel.id, cust: ci.cust, amt: v }); }} placeholder="Amount" className="flex-1 bg-slate-800 border border-slate-600 rounded px-2 py-1 text-slate-100 text-xs" title="How much of this deposit becomes the customer's credit" />
+                    <button onClick={giveCredit} disabled={busy || !ci.cust} className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs font-bold disabled:opacity-50">Move to customer credit</button>
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* v55.83-ID — ORPHAN recorded payment: a payment row with no active match. Surfaced so
                 it can be reversed instead of being stuck (inline-styled for guaranteed contrast). */}
@@ -1224,7 +1292,7 @@ export default function BankReviewTab(props) {
                   <button onClick={applyToInvoice} disabled={busy} className="px-2 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-bold disabled:opacity-50">Apply</button>
                 </div>
                 <button onClick={createUnapplied} disabled={busy} className="w-full px-2 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded text-[11px] font-bold border border-slate-700">Park as unapplied deposit</button>
-                <div className="text-[10px] text-slate-500 mt-1">Partial applies what you enter; an overpayment automatically becomes a customer credit.</div>
+                <div className="text-[10px] text-slate-500 mt-1">Partial applies what you enter; an overpayment automatically becomes a customer credit. Money already parked or left over can be given to the customer as a credit from the green box above — no need to unmatch.</div>
               </div>
             )}
 
