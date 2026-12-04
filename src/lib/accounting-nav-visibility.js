@@ -8,7 +8,7 @@ import { acctAccess, screenHub } from './accounting-access';
 import { canOpenTypedPnl } from './margin-visibility';
 
 // every Accounting screen key, in the order AccountingTab lists them
-export var ACCOUNTING_KEYS = ['dashboard', 'books_home', 'waiting', 'nextrade', 'rtm', 'bills', 'wires', 'rtm_wires', 'forecast', 'journals', 'monthend', 'period_stats', 'categories', 'all_txns',
+export var ACCOUNTING_KEYS = ['dashboard', 'books_home', 'waiting', 'nextrade', 'rtm', 'bills', 'wires', 'rtm_wires', 'forecast', 'journals', 'monthend', 'period_stats', 'categories', 'wave_cleanup', 'all_txns',
   'clickbooks_reports', 'clickbooks_admin', 'audit', 'company', 'arhistory', 'ledger', 'customers', 'invoices', 'orders', 'arrival_reminders', 'recon', 'customers_overview', 'balances', 'cash',
   'sales_report', 'profitability', 'profitability_cash_flow', 'pnl', 'all_invoices', 'proformas', 'purchaseorders', 'review', 'wavehub', 'wavehistory'];
 
