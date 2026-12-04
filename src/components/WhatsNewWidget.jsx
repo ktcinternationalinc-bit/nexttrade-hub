@@ -33,6 +33,12 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ADE', date: '2026-12-04', label: 'Safety: NextTrade-only groups never shown half-read',
+    items: [
+      'If the NextTrade-only product groups cannot be read (for example a database problem), Profitability now stops with a clear message instead of showing a report with those costs missing. Nothing changes in normal use.',
+    ],
+  },
+  {
     version: 'v55.83-ADD', date: '2026-12-04', label: 'NextTrade: type a cost on freight, brokerage, rewinding and unmapped lines',
     items: [
       'NextTrade order lines for freight, customs brokerage, rolls rewinding and products with no mapping now have a cost box. A mapped product always uses its mapping; otherwise the cost typed on that line is used, or else the last cost typed for the same thing and unit on an earlier invoice.',
