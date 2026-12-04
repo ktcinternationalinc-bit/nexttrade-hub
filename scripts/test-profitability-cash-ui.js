@@ -875,21 +875,30 @@ function rtmReport(options) {
     });
     const beforeCorrection = requests.length;
     await breakdown.getByRole('button', { name: 'Edit product and cost', exact: true }).click();
+    // Max 4 Dec: the editor is readable — cost first, current cost shown, live preview, plain-number check.
+    await breakdown.getByRole('heading', { name: 'Edit product and cost', exact: true }).waitFor();
+    await breakdown.getByText(/^Cost per unit now: /).waitFor();
+    await breakdown.getByLabel('Entered cost (USD/lb)', { exact: true }).fill('0,42');
+    await breakdown.getByRole('button', { name: 'Save correction', exact: true }).click();
+    await breakdown.getByText(/^Enter the cost as a plain number/).waitFor();
+    assert.equal(correctionRequests.length, 0, 'A cost that is not a plain number is never sent');
     await breakdown.getByLabel('Entered cost (USD/lb)', { exact: true }).fill('0.42');
+    await breakdown.getByText(/^New product cost: .* × \$0\.42\/lb = /).waitFor();
+    const editorColours = await breakdown.getByLabel('Entered cost (USD/lb)', { exact: true }).evaluate(input => {
+      const style = getComputedStyle(input); return { color: style.color, background: style.backgroundColor };
+    });
+    assert.deepEqual(editorColours, { color: 'rgb(32, 40, 43)', background: 'rgb(255, 255, 255)' }, 'Cost input is dark text on white');
+    // A saved cost reloads the report once, straight away (as category saves do), so the new cost per unit shows.
+    const recalculatedCost = page.waitForResponse(response => response.url().endsWith('/api/accounting/profitability-cash-flow'));
+    manualRefreshes++;
     await breakdown.getByRole('button', { name: 'Save correction', exact: true }).click();
     await breakdown.getByText('Correction saved.', { exact: true }).waitFor();
-    await page.getByText(/Source records changed. Displayed amounts/).waitFor();
+    await recalculatedCost; await loaded();
+    await page.getByText(/Source records changed. Displayed amounts/).waitFor({ state: 'detached' });
     assert.equal(correctionRequests.length, 1);
     assert.equal(correctionRequests[0].rate, '0.42');
-    assert.equal(requests.length, beforeCorrection, 'Product correction marks stale without refreshing the report');
-    await breakdown.getByRole('button', { name: 'Edit product and cost', exact: true }).click();
-    await breakdown.getByRole('button', { name: 'Save correction', exact: true }).click();
-    await breakdown.getByText('Refresh the report before editing another product cost.', { exact: true }).waitFor();
-    assert.equal(correctionRequests.length, 1, 'Stale product corrections cannot be resubmitted');
-    await breakdown.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await refreshReport();
-    assert.equal(requests.length, beforeCorrection + 1, 'Only explicit refresh reloads after product correction');
-    console.log('PASS merged product correction: one save, stale notice, repeat-save guard and manual-only refresh');
+    assert.equal(requests.length, beforeCorrection + 1, 'Product correction refreshes the report exactly once');
+    console.log('PASS merged product correction: readable editor, number check, one save and one automatic refresh');
     await page.getByLabel('All monthly columns', { exact: true }).check();
     await page.getByRole('button', { name: '2026-11 Transport profit breakdown', exact: true }).click();
     await breakdown.getByText('Source subtotal: $20.00 / Reconciles to the supplied total or known subtotal', { exact: true }).waitFor();

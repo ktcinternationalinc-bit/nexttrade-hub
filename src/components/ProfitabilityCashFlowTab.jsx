@@ -518,6 +518,8 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     const body = await response.json().catch(() => null);
     if (!response.ok || !body?.ok) throw new Error(body?.error || 'Unable to save the product correction.');
     notifyKtcExpensesChanged(row.date);
+    // Max 4 Dec: a saved cost must show at once. Reload the report once, as the category editor does.
+    setRefresh(value => value + 1);
   }
   const missingNextradeCostOrders = useMemo(() => [...new Map(list(report?.profitability?.rows)
     .filter(row => row.included && row.sourceType === 'nexttrade_product_cost' && row.cents == null)

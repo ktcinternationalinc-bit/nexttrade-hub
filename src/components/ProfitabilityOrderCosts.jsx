@@ -7,6 +7,8 @@ import { sourceLabel } from '../lib/profitability-cash-drilldown';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
 const numeric = value => typeof value === 'number' && Number.isFinite(value);
+// Same rule the server applies to a typed cost (profitability route, correct_line_cost).
+const RATE_PATTERN = /^(?:\d{1,4}(?:\.\d{1,9})?|\.\d{1,9})$/;
 const quantity = value => numeric(value) ? new Intl.NumberFormat('en-US', { maximumFractionDigits: 5 }).format(value) : 'Not supplied';
 function Expand({ title, children }) {
   const [open, setOpen] = useState(false);
@@ -31,10 +33,15 @@ function CostEditor({ row, onSave, disabled }) {
   async function save(event) {
     event.preventDefault();
     if (saving || disabled) return;
+    const typed = rate.trim();
+    if (correction.rate_editable && typed && !RATE_PATTERN.test(typed)) {
+      setError('Enter the cost as a plain number, for example 0.60. Leave it empty to use the source cost.');
+      return;
+    }
     setSaving(true);
     setError('');
     try {
-      await onSave(row, description, correction.rate_editable ? rate.trim() || null : correction.rate == null ? null : String(correction.rate));
+      await onSave(row, description, correction.rate_editable ? typed || null : correction.rate == null ? null : String(correction.rate));
       setEditing(false);
       setSaved(true);
     } catch (failure) {
@@ -43,16 +50,35 @@ function CostEditor({ row, onSave, disabled }) {
       setSaving(false);
     }
   }
+  const unit = row.unit_cost_unit;
+  const rateMoney = value => new Intl.NumberFormat('en-US', { style: 'currency', currency: row.currency || 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 }).format(value);
+  // Quantity the cost rate is multiplied by: pounds for /lb, otherwise the amount divided by the current rate.
+  const costQuantity = unit === 'lb' && numeric(row.shipping_weight_lb) ? row.shipping_weight_lb
+    : numeric(row.cents) && numeric(row.unit_cost) && row.unit_cost > 0 ? row.cents / 100 / row.unit_cost : null;
+  const typedRate = RATE_PATTERN.test(rate.trim()) ? Number(rate.trim()) : null;
+  const current = numeric(row.unit_cost) ? `${rateMoney(row.unit_cost)}/${unit}` : 'not set';
   if (!editing) return <div className={styles.costActions}>
     <button type="button" className={styles.sourceButton} disabled={disabled} onClick={edit}>Edit product and cost</button>
-    {saved && <span role="status">Correction saved.</span>}
+    {saved && <span role="status" className={styles.costSaved}>Correction saved.</span>}
+    {saved && disabled && <span className={styles.costHint}>Reloading the report with the new cost…</span>}
   </div>;
-  return <form className={styles.costEditor} onSubmit={save}>
+  const hintId = `cost-hint-${row.id}`;
+  return <form className={styles.costEditor} onSubmit={save} aria-label="Edit product and cost">
+    <h4>Edit product and cost</h4>
     <fieldset disabled={saving || disabled}>
-      <label>Product description<input value={description} onChange={event => setDescription(event.target.value)} required maxLength={300} /></label>
-      {correction.rate_editable ? <label>Entered cost ({row.currency}/{row.unit_cost_unit})
-        <input type="text" inputMode="decimal" value={rate} onChange={event => setRate(event.target.value)} placeholder="Use source cost" />
-      </label> : <p>Cost comes from linked purchases. Open the supporting bill to review it.</p>}
+      {correction.rate_editable ? <div>
+        <label>Entered cost ({row.currency}/{unit})
+          <input className={styles.rateInput} type="text" inputMode="decimal" value={rate} onChange={event => setRate(event.target.value)} placeholder="Use source cost" aria-describedby={hintId} autoFocus />
+        </label>
+        <p className={styles.costHint} id={hintId}>Cost per unit now: <strong>{current}</strong>. Type the cost per {unit} for this invoice line, or leave it empty to go back to the source cost.</p>
+      </div> : <p className={styles.costHint}>Cost comes from linked purchases. Open the supporting bill to review it.</p>}
+      {correction.rate_editable && typedRate != null && numeric(costQuantity) && <p className={styles.costPreview} aria-live="polite">
+        New product cost: {quantity(costQuantity)} {unit} × {rateMoney(typedRate)}/{unit} = <strong>{rateMoney(Math.round(costQuantity * typedRate * 100) / 100)}</strong>
+        {numeric(row.cents) && <> (now {rateMoney(row.cents / 100)})</>}
+      </p>}
+      <label>Product description <span className={styles.costHint}>(change only if the name is wrong)</span>
+        <input className={styles.descriptionInput} value={description} onChange={event => setDescription(event.target.value)} required maxLength={300} />
+      </label>
       <div className={styles.costActions}>
         <button className={styles.sourceButton} type="submit">{saving ? 'Saving…' : 'Save correction'}</button>
         <button className={styles.sourceButton} type="button" onClick={() => setEditing(false)}>Cancel</button>

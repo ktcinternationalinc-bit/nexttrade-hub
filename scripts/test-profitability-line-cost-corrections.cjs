@@ -49,4 +49,17 @@ assert.equal(releaseCost.goods_cost_rate, 0.11);
 const yardCost = cell({ unit: 'yd', qty: 10, keep: true, correction: { ...correction, unit: 'yd', rate: 2.5 } });
 assert.equal(yardCost.base_cost, 25);
 assert.equal(yardCost.goods_cost_unit, 'yd');
-console.log('PASS missing and corrected costs, preserved invoice values, displayed rates, linked purchase precedence, and yards');
+// Max 4 Dec (AMERICA 1797): a cost typed for the sale (manual 1.50/lb) is replaced by a saved 0.60/lb correction.
+const typedForSale = cell({ rate: 1.5, unit: 'lb', qty: 20430.21 });
+assert.equal(typedForSale.base_cost, 30645.32);
+const correctedSale = cell({ rate: 1.5, unit: 'lb', qty: 20430.21, correction: { ...correction, rate: 0.6, needs_cost: false } });
+assert.equal(correctedSale.cost_correction_applied, true);
+assert.equal(correctedSale.goods_cost_rate, 0.6);
+assert.equal(correctedSale.base_cost, 12258.13);
+correctedSale.cost_evidence = { base_cost: costEvidence(correctedSale, 'base_cost') };
+const saleRow = buildProfitabilityCashFlow({ profitability: { can_see_margin: true, reviewed_costs_only: true, cells: [correctedSale] } },
+  { from: '2026-06-01', to: '2026-06-30' }).profitability.rows.find(row => row.category === 'base_cost');
+assert.equal(saleRow.unit_cost, 0.6);
+assert.equal(saleRow.cents, 1225813);
+assert.equal(saleRow.cost_correction.rate, 0.6);
+console.log('PASS missing and corrected costs, preserved invoice values, displayed rates, linked purchase precedence, yards, and a correction over a cost typed for the sale');
