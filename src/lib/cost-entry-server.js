@@ -11,8 +11,9 @@ import { feedActivity } from './work-feed-activity';
 
 const error = (message, status) => Response.json({ ok: false, error: message }, { status });
 
-export async function costEntry(db, req, userId, body) {
-  const grant = await assertPermission(db, userId, COST_ENTRY_PERMISSION, req);
+// opts.subjectIsNotCaller: the route verified the caller and allowed them this team member's feed (userId = that member) — perm-identity
+export async function costEntry(db, req, userId, body, opts) {
+  const grant = await assertPermission(db, userId, COST_ENTRY_PERMISSION, req, opts && opts.subjectIsNotCaller === true ? { subjectIsNotCaller: true } : undefined);
   if (!grant.ok) return error(grant.status === 503 ? grant.error : 'Cost Entry access is required.', grant.status || 403);
   const scope = await payrollBillScope(db, userId);
   if (scope.error) return error('Cost sources could not be verified.', scope.status || 503);

@@ -78,7 +78,7 @@ export async function POST(req) {
     if (action === 'cost_work_feed' && body.feed_for) {
       const team = await teamFeedSourceScope(db, userId, body.feed_for, 'costs');
       if (team.error) return bad(team.error, team.status);
-      return await costEntry(db, req, team.scopeId, body);
+      return await costEntry(db, req, team.scopeId, body, { subjectIsNotCaller: true }); // perm-identity: caller verified on line 75, team access checked above
     }
     if (action === 'cost_work_feed' || action === 'cost_work_save') { return await costEntry(db, req, userId, body); }
     // v55.83-ZD — payroll bills: SUPER ADMIN ONLY. Who is calling + the payroll list, read once (fails closed); for anyone else a request

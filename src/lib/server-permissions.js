@@ -1,4 +1,4 @@
-import { authorizeBankVisibility, BankVisibilityError } from './bank-visibility.js';
+import { authorizeBankVisibility, BankVisibilityError, identityFromBearerToken, rememberedRequestIdentity } from './bank-visibility.js';
 import { PERMISSION_ALIASES, effectiveSwitch } from './permission-aliases.js';
 import { COST_ENTRY_PERMISSION } from './work-feed-tasks.js';
 
@@ -142,9 +142,82 @@ export function userHasPermission(ctx, perm) {
 // Staff-only actions (payment/customer/invoice push, settings) are NEVER cron-bypassable.
 var CRON_ALLOWED_PERMS = { 'wave.import.run': 1, 'wave.categories.pull': 1 };
 
+// perm-identity (GM job, 4 Dec — security / data integrity). assertPermission used to trust the userId the route passed in, and
+// 13 routes pass the id the browser put in the request body, so anyone who knew a super admin's id could act as them. Now:
+//   • a request that carries a sign-in token (hubFetch / bankSessionHeaders send it) → the caller is the VERIFIED person behind the
+//     token; a different userId is refused (403), a missing one is filled in from the token, a token that fails the check is refused;
+//   • a request with NO sign-in token → exactly today's behaviour for now, but every such call is logged with a count per route
+//     ("[perm-identity] unverified ...") so the remaining screens can be moved onto hubFetch and this path closed next;
+//   • the CRON_SECRET bearer → unchanged (allowed job permissions pass; anything else keeps today's path, nothing is verified).
+// A token is recognised by its shape (three dot-separated parts, as every Supabase sign-in token has); any other bearer counts as
+// "no token" (logged), so no server-to-server caller can break. The check is done once per request: a token already verified by
+// authorizeBankIdentity / verifiedCaller for the same request is reused, never sent to Supabase a second time.
+var SIGN_IN_TOKEN_SHAPE = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+var identityVerifierForTests = null;
+// tests only: fn(token, request) → { profileId } or throws { status }
+export function setPermissionIdentityVerifierForTests(fn) { identityVerifierForTests = typeof fn === 'function' ? fn : null; }
+var VERIFIED_BY_REQUEST = typeof WeakMap === 'function' ? new WeakMap() : null;
+var UNVERIFIED_LOGGED = typeof WeakMap === 'function' ? new WeakMap() : null;
+var UNVERIFIED_COUNTS = {};
+// → { '<route> <kind>': count } for this server instance (kind: no-bearer | non-token-bearer)
+export function unverifiedPermissionCounts() { return Object.assign({}, UNVERIFIED_COUNTS); }
+export function resetUnverifiedPermissionCountsForTests() { UNVERIFIED_COUNTS = {}; }
+
+function permRouteOf(request) {
+  try { return (request && request.url) ? (new URL(request.url).pathname || 'unknown') : 'no-request'; } catch (eU) { return 'unknown'; }
+}
+function noteUnverifiedCall(request, perm, kind) {
+  try {
+    if (UNVERIFIED_LOGGED && request && typeof request === 'object') {
+      if (UNVERIFIED_LOGGED.has(request)) { return; } // one line per request, however many permissions it checks
+      UNVERIFIED_LOGGED.set(request, true);
+    }
+  } catch (eL) { /* not a request object — still count it */ }
+  var route = permRouteOf(request);
+  var key = route + ' ' + kind;
+  UNVERIFIED_COUNTS[key] = (UNVERIFIED_COUNTS[key] || 0) + 1;
+  try { console.warn('[perm-identity] unverified ' + kind + ' route=' + route + ' perm=' + perm + ' count=' + UNVERIFIED_COUNTS[key]); } catch (eW) { /* no console */ }
+}
+function signInCheckMessage(status) {
+  if (status === 401) { return 'Sign in again — your sign-in could not be verified.'; }
+  if (status === 403) { return 'Your sign-in does not resolve to one active Hub user.'; }
+  return 'Your sign-in could not be checked right now — nothing was shown or changed. Try again.';
+}
+async function checkSignInToken(token, request) {
+  try {
+    var who = null;
+    if (identityVerifierForTests) { who = await identityVerifierForTests(token, request); }
+    else {
+      // loaded only when a sign-in token has to be checked (keeps this module free of the Supabase client at load time)
+      var supa = await import('@supabase/supabase-js');
+      who = await identityFromBearerToken(token, supa.createClient, process.env);
+    }
+    if (!who || !who.profileId) { return { error: signInCheckMessage(401), status: 401 }; }
+    return { profileId: String(who.profileId) };
+  } catch (eV) {
+    var st = (eV && eV.status) || 401;
+    return { error: signInCheckMessage(st), status: st };
+  }
+}
+// → { profileId } (verified) | { error, status } (a sign-in token that failed) | null (no sign-in token on this request)
+async function verifiedPersonFor(request, authHeader) {
+  var known = typeof rememberedRequestIdentity === 'function' ? rememberedRequestIdentity(request) : null;
+  if (known && known.profileId) { return { profileId: String(known.profileId) }; }
+  var m = /^Bearer ([^\s]{1,8192})$/.exec(authHeader || '');
+  if (!m || !SIGN_IN_TOKEN_SHAPE.test(m[1])) { return null; }
+  var cached = null;
+  try { cached = VERIFIED_BY_REQUEST && request && typeof request === 'object' ? VERIFIED_BY_REQUEST.get(request) : null; } catch (eC) { cached = null; }
+  if (cached) { return cached; }
+  var pending = checkSignInToken(m[1], request);
+  try { if (VERIFIED_BY_REQUEST && request && typeof request === 'object') { VERIFIED_BY_REQUEST.set(request, pending); } } catch (eS) { /* not cached */ }
+  return pending;
+}
+
 // One-call route guard. CRON bearer bypasses ONLY for scheduled-job permissions; otherwise
 // resolves the user and checks the specific permission.
-export async function assertPermission(db, userId, perm, request) {
+// opts.subjectIsNotCaller === true: the route has ALREADY verified the caller and authorised them to look at another person's work
+// (the team work feed: profitability cost_work_feed with feed_for) — userId is that person, so it is not compared with the token.
+export async function assertPermission(db, userId, perm, request, opts) {
   if (perm === 'bank_balances.view') {
     try {
       // The supplied db is an existing server client. getUser receives the
@@ -167,7 +240,22 @@ export async function assertPermission(db, userId, perm, request) {
   var cronSecret = process.env.CRON_SECRET;
   var authHeader = '';
   try { authHeader = (request && request.headers && request.headers.get && request.headers.get('authorization')) || ''; } catch (eH) { authHeader = ''; }
-  if (cronSecret && authHeader === ('Bearer ' + cronSecret) && CRON_ALLOWED_PERMS[perm]) { return { ok: true, via: 'cron' }; }
+  var isCronBearer = !!(cronSecret && authHeader === ('Bearer ' + cronSecret));
+  if (isCronBearer && CRON_ALLOWED_PERMS[perm]) { return { ok: true, via: 'cron' }; }
+
+  // perm-identity — who is calling (see the note above); the CRON bearer keeps today's path untouched
+  if (!isCronBearer) {
+    var person = await verifiedPersonFor(request, authHeader);
+    if (person && person.error) { return { ok: false, status: person.status, error: person.error }; }
+    if (person && person.profileId) {
+      if (!userId) { userId = person.profileId; }
+      else if (String(userId).toLowerCase() !== person.profileId.toLowerCase() && !(opts && opts.subjectIsNotCaller === true)) {
+        return { ok: false, status: 403, error: 'The user in the request is not the signed-in user.' };
+      }
+    } else {
+      noteUnverifiedCall(request, perm, authHeader ? 'non-token-bearer' : 'no-bearer');
+    }
+  }
 
   if (!userId) { return { ok: false, status: 403, error: 'Unauthorized — this action requires the "' + perm + '" permission (no user provided).' }; }
   var ctx = await loadUserPermissions(db, userId);

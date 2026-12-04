@@ -12,6 +12,7 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-perm-identity.js', label: 'new', why: 'GM 4 Dec (security): the permission check takes the caller from the verified sign-in token when one is sent — a different user id in the request is refused (staff can no longer run import-customers as the super admin), a failed token is refused, the token is checked once per request; no token → today\'s behaviour, logged with a count per route; CRON unchanged; the team work-feed opt-out is used in one place only (real assertPermission + real import-customers route on the in-memory db)' },
   { f: 'test-v55-83-nt-bill-sections.js', label: 'new', why: 'NexTrade bills in their own Bills section (Category -> Vendor), group Pay to a NextTrade wire, validated bills only' },
   { f: 'test-v55-83-nt-wire-preset-component.js', label: 'new', why: 'Real WirePackagesPanel: group Pay preset opens with no ReferenceError; an older or other-payee bills answer never fills a newer preset' },
   { f: 'test-bill-shipment-duplicates.js', label: 'new', why: 'Bills duplicate review compares containers, releases, date of service and verified warehouse orders. Imports use the same comparison.' },

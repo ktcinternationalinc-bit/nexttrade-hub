@@ -29,11 +29,32 @@ export function requireBankSameOrigin(request, writes) {
     reject('Send bank changes as JSON.', 415);
 }
 
+// perm-identity (GM job, 4 Dec) — the identity found for a request is remembered for THAT request only, so the permission
+// check (server-permissions.js assertPermission) can use the verified person without checking the token a second time.
+var IDENTITY_BY_REQUEST = typeof WeakMap === 'function' ? new WeakMap() : null;
+function rememberIdentity(request, identity) {
+  try { if (IDENTITY_BY_REQUEST && request && typeof request === 'object') IDENTITY_BY_REQUEST.set(request, { authUserId: identity.authUserId, profileId: identity.profileId }); } catch (_) { /* not a request object */ }
+}
+// → { authUserId, profileId } when this exact request was already verified, else null
+export function rememberedRequestIdentity(request) {
+  try { return (IDENTITY_BY_REQUEST && request && typeof request === 'object' && IDENTITY_BY_REQUEST.get(request)) || null; } catch (_) { return null; }
+}
+
 // This identity-only helper intentionally does not require a balance grant or
 // configured super-admin list. Operational bank work can continue without it.
 export async function authorizeBankIdentity(request, createClient, env) {
   requireBankSameOrigin(request, !['GET', 'HEAD'].includes(request.method));
   var match = /^Bearer ([^\s]{1,8192})$/.exec(request.headers.get('authorization') || '');
+  if (!match) reject('Sign in to use bank data.', 401);
+  var identity = await identityFromBearerToken(match[1], createClient, env);
+  rememberIdentity(request, identity);
+  return identity;
+}
+
+// perm-identity — the token check on its own (no same-origin rule): Supabase verifies the sign-in token, then the service-role RPC maps
+// it to exactly one active Hub profile. Same checks and messages as before; throws BankVisibilityError.
+export async function identityFromBearerToken(token, createClient, env) {
+  var match = /^([^\s]{1,8192})$/.exec(typeof token === 'string' ? token : '');
   if (!match) reject('Sign in to use bank data.', 401);
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY || !env.SUPABASE_SERVICE_ROLE_KEY)
     reject('The hub server database connection needs configuration.', 503);
