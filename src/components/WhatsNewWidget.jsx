@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACQ',
+    date: '2026-12-04',
+    label: 'Bank: lines on old bank links are shown again; safer link clean-up',
+    items: [
+      'Bank lines that sit on a removed (old) bank link are now shown on the Bank tab, tagged OLD LINK, with a filter and a count on the account card. The reports already counted them; now the Bank tab agrees. Nothing was moved.',
+      'The duplicate-link clean-up now keeps the link that is actually updating, can finish a half-done move, never removes a link whose lines would be left with nowhere to go, and never moves a line whose twin is already on the kept link.',
+      'A bank sync can no longer write lines back onto a link that was removed while it was running.',
+    ],
+  },
+  {
     version: 'v55.83-ACP',
     date: '2026-12-04',
     label: 'Customer credits: put an overpayment on another invoice',
