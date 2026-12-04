@@ -33,11 +33,12 @@ export function nextradeCostAvailability(products, invoices, costs, { from, to, 
       currency: new Set(lines.map(line => line.currency)).size === 1 ? lines[0].currency : null, cost_cents: null, known_cost_cents: 0 };
     const reasons = new Set(), rates = new Map();
     if (!lines.length) { summary.state = 'not_included'; summary.cost_cents = 0; return { ...product, cost_status: summary }; }
-    const noMapping = !product.mapping?.group_id || product.mapping_active === false;
+    // NT own groups (Claude): a NextTrade-only group (nt_group_id) is a mapping too.
+    const noMapping = !(product.mapping?.group_id || product.mapping?.nt_group_id) || product.mapping_active === false;
     if (noMapping || unavailable) {
       summary.state = noMapping ? 'missing' : 'unavailable'; summary.missing_count = lines.length;
       summary.reasons = [noMapping ? !product.unit ? 'Original product unit is missing or unsupported'
-        : product.mapping?.group_id && product.mapping_active === false ? 'Mapped product group is unavailable'
+        : (product.mapping?.group_id || product.mapping?.nt_group_id) && product.mapping_active === false ? 'Mapped product group is unavailable'
           : 'An active explicit NextTrade product code and unit mapping is required'
         : 'Cost availability could not be verified. Refresh to retry.'];
       if (unavailable && !noMapping) summary.known_cost_cents = null;
@@ -60,7 +61,8 @@ export function nextradeCostAvailability(products, invoices, costs, { from, to, 
         && allocations.reduce((sum, a) => sum + a.allocated_cents, 0) === cost.cost_cents;
       if (evidence?.estimate === true) {
         summary.estimated_count++;
-        reasons.add(evidence.method === 'typed_effective_cost' ? 'Configured effective product cost is an estimate'
+        reasons.add(evidence.method === 'nextrade_group_estimate' ? 'ESTIMATE typed for the NextTrade-only group ' + (evidence.nt_group_name || '') + ' — not a supplier bill'
+          : evidence.method === 'typed_effective_cost' ? 'Configured effective product cost is an estimate'
           : 'Configured or average product cost is an estimate, not an actual bill allocation');
       } else if (confirmed) summary.confirmed_count++;
       else {

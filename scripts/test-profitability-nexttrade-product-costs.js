@@ -564,6 +564,18 @@ async function mappingPanelTests() {
       if (name === 'react') return react;
       if (name.endsWith('.module.css')) return {};
       if (name === 'lucide-react') return require(name);
+      // NT own groups (Claude, Max 4 Dec): two local, network-free modules; the own-groups screen is loaded under the same React and allow-list.
+      if (name === '../lib/nextrade-own-groups') return require('../src/lib/nextrade-own-groups');
+      if (name === './NextradeOwnGroupsPanel') {
+        const child = { exports: {} }, childSource = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/components/NextradeOwnGroupsPanel.jsx'), 'utf8');
+        new Function('require', 'module', 'exports', require('sucrase').transform(childSource, { transforms: ['jsx', 'imports'] }).code)(inner => {
+          if (inner === 'react') return react;
+          if (inner.endsWith('.module.css')) return {};
+          if (inner === 'lucide-react') return require(inner);
+          throw new Error('Unexpected own-groups panel dependency: ' + inner);
+        }, child, child.exports);
+        return child.exports;
+      }
       throw new Error('Unexpected mapping panel dependency: ' + name);
     }, module, module.exports);
     return module.exports;

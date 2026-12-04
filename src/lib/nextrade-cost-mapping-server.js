@@ -5,11 +5,17 @@ import { nextradeCostAvailability } from './nextrade-cost-availability';
 import { loadCashProfitability, attachNexttradeProductCosts } from './profitability-cash-source';
 import { payrollBillScope, payrollFilteredDb } from './payroll-bills';
 import { loadActiveNextradeMatches } from './nextrade-exact-cost-server';
+import { loadNextradeOwnGroups, listBillNameCandidates, saveNtGroup, setNtGroupBillName, addNtGroupEstimate } from './nextrade-own-groups-server';
+import { ntGroupIndex, unmappedProducts, suggestNtMapping } from './nextrade-own-groups';
 
 export const NEXTRADE_MAPPING_COMPANY = 'NEXTRADE_BOOKS';
 export const NEXTRADE_MAPPING_UNITS = ['lb', 'kg', 't', 'yd', 'lm'];
 export const NEXTRADE_MAPPING_LIMITS = { request_bytes: 8192, page_size: 200, records: 10000, read_bytes: 20000000, products: 2000 };
 const COLUMNS = 'company_id,product_code,unit,group_id,revision,created_at,updated_at';
+// NT own groups (Claude, Max 4 Dec): nt_group_id exists once sql/nextrade-own-product-groups.sql is run; before that the old columns are read.
+const COLUMNS_NT = COLUMNS + ',nt_group_id';
+const missingColumn = e => ['42703', 'PGRST204'].includes(e?.code) || /nt_group_id/.test(String(e?.message || ''));
+export const NEXTRADE_MAPPING_ACTIONS = ['list', 'set', 'group_save', 'group_bill_name', 'group_estimate', 'group_bill_names'];
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const error = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -36,7 +42,7 @@ export async function readNextradeCostMappingRequest(request) {
   } finally { reader.releaseLock(); }
   let body;
   try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw error('Invalid JSON request.'); }
-  if (!object(body) || !['list', 'set'].includes(body.action)) throw error('Choose list or set.');
+  if (!object(body) || !NEXTRADE_MAPPING_ACTIONS.includes(body.action)) throw error('Choose list, set or a NextTrade-only group change.');
   if (body.company_id !== undefined && body.company_id !== NEXTRADE_MAPPING_COMPANY
     || body.company !== undefined && body.company !== NEXTRADE_MAPPING_COMPANY) throw error('Only NextTrade mappings are supported.');
   return body;
@@ -66,6 +72,7 @@ async function pages(query) {
 function validMapping(row) {
   return object(row) && row.company_id === NEXTRADE_MAPPING_COMPANY && validCode(row.product_code)
     && NEXTRADE_MAPPING_UNITS.includes(row.unit) && (row.group_id === null || UUID.test(row.group_id))
+    && (row.nt_group_id === undefined || row.nt_group_id === null || UUID.test(row.nt_group_id)) && !(row.group_id && row.nt_group_id)
     && Number.isSafeInteger(row.revision) && row.revision > 0;
 }
 
@@ -74,9 +81,15 @@ function validMapping(row) {
 export async function loadNextradeCostMappings(db, { productCodes }) {
   if (!Array.isArray(productCodes) || productCodes.length > NEXTRADE_MAPPING_LIMITS.products || !productCodes.every(validCode)) throw error('Invalid mapping product scope.');
   const codes = [...new Set(productCodes)], rows = [], seen = new Set();
+  let columns = COLUMNS_NT;
+  if (codes.length) {
+    const probe = await db.from('nextrade_cost_mappings').select(COLUMNS_NT).eq('company_id', NEXTRADE_MAPPING_COMPANY)
+      .in('product_code', codes.slice(0, 100)).order('product_code').order('unit').range(0, 0);
+    if (probe.error && missingColumn(probe.error)) columns = COLUMNS;
+  }
   for (let offset = 0; offset < codes.length; offset += 100) {
     const chunk = codes.slice(offset, offset + 100);
-    const found = await pages(() => db.from('nextrade_cost_mappings').select(COLUMNS).eq('company_id', NEXTRADE_MAPPING_COMPANY)
+    const found = await pages(() => db.from('nextrade_cost_mappings').select(columns).eq('company_id', NEXTRADE_MAPPING_COMPANY)
       .in('product_code', chunk).order('product_code').order('unit'));
     for (const row of found) {
       const key = JSON.stringify([row.product_code, row.unit]);
@@ -144,9 +157,12 @@ export async function listNextradeCostMappings(db, body, floor = null, { userId 
       ? `${group.display_name} - ${names[0] || group.id.slice(0, 8)}` : group.display_name;
   }
   const mappings = new Map(rows.map(r => [JSON.stringify([r.product_code, r.unit]), r]));
+  // NT own groups (Claude, Max 4 Dec) — NextTrade-only groups count as an active mapping target too.
+  const ntGroups = await safeOwnGroups(db), ntIdx = ntGroupIndex(ntGroups);
   const mappedProducts = products.map(p => {
     const mapping = mappings.get(JSON.stringify([p.product_code, p.unit])) || null;
-    return { ...p, mapping, mapping_active: !!mapping?.group_id && groups.some(g => g.id === mapping.group_id) };
+    return { ...p, mapping, mapping_active: !!mapping?.group_id && groups.some(g => g.id === mapping.group_id)
+      || !mapping?.group_id && !!mapping?.nt_group_id && ntIdx.active.has(mapping.nt_group_id) };
   });
   let costs = [], unavailable = false, exactMatches = null;
   // NT exact match (Claude) — lines matched exactly to supplier bill lines are costed too
@@ -176,15 +192,80 @@ export async function listNextradeCostMappings(db, body, floor = null, { userId 
       const codes = [...new Set(full.invoices.flatMap(i => i.line_items || []).map(l => typeof l.product_code === 'string' ? l.product_code.trim() : '').filter(validCode))];
       const allMappings = await loadNextradeCostMappings(db, { productCodes: codes });
       const loaded = await loadCashProfitability(costDb, { from: costFrom, to: costTo, floor, includeNexttradeSales: true });
-      const costed = attachNexttradeProductCosts(loaded, full.invoices, { floor, nexttradeMappings: allMappings, exactMatches: exactMatches || undefined });
+      const costed = attachNexttradeProductCosts(loaded, full.invoices, { floor, nexttradeMappings: allMappings, exactMatches: exactMatches || undefined, ntGroups });
       if (!Array.isArray(costed.nexttrade_product_costs)) throw new Error('Cost results unavailable');
       costs = costed.nexttrade_product_costs;
     } catch { unavailable = true; }
   }
-  return { from, to, groups, products: nextradeCostAvailability(mappedProducts, enriched.invoices.filter((invoice, index) => enriched.results[index].applied), costs, { from, to, floor, unavailable }),
+  let extra;
+  try { extra = await ntGroupsOverview(db, { floor, ntGroups, groups }); }
+  catch { extra = { nt_installed: ntGroups.installed, unmapped: null, nt_groups: [], nt_notes: ['The unmapped list and NextTrade-only groups could not be loaded just now. Refresh to retry.'] }; }
+  if (ntGroups.failed) extra.nt_notes = [...(extra.nt_notes || []), 'NextTrade-only groups could not be read; codes mapped to them show cost unknown until Refresh works.'];
+  return { from, to, groups, ...extra, products: nextradeCostAvailability(mappedProducts, enriched.invoices.filter((invoice, index) => enriched.results[index].applied), costs, { from, to, floor, unavailable }),
     evidence_scope: { selected_invoice_count: invoices.filter(i => i.included === true).length,
       enriched_invoice_count: enriched.results.filter(r => r.applied).length,
       unresolved_invoice_count: enriched.results.filter((r, index) => invoices[index].included === true && !r.applied).length } };
+}
+
+// Never lets a read problem with the new tables break the mapping list or the report: it shows as cost unknown, with a note.
+export async function safeOwnGroups(db) {
+  try { return await loadNextradeOwnGroups(db); }
+  catch { return { installed: false, failed: true, groups: [], billNames: [], estimates: [] }; }
+}
+
+// NT own groups (Claude, Max 4 Dec): every unmapped product code since the cut-off (or the person's window), the
+// NextTrade-only groups, and a suggestion per code (never saved by itself). Supplier bill names are a separate on-demand
+// read (group_bill_names), so the list makes no extra payroll or bill reads.
+async function ntGroupsOverview(db, { floor, ntGroups, groups }) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const fullFrom = floor && floor > '2026-06-01' ? floor : '2026-06-01';
+  const notes = [];
+  const all = await pages(() => db.from('nextrade_sales_invoices')
+    .select('id,company_id,source_business_id,source_key,source_hash,invoice_number,invoice_date,customer,currency,subtotal,tax,total,status,included,revision,line_items')
+    .eq('company_id', NEXTRADE_MAPPING_COMPANY).eq('source_business_id', NEXTRADE_WAVE_SOURCE)
+    .gte('invoice_date', fullFrom).lte('invoice_date', today).order('id'));
+  const enrichedAll = await loadNextradeInvoicesForCosts(db, all, { floor });
+  const usable = enrichedAll.invoices.filter((invoice, index) => enrichedAll.results[index].applied && !restricted(invoice));
+  const codes = [...new Set(usable.flatMap(i => i.line_items || []).map(l => typeof l.product_code === 'string' ? l.product_code.trim() : '').filter(validCode))];
+  const allMappings = await loadNextradeCostMappings(db, { productCodes: codes });
+  const ntIdx = ntGroupIndex(ntGroups);
+  const activeMappings = allMappings.filter(m => m.group_id && groups.some(g => g.id === m.group_id) || !m.group_id && m.nt_group_id && ntIdx.active.has(m.nt_group_id));
+  const unmapped = unmappedProducts(usable, activeMappings, { from: fullFrom, to: today }).map(product => ({ ...product,
+    // a cleared mapping row keeps its revision, so the next save can follow it
+    mapping: allMappings.find(m => m.product_code === product.product_code && m.unit === product.unit) || null,
+    suggestion: suggestNtMapping(product, { mappings: activeMappings, ktcGroups: groups, ntGroups: ntGroups.groups, billNames: [] }) }));
+  const estimatesVisible = e => !floor || e.effective_from >= floor;
+  return { nt_installed: ntGroups.installed, unmapped, unmapped_from: fullFrom, unmapped_to: today, nt_notes: notes,
+    nt_groups: ntGroups.groups.map(g => ({ ...g,
+      bill_names: ntGroups.billNames.filter(n => n.group_id === g.id && n.active !== false).map(n => ({ raw_name: n.raw_name, created_at: n.created_at })),
+      estimates: ntGroups.estimates.filter(e => e.group_id === g.id && estimatesVisible(e))
+        .sort((a, b) => String(b.effective_from).localeCompare(String(a.effective_from)) || String(b.created_at).localeCompare(String(a.created_at))),
+      estimates_hidden: ntGroups.estimates.some(e => e.group_id === g.id && !estimatesVisible(e)) })) };
+}
+
+// Supplier goods-line names a NextTrade-only group may use (payroll-scoped, inside the person's dates), marked with
+// the KTC group or NextTrade-only group that already uses each name.
+export async function ntBillNameList(db, floor, userId) {
+  if (!userId) throw error('Verified identity is required.', 401);
+  const payroll = await payrollBillScope(db, userId);
+  if (payroll.error) throw error('Payroll scope could not be verified. Nothing was shown.', 503);
+  const ntGroups = await loadNextradeOwnGroups(db);
+  const groups = await pages(() => db.from('pl_product_groups').select('id,display_name').eq('active', true).order('id'));
+  const ktcNames = await pages(() => db.from('pl_group_names').select('group_id,name_key,source,active').eq('source', 'bill').eq('active', true).order('id'));
+  const groupName = new Map(groups.map(g => [g.id, g.display_name]));
+  return { bill_names: await listBillNameCandidates(payrollFilteredDb(db, payroll), floor, {
+    ktcBillNames: ktcNames.filter(n => groupName.has(n.group_id)).map(n => ({ name_key: n.name_key, group_name: groupName.get(n.group_id) })),
+    ntBillNames: ntGroups.billNames }) };
+}
+
+export async function nextradeGroupChange(db, body, actor, floor, userId) {
+  if (body.action === 'group_bill_names') return ntBillNameList(db, floor, userId);
+  if (body.action === 'group_save') return saveNtGroup(db, body, actor);
+  if (body.action === 'group_estimate') return addNtGroupEstimate(db, body, actor, floor);
+  // Adding a name is checked against the same list the person sees (payroll-scoped, with KTC's names marked); the database checks again.
+  if (body.action === 'group_bill_name') return setNtGroupBillName(db, null, body, actor, floor,
+    body.bill_action === 'add' ? (await ntBillNameList(db, floor, userId)).bill_names : []);
+  throw error('Unknown NextTrade-only group change.');
 }
 
 export async function setNextradeCostMapping(db, body, actor, floor = null) {
@@ -193,8 +274,14 @@ export async function setNextradeCostMapping(db, body, actor, floor = null) {
   if (!validCode(body.product_code) || !NEXTRADE_MAPPING_UNITS.includes(body.unit)
     || !(body.group_id === null || typeof body.group_id === 'string' && UUID.test(body.group_id))
     || !Number.isSafeInteger(body.revision) || body.revision < 0 || body.revision >= 2147483647 || !UUID.test(actor)) throw error('Supply an exact product code, confirmed unit, group and current revision.');
-  const result = await db.rpc('hub_set_nextrade_cost_mapping', { p: { company_id: NEXTRADE_MAPPING_COMPANY,
-    product_code: body.product_code, unit: body.unit, group_id: body.group_id, revision: body.revision, actor, floor, from, to } });
+  // NT own groups (Claude): a NextTrade-only target goes through the new guarded step; a KTC group or a clear keeps the original one.
+  const ntTarget = body.nt_group_id !== undefined;
+  if (ntTarget && !(body.nt_group_id === null || typeof body.nt_group_id === 'string' && UUID.test(body.nt_group_id)) || ntTarget && body.nt_group_id && body.group_id) throw error('Choose one group: a KTC group or a NextTrade-only group.');
+  const result = ntTarget
+    ? await db.rpc('hub_set_nextrade_cost_mapping_target', { p: { company_id: NEXTRADE_MAPPING_COMPANY,
+      product_code: body.product_code, unit: body.unit, group_id: body.group_id, nt_group_id: body.nt_group_id, revision: body.revision, actor, floor, from, to } })
+    : await db.rpc('hub_set_nextrade_cost_mapping', { p: { company_id: NEXTRADE_MAPPING_COMPANY,
+      product_code: body.product_code, unit: body.unit, group_id: body.group_id, revision: body.revision, actor, floor, from, to } });
   if (result.error) {
     const msg = result.error.message || '';
     if (/MAPPING_CONFLICT/.test(msg) || result.error.code === '23505') throw error('Mapping changed. Reload before saving.', 409);
@@ -204,6 +291,7 @@ export async function setNextradeCostMapping(db, body, actor, floor = null) {
   }
   const row = result.data?.row;
   if (!validMapping(row) || row.product_code !== body.product_code || row.unit !== body.unit
-    || row.group_id !== body.group_id || row.revision !== body.revision + 1) throw error('Mapping outcome could not be confirmed. Reload before retrying.', 503);
+    || row.group_id !== body.group_id || ntTarget && (row.nt_group_id ?? null) !== body.nt_group_id
+    || row.revision !== body.revision + 1) throw error('Mapping outcome could not be confirmed. Reload before retrying.', 503);
   return { row };
 }

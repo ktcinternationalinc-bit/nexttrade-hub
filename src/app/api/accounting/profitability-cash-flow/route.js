@@ -4,7 +4,7 @@ import { createClient } from '@supabase/supabase-js';
 import { POST as periodReport } from '../bills/route';
 import { loadCashProfitability, attachNexttradeProductCosts } from '../../../../lib/profitability-cash-source';
 import { loadNextradeInvoicesForCosts } from '../../../../lib/nextrade-invoice-evidence';
-import { loadNextradeCostMappings } from '../../../../lib/nextrade-cost-mapping-server';
+import { loadNextradeCostMappings, safeOwnGroups } from '../../../../lib/nextrade-cost-mapping-server';
 import { loadActiveNextradeMatches } from '../../../../lib/nextrade-exact-cost-server';
 import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bills';
 import { loadNextradeExpenses } from '../../../../lib/nextrade-expenses-server';
@@ -91,6 +91,7 @@ export async function POST(request) {
     let nexttradeCostInvoices = [];
     let nexttradeMappings = [];
     let nexttradeExactMatches = null;
+    let nexttradeNtGroups;
     if (canNexttrade && options.includeNexttradeSales) {
       // Cost reservations span authorized invoice months; displayed sales do not.
       const costFloor = window.floor && window.floor > '2026-06-01' ? window.floor : '2026-06-01';
@@ -105,6 +106,8 @@ export async function POST(request) {
       nexttradeMappings = await loadNextradeCostMappings(db, { productCodes: [...new Set(nexttradeCostInvoices.flatMap(invoice => invoice.line_items || []).map(line => line.product_code).filter(Boolean))] });
       // NT exact match (Claude) — exact matches to supplier bill lines (null until its SQL is installed = none)
       nexttradeExactMatches = await timedRead('nexttrade-exact-matches', () => loadActiveNextradeMatches(db));
+      // NT own groups (Claude, Max 4 Dec) — NextTrade-only groups (none until their SQL is run = costing unchanged)
+      nexttradeNtGroups = await timedRead('nexttrade-own-groups', () => safeOwnGroups(db));
       stats.nexttrade_invoice_sources = nexttradeCostInvoices.filter(invoice => invoice.invoice_date >= options.from && invoice.invoice_date <= options.to);
       stats.nexttrade_invoices_available = true;
     }
@@ -225,7 +228,7 @@ export async function POST(request) {
     };
     const generatedAt = new Date().toISOString();
     const costedProfitability = options.includeNexttradeSales
-      ? attachNexttradeProductCosts(profitability, nexttradeCostInvoices, { floor: window.floor, nexttradeMappings, exactMatches: nexttradeExactMatches || undefined }) : profitability;
+      ? attachNexttradeProductCosts(profitability, nexttradeCostInvoices, { floor: window.floor, nexttradeMappings, exactMatches: nexttradeExactMatches || undefined, ntGroups: nexttradeNtGroups }) : profitability;
     const report = buildProfitabilityCashFlow({ profitability: costedProfitability, periods: [{ from: options.from, to: options.to, stats }], coverage, generatedAt }, options);
     report.vendorBills = summarizeVendorBills(stats.raw_bills, stats.nexttrade_bill_ids, report.monthly.map(row => row.month));
     report.warnings.push({ code: 'ktc_wave_coverage_unverified',

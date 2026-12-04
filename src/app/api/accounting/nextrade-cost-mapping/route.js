@@ -4,7 +4,7 @@ import { verifiedCaller } from '../../../../lib/verified-caller';
 import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
 import { acctAccess } from '../../../../lib/accounting-access';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
-import { readNextradeCostMappingRequest, listNextradeCostMappings, setNextradeCostMapping, nextradeMappingPeriod } from '../../../../lib/nextrade-cost-mapping-server';
+import { readNextradeCostMappingRequest, listNextradeCostMappings, setNextradeCostMapping, nextradeMappingPeriod, nextradeGroupChange } from '../../../../lib/nextrade-cost-mapping-server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -24,7 +24,7 @@ export async function POST(request) {
       return reply({ ok: false, error: 'NextTrade View and profitability, revenue, margin, accounting totals and invoicing access are required.' }, 403);
     }
     const canManage = userHasPermission(ctx, 'company.nextrade.manage');
-    if (body.action === 'set' && !canManage) return reply({ ok: false, error: 'NextTrade Manage permission is required.' }, 403);
+    if (body.action !== 'list' && !canManage) return reply({ ok: false, error: 'NextTrade Manage permission is required.' }, 403);
     const window = await windowFloorFor(db, ctx);
     if (window.error) return reply({ ok: false, error: 'The permitted history window could not be verified. Nothing was shown or changed.' }, 503);
     nextradeMappingPeriod(body, window.floor);
@@ -33,6 +33,8 @@ export async function POST(request) {
       body.from = body.from < '2026-06-01' ? '2026-06-01' : body.from;
       body.to = body.to > today ? today : body.to;
     }
+    // NT own groups (Claude, Max 4 Dec): create / change a NextTrade-only group, its supplier bill names or its estimates.
+    if (body.action.startsWith('group_')) return reply({ ok: true, ...(await nextradeGroupChange(db, body, caller.userId, window.floor, caller.userId)), can_manage: canManage, visibility_floor: window.floor });
     const result = body.action === 'set' ? await setNextradeCostMapping(db, body, caller.userId, window.floor)
       : await listNextradeCostMappings(db, body, window.floor, { userId: caller.userId });
     return reply({ ok: true, ...result, can_manage: canManage, visibility_floor: window.floor });

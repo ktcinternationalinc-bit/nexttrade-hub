@@ -32,3 +32,16 @@
 .success { color: #20633e; background: #edf8f0; border-left: 3px solid #398357; }
 .empty { padding: 12px 0; margin: 0; color: #52616a; }
 @media (max-width: 600px) { .header h3 { font-size: 15px; } .table { min-width: 820px; } }
+.newBox { margin: 12px 0; padding: 10px 12px; border: 1px solid #9b772f; background: #fffdf6; }
+.newBox h4 { margin: 0; font-size: 15px; font-weight: 700; }
+.newBox h4 small { font-weight: 400; }
+.newTable { width: 100%; min-width: 900px; border-collapse: collapse; table-layout: fixed; font-size: 12px; text-align: left; }
+.newTable th, .newTable td { padding: 7px 8px; border-bottom: 1px solid #ece4cc; vertical-align: top; overflow-wrap: anywhere; }
+.newTable th { background: #f6f0dd !important; color: #5c4a1e !important; font-weight: 650; }
+.newTable th:nth-child(1) { width: 20%; }
+.newTable th:nth-child(2) { width: 11%; }
+.newTable th:nth-child(3) { width: 11%; }
+.newTable th:nth-child(4) { width: 10%; }
+.newTable th:nth-child(5) { width: 9%; }
+.newTable th:nth-child(6) { width: 33%; }
+.newTable th:nth-child(7) { width: 6%; }

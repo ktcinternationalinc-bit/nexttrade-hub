@@ -7,6 +7,7 @@ import { attachRtmServiceCoverage } from './profitability-rtm-coverage';
 import { billLineUnit, nameKey, unitKey } from './profitability';
 import { normalizeProductKey, pickCost } from './product-cost';
 import { combinePartial, exactLineCost, indexMatches, ktcCostSourceKeys } from './nextrade-exact-cost';
+import { ntGroupIndex, ntGroupInjection, pickNtEstimate } from './nextrade-own-groups';
 import { loadInboundReportContext } from './profitability-inbound-report-server';
 
 const nexttradeContexts = new WeakMap();
@@ -36,6 +37,11 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
     if (!aliases.has(n.name_key)) aliases.set(n.name_key, new Set());
     aliases.get(n.name_key).add(activeGroups.get(n.group_id));
   });
+  // NT own groups (Claude, Max 4 Dec) — NextTrade-only groups: never added to KTC's groups or reports; they join
+  // ONLY this NextTrade cost assembly, and only with supplier bill names that no KTC group uses.
+  const ntIndex = ntGroupIndex(options.ntGroups);
+  const ntInjected = ntGroupInjection(ntIndex, new Set(list(input.groupNames)
+    .filter(n => n.active !== false && n.source === 'bill' && activeGroups.has(n.group_id)).map(n => n.name_key)));
   // NT exact match (Claude) — exact matches to supplier bill lines; see nextrade-exact-cost.js.
   const exactIndex = options.exactMatches ? indexMatches(options.exactMatches) : null;
   const exactBills = new Map(list(input.bills).map(bill => [bill.id, bill]));
@@ -56,7 +62,8 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
         && String(mapping.product_code || '').trim() === productCode && unitKey(mapping.unit) === unit && unit);
       const mapping = mappings.length === 1 ? mappings[0] : null;
       const mappedGroup = mapping?.group_id ? activeGroups.get(mapping.group_id) : null;
-      const candidates = mapping ? (mappedGroup ? new Set([mappedGroup]) : null) : aliases.get(nameKey(lookup));
+      const ntGroup = !mapping?.group_id && mapping?.nt_group_id ? ntIndex.active.get(mapping.nt_group_id) || null : null;
+      const candidates = mapping ? (mappedGroup ? new Set([mappedGroup]) : ntGroup ? new Set(['nt:' + ntGroup.id]) : null) : aliases.get(nameKey(lookup));
       const typed = pickCost(typedCosts.filter(c => normalizeProductKey(c.product_key) === normalizeProductKey(lookup)), invoice.invoice_date);
       const configuredUnit = unitKey(list(input.nameUnits).find(u => u.name_key === nameKey(lookup))?.unit);
       // A KTC alias unit describes its setup, not the original NextTrade invoice.
@@ -78,7 +85,8 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
         quantity, unit: unit || null, configured_unit: configuredUnit || null, source_line_amount_cents: cents(line.amount),
         release_number: release || null, release_resolution: releaseResolution,
         cost_scope: 'goods_only', product_cost_applicable: lineKind !== 'service',
-        nexttrade_mapping: mapping ? { product_code: productCode, unit, group_id: mapping.group_id, revision: mapping.revision } : null,
+        nexttrade_mapping: mapping ? { product_code: productCode, unit, group_id: mapping.group_id, revision: mapping.revision,
+          ...(mapping.nt_group_id ? { nt_group_id: mapping.nt_group_id } : {}) } : null,
         // NT cost reminders (Max 4 Dec) — display only: the linked KTC group's name, so the screen can say where to set the cost.
         mapped_group_name: mapping?.group_id ? list(input.groups).find(g => g.id === mapping.group_id)?.display_name || null : null,
         source_evidence: structuredClone({ evidence: line.evidence ?? null, evidence_id: line.evidence_id ?? null,
@@ -121,7 +129,7 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
         : invoice.currency !== 'USD' ? 'Product cost setup has no verified rate in this currency'
         : mappings.length > 1 ? 'Conflicting NextTrade product mappings require review'
         : options.nexttradeMappings !== undefined && !mapping ? 'Explicit NextTrade product code and unit mapping is required'
-        : mapping && !mappedGroup ? 'NextTrade product mapping is cleared or its cost group is unavailable'
+        : mapping && !mappedGroup && !ntGroup ? 'NextTrade product mapping is cleared or its cost group is unavailable'
         : candidates?.size > 1 ? 'Ambiguous configured product mapping'
         : !candidates?.size && !typed ? 'Product description has no exact configured mapping'
         : !unit ? 'Product unit missing or unsupported in original invoice evidence'
@@ -129,6 +137,18 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
         : lineKind && !['product', 'goods', 'item'].includes(lineKind) ? 'Invoice line kind requires review before goods costing'
         : !Number.isFinite(Date.parse(invoice.invoice_date + 'T00:00:00Z')) ? 'Invoice date missing or invalid' : null;
       if (record.reason) return;
+      // NT own groups (Claude) — an ESTIMATE group: quantity × the estimate in force on the invoice date, always marked as an estimate.
+      if (ntGroup?.cost_source === 'estimate') {
+        record._nt = true;
+        const pick = pickNtEstimate(ntIndex.estimates.get(ntGroup.id), { unit, currency: invoice.currency, date: invoice.invoice_date, floor: options.floor });
+        if (!pick) { record.reason = 'NextTrade-only group "' + ntGroup.display_name + '" has no estimate per ' + unit + ' in force on this date'; return; }
+        record.cost_cents = cents(quantity * pick.rate);
+        record.cost_evidence = { method: 'nextrade_group_estimate', setup_source: 'nextrade_product_groups', setup_target: 'profitability',
+          nt_group_id: ntGroup.id, nt_group_name: ntGroup.display_name, estimate_id: pick.id, quantity, unit, rate_per_unit: pick.rate,
+          effective_date: pick.effective_from, history_hidden: pick.history_hidden, estimate: true,
+          allocated_cents: record.cost_cents, bills: [], allocations: [] };
+        return;
+      }
       record._identity = identity;
       record._typed = typed;
       // Length-only costing must not enter the legacy pounds-based assembler.
@@ -137,7 +157,7 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
       if (mapping) {
         syntheticName = identity;
         scopedNames.push({ source: 'invoice', name_key: nameKey(syntheticName), raw_name: syntheticName,
-          group_id: mapping.group_id, active: true });
+          group_id: mapping.group_id || (ntGroup ? ntGroup.id : null), active: true });
         scopedUnits.push({ name_key: nameKey(syntheticName), unit, keep_unit: false });
       }
       syntheticInvoices.push({ id: identity, invoice_number: invoice.invoice_number, invoice_date: invoice.invoice_date,
@@ -147,13 +167,15 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
       lineUnits.push({ invoice_item_id: identity, unit });
     });
   }
-  const assembled = assembleProfitability({ ...input, bills: costBills, groupNames: scopedNames, nameUnits: scopedUnits, invoices: syntheticInvoices, items,
+  const assembled = assembleProfitability({ ...input, bills: costBills,
+    groups: ntInjected.groups.length ? [...list(input.groups), ...ntInjected.groups] : input.groups,
+    groupNames: [...scopedNames, ...ntInjected.groupNames], nameUnits: scopedUnits, invoices: syntheticInvoices, items,
     lineUnits, lineCosts: [], lineReleasePounds: [], terms: [], customerTerms: [], warehouseRows: [], warehouseOn: false });
   const byIdentity = new Map();
   assembled.cells.forEach(c => { if (!byIdentity.has(c.invoice_id)) byIdentity.set(c.invoice_id, []); byIdentity.get(c.invoice_id).push(c); });
   const claims = new Map();
   for (const record of records) {
-    if (record._exact || record.reason || !record.product_cost_applicable) continue;
+    if (record._exact || record._nt || record.reason || !record.product_cost_applicable) continue;
     const cells = byIdentity.get(record._identity) || [];
     const lengthOnly = !weightUnit(record.unit);
     if (!lengthOnly && cells.length !== 1) { record.reason = 'Product or release mapping requires review'; continue; }
@@ -258,7 +280,7 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
     delete record._exactPartial;
   });
   records.forEach(record => {
-    delete record._identity; delete record._typed; delete record._exact;
+    delete record._identity; delete record._typed; delete record._exact; delete record._nt;
     if (record.reason) record.allocations = [];
     else if (record.allocations.length) record.cost_cents = record.allocations.reduce((n, a) => n + a.allocated_cents, 0);
     if (record.cost_evidence) {
@@ -276,11 +298,11 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
   return records;
 }
 
-export function attachNexttradeProductCosts(profitability, invoices, { floor, nexttradeMappings, exactMatches } = {}) {
+export function attachNexttradeProductCosts(profitability, invoices, { floor, nexttradeMappings, exactMatches, ntGroups } = {}) {
   const context = nexttradeContexts.get(profitability);
   if (!context) throw new Error('Product-cost setup context is unavailable');
   return { ...profitability, nexttrade_product_costs: buildNexttradeProductCosts(invoices, context.input, context.typedCosts,
-    { floor, nexttradeMappings, exactMatches, ktcCells: context.ktcCells, reportSelections: context.reportSelections, billReviews: context.billReviews }) };
+    { floor, nexttradeMappings, exactMatches, ntGroups, ktcCells: context.ktcCells, reportSelections: context.reportSelections, billReviews: context.billReviews }) };
 }
 
 // The match screen uses the same all-period KTC source ownership as the report.
