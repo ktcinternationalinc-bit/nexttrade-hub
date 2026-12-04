@@ -1,10 +1,12 @@
-import { createClient } from '@supabase/supabase-js';
+import { createNoStoreClient as createClient } from '../../../../lib/no-store-db'; // v55.83-YY — every read fresh (no Data Cache)
 import { fetchAllPagesStrict } from '../../../../lib/paged-fetch';
 import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
 import { canReadWorkFeedSource, canShowWorkFeedSource, managedOrderFeedKeys, teamFeedScope } from '../../../../lib/team-work-feed-server';
 import { verifiedCaller } from '../../../../lib/verified-caller';
 
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+export const fetchCache = 'force-no-store';
 
 const respond = (body, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
