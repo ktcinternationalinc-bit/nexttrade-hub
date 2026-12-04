@@ -55,6 +55,23 @@ async function main() {
     assert.deepEqual(order, before);
     assert.equal(orderMetricDetail(order, 'unsupported'), null);
   });
+  await test('shipment card shows total invoice amount = goods sales + shipping charged', () => {
+    const [order] = orderCostGroups(report([cell(), cell({ line_id: 'line-2' })]).profitability.rows);
+    assert.equal(order.goodsCents, 4000000);
+    assert.equal(order.shippingCents, 300000);
+    assert.equal(order.invoiceCents, 4300000);
+    const [unknown] = orderCostGroups(report([cell({ transport_revenue: null })]).profitability.rows);
+    assert.equal(unknown.invoiceCents, null, 'an unknown shipping amount never shows a made-up total');
+    require.extensions['.css'] = module => { module.exports = new Proxy({}, { get: (_, key) => String(key) }); };
+    const React = require('react');
+    const { renderToStaticMarkup } = require('react-dom/server');
+    const Card = require('../src/components/ProfitabilityOrderCosts.jsx').default;
+    const fmt = v => v === null || v === undefined ? 'Not available' : 'USD ' + (v / 100).toFixed(2);
+    const html = renderToStaticMarkup(React.createElement(Card, { rows: report([cell()]).profitability.rows, format: fmt, onOpen() {} }));
+    const iTotal = html.indexOf('Total invoice amount'), iGoods = html.indexOf('Goods sales'), iShip = html.indexOf('Shipping charged to customer');
+    assert(iTotal > -1 && iTotal < iGoods && iGoods < iShip, 'total first, then goods, then shipping');
+    assert(html.includes('USD 21500.00') && html.includes('USD 20000.00') && html.includes('USD 1500.00'));
+  });
   await test('metric details count CNF transport once, including a mixed CNF and separate-transport order', () => {
     const cnf = cell({ cnf_shipping_included: true, cnf_shipping_cost: 2000, goods_profit: 7750, transport_profit: 1500 });
     for (const cells of [[cnf], [cnf, cell({ line_id: 'separate-line' })]]) {

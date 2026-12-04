@@ -170,7 +170,12 @@ export default function ProfitabilityOrderCosts({ rows, format, onOpen, canInvoi
           <div><h3>{order.customer}</h3><div className={styles.meta}>Release {order.release || 'not supplied'} / {order.rows[0]?.date}</div></div>
           {canInvoice && order.rows[0]?.invoice_id ? <button type="button" className={styles.sourceButton} onClick={() => onOpen(order.rows[0])}><FileText size={15} />Invoice {order.ref}</button> : <strong>{order.ref || 'Invoice unavailable'}</strong>}
         </header>
-        {selectedLabel && <div className={styles.componentRow}><span>{selectedLabel}</span><strong>{money(selectedAmount)}</strong></div>}
+        <div aria-label={`${order.ref || 'Invoice'} invoice amounts`}>
+          <div className={styles.componentRow}><strong>Total invoice amount</strong><strong>{money(order.invoiceCents)}</strong></div>
+          <div className={styles.componentRow}><span>Goods sales</span><span>{money(order.goodsCents)}</span></div>
+          <div className={styles.componentRow}><span>Shipping charged to customer</span><span>{money(order.shippingCents)}</span></div>
+        </div>
+        {selectedLabel && !['Goods sales', 'Shipping charged', 'Total sales'].includes(selectedLabel) && <div className={styles.componentRow}><span>{selectedLabel}</span><strong>{money(selectedAmount)}</strong></div>}
         <dl className={styles.shipmentMetrics}>
           <div><dt>Gross product P&amp;L</dt><dd>{metricButton('gross', 'Gross product P&L', order.grossProductCents)}</dd><small>Goods less supplier cost and included CNF transport</small></div>
           <div><dt>Shipment expenses</dt><dd>{metricButton('expenses', 'Shipment expenses', order.shipmentExpenseCents)}</dd><small>Commission, inbound, bond and brokerage</small></div>

@@ -31,7 +31,10 @@ export function orderCostGroups(rows) {
       const parts = group.rows.filter(row => row.profit_component === component);
       return parts.length && parts.every(row => row.profit_component_known !== false && number(row.signed_cents)) ? sum(parts, 'signed_cents') : null;
     };
-    return { ...group, customer, costRows, goodsCents, shippingCents, costCents, knownCostCents: sum(costRows, 'cents'),
+    // Total invoiced for this shipment = goods sales + shipping charged (KTC invoice lines carry no tax).
+    const invoiceCents = [goodsCents, shippingCents].every(number) ? goodsCents + shippingCents
+      : number(goodsCents) && !shipping.length ? goodsCents : null;
+    return { ...group, customer, costRows, goodsCents, shippingCents, invoiceCents, costCents, knownCostCents: sum(costRows, 'cents'),
       supplierCents, includedTransportCents, shipmentExpenseCents,
       grossProductCents: margin('goods') !== null && [goodsCents, supplierCents, includedTransportCents].every(number) ? goodsCents - supplierCents - includedTransportCents : null,
       productProfitCents: margin('goods'), transportProfitCents: margin('transport'),

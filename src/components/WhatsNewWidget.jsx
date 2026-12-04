@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACX',
+    date: '2026-12-04',
+    label: 'Profitability: each shipment shows its total invoice amount',
+    items: [
+      'Each shipment in the Profitability breakdown now shows Total invoice amount first, then Goods sales and Shipping charged to customer below it.',
+      'Display only: no money figure or rule was changed.',
+    ],
+  },
+  {
     version: 'v55.83-ACW',
     date: '2026-12-04',
     label: 'Security: Wave screens send your sign-in',
