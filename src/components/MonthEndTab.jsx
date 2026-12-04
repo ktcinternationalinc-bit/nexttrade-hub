@@ -4,6 +4,7 @@
 import React, { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { bankSessionHeaders } from '../lib/bank-visibility-client';
+import ReportingPeriodPanel from './ReportingPeriodPanel';
 
 var INK = '#0f172a'; var SUB = '#475569'; var LINE = '#e2e8f0';
 function fmt(n) { var v = Math.round((Number(n) || 0) * 100) / 100; return (v < 0 ? '−' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -58,7 +59,8 @@ export default function MonthEndTab() {
   var btn = { background: '#ffffff', color: INK, border: '1px solid #94a3b8' };
   var inp = { color: INK, background: '#ffffff', border: '1px solid #cbd5e1' };
 
-  return <div className="nt-paper rounded-2xl p-4" style={{ background: '#ffffff', border: '1px solid ' + LINE, color: INK }}>
+  return <><ReportingPeriodPanel /><div className="nt-paper rounded-2xl p-4" style={{ background: '#ffffff', border: '1px solid ' + LINE, color: INK }}>
+    <div className="text-[12px] mb-3" style={{ color: SUB }}>ClickBooks posting lock below is separate from the management reporting freeze. Neither certifies complete historical coverage or tax-ready books.</div>
     <div className="flex items-center gap-3 flex-wrap mb-1">
       <div className="text-[18px] font-extrabold" style={{ color: INK }}>📅 Month-end</div>
       {d && d.ok && (d.locked_through ? <span className="rounded-full px-3 py-1 text-[12px] font-extrabold" style={{ background: '#0f172a', color: '#ffffff' }}>{'🔒 Books closed through ' + d.locked_through}</span>
@@ -128,5 +130,5 @@ export default function MonthEndTab() {
           <button onClick={reopen} disabled={busy} className="rounded-lg px-3 py-1.5 text-[12px] font-extrabold" style={{ background: '#991b1b', color: '#ffffff' }}>Reopen</button><button onClick={function () { setAsk(null); }} className="rounded-lg px-3 py-1.5 text-[12px] font-extrabold" style={btn}>Cancel</button></div>
         {ask.err && <div className="mt-2 text-[12px] font-extrabold" style={{ color: '#b91c1c' }}>{'⛔ ' + ask.err}</div>}</div>}
     </div>}
-  </div>;
+  </div></>;
 }
