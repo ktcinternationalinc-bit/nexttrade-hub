@@ -33,6 +33,14 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACZ', date: '2026-12-04', label: 'NextTrade costs: own product groups + new codes list',
+    items: [
+      'New product codes on NextTrade invoices now show at the top of the NextTrade cost mapping screen ("Unmapped — new") with a suggested group. Nothing is saved until you press Save on that row.',
+      'For products only NextTrade sells (for example Canada roofing), you can now make a NextTrade-only product group, costed from NextTrade supplier bills or a typed ESTIMATE. KTC groups and KTC numbers are never touched.',
+      'Needs a one-time database step first; until then the section says it is not switched on yet and nothing changes.',
+    ],
+  },
+  {
     version: 'v55.83-ACY',
     date: '2026-12-04',
     label: 'NexTrade: the reminder now says which orders have no product cost, and why',
