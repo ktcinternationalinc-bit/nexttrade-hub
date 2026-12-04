@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACM',
+    date: '2026-12-04',
+    label: 'Change Schedule: pause and reopen the Warehouse for database changes',
+    items: [
+      'A super admin can start an approved Warehouse database change with Pause Warehouse and start this release. The office worker pauses the live Warehouse, makes the change and leaves it paused for checking.',
+      'A banner shows while the live Warehouse is paused. Reopen warehouse brings scanning back and records the build check and the site answer. The time of the office worker’s last check-in is shown.',
+    ],
+  },
+  {
     version: 'v55.83-ACL',
     date: '2026-12-04',
     label: 'Give a deposit overpayment to the customer as a credit',
