@@ -1,0 +1,88 @@
+// KTC Wave archive reports (Max 4 Dec 2026: "pull everything that we have in Wave into my system … use that to do the taxes").
+// RUNS the real report logic (src/lib/ktc-wave-archive.js) and the real /api/accounting/ktc-wave-archive route (sign-in stubbed) on
+// SYNTHETIC numbers only (the repo is public — the real ledger never comes here). The proof on the real KTC ledger is the private
+// dry run in D:\GITHUB\_test-tools\wave-ktc-load (verify-reports.mjs).
+var path = require('path'); var Module = require('module'); var fs = require('fs');
+var root = path.join(__dirname, '..');
+process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://placeholder.supabase.co'; process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
+require(path.join(root, 'node_modules/sucrase/register'));
+var pass = 0, failN = 0;
+function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 700))); }
+console.log('KTC Wave archive reports');
+
+var L = require(path.join(root, 'src/lib/ktc-wave-archive.js'));
+function acct(name, group, d, c) { return { account_key: name, account_name: name, account_group: group, account_type: group, kind: group === 'Income' ? 'income' : group === 'Expense' ? 'expense' : 'other', debit_minor: d, credit_minor: c, lines: 1 }; }
+// all years to the as-of date: bank 900 debit, loan 300 credit, owner 100 credit, income 2000 credit (1200 this year), expense 1500 debit (900 this year)
+var ALL = [acct('Bank', 'Asset', 1000, 100), acct('Loan', 'Liability', 0, 300), acct('Owner', 'Equity', 0, 100), acct('Sales', 'Income', 0, 2000), acct('Rent', 'Expense', 1500, 0)];
+var YEAR = [acct('Sales', 'Income', 0, 1200), acct('Rent', 'Expense', 900, 0)];
+
+var tb = L.trialBalance(ALL, YEAR);
+check('trial balance: debits = credits', tb.balanced && tb.debit_minor === tb.credit_minor, tb);
+check('trial balance: income/expense only this year', tb.rows.some(function (r) { return r.account === 'Sales' && r.credit_minor === 1200; }) && tb.rows.some(function (r) { return r.account === 'Rent' && r.debit_minor === 900; }), tb.rows);
+check('trial balance: earlier years profit is one retained-earnings line (500 − 200 = 200 credit)', tb.rows.some(function (r) { return /earlier years/.test(r.account) && r.credit_minor === 200; }), tb.rows);
+var pl = L.profitLoss(YEAR);
+check('P&L: income 1200, expenses 900, net 300', pl.income_minor === 1200 && pl.expense_minor === 900 && pl.net_minor === 300, pl);
+var bs = L.balanceSheet(ALL, YEAR);
+check('balance sheet: assets 900 = liabilities 300 + equity 600', bs.balanced && bs.assets_minor === 900 && bs.liabilities_minor === 300 && bs.equity_minor === 600, bs);
+check('balance sheet: profit split earlier years 200 / this year 300', bs.equity.some(function (r) { return /earlier/.test(r.account) && r.amount_minor === 200; }) && bs.equity.some(function (r) { return /this year/.test(r.account) && r.amount_minor === 300; }), bs.equity);
+check('cut-over: Wave last day is 31 Oct 2026', L.WAVE_LAST_DAY === '2026-10-31');
+check('cut-over: 2026 full year -> archive to 31 Oct, ClickBooks from 1 Nov', JSON.stringify(L.clampPeriod('2026-01-01', '2026-12-31')) === JSON.stringify({ archive: { from: '2026-01-01', to: '2026-10-31' }, after: { from: '2026-11-01', to: '2026-12-31' } }));
+check('cut-over: a period after it has no archive part', L.clampPeriod('2026-11-01', '2026-11-30').archive === null);
+check('cut-over: 2025 untouched', L.clampPeriod('2025-01-01', '2025-12-31').after === null);
+var csv = L.glCsv([{ posted_date: '2025-01-02', transaction_ref: 'T1', account_name: '=HYPERLINK("x")', account_group: 'Asset', description: 'a, "b"', debit_minor: 12345, credit_minor: 0 }]);
+check('GL CSV: header + row, amounts in dollars', csv.split('\r\n')[0].indexOf('Date,Wave transaction,Account') === 0 && csv.indexOf('123.45') > 0, csv);
+check('GL CSV: a formula in a cell is made harmless; commas and quotes escaped', csv.indexOf("'=HYPERLINK") > 0 && csv.indexOf('"a, ""b"""') > 0, csv);
+
+// ---- the real route, sign-in stubbed ----
+var who = { isVerifiedSuperAdmin: true };
+var calls = [];
+var fakeDb = { rpc: function (name, args) { calls.push([name, args]); if (name === 'wave_history_ledger_totals') { return Promise.resolve({ data: args.p_from === '2000-01-01' ? ALL : YEAR, error: null }); }
+  if (name === 'wave_history_ledger_lines') { var n = args.p_after_month ? 3 : 1000; var out = []; for (var i = 0; i < n; i++) { out.push({ month_start: '2025-01-01', source_row: (args.p_after_row || 0) + i + 1, posted_date: '2025-01-02', debit_minor: 1, credit_minor: 1 }); } return Promise.resolve({ data: out, error: null }); }
+  return Promise.resolve({ data: null, error: { code: 'X' } }); }, from: function () { throw new Error('the archive route must not read tables directly'); } };
+var bvPath = path.join(root, 'src/lib/bank-visibility.js');
+var origResolve = Module._resolveFilename;
+var stubPath = path.join(__dirname, '.ktc-wave-archive-stub.js');
+fs.writeFileSync(stubPath, 'module.exports = { authorizeBankVisibility: function () { var w = global.__KWA_WHO; if (w.throw401) { var e = new Error("x"); e.status = 401; return Promise.reject(e); } return Promise.resolve(Object.assign({ db: global.__KWA_DB }, w)); } };');
+Module._resolveFilename = function (req, parent) { var r = origResolve.apply(this, arguments); return r === bvPath ? stubPath : r; };
+global.__KWA_DB = fakeDb;
+var route = require(path.join(root, 'src/app/api/accounting/ktc-wave-archive/route.js'));
+function call(body) { global.__KWA_WHO = who; return route.POST(new Request('https://hub.test/api/accounting/ktc-wave-archive', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer t' }, body: JSON.stringify(body) })).then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); }); }
+
+(async function () {
+  try {
+    who = { isVerifiedSuperAdmin: false, canViewFullDashboard: true, canViewBankBalances: true };
+    var r = await call({ report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    check('route: not the super admin -> 403, nothing read', r.status === 403 && calls.length === 0, r);
+    who = { throw401: true };
+    r = await call({ report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    check('route: no verified sign-in -> 401', r.status === 401, r);
+    who = { isVerifiedSuperAdmin: true };
+    r = await call({ report: 'nope', from: '2025-01-01', to: '2025-12-31' });
+    check('route: unknown report refused', r.status === 400, r);
+    calls = []; r = await call({ report: 'profit_loss', from: '2026-01-01', to: '2026-12-31' });
+    check('route: P&L 2026 archive part stops at 31 Oct', r.status === 200 && calls[0][1].p_to === '2026-10-31' && r.j.archive_period.to === '2026-10-31', [r, calls]);
+    check('route: Wave after the cut-over is a separate comparison, not in the totals', r.j.after_cutover_wave && calls[1][1].p_from === '2026-11-01' && r.j.data.net_minor === 300, r.j);
+    check('route: every call is for business ktc', calls.every(function (c) { return c[1].p_business === 'ktc'; }), calls);
+    calls = []; r = await call({ report: 'trial_balance', to: '2025-12-31' });
+    check('route: trial balance reads all years + the calendar year', r.status === 200 && calls[0][1].p_from === '2000-01-01' && calls[1][1].p_from === '2025-01-01' && r.j.data.balanced, [r, calls]);
+    calls = []; r = await call({ report: 'balance_sheet', to: '2026-12-31' });
+    check('route: balance sheet after the cut-over is shown at 31 Oct 2026', r.status === 200 && calls[0][1].p_to === '2026-10-31' && r.j.data.balanced, r.j);
+    calls = []; r = await call({ report: 'general_ledger', from: '2025-01-01', to: '2025-12-31' });
+    check('route: GL pages until a short page (1000 + 3 lines), keyset after the last line', r.status === 200 && r.j.lines === 1003 && r.j.complete === true && calls[1][1].p_after_row === 1000, [r.j.lines, calls.length]);
+    calls = []; r = await call({ report: 'profit_loss', from: '2026-11-01', to: '2026-11-30' });
+    check('route: a period wholly after the cut-over reads no archive totals', r.status === 200 && !r.j.data && r.j.archive_period === null, r.j);
+    var src = fs.readFileSync(path.join(root, 'src/app/api/accounting/ktc-wave-archive/route.js'), 'utf8');
+    check('route source: read-only (no insert/update/delete/upsert, only the two read functions)', !/\.(insert|update|delete|upsert)\(/.test(src) && (src.match(/rpc\('([a-z_]+)'/g) || []).every(function (x) { return /wave_history_ledger_(totals|lines)/.test(x); }));
+    var sql = fs.readFileSync(path.join(root, 'sql/ktc-wave-archive.sql'), 'utf8');
+    check('SQL: add-only (no drop / truncate / delete / alter of existing tables / update)', !/\b(drop|truncate|delete\s+from|update\s+wave_history|rename)\b/i.test(sql) && !/alter table wave_history\.(imports|entries)/i.test(sql));
+    check('SQL: new tables RLS on, signed-in users and anon get nothing', (sql.match(/enable row level security/g) || []).length === 4 && /revoke all on wave_history\.source_files[^;]*from public, anon, authenticated/.test(sql) && /revoke all on function public\.wave_history_ledger_totals[^;]*from public, anon, authenticated/.test(sql));
+    check('SQL: service_role gets select + insert only (no update/delete)', /grant select, insert on wave_history\.source_files, wave_history\.source_file_parts, wave_history\.entry_details, wave_history\.source_rows to service_role/.test(sql) && !/grant[^;]*(update|delete)[^;]*to service_role/i.test(sql));
+    check('repo holds no KTC data (no CSV, no amounts file)', !fs.existsSync(path.join(root, 'accounting.csv')) && !/5dd72707-9114/.test(sql));
+    var panel = fs.readFileSync(path.join(root, 'src/components/KtcWaveArchivePanel.jsx'), 'utf8');
+    var host = fs.readFileSync(path.join(root, 'src/components/KtcWorklistsTab.jsx'), 'utf8');
+    check('screen: panel imported and shown to the super admin only', /import KtcWaveArchivePanel from '\.\/KtcWaveArchivePanel'/.test(host) && /super_admin'\)\) && <KtcWaveArchivePanel \/>/.test(host) && /hubFetch\('\/api\/accounting\/ktc-wave-archive'/.test(panel));
+  } catch (e) { failN++; console.log('  ✗ FAIL: threw ' + (e && e.stack)); }
+  try { fs.unlinkSync(stubPath); } catch (e) {}
+  console.log('\n' + pass + ' passed, ' + failN + ' failed');
+  process.exit(failN ? 1 : 0);
+})();

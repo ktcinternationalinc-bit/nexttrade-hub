@@ -8,6 +8,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch';
+import KtcWaveArchivePanel from './KtcWaveArchivePanel'; // KTC Wave archive reports (super admin; Max 4 Dec)
 
 var LISTS = [
   ['unlinked_payment', '💵 Payments not linked to an invoice'],
@@ -72,6 +73,7 @@ export default function KtcWorklistsTab(props) {
   var box = 'rounded-xl border border-slate-200 bg-white p-4';
   return (
     <div className="space-y-3">
+      {(props.isSuperAdmin === true || (props.userProfile && props.userProfile.role === 'super_admin')) && <KtcWaveArchivePanel />}
       <div className={box}>
         <h2 className="text-lg font-bold">🧹 Wave clean-up — make the Hub the one place of truth</h2>
         <p className="text-sm text-slate-600 mt-1">Three lists from the comparison of the Hub with Wave (27 Nov 2026). Fix each line with the usual buttons; the line leaves the list when it is done. Nothing is sent to Wave by this screen.</p>
