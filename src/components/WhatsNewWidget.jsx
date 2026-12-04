@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACS',
+    date: '2026-12-04',
+    label: 'Work Feed always shows fresh data; Hub self-checks repaired',
+    items: [
+      'The team and activity Work Feed screens now always read fresh data, like every other screen (they could show an older copy).',
+      'Behind the scenes: the Hub automatic checks were repaired so they catch real problems again (362 of 365 pass, was 276 of 358). No money figure or rule was changed.',
+    ],
+  },
+  {
     version: 'v55.83-ACR',
     date: '2026-12-04',
     label: 'Accounting → Wave clean-up: three KTC worklists',
