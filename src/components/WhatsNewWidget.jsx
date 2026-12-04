@@ -33,6 +33,14 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACW',
+    date: '2026-12-04',
+    label: 'Security: Wave screens send your sign-in',
+    items: [
+      'The Wave set-up, import and category buttons (Wave Sync Center, Wave Connection, Wave Import, Bank Review, Expense rules) now send your sign-in, so the Hub checks it is really you. Nothing changes in what they do.',
+    ],
+  },
+  {
     version: 'v55.83-ACV',
     date: '2026-12-04',
     label: 'Wires and bank feed: safer automatic closing, clearer warnings',
