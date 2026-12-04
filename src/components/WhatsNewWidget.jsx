@@ -33,6 +33,14 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACU',
+    date: '2026-12-04',
+    label: 'Hub self-checks fully clean',
+    items: [
+      'Behind the scenes: all 365 required automatic checks now pass, so every new build is checked against a clean baseline. Tests only; no screen, data or rule changed.',
+    ],
+  },
+  {
     version: 'v55.83-ACT',
     date: '2026-12-04',
     label: 'Security: actions run as the signed-in person',
