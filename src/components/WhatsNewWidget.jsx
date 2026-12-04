@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACP',
+    date: '2026-12-04',
+    label: 'Customer credits: put an overpayment on another invoice',
+    items: [
+      'An open customer credit (for example an overpaid deposit) can now be put on another open invoice of the same customer, from Bank Review or Customer balances. Undo is available and keeps a record.',
+      'Customer balances now also tracks, per customer, invoices paid too much (to check) and invoices paid short. Existing balances and totals are unchanged.',
+    ],
+  },
+  {
     version: 'v55.83-ACO',
     date: '2026-12-04',
     label: 'Audit Trail: customer and release on deposit matches',
