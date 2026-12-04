@@ -7,6 +7,8 @@ import selection from '../../../../../release-management/lib/selection';
 import checkpoint from '../../../../../release-management/lib/warehouse-checkpoint';
 import register from '../../../../../release-management/release-register.json';
 import { readReleasePause } from '../../../../lib/release-pause'; // v55.83-YQ — the stop switch
+import releaseWindow from '../../../../../release-management/lib/window'; // maintenance window (Max, 4 Dec 2026)
+import { readWindows } from '../../../../lib/release-window';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 // v55.83-YW — GET database reads in this route are never kept in Next's Data Cache (it froze Change Schedule at 24 Nov 12:08 UTC)
@@ -62,6 +64,24 @@ export async function POST(request) {
         if (candidate.error) return response({ error: { message: 'Request type could not be confirmed.' } }, 409);
         if (!selection.workerSupports(candidate.data?.detail?.candidate, body.version)) return response({ data: false });
         result = await db.rpc('release_claim', { p_request: body.request, p_worker: worker }); break;
+      // Maintenance window (Max, 4 Dec 2026): the worker reads the window history and saves ONE result per request row.
+      case 'windows': {
+        const w = await readWindows(db);
+        if (w.error) return response({ error: { message: w.error } }, 409);
+        return response({ data: { installed: w.installed, rows: w.rows, running: w.running, paused: w.paused } });
+      }
+      case 'window_result': {
+        if (!['opened', 'open_failed', 'closed', 'close_failed'].includes(body.action)) return response({ error: { message: 'Invalid window result.' } }, 400);
+        if (!Number.isSafeInteger(Number(body.ref)) || Number(body.ref) < 1) return response({ error: { message: 'Invalid window request.' } }, 400);
+        const detail = body.detail && typeof body.detail === 'object' && !Array.isArray(body.detail) ? body.detail : {};
+        if (JSON.stringify(detail).length > 4000) return response({ error: { message: 'Window result too large.' } }, 400);
+        const w = await readWindows(db);
+        if (w.error || !w.installed) return response({ error: { message: 'Window history unavailable.' } }, 409);
+        const state = releaseWindow.windowState(w.rows);
+        if (!releaseWindow.resultAllowed(state, body.ref, body.action)) return response({ error: { message: 'This window step is not waiting for a result.' } }, 409);
+        result = await db.from('release_windows').insert({ request_id: state.requestId, action: body.action, ref_id: Number(body.ref), recorded_by: worker, detail }).select('id').single();
+        break;
+      }
       case 'finish':
         result = await db.rpc('release_finish', { p_request: body.request, p_worker: worker, p_event: body.event, p_attention: body.attention }); break;
       default: return response({ error: { message: 'Unsupported worker operation.' } }, 400);

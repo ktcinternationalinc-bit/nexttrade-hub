@@ -6,6 +6,8 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.join(__dirname, '..');
 const deps = process.env.TEST_DEPS || path.join(root, 'node_modules');
 const code = transform(fs.readFileSync(path.join(root, 'src/components/ChangeScheduleTab.jsx'), 'utf8'), { transforms: ['jsx', 'imports'] }).code;
+// Maintenance window buttons (Max, 4 Dec 2026) live in their own component file.
+const windowCode = transform(fs.readFileSync(path.join(root, 'src/components/MaintenanceWindowBar.jsx'), 'utf8'), { transforms: ['jsx', 'imports'] }).code;
 (async () => {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
@@ -17,7 +19,7 @@ const code = transform(fs.readFileSync(path.join(root, 'src/components/ChangeSch
         await page.setContent('<div role="banner" aria-label="App header" style="height:66px;position:sticky;top:0"></div><div id="root"></div>');
         await page.addScriptTag({ path: path.join(deps, 'react/umd/react.development.js') });
         await page.addScriptTag({ path: path.join(deps, 'react-dom/umd/react-dom.development.js') });
-        await page.evaluate(({ code, manager }) => {
+        await page.evaluate(({ code, windowCode, manager }) => {
           const items = ['One', 'Two', 'Three', 'Blocked'].map((name, i) => ({ id: 'fix-' + i, title: name, needsMax: true, manifest: { sha: 'a'.repeat(40), files: [{ path: 'resources/views/' + name + '.blade.php' }] } }));
           items[1].dependsOn = ['fix-0'];
           items[1].manifest.files = items[0].manifest.files;
@@ -35,6 +37,7 @@ const code = transform(fs.readFileSync(path.join(root, 'src/components/ChangeSch
             if (opts?.method === 'POST') {
               const body = JSON.parse(opts.body);
               window.posts.push(body);
+              if (url === '/api/releases/window') return { ok: true, note: 'Asked.' };
               if (url === '/api/releases/review') {
                 const passed = body.item_ids.every(id => signoffs[id].canGo);
                 const results = items.filter(it => body.item_ids.includes(it.id)).map(it => ({ id: it.id, sha: it.manifest.sha, files: it.manifest.files.map(file => file.path), steps: [], note: signoffs[it.id].why }));
@@ -56,13 +59,15 @@ const code = transform(fs.readFileSync(path.join(root, 'src/components/ChangeSch
             return snapshot;
           } });
           const mod = { exports: {} };
-          new Function('require', 'module', 'exports', code)(id => {
+          const fakeRequire = id => {
             if (id === 'react') return React;
             if (id === './ReleasePauseBar') return () => null;
+            if (id === './MaintenanceWindowBar') { const m = { exports: {} }; new Function('require', 'module', 'exports', windowCode)(fakeRequire, m, m.exports); return m.exports; }
             return { supabase: { auth: { getSession: async () => ({ data: { session: { access_token: 'test' } } }) } } };
-          }, mod, mod.exports);
+          };
+          new Function('require', 'module', 'exports', code)(fakeRequire, mod, mod.exports);
           ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(mod.exports.default));
-        }, { code, manager });
+        }, { code, windowCode, manager });
         await page.getByRole('heading', { name: 'One', exact: true }).waitFor();
         if (manager) {
           const toolbar = page.getByRole('group', { name: 'Selected Warehouse changes' });
@@ -137,7 +142,31 @@ const code = transform(fs.readFileSync(path.join(root, 'src/components/ChangeSch
             d.signoffs['fix-0'].requiresMaintenanceWindow = true; });
           await page.getByRole('button', { name: 'Refresh page', exact: true }).click();
           await active.getByText('Approved - waiting for the maintenance window or worker pickup', { exact: false }).waitFor();
-          await active.getByText('Start time depends on when the Warehouse operator pauses writes and opens this request’s maintenance window.').waitFor();
+          await active.getByText('This database change starts when a super admin pauses the live Warehouse for it.').waitFor();
+          // Maintenance window (Max, 4 Dec 2026): before the table is installed the button is explained, not shown.
+          await active.getByText('The Pause Warehouse button appears once the maintenance window table is installed.').waitFor();
+          await page.evaluate(() => { const d = window.releaseData;
+            d.maintenanceWindow = { installed: true, canManage: true, paused: false, state: { phase: 'idle', head: 0 }, recent: [] };
+            Object.assign(d.signoffs['fix-0'], { canOpenWindow: true }); });
+          await page.getByRole('button', { name: 'Refresh page', exact: true }).click();
+          await active.getByRole('button', { name: 'Pause Warehouse and start this release', exact: true }).click();
+          const pauseNow = active.getByRole('button', { name: 'Pause Warehouse now', exact: true });
+          assert.ok(await pauseNow.isDisabled());
+          await active.getByLabel('Type PAUSE to confirm').fill('PAUSE');
+          await pauseNow.click();
+          await active.getByText('Asked.', { exact: true }).waitFor();
+          const windowPost = await page.evaluate(() => window.posts[window.posts.length - 1]);
+          assert.deepEqual(windowPost, { action: 'open', request_id: 1, head: 0, confirm: 'PAUSE' });
+          await page.evaluate(() => { const d = window.releaseData;
+            d.maintenanceWindow.state = { phase: 'open', requestId: 1, openedAt: '2026-12-04T10:00:00Z', expiresAt: '2026-12-04T10:55:00Z', head: 2 }; });
+          await page.getByRole('button', { name: 'Refresh page', exact: true }).click();
+          await page.getByText('LIVE WAREHOUSE PAUSED for request #1', { exact: false }).waitFor();
+          await page.getByRole('button', { name: 'Reopen warehouse', exact: true }).click();
+          await page.getByLabel('Type REOPEN to confirm').fill('REOPEN');
+          await page.getByRole('button', { name: 'Reopen warehouse now', exact: true }).click();
+          const reopenPost = await page.evaluate(() => window.posts[window.posts.length - 1]);
+          assert.deepEqual(reopenPost, { action: 'close', request_id: 1, head: 2, confirm: 'REOPEN' });
+          await page.evaluate(() => { delete window.releaseData.maintenanceWindow; });
           await page.evaluate(() => { const d = window.releaseData;
             Object.assign(d.signoffs['fix-0'], { executing: true, canWithdraw: false, execution: { request_id: 1, phase: 'running', started_at: '2026-11-24T13:15:00Z' } }); });
           await page.getByRole('button', { name: 'Refresh page', exact: true }).click();

@@ -10,6 +10,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import ReleasePauseBar from './ReleasePauseBar'; // v55.83-YQ — the stop switch for warehouse releases
+import { WindowBar, WindowStart } from './MaintenanceWindowBar'; // maintenance window buttons (Max, 4 Dec 2026)
 
 var C = {
   bg: '#0a0e1a', panel: '#111827', card: '#151c2e',
@@ -248,7 +249,9 @@ function Row(props) {
           {(props.sign.requestId || props.sign.execution?.request_id) && <div style={{ fontWeight: 400 }}>Request #{props.sign.requestId || props.sign.execution.request_id}</div>}
           {props.sign.execution?.started_at && <div style={{ fontWeight: 400 }}>Started {fmtWhen(props.sign.execution.started_at)}</div>}
           {props.sign.requiresMaintenanceWindow && !props.sign.executing && where === 'staging' &&
-            <div style={{ fontWeight: 400 }}>Start time depends on when the Warehouse operator pauses writes and opens this request’s maintenance window.</div>}
+            <div style={{ fontWeight: 400 }}>This database change starts when a super admin pauses the live Warehouse for it.</div>}
+          {props.sign.requiresMaintenanceWindow && !props.sign.executing && where === 'staging' &&
+            <WindowStart sign={props.sign} data={props.data} onDone={props.onDone} />}
           {!props.sign.requiresMaintenanceWindow && !props.sign.executing && props.sign.kind === 'go' && where === 'staging' &&
             <div style={{ fontWeight: 400 }}>This request starts when the deployment worker picks it up.</div>}
         </div>}
@@ -509,6 +512,7 @@ export default function ChangeScheduleTab() {
             </div>
             <button type="button" onClick={load} style={btn(C.codex, true)}>Refresh page</button>
           </div>
+          {statusReadable && <WindowBar data={data} onDone={load} />}
           {canSign && statusReadable && <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
             <b>{selectedIds.length} selected</b>
             {selectionAction === 'go' ? <>

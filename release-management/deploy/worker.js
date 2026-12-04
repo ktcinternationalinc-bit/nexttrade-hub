@@ -13,6 +13,7 @@ const gate = require('../lib/gate');
 const { authorized } = require('../lib/worker-authorization');
 const { prepareDataCommand, executeDataCommand, loadOrderQueueMigrations } = require('./warehouse-data-plan');
 const { loadSchemaRelease, schemaWindow } = require('./schema-worker');
+const { handleWindow } = require('./window-worker');
 const VERSION = 'warehouse-worker-v1';
 function arg(key) { const i = process.argv.indexOf(key); return i < 0 ? '' : process.argv[i + 1]; }
 async function must(query) { const r = await query; if (r.error) throw new Error(r.error.message); return r.data; }
@@ -111,6 +112,11 @@ async function poll(db, config, warehouseRepo, worker, runner) {
   const sw = remote.liveSwitch(config);
   await must(db.from('release_worker_status').upsert({ id: 1, worker, version: VERSION, enabled: sw.on, last_seen: new Date().toISOString() }));
   if (!sw.on) return { state: 'disabled', reasons: sw.why };
+  // Maintenance window first (Max, 4 Dec 2026): after an open the approved release can start in this same poll;
+  // a close (reopen) is the only step of its poll.
+  let windowStep = null;
+  if (typeof db.windows === 'function') windowStep = await handleWindow(db, config, runner);
+  if (windowStep && windowStep.kind === 'close') return { window: windowStep.action, state: 'window', note: windowStep.note };
   const requests = await must(db.from('release_signoffs').select('*').eq('scope', 'warehouse').in('action', ['go', 'rollback']).order('id', { ascending: true }).limit(5000));
   for (const request of requests) {
     if (request.detail?.execution !== VERSION) continue;
@@ -119,9 +125,9 @@ async function poll(db, config, warehouseRepo, worker, runner) {
     const claimed = await must(db.rpc('release_claim', { p_request: request.id, p_worker: worker }));
     if (!claimed) continue;
     const event = await executeRequest(db, request, config, warehouseRepo, worker, runner);
-    return { request: request.id, state: event.action };
+    return { request: request.id, state: event.action, window: windowStep ? windowStep.action : undefined };
   }
-  return { state: 'idle' };
+  return windowStep ? { state: 'idle', window: windowStep.action, note: windowStep.note } : { state: 'idle' };
 }
 async function main() {
   const config = JSON.parse(fs.readFileSync(arg('--config') || path.join(__dirname, 'config.json'), 'utf8'));

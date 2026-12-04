@@ -8,6 +8,10 @@ function channel(url, token) {
     return response.json();
   }
   return {
+    // Maintenance window (Max, 4 Dec 2026): read the window history, read the release history, save one window result.
+    windows: async () => { const r = await call({ op: 'windows' }); if (r.error) throw new Error(r.error.message); return r.data; },
+    history: async () => { const r = await call({ op: 'history' }); if (r.error) throw new Error(r.error.message); return r.data || []; },
+    windowResult: (ref, action, detail) => call({ op: 'window_result', ref, action, detail }),
     authorize: async (userId, requireSuperAdmin) => { const r = await call({ op: 'authorized', userId, requireSuperAdmin: requireSuperAdmin === true }); if (r.error) throw new Error(r.error.message); return r.data === true; },
     from(table) {
       let requests = false; let enabled;

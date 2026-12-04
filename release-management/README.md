@@ -155,3 +155,28 @@ Codex / test evidence in the history follows on the next Hub release.
   change until a person checks the live site and `register.recordRecovery(id, "staging"|"live", "<who checked
   what>")` is recorded. `history-row.js` derives the row from that recorded outcome: an unconfirmed restore can
   only be written as `recovery_incomplete` / `rollback_failed`, never as "failed / put back".
+
+## Maintenance window buttons (Max, 4 Dec 2026)
+
+Max: "i need to have the power to move these items". Before this, an approved Warehouse **database** release
+(for example Rolls / Not rolls, request #27) waited forever: the worker only runs one while the live Warehouse is in
+maintenance mode AND a one-hour permit `~/code-backups/warehouse-maintenance/request-<id>.json` exists, and nothing
+on the screen could create either.
+
+- **Pause Warehouse and start this release** (super admin, type `PAUSE`) on an approved database release. The office
+  worker, on its next check (about a minute): refuses if the stop switch is on, a release is running or the server
+  release lock is present; runs `php artisan down --retry=60`; writes the permit (mode 0600, 55 minutes, exact request
+  and build; an older permit is moved aside); proves it with the same check the release program uses. If any step
+  fails it brings the Warehouse back up and records why. In the same check it then starts the release, which backs
+  up, migrates, installs and **leaves the Warehouse paused**.
+- **Reopen warehouse** (super admin, type `REOPEN`) on the paused banner. Refused while the release is still running.
+  The worker runs `php artisan up`, moves the permit to `request-<id>.completed-<time>.json`, then records the build
+  check (`tools/verify-build.php`) and the site's answer.
+- History: table `release_windows` (`sql/release-maintenance-window.sql`), append-only like `release_signoffs`; one
+  request per screen state, one worker result per request. The Hub route is `/api/releases/window`; the worker reads
+  and writes it through ops `windows` / `window_result` on its own channel.
+- Roll back is unchanged: **Select code rollbacks** restores the program files from the recorded backup and refuses if a
+  later change touched them. Database additions stay (add-only); migration files and the version-history files are not
+  part of a worker roll back.
+- Tests: `__tests__/test-release-maintenance-window.cjs` (state, permit, worker steps on a fake server, both routes,
+  screen pieces) and `__tests__/test-release-window-sql.cjs` (the SQL on a throwaway database).

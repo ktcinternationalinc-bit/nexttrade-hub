@@ -21,6 +21,8 @@ import selection from '../../../../release-management/lib/selection';
 import checkpoint from '../../../../release-management/lib/warehouse-checkpoint';
 // v55.83-YJ — the latest sign-off / roll-back request per change (read only here; writes are /api/releases/signoff)
 import { SIGNOFF_TABLE, SIGNOFF_COLUMNS, latestByItem, itemSignState, tableMissing, historyList } from '../../../lib/release-signoff';
+import { readWindows } from '../../../lib/release-window'; // maintenance window (Max, 4 Dec 2026)
+import releaseWindow from '../../../../release-management/lib/window';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -79,6 +81,12 @@ export async function GET(request) {
     else { signRows = sr.data || []; if (signRows.length === 5000) { signoffsError = 'History limit reached; release actions are blocked until the full history is loaded.'; } }
   } catch (eS) { signoffsError = 'The sign-offs could not be read right now.'; }
   var latest = latestByItem(signRows);
+  // Maintenance window (Max, 4 Dec 2026): who may pause / reopen the Warehouse, and what the window is doing now.
+  var mw = await readWindows(db);
+  var mwState = mw.installed && !mw.error ? releaseWindow.windowState(mw.rows) : null;
+  var maintenanceWindow = { installed: mw.installed, error: mw.error || '', state: mwState, paused: mw.paused === true,
+    canManage: canSign && ctx.isSuperAdmin === true && !!mwState,
+    recent: (mw.rows || []).slice(-12).reverse().map(function (r) { return { id: r.id, request_id: r.request_id, action: r.action, by: r.signed_by_name || r.recorded_by || '', at: r.created_at, note: (r.detail && r.detail.note) || '' }; }) };
   var signoffs = {};
   var readable = signoffsInstalled && !signoffsError;
   items.forEach(function (it) {
@@ -108,6 +116,8 @@ export async function GET(request) {
         stt.why = 'The Warehouse migration worker must be online before you can review and approve this change. Ask the office operator to check the worker, then refresh.';
       }
     }
+    stt.canOpenWindow = !!(maintenanceWindow.canManage && readable && executionReady && mwState.phase === 'idle' && !maintenanceWindow.paused &&
+      stt.requiresMaintenanceWindow && stt.kind === 'go' && !stt.executing && workerOnline && !mw.running);
     if (!executionReady) { stt.canGo = false; stt.canRollback = false; stt.canWithdraw = false; }
     if (!canSign || !readable) { stt.canGo = false; stt.canRollback = false; stt.canWithdraw = false; }
     if (!readable) { stt.kind = 'unknown'; }
@@ -153,6 +163,7 @@ export async function GET(request) {
     liveCount: live.length,
     protocol: register.protocol || [],
     protocolNote: register.protocolNote || '',
-    deployAutomation: { status: workerOnline ? 'online' : 'offline' }
+    deployAutomation: { status: workerOnline ? 'online' : 'offline' },
+    maintenanceWindow: maintenanceWindow
   }, { headers: LIVE_HEADERS });
 }
