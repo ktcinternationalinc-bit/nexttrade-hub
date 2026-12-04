@@ -160,7 +160,10 @@ console.log('ACT — wire ↔ bank review (4 Dec): fixes from the independent re
   var WN = R('src/components/WhatsNewWidget.jsx'); var PG = R('src/app/page.jsx');
   // the letter is set at push time: find the What's New entry with this build's label; the badge must show that same version
   var mine = WN.replace(/\r/g, '').match(/version: '(v55\.83-[A-Z]+)',\s*date: '[^']*',\s*label: 'Wires and bank feed: safer automatic closing, clearer warnings'/);
-  check('8a: What’s New carries this build and the badge shows it', !!mine && PG.indexOf('>' + mine[1] + '</span>') > 0, mine && mine[1]);
+  // A later build moves the badge on (4 Dec, ACW/ACX): the badge must show this build or one listed ABOVE it in What's New (newer), never an older one.
+  var order = (WN.replace(/\r/g, '').match(/version: '(v55\.83-[A-Z]+)'/g) || []).map(function (v) { return v.slice(10, -1); });
+  var badge = (PG.match(/>(v55\.83-[A-Z]+)<\/span>/) || [])[1];
+  check('8a: What’s New carries this build and the badge shows it or a newer build', !!mine && !!badge && order.indexOf(badge) > -1 && order.indexOf(badge) <= order.indexOf(mine[1]), mine && (mine[1] + ' / badge ' + badge));
 
   console.log('ACT wire ↔ bank review: ' + pass + ' passed, ' + failN + ' failed');
   try { fs.writeFileSync(mockPath, 'module.exports={createClient:function(){return global.__db;}};'); } catch (eR) { /* keep */ }
