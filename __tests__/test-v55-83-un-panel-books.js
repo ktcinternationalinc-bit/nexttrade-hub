@@ -5,13 +5,17 @@ var root = path.join(__dirname, '..');
 require(path.join(root, 'node_modules/sucrase/register'));
 var PA = require(path.join(root, 'src/lib/permission-aliases.js'));
 var SP = require(path.join(root, 'src/lib/server-permissions.js'));
+var MV = require(path.join(root, 'src/lib/margin-visibility.js'));
 var pass = 0, failN = 0;
 function check(l, c, x) { if (c) { pass++; } else { failN++; } console.log((c ? '  ✓ ' : '  ✗ FAIL: ') + l + (c ? '' : '  ' + JSON.stringify(x === undefined ? '' : x).substring(0, 400))); }
 var src = fs.readFileSync(path.join(root, 'src/components/BankingAccessPanel.jsx'), 'utf8');
 function grab(sig) { var a = src.indexOf(sig); var i = src.indexOf('{', a); var d = 0, j = i; for (; j < src.length; j++) { if (src[j] === '{') { d++; } else if (src[j] === '}') { d--; if (d === 0) { break; } } } return src.slice(a, j + 1); }
 var code = [grab('function has(u, key)'), grab('function legacyOn(x)'), grab('function summary(x)')].join('\n') + '\nmodule.exports = { has: has, legacyOn: legacyOn, summary: summary };';
 function panel(perms) {
-  var ctx = { module: {}, permissions: perms, effectiveSwitch: PA.effectiveSwitch, BANKING_KEYS: ['accounting.view'], grantFor: function () { return null; }, Object: Object };
+  // runner-clean realign: since 68ffd948 ("Separate full P&L links from Profitability access") has() also checks the typed / ledger
+  // P&L switches, imported from margin-visibility — hand the eval the same two constants the component imports.
+  var ctx = { module: {}, permissions: perms, effectiveSwitch: PA.effectiveSwitch, BANKING_KEYS: ['accounting.view'], grantFor: function () { return null; }, Object: Object,
+    TYPED_PNL_PERMISSION: MV.TYPED_PNL_PERMISSION, LEDGER_PNL_PERMISSION: MV.LEDGER_PNL_PERMISSION };
   vm.runInNewContext(code, ctx); return ctx.module.exports;
 }
 function server(perms, perm) { var mp = {}, deny = {}; Object.keys(perms.u).forEach(function (k) { (perms.u[k] ? mp : deny)[k] = true; }); return SP.userHasPermission({ role: 'staff', isSuperAdmin: false, mp: mp, deny: deny }, perm); }

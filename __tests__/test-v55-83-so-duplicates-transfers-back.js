@@ -127,7 +127,9 @@ function fresh() {
 var mockPath = path.join(__dirname, 'helpers', 'mock-supabase-js.js');
 fs.writeFileSync(mockPath, 'module.exports={createClient:function(){return global.__db;}};');
 var orig = Module._resolveFilename;
-Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') { return mockPath; } return orig.apply(this, arguments); };
+// v55.83-WQ (a305196f): the routes act only for the verified signed-in person — here (no sign-in server) the shared test stand-in
+// takes the caller from the body, as in the other in-memory route tests
+Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') { return mockPath; } if (/lib[\/]verified-caller(.js)?$/.test(req)) { return path.join(__dirname, 'helpers', 'stub-verified-caller.js'); } return orig.apply(this, arguments); };
 global.__db = fresh();
 var dupRoute = require(path.join(root, 'src/app/api/accounting/duplicates/route.js'));
 var expRoute = require(path.join(root, 'src/app/api/accounting/expense-rules/route.js'));
@@ -222,15 +224,18 @@ function sum(dir) { var s = 0; global.__db.t.bank_transactions.forEach(function 
   check('D7: database — a closed month, an invoice match, a transfer link, a split, a bill payment or a wire each block removal',
     ['closed month', 'invoice match', "'transfer'", "'split'", 'bill payment', "'wire'"].every(function (k) { return SQL.indexOf(k) > 0; }));
   var AT = R('src/components/AccountingTab.jsx'), BRT = R('src/components/BankReviewTab.jsx'), PG = R('src/app/page.jsx');
+  // re-pointed (later builds): the Back record also carries an optional label / note, and the button prefers that label over the tab name
   check('D8: Back — a jump from inside a screen remembers the screen and the scroll position, and shows an obvious "← Back to …" button',
-    AT.indexOf('setBack({ sub: sub, y: y0 });') > 0 && AT.indexOf('← Back to {labelOfSub(tabs, back.sub)}') > 0 && AT.indexOf('window.scrollTo(0, b0.y || 0)') > 0);
+    AT.indexOf('setBack({ sub: sub, y: y0') > 0 && AT.indexOf('← Back to {back.label || labelOfSub(tabs, back.sub)}') > 0 && AT.indexOf('window.scrollTo(0, b0.y || 0)') > 0);
   check('D9: Back — the screen you left stays alive (hidden), so its filters and open rows are exactly as you left them',
-    AT.indexOf("function alive(k) { return sub === k || (back && back.sub === k); }") > 0 && (AT.match(/alive\('/g) || []).length === 8 && (AT.match(/onGo=\{goFrom\}/g) || []).length === 7 && AT.indexOf('onGo={setSub}') < 0);
-  check('D10: Back — picking a tab from the strip is a fresh start (no stale Back button)', AT.indexOf('function pickTab(k) { setBack(null); setSub(k); }') > 0 && AT.indexOf('onClick={function () { pickTab(k); }}') > 0);
+    AT.indexOf("function alive(k) { return sub === k || (back && back.sub === k); }") > 0 && (AT.match(/alive\('/g) || []).length >= 8 && (AT.match(/onGo=\{goFrom\}/g) || []).length >= 7 && AT.indexOf('onGo={setSub}') < 0); // re-pointed: later builds kept more screens alive (12 / 12 now) — at least the original ones
+  // re-pointed: pickTab now also clears the other jump targets (bill / wire / cost group / vendor balances) between setBack(null) and setSub(k)
+  check('D10: Back — picking a tab from the strip is a fresh start (no stale Back button)', /function pickTab\(k\) \{ setBack\(null\);[^}]*setSub\(k\); \}/.test(AT) && AT.indexOf('onClick={function () { pickTab(k); }}') > 0);
   check('D11: transaction details have an obvious ✕ Close button and a Back button (white, dark text — readable in the dark skin)',
     BRT.indexOf('>✕ Close</button>') > 0 && BRT.indexOf("← Back{props.backLabel ? ' to ' + props.backLabel : ''}") > 0 && BRT.indexOf('text-xs">✕ close') < 0);
   check('D12: a transaction opened from Banking returns to Banking — which stays alive, so the account, filters and position are kept',
     PG.indexOf("setAcctReturn({ tab: tab, y: y0, label: tab === 'bank' ? 'Banking' : 'where you were' });") > 0 && PG.indexOf("(tab === 'bank' || (acctReturn && acctReturn.tab === 'bank'))") > 0 && PG.indexOf('onReturn={acctReturn ? returnFromAccounting : null}') > 0);
+  require.extensions['.css'] = function (m) { m.exports = {}; }; // AccountingTab now pulls in CSS modules; layout is covered elsewhere (as test-v55-83-aaa-work-feed.js)
   var A = require(path.join(root, 'src/components/AccountingTab.jsx'));
   check('D13: the Back button names the screen in plain words', A.labelOfSub([['waiting', '🔔 Waiting for me'], ['all_txns', '📑 All Transactions']], 'waiting') === 'Waiting for me' && A.labelOfSub([], 'zzz') === 'the previous screen');
   var DP = R('src/components/DuplicateCheckPanel.jsx');

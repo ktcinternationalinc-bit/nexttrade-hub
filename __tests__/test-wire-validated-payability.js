@@ -18,6 +18,9 @@ Module._load = function (name) {
   if (/lib[\\/]verified-caller(\.js)?$/.test(name)) return require('./helpers/stub-verified-caller');
   return originalLoad.apply(this, arguments);
 };
+// ACA: a passing Warehouse Check comparison for each goods bill (assemble stubbed as in test-wire-warehouse-second-signature.js)
+require('../src/lib/weight-check-server').assemble = async (_db, ids) => ({ items: ids.map(b => ({ bill_ids: [b], bill_lines: [{ bill_id: b }], item_key: 'wh-' + b, kind: 'product',
+  comparison_fp: 'fp-1', outcome: 'equal', last_verified_at: '2026-11-28T11:00:00.000Z', state: 'unreviewed' })) });
 const route = require('../src/app/api/accounting/wire-packages/route');
 const W = require('../src/lib/wire-audit');
 const T = require('../src/lib/wire-bill-tree');
@@ -34,14 +37,17 @@ function seed(kind = 'affiliate', status = 'validated') {
   const payee = kind === 'affiliate' ? 'NextTrade Industries' : kind === 'vendor' ? 'Example Vendor' : 'RTM Capital';
   db = new MemDB({
     users: [{ id: 'u1', name: 'Preparer', role: 'staff', active: true }, { id: 'u2', name: 'Signer', role: 'staff', active: true }, { id: 'u9', name: 'Admin', role: 'super_admin', active: true }, { id: 'viewer', role: 'staff', active: true }],
-    module_permissions: ['u1', 'u2'].flatMap(user => ['accounting.clickbooks.access', 'wires.prepare', 'wires.signoff', 'wires.send', 'wires.override', 'bills.view'].map(key => ({ user_id: user, module_name: key, has_access: true }))).concat(
+    module_permissions: ['u1', 'u2'].flatMap(user => ['accounting.clickbooks.access', 'wires.prepare', 'wires.signoff', 'wires.send', 'wires.override', 'bills.view', 'bills.weight_check.view'].map(key => ({ user_id: user, module_name: key, has_access: true }))).concat(
       ['accounting.clickbooks.access', 'wires.view'].map(key => ({ user_id: 'viewer', module_name: key, has_access: true }))),
     vendor_bills: [{ id: id(1), vendor_name: 'Example Vendor', bill_number: 'B-1', bill_date: '2026-11-01', total_amount: 100, record_status: 'active', validation_status: status,
       paid_via: kind === 'vendor' ? null : payee, shipment_direction: 'inbound', other_reference: 'PO-1', bill_type: 'supplier', wave_business_id: US }],
     company_bill_links: kind === 'affiliate' ? [{ id: 'link', company_id: 'NEXTRADE_BOOKS', bill_id: id(1), status: 'active' }] : [],
     wire_packages: [], wire_package_lines: [], vendor_bill_payments: [], wire_package_files: [], wire_package_overrides: [], wire_bill_reviews: [], hub_audit_log: [],
     paid_through_parties: [], bank_transactions: [], expense_rules: [],
+    // v55.83-ACA (101bf4f1): the second signer confirms the bill in Warehouse Check — its vendor is in scope (as test-wire-warehouse-second-signature.js)
+    wc_vendor_scope: [{ version: 1, vendor_keys: ['example vendor'], vendor_names: ['Example Vendor'] }], wc_decisions: [],
   });
+  db.hooks = { wc_decisions: { insert(row) { if (db.t.wc_decisions.some(x => x.id === row.id)) return { code: '23505' }; row.at = new Date().toISOString(); } } };
   db.partialWires = true;
   db.rpcs = { hub_payment_guards_installed: () => true };
   return { payee_kind: kind, payee_name: payee, lines: [{ bill_id: id(1), amount: 60 }] };
@@ -57,8 +63,14 @@ async function draft(body) {
   assert.equal(r.ok, true, JSON.stringify(r)); return r.id;
 }
 async function sign(key, user) {
+  const first = pkg(key).signoff1_by;
+  if (first && first !== user) { // ACA: after the first signature the second signer confirms in Warehouse Check instead of review_bill
+    const confirmed = await call({ action: 'confirm_warehouse_bill', id: key, bill_id: id(1), comparisons: ['wh-' + id(1) + ':fp-1'] }, user);
+    assert.equal(confirmed.ok, true, JSON.stringify(confirmed));
+  } else if (!first) {
   const review = await call({ action: 'review_bill', id: key, bill_id: id(1) }, user);
   assert.equal(review.ok, true, JSON.stringify(review));
+  }
   return call({ action: 'signoff', id: key, note: 'Verified bill and amounts against the records' }, user);
 }
 async function approved(body) {
@@ -213,8 +225,9 @@ function atValidationRead(effect) {
   assert.ok(rowNode);
   const code = sucrase.transform('const row = ' + source.slice(rowNode.start, rowNode.end) + ';', { transforms: ['jsx'] }).code;
   let toggles = 0;
-  const renderRow = new Function('React', 'ed', 'wireReady', 'pickedVendor', 'togglePick', 'INK', 'MUTED', 'SUB', 'ValidateInline', 'perms', 'userProfile', 'toast', 'loadBills', 'BillFields', 'busy', 'saveField', 'fmt', 'setEd', code + '\nreturn row;')(
-    React, { kind: 'affiliate', picks: { pending: '25' } }, W.wireReady, null, () => { toggles++; }, '#111', '#555', '#333', () => null, {}, {}, {}, () => {}, () => null, false, () => {}, n => String(n), () => {});
+  const renderRow = new Function('React', 'ed', 'wireReady', 'pickedVendor', 'togglePick', 'INK', 'MUTED', 'SUB', 'ValidateInline', 'perms', 'userProfile', 'toast', 'loadBills', 'BillFields', 'busy', 'saveField', 'fmt', 'setEd', 'scopeBills', 'scoped', code + '\nreturn row;')(
+    React, { kind: 'affiliate', picks: { pending: '25' } }, W.wireReady, null, () => { toggles++; }, '#111', '#555', '#333', () => null, {}, {}, {}, () => {}, () => null, false, () => {}, n => String(n), () => {},
+    new Map(), false); // ABW (d8f2c6b4): the row also reads the selected-bills scope; none here
   const row = renderRow(pending);
   const html = renderToStaticMarkup(React.createElement('table', null, React.createElement('tbody', null, row)));
   const checkbox = row.props.children[0].props.children;

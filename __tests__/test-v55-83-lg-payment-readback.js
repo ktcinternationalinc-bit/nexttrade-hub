@@ -37,7 +37,8 @@ ok('3: if Wave REJECTS the txn-link fields it records that explicitly and retrie
   /recommended_link_key/.test(route));
 ok('4: Wave Sync Center Import tab has a "Check Wave payments" button wired to the read-back route',
   /function runPaymentReadback\(\)/.test(sync) &&
-  /fetch\('\/api\/wave\/payment-readback'/.test(sync) &&
+  // runner-clean: v55.83-XK (d0d214a4) moved Wave screens to hubFetch (verified sign-in) — accept either.
+  /(?:hubFetch|\bfetch)\('\/api\/wave\/payment-readback'/.test(sync) &&
   /Check Wave payments/.test(sync));
 ok('5: (Codex fix) blotter treats ONLY wave_csv/wave_import as "from Wave" — a Hub-picked Wave category is NOT mislabeled inbound',
   /var fromWave = \(t\.category_source === 'wave_csv' \|\| t\.category_source === 'wave_import'\);/.test(br) &&

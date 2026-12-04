@@ -55,7 +55,7 @@ var oldB = oldBlocks([RTM, NT], lines, pays, billById, '2026-10-01', '2026-11-30
 var nowB = PT.buildPaidThroughBlocks(args([RTM, NT]));
 check('A1: same companies, same payments, same covered bills, same remainder — to the cent', nowB.length === oldB.length && nowB.every(function (b, i) { var o = oldB[i]; return b.payer === o.payer && b.kind === o.kind && b.payments_total === o.payments_total && b.payments_count === o.payments_count && b.allocations_total === o.allocations_total && b.service_fee === o.service_fee; }), { nowB: nowB.map(function (b) { return [b.payer, b.kind, b.payments_total, b.allocations_total, b.service_fee]; }), oldB: oldB });
 var rowsA = nowB.map(function (b) { return PT.remainderRows(b); });
-check('A2: and the remainder is still ONE row per company with its own label and kind (RTM: fee, an expense; NextTrade: advance, not P&L)', rowsA[0].length === 1 && rowsA[0][0].key === '__pt_rtm_capital' && rowsA[0][0].kind === 'expense' && rowsA[0][0].total === 16000 && /RTM service fee/.test(rowsA[0][0].label) && rowsA[1].length === 1 && rowsA[1][0].key === '__pt_nexttrade_industries' && rowsA[1][0].kind === 'not_pnl' && rowsA[1][0].total === 5000 && /Advance with NextTrade/.test(rowsA[1][0].label), rowsA);
+check('A2: and the remainder is still ONE row per company with its own label and kind (RTM: fee, an expense; NextTrade: advance, not P&L)', rowsA[0].length === 1 && rowsA[0][0].key === '__pt_rtm_capital' && rowsA[0][0].kind === 'expense' && rowsA[0][0].total === 16000 && /RTM — provisional Professional Fees/.test(rowsA[0][0].label) /* runner-clean: ffe7272f (28 Nov, Reconcile RTM transfer fees) renamed RTM's remainder row; same key, kind and $16,000 */ && rowsA[1].length === 1 && rowsA[1][0].key === '__pt_nexttrade_industries' && rowsA[1][0].kind === 'not_pnl' && rowsA[1][0].total === 5000 && /Advance with NextTrade/.test(rowsA[1][0].label), rowsA);
 
 console.log('SR — B. with the date set (Nov 15): older entries as booked, newer ones broken down');
 var RTM2 = Object.assign({}, RTM, { provider_from: '2026-11-15' }), NT2 = Object.assign({}, NT, { provider_from: '2026-11-15' });
@@ -66,7 +66,7 @@ check('B2: NextTrade before Nov 15 — still an ADVANCE: $10,000 sent, $7,000 of
 var nNew = by['NextTrade Industries']; var nRows = PT.remainderRows(nNew);
 check('B3: NextTrade from Nov 15 — like RTM: $6,000 = bills $4,000 + service fee $250 + waiting for bills $1,750 (all expense; a voided payment is ignored)', nNew.kind === 'service_provider' && nNew.payments_total === 6000 && nNew.allocations_total === 4000 && nNew.fees_booked === 250 && nNew.waiting === 1750 && nNew.remainder_other === 0 && nRows.length === 2 && nRows.every(function (r) { return r.kind === 'expense'; }) && sum(nRows, function (r) { return r.total; }) === 2000, { nNew: nNew, nRows: nRows });
 var rB = by['RTM Capital']; var rRows = PT.remainderRows(rB);
-check('B4: RTM — the Oct line keeps its old "service fee (payments − covered bills)" $4,000; the Nov 16 line is bills $38,000 + service fee $1,300 + waiting $10,700', rB.payments_total === 80000 && rB.allocations_total === 64000 && rB.service_fee === 16000 && rB.fees_booked === 1300 && rB.waiting === 10700 && rB.remainder_other === 4000 && rRows.length === 3 && rRows[0].total === 4000 && /payments − covered bills/.test(rRows[0].label) && rRows[1].total === 1300 && /service fee \(on requests\)/.test(rRows[1].label) && rRows[2].total === 10700 && /waiting for bills/.test(rRows[2].label), { rB: rB, rRows: rRows });
+check('B4: RTM — the Oct line keeps its old "service fee (payments − covered bills)" $4,000; the Nov 16 line is bills $38,000 + service fee $1,300 + waiting $10,700', rB.payments_total === 80000 && rB.allocations_total === 64000 && rB.service_fee === 16000 && rB.fees_booked === 1300 && rB.waiting === 10700 && rB.remainder_other === 4000 && rRows.length === 3 && rRows[0].total === 4000 && /RTM — provisional Professional Fees/.test(rRows[0].label) /* runner-clean: label renamed by ffe7272f; still the $4,000 payments − covered bills remainder */ && rB.remainder_label === 'RTM service fee (payments − covered bills)' && rRows[1].total === 1300 && /service fee \(on requests\)/.test(rRows[1].label) && rRows[2].total === 10700 && /waiting for bills/.test(rRows[2].label), { rB: rB, rRows: rRows });
 check('B5: a fee on a reversed request, or on an ordinary (not request) wire, is never counted', rB.fees_booked === 1300);
 check('B6: every block adds up: payments = covered bills + the remainder rows', B.every(function (b) { return r2(b.allocations_total + sum(PT.remainderRows(b), function (r) { return r.total; })) === b.payments_total; }));
 check('B7: the money did not move between companies or periods: totals per company equal the old calculation', ['RTM Capital', 'NextTrade Industries'].every(function (n) { var o = oldB.filter(function (x) { return x.payer === n; })[0]; var mine = B.filter(function (x) { return x.payer === n; }); return sum(mine, function (x) { return x.payments_total; }) === o.payments_total && sum(mine, function (x) { return x.allocations_total; }) === o.allocations_total && sum(mine, function (x) { return x.service_fee; }) === o.service_fee; }));
@@ -90,6 +90,18 @@ var db = new MemDB({
   expense_categories: [{ key: 'cogs_goods', label: 'Cost of goods', active: true, kind: 'cogs' }, { key: 'freight', label: 'Freight', active: true, kind: 'expense' }, { key: 'prof_fees', label: 'Professional fees', active: true, kind: 'expense' }, { key: 'office', label: 'Office', active: true, kind: 'expense' }],
   bill_commission_rules: [], bill_price_rules: [], invoices: [], customer_deposits: [], hub_settings: [],
 });
+// runner-clean: since 59010482 (3 Dec, "Guard period reports against incomplete reads") period_stats asks every source read for an exact
+// row count and refuses the report without one. PostgREST returns that count; the shared MemDB helper does not (helpers are not edited here),
+// so this test adds it the way 59010482 added it to __tests__/fake-supabase.js: count = rows matching the filters, before range / limit.
+(function () {
+  var QP = Object.getPrototypeOf(db.from('hub_settings')); var sel0 = QP.select; var run0 = QP.run;
+  QP.select = function (cols, o) { if (o && o.count === 'exact' && !o.head) { this.exactCount = true; } return sel0.apply(this, arguments); };
+  QP.run = function () {
+    var out = run0.apply(this, arguments);
+    if (this.exactCount && this.op === 'select' && out && !out.error) { var all = Object.assign(Object.create(QP), this, { rng: null, lim: null, sgl: 0, exactCount: false }); out = Object.assign({}, out, { count: run0.call(all).data.length }); }
+    return out;
+  };
+})();
 db.rpcs = { wire_request_send: function (a) { // stand-in; the real function runs on Postgres (clickbooks/tests/sp-funded-requests)
   var p = db.t.wire_packages.filter(function (x) { return x.id === a.p_pkg; })[0]; var t = db.t.bank_transactions.filter(function (x) { return x.id === p.funding_txn_id; })[0];
   var ls = db.t.wire_package_lines.filter(function (l) { return l.package_id === p.id; }); var bills = r2(ls.reduce(function (s, l) { return s + Number(l.amount); }, 0)); var tot = r2(bills + (Number(p.fee_amount) || 0));
@@ -145,10 +157,13 @@ var TODAY = new Date().toISOString().substring(0, 10);
   var newCode = route.split('\n').filter(function (l) { return /v55\.83-SR|ptLines|ptReqs|ptIds|buildPaidThroughBlocks/.test(l); }).join('\n');
   check('D6 (pin): new server code keeps the house rules — var only, no template strings', !/\b(let|const)\s/.test(newCode) && newCode.indexOf('`') < 0 && !/\b(let|const)\s/.test(libSrc) && libSrc.indexOf('`') < 0);
   var ps = R('src/components/PeriodStatsTab.jsx');
-  check('D7 (pin): the P&L switch is per block and shows bills · service fee · waiting for bills', /var bk = b\.key \|\| b\.payer;/.test(ps) && /remainderRows\(rtm\)\.forEach/.test(ps) && /waiting for bills \$/.test(ps) && /one professional-fees line/.test(ps));
+  check('D7 (pin): the P&L switch is per block and shows bills · service fee · waiting for bills', /var bk = b\.key \|\| b\.payer;/.test(ps) && /remainderRows\(rtm\)\.forEach/.test(ps) && /one professional-fees line/.test(ps)
+    /* runner-clean: ffe7272f (28 Nov, Reconcile RTM transfer fees) replaced the switch's "bills $ · service fee $ · waiting for bills $" text with
+       "Internal view — $ in bill categories · $ (sum of the remainder rows)"; the service-fee and waiting rows themselves still come from remainderRows */
+    && ps.indexOf("Internal view — ${fmt(covered)} in bill categories · ${fmt(remainder)}") > 0 && /var remainder = remainderRows\(pb\)\.reduce\(/.test(ps));
   var wn = R('src/components/WhatsNewWidget.jsx');
   check('D8 (pin): What’s New has v55.83-SR in plain words with one technical line', /version: 'v55\.83-SR'/.test(wn) && /superAdminOnly: true/.test(wn.substring(wn.indexOf("version: 'v55.83-SR'"), wn.indexOf("version: 'v55.83-SQ'"))));
-  check('D9 (pin): the build badge is at v55.83-SR or later (v55.83-SS realign)', />v55\.83-(?:S[R-Z]|[T-Z][A-Z]|AA[A-Z])<\/span>/.test(R('src/app/page.jsx')));
+  check('D9 (pin): the build badge is at v55.83-SR or later (v55.83-SS realign)', (function () { var m = R('src/app/page.jsx').match(/>v55\.83-([A-Z]+)<\/span>/); if (!m) { return false; } var b = m[1]; return b.length > 2 || (b.length === 2 && b >= 'SR'); })()); // runner-clean: letters passed Z (AA…ACM) — compare by length, then alphabet
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);
 })().catch(function (e) { console.log('CRASH', e && e.stack); process.exit(1); });

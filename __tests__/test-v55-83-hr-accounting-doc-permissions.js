@@ -21,11 +21,12 @@ function ok(label, cond, hint) {
   else { failures.push(label + (hint ? ' — ' + hint : '')); console.log('✗ ' + label + (hint ? ' — ' + hint : '')); }
 }
 
-// Load bank-permissions.js pure functions (ESM → strip exports + eval).
-var permSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'bank-permissions.js'), 'utf8');
-var evalSrc = permSrc.replace(/export\s+/g, '');
-// eslint-disable-next-line no-eval
-eval(evalSrc);
+// Load bank-permissions.js pure functions. runner-clean realign: the lib now has an `import` (permission-aliases),
+// so strip-exports+eval no longer works — load the real ESM module through sucrase/register like the newer tests do.
+require(path.join(__dirname, '..', 'node_modules/sucrase/register'));
+var BP = require(path.join(__dirname, '..', 'src', 'lib', 'bank-permissions.js'));
+var canViewInvoices = BP.canViewInvoices, canViewBank = BP.canViewBank, canViewAccountingCustomers = BP.canViewAccountingCustomers,
+  canViewCompanyProfile = BP.canViewCompanyProfile, canViewPurchaseOrders = BP.canViewPurchaseOrders;
 
 // ---------- 1. invoice.view opens invoices WITHOUT bank.view ----------
 ok('1a: invoice.view grants canViewInvoices', canViewInvoices(false, { 'invoice.view': true }, 'staff') === true);

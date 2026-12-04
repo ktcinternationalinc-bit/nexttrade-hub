@@ -85,7 +85,8 @@ ok('3b: ledgerly 15-min schedule removed; ClickBooks shadow + rules schedules pr
 ok("4a: '🏦 Books' home and '💸 Bills' tabs wired",
   at.indexOf("['books_home', '🏦 Books']") >= 0 && at.indexOf("['bills', '💸 Bills']") >= 0 &&
   // v55.83-SO realign (Max Nov 15, Priority 1): Books home is kept alive behind a quick jump so Back returns to it unchanged.
-  /alive\('books_home'\) && <div className="p-3" style=\{shown\('books_home'\)\}><BooksHomeTab/.test(at) && /sub === 'bills' && <div className="p-3"><BillsTab/.test(at));
+  // runner-clean: v55.83-ABW (d8f2c6b4) keeps Bills mounted while a wire opened from Bills is shown — the Bills tab still renders BillsTab.
+  /alive\('books_home'\) && <div className="p-3" style=\{shown\('books_home'\)\}><BooksHomeTab/.test(at) && /\(sub === 'bills'[^\n]{0,120}<div className="[^"]*"[^>]*><BillsTab/.test(at));
 ok('4b: ClickBooks collapsed: Financial Reports tab + single admin tab hosting foundation/rules/cutover',
   at.indexOf("'📊 Financial Reports'") >= 0 && at.indexOf("'⚙️ ClickBooks Admin'") >= 0 &&
   at.indexOf("['clickbooks_us'") < 0 && at.indexOf("['clickbooks_workflows'") < 0 && at.indexOf("['clickbooks_cutover'") < 0 &&

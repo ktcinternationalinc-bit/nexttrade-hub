@@ -7,7 +7,8 @@ var r=p('src/app/api/wave/import-invoices/route.js');
 // invoice_id is still proven by the positive check here + the delete check on line 8.
 ok(/itemRows\[z\]\.invoice_id = invoiceId/.test(r),'line items use invoice_id');
 ok(/quantity: q/.test(r)&&!/qty:/.test(r),'quantity column (not qty)');
-ok(/business_id: internalBusinessId,\n\s*invoice_id: null/.test(r),'business_id included on line items');
+// runner-clean: \r?\n so the pin also holds on a Windows (autocrlf) checkout.
+ok(/business_id: internalBusinessId,\r?\n\s*invoice_id: null/.test(r),'business_id included on line items');
 ok(/\.delete\(\)\.eq\('invoice_id', invoiceId\)/.test(r),'line-item delete keyed on invoice_id');
 ok(/function fetchAllMap/.test(r)&&/\.range\(from, from \+ pageSize - 1\)/.test(r),'maps paginated past 1000 rows');
 ok(/custMap = await fetchAllMap/.test(r)&&/invMap = await fetchAllMap/.test(r),'both maps use paginated fetch');

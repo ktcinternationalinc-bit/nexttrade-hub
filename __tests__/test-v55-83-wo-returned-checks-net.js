@@ -20,7 +20,9 @@ var US = require(path.join(root, 'src/lib/business-of.js')).US_WAVE_BUSINESS_ID;
 var B = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 var E = require(path.join(root, 'src/lib/pnl-expenses.js')); var D = require(path.join(root, 'src/lib/pnl-expense-detail.js')); var TP = require(path.join(root, 'src/lib/tax-pack.js'));
 function call(body) { return B.POST(new Request('http://x/api', { method: 'POST', body: JSON.stringify(Object.assign({ user_id: 'u1' }, body)), headers: { 'content-type': 'application/json' } })).then(function (r) { return r.json().then(function (j) { j._status = r.status; return j; }); }); }
-function ln(id, date, amt, extra) { return Object.assign({ id: id, wave_business_id: US, account_id: 'A1', direction: 'out', amount_abs: amt, date: date, posted_date: date, pending: false, review_status: 'reviewed', third_party_payer: null, name: 'LINE ' + id, merchant_name: null, classification: null, transfer_group_id: null, matched_invoice_id: null }, extra || {}); }
+// runner-clean: 59010482 (Guard period reports against incomplete reads and unsupported currency) refuses bank lines with no currency;
+// the sibling tests (xo/xr) got iso_currency: 'USD' in the same commit — same fixture fix here
+function ln(id, date, amt, extra) { return Object.assign({ id: id, wave_business_id: US, account_id: 'A1', direction: 'out', amount_abs: amt, iso_currency: 'USD', date: date, posted_date: date, pending: false, review_status: 'reviewed', third_party_payer: null, name: 'LINE ' + id, merchant_name: null, classification: null, transfer_group_id: null, matched_invoice_id: null }, extra || {}); }
 var RC = 'returned_checks';
 function world(lines) {
   var db = new FakeDb({});

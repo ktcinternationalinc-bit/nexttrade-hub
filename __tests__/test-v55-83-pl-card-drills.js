@@ -24,7 +24,9 @@ ok('1a: drills built for came_in / went_out / expected_in / bills_due with count
   /expected_in: \{ count: expAllL\.length, sum: r2\(sumExpL\), rows: expAllL\.slice\(0, CAPL\) \}/.test(br) &&
   /bills_due: \{ count: billRowsL\.length, sum: r2\(sumBillL\), rows: billRowsL\.slice\(0, CAPL\) \}/.test(br));
 ok('1b: drill rows use the SAME filters as the card math (settled only, posted-date period test) — one source of truth',
-  /if \(t\.pending === true\) \{ return; \}\n        var dL = t\.posted_date \|\| t\.date;\n        if \(!\(dL >= fromD && dL <= toD\)\) \{ return; \}/.test(br));
+  // runner-clean: \r?\n so the pin holds on a Windows (autocrlf) checkout; the filters themselves are unchanged
+  // and still equal cashflowSummary's (src/lib/cashflow.js: pending skipped, date = posted_date || date, in period).
+  /if \(t\.pending === true\) \{ return; \}\r?\n        var dL = t\.posted_date \|\| t\.date;\r?\n        if \(!\(dL >= fromD && dL <= toD\)\) \{ return; \}/.test(br));
 ok('1c: sums computed over ALL rows, list capped at 300 — the Σ can never drift from the card',
   /var CAPL = 300;/.test(br) && /sumInL \+= amtL/.test(br));
 
@@ -48,7 +50,8 @@ var ps = R('src/components/PeriodStatsTab.jsx');
 ok('3: every Jun 1 preset and default is literally 2026-06-01',
   bh.indexOf("['Jun 1 →', '2026-06-01', '']") >= 0 &&
   /\['Jun 1 →', '2026-06-01', TODAY\]/.test(ps) &&
-  /useState\('2026-06-01'\)/.test(ps));
+  // runner-clean: v55.83-VD (dad0553a) lets Financial Reports pass an initialFrom; with none, the default is still literally 2026-06-01.
+  (/useState\('2026-06-01'\)/.test(ps) || /useState\(\/\^\\d\{4\}-\\d\{2\}-\\d\{2\}\$\/\.test\(String\(props\.initialFrom \|\| ''\)\) \? props\.initialFrom : '2026-06-01'\)/.test(ps)));
 
 console.log('');
 console.log('PL: ' + pass + ' passed, ' + fail + ' failed');

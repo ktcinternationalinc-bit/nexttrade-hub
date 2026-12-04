@@ -65,7 +65,9 @@ r = P.pairReturnedDeposits([L('dep', 'in', '3964.00', '2026-06-02', 'DEPOSIT', n
 check('26 (Codex): when the RTM / NextTrade money-back records cannot be read, NOTHING is matched and the reason is carried', Object.keys(r.byDeposit).length === 0 && r.count === 0 && r.not_paired.length === 0 && r.skipped === 'money back unreadable' && P.pairReturnedDeposits([], isRet).skipped === null);
 r = P.pairReturnedDeposits([L('dep', 'in', '4500.00', '2026-08-25', 'DEPOSIT', null), L('ret', 'out', '4500.00', '2026-08-27', T2.replace('DEP AMT0000800000', 'DEP AMT0000400000'), 'returned_checks')], isRet);
 check('27: a check amount larger than the deposit the bank names is conflicting evidence → reported', Object.keys(r.byDeposit).length === 0 && r.not_paired[0].reason === 'check_amount_differs');
-check('28 (source): the report loads the bank account and currency, turns matching off when money-back is unreadable, and reports why', rt.indexOf('third_party_payer, account_id, iso_currency') > 0 && rt.indexOf("{ disabled: mbUnavailable ? 'Money back from RTM / NextTrade could not be read, so no deposit is matched automatically.' : null }") > 0 && rt.indexOf('contra.auto_pair_skipped = autoPair.skipped;') > 0);
+// runner-clean: 702d32a4 (Unify KTC cash outflow categories and source detail) added account_subtype to the same bank select;
+// account and currency are still loaded
+check('28 (source): the report loads the bank account and currency, turns matching off when money-back is unreadable, and reports why', /third_party_payer, account_id, (account_subtype, )?iso_currency/.test(rt) && rt.indexOf("{ disabled: mbUnavailable ? 'Money back from RTM / NextTrade could not be read, so no deposit is matched automatically.' : null }") > 0 && rt.indexOf('contra.auto_pair_skipped = autoPair.skipped;') > 0);
 var lib = read('src/lib/returned-deposit-pairing.js');
 check('19 (source): the rule writes nothing and reads no database', !/supabase|\.from\(|fetch\(|\.update\(|\.insert\(/.test(lib));
 var page = read('src/app/page.jsx'); var wn = read('src/components/WhatsNewWidget.jsx');

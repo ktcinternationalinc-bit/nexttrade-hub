@@ -13,7 +13,8 @@
 // ═══════════════════════════════════════════════════════════════════════════
 var fs = require('fs');
 var path = require('path');
-var R = function (p) { return fs.readFileSync(path.join(__dirname, '..', p), 'utf8'); };
+// runner-clean: line endings normalised — the Windows worktree checks files out with CRLF (core.autocrlf=true); the repo blobs are LF
+var R = function (p) { return fs.readFileSync(path.join(__dirname, '..', p), 'utf8').replace(/\r\n/g, '\n'); };
 var pass = 0, fail = 0;
 function ok(name, cond) {
   if (cond) { pass++; console.log('  ✓ ' + name); }
@@ -64,8 +65,14 @@ var ps = R('src/components/PeriodStatsTab.jsx');
 ok('3c: Stats + accountant pack match the books — NextTrade defaults to real-cost, its unlinked remainder is an ADVANCE (not P&L), the pack always takes advances out; RTM keeps its one line',
   /* v55.83-SR realign — the per-company blocks moved, sum for sum, into src/lib/paid-through-blocks.js (run for real in test-v55-83-sr-*) */ /var kind = b\.kind === 'affiliate' \? 'not_pnl' : 'expense';/.test(R('src/lib/paid-through-blocks.js')) &&
   /function ptIsOn\(b\) \{ var bk = b\.key \|\| b\.payer; return ptOn\[bk\] === undefined \? true : ptOn\[bk\] === true; \}/.test(ps) && /* TS realign (Max, Nov 17): NextTrade AND RTM Capital both default to real-cost; the pack still keeps RTM one line */
-  /\(taxCats\(data\.spending\.categories\) \|\| \[\]\)\.forEach\(function \(c\) \{ sp\.push\(/.test(ps) &&
-  /\(taxCats\(data\.spending\.categories\) \|\| \[\]\)\.forEach\(function \(c\) \{ if \(c\.kind === 'cogs'\)/.test(ps));
+  // runner-clean realign — v55.83-WI (dbb308d8, Max 20 Nov 2026: "every transfer to RTM / NextTrade counts once, in full, under
+  // Professional fees; later use adds nothing") superseded "the pack always takes advances out": the accountant pack's spending
+  // and income-statement files are now built by src/lib/tax-pack.js from the server's categories AS THEY ARE — no company is
+  // re-bucketed or turned into an advance there. The screen's internal view (ptAdjust/rtmAdjust) is unchanged.
+  /spendingByCategoryCsv\(data\.spending, KIND_LABELS\)/.test(ps) && /incomeStatementCsv\(data\.spending\)/.test(ps) &&
+  /var cats = taxPackCats\(spending\.categories\);\s*cats\.forEach\(function \(c\) \{ sp\.push\(/.test(R('src/lib/tax-pack.js')) &&
+  /taxPackCats\(spending\.categories\)\.forEach\(function \(c\) \{ if \(c\.kind === 'cogs'\)/.test(R('src/lib/tax-pack.js')) &&
+  !/rtmAdjust|allocations_by_cat|remainderRows/.test(R('src/lib/tax-pack.js')));
 var bills = R('src/app/api/accounting/bills/route.js');
 ok('3d: marking a payment as sent to NextTrade finishes it (reviewed when fully accounted for) so the books record the advance',
   /if \(body\.clear !== true && kindF === 'affiliate'\) \{ reviewedF = \(await autoReviewIfComplete\(db, \[body\.bank_transaction_id\], userId\)\)\.length > 0; \}/.test(bills));
@@ -82,7 +89,10 @@ var br = R('src/components/BankReviewTab.jsx');
 ok('5b: Bank Review side lists (matches, payments, splits, parked money, credits) paged past 1,000 rows',
   /fetchAllRows\('payment_matches', '\*', 'id', true\)/.test(br) &&
   /fetchAllRows\('accounting_invoice_payments', 'id, bank_transaction_id, accounting_invoice_id, amount, voided, sync_status, wave_payment_id', 'id', true\)/.test(br) &&
-  /fetchAllRows\('customer_credits', 'id, source_transaction_id, amount, status', 'id', true\)/.test(br) &&
+  // runner-clean: 9daba92a (overpayment → customer credit from Bank Review) added accounting_customer_id to the paged reads
+  /fetchAllRows\('customer_credits', 'id, source_transaction_id, amount, status(, accounting_customer_id)?', 'id', true\)/.test(br) &&
+  /fetchAllRows\('bank_transaction_splits', 'id, bank_transaction_id, split_amount, linked_type', 'id', true\)/.test(br) &&
+  /fetchAllRows\('unapplied_deposits', 'id, bank_transaction_id, amount, status(, accounting_customer_id)?', 'id', true\)/.test(br) &&
   !/supabase\.from\('unapplied_deposits'\)\.select\('bank_transaction_id, amount, status'\)/.test(br));
 ok('6: verified on a real Postgres — scenario file kept in the repo',
   fs.existsSync(path.join(__dirname, '..', 'clickbooks/tests/qz2-ledger-drift/13_rb.sql')));

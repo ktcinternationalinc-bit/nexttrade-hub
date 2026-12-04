@@ -73,7 +73,8 @@ ok('4b: drill rows carry invoice_id + release number from BOTH engines (aging + 
   /var rowC = \{ invoice_id: srcInv\.id, ref: srcInv\.invoice_number, rel: srcInv\.release_number \|\| null/.test(brA));
 var cfA = R('src/components/CashForecastTab.jsx');
 var psA = R('src/components/PeriodStatsTab.jsx');
-function wired(t) { return /setPeekId\(r/.test(t) && /<InvoicePeek invoiceId=\{peekId\}/.test(t) && /\{r\.rel \? ' · ' \+ r\.rel : ''\}|\{r6\.rel \? ' · ' \+ r6\.rel : ''\}/.test(t); }
+// runner-clean: fc03c823 (margin access off hides invoice activity) gates the Books peek as `invoiceId={openInvoiceDetailsOnly ? null : peekId}` — still the same peek.
+function wired(t) { return /setPeekId\(r/.test(t) && /<InvoicePeek invoiceId=\{(?:[A-Za-z]+ \? null : )?peekId\}/.test(t) && /\{r\.rel \? ' · ' \+ r\.rel : ''\}|\{r6\.rel \? ' · ' \+ r6\.rel : ''\}/.test(t); }
 ok('4c: every drill surface (Books cards + strip, Forecast tab, Stats tab) opens the peek from the reference, showing "INV · RELEASE"',
   wired(bhA) && wired(cfA) && wired(psA) && /setPeekId\(r6\.invoice_id\)/.test(bhA));
 
@@ -98,7 +99,8 @@ ok('7a (PV): the money record now covers BOTH directions — income side mirrors
   /real_income: r2\(totIn - trfIn\.total\)/.test(brV));
 ok('7b (PV): Stats shows 💰 Money in by category with % of income, row drills, and the not-income transfers line',
   /Money in by category/.test(psV) && /% of income/.test(psV) &&
-  /Transfers between own accounts — NOT income/.test(psV) &&
+  // runner-clean: 663b4cac (report transactions inline) renders the line via categoryRow as "— excluded from income".
+  /Transfers between own accounts — (?:NOT income|excluded from income)/.test(psV) &&
   /Real money in \(transfers excluded\)/.test(psV));
 ok('7c (PV, PY grew it to 12): the accountant pack carries income CSVs (10 by-category, 11 detail) + the PY income statement — 12 files total',
   /tax-pack-10-income-by-category-/.test(psV) && /tax-pack-11-income-detail-/.test(psV) &&
@@ -120,10 +122,12 @@ ok('8b: route whitelists kind on create AND edit — never free text into the bo
   /var insKind = 'expense';/.test(erK));
 ok('8c: reports split by kind — taxable income and deductible spending EXCLUDE not_pnl money on both sides',
   /if \(c7\.kind === 'not_pnl'\)/.test(brK) && /if \(c8\.kind === 'not_pnl'\)/.test(brK) &&
-  /taxable_income: taxable, not_pnl_in: notPnlIn/.test(brK));
+  // runner-clean: v55.83-XR (a82fddd2) reports taxable income as null (incomplete) when money-back could not be read.
+  /taxable_income: (?:mbUnavailable \? null : )?taxable, not_pnl_in: notPnlIn/.test(brK));
 ok('8d: Stats shows the type on every row + TAXABLE INCOME / DEDUCTIBLE SPENDING lines; both pack CSVs carry the type column + subtotals',
   /TAXABLE INCOME \(P&L categories only\)/.test(psK) && /DEDUCTIBLE SPENDING \(P&L categories only\)/.test(psK) &&
-  /category,type,transactions,total_usd/.test(psK) && /category,type,deposits,total_usd/.test(psK) &&
+  // runner-clean: v55.83-WF step C (dbb308d8) moved the spending CSV builder to src/lib/tax-pack.js (spendingByCategoryCsv), still called from Stats.
+  (/category,type,transactions,total_usd/.test(psK) || (/spendingByCategoryCsv\(data\.spending, KIND_LABELS\)/.test(psK) && /category,type,transactions,total_usd/.test(R('src/lib/tax-pack.js')))) && /category,type,deposits,total_usd/.test(psK) &&
   /NOT P&L - loan proceeds \/ owner \(NOT income\)/.test(psK));
 ok('8e: 🏷 tab — type picker on add (default Expense) + per-category type select; types editable even when Wave is unreachable',
   /sK = useState\('expense'\)/.test(ertK) && /changeKind\(c, e\.target\.value\)/.test(ertK) &&
@@ -137,7 +141,9 @@ ok('9a: the peek offers ✏ Edit invoice (only when a parent wires onEdit), whic
   /✏ Edit invoice/.test(pkE));
 ok('9b: the Invoices tab accepts the handoff (flag + event), fetches the FULL row, respects edit permission, and reuses startEdit',
   /window\.__ntOpenInvoiceEdit/.test(aitE) && /nt-open-invoice-edit/.test(aitE) &&
-  /if \(!mayEdit\) \{ toast\.error\('You need invoice edit permission/.test(aitE) &&
+  // runner-clean: c87a88bc (invoice cash receipts) — without edit permission the invoice now opens READ-ONLY instead of a refusal toast; edit permission still gates the editor.
+  (/if \(!mayEdit\) \{ toast\.error\('You need invoice edit permission/.test(aitE) ||
+    /if \(!mayScopedEdit\(r\.data\) && \(locked\(r\.data\) \|\| !mayEdit\)\) \{ setEditing\(null\); openView\(r\.data\); \}/.test(aitE)) &&
   /\{ startEdit\(r\.data\); \}/.test(aitE));
 ok('9c: all three peek hosts navigate to the Invoices tab on edit (onGo(\'invoices\')), PeriodStats now receives onGo',
   (R('src/components/BooksHomeTab.jsx').match(/onGo\('invoices'\)/g) || []).length >= 1 &&
@@ -173,7 +179,8 @@ ok('11a: all_transactions = every account in the window with account names, flag
   /capped: txA\.capped === true/.test(erT));
 ok('11b: bulk_classify — explicit ids only (max 500), whitelisted category, NEVER touches review/verified/matches, learns per distinct merchant (cap 50)',
   /action === 'bulk_classify'/.test(erT) && /Max 500 transactions per bulk update/.test(erT) &&
-  !/review_status/.test(erT.substring(erT.indexOf("action === 'bulk_classify'"), erT.indexOf("action === 'all_transactions'"))) &&
+  // runner-clean: 9f954afe (report pick) now READS review_status to refuse duplicates; the intent is that bulk never WRITES it.
+  !/review_status\s*:|\.update\([^)]*review_status/.test(erT.substring(erT.indexOf("action === 'bulk_classify'"), erT.indexOf("action === 'all_transactions'"))) &&
   /learnedB2 < 50/.test(erT));
 ok('11c: 📑 tab — column-click sorting, account/direction/state/text/date filters, select-all-filtered, Σ of selection, CSV, match → Bank Review handoff',
   /function th\(key, label, right\)/.test(attT) && /toggleAll/.test(attT) &&
@@ -231,16 +238,19 @@ ok('15a (PZ): the match panel is a CENTERED MODAL (fixed overlay, backdrop click
   /maxHeight: '80vh', overflowY: 'auto'/.test(attZ));
 ok('15b (PZ): click any description to expand the FULL text (merchant · bank line, wrapped), click again to collapse; server sends who_full',
   /who_full: wfull\.join\(' · '\) \|\| '\(no description\)'/.test(R('src/app/api/accounting/expense-rules/route.js')) &&
-  /expanded\[t\.id\] \? \(t\.who_full \|\| t\.who\)/.test(attZ) &&
-  /whiteSpace: 'normal', wordBreak: 'break-word'/.test(attZ));
+  // runner-clean: 94f43cf7 (WC transaction search) also shows the full text while searching and wraps with overflowWrap: 'anywhere'.
+  /expanded\[t\.id\](?: \|\| q\.trim\(\))? \? \(t\.who_full \|\| t\.who\)/.test(attZ) &&
+  /e2\[t\.id\] = !e2\[t\.id\]/.test(attZ) &&
+  /whiteSpace: 'normal', (?:wordBreak: 'break-word'|overflowWrap: 'anywhere')/.test(attZ));
 
 // ── PZ part 2 (Max 11:17/11:19/11:20): Accounting tabs organized ──
 var atZ = R('src/components/AccountingTab.jsx');
 ok('16: tabs grouped by activity — DAILY WORK / SELLING (Order Reconciliation here, per Max) / BUYING / three REPORTS rows split by subject / SYSTEM; same tabs, same permission filter',
   /📥 DAILY WORK — handle the money/.test(atZ) &&
-  /'🧾 SELLING — customers & what they owe', \['invoices', 'all_invoices', 'proformas', 'recon'/.test(atZ) &&
+  // runner-clean: v55.83-TI (c2b6beed) + XG (82c54e31) put Orders and Arrival reminders in front of SELLING; RTM wires (7ec60736) joined BUYING.
+  /'🧾 SELLING — customers & what they owe', \[(?:'[a-z_]+', )*'invoices', 'all_invoices', 'proformas', 'recon'/.test(atZ) &&
   // superseded pin (v55.83-RG, Max 15:32 "a separate portal for wires sent"): 🏦 Wires sits between Bills and Purchase Orders in BUYING
-  /* superseded pin (v55.83-SI): 🔔 Waiting for me added in front */ /'🛒 BUYING — vendors & what we owe', \['waiting', 'bills', 'wires', 'purchaseorders'\]/.test(atZ) &&
+  /* superseded pin (v55.83-SI): 🔔 Waiting for me added in front */ /'🛒 BUYING — vendors & what we owe', \['waiting', 'bills', 'wires', (?:'rtm_wires', )?'purchaseorders'\]/.test(atZ) &&
   /REPORTS · SALES & CUSTOMERS/.test(atZ) && /REPORTS · MONEY & CASH/.test(atZ) && /REPORTS · LEDGER \(ClickBooks\)/.test(atZ) &&
   /⚙️ SYSTEM — rarely touched/.test(atZ) && /TAB_GROUPS\.map\(function \(g\)/.test(atZ));
 

@@ -31,7 +31,9 @@ ok('4: no other leg → plain guidance on what it really is: own account not in 
   /Paying a credit card<\/b> that is not connected/.test(at) && /Money to or from the owner<\/b>/.test(at) &&
   /Another company of the group<\/b>/.test(at) && /only the interest is an expense/.test(at));
 ok('5: LEDGER — transfers are no longer skipped: each leg posts against 1090 clearing (out: Dr 1090/Cr Bank, in: Dr Bank/Cr 1090) so bank balances move and P&L never does',
-  /'account_id', clearing, 'debit_cents', n::text, 'credit_cents', '0'\),\n\s+jsonb_build_object\('account_id', bank_gl,  'debit_cents', '0',     'credit_cents', n::text\)/.test(sql) &&
+  // runner-clean: \r?\n — the Windows worktree checks out CRLF (core.autocrlf=true); the in-leg (Dr Bank / Cr 1090) is pinned too
+  /'account_id', clearing, 'debit_cents', n::text, 'credit_cents', '0'\),\r?\n\s+jsonb_build_object\('account_id', bank_gl,  'debit_cents', '0',     'credit_cents', n::text\)/.test(sql) &&
+  /'account_id', bank_gl,  'debit_cents', n::text, 'credit_cents', '0'\),\r?\n\s+jsonb_build_object\('account_id', clearing, 'debit_cents', '0',     'credit_cents', n::text\)/.test(sql) &&
   /where a\.book_id = b\.id and a\.code = '1090' and a\.is_active/.test(sql) &&
   /'postedTransfers', posted_transfers/.test(sql));
 ok('6: LEDGER — the auto-create of a ledger account now supplies the required code/normal_side/origin (before, every create failed)',

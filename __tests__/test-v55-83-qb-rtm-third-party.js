@@ -43,10 +43,18 @@ ok('2d: save_bill stores the via-RTM flag and SAYS when it could not (pre-SQL), 
   /fields\.paid_via = String\(bl\.paid_via \|\| ''\)\.trim\(\)\.substring\(0, 60\) \|\| null;/.test(bills) &&
   bills.split('Saved WITHOUT the via-RTM flag').length === 3);
 ok('2e: period_stats rtm block — payments from stamped out-txns, covered bills from method-rtm payments joined to the bill category, service_fee = payments − allocations',
-  /\.not\('third_party_payer', 'is', null\)\.neq\('pending', true\)/.test(bills) &&
-  /* v55.83-SR realign — the per-company blocks moved, sum for sum, into src/lib/paid-through-blocks.js (run for real in test-v55-83-sr-*) */ /if \(p\.method !== 'rtm' \|\| p\.voided === true \|\| !inP\(p\.paid_date\)\) \{ return; \}/.test(R('src/lib/paid-through-blocks.js')) &&
+  // runner-clean realign — v55.83-VY (4a3ea3fd/31fd019b, "one identity rule"): the company's payments are no longer only the
+  // stamped rows; every NON-pending out line that fundingIdentity() attributes to the company (stamped third_party_payer, or the
+  // bank text names its account; never a paired transfer) counts, each bank transfer ONCE (uniquePaidThroughBankRows).
+  /var isFundingLine = function \(tF\) \{ if \(tF\.direction !== 'out' \|\| tF\.transfer_group_id\) \{ return null; \} return fundingIdentity\(\{ direction: 'out', third_party_payer: tF\.third_party_payer/.test(bills) &&
+  /spTx = uniquePaidThroughBankRows\(spTx\.filter\(function \(t\) \{ var date = t\.posted_date \|\| t\.date; return t\.pending !== true && date >= pFrom && date <= pTo; \}\), isFundingLine\);/.test(bills) &&
+  /var funding = txn\.direction === 'out' && date >= pFrom && date <= pTo && isFundingLine\(txn\);\s*if \(funding\) \{ ptLines\.push\(/.test(bills) &&
+  /* v55.83-SR realign — the per-company blocks moved, sum for sum, into src/lib/paid-through-blocks.js (run for real in test-v55-83-sr-*) */
+  /* VY/6698d3c5: covered bills = method 'rtm' payments (payer = the bill's paid via) + historical reconciliations; voided / out-of-period skipped */
+  /if \(p\.voided === true \|\| !inP\(p\.paid_date\)\) \{ return; \}\s*var b = \(o\.billById \|\| \{\}\)\[p\.bill_id\];\s*if \(!b\) \{ return; \}\s*var payer = p\.method === 'historical_reconciliation' \? historicalPayerByPayment\[p\.id\] : p\.method === 'rtm' \? b\.paid_via \|\| 'RTM Capital' : null;\s*if \(partyKeyOf\(payer\) !== pk/.test(R('src/lib/paid-through-blocks.js')) &&
+  /var k = b\.category \|\| 'uncategorized'; var am = r2\(p\.amount\);\s*if \(!allocByCat\[k\]\)/.test(R('src/lib/paid-through-blocks.js')) &&
   /var remainder = r2\(payTotal - allocTotal\);/.test(R('src/lib/paid-through-blocks.js')) && /service_fee: remainder/.test(R('src/lib/paid-through-blocks.js')) &&
-  /spend = \{ rtm: rtmBlk, paid_through: ptBlocks, categories: catRows/.test(bills)); // (QY: the RTM block is now one of the per-company blocks; rtm kept for back-compat)
+  /spend = \{ rtm: rtmBlk, paid_through: ptBlocks, (party_funds: partyFunds, )?categories: catRows/.test(bills)); // (QY: the RTM block is now one of the per-company blocks; rtm kept for back-compat; VY added party_funds)
 
 var at = R('src/components/AllTransactionsTab.jsx');
 ok('3a (QF realigned — Max 12:13: "not crazy that you put everything... with rtm symbol"): RTM entry lives in the 🔗 match popup as a RADIO; only flagged rows keep the 🏢 RTM ✓ chip',
@@ -63,7 +71,12 @@ var ps = R('src/components/PeriodStatsTab.jssx'.replace('jssx','jsx'));
 ok('4a (QY: one switch PER company): default TAX view (one line); real-cost view re-buckets covered bills into their ACTUAL categories',
   /var sRt = useState\(\{\}\); var ptOn = sRt\[0\]/.test(ps) &&
   /Tax view — payments to \{pb\.payer\} stay ONE line/.test(ps) &&
-  /Real-cost view — covered costs in their ACTUAL categories/.test(ps));
+  // runner-clean realign — ffe7272f ("Reconcile RTM transfer fees across accounting views") renamed the second radio to
+  // "Internal view — $<covered> in bill categories · $<remainder> …"; it still applies rtmAdjust (covered bills into their
+  // ACTUAL categories). (The per-company DEFAULT moved to real-cost in v55.83-TS, Max Nov 17 — see ptIsOn; the switch stays.)
+  /Internal view — \$\{fmt\(covered\)\} in bill categories/.test(ps) &&
+  /var covered = \(pb\.allocations_by_cat \|\| \[\]\)\.reduce/.test(ps) &&
+  /function ptAdjust\(cats0\) \{ var out = cats0 \|\| \[\]; ptBlocks\(\)\.forEach\(function \(b0\) \{ if \(ptIsOn\(b0\)\) \{ out = rtmAdjust\(out, b0\); \} \}\);/.test(ps));
 ok('4b: rtmAdjust conserves every total by construction: −payments + covered bills + service fee = 0',
   /map\[p\.key\]\.total = r2a\(map\[p\.key\]\.total - p\.total\); map\[p\.key\]\.rtm_out = p\.total;/.test(ps) &&
   /map\[a\.key\]\.total = r2a\(map\[a\.key\]\.total \+ a\.total\);/.test(ps) &&
@@ -74,8 +87,13 @@ ok('4b: rtmAdjust conserves every total by construction: −payments + covered b
 ok('4c (QY→RB): the switches apply to the spending table AND the income statement; the accountant TAX PACK keeps RTM one line and takes NextTrade advances out',
   ps.split('ptAdjust(data.spending.categories)').length >= 3 && // (QY; TS adds the ⚠ Uncategorized fold — same function, more uses)
   /' — BREAKDOWN ON: ' \+ ptOnNames\.join/.test(ps) &&
-  /\(taxCats\(data\.spending\.categories\) \|\| \[\]\)\.forEach\(function \(c\) \{ if \(c\.kind === 'cogs'\) \{ cogsP \+= c\.total; \}/.test(ps) &&
-  /if \(b0\.kind === 'affiliate'\) \{ out = rtmAdjust\(out, b0\); \}/.test(ps));
+  // runner-clean realign — v55.83-WI (dbb308d8, Max 20 Nov: "every transfer to RTM / NextTrade counts once, in full, under
+  // Professional fees") superseded RB's "pack takes NextTrade advances out": the accountant pack now prints the server's
+  // categories AS THEY ARE (src/lib/tax-pack.js) — no company is re-bucketed or turned into an advance there, RTM included.
+  /function taxCats\(cats0\) \{ return foldUnc\(cats0 \|\| \[\]\); \}/.test(ps) &&
+  /incomeStatementCsv\(data\.spending\)/.test(ps) && /spendingByCategoryCsv\(data\.spending, KIND_LABELS\)/.test(ps) &&
+  /taxPackCats\(spending\.categories\)\.forEach\(function \(c\) \{ if \(c\.kind === 'cogs'\) \{ cogs \+= c\.total; \}/.test(R('src/lib/tax-pack.js')) &&
+  !/rtmAdjust|allocations_by_cat|remainderRows/.test(R('src/lib/tax-pack.js')));
 
 var bt = R('src/components/BillsTab.jsx');
 ok('5 (QY: checkbox became a company dropdown): Bills — 🏢 Paid via in the editor + via-company badge on the row',
@@ -85,9 +103,10 @@ ok('5 (QY: checkbox became a company dropdown): Bills — 🏢 Paid via in the e
 // ── connections permission (Max 11:45) ──
 ok('6a: new catalog key bank.connections — connect/reconnect, deep re-pull, archive, move-to-silo; super admins always pass',
   /key: 'bank\.connections',\s+label: 'Bank: Manage Connections'/.test(R('src/components/SettingsTab.jsx')));
+// runner-clean: \r?\n — the Windows worktree checks files out with CRLF (core.autocrlf=true); the repo blobs are LF
 ok('6b: Plaid link + exchange gate on bank.connections (legacy categories.apply grant keeps working — nobody locked out)',
-  /authorizePlaidOperation\(req, 'bank\.connections', false\); \}\n    catch \(eQB\) \{ access = await authorizePlaidOperation\(req, 'categories\.apply', false\); \}/.test(R('src/app/api/plaid/link/route.js')) &&
-  /authorizePlaidOperation\(req, 'bank\.connections', false\); \}\n    catch \(eQB\) \{ access = await authorizePlaidOperation\(req, 'categories\.apply', false\); \}/.test(R('src/app/api/plaid/exchange/route.js')));
+  /authorizePlaidOperation\(req, 'bank\.connections', false\); \}\r?\n    catch \(eQB\) \{ access = await authorizePlaidOperation\(req, 'categories\.apply', false\); \}/.test(R('src/app/api/plaid/link/route.js')) &&
+  /authorizePlaidOperation\(req, 'bank\.connections', false\); \}\r?\n    catch \(eQB\) \{ access = await authorizePlaidOperation\(req, 'categories\.apply', false\); \}/.test(R('src/app/api/plaid/exchange/route.js')));
 var ptr = R('src/app/api/plaid/transactions/route.js');
 ok('6c: DEEP re-pull (explicit start_date) requires bank.connections; cron + verified super admin + normal incremental sync unchanged; gate sits AFTER body is read',
   /if \(body && body\.start_date && access && access\.via !== 'cron' && access\.isVerifiedSuperAdmin !== true\)/.test(ptr) &&

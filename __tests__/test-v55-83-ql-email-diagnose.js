@@ -28,7 +28,8 @@ ok('3: shows the scanner\'s actual VIEW — up to 5 matching emails with date, s
   /already processed ✓/.test(es) &&
   /8\. Verdict: the scanner CAN reach and search this mailbox\./.test(es));
 ok('4: 🩺 Test connection button in Bills (manage-only), uses the selected lookback, renders the steps line by line',
-  /🩺 Test connection/.test(bt) && /diagnose: true, days: Number\(scanDays\)/.test(bt) &&
+  // runner-clean: v55.83-ACA (101bf4f1) Bills refresh renamed it 'Test mailbox connection', inside the canManage mailbox group.
+  (/🩺 Test connection/.test(bt) || /\{canManage && <div className=\{tableStyles\.mailbox\}[\s\S]{0,1200}onClick=\{diagnoseMailbox\}[\s\S]{0,200}>Test mailbox connection</.test(bt)) && /diagnose: true, days: Number\(scanDays\)/.test(bt) &&
   /setImportNotes\(j\.steps \|\| \[\]\)/.test(bt));
 console.log('');
 console.log('QL: ' + pass + ' passed, ' + fail + ' failed');

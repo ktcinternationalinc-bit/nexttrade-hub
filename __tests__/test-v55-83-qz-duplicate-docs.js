@@ -23,7 +23,8 @@ ok('2: the copy is safe — number left BLANK (never a duplicate number), today\
   /var span = \(d0 && e0\)/.test(ai) && /hpayload\.approval_status = 'draft'/.test(ai));
 ok('3: bills — ⧉ Duplicate opens a NEW bill (no id) prefilled from vendor, amount, category, notes, paid-via; bill number blank; same terms from today; scrolls to the editor',
   /setEditing\(\{ vendor_name: b\.vendor_name, bill_number: '', bill_date: TODAY,/.test(bt) &&
-  /total_amount: b\.total_amount, category: b\.category \|\| '', notes: b\.notes \|\| '', paid_via: b\.paid_via \|\| null/.test(bt) &&
+  // runner-clean: v55.83-ACG (4144f035) copies the notes minus the old "Date of service" line (notesWithServiceDate(b.notes, null)).
+  /total_amount: b\.total_amount, category: b\.category \|\| '', notes: (?:b\.notes \|\| ''|notesWithServiceDate\(b\.notes, null\)), paid_via: b\.paid_via \|\| null/.test(bt) &&
   /⧉ Duplicate<\/button>/.test(bt));
 console.log('');
 console.log('QZ: ' + pass + ' passed, ' + fail + ' failed');

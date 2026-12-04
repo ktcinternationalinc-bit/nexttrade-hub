@@ -33,7 +33,9 @@ ok('4: anti-double-count on the NEW invoice EXCLUDES this deposit\'s (to-be-void
 ok('5: BankTab imports setActiveWaveBusiness',
   /import \{ getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered \} from '\.\.\/lib\/wave-business'/.test(bank));
 ok('6: switchSilo sets the active silo, mirrors local state, and re-scopes the page (loadData)',
-  /function switchSilo\(id\) \{[\s\S]{0,260}setActiveWaveBusiness\(id[\s\S]{0,200}loadData\(\);/.test(bank));
+  // runner-clean: switchSilo now also resets the backfill window (JT) and fires wave-business-changed before
+  // loadData(), so the gap is wider; the local-state mirror (setSiloSel) is pinned explicitly.
+  /function switchSilo\(id\) \{[\s\S]{0,260}setActiveWaveBusiness\(id[\s\S]{0,120}setSiloSel\(id[\s\S]{0,400}loadData\(\);/.test(bank));
 ok('7: a silo dropdown in the Connected Accounts header lists the registry and calls switchSilo',
   /<select value=\{siloSel\} onChange=\{function \(e\) \{ switchSilo\(e\.target\.value\); \}\}/.test(bank) &&
   /bizRegistry\.map\(function \(b\) \{ return <option key=\{b\.wave_business_id\} value=\{b\.wave_business_id\}>/.test(bank));

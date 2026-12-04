@@ -86,9 +86,11 @@ console.log('RY — delete a bill; open and check every bill before signing a wi
   // screen
   var U = R('src/components/WirePackagesPanel.jsx');
   check('3a: each bill on the wire has "👁 Open & check" → the bill itself (its document, every fact, its lines + price check, who validated it) with "✓ I checked this bill — close"',
-    U.indexOf("mineRv ? '✓ Checked · view' : '👁 Open & check'") > 0 && U.indexOf('function BillReviewModal(p)') > 0 && U.indexOf('<iframe title="bill" src={docUrl}') > 0 && U.indexOf("'✓ I checked this bill — close'") > 0 && U.indexOf('<BillLinesPanel bill={b} api={billsApi} toast={p.toast} canManage={false} />') > 0 && U.indexOf("fact('Validated',") > 0);
+    /* re-pointed (v55.83-ABW d8f2c6b4): “👁 Open & check” shows to a signer on a draft wire; otherwise the same modal opens as “View bill” */
+    (U.indexOf("mineRv ? '✓ Checked · view' : '👁 Open & check'") > 0 || U.indexOf("mineRv ? '✓ Checked · view' : perms.signoff && P.raw_status === 'draft' ? '👁 Open & check'") > 0) && U.indexOf('function BillReviewModal(p)') > 0 && U.indexOf('<iframe title="bill" src={docUrl}') > 0 && U.indexOf("'✓ I checked this bill — close'") > 0 && U.indexOf('<BillLinesPanel bill={b} api={billsApi} toast={p.toast} canManage={false} />') > 0 && U.indexOf("fact('Validated',") > 0);
   check('3b: each step shows progress, disables signing until complete and takes the second signer to Warehouse Check', U.indexOf('You checked {standardBills.length - standardLeft} of {standardBills.length} bills') > 0 && U.indexOf('disabled={!!signDisabled}') > 0 && U.indexOf('secondSignoff: true') > 0);
-  check('3c: no document attached → it says so (check it against the vendor’s bill outside the Hub)', U.indexOf('No document is attached to this bill') > 0);
+  // re-pointed (v55.83-ABW d8f2c6b4): the wording is now “No vendor document is attached to this bill.”
+  check('3c: no document attached → it says so (check it against the vendor’s bill outside the Hub)', U.indexOf('No document is attached to this bill') > 0 || U.indexOf('No vendor document is attached to this bill') > 0);
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   if (failN) { process.exit(1); }
 })().catch(function (e) { console.error(e); process.exit(1); });

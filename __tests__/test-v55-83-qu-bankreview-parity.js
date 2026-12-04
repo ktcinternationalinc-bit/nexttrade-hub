@@ -20,7 +20,8 @@ ok('1: Bank Review no longer stops at 1000 rows — pages of 1000 up to 6000, sa
   /for \(var pg9 = 0; pg9 < 6; pg9\+\+\)/.test(br) && /\.range\(fromRow, fromRow \+ 999\)/.test(br) &&
   /\.order\('id', \{ ascending: true \}\)/.test(br) && !/_txQRev = _txQRev\.limit\(1000\);/.test(br));
 ok('2: CSV rows are ordinary bank_transactions in the SAME silo (wave_business_id stamped from the account) — so the silo-scoped Bank Review query includes them',
-  /wave_business_id: silo,/.test(si) && /bank_source: '\[CSV\] '/.test(si));
+  // runner-clean: 6d93b9de ("Import balance-checked PDF bank statements") tags PDF rows '[PDF] ' and CSV rows '[CSV] ' — same insert, same silo stamp
+  /wave_business_id: silo,\s*bank_source: (\(fromPdf \? '\[PDF\] ' : '\[CSV\] '\)|'\[CSV\] ')/.test(si));
 ok('3: ONE set of duplicate rules for both screens — the importer dedupes at insert (twin-aware), and both screens hide rows marked duplicate the same way',
   /accountTwins\(d, \[target\]\)/.test(si) &&
   /\(t\.review_status \|\| 'unreviewed'\) !== 'duplicate'/.test(br) &&

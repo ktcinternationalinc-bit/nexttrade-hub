@@ -33,7 +33,9 @@ var bank = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'Bank
 var route = fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'api', 'accounting', 'bank-write', 'route.js'), 'utf8');
 var umStart = route.indexOf("if (action === 'unmatch')");
 ok('0: server unmatch handler exists', umStart > -1);
-var unmatchSrc = route.substring(umStart, umStart + 2400);
+// runner-clean: the handler grew (JP silo guard, NI split teardown) — take the WHOLE handler, up to the next action.
+var umEnd = route.indexOf("if (action === '", umStart + 10);
+var unmatchSrc = route.substring(umStart, umEnd > umStart ? umEnd : umStart + 6000);
 
 // 1. server unmatch reverses the overpayment credit, scoped correctly
 ok('1a: unmatch voids customer_credits',
@@ -41,7 +43,7 @@ ok('1a: unmatch voids customer_credits',
 ok('1b: scoped by source_transaction_id (the overpayment-only tag)',
   /eq\('source_transaction_id', bid\)/.test(unmatchSrc));
 ok('1c: only reverses still-open credits',
-  /eq\('status', 'open'\)/.test(unmatchSrc));
+  /from\('customer_credits'\)\.update\(\{ status: 'void' \}\)\.eq\('source_transaction_id', bid\)\.eq\('status', 'open'\)/.test(unmatchSrc));
 ok('1d: the credit reversal is non-fatal (cannot break unmatch)',
   /try \{ await db\.from\('customer_credits'\)[\s\S]{0,160}catch \(eC\)/.test(unmatchSrc));
 // 1e: the client UI delegates unmatch to the service route (no direct client credit writes)
@@ -52,9 +54,12 @@ ok('1e: BankReviewTab.unmatch delegates to bankWrite("unmatch")', /bankWrite\('u
 ok('2a: overpayment credit insert stamps source_transaction_id: t.id (server-side)',
   /customer_credits[\s\S]{0,400}source_transaction_id:\s*t\.id/.test(fs.readFileSync(path.join(__dirname, '..', 'src', 'app', 'api', 'accounting', 'bank-write', 'route.js'), 'utf8')));
 
-// 3. document the intentional non-reversal of unapplied_deposits on unmatch
-ok('3a: unmatch does NOT blanket-void unapplied_deposits by bank_transaction_id',
-  unmatchSrc.indexOf("from('unapplied_deposits')") === -1);
+// 3. unapplied_deposits on unmatch. HO originally left them alone; v55.83-NI (commit 190494b7, Max's
+// $10,000 deposit 271758, see test-v55-83-ni-unmatch-splits.js NI2) deliberately changed that: unmatch
+// now voids the transaction's parks, but ONLY the still-OPEN ones — applied / moved rows are never touched.
+ok('3a: unmatch voids unapplied_deposits only while still OPEN (NI) — never a blanket void by bank_transaction_id',
+  /from\('unapplied_deposits'\)\.update\(\{ status: 'void' \}\)\.eq\('bank_transaction_id', bid\)\.eq\('status', 'open'\)/.test(unmatchSrc) &&
+  (unmatchSrc.match(/from\('unapplied_deposits'\)/g) || []).length === 1);
 
 console.log('');
 if (failures.length === 0) {

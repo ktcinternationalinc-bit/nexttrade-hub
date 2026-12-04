@@ -15,9 +15,10 @@ var imp = rd('src/components/WaveImportTab.jsx');
 
 ok('1: Wave Import imports customers and invoices for the selected Wave business',
   /function runImportCustomers\(\)/.test(imp) &&
-  /fetch\('\/api\/wave\/import-customers'[\s\S]{0,220}businessId: bizId/.test(imp) &&
+  /(?:hubFetch|\bfetch)\('\/api\/wave\/import-customers'[\s\S]{0,220}businessId: bizId/.test(imp) &&
   /function runImportInvoices\(\)/.test(imp) &&
-  /fetch\('\/api\/wave\/import-invoices'[\s\S]{0,220}businessId: bizId/.test(imp));
+  // runner-clean: v55.83-XK (d0d214a4) moved the invoice import call to hubFetch (verified sign-in) — accept either.
+  /(?:hubFetch|\bfetch)\('\/api\/wave\/import-invoices'[\s\S]{0,220}businessId: bizId/.test(imp));
 ok('2: the page has a single Wave -> Hub import map',
   /Wave -> Hub import map/.test(imp) &&
   /Chart of Accounts/.test(imp) &&

@@ -24,16 +24,13 @@ function ok(label, cond, hint) {
   else { failures.push(label + (hint ? ' — ' + hint : '')); console.log('✗ ' + label + (hint ? ' — ' + hint : '')); }
 }
 
-// ---- load the pure functions from source (ESM export → eval the two functions) ----
-var src = fs.readFileSync(path.join(__dirname, '..', 'src', 'lib', 'payment-matching.js'), 'utf8');
-var roundSrc = src.substring(src.indexOf('function roundMoney'), src.indexOf('// Classify'));
-var classifySrc = src.substring(src.indexOf('function classifyApplication'), src.indexOf('return {', src.indexOf('function classifyApplication')) );
-// grab full classifyApplication incl. its return block
-classifySrc = src.substring(src.indexOf('function classifyApplication'), src.indexOf('}\n', src.indexOf('balance_due')) + 1);
-// eslint-disable-next-line no-eval
-eval(roundSrc);
-// eslint-disable-next-line no-eval
-eval(classifySrc);
+// ---- load the pure functions from source ----
+// runner-clean realign: the old substring+eval cut on '}\n' and broke on CRLF checkouts (the cut then swallowed
+// 'export function roundMoney'); load the real ESM module through sucrase/register like the newer tests do.
+require(path.join(__dirname, '..', 'node_modules/sucrase/register'));
+var PM = require(path.join(__dirname, '..', 'src', 'lib', 'payment-matching.js'));
+var roundMoney = PM.roundMoney;
+var classifyApplication = PM.classifyApplication;
 
 // ---- 1. overpayment math ----
 ok('1a: partial — apply < remaining', (function () { var c = classifyApplication(1000, 0, 400); return c.type === 'partial' && c.applied_to_invoice === 400 && c.overpayment === 0; })());

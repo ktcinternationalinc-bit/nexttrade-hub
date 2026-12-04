@@ -23,6 +23,8 @@ check('"No Foam" / "without foam" in linear metres stay 2,500 lb, also inside a 
 var real = cells([{ id: 'a', description: 'Foam blocks', qty: 100, unit: 'kg', unit_price: 1 }, { id: 'b', description: 'Foam scrap', qty: 100, unit: 'lbs', unit_price: 1 }, { id: 'c', description: 'Foam bales', qty: 1, unit: 'ton', unit_price: 1 }, { id: 'd', description: 'Foam', qty: 5, unit: '', unit_price: 1 }]);
 check('foam by kilo / pound / ton keeps its real weight; foam with no unit stays unknown', Math.abs(real[0].pounds - 220.462) < 1e-9 && real[1].pounds === 100 && real[2].pounds === 2204.62 && real[3].pounds === null, real.map(function (x) { return x.pounds; }));
 // whole report: sold in linear metres, bought in linear metres and in yards and in pounds
+// runner-clean: since v55.83-AAQ (d0133146) supplier cost pools are split Texas (1002-) / Canada (1001-); a supplier line with no
+// location evidence is never used. The supplier line here says 'Texas Roll' so it lands in the Houston pool of release 1002-9001.
 function rep(billLines) {
   return A.assembleProfitability({ date_from: '', date_to: '', windowDays: 90, warehouseOn: false, customerNames: { c: 'C' }, warehouseRows: [],
     invoices: [{ id: 'i1', invoice_number: 'F', accounting_customer_id: 'c', invoice_date: '2026-11-01', record_status: 'active', currency: 'USD', release_number: '1002-9001' }, { id: 'i2', invoice_number: 'P', accounting_customer_id: 'c', invoice_date: '2026-11-01', record_status: 'active', currency: 'USD', release_number: '1002-9001' }],
@@ -30,17 +32,17 @@ function rep(billLines) {
     terms: [{ invoice_id: 'i1', shipping_terms: 'EXW' }, { invoice_id: 'i2', shipping_terms: 'EXW' }],
     nameUnits: [{ name_key: 'laminated fabric', unit: 'lm' }, { name_key: 'plain fabric', unit: 'lm' }],
     groups: [{ id: 'g1', display_name: 'Fabric', active: true, created_at: '2026-01-01' }],
-    groupNames: [{ group_id: 'g1', source: 'invoice', name_key: 'laminated fabric', raw_name: 'Laminated Fabric', active: true }, { group_id: 'g1', source: 'invoice', name_key: 'plain fabric', raw_name: 'Plain Fabric', active: true }, { group_id: 'g1', source: 'bill', name_key: 'roll', raw_name: 'Roll', active: true }],
+    groupNames: [{ group_id: 'g1', source: 'invoice', name_key: 'laminated fabric', raw_name: 'Laminated Fabric', active: true }, { group_id: 'g1', source: 'invoice', name_key: 'plain fabric', raw_name: 'Plain Fabric', active: true }, { group_id: 'g1', source: 'bill', name_key: 'texas roll', raw_name: 'Texas Roll', active: true }],
     bills: [{ id: 'b1', bill_number: 'TR', vendor_name: 'T', bill_type: 'trucking', shipment_direction: 'outbound', release_number: '1002-9001', total_amount: 1100, record_status: 'active', bill_date: '2026-10-30' }, { id: 'b2', bill_number: 'P', vendor_name: 'Mill', bill_type: 'goods', release_number: '', total_amount: 5000, record_status: 'active', bill_date: '2026-10-01' }],
     billLines: billLines });
 }
 function row(r, n) { return r.by_invoice.filter(function (x) { return x.label === n; })[0]; }
-var r1 = rep([{ id: 'x', bill_id: 'b2', line_kind: 'item', description: 'Roll', qty: 5000, unit: 'lm', amount: 5000 }]);
+var r1 = rep([{ id: 'x', bill_id: 'b2', line_kind: 'item', description: 'Texas Roll', qty: 5000, unit: 'lm', amount: 5000 }]);
 check('report: foam invoice in linear metres 3,000 lb, plain 2,500 lb; trucking 1,100 split 600 / 500; inbound 60 / 50', row(r1, 'F').pounds === 3000 && row(r1, 'P').pounds === 2500 && row(r1, 'F').outbound_cost === 600 && row(r1, 'P').outbound_cost === 500 && row(r1, 'F').inbound_allowance === 60 && row(r1, 'P').inbound_allowance === 50, [row(r1, 'F'), row(r1, 'P')]);
 check('supplier bills in LINEAR METRES at $1.00: both sales cost $1,000 (cost per metre unchanged)', row(r1, 'F').base_cost === 1000 && row(r1, 'P').base_cost === 1000, [row(r1, 'F').base_cost, row(r1, 'P').base_cost]);
-var r2 = rep([{ id: 'x', bill_id: 'b2', line_kind: 'item', description: 'Roll', qty: 5000, unit: 'yd', amount: 5000 }]);
+var r2 = rep([{ id: 'x', bill_id: 'b2', line_kind: 'item', description: 'Texas Roll', qty: 5000, unit: 'yd', amount: 5000 }]);
 check('supplier bills in YARDS at $1.00: both sales cost $1,000', row(r2, 'F').base_cost === 1000 && row(r2, 'P').base_cost === 1000);
-var r3 = rep([{ id: 'x', bill_id: 'b2', line_kind: 'item', description: 'Roll', qty: 15000, unit: 'lbs', amount: 5000 }]);
+var r3 = rep([{ id: 'x', bill_id: 'b2', line_kind: 'item', description: 'Texas Roll', qty: 15000, unit: 'lbs', amount: 5000 }]);
 check('supplier bills in POUNDS (15,000 lb for $5,000): foam sale 3,000 lb costs $1,000; plain sale 2,500 lb costs $833.33', row(r3, 'F').base_cost === 1000 && row(r3, 'P').base_cost === 833.33, [row(r3, 'F').base_cost, row(r3, 'P').base_cost]);
 check('totals reconcile', r1.reconciled.product && r1.reconciled.customer && r1.reconciled.invoice);
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

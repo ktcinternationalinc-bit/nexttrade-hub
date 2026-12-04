@@ -34,7 +34,8 @@ ok('2a: ➕ Create bill from this transaction lives in the BILL match modal only
 ok('2b: the created bill is prefilled FROM the transaction — vendor, date, amount; txn category travels; payment linked to the bank txn',
   /vendor_name: vend, bill_date: t\.posted_date \|\| t\.date, total_amount: t\.amount_abs/.test(at) &&
   /category: t\.classification \|\| ''/.test(at) &&
-  /bank_transaction_id: t\.id, user_id: userProfile && userProfile\.id \}\) \}\)\n          \.then\(function \(r2\) \{ return r2\.json\(\); \}\)/.test(at));
+  // runner-clean: \r?\n so the pin holds on a Windows (autocrlf) checkout; code unchanged.
+  /bank_transaction_id: t\.id, user_id: userProfile && userProfile\.id \}\) \}\)\r?\n          \.then\(function \(r2\) \{ return r2\.json\(\); \}\)/.test(at));
 ok('2c: no merchant name → clear refusal (never a nameless vendor bill); bill-created-but-payment-failed is SAID, not hidden',
   /This transaction has no merchant name — add the bill in the Bills tab instead\./.test(at) &&
   /but the payment link failed/.test(at));

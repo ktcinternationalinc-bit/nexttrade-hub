@@ -157,9 +157,12 @@ function snap() { return JSON.stringify(global.__db.t.bank_transactions); }
   async function runProfit(ans) {
     var st = { toasts: [], reloads: 0, calls: 0 };
     var fnTxt = extractFn(ptSrc, 'function pickCat(row, key) {');
-    var f = new Function('window', 'setCatSaving', 'erApi', 'singleLineWords', 'toast', 'startExpenses', 'setUndoPt', 'catList', fnTxt + '; return pickCat;')(
+    // runner-clean realign: since 9f954afe ("Edit categories and reconcile sources in period P&L") the screen reloads through
+    // refreshExpenseCategories(date) (which bumps the generation and calls startExpenses) — a call to it is the screen's one reload.
+    var f = new Function('window', 'setCatSaving', 'erApi', 'singleLineWords', 'toast', 'startExpenses', 'setUndoPt', 'catList', 'refreshExpenseCategories', fnTxt + '; return pickCat;')(
       { confirm: function () { return true; } }, function () {}, function () { st.calls++; return Promise.resolve(ans); }, W.singleLineWords,
-      { success: function (t) { st.toasts.push('ok:' + t); }, error: function (t) { st.toasts.push('err:' + t); } }, function () { st.reloads++; }, function () {}, []);
+      { success: function (t) { st.toasts.push('ok:' + t); }, error: function (t) { st.toasts.push('err:' + t); } }, function () { st.reloads++; }, function () {}, [],
+      function () { st.reloads++; });
     f({ id: 't1', who: 'PUBLIC SERVICE ELEC' }, '__remove__'); await new Promise(function (r) { setTimeout(r, 20); }); return st;
   }
   var screens = [['BANK REVIEW', runBankReview], ['PROFITABILITY line', runProfit]];

@@ -49,7 +49,8 @@ ok('6: match amount = the Wave payment amount capped at the deposit (NOT classif
   !/classifyApplication\(/.test(route));
 ok('7: Wave Sync Center has a "Prefill invoice links" dry-run/apply UI wired to the route',
   /function runPrefillLinks\(apply\)/.test(sync) &&
-  /fetch\('\/api\/wave\/prefill-payment-links'/.test(sync) &&
+  // runner-clean: v55.83-XK (d0d214a4) moved Wave screens to hubFetch (verified sign-in) — accept either.
+  /(?:hubFetch|\bfetch)\('\/api\/wave\/prefill-payment-links'/.test(sync) &&
   /Prefill invoice links/.test(sync) &&
   /Preview links \(dry run\)/.test(sync));
 ok('8: (Codex LN orphan-prevention) deposit CLAIMED first (bank update before match insert), zero updated rows = conflict (not success), match rolled back on insert failure',

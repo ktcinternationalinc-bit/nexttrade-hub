@@ -62,7 +62,8 @@ ok('2d: attachment_path travels on save with graceful retry when the PC column i
 // ── 3. UI wiring
 var bt = R('src/components/BillsTab.jsx');
 ok('3a: 📷 Import bill button + file input accepting photos and PDFs',
-  /📷 Import bill/.test(bt) && /accept="image\/jpeg,image\/png,image\/webp,image\/gif,application\/pdf"/.test(bt));
+  // runner-clean: v55.83-ACA (101bf4f1) Bills refresh renamed the button to plain 'Import bills' (multi-file panel); same accept list.
+  /📷 Import bill|'Import bills'/.test(bt) &&/accept="image\/jpeg,image\/png,image\/webp,image\/gif,application\/pdf"/.test(bt));
 ok('3b: the imported draft lands in the SAME form with a CHECK-before-saving banner',
   /_imported: true/.test(bt) && /CHECK every field before saving/.test(bt));
 // (PE superseded the original 3c: QA flagged the public bucket as a critical —

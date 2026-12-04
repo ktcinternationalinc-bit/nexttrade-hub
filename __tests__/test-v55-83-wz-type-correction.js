@@ -17,7 +17,10 @@ var db = new MemDB({
   module_permissions: ['accounting.clickbooks.access', 'bills.manage', 'bills.view'].map(function (k) { return { user_id: 'u1', module_name: k, has_access: true }; }),
   vendor_bills: [vb(A), vb(CM, { vendor_name: 'EXAMPLE SUPPLIER INC.', bill_number: 'inv 1', bill_date: '2026-10-05', total_amount: -20, bill_type: 'credit_memo' }),
     vb(CM2, { bill_number: 'CM-77', bill_date: '2026-10-06', total_amount: -15, bill_type: 'credit_memo' })],
-  vendor_bill_payments: [], vendor_bill_events: [], wire_packages: [], wire_package_lines: [], wire_package_files: [], wire_package_overrides: [], hub_audit_log: [], paid_through_parties: [], bank_transactions: []
+  vendor_bill_payments: [], vendor_bill_events: [], wire_packages: [], wire_package_lines: [], wire_package_files: [], wire_package_overrides: [], hub_audit_log: [], paid_through_parties: [], bank_transactions: [],
+  // v55.83-ACI (2cb6af02, "Validate shipping bills against Warehouse orders"): the CONTROL bill A validates as an outbound trucking bill,
+  // which needs ONE Warehouse order for its release 1003-021 in the current feed (with its trucking estimate = the bill)
+  pl_warehouse_shipping: [{ id: 1, source: 'nextrade-staging', section: 'main', order_id: 21, release_key: '1003021', release_number: '1003-021', status: 'shipped', conflict: false, superseded: false, in_latest_feed: true, flags: [], detail: {}, trucking_estimate: 100 }]
 });
 var D = require(path.join(root, 'src/lib/bill-duplicates.js'));
 // the database rule, repeated: a row turned from credit into a payable bill is refused when another active payable bill of the same
@@ -33,6 +36,7 @@ fs.writeFileSync(mockPath, 'module.exports={createClient:function(){return globa
 var orig = Module._resolveFilename;
 Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') { return mockPath; } if (/lib[\/]verified-caller(.js)?$/.test(req)) { return path.join(__dirname, 'helpers', 'stub-verified-caller.js'); } return orig.apply(this, arguments); };
 global.__db = db;
+db.rpcs = Object.assign({}, db.rpcs || {}, { hub_shipping_bill_guard_installed: function () { return true; } }); // ACI — the one-bill-per-release SQL guard counts as installed here
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 async function call(body) { var res = await bills.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: 'u1' }, body)); }, headers: new Map() }); var j = await res.json(); j.__status = res.status; return j; }
 var pass = 0, failN = 0;

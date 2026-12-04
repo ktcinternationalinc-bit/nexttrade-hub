@@ -59,7 +59,8 @@ ok('2d: deterministic ids — manual-sha1(account|key|occurrence) + upsert onCon
 ok('2e: target must be an EXISTING account WITH a silo (never imports unassigned); bad rows reported with reasons, never auto-fixed; 2000-row cap',
   /imports must land in a silo/.test(rt) && /badWhy\.push\(why\)/.test(rt) &&
   /at most 2,000 rows per request/.test(rt) &&
-  /\.filter\(function \(a\) \{ return !!a\.wave_business_id; \}\)/.test(rt));
+  // runner-clean: v55.83-ABX (0210fbde) narrowed the same filter to the caller's company_scope (RTM books) — still never unassigned
+  /\.filter\(function \(a\) \{ return !!a\.wave_business_id( && \(!body\.company_scope \|\| a\.wave_business_id === body\.company_scope\))?; \}\)/.test(rt));
 
 // ── 3. UI ──
 var ui = R('src/components/StatementImport.jsx');
@@ -71,7 +72,8 @@ ok('3b: preview before import — readable count, skipped count, date span, Σ i
   /re-running is safe: nothing duplicates/.test(ui) && /first 5 shown/.test(ui));
 ok('3c: inline white panel styles (hub dark-skin rule) and wired into the Bank tab behind bank.connections / super admin',
   /style=\{\{ background: '#ffffff', border: '1px solid #e2e8f0' \}\}/.test(ui) &&
-  /<StatementImport userProfile=\{userProfile\} canUse=\{isSuperAdmin \|\| !!\(modulePerms && modulePerms\['bank\.connections'\] === true\)\} \/>/.test(R('src/components/BankTab.jsx')));
+  // runner-clean: ABX (0210fbde) added key={siloSel} + an RTM companyId prop in front; the canUse gate is unchanged
+  /<StatementImport (key=\{siloSel\} companyId=\{[^}]*\} )?userProfile=\{userProfile\} canUse=\{isSuperAdmin \|\| !!\(modulePerms && modulePerms\['bank\.connections'\] === true\)\} \/>/.test(R('src/components/BankTab.jsx')));
 
 console.log('');
 console.log('QC: ' + pass + ' passed, ' + fail + ' failed');

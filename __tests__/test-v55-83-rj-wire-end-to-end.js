@@ -27,8 +27,12 @@ var db = new MemDB({
     { id: 'b0000000-0000-0000-0000-000000000003', vendor_name: 'TX Electric', bill_number: 'E-9', release_number: null, total_amount: 300, record_status: 'active', paid_via: 'NextTrade Industries', validation_status: 'validated', bill_date: '2026-10-03' },
   ],
   vendor_bill_payments: [], wire_packages: [], wire_package_lines: [], wire_package_files: [], hub_audit_log: [], paid_through_parties: [],
-  bank_transactions: [{ id: '70000000-0000-0000-0000-000000000001', date: '2026-11-10', amount_abs: 2250, direction: 'out', pending: false, name: 'WIRE TO RTM CAPITAL', wave_business_id: 'QnVzaW5lc3M6NWRkNzI3MDctOTExNC00NjQwLTg4MGQtMjYzNmI3YzM4YTdk', review_status: 'needs_review' }],
+  bank_transactions: [],
 });
+// 4d8fcfce (28 Nov): marking a wire SENT now matches a bank line that is already there at once. This walk-through checks the
+// steps BETWEEN sent and attached (bills locked, the old flow cannot take the line, attach by hand), so the bank line arrives
+// after the wire is marked sent, as it does in real life.
+var BANK_LINE = { id: '70000000-0000-0000-0000-000000000001', date: '2026-11-10', amount_abs: 2250, direction: 'out', pending: false, name: 'WIRE TO RTM CAPITAL', wave_business_id: 'QnVzaW5lc3M6NWRkNzI3MDctOTExNC00NjQwLTg4MGQtMjYzNmI3YzM4YTdk', review_status: 'needs_review' };
 // the database's own lock: once SENT, bill/amount changes are refused (like the RH trigger)
 db.hooks = { wire_package_lines: { update: function (row, p) { var pk = db.t.wire_packages.filter(function (x) { return x.id === row.package_id; })[0]; if (pk && pk.status !== 'draft' && (p.amount !== undefined || p.bill_id !== undefined)) { return 'WIRE_PACKAGE_LOCKED'; } } } };
 var orig = Module._resolveFilename;
@@ -77,6 +81,7 @@ function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } con
   check('sending without the bank confirmation file is refused', !noProof.ok, noProof);
   var sent = await call(route, 'u1', { action: 'mark_sent', id: id, sent_date: '2026-11-09', bank_reference: 'FED123', proof_path: 'pv/wire-x-1-conf.pdf', proof_name: 'conf.pdf' });
   check('marked SENT with the confirmation', sent.ok, sent);
+  db.t.bank_transactions.push(BANK_LINE); // the bank line arrives after the wire was sent
   check('NOW the unassigned bill is "paid through RTM Capital"', db.t.vendor_bills[1].paid_via === 'RTM Capital');
   var edit = await call(bills, 'u1', { action: 'save_bill', bill: { id: 'b0000000-0000-0000-0000-000000000002', vendor_name: 'Port Customs', bill_number: 'C-55', total_amount: 900, bill_date: '2026-11-01' } });
   // superseded (v55.83-RV, review #1): the bill on a sent wire is also VALIDATED, and that lock now answers first — still refused

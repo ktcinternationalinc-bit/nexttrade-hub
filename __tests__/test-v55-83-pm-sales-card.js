@@ -19,7 +19,8 @@ ok('1a: sales = settled deposits in period that are invoice-matched OR classifie
   /var isSales = !!t\.matched_invoice_id \|\| t\.classification === 'customer_payment';/.test(br) &&
   /if \(t\.pending === true \|\| t\.direction !== 'in'\) \{ return; \}/.test(br));
 ok('1b: same period test as CAME IN (posted-date), so sales is always a subset of came-in',
-  /var dS = t\.posted_date \|\| t\.date;\n        if \(!\(dS >= fromD && dS <= toD\)\) \{ return; \}/.test(br));
+  // runner-clean: \r?\n so the pin holds on a Windows (autocrlf) checkout; period test unchanged.
+  /var dS = t\.posted_date \|\| t\.date;\r?\n        if \(!\(dS >= fromD && dS <= toD\)\) \{ return; \}/.test(br));
 ok('1c: drill + card figures from the same sum; each row says WHY it counts as sales',
   /sales_in: \{ count: salesRowsL\.length, sum: r2\(sumSalesL\), rows: salesRowsL\.slice\(0, CAPL\) \}/.test(br) &&
   /sales_in: r2\(sumSalesL\), sales_in_count: salesRowsL\.length/.test(br) &&

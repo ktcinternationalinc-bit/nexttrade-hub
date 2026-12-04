@@ -36,8 +36,11 @@ var db = new MemDB({
     { id: B3, vendor_name: 'Mystery Co', bill_number: '', release_number: '1003-099', total_amount: 50, record_status: 'active', paid_via: null, bill_date: null, shipment_direction: null, validation_status: 'validated' },
   ],
   vendor_bill_payments: [], wire_packages: [], wire_package_lines: [], wire_package_files: [], wire_package_overrides: [], hub_audit_log: [], paid_through_parties: [],
-  bank_transactions: [{ id: TX, date: '2026-11-10', amount_abs: 1500, direction: 'out', pending: false, name: 'WIRE RTM', wave_business_id: US, review_status: 'needs_review', third_party_payer: null }],
+  bank_transactions: [],
 });
+// 4d8fcfce (28 Nov): marking a wire SENT matches a bank line that is already there at once; this setup attaches it by hand,
+// so the bank line arrives after the wire is marked sent (as in real life)
+var BANK_LINE = { id: TX, date: '2026-11-10', amount_abs: 1500, direction: 'out', pending: false, name: 'WIRE RTM', wave_business_id: US, review_status: 'needs_review', third_party_payer: null };
 var mockPath = path.join(__dirname, 'helpers', 'mock-supabase-js.js');
 fs.writeFileSync(mockPath, 'module.exports={createClient:function(){return global.__db;}};');
 var orig = Module._resolveFilename;
@@ -105,6 +108,7 @@ console.log('RL — override with reason, delete / undo a wire, reference + inbo
   await call(route, 'u2', { action: 'signoff', id: sv.id, note: 'checked the bills and the override' });
   await call(route, 'u1', { action: 'signoff', id: sv.id, note: 'checked totals against the RTM invoice' });
   var sent = await call(route, 'u1', { action: 'mark_sent', id: sv.id, sent_date: '2026-11-09', bank_reference: 'FED-1', proof_path: 'pv/wire-a-conf.pdf' });
+  db.t.bank_transactions.push(BANK_LINE); // the bank line arrives after the wire was sent
   var at = await call(route, 'u1', { action: 'attach', id: sv.id, bank_transaction_id: TX });
   check('4a: (setup) the wire went through: signed by two, sent, attached — B1 was marked "paid through RTM" when sent', sent.ok && at.ok && db.t.vendor_bills[0].paid_via === 'RTM Capital' && db.t.bank_transactions[0].third_party_payer === 'RTM Capital', { sent: sent, at: at });
   var notBoss = await call(route, 'u1', { action: 'delete_wire', id: sv.id, reason: 'sent to the wrong account by mistake' });

@@ -31,8 +31,9 @@ ok('1d: open-invoice loader exposes original + paid (total − open) so EVERY sc
   /total: totA, paid: r2\(totA - open\),/.test(br));
 var ag = R('src/lib/aging.js');
 ok('1e: forecast rows (strip + Forecast tab) carry date, due, total, paid, open — for invoices AND bills',
-  /date: v\.invoice_date \|\| '', due: v\.due_date \|\| null,\n      total: v\.total === undefined \? null : r2\(v\.total\), paid: v\.paid === undefined \? null : r2\(v\.paid\), open: r2\(open\)/.test(ag) &&
-  /date: b2\.bill_date \|\| '', due: b2\.due_date \|\| null,\n      total: b2\.total_amount === undefined \? null : r2\(b2\.total_amount\), paid: b2\.paid === undefined \? null : r2\(b2\.paid\), open: r2\(open\)/.test(ag));
+  // runner-clean: \r?\n so the pins hold on a Windows (autocrlf) checkout; row shape unchanged.
+  /date: v\.invoice_date \|\| '', due: v\.due_date \|\| null,\r?\n      total: v\.total === undefined \? null : r2\(v\.total\), paid: v\.paid === undefined \? null : r2\(v\.paid\), open: r2\(open\)/.test(ag) &&
+  /date: b2\.bill_date \|\| '', due: b2\.due_date \|\| null,\r?\n      total: b2\.total_amount === undefined \? null : r2\(b2\.total_amount\), paid: b2\.paid === undefined \? null : r2\(b2\.paid\), open: r2\(open\)/.test(ag));
 
 // ── 2. All four drill tables show Date | Due | Original | Paid columns ──
 var bh = R('src/components/BooksHomeTab.jsx');

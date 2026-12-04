@@ -40,6 +40,8 @@ var c7 = cellsOf([{ id: 'a', description: 'Foam delivery charge', qty: 1, unit: 
 check('a shipping line that mentions foam is still a shipping charge, not goods', c7.length === 1 && c7[0].transport_revenue === 100, c7);
 
 // ── the whole report (assemble): shared container split by pounds, supplier cost, foam only in the description
+// runner-clean: since v55.83-AAQ (d0133146) supplier cost pools are split Texas (1002-) / Canada (1001-) and a supplier line with no
+// location evidence is never used, so the supplier line says 'Texas Laminated roll' (Houston pool of release 1002-9001).
 var base = {
   date_from: '2026-01-01', date_to: '', windowDays: 90, warehouseOn: false,
   invoices: [{ id: 'i1', invoice_number: 'ELITE 1', accounting_customer_id: 'c1', invoice_date: '2026-11-01', record_status: 'active', currency: 'USD', release_number: '1002-9001' },
@@ -49,10 +51,10 @@ var base = {
   customerNames: { c1: 'ELITE' }, terms: [{ invoice_id: 'i1', shipping_terms: 'EXW' }, { invoice_id: 'i2', shipping_terms: 'EXW' }],
   nameUnits: [{ name_key: 'foam laminated', unit: 'yd' }, { name_key: 'plain velvet', unit: 'yd' }],
   groups: [{ id: 'g1', display_name: 'Laminated goods', active: true, created_at: '2026-01-01' }],
-  groupNames: [{ group_id: 'g1', source: 'invoice', name_key: 'foam laminated', raw_name: 'Foam Laminated', active: true }, { group_id: 'g1', source: 'bill', name_key: 'laminated roll', raw_name: 'Laminated roll', active: true }],
+  groupNames: [{ group_id: 'g1', source: 'invoice', name_key: 'foam laminated', raw_name: 'Foam Laminated', active: true }, { group_id: 'g1', source: 'bill', name_key: 'texas laminated roll', raw_name: 'Texas Laminated roll', active: true }],
   bills: [{ id: 'b1', bill_number: 'TR-1', vendor_name: 'Trucker', bill_type: 'trucking', shipment_direction: 'outbound', release_number: '1002-9001', total_amount: 1100, record_status: 'active', bill_date: '2026-10-30' },
           { id: 'b2', bill_number: 'P-1', vendor_name: 'Mill', bill_type: 'goods', release_number: '', total_amount: 5000, record_status: 'active', bill_date: '2026-10-01' }],
-  billLines: [{ id: 'bl1', bill_id: 'b2', line_kind: 'item', description: 'Laminated roll', qty: 5000, unit: 'yd', amount: 5000 }],
+  billLines: [{ id: 'bl1', bill_id: 'b2', line_kind: 'item', description: 'Texas Laminated roll', qty: 5000, unit: 'yd', amount: 5000 }],
   warehouseRows: []
 };
 var r = A.assembleProfitability(base);
@@ -61,7 +63,7 @@ check('report: the foam invoice is 3,000 lb, the other 2,500 lb', row('ELITE 1')
 check('shared container $1,100 split by pounds 3,000 : 2,500 → $600 and $500 (adds back to $1,100)', row('ELITE 1').outbound_cost === 600 && row('ELITE 2').outbound_cost === 500, [row('ELITE 1').outbound_cost, row('ELITE 2').outbound_cost]);
 check('supplier cost: bought at $1.00 a yard → 1,000 yards cost $1,000 (both sides use 3 lb, cost per yard unchanged)', row('ELITE 1').base_cost === 1000, row('ELITE 1'));
 check('inbound allowance follows the pounds: 3,000 lb × $0.02 = $60', row('ELITE 1').inbound_allowance === 60, row('ELITE 1').inbound_allowance);
-var inLb = A.assembleProfitability(Object.assign({}, base, { billLines: [{ id: 'bl1', bill_id: 'b2', line_kind: 'item', description: 'Laminated roll', qty: 15000, unit: 'lbs', amount: 5000 }] }));
+var inLb = A.assembleProfitability(Object.assign({}, base, { billLines: [{ id: 'bl1', bill_id: 'b2', line_kind: 'item', description: 'Texas Laminated roll', qty: 15000, unit: 'lbs', amount: 5000 }] }));
 check('supplier bills it in POUNDS ($5,000 for 15,000 lb): 3,000 lb sold cost $1,000', inLb.by_invoice.filter(function (x) { return x.label === 'ELITE 1'; })[0].base_cost === 1000);
 var descOnly = A.assembleProfitability(Object.assign({}, base, { items: [{ id: 'l1', invoice_id: 'i1', wave_product_name: 'Laminated Fabric', description: 'with FOAM backing 3mm', quantity: 1000, unit_price: 2 }, base.items[1]], nameUnits: [{ name_key: 'laminated fabric', unit: 'yd' }, { name_key: 'plain velvet', unit: 'yd' }], groups: [], groupNames: [] }));
 check('foam written only in the line description (product name "Laminated Fabric") → 3,000 lb', descOnly.by_invoice.filter(function (x) { return x.label === 'ELITE 1'; })[0].pounds === 3000);

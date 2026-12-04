@@ -43,19 +43,34 @@ ok('4b: marked duplicates vanish from EVERY list and EVERY total — all_transac
   // (the 3 schema tiers now share ONE paged reader, pageTx, called three times)
   (er.split("neq('review_status', 'duplicate')").length + er.split("review_status.neq.duplicate").length - 2) >= 3 &&
   er.split('await pageTx(').length === 4 &&
-  /\.neq\('review_status', 'duplicate'\) \/\/ v55\.83-QM — duplicates never count in spending\/income/.test(bills) &&
-  /\.neq\('review_status', 'duplicate'\) \/\/ v55\.83-QM — duplicates never count\n/.test(bills));
+  // runner-clean realign — period_stats spending/income: 4eacc8a2 ("Show all KTC bank and card activity by account") rebuilt the
+  // query as bankQuery (both the paid-comparison and the normal branch share it) and dropped the QM comment; the duplicate
+  // exclusion itself is unchanged: rows with no status OR any status except 'duplicate'.
+  /var bankQuery = db\.from\('bank_transactions'\)\s*\.select\('id, date, posted_date, amount_abs, [^']*'\)\s*\.eq\('wave_business_id', US_WAVE_BUSINESS_ID\)\.in\('direction', \['in', 'out'\]\)\s*\.or\('review_status\.is\.null,review_status\.neq\.duplicate'\);/.test(bills) &&
+  // cashflow (\r?\n: the Windows worktree checks out CRLF)
+  /\.neq\('review_status', 'duplicate'\) \/\/ v55\.83-QM — duplicates never count\r?\n/.test(bills));
 ok('5: search looks at ANY data on the line — description, full text, date, account, amount, category label, status words (matched/transfer/advance/rtm/verified)',
   // RC widened the haystack (US dates, comma amounts, every word) — realigned
-  /var hayQ = \(String\(t\.who\) \+ ' ' \+ String\(t\.who_full \|\| ''\) \+ ' ' \+ String\(t\.date \|\| ''\) \+ ' ' \+ usD \+ ' ' \+ String\(t\.account \|\| ''\)/.test(at) &&
-  /\(t\.third_party \? 'rtm paid through '/.test(at));
+  // runner-clean realign — 94f43cf7 ("fix(bank): WC pending reconciliation and transaction search") moved the haystack into
+  // src/lib/transaction-search.js (transactionSearchText); All Transactions filters through matchesTransaction()
+  /if \(!matchesTransaction\(t, q, wholeWords, labelOf\)\) \{ return false; \}/.test(at) &&
+  /return \[t\.who, t\.who_full, t\.date, dateUS, t\.account, amount, \(labels \|\| \{\}\)\[t\.classification\] \|\| t\.classification,/.test(R('src/lib/transaction-search.js')) &&
+  /t\.matched \? 'matched'/.test(R('src/lib/transaction-search.js')) && /t\.transfer \? 'transfer'/.test(R('src/lib/transaction-search.js')) &&
+  /t\.advance \? 'advance'/.test(R('src/lib/transaction-search.js')) && /t\.verified \? 'verified'/.test(R('src/lib/transaction-search.js')) &&
+  /t\.third_party \? 'rtm paid through '/.test(R('src/lib/transaction-search.js')));
 
 var ai = R('src/components/AccountingInvoicesTab.jsx');
 ok('6: deleting an invoice RELEASES its bank matches on BOTH delete paths — payments voided (never hard-deleted), deposits reopen unmatched, said in the confirm and the toast',
-  /function releaseBankMatches\(invoiceId\)/.test(ai) &&
-  /\.update\(\{ matched_invoice_id: null, review_status: 'unreviewed' \}\)/.test(ai) &&
-  ai.split('releaseBankMatches(row.id)').length === 3 &&
-  /bank match\(es\) released back to unmatched/.test(ai));
+  // runner-clean realign — v55.83-UM (15e464e9, Max 18 Nov): the browser no longer deletes invoices. BOTH delete paths (plain
+  // lifecycle Delete + delete-with-Wave) call the ONE locked database step hub_invoice_lifecycle: an invoice with ANY payment
+  // record is refused (payments are never deleted or silently voided — unmatch first), and every bank line still pointing at it
+  // is released back to unmatched / unreviewed in the same step; the confirm and the toast say so.
+  /db\.rpc\('hub_invoice_lifecycle', \{ p: \{ kind: kind, action: action/.test(R('src/app/api/accounting/invoice-lifecycle/route.js')) &&
+  /db\.rpc\('hub_invoice_lifecycle', \{ p: \{ kind: 'invoice', action: 'delete', id: hubId[^}]*after_wave_delete: true/.test(R('src/app/api/wave/delete-invoice/route.js')) &&
+  /PERFORM 1 FROM public\.accounting_invoice_payments ap WHERE ap\.accounting_invoice_id = v_id FOR UPDATE;\s*GET DIAGNOSTICS v_n = ROW_COUNT;\s*IF v_n > 0 THEN RETURN jsonb_build_object\('ok', false, 'code', 'payments'/.test(R('sql/v55-83-UM-invoice-delete.sql')) &&
+  /UPDATE public\.bank_transactions SET matched_invoice_id = NULL, review_status = 'unreviewed' WHERE matched_invoice_id::text = v_id::text;/.test(R('sql/v55-83-UM-invoice-delete.sql')) &&
+  /Any bank deposits matched to it are RELEASED back to unmatched/.test(ai) &&
+  /lcServer\('delete', row\)\.then\(function \(j\) \{\s*if \(j\.released > 0\) \{ toast\.success\(j\.released \+ ' bank match\(es\) released back to unmatched\.'\); \}/.test(ai));
 ok('7: discounts = a NEGATIVE line (− add discount line) — totals, balances, reports and the Wave push stay exact with zero special cases',
   /− add discount line/.test(ai) && /unit_price: '-0\.00'/.test(ai));
 

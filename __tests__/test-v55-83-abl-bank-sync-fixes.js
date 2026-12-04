@@ -143,8 +143,11 @@ function conn() { return state.db.t.bank_connections[0]; }
   var added = RT.split('\n').filter(function (l) { return /ABL/.test(l) || /bankFresh|refused|newLines|haveIds|savedOne|igRes|igT|igE|linkNote|refusedNote|freshNote/.test(l); }).join('\n');
   check('5d: the added route code is var + concat (no let / const / arrow / template / ?.)', !/\blet\b|\bconst\b|=>|`|\?\./.test(added), added.match(/\blet\b|\bconst\b|=>|`|\?\./));
   var WN = fs.readFileSync(path.join(root, 'src/components/WhatsNewWidget.jsx'), 'utf8'); var PG = fs.readFileSync(path.join(root, 'src/app/page.jsx'), 'utf8');
-  check('5e: badge (this build or a later one) and What’s New carry this build', />v55\.83-AB[L-Z]<\/span>/.test(PG) && WN.indexOf("version: 'v55.83-ABL'") > 0 && WN.indexOf("version: 'v55.83-ABL'") < WN.indexOf("version: 'v55.83-ABK'"));
+  check('5e: badge (this build or a later one) and What’s New carry this build', badgeAtOrAfter(PG, 'ABL') && WN.indexOf("version: 'v55.83-ABL'") > 0 && WN.indexOf("version: 'v55.83-ABL'") < WN.indexOf("version: 'v55.83-ABK'"));
 
   console.log('\nABL bank sync fixes: ' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);
 })().catch(function (e) { console.log('CRASH', e && e.stack || e); process.exit(1); });
+
+// runner-clean realign: build letters run past Z (AA … ACM) — compare letters by length first, then alphabet, so a later build always counts as "or later"
+function badgeAtOrAfter(pageSrc, min) { var re = />v55\.83-([A-Z]+)<\/span>/g, m; while ((m = re.exec(pageSrc))) { var l = m[1]; if (l.length > min.length || (l.length === min.length && l >= min)) return true; } return false; }

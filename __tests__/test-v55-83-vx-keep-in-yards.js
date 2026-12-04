@@ -16,6 +16,8 @@ console.log('VX — goods kept in yards (not converted to pounds)');
 //   • 'Fabric by yd'  — 1,000 yd at $2.00, bought from the supplier IN YARDS: 4,000 yd for $3,200 (+ $80 real commission on the bill)
 //   • 'PVC roll'      — 5,000 lb at $1.00, bought by the pound: 10,000 lb for $4,000
 // Trucking for the release is typed: $600.
+// runner-clean: since v55.83-AAQ (d0133146) supplier cost pools are split Texas (1002-) / Canada (1001-) and a supplier line with no
+// location evidence is never used, so the supplier lines say 'Texas ...' (Houston pool of release 1002-9001).
 function input(o) {
   var opt = o || {};
   return { windowDays: 90, warehouseOn: false,
@@ -24,10 +26,10 @@ function input(o) {
     customerNames: { c1: 'Alpha' }, terms: [{ invoice_id: 'i1', shipping_terms: 'CNF_SEPARATE' }] /* v55.83-YE rev2: was EXW — an EXW release now costs $0 unless a bill, so the weight-share check uses a shipped term */,
     nameUnits: [{ name_key: PR.nameKey('Fabric by yd'), raw_name: 'Fabric by yd', unit: 'yd', keep_unit: opt.keep === true }, { name_key: PR.nameKey('PVC roll'), raw_name: 'PVC roll', unit: 'lb', keep_unit: opt.keepPvc === true }],
     groups: [{ id: 'g1', display_name: 'Fabric', active: true }, { id: 'g2', display_name: 'PVC', active: true }],
-    groupNames: [{ group_id: 'g1', source: 'invoice', name_key: PR.nameKey('Fabric by yd'), raw_name: 'Fabric by yd', active: true }, { group_id: 'g1', source: 'bill', name_key: PR.nameKey('Fabric supplier'), raw_name: 'Fabric supplier', active: true },
-      { group_id: 'g2', source: 'invoice', name_key: PR.nameKey('PVC roll'), raw_name: 'PVC roll', active: true }, { group_id: 'g2', source: 'bill', name_key: PR.nameKey('PVC supplier'), raw_name: 'PVC supplier', active: true }],
+    groupNames: [{ group_id: 'g1', source: 'invoice', name_key: PR.nameKey('Fabric by yd'), raw_name: 'Fabric by yd', active: true }, { group_id: 'g1', source: 'bill', name_key: PR.nameKey('Texas Fabric supplier'), raw_name: 'Texas Fabric supplier', active: true },
+      { group_id: 'g2', source: 'invoice', name_key: PR.nameKey('PVC roll'), raw_name: 'PVC roll', active: true }, { group_id: 'g2', source: 'bill', name_key: PR.nameKey('Texas PVC supplier'), raw_name: 'Texas PVC supplier', active: true }],
     bills: [{ id: 'b1', vendor_name: 'Mill', bill_number: 'M1', bill_date: '2026-06-01', total_amount: 1, record_status: 'active', bill_type: 'supplier', release_number: '' }],
-    billLines: [{ bill_id: 'b1', line_kind: 'item', description: 'Fabric supplier', qty: opt.fabricBillQty || 4000, unit: opt.fabricBillUnit || 'yd', cost_amount: 3200, commission_amount: 80 }, { bill_id: 'b1', line_kind: 'item', description: 'PVC supplier', qty: 10000, unit: 'lb', cost_amount: 4000, commission_amount: 0 }],
+    billLines: [{ bill_id: 'b1', line_kind: 'item', description: 'Texas Fabric supplier', qty: opt.fabricBillQty || 4000, unit: opt.fabricBillUnit || 'yd', cost_amount: 3200, commission_amount: 80 }, { bill_id: 'b1', line_kind: 'item', description: 'Texas PVC supplier', qty: 10000, unit: 'lb', cost_amount: 4000, commission_amount: 0 }],
     warehouseRows: [], estimates: [], partEstimates: [{ release_key: PR.relKey('1002-9001'), part: 'trucking', amount: 600 }, { release_key: PR.relKey('1002-9001'), part: 'freight', amount: 0 }], lineReleasePounds: [],
     lineCosts: opt.lineCosts || [], groupCosts: [], keep_unit_ready: true };
 }
@@ -110,7 +112,7 @@ function prow(cells) { var r = P.blankPeriodRow('2026-06', 'Jun 2026'); (cells |
 function cellHtml(r, hid) { return RSW.renderToStaticMarkup(ReactW.createElement(AvgCell, { avg: P.avgProfitPerUnit(r), hidden: hid === true })); }
 var rMissYd = prow(run({ keep: true, fabricBillUnit: 'lb', fabricBillQty: 10000 }).cells); var hMissYd = cellHtml(rMissYd);
 check('Codex’s case — yard goods have NO cost, pound goods are fine: the cell shows the per-pound average and a DASH “(cost missing)” for yards — never 0.0000 / yd', rMissYd.yd_missing === 1 && rMissYd.lb_missing === 0 && P.avgProfitPerUnit(rMissYd).yd === null && P.avgProfitPerUnit(rMissYd).lb !== null && / \/ lb/.test(hMissYd) && hMissYd.indexOf('— / yd (cost missing)') > 0 && hMissYd.indexOf('0.0000') < 0, hMissYd);
-var inpL = input({ keep: true }); inpL.billLines = inpL.billLines.filter(function (l) { return l.description !== 'PVC supplier'; }); var rMissLb = prow(A.assembleProfitability(Object.assign({ date_from: '2026-01-01', date_to: '' }, inpL)).cells); var hMissLb = cellHtml(rMissLb);
+var inpL = input({ keep: true }); inpL.billLines = inpL.billLines.filter(function (l) { return l.description !== 'Texas PVC supplier'; }); var rMissLb = prow(A.assembleProfitability(Object.assign({ date_from: '2026-01-01', date_to: '' }, inpL)).cells); var hMissLb = cellHtml(rMissLb);
 check('…the other way round — pound goods have no cost, yard goods are fine: dash for pounds, the per-yard average shown', rMissLb.lb_missing === 1 && rMissLb.yd_missing === 0 && P.avgProfitPerUnit(rMissLb).lb === null && P.avgProfitPerUnit(rMissLb).yd !== null && hMissLb.indexOf('— / lb (cost missing)') > 0 && / \/ yd/.test(hMissLb) && hMissLb.indexOf('0.0000') < 0, hMissLb);
 var okCells = on.cells; var badYd = Object.assign({}, cellOf(on, 'Fabric by yd'), { goods_profit: null, line_id: 'x9' }); var rHalf = prow(okCells.concat([badYd])); var hHalf = cellHtml(rHalf);
 check('…a unit with ONE costed sale and ONE sale without a cost: no per-yard average at all (known profit is not divided by all the yards)', rHalf.yd_lines === 2 && rHalf.yd_missing === 1 && P.avgProfitPerUnit(rHalf).yd === null && hHalf.indexOf('— / yd (cost missing)') > 0 && P.avgProfitPerUnit(rHalf).lb !== null);

@@ -45,7 +45,8 @@ ok('F6: product keys normalize (case + whitespace) so "Grade A  Black" and "grad
 ok('OO1: TWO separate permissions — pnl.edit_costs for entering costs, pnl.view for seeing the P&L — each named on refusal',
   /assertPermission\(db, userId, 'pnl\.edit_costs', req\)/.test(rt) &&
   /assertPermission\(db, userId, 'pnl\.view', req\)/.test(rt) &&
-  /"P&L: Edit Product Costs" permission/.test(rt) && /"P&L: View" permission/.test(rt));
+  // runner-clean: 68ffd948 (24 Nov, "Separate full P&L links from Profitability access") renamed the pnl.view refusal to "Open Profitability"
+  /"P&L: Edit Product Costs" permission/.test(rt) && /This needs Open Profitability in Settings → Banking & Accounting Access\./.test(rt));
 ok('OO2: changing a cost ADDS a dated row (upsert on product_key+effective_from) — history never overwritten',
   /onConflict: 'product_key,effective_from'/.test(rt) && /UNIQUE \(product_key, effective_from\)/.test(sq));
 ok('OO3: the report uses pickCost per invoice DATE and splits costed vs uncosted revenue honestly',

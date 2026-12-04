@@ -34,7 +34,7 @@ ok('1e: the price check box is a table with a clear header ("Price check — N i
 // 2. panels under the bill
 var BT = R('src/components/BillsTab.jsx');
 ok('2a: validate / pay / dispute / edit / void open in a row right under the bill they are for (not at the top of the page)',
-  BT.indexOf('{validating && validating.bill.id === b.id && <tr><td colSpan={11}') > 0 && BT.indexOf('{paying && paying.bill.id === b.id && <tr>') > 0 && BT.indexOf('{disputing && disputing.bill.id === b.id && <tr>') > 0 &&
+  BT.indexOf('{validating && validating.bill.id === b.id && <tr><td colSpan={BILL_COLUMN_COUNT}') > 0 /* v55.83-ACG (4144f035): colSpan 11 -> BILL_COLUMN_COUNT (11 + shipment columns) */ && BT.indexOf('{paying && paying.bill.id === b.id && <tr>') > 0 && BT.indexOf('{disputing && disputing.bill.id === b.id && <tr>') > 0 &&
   BT.indexOf('{editing && editing.id === b.id && <tr>') > 0 && BT.indexOf('{rowAsk && rowAsk.bill.id === b.id && <tr>') > 0 && BT.indexOf('{editing && !editing.id && ') > 0);
 ok('2b: the validation panel sits between the bill row and its details (View)', BT.indexOf('{validating && validating.bill.id === b.id && <tr>') < BT.indexOf('{expanded === b.id && <tr>'));
 ok('2c: one panel at a time — opening one closes the others (unsaved validation entries are saved first)', BT.indexOf('function closePanels() { if (vRef.current && vTimer.current) { flushV(); }') > 0 && (BT.match(/closePanels\(\);/g) || []).length >= 6);

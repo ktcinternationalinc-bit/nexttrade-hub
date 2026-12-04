@@ -130,11 +130,13 @@ ok('5m: AI review runs BEFORE sending with the server-side key only; unavailable
 // ── 6. screen + settings
 var U = R('src/components/WirePackagesPanel.jsx'); var T = R('src/components/WiresTab.jsx'); var ST = R('src/components/SettingsTab.jsx');
 // superseded pins 6a–6c (v55.83-RI, Max Nov 9 10:37 "very USER UNFRIENDLY ... make it simple"): the screen became a guided flow — wording realigned, same steps
-ok('6a: 🏦 Wires opens on the prepared wires ("📤 Wires"); the after-the-fact bank view is the second switch', T.indexOf("useState('prepared')") > 0 && T.indexOf("['prepared', '📤 Wires']") > 0 && T.indexOf('<WirePackagesPanel') > 0);
+// re-pointed: Wires still opens on "📤 Wires" unless it returns to Vendor balances (a switch added between it and the bank view)
+ok('6a: 🏦 Wires opens on the prepared wires ("📤 Wires"); the after-the-fact bank view is the second switch', (T.indexOf("useState('prepared')") > 0 || T.indexOf("useState(props.vendorBalancesOnReturn ? 'vendors' : 'prepared')") > 0) && T.indexOf("['bank', '🏦 Already in the bank") > 0 && T.indexOf("['prepared', '📤 Wires']") > 0 && T.indexOf('<WirePackagesPanel') > 0);
 ok('6b: prepare form: pay to RTM / NextTrade (bills only) / a vendor, tick bills of any vendor, optional fee, live total',
   U.indexOf('1 · Who receives the money?') > 0 && U.indexOf('🧾 A vendor directly') > 0 && U.indexOf('fee (optional) $') > 0 && U.indexOf('Total to wire: $') > 0);
 ok('6c: the wire page: audit, two signers, send with confirmation, attach bank line, RTM proof, every bill with all its data, the proofs',
-  ["'🤖 Checks'", '✍ I verified it — sign as ', '📤 Mark as sent', '🔗 This is it', "proof that it paid the vendors", 'Paid before', "'🏦 Bank confirmation'"].every(function (k) { return U.indexOf(k) > 0; }));
+  // re-pointed (v55.83-ACA 101bf4f1): the sign button now reads '✍ ' + (2. when Warehouse Check came first) + 'Sign as ' + who
+  ["'🤖 Checks'", "<Btn big color=\"#047857\" onClick={sign}", "'Sign as ' + who", '📤 Mark as sent', '🔗 This is it', "proof that it paid the vendors", 'Paid before', "'🏦 Bank confirmation'"].every(function (k) { return U.indexOf(k) > 0; }));
 ok('6d: Settings lists Wires: Prepare and Wires: Send', ST.indexOf("key: 'wires.prepare'") > 0 && ST.indexOf("key: 'wires.send'") > 0);
 ok('6e: proofs live in the PRIVATE bucket and open by signed link only', U.indexOf("from('bills-private').upload(path") > 0 && U.indexOf('createSignedUrl(path, 3600)') > 0 && U.indexOf('getPublicUrl') < 0);
 

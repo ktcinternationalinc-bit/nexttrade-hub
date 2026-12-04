@@ -17,7 +17,8 @@ var sec = br.split("} else if (fStatus === 'all') {")[1].split('} else {')[0];
 ok('1: "All statuses" excludes rows MARKED duplicate (not just the session-hidden ones)',
   /\(t\.review_status \|\| 'unreviewed'\) !== 'duplicate' && !duplicateReview\.hidden\[t\.id\]/.test(sec));
 ok('2: the Duplicate filter still shows them on purpose (audit view intact)',
-  /if \(fStatus === 'duplicate'\) \{\n\s+list = list\.filter\(function \(t\) \{ return \(t\.review_status \|\| 'unreviewed'\) === 'duplicate'/.test(br));
+  /* runner-clean: \r?\n — the Windows worktree checks out CRLF (core.autocrlf=true) */
+  /if \(fStatus === 'duplicate'\) \{\r?\n\s+list = list\.filter\(function \(t\) \{ return \(t\.review_status \|\| 'unreviewed'\) === 'duplicate'/.test(br));
 console.log('');
 console.log('QW: ' + pass + ' passed, ' + fail + ' failed');
 if (fail > 0) process.exit(1);

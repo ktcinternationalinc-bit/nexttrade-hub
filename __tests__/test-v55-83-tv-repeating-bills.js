@@ -158,7 +158,7 @@ function FakeDb() {
   check('SQL: unique run per date and unique bill per date', /recurring_bill_runs_one_per_date/.test(sql) && /vendor_bills_one_per_recurring_date/.test(sql));
   check('SQL: additive only (no DROP TABLE / DELETE)', !/drop table|delete from/i.test(sql));
   check('route is SWC-safe (no template literals / arrow functions)', route.indexOf('`') < 0 && !/=>/.test(route));
-  check('Bills screen has the 🔁 Repeating bills button and panel', /RepeatingBillsPanel/.test(tab) && /🔁 Repeating bills/.test(tab));
+  check('Bills screen has the 🔁 Repeating bills button and panel', /RepeatingBillsPanel/.test(tab) && tab.indexOf("['repeating', 'Repeating bills', true]") > 0 && tab.indexOf("{panel === 'repeating' && <RepeatingBillsPanel ") > 0 /* v55.83-ACA (101bf4f1) Bills refresh: the tool buttons are a plain-text list (the 🔁 emoji dropped) */);
 
   console.log('\nTV repeating bills: ' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

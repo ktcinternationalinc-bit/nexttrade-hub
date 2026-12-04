@@ -22,7 +22,8 @@
 // ═══════════════════════════════════════════════════════════════════════════
 var fs = require('fs');
 var path = require('path');
-var R = function (p) { return fs.readFileSync(path.join(__dirname, '..', p), 'utf8'); };
+// runner-clean: line endings normalised — the Windows worktree checks files out with CRLF (core.autocrlf=true); the repo blobs are LF
+var R = function (p) { return fs.readFileSync(path.join(__dirname, '..', p), 'utf8').replace(/\r\n/g, '\n'); };
 var pass = 0, fail = 0;
 function ok(name, cond) {
   if (cond) { pass++; console.log('  ✓ ' + name); }
@@ -127,7 +128,14 @@ ok('14: a leg of a PAIRED transfer cannot quietly get an expense/income category
 
 var ai = R('src/components/AccountingInvoicesTab.jsx');
 ok('15: deleting an invoice re-opens EVERY deposit that lost a payment (split deposits point their match at only one invoice)',
-  /return supabase\.from\('bank_transactions'\)\.update\(\{ review_status: 'unreviewed' \}\)\n\s+\.in\('id', txIds\)\.in\('review_status', \['reviewed', 'approved'\]\);/.test(ai));
+  // runner-clean realign — since v55.83-UM (15e464e9) the browser's releaseBankMatches() is no longer called by either delete
+  // path: both go through the locked database step hub_invoice_lifecycle, which REFUSES to delete an invoice that has ANY payment
+  // record (so no deposit can lose a payment through a delete — unmatch first, which re-opens the deposit), and sends every bank
+  // line still pointing at the invoice back to unreviewed. That is the same guarantee, enforced server-side.
+  ai.split('releaseBankMatches(row.id)').length === 1 && /lcServer\('delete', row\)/.test(ai) &&
+  /PERFORM 1 FROM public\.accounting_invoice_payments ap WHERE ap\.accounting_invoice_id = v_id FOR UPDATE;\s*GET DIAGNOSTICS v_n = ROW_COUNT;\s*IF v_n > 0 THEN RETURN jsonb_build_object\('ok', false, 'code', 'payments'/.test(R('sql/v55-83-UM-invoice-delete.sql')) &&
+  /UPDATE public\.bank_transactions SET matched_invoice_id = NULL, review_status = 'unreviewed' WHERE matched_invoice_id::text = v_id::text;/.test(R('sql/v55-83-UM-invoice-delete.sql')) &&
+  /db\.rpc\('hub_invoice_lifecycle'/.test(R('src/app/api/wave/delete-invoice/route.js')) && /db\.rpc\('hub_invoice_lifecycle'/.test(R('src/app/api/accounting/invoice-lifecycle/route.js')));
 var es = R('src/app/api/accounting/bills/email-scan/route.js');
 ok('16: the email scanner refuses to run without its memory table (would re-import the same emails every pass) — checked BEFORE connecting to the mailbox',
   /var memProbe = await db\.from\('hub_audit_log'\)\.select\('id'\)\.limit\(1\);/.test(es) &&

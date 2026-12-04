@@ -187,7 +187,8 @@ if (failures.length) {
   okO('NO3: release_number saves on create AND edit (single payload builder), trimmed, empty -> null',
     /release_number: \(hdr\.release_number \|\| ''\)\.trim\(\) \|\| null/.test(acct));
   okO('NO4: editing an existing invoice loads it (full-row setHdr)',
-    /setHdr\(Object\.assign\(\{\}, row\)\)/.test(acct));
+    // runner-clean: v55.83-TG (ea038ceb) seeds shipping-term defaults first, then the FULL row on top — still a full-row load.
+    /setHdr\(Object\.assign\(\{[^{}]*\}, row\)\)/.test(acct));
   okO('NO5: invoice search finds by release number',
     /r\.release_number \|\| ''\)/.test(acct));
   okO('NO6: the reconciliation matcher treats release_number as the FIRST-CLASS key on both systems',

@@ -29,12 +29,17 @@ var db = new MemDB({
     { id: B3, vendor_name: 'Port Fees', bill_number: 'P-3', release_number: '1003-003', total_amount: 80, record_status: 'active', paid_via: null, bill_date: '2026-10-03', shipment_direction: 'outbound', validation_status: 'validated' },
   ],
   vendor_bill_payments: [], vendor_bill_events: [], wire_packages: [], wire_package_lines: [], wire_package_files: [], wire_package_overrides: [], hub_audit_log: [], paid_through_parties: [], bank_transactions: [],
+  // v55.83-ACI (2cb6af02, "Validate shipping bills against Warehouse orders"): an outbound trucking bill validates only once its
+  // release has ONE Warehouse order in the current feed — the order for B1's release 1003-001, with its trucking estimate (= the bill,
+  // so the shipping check raises no estimate flag that would need a written resolution)
+  pl_warehouse_shipping: [{ id: 1, source: 'nextrade-staging', section: 'main', order_id: 101, release_key: '1003001', release_number: '1003-001', status: 'shipped', conflict: false, superseded: false, in_latest_feed: true, flags: [], detail: {}, trucking_estimate: 1000 }],
 });
 var mockPath = path.join(__dirname, 'helpers', 'mock-supabase-js.js');
 fs.writeFileSync(mockPath, 'module.exports={createClient:function(){return global.__db;}};');
 var orig = Module._resolveFilename;
 Module._resolveFilename = function (req) { if (req === '@supabase/supabase-js') { return mockPath; } if (/lib[\/]verified-caller(.js)?$/.test(req)) { return path.join(__dirname, 'helpers', 'stub-verified-caller.js'); } return orig.apply(this, arguments); };
 global.__db = db;
+db.rpcs = Object.assign({}, db.rpcs || {}, { hub_shipping_bill_guard_installed: function () { return true; } }); // ACI — the one-bill-per-release SQL guard counts as installed here
 var route = require(path.join(root, 'src/app/api/accounting/wire-packages/route.js'));
 var bills = require(path.join(root, 'src/app/api/accounting/bills/route.js'));
 var W = require(path.join(root, 'src/lib/wire-audit.js'));

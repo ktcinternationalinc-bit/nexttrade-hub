@@ -45,10 +45,12 @@ function report(groups, groupNames) {
     groups: groups, groupNames: groupNames,
     bills: [{ id: 'b1', bill_number: 'TR-1', vendor_name: 'Trucker', bill_type: 'trucking', shipment_direction: 'outbound', release_number: '1002-9001', total_amount: 1600, record_status: 'active', bill_date: '2026-10-30' },
             { id: 'b2', bill_number: 'P-1', vendor_name: 'Mill', bill_type: 'goods', release_number: '', total_amount: 6000, record_status: 'active', bill_date: '2026-10-01' }],
-    billLines: [{ id: 'bl1', bill_id: 'b2', line_kind: 'item', description: 'Vinyl roll', qty: 6000, unit: 'yd', amount: 6000 }] });
+    billLines: [{ id: 'bl1', bill_id: 'b2', line_kind: 'item', description: 'Texas Vinyl roll', qty: 6000, unit: 'yd', amount: 6000 }] });
 }
 function snap(r) { return r.by_invoice.map(function (x) { return [x.label, x.pounds, x.inbound_allowance, x.outbound_cost, x.base_cost]; }).sort(function (a, b) { return a[0] < b[0] ? -1 : 1; }); }
-var bill = function (g) { return { group_id: g, source: 'bill', name_key: 'vinyl roll', raw_name: 'Vinyl roll', active: true }; };
+// runner-clean: since v55.83-AAQ (d0133146) supplier cost pools are split Texas (1002-) / Canada (1001-) and a supplier line with no
+// location evidence is never used, so the supplier line says 'Texas Vinyl roll' (Houston pool of release 1002-9001).
+var bill = function (g) { return { group_id: g, source: 'bill', name_key: 'texas vinyl roll', raw_name: 'Texas Vinyl roll', active: true }; };
 var nm = function (g, k, raw) { return { group_id: g, source: 'invoice', name_key: k, raw_name: raw, active: true }; };
 var G = function (id, name, at) { return { id: id, display_name: name, active: true, created_at: at }; };
 var merged = report([G('g1', 'Vinyl', '2026-01-01')], [nm('g1', 'foam laminated pvc', 'Foam Laminated PVC'), nm('g1', 'face goods no foam', 'Face Goods- No Foam'), bill('g1')]);

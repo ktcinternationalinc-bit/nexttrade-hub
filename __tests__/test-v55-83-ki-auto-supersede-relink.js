@@ -18,7 +18,11 @@ ok('1: older relink accounts are auto-superseded (account-level canonical — ne
   /if \(canonicalByKey\[k\]\) \{ supersededAcctIds\[a\.plaid_account_id\] = true; \}/.test(bank) &&
   /const supersededConnIds = \{\}; connections\.forEach\(c => \{ const has = linkedAccounts\.some/.test(bank));
 ok('2: superseded alias transactions are reconciled out of the canonical totals automatically (no manual archive; see KL)',
-  /const reconciledTxns = transactions\.map\(t => \{/.test(bank) &&
+  // runner-clean: v55.83-ABX (0210fbde) first scopes RTM rows into bankRows (built FROM transactions),
+  // then reconciles that set — same reconcile step, one RTM-only prefilter in front.
+  (/const reconciledTxns = transactions\.map\(t => \{/.test(bank) ||
+   (/const bankRows = siloSel === 'RTM_BOOKS'\s*\? transactions\.filter\([\s\S]{0,160}: transactions;/.test(bank) &&
+    /const reconciledTxns = bankRows\.map\(t => \{\s*if \(!t\.account_id \|\| !supersededAcctIds\[t\.account_id\]\) \{ return t; \}/.test(bank))) &&
   /const scopedTxns = reconciledTxns\.filter/.test(bank));
 ok('3: the account filter falls back to All when the selected account was superseded (so fresh data shows)',
   /if \(supersededAcctIds\[acctFilter\]\) \{ return 'all'; \}/.test(bank) &&

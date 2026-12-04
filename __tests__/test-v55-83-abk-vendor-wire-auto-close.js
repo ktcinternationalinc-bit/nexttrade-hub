@@ -25,8 +25,8 @@ function nb(n, vendor, amt, extra) { return Object.assign({ id: id(n), vendor_na
 var db = new MemDB({
   users: [{ id: 'u1', name: 'Preparer', role: 'staff', active: true }, { id: 'u2', name: 'Second Signer', role: 'staff', active: true }, { id: 'u3', name: 'Other Signer', role: 'staff', active: true }, { id: 'u4', name: 'Viewer', role: 'staff', active: true }, { id: 'u9', name: 'Max', role: 'super_admin', active: true }],
   module_permissions: [].concat(['accounting.clickbooks.access', 'wires.prepare', 'wires.signoff', 'wires.send', 'bills.manage', 'bills.view'].map(function (k) { return { user_id: 'u1', module_name: k, has_access: true }; }),
-    ['accounting.clickbooks.access', 'wires.signoff'].map(function (k) { return { user_id: 'u2', module_name: k, has_access: true }; }),
-    ['accounting.clickbooks.access', 'wires.signoff'].map(function (k) { return { user_id: 'u3', module_name: k, has_access: true }; }),
+    ['accounting.clickbooks.access', 'wires.signoff', 'bills.view', 'bills.weight_check.view'].map(function (k) { return { user_id: 'u2', module_name: k, has_access: true }; }),
+    ['accounting.clickbooks.access', 'wires.signoff', 'bills.view', 'bills.weight_check.view'].map(function (k) { return { user_id: 'u3', module_name: k, has_access: true }; }),
     ['accounting.clickbooks.access', 'wires.view'].map(function (k) { return { user_id: 'u4', module_name: k, has_access: true }; })),
   vendor_bills: [nb(1, 'Kronos Logistics LLC', 1000), nb(2, 'AMB Transport Inc', 2500), nb(3, 'Gamma Freight', 700), nb(4, 'Delta Freight', 600), nb(5, 'Epsilon Freight', 450), nb(6, 'Epsilon Freight', 450),
     nb(7, 'Zeta Freight', 300), nb(8, 'Eta Freight', 820), nb(9, 'Theta Freight', 910), nb(10, 'Iota Freight', 1234.56), nb(11, 'Kappa Freight', 555), nb(12, 'Lambda Freight', 640),
@@ -37,6 +37,15 @@ var db = new MemDB({
   wire_packages: [], wire_package_lines: [], wire_package_files: [], wire_package_overrides: [], wire_bill_reviews: [], expense_rules: [],
   paid_through_parties: [{ name: 'RTM Capital', kind: 'service_provider', active: true }], bank_transactions: [], bill_commission_rules: [], bill_price_rules: [],
 });
+// v55.83-ACA (101bf4f1, "verify second wire signatures"): the second signer confirms each goods bill in Warehouse Check.
+// Setup as in test-wire-warehouse-second-signature.js: every vendor in the Warehouse Check scope, a passing comparison per bill.
+var WCV = require(path.join(root, 'src/lib/weight-check.js'));
+var wcVendors = db.t.vendor_bills.map(function (b) { return b.vendor_name; }).filter(function (v, i, a) { return a.indexOf(v) === i; });
+db.t.wc_vendor_scope = [{ version: 1, vendor_keys: wcVendors.map(WCV.vendorKey), vendor_names: wcVendors }];
+db.t.wc_decisions = [];
+db.hooks = Object.assign(db.hooks || {}, { wc_decisions: { insert: function (row) { if (db.t.wc_decisions.some(function (x) { return x.id === row.id; })) { return { code: '23505' }; } row.at = new Date().toISOString(); } } });
+var WCS = require(path.join(root, 'src/lib/weight-check-server.js'));
+WCS.assemble = async function (_db, ids) { return { items: ids.map(function (b) { return { bill_ids: [b], bill_lines: [{ bill_id: b }], item_key: 'wh-' + b, kind: 'product', comparison_fp: 'fp-1', outcome: 'equal', last_verified_at: '2026-11-28T11:00:00.000Z', state: 'unreviewed' }; }) }; };
 var mockPath = path.join(__dirname, 'helpers', 'mock-supabase-js.js');
 fs.writeFileSync(mockPath, 'module.exports={createClient:function(){return global.__db;}};');
 var orig = Module._resolveFilename;
@@ -48,6 +57,10 @@ var VC = require(path.join(root, 'src/lib/wire-vendor-auto-close.js'));
 var VM = require(path.join(root, 'src/lib/wire-vendor-match.js'));
 var WL = require(path.join(root, 'src/lib/waiting-list.js'));
 async function call(user, body) { var res = await wires.POST({ json: function () { return Promise.resolve(Object.assign({ user_id: user }, body)); }, headers: new Map() }); return res.json(); }
+async function warehouseConfirm(user, wid) { // ACA: the second signer's Warehouse Check confirmation of every bill on the wire
+  var st = await call(user, { action: 'warehouse_review_status', id: wid });
+  for (var b of (st.bills || [])) { await call(user, { action: 'confirm_warehouse_bill', id: wid, bill_id: b.bill_id, comparisons: b.service ? [] : ['wh-' + b.bill_id + ':fp-1'] }); }
+}
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra || '').substring(0, 700))); }
 var pkg = function (i) { return db.t.wire_packages.filter(function (x) { return x.id === i; })[0]; };
@@ -61,7 +74,9 @@ async function approved(n, vendor, amt, kind, who2) {
   if (!s.ok) { console.log('save_draft', JSON.stringify(s).substring(0, 300)); }
   var two = who2 || 'u2';
   await call('u1', { action: 'review_bill', id: s.id, bill_id: id(n) }); await call(two, { action: 'review_bill', id: s.id, bill_id: id(n) });
-  var a1 = await call('u1', { action: 'signoff', id: s.id, note: 'checked every bill against the orders' }); var a2 = await call(two, { action: 'signoff', id: s.id, note: 'second check — matches' });
+  var a1 = await call('u1', { action: 'signoff', id: s.id, note: 'checked every bill against the orders' });
+  await warehouseConfirm(two, s.id);
+  var a2 = await call(two, { action: 'signoff', id: s.id, note: 'second check — matches' });
   if (!a1.ok || !a2.ok) { console.log('signoff', JSON.stringify([a1, a2]).substring(0, 300)); }
   return s.id;
 }
