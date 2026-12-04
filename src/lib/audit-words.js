@@ -189,6 +189,8 @@ export function describeAudit(row, ctxIn) {
       var applied = format(d.applied);
       s = 'Applied ' + (applied ? applied : 'a deposit payment') + ' to ' + (number ? 'invoice ' + number : 'an invoice');
       fact(number ? null : 'Invoice number unavailable');
+      if (refs.customer) fact('Customer: ' + refs.customer);
+      if (refs.release) fact('Release ' + refs.release);
       if (refs.deposit_name || refs.deposit_date) fact('Deposit from ' + (refs.deposit_name || 'the bank') + (refs.deposit_date ? ' on ' + niceDate(refs.deposit_date) : ''));
       if (isNum(d.deposit_remaining)) fact(Number(d.deposit_remaining) === 0 ? 'Deposit fully allocated' : format(d.deposit_remaining) + ' left to allocate');
       fact(d.payment_record === 'restored' ? 'Restored a previous payment record' : d.payment_record === 'created' ? 'Created a payment record' : null);

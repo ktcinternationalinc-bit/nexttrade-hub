@@ -43,6 +43,13 @@ export async function addAuditSubjects(db, rows) {
   var invs = await byIds(db, 'accounting_invoices', 'id, invoice_number, currency', need.accounting_invoice);
   var users = await byIds(db, 'users', 'id, name, email', need.user);
   var groups = await byIds(db, 'pl_product_groups', 'id, display_name', need.pl_product_group);
+  // v55.83 (Max 4 Dec, "more data shown, not less") — a deposit matched to an invoice also names the CUSTOMER and the RELEASE.
+  // Read at display time only; nothing stored changes. Its own lookups, so a failure here never blanks the invoice number above.
+  var matchInvIds = rows.filter(function (r) { return r.action === 'deposit_matched_to_invoice' && r.details && r.details.invoice_id; })
+    .map(function (r) { return r.details.invoice_id; });
+  var matchInvs = matchInvIds.length ? await byIds(db, 'accounting_invoices', 'id, release_number, accounting_customer_id', matchInvIds) : {};
+  var matchCustIds = Object.keys(matchInvs).map(function (k) { return matchInvs[k].accounting_customer_id; });
+  var matchCusts = matchCustIds.length ? await byIds(db, 'accounting_customers', 'id, company_name, contact_name', matchCustIds) : {};
   rows.forEach(function (r) {
     var d = r.details || {}; var refs = {}; var ent = r.entity === 'accounting_invoices' ? 'accounting_invoice' : r.entity;
     if (ent === 'vendor_bill' && bills[r.entity_id]) { r.subject = billName(bills[r.entity_id]); }
@@ -67,6 +74,10 @@ export async function addAuditSubjects(db, rows) {
       refs.currency = (banks[r.entity_id] || {}).iso_currency || (invs[d.invoice_id] || {}).currency || null;
       if (banks[r.entity_id]) refs.deposit_name = banks[r.entity_id].merchant_name || banks[r.entity_id].name || null;
       if (banks[r.entity_id]) refs.deposit_date = banks[r.entity_id].posted_date || banks[r.entity_id].date || null;
+      var mi = matchInvs[d.invoice_id];
+      if (mi && mi.release_number) refs.release = String(mi.release_number);
+      var mc = mi && matchCusts[mi.accounting_customer_id];
+      if (mc && (mc.company_name || mc.contact_name)) refs.customer = String(mc.company_name || mc.contact_name);
     }
     if (!r.subject && d.bill_id && bills[d.bill_id]) { r.subject = billName(bills[d.bill_id]); }
     r.refs = refs;

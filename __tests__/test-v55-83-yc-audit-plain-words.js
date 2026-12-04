@@ -130,12 +130,40 @@ function fresh() {
   var r2 = [{ action: 'bank_classify', entity: 'bank_transaction', entity_id: B1, details: {} }]; await S.addAuditSubjects(failDb, r2); var c2 = await S.auditContext(failDb, r2);
   check('FAIL-SOFT: lookups that fail leave the row readable (no subject, empty names) — never an error', r2[0].refs && !r2[0].subject && JSON.stringify(c2) === JSON.stringify({ cat: {}, wave: {} }), [r2, c2]);
 
+  // Max 4 Dec ("more data shown, not less"): a deposit matched to an invoice also names the CUSTOMER and the RELEASE (display only)
+  var CU = '88888888-8888-8888-8888-888888888888';
+  function depRow() { return [{ action: 'deposit_matched_to_invoice', entity: 'bank_transaction', entity_id: B2, details: { invoice_id: IV, invoice_number: 'AMERICA 1791', applied: 1000, deposit_remaining: 0 } }]; }
+  fresh(); global.__db.t.accounting_invoices = [{ id: IV, invoice_number: 'AMERICA 1791', release_number: '1002-1539', accounting_customer_id: CU, currency: 'USD' }];
+  global.__db.t.accounting_customers = [{ id: CU, company_name: 'Acme Paper LLC', contact_name: 'Jo' }];
+  var rm = depRow(); var dbBefore = JSON.stringify(global.__db.t); await S.addAuditSubjects(global.__db, rm); var tm = W.describeAudit(rm[0], CTX);
+  check('DEPOSIT MATCH: names the customer and the release as facts; the sentence is unchanged', rm[0].refs.customer === 'Acme Paper LLC' && rm[0].refs.release === '1002-1539' && rm[0].refs.invoice === 'AMERICA 1791'
+    && tm.facts[0] === 'Customer: Acme Paper LLC' && tm.facts[1] === 'Release 1002-1539' && tm.sentence === 'Applied $1,000.00 to invoice AMERICA 1791' && noJson(tm.facts.join(' ')), [rm[0].refs, tm]);
+  check('DEPOSIT MATCH: display only — the lookup writes nothing (database unchanged, audit details unchanged)', JSON.stringify(global.__db.t) === dbBefore && JSON.stringify(rm[0].details) === JSON.stringify(depRow()[0].details));
+  global.__db.t.accounting_customers = [{ id: CU, company_name: null, contact_name: 'Jo Smith' }];
+  var rc = depRow(); await S.addAuditSubjects(global.__db, rc);
+  check('DEPOSIT MATCH: a customer with no company name shows the contact name', rc[0].refs.customer === 'Jo Smith', rc[0].refs);
+  global.__db.t.accounting_invoices = [{ id: IV, invoice_number: 'AMERICA 1791', release_number: null, accounting_customer_id: CU }]; global.__db.t.accounting_customers = [];
+  var rn = depRow(); await S.addAuditSubjects(global.__db, rn); var tn = W.describeAudit(rn[0], CTX);
+  check('DEPOSIT MATCH: no release / customer on file → no Customer / Release line, nothing invented, invoice still named', !rn[0].refs.customer && !rn[0].refs.release && !tn.facts.some(function (f) { return /^Customer:|^Release /.test(f); }) && /invoice AMERICA 1791/.test(tn.sentence), [rn[0].refs, tn]);
+  var custFail = { from: function (name) { if (name === 'accounting_customers') { return { select: function () { return { in: function () { return Promise.reject(new Error('down')); } }; } }; } return global.__db.from(name); } };
+  global.__db.t.accounting_invoices = [{ id: IV, invoice_number: 'AMERICA 1791', release_number: '1002-1539', accounting_customer_id: CU }];
+  var rf = depRow(); await S.addAuditSubjects(custFail, rf);
+  check('DEPOSIT MATCH FAIL-SOFT: the customer lookup failing still shows the release and the invoice number', rf[0].refs.release === '1002-1539' && rf[0].refs.invoice === 'AMERICA 1791' && !rf[0].refs.customer, rf[0].refs);
+  var ro = [{ action: 'invoice_delete', entity: 'accounting_invoices', entity_id: IV, details: { name: 'x' } }]; await S.addAuditSubjects(global.__db, ro);
+  check('DEPOSIT MATCH: other actions get no customer / release added', !ro[0].refs.customer && !ro[0].refs.release, ro[0].refs);
+
   // the route: the search finds the plain sentence; the context is returned
   var auditRoute = require(path.join(root, 'src/app/api/accounting/audit/route.js'));
   fresh(); global.__db.t.hub_audit_log.push({ id: 'a1', at: '2026-11-23T10:00:00Z', actor_id: 'u1', action: 'pl_part_estimate_set', entity: 'release', entity_id: '10011622', details: { part: 'trucking', amount: 741 } });
   global.__db.t.vendor_bill_events = [];
   var resA = await auditRoute.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'list', q: 'trucking cost for release 1001-1622' }); }, headers: { get: function () { return null; } } }); var jA = await resA.json();
   check('ROUTE: searching the plain words ("trucking cost for release 1001-1622") finds the row; the names (ctx) come back with the rows', jA.ok === true && jA.rows.length === 1 && jA.rows[0].action === 'pl_part_estimate_set' && jA.ctx && jA.ctx.cat.phone === 'Phone', jA);
+  fresh(); global.__db.t.vendor_bill_events = [];
+  global.__db.t.accounting_invoices = [{ id: IV, invoice_number: 'AMERICA 1791', release_number: '1002-1539', accounting_customer_id: CU }];
+  global.__db.t.accounting_customers = [{ id: CU, company_name: 'Acme Paper LLC' }];
+  global.__db.t.hub_audit_log.push({ id: 'a2', at: '2026-11-24T10:00:00Z', actor_id: 'u1', action: 'deposit_matched_to_invoice', entity: 'bank_transaction', entity_id: B2, details: { invoice_id: IV, applied: 1000, deposit_remaining: 0 } });
+  var resM = await auditRoute.POST({ json: function () { return Promise.resolve({ user_id: 'u1', action: 'list', q: 'acme paper' }); }, headers: { get: function () { return null; } } }); var jM = await resM.json();
+  check('ROUTE: a deposit match is found by its CUSTOMER name and comes back naming customer + release', jM.ok === true && jM.rows.length === 1 && jM.rows[0].refs.customer === 'Acme Paper LLC' && jM.rows[0].refs.release === '1002-1539', jM);
 
   // ── 4. the writers record the value BEFORE (real routes)
   var er = require(path.join(root, 'src/app/api/accounting/expense-rules/route.js'));
