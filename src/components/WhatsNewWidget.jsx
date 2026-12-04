@@ -33,6 +33,13 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ADB', date: '2026-12-04', label: 'NextTrade: new product group from each row; product cost saves show at once',
+    items: [
+      'NextTrade cost mapping: every product row now has "+ New product group". The group you make comes back already picked on that row; press the row Save to link it (for example AFOC on 1001-1617).',
+      'Profitability: after you save a product cost on an order, the report reloads by itself, so the new cost per unit shows straight away (no more pressing Refresh report). The cost editor is also easier to read.',
+    ],
+  },
+  {
     version: 'v55.83-ADA', date: '2026-12-04', label: 'NextTrade sales list: lines with no product cost are flagged',
     items: [
       'On the NextTrade sales list, an order with a counted line that has no product cost now shows a red "No product cost", with the fix steps and a button to link that product (for example AFOC on 1001-1610).',
