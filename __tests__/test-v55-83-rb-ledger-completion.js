@@ -88,7 +88,8 @@ ok('5a: the 15-minute job — bank mapping first, then drift, postings, then spl
 var br = R('src/components/BankReviewTab.jsx');
 ok('5b: Bank Review side lists (matches, payments, splits, parked money, credits) paged past 1,000 rows',
   /fetchAllRows\('payment_matches', '\*', 'id', true\)/.test(br) &&
-  /fetchAllRows\('accounting_invoice_payments', 'id, bank_transaction_id, accounting_invoice_id, amount, voided, sync_status, wave_payment_id', 'id', true\)/.test(br) &&
+  // acaceee9 (ACP customer credits: an overpayment put on another invoice) added source to the same paged payments read
+  /fetchAllRows\('accounting_invoice_payments', 'id, bank_transaction_id, accounting_invoice_id, amount, voided, sync_status, wave_payment_id(, source)?', 'id', true\)/.test(br) &&
   // runner-clean: 9daba92a (overpayment → customer credit from Bank Review) added accounting_customer_id to the paged reads
   /fetchAllRows\('customer_credits', 'id, source_transaction_id, amount, status(, accounting_customer_id)?', 'id', true\)/.test(br) &&
   /fetchAllRows\('bank_transaction_splits', 'id, bank_transaction_id, split_amount, linked_type', 'id', true\)/.test(br) &&

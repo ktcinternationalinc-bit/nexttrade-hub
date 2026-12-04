@@ -20,8 +20,12 @@ ok('1: older relink accounts are auto-superseded (account-level canonical — ne
 ok('2: superseded alias transactions are reconciled out of the canonical totals automatically (no manual archive; see KL)',
   // runner-clean: v55.83-ABX (0210fbde) first scopes RTM rows into bankRows (built FROM transactions),
   // then reconciles that set — same reconcile step, one RTM-only prefilter in front.
+  // runner-clean-2: 7389dcda (v55.83-ACQ, bank-link safety) passes that same RTM-scoped set through showOldLinkLines
+  // (lines on removed links stay visible) and bankRows = its rows; the reconcile step after it is unchanged.
   (/const reconciledTxns = transactions\.map\(t => \{/.test(bank) ||
-   (/const bankRows = siloSel === 'RTM_BOOKS'\s*\? transactions\.filter\([\s\S]{0,160}: transactions;/.test(bank) &&
+   ((/const bankRows = siloSel === 'RTM_BOOKS'\s*\? transactions\.filter\([\s\S]{0,160}: transactions;/.test(bank) ||
+     (/const oldLinkView = showOldLinkLines\(siloSel === 'RTM_BOOKS'\s*\? transactions\.filter\([\s\S]{0,160}: transactions, \{/.test(bank) &&
+      /const bankRows = oldLinkView\.rows;/.test(bank))) &&
     /const reconciledTxns = bankRows\.map\(t => \{\s*if \(!t\.account_id \|\| !supersededAcctIds\[t\.account_id\]\) \{ return t; \}/.test(bank))) &&
   /const scopedTxns = reconciledTxns\.filter/.test(bank));
 ok('3: the account filter falls back to All when the selected account was superseded (so fresh data shows)',
