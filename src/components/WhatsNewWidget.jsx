@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACK',
+    date: '2026-12-04',
+    label: 'Bills: open and closed sections are remembered reliably',
+    items: [
+      'The NexTrade sections in Bills and the NexTrade bills panel now remember which categories and vendors you opened or closed, for every name (even unusual ones).',
+      'Screen only: no bill, amount or total changes.',
+    ],
+  },
+  {
     version: 'v55.83-ACJ',
     date: '2026-12-03',
     label: 'Review Nextrade invoice unit corrections',
