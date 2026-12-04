@@ -222,7 +222,7 @@ export default function CustomerLedger(props) {
     });
     paymentHistory.forEach(function (row) {
       var p = row.p;
-      var src = p.source === 'plaid_match' ? 'Bank match' : p.source === 'manual_payment' ? 'Manual payment' : (p.source || 'Payment');
+      var src = p.source === 'plaid_match' ? 'Bank match' : p.source === 'manual_payment' ? 'Manual payment' : p.source === 'customer_credit' ? 'Customer credit (from an earlier overpayment)' : (p.source || 'Payment');
       ev.push({ date: p.payment_date || '', type: 'Payment', ref: (row.inv && row.inv.invoice_number) || '', desc: src + (p.notes ? ' — ' + p.notes : ''), debit: 0, credit: num(p.amount) });
     });
     ev.sort(function (a, b) { return (a.date || '') < (b.date || '') ? -1 : 1; });
@@ -414,7 +414,7 @@ export default function CustomerLedger(props) {
                                 return <div key={p.id} className="flex flex-wrap gap-x-3 text-slate-300">
                                   <span>{p.payment_date || '—'}</span>
                                   <span className="font-bold">{money(p.amount, i.currency)}</span>
-                                  <span>{p.source === 'plaid_match' ? 'Bank match' : p.source === 'manual_payment' ? 'Manual' : (p.source || '—')}</span>
+                                  <span>{p.source === 'plaid_match' ? 'Bank match' : p.source === 'manual_payment' ? 'Manual' : p.source === 'customer_credit' ? 'Customer credit' : (p.source || '—')}</span>
                                   <span className={'px-1 rounded text-[10px] font-bold ' + (p.sync_status === 'synced' ? 'bg-emerald-200 text-emerald-950' : 'bg-amber-200 text-amber-950')}>{p.sync_status || 'pending_wave_sync'}{p.wave_payment_id ? ' · ' + p.wave_payment_id : ''}</span>
                                   {p.notes ? <span className="opacity-70">{p.notes}</span> : null}
                                 </div>;
@@ -443,7 +443,7 @@ export default function CustomerLedger(props) {
                     return <tr key={p.id} className="border-b border-slate-800 hover:bg-slate-800/40">
                       <td className="px-2 py-1.5 text-slate-300">{p.payment_date || '—'}</td>
                       <td className="px-2 py-1.5 text-right font-bold text-emerald-300">{money(p.amount, currency)}</td>
-                      <td className="px-2 py-1.5 text-slate-300">{p.source === 'plaid_match' ? 'Bank match' : p.source === 'manual_payment' ? 'Manual payment' : (p.source || '—')}</td>
+                      <td className="px-2 py-1.5 text-slate-300">{p.source === 'plaid_match' ? 'Bank match' : p.source === 'manual_payment' ? 'Manual payment' : p.source === 'customer_credit' ? 'Customer credit (from an earlier overpayment)' : (p.source || '—')}</td>
                       <td className="px-2 py-1.5 text-slate-400">{row.inv ? row.inv.invoice_number : '—'}</td>
                       <td className="px-2 py-1.5 text-slate-400">{p.bank_transaction_id ? 'bank txn' : (p.payment_match_id ? 'match' : '—')}</td>
                       <td className="px-2 py-1.5"><span className={'px-1 rounded text-[10px] font-bold ' + (p.sync_status === 'synced' ? 'bg-emerald-200 text-emerald-950' : 'bg-amber-200 text-amber-950')}>{p.sync_status || 'pending_wave_sync'}{p.wave_payment_id ? ' · ' + p.wave_payment_id : ''}</span></td>

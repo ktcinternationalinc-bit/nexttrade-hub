@@ -58,6 +58,7 @@ var MANIFEST = [
   { f: 'test-v55-83-cj-unmatch.js', label: 'updated', why: 'unmatch now server-route contract' },
   { f: 'test-v55-83-ho-unmatch-credit-reversal.js', label: 'updated', why: 'overpayment credit reversal now server-side' },
   { f: 'test-bank-remainder-to-credit.js', label: 'new', why: 'Bank Review: give a deposit leftover / parked no-name money to the customer as a credit without unmatching; Matched box counts parked + credits' },
+  { f: 'test-customer-credit-apply.js', label: 'new', why: 'put a customer credit on another invoice of the same customer (add-only payment on the same deposit), undo it, and the per-customer over or under tracker' },
   { f: 'test-v55-83-ic-active-matches.js', label: 'updated', why: 'only active matches; server-side void' },
   { f: 'test-v55-83-ie-no-local-reverse-of-synced.js', label: 'must-pass', why: 'block local reverse of Wave-synced payments' },
   { f: 'test-v55-83-hn-overpayment-credit.js', label: 'must-pass', why: 'overpayment → customer credit' },

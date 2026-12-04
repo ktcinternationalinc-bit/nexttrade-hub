@@ -31,6 +31,7 @@ import PeriodPaidComparison, { negativeInk } from './PeriodPaidComparison';
 import { combinePaidComparisons } from '../lib/period-paid-comparison';
 import { pnlFormula, periodInvoices } from '../lib/pnl-expense-detail';
 import { rtmAdjust, foldUnc } from './PeriodStatsTab'; // v55.83-VQ — the Income Statement's own real-cost rule (one copy) // v55.83-VL — P&L by period: periods and the breakdown of one period
+import { bankSessionHeaders } from '../lib/bank-visibility-client'; // 4 Dec 2026 — put a customer credit on an invoice (bank-write apply_credit / unapply_credit)
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 import { singleLineWords } from '../lib/category-clear-words'; // v55.83-XU (Codex 20:34)
 import { KTC_EXPENSES_CHANGED, notifyKtcExpensesChanged } from '../lib/expense-report-events';
@@ -420,6 +421,18 @@ export default function ProfitabilityTab(props) {
   function balancesNote() { return <CustomerBalances compact data={custBal.data} loading={custBal.loading} error={custBal.error} onOpenInvoice={showProfit ? setPeekId : undefined} />; }
   function loadCustBal() { var g = ++custBalGen.current; setCustBal({ loading: true, data: null, error: '' }); call({ action: 'customer_balances' }).then(function (j) { if (g !== custBalGen.current) { return; } if (j && j.ok) { setCustBal({ loading: false, data: j, error: '' }); } else { setCustBal({ loading: false, data: null, error: (j && j.error) || 'The customer balances could not be loaded.' }); } }); }
   useEffect(function () { if ((view === 'customer' || fShow) && !custBal.data && !custBal.loading && !custBal.error) { loadCustBal(); } }, [view, fShow]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 4 Dec 2026 (Max: "place overpayments on invoices and keep track of the over or under payments by customers") — the same
+  // service-role route Bank Review uses; it needs Payments: Match and re-checks the customer, the invoice balance and the deposit.
+  function creditWrite(action, payload) {
+    return bankSessionHeaders(supabase, true)
+      .then(function (headers) { return fetch('/api/accounting/bank-write', { method: 'POST', headers: headers, body: JSON.stringify(Object.assign({ action: action }, payload || {})) }); })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j && j.ok) { toast.success(action === 'apply_credit' ? ('Put ' + Number(j.applied || 0).toFixed(2) + ' on invoice ' + (j.invoice_number || '') + (j.credit_left ? ' · ' + Number(j.credit_left).toFixed(2) + ' of the credit is still open' : '') + '. Push it to Wave from Wave Sync Center like any payment.') : 'Undone — the credit is open again.'); if (j.warning) { toast.error(j.warning); } loadCustBal(); }
+        else { toast.error((j && j.error) || 'Not saved.', { duration: 12000 }); }
+        return j;
+      }, function (e) { toast.error((e && e.message) || 'Not saved.'); return { ok: false, error: (e && e.message) || 'Not saved.' }; });
+  }
   function call(payload) {
     // v55.83-TG — the server checks the sign-in token itself (it no longer trusts the user id in the request)
     return supabase.auth.getSession().then(function (sres) {
@@ -1364,7 +1377,7 @@ export default function ProfitabilityTab(props) {
       {view === 'customer' && viewTable(data.by_customer || [], 'Customer', false)}
       {view === 'customer' && <details className="mt-3 rounded" style={{ border: '1px solid #e2e8f0', background: '#ffffff' }}>
         <summary className="px-3 py-2 text-[12px] font-bold cursor-pointer" style={{ color: INK }}>Customer balances today: invoices owed and credits (separate from P&amp;L)</summary>
-        <CustomerBalances data={custBal.data} loading={custBal.loading} error={custBal.error} onOpenInvoice={showProfit ? setPeekId : undefined} />
+        <CustomerBalances data={custBal.data} loading={custBal.loading} error={custBal.error} onOpenInvoice={showProfit ? setPeekId : undefined} onApply={function (x) { return creditWrite('apply_credit', x); }} onUndo={function (pid) { return creditWrite('unapply_credit', { payment_id: pid }); }} />
       </details>}
       {view === 'invoice' && viewTable(data.by_invoice || [], 'Invoice', true)}
       {view === 'setup' && setupView()}

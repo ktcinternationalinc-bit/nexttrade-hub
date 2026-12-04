@@ -118,6 +118,7 @@ export default function BankReviewTab(props) {
   var [mAmount, setMAmount] = useState('');
   var [editMatchAmt, setEditMatchAmt] = useState({}); // v55.83-KD — per-match amount editor (reverse & re-apply)
   var [creditDraft, setCreditDraft] = useState({ id: null, cust: '', amt: null }); // 3 Dec — "give the extra to the customer as a credit" box
+  var [creditPut, setCreditPut] = useState({ id: null, inv: '', amt: '' }); // 4 Dec — "put this credit on an invoice" (one at a time)
   var [parkedByTxn, setParkedByTxn] = useState({}); // 3 Dec — open parked (unapplied) rows + open customer credits per bank txn, with their customer
   var [mNotes, setMNotes] = useState('');
   var [splitMode, setSplitMode] = useState(false);
@@ -176,7 +177,7 @@ export default function BankReviewTab(props) {
       supabase.from('plaid_accounts').select('id,connection_id,business_id,plaid_account_id,name,official_name,mask,type,subtype,iso_currency,is_read_only,updated_at,wave_business_id'),
       Promise.resolve({ data: [] }), // v55.83-MS (gap-finder #9) — res[6] retired: the paginated, silo-scoped /api/wave/categories route (reloadCats) is the ONLY category source; this slot stays to preserve res[] indices.
       supabase.from('wave_business_settings').select('wave_business_id, default_plaid_account_id'),
-      fetchAllRows('accounting_invoice_payments', 'id, bank_transaction_id, accounting_invoice_id, amount, voided, sync_status, wave_payment_id', 'id', true),
+      fetchAllRows('accounting_invoice_payments', 'id, bank_transaction_id, accounting_invoice_id, amount, voided, sync_status, wave_payment_id, source', 'id', true),
       fetchAllRows('bank_transaction_splits', 'id, bank_transaction_id, split_amount, linked_type', 'id', true),
       fetchAllRows('unapplied_deposits', 'id, bank_transaction_id, amount, status, accounting_customer_id', 'id', true),
       fetchAllRows('customer_credits', 'id, source_transaction_id, amount, status, accounting_customer_id', 'id', true),
@@ -929,11 +930,39 @@ export default function BankReviewTab(props) {
     if (amt > ci.available + 0.01) { toast.error('Only ' + fmt(ci.available) + ' of this deposit is free or parked without a customer.'); return; }
     var cu = acctCustomers.find(function (c) { return c.id === ci.cust; });
     var cuName = (cu && (cu.company_name || cu.contact_name)) || 'this customer';
-    if (!window.confirm('Give ' + fmt(amt) + ' of this deposit to ' + cuName + ' as a customer credit?\n\nThe invoice match on this deposit stays exactly as it is — nothing is unmatched or uncategorized. ' + (ci.parkedNoName > 0 ? 'Money parked without a customer is used first. ' : '') + 'The credit is kept in the Hub (nothing is sent to Wave).')) { return; }
+    if (!window.confirm('Give ' + fmt(amt) + ' of this deposit to ' + cuName + ' as a customer credit?\n\nThe invoice match on this deposit stays exactly as it is — nothing is unmatched or uncategorized. ' + (ci.parkedNoName > 0 ? 'The unallocated part is used first, then money parked without a customer. ' : '') + 'The credit is kept in the Hub (nothing is sent to Wave).')) { return; }
     setBusy(true);
     bankWrite('remainder_to_credit', { bank_transaction_id: t.id, customer_id: ci.cust, amount: amt, wave_business_id: t.wave_business_id || getActiveWaveBusiness() || null })
       .then(function (j) { toast.success(fmt(j.amount) + ' is now a credit for ' + cuName + ((j.leftover_parked > 0) ? ' · ' + fmt(j.leftover_parked) + ' stays parked' : '') + '.'); if (j.warning) { toast.error('Saved, but: ' + j.warning + ' — refresh; screenshot for Claude if it looks off.'); } setCreditDraft({ id: null, cust: '', amt: null }); onReload(); load(); })
       .catch(function (e) { console.error('[remainder-to-credit]', e); toast.error('Could not move it to a customer credit: ' + ((e && e.message) || 'unknown error')); load(); })
+      .finally(function () { setBusy(false); });
+  }
+  // 4 Dec 2026 (Max: "place overpayments on invoices and keep track of the over or under payments by customers") — an open
+  // credit on this deposit goes on another invoice of the same customer as a NEW payment from this same deposit (bank-write
+  // apply_credit, add-only). Undo voids only what the apply made and opens the credit again (unapply_credit).
+  function putCreditOnInvoice(cr) {
+    var t = sel; if (!t || !mayMatch) { toast.error('You do not have Payments: Match permission.'); return; }
+    if (isLocked(t)) { toast.error('Approved — reopen first.'); return; }
+    var invId = creditPut.id === cr.id ? creditPut.inv : '';
+    if (!invId) { toast.error('Pick the invoice to put the credit on.'); return; }
+    var inv = acctInvoices.find(function (i) { return i.id === invId; });
+    var amt = creditPut.id === cr.id && creditPut.amt !== '' ? roundMoney(Number(creditPut.amt)) : null;
+    if (amt !== null && !(amt > 0)) { toast.error('Enter an amount greater than zero, or leave it empty for the most it can take.'); return; }
+    if (!window.confirm('Put ' + (amt !== null ? fmt(amt) : 'as much as fits (up to ' + fmt(cr.amount) + ')') + ' of this customer credit on invoice ' + ((inv && inv.invoice_number) || '') + '?\n\nIt becomes a payment from this same deposit — Wave will see this deposit paying both invoices when you push payments. Nothing already recorded is changed; you can undo it until it is pushed to Wave.')) { return; }
+    setBusy(true);
+    bankWrite('apply_credit', { credit_id: cr.id, invoice_id: invId, amount: amt })
+      .then(function (j) { toast.success('Put ' + fmt(j.applied) + ' on invoice ' + (j.invoice_number || '') + (j.credit_left ? ' · ' + fmt(j.credit_left) + ' of the credit is still open' : '') + '.'); if (j.warning) { toast.error(j.warning); } setCreditPut({ id: null, inv: '', amt: '' }); onReload(); load(); })
+      .catch(function (e) { console.error('[apply-credit]', e); toast.error('Not saved: ' + ((e && e.message) || 'unknown error')); load(); })
+      .finally(function () { setBusy(false); });
+  }
+  function undoCreditPayment(p) {
+    if (!mayMatch) { toast.error('You do not have Payments: Match permission.'); return; }
+    var inv = acctInvoices.find(function (i) { return i.id === p.accounting_invoice_id; });
+    if (!window.confirm('Undo: take ' + fmt(p.amount) + ' back off invoice ' + ((inv && inv.invoice_number) || '') + ' and make it an open customer credit again?')) { return; }
+    setBusy(true);
+    bankWrite('unapply_credit', { payment_id: p.id })
+      .then(function (j) { toast.success('Undone — ' + fmt(j.undone) + ' is an open credit again.'); if (j.warning) { toast.error(j.warning); } onReload(); load(); })
+      .catch(function (e) { console.error('[unapply-credit]', e); toast.error('Not undone: ' + ((e && e.message) || 'unknown error')); load(); })
       .finally(function () { setBusy(false); });
   }
   function createUnapplied() {
@@ -1209,7 +1238,8 @@ export default function BankReviewTab(props) {
                     <div key={m.id} className="flex items-center justify-between gap-2 flex-wrap mb-1">
                       <span>{cust ? (cust.company_name + ' · ') : ''}Invoice {(inv && (inv.invoice_number || inv.id)) || m.invoice_id} · {fmt(m.matched_amount)}{m.match_type ? (' · ' + labelize(m.match_type)) : ''}</span>
                       {/* v55.83-KD — edit the EXISTING match amount (reverse & re-apply), so the amount field isn't a silent no-op. */}
-                      {mayMatch && !isLocked(sel) && (
+                      {m.match_type === 'credit_applied' ? <span className="text-[10px] font-bold text-indigo-700">from customer credit — undo it in the credit box below</span> : null}
+                      {mayMatch && !isLocked(sel) && m.match_type !== 'credit_applied' && (
                         <span className="flex items-center gap-1">
                           <input value={editMatchAmt[m.id] != null ? editMatchAmt[m.id] : String(m.matched_amount)} onChange={function (e) { var v = e.target.value; setEditMatchAmt(function (p) { var nx = Object.assign({}, p); nx[m.id] = v; return nx; }); }} className="w-20 bg-white border border-indigo-300 rounded px-1 py-0.5 text-indigo-950 text-[11px]" title="Change the matched amount, then click Update" />
                           <button onClick={function () { updateMatchAmount(m); }} disabled={busy} className="px-1.5 py-0.5 bg-amber-600 hover:bg-amber-500 text-white rounded text-[10px] font-bold disabled:opacity-50">Update amount</button>
@@ -1261,6 +1291,51 @@ export default function BankReviewTab(props) {
                     <input value={amtVal} onChange={function (e) { var v = e.target.value; setCreditDraft({ id: sel.id, cust: ci.cust, amt: v }); }} placeholder="Amount" className="flex-1 bg-slate-800 border border-slate-600 rounded px-2 py-1 text-slate-100 text-xs" title="How much of this deposit becomes the customer's credit" />
                     <button onClick={giveCredit} disabled={busy || !ci.cust} className="px-2 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded text-xs font-bold disabled:opacity-50">Move to customer credit</button>
                   </div>
+                </div>
+              );
+            })()}
+
+            {/* 4 Dec 2026 — customer credit(s) on this deposit: put one on another invoice of the same customer; see / undo the ones already put. */}
+            {(function () {
+              var crs = ((parkedByTxn[sel.id] || {}).credits || []);
+              var apps = (paysByTxn[sel.id] || []).filter(function (p) { return p.source === 'customer_credit'; });
+              if (!crs.length && !apps.length) { return null; }
+              var touched = {}; ((paysByTxn[sel.id] || [])).forEach(function (p) { touched[p.accounting_invoice_id] = true; });
+              var canAct = mayMatch && !isLocked(sel);
+              return (
+                <div className="border border-sky-500 rounded p-2 mb-2 bg-slate-900">
+                  <div className="text-[11px] font-bold text-sky-300 mb-1">Customer credit on this deposit</div>
+                  {crs.map(function (cr) {
+                    var cu = acctCustomers.find(function (c) { return c.id === cr.accounting_customer_id; });
+                    var opts = acctInvoices.filter(function (i) { var rs = i.record_status; return i.accounting_customer_id === cr.accounting_customer_id && !touched[i.id] && rs !== 'void' && rs !== 'cancelled' && rs !== 'archived' && rs !== 'deleted' && Number(i.balance_due) > 0.005 && (!i.currency || String(i.currency).toUpperCase() === 'USD'); })
+                      .sort(function (a, b) { return String(a.invoice_date || '').localeCompare(String(b.invoice_date || '')); });
+                    var mine = creditPut.id === cr.id;
+                    return (
+                      <div key={cr.id} className="mb-1.5">
+                        <div className="text-[11px] text-slate-200"><b className="text-emerald-300">{fmt(cr.amount)}</b> open credit for <b>{(cu && (cu.company_name || cu.contact_name)) || 'the customer'}</b></div>
+                        {canAct && (opts.length ? (
+                          <div className="flex gap-1 mt-0.5">
+                            <select value={mine ? creditPut.inv : ''} onChange={function (e) { setCreditPut({ id: cr.id, inv: e.target.value, amt: '' }); }} className="flex-1 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-[11px]">
+                              <option value="">Put it on invoice… (oldest first)</option>
+                              {opts.map(function (i) { return <option key={i.id} value={i.id}>{(i.invoice_number || i.id) + ' · ' + String(i.invoice_date || '').substring(0, 10) + ' · owes ' + fmt(i.balance_due)}</option>; })}
+                            </select>
+                            <input value={mine ? creditPut.amt : ''} onChange={function (e) { setCreditPut({ id: cr.id, inv: mine ? creditPut.inv : '', amt: e.target.value }); }} placeholder="max" title="Empty = as much as fits" className="w-20 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-[11px]" />
+                            <button onClick={function () { putCreditOnInvoice(cr); }} disabled={busy || !mine || !creditPut.inv} className="px-2 py-1 bg-sky-600 hover:bg-sky-500 text-white rounded text-[11px] font-bold disabled:opacity-50">Put on invoice</button>
+                          </div>
+                        ) : <div className="text-[10px] text-slate-400">No other unpaid invoice of this customer right now — keep it for the next invoice or return it by wire.</div>)}
+                      </div>
+                    );
+                  })}
+                  {apps.map(function (p) {
+                    var inv = acctInvoices.find(function (i) { return i.id === p.accounting_invoice_id; });
+                    var inWave = !!(p.wave_payment_id || p.sync_status === 'synced' || p.sync_status === 'manual_done' || p.sync_status === 'syncing'); // review R2 — a push in progress may already be in Wave
+                    return (
+                      <div key={p.id} className="text-[11px] text-slate-300 flex items-center gap-2 flex-wrap">
+                        <span>{fmt(p.amount)} of credit put on invoice <b>{(inv && inv.invoice_number) || p.accounting_invoice_id}</b> · {inWave ? 'in Wave' : 'waiting for the Wave payment push'}</span>
+                        {canAct && !inWave && <button onClick={function () { undoCreditPayment(p); }} disabled={busy} className="px-1.5 py-0.5 bg-rose-700 hover:bg-rose-600 text-white rounded text-[10px] font-bold disabled:opacity-50">Undo</button>}
+                      </div>
+                    );
+                  })}
                 </div>
               );
             })()}

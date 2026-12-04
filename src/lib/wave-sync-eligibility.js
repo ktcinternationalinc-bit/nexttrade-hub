@@ -57,7 +57,8 @@ function paymentEligible(pay, invoice, customer) {
   if (!custWaveId) { return { eligible: false, reason: 'customer is not in Wave yet (no wave_customer_id)' }; }
   if (!(Number(pay.amount) > 0)) { return { eligible: false, reason: 'amount must be positive' }; }
   if (!pay.payment_date) { return { eligible: false, reason: 'payment date required' }; }
-  if (pay.source !== 'plaid_match' && pay.source !== 'manual' && pay.source !== 'manual_payment') { return { eligible: false, reason: 'source must be a Hub match or manual payment' }; }
+  // 4 Dec 2026 — 'customer_credit' = an overpayment credit put on another invoice: a payment on the SAME bank deposit (Wave sees one deposit split over two invoices)
+  if (pay.source !== 'plaid_match' && pay.source !== 'manual' && pay.source !== 'manual_payment' && pay.source !== 'customer_credit') { return { eligible: false, reason: 'source must be a Hub match or manual payment' }; }
   // Eligible by Hub rules. Actual Wave push readiness (paymentAccountId configured + field
   // schema verified) is enforced in the push route, which returns a truthful blocker.
   return { eligible: true, reason: 'Ready for payment push (invoicePaymentCreateManual)', invWaveId: invWaveId, custWaveId: custWaveId };

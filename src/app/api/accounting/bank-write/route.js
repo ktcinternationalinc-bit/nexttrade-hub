@@ -176,7 +176,7 @@ export async function POST(req) {
 
     // Permission per action. v55.83-JJ — split-save and park-unapplied allocate money, so they need
     // payments.match (same as match/unmatch/status), per Codex's launch-safe rule.
-    var permKey = (action === 'match_invoice' || action === 'unmatch' || action === 'force_unmatch_wave' || action === 'save_splits' || action === 'create_unapplied' || action === 'update_match' || action === 'remainder_to_credit' || action === 'mark_review_duplicates') ? 'payments.match'
+    var permKey = (action === 'match_invoice' || action === 'unmatch' || action === 'force_unmatch_wave' || action === 'save_splits' || action === 'create_unapplied' || action === 'update_match' || action === 'remainder_to_credit' || action === 'apply_credit' || action === 'unapply_credit' || action === 'mark_review_duplicates') ? 'payments.match'
       : (action === 'set_status' ? 'payments.match' : 'bank.classify');
     if (action === 'archive_connection' || action === 'unlink_account_company' || action === 'unlinked_history_visibility') permKey = 'bank.connections';
     var verifiedSuper = false;
@@ -701,6 +701,7 @@ export async function POST(req) {
       await db.from('accounting_invoice_payments').update({ voided: true, sync_status: 'needs_wave_reversal' }).eq('bank_transaction_id', fbid);
       await db.from('payment_matches').update({ voided: true }).eq('bank_transaction_id', fbid);
       try { await db.from('customer_credits').update({ status: 'void' }).eq('source_transaction_id', fbid).eq('status', 'open'); } catch (eC4) {}
+      try { await db.from('customer_credits').update({ status: 'void' }).eq('source_transaction_id', fbid).eq('status', 'applied_by_payment'); } catch (eC4b) {} // 4 Dec — a credit put on another invoice from this deposit: its payment was just voided above, so the applied row goes too
       try { await db.from('bank_transaction_splits').delete().eq('bank_transaction_id', fbid); } catch (eS4) {}
       try { await db.from('unapplied_deposits').update({ status: 'void' }).eq('bank_transaction_id', fbid).eq('status', 'open'); } catch (eU4) {}
       var fik = Object.keys(fInvIds); var fw;
@@ -731,6 +732,7 @@ export async function POST(req) {
       await db.from('accounting_invoice_payments').update({ voided: true, sync_status: 'void' }).eq('bank_transaction_id', bid);
       await db.from('payment_matches').update({ voided: true }).eq('bank_transaction_id', bid);
       try { await db.from('customer_credits').update({ status: 'void' }).eq('source_transaction_id', bid).eq('status', 'open'); } catch (eC) {}
+      try { await db.from('customer_credits').update({ status: 'void' }).eq('source_transaction_id', bid).eq('status', 'applied_by_payment'); } catch (eCb) {} // 4 Dec — same for a credit this deposit put on another invoice
       // v55.83-NI (Max's $10,000 deposit 271758, Aug 25) — unmatch must also tear
       // down SPLIT allocations, or it leaves a lie on screen. It voided the split's
       // payments and matches (above) but left bank_transaction_splits rows and the
@@ -796,7 +798,7 @@ export async function POST(req) {
       if (!(rcAmt > 0)) { return NextResponse.json({ ok: false, error: rcAvail > 0 ? 'Amount must be greater than zero. Nothing was changed.' : 'Nothing on this deposit is left to give as a credit — it is fully allocated to invoices or other lines. Nothing was changed.', available: rcAvail, api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
       if (rcAmt > rcAvail + 0.01) { return NextResponse.json({ ok: false, error: 'Only ' + rcAvail.toFixed(2) + ' of this deposit is free or parked without a customer; ' + rcAmt.toFixed(2) + ' would over-allocate it. Nothing was changed.', available: rcAvail, allocation: rcPre, api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
       // Which parked rows the credit uses (oldest first); anything not needed from the last one is re-parked as a new open row.
-      var rcUse = []; var rcUsed = 0; var rcNeedFromParked = roundMoney(Math.min(rcAmt, rcParkedSum));
+      var rcUse = []; var rcUsed = 0; var rcNeedFromParked = roundMoney(Math.min(Math.max(0, rcAmt - rcFree), rcParkedSum)); // review R6 — the free remainder first, parked no-name money only for the rest
       for (rci = 0; rci < rcParked.length && rcUsed < rcNeedFromParked - 0.005; rci++) { rcUse.push(rcParked[rci]); rcUsed = roundMoney(rcUsed + (Number(rcParked[rci].amount) || 0)); }
       var rcLeftover = roundMoney(rcUsed - rcNeedFromParked);
       var rcSilo = rcTx.wave_business_id || rcCu.wave_business_id || body.wave_business_id || null;
@@ -848,6 +850,169 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, credit_id: rcCreditId, amount: rcAmt, from_parked: rcUsed, leftover_parked: rcLeftover > 0.005 ? rcLeftover : 0, allocation: rcAfter, marked_reviewed: rcPatch.review_status === 'reviewed', warning: rcWarn, api_build_marker: API_BUILD_MARKER });
     }
 
+    // ── apply_credit / unapply_credit: put a customer's open credit (an overpayment) on another of their invoices ──
+    // Max 4 Dec 2026: "we need to place overpayments on invoices and keep track of the over or under payments by customers".
+    // A credit is money from ONE bank deposit that was more than the invoice it paid. Applying it = a NEW invoice payment on that
+    // SAME deposit (source 'customer_credit'), so Wave sees one deposit split across two invoices (pushed like any payment: no hand
+    // entry, no double cash — the extra was never pushed). ADD-ONLY (Max's data-integrity rule): no existing payment or match row is
+    // changed; the original credit row keeps its amount and only gets status 'superseded'; new rows carry the applied part
+    // ('applied_by_payment', applied_to_invoice_id) and any rest ('open'). Undo voids only the rows the apply made and adds a new
+    // open credit for the amount. One payment per deposit + invoice is a database rule (uq_invpay_bank_txn_per_invoice, voided rows
+    // included), so a deposit's credit can never go on an invoice that deposit already touched — refused in plain words.
+    if (action === 'apply_credit') {
+      var acCid = body.credit_id; var acInvId = body.invoice_id;
+      if (!acCid || !acInvId) { return NextResponse.json({ ok: false, error: 'credit_id and invoice_id are required.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      var acCrR = await db.from('customer_credits').select('id, business_id, wave_business_id, accounting_customer_id, source_transaction_id, amount, status').eq('id', acCid).limit(1);
+      if (acCrR && acCrR.error) { return NextResponse.json({ ok: false, error: 'Could not read the credit: ' + acCrR.error.message + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
+      var acCr = (acCrR && acCrR.data && acCrR.data.length) ? acCrR.data[0] : null;
+      if (!acCr) { return NextResponse.json({ ok: false, error: 'Credit not found. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
+      if (String(acCr.status || 'open') !== 'open') { return NextResponse.json({ ok: false, error: 'This credit is no longer open (it was used, split or reversed) — refresh. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      if (!acCr.accounting_customer_id) { return NextResponse.json({ ok: false, error: 'This credit has no customer. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      if (!acCr.source_transaction_id) { return NextResponse.json({ ok: false, error: 'This credit is not tied to a bank deposit, so it cannot be put on an invoice from here. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var acTid = acCr.source_transaction_id;
+      var acPg = await refusePending(db, [acTid]); if (!acPg.ok) { return NextResponse.json({ ok: false, error: acPg.error, pending: true, api_build_marker: API_BUILD_MARKER }, { status: acPg.status }); }
+      var acEx = await exclusiveUseOf(db, acTid);
+      if (acEx.error) { return NextResponse.json({ ok: false, error: acEx.error + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
+      if (acEx.use) { return NextResponse.json({ ok: false, error: 'The deposit behind this credit is already used whole: ' + acEx.label + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var acTxR = await db.from('bank_transactions').select('id, business_id, wave_business_id, direction, review_status, posted_date, date').eq('id', acTid).limit(1);
+      if (acTxR && acTxR.error) { return NextResponse.json({ ok: false, error: acTxR.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      var acTx = (acTxR && acTxR.data && acTxR.data.length) ? acTxR.data[0] : null;
+      if (!acTx) { return NextResponse.json({ ok: false, error: 'The bank deposit behind this credit was not found. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
+      if (acTx.review_status === 'approved') { return NextResponse.json({ ok: false, error: 'The bank deposit behind this credit is approved — reopen it in Bank Review first. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      if (acTx.review_status === 'duplicate') { return NextResponse.json({ ok: false, error: 'The bank line behind this credit is marked duplicate. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var acIvR = await db.from('accounting_invoices').select('id, business_id, wave_business_id, total_amount, wave_imported_paid, accounting_customer_id, invoice_number, wave_invoice_id, currency, record_status').eq('id', acInvId).limit(1);
+      if (acIvR && acIvR.error) { return NextResponse.json({ ok: false, error: acIvR.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      var acIv = (acIvR && acIvR.data && acIvR.data.length) ? acIvR.data[0] : null;
+      if (!acIv) { return NextResponse.json({ ok: false, error: 'Invoice not found. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
+      var acRs = String(acIv.record_status || '');
+      if (acRs === 'void' || acRs === 'cancelled' || acRs === 'archived' || acRs === 'deleted') { return NextResponse.json({ ok: false, error: 'Invoice ' + (acIv.invoice_number || '') + ' is ' + acRs + '. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      if (acIv.accounting_customer_id !== acCr.accounting_customer_id) { return NextResponse.json({ ok: false, error: 'Invoice ' + (acIv.invoice_number || '') + ' belongs to a different customer than the credit. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var acSilo = acTx.wave_business_id || acCr.wave_business_id || null;
+      if (acSilo && acIv.wave_business_id && acIv.wave_business_id !== acSilo) { return NextResponse.json({ ok: false, error: 'Invoice ' + (acIv.invoice_number || '') + ' is in a different company (Wave business) than the deposit. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      if (acIv.currency && String(acIv.currency).toUpperCase() !== 'USD') { return NextResponse.json({ ok: false, error: 'Invoice ' + (acIv.invoice_number || '') + ' is in ' + acIv.currency + '; credits are dollars. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var acPayR = await db.from('accounting_invoice_payments').select('id, amount, voided, sync_status, bank_transaction_id').eq('accounting_invoice_id', acIv.id);
+      if (acPayR && acPayR.error) { return NextResponse.json({ ok: false, error: 'Could not read the invoice payments: ' + acPayR.error.message + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
+      var acPaid = Number(acIv.wave_imported_paid) || 0; var acSame = false; var acq;
+      var acPays = (acPayR && acPayR.data) || [];
+      for (acq = 0; acq < acPays.length; acq++) { if (acPays[acq].bank_transaction_id === acTid) { acSame = true; } if (!isPaymentVoid(acPays[acq])) { acPaid += Number(acPays[acq].amount) || 0; } }
+      if (acSame) { return NextResponse.json({ ok: false, error: 'The bank deposit behind this credit already has a payment on invoice ' + (acIv.invoice_number || '') + ' (now or earlier, undone). One deposit can pay an invoice only once — change that match with "Update amount" in Bank Review instead. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var acBal = roundMoney((Number(acIv.total_amount) || 0) - roundMoney(acPaid));
+      var acCrAmt = roundMoney(Number(acCr.amount) || 0);
+      if (!(acBal > 0.005)) { return NextResponse.json({ ok: false, error: 'Invoice ' + (acIv.invoice_number || '') + ' has nothing left to pay. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var acAmt = (body.amount === undefined || body.amount === null || body.amount === '') ? roundMoney(Math.min(acCrAmt, acBal)) : roundMoney(Number(body.amount));
+      if (!(acAmt > 0)) { return NextResponse.json({ ok: false, error: 'Amount must be greater than zero. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      if (acAmt > acCrAmt + 0.005) { return NextResponse.json({ ok: false, error: 'The credit is only ' + acCrAmt.toFixed(2) + '. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      if (acAmt > acBal + 0.005) { return NextResponse.json({ ok: false, error: 'Invoice ' + (acIv.invoice_number || '') + ' only has ' + acBal.toFixed(2) + ' left to pay; a credit never overpays an invoice. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var acPre;
+      try { acPre = await allocationForTxn(db, acTid); } catch (eAc0) { return NextResponse.json({ ok: false, error: 'Could not check the deposit: ' + ((eAc0 && eAc0.message) || eAc0) + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
+      // a deposit that already adds up to MORE than it is (e.g. two overpayment credits made from one deposit) has a credit with no money
+      // behind it: spreading it onto another invoice would make that worse. Fix the deposit first.
+      if (acPre && !acPre.missing && acPre.overAllocated) { return NextResponse.json({ ok: false, error: 'The bank deposit behind this credit is already over-allocated by ' + Math.abs(roundMoney(acPre.remaining)).toFixed(2) + ' (more payments and credits than the deposit). Fix that deposit in Bank Review first. Nothing was changed.', allocation: acPre, api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var acCuR = await db.from('accounting_customers').select('id, wave_customer_id').eq('id', acCr.accounting_customer_id).limit(1);
+      var acWaveCust = (acCuR && acCuR.data && acCuR.data.length) ? (acCuR.data[0].wave_customer_id || null) : null;
+      var acBiz = acTx.business_id || acIv.business_id || acCr.business_id || null;
+      var acRest = roundMoney(acCrAmt - acAmt);
+      var acNew = { match: null, pay: null, applied: null, rest: null }; var acFail = null; var acSup = false;
+      // 1) match row (so Bank Review shows the invoice on the deposit) + 2) payment row on the SAME deposit
+      var acMi = await db.from('payment_matches').insert({ business_id: acBiz, wave_business_id: acSilo, bank_transaction_id: acTid, invoice_id: acIv.id, accounting_customer_id: acCr.accounting_customer_id, matched_amount: acAmt, match_type: 'credit_applied', is_manual_override: true, notes: 'Customer credit applied (credit ' + acCr.id + ')', matched_by: by, created_by: by }).select('id');
+      if (acMi && acMi.error) { acFail = 'match: ' + acMi.error.message; } else if (acMi && acMi.data && acMi.data.length) { acNew.match = acMi.data[0].id; } else { acFail = 'match saved 0 rows'; }
+      if (!acFail) {
+        var acPi = await db.from('accounting_invoice_payments').insert({ business_id: acBiz, wave_business_id: acSilo, accounting_invoice_id: acIv.id, accounting_customer_id: acCr.accounting_customer_id, amount: acAmt, payment_date: acTx.posted_date || acTx.date || null, source: 'customer_credit', bank_transaction_id: acTid, payment_match_id: acNew.match, wave_payment_id: null, sync_status: 'pending_wave_sync', wave_invoice_id: acIv.wave_invoice_id || null, wave_customer_id: acWaveCust, memo: 'Customer credit applied (credit ' + acCr.id + ')', created_by: by }).select('id');
+        if (acPi && acPi.error) { acFail = 'payment: ' + acPi.error.message; } else if (acPi && acPi.data && acPi.data.length) { acNew.pay = acPi.data[0].id; } else { acFail = 'payment saved 0 rows'; }
+      }
+      // 3) the credit: new row for the applied part, new open row for any rest, then the original is marked superseded
+      if (!acFail) {
+        var acAp = await db.from('customer_credits').insert({ business_id: acCr.business_id || acBiz, wave_business_id: acCr.wave_business_id || acSilo, accounting_customer_id: acCr.accounting_customer_id, source_transaction_id: acTid, amount: acAmt, status: 'applied_by_payment', applied_to_invoice_id: acIv.id, notes: 'Applied to invoice ' + (acIv.invoice_number || acIv.id) + ' from customer credit ' + acCr.id, created_by: by }).select('id');
+        if (acAp && acAp.error) { acFail = 'applied credit row: ' + acAp.error.message; } else if (acAp && acAp.data && acAp.data.length) { acNew.applied = acAp.data[0].id; } else { acFail = 'applied credit row saved 0 rows'; }
+      }
+      if (!acFail && acRest > 0.005) {
+        var acRe = await db.from('customer_credits').insert({ business_id: acCr.business_id || acBiz, wave_business_id: acCr.wave_business_id || acSilo, accounting_customer_id: acCr.accounting_customer_id, source_transaction_id: acTid, amount: acRest, status: 'open', notes: 'Rest of customer credit ' + acCr.id + ' after ' + acAmt.toFixed(2) + ' went on invoice ' + (acIv.invoice_number || acIv.id), created_by: by }).select('id');
+        if (acRe && acRe.error) { acFail = 'rest of credit: ' + acRe.error.message; } else if (acRe && acRe.data && acRe.data.length) { acNew.rest = acRe.data[0].id; } else { acFail = 'rest of credit saved 0 rows'; }
+      }
+      if (!acFail) {
+        var acSu = await db.from('customer_credits').update({ status: 'superseded', updated_by: by }).eq('id', acCr.id).or('status.is.null,status.eq.open').select('id'); // review R7 — an old row with no status counts as open
+        if (acSu && acSu.error) { acFail = 'original credit: ' + acSu.error.message; } else if (!(acSu && acSu.data && acSu.data.length)) { acFail = 'the credit changed while saving (someone else used it) — refresh'; } else { acSup = true; }
+      }
+      // 4a) review R5 — the invoice must not be paid past its total now that our payment is in (two people at once)
+      if (!acFail) {
+        var acPost = await db.from('accounting_invoice_payments').select('amount, voided, sync_status').eq('accounting_invoice_id', acIv.id);
+        if (acPost && acPost.error) { acFail = 'invoice re-check: ' + acPost.error.message; }
+        else { var acPaid2 = Number(acIv.wave_imported_paid) || 0; ((acPost && acPost.data) || []).forEach(function (x) { if (!isPaymentVoid(x)) { acPaid2 += Number(x.amount) || 0; } }); if (roundMoney(acPaid2) > roundMoney(Number(acIv.total_amount) || 0) + 0.01) { acFail = 'invoice ' + (acIv.invoice_number || '') + ' would be paid past its total (someone paid it at the same time)'; } }
+      }
+      // 4b) the deposit must add up exactly as before (a payment replaced the same dollars of open credit)
+      var acAfter = null;
+      if (!acFail) {
+        try { acAfter = await allocationForTxn(db, acTid); } catch (eAc1) { acFail = 'deposit check: ' + ((eAc1 && eAc1.message) || eAc1); }
+        if (acAfter && acPre && !acPre.missing && Math.abs(roundMoney(acAfter.allocated) - roundMoney(acPre.allocated)) > 0.01) { acFail = 'the deposit no longer adds up (' + acPre.allocated + ' before, ' + acAfter.allocated + ' after) — someone else changed it at the same time'; }
+      }
+      if (acFail) {
+        if (acSup) { try { await db.from('customer_credits').update({ status: 'open', updated_by: by }).eq('id', acCr.id).eq('status', 'superseded'); } catch (eRa1) {} } // review R4 — only if still as this request left it
+        if (acNew.rest) { try { await db.from('customer_credits').update({ status: 'void', updated_by: by }).eq('id', acNew.rest).eq('status', 'open'); } catch (eRa2) {} }
+        if (acNew.applied) { try { await db.from('customer_credits').update({ status: 'void', updated_by: by }).eq('id', acNew.applied).eq('status', 'applied_by_payment'); } catch (eRa3) {} }
+        if (acNew.pay) { try { await db.from('accounting_invoice_payments').update({ voided: true, sync_status: 'void', voided_at: new Date().toISOString(), voided_by: by }).eq('id', acNew.pay); } catch (eRa4) {} }
+        if (acNew.match) { try { await db.from('payment_matches').update({ voided: true, voided_at: new Date().toISOString(), voided_by: by }).eq('id', acNew.match); } catch (eRa5) {} }
+        try { await recompute(db, acIv.id); } catch (eRa6) {}
+        return NextResponse.json({ ok: false, error: 'Could not put the credit on the invoice cleanly (' + acFail + '). Everything was put back — nothing was changed.', restored: true, api_build_marker: API_BUILD_MARKER }, { status: 500 });
+      }
+      var acWarn = null; var acRec = null;
+      try { acRec = await recompute(db, acIv.id); } catch (eAc2) { acWarn = 'saved, but the invoice balance did not refresh: ' + ((eAc2 && eAc2.message) || eAc2); }
+      await audit(db, by, 'customer_credit_applied', 'customer_credit', acCr.id, { invoice_id: acIv.id, invoice_number: acIv.invoice_number || null, amount: acAmt, rest_left_open: acRest > 0.005 ? acRest : 0, payment_id: acNew.pay, match_id: acNew.match, applied_credit_id: acNew.applied, rest_credit_id: acNew.rest, bank_transaction_id: acTid });
+      return NextResponse.json({ ok: true, applied: acAmt, credit_left: acRest > 0.005 ? acRest : 0, payment_id: acNew.pay, invoice: acRec, invoice_number: acIv.invoice_number || null, warning: acWarn, api_build_marker: API_BUILD_MARKER });
+    }
+
+    if (action === 'unapply_credit') {
+      var ucPid = body.payment_id;
+      if (!ucPid) { return NextResponse.json({ ok: false, error: 'payment_id is required.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      var ucPR = await db.from('accounting_invoice_payments').select('id, accounting_invoice_id, accounting_customer_id, amount, source, bank_transaction_id, payment_match_id, wave_payment_id, sync_status, sync_error, voided').eq('id', ucPid).limit(1);
+      if (ucPR && ucPR.error) { return NextResponse.json({ ok: false, error: ucPR.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      var ucP = (ucPR && ucPR.data && ucPR.data.length) ? ucPR.data[0] : null;
+      if (!ucP || ucP.source !== 'customer_credit') { return NextResponse.json({ ok: false, error: 'That is not a customer-credit payment. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
+      var ucVoidAlready = isPaymentVoid(ucP); // review R1 — voided elsewhere (e.g. Wave Reconciliation): the credit is restored below, nothing else changes
+      if (!ucVoidAlready && (ucP.wave_payment_id || ucP.sync_status === 'synced' || ucP.sync_status === 'manual_done' || ucP.sync_status === 'syncing' || (ucP.sync_error && String(ucP.sync_error).trim()))) { return NextResponse.json({ ok: false, error: 'This credit payment is already in Wave — delete it in Wave first, then re-import. Nothing was changed here.', needs_wave_reversal: true, api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var ucTxR = await db.from('bank_transactions').select('id, review_status').eq('id', ucP.bank_transaction_id).limit(1);
+      if (ucTxR && ucTxR.error) { return NextResponse.json({ ok: false, error: 'Could not read the bank deposit: ' + ucTxR.error.message + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); } // review R8
+      var ucTx = (ucTxR && ucTxR.data && ucTxR.data.length) ? ucTxR.data[0] : null;
+      if (!ucTx) { return NextResponse.json({ ok: false, error: 'The bank deposit behind this payment was not found. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
+      if (ucTx && ucTx.review_status === 'approved') { return NextResponse.json({ ok: false, error: 'The bank deposit is approved — reopen it in Bank Review first. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      // the applied credit row this payment made: same deposit + same invoice + applied_by_payment (one per pair, by the database rule above)
+      var ucCrR = await db.from('customer_credits').select('id, business_id, wave_business_id, accounting_customer_id, source_transaction_id, amount, status').eq('source_transaction_id', ucP.bank_transaction_id).eq('applied_to_invoice_id', ucP.accounting_invoice_id).eq('status', 'applied_by_payment');
+      if (ucCrR && ucCrR.error) { return NextResponse.json({ ok: false, error: ucCrR.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      var ucCrs = (ucCrR && ucCrR.data) || [];
+      if (ucCrs.length !== 1) { return NextResponse.json({ ok: false, error: ucVoidAlready && ucCrs.length === 0 ? 'Already undone — refresh. Nothing was changed.' : ('Could not find exactly one credit behind this payment (' + ucCrs.length + ' found) — nothing was changed; screenshot for Claude.'), api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+      var ucCr = ucCrs[0];
+      if (ucVoidAlready) {
+        // the payment was voided by another screen, so the deposit is short by this credit: give it back as an open credit (add-only)
+        var ucRb = await db.from('customer_credits').insert({ business_id: ucCr.business_id, wave_business_id: ucCr.wave_business_id, accounting_customer_id: ucCr.accounting_customer_id, source_transaction_id: ucCr.source_transaction_id, amount: ucCr.amount, status: 'open', notes: 'Credit restored: its payment ' + ucP.id + ' was voided elsewhere', created_by: by }).select('id');
+        if (ucRb && ucRb.error) { return NextResponse.json({ ok: false, error: 'Could not restore the credit: ' + ucRb.error.message + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+        var ucRbId = (ucRb && ucRb.data && ucRb.data.length) ? ucRb.data[0].id : null;
+        var ucRv = await db.from('customer_credits').update({ status: 'reversed', updated_by: by }).eq('id', ucCr.id).eq('status', 'applied_by_payment').select('id');
+        if (!ucRbId || (ucRv && ucRv.error) || !(ucRv && ucRv.data && ucRv.data.length)) { if (ucRbId) { try { await db.from('customer_credits').update({ status: 'void', updated_by: by }).eq('id', ucRbId).eq('status', 'open'); } catch (eRb0) {} } return NextResponse.json({ ok: false, error: 'Could not restore the credit cleanly — refresh and retry. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
+        if (ucP.payment_match_id) { try { await db.from('payment_matches').update({ voided: true, voided_at: new Date().toISOString(), voided_by: by }).eq('id', ucP.payment_match_id).eq('match_type', 'credit_applied').neq('voided', true); } catch (eRb1) {} } // its own match row, so Bank Review stops showing it
+        await audit(db, by, 'customer_credit_restored_after_void', 'customer_credit', ucCr.id, { payment_id: ucP.id, amount: ucCr.amount, credit_back_id: ucRbId, bank_transaction_id: ucP.bank_transaction_id });
+        return NextResponse.json({ ok: true, undone: Number(ucCr.amount) || 0, credit_back_id: ucRbId, repaired: true, api_build_marker: API_BUILD_MARKER });
+      }
+      var ucPre; try { ucPre = await allocationForTxn(db, ucP.bank_transaction_id); } catch (eUc0) { ucPre = null; }
+      var ucFail = null; var ucBack = null; var ucDone = { pay: false, match: false, cr: false };
+      var ucNb = await db.from('customer_credits').insert({ business_id: ucCr.business_id, wave_business_id: ucCr.wave_business_id, accounting_customer_id: ucCr.accounting_customer_id, source_transaction_id: ucCr.source_transaction_id, amount: ucCr.amount, status: 'open', notes: 'Back from invoice (credit application undone, payment ' + ucP.id + ')', created_by: by }).select('id');
+      if (ucNb && ucNb.error) { ucFail = 'credit back: ' + ucNb.error.message; } else if (ucNb && ucNb.data && ucNb.data.length) { ucBack = ucNb.data[0].id; } else { ucFail = 'credit back saved 0 rows'; }
+      if (!ucFail) { var ucV1 = await db.from('accounting_invoice_payments').update({ voided: true, sync_status: 'void', voided_at: new Date().toISOString(), voided_by: by }).eq('id', ucP.id).eq('voided', false).select('id'); if (ucV1 && ucV1.error) { ucFail = 'payment: ' + ucV1.error.message; } else if (!(ucV1 && ucV1.data && ucV1.data.length)) { ucFail = 'the payment changed while saving — refresh'; } else { ucDone.pay = true; } }
+      if (!ucFail && ucP.payment_match_id) { var ucV2 = await db.from('payment_matches').update({ voided: true, voided_at: new Date().toISOString(), voided_by: by }).eq('id', ucP.payment_match_id); if (ucV2 && ucV2.error) { ucFail = 'match: ' + ucV2.error.message; } else { ucDone.match = true; } }
+      if (!ucFail) { var ucV3 = await db.from('customer_credits').update({ status: 'reversed', updated_by: by }).eq('id', ucCr.id).eq('status', 'applied_by_payment').select('id'); if (ucV3 && ucV3.error) { ucFail = 'applied credit: ' + ucV3.error.message; } else if (!(ucV3 && ucV3.data && ucV3.data.length)) { ucFail = 'the credit changed while saving — refresh'; } else { ucDone.cr = true; } }
+      if (!ucFail && ucPre && !ucPre.missing) { try { var ucAfter = await allocationForTxn(db, ucP.bank_transaction_id); if (Math.abs(roundMoney(ucAfter.allocated) - roundMoney(ucPre.allocated)) > 0.01) { ucFail = 'the deposit no longer adds up — someone else changed it at the same time'; } } catch (eUc1) { ucFail = 'deposit check: ' + ((eUc1 && eUc1.message) || eUc1); } }
+      if (ucFail) {
+        // review R4 — each restore only if the row is still exactly as this request left it (a concurrent unmatch wins)
+        if (ucDone.cr) { try { await db.from('customer_credits').update({ status: 'applied_by_payment', updated_by: by }).eq('id', ucCr.id).eq('status', 'reversed'); } catch (eRu1) {} }
+        if (ucDone.match) { try { await db.from('payment_matches').update({ voided: false, voided_at: null, voided_by: null }).eq('id', ucP.payment_match_id).eq('voided', true).eq('voided_by', by); } catch (eRu2) {} }
+        if (ucDone.pay) { try { await db.from('accounting_invoice_payments').update({ voided: false, sync_status: ucP.sync_status || 'pending_wave_sync', voided_at: null, voided_by: null }).eq('id', ucP.id).eq('sync_status', 'void').eq('voided_by', by); } catch (eRu3) {} }
+        if (ucBack) { try { await db.from('customer_credits').update({ status: 'void', updated_by: by }).eq('id', ucBack).eq('status', 'open'); } catch (eRu4) {} }
+        try { await recompute(db, ucP.accounting_invoice_id); } catch (eRu5) {}
+        return NextResponse.json({ ok: false, error: 'Could not undo cleanly (' + ucFail + '). Everything was put back — nothing was changed.', restored: true, api_build_marker: API_BUILD_MARKER }, { status: 500 });
+      }
+      var ucWarn = null; try { await recompute(db, ucP.accounting_invoice_id); } catch (eUc2) { ucWarn = 'undone, but the invoice balance did not refresh: ' + ((eUc2 && eUc2.message) || eUc2); }
+      await audit(db, by, 'customer_credit_unapplied', 'customer_credit', ucCr.id, { payment_id: ucP.id, invoice_id: ucP.accounting_invoice_id, amount: ucCr.amount, credit_back_id: ucBack, bank_transaction_id: ucP.bank_transaction_id });
+      return NextResponse.json({ ok: true, undone: Number(ucCr.amount) || 0, credit_back_id: ucBack, warning: ucWarn, api_build_marker: API_BUILD_MARKER });
+    }
+
     if (action === 'update_match') {
       var uTid = body.bank_transaction_id; var uNewInv = body.new_invoice_id; var uNewAmt = roundMoney(Number(body.amount));
       if (!uTid || !uNewInv) { return NextResponse.json({ ok: false, error: 'bank_transaction_id and new_invoice_id are required.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
@@ -859,7 +1024,7 @@ export async function POST(req) {
       var uDep = roundMoney(Number(uTx.amount_abs != null ? uTx.amount_abs : Math.abs(Number(uTx.amount) || 0)));
       if (uDep > 0 && uNewAmt > uDep + 0.01) { return NextResponse.json({ ok: false, error: 'Amount ' + uNewAmt + ' exceeds the deposit ' + uDep + '.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
       // existing payments — block if ANY active one is already in Wave (no silent local overwrite).
-      var uExP = await db.from('accounting_invoice_payments').select('id, accounting_invoice_id, wave_payment_id, sync_status, voided').eq('bank_transaction_id', uTid);
+      var uExP = await db.from('accounting_invoice_payments').select('id, accounting_invoice_id, wave_payment_id, sync_status, voided, source').eq('bank_transaction_id', uTid);
       if (uExP && uExP.error) { return NextResponse.json({ ok: false, error: uExP.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       var uEx = (uExP && uExP.data) || []; var uq; var oldInvIds = {};
       for (uq = 0; uq < uEx.length; uq++) {
@@ -867,6 +1032,9 @@ export async function POST(req) {
         if (!isPaymentVoid(pp) && (pp.wave_payment_id || pp.sync_status === 'synced' || pp.sync_status === 'manual_done')) {
           return NextResponse.json({ ok: false, error: 'This payment was already pushed to Wave — reverse/remove it in Wave, then re-import, before changing the match here. (No silent local overwrite.)', needs_wave_reversal: true, api_build_marker: API_BUILD_MARKER }, { status: 409 });
         }
+        // 4 Dec — this deposit's credit was put on another invoice: update_match voids EVERY payment on the deposit, which would
+        // silently undo that. Refused; undo the credit application first.
+        if (!isPaymentVoid(pp) && pp.source === 'customer_credit') { return NextResponse.json({ ok: false, error: 'Part of this deposit was put on another invoice as a customer credit. Undo that credit application first (Customer balances or Bank Review), then change the match. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
         if (pp.accounting_invoice_id) { oldInvIds[pp.accounting_invoice_id] = true; }
       }
       // fetch the NEW invoice (server-authoritative).

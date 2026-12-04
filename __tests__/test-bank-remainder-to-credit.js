@@ -11,11 +11,12 @@ var fails = 0, passes = 0;
 function t(name, fn) { try { fn(); passes++; console.log('  PASS ' + name); } catch (e) { fails++; console.log('  FAIL ' + name + ' — ' + e.message); } }
 
 var a0 = route.indexOf("if (action === 'remainder_to_credit') {");
-var a1 = route.indexOf("if (action === 'update_match') {", a0);
+var a1 = route.indexOf("if (action === 'apply_credit') {", a0); // 4 Dec: apply_credit now follows remainder_to_credit
+if (a1 < 0) { a1 = route.indexOf("if (action === 'update_match') {", a0); }
 var act = route.slice(a0, a1);
 
 t('route: action exists, before update_match', function () { assert.ok(a0 > 0 && a1 > a0); });
-t('route: needs payments.match', function () { assert.ok(/action === 'update_match' \|\| action === 'remainder_to_credit' \|\| action === 'mark_review_duplicates'\) \? 'payments\.match'/.test(route)); });
+t('route: needs payments.match', function () { assert.ok(/action === 'update_match' \|\| action === 'remainder_to_credit' (\|\| action === '\w+' )*\|\| action === 'mark_review_duplicates'\) \? 'payments\.match'/.test(route)); });
 t('route: pending lines refused', function () { assert.ok(/PENDING_GUARDED = \{[^}]*remainder_to_credit: 1/.test(route)); });
 t('route: line used whole (vendor refund / cash) refused', function () { assert.ok(route.indexOf("action === 'update_match' || action === 'remainder_to_credit') {") > 0); });
 t('route: refuses approved, duplicate, money-out', function () {

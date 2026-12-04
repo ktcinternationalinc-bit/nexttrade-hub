@@ -20,6 +20,9 @@ function day(x) { return String(x || '').substring(0, 10); }
 //             (business = 'US' or not, decided by the caller with the shared businessOfInvoice rule)
 //   credits:  [{ id, accounting_customer_id, amount, status, source_transaction_id, created_at, wave_business_id }],
 //   unapplied:[{ id, accounting_customer_id, amount, status, bank_transaction_id, created_at, wave_business_id }],
+//   applications: (4 Dec 2026) credits put on an invoice = live payment rows with source 'customer_credit':
+//             [{ id, accounting_customer_id, accounting_invoice_id, invoice_number, amount, payment_date, bank_transaction_id, wave_business_id, in_wave }]
+//             Already inside the invoice's amount_paid, so they are a HISTORY list only — never subtracted again.
 //   customerNames: { id: name }, business: the company id, floor: the person's history start (YYYY-MM-DD) or null,
 //   priv: privateScope() result ({ all, hidden: { account_id: true } }), accountOf: { bank_transaction_id: account_id },
 //   today: 'YYYY-MM-DD' }
@@ -29,7 +32,7 @@ export function customerBalances(input) {
   var by = {};
   function cust(id) {
     var k = id || '';
-    if (!by[k]) { by[k] = { customer_id: id || null, customer: id ? (names[id] || '(customer without a name)') : '(no customer on the invoice)', held_cents: 0, held: [], owed_cents: 0, owed_partly_cents: 0, owed_unpaid_cents: 0, owed: [], recon: [], other_currency: {} }; }
+    if (!by[k]) { by[k] = { customer_id: id || null, customer: id ? (names[id] || '(customer without a name)') : '(no customer on the invoice)', held_cents: 0, held: [], owed_cents: 0, owed_partly_cents: 0, owed_unpaid_cents: 0, owed: [], recon: [], other_currency: {}, applied_cents: 0, applied: [], over_cents: 0, orphans: [] }; }
     return by[k];
   }
   function hiddenBank(txId) { if (!txId || priv.all) { return false; } var acc = (d.accountOf || {})[txId]; return !!(acc && priv.hidden && priv.hidden[acc]); }
@@ -51,7 +54,7 @@ export function customerBalances(input) {
     var row = { invoice_id: i.id, number: i.invoice_number || '', date: day(i.invoice_date), currency: cur, total_cents: tot, paid_cents: paid, balance_cents: bal, credit_applied_cents: adj };
     // TO CHECK (listed with the reason, never added to held or owed): the invoice's own figures disagree with each other, or more
     // was paid than its total. A disagreement is never "repaired" here — total minus paid is not assumed to be the truth either.
-    if (paid + adj > tot || bal < 0) { row.over_cents = Math.max(-bal, paid + adj - tot); row.reason = 'more paid than its total'; c.recon.push(row); return; }
+    if (paid + adj > tot || bal < 0) { row.over_cents = Math.max(-bal, paid + adj - tot); row.reason = 'more paid than its total'; c.recon.push(row); c.over_cents += row.over_cents; return; }
     if (stored !== null && Math.abs(stored - expected) > 1) { row.expected_cents = expected; row.reason = 'its balance does not match total minus paid'; c.recon.push(row); return; }
     if (bal <= 0) { return; }
     if (cur !== 'USD') { c.other_currency[cur] = (c.other_currency[cur] || 0) + bal; return; } // never summed into dollars
@@ -74,13 +77,35 @@ export function customerBalances(input) {
   }
   (d.credits || []).forEach(function (r) { held(r, r.source_transaction_id, 'credit'); });
   (d.unapplied || []).forEach(function (r) { held(r, r.bank_transaction_id, 'unapplied'); });
+  // 4 Dec 2026 — credits already put on an invoice (history; the money is in that invoice's paid amount, counted once there)
+  (d.applications || []).forEach(function (a) {
+    if (!a || !a.accounting_customer_id) { return; }
+    if (d.business && a.wave_business_id && a.wave_business_id !== d.business) { skipped.other_business++; return; }
+    if (hiddenBank(a.bank_transaction_id)) { skipped.private_bank++; return; }
+    if (!inWindow(a.payment_date)) { skipped.outside_window++; return; }
+    var v = cents(a.amount); if (!(v > 0)) { return; }
+    var c = cust(a.accounting_customer_id);
+    c.applied.push({ payment_id: a.id, invoice_id: a.accounting_invoice_id, number: a.invoice_number || '', cents: v, date: day(a.payment_date), in_wave: a.in_wave === true });
+    c.applied_cents += v;
+  });
+  // an applied credit whose payment was voided on another screen: in neither the invoice nor the held amount — listed to restore
+  var orphanCents = 0;
+  (d.orphans || []).forEach(function (a) {
+    if (!a || !a.accounting_customer_id) { return; }
+    if (d.business && a.wave_business_id && a.wave_business_id !== d.business) { return; }
+    if (hiddenBank(a.bank_transaction_id)) { return; }
+    var v = cents(a.amount); if (!(v > 0)) { return; }
+    cust(a.accounting_customer_id).orphans.push({ payment_id: a.payment_id, invoice_id: a.accounting_invoice_id, number: a.invoice_number || '', cents: v, date: day(a.payment_date) });
+    orphanCents += v;
+  });
 
-  var list = Object.keys(by).map(function (k) { return by[k]; }).filter(function (c) { return c.held_cents || c.owed_cents || c.recon.length || Object.keys(c.other_currency).length; });
+  var list = Object.keys(by).map(function (k) { return by[k]; }).filter(function (c) { return c.held_cents || c.owed_cents || c.recon.length || c.applied.length || c.orphans.length || Object.keys(c.other_currency).length; });
   list.forEach(function (c) { c.owed.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); }); });
   list.sort(function (a, b) { return (b.held_cents + b.owed_cents) - (a.held_cents + a.owed_cents) || String(a.customer).localeCompare(String(b.customer)); });
-  var tot = { held_cents: 0, owed_cents: 0, owed_partly_cents: 0, owed_unpaid_cents: 0, recon_count: 0 };
-  list.forEach(function (c) { tot.held_cents += c.held_cents; tot.owed_cents += c.owed_cents; tot.owed_partly_cents += c.owed_partly_cents; tot.owed_unpaid_cents += c.owed_unpaid_cents; tot.recon_count += c.recon.length; });
+  var tot = { held_cents: 0, owed_cents: 0, owed_partly_cents: 0, owed_unpaid_cents: 0, recon_count: 0, over_cents: 0, applied_cents: 0 };
+  list.forEach(function (c) { tot.held_cents += c.held_cents; tot.owed_cents += c.owed_cents; tot.owed_partly_cents += c.owed_partly_cents; tot.owed_unpaid_cents += c.owed_unpaid_cents; tot.recon_count += c.recon.length; tot.over_cents += c.over_cents; tot.applied_cents += c.applied_cents; c.applied.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); }); });
   tot.unidentified_cents = unidentifiedCents;
+  tot.orphan_cents = orphanCents;
   return { basis: 'today', as_of: today, customers: list, unidentified: unidentified, totals: tot, skipped: skipped };
 }
 
