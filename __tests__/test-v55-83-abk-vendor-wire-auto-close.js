@@ -253,7 +253,10 @@ console.log('ABK — a wire straight to a vendor is closed from KTC’s bank fee
   var WY = await approved(17, 'Nupak Corporation', 5000);                               // bills up to 30 Sep
   var WZ = await approved(18, 'Nupak Corporation', 5000);                               // gets a typed wire date
   var cY = await call('u1', { action: 'bank_candidates', id: WY });
-  check('13b: the screen lists the lines of the last four months, nearest the wire’s date first, with the days apart', cY.ok && cY.candidates.map(function (x) { return x.id; }).join() === [n13.id, n27.id, n110.id].join() && cY.candidates.map(function (x) { return x.days_off; }).join() === '13,27,110' && cY.searched_from === VC.monthsBack(TODAY, 4) && cY.has_wire_date === false && cY.candidates.every(function (x) { return !x.why_not_auto; }), cY);
+  check('13b: the screen lists the lines of the last four months, nearest the wire’s date first, with the days apart', cY.ok && cY.candidates.map(function (x) { return x.id; }).join() === [n13.id, n27.id, n110.id].join() && cY.candidates.map(function (x) { return x.days_off; }).join() === '13,27,110' && cY.searched_from === VC.monthsBack(TODAY, 4) && cY.has_wire_date === false
+    // v55.83-ACT (review 4 Dec, written here on purpose): the 110-days-back line is dated BEFORE this wire's newest bill (30 Sep) — money cannot
+    // have paid a bill that did not exist yet, so it is still listed but never taken by itself (it was: "every line may be taken by itself").
+    && !cY.candidates[0].why_not_auto && !cY.candidates[1].why_not_auto && /before the newest bill/.test(cY.candidates[2].why_not_auto || ''), cY);
   var swd = await call('u1', { action: 'set_wire_date', id: WZ, wire_date: dayAdd(TODAY, -110), reason: 'the day the bank sent it' });
   var cZ = await call('u1', { action: 'bank_candidates', id: WZ });
   check('13c: a typed wire date moves the search: four months before THAT date, nearest it first', swd.ok && cZ.ok && cZ.has_wire_date === true && cZ.wire_day === dayAdd(TODAY, -110) && cZ.candidates[0].id === n110.id && cZ.candidates[0].days_off === 0 && cZ.candidates.some(function (x) { return x.id === n130.id; }) && cZ.searched_from === VC.monthsBack(dayAdd(TODAY, -110), 4), cZ);

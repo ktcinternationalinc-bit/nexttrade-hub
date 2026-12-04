@@ -28,6 +28,7 @@ import { loadPackage } from './wire-package-load';
 import { attachWire, AUTO_FEE_MAX, MATCH_DAYS_AFTER, MATCH_DAYS_BEFORE } from './wire-auto-match';
 import { bankLineNamesAny } from './wire-vendor-match';
 import { etDateStr, todayET } from './et-time';
+import { WORK_TABLES } from './bank-link-cleanup';
 
 export var BANK_FEED_REF = 'bank feed';   // how a wire's reference starts when the bank feed itself was the proof
 // v55.83-ABL (Max, 3 Dec: "the transaction is there yet you say you cant find it...make this work") — a wire signed days after the
@@ -80,7 +81,7 @@ export async function vendorWireCandidates(db, P, opts) {
   var billsLatest = '';
   ((P.ctx && P.ctx.lines) || []).forEach(function (l) { var bd = String((l && l.bill && l.bill.bill_date) || '').substring(0, 10); if (bd > billsLatest) { billsLatest = bd; } });
   var over = o.wide ? Math.max(AUTO_FEE_MAX, want * 0.02) : AUTO_FEE_MAX;
-  var tq = await db.from('bank_transactions').select('id, date, posted_date, amount_abs, direction, pending, name, merchant_name, wave_business_id, review_status, third_party_payer, category_verified')
+  var tq = await db.from('bank_transactions').select('id, date, posted_date, amount_abs, direction, pending, name, merchant_name, wave_business_id, review_status, third_party_payer, category_verified, transfer_group_id, matched_invoice_id')
     .eq('direction', 'out').eq('wave_business_id', US_WAVE_BUSINESS_ID).gte('date', from).gte('amount_abs', r2(want - 0.005)).lte('amount_abs', r2(want + over + 0.005)).order('date', { ascending: true }).limit(500);
   if (tq.error) { return { error: tq.error.message }; }
   var near = (tq.data || []).filter(function (t) { return t.direction === 'out' && t.pending !== true && t.review_status !== 'duplicate' && r2(t.amount_abs) >= want - 0.005 && r2(t.amount_abs) <= want + over + 0.005; });
@@ -89,6 +90,19 @@ export async function vendorWireCandidates(db, P, opts) {
   if (ids.length) {
     (await inChunks(db, 'vendor_bill_payments', 'bank_transaction_id, voided', 'bank_transaction_id', ids)).forEach(function (p) { if (p.voided !== true) { used[p.bank_transaction_id] = true; } });
     (await inChunks(db, 'wire_packages', 'id, bank_transaction_id', 'bank_transaction_id', ids)).forEach(function (k) { if (k.id !== pkg.id) { used[k.bank_transaction_id] = true; } });
+    // v55.83-ACT (review 4 Dec) — a line already used by ANYTHING else (an invoice payment, a split, a transfer, a party entry, a vendor
+    // credit, cash …) is not this wire. Before, only bill payments and wires were looked at, so last month's payment of a monthly
+    // bill that a person had matched some other way could close this month's wire.
+    for (var wt = 0; wt < WORK_TABLES.length; wt++) {
+      var W = WORK_TABLES[wt];
+      if (W.t === 'vendor_bill_payments' || (W.t === 'wire_packages' && W.c === 'bank_transaction_id')) { continue; }
+      (await inChunks(db, W.t, W.c + (W.voided ? ', voided' : '') + (W.t === 'wire_packages' ? ', id' : ''), W.c, ids)).forEach(function (k) {
+        if (W.voided && k.voided === true) { return; }
+        if (W.t === 'wire_packages' && k.id === pkg.id) { return; }
+        if (k[W.c]) { used[k[W.c]] = true; }
+      });
+    }
+    near.forEach(function (t) { if (t.transfer_group_id || t.matched_invoice_id) { used[t.id] = true; } });
   }
   var names = vendorNamesOf(P);
   var firstAuto = dayAdd(appr, -MATCH_DAYS_BEFORE); // one day of slack, as for sent wires (banks post overnight)
@@ -96,13 +110,16 @@ export async function vendorWireCandidates(db, P, opts) {
     var amt = r2(t.amount_abs); var text = String(t.name || '') + ' ' + String(t.merchant_name || '');
     return { id: t.id, date: t.posted_date || t.date, amount: amt, fee: r2(amt - want), name: t.merchant_name || t.name || '', exact: Math.abs(amt - want) <= 0.005, row: t,
       verified: t.category_verified === true, names_vendor: bankLineNamesAny(names, text), before_approval: String(t.date || t.posted_date || '').substring(0, 10) < firstAuto,
+      // v55.83-ACT — money cannot have paid a bill that did not exist yet: a line dated before the newest bill on this wire is never
+      // taken by itself (every wire closed from the bank so far left AFTER its newest bill). A person can still press “This is it”.
+      before_bills: !!billsLatest && String(t.date || t.posted_date || '').substring(0, 10) < billsLatest,
       days_off: daysApart(String(t.date || t.posted_date || anchor), anchor),
       looks_like_wire: /\bWIRE\b|\bWT\b|FEDWIRE|SWIFT/i.test(text) };
   }).sort(function (a, b) { return (b.names_vendor - a.names_vendor) || (b.exact - a.exact) || (a.days_off - b.days_off) || (a.fee - b.fee) || String(a.date).localeCompare(String(b.date)); }) };
 }
 
 // could a wire already marked SENT also be waiting for this bank line? (same window the sent-wire matcher uses)
-function sentWireCouldClaim(sentList, c) {
+export function sentWireCouldClaim(sentList, c) {
   var d = String(c.row.date || c.row.posted_date || '').substring(0, 10);
   for (var i = 0; i < sentList.length; i++) {
     var s = sentList[i]; var w = r2(s.approved_total);
@@ -116,6 +133,7 @@ function sentWireCouldClaim(sentList, c) {
 export function whyNotAuto(c, o) {
   var x = o || {};
   if (!c.names_vendor) { return 'the bank line does not show the vendor’s name'; }
+  if (c.before_bills) { return 'the bank line is dated before the newest bill on this wire'; }
   if (x.sentClaim) { return 'a wire already marked sent could also be this bank line'; }
   if (c.verified) { return 'a person already verified that bank line’s category'; }
   return null;
@@ -161,6 +179,17 @@ export async function sendVendorWireFromBank(db, P, bankRow, actorId, opts) {
     bank_transaction_id: t0.id, bank_amount: r2(t0.amount_abs), bank_line: String(t0.merchant_name || t0.name || '').substring(0, 160), vendor_named: o.vendorNamed === true,
     matched: o.auto ? 'automatically by the Hub' : 'confirmed by a person', released_by: actorId ? null : pkg.signoff2_by, wire_date: pkg.planned_send_date || null, note: o.why || null });
   var a = await attachWire(db, upS.data[0], t0, actorId || null, { auto: !!o.auto, allowDifferent: !!o.allowDifferent, note: o.note || null, work: o.work });
+  if (!a.ok && o.auto) {
+    // v55.83-ACT (review 4 Dec) — two runs at the same moment (a bank sync and someone opening Wires) can pick different lines; the
+    // loser used to stay SENT with the wrong date and no line. The Hub's own guess of a moment ago is taken back: the wire is
+    // approved and waiting again (only if nothing else touched it), and the history says so.
+    var back = await db.from('wire_packages').update({ status: 'draft', sent_by: null, sent_at: null, sent_date: null, bank_reference: null, updated_at: new Date().toISOString() })
+      .eq('id', pkg.id).eq('status', 'sent').eq('updated_at', upS.data[0].updated_at).is('bank_transaction_id', null).select('id');
+    if (!back.error && back.data && back.data.length) {
+      await audit(db, null, 'wire_package_send_undone', 'wire_package', pkg.id, { bank_transaction_id: t0.id, sent_date: sentDate, why: String(a.error || '').substring(0, 300), from_bank_feed: true });
+      return { ok: false, status: a.status || 409, undone: true, error: 'The bank line could not be attached (' + a.error + ') — the wire is approved and waiting again.' };
+    }
+  }
   if (!a.ok) {
     // the wire IS sent (the bank shows the money out) — it now waits like any sent wire; its bank line can be picked on the screen
     return { ok: false, sent: true, status: a.status || 409, error: 'The bank shows this wire, so it is marked SENT — but its bills could not be recorded paid yet: ' + a.error };
@@ -190,17 +219,21 @@ export async function autoCloseVendorWires(db, opts) {
       if (P.status !== 'ready_to_send') { continue; }
       var c = await vendorWireCandidates(db, P);
       if (c.error) { out.partial = true; continue; }
-      var namedL = c.list.filter(function (x) { return x.names_vendor; });
+      var namedL = c.list.filter(function (x) { return x.names_vendor && !x.before_bills; });
       var exactL = namedL.filter(function (x) { return x.exact; });
       loaded.push({ P: P, list: c.list, usable: exactL.length ? exactL : namedL, hasDate: c.has_wire_date === true, day: c.wire_day, bills: c.bills_latest || '',
         key: String(c.want) + '|' + String(P.pkg.payee_name || '').trim().toLowerCase(), pick: null });
     }
     if (out.partial) { return out; } // a wire that could not be read may be the one a bank line belongs to — close nothing this round
     var taken = {};
+    // v55.83-ACT (review 4 Dec) — wires of $10,000 and $10,050 to one vendor: the $10,050 line is the second wire's to the cent; the
+    // first wire must not take it as "$50 extra charge".
+    var exactFor = {};
+    loaded.forEach(function (L) { L.usable.forEach(function (x) { if (x.exact) { exactFor[x.id] = true; } }); });
     var seqOf = function (L) { return Number(L.P.pkg.seq) || 0; };
     var closest = function (L) {
       var best = null;
-      L.usable.forEach(function (x) { if (taken[x.id]) { return; } if (!best || x.days_off < best.days_off || (x.days_off === best.days_off && String(x.date) < String(best.date))) { best = x; } });
+      L.usable.forEach(function (x) { if (taken[x.id]) { return; } if (!x.exact && exactFor[x.id]) { return; } if (!best || x.days_off < best.days_off || (x.days_off === best.days_off && String(x.date) < String(best.date))) { best = x; } });
       return best;
     };
     // 1. wires with a typed wire date — the nearest wire-and-line pair first
@@ -238,7 +271,8 @@ export async function autoCloseVendorWires(db, opts) {
       if (Date.now() - closeStart > budget) { break; }
       var pick = L.pick;
       var why = null;
-      if (!pick) { why = L.usable.length ? null : (L.list.length ? whyNotAuto(L.list[0], {}) : null); } // every fitting line belongs to another wire = it waits
+      var asks = L.list.filter(function (x) { return !x.before_bills; });
+      if (!pick) { why = L.usable.length ? null : (asks.length ? whyNotAuto(asks[0], {}) : null); } // every fitting line belongs to another wire = it waits
       else { why = whyNotAuto(pick, { sentClaim: sentWireCouldClaim(sentList, pick) }); }
       if (why || !pick) {
         if (why) { out.needs_person.push({ id: pkg.id, label: packageLabel(pkg), candidates: L.list.length, why: why }); } else { out.waiting++; }

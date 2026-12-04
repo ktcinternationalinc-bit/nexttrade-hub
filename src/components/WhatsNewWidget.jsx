@@ -33,6 +33,18 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACV',
+    date: '2026-12-04',
+    label: 'Wires and bank feed: safer automatic closing, clearer warnings',
+    items: [
+      'A wire is no longer closed by itself on a bank line dated before its newest bill, or on a line already used for something else (a split, a transfer, an invoice payment). The line is still listed so a person can press “This is it”.',
+      'Two wires to one vendor: a bank line that matches one wire to the cent is never taken by the other wire as an “extra charge”.',
+      'If the Hub could not finish looking for wires in the bank, the Wires screen now says so instead of “not in the bank yet”.',
+      'A waiting wire warns when the bank feed itself has stopped updating, and says why when the same bank sign-in was linked twice.',
+      'One bank line the database refuses can no longer stop a large bank sync.',
+    ],
+  },
+  {
     version: 'v55.83-ACU',
     date: '2026-12-04',
     label: 'Hub self-checks fully clean',

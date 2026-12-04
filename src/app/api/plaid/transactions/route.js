@@ -11,7 +11,7 @@ import { settlePendingLines, oldestPendingDate } from '../../../../lib/pending-s
 import { runRulesAndRecord } from '../../../../lib/expense-rules-server'; // v55.83-UG — category rules run right after every sync
 import { dedupeImportedRows } from '../../../../lib/bank-import-dedupe';
 import { guardRowsBeforeWrite } from '../../../../lib/bank-sync-write-guard'; // GM 4 Dec — no write onto a removed link, no pulling a moved line back
-import { settlementWarning, bankFreshness } from '../../../../lib/bank-sync-health';
+import { settlementWarning, bankFreshness, explainQuiet } from '../../../../lib/bank-sync-health';
 import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, payrollLinesNote } from '../../../../lib/payroll-bills'; // v55.83-ZD rev3 — payroll bank lines
 
 // v55.83-X — Phase 1 bank ingestion. var + string-concat only (SWC constraint).
@@ -25,7 +25,7 @@ var PLAID_BASE = {
 // v55.83-SF (Max Nov 12 09:57: "i synced new transactions ... not getting new transactions") — this route had NO time limit set,
 // and since RZ it also runs the wire matcher after saving the bank lines. Give it a full minute, and keep the matcher short.
 export var maxDuration = 60;
-var ONE_BY_ONE_MAX = 600; // v55.83-ABL — a refused batch is retried line by line only up to this size (a bigger one fails as before)
+var ONE_BY_ONE_MAX = 600; // v55.83-ABL — (ACT: no longer a limit) a refused pull is saved in blocks of a sixth of this; only a refused block goes line by line
 
 export async function POST(req) {
   try {
@@ -154,6 +154,15 @@ export async function POST(req) {
         bankFresh = bankFreshness({ last_update: igT.last_successful_update || null, last_failed: igT.last_failed_update || null, item_error: igE ? (igE.error_code || 'ERROR') : null, item_error_message: igE ? (igE.error_message || null) : null, consent_expires: (ig.item && ig.item.consent_expiration_time) || null }, new Date());
       }
     } catch (eIG) { bankFresh = null; }
+    // v55.83-ACT — a quiet link: was another link to the same bank made since it last got anything? (that is why it went quiet)
+    if (bankFresh && bankFresh.quiet && !bankFresh.item_error) {
+      try {
+        var nq = supabase.from('bank_connections').select('id, created_at, status').neq('id', conn.id).neq('status', 'archived').neq('status', 'manual');
+        nq = conn.institution_id ? nq.eq('institution_id', conn.institution_id) : nq.eq('institution_name', conn.institution_name || '');
+        var nr = await nq;
+        if (!nr.error) { bankFresh = explainQuiet(bankFresh, nr.data || []); }
+      } catch (eNQ) { /* the plain quiet note stays */ }
+    }
     var rawTxns = allTxns; // v55.83-JR — ALL pages, not just the first 500
     // Index Plaid accounts so each transaction knows its account type/subtype
     // (depository vs credit). Credit/loan accounts get flagged unsupported.
@@ -270,12 +279,20 @@ export async function POST(req) {
         // Now the lines are saved one by one: the good ones go in, the refused ones are counted and named, and the link's
         // continue-date is NOT moved forward (below), so the refused lines are asked for again on every later sync.
         console.error('[plaid] upsert error:', up.error.message);
-        if (rows.length > ONE_BY_ONE_MAX) { return plaidJson({ error: up.error.message }, { status: 500 }); }
+        // v55.83-ACT (review 4 Dec) — a refused line holds the continue-date back, so each later pull is bigger; past 600 lines the
+        // sync used to fail outright and the link froze again. Now the pull is saved in blocks of 100 lines: a block that goes in is
+        // done in one step, and only a refused block is tried line by line (fast enough for any size).
         var savedOne = 0;
-        for (var ri = 0; ri < rows.length; ri++) {
-          var one = await supabase.from('bank_transactions').upsert([rows[ri]], { onConflict: 'plaid_transaction_id' });
-          if (one.error) { refused.push({ date: rows[ri].posted_date || rows[ri].date || null, amount: rows[ri].amount_abs, reason: String(one.error.message || 'refused').substring(0, 200) }); }
-          else { savedOne = savedOne + 1; }
+        var blockN = Math.max(1, Math.round(ONE_BY_ONE_MAX / 6));
+        for (var bi = 0; bi < rows.length; bi += blockN) {
+          var block = rows.slice(bi, bi + blockN);
+          var bk = block.length < rows.length ? await supabase.from('bank_transactions').upsert(block, { onConflict: 'plaid_transaction_id' }) : up;
+          if (!bk.error) { savedOne = savedOne + block.length; continue; }
+          for (var ri = 0; ri < block.length; ri++) {
+            var one = await supabase.from('bank_transactions').upsert([block[ri]], { onConflict: 'plaid_transaction_id' });
+            if (one.error) { refused.push({ date: block[ri].posted_date || block[ri].date || null, amount: block[ri].amount_abs, reason: String(one.error.message || 'refused').substring(0, 200) }); }
+            else { savedOne = savedOne + 1; }
+          }
         }
         if (savedOne === 0) { return plaidJson({ error: up.error.message, refused: refused.length }, { status: 500 }); }
         synced = savedOne;
@@ -328,7 +345,7 @@ export async function POST(req) {
     // v55.83-ABL — what the link shows afterwards: refused lines, a bank that needs a new login, or a bank that has gone quiet
     var refusedNote = refused.length ? (refused.length + ' bank line(s) were refused by the database and are asked for again on the next sync: ' + refused[0].reason) : null;
     var freshNote = bankFresh && bankFresh.note ? bankFresh.note : null;
-    var linkNote = settlementIssue || refusedNote || freshNote || null;
+    var linkNote = [settlementIssue, refusedNote, freshNote].filter(function (x) { return !!x; }).join(' · ') || null; // ACT — every note shows (the first used to hide the others)
     var connPatch = { last_synced: new Date().toISOString(), last_sync_status: settlementIssue ? 'partial' : 'ok', last_sync_error: linkNote, last_successful_plaid_sync_at: new Date().toISOString() };
     if (newestOverall && !refused.length) { connPatch.last_successful_posted_date = newestOverall; }
     // schema-safe: if the JR columns aren't present yet, retry with the base fields only — but DO NOT

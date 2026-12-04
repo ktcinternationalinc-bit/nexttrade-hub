@@ -377,6 +377,7 @@ export default function WirePackagesPanel(props) {
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
   }
   function load() { api({ action: 'list' }).then(function (j) { if (j && j.ok) { setList(j.packages || []); (j.auto_matched || []).forEach(function (m) { toast.success('🔗 ' + m.label + ' found in the bank — ' + m.bills_paid + ' bill(s) now PAID' + (m.bank_fee ? ' (extra charge $' + fmt(m.bank_fee) + ')' : '') + '.'); });
+    if (j.auto_close_skipped) { toast.error('The Hub could not finish looking for approved wires in the bank this time — nothing was closed by itself. It tries again on the next bank sync.'); } // ACT
     (j.auto_closed || []).forEach(function (m) { toast.success('✅ ' + m.label + ' found in the bank — marked sent (' + m.sent_date + '), ' + m.bills_paid + ' bill(s) now PAID' + (m.bank_fee ? ' (extra charge $' + fmt(m.bank_fee) + ')' : '') + '. Nothing to enter.'); }); } else { setList([]); if (j && j.error) { toast.error(j.error); } } }).catch(function () { setList([]); }); }
   function open(id) {
     setBusy(true); setNote(''); setCands(null); setOvr(''); setRelDraft({}); setDelAsk(null); setDateAsk(null); setFeeAsk(null); setVCopy(null);
@@ -671,7 +672,7 @@ export default function WirePackagesPanel(props) {
   function matchNow() {
     return act({ action: 'match_now', id: det.package.id }, function (j) {
       var r = j.result || {};
-      if (j.from_bank) { return j.matched ? '✅ Found in the bank — marked sent (' + j.sent_date + ') and ' + j.bills_paid + ' bill(s) recorded PAID. Nothing to enter.' : (j.why ? 'Not closed by itself: ' + j.why + '. If a line below is this wire, press “This is it”.' : 'Not in the bank feed yet. It is checked again on every bank sync (every 2 hours).'); }
+      if (j.from_bank) { return j.matched ? '✅ Found in the bank — marked sent (' + j.sent_date + ') and ' + j.bills_paid + ' bill(s) recorded PAID. Nothing to enter.' : (j.why ? 'Not closed by itself: ' + j.why + '. If a line below is this wire, press “This is it”.' : j.skipped ? 'The Hub could not finish looking through every approved wire this time, so it closed nothing (that keeps two wires from taking one bank line). Press “Look in the bank now” again in a minute.' : 'Not in the bank feed yet. It is checked again on every bank sync (every 2 hours).'); }
       if (j.matched) { return '🔗 Found it in the bank — the bills are now PAID.'; }
       return (r.ambiguous || []).length ? 'Not matched by itself: ' + (r.ambiguous[0].why || 'more than one bank line fits') + '. Pick the right line below.' : 'Not in the bank feed yet. It is checked again on every bank sync (every 2 hours).';
     }, function () { open(det.package.id); });
@@ -1043,15 +1044,22 @@ export default function WirePackagesPanel(props) {
       // the Hub cannot be sure (one click on the right line) or the bank feed never shows it (the proof entered by hand, as before).
       var listW = (cands && cands.candidates) || [];
       var feeMaxW = (cands && cands.auto_fee_max) || 100;
+      // v55.83-ACT (review, 4 Dec) — say which lines the Hub will still take by itself and which wait for a person (and why), and warn
+      // when KTC's own bank feed has gone quiet: a wire sent after that day cannot show up until the feed works again.
+      var autoW = listW.filter(function (c) { return c.names_vendor && !c.why_not_auto; });
+      var quietW = (cands && cands.bank_feed_quiet) || [];
       nextBox = <div>
         <div className="mb-1 text-[15px] font-extrabold" style={{ color: '#065f46' }}>{'✅ Approved — waiting for the bank · $' + fmt(P.total) + ' to ' + P.payee_name}</div>
         <div className="mb-2" style={{ color: INK }}>{'Approved by ' + A.signoff1.name + ' and ' + A.signoff2.name + '. Send exactly $' + fmt(P.total) + ' to ' + P.payee_name + ' at the bank. '}<b>There is nothing to fill in here.</b>{' The Hub checks KTC’s bank feed on every bank sync. When it sees this amount going out to ' + P.payee_name + ', it marks the wire sent, records the bills PAID and closes it.'}</div>
+        {quietW.length > 0 && <div className="rounded-lg px-3 py-2 mb-2 text-[12px]" style={{ background: '#fffbeb', border: '1px solid #f59e0b', color: '#78350f' }}>
+          <b>{'⚠ KTC’s bank feed is not up to date. '}</b>{quietW.map(function (q) { return q.bank + ': ' + q.note; }).join(' ')}
+          {' A wire sent after that day will not show here until the bank feed works again — if it is urgent, use “Enter the proof by hand”.'}</div>}
         <div className="rounded-lg px-3 py-2 mb-2" style={{ background: listW.length ? '#fff7ed' : '#f1f5f9', border: '1px solid ' + (listW.length ? '#fdba74' : '#cbd5e1'), color: INK }}>
           {!cands ? <div style={{ color: MUTED }}>Looking in the bank feed…</div>
             : cands.error ? <div className="font-bold" style={{ color: '#b91c1c' }}>{'⛔ ' + cands.error}</div>
-            : listW.length === 0 ? <div><b>🕓 Not seen in the bank yet.</b>{' The Hub has looked at every bank line from four months before ' + (cands.has_wire_date ? 'the wire date (' + cands.wire_day + ')' : 'the second signature') + ' until today. No unused money-out of this amount is there. Nothing to do — it looks again on every bank sync.'}</div>
+            : listW.length === 0 ? <div><b>🕓 Not seen in the bank yet.</b>{' The Hub has looked at every bank line from four months before ' + (cands.has_wire_date ? 'the wire date (' + cands.wire_day + ')' : 'the second signature') + ' until today. No unused money-out of this amount is there. ' + (quietW.length ? 'It looks again on every bank sync.' : 'Nothing to do — it looks again on every bank sync.')}</div>
             : <div>
-              <div className="font-extrabold mb-1" style={{ color: '#9a3412' }}>{(listW.length === 1 ? 'One bank line of this amount was found.' : listW.length + ' bank lines of this amount were found — nearest the wire’s date first.') + ' The Hub takes the nearest one that names the vendor by itself: press “Look in the bank now”.' + (canSend ? ' Or pick the line yourself with “This is it”:' : '')}</div>
+              <div className="font-extrabold mb-1" style={{ color: '#9a3412' }}>{(listW.length === 1 ? 'One bank line of this amount was found.' : listW.length + ' bank lines of this amount were found — nearest the wire’s date first.') + (autoW.length ? ' The Hub takes the nearest line that names the vendor by itself — press “Look in the bank now” to do it now. If another approved wire of the same amount is nearer to that line, the line goes to that wire instead.' : ' The Hub did not take ' + (listW.length === 1 ? 'it' : 'them') + ' by itself — the reason is on each line.') + (canSend ? ' If a line is this wire, press “This is it”.' : '')}</div>
               {listW.map(function (c) {
                 var over = c.amount - P.total; var okOver = over > 0.005 && over <= feeMaxW + 0.005; var bad = !c.exact && !okOver;
                 return <div key={c.id} className="flex gap-2 items-center flex-wrap rounded-lg px-3 py-2 mb-1" style={{ background: '#ffffff', border: '1px solid ' + (c.names_vendor ? '#a7f3d0' : '#fed7aa') }}>
@@ -1059,7 +1067,7 @@ export default function WirePackagesPanel(props) {
                   <span className="text-[11px] font-bold" style={{ color: c.exact ? '#065f46' : okOver ? '#0e7490' : '#9a3412' }}>{c.exact ? 'exact amount' : okOver ? '+$' + fmt(over) + ' extra charge (accepted)' : (over > 0 ? '+' : '') + fmt(over) + ' different — super admin only'}</span>
                   <span className="text-[11px] font-bold" style={{ color: c.names_vendor ? '#065f46' : '#9a3412' }}>{c.names_vendor ? '✓ names the vendor' : '⚠ vendor name not shown'}</span>
                   {typeof c.days_off === 'number' ? <span className="text-[11px]" style={{ color: SUB }}>{c.days_off === 0 ? 'on the wire’s date' : c.days_off + (c.days_off === 1 ? ' day' : ' days') + ' from the wire’s date'}</span> : null}
-                  {c.why_not_auto && c.names_vendor ? <span className="text-[11px]" style={{ color: SUB }}>{c.why_not_auto}</span> : null}
+                  {c.why_not_auto && c.names_vendor ? <span className="text-[11px] font-bold" style={{ color: '#9a3412' }}>{'Not taken by itself: ' + c.why_not_auto}</span> : null}
                   {canSend && <Btn color="#1d4ed8" onClick={function () { act({ action: 'attach', id: P.id, bank_transaction_id: c.id, names_vendor: c.names_vendor === true, override_note: bad ? ovr : '' }, function (j) { return '✅ Marked sent (' + j.sent_date + ') and ' + j.bills_paid + ' bill(s) recorded PAID — the bank line is the proof.'; }); }} disabled={busy}>🔗 This is it</Btn>}
                 </div>;
               })}

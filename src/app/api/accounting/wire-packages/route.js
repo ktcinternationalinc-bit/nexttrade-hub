@@ -27,7 +27,7 @@ import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { auditPackage, packageFingerprint, packageStatus, packageTotals, packageLabel, normRef, samePayee, applyOverrides, checkKey, OVERRIDABLE, NOT_OVERRIDABLE_WHY, WIRE_FINGERPRINT_BILL_FIELDS, wireReady } from '../../../../lib/wire-audit';
 import { packageContext, inChunks, loadPayParties, aiReviewPackage, checkWireBillValidation } from '../../../../lib/wire-package-server';
 import { loadPackage } from '../../../../lib/wire-package-load'; // v55.83-ABK — moved to a lib, unchanged (the bank sync uses it too)
-import { autoCloseVendorWires, vendorWireCandidates, sendVendorWireFromBank, isVendorBankWire, sentFromBankFeed, whyNotAuto } from '../../../../lib/wire-vendor-auto-close'; // v55.83-ABK — a vendor wire is closed from the bank feed
+import { autoCloseVendorWires, vendorWireCandidates, sendVendorWireFromBank, isVendorBankWire, sentFromBankFeed, whyNotAuto, sentWireCouldClaim } from '../../../../lib/wire-vendor-auto-close'; // v55.83-ABK — a vendor wire is closed from the bank feed
 import { attachWire, autoMatchSentWires, wireCandidates, AUTO_FEE_MAX, fileAsProfessionalFees } from '../../../../lib/wire-auto-match'; // v55.83-RZ
 import { fundingLines, currencyMismatch } from '../../../../lib/wire-funding-server'; // v55.83-SP — requests drawn from a transfer
 import { requestFit, requestByVendor, payeeKey } from '../../../../lib/wire-funding';
@@ -130,6 +130,9 @@ export async function POST(req) {
     // naming a payroll bill / wire package is "not found", and every read below leaves payroll out (so every total excludes it).
     var payZD = await payrollBillScope(db, team?.scopeId || userId); if (payZD.error) { return Response.json({ ok: false, error: payZD.error }, { status: payZD.status }); }
     if (requestNamesPayroll(payZD, body)) { return Response.json({ ok: false, error: 'Not found.' }, { status: 404 }); }
+    // v55.83-ACT (review 4 Dec) — the Hub's own matching runs on the FULL books: on the payroll-filtered view a bank line that already
+    // pays a payroll bill looked free and could be given to a vendor wire. What it returns is cut back to what this person may see.
+    var fullDbW = db;
     db = payrollFilteredDb(db, payZD);
     var g1 = await assertPermission(db, userId, 'accounting.clickbooks.access', req);
     if (!g1.ok) { return fail('This needs "P1a · ClickBooks (KTC Hub) Access" — Settings → 🏦 Banking & Accounting Access.', g1.status || 403); }
@@ -207,7 +210,7 @@ export async function POST(req) {
     // ── list every package
     if (action === 'list') {
       var autoL = team ? { matched: 0, ambiguous: 0 } : await autoMatchSentWires(db, { actorId: null, budgetMs: 8000 }); // RZ — sent wires whose bank line has arrived are matched first
-      var autoV = team ? { closed: [], needs_person: [] } : await autoCloseVendorWires(db, { actorId: null, budgetMs: 8000 }); // ABK — approved vendor wires the bank now shows: marked sent + paid
+      var autoV = team ? { closed: [], needs_person: [] } : await autoCloseVendorWires(fullDbW, { actorId: null, budgetMs: 8000 }); // ABK — approved vendor wires the bank now shows: marked sent + paid
       var pl = await db.from('wire_packages').select('*').order('created_at', { ascending: false }).limit(300);
       if (pl.error) { return dbErr(pl.error); }
       var pkgs = pl.data || [];
@@ -248,7 +251,9 @@ export async function POST(req) {
       // v55.83-SP — money already sent to RTM / NextTrade that nothing has used yet (for “Waiting for me”); never breaks the list
       var fundOpen = [];
       try { var flL = await fundingLines(db, { limit: 300 }); if (!flL.error) { fundOpen = flL.lines.filter(function (x) { return x.remaining > 0.005; }).map(function (x) { return { id: x.id, date: x.date, payee: x.payee, amount: x.amount, used: x.used, remaining: x.remaining, planned: x.planned }; }); } } catch (eFo) { fundOpen = []; }
-      return NextResponse.json({ ok: true, packages: out, auto_matched: autoL.matched, auto_ambiguous: autoL.ambiguous, auto_closed: autoV.closed || [], auto_needs_person: autoV.needs_person || [], funding_open: fundOpen });
+      var seenV = {}; pkgs.forEach(function (p) { seenV[p.id] = true; });
+      var mineV = function (x) { return !!x && seenV[x.id] === true; };
+      return NextResponse.json({ ok: true, packages: out, auto_matched: autoL.matched, auto_ambiguous: autoL.ambiguous, auto_closed: (autoV.closed || []).filter(mineV), auto_needs_person: (autoV.needs_person || []).filter(mineV), auto_close_skipped: autoV.partial === true || !!autoV.error, funding_open: fundOpen });
     }
 
     // ── save a DRAFT (create or replace its bills) — Wires: Prepare
@@ -997,10 +1002,20 @@ export async function POST(req) {
       // v55.83-ABK — an approved wire straight to a vendor: the lines of its amount, and whether each names the vendor.
       // v55.83-ABL — from four months before the wire's date, nearest that date first (days_off = days between line and wire date)
       if (pkg.status === 'draft' && P.status === 'ready_to_send' && isVendorBankWire(pkg)) {
-        var cv = await vendorWireCandidates(db, P, { wide: true });
+        var cv = await vendorWireCandidates(fullDbW, P, { wide: true }); // ACT — full books: a line paying a payroll bill is never offered
         if (cv.error) { return fail(cv.error, 500); }
-        var outV = cv.list.map(function (c) { return { id: c.id, date: c.date, amount: c.amount, fee: c.fee, name: c.name, exact: c.exact, looks_like_wire: c.looks_like_wire, names_vendor: c.names_vendor, verified: c.verified, before_approval: c.before_approval, days_off: c.days_off, why_not_auto: whyNotAuto(c, {}) }; });
-        return NextResponse.json({ ok: true, waiting_for_bank: true, approved_total: cv.want, searched_from: cv.from, approved_on: cv.approved_on, wire_day: cv.wire_day, has_wire_date: cv.has_wire_date === true, candidates: outV.slice(0, 30), auto_fee_max: AUTO_FEE_MAX });
+        // v55.83-ACT (review, 4 Dec) — the screen says WHY each line was not taken: the same reasons the automatic pass uses
+        // (a wire already marked sent could be that line), and whether KTC's bank feed itself has gone quiet (then a wire sent
+        // after that day cannot show up yet). Both reads are fail-soft: a failed read only leaves the extra words out.
+        var sentV = [];
+        try { var srV = await db.from('wire_packages').select('id, approved_total, sent_date').eq('status', 'sent'); sentV = (srV && !srV.error && srV.data) || []; } catch (eSV) { sentV = []; }
+        var outV = cv.list.map(function (c) { return { id: c.id, date: c.date, amount: c.amount, fee: c.fee, name: c.name, exact: c.exact, looks_like_wire: c.looks_like_wire, names_vendor: c.names_vendor, verified: c.verified, before_approval: c.before_approval, days_off: c.days_off, why_not_auto: whyNotAuto(c, { sentClaim: sentWireCouldClaim(sentV, c) }) }; });
+        var feedV = [];
+        try {
+          var fqV = await db.from('bank_connections').select('institution_name, status, last_sync_status, last_sync_error, wave_business_id').eq('wave_business_id', US_WAVE_BUSINESS_ID).neq('status', 'archived').neq('status', 'manual');
+          ((fqV && !fqV.error && fqV.data) || []).forEach(function (k) { var e = String(k.last_sync_error || ''); if (/has not sent anything new/.test(e) || k.last_sync_status === 'error') { feedV.push({ bank: k.institution_name || 'Bank', note: e.substring(0, 400) }); } });
+        } catch (eFV) { feedV = []; }
+        return NextResponse.json({ ok: true, waiting_for_bank: true, approved_total: cv.want, searched_from: cv.from, approved_on: cv.approved_on, wire_day: cv.wire_day, has_wire_date: cv.has_wire_date === true, candidates: outV.slice(0, 30), auto_fee_max: AUTO_FEE_MAX, bank_feed_quiet: feedV });
       }
       if (pkg.status !== 'sent') { return fail('Only a sent wire waits for its bank line.', 409); }
       var cw = await wireCandidates(db, pkg, { before: 3, after: 14, wide: true });
@@ -1028,7 +1043,7 @@ export async function POST(req) {
       var bigDiff = Math.abs(diffA) > 0.005 && !(diffA > 0 && diffA <= AUTO_FEE_MAX + 0.005);
       if (bigDiff && isSupA && noteA.length < 10) { return fail('Write why the amount differs (intermediary bank charge, FX…) — at least 10 characters.'); }
       if (waitsV) {
-        var sv = await sendVendorWireFromBank(db, P, tA.data, userId, { auto: false, allowDifferent: bigDiff && isSupA, note: noteA || null, vendorNamed: body.names_vendor === true, work: wireWork('wire_bank', 'Confirmed wire in the bank feed', true) });
+        var sv = await sendVendorWireFromBank(fullDbW, P, tA.data, userId, { auto: false, allowDifferent: bigDiff && isSupA, note: noteA || null, vendorNamed: body.names_vendor === true, work: wireWork('wire_bank', 'Confirmed wire in the bank feed', true) });
         if (!sv.ok) { return fail(sv.error, sv.status || 409); }
         return NextResponse.json({ ok: true, from_bank: true, sent_date: sv.sent_date, bills_paid: sv.bills_paid, bank_fee: sv.bank_fee });
       }
@@ -1041,10 +1056,11 @@ export async function POST(req) {
     if (action === 'match_now') {
       // v55.83-ABK — an approved vendor wire: look in the bank now; found (amount + vendor) = sent, paid and closed
       if (pkg.status === 'draft' && P.status === 'ready_to_send' && isVendorBankWire(pkg)) {
-        var mv = await autoCloseVendorWires(db, { packageId: pkg.id, actorId: null, work: wireWork('wire_bank', 'Found wire in the bank feed', true) });
+        var mv = await autoCloseVendorWires(fullDbW, { packageId: pkg.id, actorId: null, work: wireWork('wire_bank', 'Found wire in the bank feed', true) });
         var hitV = (mv.closed || []).filter(function (x) { return x.id === pkg.id; })[0];
         var askV = (mv.needs_person || []).filter(function (x) { return x.id === pkg.id; })[0];
-        return NextResponse.json({ ok: true, matched: !!hitV, from_bank: true, bills_paid: hitV ? hitV.bills_paid : 0, sent_date: hitV ? hitV.sent_date : null, why: askV ? askV.why : null, result: mv });
+        // ACT — only this wire's own result goes back (the full run may name wires this person cannot see); a round the Hub could not finish is said
+        return NextResponse.json({ ok: true, matched: !!hitV, from_bank: true, bills_paid: hitV ? hitV.bills_paid : 0, sent_date: hitV ? hitV.sent_date : null, why: askV ? askV.why : null, skipped: !hitV && !askV && (mv.partial === true || !!mv.error) });
       }
       if (pkg.status !== 'sent') { return fail('Only a sent wire waits for its bank line.', 409); }
       var mn = await autoMatchSentWires(db, { packageId: pkg.id, actorId: userId, work: wireWork('wire_bank', 'Matched wire to bank line', true) });
