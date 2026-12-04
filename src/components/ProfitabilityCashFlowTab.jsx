@@ -60,6 +60,29 @@ export function formatCents(value, currency = 'USD') {
 
 function words(value) { return String(value ?? '').replace(/[_-]/g, ' '); }
 function list(value) { return Array.isArray(value) ? value : []; }
+// NT cost reminders (Max 4 Dec): every release in a list also names its customer. Sale rows carry the customer
+// themselves; bill rows carry the vendor, so their customer comes from the sale rows of the same release (display only).
+const SALE_ROW_TYPES = ['invoice_line', 'nexttrade_invoice_line', 'nexttrade_product_cost'];
+const releaseParts = value => String(value || '').split(/[,;]+/).map(part => part.trim()).filter(Boolean);
+export function releaseCustomerMap(rows) {
+  const map = new Map();
+  list(rows).forEach(row => {
+    if (!SALE_ROW_TYPES.includes(row?.sourceType) || !row.who) return;
+    releaseParts(row.release || (row.sourceType === 'invoice_line' ? '' : row.ref)).forEach(release => {
+      if (!map.has(release)) map.set(release, new Set());
+      map.get(release).add(String(row.who).trim());
+    });
+  });
+  return map;
+}
+export function releaseCustomerWords(row, releaseCustomers) {
+  if (!row?.release) return '';
+  if (SALE_ROW_TYPES.includes(row.sourceType)) return row.who ? ' / Customer: ' + row.who : '';
+  const names = new Set();
+  releaseParts(row.release).forEach(release => (releaseCustomers?.get(release) || []).forEach(name => names.add(name)));
+  return names.size ? ' / Customer: ' + [...names].sort().join(', ') : ' / Customer not found for this release';
+}
+// end release customers
 
 export function coverageEntries(value, prefix = '') {
   if (value === null || typeof value !== 'object') return [[prefix, value === null ? 'Not available' : String(value ?? 'Not supplied')]];
@@ -116,7 +139,7 @@ function Disclosure({ title, children }) {
   return <details className={styles.details} onToggle={event => setOpen(event.currentTarget.open)}><summary>{title}</summary>{open && children}</details>;
 }
 
-function SourceRows({ rows, onOpen, onOpenWire, canInvoice, canBill, context, includeKtc, onEditCategory, getCategoryTarget, getMappingNotice, categoryNeedsRefresh, disabled, selectionControl, reviewKind = 'expense', expenseEvidence }) {
+function SourceRows({ rows, onOpen, onOpenWire, canInvoice, canBill, context, includeKtc, onEditCategory, getCategoryTarget, getMappingNotice, categoryNeedsRefresh, disabled, selectionControl, reviewKind = 'expense', expenseEvidence, releaseCustomers }) {
   if (!rows.length) return <p className={styles.empty}>No source rows returned for this scope.</p>;
   const reviewing = !!selectionControl || !!expenseEvidence || context === 'profitability' && rows.every(row => ['vendor_bill', 'bank_expense', 'nexttrade_expense', 'rtm_fee_expense'].includes(row.sourceType));
   return <div className={styles.scroll} tabIndex={0} role="region" aria-label="Source records"><table className={styles.table}>
@@ -134,7 +157,7 @@ function SourceRows({ rows, onOpen, onOpenWire, canInvoice, canBill, context, in
           {Number.isSafeInteger(row.bill_remainder_cents) && <> · Other bill costs {formatCents(row.bill_remainder_cents, row.currency)}</>}
           {Number.isSafeInteger(row.itemized_professional_fee_cents) && <> · Itemized inspection fee {formatCents(row.itemized_professional_fee_cents, row.currency)}</>}
         </small>}
-        {row.release && <small>Release / order: {row.release}</small>}
+        {row.release && <small>Release / order: {row.release}{releaseCustomerWords(row, releaseCustomers)}</small>}
         {row.request_label && <small>{row.request_label}{row.approved_at ? ' · second signature ' + row.approved_at.slice(0, 10) : ''}</small>}
         {(row.bill_date || row.date_basis === 'service_date' && row.source_date && row.source_date !== row.date) && <small>Bill dated {row.bill_date || row.source_date}</small>}
         {row.paid_date && <small>Recorded payment date {row.paid_date}</small>}
@@ -492,7 +515,16 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     if (!response.ok || !body?.ok) throw new Error(body?.error || 'Unable to save the product correction.');
     notifyKtcExpensesChanged(row.date);
   }
-  const sourceProps = { onOpen: openSource, onOpenWire: openWire, canInvoice, canBill, context: view, includeKtc: options.include_ktc,
+  const missingNextradeCostOrders = useMemo(() => [...new Map(list(report?.profitability?.rows)
+    .filter(row => row.included && row.sourceType === 'nexttrade_product_cost' && row.cents == null)
+    .map(row => [row.nextrade_invoice_id || row.ref, (row.ref || 'Invoice') + ' / ' + (row.who || 'Customer unavailable')])).values()], [report]);
+  function openNextradeCosts() {
+    setNextradeCostsOpen(true);
+    // The panel opens at the top of the page; bring it into view so the click visibly lands somewhere.
+    setTimeout(() => document.querySelector('section[aria-label="Nextrade product costs"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+  }
+  const releaseCustomers = useMemo(() => releaseCustomerMap([...list(report?.profitability?.rows), ...list(report?.cash?.rows)]), [report]);
+  const sourceProps = { onOpen: openSource, onOpenWire: openWire, canInvoice, canBill, context: view, includeKtc: options.include_ktc, releaseCustomers,
     onSaveCost: superUser || modulePerms['pnl.edit_costs'] === true ? saveLineCost : undefined,
     getCategoryTarget, getMappingNotice, onEditCategory: openCategory, categoryNeedsRefresh,
     disabled: result?.busy || selectionBusy };
@@ -692,7 +724,11 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         {report.inbound_history?.limited === true && <p className={styles.notice} role="note" aria-label="Limited-history receipt costing"><strong>Limited-history receipt costing. </strong>Receipt costs use only bill evidence within your authorized history window{report.inbound_history.floor ? ` (from ${report.inbound_history.floor})` : ''}. Estimates remain where eligible in-window evidence is unavailable. Figures may differ from a full-history report.</p>}
         {view === 'cash' && <p className={styles.notice}>Bank movement is separate from filtered management movement. Opening and closing cash are not reconciled unless supported by the source coverage.</p>}
         {view === 'profitability' && section?.totals?.unvalidated_expense_count > 0 && <p className={styles.notice}>Includes unvalidated bills: {formatCents(section.totals.unvalidated_expense_cents, currency)} across {section.totals.unvalidated_expense_count} bills. These expenses are included provisionally, not confirmed. <button type="button" className={styles.sourceButton} onClick={() => openMetric('operating_expenses_cents')}>Review included expenses</button></p>}
-        {view === 'profitability' && list(section.rows).some(row => row.included && row.sourceType === 'nexttrade_product_cost' && row.cents == null) && <p className={styles.notice}>Nextrade sales are included, but product-cost evidence is incomplete. Combined order profit is not yet available. <button type="button" className={styles.sourceButton} onClick={() => openMetric('nexttrade_product_cost_cents')}>Review missing Nextrade costs</button>{canReviewNextradeCosts && <button type="button" className={styles.sourceButton} onClick={() => setNextradeCostsOpen(true)}>Set Nextrade product costs</button>}</p>}
+        {view === 'profitability' && list(section.rows).some(row => row.included && row.sourceType === 'nexttrade_product_cost' && row.cents == null) && <p className={styles.notice} data-testid="nt-cost-reminder">Nextrade sales are included, but product-cost evidence is incomplete. Combined order profit is not yet available.{' '}
+          {/* NT cost reminders (Max 4 Dec): name the orders still without a cost, so the reminder says which ones to fix. */}
+          <strong>{missingNextradeCostOrders.length} Nextrade order{missingNextradeCostOrders.length === 1 ? '' : 's'} without a product cost: {missingNextradeCostOrders.slice(0, 12).join(' · ')}{missingNextradeCostOrders.length > 12 ? ' and ' + (missingNextradeCostOrders.length - 12) + ' more' : ''}.</strong>{' '}
+          Click "Review missing Nextrade costs": each order there says what is missing and has a button to the place to fix it.{' '}
+          <button type="button" className={styles.sourceButton} onClick={() => openMetric('nexttrade_product_cost_cents')}>Review missing Nextrade costs</button>{canReviewNextradeCosts && <button type="button" className={styles.sourceButton} onClick={openNextradeCosts}>Set Nextrade product costs</button>}</p>}
         {metricSections.map(([title, keys]) => <section className={styles.metricSection} aria-label={title} key={title}><h3>{title}</h3><div className={styles.metrics}>{keys.map(metric => <div key={metric}><button type="button" className={styles.metricButton} aria-label={`${metricLabel(metric)} breakdown`} onClick={() => openMetric(metric)}><span className={styles.metricLabel}>{metricLabel(metric)}</span><strong><MetricValue totals={section?.totals} metric={metric} currency={currency} /></strong></button></div>)}</div>
           {keys.includes('operating_expenses_cents') && <p className={styles.meta}>Click either expense total to review and select the expenses behind it.</p>}
         </section>)}
@@ -725,7 +761,8 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           {['operating_expenses_cents', 'nexttrade_expenses_cents', 'ktc_management_expenses_cents', 'ktc_expense_excluded_cents', 'nexttrade_payments_cents'].includes(selection.metric) && <button type="button" className={styles.refreshButton} onClick={() => setExpenseFocus({ company: selection.metric.startsWith('nexttrade') ? 'NextTrade' : 'KTC', month: selection.month, token: Date.now() })}><Pencil size={16} />Include / exclude these expenses</button>}
           {detail.components.map(component => <div className={styles.componentRow} key={component.key}><button type="button" className={styles.sourceButton} onClick={() => openMetric(component.key, selection.month)}>{component.sign === 1 ? '+' : '-'} {metricLabel(component.key)}</button><span>{formatCents(component.value, currency)}{component.excluded && ' (KTC excluded)'}</span></div>)}
           {view === 'profitability' && selection.metric === 'unreviewed_bill_cost_cents' ? <UnreviewedBillCosts rows={detail.rows} format={formatCents} {...sourceProps} /> : view === 'profitability' && ORDER_METRICS.includes(selection.metric) ? <ProfitabilityOrderCosts rows={list(section.rows).filter(row => !selection.month || row.month === selection.month)} format={formatCents} {...sourceProps} /> : detailGroups.map(renderDetailGroup)}
-          {view === 'profitability' && ['shipment_cost_cents', 'shipment_profit_cents', 'nexttrade_product_cost_cents', 'nexttrade_order_profit_cents'].includes(selection.metric) && <ProfitabilityNexttradeCosts rows={list(section.rows).filter(row => !selection.month || row.month === selection.month)} format={formatCents} {...sourceProps} />}
+          {view === 'profitability' && ['shipment_cost_cents', 'shipment_profit_cents', 'nexttrade_product_cost_cents', 'nexttrade_order_profit_cents'].includes(selection.metric) && <ProfitabilityNexttradeCosts rows={list(section.rows).filter(row => !selection.month || row.month === selection.month)} format={formatCents} {...sourceProps}
+            onOpenCosts={canReviewNextradeCosts ? openNextradeCosts : undefined} onOpenCostGroup={onOpenCostGroup} costRange={{ from: dates.date_from, to: dates.date_to }} />}
           {detail.subtotal !== null && <p className={styles.meta}>Source subtotal: {formatCents(detail.subtotal, currency)} / {detail.matches ? 'Reconciles to the supplied total or known subtotal' : 'Reconciliation incomplete'}</p>}
           {!!detail.unknown.length && <Disclosure title={<>Unknown amounts / incomplete profit lines<span>{detail.unknown.length} records outside the known subtotal</span></>}><SourceRows rows={detail.unknown} {...sourceProps} context="unknown" /></Disclosure>}
           {!!detail.excluded.length && <Disclosure title={<>Not counted<span>{detail.excluded.length} records</span></>}><SourceRows rows={detail.excluded} {...sourceProps} /></Disclosure>}

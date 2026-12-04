@@ -1,13 +1,64 @@
 'use client';
 
 import React from 'react';
-import { FileText } from 'lucide-react';
+import { FileText, Link2, Pencil } from 'lucide-react';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const complete = rows => rows.length && rows.every(row => finite(row.cents)) ? rows.reduce((sum, row) => sum + row.cents, 0) : null;
+const firstLine = text => String(text || '').split(/\r?\n/)[0].trim();
+const restLines = text => String(text || '').split(/\r?\n/).slice(1).join(' ').trim();
+const UNIT_WORDS = { yd: 'yard', lb: 'pound', kg: 'kilogram', t: 'ton', lm: 'linear metre' };
+const unitWord = unit => UNIT_WORDS[unit] || unit || 'unit';
+const isService = cost => cost?.line_kind === 'service' || cost?.cost_evidence?.method === 'not_applicable';
 
-export default function ProfitabilityNexttradeCosts({ rows = [], format, onOpen, canBill }) {
+// NT cost reminders (Max 4 Dec): every order without a product cost says, in plain words, what is missing on
+// each line, where to fix it and which button takes you there. Display only: nothing here changes a figure.
+export function nexttradeCostFix(cost) {
+  if (!cost || isService(cost) || finite(cost.cents)) return null;
+  const code = cost.product_code || firstLine(cost.description) || 'this product';
+  const unit = cost.cost_unit || cost.unit || null;
+  const label = code + (unit ? ' (' + unitWord(unit) + 's)' : '');
+  const reason = String(cost.reason || '');
+  const mapping = cost.nexttrade_mapping;
+  if (!mapping?.group_id && /mapping/i.test(reason)) {
+    return { kind: 'link', label, code, unit,
+      title: label + ' is not linked to a KTC product yet.',
+      steps: ['Click "Link ' + code + ' to a KTC product" below. The Nextrade product costs panel opens at the top of this page.',
+        'Stay on "Product groups and rates" and find ' + label + ' in the list (it says Unmapped).',
+        'Pick the KTC product it is the same as and save.',
+        'Press "Refresh report" at the top of this page.'] };
+  }
+  if (mapping?.group_id && /compatible source units|missing from existing setup|verified matching unit/i.test(reason)) {
+    const group = cost.mapped_group_name || 'its KTC product group';
+    const per = unit === 'yd' ? 'per yard (goods kept in yards)' : 'per lb';
+    return { kind: 'rate', label, code, unit, group, groupId: mapping.group_id,
+      title: label + ' is linked to ' + group + ', but ' + group + ' has no cost per ' + unitWord(unit) + ' yet'
+        + (unit === 'yd' ? '. The supplier bills are by weight, and the Hub never guesses pounds-to-yards.' : '.'),
+      steps: ['Click "Set the cost on ' + group + '" below. It opens Profitability, Set-up, at the ' + group + ' group.',
+        'On the line "When no supplier bill gives a cost, use:", type the cost and choose "' + per + '".',
+        'Click "save".',
+        'Come back to this page and press "Refresh report".'] };
+  }
+  return { kind: 'other', label, code, unit,
+    title: label + ': ' + (reason || 'no product cost was found.'),
+    steps: ['Click "Open Nextrade product costs" below and check the link for ' + label + '.',
+      'If the link is right, set the cost on that KTC product group (Profitability, Set-up), then press "Refresh report".'] };
+}
+
+function FixBox({ fix, onOpenCosts, onOpenCostGroup, costRange }) {
+  const openGroup = fix.kind === 'rate' && typeof onOpenCostGroup === 'function'
+    ? () => onOpenCostGroup({ groupId: fix.groupId, productCode: fix.code, unit: fix.unit, from: costRange?.from, to: costRange?.to }) : null;
+  return <div className={styles.notice} role="note" data-testid="nt-cost-fix">
+    <strong>{fix.title}</strong>
+    <ol style={{ margin: '4px 0 4px 18px', padding: 0 }}>{fix.steps.map(step => <li key={step}>{step}</li>)}</ol>
+    {openGroup && <button type="button" className={styles.sourceButton} onClick={openGroup}><Pencil size={14} />Set the cost on {fix.group}</button>}
+    {fix.kind === 'rate' && !openGroup && <small>You cannot open Profitability, Set-up. Ask someone who can to set the cost on {fix.group}.</small>}
+    {fix.kind !== 'rate' && typeof onOpenCosts === 'function' && <button type="button" className={styles.sourceButton} onClick={onOpenCosts}><Link2 size={14} />{fix.kind === 'link' ? 'Link ' + fix.code + ' to a KTC product' : 'Open Nextrade product costs'}</button>}
+  </div>;
+}
+
+export default function ProfitabilityNexttradeCosts({ rows = [], format, onOpen, canBill, onOpenCosts, onOpenCostGroup, costRange }) {
   const invoices = new Map();
   rows.filter(row => row.included && ['nexttrade_invoice_line', 'nexttrade_product_cost'].includes(row.sourceType)).forEach(row => {
     const key = JSON.stringify([row.nextrade_invoice_id, row.currency]);
@@ -15,28 +66,55 @@ export default function ProfitabilityNexttradeCosts({ rows = [], format, onOpen,
     invoices.get(key)[row.sourceType === 'nexttrade_product_cost' ? 'costs' : 'sales'].push(row);
   });
   if (!invoices.size) return null;
+  const all = [...invoices.values()];
+  const missing = all.filter(invoice => !finite(complete(invoice.costs)));
   return <section className={styles.band} aria-label="Nextrade order cost breakdown">
     <h3>Nextrade sales less product cost</h3>
-    {[...invoices.values()].map(invoice => {
+    {missing.length > 0 && <div className={styles.notice} role="status" data-testid="nt-cost-missing-summary">
+      <strong>{missing.length} of {all.length} Nextrade orders have no product cost yet, so their profit is not counted.</strong>
+      <div>{missing.map(invoice => invoice.ref + ' / ' + (invoice.who || 'Customer unavailable')).join(' · ')}</div>
+      <small>Open an order below: it says what is missing on each line, and its button takes you to the place to fix it.</small>
+      {typeof onOpenCosts === 'function' && <div><button type="button" className={styles.sourceButton} onClick={onOpenCosts}><Link2 size={14} />Open Nextrade product costs</button></div>}
+    </div>}
+    {all.map(invoice => {
       const sales = complete(invoice.sales), cost = complete(invoice.costs);
       const money = amount => format(amount, invoice.currency);
       const profit = finite(sales) && finite(cost) ? sales - cost : null;
+      const costFor = sale => invoice.costs.find(row => row.line_index === sale.line_index);
+      const fixes = invoice.sales.map(sale => nexttradeCostFix(costFor(sale))).filter(Boolean);
+      const observedUrl = invoice.costs.find(row => row.original_invoice_evidence?.observed_url)?.original_invoice_evidence.observed_url;
       return <details className={styles.details} key={invoice.key}>
-        <summary>{invoice.ref} / {invoice.who || 'Customer unavailable'}<span>{invoice.date} / Profit: {money(profit)}</span></summary>
+        <summary>{invoice.ref} / {invoice.who || 'Customer unavailable'}<span>{invoice.date} / Profit: {money(profit)}{!finite(cost) ? ' / No product cost yet: open to fix' : ''}</span></summary>
         <div className={styles.costEvidence}>
           <div className={styles.componentRow}><span>Selected invoice sales, excluding tax</span><strong>{money(sales)}</strong></div>
           <div className={styles.componentRow}><span>Less product cost</span><strong>{money(cost)}</strong></div>
           <div className={styles.componentRow}><span>Nextrade order profit</span><strong>{money(profit)}</strong></div>
-          {invoice.costs[0]?.original_invoice_evidence?.observed_url && <a href={invoice.costs[0].original_invoice_evidence.observed_url} target="_blank" rel="noopener noreferrer">Original invoice {invoice.ref}</a>}
+          {observedUrl && <a href={observedUrl} target="_blank" rel="noopener noreferrer">Original invoice {invoice.ref}</a>}
           {!finite(cost) && <p className={styles.notice}>Product cost needs linking. Sales are not treated as profit.</p>}
+          {fixes.map(fix => <FixBox key={fix.kind + ':' + fix.label} fix={fix} onOpenCosts={onOpenCosts} onOpenCostGroup={onOpenCostGroup} costRange={costRange} />)}
+          <div data-testid="nt-invoice-copy">
+            <strong>Invoice copy stored in the Hub</strong>
+            <div className={styles.scroll}><table className={styles.table}>
+              <thead><tr><th scope="col">Line</th><th scope="col">Quantity</th><th scope="col">Sales</th><th scope="col">Product cost</th></tr></thead>
+              <tbody>{invoice.sales.map(sale => {
+                const source = costFor(sale);
+                return <tr key={sale.id}>
+                  <td>{firstLine(sale.description) || 'Invoice line'}{restLines(sale.description) && <small>{restLines(sale.description)}</small>}</td>
+                  <td>{source?.quantity != null ? source.quantity.toLocaleString('en-US') + ' ' + (source.cost_unit || source.unit || '') : 'Not supplied'}</td>
+                  <td>{money(sale.cents)}</td>
+                  <td>{isService(source) ? 'Service, no product cost' : finite(source?.cents) ? money(source.cents) : 'Missing'}</td>
+                </tr>;
+              })}</tbody>
+            </table></div>
+          </div>
           {invoice.sales.map(sale => {
-            const source = invoice.costs.find(row => row.line_index === sale.line_index);
+            const source = costFor(sale);
             const evidence = source?.cost_evidence;
             return <details className={styles.details} key={sale.id}>
-              <summary>{sale.description || 'Invoice line'}<span>Sales {money(sale.cents)} / Product cost {money(source?.cents)}</span></summary>
+              <summary>{sale.description || 'Invoice line'}<span>Sales {money(sale.cents)} / Product cost {isService(source) ? 'not applicable (service)' : money(source?.cents)}</span></summary>
               <div className={styles.costEvidence}>
-                <p>{source?.reason || 'Product cost from the existing cost setup.'}</p>
-                {source?.quantity != null && <p>Original quantity: {source.quantity.toLocaleString('en-US')} {source.unit || ''}{source.product_code ? ` / ${source.product_code}` : ''}</p>}
+                <p>{isService(source) ? 'Service line: it has no product cost. Service expenses stay on their own bills.' : source?.reason || 'Product cost from the existing cost setup.'}</p>
+                {source?.quantity != null && <p>Original quantity: {source.quantity.toLocaleString('en-US')} {source.cost_unit || source.unit || ''}{source.product_code ? ` / ${source.product_code}` : ''}{source.mapped_group_name ? ` / Linked to KTC product: ${source.mapped_group_name}` : ''}</p>}
                 {evidence && <>
                   <p>Quantity: {evidence.quantity ?? 'Not supplied'} {evidence.unit || ''} / Rate: {finite(evidence.rate_per_unit) ? evidence.rate_per_unit.toFixed(6) : 'Not supplied'} / Product cost: <strong>{money(source.cents)}</strong></p>
                   <p>{evidence.estimate ? 'Estimated product cost' : 'Supplier-bill product allocation'}{evidence.effective_date ? ` / Effective from ${evidence.effective_date}` : ''}</p>

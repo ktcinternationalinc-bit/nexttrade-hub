@@ -582,6 +582,10 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
           quantity: number(line?.quantity), unit: line?.unit || null, product_code: line?.product_code || null,
           original_invoice_evidence: invoice.original_invoice_evidence ? clone(invoice.original_invoice_evidence) : null,
           cost_evidence: evidence, financial_unknown: !reason && costAmount === null,
+          // NT cost reminders (Max 4 Dec) — display only, so the screen can explain the fix and open the right place.
+          line_kind: matching ? cost.line_kind || null : null, cost_unit: matching ? cost.unit || null : null,
+          nexttrade_mapping: matching && cost.nexttrade_mapping ? clone(cost.nexttrade_mapping) : null,
+          mapped_group_name: matching ? cost.mapped_group_name || null : null,
           estimated_cents: costAmount === null ? null : estimated ? costAmount : 0,
           confirmed_cents: costAmount !== null && !estimated && review === 'validated' ? costAmount : null,
           unreviewed_bill_cents: review === 'unreviewed' ? costAmount : 0,

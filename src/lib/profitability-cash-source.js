@@ -79,6 +79,8 @@ export function buildNexttradeProductCosts(invoices, input, typedCosts = [], opt
         release_number: release || null, release_resolution: releaseResolution,
         cost_scope: 'goods_only', product_cost_applicable: lineKind !== 'service',
         nexttrade_mapping: mapping ? { product_code: productCode, unit, group_id: mapping.group_id, revision: mapping.revision } : null,
+        // NT cost reminders (Max 4 Dec) — display only: the linked KTC group's name, so the screen can say where to set the cost.
+        mapped_group_name: mapping?.group_id ? list(input.groups).find(g => g.id === mapping.group_id)?.display_name || null : null,
         source_evidence: structuredClone({ evidence: line.evidence ?? null, evidence_id: line.evidence_id ?? null,
           unit_provenance: line.unit_provenance ?? null, unit_evidence: line.unit_evidence ?? null,
           original_invoice_evidence: invoice.original_invoice_evidence ?? null }),

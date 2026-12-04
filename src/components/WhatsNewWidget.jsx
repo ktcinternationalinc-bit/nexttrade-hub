@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACY',
+    date: '2026-12-04',
+    label: 'NexTrade: the reminder now says which orders have no product cost, and why',
+    items: [
+      'The yellow reminder on Profitability & cash flow now names every NexTrade order still without a product cost.',
+      'Review missing Nextrade costs explains each line (for example: the product code is not linked to a KTC product, or the linked group has no cost) and has a button that goes straight to the place to fix it.',
+      'Lists of releases now show the customer next to each release number. Display only: no money figure or rule was changed.',
+    ],
+  },
+  {
     version: 'v55.83-ACX',
     date: '2026-12-04',
     label: 'Profitability: each shipment shows its total invoice amount',
