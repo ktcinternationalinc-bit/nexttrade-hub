@@ -33,6 +33,13 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ADA', date: '2026-12-04', label: 'NextTrade sales list: lines with no product cost are flagged',
+    items: [
+      'On the NextTrade sales list, an order with a counted line that has no product cost now shows a red "No product cost", with the fix steps and a button to link that product (for example AFOC on 1001-1610).',
+      'The fix steps also mention the new NextTrade-only product groups. Display only: no number or rule changed.',
+    ],
+  },
+  {
     version: 'v55.83-ACZ', date: '2026-12-04', label: 'NextTrade costs: own product groups + new codes list',
     items: [
       'New product codes on NextTrade invoices now show at the top of the NextTrade cost mapping screen ("Unmapped — new") with a suggested group. Nothing is saved until you press Save on that row.',
