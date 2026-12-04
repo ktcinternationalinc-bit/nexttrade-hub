@@ -33,6 +33,16 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACR',
+    date: '2026-12-04',
+    label: 'Accounting → Wave clean-up: three KTC worklists',
+    items: [
+      'New Accounting screen "Wave clean-up" (also in the new menu next to Categories & rules) lists what still needs fixing so the Hub becomes the one place for KTC books: money in with no category, customer payments that Wave linked to an invoice but the Hub has not, and lines where the Hub and Wave categories differ.',
+      'Each line opens Bank Review on that exact line; fixes use the normal Bank Review actions. Transfers, returned checks, RTM / NextTrade funds and Nextrade lines go to Bank Review only. Employees see only their permitted window.',
+      'Read-only screen: no number changes. The two Wave lists say "not installed yet" until the Wave comparison table is loaded.',
+    ],
+  },
+  {
     version: 'v55.83-ACQ',
     date: '2026-12-04',
     label: 'Bank: lines on old bank links are shown again; safer link clean-up',
