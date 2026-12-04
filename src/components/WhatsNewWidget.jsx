@@ -33,6 +33,15 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   {
+    version: 'v55.83-ACL',
+    date: '2026-12-04',
+    label: 'Give a deposit overpayment to the customer as a credit',
+    items: [
+      'In Bank Review, the extra on a matched deposit can be given to the customer as a credit straight from the payment, without un-matching or un-categorizing it.',
+      'The Matched box now counts payments, splits, parked amounts and credits, so a parked overpayment no longer shows as unallocated. Nothing is deleted: used parked rows are marked moved to credit, and any failure puts everything back.',
+    ],
+  },
+  {
     version: 'v55.83-ACK',
     date: '2026-12-04',
     label: 'Bills: open and closed sections are remembered reliably',
