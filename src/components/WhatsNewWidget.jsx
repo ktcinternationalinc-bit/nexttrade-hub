@@ -35,7 +35,7 @@ export const BUILD_HISTORY = [
   {
     version: 'v55.83-ADF', date: '2026-12-04', label: 'Profitability: wires show original and remaining to allocate',
     items: [
-      'In RTM and wire reconciliation, each wire's top line now shows the original amount and the amount still left to allocate (for example Original $43,000.00 · Remaining to allocate ...), without opening it. If the remaining amount cannot be confirmed it says so instead of showing zero.',
+      'In RTM and wire reconciliation, each wire’s top line now shows the original amount and the amount still left to allocate (for example Original $43,000.00 · Remaining to allocate ...), without opening it. If the remaining amount cannot be confirmed it says so instead of showing zero.',
     ],
   },
   {
