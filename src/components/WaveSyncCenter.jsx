@@ -310,7 +310,7 @@ export default function WaveSyncCenter(props) {
   function saveDefaultBank(accId) {
     var chosen = null; bankAccts.forEach(function (a) { if (a.account_id === accId) { chosen = a; } });
     setBankBusy(true); setBankMsg('');
-    fetch('/api/wave/default-bank-account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: active, user_id: (userProfile && userProfile.id) || null, default_plaid_account_id: accId || null, default_plaid_account_name: chosen ? chosen.label : null }) })
+    hubFetch('/api/wave/default-bank-account', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: active, user_id: (userProfile && userProfile.id) || null, default_plaid_account_id: accId || null, default_plaid_account_name: chosen ? chosen.label : null }) })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (d && d.saved) { setBankMsg(accId ? ('Default bank account set: ' + (d.default_plaid_account_name || d.default_plaid_account_id)) : 'Default bank account cleared.'); loadProdSetup(); toast.success('Default bank account saved'); }
@@ -327,7 +327,7 @@ export default function WaveSyncCenter(props) {
     var payload = { wave_business_id: active, mode: mode, user_id: (userProfile && userProfile.id) || null };
     if (productId) { payload.product_id = productId; payload.product_name = productName; }
     if (mode === 'select') { payload.mode = 'select'; }
-    fetch('/api/wave/product-setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    hubFetch('/api/wave/product-setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (d && d.products) { setProdList(d.products); setProdMsg('Found ' + d.products.length + ' products. Pick one to use as the default invoice product.'); setProdDetails(null); }
@@ -344,7 +344,7 @@ export default function WaveSyncCenter(props) {
   // wave_products mirror via product-setup mode:'cached' (RLS-proof, all pages — not a live page-1 query).
   function loadProdOptions() {
     if (!active) { setProdOptions([]); return; }
-    fetch('/api/wave/product-setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: active, mode: 'cached', user_id: (userProfile && userProfile.id) || null }) })
+    hubFetch('/api/wave/product-setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: active, mode: 'cached', user_id: (userProfile && userProfile.id) || null }) })
       .then(function (r) { return r.json(); })
       .then(function (d) { setProdOptions((d && d.products) || []); })
       .catch(function () { setProdOptions([]); });
@@ -354,7 +354,7 @@ export default function WaveSyncCenter(props) {
   function refreshProductsFromWave() {
     if (!active) { return; }
     setProdRefreshing(true); setProdMsg('');
-    fetch('/api/wave/sync-products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: active, user_id: (userProfile && userProfile.id) || null }) })
+    hubFetch('/api/wave/sync-products', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: active, user_id: (userProfile && userProfile.id) || null }) })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         var res0 = d && d.results && d.results.length ? d.results[0] : null;
@@ -374,7 +374,7 @@ export default function WaveSyncCenter(props) {
     var payload = { wave_business_id: active, mode: mode, user_id: (userProfile && userProfile.id) || null };
     if (accountId) { payload.account_id = accountId; payload.account_name = accountName; }
     if (allowAny) { payload.allow_any = true; } // v55.83-LU — explicit override for a bank/cash account my auto-detect missed
-    fetch('/api/wave/payment-account-setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+    hubFetch('/api/wave/payment-account-setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (d && d.accounts) { setPayList(d.accounts); var _cap = d.accounts.filter(function (ac) { return ac.payment_capable; }).length; setPayMsg('Found ' + d.accounts.length + ' accounts (' + _cap + ' usable bank/cash). Pick the bank/cash account where Wave should record invoice payments.' + (_cap === 0 ? ' If 0, your Wave business may have no Cash & Bank account yet — create a "Cash on Hand" in Wave, then refresh.' : '')); }
@@ -397,7 +397,7 @@ export default function WaveSyncCenter(props) {
   // v55.83-MC/MN — load/set the per-account feed owner (Hub vs Wave feed).
   function loadFeedOwners() {
     if (!active || isPlaceholderWaveBusiness(active)) { setFeedOwners(null); return; }
-    fetch('/api/wave/account-feed-owner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'list', wave_business_id: active, user_id: userProfile && userProfile.id }) })
+    hubFetch('/api/wave/account-feed-owner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'list', wave_business_id: active, user_id: userProfile && userProfile.id }) })
       .then(function (r) { return r.json(); })
       .then(function (d) { if (d && d.ok) { setFeedOwners(d.accounts || []); setFeedOwnerMig(d.migration_applied !== false); } else { setFeedOwners([]); } })
       .catch(function () { setFeedOwners([]); });
@@ -405,7 +405,7 @@ export default function WaveSyncCenter(props) {
   useEffect(function () { loadFeedOwners(); }, [active]);
   function setFeedOwner(acctId, owner, acctIds) {
     setFeedOwnerBusy(true); setFeedOwnerMsg('');
-    fetch('/api/wave/account-feed-owner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'set', wave_business_id: active, wave_account_id: acctId, wave_account_ids: acctIds || null, wave_feed_owner: owner, user_id: userProfile && userProfile.id }) })
+    hubFetch('/api/wave/account-feed-owner', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'set', wave_business_id: active, wave_account_id: acctId, wave_account_ids: acctIds || null, wave_feed_owner: owner, user_id: userProfile && userProfile.id }) })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (d && d.saved) { setFeedOwnerMsg('Saved.'); loadFeedOwners(); toast.success('Account feed owner updated'); }
@@ -424,12 +424,12 @@ export default function WaveSyncCenter(props) {
   function doBind(toId, toName) {
     var body = { from_wave_business_id: active, to_wave_business_id: toId, to_label: toName || null, user_id: (userProfile && userProfile.id) || null };
     setConnectMsg('Connecting "' + ((reg && reg.label) || active) + '" → "' + (toName || toId) + '"…');
-    fetch('/api/wave/bind-business', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({}, body, { dry_run: true })) })
+    hubFetch('/api/wave/bind-business', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({}, body, { dry_run: true })) })
       .then(function (r) { return r.json(); })
       .then(function (dry) {
         if (!dry || dry.ok === false) { setConnecting(false); setConnectMsg('✕ ' + ((dry && dry.error) || 'Could not preview the connection.')); return null; }
         if (!window.confirm('Connect "' + ((reg && reg.label) || active) + '" to your Wave business "' + (toName || toId) + '"?\n\n' + dry.message)) { setConnecting(false); setConnectMsg('Cancelled — nothing changed.'); return null; }
-        return fetch('/api/wave/bind-business', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({}, body, { dry_run: false })) }).then(function (r2) { return r2.json(); });
+        return hubFetch('/api/wave/bind-business', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({}, body, { dry_run: false })) }).then(function (r2) { return r2.json(); });
       })
       .then(function (res) {
         if (!res) { return; }
@@ -444,7 +444,7 @@ export default function WaveSyncCenter(props) {
              had none to carry over), so the categorize dropdown would be empty until a manual pull. Auto-pull
              the chart of accounts now (production needs includeProduction:true), THEN reload. */
           setConnectMsg('✓ Connected. Pulling this business’s Wave chart of accounts…');
-          fetch('/api/wave/sync-categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: newGuid, includeProduction: true, user_id: (userProfile && userProfile.id) || null }) })
+          hubFetch('/api/wave/sync-categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: newGuid, includeProduction: true, user_id: (userProfile && userProfile.id) || null }) })
             .then(function (rc) { return rc.json(); }).catch(function () { return null; })
             .then(function () { setTimeout(function () { if (typeof window !== 'undefined') { window.location.reload(); } }, 1200); });
         }
@@ -489,7 +489,7 @@ export default function WaveSyncCenter(props) {
 
   function runSchemaCheck() {
     setSchemaBusy(true); setSchemaResult(null);
-    fetch('/api/wave/preflight-schema', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: (userProfile && userProfile.id) || null }) })
+    hubFetch('/api/wave/preflight-schema', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user_id: (userProfile && userProfile.id) || null }) })
       .then(function (r) { return r.text().then(function (t) { var ct = (r.headers && r.headers.get && r.headers.get('content-type')) || ''; if (!r.ok || ct.indexOf('application/json') < 0) { throw new Error('HTTP ' + r.status + ': ' + t.slice(0, 200)); } return JSON.parse(t); }); })
       .then(function (d) { setSchemaResult(d); if (d && d.all_green) { toast.success('Database setup looks complete'); } else { toast.error('Some database columns are missing — see list'); } })
       .catch(function (e) { setSchemaResult({ ok: false, error: (e && e.message) || String(e) }); })
@@ -505,7 +505,7 @@ export default function WaveSyncCenter(props) {
     if (!active) { toast.error('Select a Wave business first.'); return; }
     setImpBusy(true); setImpResult(null);
     var uid = (userProfile && userProfile.id) || null;
-    fetch('/api/wave/import-customers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ businessId: active, userId: uid }) })
+    hubFetch('/api/wave/import-customers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ businessId: active, userId: uid }) })
       .then(function (r) { return r.json(); })
       .then(function (cust) {
         return hubFetch('/api/wave/import-invoices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ businessId: active, userId: uid }) })
@@ -524,7 +524,7 @@ export default function WaveSyncCenter(props) {
   function runCategoryPull() {
     if (!active) { toast.error('Select a Wave business first.'); return; }
     setCatBusy(true); setCatMsg('Pulling Wave Chart of Accounts…');
-    fetch('/api/wave/sync-categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: active, user_id: (userProfile && userProfile.id) || null }) })
+    hubFetch('/api/wave/sync-categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: active, user_id: (userProfile && userProfile.id) || null }) })
       .then(function (r) { return r.text().then(function (t) { var ct = (r.headers && r.headers.get && r.headers.get('content-type')) || ''; if (!r.ok || ct.indexOf('application/json') < 0) { throw new Error('Got HTTP ' + r.status + ': ' + t.slice(0, 200)); } return JSON.parse(t); }); })
       .then(function (d) {
         // v55.83-JO — the pull is per-business and can FAIL or return 0 accounts for THIS silo even
@@ -1020,7 +1020,7 @@ export default function WaveSyncCenter(props) {
     // JN: treat success ONLY when the route confirms the readback equals what we asked for, merge the
     // returned row into registry immediately (so the checkbox reflects the server truth before load()),
     // and keep a persistent inline status so a failure no longer just silently snaps the toggle off.
-    fetch('/api/wave/registry-flags', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ waveBusinessId: active, field: field, value: val, user_id: (userProfile && userProfile.id) || null }) })
+    hubFetch('/api/wave/registry-flags', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ waveBusinessId: active, field: field, value: val, user_id: (userProfile && userProfile.id) || null }) })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         var readback = j && (typeof j.value !== 'undefined' ? j.value : (j.row ? j.row[field] : undefined));

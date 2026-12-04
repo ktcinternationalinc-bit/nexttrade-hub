@@ -248,7 +248,7 @@ export default function ExpenseRulesTab(props) {
   function loadWaveAccts() {
     if (waveAccts) { setShowWave(!showWave); return; }
     setBusy(true);
-    fetch('/api/wave/categories', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    hubFetch('/api/wave/categories', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ wave_business_id: US_WAVE_BUSINESS_ID, user_id: userProfile && userProfile.id }) })
       .then(function (r) { return r.json(); }).then(function (j) {
         if (j && j.ok) { setWaveAccts(j.categories || []); setShowWave(true); }

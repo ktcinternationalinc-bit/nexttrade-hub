@@ -1,3 +1,7 @@
+// UNUSED — perm-identity (GM, 4 Dec): no route imports this file any more (only a What's New text names it). It is KEPT, never
+// deleted, but DO NOT use it: rule (b) below trusts a user_id sent in the request, so anyone who knows a super admin's id would pass.
+// Use assertPermission (server-permissions.js), which takes the caller from the verified sign-in token, or verifiedCaller / waveCaller.
+//
 // src/lib/wave-route-auth.js — shared server-side authorization for Wave routes.
 // A Wave route is allowed to run if EITHER:
 //   (a) the request carries the CRON_SECRET as a bearer token (scheduled jobs), OR

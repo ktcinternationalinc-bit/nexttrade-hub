@@ -43,8 +43,8 @@ ok('5: a crash after claiming "syncing" resets the row to pending_wave_sync (ret
   /update\(\{ category_status: 'pending_wave_sync' \}\)\.eq\('id', hubId\)\.eq\('category_status', 'syncing'\)/.test(push));
 ok('6: a successful real bind auto-pulls the Wave chart of accounts (both connect paths) so a fresh connect is not empty',
   /Pulling this business[\s\S]{0,40}Wave chart of accounts/.test(sync) &&
-  /fetch\('\/api\/wave\/sync-categories'[\s\S]{0,160}includeProduction: true/.test(sync) &&
-  /fetch\('\/api\/wave\/sync-categories'[\s\S]{0,160}includeProduction: true/.test(conn));
+  /hubFetch\('\/api\/wave\/sync-categories'[\s\S]{0,160}includeProduction: true/.test(sync) /* perm-identity 4 Dec: the call now carries the sign-in (hubFetch); was fetch( */ &&
+  /hubFetch\('\/api\/wave\/sync-categories'[\s\S]{0,160}includeProduction: true/.test(conn) /* perm-identity 4 Dec: hubFetch; was fetch( */);
 
 console.log('');
 if (failures.length === 0) { console.log('✅ All v55.83-LE category + push-unblock tests passed'); process.exit(0); }

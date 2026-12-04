@@ -471,7 +471,7 @@ export default function BankReviewTab(props) {
   function reloadCats() {
     var abiz = getActiveWaveBusiness();
     if (!abiz || abiz === 'all') { setWaveCategories([]); setCatDiag(null); return; }
-    fetch('/api/wave/categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: abiz, user_id: userProfile && userProfile.id }) })
+    hubFetch('/api/wave/categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: abiz, user_id: userProfile && userProfile.id }) })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         // v55.83-MS (Codex Round-2) — on failure CLEAR the dropdown (don't leave a stale/capped list visible)
@@ -489,7 +489,7 @@ export default function BankReviewTab(props) {
     var abiz = getActiveWaveBusiness();
     if (!abiz || abiz === 'all') { toast.error('Pick a specific silo (top of page) first.'); return; }
     setCatPulling(true); setCatPullMsg(null);
-    fetch('/api/wave/sync-categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: abiz, includeProduction: true, user_id: userProfile && userProfile.id }) })
+    hubFetch('/api/wave/sync-categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: abiz, includeProduction: true, user_id: userProfile && userProfile.id }) })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (j && j.ok) {

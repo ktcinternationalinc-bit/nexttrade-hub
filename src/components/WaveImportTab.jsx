@@ -156,7 +156,7 @@ export default function WaveImportTab(props) {
     var blkC = importBlockReason(); if (blkC) { window.alert(blkC); return; }
     if (!window.confirm('Import customers from the selected Wave business into the Hub? This is safe and re-runnable (no duplicates), and customers carry no balances.')) return;
     setImporting(true); setReport(null);
-    fetch('/api/wave/import-customers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ businessId: bizId, userId: userProfile && userProfile.id }) })
+    hubFetch('/api/wave/import-customers', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ businessId: bizId, userId: userProfile && userProfile.id }) })
       .then(function (r) { return r.json(); })
       .then(function (d) { setReport(d && d.report ? d.report : { errors: [d && d.error ? d.error : 'Unknown error'] }); })
       .catch(function (e) { setReport({ errors: ['Request failed: ' + ((e && e.message) || 'unknown')] }); })
@@ -167,7 +167,7 @@ export default function WaveImportTab(props) {
     if (!bizId) { window.alert('Choose a Wave business first.'); return; }
     if (!selReg()) { window.alert('Register this Wave business first so the pulled accounts stay in the right silo.'); return; }
     setCatBusy(true); setCatMsg('Pulling Wave Chart of Accounts...');
-    fetch('/api/wave/sync-categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: bizId, includeProduction: true, user_id: userProfile && userProfile.id }) })
+    hubFetch('/api/wave/sync-categories', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ wave_business_id: bizId, includeProduction: true, user_id: userProfile && userProfile.id }) })
       .then(function (r) { return r.text().then(function (t) { var ct = (r.headers && r.headers.get && r.headers.get('content-type')) || ''; if (!r.ok || ct.indexOf('application/json') < 0) { throw new Error('Got HTTP ' + r.status + ': ' + t.slice(0, 200)); } return JSON.parse(t); }); })
       .then(function (d) {
         if (d && d.results && d.results.length) {

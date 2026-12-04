@@ -20,7 +20,7 @@ ok('4: verifies the registry row exists before updating', /No registry row for t
 ok('5: reports a 0-row update instead of pretending success', /Update affected 0 rows — flag not saved/.test(route));
 ok('6: returns the read-back value', /value: row\[field\], row: row/.test(route));
 ok('7: WaveSyncCenter.setFlag calls the route (not a direct client update)',
-  /fetch\('\/api\/wave\/registry-flags'/.test(wsc) && wsc.indexOf("supabase.from('wave_business_registry').update(patch).eq('wave_business_id', active)") === -1);
+  /hubFetch\('\/api\/wave\/registry-flags'/.test(wsc) /* perm-identity 4 Dec: the call now carries the sign-in (hubFetch); was fetch( */ && wsc.indexOf("supabase.from('wave_business_registry').update(patch).eq('wave_business_id', active)") === -1);
 ok('8: setFlag surfaces a real failure instead of blindly reloading', /Could not save "' \+ field \+ '": '/.test(wsc));
 
 // --- v55.83-JN: the readback CONTRACT that fixes "unlock snaps back OFF after confirm" ---
