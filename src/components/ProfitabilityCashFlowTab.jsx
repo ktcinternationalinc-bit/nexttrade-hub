@@ -11,7 +11,7 @@ import { metricDrilldown, categoryTarget, sourceLabel } from '../lib/profitabili
 import ProfitabilityCategoryEditor from './ProfitabilityCategoryEditor';
 import ProfitabilityExpenseSelection, { reviewSourceAmounts, reviewTreatment } from './ProfitabilityExpenseSelection';
 import ProfitabilityOrderCosts, { UnreviewedBillCosts } from './ProfitabilityOrderCosts';
-import ProfitabilityNexttradeCosts from './ProfitabilityNexttradeCosts';
+import ProfitabilityNexttradeCosts, { FixBox, nexttradeSalesCostFixes } from './ProfitabilityNexttradeCosts';
 import ProfitabilitySalesSelection from './ProfitabilitySalesSelection';
 import InboundCostMappingsPanel from './InboundCostMappingsPanel';
 import NextradeReportCostsPanel from './NextradeReportCostsPanel';
@@ -458,9 +458,13 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   function renderDetailGroup(group) {
     const shipmentView = view === 'profitability' && ['shipment', 'invoice'].includes(grouping) && group.rows.some(row => row.sourceType === 'invoice_line');
     const otherRows = shipmentView ? group.rows.filter(row => row.sourceType !== 'invoice_line') : group.rows;
+    // NT sales list flag (Max 4 Dec): a NextTrade sale with no product cost is flagged on its own line, with the fix and its button.
+    const ntFixes = nexttradeSalesCostFixes(otherRows, section.rows);
     return <React.Fragment key={group.key}>
       {shipmentView && <ProfitabilityOrderCosts rows={list(section.rows).filter(row => !selection.month || row.month === selection.month)} selectedRows={group.rows} selectedLabel={metricLabel(selection.metric)} format={formatCents} {...sourceProps} />}
-      {!!otherRows.length && <Disclosure title={<>{group.label}<span>{otherRows.length} records / {formatCents(otherRows.reduce((sum, row) => sum + (row.contribution_cents || 0), 0), group.currency)}</span></>}><SourceRows rows={otherRows} {...sourceProps} /></Disclosure>}
+      {!!otherRows.length && <Disclosure title={<>{group.label}<span>{otherRows.length} records / {formatCents(otherRows.reduce((sum, row) => sum + (row.contribution_cents || 0), 0), group.currency)}</span>{!!ntFixes.length && <strong data-testid="nt-sales-no-cost" style={{ color: '#b42318' }}>No product cost</strong>}</>}><SourceRows rows={otherRows} {...sourceProps} /></Disclosure>}
+      {ntFixes.map(fix => <FixBox key={group.key + ':' + fix.kind + ':' + fix.label} fix={{ ...fix, title: (fix.ref ? fix.ref + ': ' : '') + fix.title }}
+        onOpenCosts={canReviewNextradeCosts ? openNextradeCosts : undefined} onOpenCostGroup={onOpenCostGroup} costRange={{ from: dates.date_from, to: dates.date_to }} />)}
     </React.Fragment>;
   }
   function openMetric(metric, month = null) {

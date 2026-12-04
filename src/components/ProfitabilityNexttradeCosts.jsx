@@ -26,7 +26,7 @@ export function nexttradeCostFix(cost) {
       title: label + ' is not linked to a KTC product yet.',
       steps: ['Click "Link ' + code + ' to a KTC product" below. The Nextrade product costs panel opens at the top of this page.',
         'Stay on "Product groups and rates" and find ' + label + ' in the list (it says Unmapped).',
-        'Pick the KTC product it is the same as and save.',
+        'Pick the KTC product it is the same as, or a NextTrade-only group, and save.',
         'Press "Refresh report" at the top of this page.'] };
   }
   if (mapping?.group_id && /compatible source units|missing from existing setup|verified matching unit/i.test(reason)) {
@@ -46,7 +46,18 @@ export function nexttradeCostFix(cost) {
       'If the link is right, set the cost on that KTC product group (Profitability, Set-up), then press "Refresh report".'] };
 }
 
-function FixBox({ fix, onOpenCosts, onOpenCostGroup, costRange }) {
+// NT sales list flag (Max 4 Dec): for the NextTrade sales rows of one list group, the fix for every counted line that
+// has no product cost, read from that line's own product-cost row. Display only.
+export function nexttradeSalesCostFixes(saleRows, allRows) {
+  const costs = (Array.isArray(allRows) ? allRows : []).filter(row => row?.sourceType === 'nexttrade_product_cost');
+  const seen = new Set();
+  return (Array.isArray(saleRows) ? saleRows : []).filter(row => row?.included && row.sourceType === 'nexttrade_invoice_line').map(sale => {
+    const fix = nexttradeCostFix(costs.find(row => row.nextrade_invoice_id === sale.nextrade_invoice_id && row.line_index === sale.line_index));
+    return fix && { ...fix, ref: sale.ref || null };
+  }).filter(fix => fix && !seen.has(fix.kind + ':' + fix.label) && seen.add(fix.kind + ':' + fix.label));
+}
+
+export function FixBox({ fix, onOpenCosts, onOpenCostGroup, costRange }) {
   const openGroup = fix.kind === 'rate' && typeof onOpenCostGroup === 'function'
     ? () => onOpenCostGroup({ groupId: fix.groupId, productCode: fix.code, unit: fix.unit, from: costRange?.from, to: costRange?.to }) : null;
   return <div className={styles.notice} role="note" data-testid="nt-cost-fix">
