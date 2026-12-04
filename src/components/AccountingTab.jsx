@@ -175,8 +175,8 @@ export default function AccountingTab(props) {
     ['journals', '✍️ Journal entries'], // v55.83-SL — written by one person, approved by another, then in the ledger
     ['monthend', '📅 Month-end'], // v55.83-SK — reconcile each bank account to its statement, then close the month
     ['period_stats', '📉 Stats & Income Statement (cash)'], // v55.83-PH — Jun 1 → : invoices & bills, monthly breakdown
-    ['categories', '🏷 Categories & Rules'],
-    ['wave_cleanup', '🧹 Wave clean-up'], // v55.83-AAI // v55.83-PI — own categories, learned rules, verified stamp
+    ['categories', '🏷 Categories & Rules'], // v55.83-PI — own categories, learned rules, verified stamp
+    ['wave_cleanup', '🧹 Wave clean-up'], // v55.83-AAI
     ['all_txns', '📑 All Transactions'], // v55.83-PW — every account, sort/filter/bulk-categorize
     ['clickbooks_reports', '📊 Financial Reports'], // v55.83-PB — P&L / balance sheet / GL from the real ledger
     ['clickbooks_admin', '⚙️ ClickBooks Admin'], // v55.83-PB — foundation/rules/migration/cutover, tucked away
