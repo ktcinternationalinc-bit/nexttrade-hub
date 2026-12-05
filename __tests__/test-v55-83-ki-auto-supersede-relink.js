@@ -34,10 +34,11 @@ ok('3: the account filter falls back to All when the selected account was supers
 ok('4: the VIEW account dropdown is built from the reconciled set + still skips any superseded account',
   /reconciledTxns\.forEach\(function \(t\) \{ \/\/ v55\.83-KL/.test(bank) &&
   /if \(supersededAcctIds\[t\.account_id\]\) \{ return; \}/.test(bank));
-ok('5: an account whose newest transaction is >7 days old is flagged stale (Sync or Reconnect)',
-  /var _stale = _agoDays != null && _agoDays > 7;/.test(bank) &&
-  // CHANGED ON PURPOSE 5 Dec (Max: warnings are short tags, e.g. "Behind 12 days", not sentences): same 7-day rule, shorter words.
-  /'Behind ' \+ _agoDays \+ ' days'/.test(bank));
+// CHANGED ON PURPOSE 5 Dec (bank clean, GM: Max read "Behind 26 days" as "out of sync"): a quiet account is not a broken one. The account
+// row warns only when its LINK is not pulling / failed / needs a sign-in (accountLinkTag); the 7-day line-age rule stays on the card word.
+ok('5: an account row is flagged only when its LINK is behind or broken (not by the age of its last line); the card still says "Waiting for the bank" after 7 quiet days',
+  /var linkTag = accountLinkTag\(c, /.test(bank) && /\{linkTag && <span data-link-tag=\{linkTag\.tone\}/.test(bank) && !/'Behind ' \+ _agoDays/.test(bank) &&
+  /var st = linkStatus\(c, cardNewest \|\| null, \{ now: nowMs \}\);/.test(bank));
 
 console.log('');
 if (failures.length === 0) { console.log('✅ All v55.83-KI auto-supersede-relink tests passed'); process.exit(0); }

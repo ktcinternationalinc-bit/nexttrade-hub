@@ -55,18 +55,6 @@
           "tabs": [
             { "id": "arrival_reminders", "label": "Arrival & final-payment reminders", "t": "accounting", "s": "arrival_reminders" }
           ]
-        },
-        {
-          "id": "bank_usa",
-          "label": "Bank & matching",
-          "tabs": [
-            { "id": "books_home", "label": "Books (today's money)", "t": "accounting", "s": "books_home" },
-            { "id": "bank", "label": "Bank accounts", "t": "bank" },
-            { "id": "review", "label": "Bank review & matching", "t": "accounting", "s": "review" },
-            { "id": "all_txns", "label": "All transactions", "t": "accounting", "s": "all_txns" },
-            { "id": "categories", "label": "Categories & rules", "t": "accounting", "s": "categories" },
-            { "id": "wave_cleanup", "label": "Wave clean-up", "t": "accounting", "s": "wave_cleanup" }
-          ]
         }
       ]
     },
@@ -86,8 +74,7 @@
           "id": "wires",
           "label": "Wires",
           "tabs": [
-            { "id": "wires", "label": "Wires", "t": "accounting", "s": "wires" },
-            { "id": "rtm_wires", "label": "RTM Wires", "t": "accounting", "s": "rtm_wires" }
+            { "id": "wires", "label": "Wires", "t": "accounting", "s": "wires" }
           ]
         },
         {
@@ -96,13 +83,74 @@
           "tabs": [
             { "id": "cash", "label": "Cash on hand", "t": "accounting", "s": "cash" }
           ]
+        }
+      ]
+    },
+    {
+      "id": "bank",
+      "label": "Bank",
+      "screens": [
+        {
+          "id": "bank_ktc_txns",
+          "label": "KTC transactions",
+          "tabs": [
+            { "id": "all_txns", "label": "KTC transactions", "t": "accounting", "s": "all_txns" }
+          ]
         },
         {
-          "id": "companies",
-          "label": "Nextrade & RTM books",
+          "id": "bank_rtm_txns",
+          "label": "RTM transactions",
           "tabs": [
-            { "id": "nextrade", "label": "Nextrade", "t": "accounting", "s": "nextrade" },
-            { "id": "rtm", "label": "RTM", "t": "accounting", "s": "rtm" }
+            { "id": "rtm", "label": "RTM transactions", "t": "accounting", "s": "rtm" }
+          ]
+        },
+        {
+          "id": "bank_nt_txns",
+          "label": "Nextrade transactions",
+          "tabs": [
+            { "id": "nextrade", "label": "Nextrade transactions", "t": "accounting", "s": "nextrade" }
+          ]
+        },
+        {
+          "id": "bank_accounts",
+          "label": "Bank accounts",
+          "tabs": [
+            { "id": "bank", "label": "Bank accounts", "t": "bank" }
+          ]
+        },
+        {
+          "id": "bank_review",
+          "label": "Bank review & matching",
+          "tabs": [
+            { "id": "review", "label": "Bank review & matching", "t": "accounting", "s": "review" }
+          ]
+        },
+        {
+          "id": "bank_books",
+          "label": "Books (today's money)",
+          "tabs": [
+            { "id": "books_home", "label": "Books (today's money)", "t": "accounting", "s": "books_home" }
+          ]
+        },
+        {
+          "id": "bank_categories",
+          "label": "Categories & rules",
+          "tabs": [
+            { "id": "categories", "label": "Categories & rules", "t": "accounting", "s": "categories" }
+          ]
+        },
+        {
+          "id": "bank_wave_cleanup",
+          "label": "Wave clean-up",
+          "tabs": [
+            { "id": "wave_cleanup", "label": "Wave clean-up", "t": "accounting", "s": "wave_cleanup" }
+          ]
+        },
+        {
+          "id": "bank_rtm_wires",
+          "label": "RTM Wires",
+          "tabs": [
+            { "id": "rtm_wires", "label": "RTM Wires", "t": "accounting", "s": "rtm_wires" }
           ]
         }
       ]

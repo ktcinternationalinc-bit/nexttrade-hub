@@ -124,7 +124,8 @@ ok('8b: protected financial grants managed only via BankBalancePermissions panel
 ok('10 PA: vercel.json schedules the ClickBooks shadow job every 15 min (and keeps recon + ledgerly)',
   /clickbooks-us\/shadow-job/.test(R('vercel.json')) && /\*\/15 \* \* \* \*/.test(R('vercel.json')) && /reconcile\/nexttrade/.test(R('vercel.json')));
 ok('10 PA: Bank notice banner uses explicit hex (no amber-utility classes)',
-  (function(){ var s2 = R('src/components/BankTab.jsx'); return s2.indexOf("background: '#fef3c7'") >= 0 && !/\{notice\}[\s\S]{0,200}bg-amber/.test(s2); })());
+  // CHANGED ON PURPOSE 5 Dec (bank clean): the notice is one slim line in the black look (explicit colours via BK_LINE), still no amber utility classes
+  (function(){ var s2 = R('src/components/BankTab.jsx'); return /\{notice && !\(syncShort && syncConn\) && \(\s*<div style=\{\{ \.\.\.BK_LINE, color: BK\.ink \}\}>/.test(s2) && !/\{notice\}[\s\S]{0,200}bg-amber/.test(s2); })());
 ok('10 PA: shadow job stays fail-closed (env flag + 32-char secret + system actor uuid required)',
   (function(){ var s2 = R('src/lib/clickbooks-us-shadow-job.js'); return /CLICKBOOKS_US_SHADOW_SYNC_ENABLED!=='true'/.test(s2) && /secret\.length<32/.test(s2) && /CLICKBOOKS_US_SYSTEM_AUTH_USER_ID/.test(s2); })());
 

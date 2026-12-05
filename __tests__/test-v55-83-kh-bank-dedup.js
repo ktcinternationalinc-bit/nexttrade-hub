@@ -25,7 +25,8 @@ ok('2: each duplicate link is reviewed individually and shared links offer accou
   /unlinkAccountButton\(a, c\)/.test(bank));
 ok('3: each account row shows its NEWEST transaction date (so "stuck at 6/11" reads as "no newer activity")',
   /var newestD = newestForKey\(acctKey\(a\)\);/.test(bank) &&
-  /' · newest ' \+ newestD/.test(bank) && /: ' · none yet'/.test(bank));
+  // CHANGED ON PURPOSE 5 Dec (bank clean): same newest date, plainer words — "last line <date>" / "no lines yet"
+  /' · last line ' \+ newestD/.test(bank) && /: ' · no lines yet'/.test(bank));
 ok('4: scopedTxns excludes transactions from ARCHIVED (duplicate) connections (no double-count in totals)',
   /const activeConnIds = \{\}; connections\.forEach\(c => \{ activeConnIds\[c\.id\] = true; \}\)/.test(bank) &&
   /if \(t\.connection_id && !activeConnIds\[t\.connection_id\]\) return false;/.test(bank));

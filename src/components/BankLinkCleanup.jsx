@@ -11,7 +11,9 @@ import { cleanupGroupSummary } from '../lib/bank-one-link';
 
 function n(x, one, many) { return x + ' ' + (x === 1 ? one : many); }
 
-export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKey }) {
+// 5 Dec (Max: bank clean) — `embedded`: drawn inside the Bank screen's Housekeeping drill-down (no frame or title of its own); `onCount`
+// gives the Bank screen the real numbers (banks with more than one link, how many still need a person). Display only.
+export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKey, embedded, onCount }) {
   const [pic, setPic] = useState(null);
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState(null);       // { ok, text }
@@ -30,6 +32,12 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
     catch (e) { setPic({ groups: [], error: (e && e.message) || 'Could not read the bank links.' }); }
   }, [canManage, companyId, call]);
   useEffect(function () { load(); }, [load, reloadKey]);
+  useEffect(function () {
+    if (!onCount) { return; }
+    if (!canManage || !pic) { onCount(null); return; }
+    var gs = pic.groups || [];
+    onCount({ banks: gs.length, needs: gs.filter(function (g) { return g.live_duplicates > 0 || g.pending_moves > 0; }).length, error: pic.error || null });
+  }, [pic, canManage]); // eslint-disable-line
 
   const made = function (l) { return l.created_at ? fmtET(l.created_at, 'date') : 'date unknown'; };
   const holds = function (l) {
@@ -81,16 +89,17 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
   if (!groups.length && !pic.error && !msg) { return null; }
 
   var linkRow = function (g, l) {
-    var tone = l.keeper ? { bg: '#ecfdf5', bd: '#6ee7b7', tag: '✅ KEEP', tc: '#065f46' } : l.live ? { bg: '#fffbeb', bd: '#fcd34d', tag: '⚠ DUPLICATE', tc: '#92400e' } : { bg: '#f8fafc', bd: '#e2e8f0', tag: 'REMOVED', tc: '#64748b' };
+    // 5 Dec — the black look (square edges, solid status words) like the rest of the Bank screen
+    var tone = l.keeper ? { bg: '#0c2f22', bd: '#3ddc97', tag: '✅ KEEP', tc: '#3ddc97' } : l.live ? { bg: '#3a2806', bd: '#ffb020', tag: '⚠ DUPLICATE', tc: '#ffb020' } : { bg: '#14181d', bd: '#303a46', tag: 'REMOVED', tc: '#8b97a6' };
     return (
-      <div key={l.id} className="rounded-lg px-3 py-2 mb-1" style={{ background: tone.bg, border: '1px solid ' + tone.bd }}>
+      <div key={l.id} className="px-3 py-2 mb-1" style={{ background: tone.bg, border: '1px solid ' + tone.bd, borderRadius: 2, color: '#ffffff' }}>
         <div className="flex items-center gap-2 flex-wrap text-xs">
           <span className="font-extrabold" style={{ color: tone.tc }}>{tone.tag}</span>
           <span className="font-bold">{'Connected ' + made(l)}</span>
-          {l.masks && l.masks.length > 0 && <span className="text-slate-500">{'accounts ··' + l.masks.join(' ··')}</span>}
-          <span className="text-slate-600">{holds(l)}</span>
+          {l.masks && l.masks.length > 0 && <span style={{ color: '#8b97a6' }}>{'accounts ··' + l.masks.join(' ··')}</span>}
+          <span style={{ color: '#c9d2dc' }}>{holds(l)}</span>
         </div>
-        <div className="text-xs mt-0.5" style={{ color: '#0f172a' }}>
+        <div className="text-xs mt-0.5" style={{ color: '#ffffff' }}>
           {l.keeper ? (g.keeper_syncing ? 'This link is the one that is updating (the bank sends it the newest lines), so the Hub keeps it. ' : 'No link of this bank is updating right now; this one has the newest lines (or the most lines), so the Hub keeps it. ') + keptWords(l)
             : !l.live ? 'Already removed — its history is kept. ' + keptWords(l)
             : keptWords(l)}
@@ -98,22 +107,22 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
           {l.newest ? ' Newest line: ' + l.newest + '.' : ''}
         </div>
         {l.keeper && !g.keeper_syncing && (
-          <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>⚠ The kept link is not updating (last pull {g.keeper_last_synced ? fmtET(g.keeper_last_synced, 'date') : 'never'}{g.keeper_last_sync_status && g.keeper_last_sync_status !== 'ok' ? ', ' + g.keeper_last_sync_status : ''}). Sync it or reconnect the bank — new lines will not arrive until then.</div>
+          <div className="text-[11px] font-bold mt-1" style={{ color: '#ffb020' }}>⚠ The kept link is not updating (last pull {g.keeper_last_synced ? fmtET(g.keeper_last_synced, 'date') : 'never'}{g.keeper_last_sync_status && g.keeper_last_sync_status !== 'ok' ? ', ' + g.keeper_last_sync_status : ''}). Sync it or reconnect the bank — new lines will not arrive until then.</div>
         )}
         {l.twins > 0 && (
-          <div className="text-[11px] text-slate-700 mt-0.5">{n(l.twins, 'line here is', 'lines here are') + ' already on the kept link (same account, day and amount). ' + (l.twins === 1 ? 'It is' : 'They are') + ' never moved, so the money is not counted twice' + (l.twins_matched > 0 ? ' — ' + l.twins_matched + ' of them matched: check them on the Bank screen (tag OLD LINK).' : '.')}</div>
+          <div className="text-[11px] mt-0.5" style={{ color: '#c9d2dc' }}>{n(l.twins, 'line here is', 'lines here are') + ' already on the kept link (same account, day and amount). ' + (l.twins === 1 ? 'It is' : 'They are') + ' never moved, so the money is not counted twice' + (l.twins_matched > 0 ? ' — ' + l.twins_matched + ' of them matched: check them on the Bank screen (tag OLD LINK).' : '.')}</div>
         )}
-        {l.verdict === 'shared' && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>This link also holds another company’s accounts, so it is not removed from here (that would stop the other company’s feed too).</div>}
-        {l.verdict === 'blocked_stuck' && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>{n(l.stuck, 'line', 'lines') + (l.stuck_matched > 0 ? ' (' + l.stuck_matched + ' matched)' : '') + ' on this link belong to an account the kept link does not have, so this link stays — removing it would leave them with nowhere to go.'}</div>}
-        {l.verdict === 'removed_no_keeper' && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>{n(l.kept, 'line is', 'lines are') + ' still on this removed link and there is no live link of this bank to move ' + (l.kept === 1 ? 'it' : 'them') + ' to. ' + (l.kept === 1 ? 'It is' : 'They are') + ' shown on the Bank screen with the tag OLD LINK and counted in the reports.'}</div>}
+        {l.verdict === 'shared' && <div className="text-[11px] font-bold mt-1" style={{ color: '#ffb020' }}>This link also holds another company’s accounts, so it is not removed from here (that would stop the other company’s feed too).</div>}
+        {l.verdict === 'blocked_stuck' && <div className="text-[11px] font-bold mt-1" style={{ color: '#ffb020' }}>{n(l.stuck, 'line', 'lines') + (l.stuck_matched > 0 ? ' (' + l.stuck_matched + ' matched)' : '') + ' on this link belong to an account the kept link does not have, so this link stays — removing it would leave them with nowhere to go.'}</div>}
+        {l.verdict === 'removed_no_keeper' && <div className="text-[11px] font-bold mt-1" style={{ color: '#ffb020' }}>{n(l.kept, 'line is', 'lines are') + ' still on this removed link and there is no live link of this bank to move ' + (l.kept === 1 ? 'it' : 'them') + ' to. ' + (l.kept === 1 ? 'It is' : 'They are') + ' shown on the Bank screen with the tag OLD LINK and counted in the reports.'}</div>}
         {g.keeper_id && (l.verdict === 'remove' || l.verdict === 'move_then_remove' || l.verdict === 'finish_move') && (
           <div className="flex items-center gap-2 flex-wrap mt-1">
             <button onClick={function () { clean(g, l); }} disabled={!!busy || pic.limited === true || pic.can_clean === false}
-              className={'px-3 py-1.5 rounded text-xs font-bold text-white disabled:opacity-50 ' + (l.verdict === 'remove' ? 'bg-rose-700 hover:bg-rose-800' : 'bg-blue-700 hover:bg-blue-800')}>
+              className={'px-3 py-1.5 text-xs font-bold disabled:opacity-50'} style={l.verdict === 'remove' ? { background: '#ff5d5d', color: '#1a0000', border: 0, borderRadius: 2 } : { background: '#f5b800', color: '#1a1203', border: 0, borderRadius: 2 }}>
               {busy === l.id ? 'Working…' : l.verdict === 'remove' ? '🗑 Remove this duplicate link' : l.verdict === 'finish_move' ? '➡ Finish moving: ' + n(l.movable, 'line', 'lines') + ' to the kept link' : '➡ Move ' + n(l.movable, 'line', 'lines') + ' to the kept link, then remove this one'}
             </button>
-            <span className="text-[11px] text-slate-600">{l.verdict === 'remove' ? 'Safe: nothing is kept only here.' : l.verdict === 'finish_move' ? 'These lines still sit on this removed link (the Bank screen shows them tagged OLD LINK). They keep every match and category. Nothing is deleted.' : 'The lines keep every match and category. Nothing is deleted.'}</span>
-            {pic.can_clean === false && <span className="text-[11px] font-bold" style={{ color: '#92400e' }}>{pic.can_clean_note || 'You cannot do this one.'}</span>}
+            <span className="text-[11px]" style={{ color: '#c9d2dc' }}>{l.verdict === 'remove' ? 'Safe: nothing is kept only here.' : l.verdict === 'finish_move' ? 'These lines still sit on this removed link (the Bank screen shows them tagged OLD LINK). They keep every match and category. Nothing is deleted.' : 'The lines keep every match and category. Nothing is deleted.'}</span>
+            {pic.can_clean === false && <span className="text-[11px] font-bold" style={{ color: '#ffb020' }}>{pic.can_clean_note || 'You cannot do this one.'}</span>}
           </div>
         )}
       </div>
@@ -126,11 +135,11 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
     var removedMatched = removed.reduce(function (s, l) { return s + l.matched; }, 0);
     return (
       <div key={g.key} className="mb-2">
-        <div className="text-xs font-bold text-slate-800 mb-1">{g.institution_name + ' · ' + n(live.length, 'live link', 'live links')}</div>
+        <div className="text-xs font-bold mb-1" style={{ color: '#ffffff' }}>{g.institution_name + ' · ' + n(live.length, 'live link', 'live links')}</div>
         {live.map(function (l) { return linkRow(g, l); })}
         {removed.length > 0 && (
           <div>
-            <button onClick={function () { var m = Object.assign({}, showRemoved); m[g.key] = !open; setShowRemoved(m); }} className="text-[11px] font-bold text-slate-500 hover:text-slate-700">
+            <button onClick={function () { var m = Object.assign({}, showRemoved); m[g.key] = !open; setShowRemoved(m); }} className="text-[11px] font-bold" style={{ background: 'none', border: 0, color: '#c9d2dc', cursor: 'pointer', padding: 0 }}>
               {(open ? '▾ ' : '▸ ') + n(removed.length, 'link', 'links') + ' already removed — ' + (removedMatched > 0 ? removedMatched + ' matched lines kept in the books' : 'no matched lines on them')}
             </button>
             {open && <div className="mt-1">{removed.map(function (l) { return linkRow(g, l); })}</div>}
@@ -168,9 +177,9 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
   var ordered = liveGroups.concat(previousGroups);
 
   return (
-    <div data-testid="bank-link-cleanup" style={{ background: '#0b0d10', border: '1px solid #303a46', borderRadius: 2, padding: '8px 12px', color: '#ffffff' }}>
+    <div data-testid="bank-link-cleanup" style={embedded ? { color: '#ffffff' } : { background: '#0b0d10', border: '1px solid #303a46', borderRadius: 2, padding: '8px 12px', color: '#ffffff' }}>
       <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
-        <div style={{ fontSize: 13, fontWeight: 800 }}>🧹 Duplicate bank links</div>
+        <div style={{ fontSize: 13, fontWeight: 800 }}>{embedded ? '' : '🧹 Duplicate bank links'}</div>
         <button onClick={load} disabled={!!busy} className="disabled:opacity-50" style={{ background: 'none', border: 0, color: '#f5b800', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}>↻ Look again</button>
       </div>
       {pic.error && <div className="text-xs font-bold mb-1" style={{ color: '#ff5d5d' }}>{'⛔ ' + pic.error}</div>}

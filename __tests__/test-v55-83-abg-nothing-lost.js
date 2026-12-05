@@ -36,7 +36,13 @@ accKeys.forEach(function (k) { codeDest['accounting:' + k] = 1; });
 
 // ── the new menu ──
 var home = {}; var dup = [];
-ok(Array.isArray(reg.groups) && reg.groups.length === 9, 'the new menu has its 9 groups: the 8 approved + the neutral "USA + Egypt" group Max asked for on 2 Dec (has ' + (reg.groups || []).length + ')');
+// CHANGED ON PURPOSE 5 Dec (Bank heading, Max yes): a 10th group "Bank" (KTC / RTM / Nextrade transactions, Bank accounts, Bank review ...), moved, not copied
+ok(Array.isArray(reg.groups) && reg.groups.length === 10, 'the new menu has its 10 groups: the 8 approved + the neutral "USA + Egypt" group Max asked for on 2 Dec + "Bank" (Max 5 Dec) (has ' + (reg.groups || []).length + ')');
+var bankG = (reg.groups || []).filter(function (g) { return g.id === 'bank'; })[0];
+var bankOrder = bankG ? bankG.screens.map(function (sc) { return sc.tabs.map(function (tb) { return tb.id + '=' + tb.label; }).join('+'); }).join(' | ') : '';
+ok(bankOrder === 'all_txns=KTC transactions | rtm=RTM transactions | nextrade=Nextrade transactions | bank=Bank accounts | review=Bank review & matching | books_home=Books (today\'s money) | categories=Categories & rules | wave_cleanup=Wave clean-up | rtm_wires=RTM Wires', 'the Bank heading holds the bank screens in Max\'s order (' + bankOrder + ')');
+var gOrder = (reg.groups || []).map(function (g) { return g.id; });
+ok(gOrder.indexOf('bank') === gOrder.indexOf('usa_out') + 1 && gOrder.indexOf('bank') < gOrder.indexOf('usa_reports'), 'the Bank heading sits right after the USA money headings, before Reports (' + gOrder.join(',') + ')');
 (reg.groups || []).forEach(function (g) {
   ok(g.id && g.label && Array.isArray(g.screens) && g.screens.length > 0, 'group ' + g.id + ' has a label and at least one screen');
   g.screens.forEach(function (sc) {

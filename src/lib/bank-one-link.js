@@ -15,7 +15,7 @@
 //   - a NEW link's account that matches an account on an existing live link takes THAT account's company and is not excluded.
 // Pure functions only (no database): the screens and the server both use them. Var + string joins (server code style).
 
-export var BEHIND_DAYS = 7; // an account whose newest line is older than this shows "Behind N days"
+export var BEHIND_DAYS = 7; // a bank card whose newest line (across all its accounts) is older than this says "Waiting for the bank"
 
 export function day(x) { return x ? String(x).substring(0, 10) : ''; }
 export function instKey(c) { return String((c && (c.institution_id || c.institution_name)) || '?').toLowerCase(); }
@@ -162,6 +162,27 @@ export function linkStatus(conn, newest, opts) {
   if (/not sent anything new|stopped sending|has not sent/i.test(err) || (behind !== null && behind > BEHIND_DAYS)) { return { word: 'Waiting for the bank', tone: 'amber', key: 'waiting' }; }
   if (st === 'preparing') { return { word: 'Waiting for the bank', tone: 'amber', key: 'waiting' }; }
   return { word: 'Up to date', tone: 'green', key: 'ok' };
+}
+// 5 Dec (GM: Max read "Behind 26 days" as "out of sync") — the warning on an ACCOUNT row is about the LINK (the bank not sending, a pull
+// that failed or has not run for 2+ days, a new sign-in needed), never about how old the account's last line is: a quiet account (no
+// activity) is not a broken one. Returns null (no tag) or { tone: 'red' | 'amber', text, title }.
+// opts: { now, linkNewest (newest line this link delivered), fmtDate }
+export var LINK_PULL_STALE_DAYS = 2;
+export function accountLinkTag(conn, opts) {
+  var o = opts || {};
+  if (!conn || conn.status === 'manual' || conn.status === 'archived') { return null; }
+  var f = o.fmtDate || day;
+  var st = linkStatus(conn, null, { now: o.now });
+  var good = conn.last_successful_plaid_sync_at || null;
+  if (st.key === 'reconnect') { return { tone: 'red', text: 'Bank needs a new sign-in', title: 'The bank wants a new sign-in for this link. Press Reconnect on the bank card: the same link is repaired.' }; }
+  if (st.key === 'failed') { return { tone: 'red', text: 'Last pull failed' + (good ? ' · last good pull ' + f(good) : ''), title: String(conn.last_sync_error || 'The last pull of this link failed.') }; }
+  if (/not sent anything new|stopped sending|has not sent/i.test(String(conn.last_sync_error || ''))) {
+    return { tone: 'amber', text: 'Bank not sending since ' + (o.linkNewest ? f(o.linkNewest) : 'a while'), title: String(conn.last_sync_error || '') };
+  }
+  var pulled = good || conn.last_synced || null;
+  var age = pulled ? daysBehind(pulled, o.now) : null;
+  if (age !== null && age > LINK_PULL_STALE_DAYS) { return { tone: 'amber', text: 'No pull since ' + f(pulled), title: 'The Hub has not pulled this bank link for ' + age + ' days. Press Sync on the bank card.' }; }
+  return null;
 }
 // what an older link that went quiet means, in plain words
 export function quietOlderLinkText(replacedBy, fmtDate) {

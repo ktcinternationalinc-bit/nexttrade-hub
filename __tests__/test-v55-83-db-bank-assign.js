@@ -32,7 +32,8 @@ ok(/from\('bank_data_assignment_audit'\)\.insert/.test(bw),'writes assignment au
 // still-valid guards
 ok(/if \(!conn\.wave_business_id\) \{ return plaidJson\(\{ error: 'This bank connection is not assigned[^\n]+\{ status: 409 \}\); \}/.test(rt),'sync blocked with 409 when connection unassigned');
 ok(/const connectBank = async \(chosenBiz\) =>/.test(bt) && /if \(!chosenBiz\) \{ setError/.test(bt),'connect refuses without a chosen silo');
-ok(/Unassigned Bank Data \(/.test(bt),'Unassigned Bank Data panel');
+// CHANGED ON PURPOSE 5 Dec (bank clean): the panel is now the Housekeeping topic "Bank data with no company (N)" — same list, same Assign / Delete
+ok(/renderTopic\('no_company', 'Bank data with no company \('/.test(bt) && /assignConnection\(c\)/.test(bt),'Unassigned Bank Data panel');
 // v55.83-JX — connection-level assign now goes through the service-role route (RLS-proof + schema-safe),
 // not a browser write with assigned_at/audit columns that don't exist on the live table.
 ok(/action: 'assign_connection_silo'/.test(bt),'connection-level assign routes through the service action (assign_connection_silo)');

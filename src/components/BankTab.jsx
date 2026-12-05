@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import DuplicateCheckPanel from './DuplicateCheckPanel'; // v55.83-SO
 import BankLinkCleanup from './BankLinkCleanup'; // v55.83-ABM — which duplicate bank link holds what; move the kept lines, then remove it
-import { fmtET } from '../lib/et-time';
+import { fmtET, etDateStr, todayET } from '../lib/et-time';
 import { getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered } from '../lib/wave-business';
 import SiloBanner from './SiloBanner';
 import { fetchAllRows } from '../lib/fetch-all-rows';
@@ -11,7 +11,7 @@ import { floorDateFor, labelForWindow } from '../lib/visibility-window';
 import { useBankVisibility } from '../lib/use-bank-visibility';
 import { bankSessionHeaders } from '../lib/bank-visibility-client';
 import StatementImport from './StatementImport'; // v55.83-QC — CSV import when Plaid can't get the history
-import { signInCards, linkStatus, newerLinkHolding, quietOlderLinkText, syncShortLine } from '../lib/bank-one-link'; // 5 Dec — one card per bank sign-in
+import { signInCards, linkStatus, newerLinkHolding, quietOlderLinkText, syncShortLine, isLive, accountLinkTag, linkNewestDate } from '../lib/bank-one-link'; // 5 Dec — one card per bank sign-in
 import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 
 // These operational projections deliberately omit provider tokens and balances.
@@ -50,6 +50,22 @@ const BK_MSG = {
   amber: { marginTop: 8, background: '#3a2806', color: '#ffe7b3', border: '1px solid ' + BK.amber, borderRadius: 2, padding: '7px 10px', fontSize: 12, fontWeight: 700 },
   green: { marginTop: 8, background: '#0c2f22', color: '#d4ffe9', border: '1px solid ' + BK.green, borderRadius: 2, padding: '7px 10px', fontSize: 12, fontWeight: 700 },
 };
+// 5 Dec (Max): one look, Sync all, everything else under Housekeeping
+const BK_LINE = { background: BK.panel, border: '1px solid ' + BK.line, borderRadius: 2, padding: '7px 10px', fontSize: 12, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 8 };
+const BK_LINK = { background: 'none', border: 0, color: BK.ink3, fontSize: 11, fontWeight: 700, textDecoration: 'underline', cursor: 'pointer', padding: 0 };
+const BK_TILE = { background: BK.panel, border: '1px solid ' + BK.line, borderRadius: 2, padding: '10px 12px', flex: '1 1 0', minWidth: 140 };
+const BK_TILE_LABEL = { fontSize: 11, fontWeight: 800, color: BK.ink3, textTransform: 'uppercase', letterSpacing: '0.06em' };
+const BK_TH = { textAlign: 'left', padding: '7px 8px', fontSize: 11, fontWeight: 800, color: BK.ink3, textTransform: 'uppercase', letterSpacing: '0.05em', borderBottom: '1px solid ' + BK.line2, whiteSpace: 'nowrap' };
+const BK_TD = { padding: '6px 8px', fontSize: 12, color: BK.ink, borderBottom: '1px solid ' + BK.line, verticalAlign: 'top' };
+const BK_TOPIC = { width: '100%', textAlign: 'left', background: 'none', border: 0, color: BK.ink, padding: '9px 2px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 13 };
+const BK_TAB = (on, tone) => ({ background: on ? (tone === 'amber' ? BK.amber : BK.ink) : BK.panel2, color: on ? '#000000' : (tone === 'amber' ? BK.amber : BK.ink2), border: '1px solid ' + (on ? (tone === 'amber' ? BK.amber : BK.ink) : BK.line2), borderRadius: 2, padding: '5px 11px', fontSize: 12, fontWeight: 800, cursor: 'pointer' });
+const BK_SYNC = { background: 'none', color: BK.gold, border: '1px solid ' + BK.gold, borderRadius: 2, padding: '6px 11px', font: '800 12px Inter, system-ui, sans-serif', cursor: 'pointer' };
+// "today 9:02 AM ET" for today, otherwise the ET date and time
+const lastPullWords = (iso) => {
+  if (!iso) { return 'never'; }
+  try { if (etDateStr(new Date(iso)) === todayET()) { return 'today ' + fmtET(iso, 'time'); } } catch (e) {}
+  return fmtET(iso, 'datetime');
+};
 
 export default function BankTab({ user, supabase, modulePerms, userProfile, onGoToBankReview }) {
   const { canViewBankBalances: seeBankBalances } = useBankVisibility();
@@ -65,6 +81,13 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const [syncConn, setSyncConn] = useState(null);
   // 5 Dec (Max: "make it user friendly and clean and sharp") — a sync answer is ONE short line on the bank; the long explanation sits behind Details
   const [syncShort, setSyncShort] = useState('');
+  // 5 Dec (Max: "I don't know how to sync anything") — ONE "Sync all banks" button; its answer is one line under the header
+  const [syncAll, setSyncAll] = useState(null); // { busy, at, n, ok, text }
+  // 5 Dec (Max: "Put it under one heading ... where I can drill down") — Housekeeping and its topics start closed
+  const [hkOpen, setHkOpen] = useState(false);
+  const [hkTopic, setHkTopic] = useState({});
+  const [dupInfo, setDupInfo] = useState(function noDupCountYet() { return null; });          // counts from the duplicate check (read)
+  const [linkDupInfo, setLinkDupInfo] = useState(function noLinkDupCountYet() { return null; }); // counts from the duplicate-links picture (read)
   const [view, setView] = useState('all'); // all | unmatched | matched
   const [acctFilter, setAcctFilter] = useState('all');
   const [viewRange, setViewRange] = useState('all');
@@ -458,8 +481,11 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   };
 
   // Sync transactions from Plaid
-  const syncTransactions = async (connId, attempt, deepPull) => {
+  // 5 Dec — it now also answers what happened ({ ok, data } / { error } / { pending }) so "Sync all banks" can say it in one line;
+  // fromAll: no automatic retry while Plaid prepares (Sync all reports it instead). The request itself is unchanged.
+  const syncTransactions = async (connId, attempt, deepPull, fromAll) => {
     attempt = attempt || 0;
+    let answer = null;
     setSyncing(true); setSyncConn(connId); setSyncShort('');
     setError('');
     setNotice('');
@@ -484,6 +510,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       if (data.pending) {
         // First-connect: Plaid is still preparing history. Soft message + auto-retry.
         setSyncing(false);
+        if (fromAll) { return { pending: true, message: data.message || 'Plaid is still preparing the transactions.' }; }
         if (attempt < 3) {
           setNotice((data.message || 'Plaid is still preparing your transactions.') + ' Retrying automatically… (' + (attempt + 1) + '/3)');
           setTimeout(() => { syncTransactions(connId, attempt + 1, deepPull); }, 15000); // TT (Codex QA 17 Nov) — the retry keeps the chosen period
@@ -500,7 +527,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         } else {
           setError('Sync failed (Plaid: ' + data.error + ').');
         }
-        setSyncing(false); return;
+        setSyncing(false); return { error: data.needs_relink ? 'needs a new sign-in (press Reconnect on its card)' : String(data.error) };
       }
       await loadData();
       // v55.83-IR — never leave sync silent. Report exactly what Plaid returned so "nothing happened"
@@ -547,8 +574,33 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       if (data.markers_persisted === false) { msg += ' ⚠ Incremental markers could NOT be saved (run sql/v55-83-JR-plaid-incremental-sync.sql) — until then each sync falls back to ~30 days and can miss older gaps.'; }
       setNotice(msg);
       setSyncShort(syncShortLine(data));
-    } catch (e) { setError(e.message); }
+      answer = { ok: true, data: data };
+    } catch (e) { setError(e.message); answer = { error: (e && e.message) || 'could not reach the server' }; }
     setSyncing(false);
+    return answer;
+  };
+
+  // 5 Dec (Max: "I don't know how to sync anything") — Sync all banks: the same Sync as each card, for every live bank card of this company,
+  // one after another; then ONE plain line: how many new lines, per bank, or the first problem. The per-card Sync buttons stay.
+  const syncAllBanks = async (targets) => {
+    if (!targets || !targets.length || syncing || (syncAll && syncAll.busy)) { return; }
+    const perBank = {}; const order = []; let total = 0; let okN = 0; let firstErr = ''; let waiting = '';
+    for (let i = 0; i < targets.length; i++) {
+      const c = targets[i]; const name = c.institution_name || 'Bank';
+      setSyncAll({ busy: true, at: i + 1, n: targets.length, text: 'Syncing ' + name + ' (' + (i + 1) + ' of ' + targets.length + ')…' });
+      const r = await syncTransactions(c.id, 0, false, true);
+      if (perBank[name] == null) { perBank[name] = 0; order.push(name); }
+      if (r && r.ok) { okN++; const nl = r.data && r.data.new_lines != null ? Number(r.data.new_lines) || 0 : 0; perBank[name] += nl; total += nl; }
+      else if (r && r.pending) { if (!waiting) { waiting = name + ': the bank is still preparing its lines — press Sync all banks again in a few minutes.'; } }
+      else if (!firstErr) { firstErr = name + ': ' + ((r && r.error) || 'the sync did not finish'); }
+    }
+    setSyncConn(null); setSyncShort(''); setNotice(''); setError('');
+    const parts = order.filter(n => perBank[n] > 0).map(n => n + ' ' + perBank[n]);
+    let text = !okN ? '' : total > 0 ? 'Done — ' + total + ' new line' + (total === 1 ? '' : 's') + ': ' + parts.join(', ') + '.' : 'Done — nothing new from the banks.';
+    if (waiting) { text += ' ' + waiting; }
+    if (firstErr) { text += (text ? ' ' : '') + 'Not synced — ' + firstErr; }
+    text = text.trim();
+    setSyncAll({ busy: false, ok: !firstErr, text: text });
   };
 
   // v55.83-GU/GX — in-tab quick-match REMOVED. The old /api/plaid/match route only
@@ -712,55 +764,142 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     requestAnimationFrame(() => document.getElementById('bank-transaction-filters')?.scrollIntoView({ block: 'start' }));
   };
 
+  // 5 Dec (Max: bank clean) — the company split and the cards, worked out once for the header (Sync all banks, Last pull) and the cards
+  // v55.83-JY / KF — each ACCOUNT shows under its own company (one sign-in can hold two companies' accounts). The active company
+  // is the main area; other companies' accounts sit in a collapsed area so nobody syncs or repairs the wrong company's bank.
+  var activeBiz = getActiveWaveBusiness();
+  var effSilo = accountCompany;
+  var acctsByConn = function (c) { return linkedAccounts.filter(function (a) { return a.connection_id === c.id; }); };
+  var hasKnownAccounts = c => plaidAccts.some(a => a.connection_id === c.id);
+  var isSharedLink = c => new Set(plaidAccts.filter(a => a.connection_id === c.id).map(a => effSilo(a, c))).size > 1;
+  var acctActive = function (a, c) { var s = effSilo(a, c); return activeBiz === 'RTM_BOOKS' ? s === activeBiz : !s || s === activeBiz; };
+  var acctOther = function (a, c) { var s = effSilo(a, c); return s && s !== activeBiz; };
+  var connHasActive = function (c) { var x = acctsByConn(c); if (!x.length) { return !hasKnownAccounts(c) && (c.wave_business_id === activeBiz || (!c.wave_business_id && activeBiz !== 'RTM_BOOKS')); } return x.some(function (a) { return acctActive(a, c); }); };
+  var connHasOther = function (c) { var x = acctsByConn(c); if (!x.length) { return !hasKnownAccounts(c) && c.wave_business_id && c.wave_business_id !== activeBiz; } return x.some(function (a) { return acctOther(a, c); }); };
+  // v55.83-KK — a link whose accounts are ALL older copies of a newer link's accounts is "fully superseded": it is no card of its
+  // own any more; it sits under its card's ▸ Older links with all its buttons.
+  var thisSilo = connections.filter(function (c) { return connHasActive(c) && !supersededConnIds[c.id]; });
+  var otherSilo = connections.filter(function (c) { return connHasOther(c) && !supersededConnIds[c.id]; });
+  var dupConns = connections.filter(function (c) { return supersededConnIds[c.id] && connHasActive(c); });
+  var cardOf = {}; oneLink.cards.forEach(function (card) { card.links.forEach(function (l) { cardOf[l.id] = card; }); });
+  var cardsFor = function (list) { var seen = {}; var out = []; list.forEach(function (c) { var card = cardOf[c.id]; if (card && !seen[card.key]) { seen[card.key] = true; out.push(card); } }); return out; };
+  var activeCards = cardsFor(thisSilo.concat(dupConns));
+  var otherCards = cardsFor(otherSilo);
+
+  // the live links "Sync all banks" pulls: the live link of each bank card of this company (never an older, removed or statement-only link)
+  const syncTargets = activeCards.map(function (card) { return card.primary; }).filter(function (c) { return c && isLive(c) && !supersededConnIds[c.id] && (!!c.wave_business_id || acctsByConn(c).length > 0); });
+  // "Last pull": the newest last_synced across this company's live links
+  let lastPullIso = ''; thisSilo.forEach(function (c) { if (isLive(c) && c.last_synced && String(c.last_synced) > lastPullIso) { lastPullIso = String(c.last_synced); } });
+  // Housekeeping: everything that is not the banks or the lines sits under one closed heading, one drill-down per topic
+  const unassigned = siloSel === 'RTM_BOOKS' ? [] : connections.filter(function (c) { return !c.wave_business_id; });
+  const plaidProblem = !!plaidStatus && (plaidEnv !== 'production' || plaidStatus.hasKeys === false); // normal (production, keys set) needs no message
+  const siloReg = (function () { var r = null; bizRegistry.forEach(function (b) { if (b.wave_business_id === activeBiz) r = b; }); return r; })();
+  const siloWarn = activeBiz !== 'RTM_BOOKS' && (!siloReg || siloReg.is_production === false || siloReg.writes_enabled !== true); // Test, unregistered or writes off
+  const oldLinesNote = reconHiddenDup > 0 || reconKeptOld > 0 || oldLinkShown > 0 || oldLinkCopiesHidden > 0 || oldLinkDupHidden > 0;
+  const canImportStatement = isSuperAdmin || !!(modulePerms && modulePerms['bank.connections'] === true);
+  const dupShown = siloSel !== 'RTM_BOOKS' && dupInfo; // the duplicate-lines check is not on the RTM view (as before), so its count is not either
+  const dupNeeds = dupShown && dupInfo.groups ? dupInfo.groups : 0;
+  const parkedNeeds = dupShown && dupInfo.parked ? 1 : 0;
+  const linkNeeds = linkDupInfo && linkDupInfo.needs ? linkDupInfo.needs : 0;
+  const needN = dupNeeds + parkedNeeds + linkNeeds + unassigned.length + (plaidProblem ? 1 : 0);
+  const hkChecking = siloSel !== 'RTM_BOOKS' && !dupInfo;
+  const renderTopic = function (key, title, count, needs, body, hidden) {
+    var open = hkTopic[key] === true;
+    return (
+      <div key={key} data-topic={key} style={{ borderTop: '1px solid ' + BK.line, display: hidden ? 'none' : 'block' }}>
+        <button type="button" aria-expanded={open} onClick={function () { setHkTopic(function (p) { var n = Object.assign({}, p); n[key] = !open; return n; }); }} style={BK_TOPIC}>
+          <span style={{ fontWeight: 800, width: 12 }}>{open ? '▾' : '▸'}</span>
+          <span style={{ fontWeight: 700 }}>{title}</span>
+          {needs && <span style={BK_STATUS.amber}>Needs a look</span>}
+        </button>
+        <div style={{ display: open ? 'block' : 'none', padding: '2px 0 12px 22px', fontSize: 12, color: BK.ink2 }}>{body}</div>
+      </div>
+    );
+  };
+
   return (
-    <div>
-      <h2 className="text-xl font-extrabold mb-3">🏦 Bank / البنك</h2>
+    <div data-testid="bank-screen" style={{ background: BK.bg, color: BK.ink, border: '1px solid ' + BK.line, borderRadius: 2, padding: 14, fontFamily: 'Inter, system-ui, sans-serif' }}>
+      {/* 1. HEADER: title · company · Sync all banks · + Connect bank, and one grey line that says how syncing works */}
+      <div className="flex items-center gap-2 flex-wrap" style={{ borderBottom: '1px solid ' + BK.line2, paddingBottom: 10 }}>
+        <h2 style={{ font: '800 20px Inter, system-ui, sans-serif', color: BK.ink, margin: 0, letterSpacing: '-0.01em' }}>Bank</h2>
+        <span style={{ flex: 1 }} />
+        <label style={{ fontSize: 11, fontWeight: 700, color: BK.ink3 }}>Company</label>
+        <select value={siloSel} onChange={function (e) { switchSilo(e.target.value); }} style={BK_SELECT} title="Switch company. The bank accounts below change to that company's.">
+          {bizRegistry.length === 0 ? <option value="">(loading companies…)</option> : null}
+          {bizRegistry.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' · Test' : '')}</option>; })}
+        </select>
+        <button type="button" onClick={function () { syncAllBanks(syncTargets); }} disabled={syncing || assigning || syncTargets.length === 0 || !!(syncAll && syncAll.busy)}
+          title={syncTargets.length ? 'Pull new lines now for every bank of this company, one after another.' : 'No live bank link for this company yet.'}
+          className="disabled:opacity-50" style={{ ...BK_GOLD, padding: '9px 18px', fontSize: 14 }}>
+          {syncAll && syncAll.busy ? 'Syncing ' + syncAll.at + ' of ' + syncAll.n + '…' : 'Sync all banks'}
+        </button>
+        <button type="button" onClick={function () { setError(''); setConnectBizSel(getActiveWaveBusiness() || ''); setConnectModalOpen(true); }} style={{ ...BK_BTN.plain, padding: '8px 12px', fontSize: 12 }}>
+          + Connect bank
+        </button>
+      </div>
+      <div data-testid="bank-sync-line" style={{ marginTop: 8, fontSize: 12, color: BK.ink3 }}>
+        The Hub pulls new bank lines by itself every 2 hours. Last pull: <b style={{ color: BK.ink2 }}>{lastPullWords(lastPullIso || null)}</b>. Press Sync all banks to pull now.
+      </div>
+      {syncAll && (syncAll.busy || syncAll.text) && (
+        <div role="status" style={{ ...BK_LINE, borderColor: syncAll.busy ? BK.line2 : syncAll.ok ? BK.green : BK.red, color: syncAll.busy ? BK.ink2 : syncAll.ok ? BK.green : BK.red }}>
+          <span style={{ flex: 1 }}>{syncAll.text}</span>
+          {!syncAll.busy && <button type="button" onClick={() => setSyncAll(null)} style={BK_LINK}>dismiss</button>}
+        </div>
+      )}
+
+      {/* SiloBanner only when something is off: a Test company, an unregistered one, or writes switched off */}
+      {siloWarn && (
+        <div style={{ marginTop: 10 }}>
+          <SiloBanner
+            registered={!!siloReg}
+            isTest={!!(siloReg && siloReg.is_production === false)}
+            canWrite={!!(siloReg && siloReg.writes_enabled === true)}
+            label={siloReg ? (siloReg.label || activeBiz) : (activeBiz ? ('Business ' + String(activeBiz).slice(0, 8)) : 'No business selected')}
+          />
+        </div>
+      )}
+
+      {/* one slim line for an error or a message, dismissable */}
+      {error && (
+        <div role="alert" style={{ ...BK_LINE, borderColor: BK.red, color: BK.red }}>
+          <span style={{ flex: 1 }}>{error}</span> <button onClick={() => setError('')} style={BK_LINK}>dismiss</button>
+        </div>
+      )}
+      {notice && !(syncShort && syncConn) && (
+        <div style={{ ...BK_LINE, color: BK.ink }}>
+          <span style={{ flex: 1 }}>{notice}</span> <button onClick={() => setNotice('')} style={BK_LINK}>dismiss</button>
+        </div>
+      )}
+
       {historyChoice && (
-        <div className="fixed inset-0 z-[210] bg-black/60 flex items-start justify-center p-4">
-          <div role="dialog" aria-modal="true" aria-labelledby="unlink-history-title" className="max-w-md w-full bg-white text-slate-900 rounded-xl p-4 shadow-xl">
+        <div className="fixed inset-0 z-[210] flex items-start justify-center p-4" style={{ background: 'rgba(0,0,0,0.7)' }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="unlink-history-title" className="max-w-md w-full p-4" style={{ background: BK.panel, color: BK.ink, border: '1px solid ' + BK.line2, borderRadius: 2 }}>
             <h3 id="unlink-history-title" className="font-bold">Remove {historyChoice.account.mask ? '••' + historyChoice.account.mask : historyChoice.account.name || 'account'} from RTM</h3>
-            <p className="text-sm mt-2">Choose whether past transactions should appear in RTM Transactions and its totals. You can change this later.</p>
+            <p className="text-sm mt-2" style={{ color: BK.ink2 }}>Choose whether past transactions should appear in RTM Transactions and its totals. You can change this later.</p>
             <div className="flex flex-wrap gap-2 mt-4">
               {[false, true].map(hide => (
-                <button key={String(hide)} type="button" className="border rounded px-3 py-1.5 text-sm font-semibold"
+                <button key={String(hide)} type="button" style={{ ...BK_BTN.plain, padding: '6px 12px', fontSize: 13 }}
                   onClick={() => { setHistoryChoice(null); removeBankLink(historyChoice.conn, historyChoice.account, hide); }}>
                   {hide ? 'Hide past transactions' : 'Keep past transactions'}
                 </button>
               ))}
-              <button type="button" className="px-2 text-sm underline" onClick={() => setHistoryChoice(null)}>Cancel</button>
+              <button type="button" style={{ ...BK_LINK, fontSize: 13 }} onClick={() => setHistoryChoice(null)}>Cancel</button>
             </div>
           </div>
         </div>
       )}
-      {unlinkedRtmAccounts.length > 0 && (
-        <details className="mb-3 rounded-lg border border-slate-200 bg-white p-3 text-slate-900">
-          <summary className="cursor-pointer text-sm font-bold">Unlinked RTM accounts ({unlinkedRtmAccounts.length})</summary>
-          {unlinkedRtmAccounts.map(a => (
-            <div key={a.plaid_account_id} className="mt-2 flex flex-wrap gap-2 items-center justify-between text-sm">
-              <span>{a.name || a.official_name || 'Bank account'}{a.mask ? ' ••' + a.mask : ''} · {a.hide_unlinked_transactions ? 'Past transactions hidden' : 'Past transactions kept'}</span>
-              <div className="flex flex-wrap gap-2">
-                {!a.hide_unlinked_transactions && <button type="button" className="rounded border px-2 py-1" onClick={() => viewAccountHistory(a.plaid_account_id)}>View history</button>}
-                <button type="button" disabled={assigning || syncing} className="border rounded px-2 py-1 disabled:opacity-50"
-                  onClick={() => removeBankLink({ id: a.connection_id }, a, !a.hide_unlinked_transactions, true)}>
-                  {a.hide_unlinked_transactions ? 'Show past transactions' : 'Hide past transactions'}
-                </button>
-              </div>
-            </div>
-          ))}
-        </details>
-      )}
 
       {connectModalOpen && (
-        <div className="fixed inset-0 z-[210] bg-black/70 backdrop-blur-sm flex items-start justify-center" style={{ padding: 16 }} onClick={function () { setConnectModalOpen(false); }}>
-          <div className="bg-white rounded-2xl shadow-2xl" onClick={function (e) { e.stopPropagation(); }} style={{ maxWidth: 480, width: '100%' }}>
-            <div className="rounded-t-2xl flex justify-between items-center" style={{ background: '#1d4ed8', padding: '14px 20px' }}>
-              <div className="text-base font-extrabold text-white">Which accounting silo does this bank belong to?</div>
-              <button onClick={function () { setConnectModalOpen(false); }} className="text-white text-xl font-bold" style={{ width: 32, height: 32 }}>✕</button>
+        <div className="fixed inset-0 z-[210] flex items-start justify-center" style={{ padding: 16, background: 'rgba(0,0,0,0.75)' }} onClick={function () { setConnectModalOpen(false); }}>
+          <div onClick={function (e) { e.stopPropagation(); }} style={{ maxWidth: 480, width: '100%', background: BK.panel, color: BK.ink, border: '1px solid ' + BK.line2, borderRadius: 2 }}>
+            <div className="flex justify-between items-center" style={{ borderBottom: '1px solid ' + BK.line2, padding: '14px 20px' }}>
+              <div className="text-base font-extrabold">Which accounting silo does this bank belong to?</div>
+              <button onClick={function () { setConnectModalOpen(false); }} className="text-xl font-bold" style={{ width: 32, height: 32, background: 'none', border: 0, color: BK.ink, cursor: 'pointer' }}>✕</button>
             </div>
-            <div className="p-4 text-slate-900">
-              <p className="text-xs text-slate-600 mb-3">This bank connection — and every transaction it imports — will belong to the silo you pick here. Choose carefully: it keeps Test and Production separate.</p>
+            <div className="p-4">
+              <p className="text-xs mb-3" style={{ color: BK.ink2 }}>This bank connection — and every transaction it imports — will belong to the silo you pick here. Choose carefully: it keeps Test and Production separate.</p>
               {bizRegistry.length === 0 ? (
-                <div className="bg-amber-100 text-amber-950 rounded-lg p-3 text-sm font-semibold">No Wave businesses are registered yet. Register one in Accounting → Wave Import before connecting a bank.</div>
+                <div className="p-3 text-sm font-semibold" style={{ ...BK_MSG.amber, marginTop: 0 }}>No Wave businesses are registered yet. Register one in Accounting → Wave Import before connecting a bank.</div>
               ) : (
                 <div className="space-y-2">
                   {bizRegistry.map(function (b) {
@@ -768,27 +907,28 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                     var isTest = b.is_production === false;
                     return (
                       <button key={b.wave_business_id} onClick={function () { setConnectBizSel(b.wave_business_id); }}
-                        className={'w-full text-left rounded-lg border-2 px-3 py-2 flex items-center justify-between ' + (sel ? 'border-blue-600 bg-blue-50' : 'border-slate-200 bg-white hover:bg-slate-50')}>
-                        <span className="font-bold text-sm text-slate-900">{b.label || b.wave_business_id}</span>
-                        <span className={'px-2 py-0.5 rounded text-[10px] font-extrabold ' + (isTest ? 'bg-amber-600 text-white' : 'bg-emerald-700 text-white')}>{isTest ? 'TEST' : 'PRODUCTION'}</span>
+                        className="w-full text-left px-3 py-2 flex items-center justify-between"
+                        style={{ background: sel ? BK.panel2 : BK.bg, border: '2px solid ' + (sel ? BK.gold : BK.line), borderRadius: 2, color: BK.ink, cursor: 'pointer' }}>
+                        <span className="font-bold text-sm">{b.label || b.wave_business_id}</span>
+                        <span style={isTest ? BK_STATUS.amber : BK_STATUS.green}>{isTest ? 'TEST' : 'PRODUCTION'}</span>
                       </button>
                     );
                   })}
                 </div>
               )}
               {/* v55.83-JT — explicit BACKFILL window chosen BEFORE opening Plaid Link. */}
-              <div className="mt-3 border-t border-slate-200 pt-3">
-                <label className="block text-[12px] font-bold text-slate-700 mb-1">Which transactions to bring in</label>
-                <label className="flex items-start gap-2 text-[12px] text-slate-800 mb-1 cursor-pointer">
+              <div className="mt-3 pt-3" style={{ borderTop: '1px solid ' + BK.line }}>
+                <label className="block text-[12px] font-bold mb-1" style={{ color: BK.ink }}>Which transactions to bring in</label>
+                <label className="flex items-start gap-2 text-[12px] mb-1 cursor-pointer" style={{ color: BK.ink2 }}>
                   <input type="radio" name="connectFrom" checked={connectFrom === 'continue'} onChange={function () { setConnectFrom('continue'); }} className="mt-0.5" />
                   <span><b>Continue from the last date already in the Hub</b> (recommended) — for an account the Hub already has, only transactions from its newest date onward come in (a week of overlap; anything already there is ignored, never doubled).</span>
                 </label>
-                <label className="flex items-start gap-2 text-[12px] text-slate-800 mb-2 cursor-pointer">
+                <label className="flex items-start gap-2 text-[12px] mb-2 cursor-pointer" style={{ color: BK.ink2 }}>
                   <input type="radio" name="connectFrom" checked={connectFrom === 'period'} onChange={function () { setConnectFrom('period'); }} className="mt-0.5" />
                   <span><b>Pull a period I choose</b> — brings in exactly the period below, even if older lines are already in the Hub (duplicates are still ignored).</span>
                 </label>
-                <div className="text-[11px] font-bold text-slate-600 mb-1">{connectFrom === 'continue' ? 'For an account the Hub has never had, start from:' : 'Period to pull:'}</div>
-                <select value={backfillWin} onChange={function (e) { setBackfillWin(e.target.value); }} className="w-full border border-slate-300 rounded px-2 py-2 text-sm">
+                <div className="text-[11px] font-bold mb-1" style={{ color: BK.ink3 }}>{connectFrom === 'continue' ? 'For an account the Hub has never had, start from:' : 'Period to pull:'}</div>
+                <select value={backfillWin} onChange={function (e) { setBackfillWin(e.target.value); }} className="w-full" style={{ ...BK_SELECT, padding: '7px 8px', fontSize: 13 }}>
                   <option value="30">Last 1 month</option>
                   <option value="90">Last 3 months</option>
                   <option value="180">Last 6 months</option>
@@ -798,106 +938,35 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   <option value="custom">Custom start date…</option>
                 </select>
                 {backfillWin === 'custom' && (
-                  <input type="date" value={backfillCustom} onChange={function (e) { setBackfillCustom(e.target.value); }} className="mt-2 border border-slate-300 rounded px-2 py-1 text-sm" />
+                  <input type="date" value={backfillCustom} onChange={function (e) { setBackfillCustom(e.target.value); }} className="mt-2" style={BK_SELECT} />
                 )}
-                <div className="text-[11px] text-slate-500 mt-1">{connectFrom === 'continue' ? <span>Accounts already in the Hub: from their <b>last date</b> to today. New accounts: from <b>{backfillStartDate()}</b> to today. After connecting, the message shows the date it continued from.</span> : <span>Will pull transactions from <b>{backfillStartDate()}</b> to today.</span>} You can pull more later with “Deep re-pull history”. Normal Sync afterward is incremental (pulls forward automatically).</div>
+                <div className="text-[11px] mt-1" style={{ color: BK.ink3 }}>{connectFrom === 'continue' ? <span>Accounts already in the Hub: from their <b>last date</b> to today. New accounts: from <b>{backfillStartDate()}</b> to today. After connecting, the message shows the date it continued from.</span> : <span>Will pull transactions from <b>{backfillStartDate()}</b> to today.</span>} You can pull more later with “Deep re-pull history”. Normal Sync afterward is incremental (pulls forward automatically).</div>
               </div>
             </div>
-            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 rounded-b-2xl p-3">
-              <button onClick={function () { setConnectModalOpen(false); }} className="px-4 py-2 bg-slate-300 hover:bg-slate-400 text-slate-900 text-sm font-bold rounded-lg">Cancel</button>
-              <button onClick={function () { var biz = connectBizSel; setConnectModalOpen(false); connectBank(biz); }} disabled={!connectBizSel} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-extrabold rounded-lg">Continue to Plaid (backfill {backfillLabel()}) →</button>
+            <div className="flex justify-end gap-2 p-3" style={{ borderTop: '1px solid ' + BK.line }}>
+              <button onClick={function () { setConnectModalOpen(false); }} style={{ ...BK_BTN.plain, padding: '8px 14px', fontSize: 13 }}>Cancel</button>
+              <button onClick={function () { var biz = connectBizSel; setConnectModalOpen(false); connectBank(biz); }} disabled={!connectBizSel} className="disabled:opacity-50" style={{ ...BK_GOLD, padding: '8px 14px', fontSize: 13 }}>Continue to Plaid (backfill {backfillLabel()}) →</button>
             </div>
           </div>
         </div>
       )}
 
-      {(function () {
-        var active = getActiveWaveBusiness();
-        if (active === 'RTM_BOOKS') return null;
-        var reg = null; bizRegistry.forEach(function (b) { if (b.wave_business_id === active) reg = b; });
-        return (
-          <SiloBanner
-            registered={!!reg}
-            isTest={!!(reg && reg.is_production === false)}
-            canWrite={!!(reg && reg.writes_enabled === true)}
-            label={reg ? (reg.label || active) : (active ? ('Business ' + String(active).slice(0, 8)) : 'No business selected')}
-          />
-        );
-      })()}
-
-      {error && (
-        <div className="bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded-lg mb-3">
-          {error} <button onClick={() => setError('')} className="ml-2 underline">dismiss</button>
-        </div>
-      )}
-
-      {notice && !(syncShort && syncConn) && (
-        /* v55.83-PA — contrast rule: explicit hex (dark skin overrides amber utilities; "Sync done" banner was red-on-yellow) */
-        <div className="text-xs p-3 rounded-lg mb-3 font-bold" style={{ background: '#fef3c7', border: '1px solid #f59e0b', color: '#431407' }}>
-          ⏳ {notice} <button onClick={() => setNotice('')} className="ml-2 underline" style={{ color: '#7c2d12' }}>dismiss</button>
-        </div>
-      )}
-
-      {plaidStatus && (siloSel !== 'RTM_BOOKS' || plaidEnv !== 'production' || plaidStatus.hasKeys === false) && (
-        <div className={'text-[11px] font-bold p-2.5 rounded-lg mb-3 border ' + (plaidEnv === 'production' ? 'bg-emerald-100 border-emerald-300 text-emerald-950' : 'bg-amber-100 border-amber-300 text-amber-950')}>
-          {plaidEnv === 'production'
-            ? '🔒 Production mode — "Connect Bank" will link your real bank accounts.'
-            : '🧪 Sandbox mode (testing). Real banks will NOT connect here. Pick any bank in the Plaid window, then log in with username user_good and password pass_good. To connect real KTC accounts you need Production keys from Plaid.'}
-          {plaidStatus.hasKeys === false && (
-            <span className="block mt-1 bg-red-100 text-red-950 rounded px-2 py-1">⚠ Plaid keys are not fully set in Vercel{plaidStatus.hasClientId === false ? ' — missing Client ID' : ''}{plaidStatus.hasSecret === false ? ' — missing Secret' : ''}. Connect Bank will fail until they're added and the app is redeployed.</span>
-          )}
-        </div>
-      )}
-
-      {/* Connected Banks — 5 Dec (Max: "This is such a spaghetti mess ... make it user friendly and clean and sharp"). ONE card per bank
+      {/* 2. BANK CARDS — 5 Dec (Max: "This is such a spaghetti mess ... make it user friendly and clean and sharp"). ONE card per bank
           sign-in: links of the same bank whose accounts share a last 4 are one card, and each account is shown once, from the link that
           really receives its lines (lib/bank-one-link signInCards). Card header: bank, one status word, newest line, one Sync button.
           One clean row per account. Everything long (sync details, link notes, duplicate accounts, older links) sits behind a small ▸,
-          collapsed. Display only: every line stays where it is, and every button is still there, one click deeper. The approved black
-          look (true black, square edges, solid status blocks), drawn here with explicit colours like the other new-look screens. */}
-      <div data-testid="bank-sign-ins" className="mb-3" style={{ background: BK.bg, color: BK.ink, border: '1px solid ' + BK.line, borderRadius: 2, padding: 14, fontFamily: 'Inter, system-ui, sans-serif' }}>
-        <div className="flex items-center justify-between mb-3 flex-wrap gap-2" style={{ borderBottom: '1px solid ' + BK.line2, paddingBottom: 10 }}>
-          <h3 style={{ font: '800 15px Inter, system-ui, sans-serif', color: BK.ink, margin: 0 }}>{siloSel === 'RTM_BOOKS' ? 'RTM bank accounts' : 'Bank accounts'}</h3>
-          <div className="flex items-center gap-2">
-            <label style={{ fontSize: 11, fontWeight: 700, color: BK.ink3 }}>Company</label>
-            <select value={siloSel} onChange={function (e) { switchSilo(e.target.value); }} style={BK_SELECT} title="Switch company. The bank accounts below change to that company's.">
-              {bizRegistry.length === 0 ? <option value="">(loading companies…)</option> : null}
-              {bizRegistry.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' · Test' : '')}</option>; })}
-            </select>
-            <button onClick={function () { setError(''); setConnectBizSel(getActiveWaveBusiness() || ''); setConnectModalOpen(true); }} style={BK_GOLD}>
-              + Connect Bank
-            </button>
-          </div>
-        </div>
+          collapsed. Display only: every line stays where it is, and every button is still there, one click deeper. */}
+      <div data-testid="bank-sign-ins" style={{ marginTop: 12, color: BK.ink }}>
+        {siloSel === 'RTM_BOOKS' && <h3 style={{ font: '800 11px Inter, system-ui, sans-serif', color: BK.ink3, margin: '0 0 8px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>RTM bank accounts</h3>}
 
         {connections.length === 0 ? (
           <div className="text-center py-6" style={{ color: BK.ink3 }}>
-            <p className="text-xs">No banks connected yet. Press “+ Connect Bank” to link one.</p>
+            <p className="text-xs">No banks connected yet. Press “+ Connect bank” at the top to link one.</p>
             {plaidEnv === 'sandbox' && (
               <p className="text-[10px] mt-1">Test mode: log in with user_good / pass_good (not a real bank)</p>
             )}
           </div>
         ) : (() => {
-          // v55.83-JY / KF — each ACCOUNT shows under its own company (one sign-in can hold two companies' accounts). The active company
-          // is the main area; other companies' accounts sit in a collapsed area so nobody syncs or repairs the wrong company's bank.
-          var activeBiz = getActiveWaveBusiness();
-          var effSilo = accountCompany;
-          var acctsByConn = function (c) { return linkedAccounts.filter(function (a) { return a.connection_id === c.id; }); };
-          var hasKnownAccounts = c => plaidAccts.some(a => a.connection_id === c.id);
-          var isSharedLink = c => new Set(plaidAccts.filter(a => a.connection_id === c.id).map(a => effSilo(a, c))).size > 1;
-          var acctActive = function (a, c) { var s = effSilo(a, c); return activeBiz === 'RTM_BOOKS' ? s === activeBiz : !s || s === activeBiz; };
-          var acctOther = function (a, c) { var s = effSilo(a, c); return s && s !== activeBiz; };
-          var connHasActive = function (c) { var x = acctsByConn(c); if (!x.length) { return !hasKnownAccounts(c) && (c.wave_business_id === activeBiz || (!c.wave_business_id && activeBiz !== 'RTM_BOOKS')); } return x.some(function (a) { return acctActive(a, c); }); };
-          var connHasOther = function (c) { var x = acctsByConn(c); if (!x.length) { return !hasKnownAccounts(c) && c.wave_business_id && c.wave_business_id !== activeBiz; } return x.some(function (a) { return acctOther(a, c); }); };
-          // v55.83-KK — a link whose accounts are ALL older copies of a newer link's accounts is "fully superseded": it is no card of its
-          // own any more; it sits under its card's ▸ Older links with all its buttons.
-          var thisSilo = connections.filter(function (c) { return connHasActive(c) && !supersededConnIds[c.id]; });
-          var otherSilo = connections.filter(function (c) { return connHasOther(c) && !supersededConnIds[c.id]; });
-          var dupConns = connections.filter(function (c) { return supersededConnIds[c.id] && connHasActive(c); });
-          var cardOf = {}; oneLink.cards.forEach(function (card) { card.links.forEach(function (l) { cardOf[l.id] = card; }); });
-          var cardsFor = function (list) { var seen = {}; var out = []; list.forEach(function (c) { var card = cardOf[c.id]; if (card && !seen[card.key]) { seen[card.key] = true; out.push(card); } }); return out; };
-          var activeCards = cardsFor(thisSilo.concat(dupConns));
-          var otherCards = cardsFor(otherSilo);
           var nowMs = Date.now();
           var fmtDay = function (x) { return x ? fmtET(x, 'date') : 'date unknown'; };
           // what a link holds for this area: its accounts of this company, those shown as the live copy, and the older copies
@@ -951,8 +1020,9 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
             var cnt = reconciledTxns.filter(function (t) { return t.account_id === a.plaid_account_id; }).length;
             var oldCnt = reconciledTxns.filter(function (t) { return t._oldLink && t.account_id === a.plaid_account_id; }).length; // GM 4 Dec — included in cnt, shown apart
             var newestD = newestForKey(acctKey(a)); // v55.83-KK — newest across all aliases of this real account
-            var _agoDays = newestD ? Math.floor((new Date().getTime() - new Date(newestD + 'T00:00:00').getTime()) / 86400000) : null;
-            var _stale = _agoDays != null && _agoDays > 7;
+            // 5 Dec (GM: Max read "Behind 26 days" as out of sync) — a quiet account is not a broken one: the row shows its last line in plain
+            // grey; a warning tag shows only when the LINK itself is not pulling, failed, or needs a new sign-in (lib/bank-one-link accountLinkTag)
+            var linkTag = accountLinkTag(c, { now: Date.now(), fmtDate: function (x) { return fmtET(x, 'date'); }, linkNewest: linkNewestDate(c, transactions.filter(function (t) { return t.connection_id === c.id; })) });
             return (
               <div key={a.plaid_account_id} className="flex items-center justify-between gap-2 flex-wrap" style={{ borderTop: '1px solid ' + BK.line, padding: '7px 2px' }}>
                 <div style={{ fontSize: 13, color: BK.ink }}>
@@ -962,8 +1032,8 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   {privMsg[a.plaid_account_id] && <span className="ml-2 text-[11px] font-bold" style={{ color: privMsg[a.plaid_account_id].ok ? BK.green : BK.red }}>{privMsg[a.plaid_account_id].text}</span>}
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <span style={{ fontSize: 12, color: BK.ink2 }}>{cnt + ' line' + (cnt === 1 ? '' : 's') + (newestD ? (' · newest ' + newestD) : ' · none yet')}</span>
-                  {_stale && <span style={BK_TAG.amber} title="The newest line of this account is older than a week. Sync, or Reconnect the bank if it stays like this.">{'Behind ' + _agoDays + ' days'}</span>}
+                  <span style={{ fontSize: 12, color: BK.ink3 }}>{cnt + ' line' + (cnt === 1 ? '' : 's') + (newestD ? (' · last line ' + newestD) : ' · no lines yet')}</span>
+                  {linkTag && <span data-link-tag={linkTag.tone} style={linkTag.tone === 'red' ? { ...BK_TAG.red, marginLeft: 0 } : BK_TAG.amber} title={linkTag.title}>{linkTag.text}</span>}
                   {oldCnt > 0 && <button type="button" onClick={function () { setAcctFilter(a.plaid_account_id); setView('oldlink'); }} title="These lines still sit on a removed bank link for this account. They already count in the reports. Click to list them." style={BK_TAG.amberBtn}>{oldCnt} on an old link</button>}
                   {canManageLinks && <details style={{ fontSize: 11 }}>
                     <summary style={BK_SUMMARY}>Manage</summary>
@@ -1002,7 +1072,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   {canManageLinks && (st.key === 'reconnect' || st.key === 'failed') && (
                     <button type="button" onClick={() => reconnectBank(c)} disabled={syncing || assigning} title="Sign in to this bank again. The same link is repaired: no new link, nothing moved." style={BK_BTN.red}>Reconnect</button>
                   )}
-                  <button onClick={() => syncTransactions(c.id)} disabled={syncing || assigning} title="Bring in new lines for this bank (forward from the last date the Hub has)." style={BK_GOLD}>
+                  <button onClick={() => syncTransactions(c.id)} disabled={syncing || assigning} title="Bring in new lines for this bank (forward from the last date the Hub has)." style={BK_SYNC}>
                     {syncing ? '⏳ Syncing…' : '🔄 Sync new transactions'}
                   </button>
                 </div>
@@ -1021,7 +1091,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                       <div className="flex items-center gap-1 flex-wrap" style={{ marginTop: 6 }}>
                         {canManageLinks && st.key !== 'reconnect' && st.key !== 'failed' && <button type="button" onClick={() => reconnectBank(c)} disabled={syncing || assigning} title="Sign in to this bank again. The same link is repaired: no new link, nothing moved." style={BK_BTN.plain}>Reconnect</button>}
                         {canViewAllAccounts && (
-                          <button onClick={() => { var s = backfillStartDate(); var e = new Date().toISOString().split('T')[0]; if (window.confirm('Re-pull history for ' + (c.institution_name || 'this bank') + '?\n\nBrings in lines from ' + s + ' to ' + e + ' (window: ' + backfillLabel() + ', change it with BACKFILL above the list).\n\nSafe to repeat: existing lines and matches are kept, nothing is doubled.')) { syncTransactions(c.id, 0, true); } }} disabled={syncing} title="Bring in older history from the BACKFILL window. Safe to repeat." style={BK_BTN.plain}>
+                          <button onClick={() => { var s = backfillStartDate(); var e = new Date().toISOString().split('T')[0]; if (window.confirm('Re-pull history for ' + (c.institution_name || 'this bank') + '?\n\nBrings in lines from ' + s + ' to ' + e + ' (window: ' + backfillLabel() + ', change it under Housekeeping → Re-pull older history).\n\nSafe to repeat: existing lines and matches are kept, nothing is doubled.')) { syncTransactions(c.id, 0, true); } }} disabled={syncing} title="Bring in older history from the window chosen under Housekeeping → Re-pull older history. Safe to repeat." style={BK_BTN.plain}>
                             ⏬ Re-pull history
                           </button>
                         )}
@@ -1067,7 +1137,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                             </div>
                           );
                         })}
-                        <div style={{ marginTop: 4, color: BK.ink3 }}>Removing an older link safely (its matched lines moved first) is done in “Duplicate bank links” below.</div>
+                        <div style={{ marginTop: 4, color: BK.ink3 }}>Removing an older link safely (its matched lines moved first) is done under Housekeeping → “Duplicate bank links”.</div>
                       </div>
                     </details>
                   )}
@@ -1078,28 +1148,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           return (
             <div className="space-y-3">
               {activeBiz !== 'RTM_BOOKS' && <div style={{ fontSize: 11, fontWeight: 800, color: BK.ink3, letterSpacing: '0.06em', textTransform: 'uppercase' }}>Bank accounts for {bizLabel(activeBiz)}</div>}
-              {activeCards.length === 0 ? <div style={{ fontSize: 12, color: BK.ink3 }}>No bank accounts for this company yet. Press “+ Connect Bank” above (choose this company), or use “Manage” on an account of another company.</div> : activeCards.map(function (card) { var c = card.primary; return renderConnCard(c, false, 'active'); })}
-              {/* the long notes about reconnected and removed links: one small ▸, collapsed */}
-              {(reconHiddenDup > 0 || reconKeptOld > 0 || oldLinkShown > 0 || oldLinkCopiesHidden > 0 || oldLinkDupHidden > 0) && (
-                <details style={{ fontSize: 12, color: BK.ink2 }}>
-                  <summary style={BK_SUMMARY}>{'Details: lines from older links' + (oldLinkShown > 0 ? ' (' + oldLinkShown + ' on a removed link)' : '')}</summary>
-                  {/* v55.83-KL — never silently drop: report exactly how a reconnected link was reconciled. */}
-                  {(reconHiddenDup > 0 || reconKeptOld > 0) && (
-                    <div style={{ marginTop: 6 }}>
-                      ℹ Reconnected link reconciled: {reconHiddenDup} duplicate transaction{reconHiddenDup === 1 ? '' : 's'} hidden (already on the current link){reconKeptOld > 0 ? (', ' + reconKeptOld + ' kept from the old link (' + reconKeptUnique + ' unique' + (reconKeptMatched > 0 ? ', ' + reconKeptMatched + ' matched' : '') + ')') : ''}. Nothing was dropped from totals.
-                    </div>
-                  )}
-                  {/* GM 4 Dec — never silently hide: lines still on a removed (archived) link are listed, tagged, and counted here */}
-                  {(oldLinkShown > 0 || oldLinkCopiesHidden > 0 || oldLinkDupHidden > 0) && (
-                    <div style={{ marginTop: 6 }}>
-                      ⚠ {oldLinkShown} line{oldLinkShown === 1 ? '' : 's'} for {bizLabel(activeBiz)} still sit{oldLinkShown === 1 ? 's' : ''} on a removed (archived) bank link{oldLinkWithWork > 0 ? (' — ' + oldLinkWithWork + ' of them matched, linked or categorised') : ''}. They are shown in the list tagged OLD LINK (button “On an old link”) and they already count in the P&amp;L, cash P&amp;L, tax view and Bank Review. Nothing has been moved.
-                      {(oldLinkCopiesHidden > 0 || oldLinkDupHidden > 0) && <span className="block mt-0.5">Not listed: {oldLinkCopiesHidden} untouched {oldLinkCopiesHidden === 1 ? 'copy' : 'copies'} of a line already on the live link{oldLinkDupHidden > 0 ? (' and ' + oldLinkDupHidden + ' line' + (oldLinkDupHidden === 1 ? '' : 's') + ' already marked duplicate') : ''}.</span>}
-                    </div>
-                  )}
-                </details>
-              )}
-              {/* v55.83-ABM (Max, 3 Dec) — says what each duplicate link holds and removes it safely (kept lines are moved first); 5 Dec: one line per bank */}
-              <BankLinkCleanup key={activeBiz} canManage={canManageLinks} companyId={activeBiz} onDone={loadData} reloadKey={connections.length} />
+              {activeCards.length === 0 ? <div style={{ fontSize: 12, color: BK.ink3 }}>No bank accounts for this company yet. Press “+ Connect bank” at the top (choose this company), or use “Manage” on an account of another company.</div> : activeCards.map(function (card) { var c = card.primary; return renderConnCard(c, false, 'active'); })}
               {activeBiz !== 'RTM_BOOKS' && canViewAllAccounts && otherSilo.length > 0 && (
                 <div style={{ borderTop: '1px solid ' + BK.line, paddingTop: 8 }}>
                   <button onClick={() => setShowOtherSilos(!showOtherSilos)} style={BK_SUMMARY_BTN}>
@@ -1118,188 +1167,263 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         })()}
       </div>
 
-      {/* Summary Cards */}
-      {(function () {
-        var unassigned = siloSel === 'RTM_BOOKS' ? [] : connections.filter(function (c) { return !c.wave_business_id; });
-        if (unassigned.length === 0) { return null; }
-        return (
-          <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3">
-            <div className="text-sm font-extrabold text-amber-950 mb-1">⚠ Unassigned Bank Data ({unassigned.length})</div>
-            <div className="text-[11px] text-amber-900 mb-2">These bank connections are not assigned to an accounting silo. Their transactions are hidden from normal Bank Review and cannot be synced until assigned. Assign each to a registered Wave business.</div>
-            <div className="space-y-2">
+      {/* 3. HOUSEKEEPING — 5 Dec (Max: "those messages on top ... remove, duplicate, keep, remove ... Put it under one heading ... where I can
+          drill down"). ONE closed heading with a count of what needs a person; inside, one closed drill-down per topic with its count.
+          Nothing about duplicates, removed lines or old links sits outside it. The panels inside are mounted while closed (hidden), so
+          their real counts load (the duplicate check and the duplicate-links picture are reads). */}
+      <div data-testid="bank-housekeeping" style={{ marginTop: 12, background: BK.panel, border: '1px solid ' + BK.line, borderRadius: 2, padding: '0 12px' }}>
+        <button type="button" aria-expanded={hkOpen} onClick={() => setHkOpen(!hkOpen)} style={{ ...BK_TOPIC, padding: '11px 2px' }}>
+          <span style={{ font: '800 15px Inter, system-ui, sans-serif' }}>Housekeeping</span>
+          <span style={{ color: BK.ink3 }}>·</span>
+          {needN > 0
+            ? <span style={BK_STATUS.amber}>{needN + ' need' + (needN === 1 ? 's' : '') + ' a look'}</span>
+            : <span style={{ fontSize: 12, color: BK.ink3, fontWeight: 700 }}>{hkChecking ? 'checking…' : 'nothing needs a look'}</span>}
+          <span style={{ flex: 1 }} />
+          <span style={{ fontWeight: 800 }}>{hkOpen ? '▾' : '▸'}</span>
+        </button>
+        <div style={{ display: hkOpen ? 'block' : 'none', paddingBottom: 4 }}>
+          {/* v55.83-BU — the bank-connection service, only when something is wrong (normal production needs no message) */}
+          {plaidProblem && renderTopic('plaid', plaidEnv !== 'production' ? 'Bank connection service is in test mode' : 'Bank connection keys are missing', 1, true, (
+            <div>
+              {plaidEnv !== 'production' && <div>Sandbox mode (testing). Real banks will NOT connect here. Pick any bank in the Plaid window, then log in with username user_good and password pass_good. To connect real KTC accounts you need Production keys from Plaid.</div>}
+              {plaidStatus.hasKeys === false && (
+                <div style={{ ...BK_MSG.red }}>⚠ Plaid keys are not fully set in Vercel{plaidStatus.hasClientId === false ? ' — missing Client ID' : ''}{plaidStatus.hasSecret === false ? ' — missing Secret' : ''}. Connect Bank will fail until they're added and the app is redeployed.</div>
+              )}
+            </div>
+          ))}
+          {/* v55.83-SO — the same bank line recorded twice: pairs with Keep / Remove, the batch, and the removed list with Restore (two topics) */}
+          {siloSel !== 'RTM_BOOKS' && <DuplicateCheckPanel userProfile={userProfile} embedded tone="dark" renderTopic={renderTopic} onCount={setDupInfo} onChanged={loadData} />}
+          {/* v55.83-ABM (Max, 3 Dec) — says what each duplicate link holds and removes it safely (kept lines are moved first); 5 Dec: one line per bank */}
+          {canManageLinks && renderTopic('dup_links', 'Duplicate bank links' + (linkDupInfo ? ' (' + linkDupInfo.banks + ')' : ''), linkDupInfo ? linkDupInfo.banks : null, linkNeeds > 0,
+            <BankLinkCleanup key={activeBiz} canManage={canManageLinks} companyId={activeBiz} onDone={loadData} reloadKey={connections.length} embedded onCount={setLinkDupInfo} />,
+            !linkDupInfo || (linkDupInfo.banks === 0 && !linkDupInfo.error))}
+          {/* the long notes about reconnected and removed links */}
+          {oldLinesNote && renderTopic('old_lines', 'Lines on older links (' + (oldLinkShown + reconKeptOld) + ')', oldLinkShown + reconKeptOld, false, (
+            <div>
+              {/* v55.83-KL — never silently drop: report exactly how a reconnected link was reconciled. */}
+              {(reconHiddenDup > 0 || reconKeptOld > 0) && (
+                <div style={{ marginTop: 2 }}>
+                  Reconnected link reconciled: {reconHiddenDup} duplicate transaction{reconHiddenDup === 1 ? '' : 's'} hidden (already on the current link){reconKeptOld > 0 ? (', ' + reconKeptOld + ' kept from the old link (' + reconKeptUnique + ' unique' + (reconKeptMatched > 0 ? ', ' + reconKeptMatched + ' matched' : '') + ')') : ''}. Nothing was dropped from totals.
+                </div>
+              )}
+              {/* GM 4 Dec — never silently hide: lines still on a removed (archived) link are listed, tagged, and counted here */}
+              {(oldLinkShown > 0 || oldLinkCopiesHidden > 0 || oldLinkDupHidden > 0) && (
+                <div style={{ marginTop: 6 }}>
+                  {oldLinkShown} line{oldLinkShown === 1 ? '' : 's'} for {bizLabel(activeBiz)} still sit{oldLinkShown === 1 ? 's' : ''} on a removed (archived) bank link{oldLinkWithWork > 0 ? (' — ' + oldLinkWithWork + ' of them matched, linked or categorised') : ''}. They are shown in the list tagged OLD LINK (button “On an old link”) and they already count in the P&amp;L, cash P&amp;L, tax view and Bank Review. Nothing has been moved.
+                  {(oldLinkCopiesHidden > 0 || oldLinkDupHidden > 0) && <span className="block mt-0.5">Not listed: {oldLinkCopiesHidden} untouched {oldLinkCopiesHidden === 1 ? 'copy' : 'copies'} of a line already on the live link{oldLinkDupHidden > 0 ? (' and ' + oldLinkDupHidden + ' line' + (oldLinkDupHidden === 1 ? '' : 's') + ' already marked duplicate') : ''}.</span>}
+                </div>
+              )}
+              {oldLinkInScope > 0 && <button type="button" onClick={() => setView('oldlink')} style={{ ...BK_BTN.plain, marginTop: 6 }}>List them</button>}
+            </div>
+          ))}
+          {unlinkedRtmAccounts.length > 0 && renderTopic('unlinked_rtm', 'Unlinked RTM accounts (' + unlinkedRtmAccounts.length + ')', unlinkedRtmAccounts.length, false, (
+            <div>
+              {unlinkedRtmAccounts.map(a => (
+                <div key={a.plaid_account_id} className="flex flex-wrap gap-2 items-center justify-between" style={{ borderTop: '1px solid ' + BK.line, padding: '6px 0', color: BK.ink }}>
+                  <span>{a.name || a.official_name || 'Bank account'}{a.mask ? ' ••' + a.mask : ''} · {a.hide_unlinked_transactions ? 'Past transactions hidden' : 'Past transactions kept'}</span>
+                  <div className="flex flex-wrap gap-2">
+                    {!a.hide_unlinked_transactions && <button type="button" style={BK_BTN.plain} onClick={() => viewAccountHistory(a.plaid_account_id)}>View history</button>}
+                    <button type="button" disabled={assigning || syncing} className="disabled:opacity-50" style={BK_BTN.plain}
+                      onClick={() => removeBankLink({ id: a.connection_id }, a, !a.hide_unlinked_transactions, true)}>
+                      {a.hide_unlinked_transactions ? 'Show past transactions' : 'Hide past transactions'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+          {unassigned.length > 0 && renderTopic('no_company', 'Bank data with no company (' + unassigned.length + ')', unassigned.length, true, (
+            <div>
+              <div style={{ marginBottom: 6 }}>These bank connections are not assigned to an accounting silo. Their transactions are hidden from normal Bank Review and cannot be synced until assigned. Assign each to a registered Wave business.</div>
               {unassigned.map(function (c) {
                 return (
-                  <div key={c.id} className="bg-white rounded-lg border border-amber-200 p-2 flex flex-wrap items-center justify-between gap-2">
-                    <div className="text-xs text-slate-900">
-                      <div className="font-bold">{c.institution_name || 'Unknown Bank'}</div>
-                      <div className="text-[10px] text-slate-500">Connected {c.created_at ? fmtET(c.created_at, 'date') : '—'} · last sync {c.last_synced ? fmtET(c.last_synced, 'date') : 'never'}</div>
+                  <div key={c.id} className="flex flex-wrap items-center justify-between gap-2" style={{ borderTop: '1px solid ' + BK.line, padding: '6px 0' }}>
+                    <div style={{ color: BK.ink }}>
+                      <div style={{ fontWeight: 700 }}>{c.institution_name || 'Unknown Bank'}</div>
+                      <div style={{ fontSize: 11, color: BK.ink3 }}>Connected {c.created_at ? fmtET(c.created_at, 'date') : '—'} · last sync {c.last_synced ? fmtET(c.last_synced, 'date') : 'never'}</div>
                     </div>
                     <div className="flex items-center gap-2">
-                      <select value={assignSel[c.id] || ''} onChange={function (e) { var v = e.target.value; setAssignSel(function (p) { var n = Object.assign({}, p); n[c.id] = v; return n; }); }} className="px-2 py-1 border border-slate-300 rounded text-xs text-slate-900 bg-white">
+                      <select value={assignSel[c.id] || ''} onChange={function (e) { var v = e.target.value; setAssignSel(function (p) { var n = Object.assign({}, p); n[c.id] = v; return n; }); }} style={BK_SELECT}>
                         <option value="">— assign to silo —</option>
                         {bizRegistry.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' (Test)' : ' (Production)')}</option>; })}
                       </select>
-                      <button onClick={function () { assignConnection(c); }} disabled={assigning || !assignSel[c.id]} className="px-3 py-1 bg-amber-600 hover:bg-amber-700 disabled:opacity-50 text-white text-xs font-bold rounded">{assigning ? 'Assigning…' : 'Assign'}</button>
+                      <button onClick={function () { assignConnection(c); }} disabled={assigning || !assignSel[c.id]} className="disabled:opacity-50" style={BK_BTN.amber}>{assigning ? 'Assigning…' : 'Assign'}</button>
                       {deleteLinkButton(c)}
                     </div>
                   </div>
                 );
               })}
+              {bizRegistry.length === 0 && <div style={{ marginTop: 6, color: BK.amber }}>No Wave businesses are registered yet — register one in Accounting → Wave Import before assigning.</div>}
             </div>
-            {bizRegistry.length === 0 && <div className="mt-2 text-[10px] text-amber-800">No Wave businesses are registered yet — register one in Accounting → Wave Import before assigning.</div>}
-          </div>
-        );
-      })()}
+          ))}
+          {/* v55.83-QC (Max): manual statement import — the guaranteed route when a bank (M&T) won't give Plaid its history. bank.connections
+              permission; super admins always. */}
+          {canImportStatement && renderTopic('import', 'Import a bank statement (PDF or CSV)', null, false, (
+            <StatementImport key={siloSel} companyId={siloSel === 'RTM_BOOKS' ? siloSel : undefined} userProfile={userProfile} canUse={isSuperAdmin || !!(modulePerms && modulePerms['bank.connections'] === true)} />
+          ))}
+          {/* v55.83-JT — the BACKFILL window: how far back "Re-pull history" (each card ▸ Details) and Connect bank reach */}
+          {renderTopic('backfill', 'Re-pull older history', null, false, (
+            <div className="flex items-center gap-2 flex-wrap">
+              <label style={{ fontSize: 11, fontWeight: 800, color: BK.ink3, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Backfill window</label>
+              <select value={backfillWin} onChange={e => setBackfillWin(e.target.value)} style={BK_SELECT} title="How far back 'Deep re-pull history' (and Connect Bank) will backfill. Normal 'Sync (incremental)' ignores this and pulls forward from the last synced date.">
+                <option value="30">1 month</option>
+                <option value="90">3 months</option>
+                <option value="180">6 months</option>
+                <option value="365">1 year</option>
+                <option value="cy">Current year</option>
+                <option value="all">All (~2 yr)</option>
+                <option value="custom">Custom date…</option>
+              </select>
+              {backfillWin === 'custom' && <input type="date" value={backfillCustom} onChange={e => setBackfillCustom(e.target.value)} style={BK_SELECT} />}
+              <span style={{ width: '100%', color: BK.ink3 }}>Pick the window here, then press “⏬ Re-pull history” on the bank card (▸ Details). Safe to repeat: existing lines and matches are kept, nothing is doubled.</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 4. TOTALS — four black tiles; money in / out only for people allowed to see bank balances */}
       {transactions.length > 0 && (
-        <div className="grid grid-cols-2 gap-2 mb-3">
+        <div data-testid="bank-totals" className="flex gap-2 flex-wrap" style={{ marginTop: 12 }}>
           {seeBankBalances && <>
-          <div className="bg-green-50 rounded-xl p-3 border border-green-200">
-            <div className="text-[10px] text-green-600 font-bold">Money In / وارد</div>
-            <div className="text-lg font-black text-green-700">{fmtMoney(totalIn)}</div>
+          <div style={BK_TILE}>
+            <div style={BK_TILE_LABEL}>Money in</div>
+            <div style={{ font: '800 20px Inter, system-ui, sans-serif', color: BK.green, fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(totalIn)}</div>
           </div>
-          <div className="bg-red-50 rounded-xl p-3 border border-red-200">
-            <div className="text-[10px] text-red-600 font-bold">Money Out / صادر</div>
-            <div className="text-lg font-black text-red-700">{fmtMoney(totalOut)}</div>
+          <div style={BK_TILE}>
+            <div style={BK_TILE_LABEL}>Money out</div>
+            <div style={{ font: '800 20px Inter, system-ui, sans-serif', color: BK.red, fontVariantNumeric: 'tabular-nums' }}>{fmtMoney(totalOut)}</div>
           </div>
           </>}
-          <div className="bg-blue-50 rounded-xl p-3 border border-blue-200">
-            <div className="text-[10px] text-blue-600 font-bold">Matched / متطابق</div>
-            <div className="text-lg font-black text-blue-700">{matchedCount}</div>
+          <div style={BK_TILE}>
+            <div style={BK_TILE_LABEL}>Matched</div>
+            <div style={{ font: '800 20px Inter, system-ui, sans-serif', color: BK.ink, fontVariantNumeric: 'tabular-nums' }}>{matchedCount}</div>
           </div>
-          <div className="bg-amber-50 rounded-xl p-3 border border-amber-200">
-            <div className="text-[10px] text-amber-600 font-bold">Unmatched / غير متطابق</div>
-            <div className="text-lg font-black text-amber-900">{unmatchedCount}</div>
+          <div style={BK_TILE}>
+            <div style={BK_TILE_LABEL}>Unmatched</div>
+            <div style={{ font: '800 20px Inter, system-ui, sans-serif', color: BK.amber, fontVariantNumeric: 'tabular-nums' }}>{unmatchedCount}</div>
           </div>
         </div>
       )}
 
-      {/* v55.83-QC (Max): manual CSV statement import — the guaranteed route
-          when a bank (M&T) won't give Plaid its history. bank.connections
-          permission; super admins always. */}
-      {/* v55.83-SO — after a sync or a statement upload: look for the same bank line recorded twice */}
-      {siloSel !== 'RTM_BOOKS' && <DuplicateCheckPanel userProfile={userProfile} />}
-      <StatementImport key={siloSel} companyId={siloSel === 'RTM_BOOKS' ? siloSel : undefined} userProfile={userProfile} canUse={isSuperAdmin || !!(modulePerms && modulePerms['bank.connections'] === true)} />
-
-      {/* Pull range (changes Plaid import) vs display filters (change only what you see) */}
+      {/* 5. FILTERS (they change only what you see, never what is pulled) */}
       {transactions.length > 0 && (
-        <div id="bank-transaction-filters" className="flex items-center gap-2 mb-3 flex-wrap">
-          <div className="flex items-center gap-1 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
-            <label className="text-[10px] text-amber-800 font-bold">⟳ BACKFILL</label>
-            <select value={backfillWin} onChange={e => setBackfillWin(e.target.value)} className="text-xs bg-transparent border-0 focus:ring-0 text-amber-900 font-semibold" title="How far back 'Deep re-pull history' (and Connect Bank) will backfill. Normal 'Sync (incremental)' ignores this and pulls forward from the last synced date.">
-              <option value="30">1 month</option>
-              <option value="90">3 months</option>
-              <option value="180">6 months</option>
-              <option value="365">1 year</option>
-              <option value="cy">Current year</option>
-              <option value="all">All (~2 yr)</option>
-              <option value="custom">Custom date…</option>
-            </select>
-            {backfillWin === 'custom' && <input type="date" value={backfillCustom} onChange={e => setBackfillCustom(e.target.value)} className="text-xs border border-amber-300 rounded px-1 text-amber-900" />}
-          </div>
-          <div className="flex items-center gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
-            <label className="text-[10px] text-slate-500 font-bold">👁 VIEW</label>
-            <select value={acctFilter} onChange={e => setAcctFilter(e.target.value)} className="text-xs bg-transparent border-0 focus:ring-0 text-slate-700" title="Show only transactions for one bank account">
-              {canViewAllAccounts && <option value="all">All accounts</option>}
-              {(function () {
-                // v55.83-GI — only list accounts present in THIS silo's (already-scoped) transactions,
-                // not every Plaid account, so staff don't see other silos' accounts.
-                var seen = {}; var opts = []; var paMap = {};
-                plaidAccts.forEach(function (a) { if (a && a.plaid_account_id) { paMap[a.plaid_account_id] = a; } });
-                reconciledTxns.forEach(function (t) { // v55.83-KL — reconciled set: superseded aliases are re-stamped to canonical
-                  if (!t.account_id || seen[t.account_id]) { return; }
-                  if (supersededAcctIds[t.account_id]) { return; }
-                  if (siloSel === 'RTM_BOOKS' && t.wave_business_id !== siloSel) return;
-                  if (!keptRtmAccountIds.has(t.account_id)) {
-                    if (t.connection_id && !activeConnIds[t.connection_id]) { return; }
-                    if (excludedAccountIds.has(t.account_id)) return;
-                  }
-                  seen[t.account_id] = true;
-                  var a = paMap[t.account_id];
-                  var label = a ? ((a.name || a.official_name || 'Account') + (a.mask ? (' ••' + a.mask) : '')) : ('Account ••' + String(t.account_id).slice(-4));
-                  opts.push(<option key={t.account_id} value={t.account_id}>{label}{keptRtmAccountIds.has(t.account_id) ? ' · History only' : ''}</option>);
-                });
-                return opts;
-              })()}
-            </select>
-            <span className="text-slate-300">·</span>
-            <select value={viewRange} onChange={e => setViewRange(e.target.value)} className="text-xs bg-transparent border-0 focus:ring-0 text-slate-700" title="Filter the visible list by date (does not re-sync)">
-              <option value="all">All dates</option>
-              <option value="7">Last 7 days</option>
-              <option value="30">Last 30 days</option>
-              <option value="60">Last 60 days</option>
-              <option value="90">Last 90 days</option>
-            </select>
-            {(() => {
-              const f = floorDateFor({ window: visCfg.window, customDays: visCfg.customDays, customFrom: visCfg.customFrom, isSuperAdmin }, new Date());
-              const lbl = isSuperAdmin ? 'All history (super-admin)' : labelForWindow(visCfg.window, visCfg.customDays);
-              return <span className="text-[11px] text-slate-500 ml-1" title="Org history-visibility window (super admin sets it in Settings → Accounting Visibility).">· Visibility: <b className={f ? 'text-sky-600' : 'text-slate-700'}>{lbl}</b>{f ? ` (from ${f})` : ''}</span>;
+        <div id="bank-transaction-filters" className="flex items-center gap-2 flex-wrap" style={{ marginTop: 12, background: BK.panel, border: '1px solid ' + BK.line, borderRadius: 2, padding: '8px 10px' }}>
+          <select value={acctFilter} onChange={e => setAcctFilter(e.target.value)} style={BK_SELECT} title="Show only transactions for one bank account">
+            {canViewAllAccounts && <option value="all">All accounts</option>}
+            {(function () {
+              // v55.83-GI — only list accounts present in THIS silo's (already-scoped) transactions,
+              // not every Plaid account, so staff don't see other silos' accounts.
+              var seen = {}; var opts = []; var paMap = {};
+              plaidAccts.forEach(function (a) { if (a && a.plaid_account_id) { paMap[a.plaid_account_id] = a; } });
+              reconciledTxns.forEach(function (t) { // v55.83-KL — reconciled set: superseded aliases are re-stamped to canonical
+                if (!t.account_id || seen[t.account_id]) { return; }
+                if (supersededAcctIds[t.account_id]) { return; }
+                if (siloSel === 'RTM_BOOKS' && t.wave_business_id !== siloSel) return;
+                if (!keptRtmAccountIds.has(t.account_id)) {
+                  if (t.connection_id && !activeConnIds[t.connection_id]) { return; }
+                  if (excludedAccountIds.has(t.account_id)) return;
+                }
+                seen[t.account_id] = true;
+                var a = paMap[t.account_id];
+                var label = a ? ((a.name || a.official_name || 'Account') + (a.mask ? (' ••' + a.mask) : '')) : ('Account ••' + String(t.account_id).slice(-4));
+                opts.push(<option key={t.account_id} value={t.account_id}>{label}{keptRtmAccountIds.has(t.account_id) ? ' · History only' : ''}</option>);
+              });
+              return opts;
             })()}
-          </div>
+          </select>
+          <select value={viewRange} onChange={e => setViewRange(e.target.value)} style={BK_SELECT} title="Filter the visible list by date (does not re-sync)">
+            <option value="all">All dates</option>
+            <option value="7">Last 7 days</option>
+            <option value="30">Last 30 days</option>
+            <option value="60">Last 60 days</option>
+            <option value="90">Last 90 days</option>
+          </select>
+          {(() => {
+            const f = floorDateFor({ window: visCfg.window, customDays: visCfg.customDays, customFrom: visCfg.customFrom, isSuperAdmin }, new Date());
+            const lbl = isSuperAdmin ? 'All history (super-admin)' : labelForWindow(visCfg.window, visCfg.customDays);
+            return <span style={{ fontSize: 11, color: BK.ink3 }} title="Org history-visibility window (super admin sets it in Settings → Accounting Visibility).">Visibility: <b style={{ color: BK.ink2 }}>{lbl}</b>{f ? ` (from ${f})` : ''}</span>;
+          })()}
+          <span style={{ flex: 1 }} />
           {['all', 'unmatched', 'matched'].map(v => (
-            <button key={v} onClick={() => setView(v)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${view === v ? 'bg-blue-500 text-white' : 'bg-slate-100 text-slate-600'}`}>
+            <button key={v} onClick={() => setView(v)} style={BK_TAB(view === v)}>
               {v === 'all' ? `All (${scopedTxns.length})` : v === 'unmatched' ? `Unmatched (${unmatchedCount})` : `Matched (${matchedCount})`}
             </button>
           ))}
           {(oldLinkInScope > 0 || view === 'oldlink') && (
             <button onClick={() => setView('oldlink')} title="Lines that still sit on a removed (archived) bank link. They already count in the reports; nothing has been moved."
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold ${view === 'oldlink' ? 'bg-amber-600 text-white' : 'bg-amber-100 text-amber-900'}`}>
+              style={BK_TAB(view === 'oldlink', 'amber')}>
               On an old link ({oldLinkInScope})
             </button>
           )}
         </div>
       )}
 
-      {/* Transaction List */}
+      {/* 6. TRANSACTIONS — one tight ledger table */}
       {loading ? (
-        <div className="text-center py-8 text-slate-400 text-sm">Loading...</div>
+        <div style={{ textAlign: 'center', padding: '28px 0', color: BK.ink3, fontSize: 13 }}>Loading...</div>
       ) : filtered.length > 0 ? (
-        <div className="space-y-1.5">
-          {filtered.map(t => {
-            const isInflow = t.amount < 0; // Plaid: negative = money in
-            const matchedInv = t.matched_invoice_id ? invoices.find(i => i.id === t.matched_invoice_id) : null;
-            return (
-              <div key={t.id} className="bg-white rounded-xl p-3 shadow-sm border">
-                <div className="flex items-start justify-between">
-                  <div className="flex-1 min-w-0">
-                    <div className="font-semibold text-sm truncate">{t.name}</div>
-                    <div className="text-[10px] text-slate-500">
-                      {t.date} • {t.category || 'Uncategorized'}
-                      {t.pending && <span className="ml-1 text-amber-500 font-bold">PENDING</span>}
-                      {t._oldLink && <span className="ml-1 px-1 rounded bg-amber-100 text-amber-900 font-bold" title="This line still sits on a removed (archived) bank link. It already counts in the reports. The 🧹 box can move it onto the live link; nothing is moved until someone presses that.">OLD LINK</span>}
-                    </div>
-                    {matchedInv && (
-                      <div className="text-[10px] text-green-600 mt-0.5">
-                        ✅ Matched → {matchedInv.customer || matchedInv.invoice_number || 'Invoice'}
-                        <button onClick={() => unmatch(t.id)} className="ml-1 text-slate-400 underline" title="Unmatch moved to Accounting → Bank Review & Matching (accounting-safe)">unmatch in Bank Review →</button>
-                      </div>
-                    )}
-                  </div>
-                  <div className="text-right ml-2">
-                    <div className={`font-bold text-sm ${isInflow ? 'text-green-600' : 'text-red-600'}`}>
+        <div style={{ marginTop: 8, overflowX: 'auto', border: '1px solid ' + BK.line, borderRadius: 2 }}>
+          <table data-testid="bank-ledger" style={{ width: '100%', borderCollapse: 'collapse', background: BK.bg }}>
+            <thead>
+              <tr>
+                <th style={BK_TH}>Date</th>
+                <th style={BK_TH}>Description</th>
+                <th style={BK_TH}>Category</th>
+                <th style={BK_TH}>Account</th>
+                <th style={{ ...BK_TH, textAlign: 'right' }}>Amount</th>
+                <th style={BK_TH}>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map(t => {
+                const isInflow = t.amount < 0; // Plaid: negative = money in
+                const matchedInv = t.matched_invoice_id ? invoices.find(i => i.id === t.matched_invoice_id) : null;
+                const acct = acctById[t.account_id];
+                const acctConn = acct ? (connById[acct.connection_id] || archivedConnById[acct.connection_id]) : null;
+                const last4 = acct && acct.mask ? acct.mask : (t.account_id ? String(t.account_id).slice(-4) : '');
+                return (
+                  <tr key={t.id}>
+                    <td style={{ ...BK_TD, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', color: BK.ink2 }}>{t.date}</td>
+                    <td style={{ ...BK_TD, maxWidth: 380 }}><div title={t.name} style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</div></td>
+                    <td style={{ ...BK_TD, color: t.category ? BK.ink2 : BK.ink3 }}>{t.category || 'Uncategorized'}</td>
+                    <td style={{ ...BK_TD, whiteSpace: 'nowrap', color: BK.ink2 }}>{(acctConn && acctConn.institution_name ? acctConn.institution_name + ' ' : '') + (last4 ? '··' + last4 : '—')}</td>
+                    <td style={{ ...BK_TD, textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: isInflow ? BK.green : BK.red }}>
                       {isInflow ? '+' : '-'}{fmtMoney(t.amount)}
-                    </div>
-                    {!t.matched_invoice_id && (
-                      <button
-                        onClick={() => {
-                          // v55.83-IN — actually NAVIGATE to Accounting → Bank Review & Matching and
-                          // deep-link this transaction, instead of just showing a notice that felt dead.
-                          if (onGoToBankReview) { onGoToBankReview(t.id); }
-                          else { setNotice('To match this transaction to an invoice, go to Accounting → Bank Review & Matching.'); }
-                        }}
-                        className="text-[10px] text-blue-400 hover:text-blue-300 font-bold mt-1 underline"
-                        title="Open this transaction in Accounting → Bank Review & Matching">
-                        🔗 Match in Bank Review →
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+                    </td>
+                    <td style={{ ...BK_TD, whiteSpace: 'nowrap' }}>
+                      <span className="flex items-center gap-1 flex-wrap">
+                        {t.pending && <span style={BK_TAG.amber}>PENDING</span>}
+                        {t._oldLink && <span style={BK_TAG.amber} title="This line still sits on a removed (archived) bank link. It already counts in the reports. Housekeeping → Duplicate bank links can move it onto the live link; nothing is moved until someone presses that.">OLD LINK</span>}
+                        {matchedInv && (
+                          <>
+                            <span style={{ color: BK.green, fontWeight: 700 }}>Matched → {matchedInv.customer || matchedInv.invoice_number || 'Invoice'}</span>
+                            <button onClick={() => unmatch(t.id)} style={BK_LINK} title="Unmatch moved to Accounting → Bank Review & Matching (accounting-safe)">unmatch in Bank Review →</button>
+                          </>
+                        )}
+                        {t.matched_invoice_id && !matchedInv && <span style={{ color: BK.green, fontWeight: 700 }}>Matched</span>}
+                        {!t.matched_invoice_id && (
+                          <button
+                            onClick={() => {
+                              // v55.83-IN — actually NAVIGATE to Accounting → Bank Review & Matching and
+                              // deep-link this transaction, instead of just showing a notice that felt dead.
+                              if (onGoToBankReview) { onGoToBankReview(t.id); }
+                              else { setNotice('To match this transaction to an invoice, go to Accounting → Bank Review & Matching.'); }
+                            }}
+                            style={{ background: 'none', border: 0, padding: 0, color: BK.gold, fontSize: 12, fontWeight: 800, cursor: 'pointer' }}
+                            title="Open this transaction in Accounting → Bank Review & Matching">
+                            Match in Bank Review →
+                          </button>
+                        )}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
         </div>
       ) : connections.length > 0 ? (
-        <div className="text-center py-8 text-slate-400 text-sm">
+        <div style={{ textAlign: 'center', padding: '28px 0', color: BK.ink3, fontSize: 13 }}>
           No transactions yet. Click Sync to pull from your bank.
         </div>
       ) : null}
