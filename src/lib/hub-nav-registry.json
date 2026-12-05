@@ -33,7 +33,8 @@
           "tabs": [
             { "id": "invoices", "label": "Invoices", "t": "accounting", "s": "invoices" },
             { "id": "all_invoices", "label": "All invoices", "t": "accounting", "s": "all_invoices" },
-            { "id": "proformas", "label": "Proformas", "t": "accounting", "s": "proformas" }
+            { "id": "proformas", "label": "Proformas", "t": "accounting", "s": "proformas" },
+            { "id": "invoices_merged", "label": "Invoices (new · try-out)", "t": "accounting", "s": "invoices_merged" }
           ]
         },
         {

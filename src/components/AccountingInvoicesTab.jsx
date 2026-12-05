@@ -22,6 +22,7 @@ import InvoicePeek from './InvoicePeek';
 import CustomsInvoiceBox from './CustomsInvoiceBox'; // v55.83-XD — customs invoice saved under an invoice (counted nowhere)
 import ShippingPartsBox from './ShippingPartsBox'; // v55.83-WH — internal breakdown of the shipping (never printed)
 import { CashInvoiceReceipt } from './CashOnHandPanel';
+import { invoiceListStatus, invoiceListGroup } from '../lib/invoice-list-status'; // Invoices merge (5 Dec 2026) — Open / Paid / Drafts buttons, display only
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -95,6 +96,11 @@ export default function AccountingInvoicesTab(props) {
   // v55.83-OS (Max): the invoice list opens on the US business ONLY — Wave-
   // bound invoices (in Wave or pending push). Egypt is its own chip.
   var [bizFilter, setBizFilter] = useState('US');
+  // Invoices merge (5 Dec 2026, Max) — inside the one Invoices try-out screen (InvoicesMergedTab) its header
+  // chooses the business (US or Egypt, never both: two separate businesses), the search words and whether
+  // archived / voided rows show. DISPLAY ONLY. Without props.merged nothing here changes.
+  var M = props.merged || null;
+  if (M) { search = M.search || ''; bizFilter = M.biz === 'EG' ? 'EG' : 'US'; showArchived = M.showArchived === true; }
   var waveBiz = getActiveWaveBusiness() || '';
   var [waveReg, setWaveReg] = useState([]);
   useEffect(function () { fetchAllRows('wave_business_registry', '*').then(function (r) { setWaveReg((r && r.data) || []); }).catch(function () {}); }, []);
@@ -320,8 +326,39 @@ export default function AccountingInvoicesTab(props) {
       var db = (isInvoice() ? b.invoice_date : b.proforma_date) || '';
       if (da < db) return 1; if (da > db) return -1; return 0;
     });
+  // Invoices merge (5 Dec 2026) — Open / Paid / Drafts buttons of the try-out screen: the same rule as All Invoices
+  // (src/lib/invoice-list-status.js), fed with this list's own paid figure. Display only; counts go up to the header.
+  // Void / cancelled / archived / deleted rows (shown only with "Show archived") count under All only, as All Invoices leaves them out.
+  function mergedGroup(r) { var rs = r.record_status; if (rs === 'void' || rs === 'cancelled' || rs === 'archived' || rs === 'deleted') { return 'other'; } return invoiceListGroup(invoiceListStatus(r, rowCalc(r).paid)); }
+  var mergedCounts = null;
+  if (M && isInvoice()) {
+    mergedCounts = { all: displayRows.length, open: 0, paid: 0, draft: 0 };
+    displayRows.forEach(function (r) { var g = mergedGroup(r); if (mergedCounts[g] != null) { mergedCounts[g] += 1; } });
+    if (M.payFilter && M.payFilter !== 'all') { displayRows = displayRows.filter(function (r) { return mergedGroup(r) === M.payFilter; }); }
+  }
+  function mergedCsv() {
+    if (!displayRows.length) { return; }
+    var head = isInvoice() ? ['invoice', 'release', 'customer', 'invoice_date', 'due_date', 'total', 'paid', 'balance', 'currency', 'list_status', 'approval_status', 'source', 'in_wave']
+      : ['proforma', 'customer', 'proforma_date', 'valid_until', 'total', 'currency', 'status'];
+    var lines = [head.join(',')];
+    displayRows.forEach(function (r) {
+      var vals;
+      if (isInvoice()) { var c0 = rowCalc(r); vals = [r.invoice_number, r.release_number, custName(r.accounting_customer_id), r.invoice_date, r.due_date, c0.total, c0.paid, c0.balance, String(r.currency || 'USD').toUpperCase(), invoiceListStatus(r, c0.paid), r.approval_status, r.source === 'wave_import' ? 'Wave' : 'Hub', r.wave_invoice_id ? 'yes' : 'no']; }
+      else { vals = [r.proforma_number, custName(r.accounting_customer_id), r.proforma_date, r.valid_until, r.total_amount, String(r.currency || 'USD').toUpperCase(), r.status]; }
+      lines.push(vals.map(function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(','));
+    });
+    var blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+    a.download = (isInvoice() ? 'invoices-' + (bizFilter === 'EG' ? 'egypt' : 'us') + '-' + (M && M.payFilter ? M.payFilter : 'all') : 'proformas') + '.csv'; a.click();
+  }
+  var mergedCountsKey = mergedCounts ? [mergedCounts.all, mergedCounts.open, mergedCounts.paid, mergedCounts.draft].join('|') : '';
+  useEffect(function () { if (M && typeof M.onCounts === 'function') { M.onCounts(mergedCounts); } }, [mergedCountsKey]); // eslint-disable-line
+  // When this list turns itself into the other kind (Convert to invoice switches to invoices), the try-out screen follows,
+  // so its header never says Proformas over an invoice list. The convert itself is untouched.
+  useEffect(function () { if (M && typeof M.onModeChange === 'function' && mode !== (props.defaultMode || 'invoices')) { M.onModeChange(mode); } }, [mode]); // eslint-disable-line
   // v55.83-NT — Release # inline column (Max: enter it right from the invoice list)
   var gcols = '92px 96px minmax(140px,1fr) 82px 82px 92px 82px 90px 54px 98px 142px';
+  if (M) { gcols = '92px 104px minmax(160px,1fr) 86px 86px 100px 90px 96px 54px 156px 250px'; } // Invoices merge — wider Status / Actions so the two status labels and the buttons are not cut (layout only)
 
   function startNew() {
     var today = new Date().toISOString().substring(0, 10);
@@ -893,11 +930,12 @@ export default function AccountingInvoicesTab(props) {
   return (
     <div className="p-4 text-slate-100">
       <div className="flex items-center justify-between mb-2">
-        <div className="flex gap-1">
+        {M && <div className="text-xs font-bold text-slate-300">{isInvoice() ? (bizFilter === 'EG' ? '🇪🇬 Egypt invoices' : '🇺🇸 US invoices') : 'Proformas'}</div>}
+        {!M && <div className="flex gap-1">
           <button onClick={function () { setMode('invoices'); setEditing(null); }} className={'px-3 py-1.5 text-xs rounded font-bold ' + (isInvoice() ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300')}>Invoices</button>
           <button onClick={function () { setMode('proformas'); setEditing(null); }} className={'px-3 py-1.5 text-xs rounded font-bold ' + (!isInvoice() ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300')}>Proformas</button>
           <label className="text-xs text-slate-100 font-bold flex items-center gap-2 ml-2 bg-slate-800 border border-slate-600 rounded px-3 py-1.5 cursor-pointer hover:bg-slate-700"><input type="checkbox" checked={showArchived} onChange={function (e) { setShowArchived(e.target.checked); }} /> Show archived/voided</label>
-        </div>
+        </div>}
         {mayEdit && <button onClick={startNew} className="px-3 py-1.5 text-xs bg-emerald-700 hover:bg-emerald-600 rounded font-bold">+ New {isInvoice() ? 'invoice' : 'proforma'}</button>}
         {mayEdit && isInvoice() && <label className="px-3 py-1.5 text-xs rounded font-bold" style={{ background: '#1d4ed8', color: '#ffffff', cursor: 'pointer' }} title="Upload a photo/PDF of an invoice — it is read and opened in the editor for you to confirm; saving pushes to Wave and ClickBooks like any invoice">
           📷 Import invoice
@@ -906,14 +944,15 @@ export default function AccountingInvoicesTab(props) {
       </div>
 
       <div className="flex items-center gap-2 mb-2">
-        {isInvoice() && [['US', '🇺🇸 US'], ['EG', '🇪🇬 Egypt'], ['ALL', 'All']].map(function (bf) {
+        {isInvoice() && !M && [['US', '🇺🇸 US'], ['EG', '🇪🇬 Egypt'], ['ALL', 'All']].map(function (bf) {
           var act = bizFilter === bf[0];
           return <button key={bf[0]} onClick={function () { setBizFilter(bf[0]); }}
             title={bf[0] === 'US' ? 'US business: invoices in Wave or pending push to Wave' : bf[0] === 'EG' ? 'Egypt business: the Egyptian ledger (never goes to Wave)' : 'Both businesses'}
             className={'px-2 py-1.5 rounded text-[11px] font-extrabold ' + (act ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 border border-slate-600 hover:bg-slate-700')}>{bf[1]}</button>;
         })}
-        <input value={search} onChange={function (e) { setSearch(e.target.value); }} placeholder={'Search ' + (isInvoice() ? 'invoices' : 'proformas') + ' — number, customer, status, Wave/Hub…'} className="bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-100 text-xs" style={{ width: '380px' }} />
-        {search.trim() && <button onClick={function () { setSearch(''); }} className="text-[11px] text-slate-300 hover:text-white">clear</button>}
+        {!M && <input value={search} onChange={function (e) { setSearch(e.target.value); }} placeholder={'Search ' + (isInvoice() ? 'invoices' : 'proformas') + ' — number, customer, status, Wave/Hub…'} className="bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-100 text-xs" style={{ width: '380px' }} />}
+        {!M && search.trim() && <button onClick={function () { setSearch(''); }} className="text-[11px] text-slate-300 hover:text-white">clear</button>}
+        {M && <button onClick={mergedCsv} disabled={!displayRows.length} title="Download the rows shown below as a spreadsheet (CSV)" className="px-2 py-1.5 rounded text-[11px] font-extrabold bg-slate-700 text-white">⬇ CSV</button>}
         {(function () {
           var f = floorDateFor({ window: visCfg.window, customDays: visCfg.customDays, customFrom: visCfg.customFrom, isSuperAdmin: isSuperAdmin }, new Date());
           var lbl = isSuperAdmin ? 'All history (super-admin)' : labelForWindow(visCfg.window, visCfg.customDays);
@@ -926,7 +965,7 @@ export default function AccountingInvoicesTab(props) {
       </div>
 
       <div className="border border-slate-700 rounded mb-4" style={{ overflowX: 'auto' }}>
-        <div style={{ minWidth: '1010px' }}>
+        <div style={{ minWidth: M ? '1290px' : '1010px' }}>
           <div className="bg-slate-800 text-[11px] font-extrabold grid" style={{ gridTemplateColumns: gcols, position: 'sticky', top: 0, zIndex: 2 }}>
             <div className="px-2 py-1.5">Number</div><div className="px-2 py-1.5">Release #</div><div className="px-2 py-1.5">Customer</div><div className="px-2 py-1.5">Inv date</div><div className="px-2 py-1.5">{isInvoice() ? 'Due date' : 'Valid until'}</div><div className="px-2 py-1.5 text-right">Total</div><div className="px-2 py-1.5 text-right">Paid</div><div className="px-2 py-1.5 text-right">Balance</div><div className="px-2 py-1.5">Source</div><div className="px-2 py-1.5">Status</div><div className="px-2 py-1.5">Actions</div>
           </div>

@@ -73,7 +73,10 @@ ok(/\{newFrameOn && <link rel="stylesheet" href="https:\/\/fonts\.googleapis\.co
   var hits = [];
   function walk(d) { fs.readdirSync(d).forEach(function (n) { var f = path.join(d, n); var st = fs.statSync(f); if (st.isDirectory()) { walk(f); } else if (/\.(jsx?|tsx?)$/.test(n) && fs.readFileSync(f, 'utf8').indexOf('data-hub-look') >= 0) { hits.push(path.relative(path.join(__dirname, '..'), f).replace(/\\/g, '/')); } }); }
   walk(path.join(__dirname, '..', 'src'));
-  ok(hits.length === 1 && hits[0] === 'src/app/page.jsx', 'only page.jsx sets the mark (found in: ' + hits.join(', ') + ')');
+  // + the Invoices try-out screen (5 Dec 2026): a super-admin-only consolidation that always shows in the new look inside
+  // its own box (Accounting screens otherwise wait for the Accounting pass). Any OTHER file setting the mark still fails.
+  ok(hits.length === 2 && hits[0] === 'src/app/page.jsx' && hits[1] === 'src/components/InvoicesMergedTab.jsx', 'only page.jsx and the Invoices try-out screen set the mark (found in: ' + hits.join(', ') + ')');
+  ok(/<div data-hub-look="black" style=\{\{ background: '#000000'/.test(p('src/components/InvoicesMergedTab.jsx')), 'the Invoices try-out screen sets the mark once, on its own box');
 })();
 
 // ── 3. frameLookFor, run for real ──

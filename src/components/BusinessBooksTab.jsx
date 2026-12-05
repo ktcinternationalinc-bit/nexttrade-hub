@@ -48,6 +48,14 @@ export default function BusinessBooksTab(props) {
   }
   var [raw, setRaw] = useState(null);
   var [loading, setLoading] = useState(true);
+  // Invoices merge (5 Dec 2026, Max) — inside the one Invoices try-out screen (InvoicesMergedTab) its header chooses the
+  // business (US or Egypt, never both) and the search words, and this view takes the new black look. DISPLAY ONLY:
+  // the rows, totals, status rule and matching below are untouched. Without props.merged nothing here changes.
+  var M = props.merged || null;
+  if (M) { biz = M.biz === 'EG' ? 'EG' : 'US'; q = M.search || ''; }
+  var dk = !!M;
+  function dkCard(base, tone) { if (!dk) { return base; } return { background: '#14181d', color: '#ffffff', border: '1px solid #303a46', borderTop: '3px solid ' + (tone || '#4a5868'), outline: base.outline && base.outline !== 'none' ? '2px solid #f5b800' : 'none' }; }
+  function dkBtn(base, act) { if (!dk) { return base; } return act ? { background: '#ffffff', color: '#000000', border: '1px solid #ffffff' } : { background: '#14181d', color: '#ffffff', border: '1px solid #303a46' }; }
 
   function iso(d) { return d.toISOString().substring(0, 10); }
   function agoDays(n) { var d = new Date(); d.setDate(d.getDate() - n); return iso(d); }
@@ -186,23 +194,25 @@ export default function BusinessBooksTab(props) {
     UNPAID: { background: '#fee2e2', color: '#450a0a' }, DRAFT: { background: '#e2e8f0', color: '#334155' },
     CREDIT: { background: '#ede9fe', color: '#3b0764' }
   };
+  if (dk) { STATUS_STYLE = { PAID: { background: '#3ddc97', color: '#000000' }, PARTIAL: { background: '#ffb020', color: '#000000' }, UNPAID: { background: '#ff5d5d', color: '#000000' }, DRAFT: { background: '#b0b8c4', color: '#000000' }, CREDIT: { background: '#b79bff', color: '#000000' } }; }
   var th = { background: '#0f172a', color: '#fff' };
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-3">
       <div className="flex gap-2 items-center flex-wrap mb-2">
-        <div className="text-sm font-extrabold text-slate-900 mr-1">📚 All Invoices</div>
-        {[['US', '🇺🇸 US (USD)'], ['EG', '🇪🇬 Egypt (EGP)']].map(function (b) {
+        {!M && <div className="text-sm font-extrabold text-slate-900 mr-1">📚 All Invoices</div>}
+        {M && <div className="text-xs font-extrabold mr-1" style={{ color: '#ffffff' }}>{biz === 'EG' ? '🇪🇬 Egypt (EGP)' : '🇺🇸 US (USD)'} · totals, payments and matching · period:</div>}
+        {!M && [['US', '🇺🇸 US (USD)'], ['EG', '🇪🇬 Egypt (EGP)']].map(function (b) {
           var act = biz === b[0];
           return <button key={b[0]} onClick={function () { setBiz(b[0]); }}
             className="px-2 py-1 rounded-lg text-[10px] font-extrabold"
             style={act ? { background: '#059669', color: '#fff' } : { background: '#f1f5f9', color: '#334155' }}>{b[1]}</button>;
         })}
-        <span className="text-slate-300">|</span>
+        {!M && <span className="text-slate-300">|</span>}
         {PRESETS.map(function (ps) {
           var act = preset === ps[0];
           return <button key={ps[0]} onClick={function () { setPreset(ps[0]); setFrom(ps[1]); setTo(ps[2]); }}
             className="px-2 py-1 rounded-lg text-[10px] font-extrabold"
-            style={act ? { background: '#0f172a', color: '#fff' } : { background: '#f1f5f9', color: '#334155' }}>{ps[0]}</button>;
+            style={dkBtn(act ? { background: '#0f172a', color: '#fff' } : { background: '#f1f5f9', color: '#334155' }, act)}>{ps[0]}</button>;
         })}
         <input type="date" value={from} onChange={function (e) { setFrom(e.target.value); setPreset('custom'); }} className="px-2 py-1 rounded border border-slate-300 text-xs" />
         <input type="date" value={to} onChange={function (e) { setTo(e.target.value); setPreset('custom'); }} className="px-2 py-1 rounded border border-slate-300 text-xs" />
@@ -210,21 +220,21 @@ export default function BusinessBooksTab(props) {
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-2">
         {/* v55.83-QM (Max 15:33): cards are CLICKABLE — the table below IS the underlying data */}
-        <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: show every invoice behind this number below" style={{ background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'all' ? '2px solid #0369a1' : 'none' }}><div className="text-[10px] font-bold">Invoiced ({activeCur})</div><div className="text-lg font-black">{fmt(tInvoiced)}</div><div className="text-[9px]">drafts counted — entered = real · click for rows</div></div>
-        <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: the rows below — the Paid column is what was collected" style={{ background: '#dcfce7', color: '#052e16' }}><div className="text-[10px] font-bold">Paid in period</div><div className="text-lg font-black">{fmt(paidInPeriod)}</div><div className="text-[9px]">recorded payments · click for rows</div></div>
-        <div onClick={function () { setStatusFilter('open'); }} className="rounded-lg p-2 cursor-pointer" title="Click: only the invoices still carrying a balance" style={{ background: tOpen ? '#fee2e2' : '#dcfce7', color: tOpen ? '#450a0a' : '#052e16', outline: statusFilter === 'open' ? '2px solid #0369a1' : 'none' }}><div className="text-[10px] font-bold">Still open</div><div className="text-lg font-black">{fmt(tOpen)}</div><div className="text-[9px]">click for rows</div></div>
-        <div onClick={function () { setStatusFilter('paid'); }} className="rounded-lg p-2 cursor-pointer" title="Click: the closed (fully paid) invoices" style={{ background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'paid' ? '2px solid #0369a1' : 'none' }}><div className="text-[10px] font-bold">Closed · Open</div><div className="text-lg font-black">{cPaid} · {cOpen}</div>{cCredit ? <div className="text-[9px]">+ {cCredit} overpaid</div> : <div className="text-[9px]">click for rows</div>}</div>
-        <div onClick={function () { setStatusFilter('draft'); }} className="rounded-lg p-2 cursor-pointer" title="Click: entered but not approved yet" style={{ background: cDraft ? '#e2e8f0' : '#f1f5f9', color: '#334155', outline: statusFilter === 'draft' ? '2px solid #0369a1' : 'none' }}><div className="text-[10px] font-bold">Drafts</div><div className="text-lg font-black">{cDraft}</div><div className="text-[9px]">entered, not approved yet · click for rows</div></div>
+        <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: show every invoice behind this number below" style={dkCard({ background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'all' ? '2px solid #0369a1' : 'none' }, '#ffffff')}><div className="text-[10px] font-bold">Invoiced ({activeCur})</div><div className="text-lg font-black">{fmt(tInvoiced)}</div><div className="text-[9px]">drafts counted — entered = real · click for rows</div></div>
+        <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: the rows below — the Paid column is what was collected" style={dkCard({ background: '#dcfce7', color: '#052e16' }, '#3ddc97')}><div className="text-[10px] font-bold">Paid in period</div><div className="text-lg font-black">{fmt(paidInPeriod)}</div><div className="text-[9px]">recorded payments · click for rows</div></div>
+        <div onClick={function () { setStatusFilter('open'); }} className="rounded-lg p-2 cursor-pointer" title="Click: only the invoices still carrying a balance" style={dkCard({ background: tOpen ? '#fee2e2' : '#dcfce7', color: tOpen ? '#450a0a' : '#052e16', outline: statusFilter === 'open' ? '2px solid #0369a1' : 'none' }, tOpen ? '#ff5d5d' : '#3ddc97')}><div className="text-[10px] font-bold">Still open</div><div className="text-lg font-black">{fmt(tOpen)}</div><div className="text-[9px]">click for rows</div></div>
+        <div onClick={function () { setStatusFilter('paid'); }} className="rounded-lg p-2 cursor-pointer" title="Click: the closed (fully paid) invoices" style={dkCard({ background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'paid' ? '2px solid #0369a1' : 'none' }, '#3ddc97')}><div className="text-[10px] font-bold">Closed · Open</div><div className="text-lg font-black">{cPaid} · {cOpen}</div>{cCredit ? <div className="text-[9px]">+ {cCredit} overpaid</div> : <div className="text-[9px]">click for rows</div>}</div>
+        <div onClick={function () { setStatusFilter('draft'); }} className="rounded-lg p-2 cursor-pointer" title="Click: entered but not approved yet" style={dkCard({ background: cDraft ? '#e2e8f0' : '#f1f5f9', color: '#334155', outline: statusFilter === 'draft' ? '2px solid #0369a1' : 'none' }, '#b0b8c4')}><div className="text-[10px] font-bold">Drafts</div><div className="text-lg font-black">{cDraft}</div><div className="text-[9px]">entered, not approved yet · click for rows</div></div>
       </div>
       <div className="flex gap-1 mb-2">
         {[['all', 'All'], ['open', 'Open'], ['paid', 'Closed (paid)'], ['draft', 'Drafts']].map(function (f) {
           var act = statusFilter === f[0];
           return <button key={f[0]} onClick={function () { setStatusFilter(f[0]); }}
             className="px-2 py-1 rounded text-[10px] font-extrabold"
-            style={act ? { background: '#0369a1', color: '#fff' } : { background: '#f1f5f9', color: '#334155' }}>{f[1]}</button>;
+            style={dkBtn(act ? { background: '#0369a1', color: '#fff' } : { background: '#f1f5f9', color: '#334155' }, act)}>{f[1]}</button>;
         })}
-        <input value={q} onChange={function (e) { setQ(e.target.value); }} placeholder="🔍 search invoice #, customer, release, amount…" className="ml-2 px-2 py-1 rounded border border-slate-300 text-[11px] nt-light" style={{ width: 260, background: '#ffffff', color: '#0f172a' }} />
-        {q && <button onClick={function () { setQ(''); }} className="px-1.5 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕</button>}
+        {!M && <input value={q} onChange={function (e) { setQ(e.target.value); }} placeholder="🔍 search invoice #, customer, release, amount…" className="ml-2 px-2 py-1 rounded border border-slate-300 text-[11px] nt-light" style={{ width: 260, background: '#ffffff', color: '#0f172a' }} />}
+        {!M && q && <button onClick={function () { setQ(''); }} className="px-1.5 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕</button>}
         <span className="text-[10px] text-slate-500 self-center ml-1">{shown.length} invoice(s) — Hub-entered and Wave-pushed alike, nothing hidden{otherCurCount ? ' · ' + otherCurCount + ' in another currency (listed with own symbol, excluded from the money cards)' : ''}</span>
       </div>
       <div className="overflow-auto rounded border border-slate-200 nt-solid-head" style={{ maxHeight: 480 }}>
@@ -235,8 +245,8 @@ export default function BusinessBooksTab(props) {
               onClick={h[0] ? function () { if (sortK === h[0]) { setSortD(-sortD); } else { setSortK(h[0]); setSortD(NUMERIC[h[0]] || h[0] === 'inv_date' || h[0] === 'due_date' ? -1 : 1); } } : undefined}>{h[1]}{on ? (sortD > 0 ? ' ▲' : ' ▼') : ''}</th>; })}</tr></thead>
           <tbody>{shown.map(function (r, i) {
             return (
-              <tr key={r.id} className="border-t border-slate-200" style={{ background: i % 2 ? '#f8fafc' : '#fff', color: '#0f172a' }}>
-                <td className="px-2 py-1 font-mono font-bold whitespace-nowrap"><button onClick={function () { setPeekId2(r.id); }} title="Open this invoice — details, items, payments, and ✏ Edit" className="underline decoration-dotted" style={{ color: '#0369a1' }}>{r.num}</button></td>
+              <tr key={r.id} className="border-t border-slate-200" style={dk ? { background: i % 2 ? '#0b0d10' : '#000000', color: '#ffffff', borderColor: '#303a46' } : { background: i % 2 ? '#f8fafc' : '#fff', color: '#0f172a' }}>
+                <td className="px-2 py-1 font-mono font-bold whitespace-nowrap"><button onClick={function () { setPeekId2(r.id); }} title="Open this invoice — details, items, payments, and ✏ Edit" className="underline decoration-dotted" style={{ color: dk ? '#f5b800' : '#0369a1' }}>{r.num}</button></td>
                 <td className="px-2 py-1 truncate" style={{ maxWidth: 220 }}>{r.cust}</td>
                 <td className="px-2 py-1 whitespace-nowrap">{r.inv_date || '—'}</td>
                 <td className="px-2 py-1 whitespace-nowrap">{r.due_date || '—'}</td>
@@ -247,7 +257,7 @@ export default function BusinessBooksTab(props) {
                 <td className="px-2 py-1"><span className={'text-[9px] rounded px-1 py-0.5 font-bold text-white ' + (r.source === 'Wave' ? 'bg-sky-700' : 'bg-emerald-700')}>{r.source}</span></td>
                 <td className="px-2 py-1 text-[10px] font-bold">{r.in_wave ? '✓' : '—'}</td>
                 <td className="px-2 py-1">{r.balance > 0.005 && r.cur !== 'EGP' &&
-                  <button onClick={function () { openInvMatch(r); }} disabled={mBusy} title="Match this invoice to the deposit(s) that paid it — same guarded matching as everywhere else" className="px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#eef2ff', color: '#312e81' }}>🔗 match</button>}</td>
+                  <button onClick={function () { openInvMatch(r); }} disabled={mBusy} title="Match this invoice to the deposit(s) that paid it — same guarded matching as everywhere else" className="px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={dk ? { background: '#f5b800', color: '#1a1203' } : { background: '#eef2ff', color: '#312e81' }}>🔗 match</button>}</td>
               </tr>
             );
           })}</tbody>
