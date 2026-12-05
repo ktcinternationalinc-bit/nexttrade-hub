@@ -309,7 +309,7 @@ export default function AccountingTab(props) {
         {!(back && back.sub !== sub) && props.onReturn && props.returnNote && <span className="text-[12px] font-bold px-2 py-1 rounded" style={{ background: '#fef3c7', color: '#78350f', border: '1px solid #f59e0b' }}>{'What to do here: ' + props.returnNote}</span>}
         <span className="text-[11px]" style={{ color: '#cbd5e1' }}>Your filters and place are kept.</span>
       </div>}
-      {alive('dashboard') && <div style={shown('dashboard')}><AccountingDashboard key={'acct-dash|' + waveKey} {...props} onOpenBankReview={function () { goFrom('review'); }} /></div>}
+      {alive('dashboard') && <div style={shown('dashboard')}><AccountingDashboard key={'acct-dash|' + waveKey} {...props} onOpenBankReview={function () { goFrom('review'); }} onGoInvoices={function () { goFrom('invoices'); }} /></div>}
       {alive('books_home') && <div className="p-3" style={shown('books_home')}><BooksHomeTab {...props} onGo={goFrom} /></div>}
       {alive('waiting') && <div className="p-3" style={shown('waiting')}><WaitingTab {...props} onGo={goFrom} onOpenBill={openBillFrom} /></div>}
       {sub === 'monthend' && <div className="p-3"><MonthEndTab /></div>}

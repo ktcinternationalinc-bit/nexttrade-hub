@@ -6,6 +6,7 @@
 // of overdue totals unless the toggle is on.
 import { useState, useEffect } from 'react';
 import RestrictedNotice from './RestrictedNotice';
+import InvoicePeek from './InvoicePeek'; // 5 Dec (Max): click any invoice in a card's list to open it
 import { supabase, dbUpdate, logActivity } from '../lib/supabase';
 import { isPaymentVoid } from '../lib/payment-matching';
 import { canViewBank, canSeeAmounts, canViewCompanyTotals, canViewArSummary, canViewArCustomerBalances, canViewArOverdue, canViewArUpcomingDue, canViewArInvoiceBalances, canManageOverdueDashboard } from '../lib/bank-permissions';
@@ -73,6 +74,7 @@ export default function AccountingDashboard(props) {
   var [pFrom, setPFrom] = useState('2026-06-01');
   var [pTo, setPTo] = useState('');
   var [drill, setDrill] = useState(null); // { title, note, rows }
+  var [peekId, setPeekId] = useState(null); // 5 Dec (Max): the invoice opened from a card's list
   var [showLegend, setShowLegend] = useState(false); // v55.83-OW — card definitions on demand
   // v55.83-OQ (Max): US and Egypt are TWO SEPARATE BUSINESSES. The dashboard
   // shows ONE at a time — US = USD invoices only (default), Egypt = EGP only.
@@ -346,8 +348,8 @@ export default function AccountingDashboard(props) {
             <div style={{ maxHeight: '45vh', overflowY: 'auto' }}>
               {drill.rows.map(function (t) {
                 return (
-                  <div key={t.id} className="grid text-[11px] border-b border-slate-100 last:border-0 items-center" style={{ gridTemplateColumns: '110px 1fr 84px 84px 84px 84px 90px 60px' }}>
-                    <div className="py-1 font-mono font-bold">{t.num || '—'}</div>
+                  <div key={t.id} onClick={t.id ? function () { setPeekId(t.id); } : undefined} title={t.id ? 'Open this invoice' : undefined} className={'grid text-[11px] border-b border-slate-100 last:border-0 items-center' + (t.id ? ' cursor-pointer hover:bg-sky-50' : '')} style={{ gridTemplateColumns: '110px 1fr 84px 84px 84px 84px 90px 60px' }}>
+                    <div className="py-1 font-mono font-bold" style={t.id ? { color: '#0369a1', textDecoration: 'underline' } : undefined}>{t.num || '—'}</div>
                     <div className="py-1 truncate">{t.cust}</div>
                     <div className="py-1">{t.inv_date || '—'}</div>
                     <div className="py-1">{t.due_date || '—'}</div>
@@ -560,6 +562,8 @@ export default function AccountingDashboard(props) {
           <div className="mt-1">By year: {Object.keys(d.diag.byYear).sort().map(function (y) { return y + ': ' + d.diag.byYear[y]; }).join('  ·  ')}</div>
         </div>
       )}
+
+      {peekId && <InvoicePeek invoiceId={peekId} onClose={function () { setPeekId(null); }} onEdit={function (id2) { try { window.__ntOpenInvoiceEdit = id2; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id2 })); } catch (eP) {} setPeekId(null); if (props.onGoInvoices) { props.onGoInvoices(); } }} />}
 
       {viewing && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 50, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', overflowY: 'auto', padding: '24px' }} onClick={function () { setViewing(null); }}>
