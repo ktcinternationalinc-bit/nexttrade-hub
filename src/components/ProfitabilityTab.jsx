@@ -465,6 +465,10 @@ export default function ProfitabilityTab(props) {
     return runReportLoad({ seqRef: loadSeq, call: call, setRefresh: setRefresh, setBusy: setBusy, setData: setData, setApplied: setApplied, toastError: function (m) { toast.error(m); } }, f === undefined ? from : f, t === undefined ? to : t);
   }
   useEffect(function () { load(from, to); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Profitability merge redo (5 Dec 2026): the merged screen owns ONE date range and ONE Refresh (props.sharedDates = { from, to, seq }:
+  // a new seq loads those dates) and shows headline cards from this report (props.onData). Without these props nothing below runs.
+  useEffect(function () { var sd = props.sharedDates; if (!sd || !sd.seq) { return; } setFrom(sd.from || ''); setTo(sd.to || ''); load(sd.from || '', sd.to || ''); }, [props.sharedDates && props.sharedDates.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { if (props.onData) { props.onData({ data: data, busy: busy }); } }, [data, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(function () {
     focusedCostGroup.current = null; setCostGroupError(''); setCostGroupNotice('');
     if (!props.costGroupTarget) { return; }
@@ -1004,7 +1008,7 @@ export default function ProfitabilityTab(props) {
       {fShow && (function () { var fr = rows.concat([tot]).filter(function (x) { return x.key === fShow.key; })[0]; if (!fr) { return null; } return <div style={{ position: 'fixed', right: 16, bottom: 16, zIndex: 250, pointerEvents: fShow.pinned ? 'auto' : 'none' }}><PnlFormula title={fr.label || 'the total'} balancesBlock={balancesNote()} detail={(function () { var ee0 = expOn ? expOf(fr) : null; return ee0 && ee0.status === 'ok' ? (ee0.detail || null) : null; })()} picker={catPicker} onShowOpen={fr.key === 'total' ? null : function (taskKey) { setFShow(null); setPOpen(fr.key); setFromFormula({ key: fr.key, label: fr.label }); setTimeout(function () { try { var hit = null; if (taskKey) { document.querySelectorAll('[data-task-key]').forEach(function (el) { if (el.getAttribute('data-task-key') === taskKey) { hit = el; } }); } var el2 = hit || document.getElementById('nt-fix-list'); if (el2) { el2.scrollIntoView({ block: hit ? 'center' : 'start' }); if (hit) { markEl(hit); } } } catch (eS) {} }, 200); }} fixesFor={fr.key === 'total' ? null : function (side) { var fc = cells.filter(function (c) { return bucketOf(c.invoice_date, pGran).key === fr.key; }); return formulaFixes(fc, openTasks(fc, revH ? false : hidden, { revenueHidden: revH }))[side]; }} onFix={fr.key === 'total' ? null : function (t) { setFShow(null); goPlace(t, { pOpen: fr.key, formula: fr.key, formulaLabel: fr.label }); }} onConfirm={confirmFunds} onOpenBill={openBill} catLabel={function (k) { var ee = expOn ? expOf(fr) : null; var mk3 = ee && ee.detail && ee.detail.byKey[k]; return mk3 ? mk3.label : k; }} formula={pnlFormula(fr, expOn ? expOf(fr) : null, hidden)} onClose={fShow.pinned ? function () { setFShow(null); } : null} /></div>; })()}
       <div className="text-[10px] mt-1" style={{ color: SUB }}>Dated by invoice date. Goods cost = goods + commission + inbound allowance + included CNF shipping + bonded ($200 per Houston container; brokerage is the same thing and is not added twice). Transport profit = shipping charged to customers less shipping costs not already deducted from CNF products. Total profit = goods profit + transport profit; a line whose cost is not known yet adds nothing to profit until it is (its revenue is shown under the total). “Not known yet” = some lines have no figure for that column yet (e.g. a bill not in) — the total shows only what is known. The same lines as By product / customer / invoice, so the totals agree.</div>
     </div>;
-    return full && typeof document !== 'undefined' ? createPortal(body, document.body) : body;
+    return full && typeof document !== 'undefined' ? createPortal(props.portalClass ? <div className={props.portalClass}>{body}</div> : body, document.body) : body;
   }
   function estFinalView() {
     var all = (data.containers || []).filter(function (x) { return x.parts && (x.parts.freight.bill !== null || x.parts.trucking.bill !== null || x.parts.freight.estimate !== null || x.parts.trucking.estimate !== null); });
@@ -1178,7 +1182,7 @@ export default function ProfitabilityTab(props) {
         })}
         {rows.length === 0 && <tr><td colSpan={columnCount} className="px-2 py-4 text-center" style={{ color: SUB, background: '#ffffff' }}>No invoices in this period.</td></tr>}</tbody>
       </table></div></div>;
-    return full && typeof document !== 'undefined' ? createPortal(tableView, document.body) : tableView;
+    return full && typeof document !== 'undefined' ? createPortal(props.portalClass ? <div className={props.portalClass}>{tableView}</div> : tableView, document.body) : tableView;
   }
 
   // ── set-up: descriptions, units, groups, supplier bill links ──
@@ -1298,13 +1302,13 @@ export default function ProfitabilityTab(props) {
     {props.costGroupTarget && view === 'setup' && <div className="mb-2 text-[12px] font-bold">Nextrade product: {props.costGroupTarget.productCode || 'Unspecified'} ({props.costGroupTarget.unit || 'unit unavailable'})</div>}
     {costGroupNotice && view === 'setup' && <div role="status" className="p-2 mb-2 text-[12px]" style={{ background: '#eff6ff', color: '#1e40af', border: '1px solid #bfdbfe' }}>{costGroupNotice}</div>}
     <div className="flex gap-2 items-center flex-wrap mb-2">
-      <div className="text-sm font-extrabold" style={{ color: INK }}>📊 Profitability — by product, customer and invoice</div>
+      {!props.hideOwnBar && <div className="text-sm font-extrabold" style={{ color: INK }}>📊 Profitability — by product, customer and invoice</div>}
       {data && data.revenue_hidden === true && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>🔒 Sales, revenue, profit and margin are hidden for you (“P&L: See sales & revenue” is off). Costs, pounds, releases and the list of what remains open are all here.</div>}
       {data && data.can_see_margin === false && data.revenue_hidden !== true && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>🔒 Profit, margin and goods revenue are hidden. Your super admin can enable Show profit & margin in Settings → Banking & Accounting Access.</div>}
-      <input type="date" value={from} onChange={function (e) { setFrom(e.target.value); }} className="nt-light px-2 py-1 rounded text-xs" style={inp} />
+      {!props.hideOwnBar && <><input type="date" value={from} onChange={function (e) { setFrom(e.target.value); }} className="nt-light px-2 py-1 rounded text-xs" style={inp} />
       <span style={{ color: SUB }}>→</span>
       <input type="date" value={to} onChange={function (e) { setTo(e.target.value); }} className="nt-light px-2 py-1 rounded text-xs" style={inp} />
-      <Btn bg="#047857" color="#ffffff" onClick={function () { load(from, to); }}>Apply</Btn>
+      <Btn bg="#047857" color="#ffffff" onClick={function () { load(from, to); }}>Apply</Btn></>}
       {busy && <span className="text-[11px]" style={{ color: SUB }}>Working…</span>}
     </div>
     <div className="rounded-lg px-3 py-1.5 mb-3 text-[11px] flex items-center gap-2 flex-wrap" style={{ background: '#f8fafc', color: '#334155', border: '1px solid ' + LINE }}>
@@ -1399,8 +1403,8 @@ export default function ProfitabilityTab(props) {
     {!data && busy && <div className="text-[12px] p-2" style={{ color: SUB }}>Building the report…</div>}
     <UndoPickBar point={undoPt} busy={undoBusy} onUndo={undoPick} onClose={function () { setUndoPt(null); }} />
     {/* v55.83-VQ (Max, Nov 19: "clicking on view invoice from here is not working" — in FULL SCREEN the invoice opened BEHIND the table: the full-screen layer is above the viewer's own layer. The viewer is now mounted on the page body, above full screen.) */}
-    {billPeek && typeof document !== 'undefined' && createPortal(<div onClick={function () { setBillPeek(null); }} style={{ position: 'fixed', inset: 0, zIndex: 330, background: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><div onClick={function (e) { e.stopPropagation(); }}><BillPeek row={billPeek.row} payer={billPeek.payer} categoryEditor={catPicker(billPeek.row)} onOpenDoc={openBillDoc} onGoBills={function () { setBillPeek(null); setFull(false); onGo('bills'); }} onClose={function () { setBillPeek(null); }} /></div></div>, document.body)}
-    {keepAsk && typeof document !== 'undefined' && createPortal(<div onClick={function () { setKeepAsk(null); }} style={{ position: 'fixed', inset: 0, zIndex: 320, background: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><div onClick={function (e) { e.stopPropagation(); }}><KeepYardsPreview ask={keepAsk} busy={busy} onConfirm={confirmKeep} onCancel={function () { setKeepAsk(null); }} /></div></div>, document.body)}
-    {showProfit && peekId && typeof document !== 'undefined' && createPortal(<div style={{ position: 'fixed', inset: 0, zIndex: 300 }}><InvoicePeek invoiceId={peekId} onClose={function () { setPeekId(null); }} onEdit={function (id2) { setFull(false); try { window.__ntOpenInvoiceEdit = id2; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id2 })); } catch (e4) {} setPeekId(null); setFull(false); onGo('invoices'); }} /></div>, document.body)}
+    {billPeek && typeof document !== 'undefined' && createPortal(<div className={props.portalClass} onClick={function () { setBillPeek(null); }} style={{ position: 'fixed', inset: 0, zIndex: 330, background: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><div onClick={function (e) { e.stopPropagation(); }}><BillPeek row={billPeek.row} payer={billPeek.payer} categoryEditor={catPicker(billPeek.row)} onOpenDoc={openBillDoc} onGoBills={function () { setBillPeek(null); setFull(false); onGo('bills'); }} onClose={function () { setBillPeek(null); }} /></div></div>, document.body)}
+    {keepAsk && typeof document !== 'undefined' && createPortal(<div className={props.portalClass} onClick={function () { setKeepAsk(null); }} style={{ position: 'fixed', inset: 0, zIndex: 320, background: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><div onClick={function (e) { e.stopPropagation(); }}><KeepYardsPreview ask={keepAsk} busy={busy} onConfirm={confirmKeep} onCancel={function () { setKeepAsk(null); }} /></div></div>, document.body)}
+    {showProfit && peekId && typeof document !== 'undefined' && createPortal(<div className={props.portalClass} style={{ position: 'fixed', inset: 0, zIndex: 300 }}><InvoicePeek invoiceId={peekId} onClose={function () { setPeekId(null); }} onEdit={function (id2) { setFull(false); try { window.__ntOpenInvoiceEdit = id2; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id2 })); } catch (e4) {} setPeekId(null); setFull(false); onGo('invoices'); }} /></div>, document.body)}
   </div>;
 }

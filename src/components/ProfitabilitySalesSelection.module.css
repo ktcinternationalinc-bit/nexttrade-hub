@@ -23,3 +23,17 @@
 .sourceButton { display: flex; align-items: center; gap: 4px; padding: 4px 0; background: none; border: 0; color: #126a71; font: inherit; font-size: 12px; cursor: pointer; }
 .error { padding: 8px 10px; border-left: 3px solid #ac3f3f; background: #fff0f0; color: #852626; overflow-wrap: anywhere; }
 .note { font-size: 12px; color: #52616a; margin: 8px 0; }
+
+/* Profitability merge redo (5 Dec 2026, Max): the black look, ONLY inside the merged screen (.pm-black). Without that mark nothing here applies. */
+
+:global(.pm-black) .root { color: #ffffff; border-bottom-color: #404040; }
+:global(.pm-black) .filters label, :global(.pm-black) .table small, :global(.pm-black) .note { color: #a3a3a3; }
+:global(.pm-black) .table { background: #000000; }
+:global(.pm-black) .table th, :global(.pm-black) .table td, :global(.pm-black) .lines li { border-color: #262626; }
+:global(.pm-black) .table thead th { background: #000000; color: #a3a3a3; }
+:global(.pm-black) .root select { background: #000000 !important; color: #ffffff !important; border-color: #525252 !important; color-scheme: dark; }
+:global(.pm-black) .root select:disabled { background: #0a0a0a !important; color: #a3a3a3 !important; }
+:global(.pm-black) .root option { background: #000000; color: #ffffff; }
+:global(.pm-black) .root summary, :global(.pm-black) .sourceButton { color: #ffffff; }
+:global(.pm-black) .root :focus-visible { outline-color: #e8b931; }
+:global(.pm-black) .error { background: #3a0b0b; color: #fca5a5; border-left-color: #ef4444; }

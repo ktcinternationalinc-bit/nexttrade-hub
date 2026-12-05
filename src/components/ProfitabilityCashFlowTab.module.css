@@ -148,3 +148,40 @@
 .root .expenseChoice select { min-height: 32px; max-width: 180px; padding: 4px 6px; border: 1px solid var(--pcf-line) !important; border-radius: 4px; background: #fff !important; color: var(--pcf-ink) !important; font: inherit; color-scheme: light; }
 .root .expenseChoice select:disabled { color: var(--pcf-muted) !important; background: #f1f4f4 !important; opacity: 1; }
 .root .expenseChoice input { width: 16px; height: 16px; flex: 0 0 16px; margin-top: 2px; accent-color: #126a71; color-scheme: light; }
+
+/* Profitability merge redo (5 Dec 2026, Max): the black look, ONLY inside the merged screen (.pm-black). Without that mark nothing here applies. */
+
+:global(.pm-black) .root { --pcf-ink: #ffffff; --pcf-muted: #a3a3a3; --pcf-line: #404040; --pcf-soft: #0a0a0a; background: #000000; padding: 0; }
+:global(.pm-black) .root .controls input, :global(.pm-black) .root .controls select, :global(.pm-black) .root .expenseChoice select, :global(.pm-black) .editorField select, :global(.pm-black) .costEditor input { background: #000000 !important; color: #ffffff !important; border-color: #525252 !important; color-scheme: dark; }
+:global(.pm-black) .root .expenseChoice select:disabled { background: #0a0a0a !important; color: #a3a3a3 !important; }
+:global(.pm-black) .root button:focus-visible, :global(.pm-black) .root input:focus-visible, :global(.pm-black) .root select:focus-visible, :global(.pm-black) .root summary:focus-visible { outline-color: #e8b931; }
+:global(.pm-black) .iconButton { background: #000000; color: #ffffff; border-color: #525252; border-radius: 2px; }
+:global(.pm-black) .iconButton:hover, :global(.pm-black) .table tbody tr:hover { background: #141414; }
+:global(.pm-black) .tabs button[aria-selected="true"], :global(.pm-black) .tabs button[aria-pressed="true"] { border-bottom-color: #e8b931; color: #ffffff; }
+:global(.pm-black) .switches input, :global(.pm-black) .root .expenseChoice input { accent-color: #e8b931; color-scheme: dark; }
+:global(.pm-black) .error, :global(.pm-black) .costEditor [role="alert"] { background: #3a0b0b; color: #fca5a5; border-left-color: #ef4444; }
+:global(.pm-black) .scope strong { color: #fbbf24; }
+:global(.pm-black) .notice { background: #2a1d00; color: #fde68a; border-left-color: #f59e0b; }
+:global(.pm-black) .metricSection:first-of-type .metrics, :global(.pm-black) .shipmentMetrics { background: #0a0a0a; border-top-color: #e8b931; }
+:global(.pm-black) .metricButton, :global(.pm-black) .metricButton .metricLabel, :global(.pm-black) .sourceButton { color: #ffffff; text-decoration-color: #737373; }
+:global(.pm-black) .metricButton:hover, :global(.pm-black) .metricButton:hover .metricLabel, :global(.pm-black) .sourceButton:hover { color: #e8b931; }
+:global(.pm-black) .costEditor { background: #0a0a0a; color: #ffffff; border-color: #404040; border-left-color: #e8b931; }
+:global(.pm-black) .costEditor h4, :global(.pm-black) .costEditor label { color: #ffffff; }
+:global(.pm-black) .costHint { color: #a3a3a3; }
+:global(.pm-black) .costPreview { background: #000000; color: #ffffff; border-color: #404040; }
+:global(.pm-black) .costSaved { color: #4ade80; }
+:global(.pm-black) .editDialog, :global(.pm-black) .dialog { background: #000000; color: #ffffff; border-color: #525252; border-radius: 2px; }
+:global(.pm-black) .editDialog small { color: #a3a3a3; }
+:global(.pm-black) .commandButton, :global(.pm-black) .refreshButton { background: #000000; color: #ffffff; border: 1px solid #525252; border-radius: 2px; }
+:global(.pm-black) .commandButton:hover:not(:disabled), :global(.pm-black) .refreshButton:hover:not(:disabled) { border-color: #e8b931; }
+:global(.pm-black) .scroll { scrollbar-color: #737373 #000000; }
+:global(.pm-black) .scroll::-webkit-scrollbar-thumb { background: #737373; border-color: #000000; }
+:global(.pm-black) .scroll::-webkit-scrollbar-track { background: #000000; }
+:global(.pm-black) .table { background: #000000; color: #ffffff; }
+:global(.pm-black) .table th, :global(.pm-black) .table td { border-bottom-color: #262626; }
+:global(.pm-black) .root .table thead th { background: #000000 !important; color: #a3a3a3 !important; text-transform: uppercase; letter-spacing: .06em; font-size: 11px; border-bottom: 1px solid #525252; }
+:global(.pm-black) .details[open] > summary { background: #0a0a0a; }
+:global(.pm-black) .warnings li { border-top-color: #262626; }
+:global(.pm-black) .warnings svg { color: #fbbf24; }
+:global(.pm-black) .reviewCost { border-bottom-color: #404040; }
+:global(.pm-black) .reviewCost small { color: #a3a3a3; }

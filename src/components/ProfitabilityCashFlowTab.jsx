@@ -378,7 +378,7 @@ function dateLabel(value) {
 export const PLAIN_GROUP_NAMES = { category: 'Type of cost', shipment: 'Release / container', invoice: 'Invoice', counterparty: 'Customer or vendor', account: 'Bank account', wire: 'Wire payment' };
 export function groupChoices(view, plain) { return plain && view !== 'cash' ? GROUPS.filter(key => key !== 'account' && key !== 'wire') : GROUPS; }
 
-export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}, isSuperAdmin = false, active = true, isActive = active, onOpenBill, onOpenCostGroup, view: viewProp, onViewChange, hideViewTabs = false, plainGroupNames = false }) {
+export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}, isSuperAdmin = false, active = true, isActive = active, onOpenBill, onOpenCostGroup, view: viewProp, onViewChange, hideViewTabs = false, plainGroupNames = false, sharedDates, refreshSignal = 0, exportSignal = 0, hideTitle = false, hideDateControls = false, onReport }) {
   const id = useId();
   // Profitability merge: the merged screen may drive the view (viewProp) and hide the tab strip; without those props, as before.
   const [view, setViewRaw] = useState(viewProp || 'profitability');
@@ -431,6 +431,11 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const result = results[requestKey];
   const sourceChanged = sourceChangedSinceLoad || result?.refresh === -1;
   const report = result?.report;
+  // Profitability merge redo (5 Dec 2026): the merged screen owns ONE date range, ONE Refresh and ONE CSV button, and shows headline
+  // cards from this report. All of it is driven by props; without them (the old menu entry) nothing below runs.
+  useEffect(() => { if (sharedDates && sharedDates.from && sharedDates.to && (sharedDates.from !== dates.date_from || sharedDates.to !== dates.date_to)) { setPeriod('custom'); setDates({ date_from: sharedDates.from, date_to: sharedDates.to }); } }, [sharedDates && sharedDates.from, sharedDates && sharedDates.to]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (refreshSignal > 0) setRefresh(value => value + 1); }, [refreshSignal]);
+  useEffect(() => { if (onReport) onReport({ report: report || null, busy: !!result?.busy, error: result?.error || '', options }); }, [report, result?.busy, result?.error, options]); // eslint-disable-line react-hooks/exhaustive-deps
   const section = report?.[view];
   const metrics = view === 'cash' ? CASH_METRICS : PROFIT_METRICS;
   const monthlyMetrics = view === 'profitability' && !expandedMonths ? metrics.filter(([key]) => MONTHLY_SUMMARY.includes(key)) : metrics;
@@ -690,6 +695,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     setView(VIEWS[next][0]);
     document.getElementById(`${id}-${VIEWS[next][0]}`)?.focus();
   }
+  useEffect(() => { if (exportSignal > 0) exportCsv(); }, [exportSignal]); // eslint-disable-line react-hooks/exhaustive-deps
   function exportCsv() {
     if (!report) return;
     const csv = reportCsv(report, view, { ...requestBody, currency }, grouping, result.successfulAt, result.error);
@@ -705,12 +711,12 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
 
   return <section className={styles.root} aria-label="Profitability and Cash Flow" hidden={!isActive}>
     <header className={styles.header}>
-      <div><h2>Profitability &amp; Cash Flow</h2><div className={styles.meta}>KTC <span>Internal management report</span></div></div>
+      {hideTitle ? <div /> : <div><h2>Profitability &amp; Cash Flow</h2><div className={styles.meta}>KTC <span>Internal management report</span></div></div>}
       <div className={styles.actions}>
         {canReviewNextradeCosts && <button type="button" className={styles.refreshButton} aria-expanded={nextradeCostsOpen} onClick={() => setNextradeCostsOpen(true)}><ListTree size={17} />Nextrade product costs</button>}
         {canMapInbound && <button ref={inboundTrigger} type="button" className={styles.refreshButton} title="Review inbound cost mappings" aria-expanded={inboundMappingsOpen} onClick={() => setInboundMappingsOpen(true)}><ListTree size={17} />Inbound trucking allocations</button>}
-        <button type="button" className={styles.refreshButton} title="Refresh report" aria-label="Refresh report" disabled={!validDates || !userId || result?.busy || selectionBusy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} className={result?.busy ? styles.spin : ''} />{result?.busy ? 'Refreshing...' : 'Refresh report'}</button>
-        <button type="button" className={styles.iconButton} title="Export CSV" aria-label="Export CSV" disabled={!report} onClick={exportCsv}><Download size={17} /></button>
+        {!hideDateControls && <button type="button" className={styles.refreshButton} title="Refresh report" aria-label="Refresh report" disabled={!validDates || !userId || result?.busy || selectionBusy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} className={result?.busy ? styles.spin : ''} />{result?.busy ? 'Refreshing...' : 'Refresh report'}</button>}
+        {!hideDateControls && <button type="button" className={styles.iconButton} title="Export CSV" aria-label="Export CSV" disabled={!report} onClick={exportCsv}><Download size={17} /></button>}
       </div>
     </header>
     {nextradeCostsOpen && canReviewNextradeCosts && <NextradeReportCostsPanel key={accessKey} userId={userId} from={dates.date_from} to={dates.date_to}
@@ -725,10 +731,10 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         ? 'Operating bills use their service or expense date when available, then the bill date. Shipment costs follow the related sale in sales margin.'
         : 'KTC cash follows the bank posting date. RTM bill payments explain how KTC funding was used.'}</p>
       <div className={styles.controls}>
-        <label>Period<select aria-label="Period" value={period} onChange={event => updatePeriod(event.target.value)}><option value="month">Month</option><option value="quarter">Quarter</option><option value="year">Year</option><option value="custom">Custom dates</option></select></label>
+        {!hideDateControls && <><label>Period<select aria-label="Period" value={period} onChange={event => updatePeriod(event.target.value)}><option value="month">Month</option><option value="quarter">Quarter</option><option value="year">Year</option><option value="custom">Custom dates</option></select></label>
         <label>From<input type="date" value={dates.date_from} onChange={event => { setPeriod('custom'); setDates(previous => ({ ...previous, date_from: event.target.value })); }} /></label>
         <label>To<input type="date" value={dates.date_to} onChange={event => { setPeriod('custom'); setDates(previous => ({ ...previous, date_to: event.target.value })); }} /></label>
-        <label>Currency<select aria-label="Currency" value={currency} disabled title="USD report; native-currency coverage is listed separately" onChange={event => setCurrency(event.target.value)}><option value="USD">USD</option></select></label>
+        </>}<label>Currency<select aria-label="Currency" value={currency} disabled title="USD report; native-currency coverage is listed separately" onChange={event => setCurrency(event.target.value)}><option value="USD">USD</option></select></label>
         <label>{plainGroupNames ? 'Show rows by' : 'Group by'}<select aria-label={plainGroupNames ? 'Show rows by' : 'Group by'} value={grouping} onChange={event => setGrouping(event.target.value)}>{groupKeys.map(key => <option value={key} key={key}>{groupName(key)}</option>)}</select></label>
       </div>
       <div className={styles.switches}>
