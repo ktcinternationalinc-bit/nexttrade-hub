@@ -23,6 +23,7 @@ import CustomsInvoiceBox from './CustomsInvoiceBox'; // v55.83-XD — customs in
 import ShippingPartsBox from './ShippingPartsBox'; // v55.83-WH — internal breakdown of the shipping (never printed)
 import { CashInvoiceReceipt } from './CashOnHandPanel';
 import { invoiceListStatus, invoiceListGroup } from '../lib/invoice-list-status'; // Invoices merge (5 Dec 2026) — Open / Paid / Drafts buttons, display only
+import { sortInvoiceRows, nextInvoiceSort, invoiceDaysLate, localToday, aggregateByCustomer, CUSTOMER_SORT_COLUMNS, CUSTOMER_DEFAULT_SORT } from '../lib/invoice-sort-late'; // Invoices try-out (Max 5 Dec) — column sort + late rows, display only
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -332,20 +333,82 @@ export default function AccountingInvoicesTab(props) {
   // (src/lib/invoice-list-status.js), fed with this list's own paid figure. Display only; counts go up to the header.
   // Void / cancelled / archived / deleted rows (shown only with "Show archived") count under All only, as All Invoices leaves them out.
   function mergedGroup(r) { var rs = r.record_status; if (rs === 'void' || rs === 'cancelled' || rs === 'archived' || rs === 'deleted') { return 'other'; } return invoiceListGroup(invoiceListStatus(r, rowCalc(r).paid)); }
+  // Late (Max 5 Dec: "the ones that are late should be in red") — money still owed, due date before today, not voided /
+  // archived (src/lib/invoice-sort-late.js). Uses the balance this list already shows. Try-out screen only; invoices only.
+  var mergedToday = localToday();
+  function mergedDaysLate(r) { if (!M || !isInvoice()) { return 0; } return invoiceDaysLate(r, rowCalc(r).balance, mergedToday); }
+  // By customer (Max 5 Dec: "sort by customer and get their aggregated values ... what his totals are, how much he owes") —
+  // one line per customer from the SAME rows and the SAME amounts the list shows (aggregateByCustomer adds them up, nothing else).
+  function mergedCustKey(r) { return r.accounting_customer_id ? String(r.accounting_customer_id) : '__none__'; }
+  function mergedCustItem(r) { var c = rowCalc(r); return { customerId: mergedCustKey(r), name: custName(r.accounting_customer_id), total: c.total, paid: c.paid, balance: c.balance, daysLate: mergedDaysLate(r), invoiceDate: r.invoice_date, dueDate: r.due_date }; }
+  var mergedCustomers = null;   // By customer view lines
+  var mergedCustSummary = null; // the one-customer strip above the list
   var mergedCounts = null;
   if (M && isInvoice()) {
-    mergedCounts = { all: displayRows.length, open: 0, paid: 0, draft: 0 };
-    displayRows.forEach(function (r) { var g = mergedGroup(r); if (mergedCounts[g] != null) { mergedCounts[g] += 1; } });
-    if (M.payFilter && M.payFilter !== 'all') { displayRows = displayRows.filter(function (r) { return mergedGroup(r) === M.payFilter; }); }
+    if (M.customerId) { displayRows = displayRows.filter(function (r) { return mergedCustKey(r) === M.customerId; }); } // a customer picked in By customer
+    mergedCustomers = aggregateByCustomer(displayRows.map(mergedCustItem));
+    mergedCounts = { all: displayRows.length, open: 0, paid: 0, draft: 0, late: 0, customers: mergedCustomers.length };
+    displayRows.forEach(function (r) { var g = mergedGroup(r); if (mergedCounts[g] != null) { mergedCounts[g] += 1; } if (mergedDaysLate(r) > 0) { mergedCounts.late += 1; } });
+    if (M.payFilter === 'late') { displayRows = displayRows.filter(function (r) { return mergedDaysLate(r) > 0; }); }
+    else if (M.payFilter === 'customers') { /* the customer lines are shown instead of the invoice rows */ }
+    else if (M.payFilter && M.payFilter !== 'all') { displayRows = displayRows.filter(function (r) { return mergedGroup(r) === M.payFilter; }); }
+    // the strip: when a customer is picked, or every row shown belongs to one customer (e.g. the search found one customer) —
+    // that customer's figures over ALL their invoices of this business (same archived / voided choice), not only the rows shown.
+    var oneCust = M.customerId || null;
+    if (!oneCust && M.payFilter !== 'customers' && displayRows.length > 0) {
+      var k0 = mergedCustKey(displayRows[0]);
+      if (displayRows.every(function (r) { return mergedCustKey(r) === k0; })) { oneCust = k0; }
+    }
+    if (oneCust && M.payFilter !== 'customers') {
+      var custAll = rows
+        .filter(function (r) { return businessOfInvoice(r, custTagByIdOS) === bizFilter; })
+        .filter(function (r) { if (showArchived) return true; var st = r.record_status; return st !== 'archived' && st !== 'void' && st !== 'cancelled'; })
+        .filter(function (r) { return mergedCustKey(r) === oneCust; });
+      mergedCustSummary = aggregateByCustomer(custAll.map(mergedCustItem))[0] || null;
+    }
   }
+  var mergedByCust = !!(mergedCustomers && M.payFilter === 'customers');
+  function mergedCustValue(g, key) { return g[key]; }
+  var mergedCustSort = (M && M.custSort) || CUSTOMER_DEFAULT_SORT;
+  if (mergedCustomers) { mergedCustomers = sortInvoiceRows(mergedCustomers, mergedCustSort, mergedCustValue, CUSTOMER_SORT_COLUMNS); }
+  var MERGED_CUST_HEAD = [['name', 'Customer'], ['count', 'Invoices', 1], ['invoiced', 'Invoiced', 1], ['paid', 'Paid', 1], ['owed', 'Owed', 1], ['late_owed', 'Late owed', 1], ['oldest_unpaid_due', 'Oldest unpaid due'], ['last_invoice', 'Last invoice']];
+  var custCols = 'minmax(200px,1fr) 80px 120px 120px 120px 150px 130px 110px';
+  // Column sort (Max 5 Dec: "sort by due date, or customers ... the balance, highest balance, or the paid amounts") — by the
+  // values the list shows, blanks last; no sort chosen = the default newest first above. Try-out screen only.
+  function mergedSortValue(r, key) {
+    var inv = isInvoice();
+    if (key === 'number') { return inv ? r.invoice_number : r.proforma_number; }
+    if (key === 'release') { return inv ? r.release_number : null; }
+    if (key === 'customer') { return custName(r.accounting_customer_id); }
+    if (key === 'inv_date') { return inv ? r.invoice_date : r.proforma_date; }
+    if (key === 'due_date') { return inv ? r.due_date : r.valid_until; }
+    if (key === 'total') { return r.total_amount; }
+    if (key === 'paid') { return inv ? rowCalc(r).paid : null; }
+    if (key === 'balance') { return inv ? rowCalc(r).balance : null; }
+    if (key === 'source') { return inv ? (r.source === 'wave_import' ? 'Wave' : 'Hub') : null; }
+    if (key === 'status') { return labelStatus(inv ? r.approval_status : r.status) + (inv ? ' ' + rowCalc(r).paymentStatus : ''); }
+    return null;
+  }
+  if (M && M.sort) { displayRows = sortInvoiceRows(displayRows, M.sort, mergedSortValue); }
+  var MERGED_HEAD = [['number', 'Number'], ['release', 'Release #'], ['customer', 'Customer'], ['inv_date', 'Inv date'], ['due_date', 'Due date'], ['total', 'Total', 1], ['paid', 'Paid', 1], ['balance', 'Balance', 1], ['source', 'Source'], ['status', 'Status']];
+  var MERGED_HEAD_INVOICE_ONLY = { release: 1, paid: 1, balance: 1, source: 1 }; // columns a proforma does not fill (shown as —), not sortable there
+  function mergedHeadLabel(key) { var h = MERGED_HEAD.filter(function (x) { return x[0] === key; })[0]; if (!h) { return ''; } return key === 'due_date' && !isInvoice() ? 'Valid until' : h[1]; }
   function mergedCsv() {
     if (!displayRows.length) { return; }
-    var head = isInvoice() ? ['invoice', 'release', 'customer', 'invoice_date', 'due_date', 'total', 'paid', 'balance', 'currency', 'list_status', 'approval_status', 'source', 'in_wave']
+    if (mergedCustomers && M.payFilter === 'customers') { // By customer: the customer lines, in the order shown
+      var cl = [['customer', 'invoices', 'invoiced', 'paid', 'owed', 'late_owed', 'late_invoices', 'oldest_unpaid_due', 'last_invoice', 'business'].join(',')];
+      mergedCustomers.forEach(function (g) { cl.push([g.name, g.count, g.invoiced, g.paid, g.owed, g.late_owed, g.late_count, g.oldest_unpaid_due, g.last_invoice, bizFilter === 'EG' ? 'Egypt' : 'US'].map(function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(',')); });
+      var cb = new Blob(['﻿' + cl.join('\n')], { type: 'text/csv;charset=utf-8' });
+      var ca = document.createElement('a'); ca.href = URL.createObjectURL(cb);
+      ca.download = 'invoices-' + (bizFilter === 'EG' ? 'egypt' : 'us') + '-by-customer.csv'; ca.click();
+      return;
+    }
+    var head = isInvoice() ? ['invoice', 'release', 'customer', 'invoice_date', 'due_date', 'total', 'paid', 'balance', 'currency', 'list_status', 'approval_status', 'source', 'in_wave', 'days_late']
       : ['proforma', 'customer', 'proforma_date', 'valid_until', 'total', 'currency', 'status'];
     var lines = [head.join(',')];
     displayRows.forEach(function (r) {
       var vals;
-      if (isInvoice()) { var c0 = rowCalc(r); vals = [r.invoice_number, r.release_number, custName(r.accounting_customer_id), r.invoice_date, r.due_date, c0.total, c0.paid, c0.balance, String(r.currency || 'USD').toUpperCase(), invoiceListStatus(r, c0.paid), r.approval_status, r.source === 'wave_import' ? 'Wave' : 'Hub', r.wave_invoice_id ? 'yes' : 'no']; }
+      if (isInvoice()) { var c0 = rowCalc(r); vals = [r.invoice_number, r.release_number, custName(r.accounting_customer_id), r.invoice_date, r.due_date, c0.total, c0.paid, c0.balance, String(r.currency || 'USD').toUpperCase(), invoiceListStatus(r, c0.paid), r.approval_status, r.source === 'wave_import' ? 'Wave' : 'Hub', r.wave_invoice_id ? 'yes' : 'no', mergedDaysLate(r) || '']; }
       else { vals = [r.proforma_number, custName(r.accounting_customer_id), r.proforma_date, r.valid_until, r.total_amount, String(r.currency || 'USD').toUpperCase(), r.status]; }
       lines.push(vals.map(function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(','));
     });
@@ -353,14 +416,14 @@ export default function AccountingInvoicesTab(props) {
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
     a.download = (isInvoice() ? 'invoices-' + (bizFilter === 'EG' ? 'egypt' : 'us') + '-' + (M && M.payFilter ? M.payFilter : 'all') : 'proformas-' + (bizFilter === 'EG' ? 'egypt' : 'us')) + '.csv'; a.click();
   }
-  var mergedCountsKey = mergedCounts ? [mergedCounts.all, mergedCounts.open, mergedCounts.paid, mergedCounts.draft].join('|') : '';
+  var mergedCountsKey = mergedCounts ? [mergedCounts.all, mergedCounts.open, mergedCounts.paid, mergedCounts.draft, mergedCounts.late, mergedCounts.customers].join('|') : '';
   useEffect(function () { if (M && typeof M.onCounts === 'function') { M.onCounts(mergedCounts); } }, [mergedCountsKey]); // eslint-disable-line
   // When this list turns itself into the other kind (Convert to invoice switches to invoices), the try-out screen follows,
   // so its header never says Proformas over an invoice list. The convert itself is untouched.
   useEffect(function () { if (M && typeof M.onModeChange === 'function' && mode !== (props.defaultMode || 'invoices')) { M.onModeChange(mode); } }, [mode]); // eslint-disable-line
   // v55.83-NT — Release # inline column (Max: enter it right from the invoice list)
   var gcols = '92px 96px minmax(140px,1fr) 82px 82px 92px 82px 90px 54px 98px 142px';
-  if (M) { gcols = '92px 104px minmax(160px,1fr) 86px 86px 100px 90px 96px 54px 156px 250px'; } // Invoices merge — wider Status / Actions so the two status labels and the buttons are not cut (layout only)
+  if (M) { gcols = '92px 104px minmax(160px,1fr) 86px 100px 100px 90px 96px 54px 156px 250px'; } // Invoices merge — wider Status / Actions so the two status labels and the buttons are not cut (layout only)
 
   function startNew() {
     var today = new Date().toISOString().substring(0, 10);
@@ -963,20 +1026,93 @@ export default function AccountingInvoicesTab(props) {
           (isInvoice() ? invoices : proformas).forEach(function (row) { var d = ((isInvoice() ? row.invoice_date : row.proforma_date) || '').substring(0, 10); if (d && (!newest || d > newest)) { newest = d; } });
           return <span className="text-[11px] text-slate-400 ml-1" title="Org history-visibility window (super admin sets it in Settings → Accounting Visibility).">Visibility: <b className={f ? 'text-sky-300' : 'text-slate-200'}>{lbl}</b>{f ? <span> (from {f})</span> : null} · Newest: <b className="text-slate-200">{newest || '—'}</b></span>;
         })()}
-        <span className="text-[11px] text-slate-400">{displayRows.length} shown · newest first</span>
+        {mergedByCust ? <span className="text-[11px] text-slate-400">{mergedCustomers.length} customers · {displayRows.length} invoices · sorted by {(MERGED_CUST_HEAD.filter(function (h) { return h[0] === mergedCustSort.key; })[0] || ['', ''])[1] + (mergedCustSort.dir === 'desc' ? ' ▼' : ' ▲')} · click a customer to open their invoices</span>
+          : <span className="text-[11px] text-slate-400">{displayRows.length} shown · {M && M.sort ? 'sorted by ' + mergedHeadLabel(M.sort.key) + (M.sort.dir === 'desc' ? ' ▼' : ' ▲') : 'newest first'}</span>}
+        {M && !mergedByCust && M.sort && typeof M.onSort === 'function' && <button type="button" onClick={function () { M.onSort(null); }} title="Back to the normal order: newest invoice first" className="px-2 py-1 rounded text-[11px] font-bold bg-slate-800 text-slate-200 border border-slate-600">↺ newest first</button>}
+        {M && isInvoice() && mergedCounts && mergedCounts.late > 0 && <span className="text-[11px] font-extrabold" style={{ color: '#fca5a5' }}>{mergedCounts.late} late</span>}
       </div>
 
-      <div className="border border-slate-700 rounded mb-4" style={{ overflowX: 'auto' }}>
-        <div style={{ minWidth: M ? '1290px' : '1010px' }}>
-          <div className="bg-slate-800 text-[11px] font-extrabold grid" style={{ gridTemplateColumns: gcols, position: 'sticky', top: 0, zIndex: 2 }}>
-            <div className="px-2 py-1.5">Number</div><div className="px-2 py-1.5">Release #</div><div className="px-2 py-1.5">Customer</div><div className="px-2 py-1.5">Inv date</div><div className="px-2 py-1.5">{isInvoice() ? 'Due date' : 'Valid until'}</div><div className="px-2 py-1.5 text-right">Total</div><div className="px-2 py-1.5 text-right">Paid</div><div className="px-2 py-1.5 text-right">Balance</div><div className="px-2 py-1.5">Source</div><div className="px-2 py-1.5">Status</div><div className="px-2 py-1.5">Actions</div>
+      {mergedCustSummary && (function () {
+        var g = mergedCustSummary;
+        function cell(label, value, red) { return <div style={{ padding: '4px 10px', borderLeft: '1px solid #303a46' }}><div style={{ fontSize: 9, fontWeight: 800, letterSpacing: 1, textTransform: 'uppercase', color: '#b0b8c4' }}>{label}</div><div style={{ fontSize: 13, fontWeight: 800, fontFamily: 'ui-monospace, monospace', color: red ? '#fca5a5' : '#ffffff' }}>{value}</div></div>; }
+        return <div data-cust-summary={g.customerId} className="mb-2" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0, background: g.late_owed > 0 ? '#3a0d12' : '#0b0d10', border: '1px solid ' + (g.late_owed > 0 ? '#7f1d1d' : '#303a46'), boxShadow: g.late_owed > 0 ? 'inset 4px 0 0 #ef4444' : 'none' }}>
+          <div style={{ padding: '4px 10px' }}><div style={{ fontSize: 9, fontWeight: 800, letterSpacing: 1, textTransform: 'uppercase', color: '#b0b8c4' }}>{'Customer · all ' + (bizFilter === 'EG' ? 'Egypt' : 'US') + ' invoices' + (showArchived ? ' incl. archived / voided' : '')}</div><div style={{ fontSize: 14, fontWeight: 800 }}>{g.name}</div></div>
+          {cell('Invoices', g.count)}
+          {cell('Invoiced', fmt(g.invoiced))}
+          {cell('Paid', fmt(g.paid))}
+          {cell('Owed', fmt(g.owed))}
+          {cell('Late owed', fmt(g.late_owed) + (g.late_count ? ' (' + g.late_count + ' late)' : ''), g.late_owed > 0)}
+          {cell('Oldest unpaid due', g.oldest_unpaid_due || '—', g.late_owed > 0)}
+          {cell('Last invoice', g.last_invoice || '—')}
+          {M.customerId && typeof M.onPickCustomer === 'function' && <button type="button" onClick={function () { M.onPickCustomer(null, ''); }} title="Show every customer again" className="ml-auto mr-2 px-2 py-1 rounded text-[11px] font-bold bg-slate-800 text-slate-200 border border-slate-600">✕ all customers</button>}
+        </div>;
+      })()}
+
+      {mergedByCust && <div className="border border-slate-700 rounded mb-4" style={{ overflowX: 'auto' }} data-by-customer="1">
+        <div style={{ minWidth: '1030px' }}>
+          <div className="bg-slate-800 text-[11px] font-extrabold grid" style={{ gridTemplateColumns: custCols, position: 'sticky', top: 0, zIndex: 2 }}>
+            {MERGED_CUST_HEAD.map(function (h) {
+              var act = mergedCustSort.key === h[0];
+              return <button key={h[0]} type="button" data-cust-sort-col={h[0]}
+                onClick={function () { if (typeof M.onCustSort === 'function') { M.onCustSort(nextInvoiceSort(mergedCustSort, h[0])); } }}
+                title={'Sort by ' + h[1] + ' — click again to reverse'}
+                className={'px-2 py-1.5 font-extrabold hover:text-white' + (h[2] ? ' text-right' : ' text-left')}
+                style={{ color: act ? '#f5b800' : undefined, background: 'transparent', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                {h[1]}{act ? (mergedCustSort.dir === 'desc' ? ' ▼' : ' ▲') : <span style={{ opacity: 0.35 }}> ↕</span>}
+              </button>;
+            })}
           </div>
+          <div style={{ maxHeight: '58vh', overflowY: 'auto' }}>
+            {mergedCustomers.length === 0 ? <div className="p-4 text-slate-400 italic text-sm">No invoices{search.trim() ? ' match your search' : ' yet'}.</div> :
+              mergedCustomers.map(function (g) {
+                var late = g.late_owed > 0;
+                return <div key={g.customerId} data-cust-row={g.customerId} data-late={late ? g.late_count : undefined}
+                  onClick={function () { if (typeof M.onPickCustomer === 'function') { M.onPickCustomer(g.customerId, g.name); } }}
+                  title={'Open ' + g.name + '’s invoices'}
+                  className="grid items-center border-t border-slate-800 hover:bg-slate-800/40 cursor-pointer"
+                  style={late ? { gridTemplateColumns: custCols, background: '#3a0d12', boxShadow: 'inset 4px 0 0 #ef4444' } : { gridTemplateColumns: custCols }}>
+                  <div className="px-2 py-1.5 text-xs font-bold text-slate-100 truncate">{g.name}</div>
+                  <div className="px-2 py-1.5 text-right text-xs font-mono">{g.count}</div>
+                  <div className="px-2 py-1.5 text-right text-xs font-mono font-bold">{fmt(g.invoiced)}</div>
+                  <div className="px-2 py-1.5 text-right text-[11px] font-mono text-slate-300">{fmt(g.paid)}</div>
+                  <div className="px-2 py-1.5 text-right text-xs font-mono font-bold">{fmt(g.owed)}</div>
+                  <div className="px-2 py-1.5 text-right text-[11px] font-mono" style={late ? { color: '#fca5a5', fontWeight: 800 } : undefined}>{late ? fmt(g.late_owed) + ' (' + g.late_count + ' late)' : '—'}</div>
+                  <div className="px-2 py-1.5 text-[11px]" style={late ? { color: '#fca5a5', fontWeight: 700 } : undefined}>{g.oldest_unpaid_due || '—'}</div>
+                  <div className="px-2 py-1.5 text-[11px] text-slate-300">{g.last_invoice || '—'}</div>
+                </div>;
+              })}
+          </div>
+        </div>
+      </div>}
+
+      {!mergedByCust && <div className="border border-slate-700 rounded mb-4" style={{ overflowX: 'auto' }}>
+        <div style={{ minWidth: M ? '1304px' : '1010px' }}>
+          {!M && <div className="bg-slate-800 text-[11px] font-extrabold grid" style={{ gridTemplateColumns: gcols, position: 'sticky', top: 0, zIndex: 2 }}>
+            <div className="px-2 py-1.5">Number</div><div className="px-2 py-1.5">Release #</div><div className="px-2 py-1.5">Customer</div><div className="px-2 py-1.5">Inv date</div><div className="px-2 py-1.5">{isInvoice() ? 'Due date' : 'Valid until'}</div><div className="px-2 py-1.5 text-right">Total</div><div className="px-2 py-1.5 text-right">Paid</div><div className="px-2 py-1.5 text-right">Balance</div><div className="px-2 py-1.5">Source</div><div className="px-2 py-1.5">Status</div><div className="px-2 py-1.5">Actions</div>
+          </div>}
+          {M && <div className="bg-slate-800 text-[11px] font-extrabold grid" style={{ gridTemplateColumns: gcols, position: 'sticky', top: 0, zIndex: 2 }}>
+            {MERGED_HEAD.map(function (h) {
+              var label = mergedHeadLabel(h[0]);
+              if (!isInvoice() && MERGED_HEAD_INVOICE_ONLY[h[0]]) { return <div key={h[0]} className={'px-2 py-1.5' + (h[2] ? ' text-right' : '')}>{label}</div>; }
+              var act = !!(M.sort && M.sort.key === h[0]);
+              return <button key={h[0]} type="button" data-sort-col={h[0]}
+                onClick={function () { if (typeof M.onSort === 'function') { M.onSort(nextInvoiceSort(M.sort, h[0])); } }}
+                title={'Sort by ' + label + ' — click again to reverse'}
+                className={'px-2 py-1.5 font-extrabold hover:text-white' + (h[2] ? ' text-right' : ' text-left')}
+                style={{ color: act ? '#f5b800' : undefined, background: 'transparent', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                {label}{act ? (M.sort.dir === 'desc' ? ' ▼' : ' ▲') : <span style={{ opacity: 0.35 }}> ↕</span>}
+              </button>;
+            })}
+            <div className="px-2 py-1.5">Actions</div>
+          </div>}
           <div style={{ maxHeight: '58vh', overflowY: 'auto' }}>
           {displayRows.length === 0 ? <div className="p-4 text-slate-400 italic text-sm">No {isInvoice() ? 'invoices' : 'proformas'}{search.trim() ? ' match your search' : ' yet'}.</div> :
             displayRows.map(function (row) {
               var rc = rowCalc(row);
+              var lateDays = mergedDaysLate(row); // always 0 on the old screens and for proformas
               return (
-                <div key={row.id} className="grid items-center border-t border-slate-800 hover:bg-slate-800/40" style={{ gridTemplateColumns: gcols }}>
+                <div key={row.id} className="grid items-center border-t border-slate-800 hover:bg-slate-800/40" data-late={lateDays > 0 ? lateDays : undefined}
+                  style={lateDays > 0 ? { gridTemplateColumns: gcols, background: '#3a0d12', boxShadow: 'inset 4px 0 0 #ef4444' } : { gridTemplateColumns: gcols }}>
                   <div className="px-2 py-1.5 text-xs font-mono text-slate-200 cursor-pointer" onClick={function () { openView(row); }}>{(isInvoice() ? row.invoice_number : row.proforma_number) || <span className="text-slate-500 italic">(none)</span>}
                     {/* v55.83-VZ — where it came from / what it made, right on the list */}
                     {isInvoice() && linkMap.by_invoice[row.id] ? <button type="button" onClick={function (e) { e.stopPropagation(); openPeekProforma(linkMap.by_invoice[row.id].proforma_id); }} title="Made from this proforma — click to open it" className="block mt-0.5 text-[9px] bg-indigo-700 hover:bg-indigo-600 text-white rounded px-1 py-0.5 font-bold font-sans">PF {linkMap.by_invoice[row.id].proforma_number || ''} ↗</button> : null}
@@ -1024,7 +1160,9 @@ export default function AccountingInvoicesTab(props) {
                   ) : <span className="text-[10px] text-slate-500">—</span>}</div>
                   <div className="px-2 py-1.5 text-xs text-slate-100 truncate cursor-pointer" onClick={function () { openView(row); }}>{custName(row.accounting_customer_id)}</div>
                   <div className="px-2 py-1.5 text-[11px] text-slate-300">{(isInvoice() ? row.invoice_date : row.proforma_date) || '—'}</div>
-                  <div className="px-2 py-1.5 text-[11px] text-slate-300">{(isInvoice() ? row.due_date : row.valid_until) || '—'}</div>
+                  {lateDays > 0 ? <div className="px-2 py-1.5 text-[11px] font-bold" style={{ color: '#fca5a5' }}>{row.due_date}
+                    <span className="block mt-0.5 text-[9px] font-extrabold rounded px-1 py-0.5" style={{ background: '#b91c1c', color: '#ffffff', width: 'fit-content', whiteSpace: 'nowrap' }} title="Money still owed and the due date has passed">LATE · {lateDays} day{lateDays === 1 ? '' : 's'}</span></div>
+                    : <div className="px-2 py-1.5 text-[11px] text-slate-300">{(isInvoice() ? row.due_date : row.valid_until) || '—'}</div>}
                   <div className="px-2 py-1.5 text-right text-xs font-mono font-bold">{fmt(row.total_amount)}</div>
                   <div className="px-2 py-1.5 text-right text-[11px] font-mono text-slate-300">{isInvoice() ? fmt(rc.paid) : '—'}</div>
                   <div className="px-2 py-1.5 text-right text-[11px] font-mono text-slate-200">{isInvoice() ? fmt(rc.balance) : '—'}</div>
@@ -1046,7 +1184,7 @@ export default function AccountingInvoicesTab(props) {
             })}
           </div>
         </div>
-      </div>
+      </div>}
 
       {viewing && (function () {
         var vc = viewCalc();

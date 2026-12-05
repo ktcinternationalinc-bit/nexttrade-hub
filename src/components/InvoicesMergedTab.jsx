@@ -19,19 +19,22 @@ var GOLD = '#f5b800';
 var INK = '#1a1203';
 var LINE = '#303a46';
 var PANEL2 = '#14181d';
+var RED = '#b91c1c';
 
 function Btn(p) {
   var on = p.on === true;
   return <button type="button" onClick={p.onClick} title={p.title || ''}
     style={{ padding: '6px 12px', fontSize: 12, fontWeight: 800, borderRadius: 2, cursor: 'pointer', whiteSpace: 'nowrap',
-      background: on ? (p.gold ? GOLD : '#ffffff') : PANEL2, color: on ? (p.gold ? INK : '#000000') : '#ffffff', border: '1px solid ' + (on ? (p.gold ? GOLD : '#ffffff') : LINE) }}>{p.children}</button>;
+      background: on ? (p.red ? RED : (p.gold ? GOLD : '#ffffff')) : PANEL2, color: on ? (p.red ? '#ffffff' : (p.gold ? INK : '#000000')) : (p.red ? '#fca5a5' : '#ffffff'), border: '1px solid ' + (on ? (p.red ? RED : (p.gold ? GOLD : '#ffffff')) : (p.red ? '#7f1d1d' : LINE)) }}>{p.children}</button>;
 }
 
 export var MERGED_VIEWS = [
   ['open', 'Open', 'Approved invoices with money still owed (unpaid or part-paid) — the same rule as All Invoices'],
   ['paid', 'Paid', 'Fully paid invoices'],
   ['draft', 'Drafts', 'Entered but not approved yet, nothing paid'],
+  ['late', 'Late only', 'Money still owed and the due date has passed (not voided / archived) — these rows are tinted red in every view'],
   ['all', 'All', 'Every invoice of this business (an overpaid one shows here)'],
+  ['customers', 'By customer', 'One line per customer: invoices, invoiced, paid, owed, late owed, oldest unpaid due date, last invoice. Click a customer to open their invoices'],
   ['proformas', 'Proformas', 'Proformas — print, link to invoices, convert to an invoice'],
   ['totals', 'Totals & matching', 'Invoiced / paid / still open for a period, sort by any column, match an invoice to the deposit that paid it']
 ];
@@ -42,8 +45,16 @@ export default function InvoicesMergedTab(props) {
   var [search, setSearch] = useState('');
   var [showArchived, setShowArchived] = useState(false);
   var [counts, setCounts] = useState(null);
+  // Column sort (Max 5 Dec): null = newest first (as today); { key, dir } after a click on a column header. Kept here so it
+  // stays the same when switching Open / Paid / Drafts / Late / All / Proformas, the business, or the search.
+  var [sort, setSort] = useState(null);
+  // By customer (Max 5 Dec): its own column sort (null = who owes the most first), and the customer picked from it ({ id, name } or null).
+  var [custSort, setCustSort] = useState(null);
+  var [cust, setCust] = useState(null);
+  function pickCustomer(id, name) { if (!id) { setCust(null); return; } setCust({ id: id, name: name || '' }); setView('all'); }
+  function chooseBiz(b) { if (b !== biz) { setCust(null); } setBiz(b); } // a customer belongs to one business
 
-  var listView = view === 'open' || view === 'paid' || view === 'draft' || view === 'all';
+  var listView = view === 'open' || view === 'paid' || view === 'draft' || view === 'late' || view === 'all' || view === 'customers';
   // "Edit" in an invoice peek (Totals view) hands the invoice to the editor of the invoice list, the same
   // hand-over every other screen uses (window.__ntOpenInvoiceEdit); here it stays inside this screen.
   function onGoInside(target) {
@@ -62,8 +73,8 @@ export default function InvoicesMergedTab(props) {
 
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
         <span style={{ fontSize: 10, fontWeight: 800, color: '#b0b8c4', textTransform: 'uppercase', letterSpacing: 1 }}>Business</span>
-        <Btn on={biz === 'US'} gold onClick={function () { setBiz('US'); }} title="US business (USD): invoices in Wave or headed there">🇺🇸 US · USD</Btn>
-        <Btn on={biz === 'EG'} gold onClick={function () { setBiz('EG'); }} title="Egypt business (EGP): its own customers and books, never mixed with US">🇪🇬 Egypt · EGP</Btn>
+        <Btn on={biz === 'US'} gold onClick={function () { chooseBiz('US'); }} title="US business (USD): invoices in Wave or headed there">🇺🇸 US · USD</Btn>
+        <Btn on={biz === 'EG'} gold onClick={function () { chooseBiz('EG'); }} title="Egypt business (EGP): its own customers and books, never mixed with US">🇪🇬 Egypt · EGP</Btn>
         <span style={{ width: 1, alignSelf: 'stretch', background: LINE, margin: '0 4px' }} />
         <input value={search} onChange={function (e) { setSearch(e.target.value); }}
           placeholder="Search every view — invoice / proforma #, release #, customer, status, amount…"
@@ -73,19 +84,21 @@ export default function InvoicesMergedTab(props) {
 
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
         {MERGED_VIEWS.map(function (v) {
-          var label = v[1] + (v[0] === 'open' || v[0] === 'paid' || v[0] === 'draft' || v[0] === 'all' ? countOf(v[0]) : '');
-          return <Btn key={v[0]} on={view === v[0]} title={v[2]} onClick={function () { setView(v[0]); }}>{label}</Btn>;
+          var label = v[1] + (v[0] === 'open' || v[0] === 'paid' || v[0] === 'draft' || v[0] === 'late' || v[0] === 'all' || v[0] === 'customers' ? countOf(v[0]) : '');
+          return <Btn key={v[0]} on={view === v[0]} red={v[0] === 'late'} title={v[2]} onClick={function () { setView(v[0]); }}>{label}</Btn>;
         })}
         {(listView || view === 'proformas') && <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, marginLeft: 6, cursor: 'pointer' }}>
           <input type="checkbox" checked={showArchived} onChange={function (e) { setShowArchived(e.target.checked); }} /> Show archived / voided
         </label>}
+        {cust && listView && <Btn on onClick={function () { setCust(null); }} title="Only this customer's invoices are shown — click to show every customer again">👤 {cust.name || 'one customer'} ✕</Btn>}
         {view === 'proformas' && <span style={{ fontSize: 11, color: '#b0b8c4' }}>Proformas split by the same rule as invoices: Wave business, then currency, then the customer's US / Egypt mark.</span>}
       </div>
 
       {listView && <AccountingInvoicesTab key="im-invoices" {...props} onGo={onGoInside} defaultMode="invoices"
-        merged={{ biz: biz, search: search, showArchived: showArchived, payFilter: view, onCounts: setCounts }} />}
+        merged={{ biz: biz, search: search, showArchived: showArchived, payFilter: view, onCounts: setCounts, sort: sort, onSort: setSort,
+          customerId: cust ? cust.id : null, onPickCustomer: pickCustomer, custSort: custSort, onCustSort: setCustSort }} />}
       {view === 'proformas' && <AccountingInvoicesTab key="im-proformas" {...props} onGo={onGoInside} defaultMode="proformas"
-        merged={{ biz: biz, search: search, showArchived: showArchived, payFilter: 'all', onModeChange: function (m) { if (m === 'invoices') { setView('all'); } } }} />}
+        merged={{ biz: biz, search: search, showArchived: showArchived, payFilter: 'all', sort: sort, onSort: setSort, onModeChange: function (m) { if (m === 'invoices') { setView('all'); } } }} />}
       {view === 'totals' && <BusinessBooksTab {...props} onGo={onGoInside} merged={{ biz: biz, search: search }} />}
     </div>
   );

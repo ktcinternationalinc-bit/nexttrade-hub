@@ -55,7 +55,7 @@ ok(/var paid = roundMoney\(waveImp \+ hub\);/.test(ai) && /if \(isPaymentVoid\(p
 
 // ── 2. the old screens are unchanged without props.merged ──
 ok(/\n  var M = props\.merged \|\| null;\n  if \(M\) \{ search = M\.search \|\| ''; bizFilter = M\.biz === 'EG' \? 'EG' : 'US'; showArchived = M\.showArchived === true; \}\n/.test(ai), 'invoice list: business / search / archived are taken from the header ONLY when merged');
-ok(/if \(M && isInvoice\(\)\) \{\n    mergedCounts = /.test(ai) && /if \(M\.payFilter && M\.payFilter !== 'all'\) \{ displayRows = displayRows\.filter/.test(ai), 'invoice list: the Open / Paid / Drafts filter runs only when merged');
+ok(/if \(M && isInvoice\(\)\) \{\n(?: {4}.*\n){0,3} {4}mergedCounts = /.test(ai) && /if \(M\.payFilter && M\.payFilter !== 'all'\) \{ displayRows = displayRows\.filter/.test(ai), 'invoice list: the Open / Paid / Drafts filter runs only when merged');
 ok(/\{!M && <div className="flex gap-1">\n\s*<button onClick=\{function \(\) \{ setMode\('invoices'\)/.test(ai), 'invoice list: the old Invoices / Proformas / archived buttons are still there on the old screen');
 ok(ai.indexOf("{isInvoice() && !M && [['US', '🇺🇸 US'], ['EG', '🇪🇬 Egypt'], ['ALL', 'All']].map(") >= 0, 'invoice list: the old screen keeps its US / Egypt / All buttons (the merged screen never offers All)');
 ok(/\{!M && <input value=\{search\} onChange=\{function \(e\) \{ setSearch\(e\.target\.value\); \}\}/.test(ai) && /\{M && <button onClick=\{mergedCsv\}/.test(ai), 'invoice list: old search box on the old screen, CSV only on the merged one');
@@ -74,12 +74,12 @@ ok(!WRITE.test(mt) && mt.indexOf('supabase') < 0, 'the new screen itself saves a
 
 // ── 3. the new screen ──
 ok(/var \[biz, setBiz\] = useState\('US'\);/.test(mt) && mt.indexOf("'ALL'") < 0 && !/>\s*All businesses/.test(mt), 'one business at a time, US first; there is no "both businesses" choice');
-ok(/<AccountingInvoicesTab key="im-invoices" \{\.\.\.props\} onGo=\{onGoInside\} defaultMode="invoices"\n\s*merged=\{\{ biz: biz, search: search, showArchived: showArchived, payFilter: view, onCounts: setCounts \}\} \/>/.test(mt), 'Open / Paid / Drafts / All = the existing invoice list (editor, approvals, Wave, payments, print, import, duplicate, delete, release #)');
+ok(/<AccountingInvoicesTab key="im-invoices" \{\.\.\.props\} onGo=\{onGoInside\} defaultMode="invoices"\n\s*merged=\{\{ biz: biz, search: search, showArchived: showArchived, payFilter: view, onCounts: setCounts, sort: sort, onSort: setSort,\n\s*customerId: cust \? cust\.id : null, onPickCustomer: pickCustomer, custSort: custSort, onCustSort: setCustSort \}\} \/>/.test(mt), 'Open / Paid / Drafts / Late only / All / By customer = the existing invoice list (editor, approvals, Wave, payments, print, import, duplicate, delete, release #)');
 ok(/<AccountingInvoicesTab key="im-proformas" \{\.\.\.props\} onGo=\{onGoInside\} defaultMode="proformas"/.test(mt), 'Proformas = the existing proforma list (print, link, convert)');
 ok(/<BusinessBooksTab \{\.\.\.props\} onGo=\{onGoInside\} merged=\{\{ biz: biz, search: search \}\} \/>/.test(mt), 'Totals & matching = the existing All Invoices screen (period, cards, sort, match, CSV)');
 ok(/if \(target === 'invoices'\) \{ setView\('all'\); return; \}/.test(mt), 'Edit from an invoice peek opens the editor inside this screen');
 var V = loadEsm(mt.replace(/^'use client';\n/, '').replace(/export default function[\s\S]*$/, '').replace(/function Btn[\s\S]*?\n\}\n/, ''));
-ok(V.MERGED_VIEWS.map(function (v) { return v[0]; }).join(',') === 'open,paid,draft,all,proformas,totals', 'views: Open, Paid, Drafts, All, Proformas, Totals & matching');
+ok(V.MERGED_VIEWS.map(function (v) { return v[0]; }).join(',') === 'open,paid,draft,late,all,customers,proformas,totals', 'views: Open, Paid, Drafts, Late only, All, By customer, Proformas, Totals & matching');
 // real server render, the two old screens stubbed so the props they receive can be checked
 (function () {
   var React, renderToStaticMarkup, sucrase;
@@ -93,10 +93,10 @@ ok(V.MERGED_VIEWS.map(function (v) { return v[0]; }).join(',') === 'open,paid,dr
   var html = renderToStaticMarkup(React.createElement(mod.exports.default, { userProfile: { id: 'u1', role: 'super_admin' }, onGo: function () {} }));
   ok(html.indexOf('data-hub-look="black"') >= 0, 'renders inside the new look');
   ok(html.indexOf('🇺🇸 US · USD') >= 0 && html.indexOf('🇪🇬 Egypt · EGP') >= 0, 'shows the two business buttons');
-  ['Open', 'Paid', 'Drafts', 'All', 'Proformas', 'Totals &amp; matching', 'Show archived / voided'].forEach(function (w) { ok(html.indexOf(w) >= 0, 'shows "' + w.replace('&amp;', '&') + '"'); });
+  ['Open', 'Paid', 'Drafts', 'Late only', 'All', 'By customer', 'Proformas', 'Totals &amp; matching', 'Show archived / voided'].forEach(function (w) { ok(html.indexOf(w) >= 0, 'shows "' + w.replace('&amp;', '&') + '"'); });
   ok(seen.length === 1 && seen[0].name === 'AccountingInvoicesTab' && seen[0].mode === 'invoices', 'opens on the invoice list');
   var m0 = seen[0] && seen[0].merged;
-  ok(m0 && m0.biz === 'US' && m0.payFilter === 'open' && m0.search === '' && m0.showArchived === false && typeof m0.onCounts === 'function', 'opens on US, Open, no search, archived hidden');
+  ok(m0 && m0.biz === 'US' && m0.payFilter === 'open' && m0.search === '' && m0.showArchived === false && typeof m0.onCounts === 'function' && m0.sort === null && typeof m0.onSort === 'function', 'opens on US, Open, no search, archived hidden, newest first (no column sort chosen)');
   ok(seen[0] && seen[0].hasGo && seen[0].user && seen[0].user.id === 'u1', 'the invoice list gets the signed-in person and the navigation, as on the old screen');
 })();
 
@@ -120,7 +120,7 @@ ok(rg.length === 12 && rg[0].k === 'Screen', 'screen register: the try-out and w
 ok(ai.indexOf("function mergedGroup(r) { var rs = r.record_status; if (rs === 'void' || rs === 'cancelled' || rs === 'archived' || rs === 'deleted') { return 'other'; } return invoiceListGroup(invoiceListStatus(r, rowCalc(r).paid)); }") >= 0, 'void / cancelled / archived / deleted invoices count under All only, never Open or Drafts (as All Invoices)');
 ok(ai.indexOf("useEffect(function () { if (M && typeof M.onModeChange === 'function' && mode !== (props.defaultMode || 'invoices')) { M.onModeChange(mode); } }, [mode]);") >= 0, 'after Convert to invoice the try-out screen is told the list became an invoice list (only when merged)');
 ok(ai.indexOf(".then(function () { toast.success('Converted to invoice'); setMode('invoices'); load(); loadLinkMap(); })") >= 0, 'the Convert to invoice flow itself is unchanged');
-ok(mt.indexOf("payFilter: 'all', onModeChange: function (m) { if (m === 'invoices') { setView('all'); } } }} />}") >= 0, 'the try-out moves to All invoices after a convert, so the new invoice is in view');
+ok(mt.indexOf("payFilter: 'all', sort: sort, onSort: setSort, onModeChange: function (m) { if (m === 'invoices') { setView('all'); } } }} />}") >= 0, 'the try-out moves to All invoices after a convert, so the new invoice is in view');
 ok(mt.indexOf('setCounts(null)') < 0, 'switching business never blanks the counts');
 ok(ai.indexOf("'balance', 'currency', 'list_status'") >= 0 && ai.indexOf("'total', 'currency', 'status']") >= 0 && ai.split("String(r.currency || 'USD').toUpperCase()").length === 3, 'the CSV carries the currency for invoices and proformas');
 
