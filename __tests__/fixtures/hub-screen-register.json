@@ -1,4 +1,4 @@
-{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026; + Wave clean-up (added by build AAI) on 4 Dec 2026; + Profitability try-out (merge step 1) on 4 Dec 2026; + Invoices (new · try-out) on 5 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
+{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026; + Wave clean-up (added by build AAI) on 4 Dec 2026; + Profitability try-out (merge step 1) on 4 Dec 2026; + Invoices (new · try-out) on 5 Dec 2026; + My day: Out of the ordinary (new · try-out) on 5 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
 {"n":2,"l":2,"k":"View","d":"dashboard","nm":"Dashboard"},
 {"n":3,"l":2,"k":"Function","d":"dashboard","nm":"USD/EGP FX rate chip"},
 {"n":4,"l":2,"k":"Function","d":"dashboard","nm":"📢 Send Message to Team (announcement modal, admin)"},
@@ -789,4 +789,14 @@
 {"n":789,"l":2,"k":"Function","d":"accounting:invoices_merged","nm":"One search box for every view"},
 {"n":790,"l":2,"k":"Function","d":"accounting:invoices_merged","nm":"Show archived / voided"},
 {"n":791,"l":2,"k":"Function","d":"accounting:invoices_merged","nm":"⬇ CSV of the rows shown (Open / Paid / Drafts / All / Proformas)"},
-{"n":792,"l":2,"k":"Function","d":"accounting:invoices_merged","nm":"Counts on the Open / Paid / Drafts / All buttons"}]}
+{"n":792,"l":2,"k":"Function","d":"accounting:invoices_merged","nm":"Counts on the Open / Paid / Drafts / All buttons"},
+{"n":793,"l":1,"k":"Screen","d":"mydaysuper","nm":"Out of the ordinary (new · try-out)"},
+{"n":794,"l":2,"k":"View","d":"mydaysuper","nm":"Period: last 7 / 30 / 90 days / all time"},
+{"n":795,"l":2,"k":"View","d":"mydaysuper","nm":"HIGH / MEDIUM / LOW count blocks"},
+{"n":796,"l":2,"k":"View","d":"mydaysuper","nm":"US business section (bills + invoices, USD)"},
+{"n":797,"l":2,"k":"View","d":"mydaysuper","nm":"Egypt business section (Egypt invoices)"},
+{"n":798,"l":2,"k":"Function","d":"mydaysuper","nm":"Card per kind of unusual item, opens to its lines"},
+{"n":799,"l":2,"k":"Function","d":"mydaysuper","nm":"Open bill / Look at invoice / Open Egypt invoice in Sales"},
+{"n":800,"l":2,"k":"Function","d":"mydaysuper","nm":"Refresh"},
+{"n":801,"l":2,"k":"Function","d":"mydaysuper","nm":"My work feed button"},
+{"n":802,"l":2,"k":"Function","d":"mydaysuper","nm":"Full watch page link (/watch)"}]}

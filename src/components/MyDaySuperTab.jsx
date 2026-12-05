@@ -1,0 +1,154 @@
+'use client';
+// My day — "Out of the ordinary" (super admin try-out, 5 Dec 2026). Max: "My Day ... super admin like things to show me things that
+// are weird". One screen, plain words, each card opens to its lines, each line opens the real record.
+// Built ON the existing super-admin watch (ADH): it asks /api/super-admin/watch exactly as /watch does (the server refuses anyone but
+// the super admin) and only re-groups the answer (src/lib/myday-super.js). READ ONLY: nothing is saved, nothing is decided here.
+// Opening a record uses the work feed's own hand-over (props.onOpen = page.jsx openFromFeed) and the existing InvoicePeek.
+// US and Egypt are two businesses: two separate sections, never one list or one total.
+import React, { useEffect, useState } from 'react';
+import { hubFetch } from '../lib/hub-fetch';
+import { MYDAY_PERIODS, mydayCards } from '../lib/myday-super';
+import InvoicePeek from './InvoicePeek';
+
+var GOLD = '#f5b800';
+var INK = '#1a1203';
+var LINE = '#303a46';
+var PANEL = '#0b0d10';
+var DIM = '#b0b8c4';
+var SEV = { high: { bg: '#dc2626', word: 'HIGH' }, medium: { bg: '#ea580c', word: 'MEDIUM' }, low: { bg: '#ca8a04', word: 'LOW' } };
+var SHOW_FIRST = 50;
+
+function money(x) { var n = Math.round((Number(x) || 0) * 100) / 100; return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function plainNum(x) { return (Math.round((Number(x) || 0) * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 }); }
+function todayStr() { var d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+
+function Btn(p) {
+  return <button type="button" onClick={p.onClick} title={p.title} disabled={p.disabled}
+    style={{ border: '1px solid ' + (p.on ? GOLD : LINE), background: p.on ? GOLD : 'transparent', color: p.on ? INK : '#ffffff', padding: '4px 10px', fontSize: 12, fontWeight: 700, borderRadius: 2, cursor: p.disabled ? 'default' : 'pointer', opacity: p.disabled ? 0.5 : 1 }}>{p.children}</button>;
+}
+function SevBlock(p) { var s = SEV[p.sev] || SEV.low; return <span style={{ display: 'inline-block', background: s.bg, color: '#ffffff', padding: '1px 6px', fontSize: 10, fontWeight: 800, letterSpacing: 0.4, minWidth: 54, textAlign: 'center' }}>{s.word}</span>; }
+
+export default function MyDaySuperTab(props) {
+  var [data, setData] = useState(null);
+  var [err, setErr] = useState('');
+  var [busy, setBusy] = useState(false);
+  var [period, setPeriod] = useState('30');
+  var [open, setOpen] = useState({});
+  var [showAll, setShowAll] = useState({});
+  var [peekId, setPeekId] = useState(null);
+
+  function load() {
+    setBusy(true); setErr('');
+    hubFetch('/api/super-admin/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'load' }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.ok) { setData(j); } else { setErr((j && j.error) || 'The list could not be read. Nothing was changed.'); } })
+      .catch(function () { setErr('The list could not be read right now. Nothing was changed. Try ↻ Refresh.'); })
+      .finally(function () { setBusy(false); });
+  }
+  useEffect(function () { load(); }, []); // eslint-disable-line
+
+  var cards = data ? mydayCards(data, period, todayStr()) : null;
+
+  // open the real record, the same way the work feed does
+  function openItem(card, f) {
+    var info = { title: f.title, todo: f.detail };
+    if (card.area === 'bill') { if (props.onOpen) { props.onOpen({ kind: 'bill', id: f.id, bill_number: f.ref, title: f.title }, info); } return; }
+    if (card.area === 'invoice') { setPeekId(f.id); return; }
+    if (card.area === 'egypt_invoice') { if (props.onOpen) { props.onOpen({ kind: 'invoice', id: f.id }, info); } }
+  }
+  function openWord(area) { return area === 'bill' ? 'Open bill →' : area === 'invoice' ? 'Look' : 'Open in Sales →'; }
+
+  function Section(p) {
+    var list = (cards && cards[p.biz]) || [];
+    var usd = p.biz === 'US';
+    return (
+      <div style={{ marginTop: 14 }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, borderBottom: '1px solid ' + LINE, paddingBottom: 4, marginBottom: 6 }}>
+          <div style={{ fontFamily: '"Space Grotesk", Inter, sans-serif', fontSize: 15, fontWeight: 700 }}>{usd ? '🇺🇸 US business' : '🇪🇬 Egypt business'}</div>
+          <span style={{ fontSize: 11, color: DIM }}>{usd ? 'bills and invoices · USD' : 'Egypt invoices · amounts as entered (EGP)'}</span>
+        </div>
+        {list.length === 0 && <div style={{ fontSize: 12, color: DIM, padding: '6px 0' }}>Nothing out of the ordinary in this period.</div>}
+        {list.map(function (c) {
+          var isOpen = open[c.key] === true;
+          var rows = showAll[c.key] ? c.items : c.items.slice(0, SHOW_FIRST);
+          return (
+            <div key={c.key} data-myday-card={c.key} style={{ border: '1px solid ' + LINE, borderLeft: '4px solid ' + (SEV[c.severity] || SEV.low).bg, background: PANEL, marginBottom: 6 }}>
+              <button type="button" onClick={function () { setOpen(function (o0) { var o = Object.assign({}, o0); o[c.key] = !o0[c.key]; return o; }); }}
+                style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 10, padding: '8px 10px', background: 'transparent', color: '#ffffff', border: 'none', textAlign: 'left', cursor: 'pointer' }}>
+                <SevBlock sev={c.severity} />
+                <span style={{ flex: 1, fontSize: 13, fontWeight: 700 }}>{c.title}</span>
+                <span style={{ fontSize: 12, color: DIM, fontFamily: '"JetBrains Mono", monospace' }}>{usd ? money(c.total) : plainNum(c.total)}</span>
+                <span style={{ fontSize: 12, color: GOLD, fontWeight: 800, minWidth: 70, textAlign: 'right' }}>{isOpen ? 'Hide ▴' : 'Show ' + c.count + ' ▾'}</span>
+              </button>
+              {isOpen && (
+                <div style={{ borderTop: '1px solid ' + LINE, overflowX: 'auto' }}>
+                  <div style={{ minWidth: 860 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '64px 92px minmax(150px,1fr) 110px 110px minmax(240px,2fr) 130px', columnGap: 14, fontSize: 11, color: DIM, fontWeight: 700, padding: '4px 10px', borderBottom: '1px solid ' + LINE }}>
+                      <div>Level</div><div>Date</div><div>{c.area === 'bill' ? 'Vendor' : 'Customer'}</div><div>Ref</div><div style={{ textAlign: 'right' }}>Amount</div><div>What is unusual</div><div></div>
+                    </div>
+                    {rows.map(function (f, i) {
+                      return (
+                        <div key={c.key + ':' + i} style={{ display: 'grid', gridTemplateColumns: '64px 92px minmax(150px,1fr) 110px 110px minmax(240px,2fr) 130px', columnGap: 14, fontSize: 12, padding: '5px 10px', borderBottom: '1px solid #1c232b', background: i % 2 ? '#0b0d10' : '#000000', alignItems: 'start' }}>
+                          <div><SevBlock sev={f.severity} /></div>
+                          <div style={{ fontFamily: '"JetBrains Mono", monospace' }}>{String(f.date || '').slice(0, 10) || '—'}</div>
+                          <div style={{ fontWeight: 600 }}>{f.who || '—'}</div>
+                          <div style={{ fontFamily: '"JetBrains Mono", monospace' }}>{f.ref || '—'}</div>
+                          <div style={{ textAlign: 'right', fontFamily: '"JetBrains Mono", monospace' }}>{f.amount == null ? '—' : (usd ? money(f.amount) : plainNum(f.amount))}</div>
+                          <div style={{ color: '#e5e7eb' }}>{c.kind === 'flagged_paid' ? '' : <b style={{ color: '#ffffff' }}>{f.title}. </b>}{f.detail}</div>
+                          <div style={{ textAlign: 'right' }}>{f.id != null && <Btn onClick={function () { openItem(c, f); }} title="Open the record itself (Back returns to the work feed)">{openWord(c.area)}</Btn>}</div>
+                        </div>
+                      );
+                    })}
+                    {c.items.length > SHOW_FIRST && !showAll[c.key] && <div style={{ padding: '6px 10px' }}><Btn onClick={function () { setShowAll(function (s0) { var s = Object.assign({}, s0); s[c.key] = true; return s; }); }}>Show all {c.count}</Btn></div>}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
+  return (
+    <div data-hub-look="black" style={{ background: '#000000', color: '#ffffff', minHeight: '100%', padding: 12, fontFamily: 'Inter, system-ui, sans-serif' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', borderBottom: '2px solid #ffffff', paddingBottom: 8, marginBottom: 10 }}>
+        <div style={{ fontFamily: '"Space Grotesk", Inter, sans-serif', fontSize: 20, fontWeight: 700 }}>My day · out of the ordinary</div>
+        <span style={{ fontSize: 10, fontWeight: 800, background: GOLD, color: INK, padding: '2px 6px', borderRadius: 2 }}>TRY-OUT · SUPER ADMIN</span>
+        <span style={{ fontSize: 11, color: DIM }}>What looks unusual in bills and invoices, in plain words. Click a line to see each one. Read only — nothing is changed here.</span>
+      </div>
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <span style={{ fontSize: 11, color: DIM, fontWeight: 700 }}>Period</span>
+        {MYDAY_PERIODS.map(function (p) { return <Btn key={p[0]} on={period === p[0]} onClick={function () { setPeriod(p[0]); }}>{p[1]}</Btn>; })}
+        <span style={{ width: 10 }} />
+        <Btn onClick={load} disabled={busy} title="Read the list again">{busy ? 'Reading…' : '↻ Refresh'}</Btn>
+        {data && data.generated_at && <span style={{ fontSize: 11, color: DIM }}>Read at {new Date(data.generated_at).toLocaleTimeString()}</span>}
+        <span style={{ flex: 1 }} />
+        {props.onHome && <Btn onClick={props.onHome} title="Your work feed on the home screen">My work feed →</Btn>}
+        <a href="/watch" style={{ fontSize: 12, color: GOLD, fontWeight: 700, textDecoration: 'none', border: '1px solid ' + LINE, padding: '4px 10px', borderRadius: 2 }} title="The full watch page with every filter and CSV">Full watch page ↗</a>
+      </div>
+
+      {err && <div style={{ marginTop: 10, border: '1px solid #dc2626', background: '#1f0a0a', color: '#fecaca', padding: '8px 10px', fontSize: 13 }}>{err}</div>}
+      {!data && !err && <div style={{ marginTop: 14, fontSize: 13, color: DIM }}>Reading bills and invoices…</div>}
+
+      {cards && (
+        <div style={{ display: 'flex', gap: 6, marginTop: 12, flexWrap: 'wrap' }}>
+          {['high', 'medium', 'low'].map(function (s) {
+            return <div key={s} style={{ background: SEV[s].bg, color: '#ffffff', padding: '6px 12px', minWidth: 120 }}>
+              <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: 0.6 }}>{SEV[s].word}</div>
+              <div style={{ fontSize: 22, fontWeight: 800, fontFamily: '"JetBrains Mono", monospace' }}>{cards.sev[s] || 0}</div>
+            </div>;
+          })}
+          <div style={{ alignSelf: 'center', fontSize: 11, color: DIM, marginLeft: 6 }}>lines to look at{cards.start ? ' since ' + cards.start : ', all time'} · US and Egypt counted together here only as a number of lines, never money</div>
+        </div>
+      )}
+
+      {cards && Section({ biz: 'US' })}
+      {cards && Section({ biz: 'EG' })}
+
+      {peekId && <InvoicePeek invoiceId={peekId} onClose={function () { setPeekId(null); }}
+        onEdit={function (id2) { try { window.__ntOpenInvoiceEdit = id2; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id2 })); } catch (e1) {} setPeekId(null); if (props.onOpen) { props.onOpen({ sub: 'invoices' }, { title: 'Invoice', todo: '' }); } }} />}
+    </div>
+  );
+}

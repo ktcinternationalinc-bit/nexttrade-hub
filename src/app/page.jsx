@@ -39,6 +39,7 @@ import PersonalDashboard from '../components/PersonalDashboard';
 // that renders on the dashboard without a tab switch.
 import DashboardPrioritySections from '../components/DashboardPrioritySections';
 import WorkFeed from '../components/WorkFeed';
+import MyDaySuperTab from '../components/MyDaySuperTab'; // My day try-out (5 Dec 2026): super admin "out of the ordinary"
 import { fetchAllPagesStrict } from '../lib/paged-fetch'; // v55.83-AAA rev4 — the invoice list stops with an error on any failed page // v55.83-AAA — 📋 My work feed, first on the home screen
 import DashboardTicketModalOverlay from '../components/DashboardTicketModalOverlay';
 import VoicemailsWidget from '../components/VoicemailsWidget';
@@ -243,6 +244,8 @@ const TABS = [
   { id: 'releases', label: 'Change Schedule / جدول', icon: '🗓️' },
   // v55.83-YH — Canada History: private read-only archive. Super-admin + anyone switched on ('canada_history.access').
   { id: 'canadahistory', label: 'Canada History / أرشيف كندا', icon: '🍁' },
+  // My day try-out (Max 5 Dec 2026: "super admin ... show me things that are weird") — SUPER ADMIN ONLY (gate below + mount).
+  { id: 'mydaysuper', label: 'Out of the ordinary / غير عادي', icon: '🚩' },
 ];
 
 // v55.83-H — monochrome line-icon map for the sidebar, keyed by tab id.
@@ -256,6 +259,7 @@ const TAB_ICONS = {
   ai: Bot, social: Megaphone, brand: Brain, seo: Search, settings: Settings, import: Download,
   releases: CalendarClock, // v55.83-XH
   canadahistory: History, // v55.83-YH
+  mydaysuper: AlertTriangle, // My day try-out (5 Dec 2026)
 };
 
 // ============================================
@@ -2051,7 +2055,7 @@ function HubApp() {
   const toast = _toastRaw || HUB_TOAST_FALLBACK;
 
   // Breadcrumb — shows current location
-  const TAB_GROUPS = { dashboard:'Overview', sales:'Egypt Finance', treasury:'Egypt Finance', checks:'Egypt Finance', debts:'Egypt Finance', egyptbank:'Egypt Finance', bank:'USA Finance', accounting:'USA Finance', quotes:'Egypt Finance', openaccounts:'Open Accounts', reports:'Reports', warehouse:'Operations', inventory:'Operations', customs:'Operations', shipping:'Operations', customers:'People', crm:'People', tickets:'People', calendar:'People', comms:'People', dailylog:'People', admin:'System', ai:'System', settings:'System', import:'System', systemtickets:'System', releases:'System', canadahistory:'Archive' };
+  const TAB_GROUPS = { dashboard:'Overview', sales:'Egypt Finance', treasury:'Egypt Finance', checks:'Egypt Finance', debts:'Egypt Finance', egyptbank:'Egypt Finance', bank:'USA Finance', accounting:'USA Finance', quotes:'Egypt Finance', openaccounts:'Open Accounts', reports:'Reports', warehouse:'Operations', inventory:'Operations', customs:'Operations', shipping:'Operations', customers:'People', crm:'People', tickets:'People', calendar:'People', comms:'People', dailylog:'People', admin:'System', ai:'System', settings:'System', import:'System', systemtickets:'System', releases:'System', canadahistory:'Archive', mydaysuper:'Overview' };
   const currentTabLabel = TABS.find(t => t.id === tab)?.label?.split(' / ')[0] || tab;
   const currentGroup = TAB_GROUPS[tab] || '';
 
@@ -2104,6 +2108,7 @@ function HubApp() {
       // Signed-in team members can view Change Schedule. The API checks release actions separately.
       if (t.id === 'releases') { return true; }
       if (t.id === 'canadahistory') { return modulePerms['canada_history.access'] === true; } // v55.83-YH — the explicit switch only, never a role
+      if (t.id === 'mydaysuper') { return false; } // My day try-out: super admin only (super admin returned above)
       const moduleName = TAB_MODULE_MAP[t.id];
       // If permission explicitly set, use it
       if (moduleName && modulePerms[moduleName] !== undefined) return modulePerms[moduleName];
@@ -14814,6 +14819,11 @@ function HubApp() {
         )}
         {tab === 'ntwarehouse-staging' && (
           <SafeSection label="NT Warehouse Staging"><NTWarehousePanel staging /></SafeSection>
+        )}
+
+        {/* My day try-out (5 Dec 2026) — super admin only: what is out of the ordinary, built on the super-admin watch. */}
+        {tab === 'mydaysuper' && isSuperAdmin && (
+          <SafeSection label="Out of the ordinary"><MyDaySuperTab userProfile={userProfile} onOpen={openFromFeed} onHome={() => setTab('dashboard')} /></SafeSection>
         )}
 
         {/* v55.83-YH — Canada History: the old Cambridge workbook as a read-only archive. */}
