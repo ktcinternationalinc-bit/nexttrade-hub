@@ -15,11 +15,61 @@ const ROUTE = 'src/app/api/accounting/inbound-autolink/route.js';
 let n = 0;
 const uuid = () => { n++; const hex = n.toString(16).padStart(12, '0'); return 'aaaaaaaa-0000-4000-8000-' + hex; };
 
+const ORDER_TABLES = ['pl_warehouse_shipping', 'pnl_inbound_order_reads', 'wc_fetch_runs', 'wc_receipt_seen'];
+const WRITES = { pnl_inbound_order_reads: ['insert'], wc_receipt_versions: ['insert'], wc_receipt_seen: ['insert'], wc_fetch_runs: ['insert', 'update'] };
+// Same semantics as the order-route test's database (scripts/test-profitability-inbound-order-route.cjs).
+function orderQuery(h, table) {
+  const call = { kind: 'query', table, operation: 'select', filters: [], sorts: [] };
+  let execution;
+  async function execute() {
+    h.calls.push(call);
+    if (call.operation !== 'select' && !WRITES[table]?.includes(call.operation)) { h.violations.push(table + '.' + call.operation); throw new Error('Forbidden ' + table + '.' + call.operation); }
+    if (call.operation !== 'select') h.writes.push({ table, operation: call.operation });
+    const matches = row => call.filters.every(([op, field, value]) => op === 'eq' ? row[field] === value : op === 'is' ? (row[field] ?? null) === value
+      : op === 'in' ? value.includes(row[field]) : op === 'overlaps' ? Array.isArray(row[field]) && row[field].some(v => value.includes(v))
+      : op === 'gte' ? row[field] != null && row[field] >= value : op === 'lte' ? row[field] != null && row[field] <= value : (() => { throw new Error('filter ' + op); })());
+    let rows;
+    if (call.operation === 'insert') {
+      rows = (Array.isArray(call.payload) ? call.payload : [call.payload]).map(row => structuredClone(row));
+      let serial = Math.max(0, ...h.tables[table].map(row => Number(row.id) || 0));
+      rows.forEach(row => {
+        if (row.id === undefined) row.id = table === 'wc_fetch_runs' ? crypto.randomUUID() : ++serial;
+        const now = new Date(h.state.now).toISOString();
+        if (table === 'pnl_inbound_order_reads') row.created_at ??= now;
+        if (table === 'wc_fetch_runs') { row.started_at ??= now; row.finished_at ??= null; }
+        if (table === 'wc_receipt_versions') row.fetched_at ??= now;
+      });
+      h.tables[table].push(...structuredClone(rows));
+    } else {
+      rows = h.tables[table].filter(matches);
+      if (call.operation === 'update') rows.forEach(row => Object.assign(row, structuredClone(call.payload)));
+    }
+    rows = structuredClone(rows);
+    rows.sort((a, b) => { for (const [field, opts] of call.sorts) { const r = a[field] < b[field] ? -1 : a[field] > b[field] ? 1 : 0; if (r) return opts?.ascending === false ? -r : r; } return 0; });
+    if (call.range) rows = rows.slice(call.range[0], call.range[1] + 1);
+    if (call.limit !== undefined) rows = rows.slice(0, call.limit);
+    if (call.columns && call.columns !== '*') rows = rows.map(row => Object.fromEntries(call.columns.split(',').map(k => [k.trim(), row[k.trim()]])));
+    if (call.single) return rows.length === 1 ? { data: rows[0], error: null } : { data: null, error: { code: 'PGRST116', message: 'Expected one row' } };
+    return { data: call.operation !== 'select' && !call.columns ? null : rows, error: null };
+  }
+  const q = { select(columns = '*') { call.columns = columns; return q; }, order(field, opts) { call.sorts.push([field, opts]); return q; },
+    range(a, b) { call.range = [a, b]; return q; }, limit(n) { call.limit = n; return q; }, single() { call.single = true; return q; },
+    maybeSingle() { call.single = true; return q; }, then(yes, no) { execution ||= execute(); return execution.then(yes, no); } };
+  for (const op of ['eq', 'is', 'in', 'overlaps', 'gte', 'lte']) q[op] = (field, value) => { call.filters.push([op, field, structuredClone(value)]); return q; };
+  for (const op of ['insert', 'update', 'upsert', 'delete']) q[op] = payload => { call.operation = op; call.payload = structuredClone(payload); return q; };
+  return q;
+}
+
 function setup(options = {}) {
   const h = harness(options);
   h.tables.users.push({ id: SUPER, role: 'super_admin' });
   h.state.env.CRON_SECRET = 'synthetic-cron-secret-0123456789';
   const evidence = h.load('src/lib/profitability-inbound-evidence.js'), canonical = h.load('src/lib/weight-check.js').canonical;
+  // the warehouse-evidence tables the panel's refresh writes (append-only here, like the database grants), on a small builder
+  for (const table of ORDER_TABLES) h.tables[table] ||= [];
+  const harnessFrom = h.db.from;
+  h.writes = [];
+  h.db.from = table => ORDER_TABLES.includes(table) || table === 'wc_receipt_versions' ? orderQuery(h, table) : harnessFrom(table);
   const original = h.db.rpc;
   h.saves = [];
   // the database function, played in JS with its guards; writes only the two mapping tables, never deletes
@@ -264,4 +314,125 @@ test('worked example: load ref 80209228, 36,182 lb, bill line $725 vs the 2 cent
   assert.equal(Object.values(pallets).reduce((a, b) => a + b, 0), 72500);
   const orders = Object.fromEntries(billed.orders.map(o => [o.order_id, [o.inbound_allowance_cents, o.remaining_estimate_cents]]));
   assert.deepEqual(orders, { 1: [37471, 0], 2: [17833, 0] }); // release 1002-1201: $374.71 (was $374.00); 1002-1202: $178.33 (was $178.00); in stock: $171.96 (was $171.64)
+});
+
+// ---- the Pallet-to-inbound links read, stored by the Hub itself (same code as the panel's "Refresh selected") ----
+const shippingRow = (extra = {}) => ({ source: SOURCE, section: 'main', order_id: '101', release_number: '1002-1159', customer_name: 'Synthetic customer',
+  status: 'shipped', shipped_date: '2026-06-24', conflict: false, flags: [], in_latest_feed: true, superseded: false, ...extra });
+// the warehouse's order answer for one order: its pallet links, the receipts and the pallets (scan-ins) of those receipts
+function orderAnswer(h, orderId, receipts) {
+  return { ok: true, mode: 'order_ids', source: SOURCE, site: 'nextradeindustries.com', generated_at: new Date(h.state.now).toISOString(),
+    truncated: false, truncated_ids: [], not_found_ids: [], items: [], lookups: {},
+    order_manifests: [{ order_id: Number(orderId), section: 'main', state: 'present', release_number: '1002-1159', status: 'shipped',
+      shipped_date: '2026-06-24', is_draft: 0, in_house_order: 0, updated_at: '2026-06-24T12:00:00Z', link_count: receipts.length, read_complete: true,
+      links: receipts.map(([id]) => ({ link_id: 5000 + Number(id), scan_in_id: Number(id) * 100, receipt_id: Number(id) })) }],
+    receipts: receipts.map(([id, reference]) => ({ id: Number(id), receipt_date: '2026-06-20', is_draf: 0, log_count: 1, item_count: 0,
+      reference_number: reference, warehouse: { id: '1', name: 'USA' } })),
+    logs: receipts.map(([id]) => ({ id: Number(id) * 100, scan_in_inventory_id: Number(id), weight: 1000, is_scan_out: 1, out_count: 1,
+      out_order_id: Number(orderId), out_release_number: '1002-1159', out_status: 'shipped', out_shipped_date: '2026-06-24', out_in_house: 0, out_draft: 0 })) };
+}
+function warehouseRead(h, answers) {
+  h.warehouse = [];
+  return async (url, opts) => {
+    const ids = new URL(url).searchParams.get('order_ids');
+    h.warehouse.push(ids);
+    assert.equal(opts.method, 'GET'); assert.equal(opts.headers['X-Hub-Feed-Token'], h.state.env.NEXTRADE_RECEIPTS_TOKEN);
+    assert.equal(new URL(url).hostname, 'nextradeindustries.com');
+    return answers[ids] ? Response.json(answers[ids]) : new Response('', { status: 503 });
+  };
+}
+
+test('order reads: the dry run counts the orders on linked loads, calls no warehouse and writes nothing', async () => {
+  const h = setup(); receipt(h, '11', '80209228'); receipt(h, '12', '80209397'); June(h);
+  h.tables.pl_warehouse_shipping.push(shippingRow());
+  await h.job({ apply: true, orders: false }); // the links exist (as after the validation hook)
+  const before = structuredClone(h.tables);
+  h.writes.length = 0;
+  const fetchImpl = warehouseRead(h, {});
+  const out = await h.job({ fetchImpl });
+  assert.equal(out.apply, false);
+  const o = out.order_reads;
+  assert.deepEqual([o.apply, o.linked_loads, o.orders_on_linked_loads, o.already_ready, o.would_read, o.read_ready, o.waiting_for_next_run],
+    [false, 2, 1, 0, 1, 0, 0], JSON.stringify(o));
+  assert.deepEqual(o.orders.map(e => [e.order_id, e.release_number, e.loads, e.status]), [['101', '1002-1159', ['11', '12'], 'would_read']]);
+  assert.deepEqual(h.warehouse, []); assert.deepEqual(h.writes, []); assert.deepEqual(h.tables, before);
+});
+
+test('order reads: apply stores the read through the panel\'s refresh code, under the automatic actor; the order is then ready', async () => {
+  const h = setup(); receipt(h, '11', '80209228'); receipt(h, '12', '80209397'); June(h);
+  h.tables.pl_warehouse_shipping.push(shippingRow());
+  const shippingBefore = structuredClone(h.tables.pl_warehouse_shipping);
+  const fetchImpl = warehouseRead(h, { 101: orderAnswer(h, '101', [['11', '80209228'], ['12', '80209397']]) });
+  const out = await h.job({ apply: true, fetchImpl });
+  assert.equal(out.counts.linked, 2);
+  const o = out.order_reads;
+  assert.deepEqual([o.apply, o.linked_loads, o.orders_on_linked_loads, o.read_ready, o.read_not_ready, o.read_failed, o.would_read],
+    [true, 2, 1, 1, 0, 0, 0], JSON.stringify(o));
+  assert.deepEqual(h.warehouse, ['101']); // one read-only warehouse call, one order
+  // the panel's tables only: a 'recheck' fetch run, the receipts seen, and the order read recorded under the automatic actor
+  assert.equal(h.tables.wc_fetch_runs.length, 1); assert.equal(h.tables.wc_fetch_runs[0].trigger, 'recheck');
+  assert.equal(h.tables.wc_fetch_runs[0].triggered_by, SUPER); assert.equal(h.tables.wc_fetch_runs[0].ok, true);
+  const read = h.tables.pnl_inbound_order_reads.at(-1);
+  assert.equal(read.ok, true); assert.equal(read.actor_id, SUPER); assert.deepEqual(read.requested_order_ids, ['101']);
+  assert(h.writes.every(w => Object.keys(WRITES).includes(w.table) && WRITES[w.table].includes(w.operation)), JSON.stringify(h.writes));
+  assert.deepEqual(h.tables.pl_warehouse_shipping, shippingBefore); assert.deepEqual(h.violations, []);
+  // the stored proof is usable for costing: the next run reads nothing and counts the order as ready
+  const order = h.load('src/lib/profitability-inbound-order-server.js');
+  const proofs = await order.loadStoredInboundOrderProofs(h.db, { source: SOURCE, orderIds: ['101'] });
+  assert.equal(proofs[0].usable_for_costing, true, JSON.stringify(proofs[0].flags));
+  const again = await h.job({ apply: true, fetchImpl });
+  assert.deepEqual([again.order_reads.already_ready, again.order_reads.read_ready, again.order_reads.would_read], [1, 0, 0]);
+  assert.deepEqual(h.warehouse, ['101']);
+  // and the profit switches: release 1002-1159 (2,000 lb on the invoice) now carries the two real bill lines, not 2 cents/lb
+  const report = h.load('src/lib/profitability-inbound-report-server.js'), project = h.load('src/lib/profitability-inbound-project.js');
+  const cell = () => ({ invoice_id: 'i1', line_id: 'l1', invoice_date: '2026-06-24', release: '10021159', pounds: 2000, product_net_revenue: 1000,
+    base_cost: 400, commission: 20, inbound_allowance: 40, brokerage: 0, bonded: 10, goods_revenue: 1000, transport_revenue: 150,
+    transport_profit: 100, goods_profit: 500, complete: false, flags: [] });
+  const off = await report.loadInboundReportContext(h.db, { warehouseRows: h.tables.pl_warehouse_shipping, warehouseSource: SOURCE, env: h.state.env });
+  assert.equal(off, null); // PNL_INBOUND_RECEIPT_COSTS not 'yes': the report keeps 2 cents/lb
+  const ctx = await report.loadInboundReportContext(h.db, { warehouseRows: h.tables.pl_warehouse_shipping, warehouseSource: SOURCE,
+    env: { ...h.state.env, PNL_INBOUND_RECEIPT_COSTS: 'yes' } });
+  const projected = project.projectInboundOrderCosts({ ...ctx, cells: [cell()] });
+  assert.equal(projected.orders[0].applied, true, JSON.stringify(projected.orders[0].flags));
+  assert.equal(projected.cells[0].inbound_allowance, 1175); // $725 + $450: both whole loads left on order 101
+  assert.equal(projected.cells[0].inbound_receipt_cost.confirmed_cents, 117500);
+});
+
+test('order reads: skips orders that are not shipped, waits 6 h after a failed read, and the validation hook reads none', async () => {
+  const h = setup(); receipt(h, '11', '80209228'); June(h);
+  // order 101 is in shipping but still loading: not eligible, never read
+  h.tables.pl_warehouse_shipping.push(shippingRow({ status: 'loading' }));
+  const fetchImpl = warehouseRead(h, {});
+  let out = await h.job({ apply: true, fetchImpl });
+  assert.equal(out.counts.linked, 1);
+  assert.deepEqual([out.order_reads.orders_on_linked_loads, out.order_reads.not_shipped_or_not_eligible, out.order_reads.read_ready], [1, 1, 0], JSON.stringify(out.order_reads));
+  assert.deepEqual(h.warehouse, []); assert.equal(h.tables.pnl_inbound_order_reads.length, 0);
+  // shipped now, but the warehouse is down: one failure marker (the panel's own), nothing else
+  h.tables.pl_warehouse_shipping[0].status = 'shipped';
+  out = await h.job({ apply: true, fetchImpl });
+  assert.equal(out.ok, true); assert.deepEqual([out.order_reads.read_failed, out.order_reads.read_ready], [1, 0], JSON.stringify(out.order_reads));
+  assert.equal(h.tables.pnl_inbound_order_reads.length, 1); assert.equal(h.tables.pnl_inbound_order_reads[0].ok, false);
+  // within 6 hours it is not retried; after 6 hours it is
+  out = await h.job({ apply: true, fetchImpl });
+  assert.deepEqual([out.order_reads.checked_recently, out.order_reads.read_failed], [1, 0]); assert.equal(h.warehouse.length, 1);
+  h.state.now += 6 * 3600000 + 1000;
+  out = await h.job({ apply: true, fetchImpl });
+  assert.equal(out.order_reads.read_failed, 1); assert.equal(h.warehouse.length, 2);
+  // the validation hook links but never reads the warehouse (the timer stores the read)
+  const h2 = setup(); receipt(h2, '11', '80209228'); const b = bill(h2, {}, [['Freight Kronos 80209228', 725]]);
+  h2.tables.pl_warehouse_shipping.push(shippingRow());
+  const r = await h2.lib().inboundAutoLinkAfterValidation(h2.db, b.bill.id, h2.state.env);
+  assert.deepEqual(r, { ok: true, linked: 1, failed: 0 });
+  assert.equal(h2.tables.pnl_inbound_order_reads.length, 0); assert.equal(h2.tables.wc_fetch_runs.length, 0);
+});
+
+test('order reads: at most 20 warehouse reads a run, the rest wait for the next run', async () => {
+  const h = setup(); const lib = h.lib();
+  const plan = { linked_loads: 1, orders_on_linked_loads: 25, ready: [], recently_checked: [], not_eligible: [], not_in_shipping: [],
+    to_read: Array.from({ length: 25 }, (_, i) => ({ order_id: String(i + 1), loads: ['11'], flags: [] })) };
+  const fetchImpl = warehouseRead(h, {});
+  const reads = await lib.readInboundOrders(h.db, plan, { source: SOURCE, actorId: SUPER, env: h.state.env, fetchImpl });
+  assert.equal(lib.INBOUND_ORDER_READS_PER_RUN, 20);
+  assert.equal(h.warehouse.length, 20); assert.equal(reads.filter(r => r.status === 'not_attempted').length, 5);
+  assert.equal(reads.filter(r => r.status === 'failed').length, 20);
 });

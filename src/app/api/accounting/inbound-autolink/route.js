@@ -6,6 +6,8 @@
 // Both are a DRY RUN unless apply=true: the answer lists exactly what would be linked and nothing is written.
 // Saves go through the manual cost-mapping save (saveInboundCostMapping → hub_save_pnl_inbound_cost_mapping). Nothing is deleted,
 // no mapping a person made is changed, payroll bills are never read. SWC-safe: var + string concatenation.
+// Then, in the same run, the "Pallet-to-inbound links" read of every shipped order holding pallets of a linked load is stored by
+// the panel's own refresh code (read-only to the warehouse); the dry run only counts them (answer: order_reads).
 import { createClient } from '@supabase/supabase-js';
 import { verifiedCaller } from '../../../../lib/verified-caller';
 import { assertPermission } from '../../../../lib/server-permissions';
@@ -13,7 +15,7 @@ import { runInboundAutoLinkJob } from '../../../../lib/inbound-autolink-server';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
-export const maxDuration = 120;
+export const maxDuration = 300; // links + up to 20 one-order warehouse reads (each up to 40 s; none starts after 150 s)
 
 function admin() { return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } }); }
 function reply(body, status) { return Response.json(body, { status: status || 200, headers: { 'Cache-Control': 'private, no-store' } }); }

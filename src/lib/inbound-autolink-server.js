@@ -32,6 +32,7 @@ import { loadPayrollBills, payrollFilteredDb } from './payroll-bills';
 import { loadUserPermissions } from './server-permissions';
 import { windowFloorFor } from './visibility-window-server';
 import { receiptsFeedConfig } from './weight-check-feed-server';
+import { listInboundOrderEvidence, refreshInboundOrderEvidence } from './profitability-inbound-order-server';
 
 export var INBOUND_AUTOLINK_BUILD = 'inbound-autolink-v1';
 export var INBOUND_AUTOLINK_REASON_PREFIX = 'Linked automatically: ';
@@ -238,6 +239,115 @@ export async function runInboundAutoLink(db, opts) {
     counts: counts(plan, links) };
 }
 
+// ---- Pallet-to-inbound links, stored by the Hub itself (Max 5 Dec: "fully automatic") ----
+// Real inbound cost reaches an order's profit only when the order has a stored, complete "Pallet-to-inbound links" read
+// (pnl_inbound_order_reads). The panel's "Refresh selected" stores it by hand; here the Hub stores it for every shipped order
+// that holds pallets of a linked load, through the SAME code: listInboundOrderEvidence (which orders are eligible, inside the
+// permitted history, not test rows) and refreshInboundOrderEvidence (one read-only warehouse read per order, the same
+// receiptsFeedConfig source rules incl. NEXTRADE_RECEIPTS_ALLOW_LIVE, the same tables: wc_fetch_runs, wc_receipt_versions,
+// wc_receipt_seen, pnl_inbound_order_reads). Nothing in the warehouse is changed.
+export var INBOUND_ORDER_READS_PER_RUN = 20;          // at most this many warehouse reads per run (one order each)
+export var INBOUND_ORDER_READ_BUDGET_MS = 150000;     // no new read starts after this long (each read can take up to 40 s)
+export var INBOUND_ORDER_RECHECK_AFTER_MS = 6 * 3600000; // an order already checked (failed / not ready) is re-read at most every 6 h
+var ORDER_ID = /^[1-9]\d{0,15}$/;
+
+function dayMinus(day, days) { var d = new Date(day + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() - days); return d.toISOString().slice(0, 10); }
+
+// Which orders need a stored read now. Reads only (no warehouse call). opts: { source, floor, today 'YYYY-MM-DD', nowMs }
+export async function planInboundOrderReads(db, opts) {
+  var o = opts || {}, source = o.source, floor = o.floor || null;
+  var today = validSelectionDate(o.today) ? o.today : new Date().toISOString().slice(0, 10);
+  var nowMs = typeof o.nowMs === 'number' ? o.nowMs : Date.now();
+  if (!SOURCES[source]) { throw autoLinkError('Warehouse source could not be verified. No order was read.'); }
+  // linked loads = receipts in a current mapping of this source (a person's or the Hub's)
+  var versions = await readPages(function () { return db.from('pnl_inbound_cost_versions').select('id,bill_line_id,revision,source').order('id'); }, 'Inbound cost mappings');
+  var latestByLine = new Map();
+  versions.forEach(function (v) { var prev = latestByLine.get(String(v.bill_line_id)); if (!prev || Number(v.revision) > Number(prev.revision)) { latestByLine.set(String(v.bill_line_id), v); } });
+  var current = Array.from(latestByLine.values()).filter(function (v) { return v.source === source; });
+  var parts = await readByIds(db, 'pnl_inbound_cost_parts', 'id,version_id,receipt_id', 'version_id', current.map(function (v) { return v.id; }), 'Inbound cost mapping parts');
+  var loadIds = Array.from(new Set(parts.map(function (p) { return text(p.receipt_id); }).filter(Boolean))).sort();
+  var plan = { linked_loads: loadIds.length, orders_on_linked_loads: 0, ready: [], to_read: [], recently_checked: [], not_eligible: [], not_in_shipping: [] };
+  if (!loadIds.length) { return plan; }
+  var rows = [];
+  for (var i = 0; i < loadIds.length; i += BATCH) {
+    var batch = loadIds.slice(i, i + BATCH);
+    rows = rows.concat(await readPages(function () { return db.from('wc_receipt_versions').select('id,receipt_id,version_no,state,data').eq('source', source).in('receipt_id', batch).order('id'); }, 'Stored warehouse receipts'));
+  }
+  var receipts = latestReceipts(rows.map(function (r) { return Object.assign({ source: source }, r); }), source);
+  var wanted = new Map(), earliest = null;
+  receipts.forEach(function (row, receiptId) {
+    var logs = row && row.data && Array.isArray(row.data.logs) ? row.data.logs : [];
+    logs.forEach(function (log) {
+      var id = text(log && log.out_order_id);
+      if (!ORDER_ID.test(id)) { return; }
+      if (!wanted.has(id)) { wanted.set(id, new Set()); }
+      wanted.get(id).add(receiptId);
+      var d = text(log.out_shipped_date).slice(0, 10);
+      if (validSelectionDate(d) && (!earliest || d < earliest)) { earliest = d; }
+    });
+  });
+  plan.orders_on_linked_loads = wanted.size;
+  if (!wanted.size) { return plan; }
+  // the panel's own list: shipped main orders of this source in the permitted history (a month of slack on the ship date)
+  var oldest = dayMinus(today, 3650);
+  var from = earliest ? dayMinus(earliest, 31) : oldest;
+  if (from < oldest) { from = oldest; }
+  if (from < '2019-01-01') { from = '2019-01-01'; }
+  var listed = await listInboundOrderEvidence(db, { from: from, to: today }, { source: source, floor: floor });
+  var byId = new Map(listed.orders.map(function (row) { return [String(row.order_id), row]; }));
+  Array.from(wanted.keys()).sort(function (a, b) { return Number(a) - Number(b); }).forEach(function (id) {
+    var row = byId.get(id);
+    var entry = { order_id: id, release_number: row ? text(row.release_number) || null : null, loads: Array.from(wanted.get(id)).sort() };
+    if (!row) { return plan.not_in_shipping.push(entry); }
+    if (!row.eligible) { return plan.not_eligible.push(entry); }
+    var ev = row.evidence || {};
+    entry.flags = Array.isArray(ev.flags) ? ev.flags.slice() : [];
+    if (ev.usable_for_costing === true) { return plan.ready.push(entry); }
+    var checked = Date.parse(ev.checked_at || '');
+    if (Number.isFinite(checked) && nowMs - checked < INBOUND_ORDER_RECHECK_AFTER_MS) { return plan.recently_checked.push(entry); }
+    plan.to_read.push(entry);
+  });
+  // never-checked orders first, then the oldest order number
+  plan.to_read.sort(function (a, b) {
+    var na = a.flags.indexOf('order_membership_not_checked') >= 0 ? 0 : 1, nb = b.flags.indexOf('order_membership_not_checked') >= 0 ? 0 : 1;
+    return na - nb || Number(a.order_id) - Number(b.order_id);
+  });
+  return plan;
+}
+
+// Store the reads: one order per call of the panel's refresh code (so a slow warehouse never writes a "time limit" failure
+// for orders it did not reach). opts: { source, actorId, env, limit, budgetMs, fetchImpl }
+export async function readInboundOrders(db, plan, opts) {
+  var o = opts || {};
+  var started = Date.now(), limit = Number.isSafeInteger(o.limit) ? o.limit : INBOUND_ORDER_READS_PER_RUN;
+  var budget = typeof o.budgetMs === 'number' ? o.budgetMs : INBOUND_ORDER_READ_BUDGET_MS;
+  var out = [];
+  for (var i = 0; i < plan.to_read.length; i++) {
+    var entry = plan.to_read[i];
+    if (i >= limit || Date.now() - started > budget) { out.push(Object.assign({}, entry, { status: 'not_attempted' })); continue; }
+    try {
+      var r = await refreshInboundOrderEvidence(db, o.env || {}, { source: o.source, userId: o.actorId, orderIds: [entry.order_id] }, o.fetchImpl);
+      var first = (r.results || [])[0] || {};
+      out.push(Object.assign({}, entry, { status: r.complete === true ? 'stored_ready' : 'stored_not_ready', read_id: first.read_id || r.read_id || null,
+        flags: first.flags || [] }));
+    } catch (e) {
+      out.push(Object.assign({}, entry, { status: 'failed', error: (e && e.status && e.message) || 'The warehouse order could not be read.' }));
+    }
+  }
+  return out;
+}
+
+function orderSummary(plan, reads, apply) {
+  var count = function (status) { return reads.filter(function (r) { return r.status === status; }).length; };
+  return { apply: apply, linked_loads: plan.linked_loads, orders_on_linked_loads: plan.orders_on_linked_loads,
+    already_ready: plan.ready.length, would_read: apply ? 0 : Math.min(plan.to_read.length, INBOUND_ORDER_READS_PER_RUN),
+    waiting_for_next_run: apply ? count('not_attempted') : Math.max(0, plan.to_read.length - INBOUND_ORDER_READS_PER_RUN),
+    read_ready: count('stored_ready'), read_not_ready: count('stored_not_ready'), read_failed: count('failed'),
+    checked_recently: plan.recently_checked.length, not_shipped_or_not_eligible: plan.not_eligible.length,
+    not_in_shipping_list: plan.not_in_shipping.length,
+    orders: apply ? reads : plan.to_read.map(function (e) { return Object.assign({}, e, { status: 'would_read' }); }) };
+}
+
 // The Hub user an automatic run (timer / after validation) records: INBOUND_AUTOLINK_ACTOR_ID if set (must be a super admin),
 // otherwise the one super admin. → { id, via } | { error }
 export async function autoLinkSystemActor(raw, env) {
@@ -286,6 +396,17 @@ export async function runInboundAutoLinkJob(raw, opts) {
     var result = await runInboundAutoLink(db, { source: feed.source, floor: floor, apply: o.apply === true, actorId: actor.id, billIds: o.billIds });
     result.trigger = o.trigger || null;
     result.actor = actor.error ? { error: actor.error } : { id: actor.id, via: actor.via };
+    // right after the links: store the Pallet-to-inbound links read of every order holding pallets of a linked load
+    if (o.orders !== false) {
+      try {
+        var plan = await planInboundOrderReads(db, { source: feed.source, floor: floor });
+        var applyReads = o.apply === true && !actor.error;
+        var reads = applyReads ? await readInboundOrders(db, plan, { source: feed.source, actorId: actor.id, env: env, fetchImpl: o.fetchImpl }) : [];
+        result.order_reads = orderSummary(plan, reads, applyReads);
+      } catch (eO) {
+        result.order_reads = { error: eO && eO.status ? eO.message : 'Warehouse order links could not be checked. Existing estimates are unchanged.' };
+      }
+    }
     return result;
   } catch (e) {
     return { ok: false, status: (e && e.status) || 503, error: e && e.autoLinkSafe ? e.message : 'Automatic inbound links could not be run. Nothing was linked.' };
@@ -295,7 +416,7 @@ export async function runInboundAutoLinkJob(raw, opts) {
 // After a bill is validated (bills route, validate_bill): link that bill's lines. Never fails the validation; counts only.
 export async function inboundAutoLinkAfterValidation(raw, billId, env) {
   try {
-    var r = await runInboundAutoLinkJob(raw, { apply: true, billIds: [String(billId)], env: env || {}, trigger: 'bill_validated' });
+    var r = await runInboundAutoLinkJob(raw, { apply: true, billIds: [String(billId)], env: env || {}, trigger: 'bill_validated', orders: false });
     if (!r || r.ok !== true) { return { ok: false, linked: 0 }; }
     return { ok: true, linked: r.counts.linked, failed: r.counts.failed };
   } catch (e) { return { ok: false, linked: 0 }; }
