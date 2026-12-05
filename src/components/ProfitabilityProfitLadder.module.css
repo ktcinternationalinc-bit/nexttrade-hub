@@ -21,3 +21,18 @@
 .warn { margin: 8px 0 0; padding: 6px 8px; border-left: 3px solid #9b772f; background: #fbf7e9; color: #67501f; font-size: 12px; }
 .warn .link { text-decoration: underline; font-size: 12px; }
 .hint { margin: 6px 0 0; font-size: 12px; color: #52616a; }
+
+/* Profitability merge redo (5 Dec 2026, Max): the black look, ONLY inside the merged screen (.pm-black). Without that mark nothing here applies. */
+
+:global(.pm-black) .ladder { background: #000000; border-top-color: #e8b931; color: #ffffff; }
+:global(.pm-black) .intro, :global(.pm-black) .hint, :global(.pm-black) .sign { color: #a3a3a3; }
+:global(.pm-black) .step { background: #000000; border-color: #404040; border-radius: 0; }
+:global(.pm-black) .step h4, :global(.pm-black) .result .sign { color: #ffffff; }
+:global(.pm-black) .amount small, :global(.pm-black) .partial, :global(.pm-black) .pending th, :global(.pm-black) .pending td { color: #fbbf24; }
+:global(.pm-black) .missing { color: #f87171; }
+:global(.pm-black) .subtotal th, :global(.pm-black) .subtotal td { border-top-color: #404040; }
+:global(.pm-black) .result th, :global(.pm-black) .result td { border-top-color: #e8b931; }
+:global(.pm-black) .link { color: #ffffff; text-decoration: underline dotted #737373; text-underline-offset: 3px; }
+:global(.pm-black) .link:hover { color: #e8b931; }
+:global(.pm-black) .link:focus-visible { outline-color: #e8b931; }
+:global(.pm-black) .warn { background: #2a1d00; color: #fde68a; border-left-color: #f59e0b; }

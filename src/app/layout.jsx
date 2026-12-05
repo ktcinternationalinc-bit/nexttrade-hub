@@ -1,5 +1,6 @@
 import './globals.css';
 import './hub-look.css'; // v55.83-ABP: the new look; every rule in it is scoped to one mark on the content area, so it changes nothing until that mark is set
+import './profitability-black.css'; // Profitability merge redo (5 Dec 2026): the black look for the merged Profitability screen only; every rule needs the .pm-black mark that only that screen sets
 
 export const metadata = {
   title: 'KTC NextTrade Hub',
