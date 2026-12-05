@@ -24,6 +24,7 @@
 // =============================================================
 
 import { createClient } from '@supabase/supabase-js';
+import { fenceSignIn } from '../../../lib/accountant-fence'; // Tax pack accountant: the Tax pack only (Max 5 Dec)
 import { sanitizeErr } from '../../../lib/sanitize-error';
 import { checkRateLimit } from '../../../lib/rate-limit';
 
@@ -71,6 +72,7 @@ export async function POST(request) {
       var ures = await supa.auth.getUser(jwt);
       userId = ures && ures.data && ures.data.user && ures.data.user.id;
       authErr = ures && ures.error ? ures.error.message : null;
+      if (userId) { var fence = await fenceSignIn(createClient, process.env, userId, request); if (!fence.ok) { return Response.json({ error: fence.error }, { status: fence.status }); } }
     } catch (e) {
       authErr = (e && e.message) ? e.message : 'getUser threw';
     }

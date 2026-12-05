@@ -46,6 +46,9 @@ function fixture(options = {}) {
       throw new Error('Unexpected RPC ' + name);
     },
     from(table) {
+      // Tax pack access (5 Dec 2026): the sign-in check reads the caller's Hub role (users.role) so an 'accountant' opens the Tax pack only.
+      // That read is part of the identity look-up, answered here as a team member and kept out of calls.tables (changed on purpose).
+      if (table === 'users') { calls.roleReads = (calls.roleReads || 0) + 1; var rq = { select() { return rq; }, eq() { return rq; }, maybeSingle() { return Promise.resolve({ data: { role: 'team' }, error: null }); } }; return rq; }
       calls.tables.push(table);
       assert.equal(table, 'financial_visibility_permissions');
       var selectedId;

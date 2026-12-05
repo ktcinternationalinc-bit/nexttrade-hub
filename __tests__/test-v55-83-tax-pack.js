@@ -170,17 +170,31 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     tables.users = [{ id: 'p1', role: 'accountant' }]; tables.module_permissions = []; calls = [];
     r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
     check('route: the accountant role alone grants nothing → 403', r.status === 403 && dataCalls().length === 0, r);
-    tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }];
+    // Tax pack per company (Max 5 Dec): Tax pack: View alone opens no company → 403, nothing read. CHANGED ON PURPOSE: the two checks
+    // below used to need only View (+ payroll); they now also switch on "Tax pack: KTC" (tax_pack.company.ktc) for the KTC report.
+    tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }]; calls = [];
+    r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    check('route: Tax pack: View with no company switched on → 403, nothing read', r.status === 403 && /No company is switched on/.test(r.j.error) && dataCalls().length === 0, r);
+    tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.company.nextrade', has_access: true }]; calls = [];
+    r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    check('route: switched on for Nextrade only → KTC refused 403, nothing read', r.status === 403 && /not switched on for KTC/.test(r.j.error) && dataCalls().length === 0, r);
+    r = await call({ company: 'rtm', report: 'list_1099', from: '2025-01-01', to: '2025-12-31' });
+    check('route: … RTM refused too (every report, downloads use the same call)', r.status === 403 && /not switched on for RTM/.test(r.j.error), r);
+    r = await call({ report: 'scope' });
+    check('route: scope → only the companies switched on (Nextrade), payroll off', r.status === 200 && r.j.companies.join() === 'nextrade' && r.j.payroll === false && r.j.super_admin === false, r);
+    tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.company.ktc', has_access: true }];
     var payrollWave = wave.concat([{ account_name: 'Payroll – Salary', account_group: 'Expense', account_type: 'Payroll Expense', debit_minor: 9000, credit_minor: 0 }]);
     var saveWave = wave; wave = payrollWave;
     r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
     check('route: accountant with Tax pack: view but not payroll → a report holding payroll is refused', r.status === 403 && /payroll/i.test(r.j.error), r);
-    tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.payroll', has_access: true }];
+    tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.payroll', has_access: true }, { module_name: 'tax_pack.company.ktc', has_access: true }];
     r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
-    check('route: accountant with both switches → 200', r.status === 200 && r.j.ok && r.j.data.expense_minor === 39000, r);
+    check('route: accountant with View + Payroll + KTC → 200, and the answer lists the companies open to them', r.status === 200 && r.j.ok && r.j.data.expense_minor === 39000 && r.j.companies.join() === 'ktc', r);
     wave = saveWave;
 
     who = { isVerifiedSuperAdmin: true }; calls = [];
+    r = await call({ report: 'scope' });
+    check('route: super admin scope → all three companies', r.status === 200 && r.j.companies.join() === 'ktc,nextrade,rtm' && r.j.super_admin === true, r);
     r = await call({ company: 'mars', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
     check('route: unknown company refused', r.status === 400, r);
     r = await call({ company: 'ktc', report: 'nope', from: '2025-01-01', to: '2025-12-31' });

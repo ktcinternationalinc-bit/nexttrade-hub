@@ -46,6 +46,7 @@ export async function GET(request) {
           return Response.json({ error: 'forbidden' }, { status: 403 });
         }
       }
+      if (auth && auth.fenced) { return Response.json({ error: auth.error }, { status: auth.status || 403 }); } // Tax pack accountant: refused (Max 5 Dec)
     } catch (e) {
       console.warn('[conversation-log] auth check threw, soft-allowing:', e && e.message);
     }

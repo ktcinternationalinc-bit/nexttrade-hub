@@ -2,6 +2,7 @@
 // bills and categorization retain their own permissions. Neither a legacy role
 // nor a writable module_permissions row can grant account balances.
 import { effectiveSwitch } from './permission-aliases.js'; // v55.83-XK — the researcher check (no import of server-permissions: no cycle)
+import { fenceProfile } from './accountant-fence.js'; // Tax pack accountant: one route only (Max 5 Dec)
 export class BankVisibilityError extends Error {
   constructor(message, status) { super(message); this.name = 'BankVisibilityError'; this.status = status; }
 }
@@ -46,14 +47,15 @@ export async function authorizeBankIdentity(request, createClient, env) {
   requireBankSameOrigin(request, !['GET', 'HEAD'].includes(request.method));
   var match = /^Bearer ([^\s]{1,8192})$/.exec(request.headers.get('authorization') || '');
   if (!match) reject('Sign in to use bank data.', 401);
-  var identity = await identityFromBearerToken(match[1], createClient, env);
+  var identity = await identityFromBearerToken(match[1], createClient, env, request);
   rememberIdentity(request, identity);
   return identity;
 }
 
 // perm-identity — the token check on its own (no same-origin rule): Supabase verifies the sign-in token, then the service-role RPC maps
 // it to exactly one active Hub profile. Same checks and messages as before; throws BankVisibilityError.
-export async function identityFromBearerToken(token, createClient, env) {
+// request: the call being made — an 'accountant' Hub person is refused on every route but the Tax pack (accountant-fence.js).
+export async function identityFromBearerToken(token, createClient, env, request) {
   var match = /^([^\s]{1,8192})$/.exec(typeof token === 'string' ? token : '');
   if (!match) reject('Sign in to use bank data.', 401);
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY || !env.SUPABASE_SERVICE_ROLE_KEY)
@@ -74,7 +76,9 @@ export async function identityFromBearerToken(token, createClient, env) {
   if (mapped.error) reject('Bank access needs the bank-balance-visibility database migration.', 503);
   if (!Array.isArray(mapped.data) || mapped.data.length !== 1 || !UUID.test(mapped.data[0].profile_id || ''))
     reject('Your verified sign-in does not resolve to one active hub profile.', 403);
-  return { db: db, authUserId: user.id.toLowerCase(), profileId: mapped.data[0].profile_id };
+  var fence = await fenceProfile(db, mapped.data[0].profile_id, request);
+  if (!fence.ok) reject(fence.error, fence.status);
+  return { db: db, authUserId: user.id.toLowerCase(), profileId: mapped.data[0].profile_id, role: fence.role };
 }
 
 // Call only after independently verifying the supplied Auth UUID. This helper

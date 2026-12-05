@@ -1,15 +1,17 @@
 // /api/accounting/tax-pack — the Tax pack (Max, 5 Dec 2026: "25 was not filed. None of them were filed. So we need to have everything
 // ready." — KTC, Nextrade and RTM). P&L, balance sheet, trial balance, general ledger, AR / AP aging, 1099 list and a readiness check for
-// one company and period, each number tagged with the source it comes from (see src/lib/tax-pack.js for which source is the book when).
+// one company and period, each number tagged with the source it comes from (see src/lib/tax-pack-reports.js for which source is the book when).
 // WHO: the VERIFIED super admin, or a person the super admin switched "Tax pack: view" on for (the accountant). Payroll amounts only for
 // the super admin or "Tax pack: payroll"; private bank accounts only for the super admin or "Bank: view private accounts".
+// COMPANIES (Max 5 Dec): anyone but the super admin opens ONLY the companies switched on for them (Tax pack: KTC / Nextrade / RTM);
+// any other company is refused here (403), not just hidden on the screen. report 'scope' → the companies this person may open.
 // READ-ONLY: nothing is written anywhere. Fails closed. SWC-safe: var + string concatenation.
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { authorizeBankVisibility } from '../../../../lib/bank-visibility';
 import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
 import {
-  TP_COMPANIES, TP_REPORTS, SOURCES, PAYROLL_RE, KTC_WAVE_LAST_DAY, KTC_HUB_FIRST_DAY, validDate, segmentsFor, asOfSource, monthsOf,
+  TP_COMPANIES, TP_REPORTS, TP_COMPANY_PERMS, companiesAllowed, SOURCES, PAYROLL_RE, KTC_WAVE_LAST_DAY, KTC_HUB_FIRST_DAY, validDate, segmentsFor, asOfSource, monthsOf,
   mergePnl, pnlRowsFromWave, pnlRowsFromClickbooks, pnlRowsFromCash, pnlFromBank, cashToWaveShape, cashAccountClass,
   trialBalanceFromWave, balanceSheetFromWave, trialBalanceFromClickbooks, balanceSheetFromClickbooks,
   glFromWave, glFromClickbooks, glFromCash, glFromBank, sortGl, arAgingFromWave, agingFromDocs,
@@ -22,28 +24,31 @@ import {
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
-var TAX_PACK_VIEW = 'tax_pack.view'; // same keys as TAX_PACK_PERMISSIONS in src/lib/tax-pack.js (a route file may export only route fields)
+var TAX_PACK_VIEW = 'tax_pack.view'; // a route file may export only route fields, so the keys are local here
 var TAX_PACK_PAYROLL = 'tax_pack.payroll';
 var HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' };
 var FIRST_DAY = '2000-01-01';
 var MAX_GL_ROWS = 25000;
 var NOT_INSTALLED_CASH = 'Nextrade Wave history needs one database update first (sql/tax-pack-read.sql — the super admin runs it). Until then the Nextrade months before 1 Jun 2026 are not shown.';
+var NO_COMPANY = 'No company is switched on for you in the Tax pack yet — the super admin switches on KTC, Nextrade or RTM for each person. Nothing was shown.';
 var PAYROLL_REFUSED = 'This report holds payroll amounts. Payroll is shown to the super admin only — ask the super admin to also switch on "Tax pack: payroll" for you. Nothing was shown.';
 
 function fail(msg, st) { return NextResponse.json({ ok: false, error: msg }, { status: st || 400, headers: HEADERS }); }
 function readError(what, e) { return { fail: isMissing(e) ? what + ' is not installed yet (database update pending).' : what + ' could not be read.', status: 503 }; }
 function yearOf(d) { return d.substring(0, 4); }
 
-// Who is asking and what they may see. → { db, superAdmin, payroll, privateAll } | { error, status }
+// Who is asking and what they may see. → { db, superAdmin, payroll, privateAll, companies } | { error, status }
 async function whoIsAsking(req) {
   var access;
   try { access = await authorizeBankVisibility(req, createClient, process.env); } catch (e) { return { error: (e && e.status === 401) ? 'Sign in again.' : 'Your sign-in could not be verified.', status: (e && e.status) || 401 }; }
   if (!access || !access.db) { return { error: 'Your sign-in could not be verified.', status: 401 }; }
-  if (access.isVerifiedSuperAdmin === true) { return { db: access.db, superAdmin: true, payroll: true, privateAll: true }; }
+  if (access.isVerifiedSuperAdmin === true) { return { db: access.db, superAdmin: true, payroll: true, privateAll: true, companies: companiesAllowed(true) }; }
   var ctx = await loadUserPermissions(access.db, access.profileId);
   if (ctx.readError) { return { error: 'Permissions could not be read right now — nothing was shown. Try again.', status: 503 }; }
   if (!userHasPermission(ctx, TAX_PACK_VIEW)) { return { error: 'The Tax pack is for the super admin and the accountants the super admin names.', status: 403 }; }
-  return { db: access.db, superAdmin: false, payroll: userHasPermission(ctx, TAX_PACK_PAYROLL), privateAll: userHasPermission(ctx, 'bank.view_private') };
+  var companies = companiesAllowed(false, function (p) { return userHasPermission(ctx, p); });
+  if (!companies.length) { return { error: NO_COMPANY, status: 403 }; }
+  return { db: access.db, superAdmin: false, payroll: userHasPermission(ctx, TAX_PACK_PAYROLL), privateAll: userHasPermission(ctx, 'bank.view_private'), companies: companies };
 }
 
 // Hub bank lines for a company, without private accounts for a person who may not see them
@@ -64,11 +69,13 @@ export async function POST(req) {
   var who = await whoIsAsking(req); if (who.error) { return fail(who.error, who.status); }
   var body; try { body = await req.json(); } catch (e) { return fail('Valid JSON is required.'); }
   var company = String((body && body.company) || ''); var report = String((body && body.report) || '');
+  if (report === 'scope') { return NextResponse.json({ ok: true, report: 'scope', companies: who.companies, payroll: who.payroll === true, super_admin: who.superAdmin === true }, { headers: HEADERS }); }
   if (!TP_COMPANIES[company]) { return fail('Choose KTC, Nextrade or RTM.'); }
+  if (who.companies.indexOf(company) < 0) { return fail('You are not switched on for ' + TP_COMPANIES[company].short + ' in the Tax pack — the super admin switches each company on ("Tax pack: ' + TP_COMPANIES[company].short + '", ' + TP_COMPANY_PERMS[company] + '). Nothing was shown.', 403); }
   if (!TP_REPORTS[report]) { return fail('Unknown report.'); }
   var from = String(body.from || ''); var to = String(body.to || '');
   if (!validDate(from) || !validDate(to) || from > to) { return fail('Choose a valid period.'); }
-  var db = who.db; var out = { ok: true, company: company, report: report, from: from, to: to, basis: TP_COMPANIES[company].basis, notes: [], sources: SOURCES };
+  var db = who.db; var out = { ok: true, company: company, report: report, from: from, to: to, basis: TP_COMPANIES[company].basis, notes: [], sources: SOURCES, companies: who.companies };
   try {
     var r = await build(db, who, company, report, from, to, out);
     if (r && r.fail) { return fail(r.fail, r.status || 503); }

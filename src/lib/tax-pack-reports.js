@@ -17,6 +17,13 @@ export var TP_COMPANIES = {
   rtm: { key: 'rtm', label: 'RTM', short: 'RTM', basis: 'Cash — money in and money out' },
 };
 export var TP_YEARS = ['2025', '2026'];
+// Per-company access (Max 5 Dec: "specific to specific companies, for the tax purposes"). Anyone but the super admin sees ONLY the
+// companies switched on for them — in the picker, every report and every download; the route refuses the others (403).
+export var TP_COMPANY_PERMS = { ktc: 'tax_pack.company.ktc', nextrade: 'tax_pack.company.nextrade', rtm: 'tax_pack.company.rtm' };
+// has(perm) → boolean. → the company keys this person may open, in picker order
+export function companiesAllowed(isSuperAdmin, has) {
+  return Object.keys(TP_COMPANIES).filter(function (k) { return isSuperAdmin === true || (typeof has === 'function' && has(TP_COMPANY_PERMS[k]) === true); });
+}
 export var TP_REPORTS = { profit_loss: 'Profit & Loss', balance_sheet: 'Balance Sheet', trial_balance: 'Trial Balance', general_ledger: 'General Ledger', aging: 'AR and AP aging', list_1099: '1099 list', readiness: 'Readiness check' };
 export var KTC_WAVE_LAST_DAY = '2026-10-31';
 export var KTC_HUB_FIRST_DAY = '2026-11-01';

@@ -1,6 +1,7 @@
 import { authorizeBankVisibility, BankVisibilityError, identityFromBearerToken, rememberedRequestIdentity } from './bank-visibility.js';
 import { PERMISSION_ALIASES, effectiveSwitch } from './permission-aliases.js';
 import { COST_ENTRY_PERMISSION } from './work-feed-tasks.js';
+import { isAccountantRole, ACCOUNTANT_REFUSED } from './accountant-fence.js';
 
 // src/lib/server-permissions.js — SERVER-SIDE permission resolution for API routes.
 // The Hub is a protective overlay: routes must enforce the SPECIFIC permission server-side,
@@ -53,6 +54,8 @@ var ROLE_DEFAULTS = {
 export var SENSITIVE_PERMS = { 'advances.manage': 1, 'pnl.view_margin': 1, 'accounting.view_totals': 1, 'bank_balances.view': 1, 'bank.view_private': 1, 'permissions.grant_sensitive': 1, 'bank.add_transactions': 1, 'invoice.delete': 1, 'payroll.view': 1, 'cash.manage': 1 }; // YF: recording Cash on Hand // XE: warehouse salaries // UM: deleting / voiding invoices // TQ: adding transactions by hand
 SENSITIVE_PERMS['releases.manage'] = 1;
 SENSITIVE_PERMS['tax_pack.view'] = 1; SENSITIVE_PERMS['tax_pack.payroll'] = 1; // Tax pack (5 Dec 2026): only the super admin switches these on
+// Tax pack per company (Max 5 Dec: "specific to specific companies, for the tax purposes") — only the super admin switches these on
+SENSITIVE_PERMS['tax_pack.company.ktc'] = 1; SENSITIVE_PERMS['tax_pack.company.nextrade'] = 1; SENSITIVE_PERMS['tax_pack.company.rtm'] = 1;
 export function isSensitivePerm(perm) { return SENSITIVE_PERMS[perm] === 1; }
 function aliasesFor(perm) { return PERMISSION_ALIASES[perm] || [perm]; }
 
@@ -127,6 +130,9 @@ export function revenueSwitchedOff(ctx) { return !!(ctx && ctx.isSuperAdmin !== 
 
 export function userHasPermission(ctx, perm) {
   if (!ctx) { return false; }
+  // Tax pack accountant (Max 5 Dec: "without seeing anything else on the hub") — role 'accountant' counts ONLY the Tax pack switches,
+  // whatever else is switched on for them (see accountant-fence.js for the sign-in side of the same fence)
+  if (ctx.isSuperAdmin !== true && isAccountantRole(ctx.role) && String(perm || '').indexOf('tax_pack.') !== 0) { return false; }
   if (perm === 'bank_balances.view') { return ctx.bankVisibility?.canViewBankBalances === true; }
   if (ctx.isSuperAdmin === true) { return true; }       // super_admin = all
   if (ctx.readError) { return false; }                  // v55.83-XK — a failed permission read grants nothing (fail closed)
@@ -196,7 +202,7 @@ async function checkSignInToken(token, request) {
     else {
       // loaded only when a sign-in token has to be checked (keeps this module free of the Supabase client at load time)
       var supa = await import('@supabase/supabase-js');
-      who = await identityFromBearerToken(token, supa.createClient, process.env);
+      who = await identityFromBearerToken(token, supa.createClient, process.env, request);
     }
     if (!who || !who.profileId) { return { error: signInCheckMessage(401), status: 401 }; }
     return { profileId: String(who.profileId) };
@@ -234,6 +240,7 @@ export async function assertPermission(db, userId, perm, request, opts) {
       if (!bank.isVerifiedSuperAdmin) {
         var ctxB = await loadUserPermissions(db, bank.profileId || userId);
         if (ctxB.readError) return { ok: false, status: 503, error: 'Permissions could not be read — nothing shown.' };
+        if (isAccountantRole(ctxB.role)) return { ok: false, status: 403, error: ACCOUNTANT_REFUSED }; // Tax pack accountant: Tax pack only
         if (revenueSwitchedOff(ctxB)) return { ok: false, status: 403, error: 'Bank balances are not shown to a person with "P&L: See sales & revenue" switched off.' };
       }
       return { ok: true, via: bank.isVerifiedSuperAdmin ? 'verified_super_admin' : 'bank_balance_grant',

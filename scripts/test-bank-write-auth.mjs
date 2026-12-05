@@ -36,7 +36,9 @@ function fixture(options = {}) {
       checks.push(table);
       var filters = {}, patch = null;
       var query = {
-        select() { return query; }, eq(key, value) { filters[key] = value; return query; }, limit() { return query; },
+        // Tax pack access (5 Dec 2026): the sign-in check's own role read (users.role) is part of the identity look-up, not a permission
+        // check — kept out of `checks` so the assertions below still list only the permission reads (changed on purpose).
+        select(cols) { if (table === 'users' && cols === 'role') { checks.pop(); } return query; }, eq(key, value) { filters[key] = value; return query; }, limit() { return query; },
         is(key, value) { filters[key] = value; return query; }, order() { return query; }, gt() { return query; },
         in() { return query; }, or() { return query; }, maybeSingle() { return query; },
         update(value) { patch = value; return query; },

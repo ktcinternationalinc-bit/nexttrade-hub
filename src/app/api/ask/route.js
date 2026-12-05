@@ -240,6 +240,9 @@ export async function POST(request) {
         }
         // If body.userId was not supplied at all, trust the session.
         if (!userId) userId = sessionUserId;
+      } else if (authResult && authResult.fenced) {
+        // Tax pack accountant (Max 5 Dec): a signed-in accountant is refused, never served as "no session"
+        return Response.json({ answer: authResult.error }, { status: authResult.status || 403 });
       } else {
         // No session present — log it. Don't hard-fail during rollout
         // (some older client paths don't propagate cookies). When all

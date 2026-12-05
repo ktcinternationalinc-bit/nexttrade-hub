@@ -27,6 +27,8 @@ function fetchReport(company, report, p) {
     .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The answer was not readable (' + r.status + ').' }; }); })
     .catch(function (e) { return { ok: false, error: 'Could not reach the Hub: ' + ((e && e.message) || 'network') }; });
 }
+// → { ok, companies: ['ktc', ...] } — the companies the super admin switched on for this person (the super admin: all three)
+function fetchScope() { return fetchReport('', 'scope', { from: '', to: '' }); }
 function titleRows(res) {
   var co = TP_COMPANIES[res.company];
   var rows = [[co.label + ' — ' + TP_REPORTS[res.report]], ['Period: ' + res.from + ' to ' + res.to + (res.as_of ? ' (as of ' + res.as_of + ')' : '')], ['Basis: ' + res.basis]];
@@ -146,7 +148,16 @@ export default function TaxPackPage() {
   var [res, setRes] = useState(null);
   var [err, setErr] = useState('');
   var [busy, setBusy] = useState('');
+  var [allowed, setAllowed] = useState(null); // companies switched on for this person (null = still asking the server)
   useEffect(function () { supabase.auth.getSession().then(function (s) { setSignedIn(!!(s && s.data && s.data.session)); }); }, []);
+  useEffect(function () {
+    if (signedIn !== true) { return; }
+    fetchScope().then(function (j) {
+      if (j && j.ok && Array.isArray(j.companies)) { var list = j.companies.filter(function (k) { return !!TP_COMPANIES[k]; }); setAllowed(list); if (list.length && list.indexOf(company) < 0) { setCompany(list[0]); } }
+      else { setAllowed([]); setErr((j && j.error) || 'Could not check which companies are open to you.'); }
+    });
+  }, [signedIn]); // eslint-disable-line react-hooks/exhaustive-deps
+  var mayOpen = !!(allowed && allowed.indexOf(company) >= 0);
   var period = periodOf(year, kind, part, cFrom, cTo);
 
   function show(rep) {
@@ -179,7 +190,8 @@ export default function TaxPackPage() {
       </div>
 
       <div style={{ display: 'flex', gap: 6, margin: '14px 0 8px', flexWrap: 'wrap', alignItems: 'center' }}>
-        {Object.keys(TP_COMPANIES).map(function (k) { return <button key={k} type="button" onClick={function () { setCompany(k); setRes(null); }} style={Object.assign({}, ctl, company === k ? on : {})}>{TP_COMPANIES[k].short}</button>; })}
+        {allowed === null && <span style={{ color: C.dim, fontSize: 12 }}>Checking your companies…</span>}
+        {(allowed || []).map(function (k) { return <button key={k} type="button" onClick={function () { setCompany(k); setRes(null); }} style={Object.assign({}, ctl, company === k ? on : {})}>{TP_COMPANIES[k].short}</button>; })}
         <span style={{ width: 14 }} />
         {TP_YEARS.map(function (y) { return <button key={y} type="button" onClick={function () { setYear(y); setCFrom(y + '-01-01'); setCTo(y + '-12-31'); setRes(null); }} style={Object.assign({}, ctl, year === y ? on : {})}>{y}</button>; })}
         <span style={{ width: 14 }} />
@@ -193,11 +205,11 @@ export default function TaxPackPage() {
       </div>
 
       <div style={{ display: 'flex', gap: 6, margin: '0 0 10px', flexWrap: 'wrap', alignItems: 'center' }}>
-        {REPORT_KEYS.map(function (k) { return <button key={k} type="button" disabled={!!busy} onClick={function () { show(k); }} style={Object.assign({}, ctl, report === k && res ? on : {}, k === 'readiness' ? { borderColor: C.gap } : {})}>{TP_REPORTS[k]}</button>; })}
+        {REPORT_KEYS.map(function (k) { return <button key={k} type="button" disabled={!!busy || !mayOpen} onClick={function () { show(k); }} style={Object.assign({}, ctl, report === k && res ? on : {}, k === 'readiness' ? { borderColor: C.gap } : {})}>{TP_REPORTS[k]}</button>; })}
         <span style={{ width: 14 }} />
-        <button type="button" disabled={!!busy} onClick={wholeYear} style={Object.assign({}, ctl, { borderColor: C.ok })}>Whole {year} → one Excel</button>
+        <button type="button" disabled={!!busy || !mayOpen} onClick={wholeYear} style={Object.assign({}, ctl, { borderColor: C.ok })}>Whole {year} → one Excel</button>
       </div>
-      <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>{TP_COMPANIES[company].label} · balance sheet, trial balance and aging are at the last day of the period.</div>
+      {mayOpen && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>{TP_COMPANIES[company].label} · balance sheet, trial balance and aging are at the last day of the period.</div>}
 
       {busy && <div style={{ color: C.dim }}>{busy}</div>}
       {err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{err}</div>}

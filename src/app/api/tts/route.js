@@ -17,6 +17,7 @@
 //   - Error sanitization: no raw err.message back to client (could leak
 //     ElevenLabs API key embedded in error body).
 import { createClient } from '@supabase/supabase-js';
+import { fenceSignIn } from '../../../lib/accountant-fence'; // Tax pack accountant: the Tax pack only (Max 5 Dec)
 import { sanitizeErr } from '../../../lib/sanitize-error';
 import { checkRateLimit } from '../../../lib/rate-limit';
 
@@ -49,6 +50,7 @@ export async function POST(request) {
         var ures = await supa.auth.getUser(jwt);
         userId = ures && ures.data && ures.data.user && ures.data.user.id;
       } catch (_) {}
+      if (userId) { var fence = await fenceSignIn(createClient, process.env, userId, request); if (!fence.ok) { return Response.json({ error: fence.error }, { status: fence.status }); } }
     }
     if (!userId) {
       return Response.json({ error: 'Authentication required' }, { status: 401 });

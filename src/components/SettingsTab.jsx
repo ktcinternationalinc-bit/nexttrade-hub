@@ -499,6 +499,9 @@ const ACTION_PERMS = [
   // Change Schedule is viewable by signed-in staff. This switch grants release actions.
   // Tax pack (5 Dec 2026) — for the outside accountants. Only the super admin can switch these on.
   { key: 'tax_pack.view', label: 'Tax pack: View (accountant)', desc: 'Open the Tax pack at /tax-pack: P&L, balance sheet, trial balance, general ledger, AR / AP aging, 1099 list and the readiness check for KTC, Nextrade and RTM, with Excel and PDF downloads. Read only — nothing can be changed there. Give a person the accountant role so the Hub shows them the Tax pack only. Only the super admin can grant this permission.' },
+  { key: 'tax_pack.company.ktc', label: 'Tax pack: KTC', desc: 'In the Tax pack, open the KTC books (reports and downloads). Anyone but the super admin sees only the companies switched on here. Only the super admin can grant this permission.' },
+  { key: 'tax_pack.company.nextrade', label: 'Tax pack: Nextrade', desc: 'In the Tax pack, open the Nextrade books (reports and downloads). Anyone but the super admin sees only the companies switched on here. Only the super admin can grant this permission.' },
+  { key: 'tax_pack.company.rtm', label: 'Tax pack: RTM', desc: 'In the Tax pack, open the RTM books (reports and downloads). Anyone but the super admin sees only the companies switched on here. Only the super admin can grant this permission.' },
   { key: 'tax_pack.payroll', label: 'Tax pack: Payroll amounts', desc: 'Lets a person with Tax pack: View see reports that hold payroll amounts (salaries, payroll taxes). Without it those reports are refused. Only the super admin can grant this permission.' },
   { key: 'releases.manage', label: 'System: Manage NT Warehouse releases', desc: 'Approve selected code fixes, request code-only rollback and withdraw pending requests. Viewing Change Schedule is available to every signed-in team member. Only the super admin can grant this permission.' },
   { key: 'commercial.research', label: 'Commercial: Start web research', desc: 'Start the agent’s paid web research on a request (counted against the monthly web-search cap). Needs the Sourcing desk permission too.' },
@@ -557,7 +560,16 @@ const ACTION_PERMS = [
 ];
 
 // v55.83-TP (Max, Nov 17) — SENSITIVE switches: only the super admin can switch them ON (the database refuses anyone else too)
-const SENSITIVE_PERMS_UI = { 'tax_pack.view': true, 'tax_pack.payroll': true, 'advances.manage': true, 'pnl.view_margin': true, 'accounting.view_totals': true, 'bank.view_private': true, 'permissions.grant_sensitive': true, 'bank.add_transactions': true, 'invoice.delete': true, 'payroll.view': true, 'cash.manage': true }; // v55.83-UM · XE
+// Tax pack access (Max 5 Dec: the accountant sees the accounting only, and only the companies picked) — the boxes on an Accountant's row
+const TAX_PACK_ACCESS_BOXES = [
+  { key: 'tax_pack.view', label: 'Can open the Tax pack', hint: 'Reports and downloads at /tax-pack. Read only.' },
+  { key: 'tax_pack.company.ktc', label: 'KTC', hint: 'May see the KTC books.' },
+  { key: 'tax_pack.company.nextrade', label: 'Nextrade', hint: 'May see the Nextrade books.' },
+  { key: 'tax_pack.company.rtm', label: 'RTM', hint: 'May see the RTM books.' },
+  { key: 'tax_pack.payroll', label: 'Payroll amounts', hint: 'May see reports that hold salaries and payroll taxes.' },
+];
+const TAX_PACK_COMPANY_KEYS = ['tax_pack.company.ktc', 'tax_pack.company.nextrade', 'tax_pack.company.rtm'];
+const SENSITIVE_PERMS_UI = { 'tax_pack.view': true, 'tax_pack.payroll': true, 'tax_pack.company.ktc': true, 'tax_pack.company.nextrade': true, 'tax_pack.company.rtm': true, 'advances.manage': true, 'pnl.view_margin': true, 'accounting.view_totals': true, 'bank.view_private': true, 'permissions.grant_sensitive': true, 'bank.add_transactions': true, 'invoice.delete': true, 'payroll.view': true, 'cash.manage': true }; // v55.83-UM · XE
 // v55.83-TP — one click sets a person up as ACCOUNTING STAFF: enter + validate invoices and bills, see what is owed, see bank lines
 // (amounts included) to match and prepare wires. Never: profit / margin, money totals, bank balances, private accounts, undo matches.
 const ACCOUNTING_STAFF_PRESET = ['accounting.clickbooks.access', 'accounting.wavehub.access', 'accounting.view_invoicing', 'invoice.view', 'invoice.create',
@@ -1506,6 +1518,27 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                         {isSuperAdmin && <button onClick={() => handlePermanentDelete(u.id, u.name)}
                           className="px-2 py-1 rounded border border-red-600 bg-red-50 text-red-700 text-[10px] font-bold">🗑 Delete Permanently</button>}
                       </div>
+                      {u.role === 'accountant' && (() => {
+                        const mine = permissions[u.id] || {};
+                        return (
+                          <div className="mt-2 p-2 rounded border border-emerald-300 bg-emerald-50" data-testid={'tax-pack-access-' + u.id}>
+                            <div className="text-[11px] font-bold text-emerald-900">🧾 Tax pack access</div>
+                            <div className="text-[10px] text-slate-600 mb-1">This person signs in to the Tax pack only — nothing else in the Hub opens for them. Tick what they may see. Only the super admin can change these boxes.</div>
+                            <div className="flex flex-wrap gap-3">
+                              {TAX_PACK_ACCESS_BOXES.map(b => {
+                                const has = mine[b.key] === true;
+                                return (
+                                  <label key={b.key} title={b.hint} className="flex items-center gap-1 text-[11px] text-slate-800">
+                                    <input type="checkbox" checked={has} disabled={!isSuperAdmin} onChange={() => togglePermission(u.id, b.key, has)} /> {b.label}
+                                  </label>
+                                );
+                              })}
+                            </div>
+                            {mine['tax_pack.view'] !== true && <div className="text-[10px] text-amber-800 mt-1">The Tax pack stays closed until “Can open the Tax pack” is ticked.</div>}
+                            {mine['tax_pack.view'] === true && !TAX_PACK_COMPANY_KEYS.some(k => mine[k] === true) && <div className="text-[10px] text-amber-800 mt-1">Tick at least one company — with none ticked the Tax pack shows nothing.</div>}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
                 </div>

@@ -19,6 +19,7 @@
 
 import { createNoStoreClient as createClient } from './no-store-db'; // v55.83-YY — the sign-in check (auth.getUser, a GET) is never kept in Next's Data Cache
 import crypto from 'crypto';
+import { fenceSignIn } from './accountant-fence'; // Tax pack accountant (Max 5 Dec): the Tax pack only
 
 // In-memory rate limit store. NOTE: This resets on every cold start.
 // For production-grade rate limiting, use Vercel KV or Upstash.
@@ -134,6 +135,9 @@ export async function requireUser(req) {
     if (userRes.error || !userRes.data.user) {
       return { user: null, error: 'Invalid token' };
     }
+    // Tax pack accountant (Max 5 Dec: "without seeing anything else on the hub") — an 'accountant' sign-in is refused here
+    var fence = await fenceSignIn(createClient, process.env, userRes.data.user.id, req);
+    if (!fence.ok) { return { user: null, error: fence.error, status: fence.status, fenced: true }; } // fenced: the soft-mode routes refuse too
     return { user: userRes.data.user, error: null };
   } catch (e) {
     return { user: null, error: e.message };

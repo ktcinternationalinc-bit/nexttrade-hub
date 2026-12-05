@@ -197,7 +197,9 @@ stub('src/lib/verified-caller.js', { verifiedCaller: function (req, body) { if (
 stub('src/lib/server-permissions.js', { assertPermission: function (db, uid, key) { st.calls.push('perm:' + key + ':' + uid); return Promise.resolve(st.perms[key] ? { ok: true } : { ok: false, status: 403 }); } });
 var AUTH = '11111111-2222-4333-8444-555555555555'; var PROFILE = '99999999-8888-4777-8666-555555555555';
 var recDb = {
-  from: function (t) { st.calls.push('from:' + t); throw new Error('the statement route must not touch a table'); },
+  // Tax pack access (5 Dec 2026) — CHANGED ON PURPOSE: the sign-in check now also reads the caller's Hub role (users.role, read only) so an
+  // 'accountant' sign-in opens the Tax pack only. That one read is part of the identity look-up ('identity:role'); any other table still throws.
+  from: function (t) { if (t === 'users') { st.calls.push('identity:role'); var q = { select: function () { return q; }, eq: function () { return q; }, maybeSingle: function () { return Promise.resolve({ data: { role: 'team' }, error: null }); } }; return q; } st.calls.push('from:' + t); throw new Error('the statement route must not touch a table'); },
   rpc: function (n, a) { if (n === 'bank_visibility_profile_for_identity') { st.calls.push('identity:' + n); return Promise.resolve({ data: a.p_auth_user_id === AUTH ? [{ profile_id: PROFILE }] : [], error: null }); } st.calls.push('rpc:' + n); throw new Error('no rpc'); },
   storage: { from: function () { st.calls.push('storage'); throw new Error('no storage'); } },
   auth: { getUser: function (tok) { st.calls.push('identity:getUser'); return Promise.resolve(tok === 'good-token' ? { data: { user: { id: AUTH } }, error: null } : { data: { user: null }, error: { message: 'bad' } }); } },
