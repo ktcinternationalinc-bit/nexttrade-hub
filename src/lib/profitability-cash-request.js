@@ -16,7 +16,7 @@ export function cashReportRequest(body, today) {
     if (body[key] !== undefined && typeof body[key] !== 'boolean') throw new Error('Invalid report option: ' + key);
     return body[key] === undefined ? fallback : body[key];
   };
-  return { from, to, currency, includeKtc: toggle('include_ktc', true), includeNexttrade: toggle('include_nexttrade', false), includeNexttradeSales: toggle('include_nexttrade_sales', false) };
+  return { from, to, currency, includeKtc: toggle('include_ktc', true), includeNexttrade: toggle('include_nexttrade', false), includeNexttradeSales: toggle('include_nexttrade_sales', false), exclude1003: toggle('exclude_1003', false) };
 }
 
 // Each subrequest fixes its read action; client fields cannot select a writer.
