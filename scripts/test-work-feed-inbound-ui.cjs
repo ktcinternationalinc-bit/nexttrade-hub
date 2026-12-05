@@ -170,7 +170,10 @@ async function main() {
     const review = () => page.getByRole('button', { name: 'Review cost mapping', exact: true }).first();
     const teamSelect = () => page.getByLabel('View work feed for');
     const refreshFeed = async () => { await page.getByRole('button', { name: /^↻ Refresh$/ }).click(); await page.waitForTimeout(180); };
-    const reset = async () => { mode = 'ok'; billFailure = false; holdBills = false; feed = feedFixture(); mapping = mappingFixture(); orders = ordersFixture(); holdOrders = false; requests.length = 0; await page.goto(origin); await review().waitFor(); await page.waitForTimeout(80); };
+    // Work feed tidy-up (Max 5 Dec): every group starts as one CLOSED heading (opening it reads nothing), so the journeys below open the
+    // groups first, as the person would. The tile buttons are matched with ^ because an opened Older loads group heading also says "Older loads".
+    const openGroups = async () => { await page.locator('[data-feed-group-toggle]').first().waitFor(); const closed = page.locator('[data-feed-group-toggle][aria-expanded="false"]'); for (let i = 0; i < 20 && await closed.count(); i++) await closed.first().click(); };
+    const reset = async () => { mode = 'ok'; billFailure = false; holdBills = false; feed = feedFixture(); mapping = mappingFixture(); orders = ordersFixture(); holdOrders = false; requests.length = 0; await page.goto(origin); await openGroups(); await review().waitFor(); await page.waitForTimeout(80); };
     const open = async () => { await review().click(); await panel().waitFor(); };
     const refresh = async () => { await page.getByRole('button', { name: 'Refresh mappings', exact: true }).click(); await page.getByRole('status').filter({ hasText: 'Mappings refreshed.' }).waitFor(); };
     const line = () => page.getByRole('button', { name: /F-14488.*Inbound freight/ });
@@ -182,13 +185,14 @@ async function main() {
     await reset();
     await test('daily inbound first even when invoice is assigned; backfill separate count', async () => {
       assert.match(await page.locator('[data-feed-item]').first().getAttribute('data-feed-item'), /^inbound_bill_missing/);
-      assert.match(await page.getByRole('button', { name: /Older loads/ }).innerText(), /1/);
+      assert.match(await page.getByRole('button', { name: /^Older loads/ }).innerText(), /1/);
       assert.match(await page.getByTestId('inbound-coverage-notice').innerText(), /1 stored load could not be checked and is not in this list: load unknown \(the search for its bill could not be completed\)/);
+      await noFetch(() => page.locator('[data-feed-fold="details:inbound-coverage"]').click()); // the sentence now sits behind ▸ Details
       assert.match(await page.getByTestId('inbound-coverage-line').innerText(), /Checked the 3 warehouse loads stored in the Hub; the newest stored copy is from 1 Dec 2026, 09:30 UTC/);
       assert.equal(feedRequests().length, 1); assert.equal(feedRequests()[0].body.feed_for, undefined);
     });
     await test('historical lane is separate and browsing lanes causes no reads', async () => {
-      await noFetch(async () => { await page.getByRole('button', { name: /Older loads/ }).click(); assert.equal(await page.locator('[data-feed-item^="inbound_bill_backfill"]').count(), 1); await page.getByRole('button', { name: /To do/ }).click(); });
+      await noFetch(async () => { await page.getByRole('button', { name: /^Older loads/ }).click(); await openGroups(); assert.equal(await page.locator('[data-feed-item^="inbound_bill_backfill"]').count(), 1); await page.getByRole('button', { name: /To do/ }).click(); });
     });
     await test('keyboard open/close focuses actual panel and makes no request', async () => {
       await review().focus(); await noFetch(() => page.keyboard.press('Enter'));
@@ -276,12 +280,12 @@ async function main() {
     await test('scope-invalidated503 clears historic editor, cached task and prior resolved history', async () => {
       await reset(); feed.tasks = []; feed.resolvable_receipt_keys = [source + '|r1']; feed.coverage = [coveredReceipt()];
       await refreshFeed(); assert.match(await page.getByRole('button', { name: /Resolved/ }).innerText(), /1/);
-      await page.getByRole('button', { name: /Older loads/ }).click(); await open(); await refresh(); await draft();
+      await page.getByRole('button', { name: /^Older loads/ }).click(); await openGroups(); await open(); await refresh(); await draft();
       feed = { ok: false, status: 503, installed: null, unavailable: true, stale: true, scope_invalidated: true,
         source: null, scope: null, snapshot: null, tasks: [], backfill: [], skipped: [], coverage: [], verified_receipt_keys: [], resolvable_receipt_keys: [], error: 'Work feed unavailable. Refresh access.' };
       await refreshFeed(); assert.equal(await panel().count(), 0); assert.equal(await teamSelect().isEnabled(), true);
       assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0);
-      assert.match(await page.getByRole('button', { name: /Older loads/ }).innerText(), /0/);
+      assert.match(await page.getByRole('button', { name: /^Older loads/ }).innerText(), /0/);
       await page.getByRole('button', { name: /Resolved/ }).click(); assert.match(await page.locator('#app').innerText(), /Nothing resolved yet/);
       await page.getByRole('button', { name: /To do/ }).click(); assert.equal(await review().count(), 0);
     });
@@ -334,7 +338,7 @@ async function main() {
       feed = failed({ scope_invalidated: false, source, scope: { ...feedFixture().scope, tier: 'intake', key: 'user|history|payroll|intake' } }); await refreshFeed();
       assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0); assert.equal(await review().count(), 0); assert.equal(await panel().count(), 0);
       assert(!/\$8\.00 estimated|1002-1159/.test(await page.locator('#app').innerText()));
-      assert.match(await page.getByRole('button', { name: /Older loads/ }).innerText(), /0/);
+      assert.match(await page.getByRole('button', { name: /^Older loads/ }).innerText(), /0/);
       // same switches, but a bill became payroll since the list was read: the failure names another key and the list goes
       await reset(); feed = failed({ scope_invalidated: false, source, scope: { ...feedFixture().scope, key: 'user|history|payroll-rows-changed' } }); await refreshFeed();
       assert.equal(await page.locator('[data-feed-item^="inbound_bill_"]').count(), 0); assert.equal(await review().count(), 0);
@@ -372,7 +376,7 @@ async function main() {
       if (releaseSave) releaseSave(); await page.waitForTimeout(120);
       assert.equal(await review().count(), 0); assert.equal(await page.evaluate(() => window.changeEvents), 1);
       assert.match(await page.getByRole('button', { name: /Resolved/ }).innerText(), /0/);
-      assert.match(await page.getByRole('button', { name: /Older loads/ }).innerText(), /0/);
+      assert.match(await page.getByRole('button', { name: /^Older loads/ }).innerText(), /0/);
     });
     for (const width of [1440, 390, 320]) await test(width + 'px actual feed/editor fits viewport with reachable controls', async () => {
       await page.setViewportSize({ width, height: 1000 }); await reset(); await open(); await refresh(); await draft();

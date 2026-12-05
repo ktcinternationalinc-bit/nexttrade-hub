@@ -37,7 +37,12 @@ async function request(body, signal) {
   return result;
 }
 
-export default function InboundCostMappingsPanel({ userProfile, from, to, active = true, onOpenBill, onClose, onChanged, focusTarget = null }) {
+// Work feed tidy-up (Max, 5 Dec): opened from the work feed, the panel also shows a plain title + one sentence (intro), a clear
+// "← Back to my work feed" button (backLabel) that closes through the same guarded close() as the X, and a plain line for the
+// pallet links (ordersIntro). All three are optional and display-only; without them (Profitability) the panel is unchanged.
+const FEED_INTRO_STYLE = { background: '#000000', color: '#ffffff', padding: '10px 12px', margin: '0 0 16px', display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 12 };
+const FEED_BACK_STYLE = { background: '#ffffff', color: '#000000', border: '1px solid #ffffff', borderRadius: 0, padding: '8px 14px', fontWeight: 800, fontSize: 13, whiteSpace: 'nowrap' };
+export default function InboundCostMappingsPanel({ userProfile, from, to, active = true, onOpenBill, onClose, onChanged, focusTarget = null, intro = null, backLabel = '', ordersIntro = '' }) {
   const uid = useId(), panel = useRef(null), heading = useRef(null), editorHeading = useRef(null);
   const mounted = useRef(false), pending = useRef(null), generation = useRef(0), latest = useRef(null);
   const [dates, setDates] = useState({ from: from || '', to: to || '' });
@@ -198,6 +203,11 @@ export default function InboundCostMappingsPanel({ userProfile, from, to, active
   const preview = checked?.preview;
   return <section ref={panel} className={styles.panel} aria-labelledby={`${uid}-title`} aria-busy={!!busy}
     onKeyDown={event => { if (event.key === 'Escape' && onClose && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close(); } }}>
+    {(intro || (backLabel && onClose)) && <div style={FEED_INTRO_STYLE} data-testid="feed-panel-intro">
+      {backLabel && onClose && <button type="button" style={FEED_BACK_STYLE} data-testid="feed-panel-back" disabled={busy === 'save'} onClick={close}>{'← ' + backLabel}</button>}
+      {intro && <div style={{ flex: '1 1 320px', minWidth: 0 }}><strong style={{ display: 'block', fontSize: 16, fontWeight: 900, color: '#ffffff' }}>{intro.title}</strong>
+        <p style={{ marginTop: 4, fontSize: 13, lineHeight: 1.45, color: '#e5e5e5' }}>{intro.text}</p></div>}
+    </div>}
     <header className={styles.header}>
       <div><h2 ref={heading} tabIndex={-1} id={`${uid}-title`}>Inbound trucking allocations</h2><p>Bill lines / Original warehouse scan-in pounds</p></div>
       {onClose && <button type="button" className={styles.iconButton} title="Close inbound cost mappings" aria-label="Close inbound cost mappings" disabled={busy === 'save'} onClick={close}><X size={18} /></button>}
@@ -212,8 +222,9 @@ export default function InboundCostMappingsPanel({ userProfile, from, to, active
       {data && !choices.some(choice => String(choice.id) === String(focusTarget.receipt_id)) && <strong>Receipt is not in the loaded evidence.</strong>}
     </div>}
     <details open={ordersOpen} onToggle={event => setOrdersOpen(event.currentTarget.open)}>
-      <summary>Pallet-to-inbound links</summary>
+      <summary>{ordersIntro ? 'Pallet-to-inbound links (optional check)' : 'Pallet-to-inbound links'}</summary>
       <InboundOrderEvidencePanel userProfile={userProfile} from={from} to={to} active={active && ordersOpen}
+        intro={ordersIntro} backLabel={ordersIntro && onClose ? backLabel : ''} onBack={close}
         onClose={() => setOrdersOpen(false)} onChanged={() => { setStale(true); latest.current.onChanged?.(); }} />
     </details>
     <div className={styles.filters}>

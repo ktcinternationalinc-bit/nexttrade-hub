@@ -141,6 +141,10 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
   srv.calls = []; resolvedMemReset();
   props = { userProfile: { id: 'u-back', role: 'staff' }, modulePerms: { Treasury: true }, isSuperAdmin: false, invoices: back1, invoicesStatus: { ok: true, n: 20 }, backN: 0, onOpen: function (t) { jumps.push(t); } };
   await flush();
+  // Work feed tidy-up (Max 5 Dec): every group now starts as one CLOSED heading, so the person opens it first, exactly as on screen.
+  // The rest of this journey is unchanged (same real button, same jump, same Back checks).
+  findAll(out, function (n) { return n.type === 'button' && n.props['data-feed-group-toggle'] && n.props['aria-expanded'] === false; }).forEach(function (b) { b.props.onClick(); });
+  await flush();
   var go = findAll(out, function (n) { return n.type === 'button' && /Go resolve/.test(txt(n)); })[0];
   check('04a: the good load shows the 250 task with its Go resolve button', feed().total === 1 && !!go);
   go.props.onClick(); await flush();
@@ -178,6 +182,10 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
   props = Object.assign({}, props, { invoicesStatus: { ok: false, n: 26 } }); await flush();
   check('04j: a failed reload with the feed open: the task stays, NOT REFRESHED, nothing resolved', feed().total === 1 && feed().groups[0].stale === true && resolved().filter(function (r) { return r.at && r.key === 'invoice_bank:back1'; }).length === 0);
 
+  async function openAllGroups() {
+    findAll(out, function (n) { return n.type === 'button' && n.props['data-feed-group-toggle'] && n.props['aria-expanded'] === false; }).forEach(function (b) { b.props.onClick(); });
+    await flush();
+  }
   async function refreshFeed() {
     findAll(out, n => n.type === 'button' && /Refresh/.test(txt(n)))[0].props.onClick();
     await flush();
@@ -188,6 +196,7 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
   srv.bills = [BILL];
   srv.shipping = { ok: true, source: 'nextrade-live', tasks: [quote] };
   await flush();
+  await openAllGroups(); // Work feed tidy-up (Max 5 Dec): groups start closed; open them as the person would
   check('05a: the Warehouse task links to the exact release', findAll(out, n => n.type === 'a' && n.props.href === quote.target.href).length === 1);
   srv.bills = [];
   srv.shipping = { ok: true, source: 'nextrade-live', tasks: [quote], stale: true };
@@ -203,6 +212,7 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
   srv.packages = [{ id: 'signed', status: 'awaiting_2nd', signer_ids: ['u-report'] }, { id: 'unsigned', status: 'awaiting_1st' }];
   srv.calls = [];
   await flush();
+  await openAllGroups(); // groups start closed (Max 5 Dec): opened, so 06b still proves there is no Go resolve in a report's feed
   check('06a: the report’s signing eligibility is used under the viewer’s verified identity', feed().total === 1 && feed().groups[0].items[0].key === 'wire_sign:unsigned' && lists()[0].user === 'u-ops' && lists()[0].subject === 'u-report');
   check('06b: viewing a report is read-only', findAll(out, n => n.type === 'button' && /Go resolve/.test(txt(n))).length === 0);
   srv.team = { ok: false, json: async () => ({ error: 'That work feed is unavailable.' }) };

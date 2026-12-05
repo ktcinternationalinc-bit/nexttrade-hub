@@ -54,7 +54,9 @@ async function request(body, signal) {
   return result;
 }
 
-export default function InboundOrderEvidencePanel({ userProfile, from, to, active = true, onChanged, onClose }) {
+// Work feed tidy-up (Max, 5 Dec): optional plain line (intro) and "← Back to my work feed" (backLabel + onBack: this panel's own
+// guarded close, then the caller's). Display only; without them (Profitability) the panel is unchanged.
+export default function InboundOrderEvidencePanel({ userProfile, from, to, active = true, onChanged, onClose, intro = '', backLabel = '', onBack = null }) {
   const uid = useId(), panel = useRef(null), heading = useRef(null), selectAll = useRef(null);
   const mounted = useRef(false), latest = useRef(null), pending = useRef(null), generation = useRef(0);
   const [dates, setDates] = useState({ from: from || '', to: to || '' });
@@ -107,10 +109,12 @@ export default function InboundOrderEvidencePanel({ userProfile, from, to, activ
     pending.current = null;
     if (mounted.current) setBusy('');
   }
-  function close() {
+  function close() { closeThen(null); }
+  function closeThen(after) {
     if (pending.current?.kind === 'refresh' || !confirmDiscard()) return;
     generation.current += 1; pending.current?.controller.abort(); pending.current = null; setBusy('');
     latest.current.onClose?.();
+    if (typeof after === 'function') after();
   }
   async function loadOrders() {
     if (!validRange || pending.current || !confirmDiscard()) return;
@@ -215,6 +219,10 @@ export default function InboundOrderEvidencePanel({ userProfile, from, to, activ
   if (!active) return null;
   return <section ref={panel} className={styles.panel} aria-labelledby={`${uid}-title`} aria-busy={!!busy}
     onKeyDown={event => { if (event.key === 'Escape' && onClose && !event.defaultPrevented) { event.preventDefault(); event.stopPropagation(); close(); } }}>
+    {(intro || (backLabel && onBack)) && <div style={{ background: '#000000', color: '#ffffff', padding: '10px 12px', margin: '0 0 14px', display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: 12 }} data-testid="feed-panel-intro">
+      {backLabel && onBack && <button type="button" style={{ background: '#ffffff', color: '#000000', border: '1px solid #ffffff', borderRadius: 0, padding: '8px 14px', fontWeight: 800, fontSize: 13, whiteSpace: 'nowrap' }} data-testid="feed-panel-back" disabled={busy === 'refresh'} onClick={() => closeThen(onBack)}>{'← ' + backLabel}</button>}
+      {intro && <p style={{ flex: '1 1 320px', minWidth: 0, fontSize: 13, lineHeight: 1.45, color: '#e5e5e5' }}>{intro}</p>}
+    </div>}
     <header className={styles.header}><div><h2 ref={heading} tabIndex={-1} id={`${uid}-title`}>Pallet-to-inbound links</h2><p>Main warehouse orders / Original scan-in weights</p></div>
       {onClose && <button type="button" className={styles.iconButton} title="Close order receipt evidence" aria-label="Close order receipt evidence" disabled={busy === 'refresh'} onClick={close}><X size={18} /></button>}
     </header>

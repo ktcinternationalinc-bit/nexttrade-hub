@@ -21,11 +21,15 @@ import WorkFeedActivity from './WorkFeedActivity';
 import { feedWork } from '../lib/work-feed-activity';
 import InboundCostMappingsPanel from './InboundCostMappingsPanel';
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
+// Work feed tidy-up (Max, 5 Dec: "drill downs as drill downs ... I don't have to see 1,000 things ... Clear it up"): display and wording only
+import { groupPlain, groupTone, groupSteps, itemHelp, rowFact, ownerWords, TILE_HINTS, costEntryIntro, inboundIntro, PALLET_LINKS_INTRO, BACK_TO_FEED } from '../lib/work-feed-plain';
 
 // Kept only in this open page (never stored): the feed as it was when the person pressed a button (so Back can tell Resolved / Still
 // open), and the Resolved group of this person while the page is open.
 var lastJump = null; // { before, key, y, backN } | null
 var resolvedMem = { user: null, list: [] };
+// Which groups this person opened (every group starts closed). Kept while the page is open, so Back and Refresh keep them open.
+var openMem = { user: null, groups: {} };
 
 export function feedAccess(isSuper, mp, role) {
   var m = mp || {}; var boss = isSuper === true;
@@ -122,6 +126,7 @@ export function WorkFeedView(props) {
   var personalAccess = feedAccess(isSuper, props.modulePerms, userProfile && userProfile.role);
   var acc = subject ? teamAccess || {} : personalAccess;
   if (resolvedMem.user !== me) { resolvedMem = { user: me, list: [] }; } // never show one person's Resolved to another
+  if (openMem.user !== me) { openMem = { user: me, groups: {} }; }
   var s1 = useState(null); var feed = s1[0]; var setFeed = s1[1];
   var s2 = useState(false); var busy = s2[0]; var setBusy = s2[1];
   var s3 = useState([]); var errs = s3[0]; var setErrs = s3[1];
@@ -324,6 +329,23 @@ export function WorkFeedView(props) {
     }
     prevRef.current = f1; setFeed(f1);
   }, [invSig]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Work feed tidy-up — what is open on screen. Added after every other hook so the hook order the tests drive stays the same.
+  const [, setOpenGroups] = useState(openMem.groups);
+  const [shown, setShown] = useState({}); // "How to fix" / "Details" folds: all closed until pressed
+  function toggleGroup(key) { openMem.groups = { ...openMem.groups, [key]: !openMem.groups[key] }; setOpenGroups(openMem.groups); }
+  function fold(id, label, body) {
+    const on = !!shown[id];
+    return <div className="mt-1">
+      <button type="button" aria-expanded={on} data-feed-fold={id} onClick={() => setShown(value => ({ ...value, [id]: !value[id] }))}
+        className="py-0.5 text-[12px] font-bold" style={{ background: 'transparent', color: '#fcd34d', border: 0, padding: 0, cursor: 'pointer' }}>{(on ? '▾ ' : '▸ ') + label}</button>
+      {on && <div className="mt-1 px-3 py-2" style={{ background: '#000000', border: '1px solid ' + LINE }} data-feed-fold-body={id}>{body}</div>}
+    </div>;
+  }
+  function stepList(steps) {
+    return <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: '#e5e5e5', lineHeight: 1.5, listStyle: 'decimal' }}>
+      {(steps || []).map(function (st, k) { return <li key={k}>{st}</li>; })}
+    </ol>;
+  }
 
   function openIt(item) {
     if (item.target?.kind === 'inbound_cost_mapping') {
@@ -357,10 +379,11 @@ export function WorkFeedView(props) {
   since = orders?.verdict || since;
   var total = feed ? feed.total : 0; var stuckN = feed ? feed.stuck : 0; var payN = feed ? (feed.payTotal || 0) : 0;
   var lane = view === 'pay' ? 'pay' : view === 'backfill' ? 'backfill' : 'main';
-  function stat(label, n, color, onClick, active) {
-    return <button onClick={onClick} className="px-4 py-2 text-left" style={Object.assign({ background: active ? '#171717' : 'transparent', border: '1px solid ' + (active ? INK : LINE), minWidth: 110, cursor: onClick ? 'pointer' : 'default' }, sq)}>
+  function stat(label, n, color, onClick, active, hint) {
+    return <button onClick={onClick} title={hint || undefined} className="px-4 py-2 text-left" style={Object.assign({ background: active ? '#171717' : 'transparent', border: '1px solid ' + (active ? INK : LINE), minWidth: 110, maxWidth: 190, cursor: onClick ? 'pointer' : 'default' }, sq)}>
       <div style={LABEL}>{label}</div>
       <div className="tabular-nums" style={{ fontSize: 24, fontWeight: 900, lineHeight: 1.1, color: color }}>{n}</div>
+      {hint && <div className="mt-0.5 text-[11px] leading-tight" style={{ color: '#d4d4d4' }} data-testid="feed-tile-hint">{hint}</div>}
     </button>;
   }
   return <div className="mb-3" style={Object.assign({ background: BG, border: '1px solid ' + LINE, color: INK }, sq)} data-testid="work-feed">
@@ -381,11 +404,11 @@ export function WorkFeedView(props) {
       {!subject && !acc.any && <div className="text-[12px] mb-2" style={{ color: SUB }}>No feed items for your switches. Use ⚙ Work assignments to choose who owns each task.</div>}
       {/* counts = the two groups */}
       <div className="flex gap-2 flex-wrap mb-3">
-        {stat('To do', feed ? total : '…', total ? INK : GREEN, function () { setView('todo'); }, view === 'todo')}
-        {stat('Stuck', feed ? stuckN : '…', stuckN ? RED : SUB, function () { setView('todo'); }, false)}
-        {stat('💸 Bills not paid', feed ? payN : '…', payN ? '#fbbf24' : SUB, function () { setView('pay'); }, view === 'pay')}
-        {showInbound && stat('Older loads', feed ? feed.backfillTotal || 0 : '…', SUB, () => setView('backfill'), view === 'backfill')}
-        {!subject && stat('✓ Resolved', resolved.length, resolved.length ? GREEN : SUB, function () { setView('resolved'); }, view === 'resolved')}
+        {stat('To do', feed ? total : '…', total ? INK : GREEN, function () { setView('todo'); }, view === 'todo', TILE_HINTS.todo)}
+        {stat('Stuck', feed ? stuckN : '…', stuckN ? RED : SUB, function () { setView('todo'); }, false, TILE_HINTS.stuck)}
+        {stat('💸 Bills not paid', feed ? payN : '…', payN ? '#fbbf24' : SUB, function () { setView('pay'); }, view === 'pay', TILE_HINTS.pay)}
+        {showInbound && stat('Older loads', feed ? feed.backfillTotal || 0 : '…', SUB, () => setView('backfill'), view === 'backfill', TILE_HINTS.backfill)}
+        {!subject && stat('✓ Resolved', resolved.length, resolved.length ? GREEN : SUB, function () { setView('resolved'); }, view === 'resolved', TILE_HINTS.resolved)}
         <button type="button" onClick={() => setView('activity')} aria-pressed={view === 'activity'}
           className="px-4 py-2 text-[12px] font-extrabold" style={btnGhost}>Work activity</button>
       </div>
@@ -395,9 +418,11 @@ export function WorkFeedView(props) {
       {view === 'todo' && orders?.source === 'nextrade-staging' && <p role="status" className="mb-2 text-sm" style={{ color: '#fde68a' }}>Orders are from the Warehouse test copy.</p>}
       {errs.map(function (e, ix) { return <div key={ix} role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }}>{e + (subject ? ' Press Refresh to try again.' : ' Refresh to verify current work before it moves to Resolved.')}</div>; })}
       {showInbound && feed?.inbound?.notice && <p role="status" className="mb-2 text-sm" style={{ color: '#fde68a' }} data-testid="inbound-coverage-notice">{feed.inbound.notice}</p>}
-      {showInbound && feed?.inbound?.coverageLine && <p className="mb-3 text-xs" style={{ color: SUB }} data-testid="inbound-coverage-line">{'Trucking bills: ' + feed.inbound.coverageLine}</p>}
-      {!subject && acc.canInboundMapping && inboundTask && <InboundCostMappingsPanel userProfile={userProfile}
+      {showInbound && feed?.inbound?.coverageLine && <div className="mb-3">{fold('details:inbound-coverage', 'Details: which warehouse loads were checked',
+        <p className="text-xs" style={{ color: '#d4d4d4', margin: 0 }} data-testid="inbound-coverage-line">{'Trucking bills: ' + feed.inbound.coverageLine}</p>)}</div>}
+      {!subject && acc.canInboundMapping && inboundTask && <section className="mb-3" style={{ border: '2px solid ' + INK, background: BG }} data-testid="feed-panel-inbound" aria-label={inboundIntro(inboundTask).title}><InboundCostMappingsPanel userProfile={userProfile}
         from={(inboundTask.receipt?.date || '2026-06-01').slice(0, 4) + '-01-01'} to={new Date().toISOString().slice(0, 10)}
+        intro={inboundIntro(inboundTask)} backLabel={BACK_TO_FEED} ordersIntro={PALLET_LINKS_INTRO}
         focusTarget={inboundTask.target} active={!shut} onClose={() => setInboundTask(null)}
         onOpenBill={bill => props.onOpen?.({ kind: 'bill', id: bill.id, bill_number: bill.bill_number || '', section: 'bill_validate' },
           { title: inboundTask.title, todo: 'Review the source bill for this inbound cost mapping.' })}
@@ -411,7 +436,7 @@ export function WorkFeedView(props) {
             const retained = addResolved(resolvedMem.list, [], updated, ''); resolvedMem.list = retained; setResolved(retained);
           }
           notifyKtcExpensesChanged();
-        }} />}
+        }} /></section>}
       {/* v55.83-AAA rev4 (Codex HOLD) — the home screen's invoice list failed to load: say so; the last good invoice tasks stay, nothing resolves */}
       {acc.canInvoices && props.invoicesStatus && props.invoicesStatus.ok === false && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }} data-testid="feed-invoices-unavailable">{'⛔ Invoices: unavailable — the invoice list could not be loaded. The invoice tasks shown are from the last good load, and none of them is marked resolved until the list loads again. Reload the page to try again.'}</div>}
       {/* what happened to the item just opened */}
@@ -421,7 +446,7 @@ export function WorkFeedView(props) {
       </div>}
       {since && since.openedKey && !since.unverified && <div className="px-3 py-2 mb-3 flex items-center gap-2 flex-wrap" style={{ background: since.openedStillOpen ? '#1c1300' : '#052e16', border: '1px solid ' + (since.openedStillOpen ? AMBER : GREEN) }} data-testid={since.openedStillOpen ? 'feed-back-still-open' : 'feed-back-resolved'}>
         <span className="px-2 py-0.5 text-[11px] font-extrabold" style={{ background: since.openedStillOpen ? AMBER : GREEN, color: '#000000' }}>{since.openedStillOpen ? 'STILL OPEN' : '✓ RESOLVED'}</span>
-        <span className="text-[12px] font-bold" style={{ color: INK }}>{since.openedStillOpen ? since.openedTitle + ' still needs something — it is marked below. Read its How to resolve steps.' : since.openedTitle + ' is done and moved to Resolved.'}</span>
+        <span className="text-[12px] font-bold" style={{ color: INK }}>{since.openedStillOpen ? since.openedTitle + ' still needs something — its group is open below and the item is marked. Press ▸ How to fix for the steps.' : since.openedTitle + ' is done and moved to Resolved.'}</span>
       </div>}
 
       {(view === 'todo' || view === 'pay' || view === 'backfill') && <div>
@@ -434,56 +459,85 @@ export function WorkFeedView(props) {
         {feed && view === 'todo' && !total && !errs.length && !feed.inbound?.notice && !orders?.loading && !orders?.error && <div className="px-4 py-6 text-center" style={{ background: PANEL, border: '1px solid ' + LINE }}>
           <div style={{ fontSize: 15, fontWeight: 900, color: GREEN }}>{subject ? 'No open work in this view' : '✓ You are all caught up'}</div>
           <div className="text-[12px] mt-1" style={{ color: SUB }}>{subject ? 'No tasks are visible under your shared access.' : 'Nothing is waiting for you on the screens you can open.'}</div></div>}
-        {feed && sortMineFirst(feed.groups.filter(function (g) { return (g.lane || 'main') === lane; }), mine).map(function (g) {
+        {feed && sortFeedGroups(feed.groups.filter(function (g) { return (g.lane || 'main') === lane; }), mine).map(function (g) {
           var own = ownerLine(asg, g.key, me);
           const canExpand = (subject || g.key === SHIPPING_QUOTE_TASK || INBOUND_FEED_KEYS.includes(g.key) || orderFeedKey(g.key)) && g.items.length > 15;
           const allItems = canExpand && expandedGroups[g.key];
-          return <section key={g.key} className="mb-6" aria-labelledby={'work-feed-heading-' + g.key}>
-            <header className="mb-2 px-4 py-3 sm:px-5" style={{ background: '#151a23', border: '1px solid #475569', borderLeft: '4px solid #93c5fd' }}>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                {g.area && <span className="px-2 py-1 text-[11px] font-extrabold uppercase tracking-wider" style={{ background: '#26364d', color: '#dbeafe' }}>{g.area}</span>}
-                <h3 id={'work-feed-heading-' + g.key} className="min-w-0 break-words text-lg font-extrabold leading-tight sm:text-xl" style={{ color: INK }}>{g.title}</h3>
-                <span className="min-w-8 px-2 py-0.5 text-center text-sm font-extrabold tabular-nums" style={{ background: '#e2e8f0', color: '#0f172a' }}>{g.items.length}</span>
-                {mine[g.key] && <span className="px-2 py-1 text-[11px] font-extrabold tracking-wide" style={{ background: mine[g.key] === 'primary' ? '#dbeafe' : '#fde68a', color: '#111827' }} data-testid="feed-group-mine">{subject ? (mine[g.key] === 'primary' ? 'PRIMARY' : 'BACKUP') : mine[g.key] === 'primary' ? 'YOURS' : 'YOU ARE BACKUP'}</span>}
-                {g.stale && <span className="px-2 py-1 text-[11px] font-extrabold" style={{ background: AMBER, color: '#000000' }} data-testid="feed-group-stale">NOT REFRESHED — last good list</span>}
-              </div>
-              {own && <p className="mt-2 break-words text-[13px] font-semibold" style={{ color: '#e2e8f0' }} data-testid="feed-group-owner">{own}</p>}
-              {g.key === SHIPPING_QUOTE_TASK && <p className="mt-2 text-[12px]" style={{ color: SUB }}>Changes appear after the next Warehouse shipping sync.</p>}
-            </header>
-            {(allItems ? g.items : g.items.slice(0, 15)).map(function (x) {
-              var opened = since && since.openedKey === x.key && (since.openedStillOpen || since.unverified);
-              var edge = x.stuck ? RED : opened ? AMBER : '#525252';
-              return <div key={x.key} className="mb-2 flex flex-wrap" style={{ background: opened ? '#140e00' : PANEL, border: '1px solid ' + (opened ? AMBER : LINE), borderLeft: '4px solid ' + edge }} data-feed-item={x.key}>
-                <div className="px-3 py-2.5" style={{ flex: '1 1 340px', minWidth: 0 }}>
-                  <div className="flex items-center gap-2 flex-wrap mb-1">
-                    <span style={LABEL}>The issue</span>
+          // Every group starts as ONE closed heading (Max 5 Dec). The group holding the item just returned to (Still open / Needs review)
+          // opens by itself, so the mark the banner points at is on screen.
+          const returnedHere = !!(since && since.openedKey && (since.openedStillOpen || since.unverified) && g.items.some(function (x) { return x.key === since.openedKey; }));
+          const isOpen = !!openMem.groups[g.key] || returnedHere;
+          const tone = groupTone(g);
+          const toneColor = tone.tone === 'stuck' ? RED : tone.tone === 'waiting' ? AMBER : '#525252';
+          const help = groupSteps(g);
+          const owner = ownerWords(own);
+          return <section key={g.key} className="mb-2" aria-labelledby={'work-feed-heading-' + g.key} data-feed-group={g.key}>
+            <h3 id={'work-feed-heading-' + g.key} style={{ margin: 0 }}>
+              <button type="button" onClick={function () { toggleGroup(g.key); }} aria-expanded={isOpen} data-feed-group-toggle={g.key}
+                className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-left"
+                style={Object.assign({ background: isOpen ? '#111111' : PANEL, border: '1px solid ' + (isOpen ? '#525252' : LINE), borderLeft: '4px solid ' + toneColor, color: INK, cursor: 'pointer' }, sq)}>
+                <span aria-hidden="true" style={{ fontSize: 14, width: 14, display: 'inline-block' }}>{isOpen ? '▾' : '▸'}</span>
+                <span className="px-2 py-0.5 text-[11px] font-extrabold tracking-wide" style={tone.tone === 'stuck' ? { background: RED, color: '#ffffff' } : tone.tone === 'waiting' ? { background: AMBER, color: '#000000' } : { background: '#262626', color: INK }} data-testid="feed-group-status">{tone.label}</span>
+                <span className="min-w-0 break-words text-[15px] font-extrabold leading-tight">{g.title}</span>
+                <span className="min-w-8 px-2 py-0.5 text-center text-[13px] font-extrabold tabular-nums" style={{ background: INK, color: '#000000' }}>{g.items.length}</span>
+                {g.area && <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: SUB }}>{g.area}</span>}
+                <span className="flex-1" />
+                {mine[g.key] && <span className="px-2 py-0.5 text-[11px] font-extrabold tracking-wide" style={{ background: mine[g.key] === 'primary' ? '#dbeafe' : '#fde68a', color: '#111827' }} data-testid="feed-group-mine">{subject ? (mine[g.key] === 'primary' ? 'PRIMARY' : 'BACKUP') : mine[g.key] === 'primary' ? 'YOURS' : 'YOU ARE BACKUP'}</span>}
+                {g.stale && <span className="px-2 py-0.5 text-[11px] font-extrabold" style={{ background: AMBER, color: '#000000' }} data-testid="feed-group-stale">NOT REFRESHED — last good list</span>}
+                {owner && <span className="break-words text-[12px] font-semibold" style={{ color: '#d4d4d4' }} data-testid="feed-group-owner">{owner}</span>}
+              </button>
+            </h3>
+            <p className="px-3 pt-1 pb-1 text-[12px] leading-snug" style={{ color: '#d4d4d4', margin: 0 }} data-testid="feed-group-plain">{groupPlain(g.key)}</p>
+            {isOpen && <div className="pb-2 pl-3" data-testid="feed-group-body">
+              {g.key === SHIPPING_QUOTE_TASK && <p className="mb-1 text-[12px]" style={{ color: SUB }}>Changes appear after the next Warehouse shipping sync.</p>}
+              <div className="mb-2">{fold('group:' + g.key, 'How to fix (same for every item here)', <>
+                <div style={Object.assign({}, LABEL, { color: '#fcd34d', marginBottom: 2 })}>How to resolve</div>
+                {stepList(help.steps)}
+                {!help.shared && <p className="mt-1 text-[11px]" style={{ color: SUB, margin: 0 }}>Some items need slightly different steps: their own How to fix says so.</p>}
+              </>)}</div>
+              {(allItems ? g.items : g.items.slice(0, 15)).map(function (x) {
+                var opened = since && since.openedKey === x.key && (since.openedStillOpen || since.unverified);
+                var edge = x.stuck ? RED : opened ? AMBER : '#525252';
+                const fact = rowFact(x);
+                const own1 = itemHelp(x, help);
+                const intro = x.entry ? costEntryIntro(x) : null;
+                return <div key={x.key} className="mb-1" style={{ background: opened ? '#140e00' : PANEL, border: '1px solid ' + (opened ? AMBER : LINE), borderLeft: '4px solid ' + edge }} data-feed-item={x.key}>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2">
                     {x.stuck && <span className="px-1.5 py-0.5" style={{ fontSize: 10, fontWeight: 900, background: RED, color: '#ffffff' }}>STUCK</span>}
                     {opened && <span className="px-1.5 py-0.5" style={{ fontSize: 10, fontWeight: 900, background: AMBER, color: '#000000' }}>{since.unverified ? 'NEEDS REVIEW' : 'STILL OPEN'}</span>}
+                    <span style={{ flex: '1 1 280px', minWidth: 0, fontSize: 13, fontWeight: 700, color: INK, lineHeight: 1.35 }} data-feed-fact={x.key}>{fact.text}</span>
                     <span style={{ fontSize: 11, color: SUB }}>{x.chip ? x.chip : (x.age == null ? '' : x.age === 0 ? 'since today' : 'waiting ' + x.age + ' day' + (x.age === 1 ? '' : 's'))}</span>
+                    {x.amount && <span className="tabular-nums" style={{ fontSize: 14, fontWeight: 900, color: INK }}>{x.amount}</span>}
+                    {!subject && x.target?.kind === 'warehouse_quote' && <a href={x.target.href} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 text-[12px] font-extrabold" style={{ background: INK, color: BG }}>Open release ↗</a>}
+                    {!subject && x.target?.kind !== 'warehouse_quote' && <button onClick={function () { openIt(x); }} disabled={x.target?.kind === 'inbound_cost_mapping' && (!!inboundTask || x.stale || !acc.canInboundMapping)} title={x.entry ? 'Open entry form here' : 'Open the source records for this task'} className="px-3 py-1.5 text-[12px] font-extrabold" style={Object.assign({ background: INK, color: '#000000', border: '1px solid ' + INK, whiteSpace: 'nowrap' }, sq)}>{x.target?.kind === 'inbound_cost_mapping' ? 'Review cost mapping' : x.entry ? 'Enter ' + (x.entry.kind === 'unit' ? 'unit' : x.entry.kind === 'release_split' ? 'weights' : 'cost') : 'Go resolve →'}</button>}
                   </div>
-                  <div style={{ fontSize: 14, fontWeight: 800, color: INK, lineHeight: 1.35 }}>{x.issue}</div>
-                  {x.stale && <p role="status" className="text-xs mt-2" style={{ color: '#fde68a' }}>Coverage not reverified. This item has not been resolved.</p>}
-                  <div className="mt-2 px-3 py-2" style={{ background: '#000000', border: '1px solid ' + LINE }}>
-                    <div style={Object.assign({}, LABEL, { color: '#fcd34d', marginBottom: 2 })}>How to resolve</div>
-                    <ol style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: '#e5e5e5', lineHeight: 1.5, listStyle: 'decimal' }}>
-                      {(x.steps || []).map(function (st, k) { return <li key={k}>{st}</li>; })}
-                    </ol>
-                  </div>
-                </div>
-                {(!subject || x.amount) && <div className="px-3 py-2.5 flex flex-col items-end justify-center gap-2" style={{ flex: '0 0 auto', borderLeft: '1px solid ' + LINE, minWidth: 170 }}>
-                  {x.amount && <div className="tabular-nums" style={{ fontSize: 15, fontWeight: 900, color: INK }}>{x.amount}</div>}
-                  {!subject && x.target?.kind === 'warehouse_quote' && <a href={x.target.href} target="_blank" rel="noopener noreferrer" className="px-4 py-2.5 text-[13px] font-extrabold" style={{ background: INK, color: BG }}>Open release ↗</a>}
-                  {!subject && x.target?.kind !== 'warehouse_quote' && <button onClick={function () { openIt(x); }} disabled={x.target?.kind === 'inbound_cost_mapping' && (!!inboundTask || x.stale || !acc.canInboundMapping)} title={x.entry ? 'Open entry form here' : 'Open the source records for this task'} className="px-4 py-2.5 text-[13px] font-extrabold" style={Object.assign({ background: INK, color: '#000000', border: '1px solid ' + INK, whiteSpace: 'nowrap' }, sq)}>{x.target?.kind === 'inbound_cost_mapping' ? 'Review cost mapping' : x.entry ? 'Enter ' + (x.entry.kind === 'unit' ? 'unit' : x.entry.kind === 'release_split' ? 'weights' : 'cost') : 'Go resolve →'}</button>}
-                </div>}
-                {acc.canCosts && x.entry && costTask === x.key && <CostEntryForm key={x.key} task={x} userId={me} onCancel={() => setCostTask(null)} onSaved={() => { setCostTask(null); load(feed); }} />}
-              </div>;
-            })}
-            {canExpand && <button type="button" aria-expanded={!!allItems}
-              className="px-3 py-2 text-[12px] font-bold" style={btnGhost}
-              onClick={() => setExpandedGroups(groups => ({ ...groups, [g.key]: !allItems }))}>
-              {allItems ? 'Show first 15' : 'Show all ' + g.items.length + ' items'}
-            </button>}
-            {!subject && !canExpand && g.key !== SHIPPING_QUOTE_TASK && g.items.length > 15 && <div className="px-3 py-2 text-[12px] font-bold" style={{ color: SUB }}>{'+ ' + (g.items.length - 15) + ' more of these — resolve the ones above and the next ones move up.'}</div>}
+                  {x.stale && <p role="status" className="px-3 pb-1 text-xs" style={{ color: '#fde68a', margin: 0 }}>Coverage not reverified. This item has not been resolved.</p>}
+                  {own1 && <div className="px-3 pb-2">{fold('item:' + x.key, 'How to fix', <>
+                    {own1.explanation && <p className="text-[12px]" style={{ color: INK, lineHeight: 1.45, margin: 0 }}>{own1.explanation}</p>}
+                    {own1.steps.length > 0 && <div className={own1.explanation ? 'mt-2' : ''}>
+                      <div style={Object.assign({}, LABEL, { color: '#fcd34d', marginBottom: 2 })}>How to resolve</div>
+                      {stepList(own1.steps)}
+                    </div>}
+                  </>)}</div>}
+                  {acc.canCosts && x.entry && costTask === x.key && <section className="mx-3 mb-3" style={{ border: '2px solid ' + INK, background: BG }} data-testid="feed-panel-cost-entry" aria-label={intro.title}>
+                    <div className="flex flex-wrap items-start gap-3 px-3 py-2" style={{ borderBottom: '1px solid ' + LINE }}>
+                      <button type="button" onClick={() => setCostTask(null)} data-testid="feed-panel-back" className="px-3 py-1.5 text-[12px] font-extrabold" style={Object.assign({ background: INK, color: '#000000', border: '1px solid ' + INK, whiteSpace: 'nowrap' }, sq)}>{'← ' + BACK_TO_FEED}</button>
+                      <div style={{ flex: '1 1 280px', minWidth: 0 }}>
+                        <div style={{ fontSize: 15, fontWeight: 900, color: INK }}>{intro.title}</div>
+                        <p className="mt-0.5 text-[12px]" style={{ color: '#d4d4d4', margin: 0 }}>{intro.text}</p>
+                      </div>
+                    </div>
+                    <div className="p-3"><CostEntryForm key={x.key} task={x} userId={me} onCancel={() => setCostTask(null)} onSaved={() => { setCostTask(null); load(feed); }} /></div>
+                  </section>}
+                </div>;
+              })}
+              {canExpand && <button type="button" aria-expanded={!!allItems}
+                className="px-3 py-2 text-[12px] font-bold" style={btnGhost}
+                onClick={() => setExpandedGroups(groups => ({ ...groups, [g.key]: !allItems }))}>
+                {allItems ? 'Show first 15' : 'Show all ' + g.items.length + ' items'}
+              </button>}
+              {!subject && !canExpand && g.key !== SHIPPING_QUOTE_TASK && g.items.length > 15 && <div className="px-3 py-2 text-[12px] font-bold" style={{ color: SUB }}>{'+ ' + (g.items.length - 15) + ' more of these — resolve the ones above and the next ones move up.'}</div>}
+            </div>}
           </section>;
         })}
       </div>}
@@ -544,6 +598,13 @@ export function ownerLine(asg, key, me) {
 export function sortMineFirst(groups, mine) {
   function rank(g) { return g.priority === 'high' ? -1 : mine[g.key] === 'primary' ? 0 : mine[g.key] === 'backup' ? 1 : 2; }
   return (groups || []).map(function (g, i) { return { g: g, i: i }; }).sort(function (a, b) { return rank(a.g) - rank(b.g) || a.i - b.i; }).map(function (x) { return x.g; });
+}
+// Work feed tidy-up (Max 5 Dec): the order of the closed headings = sortMineFirst (high-priority and the person's own groups first),
+// then the groups with anything stuck, then the rest, each block in its usual order.
+export function sortFeedGroups(groups, mine) {
+  var m = mine || {};
+  function tier(g) { return g.priority === 'high' || m[g.key] ? 0 : (g.items || []).some(function (x) { return x && x.stuck; }) ? 1 : 2; }
+  return sortMineFirst(groups, m).map(function (g, i) { return { g: g, i: i }; }).sort(function (a, b) { return tier(a.g) - tier(b.g) || a.i - b.i; }).map(function (x) { return x.g; });
 }
 // v55.83-AAG (Codex AAA-03) — the invoice tasks after a failed reload: the page's retained list when it has tasks, else the last good copy
 // (on screen, or taken when the person left the feed). Marked stale: shown, never compared, never resolved.
