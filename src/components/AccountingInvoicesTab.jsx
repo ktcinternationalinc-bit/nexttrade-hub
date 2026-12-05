@@ -309,7 +309,9 @@ export default function AccountingInvoicesTab(props) {
   var custTagByIdOS = {};
   customers.forEach(function (c) { if (c && c.business_tag) { custTagByIdOS[c.id] = c.business_tag; } });
   var displayRows = rows
-    .filter(function (r) { if (!isInvoice()) { return true; } if (bizFilter === 'ALL') { return true; } return businessOfInvoice(r, custTagByIdOS) === bizFilter; }) // OS: US book by default
+    // Invoices merge (Max 5 Dec 2026: "SPLIT") — on the try-out screen proformas are split US / Egypt by the SAME rule as invoices
+    // (businessOfInvoice: Wave business, then currency, then the customer's mark). The old Proformas screen still lists them all.
+    .filter(function (r) { if (M && !isInvoice()) { return businessOfInvoice(r, custTagByIdOS) === bizFilter; } if (!isInvoice()) { return true; } if (bizFilter === 'ALL') { return true; } return businessOfInvoice(r, custTagByIdOS) === bizFilter; }) // OS: US book by default
     .filter(function (r) { if (showArchived) return true; var st = r.record_status; return st !== 'archived' && st !== 'void' && st !== 'cancelled'; })
     .filter(function (r) {
       if (!search.trim()) return true;
@@ -349,7 +351,7 @@ export default function AccountingInvoicesTab(props) {
     });
     var blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-    a.download = (isInvoice() ? 'invoices-' + (bizFilter === 'EG' ? 'egypt' : 'us') + '-' + (M && M.payFilter ? M.payFilter : 'all') : 'proformas') + '.csv'; a.click();
+    a.download = (isInvoice() ? 'invoices-' + (bizFilter === 'EG' ? 'egypt' : 'us') + '-' + (M && M.payFilter ? M.payFilter : 'all') : 'proformas-' + (bizFilter === 'EG' ? 'egypt' : 'us')) + '.csv'; a.click();
   }
   var mergedCountsKey = mergedCounts ? [mergedCounts.all, mergedCounts.open, mergedCounts.paid, mergedCounts.draft].join('|') : '';
   useEffect(function () { if (M && typeof M.onCounts === 'function') { M.onCounts(mergedCounts); } }, [mergedCountsKey]); // eslint-disable-line
@@ -930,7 +932,7 @@ export default function AccountingInvoicesTab(props) {
   return (
     <div className="p-4 text-slate-100">
       <div className="flex items-center justify-between mb-2">
-        {M && <div className="text-xs font-bold text-slate-300">{isInvoice() ? (bizFilter === 'EG' ? '🇪🇬 Egypt invoices' : '🇺🇸 US invoices') : 'Proformas'}</div>}
+        {M && <div className="text-xs font-bold text-slate-300">{(bizFilter === 'EG' ? '🇪🇬 Egypt ' : '🇺🇸 US ') + (isInvoice() ? 'invoices' : 'proformas')}</div>}
         {!M && <div className="flex gap-1">
           <button onClick={function () { setMode('invoices'); setEditing(null); }} className={'px-3 py-1.5 text-xs rounded font-bold ' + (isInvoice() ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300')}>Invoices</button>
           <button onClick={function () { setMode('proformas'); setEditing(null); }} className={'px-3 py-1.5 text-xs rounded font-bold ' + (!isInvoice() ? 'bg-indigo-600 text-white' : 'bg-slate-800 text-slate-300')}>Proformas</button>

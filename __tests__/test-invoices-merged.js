@@ -14,7 +14,7 @@ function loadEsm(src) {
   var names = [];
   var cjs = src.replace(/^import[^\n]*\n/gm, '')
     .replace(/export function ([a-zA-Z0-9_]+)/g, function (m, n) { names.push(n); return 'function ' + n; })
-    .replace(/export var ([a-zA-Z0-9_]+)/g, function (m, n) { names.push(n); return 'var ' + n; });
+    .replace(/export (?:var|const|let) ([a-zA-Z0-9_]+)/g, function (m, n) { names.push(n); return 'var ' + n; });
   cjs += '\n;module.exports = {' + names.map(function (n) { return n + ': ' + n; }).join(',') + '};';
   var mod = { exports: {} }; new Function('module', 'exports', cjs)(mod, mod.exports); return mod.exports; // eslint-disable-line no-new-func
 }
@@ -123,6 +123,18 @@ ok(ai.indexOf(".then(function () { toast.success('Converted to invoice'); setMod
 ok(mt.indexOf("payFilter: 'all', onModeChange: function (m) { if (m === 'invoices') { setView('all'); } } }} />}") >= 0, 'the try-out moves to All invoices after a convert, so the new invoice is in view');
 ok(mt.indexOf('setCounts(null)') < 0, 'switching business never blanks the counts');
 ok(ai.indexOf("'balance', 'currency', 'list_status'") >= 0 && ai.indexOf("'total', 'currency', 'status']") >= 0 && ai.split("String(r.currency || 'USD').toUpperCase()").length === 3, 'the CSV carries the currency for invoices and proformas');
+
+// ── 6. proformas split US / Egypt (Max 5 Dec: "SPLIT"), by the invoice rule, try-out screen only ──
+ok(ai.indexOf(".filter(function (r) { if (M && !isInvoice()) { return businessOfInvoice(r, custTagByIdOS) === bizFilter; } if (!isInvoice()) { return true; } if (bizFilter === 'ALL') { return true; } return businessOfInvoice(r, custTagByIdOS) === bizFilter; })") >= 0, 'proformas: split by the invoice rule only on the try-out; the old Proformas screen still lists them all');
+ok(mt.indexOf('they carry no US / Egypt mark') < 0 && mt.indexOf('Proformas split by the same rule as invoices') >= 0, 'the try-out explains how proformas are split');
+(function () {
+  var B = loadEsm(R('src/lib/business-of.js')); var US = B.US_WAVE_BUSINESS_ID; var tags = { ce: 'egypt', cu: 'us' };
+  ok(B.businessOfInvoice({ wave_business_id: US, currency: 'USD', accounting_customer_id: 'ce' }, tags) === 'US', 'a USD proforma in the US Wave business is US, even for an Egypt-marked customer (Max 19 Nov: by currency)');
+  ok(B.businessOfInvoice({ wave_business_id: US, currency: 'EUR', source: 'wave_import' }, tags) === 'US', 'a EUR proforma in the US Wave business is US');
+  ok(B.businessOfInvoice({ wave_business_id: null, currency: 'USD', accounting_customer_id: 'ce' }, tags) === 'EG', 'a proforma with no Wave business for an Egypt-marked customer is Egypt');
+  ok(B.businessOfInvoice({ wave_business_id: null, currency: 'USD', accounting_customer_id: 'cu', source: 'hub' }, tags) === 'US', 'a proforma with no Wave business for a US-marked customer is US');
+  ok(B.businessOfInvoice({ wave_business_id: null, currency: 'USD', accounting_customer_id: 'cx', source: 'hub' }, tags) === 'EG', 'no Wave business and no customer mark = Egypt, exactly as for an invoice');
+})();
 
 console.log('invoices-merged: ' + pass + ' passed, ' + fail + ' failed');
 if (fail) { process.exit(1); }

@@ -79,7 +79,7 @@ export default function InvoicesMergedTab(props) {
         {(listView || view === 'proformas') && <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, marginLeft: 6, cursor: 'pointer' }}>
           <input type="checkbox" checked={showArchived} onChange={function (e) { setShowArchived(e.target.checked); }} /> Show archived / voided
         </label>}
-        {view === 'proformas' && <span style={{ fontSize: 11, color: '#ffb020', fontWeight: 700 }}>Proformas are listed as today: they carry no US / Egypt mark.</span>}
+        {view === 'proformas' && <span style={{ fontSize: 11, color: '#b0b8c4' }}>Proformas split by the same rule as invoices: Wave business, then currency, then the customer's US / Egypt mark.</span>}
       </div>
 
       {listView && <AccountingInvoicesTab key="im-invoices" {...props} onGo={onGoInside} defaultMode="invoices"
