@@ -189,7 +189,7 @@ export default function PnLTab(props) {
             <div className="text-[12px] font-extrabold text-slate-800 mb-1">🧵 P&amp;L by product</div>
             <div className="overflow-auto rounded border border-slate-200" style={{ maxHeight: 380 }}>
               <table className="w-full text-[11px]">
-                <thead><tr>{['Product', 'Qty', 'Lbs', 'Revenue', 'Avg price', 'Avg price / lb', 'Avg cost', 'Avg cost / lb', 'COGS', 'Profit', 'Margin'].map(function (h) { return <th key={h} className="px-2 py-1 text-left font-bold sticky top-0" style={th}>{h}</th>; })}</tr></thead>
+                <thead><tr>{['Product', 'Qty', 'Lbs', 'Revenue', 'Avg price', 'Avg price / lb', 'Avg cost', 'Avg cost / lb', 'COGS', 'Profit', 'Margin'].map(function (h) { return <th key={h} className="px-2 py-1 text-left font-bold sticky top-0" style={th} title={/^Avg/.test(h) ? 'Without the CNF shipping inside the price (Max 5 Dec): price after that shipping, cost before it. Revenue and COGS still include it; profit is the same.' : undefined}>{h}{/^Avg/.test(h) ? ' *' : ''}</th>; })}</tr></thead>
                 <tbody>{(v.products || []).map(function (p, i) {
                   var nm = p.label || p.product;
                   return (
@@ -211,6 +211,7 @@ export default function PnLTab(props) {
               </table>
             </div>
           </div>
+          <div className="text-[10px] text-slate-600 -mt-2 mb-3" data-cnf-avg-note>* Averages leave out the CNF shipping inside the price (price after shipping, cost before shipping). Revenue and COGS still include it, so profit and margin are unchanged.</div>
           <div>
             <div className="text-[12px] font-extrabold text-slate-800 mb-1">🧾 P&amp;L by invoice</div>
             <div className="overflow-auto rounded border border-slate-200" style={{ maxHeight: 420 }}>

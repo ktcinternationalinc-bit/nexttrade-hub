@@ -67,18 +67,26 @@ export function classifyCell(c, meta, typed) {
   if (source === 'bills' && nz(c.bonded) > 0 && /standard/i.test(String(c.bonded_from || ''))) { allowances.push('standard $200 bonded'); }
   var confirmed = c.complete === true && source === 'bills' && reasons.length === 0;
   if (!confirmed && !reasons.length) { add('not complete in the Profitability report'); }
-  return { qty: qty, pounds: c.pounds, revenue: revenue, cost: cost === null ? null : r2(cost), cost_source: source,
+  // Max 5 Dec 2026: "the average price should not include the shipping included when we're talking about P&L" — the CNF shipping
+  // inside the price is carried separately so the AVERAGES (price and cost) leave it out. Revenue, COGS, profit and margin unchanged.
+  var cnfShip = c.cnf_shipping_included && c.cnf_shipping_cost !== null && c.cnf_shipping_cost !== undefined ? Number(c.cnf_shipping_cost) || 0 : 0;
+  var cnfUnknown = !!(c.cnf_shipping_included && (c.cnf_shipping_cost === null || c.cnf_shipping_cost === undefined));
+  return { qty: qty, pounds: c.pounds, revenue: revenue, cost: cost === null ? null : r2(cost), cost_source: source, cnf_ship: cnfShip, cnf_unknown: cnfUnknown,
     shipping_charged: c.transport_revenue, shipping_cost: c.cnf_shipping_included ? 0 : c.outbound_cost, confirmed: confirmed, reasons: reasons, allowances: allowances };
 }
 
 function newRow(key, label, extra) {
   return Object.assign({ key: key, label: label, qty: 0, pounds: 0, pounds_missing: false, revenue: 0, costed_revenue: 0, cogs: 0, costed_qty: 0, costed_pounds: 0,
-    uncosted_revenue: 0, shipping_charged: 0, shipping_cost: 0, cells: 0, confirmed_cells: 0, reasons: {}, allowances: {} }, extra || {});
+    uncosted_revenue: 0, shipping_charged: 0, shipping_cost: 0, cells: 0, confirmed_cells: 0, reasons: {}, allowances: {},
+    cnf_ship: 0, cnf_ship_lb: 0, cnf_ship_costed: 0, cnf_ship_costed_lb: 0, cnf_unknown: 0 }, extra || {});
 }
 function addTo(row, k) {
   row.cells++; if (k.confirmed) { row.confirmed_cells++; }
   row.qty += k.qty; if (k.pounds !== null && k.pounds > 0) { row.pounds += k.pounds; } else { row.pounds_missing = true; }
   row.revenue += k.revenue; row.shipping_charged += nz(k.shipping_charged); row.shipping_cost += nz(k.shipping_cost);
+  var kShip = nz(k.cnf_ship); var kLb = k.pounds !== null && k.pounds > 0;
+  row.cnf_ship += kShip; if (kLb) { row.cnf_ship_lb += kShip; } if (k.cnf_unknown) { row.cnf_unknown++; }
+  if (k.cost !== null) { row.cnf_ship_costed += kShip; if (kLb) { row.cnf_ship_costed_lb += kShip; } }
   if (k.cost === null) { row.uncosted_revenue += k.revenue; }
   else { row.costed_revenue += k.revenue; row.cogs += k.cost; row.costed_qty += k.qty; if (k.pounds !== null && k.pounds > 0) { row.costed_pounds += k.pounds; } }
   k.reasons.forEach(function (r) { row.reasons[r] = (row.reasons[r] || 0) + 1; });
@@ -88,10 +96,12 @@ function finish(row) {
   var o = { key: row.key, label: row.label, invoice_date: row.invoice_date, customer: row.customer,
     qty: r2(row.qty), pounds: Math.round(row.pounds * 1000) / 1000, revenue: r2(row.revenue), costed_revenue: r2(row.costed_revenue), cogs: r2(row.cogs),
     uncosted_revenue: r2(row.uncosted_revenue), shipping_charged: r2(row.shipping_charged), shipping_cost: r2(row.shipping_cost), cells: row.cells, confirmed_cells: row.confirmed_cells };
-  o.avg_price = row.qty > 0 ? r4(row.revenue / row.qty) : null;
-  o.avg_price_per_lb = row.pounds > 0 && !row.pounds_missing ? r4(row.revenue / row.pounds) : null;
-  o.avg_cost = row.costed_qty > 0 ? r4(row.cogs / row.costed_qty) : null;
-  o.avg_cost_per_lb = row.costed_pounds > 0 ? r4(row.cogs / row.costed_pounds) : null;
+  // averages WITHOUT the CNF shipping inside the price (Max 5 Dec): price after shipping, cost before shipping
+  o.cnf_shipping = r2(row.cnf_ship); o.cnf_shipping_unknown_lines = row.cnf_unknown;
+  o.avg_price = row.qty > 0 ? r4((row.revenue - row.cnf_ship) / row.qty) : null;
+  o.avg_price_per_lb = row.pounds > 0 && !row.pounds_missing ? r4((row.revenue - row.cnf_ship_lb) / row.pounds) : null;
+  o.avg_cost = row.costed_qty > 0 ? r4((row.cogs - row.cnf_ship_costed) / row.costed_qty) : null;
+  o.avg_cost_per_lb = row.costed_pounds > 0 ? r4((row.cogs - row.cnf_ship_costed_lb) / row.costed_pounds) : null;
   o.profit = r2(row.costed_revenue - row.cogs);
   o.margin_pct = row.costed_revenue > 0 ? r2((row.costed_revenue - row.cogs) / row.costed_revenue * 100) : null;
   o.status = row.cells > 0 && row.confirmed_cells === row.cells ? 'confirmed' : (row.confirmed_cells > 0 ? 'partly' : 'tentative');

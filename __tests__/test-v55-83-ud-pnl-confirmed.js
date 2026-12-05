@@ -40,7 +40,9 @@ function inv(view, no) { return view.invoices.filter(function (r) { return r.lab
 var i1 = inv(v.all, 'INV-1'), i2 = inv(v.all, 'INV-2'), i3 = inv(v.all, 'INV-3');
 check('costs come from the purchase bill (not typed): INV-1 has COGS and an average cost', i1 && i1.cogs > 0 && i1.avg_cost_per_lb > 0, i1);
 check('CNF: keep 6,000 invoiced sales; included shipping is in COGS, not customer shipping revenue', i2 && i2.revenue === 6000 && i2.shipping_charged === 0 && i2.cogs === 4112.5 && i2.profit === 1887.5, i2);
-check('Average selling price remains the invoice price (0.60 / lb); included shipping reduces profit', i2 && i2.avg_price_per_lb === 0.6, i2 && i2.avg_price_per_lb);
+// CHANGED ON PURPOSE (Max 5 Dec 2026: "the average price should not include the shipping included when we're talking about P&L"):
+// was 'Average selling price remains the invoice price (0.60 / lb)'. Now the averages leave out the CNF shipping inside the price.
+check('CNF average price leaves out the included shipping: (6,000 - shipping) / 10,000 lb', i2 && i2.cnf_shipping > 0 && i2.avg_price_per_lb === Math.round((6000 - i2.cnf_shipping) / 10000 * 10000) / 10000 && i2.avg_price_per_lb < 0.6, i2 && [i2.avg_price_per_lb, i2.cnf_shipping]);
 check('EXW with bill cost, actual shipping bill, weights, basis → CONFIRMED', i1.status === 'confirmed' && i1.reasons.length === 0, i1.reasons);
 check('a sale with no cost source → TENTATIVE, out of the margin, reason "no cost: …"', i3.status === 'tentative' && i3.uncosted_revenue === 2000 && i3.reasons.some(function (r) { return /^no cost/.test(r.why); }), i3.reasons);
 check('a typed CNF shipping amount is a real figure; INV-2 is confirmed when nothing else is missing', i2.status === 'confirmed', i2.reasons);
