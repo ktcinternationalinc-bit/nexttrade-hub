@@ -108,6 +108,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     includeKtc: options.includeKtc !== false,
     includeNexttrade: options.includeNexttrade === true,
     includeNexttradeSales: options.includeNexttradeSales === true,
+    exclude1003: options.exclude1003 === true,
     from: day(options.from || profitability.period?.from || periods[0]?.from),
     to: day(options.to || profitability.period?.to || periods[periods.length - 1]?.to),
     currency: String(options.currency || 'USD').toUpperCase(),
@@ -291,7 +292,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     const base = { sourceId: cell.invoice_id || identity, sourceType: 'invoice_line', date, currency, included, reason };
     const detail = { ...saleChoice, source_included: !sourceReason, source_reason: sourceReason,
       invoice_id: cell.invoice_id || null, ref: cell.invoice || null, who: cell.customer || null,
-      release: cell.release_raw || cell.release || null, line_id: cell.line_id || null,
+      release: cell.release_raw || cell.release || null, release_scope_key: cell.release || cell.release_raw || null, line_id: cell.line_id || null,
       description: cell.cost_correction?.description || cell.description || null, product: cell.product || null,
       cnf_shipping_included: cell.cnf_shipping_included === true, shipping_weight_lb: cell.pounds ?? null };
     const sale = salesCells ? salesCells.get(cellKey(cell)) : cell;
@@ -375,7 +376,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       const goodsKnown = !marginHidden && minor(cell.goods_profit) !== null && revenue[0] !== null && goodsCosts !== null;
       const transportKnown = !marginHidden && minor(cell.transport_profit) !== null && revenue[1] !== null && transportCosts !== null;
       pRows.slice(firstRow).forEach(record => { record.profit_component_known = record.profit_component === 'goods' ? goodsKnown : transportKnown; });
-      sales.push({ month: date.slice(0, 7), goodsRevenue: revenue[0], transportRevenue: revenue[1],
+      sales.push({ month: date.slice(0, 7), release: cell.release || cell.release_raw || null, goodsRevenue: revenue[0], transportRevenue: revenue[1],
         cnfCost: marginHidden ? null : cnfCost,
         productNet: marginHidden || revenue[0] === null || cnfCost === null ? null : revenue[0] - cnfCost,
         goodsProfit: marginHidden || minor(cell.goods_profit) === null || revenue[0] === null || goodsCosts === null ? null : revenue[0] - goodsCosts,
@@ -546,12 +547,17 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
     if (!reason && draft) warn('nexttrade_draft_selected', 'Explicitly selected draft invoice is provisional sales, not confirmed earned revenue.', invoice.id, date);
     (lines.length ? lines : [null]).forEach((line, index) => {
       const amount = amounts[index] ?? null;
+      const releaseCost = ntCosts.get(JSON.stringify([invoice.id, index]));
+      const currentReleaseCost = releaseCost && releaseCost.revision === (invoice.revision ?? null)
+        && releaseCost.source_key === invoice.source_key && releaseCost.currency === currency
+        && releaseCost.source_line_amount_cents === amount && releaseCost.description === String(line?.description || '').trim();
+      const release = line?.release_number || invoice.release_number || (currentReleaseCost ? releaseCost.release_number : null) || null;
       const saleRow = row({ id: 'nexttrade-invoice:' + key + ':' + index, sourceId: invoice.id || key,
         sourceType: 'nexttrade_invoice_line', company: 'NextTrade', date, currency, category: 'nexttrade_sales',
         cents: invalid ? null : amount, signed_cents: invalid ? null : amount, included: !reason,
         reason: reason || (invalid ? problem : null), status: reason ? 'excluded' : invalid ? 'unresolved' : draft ? 'draft_provisional' : 'imported_invoice' },
       { nextrade_invoice_id: invoice.id || null, source_key: invoice.source_key || null, ref: invoice.invoice_number || null,
-        who: invoice.customer || null, description: line?.description || null, line_id: line?.id || null,
+        who: invoice.customer || null, release, description: line?.description || null, line_id: line?.id || null,
         quantity: number(line?.quantity), unit_price: number(line?.unit_price), source_line_amount_cents: amount,
         invoice_subtotal_cents: subtotal, invoice_tax_cents: tax, invoice_total_cents: total,
         invoice_status: status, invoice_selected: invoice.included === true, revision: invoice.revision ?? null,
@@ -578,7 +584,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
           cents: costAmount, signed_cents: costAmount === null ? null : -costAmount, included: !reason,
           reason: costReason, status: reason ? 'excluded' : costAmount === null ? 'cost_needs_linking' : 'provisional_product_cost' },
         { nextrade_invoice_id: invoice.id || null, source_key: invoice.source_key || null, line_index: index, line_id: line?.id || null,
-          ref: invoice.invoice_number || null, who: invoice.customer || null, description: line?.description || null,
+          ref: invoice.invoice_number || null, who: invoice.customer || null, release, description: line?.description || null,
           quantity: number(line?.quantity), unit: line?.unit || null, product_code: line?.product_code || null,
           original_invoice_evidence: invoice.original_invoice_evidence ? clone(invoice.original_invoice_evidence) : null,
           cost_evidence: evidence, financial_unknown: !reason && costAmount === null,
@@ -1548,7 +1554,7 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
   });
 
   function financialTotals(month = null) {
-    const subset = sales.filter(r => !month || r.month === month);
+    const subset = sales.filter(r => (!month || r.month === month) && (!settings.exclude1003 || !is1003Release(r.release)));
     const relevant = pRows.filter(r => r.included && (!month || r.month === month));
     const overhead = relevant.filter(r => ['vendor_bill', 'bank_expense', 'rtm_fee_expense'].includes(r.sourceType));
     const nt = relevant.filter(r => r.sourceType === 'nexttrade_expense');
@@ -1565,12 +1571,12 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       && r.currency === settings.currency && r.reason && /requires review|pending|missing|Disputed/.test(r.reason));
     const overheadTotal = !settings.includeKtc ? 0 : periodsHere.length && periodsHere.every(p => p.billsAvailable)
       && !unresolved.some(r => ['vendor_bill', 'bank_expense', 'rtm_fee_expense'].includes(r.sourceType))
-      && !pRows.some(r => r.sourceType === 'rtm_fee_expense' && r.currency === settings.currency && r.status === 'allocation_review' && (!month || r.month === month)) ? knownOverhead : null;
+      && !pRows.some(r => !r.release_scope_excluded && r.sourceType === 'rtm_fee_expense' && r.currency === settings.currency && r.status === 'allocation_review' && (!month || r.month === month)) ? knownOverhead : null;
     const ntTotal = !settings.includeNexttrade ? 0 : periodsHere.length && periodsHere.every(p => p.nexttradeAvailable) && !unresolved.some(r => r.sourceType === 'nexttrade_expense') ? knownNt : null;
     const invoiceRows = relevant.filter(r => r.sourceType === 'nexttrade_invoice_line');
     const knownNtSales = sum(invoiceRows, 'cents');
     const invoiceSourcesAvailable = periodsHere.length > 0 && periodsHere.every(p => p.nexttradeInvoicesAvailable);
-    const unknownInvoice = pRows.some(r => r.sourceType === 'nexttrade_invoice_line' && r.financial_unknown && (!month || !r.month || r.month === month));
+    const unknownInvoice = pRows.some(r => !r.release_scope_excluded && r.sourceType === 'nexttrade_invoice_line' && r.financial_unknown && (!month || !r.month || r.month === month));
     const ntSales = !settings.includeNexttradeSales ? 0 : invoiceSourcesAvailable && !unknownInvoice ? knownNtSales : null;
     const ntCostRows = relevant.filter(r => r.sourceType === 'nexttrade_product_cost');
     const knownNtCost = !settings.includeNexttradeSales ? 0 : marginHidden || !invoiceSourcesAvailable ? null : sum(ntCostRows, 'cents');
@@ -1783,7 +1789,86 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       cashIncomeRows.push(r);
     });
   });
-    const monthly = [];
+  // Apply display scope only after all source-cost and funding reservations. A
+  // hidden order must not free its supplier costs to become another expense.
+  function is1003Release(value) {
+    const key = String(value || '').trim();
+    return /^[a-z0-9_-]+$/i.test(key) && key.startsWith('1003');
+  }
+  if (settings.exclude1003) {
+    const scopeReason = 'Excluded from profitability: release begins 1003';
+    const scopedBill = id => {
+      const bill = rawBillById.get(id);
+      if (!bill || !is1003Release(bill.release_number)) return false;
+      // A single header cannot override evidence that a bill serves other orders.
+      return !(orderCostBills.get(id) || []).some(ref => !is1003Release(ref.release));
+    };
+    const exclude = r => {
+      r.release_scope_excluded = true;
+      r.release_scope_original_cents = r.cents;
+      r.included = false;
+      r.report_excluded = true;
+      r.selection_eligible = false;
+      r.report_contribution_cents = 0;
+      r.reason = [scopeReason, r.reason].filter(Boolean).join('; ');
+      r.selection_reason = scopeReason;
+    };
+    pRows.forEach(r => {
+      const orderRow = ['invoice_line', 'nexttrade_invoice_line', 'nexttrade_product_cost'].includes(r.sourceType);
+      const explicit = is1003Release(r.release_scope_key || r.release);
+      const shared = [...list(r.order_cost_references), ...(orderCostBills.get(r.bill_id) || [])]
+        .some(ref => ref.release && !is1003Release(ref.release));
+      if (orderRow ? explicit : !shared && (explicit || scopedBill(r.bill_id))) exclude(r);
+      else if (r.included && /1003/.test(String(r.release || rawBillById.get(r.bill_id)?.release_number || ''))) {
+        r.release_scope_note = 'Shared or unresolved release attribution; amount retained, no 1003 share inferred';
+      }
+    });
+    // The provisional RTM fee can contain several linked bills AND unlinked
+    // funding. Remove only the explicitly attributed, still-unexplained portion.
+    wireGroups.filter(wire => wire.valid).forEach(wire => {
+      const fee = pRows.find(r => r.id === 'rtm-explanation:' + wire.id + ':unresolved');
+      if (!fee?.included || !Number.isSafeInteger(fee.cents)) return;
+      const parts = wire.rows.filter(part => scopedBill(part.bill_id)
+        && Number.isSafeInteger(part.funding_unexplained_cents) && part.funding_unexplained_cents > 0);
+      const removed = sum(parts, 'funding_unexplained_cents');
+      if (!removed || removed > fee.cents) return;
+      const excluded = { ...fee, id: fee.id + ':1003', cents: removed, signed_cents: -removed,
+        order_cost_references: parts.map(part => ({ bill_id: part.bill_id,
+          release: rawBillById.get(part.bill_id)?.release_number, allocated_cents: part.funding_unexplained_cents })) };
+      exclude(excluded);
+      fee.release_scope_original_cents = fee.cents;
+      fee.release_scope_excluded_cents = removed;
+      fee.cents -= removed;
+      fee.signed_cents = -fee.cents;
+      fee.report_contribution_cents = fee.cents;
+      fee.release_scope_note = 'Only linked 1003 funding removed; other linked and unlinked funding retained';
+      pRows.push(excluded);
+      profitabilityExpenseRows.push(excluded);
+    });
+    // Invoice selection is invoice-wide, but one invoice may contain several
+    // releases. Keep its remaining eligible lines instead of hiding the invoice.
+    const scopedSales = new Map();
+    pRows.filter(r => r.sourceType === 'invoice_line' && ['goods_revenue', 'transport_revenue'].includes(r.category)).forEach(r => {
+      const key = JSON.stringify([r.invoice_id, r.month, r.currency]);
+      if (!scopedSales.has(key)) scopedSales.set(key, []);
+      scopedSales.get(key).push(r);
+    });
+    for (const [key, selection] of salesSelectionRows) {
+      const rows = scopedSales.get(key) || [];
+      const excluded = rows.filter(r => r.release_scope_excluded);
+      if (!excluded.length) continue;
+      if (excluded.length === rows.length) exclude(selection);
+      else {
+        selection.release_scope_original_cents = selection.cents;
+        selection.release_scope_excluded_cents = addKnown(excluded.map(r => r.cents));
+        selection.cents = addKnown(rows.filter(r => !r.release_scope_excluded).map(r => r.cents));
+        selection.signed_cents = selection.cents;
+        selection.release_scope_note = 'Mixed-release invoice: only the non-1003 lines remain in profitability';
+      }
+    }
+    warn('release_1003_scope', 'Profitability excludes 1003 release sales, costs and explicitly attributed expenses. Shared or unlinked portions remain. Cash movement and source books are unchanged.');
+  }
+  const monthly = [];
   if (settings.from && settings.to && settings.from <= settings.to) {
     let date = settings.from.slice(0, 7) + '-01';
     while (date <= settings.to && monthly.length < 1200) {

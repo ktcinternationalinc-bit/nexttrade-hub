@@ -20,7 +20,7 @@ import { ORDER_METRICS } from '../lib/profitability-order-costs';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
 const VIEWS = [['profitability', 'Profitability'], ['cash', 'Cash Movement']];
-const DEFAULT_OPTIONS = { include_ktc: true, include_nexttrade: false, include_nexttrade_sales: false };
+const DEFAULT_OPTIONS = { include_ktc: true, include_nexttrade: false, include_nexttrade_sales: false, exclude_1003: false };
 const GROUPS = ['category', 'shipment', 'invoice', 'counterparty', 'account', 'wire'];
 const PROFIT_METRICS = [
   ['total_sales_cents', 'Total sales'],
@@ -164,6 +164,8 @@ function SourceRows({ rows, onOpen, onOpenWire, canInvoice, canBill, context, in
         {(row.bill_date || row.date_basis === 'service_date' && row.source_date && row.source_date !== row.date) && <small>Bill dated {row.bill_date || row.source_date}</small>}
         {row.paid_date && <small>Recorded payment date {row.paid_date}</small>}
         {row.source_treatment_reason && <small>{row.source_treatment_reason}</small>}
+        {row.release_scope_note && <small>{row.release_scope_note}</small>}
+        {Number.isSafeInteger(row.release_scope_excluded_cents) && <small>1003 portion excluded: {formatCents(row.release_scope_excluded_cents, row.currency)}</small>}
         {row.currency === 'USD' && row.status !== 'restricted' && <div className={styles.sourceLinks}>
           {row.invoice_id && canInvoice && <button type="button" className={styles.sourceButton} title="Open invoice" onClick={() => onOpen(row)}><FileText size={14} />Invoice</button>}
           {canBill && [...new Set([row.bill_id, ...list(row.bill_ids)].filter(Boolean))].map((billId, billIndex, bills) => <button key={billId} type="button" className={styles.sourceButton} title={`Open bill evidence: ${billId}`} onClick={() => onOpen({ ...row, invoice_id: null, bill_id: billId, ref: row.invoice_id ? row.bill_number || '' : row.ref })}><FileText size={14} />{bills.length > 1 ? `Bill ${billIndex + 1}` : 'Bill'}</button>)}
@@ -315,6 +317,7 @@ export function reportCsv(report, view, settings, grouping, successfulAt, error)
     'product', 'line_id', 'cents', 'signed_cents', 'included', 'status', 'reason', 'invoice_id', 'bill_id', 'account_id',
     'bank_id', 'wire_id', 'transfer_id', 'release', 'shipment_id', 'who', 'ref', 'request_label', 'approved_at', 'paid_date', 'bill_date', 'date_basis', 'source_date',
     'nextrade_category_label', 'ktc_mapped_category',
+    'release_scope_excluded', 'release_scope_original_cents', 'release_scope_excluded_cents', 'release_scope_note',
   ].map(key => [key, row[key] === null ? 'Not available' : row[key]])) });
   Object.entries({ ...settings, view, grouping, revision: report.revision, generated_at: report.generated_at || report.generatedAt, last_successful: successfulAt, stale_error: error || '', status: report.status, basis: report[view]?.basis }).forEach(([key, value]) => meta('settings', key, value));
   coverageEntries(report.scope || {}).forEach(([key, value]) => meta('scope', key, value));
@@ -378,7 +381,7 @@ function dateLabel(value) {
 export const PLAIN_GROUP_NAMES = { category: 'Type of cost', shipment: 'Release / container', invoice: 'Invoice', counterparty: 'Customer or vendor', account: 'Bank account', wire: 'Wire payment' };
 export function groupChoices(view, plain) { return plain && view !== 'cash' ? GROUPS.filter(key => key !== 'account' && key !== 'wire') : GROUPS; }
 
-export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}, isSuperAdmin = false, active = true, isActive = active, onOpenBill, onOpenCostGroup, view: viewProp, onViewChange, hideViewTabs = false, plainGroupNames = false, sharedDates, refreshSignal = 0, exportSignal = 0, hideTitle = false, hideDateControls = false, onReport }) {
+export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}, isSuperAdmin = false, active = true, isActive = active, onOpenBill, onOpenCostGroup, view: viewProp, onViewChange, hideViewTabs = false, plainGroupNames = false, sharedDates, refreshSignal = 0, exportSignal = 0, hideTitle = false, hideDateControls = false, onReport, exclude1003 }) {
   const id = useId();
   // Profitability merge: the merged screen may drive the view (viewProp) and hide the tab strip; without those props, as before.
   const [view, setViewRaw] = useState(viewProp || 'profitability');
@@ -435,6 +438,8 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   // cards from this report. All of it is driven by props; without them (the old menu entry) nothing below runs.
   useEffect(() => { if (sharedDates && sharedDates.from && sharedDates.to && (sharedDates.from !== dates.date_from || sharedDates.to !== dates.date_to)) { setPeriod('custom'); setDates({ date_from: sharedDates.from, date_to: sharedDates.to }); } }, [sharedDates && sharedDates.from, sharedDates && sharedDates.to]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (refreshSignal > 0) setRefresh(value => value + 1); }, [refreshSignal]);
+  // The merged screen's header switch "Leave out 1003 orders" (a boolean prop) drives this report option; without the prop, as before.
+  useEffect(() => { if (typeof exclude1003 === 'boolean') setPreferences(previous => ({ ...previous, profitability: { ...previous.profitability, exclude_1003: exclude1003 } })); }, [exclude1003]);
   useEffect(() => { if (onReport) onReport({ report: report || null, busy: !!result?.busy, error: result?.error || '', options }); }, [report, result?.busy, result?.error, options]); // eslint-disable-line react-hooks/exhaustive-deps
   const section = report?.[view];
   const metrics = view === 'cash' ? CASH_METRICS : PROFIT_METRICS;
@@ -741,6 +746,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
         <label><input type="checkbox" checked={options.include_ktc} onChange={event => updateOption('include_ktc', event.target.checked)} />Include KTC transactions</label>
         <label><input type="checkbox" checked={options.include_nexttrade} onChange={event => updateOption('include_nexttrade', event.target.checked)} />Include NextTrade expenses</label>
         <label><input type="checkbox" checked={options.include_nexttrade_sales} onChange={event => updateOption('include_nexttrade_sales', event.target.checked)} />Include NextTrade {view === 'cash' ? 'receipts' : 'sales'}</label>
+        {view === 'profitability' && typeof exclude1003 !== 'boolean' && <label><input type="checkbox" checked={options.exclude_1003} onChange={event => updateOption('exclude_1003', event.target.checked)} />Exclude 1003 release orders</label>}
       </div>
       <div className={styles.freshness} role="status" aria-live="polite">{result?.busy ? 'Refreshing report...' : report ? 'Report loaded' : 'No report loaded for these filters. Press Refresh report.'}<span>Last successful: {dateLabel(result?.successfulAt)}</span></div>
       {sourceChanged && <p className={styles.notice}>Source records changed. Displayed amounts have not been recalculated. Press Refresh report when ready.</p>}
@@ -759,6 +765,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
           <span>{section?.basis || 'Basis not supplied'}</span>
           <span>{report.scope?.from || dates.date_from} to {report.scope?.to || dates.date_to} / {report.scope?.currency || currency}</span>
           <span>Revision: {report.revision || 'Not supplied'}</span>
+          {view === 'profitability' && report.settings?.exclude1003 && <span>1003 releases excluded / attributed sales, costs and expenses only</span>}
           <span>Source calculation: {dateLabel(report.generated_at || report.generatedAt)}</span>
         </div>
         {(report.scope?.history_limited || report.scope?.private_accounts_filtered) && <p className={styles.notice}>{report.scope.history_limited && 'History is limited to the authorized period. '}{report.scope.private_accounts_filtered && 'Private accounts are excluded from this authorized scope.'}</p>}

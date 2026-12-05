@@ -55,6 +55,11 @@ ok(count(prof, /props\.hideOwnBar/g) === 2, 'Profitability: hideOwnBar only hide
 ok(/!hideViewTabs && /.test(pcf) && /!props\.hideViewSwitcher && /.test(prof), 'the old tab strips are replaced by the merged tabs');
 // replacements in the merged header
 ['aria-label="From"', 'aria-label="To"', '>Refresh<', '⬇ CSV', '⤢ Full screen', 'This month', 'This quarter', 'This year', 'Since 1 Jun 2026'].forEach(function (t) { ok(merged.indexOf(t) >= 0, 'merged header has: ' + t); });
+// Max 5 Dec: history by month, quarter, year and custom dates; the mock-up's 'Leave out 1003 orders' switch (GM 5 Dec: Claude owns it)
+['aria-label={g[2]}', "'Pick a past month'", "'Pick a past quarter'", "'Pick a past year'", 'Leave out 1003 orders', 'exclude1003={leave1003}'].forEach(function (t) { ok(merged.indexOf(t) >= 0, 'merged header has: ' + t); });
+ok(pcf.indexOf("if (typeof exclude1003 === 'boolean') setPreferences") > 0 && pcf.indexOf("typeof exclude1003 !== 'boolean' && <label><input type=\"checkbox\" checked={options.exclude_1003}") > 0, 'P&CF: the header switch drives exclude_1003; its own 1003 box shows only on the old screen');
+ok(rd('src/lib/profitability-cash-request.js').indexOf("exclude1003: toggle('exclude_1003', false)") > 0, 'the report request accepts exclude_1003 (off unless ticked)');
+ok(/exclude_1003: false/.test(pcf), 'the 1003 option is off by default: numbers unchanged unless the switch is ticked');
 ok(/setRefreshSignal/.test(merged) && /seq: shared\.seq \+ 1/.test(merged), 'ONE Refresh reloads both reports');
 ok(/setExportSignal/.test(merged) && /useEffect\(\(\) => \{ if \(exportSignal > 0\) exportCsv\(\); \}/.test(pcf), 'ONE CSV: Company result / Cash export the same CSV as the old screen');
 

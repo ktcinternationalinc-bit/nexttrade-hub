@@ -786,6 +786,26 @@ test('history scope filters output while allowing full-period costing inputs and
   assert.equal(full.status, 200); assert.equal(full.body.report.coverage.byAccountMonth.length, 18);
 });
 
+test('1003 report option reaches the actual engine without filtering source reads or writing', async () => {
+  const cell = release => ({ invoice_id: 'inv-' + release, line_id: 'line-' + release, invoice: release,
+    invoice_date: '2026-06-15', release, goods_revenue: 100, transport_revenue: 0, base_cost: 10,
+    commission: 0, inbound_allowance: 0, brokerage: 0, bonded: 0, trucking_cost: 0, freight_cost: 0,
+    profit: 90, goods_profit: 90, transport_profit: 0 });
+  const h = harness({ assembledCells: [cell('1003-1'), cell('1002-2')] });
+  const off = await h.run(), on = await h.run({ exclude_1003: true });
+  assert.equal(off.status, 200); assert.equal(on.status, 200, on.body.error);
+  assert.equal(off.body.report.settings.exclude1003, false);
+  assert.equal(on.body.report.settings.exclude1003, true);
+  assert.equal(off.body.report.profitability.totals.total_sales_cents, 20000);
+  assert.equal(on.body.report.profitability.totals.total_sales_cents, 10000);
+  assert(on.body.report.profitability.rows.some(row => row.release === '1003-1' && row.release_scope_excluded));
+  assert.deepEqual(on.body.report.cash, off.body.report.cash);
+  assert.deepEqual(h.writers, []);
+  const invalid = harness();
+  assert.equal((await invalid.run({ exclude_1003: 'yes' })).status, 400);
+  assert(!invalid.calls.some(call => call.kind === 'period' || call.kind === 'profitability-loader'));
+});
+
 test('no date-change grant enforces June floor and prevents future dates', async () => {
   const h = harness({ denies: ['accounting.change_dates'] });
   const result = await h.run({ date_from: '2025-01-01', date_to: '2029-01-01' });
@@ -845,7 +865,7 @@ test('cashReportRequest rejects malformed dates, currencies, mutation actions an
   const { cashReportRequest } = harness().load(REQUEST);
   for (const body of [null, [], { action: 'save' }, { date_from: '2026-02-30' }, { date_from: '2026-06-30', date_to: '2026-06-01' },
     { currency: 'EUR' }, { include_ktc: 'false' }, { include_nexttrade: 1 }, { include_nexttrade_sales: null }, { date_from: '2018-01-01' }]) assert.throws(() => cashReportRequest(body, '2026-06-30'));
-  assert.deepEqual(cashReportRequest({}, '2026-06-30'), { from: '2026-06-01', to: '2026-06-30', currency: 'USD', includeKtc: true, includeNexttrade: false, includeNexttradeSales: false });
+  assert.deepEqual(cashReportRequest({}, '2026-06-30'), { from: '2026-06-01', to: '2026-06-30', currency: 'USD', includeKtc: true, includeNexttrade: false, includeNexttradeSales: false, exclude1003: false });
 });
 
 test('readReportResponse preserves failure status and rejects unreadable/failed payloads', async () => {

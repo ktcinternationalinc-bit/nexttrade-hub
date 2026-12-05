@@ -43,6 +43,20 @@ export function presetRange(kind, now) {
   if (kind === 'year') { return { from: y + '-01-01', to: t }; }
   return defaultRange(d);
 }
+// Max 5 Dec: "June 1st is fine, as long as you have the ability to do historically, the way we do it: quarterly, monthly, custom dates."
+// Any past month, quarter or year can be picked (back to 2018, where the KTC books start); custom = the From / To dates.
+var MONTH_WORDS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function lastDay(y, m) { return new Date(y, m + 1, 0).getDate(); } // m is 0-based
+export function pastPeriods(now, firstYear) {
+  var d = now || new Date(); var y0 = firstYear || 2018; var y = d.getFullYear(); var m = d.getMonth();
+  var months = [], quarters = [], years = [];
+  for (var yy = y; yy >= y0; yy--) {
+    years.push({ v: yy + '-01-01|' + (yy === y ? ymd(d) : yy + '-12-31'), l: String(yy) });
+    for (var q = (yy === y ? Math.floor(m / 3) : 3); q >= 0; q--) { var em = q * 3 + 2; quarters.push({ v: yy + '-' + pad(q * 3 + 1) + '-01|' + (yy === y && q === Math.floor(m / 3) ? ymd(d) : yy + '-' + pad(em + 1) + '-' + pad(lastDay(yy, em))), l: 'Q' + (q + 1) + ' ' + yy }); }
+    for (var mm = (yy === y ? m : 11); mm >= 0; mm--) { months.push({ v: yy + '-' + pad(mm + 1) + '-01|' + (yy === y && mm === m ? ymd(d) : yy + '-' + pad(mm + 1) + '-' + pad(lastDay(yy, mm))), l: MONTH_WORDS[mm] + ' ' + yy }); }
+  }
+  return { months: months, quarters: quarters, years: years };
+}
 
 function dollars(cents) { if (cents === null || cents === undefined || cents === '' || !isFinite(Number(cents))) { return null; } var v = Number(cents) / 100; return (v < 0 ? '−$' : '$') + Math.abs(Math.round(v)).toLocaleString('en-US'); }
 function perLb(v) { return v === null || v === undefined || v === '' || !isFinite(Number(v)) ? null : '$' + Number(v).toFixed(2); }
@@ -91,6 +105,8 @@ export default function ProfitabilityMergedTab(props) {
   var [cashState, setCashState] = useState(null);
   var [profState, setProfState] = useState(null);
   var [full, setFull] = useState(false);
+  var [leave1003, setLeave1003] = useState(false);
+  var past = pastPeriods();
   var profBox = useRef(null); var cashBox = useRef(null);
   var cur = MERGED_TABS.find(function (t) { return t.id === tab; }) || MERGED_TABS[0];
   var isCashTab = !!cur.cash;
@@ -103,6 +119,10 @@ export default function ProfitabilityMergedTab(props) {
   // ONE Refresh: both reports reload for the dates in the header.
   function refreshAll(r) { var x = r || range; var good = /^\d{4}-\d{2}-\d{2}$/.test(x.from) && /^\d{4}-\d{2}-\d{2}$/.test(x.to) && x.from <= x.to; if (!good) { return; } setShared({ from: x.from, to: x.to, seq: shared.seq + 1 }); setRefreshSignal(function (n) { return n + 1; }); }
   function preset(kind) { var r = presetRange(kind); setRange(r); refreshAll(r); } // a quick range loads at once
+  function pickPast(v) { if (!v) { return; } var p = v.split('|'); var r = { from: p[0], to: p[1] }; setRange(r); refreshAll(r); }
+  // "Leave out 1003 orders" (mock-up header switch): the Profitability & Cash Flow report option exclude_1003 — Company result, Cash
+  // stays the bank's money, and the headline cards that come from Company result. A change reloads at once.
+  function toggle1003(on) { setLeave1003(on); setRefreshSignal(function (n) { return n + 1; }); }
   // ONE CSV: Company result / Cash export the Profitability & Cash Flow CSV (that screen's own export); the other tabs press the CSV
   // button of the table on show (each table already has its own, with its own columns).
   function csv() {
@@ -133,8 +153,19 @@ export default function ProfitabilityMergedTab(props) {
     <div data-testid="pm-presets" style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center', marginTop: -6 }}>
       <span style={lab}>Dates</span>
       {PRESETS.map(function (p) { var r = presetRange(p[0]); var on = r.from === shared.from && r.to === shared.to; return <button key={p[0]} type="button" aria-pressed={on} onClick={function () { preset(p[0]); }} style={Object.assign({}, btn, { minHeight: 34, padding: '5px 10px', fontSize: 12, borderColor: on ? K.gold : K.line2, color: on ? K.gold : '#fff' })}>{p[1]}</button>; })}
-      <span style={{ fontSize: 12, color: K.sub }}>or set From / To and press Refresh · showing {shared.from} → {shared.to}</span>
+      {[['Month…', past.months, 'Pick a past month'], ['Quarter…', past.quarters, 'Pick a past quarter'], ['Year…', past.years, 'Pick a past year']].map(function (g) {
+        var cur = shared.from + '|' + shared.to;
+        return <select key={g[0]} aria-label={g[2]} value={g[1].some(function (o) { return o.v === cur; }) ? cur : ''} onChange={function (e) { pickPast(e.target.value); }} style={Object.assign({}, dateInp, { minHeight: 34, padding: '5px 8px', fontSize: 12 })}>
+          <option value="">{g[0]}</option>
+          {g[1].map(function (o) { return <option key={o.v} value={o.v}>{o.l}</option>; })}
+        </select>;
+      })}
+      <span style={{ fontSize: 12, color: K.sub }}>or set From / To (custom) and press Refresh · showing {shared.from} → {shared.to}</span>
+      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 7, marginLeft: 'auto', fontSize: 13, fontWeight: 700, color: leave1003 ? K.gold : '#fff', cursor: 'pointer' }} title="Leaves out sales, costs and expenses tied to releases that start with 1003 (Company result and the headline cards from it). Cash stays the bank's money. Shared or unlinked amounts stay in.">
+        <input type="checkbox" checked={leave1003} onChange={function (e) { toggle1003(e.target.checked); }} />Leave out 1003 orders
+      </label>
     </div>
+    {leave1003 && <div role="status" style={{ fontSize: 12, color: '#fde68a', marginTop: -8 }}>1003 orders left out of Company result and the Goods sales / Order profit / Final P&amp;L cards. By product, customer, invoice and period still show every release (use Releases in P&amp;L by period).</div>}
     {!rangeOk && <div role="alert" style={{ color: '#fca5a5', fontSize: 13 }}>Enter a From date on or before the To date, then press Refresh.</div>}
     {rangeOk && (range.from !== shared.from || range.to !== shared.to) && <div role="status" style={{ color: '#fde68a', fontSize: 13 }}>New dates chosen: press Refresh to load them.</div>}
     <div data-testid="pm-cards" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', border: '1px solid ' + K.line }}>
@@ -162,7 +193,7 @@ export default function ProfitabilityMergedTab(props) {
     {cur.id === 'ship' && <div style={{ fontSize: 13, color: K.sub }}>One trucking bill per release: trucking and freight use the actual bill for each release first, then an estimate. Houston (1002-) adds the $200 bond unless all paper/foil. Inbound stays at $0.02/lb. Order cost cards, with every bill against its estimate, open from Company result → Shipment costs.</div>}
     <div ref={cashBox} data-testid="pm-cash-box" style={{ display: isCashTab ? 'block' : 'none' }}>
       <ProfitabilityCashFlowTab {...props} active={props.active !== false && isCashTab} view={isCashTab ? cur.cash : 'profitability'} hideViewTabs={true} plainGroupNames={true}
-        sharedDates={shared} refreshSignal={refreshSignal} exportSignal={exportSignal} hideTitle={true} hideDateControls={true} onReport={setCashState} />
+        sharedDates={shared} refreshSignal={refreshSignal} exportSignal={exportSignal} hideTitle={true} hideDateControls={true} onReport={setCashState} exclude1003={leave1003} />
     </div>
     <div ref={profBox} data-testid="pm-prof-box" style={{ display: isCashTab ? 'none' : 'block' }}>
       <ProfitabilityTab {...props} view={profView} onViewChange={heard} hideViewSwitcher={true} hideOwnBar={true} sharedDates={shared} onData={setProfState} portalClass="pm-black" />
