@@ -1,5 +1,23 @@
 import { createClient } from '@supabase/supabase-js';
 import { sanitizeErr } from '../../../lib/sanitize-error';
+import { requireSignedIn, isAdminRole, guardFail } from '../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — a signed-in person may translate text; anything that reads or writes a
+// table (fetch_untranslated, batch_translate with table + column) is for an admin, and only on the tables + columns the Translation
+// panel uses (no other table or column name is accepted).
+var TRANSLATE_COLUMNS = {
+  treasury: ['description', 'description_en'],
+  warehouse_expenses: ['description', 'description_en'],
+  invoices: ['customer_name', 'customer_name_en'],
+  checks: ['customer_name', 'customer_name_en'],
+  debts: ['customer_name', 'customer_name_en'],
+  invoice_items: ['description', 'description_en'],
+  customers: ['name', 'name_en'],
+  inventory: ['description', 'description_en']
+};
+function translateColumnsOk(table, arCol, enCol) {
+  var pair = Object.prototype.hasOwnProperty.call(TRANSLATE_COLUMNS, table) ? TRANSLATE_COLUMNS[table] : null;
+  return !!pair && arCol === pair[0] && (enCol === undefined || enCol === pair[1]);
+}
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -7,9 +25,15 @@ const supabase = createClient(
 );
 
 export async function POST(request) {
+  var who = await requireSignedIn(request);
+  if (who.error) { return guardFail(who); }
   try {
     const body = await request.json();
     const { texts, table, column, action } = body;
+    var touchesTable = action === 'fetch_untranslated' || !!table || !!column;
+    if (touchesTable && !isAdminRole(who.role)) { return Response.json({ error: 'Translating saved records is for an admin.' }, { status: 403 }); }
+    if (action === 'fetch_untranslated' && !translateColumnsOk(table, body.arCol || 'description', body.enCol || 'description_en')) { return Response.json({ error: 'That table or column cannot be translated here.' }, { status: 400 }); }
+    if (action === 'batch_translate' && (table || column) && !translateColumnsOk(table, column)) { return Response.json({ error: 'That table or column cannot be translated here.' }, { status: 400 }); }
     // direction: 'ar_to_en' (default, backward compat) | 'en_to_ar'
     var direction = body.direction === 'en_to_ar' ? 'en_to_ar' : 'ar_to_en';
 
@@ -183,7 +207,7 @@ export async function POST(request) {
       
       const arCol = body.arCol || 'description';
       const enCol = body.enCol || 'description_en';
-      const limit = body.limit || 100;
+      const limit = Math.min(Math.max(parseInt(body.limit, 10) || 100, 1), 500);
 
       const { data, error } = await supabase
         .from(table)

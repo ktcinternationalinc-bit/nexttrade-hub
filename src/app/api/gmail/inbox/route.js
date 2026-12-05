@@ -1,4 +1,7 @@
 import { createNoStoreClient as createClient } from '../../../../lib/no-store-db'; // v55.83-YY — every read fresh (no Data Cache)
+import { requireSignedIn, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — the signed-in person reads THEIR OWN connected mailbox only (the user id in the
+// address is ignored; with none, it no longer falls back to someone else's mailbox).
 export const dynamic = 'force-dynamic';
 // v55.83-YY — this GET-only route never keeps its reads in Next's Data Cache (it would otherwise keep them forever, across deployments)
 export const revalidate = 0;
@@ -60,16 +63,16 @@ function getHeader(headers, name) {
 
 // GET /api/gmail/inbox?userId=xxx&q=search&maxResults=20
 export async function GET(request) {
+  var who = await requireSignedIn(request);
+  if (who.error) { return guardFail(who); }
   try {
     var url = new URL(request.url);
-    var userId = url.searchParams.get('userId');
     var query = url.searchParams.get('q') || '';
     var maxResults = parseInt(url.searchParams.get('maxResults') || '20');
     var threadId = url.searchParams.get('threadId') || '';
 
     // Find active email account
-    var accountQuery = supabase.from('email_accounts').select('*').eq('is_active', true);
-    if (userId) accountQuery = accountQuery.eq('user_id', userId);
+    var accountQuery = supabase.from('email_accounts').select('*').eq('is_active', true).in('user_id', [who.userId, who.authUserId]);
     var acctResult = await accountQuery.limit(1).maybeSingle();
 
     if (!acctResult.data) {

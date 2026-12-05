@@ -4,6 +4,7 @@ import { supabase, dbInsert, dbUpdate, dbDelete } from '../lib/supabase';
 import { filterActiveUsers } from '../lib/active-users';
 import { useBankVisibility } from '../lib/use-bank-visibility';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM — /api/notify needs the signed-in person's token
+import { authHeaderNow } from '../lib/session-token'; // 5 Dec 2026 — log-out / heartbeat events carry the sign-in even while the page closes
 import { dashboardCashFlow, dashboardCurrencyRows } from '../lib/dashboard-financial-data';
 import { fmt, fE, COLORS, EXPENSE_CATS, getReconStatus, STATUS_STYLES, today, inRange, monthOf, getWarehouseCat, sanitize, stripBankMatchMetadata, resolveCatName, buildCatOptions, isKnownCat, aggregatePaymentSources, PAYMENT_SOURCE_META, parseAmount, isValidAmount } from '../lib/utils';
 import { evaluateCheckReconcile as libEvaluateCheckReconcile } from '../lib/check-reconcile';
@@ -1145,7 +1146,7 @@ function HubApp() {
           // that has a stale-but-shorter local copy.
           (async () => {
             try {
-              const r = await fetch('/api/conversation-log?userId=' + encodeURIComponent(uid));
+              const r = await hubFetch('/api/conversation-log?userId=' + encodeURIComponent(uid));
               if (!r.ok) return;
               const sd = await r.json();
               if (!sd || !sd.byPersona) return;
@@ -1172,7 +1173,7 @@ function HubApp() {
         // entirely from the server.
         (async () => {
           try {
-            const r = await fetch('/api/conversation-log?userId=' + encodeURIComponent(uid));
+            const r = await hubFetch('/api/conversation-log?userId=' + encodeURIComponent(uid));
             if (!r.ok) return;
             const sd = await r.json();
             if (sd && sd.byPersona) {
@@ -1468,7 +1469,7 @@ function HubApp() {
         try {
           fetch('/api/login-event', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + s.access_token },
             body: JSON.stringify({ user_id: uid, event_type: 'heartbeat' }),
             keepalive: true,
           }).catch(function () {});
@@ -1566,10 +1567,9 @@ function HubApp() {
       const uid = profileIdRef.current || user?.id;
       if (uid) {
         const today = todayET(); // ET — fixes 'you werent here yesterday' bug
-        // Best-effort logout event via beacon (survives navigation)
+        // Best-effort logout event (survives navigation). 5 Dec 2026: fetch keepalive instead of sendBeacon — a beacon cannot carry the sign-in
         try {
-          const blob = new Blob([JSON.stringify({ user_id: uid, event_type: 'logout' })], { type: 'application/json' });
-          navigator.sendBeacon('/api/login-event', blob);
+          fetch('/api/login-event', { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaderNow()), body: JSON.stringify({ user_id: uid, event_type: 'logout' }), keepalive: true }).catch(function () {});
         } catch(e) {}
         supabase.from('user_sessions')
           .update({ last_seen: new Date().toISOString(), logout_at: new Date().toISOString() })
@@ -1604,16 +1604,13 @@ function HubApp() {
               // flips false within 10 minutes regardless of beacon delivery.
               // v55.80 BUG-8 FIX: try beacon first; only fall through to
               // fetch if the beacon failed. Otherwise we double-fire.
+              // 5 Dec 2026: no sendBeacon any more (a beacon cannot carry the sign-in the route now needs) — one fetch keepalive
               let beaconSent = false;
-              try {
-                const blob = new Blob([JSON.stringify({ user_id: uid, event_type: 'logout', notes: 'tab_hidden_timeout' })], { type: 'application/json' });
-                beaconSent = navigator.sendBeacon('/api/login-event', blob);
-              } catch (e) { beaconSent = false; }
               if (!beaconSent) {
                 try {
                   fetch('/api/login-event', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaderNow()),
                     body: JSON.stringify({ user_id: uid, event_type: 'logout', notes: 'tab_hidden_timeout' }),
                     keepalive: true,
                   }).catch(function () {});
@@ -1801,21 +1798,15 @@ function HubApp() {
                 event_type: 'login',
                 user_agent: typeof navigator !== 'undefined' ? navigator.userAgent.substring(0, 200) : null,
               });
+              // 5 Dec 2026: the route needs the sign-in, which a sendBeacon cannot carry — the signed-in fetch below does it (with one retry)
               let beaconed = false;
-              try {
-                if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
-                  // sendBeacon needs a Blob with a content-type for Next.js API routes to parse JSON
-                  const blob = new Blob([payload], { type: 'application/json' });
-                  beaconed = navigator.sendBeacon('/api/login-event', blob);
-                }
-              } catch (e) { beaconed = false; }
               if (!beaconed) {
                 // Fallback: actually await the fetch so it doesn't get cancelled on navigation.
                 const attempt = async (retry) => {
                   try {
                     const r = await fetch('/api/login-event', {
                       method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
+                      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaderNow()),
                       body: payload,
                       keepalive: true, // critical: lets fetch survive page transitions
                     });
@@ -14571,7 +14562,7 @@ function HubApp() {
               // Translate a description
               const translateDesc = async (desc) => {
                 try {
-                  const res = await fetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: desc, targetLang: 'en' }) });
+                  const res = await hubFetch('/api/translate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: desc, targetLang: 'en' }) });
                   const data = await res.json();
                   const translated = data.translated || data.text || '';
                   if (translated) {

@@ -15,6 +15,15 @@
 
 import { createClient } from '@supabase/supabase-js';
 import { notifyServer } from '../../../../lib/notify-server';
+import { isCronCall, requireSignedIn, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — the Vercel cron (Authorization: Bearer CRON_SECRET) or a signed-in person
+// (the Calendar screen flushes due reminders when it opens). The batch stays capped at BATCH_LIMIT.
+
+async function allowDispatch(req) {
+  if (isCronCall(req, process.env)) { return null; }
+  var who = await requireSignedIn(req);
+  return who.error ? guardFail(who) : null;
+}
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -94,6 +103,8 @@ async function runDispatch(limit) {
 }
 
 export async function GET(req) {
+  var refused = await allowDispatch(req);
+  if (refused) { return refused; }
   try {
     var summary = await runDispatch();
     return new Response(JSON.stringify(summary), {
@@ -106,6 +117,8 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
+  var refused = await allowDispatch(req);
+  if (refused) { return refused; }
   try {
     var body = await req.json().catch(function() { return {}; });
     var summary = await runDispatch(body && body.limit);

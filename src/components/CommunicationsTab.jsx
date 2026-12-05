@@ -2,6 +2,8 @@
 import { useState, useEffect } from 'react';
 import WhatsAppInbox from './WhatsAppInbox';
 import { fmtET } from '../lib/et-time';
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
+import { openGmailConnect } from '../lib/gmail-connect-client';
 
 export default function CommunicationsTab({ user, userProfile, customers, supabase }) {
   const [section, setSection] = useState('inbox'); // 'inbox' | 'legacy' — inbox is the new WhatsApp inbox
@@ -39,7 +41,7 @@ export default function CommunicationsTab({ user, userProfile, customers, supaba
 
   async function checkGmail() {
     try {
-      var res = await fetch('/api/gmail/inbox?maxResults=1');
+      var res = await hubFetch('/api/gmail/inbox?maxResults=1');
       var data = await res.json();
       if (data.error === 'no_account' || data.error === 'token_expired') {
         setGmailStatus('disconnected');
@@ -55,7 +57,7 @@ export default function CommunicationsTab({ user, userProfile, customers, supaba
       var url = '/api/gmail/inbox?maxResults=20';
       if (query) url += '&q=' + encodeURIComponent(query);
       if (user && user.id) url += '&userId=' + user.id;
-      var res = await fetch(url);
+      var res = await hubFetch(url);
       var data = await res.json();
       if (data.emails) setEmails(data.emails);
       else if (data.error) { console.error(data.error); setEmails([]); }
@@ -66,7 +68,7 @@ export default function CommunicationsTab({ user, userProfile, customers, supaba
   async function loadThread(threadId) {
     setLoading(true);
     try {
-      var res = await fetch('/api/gmail/inbox?threadId=' + threadId);
+      var res = await hubFetch('/api/gmail/inbox?threadId=' + threadId);
       var data = await res.json();
       if (data.thread) setThreadMessages(data.thread);
     } catch(e) { console.warn(e); }
@@ -86,7 +88,7 @@ export default function CommunicationsTab({ user, userProfile, customers, supaba
     setSending(true);
     try {
       if (composeChannel === 'email') {
-        var res = await fetch('/api/gmail/send', {
+        var res = await hubFetch('/api/gmail/send', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ to: composeTo, subject: composeSubject, body: composeBody, userId: user?.id, triggeredBy: 'manual' })
@@ -109,9 +111,8 @@ export default function CommunicationsTab({ user, userProfile, customers, supaba
   }
 
   function connectGmail() {
-    var url = '/api/gmail/connect';
-    if (user && user.id) url += '?userId=' + user.id;
-    window.open(url, '_blank', 'width=600,height=700');
+    // 5 Dec 2026: a signed 15-minute link for the signed-in person (no user id in the address any more)
+    openGmailConnect();
   }
 
   // Filter messages by channel

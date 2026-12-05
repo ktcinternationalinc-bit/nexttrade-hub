@@ -12,6 +12,7 @@ import { useBankVisibility } from '../lib/use-bank-visibility';
 import { bankSessionHeaders } from '../lib/bank-visibility-client';
 import StatementImport from './StatementImport'; // v55.83-QC — CSV import when Plaid can't get the history
 import { signInCards, linkStatus, newerLinkHolding, quietOlderLinkText, syncShortLine } from '../lib/bank-one-link'; // 5 Dec — one card per bank sign-in
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 
 // These operational projections deliberately omit provider tokens and balances.
 const CONNECTION_FIELDS = 'id,institution_id,institution_name,status,last_synced,created_at,wave_business_id,last_sync_status,last_sync_error,initial_backfill_start_date,last_successful_posted_date,last_successful_plaid_sync_at';
@@ -226,7 +227,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
 
   useEffect(() => {
     let alive = true;
-    fetch('/api/plaid/env').then((r) => r.json()).then((d) => {
+    hubFetch('/api/plaid/env').then((r) => r.json()).then((d) => {
       if (!alive) return;
       setPlaidStatus(d);
       if (d && d.env) setPlaidEnv(d.env);

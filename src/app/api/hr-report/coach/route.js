@@ -23,11 +23,15 @@
 // fragile on this route family.
 
 import { sanitizeErr } from '../../../../lib/sanitize-error';
+import { requireSignedIn, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — a signed-in person only (the status GET too; the coach calls the AI).
 
 // v55.82-L — Lightweight GET for diagnostics. Visiting /api/hr-report/coach
 // in a browser used to 405. Now returns a JSON status so the user can verify
 // the route is deployed AND the API key is wired in.
-export async function GET() {
+export async function GET(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
   return Response.json({
     status: 'ok',
     route: '/api/hr-report/coach',
@@ -38,6 +42,8 @@ export async function GET() {
 }
 
 export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
   try {
     var body = await req.json();
     var name = body.name || 'You';

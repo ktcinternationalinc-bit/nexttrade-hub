@@ -81,17 +81,17 @@ var PATHS = FILES.map(apiPath);
 var TAX_PACK_API = '/api/accounting/tax-pack';
 
 // ---- route classification (step 2 of the GM job: list every route that lets someone in without the shared sign-in check)
-var FENCED_RE = /assertPermission|authorizeBank[A-Za-z]*|verifiedCaller|waveCaller|notifySender|authorizeLedgerly|authorizePlaidOperation|createPlaidAuthorizer|requireUser|fenceSignIn|createBackupHandlers|createLedgerlyDataHandler|createBankVisibilityHandlers|authorizeWaveHistory|createUserAdminHandlers|from '\.\.\/_auth'|from '\.\.\/\.\.\/_auth'/;
+var FENCED_RE = /assertPermission|authorizeBank[A-Za-z]*|verifiedCaller|waveCaller|notifySender|authorizeLedgerly|authorizePlaidOperation|createPlaidAuthorizer|requireUser|fenceSignIn|createBackupHandlers|createLedgerlyDataHandler|createBankVisibilityHandlers|authorizeWaveHistory|createUserAdminHandlers|requireSignedIn|requirePermission|from '\.\.\/_auth'|from '\.\.\/\.\.\/_auth'/;
 // only a machine with a secret / signature / scheduler token gets in (never a person's sign-in)
 var MACHINE_ONLY = ['/api/accounting/bills/inbound', '/api/accounting/clickbooks-us/rules-job', '/api/accounting/clickbooks-us/shadow-job', '/api/accounting/expense-rules/job',
   '/api/claude-handoff', '/api/commercial/worker', '/api/gmail/callback', '/api/hub-feed/product-costs', '/api/ledgerly/sync', '/api/phone/call-status', '/api/phone/incoming',
   '/api/phone/outbound', '/api/phone/recording-callback', '/api/phone/transcribe-async', '/api/phone/transcribe-cron', '/api/phone/voicemail-record', '/api/releases/worker',
-  '/api/wave/sync-pull', '/api/whatsapp/webhook'];
-// NO sign-in check at all (pre-existing, 5 Dec 2026): open to anyone who has the address — an accountant gets nothing here that a stranger
-// would not. Listed for the GM as a separate fix (they need a sign-in check + the screens sending it); NOT changed in this build.
-var OPEN_NO_SIGN_IN = ['/api/ask/diag', '/api/categorize', '/api/categorize-sales', '/api/email/send', '/api/events/generate-occurrences', '/api/gmail/connect', '/api/gmail/inbox',
-  '/api/gmail/send', '/api/hr-report/coach', '/api/hr-report/review', '/api/hr/performance-review', '/api/login-event', '/api/memory', '/api/nadia/acknowledge', '/api/nadia/watch',
-  '/api/nexpac-match', '/api/phone/health', '/api/plaid/env', '/api/plaid/match', '/api/reminders/dispatch', '/api/social/dispatch', '/api/translate'];
+  '/api/wave/sync-pull', '/api/whatsapp/webhook',
+  // closed 5 Dec 2026 (Max: "Yes, close them now"): scheduler-only (CRON_SECRET) / a signed 15-minute link / a 410 stub that serves nothing
+  '/api/social/dispatch', '/api/gmail/connect', '/api/plaid/match'];
+// NO sign-in check at all: the 22 routes listed here on 5 Dec were closed the same day (Max: "Yes, close them now";
+// test-v55-83-close-open-routes.js walks them). The list must stay empty — a new route uses the sign-in check or a machine list on purpose.
+var OPEN_NO_SIGN_IN = [];
 
 (async function () {
   try {
@@ -186,6 +186,7 @@ var OPEN_NO_SIGN_IN = ['/api/ask/diag', '/api/categorize', '/api/categorize-sale
       if (p === TAX_PACK_API || FENCED_RE.test(s)) { cls.fenced.push(p); } else if (MACHINE_ONLY.indexOf(p) >= 0) { cls.machine.push(p); } else if (OPEN_NO_SIGN_IN.indexOf(p) >= 0) { cls.open.push(p); } else { cls.unknown.push(p); }
     });
     check('no route is unclassified (a new route must use the sign-in check, or be added to a list here on purpose)', cls.unknown.length === 0, cls.unknown);
+    check('no Hub route is open with no sign-in at all (the 22 closed 5 Dec)', cls.open.length === 0 && OPEN_NO_SIGN_IN.length === 0, cls.open);
     check('the lists name only real routes that skip the shared check', MACHINE_ONLY.concat(OPEN_NO_SIGN_IN).every(function (p) { return cls.machine.indexOf(p) >= 0 || cls.open.indexOf(p) >= 0; }), MACHINE_ONLY.concat(OPEN_NO_SIGN_IN).filter(function (p) { return cls.machine.indexOf(p) < 0 && cls.open.indexOf(p) < 0; }));
     console.log('     fenced ' + cls.fenced.length + ' · machine-only ' + cls.machine.length + ' · OPEN (no sign-in at all, pre-existing) ' + cls.open.length);
     check('the page sends role accountant to /tax-pack', /profile\.role === 'accountant'[^\n]*window\.location\.replace\('\/tax-pack'\)/.test(read('src/app/page.jsx')));

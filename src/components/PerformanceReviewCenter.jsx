@@ -20,6 +20,7 @@ import React, { useState, useEffect, useContext } from 'react';
 import { ToastContext } from '../lib/toast-context';
 import { supabase, dbInsert, dbUpdate, logActivity } from '../lib/supabase';
 import { filterActiveUsers } from '../lib/active-users';
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 
 export default function PerformanceReviewCenter(props) {
   var userProfile = props.userProfile;
@@ -63,7 +64,7 @@ export default function PerformanceReviewCenter(props) {
     if (!empId) { toast.error('Pick a team member first.'); return; }
     if (!start || !end || start > end) { toast.error('Check the period dates.'); return; }
     setLoading(true); setReport(null); setLoadedReviewId(null);
-    fetch('/api/hr/performance-review', {
+    hubFetch('/api/hr/performance-review', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: empId, period_start: start, period_end: end, requester_id: userProfile && userProfile.id, want_ai: true })
     }).then(function (r) { return r.json(); })

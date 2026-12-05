@@ -101,7 +101,10 @@ var getOnly = routeFiles(path.join(root, 'src/app/api')).map(function (f) {
   return { rel: path.relative(path.join(root, 'src/app/api'), path.dirname(f)).split(path.sep).join('/'), src: s, methods: Object.keys(ms) };
 }).filter(function (r) { return r.methods.length === 1 && r.methods[0] === 'GET'; });
 // /api/releases/* is YW's (its own test, test-v55-83-yw-release-freshness.js). These two make no fetch of any kind.
-var NO_FETCH = { 'gmail/connect': 'builds the Google sign-in address only', 'plaid/env': 'returns which Plaid environment is set only' };
+// 5 Dec 2026 (routes closed): plaid/env now checks the sign-in (it opens the database for that), so it is covered like the others;
+// gmail/connect only checks the signed link (gmail-oauth-state: crypto, no fetch, no database) and that one import is allowed.
+var NO_FETCH = { 'gmail/connect': 'builds the Google sign-in address only' };
+var NO_FETCH_ALLOWED_IMPORT = /^import \{ readState, stateSecret \} from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/gmail-oauth-state';\s*$/m;
 var covered = getOnly.filter(function (r) { return r.rel.indexOf('releases') !== 0 && !NO_FETCH[r.rel]; });
 var EXPECTED = ['accounting/clickbooks-us/rules-job', 'accounting/clickbooks-us/shadow-job', 'accounting/expense-rules/job', 'ask/diag', 'backup/download', 'backup/list', 'commercial/worker', 'conversation-log', 'gmail/callback', 'gmail/inbox', 'hub-feed/product-costs', 'phone/diagnose', 'phone/recording-stream', 'phone/transcribe-cron', 'wave/audit', 'wave/check', 'wave/import-preview', 'whatsapp/conversations', 'whatsapp/conversations/[id]', 'whatsapp/diagnostic'];
 
@@ -109,7 +112,7 @@ var EXPECTED = ['accounting/clickbooks-us/rules-job', 'accounting/clickbooks-us/
   // ── 1. the list ──
   var names = covered.map(function (r) { return r.rel; });
   check('1: the GET-only routes found = the 20 reported (+ clickbooks-us and ledgerly data / sync, already fresh with revalidate = 0, now on the same rule)', EXPECTED.every(function (n) { return names.indexOf(n) >= 0; }), { missing: EXPECTED.filter(function (n) { return names.indexOf(n) < 0; }) });
-  Object.keys(NO_FETCH).forEach(function (n) { var r = getOnly.filter(function (x) { return x.rel === n; })[0]; check('2: ' + n + ' makes no fetch and opens no database (' + NO_FETCH[n] + ')', r && !/fetch\(|createClient|supabase|from '\.\.\//.test(r.src.replace(/^\s*\/\/.*$/mg, '')), r && r.src.substring(0, 300)); });
+  Object.keys(NO_FETCH).forEach(function (n) { var r = getOnly.filter(function (x) { return x.rel === n; })[0]; check('2: ' + n + ' makes no fetch and opens no database (' + NO_FETCH[n] + ')', r && !/fetch\(|createClient|supabase|from '\.\.\//.test(r.src.replace(NO_FETCH_ALLOWED_IMPORT, '').replace(/^\s*\/\/.*$/mg, '')), r && r.src.substring(0, 300)); });
 
   // ── 2. every GET-only route: its own settings alone keep reads out of the Data Cache, even a helper's own plain client ──
   var cfgBad = [];

@@ -14,6 +14,9 @@
 // ============================================================
 
 import { createClient } from '@supabase/supabase-js';
+import { requireSignedIn, guardFail } from '../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — 'predict' (one invoice's likely category) for any signed-in person; the counts, 'learn' and
+// 'backfill' (which writes invoice categories) for the signed-in super admin only.
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -241,6 +244,9 @@ async function runBackfill(minConfidence, dryRun) {
 // Handlers
 // ------------------------------------------------------------
 export async function GET(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
+  if (who.role !== 'super_admin') { return guardFail({ error: 'Sales categorizing tools are for the super admin only.', status: 403 }); }
   try {
     var cm = await supabase.from('category_memory').select('id', { count: 'exact', head: true });
     var unc = await supabase.from('invoices').select('id', { count: 'exact', head: true }).or('category.is.null,category.eq.');
@@ -255,9 +261,12 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
   try {
     var body = await req.json().catch(function() { return {}; });
     var action = body && body.action;
+    if (action !== 'predict' && who.role !== 'super_admin') { return guardFail({ error: 'Sales categorizing tools are for the super admin only.', status: 403 }); }
     if (action === 'learn') {
       var s = await runLearn();
       return new Response(JSON.stringify({ ok: true, action: 'learn', summary: s }), { status: 200, headers: { 'Content-Type': 'application/json' } });

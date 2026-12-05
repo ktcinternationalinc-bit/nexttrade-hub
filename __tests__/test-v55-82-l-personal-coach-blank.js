@@ -176,7 +176,7 @@ ok('3b: Error card has a "Try again" retry button',
 
 // 4a — GET handler added for diagnostics
 ok('4a: API route has GET handler for diagnostics',
-  /export async function GET\(\)/.test(coachRoute) && /has_anthropic_key: !!process\.env\.ANTHROPIC_API_KEY/.test(coachRoute)
+  /export async function GET\(req\)/.test(coachRoute) && /requireSignedIn\(req\)/.test(coachRoute) /* 5 Dec 2026: signed-in only */ && /has_anthropic_key: !!process\.env\.ANTHROPIC_API_KEY/.test(coachRoute)
 );
 
 // 4b — Missing API key error is user-friendly (mentions admin + Vercel)

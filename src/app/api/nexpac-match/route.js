@@ -5,7 +5,12 @@
 //
 // SWC/Vercel constraint: var + string concatenation only. No template literals.
 
+import { requireSignedIn, guardFail } from '../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — a signed-in person only (it calls the AI).
+
 export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
   try {
     var body = await req.json();
     var expected = (body && body.expected) || [];

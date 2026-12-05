@@ -1,4 +1,8 @@
 import { createClient } from '@supabase/supabase-js';
+import { requireSignedIn, isAdminRole, guardFail } from '../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — every call already happens AFTER sign-in (the main page; the sign-in page never
+// calls it), so: POST writes a login / logout / heartbeat row for the VERIFIED signed-in person only (the user_id in the body is
+// ignored); GET ?summary=1 (everyone's online status) is for an admin. The page sends the token even while closing (fetch keepalive).
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -8,9 +12,11 @@ var supabase = createClient(
 // POST /api/login-event
 // Body: { user_id, event_type: 'login' | 'logout' | 'heartbeat', user_agent?, session_id? }
 export async function POST(request) {
+  var who = await requireSignedIn(request);
+  if (who.error) { return guardFail(who); }
   try {
     var body = await request.json();
-    if (!body.user_id) return Response.json({ error: 'user_id required' }, { status: 400 });
+    body.user_id = who.userId; // the verified person, never the body's
     var et = body.event_type || 'login';
     if (['login', 'logout', 'heartbeat'].indexOf(et) < 0) {
       return Response.json({ error: 'invalid event_type' }, { status: 400 });
@@ -55,6 +61,9 @@ export async function POST(request) {
 
 // GET /api/login-event?summary=1   → returns user_login_summary view rows
 export async function GET(request) {
+  var who = await requireSignedIn(request);
+  if (who.error) { return guardFail(who); }
+  if (!isAdminRole(who.role)) { return guardFail({ error: 'The online-status list is for an admin.', status: 403 }); }
   try {
     var url = new URL(request.url);
     if (url.searchParams.get('summary') === '1') {

@@ -10,7 +10,7 @@ ok(/hasKeys: hasClientId && hasSecret/.test(env),'env route reports hasKeys');
 ok(/!!process[.]env[.]PLAID_SECRET/.test(env) && (env.match(/PLAID_SECRET/g)||[]).length===1,'env route never returns the secret value (only boolean-coerced once)');
 var b=p('src/components/BankTab.jsx');
 ok(/const \[plaidEnv, setPlaidEnv\] = useState\(''\)/.test(b)&&/plaidStatus/.test(b),'env + status state');
-ok(/fetch\('\/api\/plaid\/env'\)/.test(b),'mount probes env endpoint');
+ok(/hubFetch\('\/api\/plaid\/env'\)/.test(b),'mount probes env endpoint (signed-in hubFetch since 5 Dec 2026: the route needs the sign-in)');
 ok(/onExit: \(err, metadata\) =>/.test(b),'onExit takes err + metadata');
 ok(/err\.error_code/.test(b)&&/metadata\.request_id/.test(b)&&/metadata\.institution/.test(b),'captures error_code + request_id + institution');
 ok(/console\.log\('\[plaid\] Link exit'/.test(b),'logs full exit details');

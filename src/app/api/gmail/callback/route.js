@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
 import { createNoStoreClient as createClient } from '../../../../lib/no-store-db'; // v55.83-YY — every read fresh (no Data Cache)
+import { readState, stateSecret } from '../../../../lib/gmail-oauth-state';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — Google sends back the state we signed for the signed-in person; anything else is
+// refused before the code is exchanged, and the mailbox is saved for THAT person.
 export const dynamic = 'force-dynamic';
 // v55.83-YY — this GET-only route never keeps its reads in Next's Data Cache (it would otherwise keep them forever, across deployments)
 export const revalidate = 0;
@@ -15,7 +18,7 @@ export async function GET(request) {
   try {
     var url = new URL(request.url);
     var code = url.searchParams.get('code');
-    var userId = url.searchParams.get('state') || null;
+    var userId = readState(url.searchParams.get('state') || '', stateSecret(process.env), Date.now());
     var error = url.searchParams.get('error');
 
     if (error) {
@@ -26,6 +29,9 @@ export async function GET(request) {
 
     if (!code) {
       return NextResponse.json({ error: 'No authorization code received' }, { status: 400 });
+    }
+    if (!userId) {
+      return new Response('<html><body style="font-family:system-ui;text-align:center;padding:60px"><h2>This Gmail connection link is not valid or has expired.</h2><p>Go back to the Hub and press Connect Gmail again.</p></body></html>', { status: 403, headers: { 'Content-Type': 'text/html' } });
     }
 
     // Exchange code for tokens
@@ -67,11 +73,11 @@ export async function GET(request) {
         refresh_token: tokens.refresh_token || existing.data.refresh_token,
         token_expiry: expiryDate,
         is_active: true,
-        user_id: userId || existing.data.user_id
+        user_id: userId
       }).eq('id', existing.data.id);
     } else {
       await supabase.from('email_accounts').insert({
-        user_id: userId || null,
+        user_id: userId,
         email_address: emailAddress,
         provider: 'gmail',
         access_token: tokens.access_token,

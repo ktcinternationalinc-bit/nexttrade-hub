@@ -19,6 +19,9 @@
 import { createClient } from '@supabase/supabase-js';
 import { notifyServer } from '../../../../lib/notify-server';
 import { publish, labelFor } from '../../../../lib/social-providers';
+import { isCronCall, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — nothing in the Hub calls this and it has no schedule yet, so it answers
+// ONLY a scheduler call carrying Authorization: Bearer CRON_SECRET (GET and POST).
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -126,7 +129,8 @@ async function run(limit) {
   return { ok: true, due: rows.length, processed: results };
 }
 
-export async function GET() {
+export async function GET(req) {
+  if (!isCronCall(req, process.env)) { return guardFail({ error: 'This runs from the Hub schedule only.', status: 401 }); }
   try {
     var r = await run(BATCH_LIMIT);
     return Response.json(r);
@@ -136,6 +140,7 @@ export async function GET() {
 }
 
 export async function POST(req) {
+  if (!isCronCall(req, process.env)) { return guardFail({ error: 'This runs from the Hub schedule only.', status: 401 }); }
   try {
     var body = {};
     try { body = await req.json(); } catch (e2) { body = {}; }

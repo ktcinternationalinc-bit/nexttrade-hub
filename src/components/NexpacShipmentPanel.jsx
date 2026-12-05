@@ -10,6 +10,7 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { parseNexpac, NEXPAC_DEFAULTS } from '../lib/nexpac-parse';
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 
 var PDFJS_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
 var PDFJS_WORKER = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
@@ -168,7 +169,7 @@ export default function NexpacShipmentPanel(props) {
           totalRolls: l.total_rolls, grossWeight: l.gross_weight, finalNetWeight: l.final_net_weight, finalNetWeightKg: l.final_net_weight_kg };
       });
       var act = buildActualPayload();
-      var resp = await fetch('/api/nexpac-match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expected: exp, actual: act }) });
+      var resp = await hubFetch('/api/nexpac-match', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expected: exp, actual: act }) });
       var data = await resp.json();
       if (!data.ok) throw new Error(data.error || 'AI match failed.');
       setAi({ result: data.result, exp: exp, act: act });

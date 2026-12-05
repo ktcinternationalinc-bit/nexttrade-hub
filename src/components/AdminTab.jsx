@@ -9,6 +9,7 @@ import AdminHRInbox from './AdminHRInbox';
 import EmailStatusPanel from './EmailStatusPanel';
 import BackupsPanel from './BackupsPanel';
 import { useBankVisibility } from '../lib/use-bank-visibility';
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — the online-status list needs the signed-in admin
 import LoginHistoryV2 from './LoginHistoryV2';
 
 const STATUS_COLORS = {New:'#3b82f6',Acknowledged:'#8b5cf6','In Progress':'#f59e0b',Waiting:'#6b7280',Review:'#ec4899',Testing:'#14b8a6',Ready:'#10b981',Closed:'#374151',Reopened:'#ef4444'};
@@ -208,7 +209,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
           .then(function (r) { setLoginLogs30d(r.data || []); }).catch(function (e) { console.warn('loginLogs30d:', e); });
       })(),
       // Login summary endpoint
-      fetch('/api/login-event?summary=1').then(function (r) { return r.json(); }).then(function (d) {
+      hubFetch('/api/login-event?summary=1').then(function (r) { return r.json(); }).then(function (d) {
         if (d && d.summary) setLoginSummary(d.summary);
         if (d && d.warning) setLoginSummaryWarning(d.warning);
         else setLoginSummaryWarning(null);
@@ -257,7 +258,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
   useEffect(() => {
     const refreshLoginSummary = async () => {
       try {
-        const r = await fetch('/api/login-event?summary=1');
+        const r = await hubFetch('/api/login-event?summary=1');
         const d = await r.json();
         if (d && d.summary) setLoginSummary(d.summary);
         if (d && d.warning) setLoginSummaryWarning(d.warning);

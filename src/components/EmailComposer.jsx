@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 
 export default function EmailComposer({ to, subject, body, cc, onClose, onSent, userId, senderName }) {
   const [form, setForm] = useState({
@@ -16,7 +17,7 @@ export default function EmailComposer({ to, subject, body, cc, onClose, onSent, 
     setSending(true);
     setResult(null);
     try {
-      const res = await fetch('/api/email/send', {
+      const res = await hubFetch('/api/email/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

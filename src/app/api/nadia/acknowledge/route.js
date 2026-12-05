@@ -19,15 +19,23 @@
 // ============================================================
 
 import { createClient } from '@supabase/supabase-js';
+import { requireSignedIn, sameCaller, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — a signed-in person only; the user_id must be the signed-in person, and an item is acknowledged
+// only when it was sent to that person (or to all); the list shows only that person's items.
+
+function idIn(v, who) { return !!v && (v === who.userId || v === who.authUserId); }
 
 var ALLOWED_TABLES = ['ai_memory', 'team_reminders'];
 
 export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
   try {
     var body = await req.json();
     var table = body && body.table;
     var id = body && body.id;
-    var userId = body && body.user_id;
+    if (!sameCaller(who, body && body.user_id)) { return Response.json({ error: 'The user in the request is not the signed-in user.' }, { status: 403 }); }
+    var userId = (body && body.user_id) || who.userId;
 
     if (!table || !id || !userId) {
       return Response.json({ error: 'Missing required fields: table, id, user_id' }, { status: 400 });
@@ -40,6 +48,18 @@ export async function POST(req) {
       process.env.NEXT_PUBLIC_SUPABASE_URL,
       process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
     );
+
+    // The item must be addressed to the signed-in person (the super admin: any)
+    if (who.role !== 'super_admin') {
+      var own = table === 'ai_memory'
+        ? await supabase.from('ai_memory').select('user_id, target_user_id').eq('id', id).maybeSingle()
+        : await supabase.from('team_reminders').select('assigned_to, target_users').eq('id', id).maybeSingle();
+      var o = own && own.data;
+      var mine = !!o && (table === 'ai_memory'
+        ? (idIn(o.target_user_id, who) || idIn(o.user_id, who))
+        : (idIn(o.assigned_to, who) || o.target_users === 'all' || idIn(o.target_users, who)));
+      if (!mine) { return Response.json({ error: 'This item was not sent to you.' }, { status: 403 }); }
+    }
 
     var nowIso = new Date().toISOString();
     var updates = { acknowledged_at: nowIso, acknowledged_by: userId };
@@ -66,9 +86,13 @@ export async function POST(req) {
 //   - acknowledged items
 //   - items older than 7 days (the auto-drop window)
 export async function GET(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
   try {
     var url = new URL(req.url);
-    var userId = url.searchParams.get('user_id');
+    var claimedId = url.searchParams.get('user_id');
+    if (!sameCaller(who, claimedId)) { return Response.json({ error: 'You can only list your own items.' }, { status: 403 }); }
+    var userId = claimedId || who.userId;
     if (!userId) return Response.json({ error: 'Missing user_id query param' }, { status: 400 });
 
     var supabase = createClient(

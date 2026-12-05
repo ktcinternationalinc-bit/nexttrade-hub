@@ -13,6 +13,7 @@
 
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { supabase } from '../lib/supabase';
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 import {
   resolvePeriod,
   resolvePriorPeriod,
@@ -315,7 +316,7 @@ export default function MyPerformance({ user, userProfile, active }) {
     setCoachError('');
     setCoachMsg('');
     try {
-      const res = await fetch('/api/hr-report/coach', {
+      const res = await hubFetch('/api/hr-report/coach', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

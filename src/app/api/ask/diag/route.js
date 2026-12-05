@@ -19,11 +19,16 @@
 // error excerpts truncated to 200 chars.
 // ============================================================
 
+import { requireSignedIn, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — the AI health check answers the signed-in super admin only.
 export const dynamic = 'force-dynamic';
 // v55.83-YY — this GET-only route never keeps its reads in Next's Data Cache (it would otherwise keep them forever, across deployments)
 export const revalidate = 0;
 export const fetchCache = 'force-no-store';
-export async function GET() {
+export async function GET(request) {
+  var who = await requireSignedIn(request);
+  if (who.error) { return guardFail(who); }
+  if (who.role !== 'super_admin') { return guardFail({ error: 'The AI health check is for the super admin only.', status: 403 }); }
   var report = {
     timestamp: new Date().toISOString(),
     env: {},

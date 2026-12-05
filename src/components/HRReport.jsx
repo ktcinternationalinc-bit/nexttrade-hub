@@ -13,6 +13,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { filterActiveUsers } from '../lib/active-users';
 import { supabase } from '../lib/supabase';
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 import {
   resolvePeriod,
   resolvePriorPeriod,
@@ -172,7 +173,7 @@ export default function HRReport({ user, userProfile, users, customers }) {
   const requestReview = async (row) => {
     setReviews(prev => ({ ...prev, [row.user.id]: { ...(prev[row.user.id] || {}), loading: true, error: '' } }));
     try {
-      const res = await fetch('/api/hr-report/review', {
+      const res = await hubFetch('/api/hr-report/review', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({

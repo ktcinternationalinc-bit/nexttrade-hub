@@ -22,7 +22,17 @@
 //   (a route is crashing on real traffic).
 // ============================================================
 
+import { requireSignedIn, guardFail } from '../../../../lib/route-guards';
+import { verifyTwilioSignature } from '../../../../lib/phone-auth';
+
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — the settings list (JSON) is for a signed-in super admin; the TwiML
+// answer is for Twilio only (a valid X-Twilio-Signature). No monitor calls this route, so nothing else is let in.
+
 export const runtime = 'nodejs';
+
+function fromTwilio(req, formObj) {
+  return !!req.headers.get('x-twilio-signature') && verifyTwilioSignature(req, formObj || {});
+}
 
 function buildHealthTwiml() {
   var deployUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://nexttrade-hub.vercel.app';
@@ -44,6 +54,12 @@ function buildHealthTwiml() {
 }
 
 export async function GET(req) {
+  if (fromTwilio(req, {})) {
+    return new Response(buildHealthTwiml(), { headers: { 'Content-Type': 'text/xml' } });
+  }
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
+  if (who.role !== 'super_admin') { return guardFail({ error: 'The phone health page is for the super admin.', status: 403 }); }
   // Plain JSON for browser inspection (when called from a browser this is more useful than TwiML)
   var ua = (req.headers.get('user-agent') || '').toLowerCase();
   var isBrowser = ua.indexOf('mozilla') >= 0 || ua.indexOf('chrome') >= 0 || ua.indexOf('safari') >= 0;
@@ -79,6 +95,9 @@ export async function GET(req) {
 
 export async function POST(req) {
   // Twilio always POSTs to webhooks, so support that too
+  var formObj = {};
+  try { var fd = await req.formData(); fd.forEach(function (v, k) { formObj[k] = String(v); }); } catch (e) { formObj = {}; }
+  if (!fromTwilio(req, formObj)) { return new Response('Forbidden', { status: 403 }); }
   return new Response(buildHealthTwiml(), {
     headers: { 'Content-Type': 'text/xml' },
   });

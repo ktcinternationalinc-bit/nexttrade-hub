@@ -25,6 +25,9 @@ import { createClient } from '@supabase/supabase-js';
 import { scanForAlerts } from '../../../../lib/decision-engine';
 import { loadUserPermissions, revenueSwitchedOff } from '../../../../lib/server-permissions'; // v55.83-XK
 import * as briefingEngine from '../../../../lib/briefing-engine';
+import { isCronCall, requireSignedIn, sameCaller, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — GET = the Vercel cron only (Authorization: Bearer CRON_SECRET); POST (manual flush) = a signed-in
+// person for THEMSELVES (the super admin: anyone, or every owner when no user_id is given).
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -222,6 +225,7 @@ async function scanGmailInbox(userId) {
 }
 
 export async function GET(req) {
+  if (!isCronCall(req, process.env)) { return guardFail({ error: 'This scan runs from the Hub schedule only.', status: 401 }); }
   try {
     var summary = await runWatch(null);
     return new Response(JSON.stringify(summary), {
@@ -233,9 +237,14 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
   try {
     var body = await req.json().catch(function() { return {}; });
-    var summary = await runWatch(body && body.user_id);
+    var isSuper = who.role === 'super_admin';
+    var target = (body && body.user_id) || (isSuper ? null : who.userId);
+    if (target && !isSuper && !sameCaller(who, target)) { return guardFail({ error: 'You can only run the scan for yourself.', status: 403 }); }
+    var summary = await runWatch(target);
     return new Response(JSON.stringify(summary), {
       status: 200, headers: { 'Content-Type': 'application/json' },
     });

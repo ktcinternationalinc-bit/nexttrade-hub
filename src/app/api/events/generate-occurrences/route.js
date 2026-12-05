@@ -16,6 +16,8 @@
 import { createClient } from '@supabase/supabase-js';
 import { generateOccurrences } from '../../../../lib/recurrence';
 import { computeReminderTimes } from '../../../../lib/recurrence';
+import { requireSignedIn, isCronCall, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — GET = the nightly timer (CRON_SECRET) or a signed-in person; POST = a signed-in person.
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -186,6 +188,7 @@ async function runAllSeries() {
 }
 
 export async function GET(req) {
+  if (!isCronCall(req)) { var who = await requireSignedIn(req); if (who.error) { return guardFail(who); } }
   try {
     var summary = await runAllSeries();
     return new Response(JSON.stringify(summary), {
@@ -198,6 +201,8 @@ export async function GET(req) {
 }
 
 export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
   try {
     var body = await req.json().catch(function() { return {}; });
     if (body && body.series_id) {

@@ -18,6 +18,9 @@
 
 import { createNoStoreClient as createClient } from '../../../lib/no-store-db'; // v55.83-YY — every read fresh (no Data Cache)
 import { requireUser } from '../../../lib/phone-auth';
+import { requireSignedIn, sameCaller, guardFail } from '../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — no session = 401 (the soft mode is gone); the userId asked for must be the
+// signed-in person (their Hub user id or their sign-in id).
 export const dynamic = 'force-dynamic';
 // v55.83-YY — this GET-only route never keeps its reads in Next's Data Cache (it would otherwise keep them forever, across deployments)
 export const revalidate = 0;
@@ -29,6 +32,8 @@ var supabase = createClient(
 );
 
 export async function GET(request) {
+  var who = await requireSignedIn(request);
+  if (who.error) { return guardFail(who); }
   try {
     var url = new URL(request.url);
     var requestedUserId = url.searchParams.get('userId');
@@ -41,14 +46,16 @@ export async function GET(request) {
     try {
       var auth = await requireUser(request);
       if (auth && auth.user) {
-        if (auth.user.id !== requestedUserId) {
+        if (auth.user.id !== requestedUserId && !sameCaller(who, requestedUserId)) {
           console.warn('[conversation-log] userId mismatch: session=' + auth.user.id + ' requested=' + requestedUserId);
           return Response.json({ error: 'forbidden' }, { status: 403 });
         }
       }
       if (auth && auth.fenced) { return Response.json({ error: auth.error }, { status: auth.status || 403 }); } // Tax pack accountant: refused (Max 5 Dec)
+      if (!auth || !auth.user) { return Response.json({ error: 'Sign in again.' }, { status: 401 }); }
     } catch (e) {
-      console.warn('[conversation-log] auth check threw, soft-allowing:', e && e.message);
+      console.warn('[conversation-log] auth check threw, refusing:', e && e.message);
+      return Response.json({ error: 'Sign in again.' }, { status: 401 });
     }
 
     var rows = await supabase.from('conversation_logs')

@@ -2,6 +2,7 @@
 import { useState, useEffect } from 'react';
 import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbUpdate } from '../lib/supabase';
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 
 const TRANSLATE_TABLES = [
   { table: 'treasury', label: 'Treasury / الخزنة', arCol: 'description', enCol: 'description_en', icon: '🏦' },
@@ -26,7 +27,7 @@ export default function TranslationPanel({ user, users, isAdmin }) {
   const loadStats = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/translate', {
+      const res = await hubFetch('/api/translate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'get_stats' }),
@@ -51,7 +52,7 @@ export default function TranslationPanel({ user, users, isAdmin }) {
       while (true) {
         batchNum++;
         // 1. Fetch untranslated records
-        const fetchRes = await fetch('/api/translate', {
+        const fetchRes = await hubFetch('/api/translate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -73,7 +74,7 @@ export default function TranslationPanel({ user, users, isAdmin }) {
         setProgress({ done: totalDone, total: totalDone + records.length });
 
         // 2. Send for translation
-        const transRes = await fetch('/api/translate', {
+        const transRes = await hubFetch('/api/translate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

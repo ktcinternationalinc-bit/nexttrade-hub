@@ -12,6 +12,7 @@ import BankBalancePermissions from './BankBalancePermissions'; // eslint-disable
 import BankingAccessPanel, { BANKING_KEYS } from './BankingAccessPanel'; // v55.83-RI
 import { permFamily } from '../lib/permission-aliases'; // v55.83-UG
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WW — switches are saved by the server
+import { openGmailConnect } from '../lib/gmail-connect-client'; // 5 Dec 2026 — Connect Gmail uses a signed link for the signed-in person
 import ClickBooksOperatorPermissions from './ClickBooksOperatorPermissions';
 import { PERSONALITIES } from './AIGreeter';
 // v55.83-A.6.27.NEXT (Issue 7) — kill deactivated users leaking into Settings grids.
@@ -257,7 +258,7 @@ function AdminToolsPanel({ toast }) {
   var [result, setResult] = useState(null);
   var loadStats = async function() {
     try {
-      var res = await fetch('/api/categorize-sales');
+      var res = await hubFetch('/api/categorize-sales');
       var data = await res.json();
       setStats(data);
     } catch (e) { setStats({ error: e.message }); }
@@ -268,7 +269,7 @@ function AdminToolsPanel({ toast }) {
     setRunning(action); setResult(null);
     try {
       var body = Object.assign({ action: action }, opts || {});
-      var res = await fetch('/api/categorize-sales', {
+      var res = await hubFetch('/api/categorize-sales', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
       });
@@ -1860,7 +1861,7 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
           <div className="bg-white rounded-xl p-4">
             <h3 className="text-sm font-bold mb-3">📧 Gmail Integration</h3>
             <p className="text-xs text-slate-500 mb-3">Connect your Gmail account to read and send emails from the app and AI Secretary.</p>
-            <button onClick={() => { var url = '/api/gmail/connect'; if (user && user.id) url += '?userId=' + user.id; window.open(url, '_blank', 'width=600,height=700'); }}
+            <button onClick={() => { openGmailConnect(); }}
               className="px-4 py-2 rounded-lg text-sm font-bold text-white" style={{background:'linear-gradient(135deg, #0ea5e9, #3b82f6)'}}>
               Connect Gmail Account
             </button>
@@ -2020,7 +2021,7 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                   }
                   setF(prev => ({...prev, catTranslating: true}));
                   try {
-                    const resp = await fetch('/api/translate', {
+                    const resp = await hubFetch('/api/translate', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({ action: 'batch_translate', direction: direction, texts: [{ text: source }] })
@@ -2298,7 +2299,7 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
             <p className="text-[10px] text-blue-600 mb-3">Apply all rules to uncategorized treasury entries. Runs automatically every 24 hours via Vercel Cron, or click below to run now.</p>
             <button onClick={async () => {
               try {
-                const res = await fetch('/api/categorize', { method: 'POST' });
+                const res = await hubFetch('/api/categorize', { method: 'POST' });
                 const data = await res.json();
                 alert('Auto-categorization complete!\n\nApplied: ' + (data.applied || 0) + ' entries\nTotal uncategorized: ' + (data.total_uncategorized || 0) + '\nRules used: ' + (data.total_rules || 0));
                 onReload();

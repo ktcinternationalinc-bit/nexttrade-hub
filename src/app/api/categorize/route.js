@@ -1,5 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { sanitizeErr } from '../../../lib/sanitize-error';
+import { requireSignedIn, isCronCall, isAdminRole, guardFail } from '../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — POST (apply the rules) needs a signed-in admin; GET (counts) the nightly timer (CRON_SECRET) or a signed-in person.
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -16,7 +18,10 @@ const supabase = createClient(
 //   nightly cron chip away.
 const MAX_PER_RUN = 1000;
 
-export async function POST() {
+export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
+  if (!isAdminRole(who.role)) { return guardFail({ error: 'Applying the category rules is for an admin.', status: 403 }); }
   try {
     // Fetch all rules
     const { data: rules } = await supabase.from('expense_rules').select('*');
@@ -72,7 +77,8 @@ export async function POST() {
 }
 
 // GET /api/categorize — Check status
-export async function GET() {
+export async function GET(req) {
+  if (!isCronCall(req)) { var who = await requireSignedIn(req); if (who.error) { return guardFail(who); } }
   try {
     const { count: ruleCount } = await supabase.from('expense_rules').select('*', { count: 'exact', head: true });
     const { count: uncatCount } = await supabase.from('treasury').select('*', { count: 'exact', head: true }).or('category.is.null,category.eq.');

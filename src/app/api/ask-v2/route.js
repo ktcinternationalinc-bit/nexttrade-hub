@@ -136,7 +136,7 @@ async function toolGetAIAlerts(input) {
   return { alerts: r.data || [], count: (r.data || []).length };
 }
 
-async function toolPredictCategory(input) {
+async function toolPredictCategory(input, ctx) {
   // Delegate to the existing categorization API if the invoice id is provided,
   // otherwise return a note that we need more data.
   if (!input.invoice_id && !input.description && !input.customer_id) {
@@ -148,7 +148,8 @@ async function toolPredictCategory(input) {
     var base = process.env.NEXT_PUBLIC_APP_URL || '';
     var res = await fetch(base + '/api/categorize-sales', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      // 5 Dec 2026 — /api/categorize-sales now needs a sign-in: pass on the caller's own (never a server secret)
+      headers: { 'Content-Type': 'application/json', Authorization: (ctx && ctx.authHeader) || '' },
       body: JSON.stringify({ action: 'predict', invoice_id: input.invoice_id }),
     });
     return await res.json();
@@ -381,7 +382,7 @@ export async function POST(request) {
       "When drafting emails, call draft_email — don't write the email out as prose. " +
       "For decision-oriented questions, reason step by step, then give a clear recommendation.";
 
-    var result = await runToolLoop(apiKey, system, messages, { userId: userId, canTotals: !!(totWQ && totWQ.ok) });
+    var result = await runToolLoop(apiKey, system, messages, { userId: userId, canTotals: !!(totWQ && totWQ.ok), authHeader: request.headers.get('authorization') || '' });
     return Response.json({ ok: true, answer: result.answer, iterations: result.iterations, tool_calls: result.tool_calls, drafts: result.drafts, hit_ceiling: !!result.hit_ceiling });
   } catch (e) {
     console.error('[ask-v2] error:', e);

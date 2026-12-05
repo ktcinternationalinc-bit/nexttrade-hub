@@ -11,6 +11,7 @@ import { runDecisionEngine, detectIntent } from '../../../lib/decision-engine';
 // caps cost-runaway at 120 ask-calls per user per hour.
 import { requireUser } from '../../../lib/phone-auth';
 import { verifiedCaller } from '../../../lib/verified-caller'; // v55.83-XK — hard sign-in (was soft mode)
+import { requireSignedIn, guardFail } from '../../../lib/route-guards'; // 5 Dec 2026 — the status GET is for the signed-in super admin
 import { revenueScope, AI_REFUSAL } from '../../../lib/revenue-visibility'; // v55.83-XK
 import { checkRateLimit } from '../../../lib/rate-limit';
 // Phase 2 / S13 — Morning briefing engine. Computes top 3 things needing
@@ -77,7 +78,12 @@ function normalizeTicketStatus(raw) {
   return map[s] || null; // null = unrecognized → caller skips the update
 }
 
-export async function GET() {
+export async function GET(request) {
+  // 5 Dec 2026 (Max: "Yes, close them now"): this status answer (which keys are set + ticket count) answered anyone; nothing in the
+  // Hub calls it — now the signed-in super admin only.
+  var whoG = await requireSignedIn(request);
+  if (whoG.error) { return guardFail(whoG); }
+  if (whoG.role !== 'super_admin') { return guardFail({ error: 'The assistant status page is for the super admin.', status: 403 }); }
   var hasKey = !!process.env.SUPABASE_SERVICE_ROLE_KEY;
   var ticketCount = 0;
   try { var r = await supabase.from('tickets').select('*', { count: 'exact', head: true }); ticketCount = r.count || 0; } catch(e) {}
@@ -224,7 +230,10 @@ export async function POST(request) {
     // would pull THAT user's data into the response. The whitepaper
     // flagged this as a P0 audit gap. We enforce it here at the door.
     //
-    // Soft-mode: if the session cookie is missing entirely (e.g. an
+    // 5 Dec 2026 (Max: "Yes, close them now"): the soft mode below is gone — no session = 401. The session must be the SAME
+    // person verifiedCaller found (compared on the sign-in id, which can differ from the Hub user id). WhatsApp / phone use their
+    // own routes and are not affected.
+    // (Old) Soft-mode: if the session cookie is missing entirely (e.g. an
     // older client that hasn't refreshed), we still serve but log a
     // warning. The hard guarantee is that if a session IS present, the
     // userId in the body MUST match. This protects the common attack
@@ -234,7 +243,8 @@ export async function POST(request) {
       var authResult = await requireUser(request);
       if (authResult && authResult.user) {
         var sessionUserId = authResult.user.id;
-        if (userId && userId !== sessionUserId) {
+        var sameSignIn = String(sessionUserId || '').toLowerCase() === String(whoXK.authUserId || '').toLowerCase();
+        if (userId && userId !== sessionUserId && !sameSignIn) {
           console.warn('[ask] userId spoofing attempt: session=' + sessionUserId + ' body.userId=' + userId);
           return Response.json({ answer: 'Auth error: the user ID in the request does not match your session. Try refreshing the page.' }, { status: 403 });
         }
@@ -244,15 +254,12 @@ export async function POST(request) {
         // Tax pack accountant (Max 5 Dec): a signed-in accountant is refused, never served as "no session"
         return Response.json({ answer: authResult.error }, { status: authResult.status || 403 });
       } else {
-        // No session present — log it. Don't hard-fail during rollout
-        // (some older client paths don't propagate cookies). When all
-        // callers are updated, flip this to: return 401.
-        if (userId) {
-          console.warn('[ask] no session but userId in body — soft-allowing during rollout. user=' + userId);
-        }
+        // No session present — refused (5 Dec 2026; every screen sends the sign-in through hubFetch).
+        return Response.json({ answer: 'Please sign in again — the assistant could not confirm who you are.', error: 'no session' }, { status: 401 });
       }
     } catch (authErr) {
-      console.warn('[ask] auth lookup threw, soft-allowing:', authErr && authErr.message);
+      console.warn('[ask] auth lookup threw, refusing:', authErr && authErr.message);
+      return Response.json({ answer: 'Please sign in again — the assistant could not confirm who you are.', error: 'sign-in check failed' }, { status: 401 });
     }
 
     // v55.81 QA-15 (Max May 9 2026): per-user rate limit. Without this,

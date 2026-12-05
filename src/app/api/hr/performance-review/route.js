@@ -28,6 +28,9 @@
 // SWC-safe: var + string concatenation only.
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { requireSignedIn, sameCaller, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — the requester is the VERIFIED signed-in person (no longer requester_id from the body), then the same
+// manager-level rule as before.
 
 var API_BUILD_MARKER = 'v55.83-NK-performance-review';
 var SESSION_CAP_MIN = 16 * 60;
@@ -39,13 +42,16 @@ function r1(x) { return Math.round((Number(x) || 0) * 10) / 10; }
 function pct(a, b) { return b > 0 ? Math.round(a / b * 1000) / 10 : null; }
 
 export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
   var db = admin();
   try {
     var body = await req.json();
     var userId = body.user_id;
     var start = body.period_start;
     var end = body.period_end;
-    var by = body.requester_id || null;
+    if (!sameCaller(who, body.requester_id)) { return NextResponse.json({ error: 'The requester in the request is not the signed-in user.' }, { status: 403 }); }
+    var by = who.userId;
     var wantAi = body.want_ai !== false;
     if (!userId || !start || !end) { return NextResponse.json({ error: 'user_id, period_start and period_end are required.' }, { status: 400 }); }
 

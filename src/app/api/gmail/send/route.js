@@ -1,4 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
+import { requireSignedIn, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — the signed-in person sends from THEIR OWN connected mailbox only (a user id in the
+// body is ignored); line breaks are taken out of To / Subject so nothing can add mail headers.
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -31,12 +34,14 @@ async function getValidToken(account) {
 // POST /api/gmail/send
 // Body: { to, subject, body, userId, threadId?, inReplyTo?, triggeredBy? }
 export async function POST(request) {
+  var who = await requireSignedIn(request);
+  if (who.error) { return guardFail(who); }
   try {
     var reqBody = await request.json();
-    var to = reqBody.to;
-    var subject = reqBody.subject || '';
+    var to = reqBody.to ? String(reqBody.to).replace(/[\r\n]+/g, ' ') : reqBody.to;
+    var subject = String(reqBody.subject || '').replace(/[\r\n]+/g, ' ');
     var body = reqBody.body || '';
-    var userId = reqBody.userId;
+    var userId = who.userId;
     var threadId = reqBody.threadId;
     var inReplyTo = reqBody.inReplyTo;
     var triggeredBy = reqBody.triggeredBy || 'manual';
@@ -44,8 +49,7 @@ export async function POST(request) {
     if (!to || !body) return Response.json({ error: 'to and body are required' }, { status: 400 });
 
     // Get account
-    var accountQuery = supabase.from('email_accounts').select('*').eq('is_active', true);
-    if (userId) accountQuery = accountQuery.eq('user_id', userId);
+    var accountQuery = supabase.from('email_accounts').select('*').eq('is_active', true).in('user_id', [who.userId, who.authUserId]);
     var acctResult = await accountQuery.limit(1).maybeSingle();
     if (!acctResult.data) return Response.json({ error: 'No Gmail account connected' }, { status: 400 });
 

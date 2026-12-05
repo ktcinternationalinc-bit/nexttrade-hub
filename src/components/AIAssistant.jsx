@@ -40,7 +40,7 @@ export default function AIAssistant({ user, userProfile, users, customers }) {
   const fetchBriefing = async () => {
     if (!myId) return null;
     try {
-      const r = await fetch('/api/memory?briefing=1&userId=' + myId);
+      const r = await hubFetch('/api/memory?briefing=1&userId=' + myId);
       const data = await r.json();
       return data && data.briefing ? data.briefing : null;
     } catch (e) { return null; }

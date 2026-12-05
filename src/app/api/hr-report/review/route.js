@@ -9,8 +9,12 @@
 // string concatenation. Vercel SWC compiler.
 
 import { sanitizeErr } from '../../../../lib/sanitize-error';
+import { requirePermission, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — the HR Report permission (the same switch the HR screen checks; the super admin always).
 
 export async function POST(req) {
+  var who = await requirePermission(req, 'HR Report');
+  if (who.error) { return guardFail(who); }
   try {
     var body = await req.json();
     var name = body.name || 'Employee';

@@ -17,6 +17,7 @@
 // ============================================================
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 
 export default function PendingNadiaMessages({ userId, getUserName }) {
   var [messages, setMessages] = useState([]);
@@ -35,7 +36,7 @@ export default function PendingNadiaMessages({ userId, getUserName }) {
     try {
       // Use the dedicated GET endpoint which already applies the ack +
       // 7-day filters, so we don't have to duplicate that logic here.
-      var res = await fetch('/api/nadia/acknowledge?user_id=' + encodeURIComponent(userId));
+      var res = await hubFetch('/api/nadia/acknowledge?user_id=' + encodeURIComponent(userId));
       if (!res.ok) {
         var errBody = await res.json().catch(function () { return {}; });
         throw new Error((errBody && errBody.error) || ('HTTP ' + res.status));
@@ -65,7 +66,7 @@ export default function PendingNadiaMessages({ userId, getUserName }) {
     if (busyId) return; // prevent double-click
     setBusyId(table + ':' + id);
     try {
-      var res = await fetch('/api/nadia/acknowledge', {
+      var res = await hubFetch('/api/nadia/acknowledge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ table: table, id: id, user_id: userId }),

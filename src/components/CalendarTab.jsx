@@ -124,7 +124,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   // Calendar. Fire-and-forget. Runs at most once per mount.
   useEffect(() => {
     try {
-      fetch('/api/reminders/dispatch', { method: 'GET' }).catch(() => {});
+      hubFetch('/api/reminders/dispatch', { method: 'GET' }).catch(() => {});
     } catch (e) { /* swallow — cosmetic */ }
   }, []);
 
@@ -352,7 +352,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       let generatorFailed = false;
       for (const series_id of seriesIdsToExpand) {
         try {
-          const r = await fetch('/api/events/generate-occurrences', {
+          const r = await hubFetch('/api/events/generate-occurrences', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ series_id }),

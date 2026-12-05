@@ -1,4 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
+import { requireSignedIn, guardFail } from '../../../../lib/route-guards';
+// Closed 5 Dec 2026 (Max: "Yes, close them now") — a signed-in person only; the email is logged as sent by THAT person (never a user id from the body).
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -7,8 +9,11 @@ const supabase = createClient(
 
 // POST /api/email/send — Send email via Resend and log it
 export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
   try {
-    const { to, subject, body, cc, replyTo, senderName, userId } = await req.json();
+    const { to, subject, body, cc, replyTo, senderName } = await req.json();
+    const userId = who.userId;
 
     if (!to || !subject || !body) {
       return Response.json({ error: 'to, subject, and body are required' }, { status: 400 });

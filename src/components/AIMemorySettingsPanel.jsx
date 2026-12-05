@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect } from 'react';
+import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
 
 // Super-admin-only panel. Renders nothing for non-super-admin.
 // Drop this into SettingsTab (or anywhere else in the admin area).
@@ -17,7 +18,7 @@ export default function AIMemorySettingsPanel({ userProfile, toast }) {
     (async () => {
       setLoading(true);
       try {
-        const r = await fetch('/api/memory?settings=1&userId=' + userProfile.id);
+        const r = await hubFetch('/api/memory?settings=1&userId=' + userProfile.id);
         const data = await r.json();
         if (data.settings) setSettings(data.settings);
         if (data.warning) setWarning(data.warning);
@@ -33,7 +34,7 @@ export default function AIMemorySettingsPanel({ userProfile, toast }) {
     if (!isSuperAdmin) return;
     setItemsLoading(true);
     try {
-      const r = await fetch('/api/memory?all=1&userId=' + userProfile.id);
+      const r = await hubFetch('/api/memory?all=1&userId=' + userProfile.id);
       const data = await r.json();
       setAllItems(data.items || []);
     } catch (e) {}
@@ -44,7 +45,7 @@ export default function AIMemorySettingsPanel({ userProfile, toast }) {
     if (!isSuperAdmin || !settings) return;
     setSaving(true);
     try {
-      const r = await fetch('/api/memory', {
+      const r = await hubFetch('/api/memory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'save_settings', userId: userProfile.id, settings: settings }),
@@ -63,7 +64,7 @@ export default function AIMemorySettingsPanel({ userProfile, toast }) {
 
   const dismissItem = async (id) => {
     try {
-      await fetch('/api/memory', {
+      await hubFetch('/api/memory', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ op: 'dismiss', id: id, userId: userProfile.id }),
