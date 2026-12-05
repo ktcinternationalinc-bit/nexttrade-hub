@@ -15,6 +15,10 @@ export async function POST(req) {
     let access;
     try { access = await authorizePlaidOperation(req, 'bank.connections', false); }
     catch (eQB) { access = await authorizePlaidOperation(req, 'categories.apply', false); }
+    // GM review 5 Dec: repairing a bank link (Reconnect) needs the Bank connections permission itself; the legacy categories.apply
+    // grant may only start a new connection. Checked before the body is read (the check may look at the request).
+    var viaConnections = true;
+    try { await authorizePlaidOperation(req, 'bank.connections', false); } catch (eRC) { viaConnections = false; }
     const body = (await readBankJson(req)) || {};
     const env = process.env.PLAID_ENV || 'sandbox';
     const base = PLAID_BASE[env] || PLAID_BASE.sandbox;
@@ -25,6 +29,7 @@ export async function POST(req) {
     var reconnectId = typeof body.connection_id === 'string' && /^[0-9a-f-]{36}$/i.test(body.connection_id) ? body.connection_id : null;
     var updateToken = null;
     if (body.connection_id && !reconnectId) { return plaidJson({ error: 'Pick the bank link to reconnect.', env: env }, { status: 400 }); }
+    if (reconnectId && !viaConnections) { return plaidJson({ error: 'Reconnecting a bank link needs the Bank connections permission.', env: env }, { status: 403 }); }
     if (reconnectId) {
       var cr = await access.db.from('bank_connections').select('id, status, access_token').eq('id', reconnectId).maybeSingle();
       if (cr.error || !cr.data || !cr.data.access_token || cr.data.status === 'archived' || cr.data.status === 'manual') {
