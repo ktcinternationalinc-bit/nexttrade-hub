@@ -68,12 +68,13 @@ function latest(rows, key, revision) {
   return result;
 }
 
-function visibleBill(bill, floor) {
+export function visibleBill(bill, floor) {
   return !!bill && (!bill.wave_business_id || bill.wave_business_id === US_WAVE_BUSINESS_ID)
     && validSelectionDate(bill.bill_date) && (!floor || bill.bill_date >= floor);
 }
 
-function usableBill(bill, line) {
+// Exported for the automatic linker: the same eligibility the manual save checks.
+export function usableBill(bill, line) {
   const total = numeric(line?.cost_amount ?? line?.amount);
   return bill?.record_status === 'active' && bill.disputed !== true && bill.currency === 'USD' && line?.line_kind === 'charge'
     && total !== null && total >= 0 && Number.isSafeInteger(Math.round(total * 100));

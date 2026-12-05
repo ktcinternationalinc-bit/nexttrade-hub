@@ -33,6 +33,7 @@ import { readBillFromBase64, insertImportedBill, vendorBillType, findExactSameBi
 import { exactSameWords } from '../../../../lib/bill-dup-scan'; // v55.83-UQ
 import { importSort, BILL_TYPE_LABEL, BILL_DIRECTIONS } from '../../../../lib/bill-extract';
 import { autoValidatePayroll } from '../../../../lib/payroll-auto-validate-server'; // v55.83-AAD
+import { inboundAutoLinkAfterValidation } from '../../../../lib/inbound-autolink-server'; // Max 5 Dec — link loads to freight lines by itself
 import { saveBillLines, runPriceCheck, loadLines, loadPriceRules, loadCommissionRules, recheckOpenBills } from '../../../../lib/bill-lines-server'; // v55.83-RQ
 import { commissionRuleFor, productInventory, spendReport, periodRange, normText, shapeLine, priceCheck as priceCheckPure, defaultDirectionFor } from '../../../../lib/bill-lines';
 import { billDupVerdict } from '../../../../lib/bill-dup-server'; // v55.83-QH
@@ -1254,7 +1255,10 @@ export async function POST(req) {
           warehouse_reference: vPatch.warehouse_reference || null, system_match: body.system_match || null } });
       try { await db.from('vendor_bills').update({ validation_draft: null }).eq('id', body.id); } catch (eVD) { /* RU SQL not run */ } // RU — the draft is done
       await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes.substring(0, 200), shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined }, work); // v55.83-QI / RO
-      return NextResponse.json({ ok: true, validated: true });
+      // Max 5 Dec — a validated freight bill whose line names exactly one warehouse load is linked to that load by the Hub itself
+      // (inbound-autolink-server.js: the manual cost-mapping save, payroll never, nothing overwritten). Never blocks the validation.
+      var autoLinkVB = await inboundAutoLinkAfterValidation(dbFullZD, body.id, process.env);
+      return NextResponse.json({ ok: true, validated: true, inbound_autolink: { linked: autoLinkVB.linked || 0 } });
     }
     if (action === 'reopen_validation') {
       var rNote = String(body.reason || '').trim();

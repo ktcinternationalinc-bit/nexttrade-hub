@@ -1,0 +1,302 @@
+// Inbound trucking: the Hub links a warehouse load (receipt) to the trucking bill line that names it, by itself.
+// Max, 5 Dec 2026: "This should be an automated process. Doesn't need someone manually to do it... You should be able to link
+// them directly... That should be an automated process from the get-go."
+//
+// NexPac sends one monthly freight bill that lists every Kronos truck, one line per load, e.g.
+//   "Freight Kronos Invoice # KLNX167 - 06/05/26 - 80209228 (BONDED) | 725"
+// and the warehouse receipt carries the same load reference (data.reference_number = 80209228).
+//
+// A bill line is linked to a receipt ONLY when ALL of these hold:
+//   1. the bill is active, USD, not disputed and validated (validation_status 'validated'), on the KTC (US) books and inside the
+//      permitted history (visibleBill + usableBill, the same checks the manual save makes);
+//   2. the line is a charge line whose description names the receipt's reference number as a whole token
+//      (descriptionNamesReference, the Work Feed's token rule), the reference being at least 6 characters;
+//   3. that reference appears in exactly ONE line of an active bill, across every bill this connection can read;
+//   4. that line names exactly ONE stored receipt (any reference of any receipt of this warehouse source);
+//   5. the receipt has no current mapping, and the line has never been mapped (no version at all, retired ones included, so a
+//      person's "Retire mapping" is never undone by the Hub);
+//   6. the receipt is complete and verified (receiptProblem, the Work Feed's readiness rule).
+// The mapping covers the whole load ("Full receipt": every scanned pound of the receipt, as the editor's Full receipt choice)
+// and the line's full amount. It is checked by the editor's own checkMappingDraft and saved by saveInboundCostMapping, the
+// manual save path (RPC hub_save_pnl_inbound_cost_mapping, with its lock, revision, snapshot, payroll and capacity guards).
+// Reason saved: "Linked automatically: bill <number> line names load <reference>". A person can change or retire it in the
+// cost mapping editor like any other mapping. Nothing is ever deleted or overwritten; a second run changes nothing.
+// Payroll bills are never read here (the connection always leaves payroll out, even for the super admin).
+// Server only. SWC-safe: var + string concatenation.
+import { normRef } from './weight-check';
+import { descriptionNamesReference, receiptProblem } from './inbound-bill-work-feed-server';
+import { inboundBillSnapshot, saveInboundCostMapping, usableBill, visibleBill } from './profitability-inbound-mappings-server';
+import { checkMappingDraft, mappingAmountCents, receiptChoices } from './profitability-inbound-mapping-view';
+import { validSelectionDate } from './profitability-report-selections-server';
+import { loadPayrollBills, payrollFilteredDb } from './payroll-bills';
+import { loadUserPermissions } from './server-permissions';
+import { windowFloorFor } from './visibility-window-server';
+import { receiptsFeedConfig } from './weight-check-feed-server';
+
+export var INBOUND_AUTOLINK_BUILD = 'inbound-autolink-v1';
+export var INBOUND_AUTOLINK_REASON_PREFIX = 'Linked automatically: ';
+export var INBOUND_AUTOLINK_MIN_REFERENCE = 6;
+// Optional: the Hub user (users.id, must be a super admin) the automatic runs (timer, after a bill is validated) save as.
+// Not set: the one super admin. The reason text always marks the mapping as made by the Hub.
+export var INBOUND_AUTOLINK_ACTOR_ENV = 'INBOUND_AUTOLINK_ACTOR_ID';
+
+var SOURCES = { 'nextrade-live': 1, 'nextrade-staging': 1 };
+var UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+var PAGE = 250, MAX_ROWS = 20000, BATCH = 100, TOKENS_PER_QUERY = 40;
+var BILL_COLUMNS = 'id,bill_number,vendor_name,bill_date,wave_business_id,bill_type,shipment_direction,release_number,record_status,currency,disputed,validation_status';
+var LINE_COLUMNS = 'id,bill_id,line_kind,description,qty,unit,amount,cost_amount';
+var RECEIPT_COLUMNS = 'id,source,receipt_id,version_no,content_hash,state,data,fetched_at';
+
+function text(v) { return typeof v === 'string' || typeof v === 'number' ? String(v).trim() : ''; }
+function autoLinkError(message, status) { var e = new Error(message); e.status = status || 503; e.autoLinkSafe = true; return e; }
+
+async function readPages(build, label) {
+  var rows = [];
+  for (var offset = 0; ; offset += PAGE) {
+    var res;
+    try { res = await build().range(offset, offset + PAGE - 1); } catch (e) { throw autoLinkError(label + ' could not be read. Nothing was linked.'); }
+    if (res && res.error) {
+      var missing = ['42P01', 'PGRST205'].indexOf(res.error.code) >= 0;
+      throw autoLinkError(label + (missing ? ' needs its database setup. Nothing was linked.' : ' could not be read. Nothing was linked.'));
+    }
+    if (!res || !Array.isArray(res.data)) { throw autoLinkError(label + ' could not be read. Nothing was linked.'); }
+    rows = rows.concat(res.data);
+    if (rows.length > MAX_ROWS) { throw autoLinkError(label + ' exceeds the safe read limit. Nothing was linked.', 413); }
+    if (res.data.length < PAGE) { return rows; }
+  }
+}
+
+async function readByIds(db, table, columns, field, ids, label) {
+  var rows = [];
+  for (var i = 0; i < ids.length; i += BATCH) {
+    var batch = ids.slice(i, i + BATCH);
+    rows = rows.concat(await readPages(function () { return db.from(table).select(columns).in(field, batch).order('id'); }, label));
+  }
+  return rows;
+}
+
+// the reference as the linker uses it: the receipt's own Reference No, at least 6 letters / digits once separators are dropped
+export function autoLinkReference(receipt) {
+  var raw = text(receipt && receipt.reference_number);
+  if (!raw || raw.length > 160 || normRef(raw).length < INBOUND_AUTOLINK_MIN_REFERENCE) { return null; }
+  var tokens = raw.toUpperCase().match(/[A-Z0-9]+/g);
+  if (!tokens || !tokens.length) { return null; }
+  // the longest token: any text naming the whole reference contains it, so it narrows the database read without losing a line
+  var longest = tokens.slice().sort(function (a, b) { return b.length - a.length || (a < b ? -1 : a > b ? 1 : 0); })[0];
+  return { raw: raw, longest: longest };
+}
+
+function names(description, ref) {
+  var d = typeof description === 'string' ? description.toUpperCase() : '';
+  return d.indexOf(ref.longest) >= 0 && descriptionNamesReference(description, ref.raw, INBOUND_AUTOLINK_MIN_REFERENCE);
+}
+
+export function isAutoLinkReason(reason) { return typeof reason === 'string' && reason.indexOf(INBOUND_AUTOLINK_REASON_PREFIX) === 0; }
+export function autoLinkReason(bill, ref) {
+  return (INBOUND_AUTOLINK_REASON_PREFIX + 'bill ' + (text(bill && bill.bill_number).slice(0, 120) || String(bill && bill.id)) + ' line names load ' + ref.raw).slice(0, 1000);
+}
+
+function latestReceipts(rows, source) {
+  var out = new Map(), conflict = new Set();
+  rows.forEach(function (row) {
+    if (!row || row.source !== source || !text(row.receipt_id) || !Number.isSafeInteger(row.version_no) || row.version_no < 1) { return; }
+    var id = text(row.receipt_id), prev = out.get(id);
+    if (prev && prev.version_no === row.version_no && prev.content_hash !== row.content_hash) { conflict.add(id); }
+    if (!prev || row.version_no > prev.version_no) { out.set(id, row); }
+  });
+  conflict.forEach(function (id) { var r = out.get(id); if (r) { out.set(id, Object.assign({}, r, { autolinkConflict: true })); } });
+  return out;
+}
+
+// What the Hub would link now. db must leave payroll out (runInboundAutoLinkJob builds it). Reads only.
+// opts: { source, floor (null = all history), billIds (optional: only lines of these bills) }
+export async function planInboundAutoLinks(db, opts) {
+  var o = opts || {};
+  var source = o.source, floor = o.floor || null;
+  if (!SOURCES[source] || (floor !== null && !validSelectionDate(floor))) { throw autoLinkError('Warehouse source or history scope could not be verified. Nothing was linked.'); }
+  var onlyBills = Array.isArray(o.billIds) ? new Set(o.billIds.map(String)) : null;
+
+  // 1. stored receipts of this warehouse source (latest copy of each)
+  var receiptRows = await readPages(function () { return db.from('wc_receipt_versions').select(RECEIPT_COLUMNS).eq('source', source).order('id'); }, 'Stored warehouse receipts');
+  var receipts = latestReceipts(receiptRows, source);
+  var refs = [];
+  receipts.forEach(function (row, id) {
+    var ref = autoLinkReference(row.data);
+    if (ref) { refs.push({ receipt_id: id, ref: ref, row: row }); }
+  });
+
+  // 2. every mapping ever saved: a line with any version (retired included) is a person's or an earlier run's; a receipt in a
+  //    current mapping is covered already
+  var versions = await readPages(function () { return db.from('pnl_inbound_cost_versions').select('id,bill_line_id,revision,source').order('id'); }, 'Inbound cost mappings');
+  var linesWithHistory = new Set(), latestByLine = new Map();
+  versions.forEach(function (v) {
+    if (!v) { return; }
+    linesWithHistory.add(String(v.bill_line_id));
+    var prev = latestByLine.get(String(v.bill_line_id));
+    if (!prev || Number(v.revision) > Number(prev.revision)) { latestByLine.set(String(v.bill_line_id), v); }
+  });
+  var current = Array.from(latestByLine.values());
+  var sourceOfVersion = new Map(current.map(function (v) { return [String(v.id), v.source]; }));
+  var parts = await readByIds(db, 'pnl_inbound_cost_parts', 'id,version_id,receipt_id', 'version_id', current.map(function (v) { return v.id; }), 'Inbound cost mapping parts');
+  var mappedReceipts = new Set();
+  parts.forEach(function (p) { if (p && sourceOfVersion.has(String(p.version_id))) { mappedReceipts.add(sourceOfVersion.get(String(p.version_id)) + '|' + text(p.receipt_id)); } });
+
+  // 3. bill lines that could name a reference (narrowed by the database on the longest token, decided here by the token rule)
+  var tokens = Array.from(new Set(refs.map(function (r) { return r.ref.longest; }))).sort();
+  var lineMap = new Map();
+  for (var t = 0; t < tokens.length; t += TOKENS_PER_QUERY) {
+    var filter = tokens.slice(t, t + TOKENS_PER_QUERY).map(function (tok) { return 'description.ilike.%' + tok + '%'; }).join(',');
+    var found = await readPages(function () { return db.from('vendor_bill_lines').select(LINE_COLUMNS).or(filter).order('id'); }, 'Bill lines');
+    found.forEach(function (line) { if (line && line.id) { lineMap.set(String(line.id), line); } });
+  }
+  var lines = Array.from(lineMap.values());
+  var bills = await readByIds(db, 'vendor_bills', BILL_COLUMNS, 'id', Array.from(new Set(lines.map(function (l) { return String(l.bill_id); }))), 'Bills');
+  var billMap = new Map(bills.map(function (b) { return [String(b.id), b]; }));
+  var activeLines = lines.filter(function (l) { var b = billMap.get(String(l.bill_id)); return !!b && b.record_status === 'active'; });
+
+  var links = [], skipped = [];
+  function skip(entry, reason, extra) { skipped.push(Object.assign({ receipt_id: entry.receipt_id, reference: entry.ref.raw, reason: reason }, extra || {})); }
+  refs.sort(function (a, b) { return a.receipt_id < b.receipt_id ? -1 : a.receipt_id > b.receipt_id ? 1 : 0; });
+  refs.forEach(function (entry) {
+    var row = entry.row;
+    var date = text(row.data && row.data.receipt_date).slice(0, 10);
+    if (floor && (!validSelectionDate(date) || date < floor)) { return; } // outside the permitted history: never linked, never listed
+    var naming = activeLines.filter(function (l) { return names(l.description, entry.ref); });
+    if (onlyBills && !naming.some(function (l) { return onlyBills.has(String(l.bill_id)); })) { return; }
+    if (mappedReceipts.has(source + '|' + entry.receipt_id)) { return skip(entry, 'receipt_already_mapped'); }
+    if (naming.length === 0) { return skip(entry, 'no_bill_line_names_this_load'); }
+    if (naming.length > 1) { return skip(entry, 'reference_on_several_bill_lines', { bill_line_ids: naming.map(function (l) { return l.id; }).sort() }); }
+    var line = naming[0], bill = billMap.get(String(line.bill_id));
+    var where = { bill_id: bill.id, bill_number: text(bill.bill_number) || null, bill_line_id: line.id };
+    var loads = refs.filter(function (other) { return names(line.description, other.ref); }).map(function (other) { return other.receipt_id; });
+    if (new Set(loads).size !== 1) { return skip(entry, 'bill_line_names_several_loads', Object.assign({ receipt_ids: loads.sort() }, where)); }
+    if (linesWithHistory.has(String(line.id))) { return skip(entry, 'bill_line_already_mapped', where); }
+    if (bill.validation_status !== 'validated') { return skip(entry, 'bill_not_validated', where); }
+    if (bill.disputed === true) { return skip(entry, 'bill_disputed', where); }
+    if (bill.currency !== 'USD') { return skip(entry, 'bill_not_usd', where); }
+    if (!visibleBill(bill, floor)) { return skip(entry, 'bill_outside_ktc_books_or_history', where); }
+    if (line.line_kind !== 'charge') { return skip(entry, 'bill_line_not_a_charge', where); }
+    // the line's amount in cents exactly as the editor reads it (cost amount first, half-up like the database)
+    var rawAmount = line.cost_amount !== null && line.cost_amount !== undefined ? line.cost_amount : line.amount;
+    var cents = mappingAmountCents(typeof rawAmount === 'number' ? rawAmount.toFixed(6).replace(/\.?0+$/, '') : rawAmount, true);
+    if (!usableBill(bill, line) || cents === null || !(cents > 0)) { return skip(entry, 'bill_line_amount_not_usable', where); }
+    var problem = row.autolinkConflict ? 'receipt_copies_conflict' : receiptProblem(row, source);
+    if (problem) { return skip(entry, 'receipt_not_ready', Object.assign({ detail: problem }, where)); }
+    // the editor's own check, with the editor's Full receipt choice: all scanned pounds, the whole line amount
+    var receipt = Object.assign({}, row.data, { state: row.state, version_no: row.version_no, content_hash: row.content_hash });
+    var choice = receiptChoices([receipt])[0];
+    if (!choice || !choice.ready || !(choice.weight_lb > 0)) { return skip(entry, 'receipt_not_ready', Object.assign({ detail: (choice && choice.reason) || 'no weight' }, where)); }
+    var eligible = Object.assign({}, line, { bill: bill, eligible: usableBill(bill, line) });
+    var checked = checkMappingDraft({ line: eligible, receipts: [receipt], source: source,
+      parts: [{ receipt_id: choice.id, amount: (cents / 100).toFixed(2), covered_weight_lb: String(choice.weight_lb), coverage_kind: 'full_receipt' }] });
+    if (!checked.ok || checked.payloadParts.length !== 1 || checked.payloadParts[0].amount_cents !== checked.source_cents) {
+      return skip(entry, 'mapping_check_failed', Object.assign({ detail: (checked.errors || []).join(' ') }, where));
+    }
+    links.push({ receipt_id: entry.receipt_id, reference: entry.ref.raw, bill_id: bill.id, bill_number: text(bill.bill_number) || null,
+      vendor: text(bill.vendor_name) || null, bill_date: bill.bill_date, bill_line_id: line.id, description: text(line.description).slice(0, 200),
+      amount_cents: checked.payloadParts[0].amount_cents, covered_weight_lb: checked.payloadParts[0].covered_weight_lb, coverage_kind: 'full_receipt',
+      reason: autoLinkReason(bill, entry.ref), parts: checked.payloadParts, snapshot: inboundBillSnapshot(bill, line) });
+  });
+  return { source: source, floor: floor, receipts_checked: receipts.size, references_usable: refs.length, links: links, skipped: skipped };
+}
+
+function counts(plan, links) {
+  var byReason = {};
+  plan.skipped.forEach(function (s) { byReason[s.reason] = (byReason[s.reason] || 0) + 1; });
+  return { receipts_checked: plan.receipts_checked, references_usable: plan.references_usable,
+    would_link: links.filter(function (l) { return l.status === 'would_link'; }).length,
+    linked: links.filter(function (l) { return l.status === 'linked'; }).length,
+    failed: links.filter(function (l) { return l.status === 'failed'; }).length,
+    skipped: plan.skipped.length, skipped_by_reason: byReason };
+}
+
+// Plan, then (apply === true) save each link through the manual save path. Default: dry run, nothing written.
+// opts: { source, floor, apply, actorId (a Hub users.id the save records), billIds }
+export async function runInboundAutoLink(db, opts) {
+  var o = opts || {};
+  var apply = o.apply === true;
+  if (apply && !UUID.test(String(o.actorId || ''))) { throw autoLinkError('No Hub user to record the automatic links under. Nothing was linked.'); }
+  var plan = await planInboundAutoLinks(db, o);
+  var links = [];
+  for (var i = 0; i < plan.links.length; i++) {
+    var l = plan.links[i];
+    var out = { receipt_id: l.receipt_id, reference: l.reference, bill_id: l.bill_id, bill_number: l.bill_number, vendor: l.vendor, bill_date: l.bill_date,
+      bill_line_id: l.bill_line_id, description: l.description, amount_cents: l.amount_cents, covered_weight_lb: l.covered_weight_lb,
+      coverage_kind: l.coverage_kind, reason: l.reason, status: apply ? 'linked' : 'would_link' };
+    if (apply) {
+      try {
+        var saved = await saveInboundCostMapping(db, { bill_line_id: l.bill_line_id, revision: 0, bill_snapshot: l.snapshot, parts: l.parts, reason: l.reason },
+          { source: plan.source, floor: plan.floor, userId: o.actorId });
+        out.version_id = saved && saved.version ? saved.version.id : null;
+      } catch (e) {
+        out.status = 'failed'; out.error = (e && e.status && e.message) || 'The link could not be saved.';
+      }
+    }
+    links.push(out);
+  }
+  return { ok: true, build: INBOUND_AUTOLINK_BUILD, apply: apply, source: plan.source, floor: plan.floor, links: links, skipped: plan.skipped,
+    counts: counts(plan, links) };
+}
+
+// The Hub user an automatic run (timer / after validation) records: INBOUND_AUTOLINK_ACTOR_ID if set (must be a super admin),
+// otherwise the one super admin. → { id, via } | { error }
+export async function autoLinkSystemActor(raw, env) {
+  var configured = text((env || {})[INBOUND_AUTOLINK_ACTOR_ENV]);
+  var id = configured, via = 'configured';
+  if (!configured) {
+    var res = await raw.from('users').select('id, role').eq('role', 'super_admin').limit(5);
+    if (!res || res.error || !Array.isArray(res.data)) { return { error: 'The super admin could not be read. Nothing was linked.' }; }
+    var supers = res.data.filter(function (u) { return u && u.role === 'super_admin' && UUID.test(String(u.id || '')); });
+    if (supers.length !== 1) { return { error: 'Set ' + INBOUND_AUTOLINK_ACTOR_ENV + ' to the Hub user the automatic links are saved under (there is not exactly one super admin). Nothing was linked.' }; }
+    id = String(supers[0].id); via = 'sole_super_admin';
+  }
+  if (!UUID.test(id)) { return { error: INBOUND_AUTOLINK_ACTOR_ENV + ' is not a Hub user id. Nothing was linked.' }; }
+  var ctx = await loadUserPermissions(raw, id);
+  if (ctx.readError || ctx.isSuperAdmin !== true) { return { error: INBOUND_AUTOLINK_ACTOR_ENV + ' must name a super admin. Nothing was linked.' }; }
+  return { id: id, via: via, ctx: ctx };
+}
+
+// Everything a caller needs: warehouse source, who the save records, permitted history, and a connection that leaves payroll
+// out (always, even for the super admin: payroll is never linked automatically).
+// opts: { apply, callerId (a verified super admin, from the route) | null (timer / validation hook), billIds, env, trigger }
+export async function runInboundAutoLinkJob(raw, opts) {
+  var o = opts || {};
+  var env = o.env || {};
+  try {
+    var feed = receiptsFeedConfig(env);
+    if (feed.error || !SOURCES[feed.source]) { return { ok: false, status: 503, error: 'Warehouse source could not be verified. Nothing was linked.' }; }
+    var actor;
+    if (o.callerId) {
+      var ctx = await loadUserPermissions(raw, o.callerId);
+      if (ctx.readError || ctx.isSuperAdmin !== true) { return { ok: false, status: 403, error: 'Automatic inbound links are run by the super admin only.' }; }
+      actor = { id: String(o.callerId), via: 'signed_in_super_admin', ctx: ctx };
+    } else {
+      actor = await autoLinkSystemActor(raw, env);
+    }
+    if (actor.error && o.apply === true) { return { ok: false, status: 503, error: actor.error }; }
+    var floor = null;
+    if (actor.ctx) {
+      var w = await windowFloorFor(raw, actor.ctx);
+      if (w.error) { return { ok: false, status: 503, error: 'Permitted history could not be verified. Nothing was linked.' }; }
+      floor = w.floor || null;
+    }
+    var pay = await loadPayrollBills(raw);
+    if (pay.error) { return { ok: false, status: 503, error: 'The payroll list could not be read. Nothing was linked.' }; }
+    var db = payrollFilteredDb(raw, { isSuper: false, pay: pay, canSeeLines: true, lines: { ids: {} } });
+    var result = await runInboundAutoLink(db, { source: feed.source, floor: floor, apply: o.apply === true, actorId: actor.id, billIds: o.billIds });
+    result.trigger = o.trigger || null;
+    result.actor = actor.error ? { error: actor.error } : { id: actor.id, via: actor.via };
+    return result;
+  } catch (e) {
+    return { ok: false, status: (e && e.status) || 503, error: e && e.autoLinkSafe ? e.message : 'Automatic inbound links could not be run. Nothing was linked.' };
+  }
+}
+
+// After a bill is validated (bills route, validate_bill): link that bill's lines. Never fails the validation; counts only.
+export async function inboundAutoLinkAfterValidation(raw, billId, env) {
+  try {
+    var r = await runInboundAutoLinkJob(raw, { apply: true, billIds: [String(billId)], env: env || {}, trigger: 'bill_validated' });
+    if (!r || r.ok !== true) { return { ok: false, linked: 0 }; }
+    return { ok: true, linked: r.counts.linked, failed: r.counts.failed };
+  } catch (e) { return { ok: false, linked: 0 }; }
+}

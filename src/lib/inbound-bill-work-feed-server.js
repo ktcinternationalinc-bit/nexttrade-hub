@@ -3,7 +3,7 @@ import { inboundBillWorkItems } from './inbound-bill-work-feed';
 import { prepareInboundMappingEvidence } from './profitability-inbound-mappings-server';
 import { inboundReceiptBasis } from './profitability-inbound-evidence';
 import { validSelectionDate } from './profitability-report-selections-server';
-import { canonical, normRef, proposeLinks } from './weight-check';
+import { billUnit, canonical, normRef, proposeLinks } from './weight-check';
 import { receiptHash, sha } from './weight-check-server';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { acctAccess } from './accounting-access';
@@ -25,7 +25,10 @@ export function inboundWorkFeedTier(ctx) {
   if (INBOUND_WORK_FEED_PERMISSIONS.every(permission => userHasPermission(ctx, permission))) return 'mapping';
   return INBOUND_WORK_FEED_INTAKE_PERMISSIONS.every(permission => userHasPermission(ctx, permission)) ? 'intake' : null;
 }
-export const INBOUND_WORK_FEED_LIMITS = { rows: 20000, page: 250, batch: 100, bytes: 8000000 };
+// Max, 5 Dec 2026 ("This should be an automated process"): the words on a load whose
+// reference no entered bill line names yet. The Hub links it by itself (inbound-autolink-server.js).
+export const INBOUND_AUTOLINK_WAITING = 'No trucking bill names this load yet — the Hub links it by itself when the bill arrives.';
+export const INBOUND_WORK_FEED_LIMITS ={ rows: 20000, page: 250, batch: 100, bytes: 8000000 };
 const SOURCES = new Set(['nextrade-live', 'nextrade-staging']);
 const BILL_COLUMNS = 'id,bill_number,vendor_name,bill_date,wave_business_id,bill_type,shipment_direction,release_number,other_reference,record_status,currency,disputed,validation_status';
 const LINE_COLUMNS = 'id,bill_id,line_kind,description,qty,unit,amount,cost_amount';
@@ -153,7 +156,8 @@ async function readEvidence(db, { source, floor }) {
   return { versions, current, parts, bills: visible, lines, receiptVersions };
 }
 
-function receiptProblem(row, source) {
+// Exported for the automatic linker (inbound-autolink-server.js): the same readiness rule.
+export function receiptProblem(row, source) {
   const receipt = row.data;
   if (row.source !== source || receipt?.source !== source || text(receipt?.id) !== text(row.receipt_id)) return 'receipt_identity_unverified';
   if (typeof row.content_hash !== 'string' || receiptHash(receipt) !== row.content_hash) return 'receipt_hash_unverified';
@@ -167,21 +171,41 @@ function receiptProblem(row, source) {
   return null;
 }
 
-function descriptionMatches(description, receipt) {
+// The one "this text names that reference" rule: the reference's letters and digits, in
+// order, as a whole token (separators between them may differ or be absent). Shared with
+// the automatic linker, which asks for at least 6 characters.
+export function descriptionNamesReference(description, ref, minLength = 4) {
   if (typeof description !== 'string') return false;
+  const raw = text(ref), normalized = normRef(raw);
+  if (raw.length > 160 || normalized.length < minLength) return false;
+  const tokens = raw.toUpperCase().match(/[A-Z0-9]+/g);
+  return !!tokens?.length && new RegExp('(?:^|[^A-Z0-9])' + tokens.join('[^A-Z0-9]*') + '(?:$|[^A-Z0-9])').test(description.toUpperCase());
+}
+
+function descriptionMatches(description, receipt) {
   const refs = [receipt.reference_number, receipt.info?.cgt_reference, receipt.info?.container_trailer_number, receipt.nexpac_bill];
-  return refs.some(ref => {
-    const raw = text(ref), normalized = normRef(raw);
-    if (raw.length > 160 || normalized.length < 4) return false;
-    const tokens = raw.toUpperCase().match(/[A-Z0-9]+/g);
-    return tokens?.length && new RegExp('(?:^|[^A-Z0-9])' + tokens.join('[^A-Z0-9]*') + '(?:$|[^A-Z0-9])').test(description.toUpperCase());
-  });
+  return refs.some(ref => descriptionNamesReference(description, ref));
+}
+
+// Max, 5 Dec: NexPac product bills (paper / chemicals by LBS or YDS plus "Commission
+// 12.5%") were offered as "may be for this load" because the receipt carries the NexPac
+// bill number. A bill is a product bill only when it has lines and EVERY line is a goods
+// line (kind item / product / commission, a "commission" line, or priced by weight or
+// length) and no line speaks of freight or trucking. Unsure = not a product bill.
+const FREIGHT_WORDS = /\b(freight|truck|trucks|trucking|trucker|haul|hauling|cartage|drayage|transport|transportation|delivery|carrier|kronos)\b/i;
+export function productOnlyBill(bill, lines) {
+  if (!Array.isArray(lines) || !lines.length || ['trucking', 'shipping'].includes(text(bill?.bill_type).toLowerCase())) return false;
+  return lines.every(line => !FREIGHT_WORDS.test(text(line?.description))
+    && (['item', 'product', 'commission'].includes(line?.line_kind) || /\bcommission\b/i.test(text(line?.description))
+      || ['weight', 'length'].includes(billUnit(line?.unit).kind)));
 }
 
 function candidateBills(receipt, bills, linesByBill, linked) {
+  // A charge line naming the load always stays (exact description match). A header
+  // reference match stays unless the bill is a product bill (productOnlyBill).
   return bills.filter(bill => bill.record_status === 'active' && bill.currency === 'USD' && bill.disputed !== true
-    && !linked.has(bill.id) && (proposeLinks(bill, [receipt]).candidates.length > 0
-      || list(linesByBill.get(bill.id)).some(line => line.line_kind === 'charge' && descriptionMatches(line.description, receipt))))
+    && !linked.has(bill.id) && (list(linesByBill.get(bill.id)).some(line => line.line_kind === 'charge' && descriptionMatches(line.description, receipt))
+      || (proposeLinks(bill, [receipt]).candidates.length > 0 && !productOnlyBill(bill, list(linesByBill.get(bill.id))))))
     .map(bill => ({ bill_id: bill.id, bill_number: short(bill.bill_number) || null, vendor: short(bill.vendor_name) || null }))
     .sort((a, b) => a.bill_id.localeCompare(b.bill_id));
 }
@@ -209,7 +233,7 @@ export async function loadInboundBillWorkFeed(db, { source, userId, floor = null
     // An inaccessible bill must not silently turn an existing mapping into zero.
     if (!billMap.has(version.bill_id) || lineMap.get(version.bill_line_id)?.bill_id !== version.bill_id) blocked.set(k, 'coverage_evidence_unavailable');
   }
-  const allowed = new Map(), facts = {}, candidates = {}, candidateSearch = {}, skipped = new Map();
+  const allowed = new Map(), facts = {}, candidates = {}, candidateSearch = {}, skipped = new Map(), waiting = new Set();
   for (const [id, row] of receiptRows) {
     const date = text(row.data?.receipt_date).slice(0, 10);
     // Unknown/out-of-window receipt dates never expand a restricted history scope.
@@ -224,6 +248,11 @@ export async function loadInboundBillWorkFeed(db, { source, userId, floor = null
     facts[k] = { date, reference: short(receipt.reference_number || receipt.info?.cgt_reference || receipt.nexpac_bill),
       bonded: [true, 1, '1'].includes(receipt.is_bonded_order) ? true : [false, 0, '0'].includes(receipt.is_bonded_order) ? false : null };
     candidates[k] = candidateBills(receipt, input.bills, linesByBill, linked.get(k) || new Set());
+    // Max, 5 Dec: the Hub links a load to its trucking bill line by itself
+    // (inbound-autolink-server.js). Said only when it could: a usable reference, no
+    // mapping on the load yet, and no entered bill line names the reference.
+    const ref = text(receipt.reference_number);
+    if (normRef(ref).length >= 6 && !linked.get(k)?.size && !input.lines.some(line => descriptionNamesReference(line.description, ref, 6))) waiting.add(k);
     // Exhaustive absence is deliberately unavailable: reference searches only
     // establish positive suggestions, even when every authorized page was read.
     // So an empty result gives a named bill_review task, never bill_missing.
@@ -279,12 +308,15 @@ export async function loadInboundBillWorkFeed(db, { source, userId, floor = null
       : linked ? 'Check this bill is the trucking bill for load ' + item.receipt.id + (item.receipt.reference ? ' (reference ' + item.receipt.reference + ')' : '') + '.'
       : item.todo;
     const extra = readOnly ? { read_only: true } : {};
+    const autoWords = item.state === 'bill_review' && waiting.has(key(source, item.receipt.id)) ? ' ' + INBOUND_AUTOLINK_WAITING : '';
     if (mapping) {
       const { issue_plain: _plain, ...full } = item;
-      return { ...full, target, steps, todo, tier, ...extra };
+      return { ...full, issue: full.issue + autoWords, target, steps, todo, tier, ...extra };
     }
     // Explicit list, so a field added to the helper later cannot leak to this tier.
-    return { group: item.group, key: item.key, state: item.state, priority: item.priority, title: item.title, issue: item.issue_plain,
+    // Intake words: said right after the load line, before the search sentence (the tail stays the shipped-or-not sentence).
+    const plain = autoWords && item.issue_plain.includes(" No bill carrying") ? item.issue_plain.replace(" No bill carrying", autoWords + " No bill carrying") : item.issue_plain + autoWords;
+    return { group: item.group, key: item.key, state: item.state, priority: item.priority, title: item.title, issue: plain,
       steps, todo, detail: item.detail, amount: null, age: null, chip: item.sold_weight_lb > 0 ? 'already shipped' : null, stuck: item.stuck, target,
       receipt: item.receipt, candidate_bills: item.candidate_bills, weight_lb: item.weight_lb, shipped: item.sold_weight_lb > 0, tier, ...extra };
   }

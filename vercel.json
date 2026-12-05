@@ -33,6 +33,10 @@
       "schedule": "0 */2 * * *"
     },
     {
+      "path": "/api/accounting/inbound-autolink?apply=true",
+      "schedule": "40 */2 * * *"
+    },
+    {
       "path": "/api/reconcile/nexttrade",
       "schedule": "0 */6 * * *"
     },
