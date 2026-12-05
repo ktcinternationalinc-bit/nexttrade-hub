@@ -50,6 +50,7 @@ export default function KtcWaveArchivePanel() {
   return (
     <div className="rounded-xl border border-slate-200 bg-white p-4">
       <h3 className="font-bold">📚 KTC Wave archive — the full Wave ledger, kept in the Hub (for taxes)</h3>
+      <p className="text-sm mt-1"><a href="/tax-pack" className="font-semibold text-sky-700 underline">🧾 Open the Tax pack</a> — KTC, Nextrade and RTM for 2025 and 2026: every report the accountants need, a 1099 list and a readiness check, with Excel and PDF downloads.</p>
       <p className="text-xs text-slate-500 mt-1">Every KTC Wave line since 2018. Wave is the book up to <strong>31 Oct 2026</strong>; from 1 Nov 2026 the Hub's ClickBooks reports are the book. A period that runs past 31 Oct 2026 shows Wave only up to that day, so no day is counted twice.</p>
       <div className="flex flex-wrap items-end gap-2 mt-3 text-sm">
         <select value={report} onChange={function (e) { setReport(e.target.value); setRes(null); }} className="rounded border border-slate-300 px-2 py-1">{REPORTS.map(function (r) { return <option key={r[0]} value={r[0]}>{r[1]}</option>; })}</select>

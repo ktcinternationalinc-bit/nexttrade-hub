@@ -1,0 +1,170 @@
+// Tax pack — server-side readers (5 Dec 2026). Every read is READ-ONLY: nothing is written anywhere. Used only by
+// /api/accounting/tax-pack with the service-role client after the caller was verified. SWC-safe: var + string concatenation.
+import { US_WAVE_BUSINESS_ID } from './business-of';
+import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
+import { activeSplit, expandNextradeSplit, NEXTRADE_BILL_SPLITS } from './nextrade-bill-splits';
+
+var PAGE = 1000;
+var MAX_PAGES = 60;
+export var BANK_COMPANY_IDS = { nextrade: NEXTRADE_COMPANY_ID, rtm: RTM_COMPANY_ID, ktc: US_WAVE_BUSINESS_ID };
+export function isMissing(e) { return !!(e && (e.code === 'PGRST202' || e.code === '42883' || e.code === '42P01' || e.code === 'PGRST205')); }
+
+// KTC Wave archive
+export async function waveTotals(db, from, to) {
+  var r = await db.rpc('wave_history_ledger_totals', { p_business: 'ktc', p_from: from, p_to: to });
+  return r.error ? { error: r.error } : { rows: Array.isArray(r.data) ? r.data : [] };
+}
+export async function waveLines(db, from, to) {
+  var all = []; var after = null;
+  for (var p = 0; p < MAX_PAGES; p++) {
+    var r = await db.rpc('wave_history_ledger_lines', { p_business: 'ktc', p_from: from, p_to: to, p_after_month: after ? after.month_start : null, p_after_row: after ? after.source_row : null, p_limit: PAGE });
+    if (r.error) { return { error: r.error }; }
+    var got = Array.isArray(r.data) ? r.data : []; all = all.concat(got);
+    if (got.length < PAGE) { return { rows: all, complete: true }; }
+    after = got[got.length - 1];
+  }
+  return { rows: all, complete: false };
+}
+// KTC Hub books (ClickBooks): profit_loss | balance_sheet | trial_balance | general_ledger | readiness. Bank detail included (the
+// tax pack is for the super admin or the accountant the super admin named).
+export async function clickbooks(db, report, from, to) {
+  var r = await db.rpc('clickbooks_us_report_read', { p_report: report, p_from: from, p_to: to, p_with_bank: true });
+  return r.error ? { error: r.error } : { data: r.data || {} };
+}
+// Nextrade Wave cash history (needs sql/tax-pack-read.sql)
+export async function cashTotals(db, from, to) {
+  var r = await db.rpc('tax_pack_cash_totals', { p_from: from, p_to: to });
+  return r.error ? { error: r.error } : { rows: Array.isArray(r.data) ? r.data : [] };
+}
+export async function cashLines(db, from, to) {
+  var all = []; var after = null;
+  for (var p = 0; p < MAX_PAGES; p++) {
+    var r = await db.rpc('tax_pack_cash_lines', { p_from: from, p_to: to, p_after_import: after ? after.import_id : null, p_after_row: after ? after.source_row : null, p_limit: PAGE });
+    if (r.error) { return { error: r.error }; }
+    var got = Array.isArray(r.data) ? r.data : []; all = all.concat(got);
+    if (got.length < PAGE) { return { rows: all, complete: true }; }
+    after = got[got.length - 1];
+  }
+  return { rows: all, complete: false };
+}
+export async function reconciledMonths(db, from, to) {
+  var r = await db.rpc('tax_pack_reconciled_months', { p_from: from, p_to: to });
+  return r.error ? { error: r.error } : { months: Array.isArray(r.data) ? r.data : [] };
+}
+
+// Hub bank lines of one company (Nextrade / RTM books, or KTC's own Hub lines), posted in the period. Same rules as the company books'
+// tax report: no pending line, no duplicate, RTM accounts hidden from RTM stay hidden; Nextrade bill category splits are applied.
+var LINE_COLS = 'id, date, posted_date, amount_abs, direction, account_id, name, merchant_name, pending, review_status, company_category, transfer_group_id, hub_category';
+export async function bankLines(db, company, from, to) {
+  var cid = BANK_COMPANY_IDS[company]; if (!cid) { return { error: { message: 'unknown company' } }; }
+  var hidden = [];
+  if (cid === RTM_COMPANY_ID) {
+    var hp = await db.from('plaid_accounts').select('plaid_account_id').eq('excluded_wave_business_id', cid).eq('hide_unlinked_transactions', true);
+    if (hp.error) { return { error: hp.error }; }
+    hidden = (hp.data || []).map(function (a) { return a.plaid_account_id; }).filter(Boolean);
+  }
+  var hiddenFilter = hidden.map(function (id) { return '"' + String(id).replace(/["\\]/g, '\\$&') + '"'; }).join(',');
+  var out = [];
+  for (var pg = 0; pg < 40; pg++) {
+    var q = db.from('bank_transactions').select(LINE_COLS).eq('wave_business_id', cid).or('review_status.is.null,review_status.neq.duplicate').not('pending', 'is', true)
+      .or('and(posted_date.gte.' + from + ',posted_date.lte.' + to + '),and(posted_date.is.null,date.gte.' + from + ',date.lte.' + to + ')');
+    if (hiddenFilter) { q = q.or('account_id.is.null,account_id.not.in.(' + hiddenFilter + ')'); }
+    var r = await q.order('date', { ascending: true }).order('id', { ascending: true }).range(pg * PAGE, pg * PAGE + PAGE - 1);
+    if (r.error) { return { error: r.error }; }
+    out = out.concat(r.data || []);
+    if (!r.data || r.data.length < PAGE) { break; }
+    if (pg === 39) { return { error: { message: 'too many lines' }, capped: true }; }
+  }
+  if (cid === NEXTRADE_COMPANY_ID && out.length) {
+    var links = {}; var ids = out.filter(function (l) { return l.direction === 'out'; }).map(function (l) { return l.id; });
+    for (var i = 0; i < ids.length; i += 200) {
+      var lr = await db.from('company_bill_links').select('source_bank_transaction_id,bill_id').eq('company_id', cid).eq('status', 'active').in('source_bank_transaction_id', ids.slice(i, i + 200));
+      if (lr.error) { return { error: lr.error }; }
+      (lr.data || []).forEach(function (x) { links[x.source_bank_transaction_id] = x.bill_id; });
+    }
+    var linked = ids.filter(function (id) { return !!links[id]; }); var splits = {};
+    for (var j = 0; j < linked.length; j += 200) {
+      var sr = await db.from(NEXTRADE_BILL_SPLITS).select('transaction_id,bill_id,allocations,revision').in('transaction_id', linked.slice(j, j + 200));
+      if (sr.error && !isMissing(sr.error)) { return { error: sr.error }; }
+      ((sr && sr.data) || []).forEach(function (x) { splits[x.transaction_id] = x; });
+    }
+    out = out.map(function (l) { var s = splits[l.id]; if (!s) { return l; } var parts = activeSplit(l, s, links[l.id]); return parts.length ? Object.assign({}, l, { category_split: parts }) : l; }).flatMap(expandNextradeSplit);
+  }
+  return { rows: out };
+}
+export async function bankCategories(db, company) {
+  var cid = BANK_COMPANY_IDS[company];
+  var r = await db.from('company_categories').select('key, label, kind, is_payroll').eq('company_id', cid);
+  return r.error ? { error: r.error } : { rows: r.data || [] };
+}
+// account_id → "Name ••1234", card accounts, private accounts (for a person without the private-accounts switch)
+export async function bankAccounts(db, company) {
+  var cid = BANK_COMPANY_IDS[company];
+  var r = await db.from('plaid_accounts').select('plaid_account_id, name, mask, type, is_private').eq('wave_business_id', cid);
+  if (r.error && /is_private/.test(String(r.error.message || ''))) { r = await db.from('plaid_accounts').select('plaid_account_id, name, mask, type').eq('wave_business_id', cid); }
+  if (r.error) { return { error: r.error }; }
+  var labels = {}; var cards = {}; var priv = {};
+  (r.data || []).forEach(function (a) { labels[a.plaid_account_id] = (a.name || 'Account') + (a.mask ? ' ••' + a.mask : ''); if (a.type === 'credit') { cards[a.plaid_account_id] = true; } if (a.is_private === true) { priv[a.plaid_account_id] = true; } });
+  return { labels: labels, cards: cards, private: priv };
+}
+
+// KTC Hub invoices (US) open at a date, with their payments
+export async function hubInvoices(db, asOf) {
+  var docs = []; var pays = [];
+  for (var pg = 0; pg < 20; pg++) {
+    var r = await db.from('accounting_invoices').select('id, invoice_number, invoice_date, due_date, total_amount, approval_status, record_status, accounting_customer_id')
+      .eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('record_status', 'active').lte('invoice_date', asOf).order('invoice_date').order('id').range(pg * PAGE, pg * PAGE + PAGE - 1);
+    if (r.error) { return { error: r.error }; }
+    docs = docs.concat(r.data || []); if (!r.data || r.data.length < PAGE) { break; }
+  }
+  docs = docs.filter(function (d) { return d.approval_status === 'approved'; });
+  var custIds = {}; docs.forEach(function (d) { if (d.accounting_customer_id) { custIds[d.accounting_customer_id] = true; } });
+  var names = {}; var ids = Object.keys(custIds);
+  for (var i = 0; i < ids.length; i += 200) {
+    var cr = await db.from('accounting_customers').select('id, company_name').in('id', ids.slice(i, i + 200));
+    if (!cr.error) { (cr.data || []).forEach(function (c) { names[c.id] = c.company_name; }); }
+  }
+  var docIds = docs.map(function (d) { return d.id; });
+  for (var k = 0; k < docIds.length; k += 200) {
+    var pr = await db.from('accounting_invoice_payments').select('accounting_invoice_id, amount, payment_date, voided').in('accounting_invoice_id', docIds.slice(k, k + 200));
+    if (pr.error) { return { error: pr.error }; }
+    (pr.data || []).forEach(function (p) { if (p.voided !== true) { pays.push({ doc_id: p.accounting_invoice_id, date: p.payment_date, amount: p.amount }); } });
+  }
+  return { docs: docs.map(function (d) { return { id: d.id, number: d.invoice_number, party: names[d.accounting_customer_id] || '', date: d.invoice_date, due: d.due_date, total: d.total_amount }; }), pays: pays };
+}
+// KTC Hub bills (US) open at a date, with their payments
+export async function hubBills(db, asOf) {
+  var docs = []; var pays = [];
+  for (var pg = 0; pg < 20; pg++) {
+    var r = await db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, due_date, total_amount, record_status, deleted_at')
+      .eq('wave_business_id', US_WAVE_BUSINESS_ID).lte('bill_date', asOf).is('deleted_at', null).order('bill_date').order('id').range(pg * PAGE, pg * PAGE + PAGE - 1);
+    if (r.error) { return { error: r.error }; }
+    docs = docs.concat(r.data || []); if (!r.data || r.data.length < PAGE) { break; }
+  }
+  docs = docs.filter(function (d) { return !d.record_status || d.record_status === 'active'; });
+  var ids = docs.map(function (d) { return d.id; });
+  for (var k = 0; k < ids.length; k += 200) {
+    var pr = await db.from('vendor_bill_payments').select('bill_id, amount, paid_date, voided').in('bill_id', ids.slice(k, k + 200));
+    if (pr.error) { return { error: pr.error }; }
+    (pr.data || []).forEach(function (p) { if (p.voided !== true) { pays.push({ doc_id: p.bill_id, date: p.paid_date, amount: p.amount }); } });
+  }
+  return { docs: docs.map(function (d) { return { id: d.id, number: d.bill_number, party: d.vendor_name, date: d.bill_date, due: d.due_date, total: d.total_amount }; }), pays: pays };
+}
+// KTC invoice numbers the Hub has as fully paid (for "paid in the Hub, open in Wave")
+export async function hubPaidInvoiceNumbers(db) {
+  var out = {};
+  for (var pg = 0; pg < 20; pg++) {
+    var r = await db.from('accounting_invoices').select('invoice_number, payment_status, balance_due').eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('record_status', 'active').eq('payment_status', 'paid')
+      .order('invoice_number').range(pg * PAGE, pg * PAGE + PAGE - 1);
+    if (r.error) { return { error: r.error }; }
+    (r.data || []).forEach(function (x) { if (x.invoice_number) { out[String(x.invoice_number).trim()] = true; } });
+    if (!r.data || r.data.length < PAGE) { break; }
+  }
+  return { numbers: out };
+}
+export async function unlinkedWavePayments(db, from, to) {
+  var r = await db.from('ktc_wave_crosswalk').select('amount').eq('list', 'unlinked_payment').gte('wave_date', from).lte('wave_date', to);
+  if (r.error) { return { error: r.error }; }
+  var s = 0; (r.data || []).forEach(function (x) { s += Math.round(Number(x.amount || 0) * 100); });
+  return { count: (r.data || []).length, amount_minor: s };
+}

@@ -1,0 +1,440 @@
+// Tax pack (Max, 5 Dec 2026: "25 was not filed. None of them were filed. So we need to have everything ready." — and: KTC, Nextrade
+// and RTM have to be done). Everything the accountants need for the 2025 and 2026 returns, straight from the Hub: P&L, balance sheet,
+// trial balance, general ledger, AR / AP aging, the 1099 list and a readiness check. PURE helpers (no database) — safe in the browser
+// and on the server. SWC-safe: var + string concatenation.
+//
+// WHERE EACH NUMBER COMES FROM (no day is ever counted twice):
+//   KTC       Wave ledger archived in the Hub (wave_history, business 'ktc') up to 31 Oct 2026; the Hub's ClickBooks books from 1 Nov 2026.
+//             Wave lines dated 1-27 Nov 2026 are comparison only (never in a total).
+//   Nextrade  Wave history archived in the Hub (cash basis, wave_history.cash_entries) up to 31 May 2026; the Hub's categorised bank
+//             lines from 1 Jun 2026. The QuickBooks history is being loaded by another session — until it is, the readiness check says so.
+//   RTM       the Hub's categorised bank lines (RTM never had Wave).
+import { trialBalance as waveTrialBalance, profitLoss as waveProfitLoss, balanceSheet as waveBalanceSheet } from './ktc-wave-archive';
+
+export var TP_COMPANIES = {
+  ktc: { key: 'ktc', label: 'KTC International Enterprises LLC', short: 'KTC', basis: 'Accrual — the ledger as Wave kept it (cash-basis decisions are on the accountant list)' },
+  nextrade: { key: 'nextrade', label: 'Nextrade Industries LLC', short: 'Nextrade', basis: 'Cash — money in and money out' },
+  rtm: { key: 'rtm', label: 'RTM', short: 'RTM', basis: 'Cash — money in and money out' },
+};
+export var TP_YEARS = ['2025', '2026'];
+export var TP_REPORTS = { profit_loss: 'Profit & Loss', balance_sheet: 'Balance Sheet', trial_balance: 'Trial Balance', general_ledger: 'General Ledger', aging: 'AR and AP aging', list_1099: '1099 list', readiness: 'Readiness check' };
+export var KTC_WAVE_LAST_DAY = '2026-10-31';
+export var KTC_HUB_FIRST_DAY = '2026-11-01';
+export var NEXTRADE_WAVE_LAST_DAY = '2026-05-31';
+export var NEXTRADE_HUB_FIRST_DAY = '2026-06-01';
+export var LIMIT_1099_MINOR = 60000; // $600
+export var DUE_1099 = '2027-01-31';
+export var SOURCES = {
+  wave_ktc: 'KTC Wave ledger (kept in the Hub)',
+  clickbooks: 'Hub books — ClickBooks (KTC)',
+  wave_cash: 'Nextrade Wave history (cash basis, kept in the Hub)',
+  hub_bank: 'Hub bank lines (categorised in the Hub)',
+  hub_invoices: 'Hub invoices and payments',
+  hub_bills: 'Hub bills and bill payments',
+};
+export var GROUPS = { income: 'Income', cogs: 'Cost of goods sold', expense: 'Expenses', other_income: 'Other income', other_expense: 'Other expenses' };
+var GROUP_ORDER = ['income', 'cogs', 'expense', 'other_income', 'other_expense'];
+export var PAYROLL_RE = /\b(payroll|salar(?:y|ies)|wages?|gross pay|employer tax(?:es)?|warehouse staff)\b/i;
+
+export function validDate(x) { return typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && new Date(x + 'T00:00:00Z').toISOString().substring(0, 10) === x; }
+function pad(n) { return (n < 10 ? '0' : '') + n; }
+function lastDay(y, m) { return y + '-' + pad(m) + '-' + pad(new Date(Date.UTC(y, m, 0)).getUTCDate()); }
+function n(v) { return Number(v || 0); }
+function minDate(a, b) { return a < b ? a : b; }
+function maxDate(a, b) { return a > b ? a : b; }
+
+// year '2025' + kind year | quarter (part 1-4) | month (part 1-12) | custom (from, to) → { from, to } or null
+export function periodOf(year, kind, part, from, to) {
+  if (kind === 'custom') { return validDate(from) && validDate(to) && from <= to ? { from: from, to: to } : null; }
+  var y = Number(year); if (!(y >= 2000 && y <= 2100)) { return null; }
+  if (kind === 'year') { return { from: y + '-01-01', to: y + '-12-31' }; }
+  var p = Number(part);
+  if (kind === 'quarter' && p >= 1 && p <= 4) { return { from: y + '-' + pad(p * 3 - 2) + '-01', to: lastDay(y, p * 3) }; }
+  if (kind === 'month' && p >= 1 && p <= 12) { return { from: y + '-' + pad(p) + '-01', to: lastDay(y, p) }; }
+  return null;
+}
+
+// The pieces of a period and the source that is the book for each piece.
+export function segmentsFor(company, from, to) {
+  var out = [];
+  function add(source, f, t) { if (f <= t) { out.push({ source: source, label: SOURCES[source], from: f, to: t }); } }
+  if (company === 'ktc') { add('wave_ktc', from, minDate(to, KTC_WAVE_LAST_DAY)); add('clickbooks', maxDate(from, KTC_HUB_FIRST_DAY), to); }
+  else if (company === 'nextrade') { add('wave_cash', from, minDate(to, NEXTRADE_WAVE_LAST_DAY)); add('hub_bank', maxDate(from, NEXTRADE_HUB_FIRST_DAY), to); }
+  else if (company === 'rtm') { add('hub_bank', from, to); }
+  return out;
+}
+// The one source that holds the balance sheet / trial balance at a date.
+export function asOfSource(company, asOf) {
+  if (company === 'ktc') { return asOf <= KTC_WAVE_LAST_DAY ? 'wave_ktc' : 'clickbooks'; }
+  if (company === 'nextrade') { return asOf <= NEXTRADE_WAVE_LAST_DAY ? 'wave_cash' : null; }
+  return null;
+}
+export function monthsOf(from, to) {
+  var out = []; var y = Number(from.substring(0, 4)); var m = Number(from.substring(5, 7));
+  var endY = Number(to.substring(0, 4)); var endM = Number(to.substring(5, 7));
+  while (y < endY || (y === endY && m <= endM)) { out.push(y + '-' + pad(m)); m++; if (m > 12) { m = 1; y++; } }
+  return out;
+}
+
+// ---------- classification ----------
+// KTC Wave account (account_group / account_type from the Wave export)
+export function waveGroup(a) {
+  if (a.account_group === 'Income') { return a.account_type === 'Other Income' ? 'other_income' : 'income'; }
+  if (a.account_group === 'Expense') { return a.account_type === 'Cost of Goods Sold' ? 'cogs' : 'expense'; }
+  return null;
+}
+// Nextrade Wave cash history has NO account type in the file. A kind saved in the cash mapping wins; otherwise the account NAME is used
+// and the account is marked guessed (the readiness check lists every guessed account for the accountant to confirm).
+var BS_ASSET = /\b(checking|savings|mmkt|money market|cash on hand|petty cash|receivable|clearing|in transit|inventory|prepaid|deposit|loan to|due from|wave payments|equipment|vehicle|furniture|computer equipment|accumulated)\b/i;
+var BS_LIAB = /\b(credit ?card|creditcard|amex|payable|liabilit(?:y|ies)|loan from|due to|line of credit|accrued|sales tax)\b/i;
+var BS_EQUITY = /\b(equity|capital|owner|drawings?|distributions?|contributions?|retained|opening balance|member)\b/i;
+var INCOME_RE = /\b(sales|income|revenue|discounts? given|sales discounts?|returned checks?|interest earned|bank interest|commission received|refunds? received)\b/i;
+var OTHER_INCOME_RE = /\b(interest|other income|gain)\b/i;
+var COGS_RE = /\b(purchases?|cost of goods|cogs|materials|resale|freight in|inbound freight)\b/i;
+var MAPPED = { income: 'income', other_income: 'other_income', expense: 'expense', cogs: 'cogs', other_expense: 'other_expense', asset: 'Asset', liability: 'Liability', equity: 'Equity', transfer: 'Asset', not_pnl: 'Equity' };
+export function cashAccountClass(name, mappedKind) {
+  var mk = String(mappedKind || '').toLowerCase();
+  if (MAPPED[mk]) { var v = MAPPED[mk]; return GROUPS[v] ? { group: v, bs: null, guessed: false } : { group: null, bs: v, guessed: false }; }
+  var s = String(name || '');
+  if (/^uncategori[sz]ed income/i.test(s)) { return { group: 'income', bs: null, guessed: false, uncategorized: true }; }
+  if (/^uncategori[sz]ed expense/i.test(s)) { return { group: 'expense', bs: null, guessed: false, uncategorized: true }; }
+  if (BS_LIAB.test(s)) { return { group: null, bs: 'Liability', guessed: true }; }
+  if (BS_EQUITY.test(s)) { return { group: null, bs: 'Equity', guessed: true }; }
+  if (BS_ASSET.test(s)) { return { group: null, bs: 'Asset', guessed: true }; }
+  if (INCOME_RE.test(s)) { return { group: OTHER_INCOME_RE.test(s) && !/sales/i.test(s) ? 'other_income' : 'income', bs: null, guessed: true }; }
+  if (COGS_RE.test(s)) { return { group: 'cogs', bs: null, guessed: true }; }
+  return { group: 'expense', bs: null, guessed: true };
+}
+// Hub company category kind (company_categories.kind)
+export function categoryGroup(kind) { return GROUPS[kind] ? kind : null; }
+
+// Natural amount of a P&L group: income groups = credit − debit; cost groups = debit − credit.
+function natural(group, debit, credit) { return group === 'income' || group === 'other_income' ? credit - debit : debit - credit; }
+
+// ---------- Profit & Loss ----------
+// parts: [{ source, rows: [{ account, group, amount_minor, guessed?, uncategorized?, payroll? }] }] → one P&L, a column per source.
+export function mergePnl(parts) {
+  var sources = []; var byKey = {}; var review = { count: 0, money_in_minor: 0, money_out_minor: 0, by_source: {} };
+  (parts || []).forEach(function (p) {
+    if (sources.indexOf(p.source) < 0) { sources.push(p.source); }
+    (p.rows || []).forEach(function (r) {
+      if (!GROUPS[r.group]) { return; }
+      var k = r.group + '|' + r.account;
+      var row = byKey[k] || (byKey[k] = { group: r.group, account: r.account, amounts: {}, total_minor: 0, guessed: false, uncategorized: false });
+      row.amounts[p.source] = n(row.amounts[p.source]) + n(r.amount_minor); row.total_minor += n(r.amount_minor);
+      if (r.guessed) { row.guessed = true; } if (r.uncategorized) { row.uncategorized = true; }
+    });
+    if (p.review) { review.count += n(p.review.count); review.money_in_minor += n(p.review.money_in_minor); review.money_out_minor += n(p.review.money_out_minor); review.by_source[p.source] = p.review; }
+  });
+  var sections = GROUP_ORDER.map(function (g) {
+    var rows = Object.keys(byKey).map(function (k) { return byKey[k]; }).filter(function (r) { return r.group === g && r.total_minor !== 0; })
+      .sort(function (a, b) { return a.account < b.account ? -1 : a.account > b.account ? 1 : 0; });
+    var tot = {}; var total = 0; rows.forEach(function (r) { total += r.total_minor; sources.forEach(function (s) { tot[s] = n(tot[s]) + n(r.amounts[s]); }); });
+    return { group: g, label: GROUPS[g], rows: rows, totals: tot, total_minor: total };
+  });
+  function t(g) { var s = sections.filter(function (x) { return x.group === g; })[0]; return s ? s.total_minor : 0; }
+  var bySource = {};
+  sources.forEach(function (s) { var v = 0; sections.forEach(function (sec) { var a = n(sec.totals[s]); v += sec.group === 'income' || sec.group === 'other_income' ? a : -a; }); bySource[s] = v; });
+  return { sources: sources, sections: sections, income_minor: t('income'), cogs_minor: t('cogs'), gross_profit_minor: t('income') - t('cogs'),
+    expense_minor: t('expense'), other_income_minor: t('other_income'), other_expense_minor: t('other_expense'),
+    net_minor: t('income') - t('cogs') - t('expense') + t('other_income') - t('other_expense'), net_by_source: bySource, review: review };
+}
+// KTC Wave per-account totals → P&L part rows
+export function pnlRowsFromWave(totals) {
+  return (totals || []).map(function (a) { var g = waveGroup(a); if (!g) { return null; }
+    return { account: a.account_name, group: g, amount_minor: natural(g, n(a.debit_minor), n(a.credit_minor)), uncategorized: /^Uncategorized/i.test(a.account_type || ''), payroll: PAYROLL_RE.test(a.account_name || '') || a.account_type === 'Payroll Expense' };
+  }).filter(Boolean);
+}
+// ClickBooks profit_loss rows: { name, type: income|expense|…, amountCents } (natural sign already)
+export function pnlRowsFromClickbooks(data) {
+  return ((data && data.rows) || []).map(function (r) {
+    var t = String(r.type || '').toLowerCase();
+    var g = t === 'income' || t === 'revenue' ? 'income' : t === 'other_income' ? 'other_income' : t === 'cogs' || t === 'cost_of_goods_sold' ? 'cogs' : t === 'other_expense' ? 'other_expense' : t === 'expense' ? 'expense' : null;
+    return g ? { account: r.name, group: g, amount_minor: n(r.amountCents), payroll: PAYROLL_RE.test(r.name || '') } : null;
+  }).filter(Boolean);
+}
+// Nextrade Wave cash per-account totals → P&L part rows (balance-sheet accounts left out)
+export function pnlRowsFromCash(totals) {
+  return (totals || []).map(function (a) { var c = cashAccountClass(a.account_name, a.mapped_kind); if (!c.group) { return null; }
+    return { account: a.account_name, group: c.group, amount_minor: natural(c.group, n(a.debit_minor), n(a.credit_minor)), guessed: c.guessed, uncategorized: !!c.uncategorized, payroll: PAYROLL_RE.test(a.account_name || '') };
+  }).filter(Boolean);
+}
+// Hub bank lines (amount_abs dollars, direction in|out, company_category, transfer_group_id) + categories → P&L part
+export function pnlFromBank(lines, cats) {
+  var byKey = {}; (cats || []).forEach(function (c) { byKey[c.key] = c; });
+  var acc = {}; var review = { count: 0, money_in_minor: 0, money_out_minor: 0 };
+  (lines || []).forEach(function (l) {
+    if (!l || l.pending === true || l.transfer_group_id) { return; }
+    var amt = Math.round(n(l.amount_abs) * 100); var isIn = l.direction === 'in';
+    var c = byKey[l.company_category]; var g = c ? categoryGroup(c.kind) : null;
+    if (!c) { review.count++; if (isIn) { review.money_in_minor += amt; } else { review.money_out_minor += amt; } return; }
+    if (!g) { return; } // transfer / not profit & loss
+    var k = g + '|' + c.label; var r = acc[k] || (acc[k] = { account: c.label, group: g, amount_minor: 0, payroll: c.is_payroll === true });
+    r.amount_minor += natural(g, isIn ? 0 : amt, isIn ? amt : 0);
+  });
+  return { rows: Object.keys(acc).map(function (k) { return acc[k]; }), review: review };
+}
+
+// ---------- Trial balance / balance sheet ----------
+// Nextrade Wave cash totals → the same shape the KTC Wave helpers use, so the same (tested) maths apply.
+export function cashToWaveShape(totals) {
+  return (totals || []).map(function (a) { var c = cashAccountClass(a.account_name, a.mapped_kind);
+    return { account_key: a.account_key, account_name: a.account_name, account_group: c.group ? (c.group === 'income' || c.group === 'other_income' ? 'Income' : 'Expense') : c.bs,
+      account_type: c.group === 'other_income' ? 'Other Income' : c.group === 'cogs' ? 'Cost of Goods Sold' : (c.guessed ? 'guessed from the name' : 'mapped'), debit_minor: n(a.debit_minor), credit_minor: n(a.credit_minor), guessed: c.guessed };
+  });
+}
+export function trialBalanceFromWave(allTotals, yearTotals) { return waveTrialBalance(allTotals, yearTotals); }
+export function balanceSheetFromWave(allTotals, yearTotals) { return waveBalanceSheet(allTotals, yearTotals); }
+export function profitLossFromWave(totals) { return waveProfitLoss(totals); }
+// ClickBooks trial balance rows { code, name, type, debitCents, creditCents, netDebitCents } → { rows:[account, group, debit_minor, credit_minor] }
+export function trialBalanceFromClickbooks(data) {
+  var rows = []; var dr = 0; var cr = 0;
+  ((data && data.rows) || []).forEach(function (r) { var net = n(r.netDebitCents); if (net === 0) { return; }
+    var row = { account: r.name, group: r.type, debit_minor: net > 0 ? net : 0, credit_minor: net < 0 ? -net : 0 }; dr += row.debit_minor; cr += row.credit_minor; rows.push(row); });
+  return { rows: rows, debit_minor: dr, credit_minor: cr, balanced: dr === cr };
+}
+export function balanceSheetFromClickbooks(data) {
+  var sec = { asset: [], liability: [], equity: [] };
+  ((data && data.rows) || []).forEach(function (r) { var t = String(r.type || '').toLowerCase(); if (sec[t] && n(r.amountCents) !== 0) { sec[t].push({ account: r.name, amount_minor: n(r.amountCents) }); } });
+  var tot = (data && data.totals) || {};
+  if (n(tot.currentEarningsCents) !== 0) { sec.equity.push({ account: 'Profit this period (to the date)', amount_minor: n(tot.currentEarningsCents) }); }
+  return { assets: sec.asset, liabilities: sec.liability, equity: sec.equity, assets_minor: n(tot.assetsCents), liabilities_minor: n(tot.liabilitiesCents),
+    equity_minor: n(tot.liabilitiesAndEquityCents) - n(tot.liabilitiesCents), balanced: n(tot.differenceCents) === 0 };
+}
+
+// ---------- General ledger ----------
+export var GL_COLUMNS = ['Date', 'Source', 'Account', 'Description', 'Debit', 'Credit', 'Customer / vendor', 'Reference', 'Bank account'];
+export function glFromWave(lines) {
+  return (lines || []).map(function (l) { return { date: l.posted_date, source: 'wave_ktc', account: l.account_name, description: [l.description, l.line_description].filter(Boolean).join(' — '),
+    debit_minor: n(l.debit_minor), credit_minor: n(l.credit_minor), party: l.customer || l.vendor || '', ref: l.invoice_number ? 'Invoice ' + l.invoice_number : l.bill_number ? 'Bill ' + l.bill_number : (l.wave_transaction_id || l.transaction_ref || ''), bank: '' }; });
+}
+export function glFromClickbooks(data) {
+  return ((data && data.rows) || []).map(function (r) { return { date: r.date, source: 'clickbooks', account: r.accountName, description: [r.description, r.lineDescription].filter(Boolean).join(' — '),
+    debit_minor: n(r.debitCents), credit_minor: n(r.creditCents), party: '', ref: r.sourceKind || '', bank: '' }; });
+}
+export function glFromCash(lines) {
+  return (lines || []).map(function (l) { return { date: l.posted_date, source: 'wave_cash', account: l.account_name, description: l.description || '', debit_minor: n(l.debit_minor), credit_minor: n(l.credit_minor), party: '', ref: 'Wave row ' + l.source_row, bank: '' }; });
+}
+// A bank line is one side: money out = a debit to its category, money in = a credit to it. The bank account is its own column.
+export function glFromBank(lines, cats, accountLabels) {
+  var byKey = {}; (cats || []).forEach(function (c) { byKey[c.key] = c; });
+  return (lines || []).filter(function (l) { return l && l.pending !== true; }).map(function (l) {
+    var amt = Math.round(n(l.amount_abs) * 100); var c = byKey[l.company_category];
+    var account = l.transfer_group_id ? 'Transfer between own accounts' : c ? c.label : 'Not categorised yet';
+    return { date: l.posted_date || l.date, source: 'hub_bank', account: account, description: l.name || l.merchant_name || '', debit_minor: l.direction === 'in' ? 0 : amt, credit_minor: l.direction === 'in' ? amt : 0,
+      party: l.merchant_name || '', ref: '', bank: (accountLabels && accountLabels[l.account_id]) || '' };
+  });
+}
+export function sortGl(rows) { return (rows || []).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }); }
+
+// ---------- AR / AP aging ----------
+export var AGING_BUCKETS = [['0_30', '0-30 days'], ['31_60', '31-60 days'], ['61_90', '61-90 days'], ['91_180', '91-180 days'], ['181_plus', 'Over 180 days']];
+export function daysBetween(a, b) { return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000); }
+export function bucketOf(days) { return days <= 30 ? '0_30' : days <= 60 ? '31_60' : days <= 90 ? '61_90' : days <= 180 ? '91_180' : '181_plus'; }
+function agingSummary(items) {
+  var b = {}; AGING_BUCKETS.forEach(function (x) { b[x[0]] = 0; }); var total = 0; var credits = 0;
+  items.forEach(function (i) { if (i.open_minor > 0) { b[i.bucket] += i.open_minor; total += i.open_minor; } else { credits += i.open_minor; } });
+  return { buckets: b, total_minor: total, overpaid_minor: credits };
+}
+// KTC Wave receivable lines (account_type 'System Receivable Invoice'), each with invoice_number + customer → open invoices at asOf.
+// Aged from the invoice date (the first charge on the invoice) — Wave's export holds no due date.
+// kind 'ap': Wave payable lines (account_type 'Payable' / 'System Payable Bill') by bill_number + vendor, credit-normal.
+export function arAgingFromWave(lines, asOf, kind) {
+  var ap = kind === 'ap'; var inv = {};
+  (lines || []).forEach(function (l) {
+    var isDoc = ap ? (/payable/i.test(l.account_type || '') && !!l.bill_number) : (l.account_type === 'System Receivable Invoice' && !!l.invoice_number);
+    if (!isDoc || l.posted_date > asOf) { return; }
+    var num = ap ? l.bill_number : l.invoice_number; var party = ap ? l.vendor : l.customer;
+    var charge = ap ? n(l.credit_minor) : n(l.debit_minor);
+    var r = inv[num] || (inv[num] = { number: num, party: party || '', date: null, open_minor: 0 });
+    r.open_minor += ap ? n(l.credit_minor) - n(l.debit_minor) : n(l.debit_minor) - n(l.credit_minor);
+    if (charge > 0 && (!r.date || l.posted_date < r.date)) { r.date = l.posted_date; }
+    if (!r.party && party) { r.party = party; }
+  });
+  var items = Object.keys(inv).map(function (k) { var r = inv[k]; r.date = r.date || asOf; r.days = daysBetween(r.date, asOf); r.bucket = bucketOf(r.days); return r; })
+    .filter(function (r) { return r.open_minor !== 0; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  return { kind: ap ? 'ap' : 'ar', source: 'wave_ktc', as_of: asOf, aged_from: ap ? 'bill date' : 'invoice date', items: items, summary: agingSummary(items) };
+}
+// Hub documents (invoices or bills) + their payments → open at asOf, aged from the due date (or the document date when none).
+// docs: [{ id, number, party, date, due, total }] (dollars); pays: [{ doc_id, date, amount }] (dollars)
+export function agingFromDocs(kind, source, docs, pays, asOf) {
+  var paid = {}; (pays || []).forEach(function (p) { if (p.date && p.date <= asOf) { paid[p.doc_id] = n(paid[p.doc_id]) + Math.round(n(p.amount) * 100); } });
+  var items = (docs || []).filter(function (d) { return d.date && d.date <= asOf; }).map(function (d) {
+    var open = Math.round(n(d.total) * 100) - n(paid[d.id]); var from = d.due || d.date; var days = Math.max(0, daysBetween(from, asOf));
+    return { number: d.number || '', party: d.party || '', date: d.date, due: d.due || null, open_minor: open, days: days, bucket: bucketOf(days) };
+  }).filter(function (r) { return r.open_minor !== 0; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  return { kind: kind, source: source, as_of: asOf, aged_from: 'due date (invoice / bill date when there is none)', items: items, summary: agingSummary(items) };
+}
+
+// ---------- 1099 list ----------
+// Who was paid what in the year. payments: [{ date, payee, amount_minor, account, by_card, source, goods? }]
+var PAYEE_PREFIX = /^(?:(?:online|internet|mobile)\s+)?(?:transfer\s+to|zelle(?:\s+payment)?\s+to|wire\s+(?:transfer\s+)?(?:to|out)|outgoing\s+wire(?:\s+transfer)?(?:\s+to)?|ach\s+(?:debit|payment|pmt)|payment\s+to|bill\s*pay(?:ment)?(?:\s+to)?|pos\s+(?:debit|purchase)|debit\s+card\s+purchase|purchase\s+authorized\s+on\s+\d+\/\d+|check\s+#?\s*\d+(?:\s+to)?|recurring\s+payment(?:\s+to)?)\s*[:\-]?\s*/i;
+export function payeeOf(desc) {
+  var s = String(desc || '').replace(/\s+/g, ' ').trim();
+  for (var i = 0; i < 3; i++) { var t = s.replace(PAYEE_PREFIX, ''); if (t === s) { break; } s = t; }
+  s = s.replace(/\s+(?:ref(?:erence)?|conf(?:irmation)?|trn|id|ppd|ccd|web|tel)\b.*$/i, '').replace(/\s+#?\d{4,}.*$/, '').replace(/\s+\d{1,2}\/\d{1,2}(?:\/\d{2,4})?.*$/, '').replace(/[*#]+$/, '').trim();
+  return s || String(desc || '').trim() || 'Unknown payee';
+}
+export function payeeKey(name) { return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\b(inc|llc|corp|co|ltd|the)\b/g, '').replace(/\s+/g, ' ').trim().substring(0, 40) || 'unknown'; }
+var NOT_A_1099 = /\b(irs|internal revenue|comptroller|franchise tax|department of|dept of|state of|county|city of|treasury|us customs|cbp|amazon|google|microsoft|apple|adobe|fedex|ups|usps|dhl|at ?& ?t|verizon|t-mobile|comcast|spectrum|paypal|stripe|square|intuit|quickbooks|wave|chase|bank of america|pnc|td bank|wells fargo|american express|amex|capital one|citi|insurance|geico|progressive|state farm|uber|lyft|airlines?|hotel|marriott|hilton)\b/i;
+export function entityType(name) {
+  var s = String(name || '');
+  if (/\b(law|attorneys?|legal|esq|lawyers?)\b/i.test(s)) { return { type: 'lawyer', words: 'Lawyer — needs a 1099 even when a corporation' }; }
+  if (/\b(inc|incorporated|corp|corporation|ltd|limited|plc)\b\.?/i.test(s)) { return { type: 'corporation', words: 'Looks like a corporation — usually no 1099 (get a W-9 to be sure)' }; }
+  if (/\b(llc|l\.l\.c)\b\.?/i.test(s)) { return { type: 'llc', words: 'LLC — needs a 1099 unless its W-9 says it is taxed as a corporation' }; }
+  if (/\b(llp|lp|pllc|partners|partnership)\b/i.test(s)) { return { type: 'partnership', words: 'Partnership — needs a 1099' }; }
+  return { type: 'individual', words: 'Looks like a person or a sole business — needs a 1099 (get a W-9)' };
+}
+export function list1099(payments, year) {
+  var y = String(year); var by = {};
+  (payments || []).forEach(function (p) {
+    if (!p || String(p.date || '').substring(0, 4) !== y || !(n(p.amount_minor) > 0)) { return; }
+    var payee = p.payee || 'Unknown payee'; var k = payeeKey(payee);
+    var r = by[k] || (by[k] = { payee: payee, key: k, total_minor: 0, card_minor: 0, goods_minor: 0, count: 0, accounts: {}, sources: {}, first: p.date, last: p.date });
+    r.count++; r.accounts[p.account || ''] = true; r.sources[p.source] = true;
+    if (p.date < r.first) { r.first = p.date; } if (p.date > r.last) { r.last = p.date; }
+    if (p.by_card) { r.card_minor += n(p.amount_minor); } else { r.total_minor += n(p.amount_minor); if (p.goods) { r.goods_minor += n(p.amount_minor); } }
+  });
+  var rows = Object.keys(by).map(function (k) { var r = by[k]; var e = entityType(r.payee); var flags = [];
+    if (NOT_A_1099.test(r.payee)) { flags.push('Government, bank or large company — usually not a 1099 payee'); }
+    if (r.goods_minor > 0 && r.goods_minor === r.total_minor) { flags.push('Paid for goods (cost of goods) — goods need no 1099'); }
+    else if (r.goods_minor > 0) { flags.push('Part goods, part other — only services count'); }
+    if (r.card_minor > 0) { flags.push('Card payments of ' + (r.card_minor / 100).toFixed(2) + ' left out — the card company reports those'); }
+    if (/\b(chk|sav|checking|savings)\b/i.test(r.payee) || /^transfer\b/i.test(r.payee)) { flags.push('Looks like a bank transfer — check whether this is a vendor or one of our own accounts'); }
+    return { payee: r.payee, total_minor: r.total_minor, card_minor: r.card_minor, goods_minor: r.goods_minor, count: r.count, first: r.first, last: r.last,
+      accounts: Object.keys(r.accounts).filter(Boolean).sort(), sources: Object.keys(r.sources), entity: e.type, entity_words: e.words, flags: flags };
+  }).filter(function (r) { return r.total_minor >= LIMIT_1099_MINOR; }).sort(function (a, b) { return b.total_minor - a.total_minor; });
+  return { year: y, limit_minor: LIMIT_1099_MINOR, due: DUE_1099, rows: rows,
+    likely: rows.filter(function (r) { return r.entity !== 'corporation' && !r.flags.some(function (f) { return /usually not a 1099|goods need no/i.test(f); }); }).length };
+}
+// KTC Wave lines → payments: expense lines (not payroll, not card-funded when the other side is a card) count on their posting date.
+export function paymentsFromWave(lines) {
+  var cards = {}; (lines || []).forEach(function (l) { if (l.account_type === 'Credit Card') { cards[l.account_name] = true; } });
+  return (lines || []).filter(function (l) { return l.account_group === 'Expense' && n(l.debit_minor) > n(l.credit_minor) && l.account_type !== 'Payroll Expense' && !PAYROLL_RE.test(l.account_name || ''); })
+    .map(function (l) { var other = String(l.other_accounts || ''); var byCard = Object.keys(cards).some(function (c) { return other.indexOf(c) >= 0; });
+      return { date: l.posted_date, payee: l.vendor || payeeOf(l.description), amount_minor: n(l.debit_minor) - n(l.credit_minor), account: l.account_name, by_card: byCard, source: 'wave_ktc', goods: l.account_type === 'Cost of Goods Sold' }; });
+}
+export function paymentsFromCash(lines) {
+  return (lines || []).filter(function (l) { var c = cashAccountClass(l.account_name, l.mapped_kind); return (c.group === 'expense' || c.group === 'cogs' || c.group === 'other_expense') && n(l.debit_minor) > n(l.credit_minor) && !PAYROLL_RE.test(l.account_name || ''); })
+    .map(function (l) { var c = cashAccountClass(l.account_name, l.mapped_kind); return { date: l.posted_date, payee: payeeOf(l.description), amount_minor: n(l.debit_minor) - n(l.credit_minor), account: l.account_name, by_card: false, source: 'wave_cash', goods: c.group === 'cogs' }; });
+}
+// Hub bank lines: money out on an expense-kind category (or, for KTC, any money out that is not a transfer / payroll).
+export function paymentsFromBank(lines, cats, cardAccounts, source) {
+  var byKey = {}; (cats || []).forEach(function (c) { byKey[c.key] = c; });
+  return (lines || []).filter(function (l) {
+    if (!l || l.pending === true || l.direction !== 'out' || l.transfer_group_id) { return false; }
+    var c = byKey[l.company_category];
+    if (cats) { return !!c && (c.kind === 'expense' || c.kind === 'cogs' || c.kind === 'other_expense') && c.is_payroll !== true; }
+    return !PAYROLL_RE.test(String(l.hub_category || '') + ' ' + String(l.name || '')) && !/transfer/i.test(String(l.hub_category || ''));
+  }).map(function (l) { var c = byKey[l.company_category];
+    return { date: l.posted_date || l.date, payee: l.merchant_name || payeeOf(l.name), amount_minor: Math.round(n(l.amount_abs) * 100), account: c ? c.label : (l.hub_category || 'Not categorised'),
+      by_card: !!(cardAccounts && cardAccounts[l.account_id]), source: source || 'hub_bank', goods: !!c && c.kind === 'cogs' }; });
+}
+
+// ---------- readiness ----------
+// The plain-words list of every gap for one company and year. input (all optional, built by the server):
+//   company, year, today, segments, monthCounts {source: {ym: lines}}, uncategorized [{source, count, amount_minor, words}],
+//   guessedAccounts [names], reconciledMonths [ym] | null (unknown), payrollMonths {ym: true}, paidHubOpenWave [{number, customer, open_minor}],
+//   unlinkedPayments {count, amount_minor}, cleanupOpen {count}, qboLoaded bool, notInstalled [words], clickbooksReadiness {...}, privateLeftOut n
+export function readiness(input) {
+  var i = input || {}; var items = [];
+  function add(level, area, text) { items.push({ level: level, area: area, text: text }); }
+  var y = String(i.year); var today = i.today || new Date().toISOString().substring(0, 10);
+  var end = y + '-12-31' < today ? y + '-12-31' : today; var months = y + '-01-01' <= end ? monthsOf(y + '-01-01', end) : [];
+  (i.notInstalled || []).forEach(function (w) { add('gap', 'Data', w); });
+  // months with no data, per source that is the book for that month
+  var empty = [];
+  (i.segments || []).forEach(function (s) {
+    var counts = (i.monthCounts && i.monthCounts[s.source]) || null; if (!counts) { return; }
+    monthsOf(s.from, s.to < end ? s.to : end).forEach(function (ym) { if (!n(counts[ym])) { empty.push(ym + ' (' + SOURCES[s.source] + ')'); } });
+  });
+  if (empty.length) { add('gap', 'Months with no data', 'No lines at all for: ' + empty.join(', ') + '.'); }
+  else if (months.length) { add('ok', 'Months with no data', 'Every month from ' + months[0] + ' to ' + months[months.length - 1] + ' has lines.'); }
+  if (y + '-12-31' > today) { add('check', 'Months with no data', y + ' is not over yet — the pack covers up to ' + today + '.'); }
+  // uncategorised
+  var unc = (i.uncategorized || []).filter(function (u) { return n(u.count) > 0; });
+  unc.forEach(function (u) { add('gap', 'Uncategorised', u.words || (u.count + ' lines (' + (n(u.amount_minor) / 100).toFixed(2) + ') are not categorised — ' + SOURCES[u.source] + '.')); });
+  if (!unc.length) { add('ok', 'Uncategorised', 'No uncategorised lines found.'); }
+  if ((i.guessedAccounts || []).length) { add('check', 'Uncategorised', (i.guessedAccounts.length) + ' Nextrade Wave accounts have no saved type, so the Hub grouped them by name: ' + i.guessedAccounts.join(', ') + '. The accountant should confirm each one.'); }
+  var cbr = i.clickbooksReadiness;
+  if (cbr) {
+    if (n(cbr.usedTaxAccountsUnmapped) > 0) { add('gap', 'Uncategorised', cbr.usedTaxAccountsUnmapped + ' Hub (ClickBooks) accounts in use have no tax line yet.'); }
+    if (n(cbr.accountsNeedingReview) > 0) { add('check', 'Uncategorised', cbr.accountsNeedingReview + ' Hub (ClickBooks) accounts still need their tax / cash-flow setting reviewed.'); }
+  }
+  // bank reconciliation
+  if (i.reconciledMonths === null || i.reconciledMonths === undefined) { add('gap', 'Bank reconciliation', 'The Hub cannot tell which months were reconciled yet (database update pending). Treat every month as not reconciled.'); }
+  else {
+    var notRec = months.filter(function (ym) { return i.reconciledMonths.indexOf(ym) < 0; });
+    if (notRec.length) { add('gap', 'Bank reconciliation', 'No bank statement reconciliation recorded in the Hub for: ' + notRec.join(', ') + '. Each bank and card account needs its month-end statement balance checked.'); }
+    else if (months.length) { add('ok', 'Bank reconciliation', 'Every month has a recorded reconciliation.'); }
+  }
+  if ((i.segments || []).some(function (s) { return s.source === 'wave_ktc' || s.source === 'wave_cash'; })) { add('check', 'Bank reconciliation', 'Wave did not include which months were reconciled in its export — reconcile the Wave months against the bank statements.'); }
+  // invoices paid in the Hub but open in Wave
+  if (i.company === 'ktc') {
+    var ph = i.paidHubOpenWave || [];
+    if (ph.length) { var s = 0; ph.forEach(function (x) { s += n(x.open_minor); }); add('gap', 'Invoices', ph.length + ' invoices are paid in the Hub but still open in Wave on 31 Oct 2026 (' + (s / 100).toFixed(2) + '): ' + ph.slice(0, 30).map(function (x) { return x.number; }).join(', ') + (ph.length > 30 ? ' …' : '') + '.'); }
+    else if (i.paidHubOpenWave) { add('ok', 'Invoices', 'No invoice is paid in the Hub but open in Wave.'); }
+    if (i.unlinkedPayments && n(i.unlinkedPayments.count) > 0) { add('gap', 'Invoices', i.unlinkedPayments.count + ' customer payments in Wave are not linked to an invoice (' + (n(i.unlinkedPayments.amount_minor) / 100).toFixed(2) + ') — see Wave clean-up.'); }
+  }
+  // payroll
+  var payM = i.payrollMonths || {}; var payCount = Object.keys(payM).length;
+  if (!payCount) { add('gap', 'Payroll', 'No payroll found in ' + y + '. Either the company had no employees, or the payroll reports still have to be loaded (Wave payroll / QuickBooks payroll are not in the Hub yet).'); }
+  else { var missing = months.filter(function (ym) { return !payM[ym]; }); if (missing.length) { add('gap', 'Payroll', 'Payroll found in some months but not in: ' + missing.join(', ') + '.'); } else { add('ok', 'Payroll', 'Payroll found in every month.'); } }
+  if (i.company === 'nextrade') {
+    if (!i.qboLoaded) { add('gap', 'Data', 'The Nextrade QuickBooks history is not loaded into the Hub yet. Before 1 Jun 2026 the books are Wave + QuickBooks combined; until it is loaded only the Wave part is shown.'); }
+    if (i.cleanupOpen && n(i.cleanupOpen.count) > 0) { add('gap', 'Data', i.cleanupOpen.count + ' Wave vs QuickBooks differences are still open on the clean-up list.'); }
+  }
+  if (i.company === 'nextrade' || i.company === 'rtm') { add('check', 'Data', 'From ' + (i.company === 'rtm' ? 'the start' : '1 Jun 2026') + ' the Hub keeps bank lines for ' + TP_COMPANIES[i.company].short + ', not a full ledger: there is no balance sheet, trial balance or customer / vendor aging until opening balances are entered.'); }
+  if (i.company === 'ktc') { add('check', 'Accountant decisions', 'Open accountant decisions for KTC: opening balances, customer overpayments, Professional Fees (transfers to RTM), K-1 from Nextrade, uncategorised items and the foreign-exchange revaluation Wave calculates but never booked.'); }
+  if (n(i.privateLeftOut) > 0) { add('check', 'Data', i.privateLeftOut + ' lines on private bank accounts are left out for you — the super admin sees them.'); }
+  var order = { gap: 0, check: 1, ok: 2 };
+  items.sort(function (a, b) { return order[a.level] - order[b.level]; });
+  return { company: i.company, year: y, items: items, gaps: items.filter(function (x) { return x.level === 'gap'; }).length };
+}
+
+// ---------- export rows (Excel and PDF use the same rows) ----------
+function d2(m) { return Math.round(n(m)) / 100; }
+export function exportRows(report, data) {
+  var rows = [];
+  if (!data) { return rows; }
+  if (report === 'profit_loss') {
+    var src = data.sources || [];
+    rows.push(['Account'].concat(src.map(function (s) { return SOURCES[s]; })).concat(['Total']));
+    (data.sections || []).forEach(function (sec) {
+      if (!sec.rows.length) { return; }
+      rows.push([sec.label]);
+      sec.rows.forEach(function (r) { rows.push([r.account + (r.guessed ? ' (grouped by name)' : '')].concat(src.map(function (s) { return d2(r.amounts[s]); })).concat([d2(r.total_minor)])); });
+      rows.push(['Total ' + sec.label.toLowerCase()].concat(src.map(function (s) { return d2(sec.totals[s]); })).concat([d2(sec.total_minor)]));
+    });
+    rows.push(['Net profit'].concat(src.map(function (s) { return d2(data.net_by_source[s]); })).concat([d2(data.net_minor)]));
+    if (data.review && data.review.count) { rows.push(['Not categorised yet (not in the totals): ' + data.review.count + ' lines, money in ' + d2(data.review.money_in_minor) + ', money out ' + d2(data.review.money_out_minor)]); }
+  } else if (report === 'balance_sheet') {
+    [['Assets', 'assets', 'assets_minor'], ['Liabilities', 'liabilities', 'liabilities_minor'], ['Equity', 'equity', 'equity_minor']].forEach(function (x) {
+      rows.push([x[0]]); (data[x[1]] || []).forEach(function (r) { rows.push([r.account, d2(r.amount_minor)]); }); rows.push(['Total ' + x[0].toLowerCase(), d2(data[x[2]])]);
+    });
+  } else if (report === 'trial_balance') {
+    rows.push(['Account', 'Group', 'Debit', 'Credit']);
+    (data.rows || []).forEach(function (r) { rows.push([r.account, r.group || '', r.debit_minor ? d2(r.debit_minor) : '', r.credit_minor ? d2(r.credit_minor) : '']); });
+    rows.push(['Total', '', d2(data.debit_minor), d2(data.credit_minor)]);
+  } else if (report === 'general_ledger') {
+    rows.push(GL_COLUMNS);
+    (data.rows || []).forEach(function (r) { rows.push([r.date, SOURCES[r.source] || r.source, r.account, r.description, r.debit_minor ? d2(r.debit_minor) : '', r.credit_minor ? d2(r.credit_minor) : '', r.party, r.ref, r.bank]); });
+  } else if (report === 'aging') {
+    [['Customers (AR)', data.ar], ['Vendors (AP)', data.ap]].forEach(function (x) {
+      var a = x[1]; rows.push([x[0] + (a ? ' — ' + (SOURCES[a.source] || '') + ', at ' + a.as_of + ', aged from ' + a.aged_from : ' — not available')]);
+      if (!a) { return; }
+      rows.push(['Number', 'Customer / vendor', 'Date', 'Due', 'Days', 'Open']);
+      a.items.forEach(function (r) { rows.push([r.number, r.party, r.date, r.due || '', r.days, d2(r.open_minor)]); });
+      AGING_BUCKETS.forEach(function (b) { rows.push(['', b[1], '', '', '', d2(a.summary.buckets[b[0]])]); });
+      rows.push(['', 'Total open', '', '', '', d2(a.summary.total_minor)]);
+      if (a.summary.overpaid_minor) { rows.push(['', 'Overpaid / credits (not in the total)', '', '', '', d2(a.summary.overpaid_minor)]); }
+    });
+  } else if (report === 'list_1099') {
+    rows.push(['Payee', 'Paid in ' + data.year + ' (not by card)', 'Payments', 'First', 'Last', 'Looks like', 'Accounts', 'Check']);
+    (data.rows || []).forEach(function (r) { rows.push([r.payee, d2(r.total_minor), r.count, r.first, r.last, r.entity_words, r.accounts.join('; '), r.flags.join(' · ')]); });
+  } else if (report === 'readiness') {
+    rows.push(['Status', 'Area', 'What']);
+    (data.items || []).forEach(function (r) { rows.push([r.level === 'gap' ? 'GAP' : r.level === 'check' ? 'CHECK' : 'OK', r.area, r.text]); });
+  }
+  return rows;
+}

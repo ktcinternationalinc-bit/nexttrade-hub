@@ -3,7 +3,7 @@ import { authorizeUserAdminTarget } from './user-admin-protection.js';
 import { audit } from './audit-server.js'; // v55.83-WW
 
 // v55.83-WW (Max's rule 1: only the super admin promotes someone to super admin; nobody raises their own access) — role rules.
-var ROLE_OK = { super_admin: 1, admin: 1, team: 1, viewer: 1 };
+var ROLE_OK = { super_admin: 1, admin: 1, team: 1, viewer: 1, accountant: 1 }; // accountant (Tax pack, 5 Dec 2026): sees the Tax pack only; only the super admin sets it
 async function roleOf(supabase, profileId) {
   var r = await supabase.from('users').select('id, role').eq('id', profileId).limit(1);
   if (r.error) { return { error: 'The profile could not be checked right now.' }; }
@@ -32,6 +32,7 @@ async function POST(request) {
     var meC = await roleOf(supabase, authorized.profileId);
     if (meC.error) { return adminJson({ error: meC.error }, { status: 503 }); }
     if (role === 'super_admin' && meC.role !== 'super_admin') { return adminJson({ error: 'Only the super admin can make someone a super admin.' }, { status: 403 }); }
+    if (role === 'accountant' && meC.role !== 'super_admin') { return adminJson({ error: 'Only the super admin can add an accountant.' }, { status: 403 }); }
     // v55.83-WW (Codex 09:02 P1) — the starting switches are a grant like any other: only the super admin picks them. An admin can still add a
     // person, with every switch OFF; refused BEFORE any sign-in, profile or switch is created (never a half-made account).
     var askedMods = body.modules && Array.isArray(body.modules) ? body.modules.filter(function (m) { return typeof m === 'string' && m; }) : [];
@@ -117,6 +118,7 @@ async function PUT(request) {
     if (body.role !== undefined) {
       if (!ROLE_OK[body.role]) { return adminJson({ error: 'Unknown role "' + body.role + '".' }, { status: 400 }); }
       if (String(userId).toLowerCase() === String(authorized.profileId).toLowerCase() && body.role !== tgP.role) { return adminJson({ error: 'Nobody can change their own role.' }, { status: 403 }); }
+      if ((body.role === 'accountant' || tgP.role === 'accountant') && body.role !== tgP.role && meP.role !== 'super_admin') { return adminJson({ error: 'Only the super admin can make someone an accountant or change an accountant’s role.' }, { status: 403 }); }
       if (body.role === 'super_admin' && tgP.role !== 'super_admin' && meP.role !== 'super_admin') { return adminJson({ error: 'Only the super admin can make someone a super admin.' }, { status: 403 }); }
     }
     if (body.active === false && String(userId).toLowerCase() === String(authorized.profileId).toLowerCase()) { return adminJson({ error: 'You cannot switch off your own account.' }, { status: 403 }); }

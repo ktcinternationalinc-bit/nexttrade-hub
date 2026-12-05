@@ -359,6 +359,7 @@ const ROLES = [
   { v: 'admin', l: '🟣 Admin/Manager', c: 'text-purple-500' },
   { v: 'team', l: '🔵 Team Member', c: 'text-blue-500' },
   { v: 'viewer', l: '⚪ Viewer', c: 'text-slate-500' },
+  { v: 'accountant', l: '🧾 Accountant (Tax pack only)', c: 'text-emerald-500' }, // Tax pack 5 Dec 2026 — grants nothing by itself; switch on "Tax pack: View"
 ];
 
 const MODULES = [
@@ -496,6 +497,9 @@ const ACTION_PERMS = [
   // v55.83-YH — Canada History tab (read-only archive). Default OFF; super admin always has it; a role never grants it.
   { key: 'canada_history.access', label: 'Archive: Canada History', desc: 'Open the 🍁 Canada History tab: a read-only archive of the old Cambridge workbook — goods received and shipped in pounds, by type of goods and month (2021–2024), with the customer each release went to. View only: loading the archive and deciding the goods names stay with the super admin.' },
   // Change Schedule is viewable by signed-in staff. This switch grants release actions.
+  // Tax pack (5 Dec 2026) — for the outside accountants. Only the super admin can switch these on.
+  { key: 'tax_pack.view', label: 'Tax pack: View (accountant)', desc: 'Open the Tax pack at /tax-pack: P&L, balance sheet, trial balance, general ledger, AR / AP aging, 1099 list and the readiness check for KTC, Nextrade and RTM, with Excel and PDF downloads. Read only — nothing can be changed there. Give a person the accountant role so the Hub shows them the Tax pack only. Only the super admin can grant this permission.' },
+  { key: 'tax_pack.payroll', label: 'Tax pack: Payroll amounts', desc: 'Lets a person with Tax pack: View see reports that hold payroll amounts (salaries, payroll taxes). Without it those reports are refused. Only the super admin can grant this permission.' },
   { key: 'releases.manage', label: 'System: Manage NT Warehouse releases', desc: 'Approve selected code fixes, request code-only rollback and withdraw pending requests. Viewing Change Schedule is available to every signed-in team member. Only the super admin can grant this permission.' },
   { key: 'commercial.research', label: 'Commercial: Start web research', desc: 'Start the agent’s paid web research on a request (counted against the monthly web-search cap). Needs the Sourcing desk permission too.' },
   { key: 'commercial.approve', label: 'Commercial: Approve outgoing messages', desc: 'Approve the exact text of a message to a supplier or customer; it is then sent from info@ktcus.com signed by Roma, Executive Assistant to the CEO. Also: try a failed send again, and test the mailbox. Needs the Sourcing desk permission too.' },
@@ -553,7 +557,7 @@ const ACTION_PERMS = [
 ];
 
 // v55.83-TP (Max, Nov 17) — SENSITIVE switches: only the super admin can switch them ON (the database refuses anyone else too)
-const SENSITIVE_PERMS_UI = { 'advances.manage': true, 'pnl.view_margin': true, 'accounting.view_totals': true, 'bank.view_private': true, 'permissions.grant_sensitive': true, 'bank.add_transactions': true, 'invoice.delete': true, 'payroll.view': true, 'cash.manage': true }; // v55.83-UM · XE
+const SENSITIVE_PERMS_UI = { 'tax_pack.view': true, 'tax_pack.payroll': true, 'advances.manage': true, 'pnl.view_margin': true, 'accounting.view_totals': true, 'bank.view_private': true, 'permissions.grant_sensitive': true, 'bank.add_transactions': true, 'invoice.delete': true, 'payroll.view': true, 'cash.manage': true }; // v55.83-UM · XE
 // v55.83-TP — one click sets a person up as ACCOUNTING STAFF: enter + validate invoices and bills, see what is owed, see bank lines
 // (amounts included) to match and prepare wires. Never: profit / margin, money totals, bank balances, private accounts, undo matches.
 const ACCOUNTING_STAFF_PRESET = ['accounting.clickbooks.access', 'accounting.wavehub.access', 'accounting.view_invoicing', 'invoice.view', 'invoice.create',

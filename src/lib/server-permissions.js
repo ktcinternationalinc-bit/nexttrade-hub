@@ -42,13 +42,17 @@ var ROLE_DEFAULTS = {
   bank_reviewer: [
     'bank_transactions.view', 'payments.match', 'categories.apply', 'ar.view_invoice_balances', 'wave.sync.view'
   ],
-  viewer: ['invoices.view', 'customers.view']
+  viewer: ['invoices.view', 'customers.view'],
+  // Tax pack (5 Dec 2026) — an outside ACCOUNTANT: the role itself grants NOTHING. The super admin switches on 'Tax pack: view' (and,
+  // if wanted, 'Tax pack: payroll') for that person; the main Hub page sends role 'accountant' straight to /tax-pack.
+  accountant: []
 };
 
 // v55.83-TP (Max, Nov 17: "an admin should also have restrictions unless he is the super admin") — these are NEVER granted by a
 // role (owner / admin / any default): only the super admin, or a person Max switched on explicitly.
 export var SENSITIVE_PERMS = { 'advances.manage': 1, 'pnl.view_margin': 1, 'accounting.view_totals': 1, 'bank_balances.view': 1, 'bank.view_private': 1, 'permissions.grant_sensitive': 1, 'bank.add_transactions': 1, 'invoice.delete': 1, 'payroll.view': 1, 'cash.manage': 1 }; // YF: recording Cash on Hand // XE: warehouse salaries // UM: deleting / voiding invoices // TQ: adding transactions by hand
 SENSITIVE_PERMS['releases.manage'] = 1;
+SENSITIVE_PERMS['tax_pack.view'] = 1; SENSITIVE_PERMS['tax_pack.payroll'] = 1; // Tax pack (5 Dec 2026): only the super admin switches these on
 export function isSensitivePerm(perm) { return SENSITIVE_PERMS[perm] === 1; }
 function aliasesFor(perm) { return PERMISSION_ALIASES[perm] || [perm]; }
 

@@ -1762,6 +1762,8 @@ function HubApp() {
             profile = usrs.find(u => u.id === authUser.id);
           }
           if (profile) {
+            // Tax pack (5 Dec 2026) — an outside accountant sees the Tax pack only: straight to /tax-pack, nothing else is shown here
+            if (profile.role === 'accountant' && typeof window !== 'undefined') { window.location.replace('/tax-pack'); return; }
             setUserProfile(profile);
             profileIdRef.current = profile.id;
             // Load greeter settings
