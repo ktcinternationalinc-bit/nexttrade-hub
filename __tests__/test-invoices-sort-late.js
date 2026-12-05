@@ -80,6 +80,12 @@ ok(H.invoiceDaysLate({ due_date: '2026-11-01' }, 0.004, T) === 0, 'a rounding fr
 ok(H.invoiceDaysLate({ due_date: '2026-11-01' }, -50, T) === 0, 'overpaid is never late');
 ['void', 'cancelled', 'archived', 'deleted'].forEach(function (rs) { ok(H.invoiceDaysLate({ due_date: '2026-11-01', record_status: rs }, 100, T) === 0, rs + ' is never late'); });
 ok(H.invoiceDaysLate({ due_date: '2026-11-01', record_status: 'active' }, 100, T) === 34, 'an active record is judged normally');
+['DRAFT', 'Draft'].forEach(function (ws) { ok(H.invoiceDaysLate({ due_date: '2026-11-01', record_status: 'active', approval_status: 'draft', wave_status: ws }, 5000, T) === 0, 'a Wave draft (' + ws + ', never finalized) is never late, whatever the amount (Max 5 Dec)'); });
+['draft', 'internal_review', ' Draft '].forEach(function (ap) { ok(H.invoiceDaysLate({ due_date: '2026-11-01', record_status: 'active', approval_status: ap }, 199.99, T) === 0, 'a Hub ' + ap.trim() + ' invoice with less than $200 left is open but not late (Max 5 Dec)'); });
+ok(H.invoiceDaysLate({ due_date: '2026-11-01', record_status: 'active', approval_status: 'draft' }, 200, T) === 34, 'a Hub draft with $200+ left is still late (Hub drafts are real invoices, Max 14 Oct)');
+ok(H.invoiceDaysLate({ due_date: '2026-11-01', record_status: 'active', approval_status: 'internal_review' }, 5000, T) === 34, 'internal review with $200+ left is still late');
+ok(H.invoiceDaysLate({ due_date: '2026-11-01', record_status: 'active', approval_status: 'approved' }, 50, T) === 34, 'an APPROVED invoice under $200 is still late (only drafts / internal review lose the red)');
+ok(H.invoiceDaysLate({ due_date: '2026-11-01', record_status: 'active', approval_status: 'approved', wave_status: 'OVERDUE' }, 5000, T) === 34, 'a sent Wave invoice past due is still late');
 ok(H.invoiceDaysLate({ due_date: '2026-11-01T00:00:00Z' }, 100, T) === 34, 'a timestamp due date counts by its day');
 ok(H.invoiceDaysLate({ due_date: '2026-02-28' }, 1, '2026-03-01') === 1 && H.invoiceDaysLate({ due_date: '2025-12-31' }, 1, '2026-01-01') === 1, 'days are counted across month / year ends');
 ok(H.localToday(new Date(2026, 0, 7, 23, 30)) === '2026-01-07', 'today = the local calendar day (not the UTC one)');

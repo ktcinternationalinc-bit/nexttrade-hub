@@ -67,13 +67,20 @@ function dayNumber(ymd) {
   return isNaN(t) ? null : Math.round(t / 86400000);
 }
 
-// Late = money still owed (balance above 0), a due date before today, and not voided / cancelled / archived / deleted.
+// Late = money still owed (balance above 0), a due date before today, and not voided / cancelled / archived / deleted;
+// never a Wave draft; never a Hub draft / internal-review invoice with less than $200 left (Max 5 Dec).
 // Returns the number of days late (0 = not late). Paid, zero-balance and overpaid rows are never late.
 export function invoiceDaysLate(row, balance, today) {
   var r = row || {};
   var rs = r.record_status;
   if (rs === 'void' || rs === 'cancelled' || rs === 'archived' || rs === 'deleted') { return 0; }
   if (!(Math.round((Number(balance) || 0) * 100) / 100 > 0.005)) { return 0; }
+  // Max 5 Dec: (1) a Wave DRAFT was never finalized (never sent) — never late, never red (the same rule that keeps it out of
+  // AR, ar-eligibility.js). (2) a Hub draft / internal-review invoice with less than $200 left stays open but is not shown
+  // late. A Hub draft of $200+ IS still judged late: Hub drafts are real invoices (Max 14 Oct, v55.83-OT).
+  if (String(r.wave_status || '').trim().toUpperCase() === 'DRAFT') { return 0; }
+  var ap = String(r.approval_status || '').trim().toLowerCase();
+  if ((ap === 'draft' || ap === 'internal_review') && Math.round((Number(balance) || 0) * 100) < 20000) { return 0; }
   var due = dayNumber(r.due_date), now = dayNumber(today);
   if (due == null || now == null || due >= now) { return 0; }
   return now - due;
