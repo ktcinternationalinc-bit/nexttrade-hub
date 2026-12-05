@@ -12,6 +12,7 @@ import { isArEligible } from '../lib/ar-eligibility';
 import { canViewCustomerAr, canViewInvoices } from '../lib/bank-permissions';
 import { getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered, canWriteToWaveBusiness } from '../lib/wave-business';
 import { isPaymentVoid as isPaymentVoidCanonical } from '../lib/payment-matching';
+import { invoiceClosedTag, wavePaidWithoutClosed } from '../lib/invoice-closed'; // Max 5 Dec 2026 — closed as paid without a payment
 import { floorDateFor, labelForWindow, isWithinWindow } from '../lib/visibility-window';
 
 function num(v) { var n = Number(String(v == null ? 0 : v).replace(/,/g, '')); return isNaN(n) ? 0 : n; }
@@ -218,7 +219,10 @@ export default function CustomerLedger(props) {
     curInvoices.forEach(function (i) {
       if (!isArEligible(i)) return; // statement reflects AR only
       ev.push({ date: i.invoice_date || '', type: 'Invoice', ref: i.invoice_number || ('#' + (i.id || '').slice(0, 6)), desc: statusLabel(i), debit: num(i.total_amount), credit: 0 });
-      if (num(i.wave_imported_paid) > 0) ev.push({ date: i.invoice_date || '', type: 'Payment', ref: i.invoice_number || '', desc: 'Wave-imported paid', debit: 0, credit: num(i.wave_imported_paid) });
+      // Max 5 Dec 2026 — an invoice closed as paid shows the closed part as its own line (no payment), the rest as Wave-imported paid
+      var wpo = wavePaidWithoutClosed(i); var ctag = invoiceClosedTag(i); var closedPart = Math.round((num(i.wave_imported_paid) - wpo) * 100) / 100;
+      if (wpo > 0) ev.push({ date: i.invoice_date || '', type: 'Payment', ref: i.invoice_number || '', desc: 'Wave-imported paid', debit: 0, credit: wpo });
+      if (ctag && closedPart > 0.005) ev.push({ date: i.invoice_date || '', type: 'Closed', ref: i.invoice_number || '', desc: ctag.label + ' (no payment recorded)', debit: 0, credit: closedPart });
     });
     paymentHistory.forEach(function (row) {
       var p = row.p;

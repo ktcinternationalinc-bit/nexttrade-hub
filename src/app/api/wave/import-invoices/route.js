@@ -7,6 +7,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { waveCaller } from '../../../../lib/wave-caller'; // v55.83-XK
 import { assertPermission } from '../../../../lib/server-permissions';
+import { keepClosedMoney } from '../../../../lib/invoice-closed'; // Max 5 Dec 2026 — closed invoices stay closed on a re-import
 
 function num(m) { if (!m || m.value == null) { return 0; } var v = Number(String(m.value).replace(/,/g, '')); return isNaN(v) ? 0 : v; }
 function curOf(n) {
@@ -88,6 +89,24 @@ export async function POST(request) {
     // preload customer + invoice maps (FULLY paginated — not capped at 1000) for linking + dedupe
     var custMap = await fetchAllMap(admin, 'accounting_customers', 'wave_customer_id', businessId);
     var invMap = await fetchAllMap(admin, 'accounting_invoices', 'wave_invoice_id', businessId);
+
+    // CLOSED INVOICES (Max 5 Dec 2026): an invoice the Hub closed as paid (closed_reason set: paid before 2025 / under $200 left /
+    // paid in Wave) keeps its Hub money figures on a re-import, because Wave never recorded those payments and still shows it open.
+    // Fail-soft ONLY when the column is not installed yet (then no invoice is closed); any other read error stops the import.
+    var closedInv = {};
+    var clFrom = 0; var clGuard = 0;
+    while (clGuard < 100) {
+      clGuard++;
+      var clRes = await admin.from('accounting_invoices').select('id').eq('wave_business_id', businessId).not('closed_reason', 'is', null).range(clFrom, clFrom + 999);
+      if (clRes.error) {
+        if (/closed_reason/.test(String(clRes.error.message || ''))) { break; }
+        return Response.json({ ok: false, error: 'Aborted: could not read which invoices the Hub closed as paid (' + (clRes.error.message || 'read error') + ').', report: report });
+      }
+      (clRes.data || []).forEach(function (x) { closedInv[x.id] = true; });
+      if (!clRes.data || clRes.data.length < 1000) { break; }
+      clFrom += 1000;
+    }
+    report.closed_kept = 0;
 
     // DOUBLE-COUNT GUARD: payments Hub PUSHED to Wave (have a wave_payment_id) are already
     // counted in Hub's canonical paid via their payment rows. When we re-import an invoice,
@@ -238,6 +257,7 @@ export async function POST(request) {
           };
 
           var invoiceId = null;
+          if (invMap[n.id] && closedInv[invMap[n.id]]) { fields = keepClosedMoney(fields, true); report.closed_kept++; }
           if (invMap[n.id]) {
             var upd = await admin.from('accounting_invoices').update(fields).eq('id', invMap[n.id]).eq('wave_business_id', businessId);
             if (upd && upd.error) { report.errors.push('Update invoice ' + (n.invoiceNumber || n.id) + ': ' + upd.error.message); report.skipped++; continue; }

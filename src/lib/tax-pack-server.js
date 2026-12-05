@@ -112,7 +112,7 @@ export async function bankAccounts(db, company) {
 export async function hubInvoices(db, asOf) {
   var docs = []; var pays = [];
   for (var pg = 0; pg < 20; pg++) {
-    var r = await db.from('accounting_invoices').select('id, invoice_number, invoice_date, due_date, total_amount, approval_status, record_status, accounting_customer_id')
+    var r = await db.from('accounting_invoices').select('id, invoice_number, invoice_date, due_date, total_amount, wave_imported_paid, approval_status, record_status, accounting_customer_id')
       .eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('record_status', 'active').lte('invoice_date', asOf).order('invoice_date').order('id').range(pg * PAGE, pg * PAGE + PAGE - 1);
     if (r.error) { return { error: r.error }; }
     docs = docs.concat(r.data || []); if (!r.data || r.data.length < PAGE) { break; }
@@ -124,6 +124,10 @@ export async function hubInvoices(db, asOf) {
     var cr = await db.from('accounting_customers').select('id, company_name').in('id', ids.slice(i, i + 200));
     if (!cr.error) { (cr.data || []).forEach(function (c) { names[c.id] = c.company_name; }); }
   }
+  // Paid before the Hub kept dated payments (wave_imported_paid: Wave's paid figure, and invoices closed as paid by Max 5 Dec 2026)
+  // is part of the invoice itself with no date: it counts as paid on the invoice date, exactly as every invoice screen counts it.
+  // Only the aging reads it; it is never money received in a period.
+  docs.forEach(function (d) { var w = Number(d.wave_imported_paid) || 0; if (w > 0.005) { pays.push({ doc_id: d.id, date: d.invoice_date, amount: w }); } });
   var docIds = docs.map(function (d) { return d.id; });
   for (var k = 0; k < docIds.length; k += 200) {
     var pr = await db.from('accounting_invoice_payments').select('accounting_invoice_id, amount, payment_date, voided').in('accounting_invoice_id', docIds.slice(k, k + 200));

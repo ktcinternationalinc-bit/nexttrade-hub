@@ -23,6 +23,7 @@ import CustomsInvoiceBox from './CustomsInvoiceBox'; // v55.83-XD — customs in
 import ShippingPartsBox from './ShippingPartsBox'; // v55.83-WH — internal breakdown of the shipping (never printed)
 import { CashInvoiceReceipt } from './CashOnHandPanel';
 import { invoiceListStatus, invoiceListGroup } from '../lib/invoice-list-status'; // Invoices merge (5 Dec 2026) — Open / Paid / Drafts buttons, display only
+import { invoiceClosedTag } from '../lib/invoice-closed'; // Max 5 Dec 2026 — closed as paid without a payment (small grey tag)
 import { sortInvoiceRows, nextInvoiceSort, invoiceDaysLate, localToday, aggregateByCustomer, CUSTOMER_SORT_COLUMNS, CUSTOMER_DEFAULT_SORT } from '../lib/invoice-sort-late'; // Invoices try-out (Max 5 Dec) — column sort + late rows, display only
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -1167,7 +1168,7 @@ export default function AccountingInvoicesTab(props) {
                   <div className="px-2 py-1.5 text-right text-[11px] font-mono text-slate-300">{isInvoice() ? fmt(rc.paid) : '—'}</div>
                   <div className="px-2 py-1.5 text-right text-[11px] font-mono text-slate-200">{isInvoice() ? fmt(rc.balance) : '—'}</div>
                   <div className="px-2 py-1.5">{isInvoice() ? <span className={'text-[9px] rounded px-1 py-0.5 font-bold ' + (row.source === 'wave_import' ? 'bg-sky-700 text-white' : 'bg-emerald-700 text-white')}>{row.source === 'wave_import' ? 'Wave' : 'Hub'}</span> : '—'}</div>
-                  <div className="px-2 py-1.5"><span className={'text-[10px] px-1.5 py-0.5 rounded font-bold ' + statusColor(isInvoice() ? row.approval_status : row.status)}>{labelStatus(isInvoice() ? row.approval_status : row.status)}</span>{isInvoice() ? <span className={'ml-1 text-[9px] px-1 py-0.5 rounded font-bold ' + (rc.paymentStatus === 'paid' ? 'bg-emerald-700 text-white' : (rc.paymentStatus === 'partial' ? 'bg-amber-200 text-amber-950' : 'bg-slate-600 text-white'))}>{rc.paymentStatus}</span> : null}{row.record_status && row.record_status !== 'active' ? <span className="ml-1 text-[9px] bg-slate-600 text-white rounded px-1 font-bold">{String(row.record_status).toUpperCase()}</span> : null}</div>
+                  <div className="px-2 py-1.5"><span className={'text-[10px] px-1.5 py-0.5 rounded font-bold ' + statusColor(isInvoice() ? row.approval_status : row.status)}>{labelStatus(isInvoice() ? row.approval_status : row.status)}</span>{isInvoice() ? <span className={'ml-1 text-[9px] px-1 py-0.5 rounded font-bold ' + (rc.paymentStatus === 'paid' ? 'bg-emerald-700 text-white' : (rc.paymentStatus === 'partial' ? 'bg-amber-200 text-amber-950' : 'bg-slate-600 text-white'))}>{rc.paymentStatus}</span> : null}{isInvoice() && invoiceClosedTag(row) ? <span className="ml-1 text-[9px] rounded px-1 py-0.5" style={{ background: '#e2e8f0', color: '#475569' }} title={invoiceClosedTag(row).title}>{invoiceClosedTag(row).label}</span> : null}{row.record_status && row.record_status !== 'active' ? <span className="ml-1 text-[9px] bg-slate-600 text-white rounded px-1 font-bold">{String(row.record_status).toUpperCase()}</span> : null}</div>
                   <div className="px-2 py-1.5 flex gap-1 flex-wrap">
                     <button onClick={function () { openView(row); }} className="text-[10px] bg-sky-700 hover:bg-sky-600 text-white rounded px-1.5 py-0.5 font-bold">View</button>
                     <button onClick={function () { printDoc(row); }} className="text-[10px] bg-slate-700 hover:bg-slate-600 text-white rounded px-1.5 py-0.5 font-bold" title="Print / Save PDF">Print</button>
@@ -1211,7 +1212,7 @@ export default function AccountingInvoicesTab(props) {
                   <Field label="Customer" value={custName(viewing.accounting_customer_id)} />
                   <Field label={isInvoice() ? 'Invoice date' : 'Date'} value={(isInvoice() ? viewing.invoice_date : viewing.proforma_date) || '—'} />
                   <Field label={isInvoice() ? 'Due date' : 'Valid until'} value={(isInvoice() ? viewing.due_date : viewing.valid_until) || '—'} />
-                  <Field label="Status" value={labelStatus(isInvoice() ? viewing.approval_status : viewing.status) + (isInvoice() ? ' · ' + vc.paymentStatus : (viewing.payment_status ? ' · ' + viewing.payment_status : ''))} />
+                  <Field label="Status" value={labelStatus(isInvoice() ? viewing.approval_status : viewing.status) + (isInvoice() ? ' · ' + vc.paymentStatus : (viewing.payment_status ? ' · ' + viewing.payment_status : '')) + (isInvoice() && invoiceClosedTag(viewing) ? ' · ' + invoiceClosedTag(viewing).label : '')} />
                   <Field label="Source" value={src + (viewing.is_historical ? ' · historical' : '')} />
                   {isInvoice() && <Field label="Wave sync" value={viewing.wave_sync_status || '—'} />}
                 </div>

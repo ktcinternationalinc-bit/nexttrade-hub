@@ -8,6 +8,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import ProformaLinkBox from './ProformaLinkBox'; // v55.83-VZ — the proforma this invoice came from + its signed copies
 import ProformaPeek from './ProformaPeek';
+import { invoiceClosedTag, wavePaidWithoutClosed } from '../lib/invoice-closed'; // Max 5 Dec 2026 — closed as paid without a payment
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
@@ -87,7 +88,8 @@ export default function InvoicePeek(props) {
           </tbody>
         </table>}
         <div className="text-[11px] font-extrabold mb-1" style={{ color: '#0f172a' }}>Payments {d.pays.length === 0 ? '— none recorded' : ''}</div>
-        {(Number(d.inv.wave_imported_paid) || 0) > 0.005 && <div className="text-[10px] mb-1" style={{ color: '#64748b' }}>Includes ${fmt(d.inv.wave_imported_paid)} paid in Wave before the hub tracked dated payments.</div>}
+        {wavePaidWithoutClosed(d.inv) > 0.005 && <div className="text-[10px] mb-1" style={{ color: '#64748b' }}>Includes ${fmt(wavePaidWithoutClosed(d.inv))} paid in Wave before the hub tracked dated payments.</div>}
+        {invoiceClosedTag(d.inv) && <div className="text-[10px] mb-1" style={{ color: '#64748b' }} title={invoiceClosedTag(d.inv).title}>{invoiceClosedTag(d.inv).label}: ${fmt(d.inv.closed_amount)} closed without a payment (no money recorded as received).</div>}
         {d.pays.map(function (p) {
           return <div key={p.id} className="flex gap-2 text-[11px] py-0.5" style={{ borderBottom: '1px solid #f1f5f9', color: '#0f172a' }}>
             <span>{p.payment_date || '—'}</span><div className="flex-1" />
