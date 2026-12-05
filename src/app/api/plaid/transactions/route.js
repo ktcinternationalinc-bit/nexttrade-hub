@@ -11,7 +11,7 @@ import { settlePendingLines, oldestPendingDate } from '../../../../lib/pending-s
 import { runRulesAndRecord } from '../../../../lib/expense-rules-server'; // v55.83-UG — category rules run right after every sync
 import { dedupeImportedRows } from '../../../../lib/bank-import-dedupe';
 import { guardRowsBeforeWrite } from '../../../../lib/bank-sync-write-guard'; // GM 4 Dec — no write onto a removed link, no pulling a moved line back
-import { settlementWarning, bankFreshness, explainQuiet } from '../../../../lib/bank-sync-health';
+import { settlementWarning, bankFreshness, explainQuiet, markNewerHolders } from '../../../../lib/bank-sync-health';
 import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, payrollLinesNote } from '../../../../lib/payroll-bills'; // v55.83-ZD rev3 — payroll bank lines
 
 // v55.83-X — Phase 1 bank ingestion. var + string-concat only (SWC constraint).
@@ -160,6 +160,13 @@ export async function POST(req) {
         var nq = supabase.from('bank_connections').select('id, created_at, status').neq('id', conn.id).neq('status', 'archived').neq('status', 'manual');
         nq = conn.institution_id ? nq.eq('institution_id', conn.institution_id) : nq.eq('institution_name', conn.institution_name || '');
         var nr = await nq;
+        // 5 Dec — does a newer link hold every account (last 4) of this one? Then there is nothing to do; if not, reconnect.
+        if (!nr.error && nr.data && nr.data.length) {
+          try {
+            var nAcc = await supabase.from('plaid_accounts').select('connection_id, mask').in('connection_id', [conn.id].concat(nr.data.map(function (c) { return c.id; })));
+            if (!nAcc.error) { nr.data = markNewerHolders(conn.id, nr.data, nAcc.data || []); }
+          } catch (eNA) { /* unknown: treated as holding the accounts, as before */ }
+        }
         if (!nr.error) { bankFresh = explainQuiet(bankFresh, nr.data || []); }
       } catch (eNQ) { /* the plain quiet note stays */ }
     }

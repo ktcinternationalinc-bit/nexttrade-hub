@@ -36,7 +36,8 @@ ok('4: the VIEW account dropdown is built from the reconciled set + still skips 
   /if \(supersededAcctIds\[t\.account_id\]\) \{ return; \}/.test(bank));
 ok('5: an account whose newest transaction is >7 days old is flagged stale (Sync or Reconnect)',
   /var _stale = _agoDays != null && _agoDays > 7;/.test(bank) &&
-  /d ago — Sync or Reconnect/.test(bank));
+  // CHANGED ON PURPOSE 5 Dec (Max: warnings are short tags, e.g. "Behind 12 days", not sentences): same 7-day rule, shorter words.
+  /'Behind ' \+ _agoDays \+ ' days'/.test(bank));
 
 console.log('');
 if (failures.length === 0) { console.log('✅ All v55.83-KI auto-supersede-relink tests passed'); process.exit(0); }

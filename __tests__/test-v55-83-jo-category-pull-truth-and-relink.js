@@ -37,7 +37,9 @@ ok('5: Plaid route flags needs_relink for ITEM_LOGIN_REQUIRED / PENDING_EXPIRATI
   /last_sync_status: 'error', last_sync_error: \(data\.error_message \|\| data\.error_code\)/.test(plaid) &&
   /needs_relink: needsRelink/.test(plaid));
 ok('6: BankTab shows an actionable re-connect CTA when needs_relink',
-  /if \(data\.needs_relink\)/.test(bank) && /needs to be re-connected to Plaid/.test(bank) && /existing transactions and matches are kept/.test(bank));
+  // CHANGED ON PURPOSE 5 Dec (Max: plain words, no Plaid jargon): the message now says the bank needs a new sign-in and points at the
+  // new “Reconnect” button on that bank (it repairs the same link) instead of "+ Connect Bank" (which makes a second link).
+  /if \(data\.needs_relink\)/.test(bank) && /needs a new sign-in before it will sync again/.test(bank) && /Press “Reconnect” on this bank/.test(bank) && /existing transactions and matches are kept/.test(bank));
 
 console.log('');
 if (failures.length === 0) { console.log('✅ All v55.83-JO category-pull-truth + relink tests passed'); process.exit(0); }

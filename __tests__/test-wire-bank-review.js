@@ -144,7 +144,12 @@ console.log('ACT — wire ↔ bank review (4 Dec): fixes from the independent re
   console.log(' 6 — the quiet-bank note');
   var fresh = { quiet: true, last_update: '2026-12-01T23:19:00Z', last_update_text: 'Tue Dec 1, 6:19 PM', hours_since: 70.4, note: 'plain' };
   var ex = HS.explainQuiet(fresh, [{ id: 'n', created_at: '2026-12-02T15:00:00Z' }, { id: 'o', created_at: '2026-11-01T00:00:00Z' }]);
-  check('6a: a link made after the bank went quiet is named as the likely cause, with what to do', ex.likely_cause === 'second_link_same_login' && ex.newer_link_at === '2026-12-02T15:00:00Z' && /Making yet another link will not fix it/.test(ex.note) && /ONE link/.test(ex.note), ex);
+  // CHANGED ON PURPOSE 5 Dec (Max: "one link per bank", plain words): the note used to tell him to "Ask the super admin to keep ONE
+  // link". It now says what happened (the sign-in was linked again, so the bank stopped sending to the older link) and what to do:
+  // nothing when the newer link holds the same accounts, "Reconnect this bank" when it does not. Same cause, same date, plainer words.
+  check('6a: a link made after the bank went quiet is named as the likely cause, with what to do', ex.likely_cause === 'second_link_same_login' && ex.newer_link_at === '2026-12-02T15:00:00Z' && /linked again/.test(ex.note) && /stopped sending to this older link/.test(ex.note) && /Nothing to do: the newer link brings in these accounts/.test(ex.note) && !/super admin/.test(ex.note) && ex.replaced === true, ex);
+  var exNo = HS.explainQuiet(fresh, [{ id: 'n', created_at: '2026-12-02T15:00:00Z', holds_same_accounts: false }]);
+  check('6a2: (5 Dec) when the newer link does NOT hold these accounts the note says “Reconnect this bank” (and keeps the quiet words the wire screen warns on)', /Reconnect this bank/.test(exNo.note) && /has not sent anything new/.test(exNo.note) && exNo.replaced === false, exNo);
   check('6b: no newer link, a sign-in problem, or a bank that is not quiet → the note is left as it was', HS.explainQuiet(fresh, [{ created_at: '2026-11-01T00:00:00Z' }]) === fresh && HS.explainQuiet(Object.assign({}, fresh, { needs_login: true }), [{ created_at: '2026-12-02T15:00:00Z' }]).note === 'plain' && HS.explainQuiet(Object.assign({}, fresh, { quiet: false }), [{ created_at: '2026-12-02T15:00:00Z' }]).note === 'plain' && HS.explainQuiet(null, []) === null);
   var PT = R('src/app/api/plaid/transactions/route.js');
   check('6c: the sync looks for a newer link to the same bank (archived and manual links left out), fail-soft', /bankFresh = explainQuiet\(bankFresh, nr\.data \|\| \[\]\)/.test(PT) && /\.neq\('status', 'archived'\)\.neq\('status', 'manual'\)/.test(PT) && PT.indexOf('} catch (eNQ) {') > 0);

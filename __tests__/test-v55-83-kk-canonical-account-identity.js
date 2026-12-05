@@ -18,7 +18,11 @@ var bank = rd('src/components/BankTab.jsx');
 ok('1: canonical account identity includes the company as well as the institution and mask',
   /const acctKey = \(a\) => JSON\.stringify\(\[accountCompany\(a, connById\[a\.connection_id\]\), instOf\(connById\[a\.connection_id\]\), a\.mask \|\| a\.plaid_account_id\]\)/.test(bank));
 ok('2: newest link instance per (institution+mask) is canonical; older same-key instances are superseded aliases',
-  /\.sort\(\(a, b\) => \(\(\(connById\[b\.connection_id\] \|\| \{\}\)\.last_synced \|\| ''\) < \(\(connById\[a\.connection_id\] \|\| \{\}\)\.last_synced \|\| ''\)/.test(bank) &&
+  // CHANGED ON PURPOSE 5 Dec (Max: one link per bank): the live copy is no longer the link with the latest last_synced stamp (a sync that
+  // brings nothing still stamps it; that is how the silent KTC Chase link kept winning). It is the copy that RECEIVES lines
+  // (lib/bank-one-link signInCards), sorted first; the canonical / superseded bookkeeping below is unchanged.
+  /const oneLink = signInCards\(connections, linkedAccounts, transactions\);/.test(bank) &&
+  /\.sort\(\(a, b\) => \(oneLink\.canonical\[b\.plaid_account_id\] \? 1 : 0\) - \(oneLink\.canonical\[a\.plaid_account_id\] \? 1 : 0\)\)/.test(bank) &&
   /if \(canonicalByKey\[k\]\) \{ supersededAcctIds\[a\.plaid_account_id\] = true; \} else \{ canonicalByKey\[k\] = a\.plaid_account_id; \}/.test(bank));
 ok('3: a connection is FULLY superseded only when ALL its accounts are aliases (different account in an old link is kept)',
   /const connHasCanonical = \{\}; linkedAccounts\.forEach\(a => \{ if \(!supersededAcctIds\[a\.plaid_account_id\]\) \{ connHasCanonical\[a\.connection_id\] = true; \} \}\)/.test(bank) &&

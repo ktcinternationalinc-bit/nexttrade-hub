@@ -17,7 +17,10 @@ var bank = rd('src/components/BankTab.jsx');
 ok('1: fully superseded connections are collected for cleanup',
   /var dupConns = connections\.filter\(function \(c\) \{ return supersededConnIds\[c\.id\] && connHasActive\(c\); \}\)/.test(bank));
 ok('2: each duplicate link is reviewed individually and shared links offer account-level removal',
-  /dupConns\.map\(c =>/.test(bank) &&
+  // CHANGED ON PURPOSE 5 Dec (Max: one card per bank sign-in): fully superseded links are no longer a separate amber list; each sits
+  // under its card's "Older links" with its own Delete bank link and per-account Remove buttons (cards built from thisSilo + dupConns).
+  /var activeCards = cardsFor\(thisSilo\.concat\(dupConns\)\)/.test(bank) && /older\.map\(function \(o\)/.test(bank) &&
+  /!isSharedLink\(o\) && deleteLinkButton\(o\)/.test(bank) && /unlinkAccountButton\(a, o\)/.test(bank) &&
   /!isSharedLink\(c\) && deleteLinkButton\(c\)/.test(bank) &&
   /unlinkAccountButton\(a, c\)/.test(bank));
 ok('3: each account row shows its NEWEST transaction date (so "stuck at 6/11" reads as "no newer activity")',

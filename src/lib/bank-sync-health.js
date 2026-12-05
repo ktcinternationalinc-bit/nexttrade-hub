@@ -34,17 +34,33 @@ export function bankFreshness(info, now) {
 // share exactly the same accounts. Seen live: the KTC Chase link stopped on 1 Dec, the RTM Chase link (same sign-in, one more
 // account) was made on 2 Dec and has been updating since. `newer` = live links of the same bank made after this link last got
 // anything ({ created_at }). Pure; returns the freshness with a plainer note, or the freshness unchanged.
+// 5 Dec (Max: "one link per bank") — the note says what happened and what to do, in plain words, and never asks for "the super admin":
+//   - a newer live link holds the same accounts (holds_same_accounts not false) → nothing to do, the newer link brings them in
+//     (`replaced: true`; the words "has not sent anything new" are left out on purpose, so the wire screen does not warn about a link
+//     the newer one has taken over);
+//   - newer links exist but none holds these accounts → "Reconnect this bank".
 export function explainQuiet(fresh, newer) {
   if (!fresh || !fresh.quiet || fresh.needs_login || fresh.item_error) { return fresh; }
   var list = (newer || []).filter(function (c) { return c && c.created_at && fresh.last_update && String(c.created_at) > String(fresh.last_update); });
   if (!list.length) { return fresh; }
   list.sort(function (a, b) { return String(a.created_at).localeCompare(String(b.created_at)); });
-  var made = easternText(list[0].created_at);
-  var out = Object.assign({}, fresh, { newer_link_at: list[0].created_at, likely_cause: 'second_link_same_login' });
-  out.note = 'The bank has not sent anything new to this link since ' + fresh.last_update_text + ' (' + Math.round(fresh.hours_since) + ' hours). '
-    + 'Another link to the same bank was made after that (' + made + '). This bank stops updating the older link when the same sign-in is linked a second time with a different set of accounts. '
-    + 'Making yet another link will not fix it. Ask the super admin to keep ONE link to this bank for all its accounts.';
+  var holding = list.filter(function (c) { return c.holds_same_accounts !== false; });
+  var first = holding.length ? holding[0] : list[0];
+  var made = easternText(first.created_at);
+  var out = Object.assign({}, fresh, { newer_link_at: first.created_at, likely_cause: 'second_link_same_login', replaced: holding.length > 0 });
+  out.note = holding.length
+    ? 'This bank’s sign-in was linked again on ' + made + ', so the bank stopped sending to this older link (last delivery ' + fresh.last_update_text + '). Nothing to do: the newer link brings in these accounts.'
+    : 'This bank’s sign-in was linked again on ' + made + ', so the bank has not sent anything new to this link since ' + fresh.last_update_text + ', and the newer link does not carry these accounts. Reconnect this bank.';
   return out;
+}
+// the newer links annotated with whether each holds every account (last 4) of `connId` — accounts: [{ connection_id, mask }]
+export function markNewerHolders(connId, newer, accounts) {
+  var masksOf = function (id) { var m = {}; (accounts || []).forEach(function (a) { if (a && a.connection_id === id && a.mask) { m[String(a.mask)] = true; } }); return Object.keys(m); };
+  var mine = masksOf(connId);
+  return (newer || []).map(function (c) {
+    var theirs = masksOf(c.id);
+    return Object.assign({}, c, { holds_same_accounts: mine.length > 0 && mine.every(function (m) { return theirs.indexOf(m) >= 0; }) });
+  });
 }
 
 // Only inspect connections represented by rows the caller is already allowed to see.

@@ -23,9 +23,11 @@ ok('1: connections are partitioned this-silo vs other-silo by each ACCOUNT\'s ef
   /const accountCompany = \(account, connection\) => account\?\.wave_business_id \|\| connection\?\.wave_business_id \|\| null/.test(bank));
 ok('2: the active silo is the PRIMARY section ("Bank accounts for <silo>")',
   /Bank accounts for \{bizLabel\(activeBiz\)\}/.test(bank));
+// CHANGED ON PURPOSE 5 Dec (Max: no "silos", plain words, clean and sharp): the collapsed toggle now reads "Other companies (n banks with
+// accounts not in <company>)". Same toggle, same rule (view-all-accounts only, collapsed by default).
 ok('3: other silos are collapsed behind a super-admin toggle (admin diagnostics), not shown as normal cards',
   /canViewAllAccounts && otherSilo\.length > 0/.test(bank) &&
-  /Other silos \/ admin diagnostics/.test(bank) &&
+  /Other companies \(\{otherCards\.length\} bank/.test(bank) &&
   /showOtherSilos &&/.test(bank));
 ok('4: cross-silo cards carry a clear warning when expanded',
   /These accounts belong to other companies/.test(bank));
@@ -35,7 +37,7 @@ ok('RTM skips the other-company section and sends its selected company to duplic
 
 // Business-language buttons
 ok('5: buttons use business language for sync, link removal, and account assignment',
-  /🔄 Sync new transactions/.test(bank) && /⏬ Re-pull history/.test(bank) && /Delete bank link/.test(bank) && /Move account to silo & repair/.test(bank));
+  /🔄 Sync new transactions/.test(bank) && /⏬ Re-pull history/.test(bank) && /Delete bank link/.test(bank) && /Move account to this company/.test(bank)); // CHANGED ON PURPOSE 5 Dec: was "Move account to silo & repair" (Max: no "silo"); same button, same confirm
 ok('6: the account move/repair asks for confirmation showing the silo + transaction count',
   /Move account ··' \+ \(a\.mask \|\| a\.plaid_account_id\) \+ ' to ' \+ bizLabel\(bizId\) \+ ' and re-tag its ' \+ cnt/.test(bank));
 

@@ -25,7 +25,10 @@
 //   - a live link is not removed while it holds kept lines that have nowhere to go (an account the kept link does not have):
 //     they would be left on a removed link for good;
 //   - in a company view, a link that also holds another company's accounts or lines is shown, never removed from there.
+// 5 Dec (Max: "one link per bank"): "updating" now means the link the bank sends the NEWEST lines to (its newest line or last good
+// posted date; a failed pull does not count), and links are grouped by bank + account last 4 + the ACCOUNT's company — see buildPicture.
 import { audit } from './audit-server';
+import { compareLive, freshKey, linkNewestDate, isExcludedAccount } from './bank-one-link';
 
 // every place another record points at a bank line. `voided` = rows with voided true do not count.
 export var WORK_TABLES = [
@@ -79,43 +82,76 @@ function twinKey(t, a, c) {
 }
 
 // the whole picture, from plain rows. workIds = { bank line id: true } for lines another record points at.
-// opts: { now (ms, for "is it updating"), shared: { link id: true } — links that also hold another company's accounts or lines }
+// opts: { now (ms, for "is it updating"), shared: { link id: true } — links that also hold another company's accounts or lines,
+//         company: only this company's banks }
+// 5 Dec (Max: "one link per bank") — links are grouped by bank + the company of each ACCOUNT (not the company of the connection), so
+// one sign-in holding two companies' accounts takes part in each company's group with that company's accounts and lines only; such a
+// link is "shared" and never removed from one company's group (that would stop the other company's feed too). The kept link is the
+// one that actually RECEIVES lines (lib/bank-one-link compareLive: newest line or last good posted date, failed pulls do not count),
+// never the one with the latest "last synced" stamp — a sync that brings nothing still stamps that.
 export function buildPicture(conns, accounts, txns, workIds, opts) {
-  var work = workIds || {}; var o = opts || {}; var now = Number(o.now) || Date.now(); var shared = o.shared || {};
+  var work = workIds || {}; var o = opts || {}; var now = Number(o.now) || Date.now(); var sharedIn = o.shared || {}; var only = o.company || null;
   var links = (conns || []).filter(isPlaidLink);
   var byId = {}; links.forEach(function (c) { byId[c.id] = c; });
-  var acctsOf = {}; var acctById = {};
-  (accounts || []).forEach(function (a) { if (!byId[a.connection_id]) { return; } (acctsOf[a.connection_id] = acctsOf[a.connection_id] || []).push(a); acctById[a.connection_id + '|' + a.plaid_account_id] = a; });
-  var stat = {};
-  links.forEach(function (c) { stat[c.id] = { lines: 0, copies: 0, kept: 0, matched: 0, categorised: 0, plain: 0, copies_with_work: 0, keptRows: [] }; });
-  (txns || []).forEach(function (t) {
-    var s = stat[t.connection_id]; if (!s) { return; }
-    s.lines++;
-    var m = work[t.id] === true || rowIsMatched(t);
-    if (isCopy(t)) { s.copies++; if (m) { s.copies_with_work++; } return; }
-    s.kept++; s.keptRows.push({ t: t, m: m });
-    if (m) { s.matched++; } else if (rowHasCategory(t)) { s.categorised++; } else { s.plain++; }
+  var acctById = {}; var acctsOfLC = {}; var companiesOf = {};
+  (accounts || []).forEach(function (a) {
+    var c = byId[a.connection_id]; if (!c) { return; }
+    acctById[a.connection_id + '|' + a.plaid_account_id] = a;
+    if (isExcludedAccount(a, c)) { return; }   // an account taken out of its company is not that company's account any more
+    var co = companyOf(a, c);
+    (acctsOfLC[a.connection_id + '|' + co] = acctsOfLC[a.connection_id + '|' + co] || []).push(a);
+    (companiesOf[a.connection_id] = companiesOf[a.connection_id] || {})[co] = true;
   });
-  // links to the same bank for the same company that share at least one account ending
+  var lineCo = function (t) { var c = byId[t.connection_id]; return (t && t.wave_business_id) || companyOf(acctById[t.connection_id + '|' + t.account_id], c); };
+  var linesOf = {}; var otherCoLines = {};
+  (txns || []).forEach(function (t) { if (!byId[t.connection_id]) { return; } var k = t.connection_id + '|' + lineCo(t); (linesOf[k] = linesOf[k] || []).push(t); });
+  // bank + company → its links (a link with no account details joins its own company)
   var groupsBy = {};
-  links.forEach(function (c) { var k = instOf(c) + '|' + (c.wave_business_id || ''); (groupsBy[k] = groupsBy[k] || []).push(c); });
+  links.forEach(function (c) {
+    var cos = Object.keys(companiesOf[c.id] || {});
+    if (!cos.length) { cos = [c.wave_business_id || '']; }
+    cos.forEach(function (co) { var k = instOf(c) + '|' + co; (groupsBy[k] = groupsBy[k] || []).push(c); });
+  });
+  Object.keys(linesOf).forEach(function (k) { var id = k.split('|')[0]; var co = k.substring(id.length + 1); var cos = companiesOf[id] || {}; if (Object.keys(cos).length && !cos[co]) { otherCoLines[id] = true; } });
   var groups = [];
   Object.keys(groupsBy).sort().forEach(function (k) {
     var all = groupsBy[k];
+    var co = k.substring(k.indexOf('|') + 1);
+    if (only && co !== only) { return; }
+    var accOf = function (c) { return acctsOfLC[c.id + '|' + co] || []; };
     var maskCount = {};
-    all.forEach(function (c) { var seen = {}; (acctsOf[c.id] || []).forEach(function (a) { var m = String(a.mask || ''); if (m && !seen[m]) { seen[m] = true; maskCount[m] = (maskCount[m] || 0) + 1; } }); });
-    var members = all.filter(function (c) { return (acctsOf[c.id] || []).some(function (a) { return maskCount[String(a.mask || '')] > 1; }); });
+    all.forEach(function (c) { var seen = {}; accOf(c).forEach(function (a) { var m = String(a.mask || ''); if (m && !seen[m]) { seen[m] = true; maskCount[m] = (maskCount[m] || 0) + 1; } }); });
+    var members = all.filter(function (c) { return accOf(c).some(function (a) { return maskCount[String(a.mask || '')] > 1; }); });
     if (members.length < 2) { return; }
+    // what each link holds for THIS company
+    var stat = {}; var newest = {};
+    members.forEach(function (c) {
+      var s = { lines: 0, copies: 0, kept: 0, matched: 0, categorised: 0, plain: 0, copies_with_work: 0, keptRows: [] };
+      var rows = linesOf[c.id + '|' + co] || [];
+      rows.forEach(function (t) {
+        s.lines++;
+        var m = work[t.id] === true || rowIsMatched(t);
+        if (isCopy(t)) { s.copies++; if (m) { s.copies_with_work++; } return; }
+        s.kept++; s.keptRows.push({ t: t, m: m });
+        if (m) { s.matched++; } else if (rowHasCategory(t)) { s.categorised++; } else { s.plain++; }
+      });
+      stat[c.id] = s;
+      newest[c.id] = linkNewestDate(c, rows);   // copies count: they prove the bank sent the line to this link
+    });
     var live = members.filter(isLiveLink);
-    var sync = {}; members.forEach(function (c) { sync[c.id] = linkSyncing(c, now); });
-    // an UPDATING link first (never remove the only working link), then the most kept lines, the most lines, the oldest
-    var keeper = live.slice().sort(function (a, b) {
-      return ((sync[b.id] ? 1 : 0) - (sync[a.id] ? 1 : 0)) || (stat[b.id].kept - stat[a.id].kept) || (stat[b.id].lines - stat[a.id].lines) || String(a.created_at || '').localeCompare(String(b.created_at || '')) || String(a.id).localeCompare(String(b.id));
-    })[0] || null;
+    var pull = {}; members.forEach(function (c) { pull[c.id] = linkSyncing(c, now); });
+    // the live link that RECEIVES lines first (never remove the only working link), then a working pull, the most kept lines, the most lines, the oldest
+    var keeper = live.map(function (c) { return { conn: c, newest: newest[c.id], syncing: pull[c.id], kept: stat[c.id].kept, lines: stat[c.id].lines }; }).sort(compareLive)[0];
+    keeper = keeper ? keeper.conn : null;
+    var groupNewest = ''; live.forEach(function (c) { var f = freshKey(c, newest[c.id]); if (f > groupNewest) { groupNewest = f; } });
+    // "updating" = its pull works AND it has the newest lines of this bank (a link the bank stopped feeding is not updating, even when
+    // its empty pulls still say ok)
+    var sync = {}; members.forEach(function (c) { sync[c.id] = pull[c.id] === true && freshKey(c, newest[c.id]) === groupNewest; });
+    var shared = {}; members.forEach(function (c) { if (sharedIn[c.id] === true || Object.keys(companiesOf[c.id] || {}).length > 1 || otherCoLines[c.id]) { shared[c.id] = true; } });
     // the kept link's account for each company + account ending (only when exactly one — never a guess)
     var keepAcct = {}; var keepTwins = {};
     if (keeper) {
-      (acctsOf[keeper.id] || []).forEach(function (a) { var m = String(a.mask || ''); if (!m) { return; } var kk = companyOf(a, keeper) + '|' + m; keepAcct[kk] = keepAcct[kk] === undefined ? a.plaid_account_id : null; });
+      accOf(keeper).forEach(function (a) { var m = String(a.mask || ''); if (!m) { return; } var kk = companyOf(a, keeper) + '|' + m; keepAcct[kk] = keepAcct[kk] === undefined ? a.plaid_account_id : null; });
       stat[keeper.id].keptRows.forEach(function (x) { var tk = twinKey(x.t, acctById[keeper.id + '|' + x.t.account_id], keeper); if (tk) { keepTwins[tk] = (keepTwins[tk] || 0) + 1; } });
     }
     var out = members.slice().sort(function (a, b) { return String(a.created_at || '').localeCompare(String(b.created_at || '')) || String(a.id).localeCompare(String(b.id)); }).map(function (c) {
@@ -139,16 +175,16 @@ export function buildPicture(conns, accounts, txns, workIds, opts) {
         : !liveL ? (moves.length > 0 ? 'finish_move' : 'removed')
         : stuck > 0 ? 'blocked_stuck'
         : s.kept === 0 ? 'remove' : 'move_then_remove';
-      return { id: c.id, institution_name: c.institution_name || 'Bank', company: c.wave_business_id || null, status: c.status || null, live: liveL, keeper: isKeeper,
-        syncing: sync[c.id] === true, shared: isShared,
+      return { id: c.id, institution_name: c.institution_name || 'Bank', company: co || null, link_company: c.wave_business_id || null, status: c.status || null, live: liveL, keeper: isKeeper,
+        syncing: sync[c.id] === true, shared: isShared, newest: newest[c.id] || null,
         created_at: c.created_at || null, last_synced: c.last_synced || null, last_sync_status: c.last_sync_status || null,
-        masks: (acctsOf[c.id] || []).map(function (a) { return String(a.mask || ''); }).filter(Boolean).sort(),
+        masks: accOf(c).map(function (a) { return String(a.mask || ''); }).filter(Boolean).sort(),
         lines: s.lines, copies: s.copies, kept: s.kept, matched: s.matched, categorised: s.categorised, plain: s.plain, copies_with_work: s.copies_with_work,
         movable: moves.length, movable_matched: movMatched, movable_categorised: movCategorised, stuck: stuck, stuck_matched: stuckMatched,
         twins: twins, twins_matched: twinsMatched, verdict: verdict, moves: moves };
     });
-    groups.push({ key: k, institution_name: (keeper || members[0]).institution_name || 'Bank', company: (keeper || members[0]).wave_business_id || null,
-      keeper_id: keeper ? keeper.id : null, keeper_syncing: keeper ? sync[keeper.id] === true : false,
+    groups.push({ key: k, institution_name: (keeper || members[0]).institution_name || 'Bank', company: co || null,
+      keeper_id: keeper ? keeper.id : null, keeper_syncing: keeper ? sync[keeper.id] === true : false, keeper_newest: keeper ? newest[keeper.id] || null : null,
       keeper_last_synced: keeper ? keeper.last_synced || null : null, keeper_last_sync_status: keeper ? keeper.last_sync_status || null : null,
       live_duplicates: out.filter(function (l) { return l.live && !l.keeper; }).length,
       pending_moves: out.filter(function (l) { return l.verdict === 'finish_move'; }).reduce(function (n, l) { return n + l.movable; }, 0),
@@ -202,19 +238,33 @@ export async function loadWorkIds(db, ids) {
   return { work: work, limited: limited };
 }
 
-// opts: { now } (tests); company: the company the screen shows (null = every company)
+/// opts: { now } (tests); company: the company the screen shows (null = every company)
+// 5 Dec — a company's banks are found through its ACCOUNTS too: one sign-in linked under RTM can hold KTC's accounts, and that link
+// belongs in KTC's picture (with KTC's accounts and lines only).
+var CONN_COLS = 'id, institution_id, institution_name, status, wave_business_id, created_at, last_synced, last_sync_status';
+async function readConns(q) {
+  var r = await q(CONN_COLS + ', last_successful_posted_date');
+  if (r.error && (r.error.code === '42703' || /last_successful_posted_date/.test(String(r.error.message || '')))) { r = await q(CONN_COLS); }
+  if (r.error) { throw new Error(r.error.message); }
+  return r.data || [];
+}
 export async function loadPicture(db, company, opts) {
-  var query = db.from('bank_connections').select('id, institution_id, institution_name, status, wave_business_id, created_at, last_synced, last_sync_status');
-  if (company) { query = query.eq('wave_business_id', company); }
-  var cr = await query;
-  if (cr.error) { throw new Error(cr.error.message); }
-  var conns = (cr.data || []).filter(isPlaidLink);
-  // only banks with more than one link for the same company can hold duplicates
-  var count = {}; conns.forEach(function (c) { var k = instOf(c) + '|' + (c.wave_business_id || ''); count[k] = (count[k] || 0) + 1; });
-  var cand = conns.filter(function (c) { return count[instOf(c) + '|' + (c.wave_business_id || '')] > 1; });
+  var conns = await readConns(function (cols) { var q = db.from('bank_connections').select(cols); return company ? q.eq('wave_business_id', company) : q; });
+  if (company) {
+    var pa = await db.from('plaid_accounts').select('connection_id').eq('wave_business_id', company);
+    if (pa.error) { throw new Error(pa.error.message); }
+    var have = {}; conns.forEach(function (c) { have[c.id] = true; });
+    var extra = {}; (pa.data || []).forEach(function (a) { if (a.connection_id && !have[a.connection_id]) { extra[a.connection_id] = true; } });
+    if (Object.keys(extra).length) { conns = conns.concat(await readConns(function (cols) { return db.from('bank_connections').select(cols).in('id', Object.keys(extra)); })); }
+  }
+  conns = conns.filter(isPlaidLink);
+  // only banks with more than one link can hold duplicates (the company of each account is sorted out in buildPicture)
+  var count = {}; conns.forEach(function (c) { var k = instOf(c); count[k] = (count[k] || 0) + 1; });
+  var cand = conns.filter(function (c) { return count[instOf(c)] > 1; });
   if (!cand.length) { return { groups: [], live_duplicates: 0, pending_moves: 0, limited: false }; }
   var ids = cand.map(function (c) { return c.id; });
-  var ar = await db.from('plaid_accounts').select('connection_id, plaid_account_id, mask, name, wave_business_id').in('connection_id', ids);
+  var ar = await db.from('plaid_accounts').select('connection_id, plaid_account_id, mask, name, wave_business_id, excluded_wave_business_id').in('connection_id', ids);
+  if (ar.error && ar.error.code === '42703') { ar = await db.from('plaid_accounts').select('connection_id, plaid_account_id, mask, name, wave_business_id').in('connection_id', ids); }
   if (ar.error) { throw new Error(ar.error.message); }
   var accts = ar.data || [];
   var txns = await allRows(function () { return db.from('bank_transactions').select(TXN_COLS).in('connection_id', ids).order('id', { ascending: true }); }, 1000);
@@ -223,11 +273,10 @@ export async function loadPicture(db, company, opts) {
     // a link that also holds another company's accounts or lines is SHOWN (with this company's lines only) but never removed from
     // this company's view: removing it would stop the other company's feed too
     accts.concat(txns).forEach(function (row) { if (row.wave_business_id && row.wave_business_id !== company) { shared[row.connection_id] = true; } });
-    accts = accts.filter(function (a) { return !a.wave_business_id || a.wave_business_id === company; });
     txns = txns.filter(function (t) { return !t.wave_business_id || t.wave_business_id === company; });
   }
   var wk = await loadWorkIds(db, txns.map(function (t) { return t.id; }));
-  var pic = buildPicture(cand, accts, txns, wk.work, { now: opts && opts.now, shared: shared });
+  var pic = buildPicture(cand, accts, txns, wk.work, { now: opts && opts.now, shared: shared, company: company || null });
   pic.limited = wk.limited;
   return pic;
 }

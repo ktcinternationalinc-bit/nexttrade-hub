@@ -7,6 +7,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { fmtET } from '../lib/et-time';
 import { bankSessionHeaders } from '../lib/bank-visibility-client';
+import { cleanupGroupSummary } from '../lib/bank-one-link';
 
 function n(x, one, many) { return x + ' ' + (x === 1 ? one : many); }
 
@@ -15,6 +16,7 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
   const [busy, setBusy] = useState('');
   const [msg, setMsg] = useState(null);       // { ok, text }
   const [showRemoved, setShowRemoved] = useState({});
+  const [openBank, setOpenBank] = useState({}); // 5 Dec — one line per bank, collapsed until opened
 
   const call = useCallback(async function (payload) {
     const { supabase } = await import('../lib/supabase');
@@ -89,10 +91,11 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
           <span className="text-slate-600">{holds(l)}</span>
         </div>
         <div className="text-xs mt-0.5" style={{ color: '#0f172a' }}>
-          {l.keeper ? (g.keeper_syncing ? 'This link is the one that is updating, so the Hub keeps it. ' : 'No link of this bank is updating right now; this one holds the most lines, so the Hub keeps it. ') + keptWords(l)
+          {l.keeper ? (g.keeper_syncing ? 'This link is the one that is updating (the bank sends it the newest lines), so the Hub keeps it. ' : 'No link of this bank is updating right now; this one has the newest lines (or the most lines), so the Hub keeps it. ') + keptWords(l)
             : !l.live ? 'Already removed — its history is kept. ' + keptWords(l)
             : keptWords(l)}
           {l.syncing && !l.keeper ? ' This link is updating.' : ''}
+          {l.newest ? ' Newest line: ' + l.newest + '.' : ''}
         </div>
         {l.keeper && !g.keeper_syncing && (
           <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>⚠ The kept link is not updating (last pull {g.keeper_last_synced ? fmtET(g.keeper_last_synced, 'date') : 'never'}{g.keeper_last_sync_status && g.keeper_last_sync_status !== 'ok' ? ', ' + g.keeper_last_sync_status : ''}). Sync it or reconnect the bank — new lines will not arrive until then.</div>
@@ -137,22 +140,43 @@ export default function BankLinkCleanup({ canManage, companyId, onDone, reloadKe
     );
   };
 
-  return (
-    <div className="bg-white border border-slate-300 rounded-lg px-3 py-2">
-      <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
-        <div className="text-sm font-extrabold text-slate-900">🧹 Duplicate bank links</div>
-        <button onClick={load} disabled={!!busy} className="text-[11px] font-bold text-blue-700 hover:underline disabled:opacity-50">↻ Look again</button>
+  // 5 Dec (Max: "This is such a spaghetti mess ... clean and sharp") — ONE line per bank, collapsed: the live link's date, how many older
+  // links, how many lines are still to move, and a ▸ to open. Opening it shows the same detail cards and buttons as before.
+  var bankLine = function (g) {
+    var s = cleanupGroupSummary(g);
+    var isOpen = openBank[g.key] === true;
+    var tag = s.lines_to_move > 0 ? { t: n(s.lines_to_move, 'line', 'lines') + ' still to move', bg: '#ffb020', c: '#1a1203' }
+      : s.live_duplicates > 0 ? { t: n(s.live_duplicates, 'older link', 'older links') + ' still live', bg: '#ffb020', c: '#1a1203' }
+      : { t: 'Nothing to do', bg: '#3ddc97', c: '#00170d' };
+    return (
+      <div key={g.key} style={{ borderTop: '1px solid #303a46' }}>
+        <button type="button" onClick={function () { var m = Object.assign({}, openBank); m[g.key] = !isOpen; setOpenBank(m); }} aria-expanded={isOpen}
+          style={{ width: '100%', textAlign: 'left', background: 'none', border: 0, color: '#ffffff', padding: '8px 2px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', fontSize: 12 }}>
+          <span style={{ fontWeight: 800, width: 12 }}>{isOpen ? '▾' : '▸'}</span>
+          <span style={{ fontWeight: 800, fontSize: 13 }}>{g.institution_name}</span>
+          <span style={{ color: '#c9d2dc' }}>{s.live_created_at ? 'Live link: connected ' + fmtET(s.live_created_at, 'date') + (s.live_newest ? ' · newest line ' + s.live_newest : '') : 'No live link'}</span>
+          <span style={{ color: '#c9d2dc' }}>{n(s.older_links, 'older link', 'older links')}</span>
+          <span style={{ background: tag.bg, color: tag.c, borderRadius: 2, padding: '2px 7px', fontWeight: 800, fontSize: 11 }}>{tag.t}</span>
+        </button>
+        {isOpen && <div style={{ padding: '4px 0 10px 22px' }}>
+          <div className="text-[11px] mb-1" style={{ color: '#c9d2dc' }}>Two live links to the same accounts bring every line in twice. The Hub keeps the link the bank sends the newest lines to. A duplicate link is removed only after the lines kept on it are moved to the kept link. Nothing is deleted.</div>
+          {groupBox(g)}
+        </div>}
       </div>
-      {pic.error && <div className="text-xs font-bold text-rose-700 mb-1">{'⛔ ' + pic.error}</div>}
-      {pic.limited === true && <div className="text-xs font-bold text-amber-800 mb-1">⚠ The Hub could not read everything that points at these bank lines, so the buttons are off. Press “Look again”.</div>}
-      {msg && <div className={'text-xs font-bold mb-1 ' + (msg.ok ? 'text-emerald-700' : 'text-rose-700')}>{msg.text}</div>}
-      {liveGroups.length > 0 && <div className="text-[11px] text-slate-600 mb-1">Two live links to the same accounts bring every line in twice. The Hub keeps the link that is updating (if none is, the one that holds the most lines). A duplicate link is removed only after the lines kept on it are moved to the kept link.</div>}
-      {pic.pending_moves > 0 && <div className="text-[11px] font-bold mb-1" style={{ color: '#92400e' }}>{'⚠ ' + n(pic.pending_moves, 'line still sits', 'lines still sit') + ' on a removed link and can be moved to the kept link (button “Finish moving” below). Until then the Bank screen shows ' + (pic.pending_moves === 1 ? 'it' : 'them') + ' with the tag OLD LINK; the reports already count ' + (pic.pending_moves === 1 ? 'it' : 'them') + '.'}</div>}
-      {liveGroups.map(groupBox)}
-      {previousGroups.length > 0 && <details className="text-xs text-slate-600">
-        <summary className="cursor-pointer font-semibold">Past duplicate links</summary>
-        <div className="mt-2">{previousGroups.map(groupBox)}</div>
-      </details>}
+    );
+  };
+  var ordered = liveGroups.concat(previousGroups);
+
+  return (
+    <div data-testid="bank-link-cleanup" style={{ background: '#0b0d10', border: '1px solid #303a46', borderRadius: 2, padding: '8px 12px', color: '#ffffff' }}>
+      <div className="flex items-center justify-between gap-2 flex-wrap mb-1">
+        <div style={{ fontSize: 13, fontWeight: 800 }}>🧹 Duplicate bank links</div>
+        <button onClick={load} disabled={!!busy} className="disabled:opacity-50" style={{ background: 'none', border: 0, color: '#f5b800', fontSize: 11, fontWeight: 800, cursor: 'pointer' }}>↻ Look again</button>
+      </div>
+      {pic.error && <div className="text-xs font-bold mb-1" style={{ color: '#ff5d5d' }}>{'⛔ ' + pic.error}</div>}
+      {pic.limited === true && <div className="text-xs font-bold mb-1" style={{ color: '#ffb020' }}>⚠ The Hub could not read everything that points at these bank lines, so the buttons are off. Press “Look again”.</div>}
+      {msg && <div className="text-xs font-bold mb-1" style={{ color: msg.ok ? '#3ddc97' : '#ff5d5d' }}>{msg.text}</div>}
+      {ordered.map(bankLine)}
     </div>
   );
 }
