@@ -85,7 +85,8 @@ export function waveGroup(a) {
 }
 // Nextrade Wave cash history has NO account type in the file. A kind saved in the cash mapping wins; otherwise the account NAME is used
 // and the account is marked guessed (the readiness check lists every guessed account for the accountant to confirm).
-var BS_ASSET = /\b(checking|savings|mmkt|money market|cash on hand|petty cash|receivable|clearing|in transit|inventory|prepaid|deposit|loan to|due from|wave payments|equipment|vehicle|furniture|computer equipment|accumulated)\b/i;
+var BS_ASSET = /\b(checking|savings|mmkt|money market|cash on hand|petty cash|receivable|clearing|in transit|inventory|prepaid|deposits?|loan to|due from|wave payments|accumulated)\b|\b(equipment|vehicles?|furniture|machinery|building|land)$/i;
+var EXPENSE_FIRST = /\b(insurance|expenses?)\b/i; // "liability Insurance", "Interest Expense" are costs, never balance-sheet accounts
 var BS_LIAB = /\b(credit ?card|creditcard|amex|payable|liabilit(?:y|ies)|loan from|due to|line of credit|accrued|sales tax)\b/i;
 var BS_EQUITY = /\b(equity|capital|owner|drawings?|distributions?|contributions?|retained|opening balance|member)\b/i;
 var INCOME_RE = /\b(sales|income|revenue|discounts? given|sales discounts?|returned checks?|interest earned|bank interest|commission received|refunds? received)\b/i;
@@ -98,6 +99,7 @@ export function cashAccountClass(name, mappedKind) {
   var s = String(name || '');
   if (/^uncategori[sz]ed income/i.test(s)) { return { group: 'income', bs: null, guessed: false, uncategorized: true }; }
   if (/^uncategori[sz]ed expense/i.test(s)) { return { group: 'expense', bs: null, guessed: false, uncategorized: true }; }
+  if (EXPENSE_FIRST.test(s)) { return { group: 'expense', bs: null, guessed: true }; }
   if (BS_LIAB.test(s)) { return { group: null, bs: 'Liability', guessed: true }; }
   if (BS_EQUITY.test(s)) { return { group: null, bs: 'Equity', guessed: true }; }
   if (BS_ASSET.test(s)) { return { group: null, bs: 'Asset', guessed: true }; }

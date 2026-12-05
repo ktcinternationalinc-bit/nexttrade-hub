@@ -40,6 +40,7 @@ check('grouping: Sales = income, Purchases = cost of goods, Office Supplies = ex
 check('grouping: Uncategorized Expense is marked uncategorised, not guessed', cls('Uncategorized Expense') === 'expense!');
 check('grouping: a saved kind wins over the name', cls('Sales', 'expense') === 'expense' && cls('Office Supplies', 'asset') === 'Asset');
 check('grouping: payroll liabilities stay on the balance sheet', cls('Payroll Liabilities') === 'Liability?');
+check('grouping: running costs named after an asset or a liability stay costs (vehicle fuel, liability insurance, interest expense)', cls('Vehicle – Fuel') === 'expense?' && cls('liability Insurance') === 'expense?' && cls('Interest Expense') === 'expense?' && cls('Machinery and Equipment') === 'Asset?' && cls('Accrued Interest Payable') === 'Liability?');
 
 // ---------- P&L ----------
 var wave = [{ account_name: 'Sales', account_group: 'Income', account_type: 'Income', debit_minor: 0, credit_minor: 100000 },
