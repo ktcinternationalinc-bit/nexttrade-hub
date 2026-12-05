@@ -8,6 +8,11 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { hubFetch } from '../../lib/hub-fetch';
 import { TP_COMPANIES, TP_YEARS, TP_REPORTS, SOURCES, AGING_BUCKETS, DUE_1099, periodOf, exportRows } from '../../lib/tax-pack-reports';
+import { AccountantBank, AccountantCategories, accountantCall } from '../../components/AccountantPanels';
+// Accountant access (Max 5 Dec): beside the reports, Bank transactions and Categories tabs — each shown only when the super admin
+// switched it on for at least one company (the server refuses the rest, per company)
+var ACCT_TABS = [['reports', 'Reports'], ['bank', 'Bank transactions'], ['categories', 'Categories']];
+function companiesFor(acct, area) { return ['ktc', 'nextrade', 'rtm'].filter(function (k) { return !!(acct && acct.companies && acct.companies[k] && acct.companies[k][area] === true); }); }
 
 var C = { bg: '#000', panel: '#0b0b0b', line: '#262626', text: '#f5f5f5', dim: '#a3a3a3', gap: '#dc2626', check: '#ca8a04', ok: '#16a34a', blue: '#2563eb' };
 var SRC_COLOR = { wave_ktc: '#7c3aed', clickbooks: '#2563eb', wave_cash: '#9333ea', hub_bank: '#0891b2', hub_invoices: '#2563eb', hub_bills: '#2563eb' };
@@ -149,12 +154,19 @@ export default function TaxPackPage() {
   var [err, setErr] = useState('');
   var [busy, setBusy] = useState('');
   var [allowed, setAllowed] = useState(null); // companies switched on for this person (null = still asking the server)
+  var [acct, setAcct] = useState(null); // accountant access per company (reports / bank / categories / categories_edit)
+  var [tab, setTab] = useState('reports');
   useEffect(function () { supabase.auth.getSession().then(function (s) { setSignedIn(!!(s && s.data && s.data.session)); }); }, []);
   useEffect(function () {
     if (signedIn !== true) { return; }
-    fetchScope().then(function (j) {
-      if (j && j.ok && Array.isArray(j.companies)) { var list = j.companies.filter(function (k) { return !!TP_COMPANIES[k]; }); setAllowed(list); if (list.length && list.indexOf(company) < 0) { setCompany(list[0]); } }
-      else { setAllowed([]); setErr((j && j.error) || 'Could not check which companies are open to you.'); }
+    accountantCall({ action: 'scope' }).then(function (a) {
+      var sc = a && a.ok ? a : null; setAcct(sc || { companies: {} });
+      // no Reports company switched on (and the scope was read): the Tax pack itself is not asked, the first open tab is shown
+      if (sc && !companiesFor(sc, 'reports').length) { setAllowed([]); var first = ACCT_TABS.filter(function (t) { return t[0] !== 'reports' && companiesFor(sc, t[0]).length; })[0]; if (first) { setTab(first[0]); } return null; }
+      return fetchScope().then(function (j) {
+        if (j && j.ok && Array.isArray(j.companies)) { var list = j.companies.filter(function (k) { return !!TP_COMPANIES[k]; }); setAllowed(list); if (list.length && list.indexOf(company) < 0) { setCompany(list[0]); } }
+        else { setAllowed([]); setErr((j && j.error) || 'Could not check which companies are open to you.'); }
+      });
     });
   }, [signedIn]); // eslint-disable-line react-hooks/exhaustive-deps
   var mayOpen = !!(allowed && allowed.indexOf(company) >= 0);
@@ -182,13 +194,19 @@ export default function TaxPackPage() {
     <div style={{ background: C.bg, minHeight: '100vh', color: C.text, fontFamily: 'system-ui, sans-serif', padding: '18px 22px' }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 16, flexWrap: 'wrap' }}>
         <h1 style={{ fontSize: 22, fontWeight: 800, margin: 0 }}>Tax pack</h1>
-        <span style={{ color: C.dim, fontSize: 13 }}>Everything the accountants need for the 2025 and 2026 returns, straight from the Hub. Read only.</span>
+        <span style={{ color: C.dim, fontSize: 13 }}>Everything the accountants need for the 2025 and 2026 returns, straight from the Hub. Reports are read only.</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 14 }}>
           <a href="/" style={{ color: '#60a5fa', fontSize: 13 }}>← Back to the Hub</a>
           <button type="button" onClick={function () { supabase.auth.signOut().then(function () { window.location.href = '/'; }); }} style={Object.assign({}, ctl, { padding: '2px 8px' })}>Sign out</button>
         </span>
       </div>
 
+      <div style={{ display: 'flex', gap: 6, margin: '14px 0 4px', flexWrap: 'wrap' }}>
+        {ACCT_TABS.filter(function (t) { return t[0] === 'reports' ? (allowed === null || allowed.length > 0) : companiesFor(acct, t[0]).length > 0; }).map(function (t) { return <button key={t[0]} type="button" onClick={function () { setTab(t[0]); }} style={Object.assign({}, ctl, { fontSize: 14, padding: '7px 14px' }, tab === t[0] ? on : {})}>{t[1]}</button>; })}
+      </div>
+      {tab === 'bank' && <AccountantBank companies={companiesFor(acct, 'bank')} scope={acct && acct.companies} windowFrom={acct && acct.window_from} />}
+      {tab === 'categories' && <AccountantCategories companies={companiesFor(acct, 'categories')} />}
+      {tab === 'reports' && <>
       <div style={{ display: 'flex', gap: 6, margin: '14px 0 8px', flexWrap: 'wrap', alignItems: 'center' }}>
         {allowed === null && <span style={{ color: C.dim, fontSize: 12 }}>Checking your companies…</span>}
         {(allowed || []).map(function (k) { return <button key={k} type="button" onClick={function () { setCompany(k); setRes(null); }} style={Object.assign({}, ctl, company === k ? on : {})}>{TP_COMPANIES[k].short}</button>; })}
@@ -230,6 +248,7 @@ export default function TaxPackPage() {
         {res.data && res.report === 'readiness' && <Readiness d={res.data} />}
       </div>}
       {!res && !busy && !err && <div style={{ color: C.dim, marginTop: 20 }}>Pick a company, a year and a report. Start with the <strong>Readiness check</strong> — it lists every gap to close before filing.</div>}
+      </>}
     </div>
   );
 }

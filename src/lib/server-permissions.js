@@ -2,6 +2,7 @@ import { authorizeBankVisibility, BankVisibilityError, identityFromBearerToken, 
 import { PERMISSION_ALIASES, effectiveSwitch } from './permission-aliases.js';
 import { COST_ENTRY_PERMISSION } from './work-feed-tasks.js';
 import { isAccountantRole, ACCOUNTANT_REFUSED } from './accountant-fence.js';
+import { ACCOUNTANT_PERMS, ACCOUNTANT_PERM_PREFIX } from './accountant-access.js';
 
 // src/lib/server-permissions.js — SERVER-SIDE permission resolution for API routes.
 // The Hub is a protective overlay: routes must enforce the SPECIFIC permission server-side,
@@ -56,6 +57,8 @@ SENSITIVE_PERMS['releases.manage'] = 1;
 SENSITIVE_PERMS['tax_pack.view'] = 1; SENSITIVE_PERMS['tax_pack.payroll'] = 1; // Tax pack (5 Dec 2026): only the super admin switches these on
 // Tax pack per company (Max 5 Dec: "specific to specific companies, for the tax purposes") — only the super admin switches these on
 SENSITIVE_PERMS['tax_pack.company.ktc'] = 1; SENSITIVE_PERMS['tax_pack.company.nextrade'] = 1; SENSITIVE_PERMS['tax_pack.company.rtm'] = 1;
+// Accountant access (Max 5 Dec: bank transactions, categories, change categories — per person, per company): super admin only
+ACCOUNTANT_PERMS.forEach(function (p) { SENSITIVE_PERMS[p] = 1; });
 export function isSensitivePerm(perm) { return SENSITIVE_PERMS[perm] === 1; }
 function aliasesFor(perm) { return PERMISSION_ALIASES[perm] || [perm]; }
 
@@ -130,9 +133,10 @@ export function revenueSwitchedOff(ctx) { return !!(ctx && ctx.isSuperAdmin !== 
 
 export function userHasPermission(ctx, perm) {
   if (!ctx) { return false; }
-  // Tax pack accountant (Max 5 Dec: "without seeing anything else on the hub") — role 'accountant' counts ONLY the Tax pack switches,
-  // whatever else is switched on for them (see accountant-fence.js for the sign-in side of the same fence)
-  if (ctx.isSuperAdmin !== true && isAccountantRole(ctx.role) && String(perm || '').indexOf('tax_pack.') !== 0) { return false; }
+  // Tax pack accountant (Max 5 Dec: "without seeing anything else on the hub") — role 'accountant' counts ONLY the Tax pack switches
+  // and the accountant access switches (accountant-access.js), whatever else is switched on for them (see accountant-fence.js for the
+  // sign-in side of the same fence)
+  if (ctx.isSuperAdmin !== true && isAccountantRole(ctx.role) && String(perm || '').indexOf('tax_pack.') !== 0 && String(perm || '').indexOf(ACCOUNTANT_PERM_PREFIX) !== 0) { return false; }
   if (perm === 'bank_balances.view') { return ctx.bankVisibility?.canViewBankBalances === true; }
   if (ctx.isSuperAdmin === true) { return true; }       // super_admin = all
   if (ctx.readError) { return false; }                  // v55.83-XK — a failed permission read grants nothing (fail closed)

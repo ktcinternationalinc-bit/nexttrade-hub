@@ -79,6 +79,11 @@ var FILES = routeFiles(path.join(ROOT, 'src', 'app', 'api')).sort();
 function apiPath(f) { return '/' + path.relative(path.join(ROOT, 'src', 'app'), path.dirname(f)).split(path.sep).join('/').replace(/\[[^\]]+\]/g, 'x'); }
 var PATHS = FILES.map(apiPath);
 var TAX_PACK_API = '/api/accounting/tax-pack';
+// Accountant access (5 Dec, GM go on Max's ask: bank transactions + categories per company) — the second route the fence opens.
+// Changed on purpose: the checks below used to say "the Tax pack only"; they now say "exactly these two routes". The new route checks
+// every company switch itself (test-v55-83-accountant-access.js).
+var ACCOUNTANT_API = '/api/accounting/accountant';
+var OPEN_TO_ACCOUNTANT = [TAX_PACK_API, ACCOUNTANT_API];
 
 // ---- route classification (step 2 of the GM job: list every route that lets someone in without the shared sign-in check)
 var FENCED_RE = /assertPermission|authorizeBank[A-Za-z]*|verifiedCaller|waveCaller|notifySender|authorizeLedgerly|authorizePlaidOperation|createPlaidAuthorizer|requireUser|fenceSignIn|createBackupHandlers|createLedgerlyDataHandler|createBankVisibilityHandlers|authorizeWaveHistory|createUserAdminHandlers|requireSignedIn|requirePermission|from '\.\.\/_auth'|from '\.\.\/\.\.\/_auth'/;
@@ -96,7 +101,7 @@ var OPEN_NO_SIGN_IN = [];
 (async function () {
   try {
     console.log('1. the fence itself');
-    check('only the Tax pack route is open to an accountant', fence.ACCOUNTANT_ALLOWED_API.join() === TAX_PACK_API && fence.accountantMayUse(req(TAX_PACK_API)) && fence.accountantMayUse(req(TAX_PACK_API + '/')) && !fence.accountantMayUse(req('/api/accounting/tax-pack-x')) && !fence.accountantMayUse(req('/api/accounting/bills')) && !fence.accountantMayUse(null));
+    check('only the Tax pack and the accountant route are open to an accountant', fence.ACCOUNTANT_ALLOWED_API.join() === OPEN_TO_ACCOUNTANT.join() && fence.accountantMayUse(req(ACCOUNTANT_API)) && !fence.accountantMayUse(req(ACCOUNTANT_API + '-x')) && fence.accountantMayUse(req(TAX_PACK_API)) && fence.accountantMayUse(req(TAX_PACK_API + '/')) && !fence.accountantMayUse(req('/api/accounting/tax-pack-x')) && !fence.accountantMayUse(req('/api/accounting/bills')) && !fence.accountantMayUse(null));
     state.role = 'accountant';
     var f1 = await fence.fenceProfile(fakeDb, PROF, req('/api/accounting/bills'));
     var f2 = await fence.fenceProfile(fakeDb, PROF, req(TAX_PACK_API));
@@ -106,19 +111,20 @@ var OPEN_NO_SIGN_IN = [];
 
     console.log('2. the shared sign-in check, walked over every Hub API route (' + PATHS.length + ' routes)');
     state.role = 'accountant';
-    var leaks = [], wrongMsg = [], taxPackOk = false;
+    var leaks = [], wrongMsg = [], taxPackOk = false, acctRouteOk = false;
     for (var i = 0; i < PATHS.length; i++) {
       var p = PATHS[i];
       try {
         var who = await BV.authorizeBankIdentity(req(p), createClient, ENV);
-        if (p === TAX_PACK_API) { taxPackOk = who && who.profileId === PROF; } else { leaks.push(p); }
+        if (p === TAX_PACK_API) { taxPackOk = who && who.profileId === PROF; } else if (p === ACCOUNTANT_API) { acctRouteOk = who && who.profileId === PROF; } else { leaks.push(p); }
       } catch (e) {
-        if (p === TAX_PACK_API) { leaks.push('TAX PACK REFUSED: ' + e.message); }
+        if (p === TAX_PACK_API || p === ACCOUNTANT_API) { leaks.push('REFUSED ' + p + ': ' + e.message); }
         else if (!(e.status === 403 && e.message === fence.ACCOUNTANT_REFUSED)) { wrongMsg.push(p + ' ' + e.status + ' ' + e.message); }
       }
     }
-    check('an accountant sign-in is refused (403) on every route but the Tax pack', leaks.length === 0 && wrongMsg.length === 0, { leaks: leaks, wrongMsg: wrongMsg });
+    check('an accountant sign-in is refused (403) on every route but the Tax pack and the accountant route', leaks.length === 0 && wrongMsg.length === 0, { leaks: leaks, wrongMsg: wrongMsg });
     check('the Tax pack route still lets the accountant in', taxPackOk);
+    check('the accountant route lets the accountant in (its own switches decide the rest)', acctRouteOk);
     state.role = 'team'; var teamIn = 0;
     for (i = 0; i < PATHS.length; i++) { try { await BV.authorizeBankIdentity(req(PATHS[i]), createClient, ENV); teamIn++; } catch (e) { /* counted below */ } }
     check('control: a team member with the same sign-in gets through on every route (the refusal is the role)', teamIn === PATHS.length, teamIn);

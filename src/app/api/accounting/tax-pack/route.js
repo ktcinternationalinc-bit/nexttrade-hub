@@ -21,6 +21,8 @@ import {
   isMissing, waveTotals, waveLines, clickbooks, cashTotals, cashLines, reconciledMonths, bankLines, bankCategories, bankAccounts,
   hubInvoices, hubBills, hubPaidInvoiceNumbers, unlinkedWavePayments,
 } from '../../../../lib/tax-pack-server';
+import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access';
+import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-server';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -48,7 +50,7 @@ async function whoIsAsking(req) {
   if (!userHasPermission(ctx, TAX_PACK_VIEW)) { return { error: 'The Tax pack is for the super admin and the accountants the super admin names.', status: 403 }; }
   var companies = companiesAllowed(false, function (p) { return userHasPermission(ctx, p); });
   if (!companies.length) { return { error: NO_COMPANY, status: 403 }; }
-  return { db: access.db, superAdmin: false, payroll: userHasPermission(ctx, TAX_PACK_PAYROLL), privateAll: userHasPermission(ctx, 'bank.view_private'), companies: companies };
+  return { db: access.db, ctx: ctx, superAdmin: false, payroll: userHasPermission(ctx, TAX_PACK_PAYROLL), privateAll: userHasPermission(ctx, 'bank.view_private'), companies: companies };
 }
 
 // Hub bank lines for a company, without private accounts for a person who may not see them
@@ -75,6 +77,12 @@ export async function POST(req) {
   if (!TP_REPORTS[report]) { return fail('Unknown report.'); }
   var from = String(body.from || ''); var to = String(body.to || '');
   if (!validDate(from) || !validDate(to) || from > to) { return fail('Choose a valid period.'); }
+  // Visibility window for reports (accountant-access.js): OFF today (GM 5 Dec, until Max decides). When switched on, anyone but the
+  // super admin gets report periods that start no earlier than the window, and a period wholly before it is refused.
+  if (REPORTS_USE_VISIBILITY_WINDOW === true && !who.superAdmin) {
+    var wf = await windowFloorFor(who.db, who.ctx); if (wf.error) { return fail(wf.error, 503); }
+    from = clampFrom(from, wf.floor); if (from > to) { return fail('This period is before the history you may see (from ' + wf.floor + '). Nothing was shown.', 403); }
+  }
   var db = who.db; var out = { ok: true, company: company, report: report, from: from, to: to, basis: TP_COMPANIES[company].basis, notes: [], sources: SOURCES, companies: who.companies };
   try {
     var r = await build(db, who, company, report, from, to, out);

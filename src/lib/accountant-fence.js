@@ -1,5 +1,6 @@
 // Accountant fence (Max 5 Dec: "allow people to log in and see the accounting ... like my accountant, without seeing anything else
-// on the hub"). A person whose Hub role is 'accountant' may use ONE server route: the Tax pack. Every other Hub API refuses them,
+// on the hub"). A person whose Hub role is 'accountant' may use TWO server routes: the Tax pack and the accountant route
+// (bank lines, categories and one-line category changes, each only for the companies switched on — accountant-access.js). Every other Hub API refuses them,
 // whatever switches they hold. The fence sits in the places that turn a sign-in token into a Hub person:
 //   • bank-visibility.js identityFromBearerToken — behind authorizeBankIdentity / authorizeBankVisibility / verifiedCaller /
 //     waveCaller / notifySender / ledgerly and assertPermission (the check almost every route uses);
@@ -10,8 +11,8 @@
 
 export var ACCOUNTANT_ROLE = 'accountant';
 // the only server routes an accountant sign-in opens (exact paths)
-export var ACCOUNTANT_ALLOWED_API = ['/api/accounting/tax-pack'];
-export var ACCOUNTANT_REFUSED = 'This sign-in opens the Tax pack only — nothing else in the Hub is shown to it.';
+export var ACCOUNTANT_ALLOWED_API = ['/api/accounting/tax-pack', '/api/accounting/accountant'];
+export var ACCOUNTANT_REFUSED = 'This sign-in opens the accountant pages only (Tax pack, bank lines, categories) — nothing else in the Hub is shown to it.';
 
 export function requestPath(request) {
   try { return (request && request.url) ? (new URL(request.url).pathname || '') : ''; } catch (e) { return ''; }

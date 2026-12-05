@@ -12,6 +12,7 @@ import BankBalancePermissions from './BankBalancePermissions'; // eslint-disable
 import BankingAccessPanel, { BANKING_KEYS } from './BankingAccessPanel'; // v55.83-RI
 import { permFamily } from '../lib/permission-aliases'; // v55.83-UG
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WW — switches are saved by the server
+import { ACCOUNTANT_PERMS, accountantPerm } from '../lib/accountant-access'; // accountant access per company (Max 5 Dec)
 import { openGmailConnect } from '../lib/gmail-connect-client'; // 5 Dec 2026 — Connect Gmail uses a signed link for the signed-in person
 import ClickBooksOperatorPermissions from './ClickBooksOperatorPermissions';
 import { PERSONALITIES } from './AIGreeter';
@@ -563,14 +564,23 @@ const ACTION_PERMS = [
 // v55.83-TP (Max, Nov 17) — SENSITIVE switches: only the super admin can switch them ON (the database refuses anyone else too)
 // Tax pack access (Max 5 Dec: the accountant sees the accounting only, and only the companies picked) — the boxes on an Accountant's row
 const TAX_PACK_ACCESS_BOXES = [
-  { key: 'tax_pack.view', label: 'Can open the Tax pack', hint: 'Reports and downloads at /tax-pack. Read only.' },
-  { key: 'tax_pack.company.ktc', label: 'KTC', hint: 'May see the KTC books.' },
-  { key: 'tax_pack.company.nextrade', label: 'Nextrade', hint: 'May see the Nextrade books.' },
-  { key: 'tax_pack.company.rtm', label: 'RTM', hint: 'May see the RTM books.' },
-  { key: 'tax_pack.payroll', label: 'Payroll amounts', hint: 'May see reports that hold salaries and payroll taxes.' },
+  { key: 'tax_pack.view', label: 'Can open the reports', hint: 'The Tax pack reports and downloads at /tax-pack. Read only.' },
+  { key: 'tax_pack.company.ktc', label: 'Reports: KTC', hint: 'May see the KTC reports (P&L, balance sheet, Tax pack).' },
+  { key: 'tax_pack.company.nextrade', label: 'Reports: Nextrade', hint: 'May see the Nextrade reports (P&L, balance sheet, Tax pack).' },
+  { key: 'tax_pack.company.rtm', label: 'Reports: RTM', hint: 'May see the RTM reports (P&L, balance sheet, Tax pack).' },
+  { key: 'tax_pack.payroll', label: 'Payroll amounts', hint: 'May see reports and bank lines that hold salaries and payroll taxes.' },
 ];
+// Accountant access (Max 5 Dec: "look at the bank transactions as well as reports ... And categorizations ... settings for each user
+// who's an accountant") — one row per area, one box per company. The server (/api/accounting/accountant) checks every box itself.
+const ACCOUNTANT_GRID_ROWS = [
+  { area: 'bank', label: 'Bank transactions', hint: 'May see the company’s bank lines (read only). Private accounts and payroll lines stay hidden.' },
+  { area: 'categories', label: 'Categories', hint: 'May see the company’s category list (read only).' },
+  { area: 'categories_edit', label: 'Change categories', hint: 'May change the category of one bank line at a time (needs Bank transactions for the same company). No rule is learned; no other line changes. Payroll lines stay with the super admin.' },
+];
+const ACCOUNTANT_GRID_COMPANIES = [['ktc', 'KTC'], ['nextrade', 'Nextrade'], ['rtm', 'RTM']];
 const TAX_PACK_COMPANY_KEYS = ['tax_pack.company.ktc', 'tax_pack.company.nextrade', 'tax_pack.company.rtm'];
 const SENSITIVE_PERMS_UI = { 'tax_pack.view': true, 'tax_pack.payroll': true, 'tax_pack.company.ktc': true, 'tax_pack.company.nextrade': true, 'tax_pack.company.rtm': true, 'advances.manage': true, 'pnl.view_margin': true, 'accounting.view_totals': true, 'bank.view_private': true, 'permissions.grant_sensitive': true, 'bank.add_transactions': true, 'invoice.delete': true, 'payroll.view': true, 'cash.manage': true }; // v55.83-UM · XE
+ACCOUNTANT_PERMS.forEach(p => { SENSITIVE_PERMS_UI[p] = true; }); // accountant access switches: super admin only
 // v55.83-TP — one click sets a person up as ACCOUNTING STAFF: enter + validate invoices and bills, see what is owed, see bank lines
 // (amounts included) to match and prepare wires. Never: profit / margin, money totals, bank balances, private accounts, undo matches.
 const ACCOUNTING_STAFF_PRESET = ['accounting.clickbooks.access', 'accounting.wavehub.access', 'accounting.view_invoicing', 'invoice.view', 'invoice.create',
@@ -1523,8 +1533,8 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                         const mine = permissions[u.id] || {};
                         return (
                           <div className="mt-2 p-2 rounded border border-emerald-300 bg-emerald-50" data-testid={'tax-pack-access-' + u.id}>
-                            <div className="text-[11px] font-bold text-emerald-900">🧾 Tax pack access</div>
-                            <div className="text-[10px] text-slate-600 mb-1">This person signs in to the Tax pack only — nothing else in the Hub opens for them. Tick what they may see. Only the super admin can change these boxes.</div>
+                            <div className="text-[11px] font-bold text-emerald-900">🧾 Tax pack access — accountant</div>
+                            <div className="text-[10px] text-slate-600 mb-1">This person signs in to the accountant pages only (/tax-pack: reports, bank transactions, categories) — nothing else in the Hub opens for them. Tick what they may see, company by company. Only the super admin can change these boxes.</div>
                             <div className="flex flex-wrap gap-3">
                               {TAX_PACK_ACCESS_BOXES.map(b => {
                                 const has = mine[b.key] === true;
@@ -1537,6 +1547,16 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                             </div>
                             {mine['tax_pack.view'] !== true && <div className="text-[10px] text-amber-800 mt-1">The Tax pack stays closed until “Can open the Tax pack” is ticked.</div>}
                             {mine['tax_pack.view'] === true && !TAX_PACK_COMPANY_KEYS.some(k => mine[k] === true) && <div className="text-[10px] text-amber-800 mt-1">Tick at least one company — with none ticked the Tax pack shows nothing.</div>}
+                            <table className="mt-2 text-[11px] text-slate-800" data-testid={'accountant-access-' + u.id}>
+                              <thead><tr><th className="text-left pr-3 font-semibold">Bank and categories</th>{ACCOUNTANT_GRID_COMPANIES.map(c => <th key={c[0]} className="px-2 font-semibold">{c[1]}</th>)}</tr></thead>
+                              <tbody>{ACCOUNTANT_GRID_ROWS.map(row => (
+                                <tr key={row.area} title={row.hint}><td className="pr-3">{row.label}</td>{ACCOUNTANT_GRID_COMPANIES.map(c => {
+                                  const key = accountantPerm(row.area, c[0]); const has = mine[key] === true;
+                                  return <td key={c[0]} className="px-2 text-center"><input type="checkbox" aria-label={row.label + ': ' + c[1]} checked={has} disabled={!isSuperAdmin} onChange={() => togglePermission(u.id, key, has)} /></td>;
+                                })}</tr>
+                              ))}</tbody>
+                            </table>
+                            {ACCOUNTANT_GRID_COMPANIES.some(c => mine[accountantPerm('categories_edit', c[0])] === true && mine[accountantPerm('bank', c[0])] !== true) && <div className="text-[10px] text-amber-800 mt-1">“Change categories” works only together with “Bank transactions” for the same company.</div>}
                           </div>
                         );
                       })()}
