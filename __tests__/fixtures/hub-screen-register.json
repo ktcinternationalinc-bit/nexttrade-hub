@@ -1,4 +1,4 @@
-{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026; + Wave clean-up (added by build AAI) on 4 Dec 2026; + Profitability try-out (merge step 1) on 4 Dec 2026; + Invoices (new · try-out) on 5 Dec 2026; + My day: Out of the ordinary (new · try-out) on 5 Dec 2026; + Transaction history (Wave + QuickBooks), all-business history build, 6 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
+{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026; + Wave clean-up (added by build AAI) on 4 Dec 2026; + Profitability try-out (merge step 1) on 4 Dec 2026; + Invoices (new · try-out) on 5 Dec 2026; + My day: Out of the ordinary (new · try-out) on 5 Dec 2026; + Transaction history (Wave + QuickBooks), all-business history build, 6 Dec 2026; + Vault (private documents), document-vault build, 6 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
 
 {"n":2,"l":2,"k":"View","d":"dashboard","nm":"Dashboard"},
 {"n":3,"l":2,"k":"Function","d":"dashboard","nm":"USD/EGP FX rate chip"},
@@ -806,4 +806,12 @@
 {"n":805,"l":2,"k":"View","d":"accounting:archived_books","nm":"Profit & Loss / Balance Sheet / Trial Balance"},
 {"n":806,"l":2,"k":"Function","d":"accounting:archived_books","nm":"General Ledger CSV download"},
 {"n":807,"l":2,"k":"View","d":"accounting:archived_books","nm":"Saved files (reports, tax forms, payroll reports, bill attachments)"},
-{"n":808,"l":2,"k":"Function","d":"accounting:archived_books","nm":"Business picker: KTC (Wave) / Nextrade (QuickBooks), one at a time"}]}
+{"n":808,"l":2,"k":"Function","d":"accounting:archived_books","nm":"Business picker: KTC (Wave) / Nextrade (QuickBooks), one at a time"},
+{"n":809,"l":1,"k":"Screen","d":"vault","nm":"Vault"},
+{"n":810,"l":2,"k":"View","d":"vault","nm":"Vault / folder tree (only what the person was given; super admin sees all)"},
+{"n":811,"l":2,"k":"Function","d":"vault","nm":"+ New vault / + New folder / Rename (super admin)"},
+{"n":812,"l":2,"k":"Function","d":"vault","nm":"Upload files (people given upload, and the super admin)"},
+{"n":813,"l":2,"k":"Function","d":"vault","nm":"Open / Download a file (60-second signed link, logged)"},
+{"n":814,"l":2,"k":"Function","d":"vault","nm":"Access per vault / folder: Give access (view only or view + upload), Make view only / Also allow upload, Take away"},
+{"n":815,"l":2,"k":"Function","d":"vault","nm":"History (who uploaded, opened, downloaded, gave or took access, and when)"},
+{"n":816,"l":2,"k":"Function","d":"vault","nm":"Remove = archive (vault, folder or file) / Show removed / Bring back (super admin)"}]}

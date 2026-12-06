@@ -29,6 +29,7 @@ import DailyLogTab from '../components/DailyLogTab';
 import AdminTab from '../components/AdminTab';
 import SettingsTab from '../components/SettingsTab';
 import CanadaHistoryTab from '../components/CanadaHistoryTab'; // v55.83-YH — Canada historical archive (read-only)
+import VaultTab from '../components/VaultTab'; // Document Vault (Max 6 Dec 2026): private vaults + folders, access per person
 import ChangeScheduleTab from '../components/ChangeScheduleTab'; // v55.83-XH — release-governance: Change Schedule (Releases) tab
 import CustomsTab from '../components/CustomsTab';
 import SocialContentTab from '../components/SocialContentTab';
@@ -246,6 +247,7 @@ const TABS = [
   { id: 'releases', label: 'Change Schedule / جدول', icon: '🗓️' },
   // v55.83-YH — Canada History: private read-only archive. Super-admin + anyone switched on ('canada_history.access').
   { id: 'canadahistory', label: 'Canada History / أرشيف كندا', icon: '🍁' },
+  { id: 'vault', label: 'Vault / الخزينة', icon: '🔐' }, // Document Vault (Max 6 Dec 2026)
   // My day try-out (Max 5 Dec 2026: "super admin ... show me things that are weird") — SUPER ADMIN ONLY (gate below + mount).
   { id: 'mydaysuper', label: 'Out of the ordinary / غير عادي', icon: '🚩' },
 ];
@@ -577,6 +579,17 @@ function HubApp() {
   const [userProfile, setUserProfile] = useState(null);
   const profileIdRef = useRef(null);
   const [modulePerms, setModulePerms] = useState({});
+  // Document Vault (Max 6 Dec 2026) — the Vault shows in the menu for the super admin and for people given a vault or folder. The server
+  // decides from the verified sign-in (/api/vault 'me'); a failed check simply leaves the Vault out of the menu (it gives nobody a file).
+  const [vaultAccess, setVaultAccess] = useState(false);
+  useEffect(() => {
+    if (!userProfile?.id) { setVaultAccess(false); return; }
+    if (userProfile.role === 'super_admin') { setVaultAccess(true); return; }
+    let gone = false;
+    hubFetch('/api/vault', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'me' }) })
+      .then(r => r.json()).then(j => { if (!gone) setVaultAccess(!!(j && j.ok && j.any === true)); }).catch(() => { if (!gone) setVaultAccess(false); });
+    return () => { gone = true; };
+  }, [userProfile?.id, userProfile?.role]);
   // v55.83-SA (Max, Nov 12 07:29: "Not just admin." — people with Bills ON still did not see bills) — a person's switches
   // were read ONCE at sign-in, so anything granted afterwards did nothing until they signed out and in again. Re-read
   // them when the Hub comes back to the front and every 2 minutes (one small query; same table, same shape).
@@ -2054,7 +2067,7 @@ function HubApp() {
   const toast = _toastRaw || HUB_TOAST_FALLBACK;
 
   // Breadcrumb — shows current location
-  const TAB_GROUPS = { dashboard:'Overview', sales:'Egypt Finance', treasury:'Egypt Finance', checks:'Egypt Finance', debts:'Egypt Finance', egyptbank:'Egypt Finance', bank:'USA Finance', accounting:'USA Finance', quotes:'Egypt Finance', openaccounts:'Open Accounts', reports:'Reports', warehouse:'Operations', inventory:'Operations', customs:'Operations', shipping:'Operations', customers:'People', crm:'People', tickets:'People', calendar:'People', comms:'People', dailylog:'People', admin:'System', ai:'System', settings:'System', import:'System', systemtickets:'System', releases:'System', canadahistory:'Archive', mydaysuper:'Overview' };
+  const TAB_GROUPS = { dashboard:'Overview', sales:'Egypt Finance', treasury:'Egypt Finance', checks:'Egypt Finance', debts:'Egypt Finance', egyptbank:'Egypt Finance', bank:'USA Finance', accounting:'USA Finance', quotes:'Egypt Finance', openaccounts:'Open Accounts', reports:'Reports', warehouse:'Operations', inventory:'Operations', customs:'Operations', shipping:'Operations', customers:'People', crm:'People', tickets:'People', calendar:'People', comms:'People', dailylog:'People', admin:'System', ai:'System', settings:'System', import:'System', systemtickets:'System', releases:'System', canadahistory:'Archive', vault:'Documents', mydaysuper:'Overview' };
   const currentTabLabel = TABS.find(t => t.id === tab)?.label?.split(' / ')[0] || tab;
   const currentGroup = TAB_GROUPS[tab] || '';
 
@@ -2106,6 +2119,7 @@ function HubApp() {
       if (t.id === 'sourcing') { return modulePerms['commercial.access'] === true; }
       // Signed-in team members can view Change Schedule. The API checks release actions separately.
       if (t.id === 'releases') { return true; }
+      if (t.id === 'vault') { return vaultAccess === true; } // Document Vault: only people given a vault or folder (the server decides; /api/vault 'me')
       if (t.id === 'canadahistory') { return modulePerms['canada_history.access'] === true; } // v55.83-YH — the explicit switch only, never a role
       if (t.id === 'mydaysuper') { return false; } // My day try-out: super admin only (super admin returned above)
       const moduleName = TAB_MODULE_MAP[t.id];
@@ -2115,7 +2129,7 @@ function HubApp() {
       if (['treasury', 'checks', 'debts', 'sales', 'warehouse', 'inventory', 'admin', 'settings', 'import', 'bank', 'accounting', 'egyptbank', 'reports', 'customs', 'customers'].includes(t.id)) return false;
       return true;
     });
-  }, [userProfile, modulePerms]);
+  }, [userProfile, modulePerms, vaultAccess]);
 
   // v55.83-ABG — Hub rebuild step 1 (Max, 2 Dec: "build the new menu so I can see what it looks like" / "turn it on for myself and no
   // one else"). The NEW menu is a second way to reach the SAME screens. Only the super admin sees its switch; the choice is kept in that
@@ -5691,7 +5705,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AEA</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AEB</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -6091,6 +6105,7 @@ function HubApp() {
               { group: 'OPEN ACCOUNTS', items: ['openaccounts'] },
               { group: 'REPORTS', items: ['reports'] },
               { group: 'ARCHIVE', items: ['canadahistory'] },
+              { group: 'DOCUMENTS', items: ['vault'] }, // Document Vault (Max 6 Dec 2026)
               { group: 'OPERATIONS', items: ['warehouse', 'inventory', 'customs', 'shipping', 'sourcing'] },
               { group: 'PEOPLE', items: ['customers', 'crm', 'tickets', 'calendar', 'comms', 'dailylog'] },
               { group: 'SYSTEM', items: ['admin', 'ai', 'settings', 'import', 'systemtickets', 'releases'] },
@@ -14823,6 +14838,11 @@ function HubApp() {
         {/* My day try-out (5 Dec 2026) — super admin only: what is out of the ordinary, built on the super-admin watch. */}
         {tab === 'mydaysuper' && isSuperAdmin && (
           <SafeSection label="Out of the ordinary"><MyDaySuperTab userProfile={userProfile} onOpen={openFromFeed} onHome={() => setTab('dashboard')} /></SafeSection>
+        )}
+
+        {/* Document Vault (Max 6 Dec 2026) — private vaults and folders; who sees what is decided by /api/vault from the sign-in. */}
+        {tab === 'vault' && (
+          <SafeSection label="Vault"><VaultTab toast={toast} /></SafeSection>
         )}
 
         {/* v55.83-YH — Canada History: the old Cambridge workbook as a read-only archive. */}

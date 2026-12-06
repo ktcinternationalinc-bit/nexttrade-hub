@@ -350,6 +350,13 @@
           "tabs": [
             { "id": "sourcing", "label": "Sourcing desk", "t": "sourcing" }
           ]
+        },
+        {
+          "id": "vault",
+          "label": "Vault (private documents)",
+          "tabs": [
+            { "id": "vault", "label": "Vault", "t": "vault" }
+          ]
         }
       ]
     },
