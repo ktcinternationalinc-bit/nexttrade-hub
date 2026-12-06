@@ -93,10 +93,41 @@ grant select, insert, update on public.training_items      to service_role;
 grant select, insert         on public.training_events     to service_role;
 grant usage, select on sequence public.training_events_id_seq to service_role;
 
--- 5. The PRIVATE file store (no public links; no storage policies = only the server's service role can read or write)
+-- 4b. Nothing is ever deleted (Max's rule), enforced by the database too: DELETE and TRUNCATE are refused on all three tables,
+--     and the history (training_events) can only be added to, never changed.
+create or replace function public.training_refuse_change() returns trigger language plpgsql as $fn$
+begin
+  raise exception 'Training library: % on % is not allowed (nothing is deleted; archive instead)', tg_op, tg_table_name;
+end
+$fn$;
+drop trigger if exists training_categories_no_delete on public.training_categories;
+create trigger training_categories_no_delete before delete on public.training_categories for each row execute function public.training_refuse_change();
+drop trigger if exists training_categories_no_truncate on public.training_categories;
+create trigger training_categories_no_truncate before truncate on public.training_categories for each statement execute function public.training_refuse_change();
+drop trigger if exists training_items_no_delete on public.training_items;
+create trigger training_items_no_delete before delete on public.training_items for each row execute function public.training_refuse_change();
+drop trigger if exists training_items_no_truncate on public.training_items;
+create trigger training_items_no_truncate before truncate on public.training_items for each statement execute function public.training_refuse_change();
+drop trigger if exists training_events_append_only on public.training_events;
+create trigger training_events_append_only before update or delete on public.training_events for each row execute function public.training_refuse_change();
+drop trigger if exists training_events_no_truncate on public.training_events;
+create trigger training_events_no_truncate before truncate on public.training_events for each statement execute function public.training_refuse_change();
+revoke all on function public.training_refuse_change() from public, anon, authenticated;
+
+-- 5. The PRIVATE file store (no public links). Only the server's service role reads or writes it. Every storage rule on live today
+--    names its own bucket, so none opens this one; the RESTRICTIVE rule below keeps it shut to the browser even if a broad rule is
+--    ever added (same pattern as the Vault's vault_private_closed_to_browser).
 insert into storage.buckets (id, name, public)
 values ('training-library', 'training-library', false)
 on conflict (id) do nothing;
+do $pol$
+begin
+  if not exists (select 1 from pg_policies where schemaname = 'storage' and tablename = 'objects' and policyname = 'training_library_closed_to_browser') then
+    create policy training_library_closed_to_browser on storage.objects as restrictive for all to anon, authenticated
+      using (bucket_id <> 'training-library') with check (bucket_id <> 'training-library');
+  end if;
+end
+$pol$;
 
 -- 6. Starter categories (Max renames / adds / archives them in the screen). Only added when the table is empty.
 insert into public.training_categories (name, sort_order)
@@ -118,3 +149,4 @@ commit;
 -- select count(*) as categories from public.training_categories;
 -- select id, public from storage.buckets where id = 'training-library';
 -- select grantee, privilege_type from information_schema.role_table_grants where table_name like 'training_%' and grantee in ('anon','authenticated');  -- expect 0 rows
+-- select policyname, permissive from pg_policies where schemaname = 'storage' and policyname = 'training_library_closed_to_browser';  -- expect 1 row, RESTRICTIVE

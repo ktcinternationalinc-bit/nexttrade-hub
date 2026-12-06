@@ -241,7 +241,8 @@ function zip(parts) {
 
     // 5. Sam opens it → a 10-minute signed link, recorded
     r = await post(SAM, { action: 'open', id: itemId });
-    check('open: a short-lived SIGNED link (never public)', r.ok && /^https:\/\/store\/sign\/training-library\//.test(r.url) && r.expires_in === 600, r);
+    check('open: a short-lived SIGNED link (never public); a PDF opens in the tab', r.ok && /^https:\/\/store\/sign\/training-library\//.test(r.url) && r.expires_in === 600 && r.inline === true && !/download=1/.test(r.url), r);
+    check('only safe types open in the tab: HTML, SVG and Office files always download', L.opensInline('application/pdf') && L.opensInline('image/png') && !L.opensInline('text/html') && !L.opensInline('image/svg+xml') && !L.opensInline('application/vnd.openxmlformats-officedocument.wordprocessingml.document') && !L.opensInline(''));
     r = await get(SAM, 'view=record');
     check('training record: Sam’s open is recorded', r.ok && r.rows.length === 1 && r.rows[0].item_id === itemId, r);
     r = await get(SAM, 'view=record&user=all');
@@ -346,7 +347,7 @@ function zip(parts) {
     var settings = fs.readFileSync(path.join(root, 'src/components/SettingsTab.jsx'), 'utf8');
     check('Settings: the three training switches', ['training.upload', 'training.manage', 'training.hidden'].every(function (k) { return settings.indexOf("key: '" + k + "'") >= 0; }));
     var sql = fs.readFileSync(path.join(root, 'sql/training-library.sql'), 'utf8');
-    check('SQL: add-only (no drop / delete / truncate / alter column), RLS on, browser roles revoked, private bucket', !/\bdrop\b|\bdelete\b|\btruncate\b|alter column/i.test(sql) && /enable row level security/.test(sql) && /revoke all on public\.training_items\s+from anon, authenticated/.test(sql) && /'training-library', 'training-library', false/.test(sql));
+    check('SQL: add-only (no drop table / delete from / truncate table / alter column), delete + truncate refused by triggers, history append-only, RLS on, browser roles revoked, private bucket shut to the browser by a restrictive rule', !/drop table|drop column|delete from|truncate table|alter column/i.test(sql) && /training_items_no_delete/.test(sql) && /training_events_append_only/.test(sql) && /as restrictive for all to anon, authenticated/.test(sql) && /enable row level security/.test(sql) && /revoke all on public\.training_items\s+from anon, authenticated/.test(sql) && /'training-library', 'training-library', false/.test(sql));
     // the screen and each of its panels draw with sample data (no crash on first draw)
     var hfStub = path.join(stubDir, '.training-hf-stub.js'); var sbStub = path.join(stubDir, '.training-sb-stub.js');
     fs.writeFileSync(hfStub, 'module.exports = { hubFetch: function () { return new Promise(function () {}); } };'); fs.writeFileSync(sbStub, 'module.exports = { supabase: {} };');

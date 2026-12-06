@@ -14,7 +14,7 @@ import { authorizeBankVisibility } from '../../../lib/bank-visibility';
 import { trainingCaller, fileWithAI, TRAINING_AI_MODEL } from '../../../lib/training-library-server';
 import { signedUploadTarget, signedOpenLink, fileInfo, safeStoragePath, pathIsUnder, OPEN_LINK_SECONDS } from '../../../lib/private-files-server';
 import { TRAINING_BUCKET, validateFiling, validCategoryName, validUrl, cleanText, searchWords, makeSnippet, buildSearchText,
-  liveCategories, categoryPath, categoryCounts } from '../../../lib/training-library';
+  liveCategories, categoryPath, categoryCounts, opensInline } from '../../../lib/training-library';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300; // the AI may take a minute or two on a long PDF
@@ -319,10 +319,14 @@ export async function POST(req) {
     if (item.archived_at && !who.access.manage) { return fail('This item was archived.', 410); }
     var link;
     if (item.kind === 'link') { link = { ok: true, url: item.link_url }; }
-    else { link = await signedOpenLink(db, item.storage_bucket, item.storage_path, OPEN_LINK_SECONDS, body.download ? item.file_name : null); }
+    else {
+      // only types that are safe to show open in the tab; anything else (HTML, SVG, Office …) always comes as a download
+      var inline = !body.download && opensInline(item.mime_type);
+      link = await signedOpenLink(db, item.storage_bucket, item.storage_path, OPEN_LINK_SECONDS, inline ? null : (item.file_name || 'training-file'));
+    }
     if (!link.ok) { return fail(link.error, 503); }
     await logEvent(db, { item_id: item.id, user_id: who.profileId, action: 'open', details: { download: !!body.download } });
-    return reply({ ok: true, url: link.url, kind: item.kind, mime_type: item.mime_type, file_name: item.file_name, expires_in: item.kind === 'link' ? null : OPEN_LINK_SECONDS });
+    return reply({ ok: true, url: link.url, kind: item.kind, mime_type: item.mime_type, file_name: item.file_name, inline: item.kind === 'link' || (!body.download && opensInline(item.mime_type)), expires_in: item.kind === 'link' ? null : OPEN_LINK_SECONDS });
   }
 
   if (action.indexOf('category_') === 0) {

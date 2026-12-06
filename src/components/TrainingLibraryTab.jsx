@@ -371,7 +371,7 @@ export default function TrainingLibraryTab() {
     if (it.kind === 'link' || download) { try { w = window.open('', '_blank'); } catch (e) { w = null; } }
     postJson({ action: 'open', id: it.id, download: !!download }).then(function (r) {
       if (!r.ok) { if (w) { w.close(); } setErr(r.error || 'It could not be opened.'); return; }
-      if (it.kind === 'link' || download) { if (w) { w.location.href = r.url; } else { window.location.assign(r.url); } return; }
+      if (it.kind === 'link' || download || !r.inline) { if (w) { w.location.href = r.url; } else { window.location.assign(r.url); } return; }
       setOpen({ id: it.id, url: r.url, title: it.title, mime_type: r.mime_type, file_name: r.file_name, item: it });
     }, function () { if (w) { w.close(); } setErr('The server could not be reached.'); });
   }

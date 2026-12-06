@@ -46,6 +46,9 @@ export function fileKindOf(mime, name) {
   if (/^audio\//.test(m) || /^(mp3|m4a|wav|ogg|aac)$/.test(ext)) { return 'audio'; }
   return 'other';
 }
+// Only these open inside the Hub / a tab; every other type (HTML, SVG, Office, unknown) is always downloaded (same rule as the Vault)
+export var INLINE_TYPES = ['application/pdf', 'image/png', 'image/jpeg', 'image/gif', 'image/webp', 'text/plain', 'video/mp4', 'video/webm', 'video/quicktime', 'audio/mpeg', 'audio/mp4', 'audio/wav', 'audio/ogg'];
+export function opensInline(mime) { return INLINE_TYPES.indexOf(String(mime || '').toLowerCase().split(';')[0].trim()) >= 0; }
 export var KIND_ICON = { pdf: '📄', image: '🖼️', docx: '📝', pptx: '📊', text: '📃', video: '🎬', audio: '🎧', office_old: '📁', other: '📁', link: '🔗' };
 
 export function cleanText(s, max) {
