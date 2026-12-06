@@ -436,3 +436,43 @@ test('order reads: at most 20 warehouse reads a run, the rest wait for the next 
   assert.equal(h.warehouse.length, 20); assert.equal(reads.filter(r => r.status === 'not_attempted').length, 5);
   assert.equal(reads.filter(r => r.status === 'failed').length, 20);
 });
+
+// Max, 6 Dec 2026 ("Yes, fix the matching"): a name + date load reference is named by a line with the same date and name words
+// in any order and any date style. Synthetic names only.
+test('name + date references: same date and every name word, any order or date style, link; a misspelt name or another date does not', async () => {
+  const h = setup();
+  receipt(h, '21', 'Acme Rio Bravo - 7/16/2026');   // the line writes 07/16/26 and puts the date first
+  receipt(h, '22', 'acme rio bravo 6/2/26');        // the line writes 06/02/26 in capitals, no dashes
+  receipt(h, '23', 'Zenith - Norte - 7/14/26');     // the line misspells the name: no link
+  receipt(h, '24', 'Acme Rio Bravo - 8/11/26');     // no line has this date: no link
+  receipt(h, '25', 'Missing Paperwork - 7/16/26');  // generic words only: never treated as a name
+  const july = bill(h, { number: '14489' }, [
+    ['Freight - Carrier Invoice # 0000001-1 - 07/16/26 - Acme - Rio Bravo', 2300],
+    ['Freight - Carrier Invoice # KLC0001 - 07/14/2026 - Zenit - Norte', 800]]);
+  const june = bill(h, {}, [['Freight Carrier Invoice # KLNX0001 - 06/02/26 - ACME RIO BRAVO', 2270]]);
+  const out = await h.job({ apply: true });
+  assert.equal(out.ok, true, JSON.stringify(out));
+  assert.deepEqual(out.links.map(l => [l.receipt_id, l.bill_line_id, l.status, l.amount_cents]).sort(),
+    [['21', july.lines[0].id, 'linked', 230000], ['22', june.lines[0].id, 'linked', 227000]]);
+  const why = reasons(out);
+  assert.equal(why['23'], 'no_bill_line_names_this_load'); assert.equal(why['24'], 'no_bill_line_names_this_load');
+  assert.equal(why['25'], 'no_bill_line_names_this_load');
+  assert.equal(h.tables.pnl_inbound_cost_versions.find(v => v.bill_line_id === july.lines[0].id).reason,
+    'Linked automatically: bill 14489 line names load Acme Rio Bravo - 7/16/2026');
+  assert.deepEqual(h.violations, []);
+});
+
+test('name + date rule on its own: dates, generic words, joined words', () => {
+  const m = setup().load('src/lib/inbound-reference-match.js');
+  assert.deepEqual(m.datesIn('a 07/16/26 b 7-16-2026 c 2/30/26 d 13/01/26'), ['2026-07-16', '2026-07-16']);
+  assert.equal(m.nameDateReference('80209228'), null);
+  assert.equal(m.nameDateReference('Missing Paperwork - 12/2/26'), null);
+  assert.equal(m.nameDateReference('Acme - 7/1/26 and 7/2/26'), null, 'two dates: unsure, no rule');
+  assert.deepEqual(m.nameDateReference('Acme Rio Bravo - 7/16/2026').words, ['ACME', 'RIO', 'BRAVO']);
+  assert.equal(m.descriptionNamesNameDate('07/16/26 - Bravo Rio Acme', 'Acme Rio Bravo - 7/16/2026'), true);
+  assert.equal(m.descriptionNamesNameDate('07/16/26 - ACME RIOBRAVO', 'Acme Rio Bravo - 7/16/2026'), true, 'two neighbouring words run together');
+  assert.equal(m.descriptionNamesNameDate('07/16/26 - ACMERIOBRAVO', 'Acme Rio Bravo - 7/16/2026'), true, 'all name words run together');
+  assert.equal(m.descriptionNamesNameDate('07/16/26 - Acme', 'Acme Rio Bravo - 7/16/2026'), false, 'a name word missing');
+  assert.equal(m.descriptionNamesNameDate('07/17/26 - Acme Rio Bravo', 'Acme Rio Bravo - 7/16/2026'), false, 'another day');
+  assert.equal(m.descriptionNamesNameDate('07/16/25 - Acme Rio Bravo', 'Acme Rio Bravo - 7/16/2026'), false, 'another year');
+});

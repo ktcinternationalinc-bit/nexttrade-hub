@@ -10,7 +10,9 @@
 //   1. the bill is active, USD, not disputed and validated (validation_status 'validated'), on the KTC (US) books and inside the
 //      permitted history (visibleBill + usableBill, the same checks the manual save makes);
 //   2. the line is a charge line whose description names the receipt's reference number as a whole token
-//      (descriptionNamesReference, the Work Feed's token rule), the reference being at least 6 characters;
+//      (descriptionNamesReference, the Work Feed's token rule), the reference being at least 6 characters; OR, for a
+//      name + date reference ("Synergy El Paso - 7/16/2026"), the line has the same date and every name word in any order
+//      ("07/16/26 - Synergy - El Paso"; inbound-reference-match.js, Max 6 Dec);
 //   3. that reference appears in exactly ONE line of an active bill, across every bill this connection can read;
 //   4. that line names exactly ONE stored receipt (any reference of any receipt of this warehouse source);
 //   5. the receipt has no current mapping, and the line has never been mapped (no version at all, retired ones included, so a
@@ -25,6 +27,7 @@
 // Server only. SWC-safe: var + string concatenation.
 import { normRef } from './weight-check';
 import { descriptionNamesReference, receiptProblem } from './inbound-bill-work-feed-server';
+import { descriptionNamesNameDate, nameDateReference } from './inbound-reference-match';
 import { inboundBillSnapshot, saveInboundCostMapping, usableBill, visibleBill } from './profitability-inbound-mappings-server';
 import { checkMappingDraft, mappingAmountCents, receiptChoices } from './profitability-inbound-mapping-view';
 import { validSelectionDate } from './profitability-report-selections-server';
@@ -84,12 +87,18 @@ export function autoLinkReference(receipt) {
   if (!tokens || !tokens.length) { return null; }
   // the longest token: any text naming the whole reference contains it, so it narrows the database read without losing a line
   var longest = tokens.slice().sort(function (a, b) { return b.length - a.length || (a < b ? -1 : a > b ? 1 : 0); })[0];
-  return { raw: raw, longest: longest };
+  // Max, 6 Dec: a name + date reference ("Synergy El Paso - 7/16/2026") is also found by its longest NAME word, because the
+  // line may write the date another way ("07/16/26"). Any line naming the whole reference contains that word too.
+  var nameDate = nameDateReference(raw);
+  return { raw: raw, longest: nameDate ? nameDate.longest : longest, nameDate: nameDate };
 }
 
+// rule 2: the whole reference as a token run, or (name + date references) the same date and every name word in any order
 function names(description, ref) {
   var d = typeof description === 'string' ? description.toUpperCase() : '';
-  return d.indexOf(ref.longest) >= 0 && descriptionNamesReference(description, ref.raw, INBOUND_AUTOLINK_MIN_REFERENCE);
+  if (d.indexOf(ref.longest) < 0) { return false; }
+  return descriptionNamesReference(description, ref.raw, INBOUND_AUTOLINK_MIN_REFERENCE)
+    || (!!ref.nameDate && descriptionNamesNameDate(description, ref.nameDate));
 }
 
 export function isAutoLinkReason(reason) { return typeof reason === 'string' && reason.indexOf(INBOUND_AUTOLINK_REASON_PREFIX) === 0; }

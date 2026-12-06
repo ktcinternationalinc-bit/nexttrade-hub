@@ -4,6 +4,7 @@ import { prepareInboundMappingEvidence } from './profitability-inbound-mappings-
 import { inboundReceiptBasis } from './profitability-inbound-evidence';
 import { validSelectionDate } from './profitability-report-selections-server';
 import { billUnit, canonical, normRef, proposeLinks } from './weight-check';
+import { descriptionNamesNameDate, nameDateReference } from './inbound-reference-match';
 import { receiptHash, sha } from './weight-check-server';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { acctAccess } from './accounting-access';
@@ -182,9 +183,15 @@ export function descriptionNamesReference(description, ref, minLength = 4) {
   return !!tokens?.length && new RegExp('(?:^|[^A-Z0-9])' + tokens.join('[^A-Z0-9]*') + '(?:$|[^A-Z0-9])').test(description.toUpperCase());
 }
 
+// Max, 6 Dec: a load whose reference is a name + a date ("Synergy El Paso - 7/16/2026") is named by a line that has the same
+// date and the same name words in any order or date style ("07/16/26 - Synergy - El Paso"). inbound-reference-match.js.
+export function descriptionNamesLoad(description, ref, minLength = 4) {
+  return descriptionNamesReference(description, ref, minLength) || descriptionNamesNameDate(description, nameDateReference(ref));
+}
+
 function descriptionMatches(description, receipt) {
   const refs = [receipt.reference_number, receipt.info?.cgt_reference, receipt.info?.container_trailer_number, receipt.nexpac_bill];
-  return refs.some(ref => descriptionNamesReference(description, ref));
+  return refs.some(ref => descriptionNamesLoad(description, ref));
 }
 
 // Max, 5 Dec: NexPac product bills (paper / chemicals by LBS or YDS plus "Commission
@@ -252,7 +259,7 @@ export async function loadInboundBillWorkFeed(db, { source, userId, floor = null
     // (inbound-autolink-server.js). Said only when it could: a usable reference, no
     // mapping on the load yet, and no entered bill line names the reference.
     const ref = text(receipt.reference_number);
-    if (normRef(ref).length >= 6 && !linked.get(k)?.size && !input.lines.some(line => descriptionNamesReference(line.description, ref, 6))) waiting.add(k);
+    if (normRef(ref).length >= 6 && !linked.get(k)?.size && !input.lines.some(line => descriptionNamesLoad(line.description, ref, 6))) waiting.add(k);
     // Exhaustive absence is deliberately unavailable: reference searches only
     // establish positive suggestions, even when every authorized page was read.
     // So an empty result gives a named bill_review task, never bill_missing.
