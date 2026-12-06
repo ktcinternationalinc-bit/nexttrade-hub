@@ -4,7 +4,8 @@
 // every category"): KTC (Wave) and Nextrade (QuickBooks (New)), one business at a time, never mixed. KANDIL EGYPT kept out (Max 6 Dec).
 // Views: by category (click one to see its lines), P&L, Balance Sheet, Trial Balance, General Ledger CSV, and the saved files
 // (reports, tax forms, payroll reports, bill attachments). Each book is the record up to its last day; the Hub after it (no day is
-// counted twice). Super admin only (the server checks it again). Read-only.
+// counted twice). The super admin, and (Max 6 Dec) the people switched on in the Tax pack for that company — props.books lists the
+// books the server opened for this person; the server checks every request again, payroll included. Read-only.
 import React, { useState } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
 
@@ -37,7 +38,8 @@ function post(body) {
 
 export default function KtcWaveArchivePanel(props) {
   var picker = props && props.picker === true;
-  var [business, setBusiness] = useState((props && props.business) || 'ktc');
+  var shown = (props && Array.isArray(props.books)) ? BOOKS.filter(function (b) { return props.books.indexOf(b[0]) >= 0; }) : BOOKS;
+  var [business, setBusiness] = useState((props && props.business) || (shown[0] || BOOKS[0])[0]);
   var [report, setReport] = useState(picker ? 'categories' : 'profit_loss');
   var [from, setFrom] = useState('2025-01-01');
   var [to, setTo] = useState('2025-12-31');
@@ -45,7 +47,7 @@ export default function KtcWaveArchivePanel(props) {
   var [lines, setLines] = useState(null);
   var [error, setError] = useState('');
   var [busy, setBusy] = useState(false);
-  var book = BOOKS.find(function (b) { return b[0] === business; }) || BOOKS[0];
+  var book = shown.find(function (b) { return b[0] === business; }) || shown[0] || BOOKS[0];
   var lastDay = book[2];
   var asOf = report === 'trial_balance' || report === 'balance_sheet';
   var years = []; for (var yy = Number(lastDay.substring(0, 4)); yy >= book[3]; yy--) { years.push(String(yy)); }
@@ -100,7 +102,7 @@ export default function KtcWaveArchivePanel(props) {
       <h3 className="font-bold">📚 {picker ? 'Transaction history — the old Wave and QuickBooks books, kept in the Hub' : 'KTC Wave archive — the full Wave ledger, kept in the Hub (for taxes)'}</h3>
       <p className="text-sm mt-1"><a href="/tax-pack" className="font-semibold text-sky-700 underline">🧾 Open the Tax pack</a> — KTC, Nextrade and RTM for 2025 and 2026: every report the accountants need, a 1099 list and a readiness check, with Excel and PDF downloads.</p>
       <p className="text-xs text-slate-500 mt-1">One business at a time — never added together. {book[1]} is the book up to <strong>{longDay(lastDay)}</strong>; after that the Hub is the book, so no day is counted twice.{business === 'nextrade_qbo' ? ' Nextrade also kept books in Wave; the Wave-vs-QuickBooks clean-up list comes once that Wave export is loaded.' : ''}</p>
-      {picker && <div className="flex flex-wrap gap-1 mt-3" role="tablist" aria-label="Business">{BOOKS.map(function (b) {
+      {picker && <div className="flex flex-wrap gap-1 mt-3" role="tablist" aria-label="Business">{shown.map(function (b) {
         return <button key={b[0]} role="tab" aria-selected={business === b[0]} onClick={function () { choose(b[0]); }} className={'rounded border px-3 py-1 text-sm ' + (business === b[0] ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-300')}>{b[1]}</button>;
       })}</div>}
 
@@ -115,6 +117,8 @@ export default function KtcWaveArchivePanel(props) {
       {res && res.report !== 'files' && !res.archive_period && <p className="mt-3 text-sm text-amber-800">This period is after {longDay(lastDay)} — use the Hub's own reports for it.</p>}
       {res && res.archive_period && res.archive_period.to !== res.to && <p className="mt-3 text-sm text-amber-800">Shown up to {longDay(lastDay)} (the last day of this book). Use the Hub's own reports for {res.after_cutover_period.from} to {res.after_cutover_period.to}.</p>}
       {res && res.archive_empty && <p className="mt-3 text-sm text-amber-800">No lines in this period.</p>}
+      {res && res.payroll_left_out > 0 && <p className="mt-3 text-sm text-amber-800">Payroll is left out here ({res.payroll_left_out} {res.report === 'categories' ? 'categor' + (res.payroll_left_out === 1 ? 'y' : 'ies') : 'line' + (res.payroll_left_out === 1 ? '' : 's')}) — payroll is shown to the super admin and to people with "Tax pack: payroll" only.</p>}
+      {res && res.files_left_out > 0 && <p className="mt-3 text-sm text-amber-800">{res.files_left_out} saved file{res.files_left_out === 1 ? ' is' : 's are'} not shown: ledger exports, reports, payroll and tax forms hold payroll amounts — they open for the super admin and "Tax pack: payroll" only.</p>}
       {res && res.csv && <p className="mt-3 text-sm">✓ Downloaded {res.lines} ledger lines{res.complete === false ? ' — NOT complete, choose a shorter period' : ''}.</p>}
 
       {d && res.report === 'categories' && <div className="mt-3">
@@ -127,6 +131,7 @@ export default function KtcWaveArchivePanel(props) {
         })}
         {res.after_cutover_wave && <p className="text-xs text-slate-500 mt-2">For comparison only (not in the totals): the old book also holds {usd(res.after_cutover_wave.net_minor)} net profit after {longDay(lastDay)}.</p>}
       </div>}
+      {lines && lines.payroll_left_out > 0 && <p className="mt-3 text-sm text-amber-800">{lines.payroll_left_out} line{lines.payroll_left_out === 1 ? '' : 's'} of this category touch payroll and are left out (super admin / "Tax pack: payroll" only).</p>}
       {lines && <div className="mt-4 rounded border border-sky-200 p-3">
         <div className="flex items-center justify-between"><div className="font-semibold text-sm">{lines.account} — {lines.total_lines} line{lines.total_lines === 1 ? '' : 's'}{lines.complete === false ? ' (first 3,000 shown — choose a shorter period)' : ''}</div><button onClick={function () { setLines(null); }} className="text-xs underline">Close</button></div>
         <div className="max-h-96 overflow-auto mt-2"><table className="w-full text-xs"><thead><tr className="text-left text-slate-500"><th>Date</th><th>Transaction</th><th>Customer / vendor</th><th>Note</th><th className="text-right">Debit</th><th className="text-right">Credit</th></tr></thead><tbody>

@@ -150,7 +150,7 @@ function linesBody(co) { return { action: 'bank_lines', company: co, from: '2020
     check('reports per company = the Tax pack company switches', AA.accountantPerm('reports', 'nextrade') === 'tax_pack.company.nextrade' && AA.accountantPerm('bank', 'egypt') === null);
     check('all 9 are sensitive (super admin only) and no role grants them (admin / owner / accounting manager)', AA.ACCOUNTANT_PERMS.every(function (p) { return SP.isSensitivePerm(p) && ['admin', 'owner', 'accounting_manager', 'accountant'].every(function (r) { return !SP.userHasPermission({ role: r, mp: {}, deny: {} }, p); }); }));
     check('the accountant role counts its accountant switches, still nothing else', SP.userHasPermission({ role: 'accountant', mp: { 'accountant.bank.ktc': true }, deny: {} }, 'accountant.bank.ktc') && !SP.userHasPermission({ role: 'accountant', mp: { 'bank_transactions.view': true, 'nextrade.view': true }, deny: {} }, 'bank_transactions.view'));
-    check('fence: the accountant route is the only route added for the accountant role', fence.ACCOUNTANT_ALLOWED_API.join() === '/api/accounting/tax-pack,/api/accounting/accountant');
+    check('fence: the accountant route and the archived books (6 Dec) are the only routes added for the accountant role', fence.ACCOUNTANT_ALLOWED_API.join() === '/api/accounting/tax-pack,/api/accounting/accountant,/api/accounting/ktc-wave-archive');
     var sc = AA.accountantScope(false, function (p) { return p === 'accountant.categories_edit.rtm'; }, false);
     check('"Change categories" alone (no Bank transactions) opens nothing to change', sc.rtm.categories_edit === false && sc.rtm.bank === false);
 

@@ -21,6 +21,9 @@ export var BOOKS = {
   nextrade_qbo: { label: 'Nextrade Industries LLC — QuickBooks (New)', source: 'QuickBooks', currency: 'USD', last_day: '2026-05-31', hub_from: '2026-06-01', first_year: 2023 },
 };
 export function bookOf(id) { return Object.prototype.hasOwnProperty.call(BOOKS, id) ? BOOKS[id] : null; }
+// Who may open a book (Max 6 Dec: "also available for permissions and accountant permission"): the Tax pack company switch of the
+// business the book belongs to — the same switch as the Tax pack reports, no second system. Egypt has no book here.
+export var BOOK_COMPANY = { ktc: 'ktc', nextrade_qbo: 'nextrade' };
 
 // QuickBooks names its account groups differently from Wave; the reports below use Wave's five groups.
 var GROUPS = { asset: 'Asset', assets: 'Asset', liability: 'Liability', liabilities: 'Liability', equity: 'Equity', income: 'Income', 'other income': 'Income',
@@ -41,6 +44,9 @@ export function categoryTable(totals) {
 export var FILE_KINDS = { accounting: 'Wave ledger export', customers: 'Customers', vendors: 'Vendors', bill_items: 'Bill items', estimates: 'Estimates',
   qbo_journal: 'QuickBooks journal', qbo_general_ledger: 'QuickBooks general ledger', qbo_customers: 'Customers', qbo_vendors: 'Vendors', qbo_employees: 'Employees',
   qbo_report: 'QuickBooks report', payroll_report: 'Payroll report', tax_form: 'Tax form', note: 'Note', wave_report: 'Wave report', attachment: 'Bill attachment' };
+// Saved files a person WITHOUT the payroll switch may open: lists only. Ledger exports, QuickBooks reports, Wave reports, employee
+// lists, payroll reports and tax forms all hold payroll amounts or staff details, so they stay with the super admin / "Tax pack: payroll".
+export var OPEN_FILE_KINDS = { customers: 1, vendors: 1, bill_items: 1, estimates: 1, qbo_customers: 1, qbo_vendors: 1, attachment: 1 };
 export function contentType(name) {
   var e = String(name || '').toLowerCase().split('.').pop();
   return { pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel',

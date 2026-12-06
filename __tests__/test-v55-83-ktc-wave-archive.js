@@ -45,7 +45,11 @@ var bvPath = path.join(root, 'src/lib/bank-visibility.js');
 var origResolve = Module._resolveFilename;
 var stubPath = path.join(__dirname, '.ktc-wave-archive-stub.js');
 fs.writeFileSync(stubPath, 'module.exports = { authorizeBankVisibility: function () { var w = global.__KWA_WHO; if (w.throw401) { var e = new Error("x"); e.status = 401; return Promise.reject(e); } return Promise.resolve(Object.assign({ db: global.__KWA_DB }, w)); } };');
-Module._resolveFilename = function (req, parent) { var r = origResolve.apply(this, arguments); return r === bvPath ? stubPath : r; };
+// permissions stubbed too (6 Dec: Tax pack grants open the books): global.__KWA_PERMS = the switches on, null = permissions unreadable
+var spPath = path.join(root, 'src/lib/server-permissions.js');
+var spStub = path.join(__dirname, '.ktc-wave-archive-perm-stub.js');
+fs.writeFileSync(spStub, 'module.exports = { loadUserPermissions: function () { var p = global.__KWA_PERMS; return Promise.resolve(p === null ? { readError: true } : { perms: p || [] }); }, userHasPermission: function (ctx, perm) { return !!(ctx && ctx.perms && ctx.perms.indexOf(perm) >= 0); } };');
+Module._resolveFilename = function (req, parent) { var r = origResolve.apply(this, arguments); return r === bvPath ? stubPath : r === spPath ? spStub : r; };
 global.__KWA_DB = fakeDb;
 var route = require(path.join(root, 'src/app/api/accounting/ktc-wave-archive/route.js'));
 function call(body) { global.__KWA_WHO = who; return route.POST(new Request('https://hub.test/api/accounting/ktc-wave-archive', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer t' }, body: JSON.stringify(body) })).then(function (r) { return r.json().then(function (j) { return { status: r.status, j: j }; }); }); }
@@ -98,6 +102,64 @@ function call(body) { global.__KWA_WHO = who; return route.POST(new Request('htt
     check('lib: a QuickBooks P&L (COGS + expenses + other income) nets right: 1005 - 700 = 305', qb.income_minor === 1005 && qb.expense_minor === 700 && qb.net_minor === 305, qb);
     var acc = fs.readFileSync(path.join(root, 'src/components/AccountingTab.jsx'), 'utf8');
     check('screen: Transaction history tab only for the super admin', acc.indexOf("if (tab[0] === 'archived_books') { return isSuper; }") >= 0 && acc.indexOf("sub === 'archived_books' && isSuper && <div className=\"p-3\"><KtcWaveArchivePanel picker />") >= 0);
+    // ---- 6 Dec (Max: "also available for permissions and accountant permission"): the Tax pack switches open the books ----
+    var PAY_TOT = [acct('Sales', 'Income', 0, 1000), acct('Salaries', 'Expense', 400, 0), acct('Rent', 'Expense', 100, 0)];
+    var PAY_LINES = [{ month_start: '2025-01-01', source_row: 1, posted_date: '2025-01-02', account_name: 'Rent', other_accounts: 'Bank', debit_minor: 100, credit_minor: 0 },
+      { month_start: '2025-01-01', source_row: 2, posted_date: '2025-01-03', account_name: 'Bank', other_accounts: 'Salaries', debit_minor: 0, credit_minor: 400 },
+      { month_start: '2025-01-01', source_row: 3, posted_date: '2025-01-03', account_name: 'Salaries', other_accounts: 'Bank', debit_minor: 400, credit_minor: 0 }];
+    var payDb = { rpc: function (name, args) { calls.push([name, args]);
+      if (name === 'wave_history_ledger_totals') { return Promise.resolve({ data: PAY_TOT, error: null }); }
+      if (name === 'wave_history_ledger_lines') { return Promise.resolve({ data: PAY_LINES, error: null }); }
+      if (name === 'wave_history_files') { return Promise.resolve({ data: [{ sha256: 'c'.repeat(64), file_name: 'customers.csv', file_kind: 'customers', byte_size: 3 }, { sha256: 'd'.repeat(64), file_name: '941.pdf', file_kind: 'tax_form', byte_size: 3 }, { sha256: 'e'.repeat(64), file_name: 'ledger.csv', file_kind: 'accounting', byte_size: 3 }], error: null }); }
+      if (name === 'wave_history_file_bytes') { var cust = args.p_sha256 === 'c'.repeat(64); return Promise.resolve({ data: [{ file_name: cust ? 'customers.csv' : '941.pdf', file_kind: cust ? 'customers' : 'tax_form', byte_size: 3, bytes: '\\x414243' }], error: null }); }
+      return Promise.resolve({ data: null, error: { code: 'X' } }); }, from: function () { throw new Error('no table reads'); } };
+    global.__KWA_DB = payDb;
+    who = { isVerifiedSuperAdmin: false, profileId: 'p1' };
+    global.__KWA_PERMS = ['tax_pack.company.ktc'];
+    calls = []; r = await call({ business: 'ktc', report: 'categories', from: '2025-01-01', to: '2025-12-31' });
+    check('grants: a company switch without "Tax pack: view" opens nothing', r.status === 403 && calls.length === 0, r);
+    global.__KWA_PERMS = null;
+    calls = []; r = await call({ business: 'ktc', report: 'categories', from: '2025-01-01', to: '2025-12-31' });
+    check('grants: permissions unreadable -> 503, nothing read (fails closed)', r.status === 503 && calls.length === 0, r);
+    global.__KWA_PERMS = ['tax_pack.view'];
+    calls = []; r = await call({ report: 'scope' });
+    check('grants: "Tax pack: view" with no company switched on opens no book', r.status === 403 && calls.length === 0, r);
+    global.__KWA_PERMS = ['tax_pack.view', 'tax_pack.company.ktc'];
+    r = await call({ report: 'scope' });
+    check('grants: scope = the books of the companies switched on (KTC only), no payroll', r.status === 200 && JSON.stringify(r.j.books) === '["ktc"]' && r.j.payroll === false && r.j.super_admin === false, r.j);
+    calls = []; r = await call({ business: 'nextrade_qbo', report: 'categories', from: '2025-01-01', to: '2025-12-31' });
+    check('grants: a book whose company is not switched on is refused, nothing read', r.status === 403 && calls.length === 0, r);
+    calls = []; r = await call({ business: 'ktc', report: 'categories', from: '2025-01-01', to: '2025-12-31' });
+    check('payroll: by category leaves the payroll category out and says so', r.status === 200 && r.j.data.length === 2 && !r.j.data.some(function (x) { return x.account === 'Salaries'; }) && r.j.payroll_left_out === 1, r.j);
+    r = await call({ business: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    check('payroll: a P&L that holds payroll is refused, not shown without it', r.status === 403 && !r.j.data && /payroll/i.test(r.j.error), r.j);
+    r = await call({ business: 'ktc', report: 'trial_balance', to: '2025-12-31' });
+    check('payroll: a trial balance that holds payroll is refused', r.status === 403 && !r.j.data, r.j);
+    r = await call({ business: 'ktc', report: 'category_lines', account: 'Salaries', from: '2025-01-01', to: '2025-12-31' });
+    check('payroll: the lines of a payroll category are refused', r.status === 403 && !r.j.rows, r.j);
+    r = await call({ business: 'ktc', report: 'category_lines', account: 'Bank', from: '2025-01-01', to: '2025-12-31' });
+    check('payroll: a bank line paying payroll is left out of the bank category (counted)', r.status === 200 && r.j.rows.length === 0 && r.j.payroll_left_out === 1, r.j);
+    r = await call({ business: 'ktc', report: 'general_ledger', from: '2025-01-01', to: '2025-12-31' });
+    check('payroll: the General Ledger leaves out every line touching payroll (both sides)', r.status === 200 && r.j.lines === 1 && r.j.payroll_left_out === 2 && r.j.csv.indexOf('Salaries') < 0, r.j);
+    r = await call({ business: 'ktc', report: 'files' });
+    check('payroll: saved files = the lists only (no ledger export, no tax form)', r.status === 200 && r.j.files.length === 1 && r.j.files[0].file_kind === 'customers' && r.j.files_left_out === 2, r.j);
+    r = await call({ business: 'ktc', report: 'file', sha256: 'd'.repeat(64) });
+    check('payroll: a tax form is never sent without the payroll switch', r.status === 403 && !r.j.base64, r.j);
+    r = await call({ business: 'ktc', report: 'file', sha256: 'c'.repeat(64) });
+    check('payroll: a customer list opens', r.status === 200 && Buffer.from(r.j.base64, 'base64').toString() === 'ABC', r.j);
+    global.__KWA_PERMS = ['tax_pack.view', 'tax_pack.company.ktc', 'tax_pack.company.nextrade', 'tax_pack.payroll'];
+    r = await call({ report: 'scope' });
+    check('grants: both companies switched on -> both books, payroll on', r.status === 200 && JSON.stringify(r.j.books) === '["ktc","nextrade_qbo"]' && r.j.payroll === true, r.j);
+    r = await call({ business: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    check('payroll: with "Tax pack: payroll" the full P&L shows (1000 - 500 = 500)', r.status === 200 && r.j.data.net_minor === 500 && !r.j.payroll_left_out, r.j);
+    r = await call({ business: 'ktc', report: 'files' });
+    check('payroll: with the payroll switch every saved file is listed', r.status === 200 && r.j.files.length === 3 && !r.j.files_left_out, r.j);
+    global.__KWA_DB = fakeDb; global.__KWA_PERMS = undefined;
+    check('window: the route uses the same history-window switch and clamp as the Tax pack', src.indexOf('REPORTS_USE_VISIBILITY_WINDOW === true && !who.superAdmin') >= 0 && src.indexOf('clampFrom(from, floor)') >= 0);
+    var fence = require(path.join(root, 'src/lib/accountant-fence.js'));
+    check('fence: an accountant sign-in may use this route (its own switches decide the rest)', fence.ACCOUNTANT_ALLOWED_API.indexOf('/api/accounting/ktc-wave-archive') >= 0);
+    var tp = fs.readFileSync(path.join(root, 'src/app/tax-pack/page.jsx'), 'utf8');
+    check('screen: the Tax pack shows a Transaction history tab only when the server opens a book, with only those books', tp.indexOf("t[0] === 'history' ? !!(histBooks && histBooks.length)") >= 0 && tp.indexOf('<KtcWaveArchivePanel picker books={histBooks} />') >= 0);
     var sql = fs.readFileSync(path.join(root, 'sql/ktc-wave-archive.sql'), 'utf8');
     check('SQL: add-only (no drop / truncate / delete / alter of existing tables / update)', !/\b(drop|truncate|delete\s+from|update\s+wave_history|rename)\b/i.test(sql) && !/alter table wave_history\.(imports|entries)/i.test(sql));
     check('SQL: new tables RLS on, signed-in users and anon get nothing', (sql.match(/enable row level security/g) || []).length === 4 && /revoke all on wave_history\.source_files[^;]*from public, anon, authenticated/.test(sql) && /revoke all on function public\.wave_history_ledger_totals[^;]*from public, anon, authenticated/.test(sql));
@@ -108,6 +170,7 @@ function call(body) { global.__KWA_WHO = who; return route.POST(new Request('htt
     check('screen: panel imported and shown to the super admin only', /import KtcWaveArchivePanel from '\.\/KtcWaveArchivePanel'/.test(host) && /super_admin'\)\) && <KtcWaveArchivePanel \/>/.test(host) && /hubFetch\('\/api\/accounting\/ktc-wave-archive'/.test(panel));
   } catch (e) { failN++; console.log('  ✗ FAIL: threw ' + (e && e.stack)); }
   try { fs.unlinkSync(stubPath); } catch (e) {}
+  try { fs.unlinkSync(spStub); } catch (e) {}
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);
 })();
