@@ -407,6 +407,7 @@ var MANIFEST = [
   { f: 'test-v55-83-at-invoice-import.js', label: 'updated', why: 'invoice import anti-double-count invariant' },
   { f: 'test-v55-83-av-import-lineitems-fix.js', label: 'updated', why: 'invoice import line items' },
   { f: 'test-v55-83-es-combined.js', label: 'updated', why: 'productCreate isSold + sync log ordering' },
+  { f: 'test-team-activity.js', label: 'new', why: 'Team activity (Max 6 Dec): Admin → Team Activity in/out per day + Hub + NT warehouse actions; manager sees only people under them (any depth), never own report; super admin all; non-manager refused; enforced on the server from the verified sign-in. No SQL' },
   // Known-stale, NOT gating (tracked for rewrite per Codex)
   { f: 'test-v55-83-dl-wave-sync.js', label: 'stale-excluded', why: 'asserts pre-implementation "push unsupported" era; superseded by dl-libs+fl+fj+ip — needs rewrite' },
 ];

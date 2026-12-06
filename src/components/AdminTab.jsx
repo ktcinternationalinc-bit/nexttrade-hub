@@ -11,6 +11,7 @@ import BackupsPanel from './BackupsPanel';
 import { useBankVisibility } from '../lib/use-bank-visibility';
 import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — the online-status list needs the signed-in admin
 import LoginHistoryV2 from './LoginHistoryV2';
+import TeamActivityPanel from './TeamActivityPanel'; // Max 6 Dec 2026 — per-person in/out + Hub + NT warehouse actions (server decides who sees whom)
 
 const STATUS_COLORS = {New:'#3b82f6',Acknowledged:'#8b5cf6','In Progress':'#f59e0b',Waiting:'#6b7280',Review:'#ec4899',Testing:'#14b8a6',Ready:'#10b981',Closed:'#374151',Reopened:'#ef4444'};
 const CAT_ICONS = { ticket:'🎫', crm:'🤝', shipping:'🛳️', customs:'🚢', calendar:'📅', finance:'💰', inventory:'📦', communication:'📬', ai:'🤖', manual:'✏️', other:'⚡', login:'🟢' };
@@ -590,6 +591,8 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
         ['hr_inbox','📬 HR Inbox'],
         ['pipeline','🏆 Sales Pipeline'],
         ['logins','🕐 Logins'],
+        // Max 6 Dec 2026 — Team activity: shown to the super admin and to anyone with people under them; the server refuses everyone else
+        ...((isSuperAdmin || (users || []).some(u => u && u.reports_to === myId)) ? [['team_activity','👥 Team Activity']] : []),
         ['messages','📢 Messages'],
         ['activity','📋 Activity'],
         ['tickets','🎫 Tickets'],
@@ -626,6 +629,10 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
     )}
 
     {/* ===== HR INBOX (v55.65) ===== */}
+    {section === 'team_activity' && (
+      <TeamActivityPanel />
+    )}
+
     {section === 'hr_inbox' && (
       <AdminHRInbox user={user} userProfile={userProfile} isSuperAdmin={isSuperAdmin} users={users} />
     )}
