@@ -357,6 +357,13 @@
           "tabs": [
             { "id": "vault", "label": "Vault", "t": "vault" }
           ]
+        },
+        {
+          "id": "training",
+          "label": "Training library",
+          "tabs": [
+            { "id": "training", "label": "Training library", "t": "training" }
+          ]
         }
       ]
     },

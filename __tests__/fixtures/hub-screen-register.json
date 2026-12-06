@@ -1,4 +1,4 @@
-{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026; + Wave clean-up (added by build AAI) on 4 Dec 2026; + Profitability try-out (merge step 1) on 4 Dec 2026; + Invoices (new · try-out) on 5 Dec 2026; + My day: Out of the ordinary (new · try-out) on 5 Dec 2026; + Transaction history (Wave + QuickBooks), all-business history build, 6 Dec 2026; + Vault (private documents), document-vault build, 6 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
+{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026; + Wave clean-up (added by build AAI) on 4 Dec 2026; + Profitability try-out (merge step 1) on 4 Dec 2026; + Invoices (new · try-out) on 5 Dec 2026; + My day: Out of the ordinary (new · try-out) on 5 Dec 2026; + Transaction history (Wave + QuickBooks), all-business history build, 6 Dec 2026; + Vault (private documents), document-vault build, 6 Dec 2026; + Training library, training-library build, 6 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
 
 {"n":2,"l":2,"k":"View","d":"dashboard","nm":"Dashboard"},
 {"n":3,"l":2,"k":"Function","d":"dashboard","nm":"USD/EGP FX rate chip"},
@@ -814,4 +814,13 @@
 {"n":813,"l":2,"k":"Function","d":"vault","nm":"Open / Download a file (60-second signed link, logged)"},
 {"n":814,"l":2,"k":"Function","d":"vault","nm":"Access per vault / folder: Give access (view only or view + upload), Make view only / Also allow upload, Take away"},
 {"n":815,"l":2,"k":"Function","d":"vault","nm":"History (who uploaded, opened, downloaded, gave or took access, and when)"},
-{"n":816,"l":2,"k":"Function","d":"vault","nm":"Remove = archive (vault, folder or file) / Show removed / Bring back (super admin)"}]}
+{"n":816,"l":2,"k":"Function","d":"vault","nm":"Remove = archive (vault, folder or file) / Show removed / Bring back (super admin)"},
+{"n":817,"l":1,"k":"Screen","d":"training","nm":"Training library"},
+{"n":818,"l":2,"k":"View","d":"training","nm":"Category tree with counts (All, category › subcategory, Not filed yet)"},
+{"n":819,"l":2,"k":"View","d":"training","nm":"Search (title, summary, tags, who it is for, what is inside the files) + who-for and level filters"},
+{"n":820,"l":2,"k":"Function","d":"training","nm":"+ Add training: upload files (PDF, Word, PowerPoint, video, picture) or a link, with a note"},
+{"n":821,"l":2,"k":"Function","d":"training","nm":"AI filing: title, summary, category › subcategory, tags, who it is for, level — check & save / Ask the AI again"},
+{"n":822,"l":2,"k":"Function","d":"training","nm":"Open / preview (10-minute signed link) / Download"},
+{"n":823,"l":2,"k":"Function","d":"training","nm":"Edit / move an item; Archive / Restore (never deleted)"},
+{"n":824,"l":2,"k":"Function","d":"training","nm":"Categories: add, rename, move, archive / restore (Training: Manage)"},
+{"n":825,"l":2,"k":"View","d":"training","nm":"Training record: My training record / everyone (Training: Manage)"}]}

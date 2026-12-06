@@ -14,6 +14,7 @@ import CRMTab from '../components/CRMTab';
 import TicketsTab from '../components/TicketsTab';
 import SystemTicketsPanel from '../components/SystemTicketsPanel';
 import WhatsNewWidget from '../components/WhatsNewWidget';
+import TrainingLibraryTab from '../components/TrainingLibraryTab'; // Training library (Max 6 Dec 2026)
 import SourcingDeskTab from '../components/SourcingDeskTab'; // v55.83-SV (web chat) — Project 1, Stage 1 · merged into the live line as v55.83-TF
 import PendingNadiaMessages from '../components/PendingNadiaMessages';
 // v55.83-A — new Inventory module replaces the inline inventory section
@@ -231,6 +232,7 @@ const TABS = [
   { id: 'shipping', label: 'Shipping Rates / شحن', icon: '🛳️' },
   { id: 'crm', label: 'CRM', icon: '🤝' },
   { id: 'sourcing', label: 'Sourcing desk / مصادر', icon: '🧭' },
+  { id: 'training', label: 'Training library / تدريب', icon: '📚' },
   { id: 'tickets', label: 'Tickets / تذاكر', icon: '🎫' },
   { id: 'systemtickets', label: 'System Tickets / نظام', icon: '🐛' },
   { id: 'comms', label: 'Communications / رسائل', icon: '📬' },
@@ -2117,6 +2119,8 @@ function HubApp() {
       }
       // v55.83-SV — the Sourcing desk shows only for people given its switch (Max: "Super admin. And those permissioned")
       if (t.id === 'sourcing') { return modulePerms['commercial.access'] === true; }
+      // Training library (Max 6 Dec 2026) — open to everyone signed in unless "Training: Hide the library from this person" is ticked (the server checks too)
+      if (t.id === 'training') { return modulePerms['training.hidden'] !== true || modulePerms['training.manage'] === true; }
       // Signed-in team members can view Change Schedule. The API checks release actions separately.
       if (t.id === 'releases') { return true; }
       if (t.id === 'vault') { return vaultAccess === true; } // Document Vault: only people given a vault or folder (the server decides; /api/vault 'me')
@@ -5705,7 +5709,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AEC</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AED</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -6107,7 +6111,7 @@ function HubApp() {
               { group: 'ARCHIVE', items: ['canadahistory'] },
               { group: 'DOCUMENTS', items: ['vault'] }, // Document Vault (Max 6 Dec 2026)
               { group: 'OPERATIONS', items: ['warehouse', 'inventory', 'customs', 'shipping', 'sourcing'] },
-              { group: 'PEOPLE', items: ['customers', 'crm', 'tickets', 'calendar', 'comms', 'dailylog'] },
+              { group: 'PEOPLE', items: ['customers', 'crm', 'tickets', 'calendar', 'comms', 'dailylog', 'training'] },
               { group: 'SYSTEM', items: ['admin', 'ai', 'settings', 'import', 'systemtickets', 'releases'] },
             ].map(g => {
               const groupTabs = g.items.map(id => visibleTabs.find(t => t.id === id)).filter(Boolean);
@@ -14921,6 +14925,9 @@ function HubApp() {
             <BankTab user={user} supabase={supabase} modulePerms={modulePerms} userProfile={userProfile} onGoToBankReview={goToBankReview} />
           </SafeSection>
           </div>
+        )}
+        {tab === 'training' && (
+          <SafeSection label="Training library"><TrainingLibraryTab /></SafeSection>
         )}
         {tab === 'sourcing' && (
           <SafeSection label="Sourcing desk"><SourcingDeskTab toast={toast} userProfile={userProfile} /></SafeSection>
