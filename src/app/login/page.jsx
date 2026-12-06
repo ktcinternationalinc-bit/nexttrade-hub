@@ -5,6 +5,7 @@ import { supabase } from '../../lib/supabase';
 // active === false which misses NULL-active users (legacy deactivation path).
 // Switch to the shared helper that rejects both false AND null.
 import { isActiveUser } from '../../lib/active-users';
+import { isAccountantToken } from '../../lib/token-claims'; // accountant database lock (6 Dec)
 
 export default function LoginPage() {
   const [email, setEmail] = useState('');
@@ -123,6 +124,8 @@ export default function LoginPage() {
         password,
       });
       if (error) throw error;
+      // Accountant (6 Dec 2026): the sign-in token cannot read the Hub tables, so no profile look-up here — straight to the accountant pages
+      if (data?.session && isAccountantToken(data.session.access_token)) { window.location.replace('/tax-pack'); return; }
       let name = email.split('@')[0];
       // v55.83-A.6.27.60 — Profile lookup now blocks deactivated users.
       // Previously "Deactivate" in Settings only set users.active=false but did

@@ -189,6 +189,7 @@ const Modal = ({ onClose, title, children }) => (
   </div>
 );
 import CommunicationsTab from '../components/CommunicationsTab';
+import { isAccountantToken } from '../lib/token-claims'; // accountant database lock (6 Dec): the token says where an accountant goes
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Legend
@@ -1430,6 +1431,10 @@ function HubApp() {
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!session) {
         window.location.href = '/login';
+      } else if (isAccountantToken(session.access_token)) {
+        // Accountant (6 Dec 2026): their sign-in cannot read the Hub tables, so nothing here is loaded — straight to /tax-pack
+        window.location.replace('/tax-pack');
+        return;
       } else {
         setUser(session.user);
         loadAllData();
@@ -1439,6 +1444,7 @@ function HubApp() {
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
       if (!session) window.location.href = '/login';
+      else if (isAccountantToken(session.access_token)) window.location.replace('/tax-pack');
       else setUser(session.user);
     });
 
@@ -5685,7 +5691,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-ADX</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-ADY</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
