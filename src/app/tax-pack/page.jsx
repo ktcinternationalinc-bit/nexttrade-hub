@@ -9,16 +9,12 @@ import { supabase } from '../../lib/supabase';
 import { hubFetch } from '../../lib/hub-fetch';
 import { TP_COMPANIES, TP_YEARS, TP_REPORTS, SOURCES, AGING_BUCKETS, DUE_1099, periodOf, exportRows } from '../../lib/tax-pack-reports';
 import { AccountantBank, AccountantCategories, accountantCall } from '../../components/AccountantPanels';
-import KtcWaveArchivePanel from '../../components/KtcWaveArchivePanel';
+import KtcWaveArchivePanel, { archiveScope } from '../../components/KtcWaveArchivePanel';
 // Accountant access (Max 5 Dec): beside the reports, Bank transactions and Categories tabs — each shown only when the super admin
 // switched it on for at least one company (the server refuses the rest, per company)
 // + Transaction history (Max 6 Dec: "also available for permissions and accountant permission"): the old Wave / QuickBooks books, one
 // tab, shown when the server opens at least one book for this person (the same Tax pack company switches; payroll checked there)
 var ACCT_TABS = [['reports', 'Reports'], ['bank', 'Bank transactions'], ['categories', 'Categories'], ['history', 'Transaction history (Wave + QuickBooks)']];
-function fetchHistoryScope() {
-  return hubFetch('/api/accounting/ktc-wave-archive', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ report: 'scope' }) })
-    .then(function (r) { return r.json(); }).then(function (j) { return j && j.ok && Array.isArray(j.books) ? j.books : []; }).catch(function () { return []; });
-}
 function companiesFor(acct, area) { return ['ktc', 'nextrade', 'rtm'].filter(function (k) { return !!(acct && acct.companies && acct.companies[k] && acct.companies[k][area] === true); }); }
 
 var C = { bg: '#000', panel: '#0b0b0b', line: '#262626', text: '#f5f5f5', dim: '#a3a3a3', gap: '#dc2626', check: '#ca8a04', ok: '#16a34a', blue: '#2563eb' };
@@ -167,7 +163,7 @@ export default function TaxPackPage() {
   useEffect(function () { supabase.auth.getSession().then(function (s) { setSignedIn(!!(s && s.data && s.data.session)); }); }, []);
   useEffect(function () {
     if (signedIn !== true) { return; }
-    fetchHistoryScope().then(setHistBooks);
+    archiveScope().then(setHistBooks);
     accountantCall({ action: 'scope' }).then(function (a) {
       var sc = a && a.ok ? a : null; setAcct(sc || { companies: {} });
       // no Reports company switched on (and the scope was read): the Tax pack itself is not asked, the first open tab is shown

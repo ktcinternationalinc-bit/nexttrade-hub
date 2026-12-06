@@ -36,6 +36,11 @@ function post(body) {
     .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The report could not be read.' }; }); });
 }
 
+// the books the server opens for the person signed in ([] when none or unreadable) — for the Tax pack's Transaction history tab
+export function archiveScope() {
+  return post({ report: 'scope' }).then(function (j) { return j && j.ok && Array.isArray(j.books) ? j.books : []; }).catch(function () { return []; });
+}
+
 export default function KtcWaveArchivePanel(props) {
   var picker = props && props.picker === true;
   var shown = (props && Array.isArray(props.books)) ? BOOKS.filter(function (b) { return props.books.indexOf(b[0]) >= 0; }) : BOOKS;
