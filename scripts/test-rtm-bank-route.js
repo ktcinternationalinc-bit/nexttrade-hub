@@ -4,7 +4,7 @@ const compile=f=>babel.transformSync(fs.readFileSync(f,'utf8'),{babelrc:false,co
 const helper={};new Function('exports',compile('src/lib/rtm-bank-reconciliation.js'))(helper);
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const KTC='ktc-fixture';
-let deny=new Set(),signed=true,privateBank=false,hiddenPayment=false,writeCalls=[], current=false, credited=0;
+let waitingPlans=[];let deny=new Set(),signed=true,privateBank=false,hiddenPayment=false,writeCalls=[], current=false, credited=0;
 const bank={id:id(1),date:'2026-06-15',amount_abs:100,iso_currency:'USD',name:'RTM outgoing',account_id:'rtm',wave_business_id:'RTM_BOOKS',direction:'out',pending:false};
 const fund={...bank,id:id(2),date:'2026-06-01',amount_abs:1000,account_id:'ktc',wave_business_id:KTC,third_party_payer:'RTM Capital'};
 const bill={id:id(3),vendor_name:'Test vendor',bill_number:'T1',total_amount:100,currency:'USD',wave_business_id:KTC,record_status:'active',validation_status:'validated',paid_via:'RTM Capital'};
@@ -21,6 +21,8 @@ new Function('exports','require',compile('src/app/api/accounting/rtm-bank-reconc
  if(name.endsWith('business-of'))return{US_WAVE_BUSINESS_ID:KTC};
  if(name.endsWith('vendor-credits-server'))return{loadBillCredits:async()=>({byBill:{[bill.id]:credited}})};
  if(name.endsWith('rtm-bank-reconciliation'))return helper;
+ // Max 6 Dec — RTM wires set up before the bank line: their bills are kept for them, their funding not offered twice
+ if(name.endsWith('rtm-wire-plan-server'))return{loadWaitingPlans:async()=>({plans:waitingPlans}),waitingPortions:ps=>{const b={},f={};ps.forEach(x=>x.allocations.forEach(a=>{const c=Math.round(Number(a.amount)*100);b[a.bill_id]=(b[a.bill_id]||0)+c;f[a.funding_id]=(f[a.funding_id]||0)+c;}));return{byBill:b,byFunding:f};}};
  throw Error(name);
 });
 const call=body=>moduleExports.POST(new Request('http://fixture/api',{method:'POST',body:JSON.stringify({bank_transaction_id:bank.id,action:'detail',...body})}));
@@ -34,6 +36,9 @@ const call=body=>moduleExports.POST(new Request('http://fixture/api',{method:'PO
  deny=new Set();privateBank=true;assert.equal((await call({})).status,404);privateBank=false;
  bank.company_category='payroll';assert.equal((await call({})).status,404);bank.company_category=null;
  const detail=await (await call({})).json();assert.equal(detail.ok,true);assert.equal(detail.payments.length,1);assert.equal(detail.funding[0].unallocated,900);assert.equal(writeCalls.length,0);
+ waitingPlans=[{id:id(60),status:'waiting',allocations:[{bill_id:bill.id,funding_id:fund.id,amount:'50.00'}]}];
+ {const d2=await (await call({})).json();assert.equal(d2.funding[0].unallocated,850);assert.equal(d2.bills.find(b=>b.id===bill.id).reserved,true);}
+ waitingPlans=[];
  const approval={action:'approve',allocations:[{payment_id:pay.id}],bank_fee:0,already_paid:true,bank_snapshot:helper.bankSnapshot(bank),reason:'Test',request_id:'test-request'};
  assert.equal((await call({...approval,allocations:[{payment_id:id(50)}]})).status,409);
  hiddenPayment=true;assert.equal((await call(approval)).status,409);

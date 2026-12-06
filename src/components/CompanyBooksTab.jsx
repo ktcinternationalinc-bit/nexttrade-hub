@@ -19,6 +19,7 @@ import { canSplitInto } from '../lib/nextrade-bill-splits';
 import NextradeBillSplitEditor from './NextradeBillSplitEditor';
 import NextradeInvoicesPanel from './NextradeInvoicesPanel';
 import RtmBankReconciliation from './RtmBankReconciliation';
+import RtmWirePlans from './RtmWirePlans'; // Max 6 Dec — RTM wire set up before the bank line
 import WireVendorBalances from './WireVendorBalances';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -410,6 +411,7 @@ export default function CompanyBooksTab(props) {
     </div>}
 
     {wireView && <section aria-label={reconciledWires ? 'RTM reconciled payments' : 'RTM outgoing bank payments'}>
+      {rtmWirePortal && !reconciledWires && <RtmWirePlans userId={userId} onOpenBill={props.onOpenBill} onLinked={() => loadView(view)} />}
       {rtmWirePortal && reconciledWires && <div className="mb-3">
         <button type="button" className="mb-2 rounded border border-slate-300 px-3 py-1.5 text-xs font-bold" aria-expanded={showVendorBalances} onClick={() => setShowVendorBalances(value => !value)}>Vendor balances &amp; paid bills</button>
         {showVendorBalances && <WireVendorBalances rtmOnly onOpenBill={props.onOpenBill} initial={props.vendorBalancesOnReturn} />}

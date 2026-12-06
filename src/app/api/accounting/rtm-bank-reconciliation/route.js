@@ -6,6 +6,7 @@ import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bil
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { bankSnapshot, allocationSummary, moneyCents } from '../../../../lib/rtm-bank-reconciliation';
 import { loadBillCredits } from '../../../../lib/vendor-credits-server';
+import { loadWaitingPlans, waitingPortions } from '../../../../lib/rtm-wire-plan-server'; // Max 6 Dec — RTM wires set up before the bank line
 
 export const maxDuration = 60;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -107,6 +108,10 @@ export async function POST(req) {
     const pays = await inRows(db, 'vendor_bill_payments', 'id,bill_id,amount,paid_date,bank_transaction_id,voided', 'bill_id', eligible.map(x => x.id));
     const openWires = await inRows(db, 'wire_package_lines', 'id,bill_id,is_open', 'bill_id', eligible.map(x => x.id));
     const reserved = new Set(openWires.filter(x => x.is_open).map(x => x.bill_id));
+    // a bill on an RTM wire still waiting for its bank line is kept for that wire; its funding is not offered twice (table missing = none)
+    const waitingRtm = await loadWaitingPlans(raw);
+    const promised = waitingPortions(waitingRtm.plans || []);
+    Object.keys(promised.byBill).forEach(id => reserved.add(id));
     const links = await inRows(raw, 'rtm_bank_payment_links', 'id,payment_id,reconciliation_id,reversed_at', 'payment_id', pays.map(x => x.id));
     const used = new Map(links.filter(x => !x.reversed_at).map(x => [x.payment_id, x.reconciliation_id]));
     const candidates = pays.filter(x => !x.voided && fundsById.has(x.bank_transaction_id) && (!used.has(x.id) || used.get(x.id) === current?.id));
@@ -129,7 +134,7 @@ export async function POST(req) {
       const r = await raw.rpc('hub_party_transfer_state', { p_txn: f.id, p_except: null });
       if (r.error) throw new Error(r.error.message);
       f.state = r.data.status;
-      f.unallocated = Math.max(0, Math.round((Number(r.data.held) - Number(r.data.reserved)) * 100) / 100);
+      f.unallocated = Math.max(0, Math.round((Number(r.data.held) - Number(r.data.reserved) - (promised.byFunding[f.id] || 0) / 100) * 100) / 100);
     }
     const paidByBill = new Map();
     for (const payment of pays) {

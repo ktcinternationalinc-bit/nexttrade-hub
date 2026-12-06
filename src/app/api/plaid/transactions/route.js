@@ -4,6 +4,7 @@ import { readBankJson, projectPlaidAccountMetadata } from '../../../../lib/bank-
 import { accountTwins } from '../../../../lib/account-twins-server'; // v55.83-QS
 import { hubNewestForConnection } from '../../../../lib/bank-continue'; // v55.83-SH
 import { autoMatchSentWires } from '../../../../lib/wire-auto-match'; // v55.83-RZ — new bank lines → sent wires matched, bills PAID
+import { autoLinkRtmWirePlans } from '../../../../lib/rtm-wire-plan-server'; // Max 6 Dec — RTM wires set up before the bank line
 import { autoCloseVendorWires } from '../../../../lib/wire-vendor-auto-close'; // v55.83-ABK — new bank lines → approved vendor wires marked sent + paid
 import { autoTwinCheck } from '../../../../lib/duplicates-server'; // v55.83-SU — the duplicate check runs by itself after a sync
 import { privateScope, dropPrivate } from '../../../../lib/private-accounts-server'; // v55.83-TP — private bank accounts
@@ -332,6 +333,9 @@ export async function POST(req) {
     // v55.83-ABK — after the sent wires: an approved wire straight to a vendor that the bank now shows (amount + vendor) closes by itself. Fail-soft.
     var wireClose = null;
     if (synced > 0) { try { wireClose = await autoCloseVendorWires(supabase, { actorId: null, budgetMs: 4000 }); } catch (eWC) { wireClose = null; } }
+    // Max 6 Dec — an RTM wire set up before the bank line links itself once RTM's bank shows the money going out. Fail-soft.
+    var rtmWires = null;
+    if (synced > 0) { try { rtmWires = await autoLinkRtmWirePlans(supabase, { budgetMs: 4000 }); } catch (eRW) { rtmWires = null; } }
     // v55.83-UG — new lines arrive already categorized where a rule matches (blanks only; fail-soft — never blocks the sync)
     var rulesRun = null;
     if (synced > 0) { try { rulesRun = await runRulesAndRecord(supabase, 'bank sync'); } catch (eRR) { rulesRun = null; } }
@@ -389,7 +393,8 @@ export async function POST(req) {
       continued_from: continuedFrom, // v55.83-SH
       kept_on_other_link: keptOnOtherLink, // GM 4 Dec — lines already on another link: refreshed, left where they sit
       wires_matched: wireMatch ? wireMatch.matched.length : 0, // v55.83-RZ
-      vendor_wires_closed: wireClose && wireClose.closed ? wireClose.closed.length : 0 // v55.83-ABK
+      vendor_wires_closed: wireClose && wireClose.closed ? wireClose.closed.length : 0, // v55.83-ABK
+      rtm_wires_linked: rtmWires && rtmWires.linked ? rtmWires.linked.length : 0 // Max 6 Dec
     });
   } catch (e) {
     return plaidError(e);
