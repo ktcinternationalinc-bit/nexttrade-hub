@@ -10,7 +10,8 @@ import { canOpenTypedPnl } from './margin-visibility';
 // every Accounting screen key, in the order AccountingTab lists them
 export var ACCOUNTING_KEYS = ['dashboard', 'books_home', 'waiting', 'nextrade', 'rtm', 'bills', 'wires', 'rtm_wires', 'forecast', 'journals', 'monthend', 'period_stats', 'categories', 'wave_cleanup', 'all_txns',
   'clickbooks_reports', 'clickbooks_admin', 'audit', 'company', 'arhistory', 'ledger', 'customers', 'invoices', 'orders', 'arrival_reminders', 'recon', 'customers_overview', 'balances', 'cash',
-  'sales_report', 'profitability', 'profitability_cash_flow', 'profitability_merged', 'pnl', 'invoices_merged', 'all_invoices', 'proformas', 'purchaseorders', 'review', 'wavehub', 'wavehistory'];
+  'sales_report', 'profitability', 'profitability_cash_flow', 'profitability_merged', 'pnl', 'invoices_merged', 'all_invoices', 'proformas', 'purchaseorders', 'review', 'wavehub', 'wavehistory', 'archived_books'];
+
 
 // ctx = { isSuper, mp, role, canViewFullDashboard, isVerifiedSuperAdmin, clickbooksEnabled, reportsEnabled, mayViewWaveHistory }
 export function accountingScreenVisible(k, ctx) {
@@ -25,6 +26,8 @@ export function accountingScreenVisible(k, ctx) {
   if (k === 'pnl' && !canOpenTypedPnl(isSuper, mp)) { return false; }
   if (k === 'profitability_merged' && !isSuper) { return false; } // Profitability merge (4 Dec 2026): super admin try-out
   if (k === 'invoices_merged' && !isSuper) { return false; } // Invoices merge (5 Dec 2026): super admin try-out
+  if (k === 'archived_books' && !isSuper) { return false; } // all-business history (Max 6 Dec 2026): super admin only
+
   // ── the hub switch of the screen (ClickBooks / Wave / either) ──
   var h = screenHub(k);
   if (!(h === 'ktc' ? acctV.ktc : h === 'wave' ? acctV.wave : acctV.access)) { return false; }

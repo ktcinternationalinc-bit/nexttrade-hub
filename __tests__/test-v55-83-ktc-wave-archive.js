@@ -38,6 +38,8 @@ var who = { isVerifiedSuperAdmin: true };
 var calls = [];
 var fakeDb = { rpc: function (name, args) { calls.push([name, args]); if (name === 'wave_history_ledger_totals') { return Promise.resolve({ data: args.p_from === '2000-01-01' ? ALL : YEAR, error: null }); }
   if (name === 'wave_history_ledger_lines') { var n = args.p_after_month ? 3 : 1000; var out = []; for (var i = 0; i < n; i++) { out.push({ month_start: '2025-01-01', source_row: (args.p_after_row || 0) + i + 1, posted_date: '2025-01-02', debit_minor: 1, credit_minor: 1 }); } return Promise.resolve({ data: out, error: null }); }
+  if (name === 'wave_history_files') { return Promise.resolve({ data: [{ sha256: 'a'.repeat(64), file_name: 'P&L.pdf', file_kind: 'wave_report', byte_size: 3 }], error: null }); }
+  if (name === 'wave_history_file_bytes') { var big = args.p_sha256 === 'b'.repeat(64); return Promise.resolve({ data: [{ file_name: big ? 'x.pdf' : 'P&L.pdf', file_kind: 'wave_report', byte_size: big ? 9 : 3, bytes: '\\x414243' }], error: null }); }
   return Promise.resolve({ data: null, error: { code: 'X' } }); }, from: function () { throw new Error('the archive route must not read tables directly'); } };
 var bvPath = path.join(root, 'src/lib/bank-visibility.js');
 var origResolve = Module._resolveFilename;
@@ -72,7 +74,30 @@ function call(body) { global.__KWA_WHO = who; return route.POST(new Request('htt
     calls = []; r = await call({ report: 'profit_loss', from: '2026-11-01', to: '2026-11-30' });
     check('route: a period wholly after the cut-over reads no archive totals', r.status === 200 && !r.j.data && r.j.archive_period === null, r.j);
     var src = fs.readFileSync(path.join(root, 'src/app/api/accounting/ktc-wave-archive/route.js'), 'utf8');
-    check('route source: read-only (no insert/update/delete/upsert, only the two read functions)', !/\.(insert|update|delete|upsert)\(/.test(src) && (src.match(/rpc\('([a-z_]+)'/g) || []).every(function (x) { return /wave_history_ledger_(totals|lines)/.test(x); }));
+    check('route source: read-only (no insert/update/delete/upsert, only the four read functions)', !/\.(insert|update|delete|upsert)\(/.test(src) && (src.match(/rpc\('([a-z_]+)'/g) || []).every(function (x) { return /wave_history_(ledger_(totals|lines)|files|file_bytes)'/.test(x); }));
+    // ---- all-business history (Max 5-6 Dec 2026): one book per request, never mixed; KANDIL EGYPT kept out (Max 6 Dec) ----
+    calls = []; r = await call({ business: 'kandil_egypt', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    check('books: a business not on the list (KANDIL EGYPT kept out) is refused, nothing read', r.status === 400 && calls.length === 0, r);
+    calls = []; r = await call({ business: 'nextrade_qbo', report: 'profit_loss', from: '2026-01-01', to: '2026-12-31' });
+    check('books: Nextrade QuickBooks stops at 31 May 2026, the Hub from 1 Jun 2026', r.status === 200 && calls[0][1].p_to === '2026-05-31' && calls[1][1].p_from === '2026-06-01' && r.j.archive_period.to === '2026-05-31', [r.j, calls]);
+    check('books: every Nextrade call is for nextrade_qbo only', calls.every(function (c) { return c[1].p_business === 'nextrade_qbo'; }), calls);
+    calls = []; r = await call({ business: 'nextrade_qbo', report: 'categories', from: '2025-01-01', to: '2025-12-31' });
+    check('books: by category = one row per account, income first', r.status === 200 && Array.isArray(r.j.data) && r.j.data.length === YEAR.length && r.j.data[0].group === 'Income', r.j);
+    calls = []; r = await call({ business: 'nextrade_qbo', report: 'category_lines', account: 'Nothing', from: '2025-01-01', to: '2025-12-31' });
+    check('books: the lines of one category are only that category', r.status === 200 && r.j.total_lines === 0 && r.j.rows.length === 0, r.j);
+    calls = []; r = await call({ business: 'ktc', report: 'files' });
+    check('files: the list (no bytes) for the chosen business', r.status === 200 && r.j.files.length === 1 && calls[0][0] === 'wave_history_files' && calls[0][1].p_business === 'ktc' && !('bytes' in r.j.files[0]), r.j);
+    calls = []; r = await call({ business: 'ktc', report: 'file', sha256: 'a'.repeat(64) });
+    check('files: one file comes back whole (bytea -> base64), with its type', r.status === 200 && Buffer.from(r.j.base64, 'base64').toString() === 'ABC' && r.j.content_type === 'application/pdf', r.j);
+    r = await call({ business: 'ktc', report: 'file', sha256: 'b'.repeat(64) });
+    check('files: a file whose size does not match is never sent', r.status === 500 && !r.j.base64, r.j);
+    r = await call({ business: 'ktc', report: 'file', sha256: 'not-a-sha' });
+    check('files: a bad file id is refused', r.status === 400, r.j);
+    check('lib: QuickBooks groups read as Wave groups', L.normalizeGroup('Cost of Goods Sold') === 'Expense' && L.normalizeGroup('Expenses') === 'Expense' && L.normalizeGroup('Other Income') === 'Income' && L.normalizeGroup('Assets') === 'Asset' && L.normalizeGroup('Liabilities') === 'Liability');
+    var qb = L.profitLoss(L.normalizeTotals([acct('Sales', 'Income', 0, 1000), acct('COGS', 'Cost of Goods Sold', 600, 0), acct('Rent', 'Expenses', 100, 0), acct('Interest', 'Other Income', 0, 5)]));
+    check('lib: a QuickBooks P&L (COGS + expenses + other income) nets right: 1005 - 700 = 305', qb.income_minor === 1005 && qb.expense_minor === 700 && qb.net_minor === 305, qb);
+    var acc = fs.readFileSync(path.join(root, 'src/components/AccountingTab.jsx'), 'utf8');
+    check('screen: Transaction history tab only for the super admin', acc.indexOf("if (tab[0] === 'archived_books') { return isSuper; }") >= 0 && acc.indexOf("sub === 'archived_books' && isSuper && <div className=\"p-3\"><KtcWaveArchivePanel picker />") >= 0);
     var sql = fs.readFileSync(path.join(root, 'sql/ktc-wave-archive.sql'), 'utf8');
     check('SQL: add-only (no drop / truncate / delete / alter of existing tables / update)', !/\b(drop|truncate|delete\s+from|update\s+wave_history|rename)\b/i.test(sql) && !/alter table wave_history\.(imports|entries)/i.test(sql));
     check('SQL: new tables RLS on, signed-in users and anon get nothing', (sql.match(/enable row level security/g) || []).length === 4 && /revoke all on wave_history\.source_files[^;]*from public, anon, authenticated/.test(sql) && /revoke all on function public\.wave_history_ledger_totals[^;]*from public, anon, authenticated/.test(sql));

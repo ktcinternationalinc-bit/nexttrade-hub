@@ -9,6 +9,7 @@ import AccountingCustomerHistory from './AccountingCustomerHistory';
 import CustomerLedger from './CustomerLedger';
 import WaveHub from './WaveHub';
 import WaveHistoryTab, { fetchHistory } from './WaveHistoryTab';
+import KtcWaveArchivePanel from './KtcWaveArchivePanel'; // all-business history (Max 6 Dec): KTC Wave + Nextrade QuickBooks, super admin
 import AccountingCustomersTab from './AccountingCustomersTab';
 import AccountingInvoicesTab from './AccountingInvoicesTab';
 import NexttradeReconciliation from './NexttradeReconciliation';
@@ -208,6 +209,7 @@ export default function AccountingTab(props) {
     ['wavehub', '🌊 Wave'],
   ];
   if (mayViewWaveHistory) tabs.push(['wavehistory', 'Wave History']);
+  tabs.push(['archived_books', '📚 Transaction history (Wave + QuickBooks)']); // super admin only, filtered below
   // v55.83-GB — Wave Sync Center is now permission-gated: only super_admin OR a user granted
   // wave.sync.view sees the tab and can mount the screen. (Server routes already enforce the
   // specific push/import/settings permissions; this controls the screen itself.)
@@ -222,6 +224,8 @@ export default function AccountingTab(props) {
     if (tab[0] === 'profitability_cash_flow') { return canOpenCashProfit; }
     if (tab[0] === 'profitability_merged') { return isSuper; }
     if (tab[0] === 'invoices_merged') { return isSuper; }
+    if (tab[0] === 'archived_books') { return isSuper; }
+
     if (tab[0] === 'profitability') { return canOpenProfitability; }
     if (tab[0] === 'pnl') { return canOpenPnl; }
     if (tab[0] === 'rtm_wires') { return canOpenRtmWires; }
@@ -246,7 +250,7 @@ export default function AccountingTab(props) {
     ['📊 REPORTS · SALES & CUSTOMERS', ['dashboard', 'sales_report', 'profitability', 'profitability_cash_flow', 'profitability_merged', 'pnl']],
     ['📊 REPORTS · MONEY & CASH', ['period_stats', 'forecast', 'monthend']],
     ['📊 REPORTS · LEDGER (ClickBooks)', ['clickbooks_reports', 'journals']],
-    ['📚 HISTORICAL REPORTS', ['wavehistory']],
+    ['📚 HISTORICAL REPORTS', ['archived_books', 'wavehistory']],
     ['🏢 OTHER COMPANIES — their own books', ['nextrade', 'rtm']], // v55.83-TW (Max: three separate companies)
     ['⚙️ SYSTEM — rarely touched', ['company', 'wavehub', 'clickbooks_admin', 'audit']],
   ];
@@ -298,7 +302,7 @@ export default function AccountingTab(props) {
           </div>;
         })}
       </AccountingNavigation>}
-      {sub !== 'profitability_cash_flow' && sub !== 'wavehistory' && sub !== 'books_home' && sub !== 'nextrade' && sub !== 'rtm' && sub !== 'bills' && sub !== 'wires' && sub !== 'rtm_wires' && sub !== 'waiting' && sub !== 'monthend' && sub !== 'journals' && sub !== 'forecast' && sub !== 'period_stats' && sub !== 'categories' && sub !== 'all_txns' && sub !== 'clickbooks_reports' && sub !== 'clickbooks_admin' && <div className="px-3 pt-3">
+      {sub !== 'profitability_cash_flow' && sub !== 'wavehistory' && sub !== 'archived_books' && sub !== 'books_home' && sub !== 'nextrade' && sub !== 'rtm' && sub !== 'bills' && sub !== 'wires' && sub !== 'rtm_wires' && sub !== 'waiting' && sub !== 'monthend' && sub !== 'journals' && sub !== 'forecast' && sub !== 'period_stats' && sub !== 'categories' && sub !== 'all_txns' && sub !== 'clickbooks_reports' && sub !== 'clickbooks_admin' && <div className="px-3 pt-3">
         <WaveBusinessFilter onChange={function (b) { setWaveKey(b || ''); }} />
       </div>}
       {/* v55.83-SO — the obvious way back after a quick jump, or after arriving from another part of the Hub */}
@@ -351,6 +355,7 @@ export default function AccountingTab(props) {
       {sub === 'review' && <BankReviewTab key={'acct-rev|' + waveKey + (reviewTxn ? '|' + reviewTxn.n : '')} {...props} deepLink={reviewTxn ? { sub: 'review', txnId: reviewTxn.id } : props.deepLink} onBack={back ? goBack : (props.onReturn || null)} backLabel={back ? labelOfSub(tabs, back.sub) : (props.returnLabel || '')} />}
       {sub === 'wavehub' && <WaveHub key={'acct-wavehub|' + waveKey} {...props} waveKey={waveKey} canWaveSync={canWaveSync} initialWaveStep={_initWaveStep} />}
       {sub === 'wavehistory' && mayViewWaveHistory && <WaveHistoryTab mayManage={historyAccess.mayManage} />}
+      {sub === 'archived_books' && isSuper && <div className="p-3"><KtcWaveArchivePanel picker /></div>}
     </div>
   );
 }

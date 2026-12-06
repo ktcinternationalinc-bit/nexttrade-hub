@@ -241,6 +241,7 @@
           "label": "History",
           "tabs": [
             { "id": "canadahistory", "label": "Canada history", "t": "canadahistory" },
+            { "id": "archived_books", "label": "Transaction history (Wave + QuickBooks)", "t": "accounting", "s": "archived_books" },
             { "id": "wavehistory", "label": "Wave history", "t": "accounting", "s": "wavehistory" }
           ]
         }

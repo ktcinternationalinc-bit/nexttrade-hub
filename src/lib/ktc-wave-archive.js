@@ -10,14 +10,51 @@
 export var WAVE_BUSINESS = 'ktc';
 export var WAVE_LAST_DAY = '2026-10-31';
 export var FIRST_DAY = '2000-01-01';
-export var REPORTS = { profit_loss: 1, trial_balance: 1, balance_sheet: 1, general_ledger: 1 };
+export var REPORTS = { profit_loss: 1, trial_balance: 1, balance_sheet: 1, general_ledger: 1, categories: 1, category_lines: 1, files: 1, file: 1 };
+
+// v55.83 all-business history (Max 5-6 Dec 2026: "one place, every business, every category"; KANDIL EGYPT kept out, Max 6 Dec).
+// Each archived book, its last day as the record and the day the Hub took over. Never mixed: one book at a time.
+// Nextrade: QuickBooks (New) is shown on its own here; Max: Wave and QuickBooks together before 1 Jun 2026 (the merge and the
+// Wave-vs-QuickBooks clean-up list come once the Nextrade Wave export is loaded), the Hub from 1 Jun 2026.
+export var BOOKS = {
+  ktc: { label: 'KTC International Enterprises LLC — Wave', source: 'Wave', currency: 'USD', last_day: '2026-10-31', hub_from: '2026-11-01', first_year: 2018 },
+  nextrade_qbo: { label: 'Nextrade Industries LLC — QuickBooks (New)', source: 'QuickBooks', currency: 'USD', last_day: '2026-05-31', hub_from: '2026-06-01', first_year: 2023 },
+};
+export function bookOf(id) { return Object.prototype.hasOwnProperty.call(BOOKS, id) ? BOOKS[id] : null; }
+
+// QuickBooks names its account groups differently from Wave; the reports below use Wave's five groups.
+var GROUPS = { asset: 'Asset', assets: 'Asset', liability: 'Liability', liabilities: 'Liability', equity: 'Equity', income: 'Income', 'other income': 'Income',
+  expense: 'Expense', expenses: 'Expense', 'cost of goods sold': 'Expense', 'other expense': 'Expense', 'other expenses': 'Expense' };
+export function normalizeGroup(g) { var k = String(g || '').trim().toLowerCase(); return GROUPS[k] || String(g || ''); }
+export function normalizeTotals(rows) {
+  return (rows || []).map(function (a) { return Object.assign({}, a, { account_group: normalizeGroup(a.account_group), source_group: a.account_group }); });
+}
+
+// By category: every account with its debits, credits, net in its natural sign, and its number of lines, grouped the accountant's way.
+var ORDER = { Income: 1, Expense: 2, Asset: 3, Liability: 4, Equity: 5 };
+export function categoryTable(totals) {
+  return normalizeTotals(totals).map(function (a) {
+    return { account: a.account_name, group: a.account_group, source_group: a.source_group, type: a.account_type, debit_minor: n(a.debit_minor), credit_minor: n(a.credit_minor), amount_minor: natural(a), lines: n(a.lines) };
+  }).sort(function (x, y) { return (ORDER[x.group] || 9) - (ORDER[y.group] || 9) || (x.source_group < y.source_group ? -1 : x.source_group > y.source_group ? 1 : 0) || (y.amount_minor - x.amount_minor); });
+}
+
+export var FILE_KINDS = { accounting: 'Wave ledger export', customers: 'Customers', vendors: 'Vendors', bill_items: 'Bill items', estimates: 'Estimates',
+  qbo_journal: 'QuickBooks journal', qbo_general_ledger: 'QuickBooks general ledger', qbo_customers: 'Customers', qbo_vendors: 'Vendors', qbo_employees: 'Employees',
+  qbo_report: 'QuickBooks report', payroll_report: 'Payroll report', tax_form: 'Tax form', note: 'Note', wave_report: 'Wave report', attachment: 'Bill attachment' };
+export function contentType(name) {
+  var e = String(name || '').toLowerCase().split('.').pop();
+  return { pdf: 'application/pdf', csv: 'text/csv', txt: 'text/plain', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', xls: 'application/vnd.ms-excel',
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', zip: 'application/zip' }[e] || 'application/octet-stream';
+}
 
 export function validDate(x) { return typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && new Date(x + 'T00:00:00Z').toISOString().substring(0, 10) === x; }
 
 // The archive part of a period. A period that starts after the cut-over has no archive part (archive: null).
-export function clampPeriod(from, to) {
-  var end = to > WAVE_LAST_DAY ? WAVE_LAST_DAY : to;
-  return { archive: from <= end ? { from: from, to: end } : null, after: to > WAVE_LAST_DAY ? { from: from > WAVE_LAST_DAY ? from : '2026-11-01', to: to } : null };
+export function clampPeriod(from, to, lastDay) {
+  var last = lastDay || WAVE_LAST_DAY;
+  var next = new Date(Date.parse(last + 'T00:00:00Z') + 86400000).toISOString().substring(0, 10);
+  var end = to > last ? last : to;
+  return { archive: from <= end ? { from: from, to: end } : null, after: to > last ? { from: from > last ? from : next, to: to } : null };
 }
 
 function n(v) { return Number(v || 0); }
