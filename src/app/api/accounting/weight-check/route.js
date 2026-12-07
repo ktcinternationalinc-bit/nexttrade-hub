@@ -29,6 +29,7 @@ import { assemble, recheckWarehouse, lastRun, billAllowed, sha, decisionSnapshot
 import { WC_BUILD, allowedDecisions, DECISION_PERM, reportStatus, normRef, vendorKey, billItemKey, OUTCOME_WORDS, STATE_WORDS, BASIS_LABEL } from '../../../../lib/weight-check';
 import { receiptsFeedConfig } from '../../../../lib/weight-check-feed-server';
 import { isServiceOnlyBill } from '../../../../lib/bill-extract'; // v55.83-ZY
+import { loadValidationSummary } from '../../../../lib/validation-summary'; // Max 7 Dec — the first validation, shown before the warehouse answer
 
 export const maxDuration = 300;
 var API_BUILD_MARKER = 'v55.83-XB-weight-check';
@@ -138,7 +139,8 @@ export async function POST(req) {
       }
       var A = await assemble(db, [billId], floor, { source: source, lookups: lookups });
       var names = await namesOf(db, A.items);
-      return out({ ok: true, bill: billPublic(bq.data), items: A.items.map(function (i) { return itemPublic(i, A, names, lookups); }), receipts: receiptsPublic(A, lookups), recheck: recheckResult, feed: feedInfo,
+      var validation = await loadValidationSummary(db, billId);
+      return out({ ok: true, bill: billPublic(bq.data), validation: validation, items: A.items.map(function (i) { return itemPublic(i, A, names, lookups); }), receipts: receiptsPublic(A, lookups), recheck: recheckResult, feed: feedInfo,
         tolerance: tolPublic(A.tolerance), permissions: perms, build: WC_BUILD });
     }
 

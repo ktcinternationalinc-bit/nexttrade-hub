@@ -187,6 +187,21 @@ export function LinkChooser(props) {
   </div>;
 }
 
+// Max 7 Dec 2026 — read the first validation (who, when, every note) before giving the warehouse answer
+function FirstValidation(p) {
+  var v = p.v || {};
+  return <div className="mt-1 rounded-lg px-2 py-1 text-[11px]" style={{ background: '#eef2ff', border: '1px solid #c7d2fe', color: '#1e1b4b' }}>
+    <b>{v.validated ? '✓ Validated by ' + (v.by_name || '(unknown person)') + (v.at ? ' · ' + when(v.at) : '') : 'Not validated yet'}</b>
+    {v.notes ? <div><b>How it was verified:</b> {v.notes}</div> : null}
+    {(v.issue_notes || []).length ? <div><b>Notes on the issues:</b> {v.issue_notes.map(function (n, i) { return <div key={i}>• {n}</div>; })}</div> : null}
+    {v.price_resolution ? <div><b>Price check resolution{v.price_resolved_by_name ? ' (' + v.price_resolved_by_name + ')' : ''}:</b> <span style={{ whiteSpace: 'pre-wrap' }}>{v.price_resolution}</span></div> : null}
+    {(v.order_override || []).length ? <div><b>Validated without the Warehouse order:</b> {v.order_override.join(' · ')}</div> : null}
+    {v.agreed ? <div><b>💲 {v.agreed}</b>{v.agreed_contact ? ' — ' + v.agreed_contact : ''}{v.agreed_reason ? ': ' + v.agreed_reason : ''}</div> : null}
+    {v.warehouse_reference ? <div><b>Warehouse reference given:</b> {v.warehouse_reference}</div> : null}
+    {(v.history || []).length > 1 ? <details className="mt-0.5"><summary className="cursor-pointer">Validation history ({v.history.length})</summary>{v.history.map(function (h, i) { return <div key={i}>{(h.at ? when(h.at) : '') + ' · ' + (h.by_name || 'someone') + ' ' + h.text}</div>; })}</details> : null}
+  </div>;
+}
+
 export default function WarehouseCheckBox(props) {
   var bill = props.bill;
   var _d = useState(null); var data = _d[0], setData = _d[1];
@@ -211,6 +226,7 @@ export default function WarehouseCheckBox(props) {
     {data.sql_missing ? <div className="text-[12px] font-bold rounded-lg px-2 py-1" style={{ background: '#fef9c3', color: '#854d0e' }}>{data.error}</div> : null}
     {!data.ok && !data.sql_missing ? <div className="text-[12px] font-bold rounded-lg px-2 py-1" style={{ background: '#fef2f2', color: '#991b1b' }}>{data.error}</div> : null}
     {data.ok ? <FeedLine feed={data.feed} /> : null}
+    {data.ok && data.validation ? <FirstValidation v={data.validation} /> : null}
     {data.recheck && data.recheck.ok === false ? <div className="text-[12px] font-bold mt-1" style={{ color: '#991b1b' }}>{'Recheck failed: ' + data.recheck.error}</div> : null}
     {data.ok && !data.tolerance ? <div className="text-[11px] mt-1" style={{ color: '#854d0e' }}>No tolerance approved yet: figures are shown as they are; “Matched” appears only after Max approves a tolerance.</div> : null}
     <div className="mt-1">{(data.items || []).map(function (it) {
