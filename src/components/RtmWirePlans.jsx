@@ -61,7 +61,7 @@ function NewWire({ userId, onClose, onSaved, onOpenBill }) {
         <p className="mt-1 text-slate-600">Pick the exact bills and the amount for each. It is saved as a DRAFT. Then press 📤 Send, and a second person signs off — that is the wire going out. From then on the Hub looks in RTM’s bank for 7 days (the vendor’s name first, then the closest amount) and links it by itself; the bills become paid. No money moves from here.</p></div>
       <button type="button" aria-label="Close" className="p-2 border rounded" disabled={busy} onClick={onClose}><X size={14} /></button>
     </div>
-    {error && <p role="alert" className="p-2 mb-2 bg-red-50 text-red-800">{error}</p>}
+    {error && <p role="alert" className="hub-light p-2 mb-2 bg-red-50 text-red-800">{error}</p>}
     {!setup && busy && <p role="status">Loading the bills RTM can pay…</p>}
     {setup && <>
       {!funding.length && <p className="text-amber-800 mb-2">No KTC-to-RTM transfer has money left for new bill portions. Send RTM the money first (or check Bills / Funds).</p>}
@@ -124,7 +124,7 @@ export default function RtmWirePlans({ userId, onOpenBill, onLinked }) {
         <div className="grow" />
         {p.status === 'draft' && canManage && <button type="button" disabled={busy} onClick={() => act({ action: 'send', plan_id: p.id }, () => 'Sent for the second sign-off. Another person now presses ✓ Second sign-off.')} className="flex items-center gap-1 rounded bg-teal-800 text-white px-2 py-1 font-bold"><Send size={12} /> Send</button>}
         {p.status === 'to_sign' && canManage && <button type="button" disabled={busy || (p.sent_by === me && !boss)} title={p.sent_by === me && !boss ? 'Another person gives the second sign-off.' : ''} onClick={() => act({ action: 'signoff', plan_id: p.id }, j => j.linked_now ? 'Signed off — and RTM’s bank already shows it: linked, bills paid' + (j.extra > 0 ? ' (extra charge ' + money(j.extra) + ').' : '.') : 'Signed off: the wire is sent. The Hub looks for it in RTM’s bank for the next 7 days.')} className="flex items-center gap-1 rounded bg-emerald-800 text-white px-2 py-1 font-bold disabled:opacity-40"><CheckCircle2 size={12} /> Second sign-off — send it</button>}
-        {OPEN.indexOf(p.status) >= 0 && canManage && <button type="button" disabled={busy} onClick={() => setCancel({ id: p.id, reason: '' })} className="flex items-center gap-1 border rounded px-2 py-1"><Ban size={12} /> Cancel wire</button>}
+        {OPEN.indexOf(p.status) >= 0 && canManage && <button type="button" disabled={busy} onClick={() => setCancel({ id: p.id, reason: '' })} className="flex items-center gap-1 border rounded px-2 py-1"><Ban size={12} /> 🗑 Delete wire (bills go back)</button>}
         {p.status === 'linked' && canManage && p.reconciliation_id && p.linked_line && <button type="button" disabled={busy} onClick={() => setUndo({ id: p.id, reason: '' })} className="flex items-center gap-1 border border-red-700 text-red-800 rounded px-2 py-1"><Undo2 size={12} /> Undo matching</button>}
       </div>
       <ul className="mt-1 ml-2">{p.bills.map((b, i) => <li key={i}><button type="button" className="text-blue-800 underline text-left" onClick={() => onOpenBill && onOpenBill({ id: b.bill_id, bill_number: b.bill_number, title: billLabel(b) })}>{billLabel(b)}</button> — {money(b.amount)}</li>)}
@@ -155,16 +155,16 @@ export default function RtmWirePlans({ userId, onOpenBill, onLinked }) {
   }
   return <section aria-label="RTM wires set up before the bank line" className="mb-4 text-xs">
     <div className="flex flex-wrap items-center gap-2 mb-2">
-      <h3 className="text-sm font-bold">RTM wires not yet linked to the bank ({waiting.length})</h3>
+      <h3 className="text-sm font-bold">Wires you created — not yet matched to RTM’s bank ({waiting.length})</h3>
       <div className="grow" />
       <button type="button" aria-label="Refresh RTM wires" disabled={busy} onClick={() => load()} className="p-1.5 border rounded"><RefreshCw size={13} /></button>
-      {canManage && !creating && <button type="button" disabled={busy} onClick={() => setCreating(true)} className="flex items-center gap-1 rounded bg-teal-800 text-white px-3 py-1.5 font-bold"><Plus size={13} /> New RTM wire</button>}
+      {canManage && !creating && <button type="button" disabled={busy} onClick={() => setCreating(true)} className="flex items-center gap-1 rounded bg-teal-800 text-white px-4 py-2 text-sm font-extrabold"><Plus size={15} /> Create a wire (before the bank sends it)</button>}
     </div>
-    <p className="mb-2 text-slate-600">Two ways: set a wire up here before RTM’s bank shows it (the Hub links it when the line arrives), or start from an RTM bank payment below with “Reconcile bills”.</p>
-    {error && <p role="alert" className="p-2 mb-2 bg-red-50 text-red-800">{error}</p>}
-    {notice && <p role="status" className="p-2 mb-2 bg-emerald-50 text-emerald-900">{notice}</p>}
+    <p className="mb-2 text-slate-700"><b>How it works:</b> 1. <b>Create a wire</b> and pick the bills it pays. 2. Press <b>📤 Send</b>. 3. A second person signs it off. 4. The Hub then looks in RTM’s bank for 7 days and matches the wire by itself. To take a wire back before it is matched, press <b>🗑 Delete wire</b> — its bills return to unpaid (the record is kept, marked deleted). A wire that is already matched is undone under <b>✅ Paid &amp; matched wires</b>.</p>
+    {error && <p role="alert" className="hub-light p-2 mb-2 bg-red-50 text-red-800">{error}</p>}
+    {notice && <p role="status" className="hub-light p-2 mb-2 bg-emerald-50 text-emerald-900">{notice}</p>}
     {creating && <NewWire userId={userId} onOpenBill={onOpenBill} onClose={() => setCreating(false)} onSaved={j => { setCreating(false); setNotice('Saved as a draft. Press 📤 Send on it; then a second person gives the sign-off.'); load(true); if (j.linked_now && onLinked) onLinked(); }} />}
-    {data && data.send_sql_missing && <p className="p-2 mb-2 bg-amber-50 text-amber-900">Send and the second sign-off need a one-time database update (sql/rtm-wire-send-and-undo.sql). Until it is run, a new RTM wire cannot be saved.</p>}
+    {data && data.send_sql_missing && <p className="hub-light p-2 mb-2 bg-amber-50 text-amber-900">Send and the second sign-off need a one-time database update (sql/rtm-wire-send-and-undo.sql). Until it is run, a new RTM wire cannot be saved.</p>}
     {waiting.length ? waiting.map(row) : <p className="text-slate-600">No RTM wire is waiting.</p>}
     {done.length > 0 && <div className="mt-2"><button type="button" className="text-blue-800 underline" onClick={() => setShowDone(v => !v)}>{showDone ? 'Hide' : 'Show'} linked / cancelled RTM wires of the last 60 days ({done.length})</button>{showDone && done.map(row)}</div>}
   </section>;

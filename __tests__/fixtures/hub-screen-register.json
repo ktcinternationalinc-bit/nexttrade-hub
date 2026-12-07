@@ -749,7 +749,7 @@
 {"n":748,"l":2,"k":"Function","d":"accounting:review","nm":"Excluding payroll bank lines"},
 {"n":749,"l":2,"k":"Function","d":"dailylog","nm":"Quick-add “Daily Log”"},
 {"n":750,"l":1,"k":"Screen","d":"accounting:rtm_wires","nm":"RTM Wires"},
-{"n":751,"l":2,"k":"View","d":"accounting:rtm_wires","nm":"After sending: outgoing RTM bank payments"},
+{"n":751,"l":2,"k":"View","d":"accounting:rtm_wires","nm":"Create & send wires: RTM wires before the bank line + outgoing RTM bank payments"},
 {"n":752,"l":2,"k":"View","d":"accounting:rtm_wires","nm":"Bank feed: the accounts assigned to RTM and their latest pull"},
 {"n":753,"l":2,"k":"View","d":"accounting:rtm_wires","nm":"Source transaction"},
 {"n":754,"l":2,"k":"Function","d":"accounting:rtm_wires","nm":"Search the RTM payments; show wire descriptions only"},

@@ -367,7 +367,7 @@ export default function CompanyBooksTab(props) {
   var tabs = [['lines', '📋 Transactions'], ['totals', '📊 Totals'], ['categories', '🏷 Categories'], ['rules', '📏 Rules'], ['accounts', '🏦 Accounts & cards']];
   if (comp.key === 'nextrade') { tabs.splice(2, 0, ['invoices', 'Invoices'], ['tax_report', 'Tax report']); tabs.push(['mapping', '🔁 Category mapping → KTC']); }
   if (rtmWirePortal) {
-    tabs = [['rtm_wires', 'After sending'], ['rtm_reconciled', 'Paid bills & reconciled wires'], ['accounts', 'Bank feed']];
+    tabs = [['rtm_wires', '➕ Create & send wires'], ['rtm_reconciled', '✅ Paid & matched wires (undo here)'], ['accounts', 'Bank feed']];
     if (view === 'lines') { tabs.push(['lines', 'Source transaction']); }
   }
   const wireRows = wireView ? (lines || []).filter(line => {

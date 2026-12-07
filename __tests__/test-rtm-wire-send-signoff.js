@@ -110,7 +110,7 @@ test('undo a matching: route + screen + SQL (payments voided, never deleted; val
   assert.match(r, /raw\.rpc\('hub_rtm_bank_undo_matching', \{ p: \{ reconciliation_id: current\.id, actor: who\.userId/);
   assert.match(r, /body\.reconciliation_id !== current\.id\) return fail\('Reload the current matching/);
   const ui = read('src/components/RtmBankReconciliation.jsx');
-  assert.match(ui, /save\('undo_matching'\)/); assert.match(ui, /Undo matching — bills back to unpaid/);
+  assert.match(ui, /save\('undo_matching'\)/); assert.match(ui, /Delete this matching — bills back to unpaid/); // AEM: renamed (Max 7 Dec 18:02)
   const plans = read('src/components/RtmWirePlans.jsx');
   assert.match(plans, /action: 'undo_matching', bank_transaction_id: p\.linked_line\.id, reconciliation_id: p\.reconciliation_id/);
   assert.match(plans, /action: 'send', plan_id: p\.id/); assert.match(plans, /action: 'signoff', plan_id: p\.id/);
