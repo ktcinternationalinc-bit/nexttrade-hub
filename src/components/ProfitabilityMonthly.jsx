@@ -29,7 +29,7 @@ export default function ProfitabilityMonthly(props) {
   return <div data-testid="profitability-monthly" style={{ background: '#000', color: C.ink, border: '1px solid ' + C.line, borderRadius: 2, padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'space-between', alignItems: 'baseline' }}>
       <b style={{ fontSize: 18 }}>{'Average price and cost per unit, month by month (' + (by === 'customer' ? 'by customer' : 'by product') + ')'}</b>
-      <span style={{ fontSize: 13, color: C.sub }}>Each cell: sell / <span style={{ color: C.gold }}>all-in cost</span> per lb (per yd for goods kept in yards). All-in = goods + commission + inbound. Blank = something behind it is not known yet.</span>
+      <span style={{ fontSize: 13, color: C.sub }}>Each cell: sell (after the CNF shipping we pay) / <span style={{ color: C.gold }}>all-in cost</span> per lb (per yd for goods kept in yards). All-in = goods + commission + inbound. Blank = something behind it is not known yet.</span>
     </div>
     {data.undated > 0 && <div style={{ fontSize: 13, color: C.sub }}>{data.undated + ' line(s) have no invoice date: they count in the range average, not in a month.'}</div>}
     <div style={{ overflowX: 'auto', border: '1px solid ' + C.line }}>

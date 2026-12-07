@@ -81,7 +81,7 @@ export function headlineCards(cash, prof) {
     Object.assign({ l: 'Goods sales', key: 'goods_revenue_cents' }, money('goods_revenue_cents', 'KTC, in the range')),
     Object.assign({ l: 'Order profit', key: 'shipment_profit_cents' }, money('shipment_profit_cents', 'after product + shipment costs')),
     Object.assign({ l: 'Final P&L', key: 'operating_result_cents' }, money('operating_result_cents', 'after operating expenses')),
-    { l: 'Avg sell / lb', v: !d ? '…' : (canSee && perLb(tt && tt.avg_goods_price_per_lb)) || '—', s: !d ? 'loading' : canSee ? 'all products in pounds' : 'hidden for you' },
+    { l: 'Avg sell / lb', v: !d ? '…' : (canSee && perLb(tt && tt.avg_goods_price_per_lb)) || '—', s: !d ? 'loading' : canSee ? 'after the CNF shipping we pay · all products in pounds' : 'hidden for you' },
     { l: 'All-in cost / lb', v: !d ? '…' : perLb(tt && tt.avg_all_cost_per_lb) || '—', s: !d ? 'loading' : 'goods + commission + inbound' },
     { l: 'Lines to fix', v: !d ? '…' : String(open), s: !d ? 'loading' : 'of ' + cells.length.toLocaleString('en-US') + ' sale lines', fix: true },
   ];

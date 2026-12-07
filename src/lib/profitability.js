@@ -525,7 +525,7 @@ export function summarize(cells, keyFn, labelFn) {
   (cells || []).forEach(function (c) {
     var k = keyFn(c);
     var row = map[k];
-    if (!row) { row = map[k] = { key: k, label: labelFn ? labelFn(c) : k, pounds: 0, yards: 0, has_kept: false, has_converted: false, cells: 0, complete: true, weight_missing: false, unknown: {}, invoices: {}, releases: {}, names: {}, estimate: false }; SUM_FIELDS.forEach(function (f) { row[f] = 0; }); row._lb = { rev: 0, cost: 0, comm: 0, inb: 0, unk: {}, wm: false }; row._yd = { rev: 0, cost: 0, comm: 0, inb: 0, unk: {}, wm: false }; row._c = {}; SUM_FIELDS.forEach(function (f) { row._c[f] = 0; }); order.push(k); }
+    if (!row) { row = map[k] = { key: k, label: labelFn ? labelFn(c) : k, pounds: 0, yards: 0, has_kept: false, has_converted: false, cells: 0, complete: true, weight_missing: false, unknown: {}, invoices: {}, releases: {}, names: {}, estimate: false }; SUM_FIELDS.forEach(function (f) { row[f] = 0; }); row._lb = { rev: 0, net: 0, cnfUnk: 0, cost: 0, comm: 0, inb: 0, unk: {}, wm: false }; row._yd = { rev: 0, net: 0, cnfUnk: 0, cost: 0, comm: 0, inb: 0, unk: {}, wm: false }; row._c = {}; SUM_FIELDS.forEach(function (f) { row._c[f] = 0; }); order.push(k); }
     // v55.83-VX — goods kept in yards are counted in YARDS, never in the Pounds total
     row.cells++; if (c.keep_unit === true) { row.has_kept = true; if (c.sold_yards > 0) { row.yards += c.sold_yards; } else { row.weight_missing = true; } }
     else { row.has_converted = true; if (c.pounds !== null && c.pounds > 0) { row.pounds += c.pounds; } else { row.weight_missing = true; } }
@@ -536,6 +536,16 @@ export function summarize(cells, keyFn, labelFn) {
     var sub = c.keep_unit === true ? row._yd : row._lb;
     if (c.keep_unit === true ? !(c.sold_yards > 0) : !(c.pounds !== null && c.pounds > 0)) { sub.wm = true; }
     [['rev', 'goods_revenue'], ['cost', 'base_cost'], ['comm', 'commission'], ['inb', 'inbound_allowance']].forEach(function (x) { if (c[x[1]] === null || c[x[1]] === undefined) { sub.unk[x[1]] = true; } else { sub[x[0]] += cents(c[x[1]]); } });
+    // Max 7 Dec 2026: "the average price per pound or yard ... doesn't include the CNF shipping price that we pay out. So that price has
+    // to be removed ... And then that average price gets put in there." The average sale price = goods revenue LESS the CNF shipping KTC
+    // pays (the same release share shown as "Included shipping"), divided by the quantity. FOB / other lines carry no CNF shipping, so
+    // they do not change. A CNF line whose shipping cost is not known yet keeps its full price in the average and is counted, so the
+    // screen can say so.
+    if (c.goods_revenue !== null && c.goods_revenue !== undefined) {
+      var cnfKnown = c.cnf_shipping_included === true && c.cnf_shipping_cost !== null && c.cnf_shipping_cost !== undefined;
+      sub.net += cents(c.goods_revenue) - (cnfKnown ? cents(c.cnf_shipping_cost) : 0);
+    }
+    if (c.cnf_shipping_included === true && (c.cnf_shipping_cost === null || c.cnf_shipping_cost === undefined)) { sub.cnfUnk++; }
     if (!c.complete) { row.complete = false; }
     if (c.transport_profit === null || c.transport_profit === undefined) { row.transport_profit_missing = true; }
     if (c.outbound_kind === 'estimate') { row.estimate = true; }
@@ -552,11 +562,16 @@ export function summarize(cells, keyFn, labelFn) {
     row.unit_mix = row.has_kept && row.has_converted ? 'mixed' : (row.has_kept ? 'yd' : 'lb');
     var L = row._lb; var Y = row._yd; delete row._lb; delete row._yd;
     var lbOk = row.has_converted && row.pounds > 0 && !L.wm; var ydOk = row.has_kept && row.yards > 0 && !Y.wm;
-    row.avg_goods_price_per_yd = ydOk && !Y.unk.goods_revenue ? r4(Y.rev / 100 / row.yards) : null;
+    // Max 7 Dec: avg_goods_price_* is AFTER the CNF shipping KTC pays; the price as invoiced stays in avg_goods_price_gross_* (hover / CSV)
+    row.avg_goods_price_per_yd = ydOk && !Y.unk.goods_revenue ? r4(Y.net / 100 / row.yards) : null;
+    row.avg_goods_price_gross_per_yd = ydOk && !Y.unk.goods_revenue ? r4(Y.rev / 100 / row.yards) : null;
     row.avg_base_cost_per_yd = ydOk && !Y.unk.base_cost ? r4(Y.cost / 100 / row.yards) : null;
     row.avg_all_cost_per_yd = ydOk && !Y.unk.base_cost && !Y.unk.commission && !Y.unk.inbound_allowance ? r4((Y.cost + Y.comm + Y.inb) / 100 / row.yards) : null;
     // an average needs ALL of the revenue AND all of the pounds behind it; part of either = no average shown
-    row.avg_goods_price_per_lb = lbOk && !L.unk.goods_revenue ? r4(L.rev / 100 / row.pounds) : null;
+    row.avg_goods_price_per_lb = lbOk && !L.unk.goods_revenue ? r4(L.net / 100 / row.pounds) : null;
+    row.avg_goods_price_gross_per_lb = lbOk && !L.unk.goods_revenue ? r4(L.rev / 100 / row.pounds) : null;
+    // CNF lines inside a shown average whose shipping cost is not known yet (their price still carries that shipping)
+    row.cnf_avg_unknown_lines = (lbOk && !L.unk.goods_revenue ? L.cnfUnk : 0) + (ydOk && !Y.unk.goods_revenue ? Y.cnfUnk : 0);
     row.avg_base_cost_per_lb = lbOk && !L.unk.base_cost ? r4(L.cost / 100 / row.pounds) : null;
     row.pounds_incomplete = row.weight_missing;
     // v55.83-TC (Max, Nov 16: "Avg Cost All / LB - adding the commission and inbound allowance") — goods cost + commission + inbound
