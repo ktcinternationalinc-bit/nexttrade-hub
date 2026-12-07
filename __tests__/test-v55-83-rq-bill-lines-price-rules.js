@@ -145,7 +145,8 @@ console.log('RQ — bill lines, NexPac cost + 12.5%, price rules, reports, sort 
   check('6c: 📏 Price rules: products or services, per unit or fixed, any / one vendor or type, allowed difference, cost vs cost + commission; commission vendors editable',
     PR.indexOf('📏 Price rules — what each product or service should cost') > 0 && PR.indexOf("['unit', 'Price per unit']") > 0 && PR.indexOf("'cost + commission'") > 0 && PR.indexOf('Vendors that bill COST + a commission') > 0 && BT.indexOf('<PriceRulesPanel api={api}') > 0);
   // v55.83-AEF (Max 7 Dec) — one note per issue (PriceIssueNotes) replaces the single "How was the price issue resolved?" box
-  check('6d: validation shows the flags and asks a note for EACH issue', BT.indexOf('How was the price issue was resolved') < 0 && BT.indexOf('<PriceIssueNotes flags={vIssueFlags}') > 0 && BT.indexOf('vIssueMissing.forEach') > 0 && BT.indexOf('composeResolution(vIssueFlags, validating.price_notes') > 0);
+  // v55.83-AEL (Max 7 Dec) — the note sits in a ✓ Validated / ✗ Disputed row under EACH issue (IssueDecisions)
+  check('6d: validation shows the flags and asks a note for EACH issue', BT.indexOf('How was the price issue was resolved') < 0 && BT.indexOf('<IssueDecisions flags={vIssueFlags}') > 0 && BT.indexOf('vIssueMissing.forEach') > 0 && BT.indexOf('composeResolution(vIssueFlags, validating.price_notes') > 0);
   check('6e: 📊 Reports: products received (qty, avg cost, cost, commission, billed, paid) and charges by type / vendor / service over the chosen period', RP.indexOf('Qty received') > 0 && RP.indexOf("['service', 'by service']") > 0 && RP.indexOf('REPORT_PERIODS.map') > 0 && BT.indexOf('<BillReportsPanel api={api}') > 0);
   check('6f: "Set price rules" is in the 🏦 Banking & Accounting Access box', R('src/components/BankingAccessPanel.jsx').indexOf("key: 'bills.price_rules'") > 0);
   // ── 7. SQL

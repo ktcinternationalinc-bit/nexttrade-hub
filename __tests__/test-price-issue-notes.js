@@ -61,7 +61,9 @@ check('Bills: what "Find the Warehouse order & compare costs" and "⚑ Flag for 
 check('Bills: the still-needed list is always shown', BT.indexOf('Still needed before “✓ Mark validated”') > 0);
 check('Bills: price_notes are sent with validate_bill', BT.indexOf("vIssueOpen ? { price_notes: validating.price_notes || {} } : {}") > 0);
 var WP = fs.readFileSync(path.join(root, 'src/components/WirePackagesPanel.jsx'), 'utf8');
-check('Wire: inline validation has a note per issue and sends them', WP.indexOf('<PriceIssueNotes flags={issueFlags}') > 0 && WP.indexOf('Object.assign(issueOpen ? { price_notes: pn } : {}, {') > 0);
+// v55.83-AEL (Max 7 Dec) — the note per issue now sits in a ✓ Validated / ✗ Disputed row under each issue (IssueDecisions); the
+// validated answers are still sent as price_notes, so the AEF server rules above run unchanged
+check('Wire: inline validation has a note per issue and sends them', WP.indexOf('<IssueDecisions flags={issueFlags}') > 0 && WP.indexOf('Object.assign(issueOpen ? { price_notes: pn } : {}, {') > 0 && WP.indexOf('var pn = issueOpen ? decisionNotes(issueFlags, dec) : s11[0];') > 0);
 check('Wire: the bill list can be expanded to full length', WP.indexOf("maxHeight: ed.bigList ? 'none' : 420") > 0 && WP.indexOf('⤢ Expand the list') > 0);
 
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

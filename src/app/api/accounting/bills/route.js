@@ -37,7 +37,7 @@ import { inboundAutoLinkAfterValidation } from '../../../../lib/inbound-autolink
 import { saveBillLines, runPriceCheck, loadLines, loadPriceRules, loadCommissionRules, recheckOpenBills } from '../../../../lib/bill-lines-server'; // v55.83-RQ
 import { commissionRuleFor, productInventory, spendReport, periodRange, normText, shapeLine, priceCheck as priceCheckPure, defaultDirectionFor } from '../../../../lib/bill-lines';
 import { billDupVerdict } from '../../../../lib/bill-dup-server'; // v55.83-QH
-import { noteRule, missingIssueNotes, composeResolution, cleanIssueNotes } from '../../../../lib/price-issue-notes'; // v55.83-AEF — a note for every issue
+import { noteRule, missingIssueNotes, composeResolution, cleanIssueNotes, missingIssueDecisions, decisionNotes, composeHowVerified, decisionRows, stampDecisions } from '../../../../lib/price-issue-notes'; // v55.83-AEF — a note for every issue · AEL — Validated / Disputed under each issue
 import { scanBills, checkOne, pairKey } from '../../../../lib/bill-dup-scan'; // v55.83-SV — every bill compared with every other bill
 import { audit } from '../../../../lib/audit-server'; // v55.83-QI
 import { bankLineRemaining, checkBankPayment } from '../../../../lib/bill-bank-pay'; // v55.83-TH
@@ -1193,7 +1193,12 @@ export async function POST(req) {
         return NextResponse.json({ error: 'All three checks must be confirmed: matches our records, goods/services received, charges accurate. Validation is not a formality.' }, { status: 400 });
       }
       var vNotes = String(body.notes || '').trim();
-      if (vNotes.length < 10) { return NextResponse.json({ error: 'Describe HOW you verified it (at least a sentence) — this record will be audited.' }, { status: 400 }); }
+      // v55.83-AEL (Max 7 Dec) — a bill with issues is answered issue by issue (✓ Validated / ✗ Disputed + why); those answers ARE the
+      // how-verified record, so the separate box may be empty THEN only. A bill with no issue still needs the HOW note (checked below).
+      var vDecIn = body.issue_decisions && typeof body.issue_decisions === 'object' && !Array.isArray(body.issue_decisions) ? body.issue_decisions : null;
+      var vDecMode = !!(vDecIn && Object.keys(vDecIn).length);
+      var HOW_WORDS = 'Describe HOW you verified it (at least a sentence) — this record will be audited.';
+      if (vNotes.length < 10 && !vDecMode) { return NextResponse.json({ error: HOW_WORDS }, { status: 400 }); }
       var vb2 = await db.from('vendor_bills').select('*').eq('id', body.id).maybeSingle();
       if (vb2.error || !vb2.data) { return NextResponse.json({ error: 'Bill not found.' }, { status: 404 }); }
       if (vb2.data.record_status !== 'active') { return NextResponse.json({ error: 'This bill is void.' }, { status: 409 }); }
@@ -1259,12 +1264,25 @@ export async function POST(req) {
       // 'no Warehouse order for the named release' issue may be cleared by its note; a duplicate / conflicting release never is.
       var vIssueNotes = body.price_notes && typeof body.price_notes === 'object' && !Array.isArray(body.price_notes) ? body.price_notes : null;
       var vFlags = (vPC && vPC.check && vPC.check.flags) || [];
+      var vDecRows = null;
+      if (vDecMode && !vFlags.length && vNotes.length < 10) { return NextResponse.json({ error: HOW_WORDS }, { status: 400 }); } // AEL: no issue → the HOW box rule stays
+      if (vDecMode && vFlags.length) { vIssueNotes = decisionNotes(vFlags, vDecIn); } // AEL: the validated answers feed the AEF per-issue rules below, unchanged
       const stopped = vFlags.find(flag => flag.blocking && !(vIssueNotes && noteRule(flag) === 'override'));
       if (stopped) return NextResponse.json({ error: stopped.text, price_flags: vFlags }, { status: 409 });
       var vOverride = vFlags.filter(function (f) { return f.blocking; });
       var vNeedNew = vFlagged && (vPC.resolution_cleared || String(vPC.bill && vPC.bill.price_resolved_note || '').trim().length < 10);
       var vKeptNotes = null;
-      if (vIssueNotes && (vNeedNew || vOverride.length)) {
+      if (vDecMode && vFlags.length) {
+        // AEL — EVERY issue answered ✓ Validated with a real reason; a disputed issue (or one that must be corrected) stops it
+        var vDecMiss = missingIssueDecisions(vFlags, vDecIn);
+        if (vDecMiss.length) { return NextResponse.json({ error: 'Answer every issue with ✓ Validated and exactly why. Still needed: ' + vDecMiss.map(function (m) { return '“' + String(m.title).substring(0, 120) + '” — ' + m.why; }).join('; '), price_flags: vFlags, missing_decisions: vDecMiss }, { status: 409 }); }
+        var vNowD = new Date().toISOString();
+        var vMeD = null;
+        try { var vMeQ = await db.from('users').select('name, email').eq('id', userId).maybeSingle(); vMeD = (vMeQ && vMeQ.data && (vMeQ.data.name || vMeQ.data.email)) || null; } catch (eMe) { vMeD = null; }
+        vDecRows = decisionRows(vFlags, vDecIn, { by: userId, by_name: vMeD, at: vNowD });
+        if (vNotes.length < 10) { vNotes = composeHowVerified(vFlags, vDecIn); }
+      }
+      if (vIssueNotes && (vNeedNew || vOverride.length || vDecRows)) {
         var vMiss = missingIssueNotes(vFlags, vIssueNotes);
         if (vMiss.length) { return NextResponse.json({ error: 'Write a note for each issue the check raised. Still needed: ' + vMiss.map(function (m) { return '“' + String(m.title).substring(0, 120) + '” — ' + m.why; }).join('; '), price_flags: vFlags, missing_notes: vMiss }, { status: 409 }); }
         vResolution = composeResolution(vFlags, vIssueNotes); vKeptNotes = cleanIssueNotes(vFlags, vIssueNotes);
@@ -1302,9 +1320,19 @@ export async function POST(req) {
       if (!vUp.data) return NextResponse.json({ error: 'This bill changed while it was being validated. Reload it before trying again.' }, { status: 409 });
       await db.from('vendor_bill_events').insert({ bill_id: body.id, kind: 'validated', actor_id: userId,
         details: { checks: { matches_records: true, goods_received: true, charges_accurate: true }, notes: vNotes.substring(0, 1000), attachment_path: vPatch.validation_attachment_path || null,
-          warehouse_reference: vPatch.warehouse_reference || null, system_match: body.system_match || null, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined } });
+          warehouse_reference: vPatch.warehouse_reference || null, system_match: body.system_match || null, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined,
+          // AEL — each issue's answer (who, when, issue, decision, why) and what this validation changed, for the Warehouse check and the wire
+          issue_decisions: vDecRows || undefined,
+          changed: { shipment_direction: vDir !== vb2.data.shipment_direction ? { from: vb2.data.shipment_direction || null, to: vDir } : undefined, bill_type: vType !== vb2.data.bill_type ? { from: vb2.data.bill_type || null, to: vType } : undefined } } });
       try { await db.from('vendor_bills').update({ validation_draft: null }).eq('id', body.id); } catch (eVD) { /* RU SQL not run */ } // RU — the draft is done
-      await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes.substring(0, 200), shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined }, work); // v55.83-QI / RO · AEF
+      await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes.substring(0, 200), shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined, issue_decisions: vDecRows ? vDecRows.length : undefined }, work); // v55.83-QI / RO · AEF
+      // AEL — the audit trail: one line per issue (who, when, issue, decision, note)
+      if (vDecRows) {
+        for (var vDi = 0; vDi < vDecRows.length; vDi++) {
+          var vDr = vDecRows[vDi];
+          await audit(db, userId, 'bill_issue_decision', 'vendor_bill', body.id, { issue: vDr.issue, issue_text: vDr.text, code: vDr.code, decision: vDr.decision, note: vDr.note, decided_by: vDr.by, decided_by_name: vDr.by_name, decided_at: vDr.at, figures: vDr.figures || undefined, with_validation: true });
+        }
+      }
       // Max 5 Dec — a validated freight bill whose line names exactly one warehouse load is linked to that load by the Hub itself
       // (inbound-autolink-server.js: the manual cost-mapping save, payroll never, nothing overwritten). Never blocks the validation.
       var autoLinkVB = await inboundAutoLinkAfterValidation(dbFullZD, body.id, process.env);
@@ -1345,7 +1373,10 @@ export async function POST(req) {
       if (tIns.error) { return NextResponse.json({ error: 'Could not create the dispute ticket: ' + tIns.error.message }, { status: 500 }); }
       var dUp = await db.from('vendor_bills').update({ disputed: true, dispute_ticket_id: tIns.data.id, dispute_reason: dReason.substring(0, 500), updated_at: new Date().toISOString() }).eq('id', body.id);
       if (dUp.error) { throw new Error(dUp.error.message); }
-      await db.from('vendor_bill_events').insert({ bill_id: body.id, kind: 'disputed', actor_id: userId, details: { reason: dReason.substring(0, 500), ticket: tnum, follow_up: fup, assigned_to: body.assigned_to || userId } });
+      // v55.83-AEL — disputed from under one issue of the validation box: the same dispute (ticket, rules), plus which issue it was
+      var dIssue = body.issue && typeof body.issue === 'object' ? { key: String(body.issue.key || '').substring(0, 300), code: String(body.issue.code || '').substring(0, 60), issue: String(body.issue.title || '').substring(0, 200), text: String(body.issue.text || '').substring(0, 300) } : null;
+      await db.from('vendor_bill_events').insert({ bill_id: body.id, kind: 'disputed', actor_id: userId, details: { reason: dReason.substring(0, 500), ticket: tnum, follow_up: fup, assigned_to: body.assigned_to || userId, issue: dIssue || undefined } });
+      if (dIssue) { await audit(db, userId, 'bill_issue_decision', 'vendor_bill', body.id, { issue: dIssue.issue, issue_text: dIssue.text, code: dIssue.code, decision: 'disputed', note: dReason.substring(0, 1000), decided_by: userId, decided_at: new Date().toISOString(), ticket: tnum }); }
       return NextResponse.json({ ok: true, ticket_number: tnum });
     }
     if (action === 'resolve_dispute') {
@@ -1510,6 +1541,9 @@ export async function POST(req) {
           price_notes: (function (pn) { var o = {}; if (pn && typeof pn === 'object' && !Array.isArray(pn)) { Object.keys(pn).slice(0, 60).forEach(function (k) { o[String(k).substring(0, 300)] = String(pn[k] == null ? '' : pn[k]).substring(0, 1000); }); } return o; })(vpDr.price_notes), // v55.83-AEF
           warehouse_reference: String(vpDr.warehouse_reference || '').substring(0, 120), by: userId, by_name: null, at: new Date().toISOString() };
         try { var vpU = await db.from('users').select('name').eq('id', userId).maybeSingle(); vpPatch.validation_draft.by_name = (vpU && vpU.data && vpU.data.name) || null; } catch (eVU) { /* name is a nicety */ }
+        // v55.83-AEL — each issue's ✓ Validated / ✗ Disputed answer, stamped with who gave it and when (an unchanged answer keeps its first stamp)
+        var vpPrevDec = vpB.data.validation_draft && typeof vpB.data.validation_draft === 'object' ? vpB.data.validation_draft.issue_decisions : null;
+        vpPatch.validation_draft.issue_decisions = stampDecisions(vpPrevDec, vpDr.issue_decisions, { by: userId, by_name: vpPatch.validation_draft.by_name, at: vpPatch.validation_draft.at });
       }
       if (!Object.keys(vpPatch).length) { return NextResponse.json({ ok: true, saved: [] }); }
       var vpUp = await db.from('vendor_bills').update(vpPatch).eq('id', body.id).select('id').maybeSingle();

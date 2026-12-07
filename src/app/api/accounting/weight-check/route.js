@@ -44,7 +44,7 @@ function bad(msg, status) { return out({ ok: false, error: msg }, status || 400)
 function isoDate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) ? String(s) : null; }
 function clean(s, n) { return String(s == null ? '' : s).replace(/[\u0000-\u001f]+/g, ' ').trim().substring(0, n || 2000); }
 
-var VIEW_ACTIONS = { bill: 1, report_preview: 1, reports: 1, report: 1, settings_view: 1, people: 1, evidence_url: 1, wires_for_check: 1 };
+var VIEW_ACTIONS = { bill: 1, report_preview: 1, reports: 1, report: 1, settings_view: 1, people: 1, evidence_url: 1, wires_for_check: 1, validation_summary: 1 }; // AEL: validation_summary
 var VALIDATE_ACTIONS = { recheck: 1, link: 1, run_report: 1 };
 var SETTINGS_ACTIONS = { map_save: 1, map_retire: 1, tolerance_save: 1, scope_save: 1 };
 
@@ -92,6 +92,18 @@ export async function POST(req) {
     // v55.83-YX (Max 25 Nov): only the vendors Max selects are checked (NexPac only until he saves a selection)
     var scope = await loadVendorScope(db);
     var OUT_OF_SCOPE = 'This vendor is not in the warehouse check. Max chooses the vendors in Bills → 🏭 Warehouse check → Mappings & tolerance.';
+
+    // ---------------------------------------------------------------- v55.83-AEL — what the first validation did (read only)
+    // Max 7 Dec: "It tells you exactly what the first signer did, what he validated ... so you have an idea of what's going on before
+    // you do your warehouse check". Each issue's answer (who, when, why) and every field changed while validating, for ONE bill.
+    if (action === 'validation_summary') {
+      var vsId = clean(body.bill_id, 60);
+      var vsB = await db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, record_status, wave_business_id').eq('id', vsId).maybeSingle();
+      if (vsB.error || !vsB.data) { return bad('Bill not found.', 404); }
+      if (!billAllowed(vsB.data, floor)) { return bad('This bill is outside what you may see.', 403); }
+      var vsS = await loadValidationSummary(db, vsId);
+      return out({ ok: true, bill_id: vsId, validation: vsS });
+    }
 
     // ---------------------------------------------------------------- one bill (the "Warehouse Check" box)
     if (action === 'bill' || action === 'recheck' || action === 'link') {

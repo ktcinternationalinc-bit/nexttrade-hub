@@ -7,7 +7,7 @@
 // silently), then records the decisions. Lines without a product mapping can be mapped right on the card. Tolerance and vendors are
 // set at the top. Read-only towards bills, payments, inventory and the warehouse; every action is audited.
 import React, { useState, useEffect } from 'react';
-import { wcApi, say, num, when, LinkChooser, warehouseMappingLabel } from './WarehouseCheckBox';
+import { wcApi, say, num, when, LinkChooser, warehouseMappingLabel, FirstValidationFor } from './WarehouseCheckBox'; // AEL: FirstValidationFor
 import { vendorKey, billItemKey } from '../lib/weight-check';
 import { hubFetch } from '../lib/hub-fetch';
 import { wireBillComparisons, wireComparisonVersion } from '../lib/wire-warehouse-review';
@@ -720,6 +720,8 @@ export default function WeightCheckInvoices(props) {
         </div>
         {docBill && docBill.key === inv.key ? <div data-testid="invoice-popup" role="dialog" aria-modal="true" aria-label={'Invoice ' + (docBill.bill.bill_number || '')} onClick={function () { setDocBill(null); }} style={{ position: 'fixed', inset: 0, zIndex: 400, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><div onClick={function (e) { e.stopPropagation(); }} style={{ background: '#ffffff', width: 900, maxWidth: '96vw', maxHeight: '94vh', overflow: 'auto', borderRadius: 2, border: '2px solid #000000' }}><div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: '#000000', color: '#ffffff', fontWeight: 800, fontSize: 13 }}><span style={{ flex: 1 }}>{(docBill.bill.vendor || '') + ' · Bill ' + (docBill.bill.bill_number || '') + (docBill.bill.bill_date ? ' · ' + docBill.bill.bill_date : '')}</span><button data-testid="close-invoice" onClick={function () { setDocBill(null); }} style={Object.assign(btn('#ffffff', '#000000'), { padding: '4px 12px' })}>Close ✕</button></div><div style={{ padding: 10 }}><BillDocViewer bill={{ id: docBill.bill.id, attachment_path: docBill.bill.attachment_path || '' }} /></div></div></div> : null}
         <div style={{ fontSize: 12, color: MUTED, marginTop: 4 }}>{receipts.length ? receipts.join('   ·   ') : 'No warehouse receipt linked yet'}</div>
+        {/* v55.83-AEL (Max 7 Dec) — what the first person validated, issue by issue, and what they changed, BEFORE the warehouse answer */}
+        {inv.bills.map(function (b) { return <FirstValidationFor key={'fv' + b.id} billId={b.id} label={inv.bills.length > 1 ? 'Bill ' + (b.bill_number || '') : ''} />; })}
         {inv.previewed && inv.proposed ? <div style={{ fontSize: 12, marginTop: 8, padding: '6px 10px', borderRadius: 8, background: '#eff6ff', color: '#1e3a8a', border: '1px solid #bfdbfe' }}>{'Matched by reference to warehouse receipt ' + (inv.proposed.reference_number || inv.proposed.receipt_id) + ' (' + inv.proposed.bill_value + ' = ' + inv.proposed.receipt_value + '). Shown for review — pressing Approved confirms this receipt belongs to the bill.'}</div> : null}
         {inv.shared ? <div style={{ fontSize: 12, marginTop: 8, padding: '6px 10px', borderRadius: 8, background: '#fffbeb', color: '#92400e', border: '1px solid #fcd34d' }}>{'These ' + inv.bills.length + ' invoices share the same warehouse receipt, so they are compared TOGETHER: ' + badge[0] + ' is the result for the group, not for each invoice on its own. What each invoice billed is listed below.'}</div> : null}
 
@@ -779,6 +781,7 @@ export default function WeightCheckInvoices(props) {
         {isOpen && <div className="mt-2">
           <p>Service charge on this wire{bill.amount != null ? ' of $' + num(bill.amount, 2) : ''}. No warehouse quantities apply.</p>
           {bill.document && <BillDocViewer bill={{ id: bill.bill_id, attachment_path: bill.document }} />}
+          <FirstValidationFor billId={bill.bill_id} />{/* AEL */}
           {bill.reason ? <p style={{ color: AMBER }}>{bill.reason}</p> : !bill.confirmed &&
             <button type="button" disabled={!!busy} onClick={function () { confirmForSignature(bill); }} style={Object.assign(btn(BLUE, '#ffffff'), { marginTop: 8 })}>Confirm service bill</button>}
           {signoffError && signoffError.id === bill.bill_id && <div role="alert" style={{ color: RED }}>{signoffError.text}</div>}

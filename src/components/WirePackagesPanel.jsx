@@ -14,9 +14,9 @@ import { fillToAmount, fillVendors } from '../lib/wire-fill'; // v55.83-SC — b
 import { requestFit } from '../lib/wire-funding';
 import { wireBillsToShow, groupByVendor, groupTotals, tickGroup } from '../lib/wire-bill-tree';
 import { billsForChosenVendors, afterValidated } from '../lib/wire-bill-tree'; // v55.83-AEF — the vendor chip narrows the list · AEG — validated in the pop-up
-import PriceIssueNotes from './PriceIssueNotes'; // v55.83-AEF — a note for every issue
+import IssueDecisions, { SettledAtValidation } from './IssueDecisions'; // v55.83-AEL — ✓ Validated / ✗ Disputed + why, right under each issue
 import AgreedReductionFields, { agreedMissing } from './AgreedReductionFields'; // Max 7 Dec — vendor agreed to a lower amount
-import { missingIssueNotes, composeResolution } from '../lib/price-issue-notes'; // v55.83-VK — the company's bills as a tree
+import { composeResolution, missingIssueDecisions, decisionNotes, issueTitle, issuePlainTitle } from '../lib/price-issue-notes'; // AEL // v55.83-VK — the company's bills as a tree
 import { validatedPicks } from '../lib/wire-bill-tree';
 import { requestCopyModel, requestCopyHtml } from '../lib/wire-request-print'; // v55.83-SQ — the two printable copies of a request // v55.83-SP — a request drawn from a transfer never goes over it
 import { supabase } from '../lib/supabase';
@@ -163,9 +163,10 @@ function ValidateInline(p) {
   var s10 = useState(''); var savedTxt = s10[0]; var setSavedTxt = s10[1];
   var sAR = useState({ open: false }); var ar = sAR[0]; var setAr = sAR[1]; // Max 7 Dec — vendor agreed to a lower amount
   var s11 = useState({}); var pn = s11[0]; var setPn = s11[1]; // v55.83-AEF — one note per issue
+  var s12 = useState({}); var dec = s12[0]; var setDec = s12[1]; // v55.83-AEL — ✓ Validated / ✗ Disputed + why, per issue
   var tRef = useRef(null);
   function post(body) {
-    return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: p.userId }, body, body && body.action === 'validate_bill' ? { agreed_reduction: agreedBody(ar) } : {})) }) // Max 7 Dec — vendor agreed to a lower amount
+    return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: p.userId }, body, body && body.action === 'validate_bill' ? { agreed_reduction: agreedBody(ar) } : {}, body && body.action === 'validate_bill' && issueOpen ? { issue_decisions: dec } : {})) }) // AEL: each issue's answer rides on the request too // Max 7 Dec — vendor agreed to a lower amount
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer (HTTP ' + r.status + ').' }; }); })
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
   }
@@ -177,7 +178,7 @@ function ValidateInline(p) {
       if (!dir && j.default_direction) { setDir(j.default_direction); setSavedTxt('Pre-picked ' + j.default_direction + ' (this vendor’s bills are always ' + j.default_direction + ') — click the other to change'); } // RW
       var dr = j.validation_draft || {};
       if (dr.checks) { setCk({ matches_records: dr.checks.matches_records === true, goods_received: dr.checks.goods_received === true, charges_accurate: dr.checks.charges_accurate === true }); }
-      if (dr.notes) { setHow(dr.notes); } if (dr.price_resolution) { setRes(dr.price_resolution); } if (dr.price_notes && typeof dr.price_notes === 'object') { setPn(dr.price_notes); }
+      if (dr.notes) { setHow(dr.notes); } if (dr.price_resolution) { setRes(dr.price_resolution); } if (dr.price_notes && typeof dr.price_notes === 'object') { setPn(dr.price_notes); } if (dr.issue_decisions && typeof dr.issue_decisions === 'object') { setDec(dr.issue_decisions); }
       if (dr.at) { setSavedTxt('Picked up where ' + (dr.by_name || 'someone') + ' left off'); }
     });
   }
@@ -189,16 +190,16 @@ function ValidateInline(p) {
   var all3 = ck.matches_records && ck.goods_received && ck.charges_accurate;
   var issueFlags = (pc && pc.check && pc.check.flags) || [];
   var issueOpen = !!(pc && pc.status === 'flagged' && issueFlags.length && (!pc.resolved || issueFlags.some(function (f) { return f.blocking; })));
-  var issueMissing = issueOpen ? missingIssueNotes(issueFlags, pn) : [];
+  var issueMissing = issueOpen ? missingIssueDecisions(issueFlags, dec) : []; // AEL: every issue answered under it
   function keep(patch, now) {
-    var body = Object.assign({ action: 'save_validation_progress', id: p.billId, draft: { checks: patch.ck || ck, notes: patch.how != null ? patch.how : how, price_resolution: patch.res != null ? patch.res : res, price_notes: patch.pn || pn } }, patch.fields || {});
+    var body = Object.assign({ action: 'save_validation_progress', id: p.billId, draft: { checks: patch.ck || ck, notes: patch.how != null ? patch.how : how, price_resolution: patch.res != null ? patch.res : res, price_notes: patch.pn || pn, issue_decisions: patch.dec || dec } }, patch.fields || {});
     if (tRef.current) { clearTimeout(tRef.current); }
     var go = function () { setSavedTxt('Saving…'); post(body).then(function (j) { setSavedTxt(j && j.ok ? '✓ Saved' : '⛔ Not saved: ' + ((j && j.error) || 'error')); }); };
     if (now) { go(); } else { tRef.current = setTimeout(go, 700); }
   }
   var stillNeeded = [];
   if (!btype) { stillNeeded.push('pick the TYPE of bill'); } if (!dir) { stillNeeded.push('mark it Inbound or Outbound'); }
-  if (!all3) { stillNeeded.push('tick all three checks'); } if (how.trim().length < 10) { stillNeeded.push('write HOW you verified it (10+ characters)'); }
+  if (!all3) { stillNeeded.push('tick all three checks'); } if (!issueOpen && how.trim().length < 10) { stillNeeded.push('write HOW you verified it (10+ characters)'); } // AEL: with issues, the answers are the record
   issueMissing.forEach(function (m) { stillNeeded.push('issue “' + String(m.title).substring(0, 120) + '” — ' + m.why); });
   agreedMissing(ar, p.total).forEach(function (m) { stillNeeded.push(m); });
   var missing = stillNeeded.join('; ');
@@ -210,6 +211,8 @@ function ValidateInline(p) {
     if (missing) { setErr('To validate: ' + missing + '.'); return; }
     if (tRef.current) { clearTimeout(tRef.current); }
     setBusy(true);
+    var pn = issueOpen ? decisionNotes(issueFlags, dec) : s11[0]; // AEL: the per-issue notes = the ✓ Validated answers
+    var how = issueOpen ? '' : s3[0]; // AEL: no separate HOW box when every issue was answered (the server writes the record from the answers)
     var res = issueOpen ? composeResolution(issueFlags, pn) : s9[0]; // AEF: with issues open, the kept text is every issue with its note
     post(Object.assign(issueOpen ? { price_notes: pn } : {}, { action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir, bill_type: btype, price_resolution: res }))
       .then(function (j) {
@@ -219,10 +222,10 @@ function ValidateInline(p) {
   }
   // v55.83-AEG (Max 7 Dec: "validate now should let me do it in a pop up window") — the same form, in a window over the wire. The wire
   // underneath is not touched: its ticks stay as they are, and the bill turns validated there as soon as this window saves.
-  var form = <div onClick={function (e) { e.stopPropagation(); }} className="rounded-lg p-3" style={{ background: '#fffbeb', border: '1px solid #fcd34d', minWidth: 300 }}>
-    {p.label && <div className="flex items-start justify-between gap-2 mb-1"><div className="text-[14px] font-extrabold" style={{ color: '#431407' }}>{'Validate ' + p.label}</div>
+  var form = <div onClick={function (e) { e.stopPropagation(); }} className="hub-light rounded-lg p-3" style={{ background: '#ffffff', border: '1px solid #cbd5e1', color: '#0f172a', minWidth: 300 }}>{/* AEL: light and calm (AEK contrast rule) */}
+    {p.label && <div className="flex items-start justify-between gap-2 mb-1"><div className="text-[14px] font-extrabold" style={{ color: '#0f172a' }}>{'Validate ' + p.label}</div>
       <button onClick={function () { setOpen(false); setErr(''); }} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff' }}>✕ Close — what you entered is kept</button></div>}
-    <div className="text-[11px] font-extrabold mb-0.5" style={{ color: '#78350f' }}>Validate — only what you actually checked (audited with your name; saved as you go)</div>
+    <div className="text-[11px] font-extrabold mb-0.5" style={{ color: '#334155' }}>Validate — only what you actually checked (audited with your name; saved as you go)</div>
     <div className="flex gap-1 my-1 flex-wrap">
       {BILL_TYPES.map(function (t) { var on = btype === t; return <button key={t} onClick={function () { setBtype(t); setErr(''); keep({ fields: { bill_type: t } }, true); }} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: on ? '#7c2d12' : '#ffffff', color: on ? '#ffffff' : '#7c2d12', border: '1px solid ' + (on ? '#7c2d12' : (btype ? '#cbd5e1' : '#f87171')) }}>{BILL_TYPE_LABEL[t]}</button>; })}
     </div>
@@ -231,9 +234,18 @@ function ValidateInline(p) {
       <span className="text-[10px] self-center" style={{ color: '#78350f' }}>(required)</span>
     </div>
     {box('matches_records', 'Matches our records (PO / shipment / order)')}{box('goods_received', 'Goods or services were received')}{box('charges_accurate', 'Charges are accurate and legitimate')}
-    <input value={how} onChange={function (e) { setHow(e.target.value); setErr(''); keep({ how: e.target.value }); }} placeholder="HOW did you verify it? (required)" className="w-full mt-1 px-1.5 py-1 rounded border text-[11px] nt-light" style={{ color: '#0f172a', background: '#ffffff', borderColor: how.trim().length < 10 ? '#f87171' : '#cbd5e1' }} />
-    {pc && pc.status === 'flagged' && <div style={{ maxWidth: 900 }}><PriceCheckBox check={pc.check} status="flagged" resolved={pc.resolved} />
-      {issueOpen && <PriceIssueNotes flags={issueFlags} notes={pn} onChange={function (k, val) { var n2 = Object.assign({}, pn); n2[k] = val; setPn(n2); setErr(''); keep({ pn: n2 }); }} />}</div>}
+    {!issueOpen && <input value={how} onChange={function (e) { setHow(e.target.value); setErr(''); keep({ how: e.target.value }); }} placeholder="HOW did you verify it? (required)" className="w-full mt-1 px-1.5 py-1 rounded border text-[11px] nt-light" style={{ color: '#0f172a', background: '#ffffff', borderColor: how.trim().length < 10 ? '#f87171' : '#cbd5e1' }} />}
+    {/* v55.83-AEL — the issues as readable cards, each answered right under it (✓ Validated / ✗ Disputed + why) */}
+    {issueOpen ? <div style={{ maxWidth: 900 }}><IssueDecisions flags={issueFlags} decisions={dec} legacyNotes={pn} meName={p.meName} disabled={busy} ruleNotes={(pc && pc.check && pc.check.notes) || []}
+      onDraft={function (k, val) { var n2 = Object.assign({}, pn); n2[k] = val; setPn(n2); keep({ pn: n2 }); }}
+      onDecide={function (k, d) { var n3 = Object.assign({}, dec); if (d) { n3[k] = d; } else { delete n3[k]; } setDec(n3); setErr(''); keep({ dec: n3 }, true); }}
+      onDispute={function (f, k, note) {
+        var already = Object.keys(dec).some(function (x) { return dec[x] && dec[x].decision === 'disputed'; });
+        if (already) { return Promise.resolve({ ok: true }); } // the bill already has its one dispute ticket
+        var plain = issuePlainTitle(f);
+        return post({ action: 'dispute_bill', id: p.billId, reason: note + ' (issue: ' + plain + ')', issue: { key: k, code: f.code || '', title: plain, text: String(issueTitle(f)).substring(0, 300) } });
+      }} /></div>
+      : pc && pc.status === 'flagged' && <div style={{ maxWidth: 900 }}><PriceCheckBox check={pc.check} status="flagged" resolved={pc.resolved} /></div>}
     <AgreedReductionFields value={ar} onChange={function (n) { setAr(n); setErr(''); }} total={p.total} />
     {stillNeeded.length > 0 && <div className="mt-1 rounded px-2 py-1 text-[11px]" style={{ background: '#fff7ed', border: '1px solid #fdba74', color: '#7c2d12' }}><b>{'Still needed (' + stillNeeded.length + '):'}</b><ul className="list-disc ml-4">{stillNeeded.map(function (t, i) { return <li key={i}>{t}</li>; })}</ul></div>}
     <div className="flex gap-1 mt-1 items-center">
@@ -781,7 +793,7 @@ export default function WirePackagesPanel(props) {
         <td className="px-2 py-2" style={{ width: 28 }}><input type="checkbox" readOnly checked={on && !notValid} disabled={off} title={notValid ? 'Unvalidated - not payable' : 'Select bill'} aria-label={(notValid ? 'Unvalidated - ' : 'Select ') + b.vendor_name + ' ' + (b.bill_number || '')} style={{ width: 18, height: 18 }} /></td>
         <td className="px-2 py-2"><div className="text-[13px] font-extrabold" style={{ color: INK }}>{b.vendor_name}</div>
           {notValid && <div className="text-[12px] font-extrabold" style={{ color: '#92400e' }}>Unvalidated</div>}
-          {notValid ? <ValidateInline billId={b.id} total={b.total_amount} label={b.vendor_name + ' bill ' + (b.bill_number || '—') + ' · $' + fmt(b.open)} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function (d, t) {
+          {notValid ? <ValidateInline billId={b.id} total={b.total_amount} label={b.vendor_name + ' bill ' + (b.bill_number || '—') + ' · $' + fmt(b.open)} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} meName={userProfile && userProfile.name} canValidate={!!perms.bills} onDone={function (d, t) {
             // v55.83-AEG — the bill turns validated right here, every tick already on the wire stays, and the new one is ticked when it can be
             var r = afterValidated(ed, b, d, t);
             setEd(function (e) { return afterValidated(e, b, d, t).ed; });
@@ -1043,6 +1055,8 @@ export default function WirePackagesPanel(props) {
         {ovrd.length > 0 && <div className="rounded-lg p-2 mb-2" style={{ background: '#fff7ed', border: '1px solid #fdba74' }}>
           <div className="text-[12px] font-extrabold mb-1" style={{ color: '#9a3412' }}>{'↷ ' + ovrd.length + ' problem(s) were OVERRIDDEN — read before signing:'}</div>
           {ovrd.map(function (c, i) { return <div key={i} className="text-[12px]" style={{ color: '#7c2d12' }}>{'• ' + c.text + ' — overridden by ' + ((c.override && c.override.by_name) || 'someone') + ': “' + ((c.override && c.override.reason) || '') + '”'}</div>; })}</div>}
+        {/* v55.83-AEL (Max 7 Dec) — per bill, what the first person settled at validation: each issue's answer and every field changed */}
+        <SettledAtValidation lines={det.lines} />
         {A.ai_ok !== true && <div className="text-[12px] mb-2" style={{ color: '#9a3412' }}>{A.ai_ok === false ? 'The AI review raised concerns (see below) — write what you checked.' : 'The AI review did not run — write what you checked.'}</div>}
         {!perms.signoff ? <div style={{ color: SUB }}>Waiting for someone with “Wires: Sign Off”.</div>
           : (st === 'awaiting_2nd' && A.i_signed_first) ? <div className="font-bold" style={{ color: '#9a3412' }}>You signed first — the 2nd signature must be someone else.</div>
@@ -1318,7 +1332,7 @@ export default function WirePackagesPanel(props) {
                 {before.length > 0 && <div className="text-[11px]" style={{ color: SUB }}>{'Paid before $' + fmt(before.reduce(function (sum, payment) { return sum + (Number(payment.amount) || 0); }, 0))}</div>}
                 <details className="text-[11px] mt-0.5" style={{ color: SUB }}>
                   <summary className="cursor-pointer">{!wireReady(b) && P.raw_status === 'draft' ? 'Unvalidated · bill fields' : 'Bill fields'}</summary>
-                  {!wireReady(b) && P.raw_status === 'draft' ? <ValidateInline billId={l.bill_id} total={b.total_amount} label={(b.vendor_name || '') + ' bill ' + (b.bill_number || '—')} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function () { toast.success('✓ Validated.'); recheck(); }} /> : b.validation_status !== 'validated' && P.payee_kind === 'affiliate' && validationExempt(b) ? <div>{NEXTRADE_BILL_NOTE}</div> : null}
+                  {!wireReady(b) && P.raw_status === 'draft' ? <ValidateInline billId={l.bill_id} total={b.total_amount} label={(b.vendor_name || '') + ' bill ' + (b.bill_number || '—')} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} meName={userProfile && userProfile.name} canValidate={!!perms.bills} onDone={function () { toast.success('✓ Validated.'); recheck(); }} /> : b.validation_status !== 'validated' && P.payee_kind === 'affiliate' && validationExempt(b) ? <div>{NEXTRADE_BILL_NOTE}</div> : null}
                   <BillFields bill={b} editable={P.raw_status === 'draft' && !!perms.prepare} busy={busy} releaseOptional={P.payee_kind === 'affiliate'} onSave={function (field, value, done) { saveField(l.bill_id, field, value, done); }} />
                 </details>
               </td>

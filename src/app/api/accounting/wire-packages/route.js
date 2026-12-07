@@ -41,6 +41,7 @@ import { splitWireLines } from '../../../../lib/partner-fee'; // v55.83-ZP — p
 import { partnerFeeGuard } from '../../../../lib/partner-fee-server';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { saveWarehouseWireReview, warehouseWireReview } from '../../../../lib/wire-warehouse-review-server';
+import { loadValidationSummaries } from '../../../../lib/validation-summary'; // v55.83-AEL — settled at validation, read before signing
 var SP_HINT = ' — run sql/v55-83-SP-funded-requests.sql in Supabase first.';
 function spMissing(m) { return /funding_txn_id|planned_send_date|wire_request_|wire_funding_|schema cache/i.test(String(m || '')); }
 
@@ -675,6 +676,10 @@ export async function POST(req) {
         if (bt && bt.data) { bank = { id: bt.data.id, date: bt.data.posted_date || bt.data.date, amount: r2(bt.data.amount_abs), name: bt.data.merchant_name || bt.data.name || '' }; }
       }
       var frozen = (pkg.status === 'sent' || pkg.status === 'attached');
+      // v55.83-AEL (Max 7 Dec) — per bill, what was settled at validation (each issue's ✓ Validated / ✗ Disputed + why, fields changed),
+      // shown to the signers under "Settled at validation — read before signing". Read only; fail-soft (the wire still opens).
+      var settledG = {};
+      try { settledG = await loadValidationSummaries(db, P.ctx.lines.filter(function (l) { return l.bill; }).map(function (l) { return Object.assign({}, l.bill, { id: l.bill_id }); })); } catch (eSt) { settledG = {}; }
       var t = packageTotals(pkg, P.ctx.lines);
       var canSendG = await canSendWire(db, userId, req, pkg); // ABK
       // ABK — marked sent by the Hub itself (no person pressed anything): its own history row says so
@@ -732,7 +737,8 @@ export async function POST(req) {
         rtm_pending: P.rtmPending, paid_through: P.paidThrough,
         funding_txn_id: pkg.funding_txn_id || null, planned_send_date: pkg.planned_send_date || null, funding: fundG, by_vendor: byVendorG,
         nextrade_check_error: P.nextradeCheckError || null /* v55.83-XX */ },
-        lines: P.ctx.lines.map(function (l) { return Object.assign({}, l, { rtm: Object.assign({}, l.rtm, { confirmed_by: l.rtm.confirmed_by ? (nmG[l.rtm.confirmed_by] || 'user') : null }) }); }),
+        lines: P.ctx.lines.map(function (l) { var sv = settledG[l.bill_id] || null; return Object.assign({}, l, { rtm: Object.assign({}, l.rtm, { confirmed_by: l.rtm.confirmed_by ? (nmG[l.rtm.confirmed_by] || 'user') : null }),
+          settled: sv ? { by_name: sv.by_name, at: sv.at, issue_decisions: sv.issue_decisions, changes: sv.changes, price_resolution: sv.price_resolution, agreed: sv.agreed, order_override: sv.order_override } : null }); }), // AEL
         // after it is sent the checks shown are the ones the two people signed (frozen) — live re-checks would call its own payments "paid before"
         checks: (function (res) {
           var named = Object.assign({}, res, { checks: (res.checks || []).map(function (c) {

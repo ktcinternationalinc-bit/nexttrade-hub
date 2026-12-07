@@ -4,6 +4,7 @@
 // decides everything; this box only shows it and sends the person's choices. It never changes the bill, a payment or a wire.
 import React, { useState, useEffect } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
+import { SettledList, hasSettled } from './IssueDecisions'; // v55.83-AEL — each issue's answer + what was changed, from the first validation
 
 var INK = '#0f172a'; var SUB = '#475569'; var LINE = '#e2e8f0';
 export var OUTCOME_STYLE = {
@@ -188,18 +189,35 @@ export function LinkChooser(props) {
 }
 
 // Max 7 Dec 2026 — read the first validation (who, when, every note) before giving the warehouse answer
-function FirstValidation(p) {
-  var v = p.v || {};
-  return <div className="mt-1 rounded-lg px-2 py-1 text-[11px]" style={{ background: '#eef2ff', border: '1px solid #c7d2fe', color: '#1e1b4b' }}>
-    <b>{v.validated ? '✓ Validated by ' + (v.by_name || '(unknown person)') + (v.at ? ' · ' + when(v.at) : '') : 'Not validated yet'}</b>
-    {v.notes ? <div><b>How it was verified:</b> {v.notes}</div> : null}
-    {(v.issue_notes || []).length ? <div><b>Notes on the issues:</b> {v.issue_notes.map(function (n, i) { return <div key={i}>• {n}</div>; })}</div> : null}
-    {v.price_resolution ? <div><b>Price check resolution{v.price_resolved_by_name ? ' (' + v.price_resolved_by_name + ')' : ''}:</b> <span style={{ whiteSpace: 'pre-wrap' }}>{v.price_resolution}</span></div> : null}
-    {(v.order_override || []).length ? <div><b>Validated without the Warehouse order:</b> {v.order_override.join(' · ')}</div> : null}
-    {v.agreed ? <div><b>💲 {v.agreed}</b>{v.agreed_contact ? ' — ' + v.agreed_contact : ''}{v.agreed_reason ? ': ' + v.agreed_reason : ''}</div> : null}
+// v55.83-AEL (Max 7 Dec: "It tells you exactly what the first signer did, what he validated, what they did, what notes were changed, what
+// things they had to update") — each issue with ✓ Validated / ✗ Disputed + why + who + when, then every field changed while validating.
+export function FirstValidation(p) {
+  var v = p.v || {}; var decided = (v.issue_decisions || []).length > 0;
+  return <div className="hub-light mt-1 rounded-lg px-3 py-2 text-[12px]" style={{ background: '#ffffff', border: '1px solid #c7d2fe', color: '#0f172a' }}>
+    <div style={{ fontSize: 12, fontWeight: 800, color: '#1e1b4b' }}>First validation — read before your warehouse answer</div>
+    <b style={{ color: '#0f172a' }}>{v.validated ? '✓ Validated by ' + (v.by_name || '(unknown person)') + (v.at ? ' · ' + when(v.at) : '') : 'Not validated yet'}</b>
+    {v.disputed ? <div style={{ color: '#b91c1c', fontWeight: 800 }}>{'✗ The bill is disputed' + (v.dispute_reason ? ': ' + v.dispute_reason : '')}</div> : null}
+    {v.notes ? <div style={{ whiteSpace: 'pre-wrap' }}><b>How it was verified:</b> {v.notes}</div> : null}
+    {!decided && (v.issue_notes || []).length ? <div><b>Notes on the issues:</b> {v.issue_notes.map(function (n, i) { return <div key={i}>• {n}</div>; })}</div> : null}
+    {hasSettled(v) ? <SettledList v={v} /> : null}
+    {v.price_resolution && decided ? <div><b>Price check resolution{v.price_resolved_by_name ? ' (' + v.price_resolved_by_name + ')' : ''}:</b> <span style={{ whiteSpace: 'pre-wrap' }}>{v.price_resolution}</span></div> : null}
+    {v.agreed && (v.agreed_contact || v.agreed_reason) ? <div style={{ color: '#0f172a' }}>{'Vendor agreed' + (v.agreed_contact ? ' — ' + v.agreed_contact : '') + (v.agreed_reason ? ': ' + v.agreed_reason : '')}</div> : null}
     {v.warehouse_reference ? <div><b>Warehouse reference given:</b> {v.warehouse_reference}</div> : null}
     {(v.history || []).length > 1 ? <details className="mt-0.5"><summary className="cursor-pointer">Validation history ({v.history.length})</summary>{v.history.map(function (h, i) { return <div key={i}>{(h.at ? when(h.at) : '') + ' · ' + (h.by_name || 'someone') + ' ' + h.text}</div>; })}</details> : null}
   </div>;
+}
+
+// v55.83-AEL — the same first-validation panel for ONE bill, read on its own (the Warehouse check cards, the 2nd signer's check)
+export function FirstValidationFor(props) {
+  var _v = useState(null); var v = _v[0], setV = _v[1];
+  useEffect(function () {
+    var live = true;
+    wcApi({ action: 'validation_summary', bill_id: props.billId }).then(function (j) { if (live) { setV(j && j.ok ? (j.validation || { none: true }) : { error: (j && j.error) || 'not read' }); } });
+    return function () { live = false; };
+  }, [props.billId]);
+  if (!v) { return <div className="hub-light" style={{ marginTop: 6, fontSize: 12, color: SUB }}>{'First validation' + (props.label ? ' — ' + props.label : '') + ': loading…'}</div>; }
+  if (v.error || v.none) { return null; }
+  return <div style={{ marginTop: 6 }}>{props.label ? <div style={{ fontSize: 11, fontWeight: 800, color: SUB }}>{props.label}</div> : null}<FirstValidation v={v} /></div>;
 }
 
 export default function WarehouseCheckBox(props) {

@@ -63,3 +63,107 @@ export function cleanIssueNotes(flags, notes) {
   (flags || []).forEach(function (f, i) { var n = noteFor(notes, f, i); if (n) { out[issueKey(f, i)] = n.substring(0, 1000); } });
   return out;
 }
+
+// ── v55.83-AEL — Max, 7 Dec 2026: "right below the issue that's there, you should have a validation, validated or disputed. And with
+// the validation, you need to put exactly why ... every place that needs to be validated has to have a place where you validate or
+// dispute ... when they're both validated, you don't need to enter that second [how-verified box] ... it should go on the audit trail".
+// One DECISION per issue: { decision: 'validated' | 'disputed', note, by, by_name, at }, keyed by issueKey(). Pure; server + browser.
+export var DECISION_WORDS = { validated: 'Validated', disputed: 'Disputed' };
+
+function money(n) { var v = Number(n); return isFinite(v) ? '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''; }
+function moreLess(f) { var a = Number(f && f.actual), e = Number(f && f.expected); if (!isFinite(a) || !isFinite(e) || a === e) { return 'different from'; } return a > e ? 'more than' : 'less than'; }
+
+// The issue in plain words (no codes). The full text the Hub wrote is shown under it.
+export function issuePlainTitle(flag) {
+  var f = flag || {}; var c = String(f.code || ''); var t = String(f.text || '');
+  if (c === 'shipment_amount_differs') {
+    var part = / · freight billed /.test(t) ? 'Freight' : 'Trucking';
+    var src = /Hub estimate/.test(t) ? 'the Hub estimate' : 'the warehouse estimate';
+    return part + ' billed ' + moreLess(f) + ' ' + src;
+  }
+  if (c === 'shipment_combined_amount_differs') { return 'Shipping and trucking together cost ' + moreLess(f) + ' the estimate'; }
+  if (c === 'shipment_order_required') { return noteRule(f) === 'override' ? 'No Warehouse order found for this release (often an old order)' : 'No Warehouse order matched — the release # is missing or unclear'; }
+  if (c === 'shipment_order_conflict') { return 'The release # and the container / invoice point to different orders'; }
+  if (c === 'shipment_duplicate_bill') { return 'This release already has a bill like this (possible duplicate)'; }
+  if (c === 'shipment_extra_charge') { return 'Extra charge that may not be in the estimate'; }
+  if (c === 'shipment_additional_service') { return 'Additional service — check it belongs to this shipment'; }
+  if (c === 'shipment_currency') { return 'The bill is not in US dollars'; }
+  if (c === 'shipment_estimate_missing') { return 'No estimate to compare this cost with'; }
+  if (c === 'shipment_manual') { return 'Flagged for review by a person'; }
+  if (c === 'shipment_check_unavailable') { return 'The Warehouse order check could not run'; }
+  if (c === 'LINES_TOTAL') { return 'The bill lines do not add up to the total'; }
+  if (c === 'QTY_X_PRICE') { return 'A line’s quantity × rate does not match its amount'; }
+  if (c === 'UNIT_MISMATCH') { return 'Billed in a different unit than the price rule'; }
+  if (c === 'PRICE_HIGH') { return 'Price higher than the price rule'; }
+  if (c === 'PRICE_LOW') { return 'Price lower than the price rule'; }
+  if (c === 'NO_UNIT_PRICE') { return 'A line has no quantity / rate, so its price cannot be checked'; }
+  if (c === 'COMMISSION_MISSING') { return 'The commission line is missing'; }
+  if (c === 'COMMISSION_RATE') { return 'Commission ' + moreLess(f) + ' the agreed rate'; }
+  return (f.cols && f.cols.issue) || 'An issue the Hub found';
+}
+
+// "billed $2,450.00 · expected $1,850.00 · +$600.00" when the issue carries the figures
+export function issueFigures(flag) {
+  var f = flag || {}; var a = Number(f.actual), e = Number(f.expected);
+  if (f.actual == null || f.expected == null || !isFinite(a) || !isFinite(e)) { return ''; }
+  return 'billed ' + money(a) + ' · expected ' + money(e) + ' · ' + (a >= e ? '+' : '−') + money(a - e);
+}
+
+function txt(v) { return v == null ? '' : String(v).trim(); }
+export function cleanDecision(d) {
+  if (!d || typeof d !== 'object' || !DECISION_WORDS[d.decision]) { return null; }
+  return { decision: d.decision, note: txt(d.note).substring(0, 1000), by: d.by ? String(d.by).substring(0, 80) : null, by_name: d.by_name ? String(d.by_name).substring(0, 120) : null,
+    at: d.at ? String(d.at).substring(0, 40) : null, ticket: d.ticket ? String(d.ticket).substring(0, 60) : null };
+}
+function decOf(decisions, flag, i) { return cleanDecision(decisions && decisions[issueKey(flag, i)]); }
+
+// What is still needed, issue by issue, before the bill may be validated: [{ key, title, rule, why }]
+export function missingIssueDecisions(flags, decisions) {
+  var out = [];
+  (flags || []).forEach(function (f, i) {
+    var rule = noteRule(f); var d = decOf(decisions, f, i); var k = issueKey(f, i); var title = issuePlainTitle(f);
+    if (d && d.decision === 'disputed') { out.push({ key: k, title: title, rule: rule, why: 'was disputed — the bill cannot be validated while an issue is disputed (work the dispute ticket, then change the answer)' }); return; }
+    if (rule === 'fix') { out.push({ key: k, title: title, rule: rule, why: 'must be corrected on the bill — it cannot be validated with a note (you can dispute it)' }); return; }
+    if (!d) { out.push({ key: k, title: title, rule: rule, why: 'press ✓ Validated or ✗ Disputed and say why' }); return; }
+    if (d.note.length < ISSUE_NOTE_MIN) { out.push({ key: k, title: title, rule: rule, why: 'say exactly why (' + ISSUE_NOTE_MIN + '+ characters)' }); }
+  });
+  return out;
+}
+
+// the per-issue notes in the AEF shape ({ key: note }), validated answers only — the server's AEF rules then run unchanged
+export function decisionNotes(flags, decisions) {
+  var out = {};
+  (flags || []).forEach(function (f, i) { var d = decOf(decisions, f, i); if (d && d.decision === 'validated' && d.note) { out[issueKey(f, i)] = d.note; } });
+  return out;
+}
+
+// the how-verified record when every issue was answered (it replaces the separate "HOW did you verify it" box)
+export function composeHowVerified(flags, decisions) {
+  var lines = [];
+  (flags || []).forEach(function (f, i) { var d = decOf(decisions, f, i); if (d) { lines.push('• ' + issuePlainTitle(f) + ' — ' + DECISION_WORDS[d.decision] + ': ' + d.note); } });
+  return lines.length ? 'Checked issue by issue:\n' + lines.join('\n') : '';
+}
+
+// one row per issue for the audit trail and the Warehouse check: who, when, issue, decision, note
+export function decisionRows(flags, decisions, fallback) {
+  var fb = fallback || {}; var rows = [];
+  (flags || []).forEach(function (f, i) {
+    var d = decOf(decisions, f, i); if (!d) { return; }
+    rows.push({ key: issueKey(f, i), code: String(f.code || ''), issue: issuePlainTitle(f), text: String(issueTitle(f)).substring(0, 300), figures: issueFigures(f) || undefined,
+      decision: d.decision, note: d.note, by: d.by || fb.by || null, by_name: d.by_name || fb.by_name || null, at: d.at || fb.at || null, ticket: d.ticket || undefined });
+  });
+  return rows;
+}
+
+// the draft keeps each answer with WHO gave it and WHEN; an unchanged answer keeps its first stamp
+export function stampDecisions(prev, next, who) {
+  var out = {}; var w = who || {}; var p = prev && typeof prev === 'object' ? prev : {};
+  if (!next || typeof next !== 'object' || Array.isArray(next)) { return out; }
+  Object.keys(next).slice(0, 60).forEach(function (k) {
+    var d = cleanDecision(next[k]); if (!d) { return; }
+    var old = cleanDecision(p[k]);
+    var same = old && old.decision === d.decision && old.note === d.note;
+    out[String(k).substring(0, 300)] = { decision: d.decision, note: d.note, by: same ? old.by : (w.by || null), by_name: same ? old.by_name : (w.by_name || null), at: same ? old.at : (w.at || null), ticket: d.ticket || (old && old.ticket) || null };
+  });
+  return out;
+}
