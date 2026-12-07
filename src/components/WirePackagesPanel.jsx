@@ -146,6 +146,8 @@ function BillFields(p) {
 
 // v55.83-RO (Max, Nov 9 20:49: "validation needs to take place first before wiring ... you cannot pay a wire unless it has
 // been validated") — validate a bill right where it is picked: the same 3 checks + HOW, the same audited record as 💸 Bills.
+// the lowered amount the person typed (null = not lowered)
+function agreedBody(ar) { return ar && String(ar.amount || '').trim() ? { amount: ar.amount, reason: ar.reason, contact: ar.contact } : null; }
 function ValidateInline(p) {
   var s1 = useState(false); var open = s1[0]; var setOpen = s1[1];
   var s2 = useState({ matches_records: false, goods_received: false, charges_accurate: false }); var ck = s2[0]; var setCk = s2[1];
@@ -163,7 +165,7 @@ function ValidateInline(p) {
   var s11 = useState({}); var pn = s11[0]; var setPn = s11[1]; // v55.83-AEF — one note per issue
   var tRef = useRef(null);
   function post(body) {
-    return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: p.userId }, body)) })
+    return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: p.userId }, body, body && body.action === 'validate_bill' ? { agreed_reduction: agreedBody(ar) } : {})) }) // Max 7 Dec — vendor agreed to a lower amount
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer (HTTP ' + r.status + ').' }; }); })
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
   }
@@ -209,7 +211,7 @@ function ValidateInline(p) {
     if (tRef.current) { clearTimeout(tRef.current); }
     setBusy(true);
     var res = issueOpen ? composeResolution(issueFlags, pn) : s9[0]; // AEF: with issues open, the kept text is every issue with its note
-    post(Object.assign(issueOpen ? { price_notes: pn } : {}, { action: 'validate_bill', id: p.billId, agreed_reduction: String(ar.amount || '').trim() ? { amount: ar.amount, reason: ar.reason, contact: ar.contact } : null, checks: ck, notes: how, shipment_direction: dir, bill_type: btype, price_resolution: res }))
+    post(Object.assign(issueOpen ? { price_notes: pn } : {}, { action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir, bill_type: btype, price_resolution: res }))
       .then(function (j) {
         if (j && j.ok) { setOpen(false); if (p.onDone) { p.onDone(dir, btype); } }
         else { setErr((j && j.error) || 'Validation refused.'); if (j && j.price_flags) { setPc({ check: { status: 'flagged', flags: j.price_flags }, status: 'flagged' }); } }

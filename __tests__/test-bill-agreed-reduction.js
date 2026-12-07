@@ -43,7 +43,7 @@ check('nothing deleted', !/\.delete\(/.test(vb));
 
 console.log('\n3 · Screens + Watch');
 const wp = read('src/components/WirePackagesPanel.jsx'), bt = read('src/components/BillsTab.jsx');
-check('wire pop-up sends agreed_reduction and keeps the pinned body', wp.includes("agreed_reduction: String(ar.amount || '').trim() ? { amount: ar.amount, reason: ar.reason, contact: ar.contact } : null") && wp.includes('Object.assign(issueOpen ? { price_notes: pn } : {}, {') && wp.includes('price_resolution: res }))'));
+check('wire pop-up sends agreed_reduction and keeps the pinned body', wp.includes("body && body.action === 'validate_bill' ? { agreed_reduction: agreedBody(ar) } : {}") && wp.includes('function agreedBody(ar)') && wp.includes('Object.assign(issueOpen ? { price_notes: pn } : {}, {') && wp.includes('price_resolution: res }))'));
 check('wire pop-up gets the bill total', (wp.match(/total=\{b\.total_amount\}/g) || []).length === 2);
 check('Bills validation sends it too and lists what is missing', /agreed_reduction: \{ amount: validating\.agreed\.amount/.test(bt) && /agreedMissing\(validating\.agreed/.test(bt));
 const W = read('src/lib/super-admin-watch.js');
