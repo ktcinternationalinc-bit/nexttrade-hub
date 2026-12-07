@@ -192,7 +192,7 @@ function ValidateInline(p) {
     if (now) { go(); } else { tRef.current = setTimeout(go, 700); }
   }
   var stillNeeded = [];
-  if (!btype) { stillNeeded.push('pick the TYPE of bill'); } if (!dir) { stillNeeded.push('mark what it is for: Inbound, Outbound or Operational'); }
+  if (!btype) { stillNeeded.push('pick the TYPE of bill'); } if (!dir) { stillNeeded.push('mark it Inbound or Outbound'); }
   if (!all3) { stillNeeded.push('tick all three checks'); } if (how.trim().length < 10) { stillNeeded.push('write HOW you verified it (10+ characters)'); }
   issueMissing.forEach(function (m) { stillNeeded.push('issue “' + String(m.title).substring(0, 120) + '” — ' + m.why); });
   var missing = stillNeeded.join('; ');
@@ -204,7 +204,8 @@ function ValidateInline(p) {
     if (missing) { setErr('To validate: ' + missing + '.'); return; }
     if (tRef.current) { clearTimeout(tRef.current); }
     setBusy(true);
-    post(Object.assign({ action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir, bill_type: btype, price_resolution: issueOpen ? composeResolution(issueFlags, pn) : res }, issueOpen ? { price_notes: pn } : {}))
+    var res = issueOpen ? composeResolution(issueFlags, pn) : s9[0]; // AEF: with issues open, the kept text is every issue with its note
+    post(Object.assign(issueOpen ? { price_notes: pn } : {}, { action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir, bill_type: btype, price_resolution: res }))
       .then(function (j) {
         if (j && j.ok) { setOpen(false); if (p.onDone) { p.onDone(dir, btype); } }
         else { setErr((j && j.error) || 'Validation refused.'); if (j && j.price_flags) { setPc({ check: { status: 'flagged', flags: j.price_flags }, status: 'flagged' }); } }

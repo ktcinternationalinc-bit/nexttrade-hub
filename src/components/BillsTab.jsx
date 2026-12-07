@@ -465,10 +465,10 @@ export default function BillsTab(props) {
   function vStillNeeded(ck0) {
     if (!validating) { return []; }
     var out = [];
-    if (!validating.btype) { out.push('Pick the TYPE of bill'); }
-    if (!validating.dir) { out.push('Mark what it is for: Inbound, Outbound or Operational'); }
-    if (!(ck0.matches_records && ck0.goods_received && ck0.charges_accurate)) { out.push('Tick all three checks'); }
-    if (String(validating.notes || '').trim().length < 10) { out.push('Write HOW you verified it (10+ characters)'); }
+    if (!validating.btype) { out.push('pick the TYPE of bill'); }
+    if (!validating.dir) { out.push('mark what it is for: Inbound, Outbound or Operational'); }
+    if (!(ck0.matches_records && ck0.goods_received && ck0.charges_accurate)) { out.push('tick all three checks'); }
+    if (String(validating.notes || '').trim().length < 10) { out.push('write HOW you verified it (10+ characters)'); }
     vIssueMissing.forEach(function (m) { out.push('Issue “' + String(m.title).substring(0, 140) + '” — ' + m.why); });
     return out;
   }
