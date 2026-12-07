@@ -583,7 +583,7 @@ const ACCOUNTANT_GRID_ROWS = [
 ];
 const ACCOUNTANT_GRID_COMPANIES = [['ktc', 'KTC'], ['nextrade', 'Nextrade'], ['rtm', 'RTM']];
 const TAX_PACK_COMPANY_KEYS = ['tax_pack.company.ktc', 'tax_pack.company.nextrade', 'tax_pack.company.rtm'];
-const SENSITIVE_PERMS_UI = { 'tax_pack.view': true, 'tax_pack.payroll': true, 'tax_pack.company.ktc': true, 'tax_pack.company.nextrade': true, 'tax_pack.company.rtm': true, 'advances.manage': true, 'pnl.view_margin': true, 'accounting.view_totals': true, 'bank.view_private': true, 'permissions.grant_sensitive': true, 'bank.add_transactions': true, 'invoice.delete': true, 'payroll.view': true, 'cash.manage': true }; // v55.83-UM · XE
+const SENSITIVE_PERMS_UI = { 'tax_pack.view': true, 'tax_pack.payroll': true, 'tax_pack.company.ktc': true, 'tax_pack.company.nextrade': true, 'tax_pack.company.rtm': true, 'advances.manage': true, 'pnl.view_margin': true, 'accounting.view_totals': true, 'bank.view_private': true, 'permissions.grant_sensitive': true, 'bank.add_transactions': true, 'invoice.delete': true, 'payroll.view': true, 'cash.manage': true, 'company.rtm.wires': true }; // v55.83-UM · XE · AEH
 ACCOUNTANT_PERMS.forEach(p => { SENSITIVE_PERMS_UI[p] = true; }); // accountant access switches: super admin only
 // v55.83-TP — one click sets a person up as ACCOUNTING STAFF: enter + validate invoices and bills, see what is owed, see bank lines
 // (amounts included) to match and prepare wires. Never: profit / margin, money totals, bank balances, private accounts, undo matches.

@@ -4,7 +4,7 @@ const compile=f=>babel.transformSync(fs.readFileSync(f,'utf8'),{babelrc:false,co
 const helper={};new Function('exports',compile('src/lib/rtm-bank-reconciliation.js'))(helper);
 const id=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const KTC='ktc-fixture';
-let waitingPlans=[];let deny=new Set(),signed=true,privateBank=false,hiddenPayment=false,writeCalls=[], current=false, credited=0;
+let waitingPlans=[];let rtmWires=false;let deny=new Set(),signed=true,privateBank=false,hiddenPayment=false,writeCalls=[], current=false, credited=0;
 const bank={id:id(1),date:'2026-06-15',amount_abs:100,iso_currency:'USD',name:'RTM outgoing',account_id:'rtm',wave_business_id:'RTM_BOOKS',direction:'out',pending:false};
 const fund={...bank,id:id(2),date:'2026-06-01',amount_abs:1000,account_id:'ktc',wave_business_id:KTC,third_party_payer:'RTM Capital'};
 const bill={id:id(3),vendor_name:'Test vendor',bill_number:'T1',total_amount:100,currency:'USD',wave_business_id:KTC,record_status:'active',validation_status:'validated',paid_via:'RTM Capital'};
@@ -15,7 +15,7 @@ const moduleExports={};
 new Function('exports','require',compile('src/app/api/accounting/rtm-bank-reconciliation/route.js'))(moduleExports,name=>{
  if(name==='@supabase/supabase-js')return{createClient:()=>connection()};
  if(name.endsWith('verified-caller'))return{verifiedCaller:async()=>signed?{userId:id(9)}:{error:'Sign in',status:401}};
- if(name.endsWith('server-permissions'))return{loadUserPermissions:async()=>({}),userHasPermission:(_,p)=>!deny.has(p)};
+ if(name.endsWith('server-permissions'))return{loadUserPermissions:async()=>({}),userHasPermission:(_,p)=>p==='company.rtm.wires'?rtmWires:!deny.has(p)};
  if(name.endsWith('private-accounts-server'))return{privateScope:async()=>({}),isPrivateRow:b=>privateBank&&b.id===bank.id};
  if(name.endsWith('payroll-bills'))return{payrollBillScope:async()=>({}),payrollFilteredDb:()=>connection(true)};
  if(name.endsWith('business-of'))return{US_WAVE_BUSINESS_ID:KTC};
@@ -33,6 +33,9 @@ const call=body=>moduleExports.POST(new Request('http://fixture/api',{method:'PO
  deny=new Set(['company.rtm.view','company.rtm.manage']);assert.equal((await call({})).status,403);
  deny=new Set(['bills.view','bills.manage']);assert.equal((await call({})).status,403);
  deny=new Set(['advances.manage']);assert.equal((await call({action:'approve'})).status,403);
+// v55.83-AEH — the RTM-only switch stands in for financial totals + Advances on this screen only (RTM + Bills still needed)
+rtmWires=true;deny=new Set(['accounting.view','accounting.view_totals','advances.manage']);assert.equal((await call({})).status,200);assert.notEqual((await call({action:'approve'})).status,403);
+deny=new Set(['company.rtm.view','company.rtm.manage']);assert.equal((await call({})).status,403);deny=new Set(['bills.view','bills.manage']);assert.equal((await call({})).status,403);rtmWires=false;
  deny=new Set();privateBank=true;assert.equal((await call({})).status,404);privateBank=false;
  bank.company_category='payroll';assert.equal((await call({})).status,404);bank.company_category=null;
  const detail=await (await call({})).json();assert.equal(detail.ok,true);assert.equal(detail.payments.length,1);assert.equal(detail.funding[0].unallocated,900);assert.equal(writeCalls.length,0);

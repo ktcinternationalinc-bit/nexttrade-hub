@@ -98,6 +98,7 @@ export var BANKING_GROUPS = [
     { key: 'company.rtm.view', label: 'See RTM books', desc: 'RTM’s own bank lines, categories and totals.' },
     { key: 'company.rtm.manage', label: 'Work RTM books', desc: 'Categorize RTM lines, rules.' },
     { key: 'advances.manage', label: 'Advances & fees 🔒', desc: 'Split a payment to NextTrade / RTM into fee and advance; use advances on bills. Only the super admin can switch this on.', sensitive: true },
+    { key: 'company.rtm.wires', label: 'RTM Wires 🔒', desc: 'Accounting → RTM Wires only: see RTM’s wires and, with Work RTM books + Work bills, set one up or reconcile it with its bills. Does NOT give the financial totals or Advances switches anywhere else. Needs See RTM books and Bills. Only the super admin can switch this on.', sensitive: true },
   ] },
   { title: '8 · Sourcing desk', note: 'Buying: supplier research and supplier emails.', items: [
     { key: 'commercial.access', label: 'Use the Sourcing desk', desc: 'See and work sourcing requests and suppliers.' },

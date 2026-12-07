@@ -54,6 +54,7 @@ var ROLE_DEFAULTS = {
 // role (owner / admin / any default): only the super admin, or a person Max switched on explicitly.
 export var SENSITIVE_PERMS = { 'advances.manage': 1, 'pnl.view_margin': 1, 'accounting.view_totals': 1, 'bank_balances.view': 1, 'bank.view_private': 1, 'permissions.grant_sensitive': 1, 'bank.add_transactions': 1, 'invoice.delete': 1, 'payroll.view': 1, 'cash.manage': 1 }; // YF: recording Cash on Hand // XE: warehouse salaries // UM: deleting / voiding invoices // TQ: adding transactions by hand
 SENSITIVE_PERMS['releases.manage'] = 1;
+SENSITIVE_PERMS['company.rtm.wires'] = 1; // v55.83-AEH (Max 7 Dec) — the RTM-only wires switch: only the super admin turns it on
 SENSITIVE_PERMS['tax_pack.view'] = 1; SENSITIVE_PERMS['tax_pack.payroll'] = 1; // Tax pack (5 Dec 2026): only the super admin switches these on
 // Tax pack per company (Max 5 Dec: "specific to specific companies, for the tax purposes") — only the super admin switches these on
 SENSITIVE_PERMS['tax_pack.company.ktc'] = 1; SENSITIVE_PERMS['tax_pack.company.nextrade'] = 1; SENSITIVE_PERMS['tax_pack.company.rtm'] = 1;

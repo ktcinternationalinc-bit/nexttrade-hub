@@ -219,7 +219,7 @@ export default function AccountingTab(props) {
   var canOpenProfitability = isSuper || mp['pnl.view'] === true;
   var canOpenCashProfit = isSuper || (mp['pnl.view'] === true && mp['pnl.view_margin'] === true && mp['pnl.view_revenue'] !== false && mp['accounting.view_totals'] === true && mp['accounting.view_invoicing'] === true);
   var canOpenPnl = canOpenTypedPnl(isSuper, mp);
-  var canOpenRtmWires = isSuper || (mp['pnl.view_revenue'] !== false && (mp['company.rtm.view'] === true || mp['company.rtm.manage'] === true) && mp['accounting.view_totals'] === true && (mp['bills.view'] === true || mp['bills.manage'] === true));
+  var canOpenRtmWires = isSuper || (mp['pnl.view_revenue'] !== false && (mp['company.rtm.view'] === true || mp['company.rtm.manage'] === true) && (mp['accounting.view_totals'] === true || mp['company.rtm.wires'] === true) /* v55.83-AEH */ && (mp['bills.view'] === true || mp['bills.manage'] === true));
   tabs = tabs.filter(function (tab) {
     if (tab[0] === 'profitability_cash_flow') { return canOpenCashProfit; }
     if (tab[0] === 'profitability_merged') { return isSuper; }

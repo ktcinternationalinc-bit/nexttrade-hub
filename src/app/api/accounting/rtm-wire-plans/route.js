@@ -29,11 +29,14 @@ export async function POST(req) {
     const permissions = await loadUserPermissions(raw, who.userId);
     if (permissions.readError) return fail('Permissions could not be read. Nothing was shown or changed.', 503);
     const allowed = key => userHasPermission(permissions, key);
-    for (const key of ['accounting.view', 'accounting.view_totals']) if (!await allowed(key)) return fail('Accounting access and financial totals permission are required.', 403);
+    // v55.83-AEH (Max 7 Dec: "Build an RTM-only switch") — “RTM Wires” opens THIS screen without the general financial-totals and
+    // Advances switches; RTM books + Bills are still required, as before
+    const rtmWiresOnly = await allowed('company.rtm.wires');
+    for (const key of ['accounting.view', 'accounting.view_totals']) if (!rtmWiresOnly && !await allowed(key)) return fail('Accounting access and financial totals permission are required (or the “RTM Wires” switch).', 403);
     if (!await allowed('company.rtm.view') && !await allowed('company.rtm.manage')) return fail('RTM access is required.', 403);
     if (!await allowed('bills.view') && !await allowed('bills.manage')) return fail('Bills access is required.', 403);
-    const canManage = await allowed('company.rtm.manage') && await allowed('advances.manage') && await allowed('bills.manage');
-    if (body.action !== 'list' && !canManage) return fail('Setting up or changing an RTM wire needs RTM Manage, Advances Manage and Bills Manage.', 403);
+    const canManage = await allowed('company.rtm.manage') && (rtmWiresOnly || await allowed('advances.manage')) && await allowed('bills.manage');
+    if (body.action !== 'list' && !canManage) return fail('Setting up or changing an RTM wire needs RTM Manage, Bills Manage and Advances Manage (or the “RTM Wires” switch).', 403);
     const scope = await privateScope(raw, who.userId);
     if (scope.error) return fail(scope.error, 503);
     const payroll = await payrollBillScope(raw, who.userId);
