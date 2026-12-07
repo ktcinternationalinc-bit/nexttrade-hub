@@ -9,10 +9,11 @@
 //    then shows ONE "next step" box with the one thing to do now, and a
 //    progress bar of the steps.
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom'; // v55.83-AEG — Validate now opens in its own window over the wire
 import { fillToAmount, fillVendors } from '../lib/wire-fill'; // v55.83-SC — build a wire for an amount
 import { requestFit } from '../lib/wire-funding';
 import { wireBillsToShow, groupByVendor, groupTotals, tickGroup } from '../lib/wire-bill-tree';
-import { billsForChosenVendors } from '../lib/wire-bill-tree'; // v55.83-AEF — the vendor chip narrows the list
+import { billsForChosenVendors, afterValidated } from '../lib/wire-bill-tree'; // v55.83-AEF — the vendor chip narrows the list · AEG — validated in the pop-up
 import PriceIssueNotes from './PriceIssueNotes'; // v55.83-AEF — a note for every issue
 import { missingIssueNotes, composeResolution } from '../lib/price-issue-notes'; // v55.83-VK — the company's bills as a tree
 import { validatedPicks } from '../lib/wire-bill-tree';
@@ -211,7 +212,11 @@ function ValidateInline(p) {
         else { setErr((j && j.error) || 'Validation refused.'); if (j && j.price_flags) { setPc({ check: { status: 'flagged', flags: j.price_flags }, status: 'flagged' }); } }
       }).finally(function () { setBusy(false); });
   }
-  return <div onClick={function (e) { e.stopPropagation(); }} className="rounded-lg p-2 mt-1" style={{ background: '#fffbeb', border: '1px solid #fcd34d', minWidth: 300 }}>
+  // v55.83-AEG (Max 7 Dec: "validate now should let me do it in a pop up window") — the same form, in a window over the wire. The wire
+  // underneath is not touched: its ticks stay as they are, and the bill turns validated there as soon as this window saves.
+  var form = <div onClick={function (e) { e.stopPropagation(); }} className="rounded-lg p-3" style={{ background: '#fffbeb', border: '1px solid #fcd34d', minWidth: 300 }}>
+    {p.label && <div className="flex items-start justify-between gap-2 mb-1"><div className="text-[14px] font-extrabold" style={{ color: '#431407' }}>{'Validate ' + p.label}</div>
+      <button onClick={function () { setOpen(false); setErr(''); }} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff' }}>✕ Close — what you entered is kept</button></div>}
     <div className="text-[11px] font-extrabold mb-0.5" style={{ color: '#78350f' }}>Validate — only what you actually checked (audited with your name; saved as you go)</div>
     <div className="flex gap-1 my-1 flex-wrap">
       {BILL_TYPES.map(function (t) { var on = btype === t; return <button key={t} onClick={function () { setBtype(t); setErr(''); keep({ fields: { bill_type: t } }, true); }} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: on ? '#7c2d12' : '#ffffff', color: on ? '#ffffff' : '#7c2d12', border: '1px solid ' + (on ? '#7c2d12' : (btype ? '#cbd5e1' : '#f87171')) }}>{BILL_TYPE_LABEL[t]}</button>; })}
@@ -232,6 +237,10 @@ function ValidateInline(p) {
     </div>
     {err && <div className="mt-1 text-[11px] font-extrabold" style={{ color: '#b91c1c' }}>⛔ {err}</div>}
   </div>;
+  var popup = <div onClick={function (e) { e.stopPropagation(); }} role="dialog" aria-modal="true" aria-label={'Validate ' + (p.label || 'bill')} style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15,23,42,0.55)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', padding: '4vh 12px', overflowY: 'auto' }}>
+    <div style={{ width: 'min(1000px, 100%)', background: '#ffffff', borderRadius: 12, boxShadow: '0 20px 50px rgba(0,0,0,0.35)' }}>{form}</div></div>;
+  return <div onClick={function (e) { e.stopPropagation(); }}><span className="text-[11px] font-extrabold" style={{ color: '#b45309' }}>✎ being validated in the window…</span>
+    {typeof document !== 'undefined' ? createPortal(popup, document.body) : popup}</div>;
 }
 
 // v55.83-RY (Max, Nov 10 00:11: "should be able to view when you are signing off on a wire. you should be able to view each bill
@@ -766,15 +775,18 @@ export default function WirePackagesPanel(props) {
         <td className="px-2 py-2" style={{ width: 28 }}><input type="checkbox" readOnly checked={on && !notValid} disabled={off} title={notValid ? 'Unvalidated - not payable' : 'Select bill'} aria-label={(notValid ? 'Unvalidated - ' : 'Select ') + b.vendor_name + ' ' + (b.bill_number || '')} style={{ width: 18, height: 18 }} /></td>
         <td className="px-2 py-2"><div className="text-[13px] font-extrabold" style={{ color: INK }}>{b.vendor_name}</div>
           {notValid && <div className="text-[12px] font-extrabold" style={{ color: '#92400e' }}>Unvalidated</div>}
-          {notValid ? <ValidateInline billId={b.id} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function (d, t) {
-            toast.success('✓ ' + b.vendor_name + ' ' + (b.bill_number || '') + ' validated — you can tick it now.');
+          {notValid ? <ValidateInline billId={b.id} label={b.vendor_name + ' bill ' + (b.bill_number || '—') + ' · $' + fmt(b.open)} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function (d, t) {
+            // v55.83-AEG — the bill turns validated right here, every tick already on the wire stays, and the new one is ticked when it can be
+            var r = afterValidated(ed, b, d, t);
+            setEd(function (e) { return afterValidated(e, b, d, t).ed; });
+            toast.success('✓ ' + b.vendor_name + ' ' + (b.bill_number || '') + ' validated' + (r.ticked ? ' and ticked on this wire for $' + fmt(b.open) + '.' : r.why ? ' — not ticked: ' + r.why : '.'));
             loadBills(ed.kind, ed.payee, ed.id);
           }} /> : <div className="text-[10px] font-extrabold" style={{ color: '#065f46' }}>✓ validated</div>}
           <div className="text-[11px]" style={{ color: MUTED }}>{'Bill ' + (b.bill_number || '—') + (b.due_date ? ' · due ' + b.due_date : b.bill_date ? ' · ' + b.bill_date : '')}{b.on_package ? ' · ' + b.on_package + ' already — left for this wire: $' + fmt(b.open) : ''}{b.disputed ? ' · DISPUTED' : ''}</div></td>
         {!scoped && <td className="px-2 py-2"><BillFields bill={b} editable={!!perms.prepare} busy={busy} releaseOptional={b.release_optional} onSave={function (field, value, done) { saveField(b.id, field, value, done); }} /></td>}
         <td className="px-2 py-2 text-right text-[12px] tabular-nums" style={{ color: SUB }}>${fmt(b.open)}{original && Math.round(Number(original.open) * 100) !== Math.round(Number(b.open) * 100) && <div className="text-[11px]">{'$' + fmt(original.open) + ' at selection'}</div>}</td>
         <td className="px-2 py-2 text-right" onClick={function (e) { e.stopPropagation(); }}>{on && !notValid ? <input value={ed.picks[b.id]} inputMode="decimal" aria-label={'Amount to pay for ' + b.vendor_name + ' bill ' + (b.bill_number || '')} onChange={function (e) { var pk = Object.assign({}, ed.picks); pk[b.id] = e.target.value; setEd(Object.assign({}, ed, { picks: pk })); }}
-          className="px-1.5 py-1 rounded border text-[12px] text-right nt-light" style={{ width: 100, color: INK, background: '#ffffff', borderColor: '#cbd5e1' }} /> : <span className="text-[11px]" style={{ color: MUTED }}>{notValid ? 'Not payable' : 'tick to pay'}</span>}</td>
+          className="px-1.5 py-1 rounded border text-[12px] text-right nt-light" style={{ width: 100, color: INK, background: '#ffffff', borderColor: '#cbd5e1' }} /> : <span className="text-[11px]" style={{ color: MUTED }}>{notValid ? 'Not payable' : (off ? 'another vendor — this wire pays ' + pickedVendor + ' only' : 'tick to pay')}</span>}</td>
       </tr>;
     };
     var head = <thead><tr style={{ background: '#f1f5f9', color: SUB }}><th></th><th className="px-2 py-1.5 text-left text-[11px]">Vendor · bill</th>{!scoped && <th className="px-2 py-1.5 text-left text-[11px]">In / Out · Release # · Reference</th>}<th className="px-2 py-1.5 text-right text-[11px]">Still owed</th><th className="px-2 py-1.5 text-right text-[11px]">Pay now</th></tr></thead>;
@@ -1304,7 +1316,7 @@ export default function WirePackagesPanel(props) {
                 {before.length > 0 && <div className="text-[11px]" style={{ color: SUB }}>{'Paid before $' + fmt(before.reduce(function (sum, payment) { return sum + (Number(payment.amount) || 0); }, 0))}</div>}
                 <details className="text-[11px] mt-0.5" style={{ color: SUB }}>
                   <summary className="cursor-pointer">{!wireReady(b) && P.raw_status === 'draft' ? 'Unvalidated · bill fields' : 'Bill fields'}</summary>
-                  {!wireReady(b) && P.raw_status === 'draft' ? <ValidateInline billId={l.bill_id} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function () { toast.success('✓ Validated.'); recheck(); }} /> : b.validation_status !== 'validated' && P.payee_kind === 'affiliate' && validationExempt(b) ? <div>{NEXTRADE_BILL_NOTE}</div> : null}
+                  {!wireReady(b) && P.raw_status === 'draft' ? <ValidateInline billId={l.bill_id} label={(b.vendor_name || '') + ' bill ' + (b.bill_number || '—')} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function () { toast.success('✓ Validated.'); recheck(); }} /> : b.validation_status !== 'validated' && P.payee_kind === 'affiliate' && validationExempt(b) ? <div>{NEXTRADE_BILL_NOTE}</div> : null}
                   <BillFields bill={b} editable={P.raw_status === 'draft' && !!perms.prepare} busy={busy} releaseOptional={P.payee_kind === 'affiliate'} onSave={function (field, value, done) { saveField(l.bill_id, field, value, done); }} />
                 </details>
               </td>

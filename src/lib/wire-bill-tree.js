@@ -36,6 +36,31 @@ export function billsForChosenVendors(bills, vendors, picks) {
   return kept.filter(function (b) { return wireReady(b); }).concat(kept.filter(function (b) { return !wireReady(b); }));
 }
 
+// v55.83-AEG — Max, 7 Dec 2026: "validate now should let me do it in a pop up window ... all previously added and validated bills on this
+// wire should automatically save and the validated new one should automatically update as validated after it is validated in pop up".
+// The wire editor after a bill was validated in the pop-up: that bill shows validated (with the type / direction picked), every tick
+// already on the wire is kept, and the new bill is ticked for what is still owed — unless a direct wire already pays another vendor.
+// Returns { ed, ticked, why }. Never removes a tick. The server checks every amount again on save.
+export function afterValidated(ed, bill, dir, btype) {
+  if (!ed || !ed.bills || !bill) { return { ed: ed, ticked: false, why: null }; }
+  var bills = ed.bills.map(function (x) {
+    return String(x.id) === String(bill.id) ? Object.assign({}, x, { validation_status: 'validated', shipment_direction: dir || x.shipment_direction, bill_type: btype || x.bill_type }) : x;
+  });
+  var picks = Object.assign({}, ed.picks || {});
+  var why = null;
+  if (picks[bill.id] == null) {
+    var other = null;
+    if (ed.kind === 'vendor') {
+      Object.keys(picks).forEach(function (id) { var y = bills.filter(function (z) { return String(z.id) === String(id); })[0]; if (y && y.vendor_name !== bill.vendor_name && !other) { other = y.vendor_name; } });
+    }
+    if (other) { why = 'this wire already pays ' + other + ' (one vendor per direct wire)'; }
+    else if (!(Number(bill.open) > 0.005)) { why = 'nothing is left to pay on it'; }
+    else { picks[bill.id] = String(bill.open); }
+  }
+  var ticked = picks[bill.id] != null && (ed.picks || {})[bill.id] == null;
+  return { ed: Object.assign({}, ed, { bills: bills, picks: picks }), ticked: ticked, why: why };
+}
+
 // [{ vendor, bills: [...], count, open, ticked, tickable, pay }] sorted by vendor name; bills keep their order
 export function groupByVendor(bills, picks) {
   var by = {}; var order = [];
