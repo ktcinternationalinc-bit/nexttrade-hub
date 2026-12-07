@@ -30,7 +30,7 @@ async function inRows(db, table, select, field, ids) {
 export async function POST(req) {
   try {
     const body = await req.json();
-    if (!['detail', 'approve', 'reverse', 'reduce_bill'].includes(body.action) || !UUID.test(body.bank_transaction_id || '')) return fail('Select an RTM bank payment.');
+    if (!['detail', 'approve', 'reverse', 'undo_matching', 'reduce_bill'].includes(body.action) || !UUID.test(body.bank_transaction_id || '')) return fail('Select an RTM bank payment.');
     const reducingBill = body.action === 'reduce_bill';
     if (reducingBill) {
       if (!UUID.test(body.bill_id || '') || !UUID.test(body.request_id || '')) return fail('Choose a bill and start a new reduction.');
@@ -82,6 +82,17 @@ export async function POST(req) {
       const r = await raw.rpc('hub_rtm_bank_reconcile', { p: { action: 'reverse', bank_transaction_id: bank.id, reconciliation_id: current.id, actor: who.userId, request_id: body.request_id, reason: body.reason } });
       if (r.error) return fail(r.error.message.replace(/^.*HUB_GUARD:\s*/, ''), 409);
       return Response.json(r.data);
+    }
+    // Max 7 Dec 2026: "cancel ... the matching of the bills to that wire ... all of those bills go back to where they were as if nothing
+    // happened. Go back to being validated and being selectable." One database step: the payments this matching CREATED are voided
+    // (kept, marked voided), payments it only linked are unlinked, the bank line is free again; validation is untouched.
+    if (body.action === 'undo_matching') {
+      if (!current || body.reconciliation_id !== current.id) return fail('Reload the current matching before undoing it.', 409);
+      if (typeof body.reason !== 'string' || body.reason.trim().length < 5 || body.reason.trim().length > 300) return fail('Say why the matching is undone (5 to 300 characters).');
+      const u = await raw.rpc('hub_rtm_bank_undo_matching', { p: { reconciliation_id: current.id, actor: who.userId, reason: body.reason.trim() } });
+      if (u.error && /hub_rtm_bank_undo_matching/.test(u.error.message || '') && /does not exist|schema cache|Could not find/i.test(u.error.message || '')) return fail('Undoing a matching needs the database update sql/rtm-wire-send-and-undo.sql. Nothing was changed.', 503);
+      if (u.error) return fail(String(u.error.message || '').replace(/^.*HUB_GUARD:s*/, ''), 409);
+      return Response.json(u.data);
     }
     const snapshot = bankSnapshot(bank);
     const bills = await rows(() => {

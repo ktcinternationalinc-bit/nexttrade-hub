@@ -449,7 +449,7 @@ export default function CompanyBooksTab(props) {
 
     {rtmPaymentId && <RtmBankReconciliation bankId={rtmPaymentId} userId={userId} onClose={() => setRtmPaymentId(null)} onOpenBill={props.onOpenBill} onSaved={action => {
       setRtmPaymentId(null);
-      toast.success(action === 'approve' ? 'Payment reconciled. Find it under Paid bills & reconciled wires.' : 'Bank evidence unlinked. The payment is back under After sending.');
+      toast.success(action === 'approve' ? 'Payment reconciled. Find it under Paid bills & reconciled wires.' : action === 'undo_matching' ? 'Matching undone. Its bills are unpaid again (still validated) and the bank line is back under After sending.' : 'Bank evidence unlinked. The payment is back under After sending.');
       loadView(view);
     }} />}
 

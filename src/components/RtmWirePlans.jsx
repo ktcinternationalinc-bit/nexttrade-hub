@@ -3,8 +3,10 @@
 // for each; when RTM's bank line for that money arrives the Hub links it by itself (same amount, or up to $100 more as an extra
 // charge; the line nearest the wire date, up to 4 months back). When it cannot be sure, the lines that fit are listed here and a
 // person links the right one with one click. The first way — start from an RTM bank line, "Reconcile bills" — is unchanged below.
+// Max 7 Dec 2026: a new wire is a DRAFT → 📤 Send (1st signature) → ✓ second sign-off by another person = SENT; only then the Hub
+// looks for RTM's bank line, for 7 days, vendor first then the closest amount. A linked wire's matching can be undone (bills unpaid).
 import React, { useEffect, useState } from 'react';
-import { Plus, RefreshCw, X, Link2, Ban } from 'lucide-react';
+import { Plus, RefreshCw, X, Link2, Ban, Send, CheckCircle2, Undo2 } from 'lucide-react';
 import { hubFetch } from '../lib/hub-fetch';
 import { moneyCents } from '../lib/rtm-bank-reconciliation';
 
@@ -12,7 +14,8 @@ const field = 'nt-light border rounded px-2 py-1.5 text-xs';
 const money = v => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const today = () => new Date().toISOString().substring(0, 10);
 const billLabel = b => (b.vendor_name || '?') + ' / ' + (b.bill_number || 'No bill number') + (b.release_number ? ' / ' + b.release_number : '');
-const STATUS = { waiting: ['Waiting for the bank', '#fef3c7', '#92400e'], linked: ['Linked to the bank line', '#d1fae5', '#065f46'], cancelled: ['Cancelled', '#f1f5f9', '#475569'] };
+const STATUS = { draft: ['Draft — not sent', '#e0e7ff', '#3730a3'], to_sign: ['Sent — needs the 2nd sign-off', '#fde68a', '#78350f'],
+  waiting: ['Signed off — looking in the bank (7 days)', '#fef3c7', '#92400e'], linked: ['Linked to the bank line', '#d1fae5', '#065f46'], cancelled: ['Cancelled', '#f1f5f9', '#475569'] };
 
 async function call(userId, body) {
   const r = await hubFetch('/api/accounting/rtm-wire-plans', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: userId }, body)) });
@@ -20,6 +23,13 @@ async function call(userId, body) {
   if (!r.ok || !j.ok) { const e = new Error(j.error || 'It did not work.'); e.sqlMissing = !!j.sql_missing; throw e; }
   return j;
 }
+async function callRecon(userId, body) {
+  const r = await hubFetch('/api/accounting/rtm-bank-reconciliation', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: userId }, body)) });
+  const j = await r.json().catch(() => ({ ok: false, error: 'Server answer ' + r.status + ' was not readable. Reload before trying again.' }));
+  if (!r.ok || !j.ok) throw new Error(j.error || 'It did not work.');
+  return j;
+}
+const addDay = (iso, n) => { const t = Date.parse(String(iso || '').substring(0, 10) + 'T00:00:00Z'); return Number.isFinite(t) ? new Date(t + n * 864e5).toISOString().substring(0, 10) : ''; };
 
 function NewWire({ userId, onClose, onSaved, onOpenBill }) {
   const [setup, setSetup] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -48,7 +58,7 @@ function NewWire({ userId, onClose, onSaved, onOpenBill }) {
   return <div role="dialog" aria-label="New RTM wire" className="nt-paper rounded-lg border border-slate-300 p-4 mb-4 text-xs" style={{ background: 'white', color: '#152321' }}>
     <div className="flex items-start justify-between gap-3 mb-2">
       <div><h3 className="text-sm font-bold">New RTM wire — set up before the bank line</h3>
-        <p className="mt-1 text-slate-600">Pick the exact bills and the amount for each. When RTM’s bank shows this money going out, the Hub links it by itself and the bills become paid. Nothing is sent from here.</p></div>
+        <p className="mt-1 text-slate-600">Pick the exact bills and the amount for each. It is saved as a DRAFT. Then press 📤 Send, and a second person signs off — that is the wire going out. From then on the Hub looks in RTM’s bank for 7 days (the vendor’s name first, then the closest amount) and links it by itself; the bills become paid. No money moves from here.</p></div>
       <button type="button" aria-label="Close" className="p-2 border rounded" disabled={busy} onClick={onClose}><X size={14} /></button>
     </div>
     {error && <p role="alert" className="p-2 mb-2 bg-red-50 text-red-800">{error}</p>}
@@ -81,7 +91,7 @@ function NewWire({ userId, onClose, onSaved, onOpenBill }) {
 
 export default function RtmWirePlans({ userId, onOpenBill, onLinked }) {
   const [data, setData] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const [creating, setCreating] = useState(false), [cancel, setCancel] = useState(null), [showDone, setShowDone] = useState(false);
+  const [creating, setCreating] = useState(false), [cancel, setCancel] = useState(null), [showDone, setShowDone] = useState(false), [undo, setUndo] = useState(null);
   async function load(quiet) {
     setBusy(true); if (!quiet) { setError(''); }
     try {
@@ -94,14 +104,16 @@ export default function RtmWirePlans({ userId, onOpenBill, onLinked }) {
   useEffect(() => { if (userId) load(); }, [userId]); // eslint-disable-line react-hooks/exhaustive-deps
   async function act(body, done) {
     setBusy(true); setError(''); setNotice('');
-    try { const j = await call(userId, body); setNotice(done(j)); setCancel(null); await load(true); if (body.action === 'link' && onLinked) onLinked(); }
+    try { const j = body.action === 'undo_matching' ? await callRecon(userId, body) : await call(userId, body); setNotice(done(j)); setCancel(null); setUndo(null); await load(true); if ((body.action === 'link' || body.action === 'undo_matching' || (body.action === 'signoff' && j.linked_now)) && onLinked) onLinked(); }
     catch (e) { setError(e.message); setBusy(false); }
   }
   if (!data && !error) return <p role="status" className="text-xs mb-3">Loading RTM wires waiting for the bank…</p>;
   if (data && data.sql_missing) return <p className="text-xs mb-3 text-amber-800">RTM wires set up before the bank line need a one-time database update (sql/rtm-wire-plans.sql) before they can be used.</p>;
   const plans = (data && data.plans) || [];
-  const waiting = plans.filter(p => p.status === 'waiting');
-  const done = plans.filter(p => p.status !== 'waiting');
+  const OPEN = ['draft', 'to_sign', 'waiting'];
+  const waiting = plans.filter(p => OPEN.indexOf(p.status) >= 0);
+  const done = plans.filter(p => OPEN.indexOf(p.status) < 0);
+  const me = data && data.me, boss = !!(data && data.isSuperAdmin);
   const canManage = !!(data && data.canManage);
   function row(p) {
     const st = STATUS[p.status] || STATUS.waiting;
@@ -110,13 +122,23 @@ export default function RtmWirePlans({ userId, onOpenBill, onLinked }) {
         <span className="px-2 py-0.5 font-bold" style={{ background: st[1], color: st[2] }}>{st[0]}</span>
         <b>{money(p.total)} {p.currency}</b><span className="text-slate-600">wire date {p.wire_date} · set up by {p.created_by_name || 'someone'} · {p.note}</span>
         <div className="grow" />
-        {p.status === 'waiting' && canManage && <button type="button" disabled={busy} onClick={() => setCancel({ id: p.id, reason: '' })} className="flex items-center gap-1 border rounded px-2 py-1"><Ban size={12} /> Cancel wire</button>}
+        {p.status === 'draft' && canManage && <button type="button" disabled={busy} onClick={() => act({ action: 'send', plan_id: p.id }, () => 'Sent for the second sign-off. Another person now presses ✓ Second sign-off.')} className="flex items-center gap-1 rounded bg-teal-800 text-white px-2 py-1 font-bold"><Send size={12} /> Send</button>}
+        {p.status === 'to_sign' && canManage && <button type="button" disabled={busy || (p.sent_by === me && !boss)} title={p.sent_by === me && !boss ? 'Another person gives the second sign-off.' : ''} onClick={() => act({ action: 'signoff', plan_id: p.id }, j => j.linked_now ? 'Signed off — and RTM’s bank already shows it: linked, bills paid' + (j.extra > 0 ? ' (extra charge ' + money(j.extra) + ').' : '.') : 'Signed off: the wire is sent. The Hub looks for it in RTM’s bank for the next 7 days.')} className="flex items-center gap-1 rounded bg-emerald-800 text-white px-2 py-1 font-bold disabled:opacity-40"><CheckCircle2 size={12} /> Second sign-off — send it</button>}
+        {OPEN.indexOf(p.status) >= 0 && canManage && <button type="button" disabled={busy} onClick={() => setCancel({ id: p.id, reason: '' })} className="flex items-center gap-1 border rounded px-2 py-1"><Ban size={12} /> Cancel wire</button>}
+        {p.status === 'linked' && canManage && p.reconciliation_id && p.linked_line && <button type="button" disabled={busy} onClick={() => setUndo({ id: p.id, reason: '' })} className="flex items-center gap-1 border border-red-700 text-red-800 rounded px-2 py-1"><Undo2 size={12} /> Undo matching</button>}
       </div>
       <ul className="mt-1 ml-2">{p.bills.map((b, i) => <li key={i}><button type="button" className="text-blue-800 underline text-left" onClick={() => onOpenBill && onOpenBill({ id: b.bill_id, bill_number: b.bill_number, title: billLabel(b) })}>{billLabel(b)}</button> — {money(b.amount)}</li>)}
         {p.bank_fee > 0 && <li className="text-slate-600">RTM fee {money(p.bank_fee)}</li>}</ul>
-      {p.status === 'waiting' && <div className="mt-1 ml-2">
+      {(p.sent_at || p.signoff_at) && <p className="mt-1 ml-2 text-slate-700">{p.sent_at ? '📤 Sent by ' + (p.sent_by_name || 'someone') + ' · ' + new Date(p.sent_at).toLocaleString() : ''}{p.signoff_at ? ' · ✓ second sign-off by ' + (p.signoff_by_name || 'someone') + ' · ' + new Date(p.signoff_at).toLocaleString() : ''}{p.status === 'waiting' && p.signoff_at ? ' · looking in RTM’s bank until ' + addDay(p.signoff_at, 7) : ''}</p>}
+      {p.status === 'to_sign' && p.sent_by === me && !boss && <p className="mt-1 ml-2 text-amber-800">You pressed Send — another person gives the second sign-off.</p>}
+      {undo && undo.id === p.id && <div className="flex flex-wrap items-end gap-2 mt-2 ml-2">
+        <label className="grow">Why undo this matching? (the bills go back to unpaid, still validated)<input autoFocus maxLength={300} className={field + ' block mt-1 w-full'} value={undo.reason} onChange={e => setUndo({ id: p.id, reason: e.target.value })} /></label>
+        <button type="button" disabled={busy || undo.reason.trim().length < 5} onClick={() => { if (window.confirm('Undo this matching? The bill payments it recorded are voided (kept on file, marked voided), so the bills are unpaid again — still validated and selectable on a new wire. This RTM wire is cancelled.')) act({ action: 'undo_matching', bank_transaction_id: p.linked_line.id, reconciliation_id: p.reconciliation_id, reason: undo.reason.trim() }, j => 'Matching undone: ' + (j.payments_voided || 0) + ' bill payment(s) voided (' + money(j.amount_voided) + '). The bills are unpaid again and can go on a new wire.'); }} className="rounded border border-red-700 text-red-800 px-3 py-1.5 disabled:opacity-40">Undo the matching</button>
+        <button type="button" disabled={busy} onClick={() => setUndo(null)} className="rounded border px-3 py-1.5">Keep it</button>
+      </div>}
+      {OPEN.indexOf(p.status) >= 0 && <div className="mt-1 ml-2">
         {p.last_check && p.last_check.why && <p className={p.last_check.decision === 'failed' || p.last_check.decision === 'person' ? 'text-amber-800' : 'text-slate-600'}>{p.last_check.why}{p.last_check_at ? ' (checked ' + new Date(p.last_check_at).toLocaleString() + ')' : ''}</p>}
-        {p.candidates.length > 0 && <div className="mt-1"><p className="font-semibold">RTM bank lines that fit:</p>
+        {p.status === 'waiting' && p.candidates.length > 0 && <div className="mt-1"><p className="font-semibold">{p.overdue ? 'Not found in the 7 days — RTM bank lines that could be it:' : 'RTM bank lines that fit:'}</p>
           <ul>{p.candidates.map(c => <li key={c.id} className="flex flex-wrap items-center gap-2 py-0.5">
             <span>{c.date} · {money(c.amount)}{c.extra > 0 ? ' (extra charge ' + money(c.extra) + ')' : ''} · {c.text}{c.names_vendor ? ' · names the vendor' : ''}</span>
             {canManage && <button type="button" disabled={busy} onClick={() => act({ action: 'link', plan_id: p.id, bank_transaction_id: c.id }, j => 'Linked. The bills are now paid' + (j.extra > 0 ? ' (extra charge ' + money(j.extra) + ' counted as RTM fee).' : '.'))} className="flex items-center gap-1 border rounded px-2 py-0.5 text-blue-800"><Link2 size={12} /> Link this line</button>}
@@ -133,7 +155,7 @@ export default function RtmWirePlans({ userId, onOpenBill, onLinked }) {
   }
   return <section aria-label="RTM wires set up before the bank line" className="mb-4 text-xs">
     <div className="flex flex-wrap items-center gap-2 mb-2">
-      <h3 className="text-sm font-bold">RTM wires waiting for the bank ({waiting.length})</h3>
+      <h3 className="text-sm font-bold">RTM wires not yet linked to the bank ({waiting.length})</h3>
       <div className="grow" />
       <button type="button" aria-label="Refresh RTM wires" disabled={busy} onClick={() => load()} className="p-1.5 border rounded"><RefreshCw size={13} /></button>
       {canManage && !creating && <button type="button" disabled={busy} onClick={() => setCreating(true)} className="flex items-center gap-1 rounded bg-teal-800 text-white px-3 py-1.5 font-bold"><Plus size={13} /> New RTM wire</button>}
@@ -141,8 +163,9 @@ export default function RtmWirePlans({ userId, onOpenBill, onLinked }) {
     <p className="mb-2 text-slate-600">Two ways: set a wire up here before RTM’s bank shows it (the Hub links it when the line arrives), or start from an RTM bank payment below with “Reconcile bills”.</p>
     {error && <p role="alert" className="p-2 mb-2 bg-red-50 text-red-800">{error}</p>}
     {notice && <p role="status" className="p-2 mb-2 bg-emerald-50 text-emerald-900">{notice}</p>}
-    {creating && <NewWire userId={userId} onOpenBill={onOpenBill} onClose={() => setCreating(false)} onSaved={j => { setCreating(false); setNotice(j.linked_now ? 'Saved — and RTM’s bank already shows it: linked, bills paid' + (j.extra > 0 ? ' (extra charge ' + money(j.extra) + ').' : '.') : 'Saved. The Hub will link it when RTM’s bank shows the money going out.'); load(true); if (j.linked_now && onLinked) onLinked(); }} />}
-    {waiting.length ? waiting.map(row) : <p className="text-slate-600">No RTM wire is waiting for the bank.</p>}
+    {creating && <NewWire userId={userId} onOpenBill={onOpenBill} onClose={() => setCreating(false)} onSaved={j => { setCreating(false); setNotice('Saved as a draft. Press 📤 Send on it; then a second person gives the sign-off.'); load(true); if (j.linked_now && onLinked) onLinked(); }} />}
+    {data && data.send_sql_missing && <p className="p-2 mb-2 bg-amber-50 text-amber-900">Send and the second sign-off need a one-time database update (sql/rtm-wire-send-and-undo.sql). Until it is run, a new RTM wire cannot be saved.</p>}
+    {waiting.length ? waiting.map(row) : <p className="text-slate-600">No RTM wire is waiting.</p>}
     {done.length > 0 && <div className="mt-2"><button type="button" className="text-blue-800 underline" onClick={() => setShowDone(v => !v)}>{showDone ? 'Hide' : 'Show'} linked / cancelled RTM wires of the last 60 days ({done.length})</button>{showDone && done.map(row)}</div>}
   </section>;
 }

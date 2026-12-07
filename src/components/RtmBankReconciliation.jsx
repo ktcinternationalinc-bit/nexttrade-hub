@@ -42,7 +42,7 @@ export default function RtmBankReconciliation({ bankId, userId, onClose, onOpenB
   }
   function change(index, patch) { setAllocations(a => a.map((x, i) => i === index ? { ...x, ...patch } : x)); }
   async function save(action) {
-    const body = action === 'reverse' ? { action, reconciliation_id: data.current.id, reason } : {
+    const body = action === 'reverse' || action === 'undo_matching' ? { action, reconciliation_id: data.current.id, reason } : {
       action, allocations: allocations.map(({ rowKey, ...allocation }) => allocation),
       bank_fee: fee, reason, already_paid: confirmed, bank_snapshot: data.snapshot,
     };
@@ -151,8 +151,9 @@ export default function RtmBankReconciliation({ bankId, userId, onClose, onOpenB
           </tbody></table></div>
           <p className="mt-3">Bank fee within RTM debit: {money(data.current.bank_fee)} {data.snapshot.currency}. No additional KTC expense is posted here.</p>
           {data.canManage && <div className="mt-5 border-t pt-4 flex flex-wrap items-end gap-3">
-            <label>Reason for unlinking<input className={`${field} block mt-1 w-72 max-w-full`} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} /></label>
-            <button type="button" disabled={busy || reason.trim().length < 3} onClick={() => { if (window.confirm('Unlink this bank evidence? Bill payments and funding allocations will remain recorded; they will NOT be paid or reversed again.')) save('reverse'); }} className="border rounded px-3 py-2 flex items-center gap-2 disabled:opacity-50"><Undo2 size={14} /> Unlink bank evidence</button>
+            <label>Reason (undo or unlink)<input className={`${field} block mt-1 w-72 max-w-full`} maxLength={500} value={reason} onChange={e => setReason(e.target.value)} /></label>
+            <button type="button" disabled={busy || reason.trim().length < 3} onClick={() => { if (window.confirm('Unlink this bank evidence? Bill payments and funding allocations will remain recorded; they will NOT be paid or reversed again.')) save('reverse'); }} className="border rounded px-3 py-2 flex items-center gap-2 disabled:opacity-50"><Undo2 size={14} /> Unlink bank evidence only (bills stay paid)</button>
+            <button type="button" disabled={busy || reason.trim().length < 5} onClick={() => { if (window.confirm('Undo this matching? The bill payments it recorded are voided (kept on file, marked voided), so every bill goes back to unpaid — still validated and selectable on a new wire. The bank line is free to match again.')) save('undo_matching'); }} className="border-2 border-red-700 text-red-800 font-semibold rounded px-3 py-2 flex items-center gap-2 disabled:opacity-50"><Undo2 size={14} /> Undo matching — bills back to unpaid</button>
           </div>}
         </> : <>
           {data.reversed_count > 0 && <p className="mb-3 text-amber-800">Earlier bank evidence was unlinked. Use Link a recorded payment to reuse the payments already entered.</p>}

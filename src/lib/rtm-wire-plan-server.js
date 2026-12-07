@@ -5,13 +5,24 @@
 // used twice. A failed link changes nothing and leaves the wire waiting with the reason on screen.
 // Nothing is deleted: a wire nobody wants is cancelled and kept.
 import { bankSnapshot, moneyCents } from './rtm-bank-reconciliation';
-import { decideRtmWirePlans, planCandidates, planWantCents, cents, EXTRA_MAX_CENTS, LOOK_BACK_DAYS } from './rtm-wire-plan-match';
+import { decideRtmWirePlans, planCandidates, planWantCents, cents, EXTRA_MAX_CENTS, LOOK_BACK_DAYS, sentOverdue } from './rtm-wire-plan-match';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { isPrivateRow } from './private-accounts-server';
 import { loadBillCredits } from './vendor-credits-server';
 import { audit } from './audit-server';
 
 export var PLAN_COLS = 'id, created_by, created_at, wire_date, currency, allocations, bills_total, bank_fee, note, status, bank_transaction_id, reconciliation_id, linked_at, linked_by, linked_auto, extra_charge, cancelled_at, cancelled_by, cancel_reason, last_check, last_check_at, updated_at';
+// Max 7 Dec 2026 — a wire is a DRAFT until “Send” (1st signature) and a second person's sign-off (it is sent; only then looked for)
+export var OPEN_STATUSES = ['draft', 'to_sign', 'waiting'];
+export var PLAN_COLS_SENT = PLAN_COLS + ', sent_by, sent_at, signoff_by, signoff_at';
+export var SEND_SQL_MISSING = 'Send and the second sign-off need the database update sql/rtm-wire-send-and-undo.sql. Nothing was saved.';
+export function isMissingSendColumns(err) { return !!(err && (err.code === '42703' || /sent_by|sent_at|signoff_by|signoff_at/.test(String(err.message || '')) && /does not exist|schema cache|Could not find/i.test(String(err.message || '')))); }
+// read wires with the sign-off columns; before the SQL is run, the same read without them
+export async function selectPlans(build) {
+  var r = await build(PLAN_COLS_SENT);
+  if (r && r.error && isMissingSendColumns(r.error)) { r = await build(PLAN_COLS); if (r && !r.error) { r.send_sql_missing = true; } }
+  return r;
+}
 var LINE_COLS = 'id, date, posted_date, amount_abs, iso_currency, name, merchant_name, account_id, wave_business_id, direction, pending, review_status, transfer_group_id, matched_invoice_id';
 
 export function isMissingTable(err) { return !!(err && (err.code === '42P01' || err.code === 'PGRST205' || /rtm_wire_plans/.test(String(err.message || '')) && /does not exist|schema cache/.test(String(err.message || '')))); }
@@ -43,7 +54,7 @@ async function inIds(db, table, select, field, ids) {
 export function waitingPortions(plans, exceptId) {
   var byBill = {}, byFunding = {};
   (plans || []).forEach(function (p) {
-    if (!p || p.status !== 'waiting' || p.id === exceptId) { return; }
+    if (!p || OPEN_STATUSES.indexOf(p.status) < 0 || p.id === exceptId) { return; } // a draft promises its money too
     (Array.isArray(p.allocations) ? p.allocations : []).forEach(function (a) {
       var c = moneyCents(a && a.amount);
       if (!c) { return; }
@@ -55,9 +66,9 @@ export function waitingPortions(plans, exceptId) {
 }
 
 export async function loadWaitingPlans(raw) {
-  var r = await raw.from('rtm_wire_plans').select(PLAN_COLS).eq('status', 'waiting').order('wire_date');
+  var r = await selectPlans(function (cols) { return raw.from('rtm_wire_plans').select(cols).in('status', OPEN_STATUSES).order('wire_date'); });
   if (r.error) { return { error: r.error, missing: isMissingTable(r.error), plans: [] }; }
-  return { plans: r.data || [] };
+  return { plans: r.data || [], send_sql_missing: !!r.send_sql_missing };
 }
 
 // Bills a new RTM wire may pay + the KTC→RTM funding transfers with money left — the same rules as the bank-line way.
@@ -251,11 +262,11 @@ export async function autoLinkRtmWirePlans(raw, opts) {
 
 // For the screen: the RTM wires (waiting first, then the last 60 days of linked / cancelled), with bills and the lines that fit.
 export async function listRtmWirePlans(raw, db, scope) {
-  var r = await raw.from('rtm_wire_plans').select(PLAN_COLS).order('created_at', { ascending: false }).limit(300);
+  var r = await selectPlans(function (cols) { return raw.from('rtm_wire_plans').select(cols).order('created_at', { ascending: false }).limit(300); });
   if (r.error) { return { error: r.error, missing: isMissingTable(r.error) }; }
   var all = r.data || [];
   var since = addDays(todayIso(), -60);
-  var shown = all.filter(function (p) { return p.status === 'waiting' || String(p.updated_at || '').substring(0, 10) >= since; });
+  var shown = all.filter(function (p) { return OPEN_STATUSES.indexOf(p.status) >= 0 || String(p.updated_at || '').substring(0, 10) >= since; });
   var billIds = [];
   shown.forEach(function (p) { (p.allocations || []).forEach(function (a) { billIds.push(a.bill_id); }); });
   var bills = await inIds(db, 'vendor_bills', 'id,vendor_name,bill_number,release_number', 'id', billIds);
@@ -269,10 +280,14 @@ export async function listRtmWirePlans(raw, db, scope) {
   var lineBy = {}; linkedLines.forEach(function (l) { lineBy[l.id] = l; });
   var today = todayIso();
   var users = {};
-  var uids = Array.from(new Set(shown.map(function (p) { return p.created_by; }).concat(shown.map(function (p) { return p.linked_by; })).concat(shown.map(function (p) { return p.cancelled_by; })).filter(Boolean)));
+  var uids = Array.from(new Set(shown.map(function (p) { return p.created_by; }).concat(shown.map(function (p) { return p.linked_by; })).concat(shown.map(function (p) { return p.cancelled_by; }))
+    .concat(shown.map(function (p) { return p.sent_by; })).concat(shown.map(function (p) { return p.signoff_by; })).filter(Boolean)));
   if (uids.length) { var u = await raw.from('users').select('id,name,email').in('id', uids); ((u && u.data) || []).forEach(function (x) { users[x.id] = x.name || x.email || ''; }); }
-  return { plans: shown.map(function (p) {
-    var lines2 = p.status === 'waiting' ? planCandidates(p, lines.filter(function (l) { return !isPrivateRow(l, scope); }), today, taken) : [];
+  return { send_sql_missing: !!r.send_sql_missing, plans: shown.map(function (p) {
+    var mine = lines.filter(function (l) { return !isPrivateRow(l, scope); });
+    var overdue = p.status === 'waiting' && sentOverdue(p, today);
+    var lines2 = p.status === 'waiting' ? planCandidates(p, mine, today, taken) : [];
+    if (overdue && !lines2.length) { lines2 = planCandidates(p, mine, today, taken, { wide: true }); } // past the 7 days: show every line that fits, for a person
     var ln = p.bank_transaction_id ? lineBy[p.bank_transaction_id] : null;
     return { id: p.id, status: p.status, wire_date: p.wire_date, currency: p.currency, note: p.note, bills_total: Number(p.bills_total), bank_fee: Number(p.bank_fee),
       total: r2(Number(p.bills_total) + Number(p.bank_fee)), created_at: p.created_at, created_by_name: users[p.created_by] || '',
@@ -281,6 +296,7 @@ export async function listRtmWirePlans(raw, db, scope) {
       candidates: lines2.slice(0, 8),
       linked_line: ln && !isPrivateRow(ln, scope) ? { id: ln.id, date: ln.posted_date || ln.date, amount: Number(ln.amount_abs), text: ln.merchant_name || ln.name || '' } : null,
       linked_at: p.linked_at, linked_auto: p.linked_auto, linked_by_name: users[p.linked_by] || '', extra_charge: p.extra_charge == null ? null : Number(p.extra_charge),
-      cancelled_at: p.cancelled_at, cancelled_by_name: users[p.cancelled_by] || '', cancel_reason: p.cancel_reason };
+      cancelled_at: p.cancelled_at, cancelled_by_name: users[p.cancelled_by] || '', cancel_reason: p.cancel_reason,
+      reconciliation_id: p.reconciliation_id || null, sent_by: p.sent_by || null, sent_at: p.sent_at || null, sent_by_name: users[p.sent_by] || '', signoff_at: p.signoff_at || null, signoff_by_name: users[p.signoff_by] || '', overdue: overdue };
   }) };
 }

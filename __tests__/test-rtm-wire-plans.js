@@ -233,7 +233,7 @@ test('a run that stopped after the database recorded it is finished on the next 
 });
 
 test('table not installed → the callers carry on (fail-soft), nothing linked', async () => {
-  const db = { from: () => ({ select() { return this; }, eq() { return this; }, order() { return Promise.resolve({ data: null, error: { code: '42P01', message: 'relation "rtm_wire_plans" does not exist' } }); } }) };
+  const db = { from: () => ({ select() { return this; }, eq() { return this; }, in() { return this; }, order() { return Promise.resolve({ data: null, error: { code: '42P01', message: 'relation "rtm_wire_plans" does not exist' } }); } }) };
   const r = await S.autoLinkRtmWirePlans(db, {});
   assert.equal(r.missing, true); assert.equal(r.linked.length, 0);
 });
