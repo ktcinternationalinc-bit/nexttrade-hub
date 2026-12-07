@@ -1039,11 +1039,7 @@ export default function WirePackagesPanel(props) {
       var standardLeft = standardBills.filter(function (line) { return (A.my_reviewed || []).indexOf(line.bill_id) < 0; }).length;
       var signDisabled = busy || !allValid || standardLeft > 0 || (second && (!wc || wc.error || confirmed < warehouseBills.length));
       var ovrd = (det.checks.checks || []).filter(function (c) { return c.level === 'overridden'; });
-      var ovrd = (det.checks.checks || []).filter(function (check) { return check.level === 'overridden'; });
       nextBox = <div><div className="mb-2" style={{ color: INK }}>{second ? 'First signature by ' + A.signoff1.name + '. A different person completes the second signature.' : 'The wire check passed. Open each bill below before signing.'}</div>
-        {ovrd.length > 0 && <div className="rounded-lg p-2 mb-2" style={{ background: '#fff7ed', border: '1px solid #fdba74' }}>
-          <div className="text-[12px] font-extrabold mb-1" style={{ color: '#9a3412' }}>{'↷ ' + ovrd.length + ' problem(s) were OVERRIDDEN — read before signing:'}</div>
-          {ovrd.map(function (c, i) { return <div key={i} className="text-[12px]" style={{ color: '#7c2d12' }}>{'• ' + c.text + ' — overridden by ' + ((c.override && c.override.by_name) || 'someone') + ': “' + ((c.override && c.override.reason) || '') + '”'}</div>; })}</div>}
         {ovrd.length > 0 && <div className="rounded-lg p-2 mb-2" style={{ background: '#fff7ed', border: '1px solid #fdba74' }}>
           <div className="text-[12px] font-extrabold mb-1" style={{ color: '#9a3412' }}>{'↷ ' + ovrd.length + ' problem(s) were OVERRIDDEN — read before signing:'}</div>
           {ovrd.map(function (c, i) { return <div key={i} className="text-[12px]" style={{ color: '#7c2d12' }}>{'• ' + c.text + ' — overridden by ' + ((c.override && c.override.by_name) || 'someone') + ': “' + ((c.override && c.override.reason) || '') + '”'}</div>; })}</div>}
@@ -1052,7 +1048,7 @@ export default function WirePackagesPanel(props) {
           : (st === 'awaiting_2nd' && A.i_signed_first) ? <div className="font-bold" style={{ color: '#9a3412' }}>You signed first — the 2nd signature must be someone else.</div>
           : <div className="space-y-3">
             {second && wc && wc.error && <div role="alert" className="text-sm font-semibold" style={{ color: '#9a3412' }}>{wc.error}</div>}
-            {second && warehouseBills.length > 0 && <div className="rounded-lg border border-blue-200 bg-blue-50 p-3" style={{ color: INK }}>
+            {second && warehouseBills.length > 0 && <div className="hub-light rounded-lg border border-blue-200 bg-blue-50 p-3" style={{ color: INK }}>
               <div className="font-extrabold">1. Confirm bills in Warehouse Check</div>
               <div className="my-1 text-sm">{confirmed} of {warehouseBills.length} confirmed by you.</div>
               <Btn big color="#1d4ed8" onClick={function () { window.dispatchEvent(new CustomEvent('hub-open-warehouse-check', { detail: { wire_id: P.id, seq: P.seq, secondSignoff: true } })); }}>{confirmed === warehouseBills.length ? 'View Warehouse Check' : 'Open Warehouse Check'}</Btn>

@@ -625,7 +625,7 @@ export default function WeightCheckInvoices(props) {
   }
 
   var tile = { flex: '1 1 220px', background: '#ffffff', border: '1px solid ' + LINE, borderRadius: 12, padding: 12 };
-  return <div style={{ color: INK, fontSize: 13 }}>
+  return <div className="hub-light" style={{ color: INK, fontSize: 13 }}>
     {secondSignoff && <section className="mb-4 rounded-lg border border-blue-200 bg-blue-50 p-3" aria-label="Second signature">
       <div className="text-base font-extrabold">Warehouse Check for {props.wirePreset.seq ? 'wire #' + props.wirePreset.seq : 'this wire'}</div>
       {(!data || (signoff && signoff.ok)) && <div className="mt-1" role="status">{signoff ? confirmedBills + ' of ' + signoffBills.length + ' bills confirmed by you.' : 'Loading the bills for your second signature…'}</div>}
