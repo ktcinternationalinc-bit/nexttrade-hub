@@ -11,7 +11,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { fillToAmount, fillVendors } from '../lib/wire-fill'; // v55.83-SC — build a wire for an amount
 import { requestFit } from '../lib/wire-funding';
-import { wireBillsToShow, groupByVendor, groupTotals, tickGroup, billsForChosenVendors } from '../lib/wire-bill-tree';
+import { wireBillsToShow, groupByVendor, groupTotals, tickGroup } from '../lib/wire-bill-tree';
+import { billsForChosenVendors } from '../lib/wire-bill-tree'; // v55.83-AEF — the vendor chip narrows the list
 import PriceIssueNotes from './PriceIssueNotes'; // v55.83-AEF — a note for every issue
 import { missingIssueNotes, composeResolution } from '../lib/price-issue-notes'; // v55.83-VK — the company's bills as a tree
 import { validatedPicks } from '../lib/wire-bill-tree';
