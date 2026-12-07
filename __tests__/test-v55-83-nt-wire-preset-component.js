@@ -48,6 +48,7 @@ function fakeHubFetch(url, init) {
 var realLoad = Module._load;
 Module._load = function (request, parent, isMain) {
   if (request === 'react') { return Object.assign({ __esModule: true, default: FakeReact }, FakeReact); }
+  if (request === 'react-dom') { return { __esModule: true, createPortal: function (el) { return el; } }; } // v55.83-AEG: the Validate-now pop-up imports createPortal; the fake React has no real renderer
   if (/lib[\\/]hub-fetch$/.test(request)) { return { __esModule: true, hubFetch: fakeHubFetch }; }
   if (/lib[\\/]supabase$/.test(request)) { return { __esModule: true, supabase: { storage: { from: function () { return {}; } } } }; }
   if (/\.\/(BillLinesPanel|WireInboxPanel)$/.test(request)) { var Dummy = function () { return null; }; return { __esModule: true, default: Dummy, PriceCheckBox: Dummy }; }
