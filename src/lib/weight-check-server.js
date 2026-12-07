@@ -6,6 +6,7 @@ import { canonical, normRef, billReferences, proposeLinks, currentLinks, buildGr
   needsDecision, needsAttention, blockedState, diffInputs, receiptKey, WC_BUILD, OUTCOME_WORDS, STATE_WORDS, BASIS_LABEL, vendorKey } from './weight-check';
 import { fetchReceipts, MAX_IDS, MAX_REFS } from './weight-check-feed-server';
 import { US_WAVE_BUSINESS_ID } from './business-of';
+import { obsoleteSource, obsoleteBillKind, obsoleteRefs, compareObsolete } from './weight-check-obsolete'; // v55.83-AEN
 
 export function sha(x) { return crypto.createHash('sha256').update(typeof x === 'string' ? x : canonical(x)).digest('hex'); }
 var PAGE = 1000;
@@ -129,12 +130,12 @@ export async function storeAnswer(db, runId, ans) {
 // Returns { ok, run_id, error, counts }. A failure keeps the earlier copy untouched.
 export async function recheckWarehouse(db, env, userId, trigger, bills, linkRows, fetchImpl) {
   var ids = {}; (linkRows || []).forEach(function (l) { ids[String(l.receipt_id)] = true; });
-  var refs = {}; (bills || []).forEach(function (b) { billReferences(b).forEach(function (r) { refs[r.norm] = true; }); });
+  var refs = {}; (bills || []).forEach(function (b) { billReferences(b).forEach(function (r) { refs[r.norm] = true; }); obsoleteRefs(b).forEach(function (r) { refs[r.norm] = true; }); }); // v55.83-AEN: + every long number of the reference (obsolete system)
   var idList = Object.keys(ids); var refList = Object.keys(refs);
   var probe = await fetchReceipts(env, { refs: [] }, fetchImpl); // checks the address / token set-up only (no request)
   var source = probe.source || 'unknown';
   var runId = await startRun(db, trigger, userId, source);
-  var counts = { asked_ids: idList.length, asked_refs: refList.length, stored_new_versions: 0, unchanged: 0, incomplete: 0, removed: 0, receipts: 0 };
+  var counts = { asked_ids: idList.length, asked_refs: refList.length, stored_new_versions: 0, unchanged: 0, incomplete: 0, removed: 0, receipts: 0, obsolete_receipts: 0, obsolete_stored: 0, obsolete_not_sent: 0 };
   var lookups = null; var generated = null; var site = null; var complete = true; var errors = [];
   var searches = [];
   try {
@@ -150,6 +151,16 @@ export async function recheckWarehouse(db, env, userId, trigger, bills, linkRows
       if (p.refs && ans.complete) { // a reference search counts only when the whole answer came back
         p.refs.forEach(function (ref) { searches.push({ fetch_run_id: runId, source: ans.source, ref_norm: ref, found: ans.receipts.filter(function (r) { return (r.refs || []).indexOf(ref) >= 0; }).length }); });
       }
+      // v55.83-AEN (Max 7 Dec): the OBSOLETE system scan-ins, stored under their OWN source so nothing that reads the regular receipts sees them.
+      // An older warehouse feed sends no obsolete block: nothing is recorded, so the bill says the obsolete system was not checked.
+      if (p.refs && ans.obsolete && ans.obsolete.present) {
+        var oSrc = obsoleteSource(ans.source);
+        var oc = await storeAnswer(db, runId, { source: oSrc, receipts: ans.obsolete.receipts || [], not_found_ids: [] });
+        counts.obsolete_receipts += (ans.obsolete.receipts || []).length; counts.obsolete_stored += oc.stored_new_versions;
+        if (ans.obsolete.ok && ans.obsolete.complete) {
+          p.refs.forEach(function (ref) { searches.push({ fetch_run_id: runId, source: oSrc, ref_norm: ref, found: (ans.obsolete.receipts || []).filter(function (r) { return (r.refs || []).indexOf(ref) >= 0; }).length }); });
+        } else { complete = false; }
+      } else if (p.refs && p.refs.length) { counts.obsolete_not_sent++; }
     }
     var L_sc = chunks(searches, 200); for (var i_sc = 0; i_sc < L_sc.length; i_sc++) { var sc = L_sc[i_sc]; var si = await db.from('wc_ref_searches').insert(sc); if (si.error) { throw new Error(si.error.message); } }
     await finishRun(db, runId, { ok: true, complete: complete, site: site, feed_generated_at: generated, counts: counts, lookups: lookups });
@@ -196,7 +207,7 @@ export async function assemble(db, focusIds, floor, opts) {
   var hidden = {}; allBillIds.forEach(function (id) { if (!billAllowed(bills[id], floor)) { hidden[id] = true; } });
   var visibleIds = allBillIds.filter(function (id) { return !hidden[id]; });
   var linesByBill = {};
-  var L_c4 = chunks(visibleIds, 200); for (var i_c4 = 0; i_c4 < L_c4.length; i_c4++) { var c4 = L_c4[i_c4]; (await all(function () { return db.from('vendor_bill_lines').select('id, bill_id, line_no, line_kind, description, item_key, qty, unit').in('bill_id', c4).order('line_no', { ascending: true }); })).forEach(function (l) { (linesByBill[l.bill_id] = linesByBill[l.bill_id] || []).push(l); }); }
+  var L_c4 = chunks(visibleIds, 200); for (var i_c4 = 0; i_c4 < L_c4.length; i_c4++) { var c4 = L_c4[i_c4]; (await all(function () { return db.from('vendor_bill_lines').select('id, bill_id, line_no, line_kind, description, item_key, qty, unit, unit_price, amount').in('bill_id', c4).order('line_no', { ascending: true }); })).forEach(function (l) { (linesByBill[l.bill_id] = linesByBill[l.bill_id] || []).push(l); }); }
   // 3. receipts (latest stored versions), maps, tolerance
   var recIds = {}; links.forEach(function (l) { recIds[String(l.receipt_id)] = true; });
   var focusRefs = {}; focusIds.forEach(function (id) { if (bills[id] && !hidden[id]) { billReferences(bills[id]).forEach(function (r) { focusRefs[r.norm] = true; }); } });
@@ -220,6 +231,18 @@ export async function assemble(db, focusIds, floor, opts) {
   if (tolR.error) { throw new Error(tolR.error.message); }
   var tolerance = (tolR.data || [])[0] || null;
   var lookups = (o.lookups) || {};
+  // 3b. v55.83-AEN (Max 7 Dec): the OBSOLETE system — stored obsolete receipts and searches for the focus bills that have obsolete / yard lines
+  var obsSrc = obsoleteSource(source); var obsBills = {}; var obsRefs = {};
+  focusIds.forEach(function (id) { var b0 = bills[id]; if (!b0 || hidden[id]) { return; } var kd = obsoleteBillKind(linesByBill[id] || []); if (!kd) { return; } var rf = obsoleteRefs(b0); obsBills[id] = { kind: kd, refs: rf }; rf.forEach(function (r) { obsRefs[r.norm] = true; }); });
+  var obsRefList = Object.keys(obsRefs); var obsCand = {}; var obsSearches = {}; var obsReceipts = [];
+  if (obsRefList.length) {
+    var L_o1 = chunks(obsRefList, 100); for (var i_o1 = 0; i_o1 < L_o1.length; i_o1++) { var o1 = L_o1[i_o1];
+      (await all(function () { return db.from('wc_receipt_versions').select('receipt_id').eq('source', obsSrc).overlaps('refs', o1); })).forEach(function (r) { obsCand[r.receipt_id] = true; });
+      (await all(function () { return db.from('wc_ref_searches').select('ref_norm, found, at').eq('source', obsSrc).in('ref_norm', o1).order('at', { ascending: false }); })).forEach(function (s) { if (!obsSearches[s.ref_norm]) { obsSearches[s.ref_norm] = s; } });
+    }
+    var obsLatest = await latestVersions(db, obsSrc, Object.keys(obsCand));
+    Object.keys(obsLatest).forEach(function (rid) { var v = obsLatest[rid]; var d = Object.assign({}, v.data || {}, { source: obsSrc, id: rid, state: v.state }); obsReceipts.push(d); versions[obsSrc + ':' + rid] = { version_no: v.version_no, content_hash: v.content_hash, fetched_at: v.fetched_at, last_verified_at: v.fetched_at }; });
+  }
   // 4. compare
   var items = [];
   groups.forEach(function (g) {
@@ -238,9 +261,21 @@ export async function assemble(db, focusIds, floor, opts) {
     var b = bills[id]; if (!b || hidden[id] || linkedBill[id]) { return; }
     var refs = billReferences(b);
     var searched = refs.length > 0 && refs.every(function (r) { return !!searches[r.norm]; });
-    var pool = Object.keys(receipts).map(function (k) { return receipts[k]; }).filter(function (r) { return !(rejected[id] || {})[r.source + ':' + r.id]; });
+    var pool = Object.keys(receipts).map(function (k) { return receipts[k]; }).filter(function (r) { return r.system !== 'obsolete' && !(rejected[id] || {})[r.source + ':' + r.id]; }); // v55.83-AEN: an obsolete receipt is never proposed as a regular link
     var prop = proposeLinks(b, pool);
     var it = unlinkedBillItem(b, prop, refs.length === 0 ? true : searched || prop.candidates.length > 0);
+    // v55.83-AEN: no receipt in the regular scan-ins → look in the OBSOLETE system (found / yards differ / not found replaces 'no receipt')
+    if (obsBills[id] && !prop.candidates.length) {
+      var oc = compareObsolete({ bill: b, lines: linesByBill[id] || [], kind: obsBills[id].kind, refs: obsBills[id].refs, receipts: obsReceipts, searches: obsSearches });
+      if (oc.item) {
+        var oi = oc.item; oi.receipt_versions = (oi.receipt_keys || []).map(function (k) { return Object.assign({ key: k }, versions[k] || {}); });
+        var olv = oi.receipt_versions.map(function (v) { return v.last_verified_at || null; }); oi.last_verified_at = olv.length && olv.every(Boolean) ? olv.slice().sort()[0] : null;
+        oi.links = []; oi.searched_at = (oi.obsolete.refs_looked || []).map(function (r) { return { ref: r.ref, basis: r.basis, at: r.at, found: r.found, system: 'obsolete' }; });
+        obsReceipts.forEach(function (r) { if ((oi.receipt_keys || []).indexOf(r.source + ':' + r.id) >= 0) { receipts[r.source + ':' + r.id] = r; } });
+        items.push(oi); return;
+      }
+      if (oc.note) { it.reasons = (it.reasons || []).concat([oc.note]); }
+    }
     var previews = [];
     // Max 25 Nov: show the comparison straight away against the ONE receipt that carries this bill's reference. It is a PREVIEW:
     // nothing about it can be decided until a person confirms that receipt (the link rule stays); "Approved" on the Invoices card
@@ -277,7 +312,7 @@ export async function assemble(db, focusIds, floor, opts) {
     it.history = st.history.map(publicDecision);
     it.changed = st.changed ? diffInputs(st.decision && st.decision.snapshot && st.decision.snapshot.inputs, it.inputs) : null;
     it.outstanding = it.needs_attention && isOutstanding(it.state);
-    it.outcome_words = OUTCOME_WORDS[it.outcome] || it.outcome;
+    it.outcome_words = (it.obsolete && it.obsolete.outcome_words) || OUTCOME_WORDS[it.outcome] || it.outcome; // v55.83-AEN: say where it was looked for
     it.state_words = STATE_WORDS[it.state] || '';
     // a preview is information only: never decided, never counted (the bill's own "confirm the receipt" item stays outstanding)
     if (it.preview) { it.needs_decision = false; it.needs_attention = false; it.outstanding = false; it.state = 'awaiting_link'; it.state_words = 'receipt not confirmed yet'; it.decision = null; it.issue = null; it.history = []; it.changed = null; }

@@ -12,6 +12,7 @@ import { vendorKey, billItemKey } from '../lib/weight-check';
 import { hubFetch } from '../lib/hub-fetch';
 import { wireBillComparisons, wireComparisonVersion } from '../lib/wire-warehouse-review';
 import BillDocViewer from './BillDocViewer'; // v55.83-ZW: the actual invoice, in a pop-up over the card
+import { obsoleteCardLine } from '../lib/weight-check-obsolete'; // v55.83-AEN
 
 var INK = '#0f172a'; var SUB = '#475569'; var MUTED = '#64748b'; var LINE = '#e2e8f0'; var SOFT = '#f8fafc';
 var GREEN = '#15803d'; var RED = '#b91c1c'; var AMBER = '#b45309'; var BLUE = '#1d4ed8';
@@ -720,6 +721,7 @@ export default function WeightCheckInvoices(props) {
         </div>
         {docBill && docBill.key === inv.key ? <div data-testid="invoice-popup" role="dialog" aria-modal="true" aria-label={'Invoice ' + (docBill.bill.bill_number || '')} onClick={function () { setDocBill(null); }} style={{ position: 'fixed', inset: 0, zIndex: 400, background: 'rgba(0,0,0,0.7)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><div onClick={function (e) { e.stopPropagation(); }} style={{ background: '#ffffff', width: 900, maxWidth: '96vw', maxHeight: '94vh', overflow: 'auto', borderRadius: 2, border: '2px solid #000000' }}><div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 12px', background: '#000000', color: '#ffffff', fontWeight: 800, fontSize: 13 }}><span style={{ flex: 1 }}>{(docBill.bill.vendor || '') + ' · Bill ' + (docBill.bill.bill_number || '') + (docBill.bill.bill_date ? ' · ' + docBill.bill.bill_date : '')}</span><button data-testid="close-invoice" onClick={function () { setDocBill(null); }} style={Object.assign(btn('#ffffff', '#000000'), { padding: '4px 12px' })}>Close ✕</button></div><div style={{ padding: 10 }}><BillDocViewer bill={{ id: docBill.bill.id, attachment_path: docBill.bill.attachment_path || '' }} /></div></div></div> : null}
         <div style={{ fontSize: 12, color: MUTED, marginTop: 4 }}>{receipts.length ? receipts.join('   ·   ') : 'No warehouse receipt linked yet'}</div>
+        <ObsoleteNotes inv={inv} />
         {/* v55.83-AEL (Max 7 Dec) — what the first person validated, issue by issue, and what they changed, BEFORE the warehouse answer */}
         {inv.bills.map(function (b) { return <FirstValidationFor key={'fv' + b.id} billId={b.id} label={inv.bills.length > 1 ? 'Bill ' + (b.bill_number || '') : ''} />; })}
         {inv.previewed && inv.proposed ? <div style={{ fontSize: 12, marginTop: 8, padding: '6px 10px', borderRadius: 8, background: '#eff6ff', color: '#1e3a8a', border: '1px solid #bfdbfe' }}>{'Matched by reference to warehouse receipt ' + (inv.proposed.reference_number || inv.proposed.receipt_id) + ' (' + inv.proposed.bill_value + ' = ' + inv.proposed.receipt_value + '). Shown for review — pressing Approved confirms this receipt belongs to the bill.'}</div> : null}
@@ -791,4 +793,19 @@ export default function WeightCheckInvoices(props) {
     {secondSignoff && signoffBills.length > 0 && confirmedBills === signoffBills.length && props.wirePreset.onBack &&
       <button type="button" onClick={props.wirePreset.onBack} style={Object.assign(btn(GREEN, '#ffffff'), { marginTop: 12 })}>Back to this wire to sign</button>}
   </div>;
+}
+
+// v55.83-AEN (Max 7 Dec: "for the obsoletes, you have to look in the obsolete system"): a bill looked for in the warehouse's OBSOLETE
+// system says so on its card — found (✓, with the receipt's pallets, yards and rolls), yards differ or not found (both need a note).
+// Self-contained: reads only rows the server marked .obsolete; a light box on the white card, so it carries hub-light (v55.83-AEK).
+export function ObsoleteNotes(props) {
+  var rows = ((props.inv && props.inv.rows) || []).filter(function (r) { return r && r.obsolete; });
+  if (!rows.length) { return null; }
+  return <div data-testid="obsolete-notes">{rows.map(function (r) {
+    var c = obsoleteCardLine(r.obsolete, r.figures); if (!c) { return null; }
+    return <div key={r.item_key} data-testid="obsolete-note" className={'hub-light rounded-lg border p-2 ' + (c.ok ? 'bg-green-50' : 'bg-red-50')} style={{ fontSize: 12, marginTop: 8, fontWeight: 700 }}>
+      <div style={{ color: c.ok ? GREEN : RED }}>{c.text}</div>
+      {c.commission ? <div style={{ fontWeight: 500, color: INK, marginTop: 2 }}>{c.commission}</div> : null}
+    </div>;
+  })}</div>;
 }

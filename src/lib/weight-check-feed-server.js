@@ -16,6 +16,7 @@
 // SWC-safe: var + string concatenation.
 import { warehouseFeedConfig, feedIdentityProblem } from './warehouse-feed-config';
 import { normRef } from './weight-check';
+import { normaliseObsoleteBlock } from './weight-check-obsolete'; // v55.83-AEN
 
 export var MAX_IDS = 100; export var MAX_REFS = 100;
 var RECEIPT_FIELDS = ['id', 'reference_number', 'nexpac_bill', 'supplier_id', 'warehouse_id', 'is_draf', 'non_billable', 'is_bonded_order', 'receipt_date', 'updated_at', 'log_count', 'item_count'];
@@ -89,7 +90,9 @@ export function normaliseAnswer(ans, cfg, mode, asked) {
     ans.not_found_ids.forEach(function (i) { var k = idStr(i); if (askedSet[k]) { notFound.push(k); } }); // only ids we asked for, and only from a successful id look-up
   }
   return { ok: true, source: cfg.source, site: ans.site || cfg.host, generated_at: ans.generated_at || null, receipts: out, not_found_ids: notFound, lookups: lookups,
-    complete: ans.truncated !== true && out.every(function (r) { return r.read_complete; }), ref_counts: ans.ref_counts && typeof ans.ref_counts === 'object' ? ans.ref_counts : null };
+    complete: ans.truncated !== true && out.every(function (r) { return r.read_complete; }), ref_counts: ans.ref_counts && typeof ans.ref_counts === 'object' ? ans.ref_counts : null,
+    // v55.83-AEN (Max 7 Dec): the OBSOLETE system scan-ins of a ?refs= answer (add-only block; an older feed has none → present: false)
+    obsolete: mode === 'refs' ? normaliseObsoleteBlock(ans.obsolete, cfg.source) : { present: false, ok: false, complete: false, receipts: [] } };
 }
 export function receiptRefs(r) {
   var vals = [r.reference_number, r.nexpac_bill, r.info && r.info.cgt_reference, r.info && r.info.container_trailer_number];

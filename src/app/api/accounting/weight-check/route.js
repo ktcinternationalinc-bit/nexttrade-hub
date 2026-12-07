@@ -28,6 +28,7 @@ import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { assemble, recheckWarehouse, lastRun, billAllowed, sha, decisionSnapshot, missingTables, latestMaps, loadVendorScope, inVendorScope, chunksByLength, MAX_IN_CHARS, dbReadError } from '../../../../lib/weight-check-server';
 import { WC_BUILD, allowedDecisions, DECISION_PERM, reportStatus, normRef, vendorKey, billItemKey, OUTCOME_WORDS, STATE_WORDS, BASIS_LABEL } from '../../../../lib/weight-check';
 import { receiptsFeedConfig } from '../../../../lib/weight-check-feed-server';
+import { obsoleteFigures, obsoleteSummary } from '../../../../lib/weight-check-obsolete'; // v55.83-AEN
 import { isServiceOnlyBill } from '../../../../lib/bill-extract'; // v55.83-ZY
 import { loadValidationSummary } from '../../../../lib/validation-summary'; // Max 7 Dec — the first validation, shown before the warehouse answer
 
@@ -552,6 +553,14 @@ function receiptsPublic(A, lookups) {
 }
 function receiptPublic(r) {
   if (!r) { return null; }
+  // v55.83-AEN: a receipt of the warehouse's OBSOLETE system (yards and rolls) — said so wherever the receipt is named
+  if (r.system === 'obsolete') {
+    var obf = obsoleteFigures(r);
+    return { key: (r.source || '') + ':' + r.id, id: r.id, state: r.state, system: 'obsolete', reference_number: r.reference_number || null, nexpac_bill: r.nexpac_bill || null, cgt_reference: r.bond ? r.bond.cgt_reference || null : null,
+      container: null, uom: 'yards', receipt_date: r.receipt_date || null, is_draft: false, supplier: r.supplier ? r.supplier.name : null,
+      warehouse: 'OBSOLETE system' + (r.warehouse && r.warehouse.name ? ' · ' + r.warehouse.name : '') + ' · ' + obf.pallets + ' pallets · ' + obf.yd + ' yd · ' + obf.rolls + ' rolls',
+      summary: obsoleteSummary(r), pallets: obf.pallets, yards: obf.yd, rolls: obf.rolls, gross_weight_note: null, declared: null, scans: obf.pallets };
+  }
   return { key: (r.source || '') + ':' + r.id, id: r.id, state: r.state, reference_number: r.reference_number || null, nexpac_bill: r.nexpac_bill || null, cgt_reference: r.info ? r.info.cgt_reference || null : null,
     container: r.info ? r.info.container_trailer_number || null : null, uom: r.info ? r.info.uom || null : null, receipt_date: r.receipt_date || null, is_draft: Number(r.is_draf) === 1,
     supplier: r.supplier ? r.supplier.name : null, warehouse: r.warehouse ? r.warehouse.name : null, gross_weight_note: r.info && r.info.inbound_weight_gross ? 'gross (truck scale): ' + r.info.inbound_weight_gross + ' — never compared with net goods' : null,
@@ -575,7 +584,8 @@ function itemPublic(i, A, names, lookups) {
     decision: dec(i.decision), issue: dec(i.issue), history: (i.history || []).map(dec), changed: i.changed || null, comparison_fp: i.comparison_fp || null,
     last_verified_at: limited ? null : (i.last_verified_at || null), stale: false,
     preview: !!i.preview, proposed_receipt: i.preview && i.proposed_receipt ? { receipt_id: i.proposed_receipt.receipt_id, receipt_key: i.proposed_receipt.receipt_key, reference_number: i.proposed_receipt.reference_number, bases: i.proposed_receipt.bases, bill_value: i.proposed_receipt.bill_value, receipt_value: i.proposed_receipt.receipt_value } : null,
-    preview_available: !!i.preview_available, bill_line: limited ? null : (i.bill_line || null)
+    preview_available: !!i.preview_available, bill_line: limited ? null : (i.bill_line || null),
+    obsolete: limited ? null : (i.obsolete || null) // v55.83-AEN: found / not found in the warehouse's OBSOLETE system
   };
 }
 // Codex 11:39 — a saved report seen by someone with a narrower date window. The stored report is never changed; the viewer
