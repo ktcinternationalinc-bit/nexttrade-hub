@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { hubFetch } from '../../lib/hub-fetch';
 import { FLAG_KINDS } from '../../lib/super-admin-watch';
+import { VALIDATION_FILTERS, passesValidation, sortWatchBills, nextSort } from '../../lib/watch-bill-view'; // AEI
 
 var C = { bg: '#000', panel: '#0b0b0b', line: '#262626', text: '#f5f5f5', dim: '#a3a3a3', high: '#dc2626', medium: '#ea580c', low: '#ca8a04', ok: '#16a34a', blue: '#2563eb' };
 var cell = { padding: '6px 8px', borderBottom: '1px solid ' + C.line, verticalAlign: 'top', fontSize: 13 };
@@ -36,6 +37,8 @@ export default function WatchPage() {
   var [kindF, setKindF] = useState('price_any');
   var [q, setQ] = useState('');
   var [from, setFrom] = useState('');
+  var [valF, setValF] = useState('validated'); // AEI (Max 7 Dec) — validated bills first: the ones someone signed off despite a flag
+  var [sortBy, setSortBy] = useState(null);
   var [open, setOpen] = useState({});
   // findings filters
   var [sevF, setSevF] = useState('');
@@ -61,11 +64,17 @@ export default function WatchPage() {
       if (payF && payF !== 'any_paid' && payF !== 'all' && b.pay_state !== payF) { return false; }
       if (kindF === 'price_any' && !b.price_flag_ever) { return false; }
       if (kindF && kindF !== 'price_any' && kindF !== 'all' && b.kinds.indexOf(kindF) < 0) { return false; }
+      if (!passesValidation(b, valF)) { return false; }
       if (from && (b.last_paid || b.bill_date || '') < from) { return false; }
       if (qq && (b.vendor + ' ' + b.bill_number + ' ' + b.release_number + ' ' + b.category).toLowerCase().indexOf(qq) < 0) { return false; }
       return true;
     });
-  }, [data, payF, kindF, q, from]);
+  }, [data, payF, kindF, q, from, valF]);
+  var shownBills = useMemo(function () { return sortWatchBills(bills, sortBy); }, [bills, sortBy]);
+  function sortHead(col, label, right) {
+    var on = sortBy && sortBy.col === col;
+    return <th style={Object.assign({}, head, { cursor: 'pointer', userSelect: 'none' }, right ? { textAlign: 'right' } : {}, on ? { color: C.text } : {})} title="Click to sort; click again to flip" onClick={function () { setSortBy(function (s) { return nextSort(s, col); }); }}>{label}{on ? (sortBy.dir === 'asc' ? ' ▲' : ' ▼') : ''}</th>;
+  }
   var findings = useMemo(function () {
     var rows = (data && data.findings) || []; var qq = fq.trim().toLowerCase();
     return rows.filter(function (f) {
@@ -105,19 +114,23 @@ export default function WatchPage() {
             <option value="price_any">Price check flag (at any time)</option><option value="all">Any AI / Hub flag</option>
             {Object.keys(FLAG_KINDS).map(function (k) { return <option key={k} value={k}>{FLAG_KINDS[k]}</option>; })}
           </select>
+          <select style={ctl} value={valF} onChange={function (e) { setValF(e.target.value); }} aria-label="Validation">
+            {Object.keys(VALIDATION_FILTERS).map(function (k) { return <option key={k} value={k}>{VALIDATION_FILTERS[k]}</option>; })}
+          </select>
+          {sortBy && <button type="button" style={ctl} onClick={function () { setSortBy(null); }}>Clear sort</button>}
           <input style={ctl} type="date" value={from} onChange={function (e) { setFrom(e.target.value); }} aria-label="Paid or dated from" title="Paid (or bill dated) on or after" />
           <input style={Object.assign({}, ctl, { minWidth: 220 })} placeholder="Vendor, bill #, release #, category" value={q} onChange={function (e) { setQ(e.target.value); }} />
           <button type="button" style={ctl} onClick={function () {
-            downloadCsv('flagged-bills.csv', [['Vendor', 'Bill #', 'Bill date', 'Release #', 'Total', 'Paid', 'Last paid', 'Payment', 'Validated by', 'Flags']].concat(bills.map(function (b) {
+            downloadCsv('flagged-bills.csv', [['Vendor', 'Bill #', 'Bill date', 'Release #', 'Total', 'Paid', 'Last paid', 'Payment', 'Validated by', 'Flags']].concat(shownBills.map(function (b) {
               return [b.vendor, b.bill_number, b.bill_date, b.release_number, b.total, b.paid, b.last_paid, PAY_WORD[b.pay_state], b.validated_by_name, b.flags.map(function (f) { return FLAG_KINDS[f.kind] + (f.detail ? ': ' + f.detail : ''); }).join(' | ')];
             })));
           }}>Download CSV</button>
         </div>
-        <div style={{ color: C.dim, fontSize: 13, marginBottom: 8 }}>{bills.length} bill{bills.length === 1 ? '' : 's'} · total {money(bills.reduce(function (s, b) { return s + b.total; }, 0))} · paid {money(bills.reduce(function (s, b) { return s + b.paid; }, 0))}. Click a row to see every flag, the person's resolution and who validated it.</div>
+        <div style={{ color: C.dim, fontSize: 13, marginBottom: 8 }}>{bills.length} bill{bills.length === 1 ? '' : 's'} · total {money(bills.reduce(function (s, b) { return s + b.total; }, 0))} · paid {money(bills.reduce(function (s, b) { return s + b.paid; }, 0))}. Click a column name to sort. Click a row to see every flag, the person's resolution and who validated it.</div>
         <div style={{ overflow: 'auto', maxHeight: '72vh', border: '1px solid ' + C.line }}>
           <table style={{ borderCollapse: 'collapse', width: '100%' }}>
-            <thead><tr><th style={head}>Vendor</th><th style={head}>Bill #</th><th style={head}>Bill date</th><th style={Object.assign({}, head, { textAlign: 'right' })}>Total</th><th style={Object.assign({}, head, { textAlign: 'right' })}>Paid</th><th style={head}>Last paid</th><th style={head}>Validated by</th><th style={head}>Flags</th></tr></thead>
-            <tbody>{bills.map(function (b) {
+            <thead><tr>{sortHead('vendor', 'Vendor')}{sortHead('bill_number', 'Bill #')}{sortHead('bill_date', 'Bill date')}{sortHead('total', 'Total', true)}{sortHead('paid', 'Paid', true)}{sortHead('last_paid', 'Last paid')}{sortHead('validated_by', 'Validated by')}{sortHead('flags', 'Flags')}</tr></thead>
+            <tbody>{shownBills.map(function (b) {
               var isOpen = !!open[b.id];
               return [<tr key={b.id} onClick={function () { setOpen(function (o) { var n = Object.assign({}, o); n[b.id] = !o[b.id]; return n; }); }} style={{ cursor: 'pointer', background: isOpen ? '#141414' : 'transparent' }}>
                 <td style={cell}>{b.vendor}{b.release_number ? <div style={{ color: C.dim, fontSize: 11 }}>Release {b.release_number}</div> : null}</td>
