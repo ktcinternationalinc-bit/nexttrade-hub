@@ -10,6 +10,7 @@ export async function verifiedCaller(req, body, createClient) {
     return { userId: who.profileId, authUserId: who.authUserId }; // authUserId added 5 Dec 2026 (the sign-in id, which can differ from the Hub user id)
   } catch (e) {
     var st = (e && e.status) || 401;
-    return { error: st === 401 ? 'Sign in again — your sign-in could not be verified.' : st === 403 ? 'Your sign-in does not resolve to one active Hub user.' : 'Your sign-in could not be checked right now.', status: st };
+    // 503 = the sign-in service did not answer (Max 7 Dec): say so — never "sign in again" for that
+    return { error: st === 401 ? 'Sign in again — your sign-in could not be verified.' : st === 403 ? 'Your sign-in does not resolve to one active Hub user.' : (st === 503 && e && /not answering/.test(String(e.message || '')) ? String(e.message) : 'Your sign-in could not be checked right now.'), status: st };
   }
 }

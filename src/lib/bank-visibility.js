@@ -61,9 +61,20 @@ export async function identityFromBearerToken(token, createClient, env, request)
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY || !env.SUPABASE_SERVICE_ROLE_KEY)
     reject('The hub server database connection needs configuration.', 503);
   var authClient = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, OPTIONS);
-  var result;
-  try { result = await authClient.auth.getUser(match[1]); }
-  catch (_) { reject('Your sign-in could not be verified. Sign in again.', 401); }
+  // Max, 7 Dec 2026 ("not sure why it is failing asking for sign in again"): the Supabase sign-in service itself timed out (504 at
+  // 17:15 UTC) and that was shown as "sign in again". A slow / unreachable sign-in service is now tried once more, and if it is
+  // still not answering the caller gets 503 "nothing was saved, press again" — a token Supabase REJECTS stays 401 "sign in again".
+  var result = null, slow = false;
+  for (var attempt = 0; attempt < 2; attempt++) {
+    slow = false;
+    try { result = await authClient.auth.getUser(match[1]); }
+    catch (_) { result = null; slow = true; }
+    var er = result && result.error;
+    if (er && (Number(er.status) >= 500 || Number(er.status) === 0 || er.name === 'AuthRetryableFetchError')) { slow = true; }
+    if (!slow) { break; }
+    if (attempt === 0) { await new Promise(function (done) { setTimeout(done, 400); }); }
+  }
+  if (slow) reject('The sign-in check (Supabase) is not answering right now, so nothing was saved. Wait a moment and press again — you do not need to sign in again.', 503);
   var user = result && result.data && result.data.user;
   if (!result || result.error || !user || !UUID.test(user.id || '') || user.is_anonymous === true)
     reject('Your sign-in could not be verified. Sign in again.', 401);
