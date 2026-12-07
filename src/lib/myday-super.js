@@ -52,7 +52,7 @@ export function periodStart(period, today) {
 function inPeriod(date, start) { if (!start) { return true; } var d = dayOf(date); return !!d && d >= start; }
 
 var FLAG_WORD = { price_at_import: 'price check at import', price_now: 'price check now', price_resolved: 'price problem resolved by a note', price_resolution_cleared: 'price note cleared',
-  duplicate_warning: 'possible duplicate', duplicate_dismissed: 'duplicate warning dismissed', reader_problem: 'file reading trouble', disputed: 'disputed', validation_reopened: 'validation reopened' };
+  duplicate_warning: 'possible duplicate', duplicate_dismissed: 'duplicate warning dismissed', reader_problem: 'file reading trouble', disputed: 'disputed', validation_reopened: 'validation reopened', order_override: 'validated without the Warehouse order' };
 var MONEY = function (x) { var n = Math.round(num(x) * 100) / 100; return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
 
 // The /watch "3rd audit" default (flagged by a price check at any time AND money paid on it), as one card.

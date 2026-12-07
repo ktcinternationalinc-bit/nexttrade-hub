@@ -15,6 +15,8 @@ import { importPagesState, pickedPages, problemsBesidesPages, notesWithReleaseSo
 import BillPagesBox from './BillPagesBox'; // v55.83-VV
 import { pdfPageCountFromBase64 } from '../lib/pdf-page-count-browser'; // v55.83-VV — real page count of an imported PDF
 import BillLinesPanel, { PriceCheckBox } from './BillLinesPanel'; // v55.83-RQ
+import PriceIssueNotes from './PriceIssueNotes'; // v55.83-AEF — a note for every issue
+import { missingIssueNotes, composeResolution } from '../lib/price-issue-notes';
 import PriceRulesPanel from './PriceRulesPanel';
 import RepeatingBillsPanel from './RepeatingBillsPanel'; // v55.83-TV
 import NextradeBillsPanel from './NextradeBillsPanel'; // v55.83-TW
@@ -172,7 +174,7 @@ export default function BillsTab(props) {
     var v = vRef.current; if (!v) { return Promise.resolve(null); }
     setVSaved('Saving…');
     return api({ action: 'save_validation_progress', id: v.bill.id, bill_type: v.btype || null, shipment_direction: v.dir || null,
-      draft: { checks: v.checks || {}, notes: v.notes || '', price_resolution: v.price_resolution || '', warehouse_reference: v.warehouse_reference || '' } }).then(function (j) {
+      draft: { checks: v.checks || {}, notes: v.notes || '', price_resolution: v.price_resolution || '', price_notes: v.price_notes || {}, warehouse_reference: v.warehouse_reference || '' } }).then(function (j) {
       if (j && j.ok) {
         var d = new Date(); setVSaved('✓ Saved ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + (j.warning ? ' — ' + j.warning : ''));
         if (j.price_check && vRef.current?.bill.id === v.bill.id && vRef.current.btype === v.btype && vRef.current.dir === v.dir) applyValidationPriceCheck(v.bill.id, j);
@@ -456,7 +458,20 @@ export default function BillsTab(props) {
 
   var catLabelOf = {}; (cats || []).forEach(function (c) { catLabelOf[c.key] = c.label; }); // v55.83-PJ
   var bills = (data && data.bills) || [];
-  const validationBlocker = (validating?.flags || validating?.bill.price_check?.flags || []).find(flag => flag.blocking);
+  // v55.83-AEF — only an issue a note cannot clear (duplicate / conflicting release, no release at all) stops validation outright
+  const vIssueFlags = (validating?.flags || validating?.bill.price_check?.flags || []);
+  const vIssueOpen = !!validating && vIssueFlags.length > 0 && (validating.bill.price_check_status === 'flagged' || !!validating.flags) && (!validating.bill.price_resolved_note || vIssueFlags.some(flag => flag.blocking));
+  const vIssueMissing = vIssueOpen ? missingIssueNotes(vIssueFlags, validating.price_notes || {}) : [];
+  function vStillNeeded(ck0) {
+    if (!validating) { return []; }
+    var out = [];
+    if (!validating.btype) { out.push('Pick the TYPE of bill'); }
+    if (!validating.dir) { out.push('Mark what it is for: Inbound, Outbound or Operational'); }
+    if (!(ck0.matches_records && ck0.goods_received && ck0.charges_accurate)) { out.push('Tick all three checks'); }
+    if (String(validating.notes || '').trim().length < 10) { out.push('Write HOW you verified it (10+ characters)'); }
+    vIssueMissing.forEach(function (m) { out.push('Issue “' + String(m.title).substring(0, 140) + '” — ' + m.why); });
+    return out;
+  }
   const shippingReviewBills = panel === 'weightcheck' ? bills.filter(bill => bill.record_status === 'active' && bill.validation_status !== 'validated' && !bill.price_resolved_at && bill.price_check?.flags?.some(flag => flag.code?.startsWith('shipment_')))
     .sort((a, b) => String(b.bill_date || b.created_at || '').localeCompare(String(a.bill_date || a.created_at || ''))) : [];
   var pfLike = partnerFeeLookalikes(bills); // v55.83-ZP — bill id → the partner-fee bill (same vendor, same total) it looks like
@@ -652,7 +667,7 @@ export default function BillsTab(props) {
     return <span className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: c[0], color: c[1] }}>{st}</span>;
   }
   // v55.83-XL — the validation opener as one function (the PENDING chip and "Open this bill" from Waiting for me both use it)
-  function openValidationFor(b) { closePanels(); var dr = b.validation_draft || {}; var v0 = { bill: b, checks: dr.checks || {}, notes: dr.notes || '', price_resolution: dr.price_resolution || '', warehouse_reference: dr.warehouse_reference || '', dir: (b.shipment_direction === 'inbound' || b.shipment_direction === 'outbound') ? b.shipment_direction : (b.default_direction || ''), dirDefault: !b.shipment_direction && !!b.default_direction, btype: BILL_TYPE_LABEL[b.bill_type] ? b.bill_type : '' }; vRef.current = v0; setVSaved(dr.at ? 'Picked up where ' + (dr.by_name || 'someone') + ' left off (' + String(dr.at).substring(0, 16).replace('T', ' ') + ')' : ''); setValidating(v0); }
+  function openValidationFor(b) { closePanels(); var dr = b.validation_draft || {}; var v0 = { bill: b, checks: dr.checks || {}, notes: dr.notes || '', price_resolution: dr.price_resolution || '', price_notes: (dr.price_notes && typeof dr.price_notes === 'object') ? dr.price_notes : {}, warehouse_reference: dr.warehouse_reference || '', dir: (b.shipment_direction === 'inbound' || b.shipment_direction === 'outbound') ? b.shipment_direction : (b.default_direction || ''), dirDefault: !b.shipment_direction && !!b.default_direction, btype: BILL_TYPE_LABEL[b.bill_type] ? b.bill_type : '' }; vRef.current = v0; setVSaved(dr.at ? 'Picked up where ' + (dr.by_name || 'someone') + ' left off (' + String(dr.at).substring(0, 16).replace('T', ' ') + ')' : ''); setValidating(v0); }
   function valChip(b) {
     if (b.validation_status === 'validated') {
       return <span><span className="px-2 py-0.5 rounded text-[10px] font-extrabold" title={'Validated ' + (b.validated_at ? String(b.validated_at).substring(0, 10) : '') + (b.validation_notes ? ' — ' + b.validation_notes : '')} style={{ background: '#d1fae5', color: '#065f46' }}>{isPayrollAutoValidated(b) ? '✓ VALIDATED · auto (payroll rule)' : '✓ VALIDATED'}</span>{canManage && b.record_status === 'active' && <button onClick={function () { closePanels(); setRowAsk({ kind: 'reopen', bill: b, text: '' }); }} title="Reopen the validation to fix this bill (it must be validated again before it can be wired)" className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold" style={{ background: '#ffffff', color: '#334155', border: '1px solid #cbd5e1' }}>↩ Reopen</button>}</span>;
@@ -1232,16 +1247,19 @@ export default function BillsTab(props) {
       {['shipping', 'trucking', 'other_services', 'bonded_brokerage'].includes(validating.btype) && !['inbound', 'operational'].includes(validating.dir) && <div className="mt-2 rounded border border-slate-300 bg-white p-2 text-xs text-slate-800">
         <div className="flex flex-wrap items-center gap-2">
           <strong>Warehouse order and shipping costs</strong>
-          <button type="button" disabled={busy} onClick={() => checkValidationShipping(false)} className="rounded bg-slate-800 px-2 py-1 font-bold text-white disabled:opacity-50">Check shipping costs</button>
+          <button type="button" disabled={busy} onClick={() => checkValidationShipping(false)} className="rounded bg-slate-800 px-2 py-1 font-bold text-white disabled:opacity-50">🔎 Find the Warehouse order &amp; compare costs</button>
         </div>
+        {/* v55.83-AEF (Max 7 Dec: "what does this check shipping costs really do.. or even the flag for review") — said in plain words */}
+        <p className="mt-1 text-[11px] text-slate-600"><b>Find the Warehouse order &amp; compare costs</b> looks up this bill’s release # (or the container / invoice # in “Warehouse ref”) in the Warehouse orders, then compares what is billed with the Hub estimate and the Warehouse estimate. It changes nothing on the bill except the list of issues below. Run it again after you correct the release #.</p>
         {(validating.bill.price_check?.shipment_orders || []).map(order => <p key={order.release} className="mt-1">Warehouse order {order.order_id} · release {order.release}</p>)}
         {validating.bill.price_check?.shipment_match?.containers?.length > 0 && <p>Matched by container {validating.bill.price_check.shipment_match.containers.join(', ')}</p>}
         {validating.bill.price_check?.shipment_match?.invoice && <p>Matched by invoice {validating.bill.price_check.shipment_match.invoice}</p>}
         {(validating.bill.price_check?.shipment_comparisons || []).map(item => <p key={item.source}>{item.source} ${fmt(item.expected)} · billed ${fmt(item.actual)}</p>)}
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <input className={inp} aria-label="Shipping issue" placeholder="Describe a new charge or a freight issue" value={validating.shipping_issue || ''} onChange={event => { const shipping_issue = event.target.value; setValidating(current => current ? { ...current, shipping_issue } : current); }} />
-          <button type="button" disabled={busy || String(validating.shipping_issue || '').trim().length < 10} onClick={() => checkValidationShipping(true)} className="rounded bg-amber-800 px-2 py-1 font-bold text-white disabled:opacity-50">Flag for review</button>
+          <button type="button" disabled={busy || String(validating.shipping_issue || '').trim().length < 10} onClick={() => checkValidationShipping(true)} className="rounded bg-amber-800 px-2 py-1 font-bold text-white disabled:opacity-50">⚑ Flag for review</button>
         </div>
+        <p className="mt-1 text-[11px] text-slate-600"><b>⚑ Flag for review</b> is for a problem the Hub did not catch (a new charge, a freight issue). What you type is added to this bill as an issue: the bill shows in Work Feed (“Price and shipping flags on bills”) and in the shipping list of 💸 Bills → Warehouse check, the flag is kept on the audit trail and on Watch, and the bill cannot be validated until that issue has its own note below. It does not dispute the bill, hold a wire or contact the vendor.</p>
       </div>}
       <div className="flex gap-2 items-center mt-2 flex-wrap">
         {/* v55.83-RO (Max, Nov 9 20:49: "after i select all and mark save...it does NOT save") — the HOW note was empty, the
@@ -1249,13 +1267,13 @@ export default function BillsTab(props) {
         <input className={inp} style={{ width: 380, borderColor: String(validating.notes || '').trim().length < 10 ? '#f87171' : undefined }} placeholder="HOW did you verify it? (required — at least a sentence; goes on the audit trail)" value={validating.notes || ''} onChange={function (e) { setV({ notes: e.target.value }); }} onBlur={flushV} />
         {(function () {
           var ck0 = validating.checks || {};
-          var needRes = (validating.bill.price_check_status === 'flagged' || !!validating.flags) && !validating.bill.price_resolved_note && String(validating.price_resolution || '').trim().length < 10;
-          var missing = !validating.btype ? 'pick the TYPE of bill' : !validating.dir ? 'mark what it is for: Inbound, Outbound or Operational' : validationBlocker ? 'correct the shipment issue shown below and run the shipping check again' : !(ck0.matches_records && ck0.goods_received && ck0.charges_accurate) ? 'tick all three checks' : (String(validating.notes || '').trim().length < 10 ? 'write HOW you verified it (10+ characters)' : (needRes ? 'write how the price issue was resolved (10+ characters)' : ''));
+          var stillNeeded = vStillNeeded(ck0);
+          var missing = stillNeeded.join('; ');
           return <button onClick={function () {
             if (missing) { setValidating(Object.assign({}, validating, { err: 'To validate: ' + missing + '.' })); return; }
             setBusy(true);
             if (vTimer.current) { clearTimeout(vTimer.current); vTimer.current = null; }
-            api({ action: 'validate_bill', id: validating.bill.id, checks: validating.checks, notes: validating.notes, shipment_direction: validating.dir, bill_type: validating.btype, price_resolution: validating.price_resolution || '', warehouse_reference: validating.warehouse_reference || '', system_match: validating.system_match || null }).then(function (j) {
+            api(Object.assign({ action: 'validate_bill', id: validating.bill.id, checks: validating.checks, notes: validating.notes, shipment_direction: validating.dir, bill_type: validating.btype, price_resolution: vIssueOpen ? composeResolution(vIssueFlags, validating.price_notes || {}) : (validating.price_resolution || ''), warehouse_reference: validating.warehouse_reference || '', system_match: validating.system_match || null }, vIssueOpen ? { price_notes: validating.price_notes || {} } : {})).then(function (j) {
               if (j && j.ok) { toast.success('✓ Validated — recorded on the audit trail with your name. It can now go on a wire.'); vRef.current = null; setVSaved(''); setValidating(null); load(); }
               else { setValidating(function (v0) { return v0 ? Object.assign({}, v0, { err: (j && j.error) || 'Validation refused.', flags: (j && j.price_flags) || v0.flags }) : v0; }); toast.error((j && j.error) || 'Validation refused.'); }
             }).finally(function () { setBusy(false); });
@@ -1266,8 +1284,10 @@ export default function BillsTab(props) {
       </div>
       {(validating.bill.price_check_status === 'flagged' || validating.flags) && <div className="mt-2">
         <PriceCheckBox check={validating.flags ? { status: 'flagged', flags: validating.flags } : validating.bill.price_check} status="flagged" resolved={validating.bill.price_resolved_note} />
-        {!validationBlocker && !validating.bill.price_resolved_note && <input className={inp} style={{ width: '100%', borderColor: String(validating.price_resolution || '').trim().length < 10 ? '#f87171' : undefined }} placeholder="How was the price issue resolved? (required — e.g. called NexPac, rate was a typo, credit note coming)" value={validating.price_resolution || ''} onChange={function (e) { setV({ price_resolution: e.target.value }); }} onBlur={flushV} />}
+        {vIssueOpen && <PriceIssueNotes flags={vIssueFlags} notes={validating.price_notes || {}} onChange={function (k, val) { var pn = Object.assign({}, validating.price_notes || {}); pn[k] = val; setV({ price_notes: pn }); }} onBlur={flushV} />}
       </div>}
+      {/* v55.83-AEF — everything still needed, always in view (not only in the button's hover text) */}
+      {(function () { var sn = vStillNeeded(validating.checks || {}); return sn.length ? <div className="mt-2 rounded px-2 py-1.5 text-[12px]" style={{ background: '#fff7ed', border: '1px solid #fdba74', color: '#7c2d12' }}><b>{'Still needed before “✓ Mark validated” (' + sn.length + '):'}</b><ul className="list-disc ml-5">{sn.map(function (t, i) { return <li key={i}>{t}</li>; })}</ul></div> : <div className="mt-2 rounded px-2 py-1.5 text-[12px] font-bold" style={{ background: '#ecfdf5', border: '1px solid #6ee7b7', color: '#065f46' }}>✓ Everything is filled in — press “✓ Mark validated”.</div>; })()}
       {validating.err && <div className="mt-2 rounded px-2 py-1.5 text-[12px] font-extrabold" style={{ background: '#fee2e2', border: '1px solid #fca5a5', color: '#7f1d1d' }}>⛔ {validating.err}</div>}
     </div>
               </td></tr>}

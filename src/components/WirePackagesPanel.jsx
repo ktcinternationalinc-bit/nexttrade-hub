@@ -11,7 +11,9 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { fillToAmount, fillVendors } from '../lib/wire-fill'; // v55.83-SC — build a wire for an amount
 import { requestFit } from '../lib/wire-funding';
-import { wireBillsToShow, groupByVendor, groupTotals, tickGroup } from '../lib/wire-bill-tree'; // v55.83-VK — the company's bills as a tree
+import { wireBillsToShow, groupByVendor, groupTotals, tickGroup, billsForChosenVendors } from '../lib/wire-bill-tree';
+import PriceIssueNotes from './PriceIssueNotes'; // v55.83-AEF — a note for every issue
+import { missingIssueNotes, composeResolution } from '../lib/price-issue-notes'; // v55.83-VK — the company's bills as a tree
 import { validatedPicks } from '../lib/wire-bill-tree';
 import { requestCopyModel, requestCopyHtml } from '../lib/wire-request-print'; // v55.83-SQ — the two printable copies of a request // v55.83-SP — a request drawn from a transfer never goes over it
 import { supabase } from '../lib/supabase';
@@ -154,6 +156,7 @@ function ValidateInline(p) {
   var s8 = useState(null); var pc = s8[0]; var setPc = s8[1];
   var s9 = useState(''); var res = s9[0]; var setRes = s9[1];
   var s10 = useState(''); var savedTxt = s10[0]; var setSavedTxt = s10[1];
+  var s11 = useState({}); var pn = s11[0]; var setPn = s11[1]; // v55.83-AEF — one note per issue
   var tRef = useRef(null);
   function post(body) {
     return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: p.userId }, body)) })
@@ -168,7 +171,7 @@ function ValidateInline(p) {
       if (!dir && j.default_direction) { setDir(j.default_direction); setSavedTxt('Pre-picked ' + j.default_direction + ' (this vendor’s bills are always ' + j.default_direction + ') — click the other to change'); } // RW
       var dr = j.validation_draft || {};
       if (dr.checks) { setCk({ matches_records: dr.checks.matches_records === true, goods_received: dr.checks.goods_received === true, charges_accurate: dr.checks.charges_accurate === true }); }
-      if (dr.notes) { setHow(dr.notes); } if (dr.price_resolution) { setRes(dr.price_resolution); }
+      if (dr.notes) { setHow(dr.notes); } if (dr.price_resolution) { setRes(dr.price_resolution); } if (dr.price_notes && typeof dr.price_notes === 'object') { setPn(dr.price_notes); }
       if (dr.at) { setSavedTxt('Picked up where ' + (dr.by_name || 'someone') + ' left off'); }
     });
   }
@@ -178,14 +181,20 @@ function ValidateInline(p) {
         : <span className="ml-1 text-[10px]" style={{ color: '#64748b' }}>— validated in 💸 Bills by someone with “Add / change bills”</span>}</div>;
   }
   var all3 = ck.matches_records && ck.goods_received && ck.charges_accurate;
-  var flagged = !!(pc && pc.status === 'flagged' && !pc.resolved);
+  var issueFlags = (pc && pc.check && pc.check.flags) || [];
+  var issueOpen = !!(pc && pc.status === 'flagged' && issueFlags.length && (!pc.resolved || issueFlags.some(function (f) { return f.blocking; })));
+  var issueMissing = issueOpen ? missingIssueNotes(issueFlags, pn) : [];
   function keep(patch, now) {
-    var body = Object.assign({ action: 'save_validation_progress', id: p.billId, draft: { checks: patch.ck || ck, notes: patch.how != null ? patch.how : how, price_resolution: patch.res != null ? patch.res : res } }, patch.fields || {});
+    var body = Object.assign({ action: 'save_validation_progress', id: p.billId, draft: { checks: patch.ck || ck, notes: patch.how != null ? patch.how : how, price_resolution: patch.res != null ? patch.res : res, price_notes: patch.pn || pn } }, patch.fields || {});
     if (tRef.current) { clearTimeout(tRef.current); }
     var go = function () { setSavedTxt('Saving…'); post(body).then(function (j) { setSavedTxt(j && j.ok ? '✓ Saved' : '⛔ Not saved: ' + ((j && j.error) || 'error')); }); };
     if (now) { go(); } else { tRef.current = setTimeout(go, 700); }
   }
-  var missing = !btype ? 'pick the TYPE of bill' : !dir ? 'mark it Inbound or Outbound' : !all3 ? 'tick all three checks' : (how.trim().length < 10 ? 'write HOW you verified it (10+ characters)' : (flagged && res.trim().length < 10 ? 'write how the price issue was resolved (10+ characters)' : ''));
+  var stillNeeded = [];
+  if (!btype) { stillNeeded.push('pick the TYPE of bill'); } if (!dir) { stillNeeded.push('mark what it is for: Inbound, Outbound or Operational'); }
+  if (!all3) { stillNeeded.push('tick all three checks'); } if (how.trim().length < 10) { stillNeeded.push('write HOW you verified it (10+ characters)'); }
+  issueMissing.forEach(function (m) { stillNeeded.push('issue “' + String(m.title).substring(0, 120) + '” — ' + m.why); });
+  var missing = stillNeeded.join('; ');
   function box(k, label) {
     return <label key={k} className="flex items-center gap-1.5 text-[11px] py-0.5" style={{ color: '#0f172a', cursor: 'pointer' }}>
       <input type="checkbox" checked={!!ck[k]} onChange={function (e) { var n = Object.assign({}, ck); n[k] = e.target.checked; setCk(n); setErr(''); keep({ ck: n }, true); }} style={{ width: 15, height: 15 }} />{label}</label>;
@@ -194,7 +203,7 @@ function ValidateInline(p) {
     if (missing) { setErr('To validate: ' + missing + '.'); return; }
     if (tRef.current) { clearTimeout(tRef.current); }
     setBusy(true);
-    post({ action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir, bill_type: btype, price_resolution: res })
+    post(Object.assign({ action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir, bill_type: btype, price_resolution: issueOpen ? composeResolution(issueFlags, pn) : res }, issueOpen ? { price_notes: pn } : {}))
       .then(function (j) {
         if (j && j.ok) { setOpen(false); if (p.onDone) { p.onDone(dir, btype); } }
         else { setErr((j && j.error) || 'Validation refused.'); if (j && j.price_flags) { setPc({ check: { status: 'flagged', flags: j.price_flags }, status: 'flagged' }); } }
@@ -212,7 +221,8 @@ function ValidateInline(p) {
     {box('matches_records', 'Matches our records (PO / shipment / order)')}{box('goods_received', 'Goods or services were received')}{box('charges_accurate', 'Charges are accurate and legitimate')}
     <input value={how} onChange={function (e) { setHow(e.target.value); setErr(''); keep({ how: e.target.value }); }} placeholder="HOW did you verify it? (required)" className="w-full mt-1 px-1.5 py-1 rounded border text-[11px] nt-light" style={{ color: '#0f172a', background: '#ffffff', borderColor: how.trim().length < 10 ? '#f87171' : '#cbd5e1' }} />
     {pc && pc.status === 'flagged' && <div style={{ maxWidth: 900 }}><PriceCheckBox check={pc.check} status="flagged" resolved={pc.resolved} />
-      {!pc.resolved && <input value={res} onChange={function (e) { setRes(e.target.value); setErr(''); keep({ res: e.target.value }); }} placeholder="How was the price issue resolved? (required)" className="w-full px-1.5 py-1 rounded border text-[11px] nt-light" style={{ color: '#0f172a', background: '#ffffff', borderColor: res.trim().length < 10 ? '#f87171' : '#cbd5e1' }} />}</div>}
+      {issueOpen && <PriceIssueNotes flags={issueFlags} notes={pn} onChange={function (k, val) { var n2 = Object.assign({}, pn); n2[k] = val; setPn(n2); setErr(''); keep({ pn: n2 }); }} />}</div>}
+    {stillNeeded.length > 0 && <div className="mt-1 rounded px-2 py-1 text-[11px]" style={{ background: '#fff7ed', border: '1px solid #fdba74', color: '#7c2d12' }}><b>{'Still needed (' + stillNeeded.length + '):'}</b><ul className="list-disc ml-4">{stillNeeded.map(function (t, i) { return <li key={i}>{t}</li>; })}</ul></div>}
     <div className="flex gap-1 mt-1 items-center">
       <button onClick={save} disabled={busy} title={missing ? 'Still needed: ' + missing : ''} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: missing ? '#94a3b8' : '#047857', color: '#ffffff' }}>{busy ? 'Saving…' : '✓ Mark validated'}</button>
       <button onClick={function () { setOpen(false); setErr(''); }} className="px-2 py-1 rounded text-[11px] font-bold" style={{ background: '#e2e8f0', color: '#334155' }}>close — finish later</button>
@@ -736,7 +746,8 @@ export default function WirePackagesPanel(props) {
     var pickedVendor = null;
     if (ed.kind === 'vendor' && ed.bills) { ed.bills.forEach(function (b) { if (ed.picks[b.id] != null && !pickedVendor) { pickedVendor = b.vendor_name; } }); }
     var qq = q.trim().toLowerCase();
-    var shown = (ed.bills || []).filter(function (b) { return !qq || [b.vendor_name, b.bill_number, b.release_number].join(' ').toLowerCase().indexOf(qq) >= 0; });
+    // v55.83-AEF (Max 7 Dec) — a vendor chip picked above narrows this list to that vendor (ticked bills stay); validated first
+    var shown = billsForChosenVendors(ed.bills || [], scoped ? [] : ed.fillVendors, ed.picks).filter(function (b) { return !qq || [b.vendor_name, b.bill_number, b.release_number].join(' ').toLowerCase().indexOf(qq) >= 0; });
     var mineB = shown.filter(function (b) { return !b.needs_mark; }); var otherB = shown.filter(function (b) { return b.needs_mark; });
     // v55.83-VK (Max 19 Nov: "filter by nextrade if i am wiring to nextrade..using their bills only") — a wire to NextTrade lists
     // only NextTrade's bills to begin with; one press shows every open bill. A bill already ticked always stays in view.
@@ -890,6 +901,8 @@ export default function WirePackagesPanel(props) {
         <div className="flex gap-2 items-center flex-wrap mb-2">
           <div className="text-[13px] font-extrabold" style={{ color: INK }}>2 · Tick the bills this wire pays</div>
           <input value={q} onChange={function (e) { setQ(e.target.value); }} placeholder="🔎 search vendor, bill # or release #" className={inp} style={Object.assign({ flex: '1 1 260px' }, inpS)} />
+          {/* v55.83-AEF (Max 7 Dec: "need to be able to expand this page") — the bill list at full length instead of a short scrolling box */}
+          <button type="button" onClick={function () { setEd(Object.assign({}, ed, { bigList: !ed.bigList })); }} className="px-3 py-1.5 rounded-lg text-[12px] font-extrabold" style={{ background: ed.bigList ? '#0f172a' : '#ffffff', color: ed.bigList ? '#ffffff' : INK, border: '1px solid #94a3b8' }}>{ed.bigList ? '⤡ Shorter list' : '⤢ Expand the list'}</button>
         </div>
         {ed.kind !== 'vendor' && ed.bills && <div className="flex gap-1 items-center flex-wrap mb-2">
           <span className="text-[11px] font-bold" style={{ color: SUB }}>Show:</span>
@@ -904,7 +917,7 @@ export default function WirePackagesPanel(props) {
               <input type="checkbox" checked={true} onChange={function () { var pk = Object.assign({}, ed.picks); delete pk[k]; setEd(Object.assign({}, ed, { picks: pk })); }} style={{ width: 16, height: 16 }} />
               <b>{bb1.vendor_name || 'Bill'}</b>{' ' + (bb1.bill_number || '') + ' · $' + fmt(ed.picks[k]) + (bb1.record_status && bb1.record_status !== 'active' ? ' · VOID' : '') + (bb1.paid_via && ed.kind !== 'vendor' && bb1.paid_via !== ed.payee ? ' · paid through ' + bb1.paid_via : '')}</label>;
           })}</div>}
-        {!ed.bills ? <div className="text-[12px] py-3" style={{ color: MUTED }}>Loading the open bills…</div> : <div className="rounded-lg overflow-auto mb-3" style={{ maxHeight: 420, border: '1px solid #e2e8f0' }}>
+        {!ed.bills ? <div className="text-[12px] py-3" style={{ color: MUTED }}>Loading the open bills…</div> : <div className="rounded-lg overflow-auto mb-3" style={{ maxHeight: ed.bigList ? 'none' : 420, border: '1px solid #e2e8f0' }}>
           <table className="w-full">
             {/* v55.83-VK (Max 19 Nov) — the company's own bills as a tree: tick ALL, tick one vendor, or tick single bills */}
             {ed.kind !== 'vendor' && mineB.length > 0 && <tbody><tr style={{ background: '#ecfeff' }}>

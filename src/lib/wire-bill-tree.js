@@ -24,6 +24,18 @@ export function wireBillsToShow(bills, picks, onlyTheirs) {
   return all.filter(function (b) { return !b.needs_mark || (picks && picks[b.id] != null); });
 }
 
+// Max, 7 Dec 2026 (New wire, NexPac chip picked, every vendor's bills still listed): "select the nexpac corp above and it should only
+// show me the nexpac corp bills and not all bills.. also start with validated first then unvalidated".
+// vendors = the chips picked under "For which vendor(s)?" (empty = every vendor). A bill already ticked on this wire always stays in
+// view, so nothing on the wire is hidden. Validated bills come first, then the unvalidated ones; each part keeps its order.
+export function billsForChosenVendors(bills, vendors, picks) {
+  var want = (vendors || []).map(function (v) { return String(v); });
+  var kept = (bills || []).filter(function (b) {
+    return !want.length || want.indexOf(String(b.vendor_name || '')) >= 0 || !!(picks && picks[b.id] != null);
+  });
+  return kept.filter(function (b) { return wireReady(b); }).concat(kept.filter(function (b) { return !wireReady(b); }));
+}
+
 // [{ vendor, bills: [...], count, open, ticked, tickable, pay }] sorted by vendor name; bills keep their order
 export function groupByVendor(bills, picks) {
   var by = {}; var order = [];

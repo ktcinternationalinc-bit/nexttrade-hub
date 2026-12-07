@@ -125,11 +125,11 @@ console.log('RO — validate first, then wire; delete a wire in progress');
     U.indexOf("[['Bills validated', allValid], ['Prepared', true]") > 0 && U.indexOf('Only validated bills are payable.') > 0 && U.indexOf('ed.showWaiting') < 0);
   check('5b: inline validation uses the real endpoint and refreshes server state; existing picks cannot bypass validation',
     U.indexOf('|| notValid;') > 0 && U.indexOf('function ValidateInline(p)') > 0 && U.indexOf("action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir") > 0 &&
-    U.indexOf("'mark it Inbound or Outbound'") > 0 && U.indexOf('loadBills(ed.kind, ed.payee, ed.id)') > 0 && U.indexOf('>Unvalidated</div>') > 0);
+    U.indexOf("'mark what it is for: Inbound, Outbound or Operational'") > 0 /* AEF: the still-needed list */ && U.indexOf('loadBills(ed.kind, ed.payee, ed.id)') > 0 && U.indexOf('>Unvalidated</div>') > 0);
   check('5c: a bill on a draft wire can be validated from the wire too, then the wire re-checks itself', U.indexOf("onDone={function () { toast.success('✓ Validated.'); recheck(); }}") > 0);
   check('5d: in 💸 Bills, validating asks Inbound / Outbound first; "Mark validated" says what is still missing and a refusal shows in red (no silent fail)',
-    BT.indexOf('This bill is for:') > 0 && BT.indexOf("shipment_direction: validating.dir") > 0 && BT.indexOf("'mark what it is for: Inbound, Outbound or Operational'") > 0 /* v55.83-ZY */ &&
-    BT.indexOf('Still needed: ') > 0 && BT.indexOf('validating.err') > 0 && BT.indexOf("write HOW you verified it (10+ characters)") > 0);
+    BT.indexOf('This bill is for:') > 0 && BT.indexOf("shipment_direction: validating.dir") > 0 && BT.indexOf("'Mark what it is for: Inbound, Outbound or Operational'") > 0 /* v55.83-ZY · AEF still-needed list */ &&
+    BT.indexOf('Still needed: ') > 0 && BT.indexOf('validating.err') > 0 && BT.indexOf("Write HOW you verified it (10+ characters)") > 0);
   check('5e: delete / undo ask right on the screen (no browser pop-up that can be blocked), with the reason, and a 🗑 on each wire in progress in the list',
     U.indexOf('window.prompt') < 0 && U.indexOf("setDelAsk({ mode: 'erase', reason: '' })") > 0 && U.indexOf("setDelAsk({ mode: 'undo', reason: '' })") > 0 && U.indexOf('title="Delete this wire (not sent yet)"') > 0);
 

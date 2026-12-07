@@ -15,7 +15,7 @@ var head = Object.assign({}, cell, { color: C.dim, fontWeight: 700, textAlign: '
 var ctl = { background: '#111', color: C.text, border: '1px solid ' + C.line, padding: '6px 8px', fontSize: 13, borderRadius: 0 };
 function money(x) { var n = Number(x) || 0; return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function block(color) { return { display: 'inline-block', background: color, color: '#fff', padding: '1px 6px', fontSize: 11, fontWeight: 700, marginRight: 4, marginBottom: 2 }; }
-var KIND_COLOR = { price_at_import: C.high, price_now: C.high, price_resolved: C.medium, price_resolution_cleared: C.medium, duplicate_warning: C.blue, duplicate_dismissed: C.blue, reader_problem: '#7c3aed', disputed: C.low, validation_reopened: C.low };
+var KIND_COLOR = { price_at_import: C.high, price_now: C.high, price_resolved: C.medium, price_resolution_cleared: C.medium, duplicate_warning: C.blue, duplicate_dismissed: C.blue, reader_problem: '#7c3aed', disputed: C.low, validation_reopened: C.low, order_override: C.high }; // AEF
 var PAY_WORD = { paid: 'Paid', part_paid: 'Part paid', unpaid: 'Unpaid' };
 
 function csvCell(v) { var s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }

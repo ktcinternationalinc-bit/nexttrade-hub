@@ -53,7 +53,7 @@ export function compareShippingBill(bill, lines, { warehouse, estimates, previou
     return false;
   });
   if (requiresOrder && unverified.length) {
-    flags.push(issue('order_required', 'Verify the Warehouse order for ' + unverified.map(release => release.raw).join(', ') + ' before validating.', { rule_id: unverified.map(release => release.key).join(','), blocking: true }));
+    flags.push(issue('order_required', 'Verify the Warehouse order for ' + unverified.map(release => release.raw).join(', ') + ' before validating.', { rule_id: unverified.map(release => release.key).join(','), blocking: true, overridable: true })); // AEF: the release is named, so a written note may clear it (the one-bill-per-release claim still applies)
   }
   const conflicts = outboundBillConflicts(previousBills, index);
   for (const release of link.releases) {

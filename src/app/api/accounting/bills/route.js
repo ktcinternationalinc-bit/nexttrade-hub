@@ -37,6 +37,7 @@ import { inboundAutoLinkAfterValidation } from '../../../../lib/inbound-autolink
 import { saveBillLines, runPriceCheck, loadLines, loadPriceRules, loadCommissionRules, recheckOpenBills } from '../../../../lib/bill-lines-server'; // v55.83-RQ
 import { commissionRuleFor, productInventory, spendReport, periodRange, normText, shapeLine, priceCheck as priceCheckPure, defaultDirectionFor } from '../../../../lib/bill-lines';
 import { billDupVerdict } from '../../../../lib/bill-dup-server'; // v55.83-QH
+import { noteRule, missingIssueNotes, composeResolution, cleanIssueNotes } from '../../../../lib/price-issue-notes'; // v55.83-AEF — a note for every issue
 import { scanBills, checkOne, pairKey } from '../../../../lib/bill-dup-scan'; // v55.83-SV — every bill compared with every other bill
 import { audit } from '../../../../lib/audit-server'; // v55.83-QI
 import { bankLineRemaining, checkBankPayment } from '../../../../lib/bill-bank-pay'; // v55.83-TH
@@ -1218,8 +1219,21 @@ export async function POST(req) {
       var vPC = await runPriceCheck(db, body.id, null, { actorId: userId, shippingFields, requireShipping: shipmentValidation });
       if (shipmentValidation && !vPC?.ok) return NextResponse.json({ error: vPC?.error || 'The shipping check could not be saved. Try again.' }, { status: 503 });
       var vFlagged = !!(vPC && vPC.ok && vPC.check && vPC.check.status === 'flagged');
-      const stopped = vPC?.check?.flags?.find(flag => flag.blocking);
-      if (stopped) return NextResponse.json({ error: stopped.text, price_flags: vPC.check.flags }, { status: 409 });
+      // v55.83-AEF (Max 7 Dec: "give validation for every reason given to check") — price_notes = one note per issue. A stopping
+      // 'no Warehouse order for the named release' issue may be cleared by its note; a duplicate / conflicting release never is.
+      var vIssueNotes = body.price_notes && typeof body.price_notes === 'object' && !Array.isArray(body.price_notes) ? body.price_notes : null;
+      var vFlags = (vPC && vPC.check && vPC.check.flags) || [];
+      const stopped = vFlags.find(flag => flag.blocking && !(vIssueNotes && noteRule(flag) === 'override'));
+      if (stopped) return NextResponse.json({ error: stopped.text, price_flags: vFlags }, { status: 409 });
+      var vOverride = vFlags.filter(function (f) { return f.blocking; });
+      var vNeedNew = vFlagged && (vPC.resolution_cleared || String(vPC.bill && vPC.bill.price_resolved_note || '').trim().length < 10);
+      var vKeptNotes = null;
+      if (vIssueNotes && (vNeedNew || vOverride.length)) {
+        var vMiss = missingIssueNotes(vFlags, vIssueNotes);
+        if (vMiss.length) { return NextResponse.json({ error: 'Write a note for each issue the check raised. Still needed: ' + vMiss.map(function (m) { return '“' + String(m.title).substring(0, 120) + '” — ' + m.why; }).join('; '), price_flags: vFlags, missing_notes: vMiss }, { status: 409 }); }
+        vResolution = composeResolution(vFlags, vIssueNotes); vKeptNotes = cleanIssueNotes(vFlags, vIssueNotes);
+      }
+      if (vOverride.length && !vKeptNotes) { return NextResponse.json({ error: vOverride[0].text, price_flags: vFlags }, { status: 409 }); }
       if (vFlagged && vResolution.length < 10 && (vPC.resolution_cleared || String(vPC.bill && vPC.bill.price_resolved_note || '').trim().length < 10)) {
         return NextResponse.json({ error: 'The Hub\'s price check flagged this bill — write how you resolved it (at least a sentence) before validating.', price_flags: vPC.check.flags }, { status: 409 });
       }
@@ -1230,7 +1244,7 @@ export async function POST(req) {
         if (ready.error || ready.data !== true) return NextResponse.json({ error: 'The one-bill-per-release check is unavailable. Install the shipping bill validation update before validating.' }, { status: 503 });
         vPatch.price_check = vPC.check;
       }
-      if (vFlagged && vResolution.length >= 10) { vPatch.price_resolved_note = vResolution.substring(0, 1000); vPatch.price_resolved_by = userId; vPatch.price_resolved_at = new Date().toISOString(); }
+      if (vFlagged && vResolution.length >= 10) { vPatch.price_resolved_note = vResolution.substring(0, 4000); vPatch.price_resolved_by = userId; vPatch.price_resolved_at = new Date().toISOString(); }
       if (vDir !== vb2.data.shipment_direction) { vPatch.shipment_direction = vDir; vPatch.direction_source = 'validator'; }
       if (vType !== vb2.data.bill_type) { vPatch.bill_type = vType; vPatch.bill_type_source = 'validator'; }
       if (String(body.warehouse_reference || '').trim()) { vPatch.warehouse_reference = String(body.warehouse_reference).trim().substring(0, 120); }
@@ -1252,9 +1266,9 @@ export async function POST(req) {
       if (!vUp.data) return NextResponse.json({ error: 'This bill changed while it was being validated. Reload it before trying again.' }, { status: 409 });
       await db.from('vendor_bill_events').insert({ bill_id: body.id, kind: 'validated', actor_id: userId,
         details: { checks: { matches_records: true, goods_received: true, charges_accurate: true }, notes: vNotes.substring(0, 1000), attachment_path: vPatch.validation_attachment_path || null,
-          warehouse_reference: vPatch.warehouse_reference || null, system_match: body.system_match || null } });
+          warehouse_reference: vPatch.warehouse_reference || null, system_match: body.system_match || null, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined } });
       try { await db.from('vendor_bills').update({ validation_draft: null }).eq('id', body.id); } catch (eVD) { /* RU SQL not run */ } // RU — the draft is done
-      await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes.substring(0, 200), shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined }, work); // v55.83-QI / RO
+      await audit(db, userId, 'bill_validated', 'vendor_bill', body.id, { notes: vNotes.substring(0, 200), shipment_direction: vDir, direction_was: vb2.data.shipment_direction || null, bill_type: vType, bill_type_was: vb2.data.bill_type || null, bill_type_source_was: vb2.data.bill_type_source || null, price_check: vPC && vPC.check ? vPC.check.status : null, price_flags: vFlagged ? vPC.check.flags.map(function (f) { return f.text; }) : undefined, price_resolution: vFlagged ? (vResolution || vPC.bill.price_resolved_note) : undefined, issue_notes: vKeptNotes || undefined, order_override: vOverride.length ? vOverride.map(function (f) { return f.text; }) : undefined }, work); // v55.83-QI / RO · AEF
       // Max 5 Dec — a validated freight bill whose line names exactly one warehouse load is linked to that load by the Hub itself
       // (inbound-autolink-server.js: the manual cost-mapping save, payroll never, nothing overwritten). Never blocks the validation.
       var autoLinkVB = await inboundAutoLinkAfterValidation(dbFullZD, body.id, process.env);
@@ -1456,7 +1470,8 @@ export async function POST(req) {
       if (vpDr) {
         var ckD = vpDr.checks || {};
         vpPatch.validation_draft = { checks: { matches_records: ckD.matches_records === true, goods_received: ckD.goods_received === true, charges_accurate: ckD.charges_accurate === true },
-          notes: String(vpDr.notes || '').substring(0, 1000), price_resolution: String(vpDr.price_resolution || '').substring(0, 1000),
+          notes: String(vpDr.notes || '').substring(0, 1000), price_resolution: String(vpDr.price_resolution || '').substring(0, 4000),
+          price_notes: (function (pn) { var o = {}; if (pn && typeof pn === 'object' && !Array.isArray(pn)) { Object.keys(pn).slice(0, 60).forEach(function (k) { o[String(k).substring(0, 300)] = String(pn[k] == null ? '' : pn[k]).substring(0, 1000); }); } return o; })(vpDr.price_notes), // v55.83-AEF
           warehouse_reference: String(vpDr.warehouse_reference || '').substring(0, 120), by: userId, by_name: null, at: new Date().toISOString() };
         try { var vpU = await db.from('users').select('name').eq('id', userId).maybeSingle(); vpPatch.validation_draft.by_name = (vpU && vpU.data && vpU.data.name) || null; } catch (eVU) { /* name is a nicety */ }
       }
