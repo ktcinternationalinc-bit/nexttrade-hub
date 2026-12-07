@@ -148,7 +148,7 @@ function BillFields(p) {
 // been validated") — validate a bill right where it is picked: the same 3 checks + HOW, the same audited record as 💸 Bills.
 // the lowered amount the person typed (null = not lowered)
 function agreedBody(ar) { return ar && String(ar.amount || '').trim() ? { amount: ar.amount, reason: ar.reason, contact: ar.contact } : null; }
-function ValidateInline(p) {
+export function ValidateInline(p) { // exported: RTM Wires → Create a wire uses the same pop-up (Max 7 Dec)
   var s1 = useState(false); var open = s1[0]; var setOpen = s1[1];
   var s2 = useState({ matches_records: false, goods_received: false, charges_accurate: false }); var ck = s2[0]; var setCk = s2[1];
   var s3 = useState(''); var how = s3[0]; var setHow = s3[1];

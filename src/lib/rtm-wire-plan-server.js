@@ -75,7 +75,7 @@ export async function loadWaitingPlans(raw) {
 export async function loadRtmSetup(raw, db, scope, currency, waiting) {
   var cur = String(currency || 'USD').toUpperCase();
   var bills = await pages(function () {
-    return db.from('vendor_bills').select('id,vendor_name,bill_number,bill_date,total_amount,currency,category,release_number,validation_status,disputed,paid_via,record_status')
+    return db.from('vendor_bills').select('id,vendor_name,bill_number,bill_date,total_amount,currency,category,release_number,validation_status,disputed,paid_via,record_status,shipment_direction,bill_type')
       .eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('record_status', 'active').order('id');
   });
   var links = await inIds(raw, 'company_bill_links', 'id,bill_id,company_id,status', 'bill_id', bills.map(function (b) { return b.id; }));
@@ -83,11 +83,17 @@ export async function loadRtmSetup(raw, db, scope, currency, waiting) {
   var eligible = bills.filter(function (b) {
     return b.validation_status === 'validated' && !b.disputed && !nt[b.id] && (!b.paid_via || b.paid_via === 'RTM Capital') && String(b.currency || 'USD').toUpperCase() === cur;
   });
+  // Max 7 Dec 2026: bills that pass every rule except validation are listed too, under their own heading, with ✓ Validate —
+  // they can never be added to a wire until validated (the create check below still only takes setup.bills).
+  var waitingValidation = bills.filter(function (b) {
+    return b.validation_status !== 'validated' && !b.disputed && !nt[b.id] && (!b.paid_via || b.paid_via === 'RTM Capital') && String(b.currency || 'USD').toUpperCase() === cur;
+  });
   var ids = eligible.map(function (b) { return b.id; });
-  var pays = await inIds(db, 'vendor_bill_payments', 'id,bill_id,amount,voided', 'bill_id', ids);
+  var allIds = ids.concat(waitingValidation.map(function (b) { return b.id; }));
+  var pays = await inIds(db, 'vendor_bill_payments', 'id,bill_id,amount,voided', 'bill_id', allIds);
   var open = await inIds(db, 'wire_package_lines', 'id,bill_id,is_open', 'bill_id', ids);
   var onWire = {}; open.forEach(function (l) { if (l.is_open) { onWire[l.bill_id] = 1; } });
-  var credits = await loadBillCredits(raw, ids);
+  var credits = await loadBillCredits(raw, allIds);
   if (credits.error) { throw new Error(credits.error); }
   var paid = {}; pays.forEach(function (p) { if (!p.voided) { paid[p.bill_id] = (paid[p.bill_id] || 0) + Number(p.amount || 0); } });
   var w = waitingPortions(waiting);
@@ -96,6 +102,11 @@ export async function loadRtmSetup(raw, db, scope, currency, waiting) {
     return { id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, bill_date: b.bill_date, release_number: b.release_number, category: b.category,
       total_amount: Number(b.total_amount || 0), open: Math.max(0, r2(left)), on_waiting_wire: r2((w.byBill[b.id] || 0) / 100), reserved: !!onWire[b.id] };
   });
+  var toValidate = waitingValidation.map(function (b) {
+    var left = Number(b.total_amount || 0) - (paid[b.id] || 0) - (credits.byBill[b.id] || 0);
+    return { id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, bill_date: b.bill_date, release_number: b.release_number, category: b.category,
+      total_amount: Number(b.total_amount || 0), open: Math.max(0, r2(left)), validation_status: b.validation_status || 'pending', shipment_direction: b.shipment_direction || null, bill_type: b.bill_type || null };
+  }).filter(function (b) { return b.open > 0; });
   var funding = (await pages(function () {
     return db.from('bank_transactions').select('id,date,posted_date,amount_abs,iso_currency,name,account_id,pending,review_status,transfer_group_id')
       .eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('third_party_payer', 'RTM Capital').eq('direction', 'out').order('id');
@@ -108,7 +119,7 @@ export async function loadRtmSetup(raw, db, scope, currency, waiting) {
     f.unallocated = Math.max(0, r2(Number(st.data.held) - Number(st.data.reserved) - (w.byFunding[f.id] || 0) / 100));
   }
   funding.sort(function (a, b) { return String(b.posted_date || b.date).localeCompare(String(a.posted_date || a.date)); });
-  return { bills: out, funding: funding.filter(function (f) { return f.state !== 'confirmed' && f.unallocated > 0; }) };
+  return { bills: out, to_validate: toValidate, funding: funding.filter(function (f) { return f.state !== 'confirmed' && f.unallocated > 0; }) };
 }
 
 // checks a new wire against the setup; → { error } or { allocations, bills_total, bank_fee }

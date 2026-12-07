@@ -59,7 +59,7 @@ export async function POST(req) {
 
     if (body.action === 'setup') {
       const s = await loadRtmSetup(raw, db, scope, body.currency || 'USD', w.plans);
-      return Response.json({ ok: true, canManage, bills: s.bills, funding: s.funding });
+      return Response.json({ ok: true, canManage, bills: s.bills, to_validate: s.to_validate || [], funding: s.funding });
     }
 
     if (body.action === 'create') {

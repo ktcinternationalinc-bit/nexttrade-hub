@@ -9,6 +9,7 @@ import React, { useEffect, useState } from 'react';
 import { Plus, RefreshCw, X, Link2, Ban, Send, CheckCircle2, Undo2 } from 'lucide-react';
 import { hubFetch } from '../lib/hub-fetch';
 import { moneyCents } from '../lib/rtm-bank-reconciliation';
+import { ValidateInline } from './WirePackagesPanel'; // Max 7 Dec: validate a bill in a pop-up right on the wire screen — same form + audit as 💸 Bills
 
 const field = 'nt-light border rounded px-2 py-1.5 text-xs';
 const money = v => Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -33,16 +34,20 @@ const addDay = (iso, n) => { const t = Date.parse(String(iso || '').substring(0,
 
 function NewWire({ userId, onClose, onSaved, onOpenBill }) {
   const [setup, setSetup] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [validatedMsg, setValidatedMsg] = useState('');
   const [rows, setRows] = useState([]), [search, setSearch] = useState(''), [fee, setFee] = useState('0'), [note, setNote] = useState(''), [date, setDate] = useState(today());
   useEffect(() => {
     setBusy(true);
     call(userId, { action: 'setup' }).then(setSetup).catch(e => setError(e.message)).finally(() => setBusy(false));
   }, [userId]);
-  const bills = (setup && setup.bills) || [], funding = (setup && setup.funding) || [];
+  const bills = (setup && setup.bills) || [], funding = (setup && setup.funding) || [], toValidate = (setup && setup.to_validate) || [];
+  // after a bill is validated in the pop-up: load the list again (the picked rows stay) — it moves up into the bills you can add
+  function reload() { return call(userId, { action: 'setup' }).then(setSetup).catch(e => setError(e.message)); }
   const byId = new Map(bills.map(b => [b.id, b]));
   const picked = new Set(rows.map(r => r.bill_id));
   const terms = search.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const results = bills.filter(b => b.open > 0 && !b.reserved && !picked.has(b.id) && terms.every(t => billLabel(b).toLowerCase().includes(t) || String(b.category || '').toLowerCase().includes(t)));
+  const waitingResults = toValidate.filter(b => terms.every(t => billLabel(b).toLowerCase().includes(t) || String(b.category || '').toLowerCase().includes(t)));
   const billCents = rows.reduce((s, r) => s + (moneyCents(r.amount) || 0), 0);
   const feeCents = moneyCents(fee === '' ? '0' : fee);
   const complete = rows.length > 0 && rows.every(r => moneyCents(r.amount) && r.funding_id) && feeCents !== null && note.trim().length >= 3 && /^\d{4}-\d{2}-\d{2}$/.test(date);
@@ -66,10 +71,19 @@ function NewWire({ userId, onClose, onSaved, onOpenBill }) {
     {setup && <>
       {!funding.length && <p className="text-amber-800 mb-2">No KTC-to-RTM transfer has money left for new bill portions. Send RTM the money first (or check Bills / Funds).</p>}
       <label className="block font-semibold">Find bills by vendor, bill number, release or category<input type="search" value={search} onChange={e => setSearch(e.target.value)} className={field + ' block mt-1 w-full font-normal'} /></label>
+      <p className="mt-2 font-semibold text-emerald-800">✓ Validated — ready to add ({results.length})</p>
       <ul className="max-h-48 overflow-auto mt-1 mb-3 border rounded">{results.slice(0, 30).map(b => <li key={b.id} className="flex items-center justify-between gap-2 border-b px-2 py-1.5">
         <span><b>{billLabel(b)}</b> <span className="text-slate-600">Open {money(b.open)}{b.on_waiting_wire > 0 ? ' (after ' + money(b.on_waiting_wire) + ' on another waiting RTM wire)' : ''}</span></span>
         <button type="button" disabled={busy || !funding.length || rows.length >= 100} onClick={() => add(b)} className="flex gap-1 items-center border rounded px-2 py-1 disabled:opacity-50"><Plus size={13} /> Add</button>
-      </li>)}{!results.length && <li className="p-2 text-slate-600">{terms.length ? 'No open bill matches.' : 'No more open bills RTM can pay.'}</li>}</ul>
+      </li>)}{!results.length && <li className="p-2 text-slate-600">{terms.length ? 'No validated open bill matches.' : 'No more validated open bills RTM can pay.'}</li>}</ul>
+      {validatedMsg && <p role="status" className="hub-light p-2 mb-2 bg-emerald-50 text-emerald-900">{validatedMsg}</p>}
+      {waitingResults.length > 0 && <div className="hub-light mb-3 border rounded" style={{ borderColor: '#fcd34d' }}>
+        <p className="hub-light px-2 py-1.5 font-semibold bg-amber-50 text-amber-900">⛔ Not validated yet ({waitingResults.length}) — these cannot go on a wire. Press ✓ Validate now: the bill opens in a window; when you finish it moves up to the list above and is validated everywhere (Bills, wires, Warehouse check).</p>
+        <ul className="max-h-56 overflow-auto">{waitingResults.slice(0, 30).map(b => <li key={b.id} className="flex items-center justify-between gap-2 border-t px-2 py-1.5" style={{ background: '#ffffff', color: '#0f172a' }}>
+          <span><b>{billLabel(b)}</b> <span className="text-slate-600">Open {money(b.open)}</span></span>
+          <ValidateInline billId={b.id} total={b.total_amount} label={billLabel(b) + ' · $' + money(b.open)} dir={b.shipment_direction} btype={b.bill_type} userId={userId} canValidate={true}
+            onDone={() => { setValidatedMsg('✓ ' + billLabel(b) + ' validated — it is now in the list above; press + Add.'); reload(); }} />
+        </li>)}</ul></div>}
       {rows.length > 0 && <table className="w-full text-left mb-3"><thead><tr className="border-b"><th className="p-1.5">Bill</th><th className="p-1.5">KTC money sent to RTM it comes from</th><th className="p-1.5 text-right">Amount for this bill</th><th /></tr></thead><tbody>
         {rows.map((r, i) => { const b = byId.get(r.bill_id) || {}; return <tr key={r.key} className="border-b">
           <td className="p-1.5"><button type="button" className="text-blue-800 underline text-left" onClick={() => onOpenBill && onOpenBill({ id: b.id, bill_number: b.bill_number, title: billLabel(b) })}>{billLabel(b)}</button><div className="text-slate-600">Open {money(b.open)}</div></td>
