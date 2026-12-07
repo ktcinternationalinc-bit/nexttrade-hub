@@ -72,6 +72,7 @@ import { PENDING_REFUSAL } from '../../../../lib/pending-guard'; // v55.83-XT
 import { categoryForNewBill, loadBillRules, loadLinkedNameKeys, provenanceFields } from '../../../../lib/bill-rules-server'; // v55.83-WX — bill category rules first, then the vendor memory
 import { countedInProfit, isDeducted } from '../../../../lib/bill-rules';
 import { nameKey } from '../../../../lib/profitability';
+import { wantsReduction, checkAgreedReduction, reductionLine, toCents, SQL_MISSING_AR } from '../../../../lib/bill-agreed-reduction'; // Max 7 Dec — vendor agreed to a lower amount
 // v55.83-ZY — "Other services" / "Operational" need the widened checks; a refusal by the OLD check is said plainly (never saved without them)
 var ZY_SQL_WORDS = 'The new choices Other services / Operational need sql/v55-83-ZY-other-services-operational.sql — run it in Supabase, then save again. Nothing was saved.';
 function zyNeedsSql(err) { return !!err && /vendor_bills_bill_type_check|vendor_bills_shipment_direction_check|bill_commission_rules_default_direction_check/.test(String(err.message || '')); }
@@ -1196,6 +1197,41 @@ export async function POST(req) {
       var vb2 = await db.from('vendor_bills').select('*').eq('id', body.id).maybeSingle();
       if (vb2.error || !vb2.data) { return NextResponse.json({ error: 'Bill not found.' }, { status: 404 }); }
       if (vb2.data.record_status !== 'active') { return NextResponse.json({ error: 'This bill is void.' }, { status: 409 }); }
+      // Max 7 Dec 2026 ("13 — 1 person") — the vendor agreed to a lower amount: the person validating lowers it here and signs it off
+      // with this validation. The original invoiced amount is kept; one "Agreed reduction" line keeps the lines adding up; the price
+      // check below then runs on the agreed amount. Nothing is deleted.
+      var vAgreed = null;
+      if (wantsReduction(body.agreed_reduction)) {
+        var arPaid = await db.from('vendor_bill_payments').select('amount, voided').eq('bill_id', body.id);
+        var arWire = await db.from('wire_package_lines').select('amount').eq('bill_id', body.id).eq('is_open', true);
+        if (arPaid.error || arWire.error) { return NextResponse.json({ error: 'Payments on this bill could not be checked. Nothing was changed.' }, { status: 503 }); }
+        var arHeld = 0;
+        (arPaid.data || []).forEach(function (p) { if (p.voided !== true) { arHeld += toCents(Number(p.amount).toFixed(2)) || 0; } });
+        (arWire.data || []).forEach(function (l) { arHeld += toCents(Number(l.amount).toFixed(2)) || 0; });
+        var arC = checkAgreedReduction(vb2.data, body.agreed_reduction, arHeld);
+        if (arC.error) { return NextResponse.json({ error: arC.error }, { status: 400 }); }
+        if (!arC.same) {
+          var arNow = new Date().toISOString();
+          var arUp = await db.from('vendor_bills').update({ total_amount: arC.newCents / 100, original_total_amount: arC.originalCents / 100, agreed_reduction_reason: arC.reason,
+            agreed_reduction_contact: arC.contact, agreed_reduction_by: userId, agreed_reduction_at: arNow, updated_at: arNow })
+            .eq('id', body.id).eq('total_amount', vb2.data.total_amount).neq('validation_status', 'validated').select('id').maybeSingle();
+          if (arUp.error && /original_total_amount|agreed_reduction/.test(arUp.error.message || '')) { return NextResponse.json({ error: SQL_MISSING_AR }, { status: 409 }); }
+          if (arUp.error && /HUB_GUARD/.test(arUp.error.message || '')) { return NextResponse.json({ error: String(arUp.error.message).replace(/^.*HUB_GUARD:s*/, '') }, { status: 409 }); }
+          if (arUp.error) { throw new Error(arUp.error.message); }
+          if (!arUp.data) { return NextResponse.json({ error: 'This bill changed while it was being validated. Reload it before trying again.' }, { status: 409 }); }
+          var arLines = await db.from('vendor_bill_lines').select('line_no').eq('bill_id', body.id).order('line_no', { ascending: false }).limit(1);
+          var arLineSaved = false;
+          if (!arLines.error && (arLines.data || []).length) { // only a bill that HAS lines gets the reduction line
+            var arIns = await db.from('vendor_bill_lines').insert(reductionLine(body.id, Number(arLines.data[0].line_no) + 1, arC, userId));
+            arLineSaved = !arIns.error;
+          }
+          await db.from('vendor_bill_events').insert({ bill_id: body.id, kind: 'agreed_reduction', actor_id: userId, details: { from: arC.originalCents / 100, was: toCents(vb2.data.total_amount) / 100,
+            to: arC.newCents / 100, cut: arC.cutCents / 100, reason: arC.reason, contact: arC.contact, line_added: arLineSaved, attachment_path: String(body.attachment_path || '').trim().substring(0, 300) || null } });
+          await audit(db, userId, 'bill_amount_lowered_vendor_agreed', 'vendor_bill', body.id, { from: toCents(vb2.data.total_amount) / 100, to: arC.newCents / 100, original: arC.originalCents / 100, reason: arC.reason.substring(0, 300), contact: arC.contact });
+          vb2.data.total_amount = arC.newCents / 100; vb2.data.original_total_amount = arC.originalCents / 100;
+          vAgreed = { from: arC.originalCents / 100, to: arC.newCents / 100 };
+        }
+      }
       // v55.83-RO (Max, Nov 9 20:54: "we need to know whether a bill is for inbound or outbound and it should be marked during validation")
       var vDir = String(body.shipment_direction || vb2.data.shipment_direction || '').toLowerCase();
       // v55.83-RP (Max 21:04: "Prior to validation there MUST be a selection of the TYPE of bill and the direction of the bill")
@@ -1272,7 +1308,7 @@ export async function POST(req) {
       // Max 5 Dec — a validated freight bill whose line names exactly one warehouse load is linked to that load by the Hub itself
       // (inbound-autolink-server.js: the manual cost-mapping save, payroll never, nothing overwritten). Never blocks the validation.
       var autoLinkVB = await inboundAutoLinkAfterValidation(dbFullZD, body.id, process.env);
-      return NextResponse.json({ ok: true, validated: true, inbound_autolink: { linked: autoLinkVB.linked || 0 } });
+      return NextResponse.json({ ok: true, validated: true, agreed: vAgreed, inbound_autolink: { linked: autoLinkVB.linked || 0 } });
     }
     if (action === 'reopen_validation') {
       var rNote = String(body.reason || '').trim();

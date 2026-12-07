@@ -16,6 +16,8 @@ import BillPagesBox from './BillPagesBox'; // v55.83-VV
 import { pdfPageCountFromBase64 } from '../lib/pdf-page-count-browser'; // v55.83-VV — real page count of an imported PDF
 import BillLinesPanel, { PriceCheckBox } from './BillLinesPanel'; // v55.83-RQ
 import PriceIssueNotes from './PriceIssueNotes'; // v55.83-AEF — a note for every issue
+import AgreedReductionFields, { agreedMissing } from './AgreedReductionFields'; // Max 7 Dec — vendor agreed to a lower amount
+import { agreedLabel } from '../lib/bill-agreed-reduction';
 import { missingIssueNotes, composeResolution } from '../lib/price-issue-notes';
 import PriceRulesPanel from './PriceRulesPanel';
 import RepeatingBillsPanel from './RepeatingBillsPanel'; // v55.83-TV
@@ -470,6 +472,7 @@ export default function BillsTab(props) {
     if (!(ck0.matches_records && ck0.goods_received && ck0.charges_accurate)) { out.push('tick all three checks'); }
     if (String(validating.notes || '').trim().length < 10) { out.push('write HOW you verified it (10+ characters)'); }
     vIssueMissing.forEach(function (m) { out.push('Issue “' + String(m.title).substring(0, 140) + '” — ' + m.why); });
+    agreedMissing(validating.agreed, validating.bill && validating.bill.total_amount).forEach(function (m) { out.push(m); });
     return out;
   }
   const shippingReviewBills = panel === 'weightcheck' ? bills.filter(bill => bill.record_status === 'active' && bill.validation_status !== 'validated' && !bill.price_resolved_at && bill.price_check?.flags?.some(flag => flag.code?.startsWith('shipment_')))
@@ -1273,8 +1276,8 @@ export default function BillsTab(props) {
             if (missing) { setValidating(Object.assign({}, validating, { err: 'To validate: ' + missing + '.' })); return; }
             setBusy(true);
             if (vTimer.current) { clearTimeout(vTimer.current); vTimer.current = null; }
-            api(Object.assign({ action: 'validate_bill', id: validating.bill.id, checks: validating.checks, notes: validating.notes, shipment_direction: validating.dir, bill_type: validating.btype, price_resolution: vIssueOpen ? composeResolution(vIssueFlags, validating.price_notes || {}) : (validating.price_resolution || ''), warehouse_reference: validating.warehouse_reference || '', system_match: validating.system_match || null }, vIssueOpen ? { price_notes: validating.price_notes || {} } : {})).then(function (j) {
-              if (j && j.ok) { toast.success('✓ Validated — recorded on the audit trail with your name. It can now go on a wire.'); vRef.current = null; setVSaved(''); setValidating(null); load(); }
+            api(Object.assign({ action: 'validate_bill', id: validating.bill.id, checks: validating.checks, notes: validating.notes, shipment_direction: validating.dir, bill_type: validating.btype, price_resolution: vIssueOpen ? composeResolution(vIssueFlags, validating.price_notes || {}) : (validating.price_resolution || ''), warehouse_reference: validating.warehouse_reference || '', system_match: validating.system_match || null }, vIssueOpen ? { price_notes: validating.price_notes || {} } : {}, validating.agreed && String(validating.agreed.amount || '').trim() ? { agreed_reduction: { amount: validating.agreed.amount, reason: validating.agreed.reason, contact: validating.agreed.contact } } : {})).then(function (j) {
+              if (j && j.ok) { toast.success('✓ Validated — recorded on the audit trail with your name.' + (j.agreed ? ' Amount lowered to $' + Number(j.agreed.to).toFixed(2) + ' (invoiced $' + Number(j.agreed.from).toFixed(2) + ').' : '') + ' It can now go on a wire.'); vRef.current = null; setVSaved(''); setValidating(null); load(); }
               else { setValidating(function (v0) { return v0 ? Object.assign({}, v0, { err: (j && j.error) || 'Validation refused.', flags: (j && j.price_flags) || v0.flags }) : v0; }); toast.error((j && j.error) || 'Validation refused.'); }
             }).finally(function () { setBusy(false); });
           }} disabled={busy} title={missing ? 'Still needed: ' + missing : 'Record the validation'} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: missing ? '#94a3b8' : '#047857', color: '#ffffff' }}>✓ Mark validated</button>;
@@ -1286,6 +1289,8 @@ export default function BillsTab(props) {
         <PriceCheckBox check={validating.flags ? { status: 'flagged', flags: validating.flags } : validating.bill.price_check} status="flagged" resolved={validating.bill.price_resolved_note} />
         {vIssueOpen && <PriceIssueNotes flags={vIssueFlags} notes={validating.price_notes || {}} onChange={function (k, val) { var pn = Object.assign({}, validating.price_notes || {}); pn[k] = val; setV({ price_notes: pn }); }} onBlur={flushV} />}
       </div>}
+      {agreedLabel(validating.bill) && <div className="mt-2 text-[12px] font-bold" style={{ color: '#115e59' }}>💲 {agreedLabel(validating.bill)}{validating.bill.agreed_reduction_contact ? ' — ' + validating.bill.agreed_reduction_contact : ''}</div>}
+      <AgreedReductionFields value={validating.agreed || { open: false }} onChange={function (n) { setValidating(function (v0) { return v0 ? Object.assign({}, v0, { agreed: n, err: '' }) : v0; }); }} total={validating.bill.total_amount} />
       {/* v55.83-AEF — everything still needed, always in view (not only in the button's hover text) */}
       {(function () { var sn = vStillNeeded(validating.checks || {}); return sn.length ? <div className="mt-2 rounded px-2 py-1.5 text-[12px]" style={{ background: '#fff7ed', border: '1px solid #fdba74', color: '#7c2d12' }}><b>{'Still needed before “✓ Mark validated” (' + sn.length + '):'}</b><ul className="list-disc ml-5">{sn.map(function (t, i) { return <li key={i}>{t}</li>; })}</ul></div> : <div className="mt-2 rounded px-2 py-1.5 text-[12px] font-bold" style={{ background: '#ecfdf5', border: '1px solid #6ee7b7', color: '#065f46' }}>✓ Everything is filled in — press “✓ Mark validated”.</div>; })()}
       {validating.err && <div className="mt-2 rounded px-2 py-1.5 text-[12px] font-extrabold" style={{ background: '#fee2e2', border: '1px solid #fca5a5', color: '#7f1d1d' }}>⛔ {validating.err}</div>}

@@ -15,6 +15,7 @@ import { requestFit } from '../lib/wire-funding';
 import { wireBillsToShow, groupByVendor, groupTotals, tickGroup } from '../lib/wire-bill-tree';
 import { billsForChosenVendors, afterValidated } from '../lib/wire-bill-tree'; // v55.83-AEF — the vendor chip narrows the list · AEG — validated in the pop-up
 import PriceIssueNotes from './PriceIssueNotes'; // v55.83-AEF — a note for every issue
+import AgreedReductionFields, { agreedMissing } from './AgreedReductionFields'; // Max 7 Dec — vendor agreed to a lower amount
 import { missingIssueNotes, composeResolution } from '../lib/price-issue-notes'; // v55.83-VK — the company's bills as a tree
 import { validatedPicks } from '../lib/wire-bill-tree';
 import { requestCopyModel, requestCopyHtml } from '../lib/wire-request-print'; // v55.83-SQ — the two printable copies of a request // v55.83-SP — a request drawn from a transfer never goes over it
@@ -158,6 +159,7 @@ function ValidateInline(p) {
   var s8 = useState(null); var pc = s8[0]; var setPc = s8[1];
   var s9 = useState(''); var res = s9[0]; var setRes = s9[1];
   var s10 = useState(''); var savedTxt = s10[0]; var setSavedTxt = s10[1];
+  var sAR = useState({ open: false }); var ar = sAR[0]; var setAr = sAR[1]; // Max 7 Dec — vendor agreed to a lower amount
   var s11 = useState({}); var pn = s11[0]; var setPn = s11[1]; // v55.83-AEF — one note per issue
   var tRef = useRef(null);
   function post(body) {
@@ -196,6 +198,7 @@ function ValidateInline(p) {
   if (!btype) { stillNeeded.push('pick the TYPE of bill'); } if (!dir) { stillNeeded.push('mark it Inbound or Outbound'); }
   if (!all3) { stillNeeded.push('tick all three checks'); } if (how.trim().length < 10) { stillNeeded.push('write HOW you verified it (10+ characters)'); }
   issueMissing.forEach(function (m) { stillNeeded.push('issue “' + String(m.title).substring(0, 120) + '” — ' + m.why); });
+  agreedMissing(ar, p.total).forEach(function (m) { stillNeeded.push(m); });
   var missing = stillNeeded.join('; ');
   function box(k, label) {
     return <label key={k} className="flex items-center gap-1.5 text-[11px] py-0.5" style={{ color: '#0f172a', cursor: 'pointer' }}>
@@ -206,7 +209,7 @@ function ValidateInline(p) {
     if (tRef.current) { clearTimeout(tRef.current); }
     setBusy(true);
     var res = issueOpen ? composeResolution(issueFlags, pn) : s9[0]; // AEF: with issues open, the kept text is every issue with its note
-    post(Object.assign(issueOpen ? { price_notes: pn } : {}, { action: 'validate_bill', id: p.billId, checks: ck, notes: how, shipment_direction: dir, bill_type: btype, price_resolution: res }))
+    post(Object.assign(issueOpen ? { price_notes: pn } : {}, { action: 'validate_bill', id: p.billId, agreed_reduction: String(ar.amount || '').trim() ? { amount: ar.amount, reason: ar.reason, contact: ar.contact } : null, checks: ck, notes: how, shipment_direction: dir, bill_type: btype, price_resolution: res }))
       .then(function (j) {
         if (j && j.ok) { setOpen(false); if (p.onDone) { p.onDone(dir, btype); } }
         else { setErr((j && j.error) || 'Validation refused.'); if (j && j.price_flags) { setPc({ check: { status: 'flagged', flags: j.price_flags }, status: 'flagged' }); } }
@@ -229,6 +232,7 @@ function ValidateInline(p) {
     <input value={how} onChange={function (e) { setHow(e.target.value); setErr(''); keep({ how: e.target.value }); }} placeholder="HOW did you verify it? (required)" className="w-full mt-1 px-1.5 py-1 rounded border text-[11px] nt-light" style={{ color: '#0f172a', background: '#ffffff', borderColor: how.trim().length < 10 ? '#f87171' : '#cbd5e1' }} />
     {pc && pc.status === 'flagged' && <div style={{ maxWidth: 900 }}><PriceCheckBox check={pc.check} status="flagged" resolved={pc.resolved} />
       {issueOpen && <PriceIssueNotes flags={issueFlags} notes={pn} onChange={function (k, val) { var n2 = Object.assign({}, pn); n2[k] = val; setPn(n2); setErr(''); keep({ pn: n2 }); }} />}</div>}
+    <AgreedReductionFields value={ar} onChange={function (n) { setAr(n); setErr(''); }} total={p.total} />
     {stillNeeded.length > 0 && <div className="mt-1 rounded px-2 py-1 text-[11px]" style={{ background: '#fff7ed', border: '1px solid #fdba74', color: '#7c2d12' }}><b>{'Still needed (' + stillNeeded.length + '):'}</b><ul className="list-disc ml-4">{stillNeeded.map(function (t, i) { return <li key={i}>{t}</li>; })}</ul></div>}
     <div className="flex gap-1 mt-1 items-center">
       <button onClick={save} disabled={busy} title={missing ? 'Still needed: ' + missing : ''} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: missing ? '#94a3b8' : '#047857', color: '#ffffff' }}>{busy ? 'Saving…' : '✓ Mark validated'}</button>
@@ -775,7 +779,7 @@ export default function WirePackagesPanel(props) {
         <td className="px-2 py-2" style={{ width: 28 }}><input type="checkbox" readOnly checked={on && !notValid} disabled={off} title={notValid ? 'Unvalidated - not payable' : 'Select bill'} aria-label={(notValid ? 'Unvalidated - ' : 'Select ') + b.vendor_name + ' ' + (b.bill_number || '')} style={{ width: 18, height: 18 }} /></td>
         <td className="px-2 py-2"><div className="text-[13px] font-extrabold" style={{ color: INK }}>{b.vendor_name}</div>
           {notValid && <div className="text-[12px] font-extrabold" style={{ color: '#92400e' }}>Unvalidated</div>}
-          {notValid ? <ValidateInline billId={b.id} label={b.vendor_name + ' bill ' + (b.bill_number || '—') + ' · $' + fmt(b.open)} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function (d, t) {
+          {notValid ? <ValidateInline billId={b.id} total={b.total_amount} label={b.vendor_name + ' bill ' + (b.bill_number || '—') + ' · $' + fmt(b.open)} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function (d, t) {
             // v55.83-AEG — the bill turns validated right here, every tick already on the wire stays, and the new one is ticked when it can be
             var r = afterValidated(ed, b, d, t);
             setEd(function (e) { return afterValidated(e, b, d, t).ed; });
@@ -1316,7 +1320,7 @@ export default function WirePackagesPanel(props) {
                 {before.length > 0 && <div className="text-[11px]" style={{ color: SUB }}>{'Paid before $' + fmt(before.reduce(function (sum, payment) { return sum + (Number(payment.amount) || 0); }, 0))}</div>}
                 <details className="text-[11px] mt-0.5" style={{ color: SUB }}>
                   <summary className="cursor-pointer">{!wireReady(b) && P.raw_status === 'draft' ? 'Unvalidated · bill fields' : 'Bill fields'}</summary>
-                  {!wireReady(b) && P.raw_status === 'draft' ? <ValidateInline billId={l.bill_id} label={(b.vendor_name || '') + ' bill ' + (b.bill_number || '—')} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function () { toast.success('✓ Validated.'); recheck(); }} /> : b.validation_status !== 'validated' && P.payee_kind === 'affiliate' && validationExempt(b) ? <div>{NEXTRADE_BILL_NOTE}</div> : null}
+                  {!wireReady(b) && P.raw_status === 'draft' ? <ValidateInline billId={l.bill_id} total={b.total_amount} label={(b.vendor_name || '') + ' bill ' + (b.bill_number || '—')} dir={b.shipment_direction} btype={b.bill_type} userId={userProfile && userProfile.id} canValidate={!!perms.bills} onDone={function () { toast.success('✓ Validated.'); recheck(); }} /> : b.validation_status !== 'validated' && P.payee_kind === 'affiliate' && validationExempt(b) ? <div>{NEXTRADE_BILL_NOTE}</div> : null}
                   <BillFields bill={b} editable={P.raw_status === 'draft' && !!perms.prepare} busy={busy} releaseOptional={P.payee_kind === 'affiliate'} onSave={function (field, value, done) { saveField(l.bill_id, field, value, done); }} />
                 </details>
               </td>

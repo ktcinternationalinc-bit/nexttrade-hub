@@ -41,7 +41,8 @@ export var FLAG_KINDS = {
   reader_problem: 'AI reader had trouble with the file',
   disputed: 'Disputed',
   validation_reopened: 'Validation reopened',
-  order_override: 'Validated without the Warehouse order (by a written note)' // v55.83-AEF
+  order_override: 'Validated without the Warehouse order (by a written note)', // v55.83-AEF
+  agreed_reduction: 'Amount lowered at validation (vendor agreed)' // Max 7 Dec 2026
 };
 export var PRICE_KINDS = { price_at_import: 1, price_now: 1, price_resolved: 1, price_resolution_cleared: 1 };
 
@@ -64,6 +65,8 @@ export function billFlagHistory(bill, events, audits) {
       out.push({ kind: 'disputed', at: e.created_at, detail: txt(d.reason), by: e.actor_id || null });
     } else if (e.kind === 'validated' && Array.isArray(d.order_override) && d.order_override.length) { // v55.83-AEF
       out.push({ kind: 'order_override', at: e.created_at, detail: flagTexts(d.order_override).join(' · ') + (d.issue_notes && typeof d.issue_notes === 'object' ? ' — note: ' + Object.keys(d.issue_notes).map(function (k) { return txt(d.issue_notes[k]); }).join(' · ') : ''), by: e.actor_id || null });
+    } else if (e.kind === 'agreed_reduction') { // Max 7 Dec 2026 — before → after, why, who at the vendor agreed
+      out.push({ kind: 'agreed_reduction', at: e.created_at, detail: 'Invoiced $' + Number(d.from || 0).toFixed(2) + ' → agreed $' + Number(d.to || 0).toFixed(2) + ' (−$' + Number(d.cut || 0).toFixed(2) + '). ' + txt(d.contact) + ': ' + txt(d.reason) });
     } else if (e.kind === 'validation_reopened') {
       out.push({ kind: 'validation_reopened', at: e.created_at, detail: txt(d.reason), by: e.actor_id || null });
     }
