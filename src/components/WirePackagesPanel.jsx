@@ -29,6 +29,7 @@ import { BILL_TYPES, BILL_TYPE_LABEL, BILL_DIRECTIONS, BILL_DIRECTION_LABEL } fr
 import BillLinesPanel, { PriceCheckBox } from './BillLinesPanel';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
+import WirePaidEmail from './WirePaidEmail'; // Max 8 Dec 2026 — ✉ email the vendor which bills this wire paid (by hand)
 import WireInboxPanel from './WireInboxPanel'; // v55.83-XC — 📥 Bank confirmations
 import { isPartnerFee, feeLooksLikePartnerBill } from '../lib/partner-fee'; // v55.83-ZP — partner-fee bills in their own column, counted once
 
@@ -1202,6 +1203,9 @@ export default function WirePackagesPanel(props) {
         {perms.undo && (P.raw_status === 'sent' || P.raw_status === 'attached') && <Btn color="#7f1d1d" onClick={function () { setDelAsk({ mode: 'undo', reason: '' }); }}>↩ Undo &amp; delete wire</Btn>}
         {!perms.undo && (P.raw_status === 'sent' || P.raw_status === 'attached') && <span className="text-[10px]" style={{ color: MUTED }}>A sent wire can be undone only by the super admin.</span>}
       </div>
+      {/* Max 8 Dec 2026 — once the money went out: ✉ email each vendor which bills it paid (a person presses Send) */}
+      {P.sent && (P.raw_status === 'sent' || P.raw_status === 'attached') && <WirePaidEmail userId={userProfile && userProfile.id} wire={{ kind: 'package', id: P.id, label: P.label, date: P.sent.date, amount: amountNow, reference: P.sent.reference }}
+        lines={(det.lines || []).map(function (l) { var b = l.bill || {}; return { bill_id: l.bill_id, vendor_name: b.vendor_name, bill_number: b.bill_number, release_number: b.release_number, bill_date: b.bill_date, amount: l.amount }; })} />}
       {/* v55.83-RO (Max 20:50: "i need to be able to delete a wire that is in progress") — asked right here, no pop-up */}
       {delAsk && <div className="rounded-xl p-3 mb-3" style={{ background: '#fee2e2', border: '2px solid #b91c1c' }}>
         <div className="text-[13px] font-extrabold mb-1" style={{ color: '#7f1d1d' }}>{delAsk.mode === 'erase' ? '🗑 Delete this wire? Its bills go back to how they were (nothing was paid). The history keeps a copy.' : '↩ Undo this SENT wire? The bill payments it recorded are voided, the bills go back to how they were, the bank line is freed. The wire stays on record as undone.'}</div>

@@ -9,6 +9,7 @@ import React, { useEffect, useState } from 'react';
 import { Plus, RefreshCw, X, Link2, Ban, Send, CheckCircle2, Undo2 } from 'lucide-react';
 import { hubFetch } from '../lib/hub-fetch';
 import { moneyCents } from '../lib/rtm-bank-reconciliation';
+import WirePaidEmail from './WirePaidEmail'; // Max 8 Dec 2026 — ✉ email the vendor which bills this RTM wire paid (by hand)
 import { ValidateInline } from './WirePackagesPanel'; // Max 7 Dec: validate a bill in a pop-up right on the wire screen — same form + audit as 💸 Bills
 
 const field = 'nt-light border rounded px-2 py-1.5 text-xs';
@@ -106,6 +107,7 @@ function NewWire({ userId, onClose, onSaved, onOpenBill }) {
 export default function RtmWirePlans({ userId, onOpenBill, onLinked }) {
   const [data, setData] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [creating, setCreating] = useState(false), [cancel, setCancel] = useState(null), [showDone, setShowDone] = useState(false), [undo, setUndo] = useState(null);
+  const [emailFor, setEmailFor] = useState(null); // Max 8 Dec 2026 — the RTM wire whose ✉ email box is open
   async function load(quiet) {
     setBusy(true); if (!quiet) { setError(''); }
     try {
@@ -143,6 +145,10 @@ export default function RtmWirePlans({ userId, onOpenBill, onLinked }) {
       </div>
       <ul className="mt-1 ml-2">{p.bills.map((b, i) => <li key={i}><button type="button" className="text-blue-800 underline text-left" onClick={() => onOpenBill && onOpenBill({ id: b.bill_id, bill_number: b.bill_number, title: billLabel(b) })}>{billLabel(b)}</button> — {money(b.amount)}</li>)}
         {p.bank_fee > 0 && <li className="text-slate-600">RTM fee {money(p.bank_fee)}</li>}</ul>
+      {(p.status === 'waiting' || p.status === 'linked') && <div className="mt-1 ml-2">
+        <button type="button" onClick={() => setEmailFor(emailFor === p.id ? null : p.id)} className="rounded border border-blue-800 text-blue-900 px-2 py-1 font-bold">{emailFor === p.id ? 'Close the email' : '✉ Email the vendor which bills this wire paid'}</button>
+        {emailFor === p.id && <div className="mt-1"><WirePaidEmail userId={userId} wire={{ kind: 'rtm', id: p.id, label: 'RTM wire', date: p.wire_date, amount: p.total, reference: '' }} lines={p.bills} /></div>}
+      </div>}
       {(p.sent_at || p.signoff_at) && <p className="mt-1 ml-2 text-slate-700">{p.sent_at ? '📤 Sent by ' + (p.sent_by_name || 'someone') + ' · ' + new Date(p.sent_at).toLocaleString() : ''}{p.signoff_at ? ' · ✓ second sign-off by ' + (p.signoff_by_name || 'someone') + ' · ' + new Date(p.signoff_at).toLocaleString() : ''}{p.status === 'waiting' && p.signoff_at ? ' · looking in RTM’s bank until ' + addDay(p.signoff_at, 7) : ''}</p>}
       {p.status === 'to_sign' && p.sent_by === me && !boss && <p className="mt-1 ml-2 text-amber-800">You pressed Send — another person gives the second sign-off.</p>}
       {undo && undo.id === p.id && <div className="flex flex-wrap items-end gap-2 mt-2 ml-2">

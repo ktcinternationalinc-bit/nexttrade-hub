@@ -8,6 +8,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { PKG_STATUS_LABEL, WIRE_STATUS_LABEL } from '../lib/wire-audit';
 import { BILL_TYPE_LABEL } from '../lib/bill-extract';
+import WirePaidEmail from './WirePaidEmail'; // Max 8 Dec 2026 — ✉ email the vendor which bills this wire paid (by hand)
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 
 var INK = '#0f172a'; var SUB = '#334155'; var MUTED = '#64748b';
@@ -80,6 +81,10 @@ export default function WireQuickView(props) {
           <div className="text-[12px] font-extrabold mb-1" style={{ color: '#9a3412' }}>↷ Overridden problems (who approved, why)</div>
           {d.overrides.map(function (o, i) { return <div key={i} className="text-[12px]" style={{ color: '#7c2d12' }}>{d16(o.at) + ' · ' + o.by + ' · ' + (o.text || o.code) + ' — “' + o.reason + '”'}</div>; })}
         </div>}
+        {/* Max 8 Dec 2026 — ✉ email each vendor which bills this wire paid; a prepared wire only once it was sent */}
+        {(isPkg ? !!(P && P.sent) : !!(d && d.wire)) && <WirePaidEmail userId={userProfile && userProfile.id}
+          wire={isPkg ? { kind: 'package', id: P.id, label: P.label, date: P.sent.date, amount: P.approved_total != null ? P.approved_total : P.total, reference: P.sent.reference } : { kind: 'bank', id: d.wire.id, label: d.wire.name, date: d.wire.date, amount: d.wire.amount, reference: '' }}
+          lines={lines.map(function (l) { var b = l.bill || {}; return { bill_id: l.bill_id, vendor_name: b.vendor_name, bill_number: b.bill_number, release_number: b.release_number, bill_date: b.bill_date, amount: l.amount }; })} />}
         {/* the bills */}
         <div className="text-[13px] font-extrabold mb-1" style={{ color: INK }}>{'Bills paid by this wire (' + lines.length + ')' + (isPkg && P.fee_amount > 0 ? ' · plus ' + P.payee_name + ' fee $' + fmt(P.fee_amount) : '')}</div>
         <div className="overflow-x-auto rounded-lg mb-3" style={{ border: '1px solid #e2e8f0' }}><table className="w-full text-[12px]">

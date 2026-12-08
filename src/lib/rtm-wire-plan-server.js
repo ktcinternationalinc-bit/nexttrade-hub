@@ -302,7 +302,7 @@ export async function listRtmWirePlans(raw, db, scope) {
     var ln = p.bank_transaction_id ? lineBy[p.bank_transaction_id] : null;
     return { id: p.id, status: p.status, wire_date: p.wire_date, currency: p.currency, note: p.note, bills_total: Number(p.bills_total), bank_fee: Number(p.bank_fee),
       total: r2(Number(p.bills_total) + Number(p.bank_fee)), created_at: p.created_at, created_by_name: users[p.created_by] || '',
-      bills: (p.allocations || []).map(function (a) { var b = bill[a.bill_id]; return { bill_id: a.bill_id, amount: Number(a.amount), vendor_name: b ? b.vendor_name : '(bill not visible to you)', bill_number: b ? b.bill_number : '', release_number: b ? b.release_number : '' }; }),
+      bills: (p.allocations || []).map(function (a) { var b = bill[a.bill_id]; return { bill_id: a.bill_id, amount: Number(a.amount), vendor_name: b ? b.vendor_name : '(bill not visible to you)', bill_number: b ? b.bill_number : '', release_number: b ? b.release_number : '', bill_date: b ? b.bill_date : '' }; }), // bill_date: Max 8 Dec 2026 bills-paid email
       last_check: p.last_check || null, last_check_at: p.last_check_at,
       candidates: lines2.slice(0, 8),
       linked_line: ln && !isPrivateRow(ln, scope) ? { id: ln.id, date: ln.posted_date || ln.date, amount: Number(ln.amount_abs), text: ln.merchant_name || ln.name || '' } : null,

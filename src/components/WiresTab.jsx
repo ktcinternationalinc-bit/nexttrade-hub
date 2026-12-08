@@ -12,6 +12,7 @@ import { WIRE_STATUS_LABEL } from '../lib/wire-audit';
 import WirePackagesPanel from './WirePackagesPanel'; // v55.83-RH
 import WireQuickView from './WireQuickView'; // v55.83-RM
 import WireVendorBalances from './WireVendorBalances';
+import WirePaidEmail from './WirePaidEmail'; // Max 8 Dec 2026 — ✉ email the vendor which bills this wire paid (by hand)
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -196,6 +197,10 @@ function BankWiresView(props) {
         </div>}
         {!canSign && <div className="text-[10px]" style={{ color: '#64748b' }}>Signing needs the “Wires: Sign Off” permission.</div>}
       </div>
+
+      {/* Max 8 Dec 2026 — ✉ email each vendor which bills this money-out paid (a person presses Send) */}
+      <WirePaidEmail userId={userProfile && userProfile.id} wire={{ kind: 'bank', id: det.wire.id, label: det.wire.name, date: det.wire.date, amount: det.wire.amount, reference: '' }}
+        lines={(det.lines || []).map(function (l) { var b = l.bill || {}; return { bill_id: l.bill_id, vendor_name: b.vendor_name, bill_number: b.bill_number, release_number: b.release_number, bill_date: b.bill_date, amount: l.amount }; })} />
 
       {/* the bills — all their data */}
       <div className="text-[11px] font-extrabold mb-1" style={{ color: '#0f172a' }}>Bills paid by this wire ({det.lines.length})</div>
