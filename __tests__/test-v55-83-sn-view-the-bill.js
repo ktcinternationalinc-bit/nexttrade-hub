@@ -41,7 +41,7 @@ check('11: readable in the dark skin — explicit dark text on white, the file i
 check('12: Bills list — a clear "📄 View bill" button on the row (the tiny paperclip is gone); a bill without a file reads "View · no file"',
   TAB.indexOf("'📄 View bill' : 'View · no file'") > 0 && TAB.indexOf('>📎</button>') < 0);
 check('13: the open bill shows the document beside the lines (side by side on a wide screen, stacked on a phone) and in the validation panel',
-  TAB.indexOf('grid grid-cols-1 lg:grid-cols-2') > 0 && TAB.indexOf('<BillDocViewer bill={b}') > 0 && TAB.indexOf('<BillDocToggle bill={validating.bill}') > 0);
+  TAB.indexOf('grid grid-cols-1 lg:grid-cols-2') > 0 && TAB.indexOf('<BillDocViewer bill={b}') > 0 && TAB.indexOf('<BillDocViewer bill={validating.bill}') > 0 /* v55.83-AET (Max 8 Dec): the bill is now shown open inside the validation panel, beside its charges, instead of behind a toggle */);
 var seg = RT.substring(RT.indexOf("if (action === 'attach_bill_file')"), RT.indexOf("if (action === 'advance_flag')"));
 check('14: server — attaching needs Bills: Manage (a write action), a private path, an existing bill that is not deleted',
   RT.indexOf('attach_bill_file: 1') > 0 && seg.indexOf('^pv\\/\\d{10,}-[a-zA-Z0-9._-]{1,60}$') > 0 && seg.indexOf("record_status === 'deleted'") > 0);

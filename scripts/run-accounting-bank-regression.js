@@ -12,6 +12,7 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-v55-83-aet-validate-steps.js', label: 'new', why: 'AET (Max 8 Dec: validating must be clear, issues first, the bill beside its charges, no pink price-check table): 4 numbered steps, the check loads on open, no raw issue codes' },
   { f: 'test-v55-83-aes-watch-confirm-remove.js', label: 'new', why: 'AES (Max 8 Dec: confirm or remove each out-of-the-ordinary line, confirmed ones stay grouped): stable key per line, latest choice wins, undo puts it back, confirmed/removed leave the cards and counts, US/Egypt apart, saved only as a super-admin audit row' },
   { f: 'test-v55-83-aer-shipping-review-on-bills.js', label: 'new', why: 'AER (Max 8 Dec: shipping bills to review belong with validation): the box moved from Warehouse check to the Bills list, not-validated bills with a shipping flag only, readable light box, Open validation kept' },
   { f: 'test-v55-83-aeo-rtm-wire-validate-popup.js', label: 'new', why: 'AEO (Max 7 Dec: only validated bills on a new RTM wire; the rest validated in a pop-up right there): addable list validated-only, a separate Not validated yet list with the same Validate now pop-up (saves as you go, audited bills route), the list reloads after, create still refuses a not-validated bill' },

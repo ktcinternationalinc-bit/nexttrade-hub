@@ -19,6 +19,7 @@ import AgreedReductionFields, { agreedMissing } from './AgreedReductionFields'; 
 import { agreedLabel } from '../lib/bill-agreed-reduction';
 import { composeResolution, missingIssueDecisions, decisionNotes, issueTitle, issuePlainTitle } from '../lib/price-issue-notes'; // AEL — a decision under each issue
 import IssueDecisions from './IssueDecisions'; // v55.83-AEL — ✓ Validated / ✗ Disputed + why, right under each issue
+import { ValidateStepBar, VStepHead, ShipmentCompareTable } from './ValidateSteps'; // v55.83-AET — the validate panel as 4 numbered steps
 import PriceRulesPanel from './PriceRulesPanel';
 import RepeatingBillsPanel from './RepeatingBillsPanel'; // v55.83-TV
 import NextradeBillsPanel from './NextradeBillsPanel'; // v55.83-TW
@@ -461,7 +462,7 @@ export default function BillsTab(props) {
   var catLabelOf = {}; (cats || []).forEach(function (c) { catLabelOf[c.key] = c.label; }); // v55.83-PJ
   var bills = (data && data.bills) || [];
   // v55.83-AEF — only an issue a note cannot clear (duplicate / conflicting release, no release at all) stops validation outright
-  const vIssueFlags = (validating?.flags || validating?.bill.price_check?.flags || []);
+  const vIssueFlags = ((validating?.flags && validating.flags.length ? validating.flags : null) || validating?.bill.price_check?.flags || []); // AET — an empty list never hides the stored issues
   const vIssueOpen = !!validating && vIssueFlags.length > 0 && (validating.bill.price_check_status === 'flagged' || !!validating.flags) && (!validating.bill.price_resolved_note || vIssueFlags.some(flag => flag.blocking));
   // v55.83-AEL — with issues open, each issue is answered right under it (✓ Validated / ✗ Disputed + why); those answers replace the
   // separate "HOW did you verify it" and price-resolution boxes. A bill with no open issue keeps the HOW box.
@@ -672,7 +673,23 @@ export default function BillsTab(props) {
     return <span className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: c[0], color: c[1] }}>{st}</span>;
   }
   // v55.83-XL — the validation opener as one function (the PENDING chip and "Open this bill" from Waiting for me both use it)
-  function openValidationFor(b) { closePanels(); var dr = b.validation_draft || {}; var v0 = { bill: b, checks: dr.checks || {}, notes: dr.notes || '', price_resolution: dr.price_resolution || '', price_notes: (dr.price_notes && typeof dr.price_notes === 'object') ? dr.price_notes : {}, issue_decisions: (dr.issue_decisions && typeof dr.issue_decisions === 'object') ? dr.issue_decisions : {}, warehouse_reference: dr.warehouse_reference || '', dir: (b.shipment_direction === 'inbound' || b.shipment_direction === 'outbound') ? b.shipment_direction : (b.default_direction || ''), dirDefault: !b.shipment_direction && !!b.default_direction, btype: BILL_TYPE_LABEL[b.bill_type] ? b.bill_type : '' }; vRef.current = v0; setVSaved(dr.at ? 'Picked up where ' + (dr.by_name || 'someone') + ' left off (' + String(dr.at).substring(0, 16).replace('T', ' ') + ')' : ''); setValidating(v0); }
+  function openValidationFor(b) { closePanels(); var dr = b.validation_draft || {}; var v0 = { bill: b, checks: dr.checks || {}, notes: dr.notes || '', price_resolution: dr.price_resolution || '', price_notes: (dr.price_notes && typeof dr.price_notes === 'object') ? dr.price_notes : {}, issue_decisions: (dr.issue_decisions && typeof dr.issue_decisions === 'object') ? dr.issue_decisions : {}, warehouse_reference: dr.warehouse_reference || '', dir: (b.shipment_direction === 'inbound' || b.shipment_direction === 'outbound') ? b.shipment_direction : (b.default_direction || ''), dirDefault: !b.shipment_direction && !!b.default_direction, btype: BILL_TYPE_LABEL[b.bill_type] ? b.bill_type : '' }; vRef.current = v0; setVSaved(dr.at ? 'Picked up where ' + (dr.by_name || 'someone') + ' left off (' + String(dr.at).substring(0, 16).replace('T', ' ') + ')' : ''); setValidating(v0); loadValidationCheck(b); }
+  // v55.83-AET (Max 8 Dec: "this is what I should look at initially when I open it") — on open, the bill's stored check is read
+  // (bill_lines, read only); only when a shipping-type bill has never been compared with the Warehouse order does it run that compare
+  // once (the same as pressing the button). The issues and the Warehouse order are then the first thing in the panel.
+  function loadValidationCheck(b) {
+    var shipType = ['shipping', 'trucking', 'other_services', 'bonded_brokerage'].indexOf(b.bill_type) >= 0;
+    function mark(on) { setValidating(function (v) { return v && v.bill.id === b.id ? Object.assign({}, v, { checking: on }) : v; }); }
+    mark(true);
+    api({ action: 'bill_lines', id: b.id }).then(function (j) {
+      var pc = j && j.ok ? j.price_check : null;
+      var compared = !!(pc && ((pc.shipment_orders || []).length || (pc.shipment_comparisons || []).length));
+      if (pc && pc.status) { applyValidationPriceCheck(b.id, { price_check: pc }); }
+      if (compared || !shipType || !canManage || b.validation_status === 'validated') { return null; }
+      var wref = (b.validation_draft && b.validation_draft.warehouse_reference) || undefined;
+      return api({ action: 'price_check', id: b.id, warehouse_reference: wref }).then(function (r) { if (r && r.ok && r.price_check) { applyValidationPriceCheck(b.id, r); } });
+    }).catch(function () { /* the panel still works; the compare button is there */ }).finally(function () { mark(false); });
+  }
   function valChip(b) {
     if (b.validation_status === 'validated') {
       return <span><span className="px-2 py-0.5 rounded text-[10px] font-extrabold" title={'Validated ' + (b.validated_at ? String(b.validated_at).substring(0, 10) : '') + (b.validation_notes ? ' — ' + b.validation_notes : '')} style={{ background: '#d1fae5', color: '#065f46' }}>{isPayrollAutoValidated(b) ? '✓ VALIDATED · auto (payroll rule)' : '✓ VALIDATED'}</span>{canManage && b.record_status === 'active' && <button onClick={function () { closePanels(); setRowAsk({ kind: 'reopen', bill: b, text: '' }); }} title="Reopen the validation to fix this bill (it must be validated again before it can be wired)" className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold" style={{ background: '#ffffff', color: '#334155', border: '1px solid #cbd5e1' }}>↩ Reopen</button>}</span>;
@@ -1218,61 +1235,36 @@ export default function BillsTab(props) {
       {/* v55.83-AEL (Max 7 Dec: "I really need this easier on the eyes, more user friendly") — a light, calm box: white, dark text, clear
           spacing; the issues come first as readable cards, each answered right under it; no Tailwind bg-white / text-slate-* here (AEK). */}
       <div className="flex items-start justify-between gap-2"><div style={{ fontSize: 15, fontWeight: 800, color: '#0f172a', marginBottom: 4 }}>Validate: {validating.bill.vendor_name} {validating.bill.bill_number ? '· ' + validating.bill.bill_number : ''} — ${fmt(validating.bill.total_amount)}</div><button onClick={closeV} title="Close this panel — what you entered is kept" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff' }}>✕ Close</button></div>
-      <BillDocToggle bill={validating.bill} api={api} toast={toast} canManage={canManage} onChanged={load} />
-      <div style={{ fontSize: 12, color: '#475569', margin: '4px 0 10px' }}>Validation is not a formality. Confirm each check ONLY if you actually performed it — this record is audited, with your name and timestamp on it. Everything you enter is saved as you go; the bill counts as validated only after “✓ Mark validated”.</div>
-      {/* v55.83-RP (Max 21:04: "Prior to validation there MUST be a selection of the TYPE of bill and the direction of the bill") */}
-      <div className="flex gap-2 items-center mb-2 flex-wrap">
-        <span style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', minWidth: 96 }}>Type of bill:</span>
-        {BILL_TYPES.map(function (t) { var on = validating.btype === t; return <button key={t} onClick={function () { setV({ btype: t }, true); }} className="px-3 py-1 rounded-lg text-[12px] font-extrabold" style={{ background: on ? '#334155' : '#ffffff', color: on ? '#ffffff' : '#334155', border: '1px solid ' + (on ? '#334155' : (validating.btype ? '#cbd5e1' : '#f87171')) }}>{BILL_TYPE_LABEL[t]}</button>; })}
-        <span style={{ fontSize: 11, color: '#64748b' }}>{'(required' + (validating.bill.bill_type && SRC_WORDS[validating.bill.bill_type_source] ? ' — pre-picked: ' + SRC_WORDS[validating.bill.bill_type_source] + ', confirm or change' : '') + ')'}</span>
-      </div>
-      {/* v55.83-RO (Max 20:54: "we need to know whether a bill is for inbound or outbound and it should be marked during validation") */}
-      <div className="flex gap-2 items-center mb-2 flex-wrap">
-        <span style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', minWidth: 96 }}>This bill is for:</span>
-        {BILL_DIRECTIONS.map(function (k) { return [k, BILL_DIRECTION_LABEL[k]]; }).map(function (o) { var on = validating.dir === o[0]; return <button key={o[0]} onClick={function () { setV({ dir: o[0] }, true); }} className="px-3 py-1 rounded-lg text-[12px] font-extrabold" style={{ background: on ? '#1d4ed8' : '#ffffff', color: on ? '#ffffff' : '#1e3a8a', border: '1px solid ' + (on ? '#1d4ed8' : (validating.dir ? '#cbd5e1' : '#f87171')) }}>{o[1]}</button>; })}
-        <span style={{ fontSize: 11, color: '#64748b' }}>{'(required' + (validating.dirDefault ? ' — pre-picked: ' + validating.bill.vendor_name + ' bills are always ' + validating.dir + ' — click the other one to change it' : (validating.bill.shipment_direction && SRC_WORDS[validating.bill.direction_source] ? ' — pre-picked: ' + SRC_WORDS[validating.bill.direction_source] : '')) + ' — inbound needs a reference #, outbound a release # before it is wired)'}</span>
-      </div>
-      <div style={{ marginBottom: 6 }}>
-      {[['matches_records', 'The bill matches our system records (PO/shipment/order)'], ['goods_received', 'The goods or services were actually received'], ['charges_accurate', 'The charges are accurate and legitimate']].map(function (c) {
-        return <label key={c[0]} className="flex gap-2 items-center py-0.5" style={{ color: '#0f172a', fontSize: 12 }}>
-          <input type="checkbox" checked={validating.checks[c[0]] === true} onChange={function (e) { var ch = Object.assign({}, validating.checks); ch[c[0]] = e.target.checked; setV({ checks: ch }, true); }} />{c[1]}</label>;
-      })}
-      </div>
-      <div className="flex gap-2 items-center mt-2 flex-wrap">
-        <input className={inp} style={{ width: 170 }} placeholder="Warehouse ref (optional)" value={validating.warehouse_reference || ''} onChange={function (e) { setV({ warehouse_reference: e.target.value }); }} />
-        <button onClick={function () {
-          var refv = String(validating.warehouse_reference || '').trim();
-          if (refv.length < 2) { toast.error('Type a reference first.'); return; }
-          api({ action: 'match_reference', reference: refv }).then(function (j) {
-            if (j && j.ok) {
-              var hits = (j.warehouse_orders || []).map(function (o) { return 'order ' + o.release_number + ' (' + (o.customer_name || '?') + ', ' + (o.order_date || '?') + ')'; })
-                .concat((j.shipments || []).map(function (sh) { return 'shipment ' + sh.shipment_ref + ' (' + (sh.supplier_name || '?') + (sh.received_date ? ', received ' + sh.received_date : ', ' + (sh.status || '')) + ')'; }));
-              setValidating(Object.assign({}, validating, { system_match: { reference: refv, found: j.found, hits: hits.slice(0, 5) } }));
-              if (j.found) { toast.success('System match: ' + hits[0]); } else { toast.error('No warehouse record matches "' + refv + '".'); }
-            } else { toast.error((j && j.error) || 'Lookup failed.'); }
-          });
-        }} className="px-2 py-1 rounded-lg text-[11px] font-bold" style={{ background: '#ffffff', color: '#0369a1', border: '1px solid #0ea5e9' }}>🔎 Check warehouse</button>
-        {validating.system_match && <span className="text-[11px] font-bold" style={{ color: validating.system_match.found ? '#065f46' : '#7f1d1d' }}>
-          {validating.system_match.found ? '✓ ' + validating.system_match.hits[0] : '✕ no system match'}</span>}
-      </div>
-      {['shipping', 'trucking', 'other_services', 'bonded_brokerage'].includes(validating.btype) && !['inbound', 'operational'].includes(validating.dir) && <div className="mt-3 rounded-lg p-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0', color: '#0f172a', fontSize: 12 }}>
+      {(function () {
+        var ckS = validating.checks || {}; var nI = vIssueOpen ? vIssueFlags.length : 0; var leftI = vIssueOpen ? vIssueMissing.length : 0;
+        return <ValidateStepBar steps={[
+          { n: 1, label: 'Look at what the Hub found', done: !validating.checking && leftI === 0, detail: validating.checking ? 'Checking the Warehouse order…' : nI ? (nI - leftI) + ' of ' + nI + ' issues answered' : 'No issues found' },
+          { n: 2, label: 'Bill type & direction', done: !!(validating.btype && validating.dir), detail: [validating.btype ? BILL_TYPE_LABEL[validating.btype] : 'type?', validating.dir ? BILL_DIRECTION_LABEL[validating.dir] : 'direction?'].join(' · ') },
+          { n: 3, label: 'Your three checks', done: !!(ckS.matches_records && ckS.goods_received && ckS.charges_accurate), detail: [ckS.matches_records, ckS.goods_received, ckS.charges_accurate].filter(Boolean).length + ' of 3 ticked' },
+          { n: 4, label: 'Mark validated', done: false, detail: vStillNeeded(ckS).length ? vStillNeeded(ckS).length + ' thing(s) still needed' : 'Ready — press ✓ Mark validated' },
+        ]} />;
+      })()}
+      <div style={{ fontSize: 11, color: '#475569', margin: '0 0 4px' }}>Everything you enter is saved as you go. Confirm a check only if you really did it — your name and the time are kept on the audit trail.</div>
+      <VStepHead n={1} title="Look at what the Hub found" hint="the Warehouse order, the estimates, and each issue — answer every issue right under it" done={!validating.checking && (!vIssueOpen || vIssueMissing.length === 0)} />
+      {validating.checking && <div data-testid="validate-checking" style={{ fontSize: 12, color: '#475569', margin: '4px 0' }}>Checking this bill against the Warehouse order…</div>}
+      {!vIssueOpen && !validating.checking && !(validating.bill.price_check && ((validating.bill.price_check.shipment_orders || []).length || (validating.bill.price_check.shipment_comparisons || []).length)) && <div style={{ fontSize: 12, color: '#065f46', fontWeight: 700, margin: '4px 0' }}>✓ The Hub found no issue on this bill.</div>}
+      {((['shipping', 'trucking', 'other_services', 'bonded_brokerage'].includes(validating.btype) && !['inbound', 'operational'].includes(validating.dir)) || (validating.bill.price_check?.shipment_orders || []).length > 0 || (validating.bill.price_check?.shipment_comparisons || []).length > 0) && <div className="mt-1 rounded-lg p-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0', color: '#0f172a', fontSize: 12 }}>
         <div className="flex flex-wrap items-center gap-2">
-          <strong style={{ color: '#0f172a' }}>Warehouse order and shipping costs</strong>
-          <button type="button" disabled={busy} onClick={() => checkValidationShipping(false)} className="rounded-lg px-2 py-1 font-bold disabled:opacity-50" style={{ background: '#ffffff', color: '#1e293b', border: '1px solid #94a3b8' }}>🔎 Find the Warehouse order &amp; compare costs</button>
+          <strong style={{ color: '#0f172a', fontSize: 13 }}>Warehouse order and shipping costs</strong>
+          <button type="button" disabled={busy || validating.checking} onClick={() => checkValidationShipping(false)} className="rounded-lg px-2 py-1 font-bold disabled:opacity-50" style={{ background: '#ffffff', color: '#1e293b', border: '1px solid #94a3b8' }}>{(validating.bill.price_check?.shipment_orders || []).length ? '↻ Compare again' : '🔎 Find the Warehouse order & compare costs'}</button>
         </div>
         {/* v55.83-AEF (Max 7 Dec: "what does this check shipping costs really do.. or even the flag for review") — said in plain words */}
-        <p className="mt-1" style={{ fontSize: 11, color: '#475569' }}><b>Find the Warehouse order &amp; compare costs</b> looks up this bill’s release # (or the container / invoice # in “Warehouse ref”) in the Warehouse orders, then compares what is billed with the Hub estimate and the Warehouse estimate. It changes nothing on the bill except the list of issues below. Run it again after you correct the release #.</p>
-        {(validating.bill.price_check?.shipment_orders || []).map(order => <p key={order.release} className="mt-1" style={{ color: '#0f172a' }}>Warehouse order {order.order_id} · release {order.release}</p>)}
-        {validating.bill.price_check?.shipment_match?.containers?.length > 0 && <p style={{ color: '#0f172a' }}>Matched by container {validating.bill.price_check.shipment_match.containers.join(', ')}</p>}
-        {validating.bill.price_check?.shipment_match?.invoice && <p style={{ color: '#0f172a' }}>Matched by invoice {validating.bill.price_check.shipment_match.invoice}</p>}
-        {(validating.bill.price_check?.shipment_comparisons || []).map(item => <p key={item.source} style={{ color: '#0f172a' }}>{item.source} ${fmt(item.expected)} · billed ${fmt(item.actual)}</p>)}
+        <div className="mt-2"><ShipmentCompareTable check={validating.bill.price_check || {}} /></div>
         {/* AEL — "Flag for review" no longer dominates: a quiet link opens it */}
         {!validating.flagOpen ? <button type="button" onClick={function () { setValidating(function (v0) { return v0 ? Object.assign({}, v0, { flagOpen: true }) : v0; }); }} className="mt-2" style={{ background: 'none', border: 'none', padding: 0, color: '#1d4ed8', fontSize: 11, fontWeight: 700, textDecoration: 'underline', cursor: 'pointer' }}>⚑ Something else wrong (a new charge, a freight issue)? Flag it for review…</button>
           : <div className="mt-2 flex flex-wrap items-center gap-2">
             <input className={inp} aria-label="Shipping issue" placeholder="Describe a new charge or a freight issue" value={validating.shipping_issue || ''} onChange={event => { const shipping_issue = event.target.value; setValidating(current => current ? { ...current, shipping_issue } : current); }} />
             <button type="button" disabled={busy || String(validating.shipping_issue || '').trim().length < 10} onClick={() => checkValidationShipping(true)} className="rounded-lg px-2 py-1 font-bold disabled:opacity-50" style={{ background: '#ffffff', color: '#92400e', border: '1px solid #d97706' }}>⚑ Flag for review</button>
           </div>}
-        <p className="mt-1" style={{ fontSize: 11, color: '#64748b' }}><b>⚑ Flag for review</b> is for a problem the Hub did not catch (a new charge, a freight issue). What you type is added to this bill as an issue: the bill shows in Work Feed (“Price and shipping flags on bills”) and in the shipping list of 💸 Bills → Warehouse check, the flag is kept on the audit trail and on Watch, and the bill cannot be validated until that issue is answered below. It does not dispute the bill, hold a wire or contact the vendor.</p>
+        <details className="mt-2" style={{ fontSize: 11, color: '#475569' }}><summary style={{ cursor: 'pointer', fontWeight: 700, color: '#334155' }}>What do these buttons do?</summary>
+          <p className="mt-1" style={{ fontSize: 11, color: '#475569' }}><b>Find the Warehouse order &amp; compare costs</b> looks up this bill’s release # (or the container / invoice # in “Warehouse ref”) in the Warehouse orders, then compares what is billed with the Hub estimate and the Warehouse estimate. It changes nothing on the bill except the list of issues below. Run it again after you correct the release #.</p>
+          <p className="mt-1" style={{ fontSize: 11, color: '#64748b' }}><b>⚑ Flag for review</b> is for a problem the Hub did not catch (a new charge, a freight issue). What you type is added to this bill as an issue: the bill shows in Work Feed (“Price and shipping flags on bills”) and in the shipping list of 💸 Bills → Warehouse check, the flag is kept on the audit trail and on Watch, and the bill cannot be validated until that issue is answered below. It does not dispute the bill, hold a wire or contact the vendor.</p>
+        </details>
       </div>}
       {/* v55.83-AEL — the issues as readable cards; RIGHT UNDER EACH ONE: ✓ Validated / ✗ Disputed + exactly why */}
       {vIssueOpen ? <IssueDecisions flags={vIssueFlags} decisions={validating.issue_decisions || {}} legacyNotes={validating.price_notes || {}} meName={userProfile && userProfile.name} disabled={busy}
@@ -1298,6 +1290,50 @@ export default function BillsTab(props) {
         : (validating.bill.price_check_status === 'flagged' || validating.flags) && <div className="mt-2">
         <PriceCheckBox check={validating.flags ? { status: 'flagged', flags: validating.flags } : validating.bill.price_check} status="flagged" resolved={validating.bill.price_resolved_note} />
       </div>}
+      {/* v55.83-AET (Max 8 Dec: "and then you have the bill ... the part where it lists the charges, that should be right next to the
+          invoice") — the bill itself and the charges read from it, side by side, right under the issues */}
+      <div data-testid="validate-bill-and-charges" className="mt-3 grid grid-cols-1 lg:grid-cols-2 gap-3">
+        <div><div style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', marginBottom: 4 }}>The bill</div><BillDocViewer bill={validating.bill} api={api} toast={toast} canManage={canManage} onChanged={load} /></div>
+        <div><div style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', marginBottom: 4 }}>The charges on it</div><BillLinesPanel bill={validating.bill} api={api} toast={toast} canManage={canManage} onChanged={load} hideCheck={true} onRules={function () { setPanel('rules'); }} /></div>
+      </div>
+      <VStepHead n={2} title="Bill type and direction" hint="pick one of each" done={!!(validating.btype && validating.dir)} />
+      {/* v55.83-RP (Max 21:04: "Prior to validation there MUST be a selection of the TYPE of bill and the direction of the bill") */}
+      <div className="flex gap-2 items-center mb-2 flex-wrap">
+        <span style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', minWidth: 96 }}>Type of bill:</span>
+        {BILL_TYPES.map(function (t) { var on = validating.btype === t; return <button key={t} onClick={function () { setV({ btype: t }, true); }} className="px-3 py-1 rounded-lg text-[12px] font-extrabold" style={{ background: on ? '#334155' : '#ffffff', color: on ? '#ffffff' : '#334155', border: '1px solid ' + (on ? '#334155' : (validating.btype ? '#cbd5e1' : '#f87171')) }}>{BILL_TYPE_LABEL[t]}</button>; })}
+        <span style={{ fontSize: 11, color: '#64748b' }}>{'(required' + (validating.bill.bill_type && SRC_WORDS[validating.bill.bill_type_source] ? ' — pre-picked: ' + SRC_WORDS[validating.bill.bill_type_source] + ', confirm or change' : '') + ')'}</span>
+      </div>
+      {/* v55.83-RO (Max 20:54: "we need to know whether a bill is for inbound or outbound and it should be marked during validation") */}
+      <div className="flex gap-2 items-center mb-2 flex-wrap">
+        <span style={{ fontSize: 12, fontWeight: 800, color: '#0f172a', minWidth: 96 }}>This bill is for:</span>
+        {BILL_DIRECTIONS.map(function (k) { return [k, BILL_DIRECTION_LABEL[k]]; }).map(function (o) { var on = validating.dir === o[0]; return <button key={o[0]} onClick={function () { setV({ dir: o[0] }, true); }} className="px-3 py-1 rounded-lg text-[12px] font-extrabold" style={{ background: on ? '#1d4ed8' : '#ffffff', color: on ? '#ffffff' : '#1e3a8a', border: '1px solid ' + (on ? '#1d4ed8' : (validating.dir ? '#cbd5e1' : '#f87171')) }}>{o[1]}</button>; })}
+        <span style={{ fontSize: 11, color: '#64748b' }}>{'(required' + (validating.dirDefault ? ' — pre-picked: ' + validating.bill.vendor_name + ' bills are always ' + validating.dir + ' — click the other one to change it' : (validating.bill.shipment_direction && SRC_WORDS[validating.bill.direction_source] ? ' — pre-picked: ' + SRC_WORDS[validating.bill.direction_source] : '')) + ' — inbound needs a reference #, outbound a release # before it is wired)'}</span>
+      </div>
+      <VStepHead n={3} title="Your three checks" hint="tick each one only if you did it" done={!!((validating.checks || {}).matches_records && (validating.checks || {}).goods_received && (validating.checks || {}).charges_accurate)} />
+      <div style={{ marginBottom: 6 }}>
+      {[['matches_records', 'The bill matches our system records (PO/shipment/order)'], ['goods_received', 'The goods or services were actually received'], ['charges_accurate', 'The charges are accurate and legitimate']].map(function (c) {
+        return <label key={c[0]} className="flex gap-2 items-center py-0.5" style={{ color: '#0f172a', fontSize: 12 }}>
+          <input type="checkbox" checked={validating.checks[c[0]] === true} onChange={function (e) { var ch = Object.assign({}, validating.checks); ch[c[0]] = e.target.checked; setV({ checks: ch }, true); }} />{c[1]}</label>;
+      })}
+      </div>
+      <div className="flex gap-2 items-center mt-2 flex-wrap">
+        <input className={inp} style={{ width: 170 }} placeholder="Warehouse ref (optional)" value={validating.warehouse_reference || ''} onChange={function (e) { setV({ warehouse_reference: e.target.value }); }} />
+        <button onClick={function () {
+          var refv = String(validating.warehouse_reference || '').trim();
+          if (refv.length < 2) { toast.error('Type a reference first.'); return; }
+          api({ action: 'match_reference', reference: refv }).then(function (j) {
+            if (j && j.ok) {
+              var hits = (j.warehouse_orders || []).map(function (o) { return 'order ' + o.release_number + ' (' + (o.customer_name || '?') + ', ' + (o.order_date || '?') + ')'; })
+                .concat((j.shipments || []).map(function (sh) { return 'shipment ' + sh.shipment_ref + ' (' + (sh.supplier_name || '?') + (sh.received_date ? ', received ' + sh.received_date : ', ' + (sh.status || '')) + ')'; }));
+              setValidating(Object.assign({}, validating, { system_match: { reference: refv, found: j.found, hits: hits.slice(0, 5) } }));
+              if (j.found) { toast.success('System match: ' + hits[0]); } else { toast.error('No warehouse record matches "' + refv + '".'); }
+            } else { toast.error((j && j.error) || 'Lookup failed.'); }
+          });
+        }} className="px-2 py-1 rounded-lg text-[11px] font-bold" style={{ background: '#ffffff', color: '#0369a1', border: '1px solid #0ea5e9' }}>🔎 Check warehouse</button>
+        {validating.system_match && <span className="text-[11px] font-bold" style={{ color: validating.system_match.found ? '#065f46' : '#7f1d1d' }}>
+          {validating.system_match.found ? '✓ ' + validating.system_match.hits[0] : '✕ no system match'}</span>}
+      </div>
+      <VStepHead n={4} title="Mark validated" hint="when steps 1–3 are done" done={false} />
       {agreedLabel(validating.bill) && <div className="mt-2 text-[12px] font-bold" style={{ color: '#115e59' }}>💲 {agreedLabel(validating.bill)}{validating.bill.agreed_reduction_contact ? ' — ' + validating.bill.agreed_reduction_contact : ''}</div>}
       <AgreedReductionFields value={validating.agreed || { open: false }} onChange={function (n) { setValidating(function (v0) { return v0 ? Object.assign({}, v0, { agreed: n, err: '' }) : v0; }); }} total={validating.bill.total_amount} />
       <div className="flex gap-2 items-center mt-3 flex-wrap">
@@ -1491,7 +1527,7 @@ export default function BillsTab(props) {
                   {rowAsk.err && <div className="mt-2 rounded-lg px-3 py-2 text-[12px] font-extrabold" style={{ background: '#ffffff', color: '#b91c1c', border: '1px solid #fca5a5' }}>{'⛔ ' + rowAsk.err}</div>}
                 </div>
               </td></tr>}
-              {expanded === b.id && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-1.5 pl-4" style={{ background: '#f8fafc', color: '#334155' }}>
+              {expanded === b.id && !(validating && validating.bill.id === b.id) && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-1.5 pl-4" style={{ background: '#f8fafc', color: '#334155' }}>{/* AET — while validating, the bill is shown inside the validate panel */}
                 {/* v55.83-SN — the actual bill beside what the Hub read (stacked on a phone, the bill first) */}
                 <div className="flex justify-end pr-2 mb-1"><button onClick={function () { setExpanded(null); }} title="Close the bill details" className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff' }}>✕ Close</button></div>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 pr-2">

@@ -4,6 +4,7 @@
 //  "if there is an issue that the HUB sees, then it should flag it for manual intervention"
 import React, { useState, useEffect } from 'react';
 import { PRICE_STATUS_LABEL, LINE_KIND_LABEL } from '../lib/bill-lines';
+import { issuePlainTitle, issueFigures } from '../lib/price-issue-notes'; // v55.83-AET — plain words, never a code
 
 var INK = '#0f172a'; var SUB = '#334155'; var MUTED = '#64748b';
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -33,7 +34,7 @@ export function PriceCheckBox(p) {
         <th className={th + ' text-right'}>Difference</th><th className={th}>Effect</th><th className={th}>Checked against</th></tr></thead>
       <tbody style={{ color: '#0f172a' }}>
         {flags.map(function (f, i) {
-          var k = f.cols || { issue: f.code, where: '', billed: '', expected: '', diff: '', effect: '', rule: f.text };
+          var k = f.cols || { issue: issuePlainTitle(f), where: '', billed: f.actual != null ? '$' + fmt(f.actual) : '', expected: f.expected != null ? '$' + fmt(f.expected) : '', diff: f.actual != null && f.expected != null ? (Number(f.actual) >= Number(f.expected) ? '+' : '−') + '$' + fmt(Math.abs(Number(f.actual) - Number(f.expected))) : '', effect: '', rule: f.text }; // AET — no raw code
           var high = /HIGH|RATE|TOTAL|QTY/.test(f.code || '') && String(k.diff || '').charAt(0) !== '−';
           return <tr key={i} style={{ borderTop: '1px solid #f1f5f9', verticalAlign: 'top' }}>
             <td className="px-2 py-1.5 font-extrabold whitespace-nowrap" style={{ color: tone.fg }}>{k.issue}</td>
@@ -51,6 +52,17 @@ export function PriceCheckBox(p) {
       {p.onRules && <button onClick={p.onRules} className="ml-2 underline font-bold" style={{ color: '#1d4ed8' }}>add price rules</button>}</div>}
     {st === 'flagged' && <div className="px-3 py-1.5 text-[11px] font-bold" style={{ color: done ? '#065f46' : tone.fg, borderTop: '1px solid ' + tone.bd }}>
       {done ? '✓ Resolved: “' + p.resolved + '”' : 'A person must check this. The bill can be validated only with a written explanation of how it was resolved.'}</div>}
+  </div>;
+}
+
+// v55.83-AET — one calm line instead of the issue table: what the Hub found, in plain words, and where to answer it
+export function IssueSummaryLine(p) {
+  var c = p.check || {}; var st = p.status || c.status; var flags = c.flags || [];
+  if (st !== 'flagged' || !flags.length) { return null; }
+  var done = !!p.resolved;
+  return <div data-testid="issue-summary-line" className="rounded-lg my-2 px-3 py-2 text-[12px]" style={{ background: '#ffffff', border: '1px solid ' + (done ? '#86efac' : '#fdba74'), color: INK }}>
+    <b style={{ color: done ? '#065f46' : '#9a3412' }}>{done ? '✓ The issues the Hub found were answered' : '⚠ The Hub found ' + flags.length + ' issue' + (flags.length === 1 ? '' : 's') + ' — answer each one in ✓ Validate'}</b>
+    <ul style={{ margin: '4px 0 0 18px', listStyle: 'disc', color: SUB }}>{flags.map(function (f, i) { var fig = issueFigures(f); return <li key={i}>{issuePlainTitle(f)}{fig ? ' — ' + fig : ''}</li>; })}</ul>
   </div>;
 }
 
@@ -110,7 +122,9 @@ export default function BillLinesPanel(p) {
   var comms = lines.filter(function (l) { return l.line_kind === 'commission'; });
   var tCost = 0; var tCom = 0; var tAll = 0;
   return <div>
-    <PriceCheckBox check={d.price_check} status={d.price_check_status} resolved={d.price_resolved_note} onRules={p.onRules} />
+    {/* v55.83-AET (Max 8 Dec: the pink "Price check — 3 issues need a person" box is "just not necessary") — the issues are answered in
+        ✓ Validate; here only one plain line says so. Inside the validate panel (hideCheck) nothing is repeated. */}
+    {!p.hideCheck && <IssueSummaryLine check={d.price_check} status={d.price_check_status} resolved={d.price_resolved_note} />}
     {lines.length === 0 ? <div className="text-[11px] my-1" style={{ color: MUTED }}>No lines on this bill yet{canEdit ? ' — add them so the Hub can check the prices and count the products.' : '.'}</div> :
     <div className="overflow-x-auto rounded-lg my-1" style={{ border: '1px solid #e2e8f0' }}><table className="w-full text-[11px]">
       <thead><tr style={{ background: '#f1f5f9', color: SUB }}>
