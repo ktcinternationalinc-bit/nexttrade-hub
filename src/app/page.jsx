@@ -42,6 +42,7 @@ import PersonalDashboard from '../components/PersonalDashboard';
 // that renders on the dashboard without a tab switch.
 import DashboardPrioritySections from '../components/DashboardPrioritySections';
 import WorkFeed from '../components/WorkFeed';
+import NewHome from '../components/NewHome'; // New Home: Ask the Hub + the black layout (Max 8 Dec) — only with the New menu switch ON
 import MyDaySuperTab from '../components/MyDaySuperTab'; // My day try-out (5 Dec 2026): super admin "out of the ordinary"
 import { fetchAllPagesStrict } from '../lib/paged-fetch'; // v55.83-AAA rev4 — the invoice list stops with an error on any failed page // v55.83-AAA — 📋 My work feed, first on the home screen
 import DashboardTicketModalOverlay from '../components/DashboardTicketModalOverlay';
@@ -2141,6 +2142,7 @@ function HubApp() {
   // (above) and by the same rules as the Accounting strip (src/lib/accounting-nav-visibility.js): it gives nobody a screen.
   const mayUseNewFrame = userProfile?.role === 'super_admin';
   const [hubFrame, setHubFrame] = useState('old'); // 'old' | 'new'
+  const [oldHomeOpen, setOldHomeOpen] = useState(false); // New Home: the old Home folded under it until opened
   const [acctSub, setAcctSub] = useState('dashboard'); // the Accounting screen showing now (told by AccountingTab)
   const [frameAcctSub, setFrameAcctSub] = useState(null); // { k, n } | null — an Accounting screen picked in the new menu
   const [frameLastTab, setFrameLastTab] = useState({}); // menu line → the tab last used there
@@ -5709,7 +5711,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFB</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFC</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -10358,14 +10360,61 @@ function HubApp() {
         {tab === 'dashboard' && (
           <div className="flex flex-col">
 
-            {/* v55.83-AAA — 📋 My work feed FIRST on the home screen (Max: look 25 Nov, feed 27 Nov) */}
-            <WorkFeed userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} invoices={invoices} invoicesStatus={invoicesStatus} onOpen={openFromFeed} backN={feedBackN} />
+            {/* v55.83-AAA — 📋 My work feed FIRST on the home screen (Max: look 25 Nov, feed 27 Nov).
+                New Home (Max 8 Dec: "go for the redesign of the dashboard so I can see it"): ONLY with the super admin's New menu
+                switch ON — one Ask the Hub box, the same work feed, Team / Money / My tickets on the side; the old Home below stays
+                one click away (nothing removed). Switch OFF or anyone else = the Home exactly as before. */}
+            {(() => {
+              // ONE work feed: shown alone (switch OFF, as before) or inside the new Home (switch ON)
+              var homeFeed = <WorkFeed userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} invoices={invoices} invoicesStatus={invoicesStatus} onOpen={openFromFeed} backN={feedBackN} />;
+              if (!newFrameOn) return homeFeed;
+              var nhMe = userProfile?.id || user?.id;
+              var nhToday = todayET();
+              var nhTickets = (dashTickets || []).filter(function (t) {
+                if (!t || t.status === 'Closed' || t.status === 'Resolved') return false;
+                var extra = []; try { extra = typeof t.additional_assignees === 'string' ? JSON.parse(t.additional_assignees || '[]') : (t.additional_assignees || []); } catch (eA) { extra = []; }
+                return t.assigned_to === nhMe || (Array.isArray(extra) && extra.indexOf(nhMe) >= 0);
+              }).map(function (t) { return Object.assign({}, t, { late: !!(t.due_date && t.due_date < nhToday) }); })
+                .sort(function (a, b) { return (b.late ? 1 : 0) - (a.late ? 1 : 0) || String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')); });
+              var nhMoney = null;
+              if (seeFullDashboard) {
+                var nhFlow = dashboardCashFlow(treasury, nhToday.substring(0, 7) + '-01', seeBankBalances);
+                var nhAr = (invoices || []).reduce(function (a, i) { return a + Number(i.outstanding || 0); }, 0);
+                var nhCk = (pendingChecks || []).reduce(function (a, c) { return a + Number(c.amount || 0); }, 0);
+                nhMoney = [
+                  { label: seeBankBalances ? 'This month · cash + bank net' : 'This month · cash net', value: (nhFlow.net >= 0 ? '+' : '') + fE(nhFlow.net), color: nhFlow.net >= 0 ? '#3ddc97' : '#ff5d5d', onClick: function () { if (openDashboardModule('treasury')) setMode('mtd'); } },
+                  { label: 'Open invoices (A/R)', value: fE(nhAr), onClick: function () { openDashboardModule('sales'); } },
+                  { label: 'Checks pending', value: fE(nhCk), sub: (pendingChecks || []).length + ' checks', onClick: function () { openDashboardModule('checks'); } },
+                ];
+              }
+              var nhOpenOld = function (fn, anchor) {
+                setOldHomeOpen(true); if (fn) fn();
+                if (anchor) setTimeout(function () { try { var el = document.getElementById(anchor); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (eS) { /* no scroll */ } }, 120);
+              };
+              var nhAlso = [];
+              if (visibleTabs.some(function (i) { return i.id === 'tickets'; })) nhAlso.push({ label: 'Tickets', onClick: function () { openDashboardModule('tickets'); } });
+              if (visibleTabs.some(function (i) { return i.id === 'calendar'; })) nhAlso.push({ label: 'Calendar', onClick: function () { openDashboardModule('calendar'); } });
+              if (isAdmin || modulePerms?.['Post Reminders']) nhAlso.push({ label: 'Post reminder', onClick: function () { nhOpenOld(function () { setShowReminderForm(true); }); } });
+              if (isAdmin) nhAlso.push({ label: 'Message the team', onClick: function () { nhOpenOld(function () { setShowAddAnnouncement(true); }); } });
+              nhAlso.push({ label: 'Voicemails', onClick: function () { nhOpenOld(null, 'voicemails-widget'); } });
+              nhAlso.push({ label: 'What’s new', onClick: function () { nhOpenOld(null, 'old-home-wrap'); } });
+              if (fxRate && fxRate.rate) nhAlso.push({ label: 'USD / EGP ' + Number(fxRate.rate).toFixed(2), onClick: null });
+              return (
+                <NewHome userProfile={userProfile} isSuperAdmin={isSuperAdmin} lang={lang}
+                  workFeed={homeFeed}
+                  myTickets={nhTickets} onOpenTicket={function (t) { setDashboardTicketModal(t.id); }}
+                  onOpenTickets={function () { openDashboardModule('tickets'); }}
+                  onOpenTeamActivity={isSuperAdmin ? function () { openDashboardModule('admin'); } : null}
+                  money={nhMoney} also={nhAlso}
+                  oldHomeOpen={oldHomeOpen} onToggleOldHome={function () { setOldHomeOpen(function (o) { return !o; }); }} />
+              );
+            })()}
 
             {/* v55.83-A.6.27.9 (Max May 15 2026) — FX widget pinned to the
                 top of the dashboard. Compact: single small row, USD→EGP
                 only, doesn't push the AI hero down. Hidden when fxRate
-                isn't loaded yet (no flash of empty space). */}
-            {fxRate && (
+                isn't loaded yet (no flash of empty space). New Home: the rate sits under "Also here". */}
+            {fxRate && !newFrameOn && (
               <div className="flex justify-end mb-2">
                 <div className="flex items-center gap-2 px-3 py-1 bg-slate-900/60 rounded-lg border border-slate-700/60">
                   <span className="text-[10px] text-slate-400 font-semibold">USD/EGP</span>
@@ -10392,6 +10441,10 @@ function HubApp() {
               isAdmin={isAdmin}
               modulePerms={modulePerms}
             />
+
+            {/* New Home: the old Home from here down is kept, mounted as before, and only folded away while the New menu switch is
+                ON and "Show the rest of the old Home" is closed. Switch OFF = shown exactly as before. */}
+            <div className="flex flex-col" id="old-home-wrap" data-old-home="wrap" style={newFrameOn && !oldHomeOpen ? { display: 'none' } : undefined}>
 
             {/* v55.81 — Per Max May 9 2026: AI Workforce (Nadia/Sara/Jenna)
                 must be the focal point of the dashboard. Use flex `order:`
@@ -12390,6 +12443,8 @@ function HubApp() {
             </div>
 
             </div>{/* end order:1 PersonalDashboard wrapper */}
+
+            </div>{/* end old-home-wrap (New Home) */}
 
           </div>
         )}

@@ -1,11 +1,13 @@
 // /api/admin/team-activity — Team activity report (Max 6 Dec 2026). Read-only: nothing is written anywhere.
 // The caller is the VERIFIED signed-in person (requireSignedIn); who they may see is decided here (team-activity-server.js):
 // super admin → everyone; a manager → only the people under them (direct and below), never themselves; anyone else → refused.
+//   POST { action: 'now' }                                     → super admin only: who is in today / idle / gone (new Home)
 //   POST { action: 'people' }                                  → the people the caller may open
 //   POST { action: 'report', person_id, from, to }             → in/out per day + Hub actions + NT warehouse actions, one timeline
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, sameCaller, guardFail } from '../../../../lib/route-guards';
 import { activityAccess, peopleForViewer, cleanRange, workdays, loadHubActions, fetchWarehouseActivity, timeline, nyDay } from '../../../../lib/team-activity-server';
+import { teamNow } from '../../../../lib/team-now'; // new Home: Team right now (super admin only)
 
 export var dynamic = 'force-dynamic';
 var API_BUILD_MARKER = 'team-activity-v1';
@@ -26,6 +28,19 @@ export async function POST(req) {
   var users = uRes.data;
   var viewer = users.find(function (u) { return String(u.id).toLowerCase() === String(who.userId).toLowerCase(); }) || null;
   var action = body.action || 'people';
+
+  // New Home "Team right now" (Max 8 Dec 2026): super admin only — who is in today, idle or gone, from today's sign-in sessions.
+  if (action === 'now') {
+    var gNow = activityAccess(users, viewer, null);
+    if (!gNow.ok) { return answer({ ok: false, error: gNow.error }, gNow.status); }
+    if (!gNow.superAdmin) { return answer({ ok: false, error: 'Team right now is for the super admin only.' }, 403); }
+    var nowIso = new Date().toISOString();
+    var todayNy = nyDay(nowIso);
+    var nRes;
+    try { nRes = await db.from('user_sessions').select('user_id, login_at, logout_at, last_seen, last_active').eq('date', todayNy).limit(2000); } catch (eN) { nRes = { error: eN }; }
+    if (!nRes || nRes.error) { return answer({ ok: false, error: 'Today\'s sign-ins could not be read right now — nothing was shown.' }, 503); }
+    return answer({ ok: true, marker: API_BUILD_MARKER, day: todayNy, people: teamNow(peopleForViewer(users, viewer), nRes.data || [], nowIso) });
+  }
 
   if (action === 'people') {
     var gate = activityAccess(users, viewer, null);

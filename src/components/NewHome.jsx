@@ -1,0 +1,387 @@
+'use client';
+// New Home (Max 8 Dec 2026: "go for the redesign of the dashboard so I can see it"; preview approved the same day:
+// https://claude.ai/artifact/8HuASuUmoUq4GGZnbYd8RJ). Shown ONLY when the super admin's "New menu" switch is ON — everyone else
+// keeps today's Home, unchanged. Nothing on the old Home is removed: it stays one click away under "Show the rest of the old Home".
+//   • ONE "Ask the Hub" box in place of the three photo cards: type, or press TALK (the mic is off until pressed, STOP ends it).
+//     Answers and changes go through /api/ask with the person's own sign-in, so the AEX lock-down decides what they may see and do;
+//     every change comes back as a "Check before I change anything" card and happens only on Yes.
+//   • My work (the existing work feed, unchanged) first; on the side: Team right now (super admin), Money today (only with the full
+//     dashboard), my open tickets, and "Also here" shortcuts.
+// Look: the approved sharp black (25 Nov) — true black, square corners, one gold accent. Every colour is set inline (no light
+// bg-*-50 classes the dark skin would wash out).
+import React, { useEffect, useRef, useState } from 'react';
+import { hubFetch } from '../lib/hub-fetch';
+
+var C = { bg: '#000000', panel: '#0b0d10', panel2: '#14181d', line: '#303a46', line2: '#5a6573', text: '#ffffff', sub: '#c9d2dc', mute: '#8b97a6',
+  gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', blue: '#6fb1ff' };
+var LBL = { font: '700 10.5px Inter, "Segoe UI", sans-serif', letterSpacing: '.14em', textTransform: 'uppercase', color: C.mute };
+var H2 = { font: '700 12px Inter, "Segoe UI", sans-serif', letterSpacing: '.14em', textTransform: 'uppercase', color: C.text, margin: 0,
+  paddingBottom: 6, borderBottom: '2px solid ' + C.text, display: 'flex', justifyContent: 'space-between', alignItems: 'center' };
+var GOLD_BTN = { background: C.gold, color: '#000', border: 0, borderRadius: 2, padding: '10px 16px', minHeight: 44, font: '700 12px Inter, sans-serif', letterSpacing: '.06em', textTransform: 'uppercase', cursor: 'pointer' };
+var GHOST_BTN = { background: 'transparent', color: C.sub, border: '1px solid ' + C.line2, borderRadius: 2, padding: '8px 12px', minHeight: 36, font: '600 11.5px Inter, sans-serif', letterSpacing: '.04em', textTransform: 'uppercase', cursor: 'pointer' };
+var MONO = '"JetBrains Mono", Consolas, monospace';
+var MAX_RECORD_MS = 120000; // a recording stops by itself after 2 minutes
+
+// ---------- pure helpers (exported for the tests) ----------
+export function greetingFor(nowIso, name) {
+  var h = 9;
+  try { h = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hour12: false }).format(new Date(nowIso || Date.now()))) % 24; } catch (e) { /* keep morning */ }
+  var part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  var first = String(name || '').trim().split(/\s+/)[0];
+  return first ? part + ', ' + first : part;
+}
+export function dateLine(nowIso) {
+  try { return new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'long', day: 'numeric', month: 'long' }).format(new Date(nowIso || Date.now())); }
+  catch (e) { return ''; }
+}
+// The "Try saying" chips. send:true asks at once (a question); send:false only fills the box (a change still needs the person's words).
+export function tryChips(isSuper) {
+  if (isSuper) {
+    return [
+      { q: 'What is on my list today?', send: true },
+      { q: 'Who signed in today?', send: true },
+      { q: 'Which tickets are late?', send: true },
+      { q: 'Open a ticket for ', label: 'Open a ticket for …', send: false },
+    ];
+  }
+  return [
+    { q: 'What is on my list today?', send: true },
+    { q: 'Which of my tickets are late?', send: true },
+    { q: 'Remind me tomorrow at 9 to ', label: 'Remind me tomorrow at 9 to …', send: false },
+    { q: 'Open a ticket for ', label: 'Open a ticket for …', send: false },
+  ];
+}
+// what the box says under the input, per state
+export var STATUS = {
+  idle: ['Off. It only listens after you press TALK.', C.mute],
+  listening: ['Listening… press STOP when you finish.', C.red],
+  transcribing: ['Writing down what you said…', C.amber],
+  thinking: ['Looking it up…', C.amber],
+  answer: ['Answer below. Nothing was changed.', C.green],
+  confirm: ['Waiting for your Yes. Nothing has changed yet.', C.amber],
+  done: ['Done and recorded in the audit log.', C.green],
+  refused: ['Stopped: outside your access. Nothing was changed.', C.red],
+  error: ['Something went wrong — nothing was changed.', C.red],
+};
+// the answer text without the markdown stars the AI sometimes adds
+export function plainAnswer(t) { return String(t || '').replace(/\*\*([^*]+)\*\*/g, '$1').replace(/^#+\s*/gm, '').trim(); }
+export function resultState(status, data) {
+  if (status === 403 || (data && data.action_result === 'refused')) { return 'refused'; }
+  if (status >= 400 || (data && (data.action_result === 'failed' || data.action_result === 'not_done'))) { return 'failed'; }
+  return 'done';
+}
+
+function Tag(props) {
+  return <span style={{ fontFamily: MONO, fontSize: 10.5, fontWeight: 700, letterSpacing: '.06em', padding: '2px 8px', background: props.c, color: '#000', whiteSpace: 'nowrap' }}>{props.children}</span>;
+}
+
+// ---------- Ask the Hub ----------
+export function AskHubBox(props) {
+  var isSuper = props.isSuperAdmin === true;
+  var myId = props.userId || null;
+  var [text, setText] = useState('');
+  var [mode, setMode] = useState('idle');
+  var [asked, setAsked] = useState('');
+  var [answer, setAnswer] = useState('');
+  var [pending, setPending] = useState([]); // [{ pid, action, summary, state, result }]
+  var [history, setHistory] = useState([]); // [{ role: 'user'|'ai', text }] — the last few turns, sent for context
+  var [micNote, setMicNote] = useState('');
+  var recRef = useRef(null); var chunksRef = useRef([]); var streamRef = useRef(null); var timerRef = useRef(null);
+  var inputRef = useRef(null);
+
+  useEffect(function () { return function () { stopTracks(); if (timerRef.current) { clearTimeout(timerRef.current); } }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function stopTracks() {
+    try { if (streamRef.current) { streamRef.current.getTracks().forEach(function (t) { t.stop(); }); } } catch (e) { /* already stopped */ }
+    streamRef.current = null;
+  }
+  function toPending(list) {
+    return (Array.isArray(list) ? list : []).filter(function (p) { return p && p.action; }).map(function (p, i) {
+      return { pid: Date.now() + '-' + i, action: p.action, summary: p.summary || p.label || 'Change', state: 'waiting', result: '' };
+    });
+  }
+
+  async function ask(q) {
+    var question = String(q || '').trim();
+    if (!question || mode === 'thinking') { return; }
+    setAsked(question); setAnswer(''); setPending([]); setMode('thinking'); setText('');
+    try {
+      var res = await hubFetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: question, history: history.slice(-8), userId: myId }) });
+      var data = {}; try { data = await res.json(); } catch (eJ) { data = {}; }
+      var a = plainAnswer(data.answer || (res.ok ? '' : 'The Hub could not answer right now.'));
+      var p = toPending(data.pending_actions);
+      setAnswer(a); setPending(p);
+      setHistory(function (h) { return h.concat([{ role: 'user', text: question }, { role: 'ai', text: a }]).slice(-10); });
+      setMode(!res.ok ? 'error' : data.action_result === 'refused' ? 'refused' : p.length ? 'confirm' : 'answer');
+    } catch (e) { setAnswer('The Hub could not be reached. Check the connection and try again.'); setMode('error'); }
+  }
+
+  function setP(pid, patch) { setPending(function (list) { return list.map(function (p) { return p.pid === pid ? Object.assign({}, p, patch) : p; }); }); }
+  async function answerPending(p, yes) {
+    if (p.state !== 'waiting') { return; }
+    if (!yes) { setP(p.pid, { state: 'cancelled', result: 'Cancelled — nothing was changed.' }); setMode('answer'); return; }
+    setP(p.pid, { state: 'busy' });
+    try {
+      var res = await hubFetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: p.action, userId: myId }) });
+      var data = {}; try { data = await res.json(); } catch (eJ) { data = {}; }
+      var st = resultState(res.status, data);
+      setP(p.pid, { state: st, result: plainAnswer(data.answer || (st === 'done' ? 'Done.' : 'Not done.')) });
+      var more = toPending(data.pending_actions);
+      if (more.length) { setPending(function (list) { return list.concat(more); }); setMode('confirm'); }
+      else { setMode(st === 'done' ? 'done' : st === 'refused' ? 'refused' : 'error'); }
+    } catch (e) { setP(p.pid, { state: 'failed', result: 'The Hub could not be reached — nothing was changed.' }); setMode('error'); }
+  }
+
+  async function startTalk() {
+    setMicNote('');
+    if (typeof window === 'undefined' || !navigator.mediaDevices || typeof window.MediaRecorder === 'undefined') {
+      setMicNote('This browser cannot record. Type your question instead.'); return;
+    }
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream; chunksRef.current = [];
+      var rec = new window.MediaRecorder(stream);
+      rec.ondataavailable = function (ev) { if (ev.data && ev.data.size) { chunksRef.current.push(ev.data); } };
+      rec.onstop = function () { finishTalk(rec.mimeType || 'audio/webm'); };
+      recRef.current = rec; rec.start();
+      setMode('listening');
+      timerRef.current = setTimeout(function () { stopTalk(); }, MAX_RECORD_MS);
+    } catch (e) {
+      stopTracks();
+      setMicNote('The microphone is blocked. Allow it in the browser (the lock icon next to the address), or type instead.');
+    }
+  }
+  function stopTalk() {
+    if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
+    try { if (recRef.current && recRef.current.state !== 'inactive') { recRef.current.stop(); } } catch (e) { /* already stopped */ }
+  }
+  async function finishTalk(type) {
+    stopTracks();
+    var blob = new Blob(chunksRef.current, { type: type });
+    chunksRef.current = []; recRef.current = null;
+    if (!blob.size) { setMode('idle'); setMicNote('Nothing was heard. Press TALK and speak, then STOP.'); return; }
+    setMode('transcribing');
+    try {
+      var form = new FormData();
+      var ext = type.indexOf('mp4') >= 0 ? 'mp4' : type.indexOf('ogg') >= 0 ? 'ogg' : 'webm';
+      form.append('audio', blob, 'recording.' + ext);
+      form.append('language', props.lang === 'ar' ? 'ar' : 'en');
+      var res = await hubFetch('/api/transcribe', { method: 'POST', body: form });
+      var data = {}; try { data = await res.json(); } catch (eJ) { data = {}; }
+      var heard = String((data && data.text) || '').trim();
+      if (!res.ok || !heard) {
+        setMode('idle');
+        setMicNote(res.status === 401 ? 'Your sign-in expired. Refresh the page and sign in again.' : 'I could not make out the words. Try again, or type it.');
+        return;
+      }
+      ask(heard);
+    } catch (e) { setMode('idle'); setMicNote('The recording could not be sent. Type your question instead.'); }
+  }
+
+  var st = STATUS[mode] || STATUS.idle;
+  var busy = mode === 'thinking' || mode === 'transcribing';
+  var listening = mode === 'listening';
+  return (
+    <section aria-label="Ask the Hub" data-ask-hub="box" style={{ border: '2px solid ' + C.gold, background: '#050607' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', padding: '10px 16px', borderBottom: '1px solid ' + C.line }}>
+        <div style={{ font: '700 13px Inter, sans-serif', letterSpacing: '.16em', textTransform: 'uppercase', color: C.text }}>Ask the Hub</div>
+        <div style={{ fontSize: 12.5, color: C.sub }}>{isSuper ? 'Super admin: sees everything — always asks before a change' : 'Answers only from screens you can open — always asks before a change'}</div>
+      </div>
+
+      <div style={{ display: 'flex', gap: 12, alignItems: 'stretch', padding: 16, flexWrap: 'wrap' }}>
+        {listening ? (
+          <button type="button" onClick={stopTalk} aria-label="Stop listening" style={{ width: 76, minHeight: 76, border: 0, borderRadius: 2, background: C.red, color: '#000', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, font: '700 10.5px Inter, sans-serif', letterSpacing: '.1em', cursor: 'pointer' }}>
+            <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="6" width="12" height="12" fill="#000" /></svg>STOP
+          </button>
+        ) : (
+          <button type="button" onClick={startTalk} disabled={busy} aria-label="Start talking" style={{ width: 76, minHeight: 76, border: 0, borderRadius: 2, background: busy ? C.line2 : C.gold, color: '#000', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 4, font: '700 10.5px Inter, sans-serif', letterSpacing: '.1em', cursor: busy ? 'default' : 'pointer' }}>
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" strokeWidth="2.2" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" /></svg>TALK
+          </button>
+        )}
+        <div style={{ flex: '1 1 360px', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <form onSubmit={function (e) { e.preventDefault(); ask(text); }} style={{ display: 'flex' }}>
+            <label htmlFor="ask-hub-input" style={{ position: 'absolute', left: -9999 }}>Ask or tell the Hub</label>
+            <input id="ask-hub-input" ref={inputRef} type="text" value={text} onChange={function (e) { setText(e.target.value); }} disabled={listening}
+              placeholder={listening ? 'Listening…' : 'Type a question or a job… or press TALK'}
+              style={{ flex: 1, minWidth: 0, background: C.panel, border: '1px solid ' + C.line2, borderRight: 0, borderRadius: '2px 0 0 2px', padding: '12px 14px', color: C.text, font: '15px Inter, sans-serif', outline: 'none' }} />
+            <button type="submit" disabled={busy || listening || !text.trim()} style={Object.assign({}, GOLD_BTN, { borderRadius: '0 2px 2px 0', opacity: busy || listening || !text.trim() ? 0.55 : 1 })}>Ask</button>
+          </form>
+          <div data-ask-hub="status" style={{ fontSize: 12.5, color: st[1], fontWeight: 600 }}>{st[0]}</div>
+          {micNote && <div style={{ fontSize: 12.5, color: C.amber }}>{micNote}</div>}
+        </div>
+      </div>
+
+      {listening && (
+        <div style={{ margin: '0 16px 16px', padding: '14px 16px', background: '#3a1114', borderLeft: '4px solid ' + C.red }}>
+          <div style={Object.assign({}, LBL, { color: '#ffb3b3' })}>Hearing you — press STOP when you are done</div>
+          <div style={{ fontSize: 12.5, color: '#ffcfcf', marginTop: 6 }}>Nothing is kept until you stop. It never turns on by itself, and stops after 2 minutes.</div>
+        </div>
+      )}
+
+      {mode === 'idle' && !asked && (
+        <div style={{ padding: '0 16px 16px' }}>
+          <div style={Object.assign({}, LBL, { marginBottom: 8 })}>Try saying</div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {tryChips(isSuper).map(function (t) {
+              return (
+                <button key={t.q} type="button" onClick={function () { if (t.send) { ask(t.q); } else { setText(t.q); try { inputRef.current && inputRef.current.focus(); } catch (e) { /* no focus */ } } }}
+                  style={{ background: C.panel, color: '#e6ecf2', border: '1px solid ' + C.line, borderRadius: 2, padding: '8px 12px', minHeight: 36, font: '500 13px Inter, sans-serif', textAlign: 'left', cursor: 'pointer' }}>{t.label || t.q}</button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {asked && (
+        <div style={{ padding: '0 16px 16px', display: 'grid', gap: 10 }}>
+          <div style={{ fontSize: 13, color: C.mute }}>You asked: <span style={{ color: C.text }}>“{asked}”</span></div>
+          {mode === 'thinking' && <div style={{ fontSize: 15, color: C.sub }}>Looking it up…</div>}
+          {answer && (
+            <div data-ask-hub="answer" style={{ font: '500 15.5px/1.5 Inter, sans-serif', color: mode === 'refused' ? '#ffb3b3' : C.text, whiteSpace: 'pre-wrap', background: mode === 'refused' ? '#3a1114' : 'transparent', border: mode === 'refused' ? '2px solid ' + C.red : 0, padding: mode === 'refused' ? '12px 16px' : 0 }}>{answer}</div>
+          )}
+          {pending.length > 0 && (
+            <div data-ask-hub="confirm" style={{ border: '2px solid ' + C.amber, background: C.panel }}>
+              <div style={{ background: C.amber, color: '#000', padding: '8px 14px', font: '700 12px Inter, sans-serif', letterSpacing: '.12em', textTransform: 'uppercase' }}>Check before I change anything</div>
+              {pending.map(function (p) {
+                var stText = p.state === 'done' ? 'DONE' : p.state === 'refused' ? 'NOT ALLOWED' : p.state === 'failed' ? 'NOT DONE' : p.state === 'cancelled' ? 'CANCELLED' : p.state === 'busy' ? 'WORKING…' : '';
+                var stCol = p.state === 'done' ? C.green : p.state === 'refused' || p.state === 'failed' ? C.red : C.line2;
+                return (
+                  <div key={p.pid} style={{ padding: '10px 14px', borderTop: '1px solid ' + C.line }}>
+                    <div style={{ color: C.text, fontSize: 14, fontWeight: 600, lineHeight: 1.45 }}>{p.summary}</div>
+                    {p.state === 'waiting' ? (
+                      <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                        <button type="button" onClick={function () { answerPending(p, true); }} style={GOLD_BTN}>Yes, do it</button>
+                        <button type="button" onClick={function () { answerPending(p, false); }} style={Object.assign({}, GHOST_BTN, { minHeight: 44 })}>No, cancel</button>
+                      </div>
+                    ) : (
+                      <div style={{ marginTop: 6, display: 'flex', gap: 10, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                        {stText && <Tag c={stCol}>{stText}</Tag>}
+                        {p.result && <span style={{ color: C.sub, fontSize: 13, whiteSpace: 'pre-wrap' }}>{p.result}</span>}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {!busy && (
+            <div>
+              <button type="button" onClick={function () { setAsked(''); setAnswer(''); setPending([]); setMode('idle'); }} style={GHOST_BTN}>Ask something else</button>
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- Team right now (super admin) ----------
+function TeamNow(props) {
+  var [rows, setRows] = useState(null); var [err, setErr] = useState('');
+  useEffect(function () {
+    var alive = true;
+    hubFetch('/api/admin/team-activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'now' }) })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (x) { if (!alive) { return; } if (x.ok && x.d && x.d.ok) { setRows(x.d.people || []); } else { setErr((x.d && x.d.error) || 'Could not be read right now.'); } })
+      .catch(function () { if (alive) { setErr('Could not be read right now.'); } });
+    return function () { alive = false; };
+  }, []);
+  var col = { in: C.green, idle: C.amber, left: C.line2, not_today: C.line2 };
+  return (
+    <section>
+      <h2 style={H2}>Team right now {props.onOpen && <button type="button" onClick={props.onOpen} style={{ background: 'transparent', border: 0, color: C.gold, font: '600 11px Inter, sans-serif', letterSpacing: '.06em', cursor: 'pointer', padding: 0 }}>TEAM ACTIVITY →</button>}</h2>
+      <div style={{ border: '1px solid ' + C.line, borderTop: 0 }}>
+        {err && <div style={{ padding: '8px 12px', background: C.panel, color: C.amber, fontSize: 13 }}>{err}</div>}
+        {!err && rows === null && <div style={{ padding: '8px 12px', background: C.panel, color: C.mute, fontSize: 13 }}>Loading…</div>}
+        {!err && rows && rows.length === 0 && <div style={{ padding: '8px 12px', background: C.panel, color: C.mute, fontSize: 13 }}>Nobody to show.</div>}
+        {!err && rows && rows.slice(0, 12).map(function (p) {
+          return (
+            <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '7px 12px', background: C.panel, borderBottom: '1px solid ' + C.line, color: C.text, fontSize: 13.5 }}>
+              <span>{p.name}</span><Tag c={col[p.status] || C.line2}>{p.label}</Tag>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+// ---------- the page ----------
+export default function NewHome(props) {
+  var up = props.userProfile || {};
+  var isSuper = props.isSuperAdmin === true;
+  var nowIso = new Date().toISOString();
+  var tickets = Array.isArray(props.myTickets) ? props.myTickets : [];
+  return (
+    <div data-new-home="on" style={{ background: C.bg, color: C.text, font: '14px/1.5 Inter, "Segoe UI", system-ui, sans-serif', padding: '18px 4px 24px', marginBottom: 16, display: 'grid', gap: 22 }}>
+      <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@600;700&display=swap" />
+      <div>
+        <h1 style={{ font: '700 30px/1.1 "Space Grotesk", Inter, sans-serif', letterSpacing: '-.02em', margin: 0, color: C.text }}>{greetingFor(nowIso, up.name)}</h1>
+        <p style={{ color: C.sub, margin: '6px 0 0' }}>{dateLine(nowIso)}. Your list first, then ask the Hub anything.</p>
+      </div>
+
+      <AskHubBox userId={up.id} isSuperAdmin={isSuper} lang={props.lang} />
+
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 22, alignItems: 'flex-start' }}>
+        <div style={{ flex: '999 1 520px', minWidth: 0 }}>{props.workFeed}</div>
+
+        <aside style={{ flex: '1 1 280px', minWidth: 0, display: 'grid', gap: 22 }}>
+          {isSuper && <TeamNow onOpen={props.onOpenTeamActivity} />}
+
+          {Array.isArray(props.money) && props.money.length > 0 && (
+            <section>
+              <h2 style={H2}>Money today</h2>
+              <div style={{ display: 'grid', gap: 2, marginTop: 2 }}>
+                {props.money.map(function (m) {
+                  return (
+                    <button key={m.label} type="button" onClick={m.onClick} style={{ textAlign: 'left', background: C.panel, border: '1px solid ' + C.line, borderRadius: 0, padding: '10px 12px', cursor: m.onClick ? 'pointer' : 'default', color: C.text }}>
+                      <div style={LBL}>{m.label}</div>
+                      <div style={{ font: '700 24px "Space Grotesk", Inter, sans-serif', color: m.color || C.text }}>{m.value}</div>
+                      {m.sub && <div style={{ fontSize: 12, color: C.mute }}>{m.sub}</div>}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          <section>
+            <h2 style={H2}>My tickets <span style={{ fontWeight: 600, letterSpacing: '.06em', color: C.sub }}>{tickets.length ? tickets.length + ' open' : ''}</span></h2>
+            <div style={{ border: '1px solid ' + C.line, borderTop: 0 }}>
+              {tickets.length === 0 && <div style={{ padding: '8px 12px', background: C.panel, color: C.mute, fontSize: 13 }}>No open tickets on you.</div>}
+              {tickets.slice(0, 6).map(function (t) {
+                return (
+                  <button key={t.id} type="button" onClick={function () { if (props.onOpenTicket) { props.onOpenTicket(t); } }}
+                    style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', background: C.panel, border: 0, borderBottom: '1px solid ' + C.line, color: C.text, fontSize: 13.5, cursor: 'pointer' }}>
+                    <span style={{ fontFamily: MONO, color: C.gold, fontWeight: 700 }}>{t.ticket_number || 'TICKET'}</span>{' '}{t.title}
+                    {t.late && <span style={{ marginLeft: 8 }}><Tag c={C.red}>LATE</Tag></span>}
+                  </button>
+                );
+              })}
+              {tickets.length > 6 && props.onOpenTickets && (
+                <button type="button" onClick={props.onOpenTickets} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '8px 12px', background: C.panel2, border: 0, color: C.gold, fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>All {tickets.length} tickets →</button>
+              )}
+            </div>
+          </section>
+
+          <section>
+            <h2 style={H2}>Also here</h2>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+              {(props.also || []).map(function (a) {
+                return <button key={a.label} type="button" onClick={a.onClick} style={GHOST_BTN}>{a.label}</button>;
+              })}
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      <div style={{ borderTop: '1px solid ' + C.line, paddingTop: 12 }}>
+        <button type="button" data-new-home="old-toggle" onClick={props.onToggleOldHome} style={GHOST_BTN}>
+          {props.oldHomeOpen ? 'Hide the rest of the old Home ▴' : 'Show the rest of the old Home ▾'}
+        </button>
+        <span style={{ marginLeft: 10, fontSize: 12, color: C.mute }}>Everything that was on Home is still there: announcements, reminders, calendar, voicemails, charts, Nadia / Jenna / Sara.</span>
+      </div>
+    </div>
+  );
+}
