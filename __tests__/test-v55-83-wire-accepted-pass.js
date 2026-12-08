@@ -1,0 +1,24 @@
+// v55.83-AEY (Max 8 Dec, bill 14756): an accepted difference passes the wire's Warehouse Check gate, like the screen's PASS — REVIEWED.
+const assert = require('node:assert/strict');
+const path = require('node:path');
+require(path.join(__dirname, '../node_modules/sucrase/register'));
+const { passingWireComparison } = require('../src/lib/wire-warehouse-review.js');
+const base = { comparison_fp: 'fp', last_verified_at: '2026-12-08T10:00:00Z', item_key: 'k' };
+const row = o => Object.assign({}, base, o);
+let n = 0; const t = (cond, msg) => { assert.ok(cond, msg); n++; };
+t(passingWireComparison([row({ outcome: 'matched', state: 'validated' })]), 'exact match passes');
+t(passingWireComparison([row({ outcome: 'equal', state: 'unreviewed' })]), 'equal still passes as before');
+t(passingWireComparison([row({ outcome: 'discrepancy', state: 'accepted' })]), 'accepted difference passes (bill 14756)');
+t(passingWireComparison([row({ outcome: 'matched', state: 'validated' }), row({ outcome: 'discrepancy', state: 'accepted' })]), 'matched + accepted lines pass together');
+t(passingWireComparison([row({ outcome: 'discrepancy', state: 'resolved' })]), 'resolved issue passes');
+t(!passingWireComparison([row({ outcome: 'discrepancy', state: 'unreviewed' })]), 'undecided difference still blocks');
+t(!passingWireComparison([row({ outcome: 'discrepancy', state: 'needs_revalidation' })]), 'figures changed after acceptance blocks again');
+t(!passingWireComparison([row({ outcome: 'discrepancy', state: 'issue_open' })]), 'open issue blocks');
+t(!passingWireComparison([row({ outcome: 'discrepancy', state: 'reopened' })]), 'reopened blocks');
+t(!passingWireComparison([row({ outcome: 'discrepancy', state: 'accepted', preview: true })]), 'unconfirmed receipt blocks');
+t(!passingWireComparison([row({ outcome: 'discrepancy', state: 'accepted', provisional: true })]), 'provisional blocks');
+t(!passingWireComparison([row({ outcome: 'discrepancy', state: 'accepted', last_verified_at: null })]), 'unread warehouse blocks');
+t(!passingWireComparison([row({ outcome: 'warehouse_unavailable', state: 'accepted' })]), 'warehouse unavailable blocks');
+t(!passingWireComparison([row({ outcome: 'mapping_conflict', state: 'accepted' })]), 'mapping conflict blocks');
+t(!passingWireComparison([]), 'no lines blocks');
+console.log('wire accepted-difference gate: ' + n + '/' + n + ' passed');
