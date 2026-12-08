@@ -444,6 +444,7 @@ export default function WeightCheckInvoices(props) {
   var [viewedCards, setViewedCards] = useState({});
   var [serviceBill, setServiceBill] = useState(null);
   var secondSignoff = !!(props.wirePreset && props.wirePreset.secondSignoff);
+  var focusBill = (props.wirePreset && props.wirePreset.focusBillId) || null; // v55.83 wire one-list (Max 8 Dec): Look at it on one bill of the signer list
 
   function wireReview(action, id, extra) {
     return hubFetch('/api/accounting/wire-packages', { method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -472,7 +473,7 @@ export default function WeightCheckInvoices(props) {
     setWireId(wp.wire_id); setOpenCards({}); setBusy('load');
     readPreview(false, flt, wp.wire_id).then(function (j) { setMapNotice(null); setBusy(''); setData(j); });
   }, [props.wirePreset && props.wirePreset.n]); // eslint-disable-line react-hooks/exhaustive-deps
-  function toggleCard(k) { var o = Object.assign({}, openCards); o[k] = !o[k]; setOpenCards(o); }
+  function toggleCard(k) { var o = Object.assign({}, openCards); o[k] = focusBill ? openCards[k] === false : !o[k]; setOpenCards(o); } // focus pop-up: cards start OPEN
   function load(recheck) {
     setBusy(recheck ? 'recheck' : 'load');
     return readPreview(recheck, flt).then(function (j) { setMapNotice(null); setBusy(''); setData(j); return j; });
@@ -489,7 +490,7 @@ export default function WeightCheckInvoices(props) {
   var goodsById = new Map(signoffBills.filter(function (bill) { return !bill.service; }).map(function (bill) { return [bill.bill_id, bill]; }));
   var invoices = data && data.ok ? groupInvoices(data.rows) : [];
   if (signoff && signoff.ok) invoices = invoices.filter(function (card) { return card.bills.some(function (bill) { return goodsById.has(bill.id); }); });
-  var shown = invoices.filter(function (v) { return !only || (only === 'review' ? !v.pass && !v.approved && !v.disputed : only === 'pass' ? v.pass && !v.approved : only === 'open' ? !v.approved && !v.disputed : true); });
+  var shown = invoices.filter(function (v) { if (focusBill) { return v.bills.some(function (b) { return b.id === focusBill; }); } return !only || (only === 'review' ? !v.pass && !v.approved && !v.disputed : only === 'pass' ? v.pass && !v.approved : only === 'open' ? !v.approved && !v.disputed : true); });
   var counts = { all: invoices.length, pass: invoices.filter(function (v) { return v.pass && !v.approved && !v.disputed; }).length, review: invoices.filter(function (v) { return !v.pass && !v.approved && !v.disputed; }).length, approved: invoices.filter(function (v) { return v.approved; }).length, disputed: invoices.filter(function (v) { return v.disputed; }).length };
 
   async function confirmForSignature(bill) {
@@ -636,6 +637,7 @@ export default function WeightCheckInvoices(props) {
         return <div key={bill.bill_id} className="mt-1 font-semibold" style={{ color: AMBER }}>{name ? name + ' · ' : ''}{bill.reason}</div>;
       })}
     </section>}
+    {!focusBill && <>{/* v55.83 wire one-list: the pop-up for ONE bill on a wire shows only its comparison, never the settings */}
     {/* controls */}
     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
       {!secondSignoff && <><label><span style={LABEL}>Wire</span><select value={wireId} onChange={function (e) { setWireId(e.target.value); setData(null); setOpenCards({}); }} className="nt-light" style={Object.assign({}, FIELD, { maxWidth: 320 })}>
@@ -676,23 +678,25 @@ export default function WeightCheckInvoices(props) {
         {data && data.ok && data.feed && data.feed.feed_error ? <div style={{ fontSize: 12, color: RED, marginTop: 4, fontWeight: 700 }}>{'Not read: ' + data.feed.feed_error}</div> : null}
       </div>
     </div>
+    </>}
 
     {data && !data.ok ? <div style={{ marginTop: 12, padding: 10, borderRadius: 8, background: '#fef2f2', color: RED, fontWeight: 700 }}>{data.error || 'Could not load.'}</div> : null}
 
     {/* summary + filters */}
-    {data && data.ok ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16, alignItems: 'center' }}>
+    {data && data.ok && !focusBill ? <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16, alignItems: 'center' }}>
       {[['', 'All', counts.all, INK], ['open', 'Not decided', counts.pass + counts.review, SUB], ['review', 'REVIEW', counts.review, RED], ['pass', 'PASS', counts.pass, GREEN]].map(function (x) {
         var on = only === x[0];
         return <button key={x[0]} onClick={function () { setOnly(x[0]); }} style={{ background: on ? x[3] : '#ffffff', color: on ? '#ffffff' : x[3], border: '1px solid ' + x[3], borderRadius: 999, padding: '5px 14px', fontSize: 13, fontWeight: 800, cursor: 'pointer' }}>{x[1] + '  ' + x[2]}</button>;
       })}
       <span style={{ color: SUB, fontSize: 13 }}>{counts.approved + ' approved · ' + counts.disputed + ' disputed'}</span>
     </div> : null}
-    {!data ? <div style={{ marginTop: 16, padding: 16, borderRadius: 12, background: SOFT, color: SUB, border: '1px solid ' + LINE }}>Choose the bill dates and press <b>Check against the warehouse</b>. Every invoice of the vendors above gets a card: each product billed vs scanned in, the difference, PASS or REVIEW, and Approved / Disputed.</div> : null}
+    {!data && focusBill ? <div style={{ marginTop: 8, color: SUB }}>Loading the comparison for this bill…</div> : null}
+    {!data && !focusBill ? <div style={{ marginTop: 16, padding: 16, borderRadius: 12, background: SOFT, color: SUB, border: '1px solid ' + LINE }}>Choose the bill dates and press <b>Check against the warehouse</b>. Every invoice of the vendors above gets a card: each product billed vs scanned in, the difference, PASS or REVIEW, and Approved / Disputed.</div> : null}
     {data && data.ok && !invoices.length && !secondSignoff ? <div style={{ marginTop: 16, color: SUB }}>No invoices from these vendors in these dates.</div> : null}
     {mapNotice && !shown.some(function (inv) { return inv.key === mapNotice.key; }) && mappingNotice()}
 
     {/* v55.83-ZL: one wire — its bills only, with the overall tally */}
-    {!secondSignoff && data && data.ok && data.wire ? <WireSummaryBar wire={data.wire} invoices={invoices} tol={tol} /> : null}
+    {!secondSignoff && !focusBill && data && data.ok && data.wire ? <WireSummaryBar wire={data.wire} invoices={invoices} tol={tol} /> : null}
 
     {lastAction ? <div role="status" data-testid="last-action" style={{ marginTop: 10, padding: '6px 10px', borderRadius: 2, fontSize: 12, fontWeight: 700, background: lastAction.kind === 'ok' ? '#f0fdf4' : (lastAction.kind === 'warn' ? '#fffbeb' : '#fef2f2'), color: lastAction.kind === 'ok' ? '#14532d' : (lastAction.kind === 'warn' ? '#92400e' : '#991b1b'), border: '1px solid ' + (lastAction.kind === 'ok' ? '#22c55e' : (lastAction.kind === 'warn' ? '#f59e0b' : '#ef4444')) }}>{'Last action (' + when(lastAction.at) + '): ' + lastAction.text}</div> : null}
     {/* one card per invoice — CLOSED by default (v55.83-ZL); click the bar to open its rows */}
@@ -702,7 +706,7 @@ export default function WeightCheckInvoices(props) {
       var badgeText = badge[0] + (inv.shared ? ' · group of ' + inv.bills.length + ' invoices' : '');
       var receipts = []; inv.rows.forEach(function (r) { (r.receipts || []).forEach(function (x) { var t = 'Receipt ' + (x.reference_number || x.id) + (x.warehouse ? ' · ' + x.warehouse : '') + (x.receipt_date ? ' · received ' + String(x.receipt_date).substring(0, 10) : ''); if (receipts.indexOf(t) < 0) { receipts.push(t); } }); });
       var canDecide = inv.previewed || inv.rows.some(openForDecision);
-      var isOpen = !!openCards[inv.key] || !!(mapNotice && mapNotice.key === inv.key);
+      var isOpen = (focusBill ? openCards[inv.key] !== false : !!openCards[inv.key]) || !!(mapNotice && mapNotice.key === inv.key);
       var wireIds = data && data.wire ? (data.wire.bill_ids || []) : null; var outside = outsideWire(inv, wireIds); var gWarn = groupActionWarning(inv, wireIds);
       var reviews = inv.bills.map(function (bill) { return goodsById.get(bill.id); }).filter(Boolean);
       var signoffStatus = reviews.length ? (reviews.every(function (bill) { return bill.confirmed; }) ? 'Confirmed by you'

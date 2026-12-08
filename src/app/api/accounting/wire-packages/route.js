@@ -620,7 +620,16 @@ export async function POST(req) {
       var window = await windowFloorFor(db, view.ctx || {});
       if (window.error) return { error: window.error, status: 503 };
       try {
-        return { bills: await warehouseWireReview(db, P, userId, window.floor || null) };
+        var reviewBills = await warehouseWireReview(db, P, userId, window.floor || null);
+        // v55.83 wire one-list (Max 8 Dec): who approved a difference, by name, on the signer's list
+        var approverIds = [];
+        reviewBills.forEach(function (bill) { (bill.approvals || []).forEach(function (a) { approverIds.push(a.actor); }); if (bill.service_note) approverIds.push(bill.service_note.actor); });
+        var approverNames = await userNames(db, approverIds);
+        reviewBills.forEach(function (bill) {
+          (bill.approvals || []).forEach(function (a) { a.by_name = approverNames[a.actor] || 'someone'; });
+          if (bill.service_note) bill.service_note.by_name = approverNames[bill.service_note.actor] || 'someone';
+        });
+        return { bills: reviewBills };
       } catch (error) {
         console.error('[wire Warehouse Check]', error);
         return { error: 'Warehouse Check could not load. Refresh the wire and try again.', status: 503 };
@@ -630,7 +639,13 @@ export async function POST(req) {
     function publicWarehouseBills(state) {
       return (state.bills || []).map(function (bill) {
         return { bill_id: bill.bill_id, bill_number: bill.bill_number, vendor: bill.vendor, reason: bill.reason,
-          service: bill.service, document: bill.document, amount: bill.amount, confirmed: bill.confirmed };
+          service: bill.service, document: bill.document, amount: bill.amount, confirmed: bill.confirmed,
+          // v55.83 wire one-list (Max 8 Dec) — one result per bill, the differences a person already decided (who / when / why /
+          // figures), what still fails, and the comparisons the signer is looking at (sent back unchanged with a confirmation; a
+          // changed figure is refused exactly as before)
+          result: bill.result, wire_amount: bill.wire_amount, lines: bill.lines, failing: bill.failing || [], service_note: bill.service_note || null,
+          approvals: (bill.approvals || []).map(function (a) { return { label: a.label, kind: a.kind, by_name: a.by_name, at: a.at, reason: a.reason, outcome_words: a.outcome_words, figures: a.figures }; }),
+          version: bill.version || [] };
       });
     }
 

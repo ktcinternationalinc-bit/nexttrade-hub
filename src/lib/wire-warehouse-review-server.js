@@ -1,7 +1,7 @@
 import { isServiceOnlyBill } from './bill-extract';
 import { receiptsFeedConfig } from './weight-check-feed-server';
 import { assemble, billAllowed, chunksByLength, inVendorScope, lastRun, loadVendorScope, MAX_IN_CHARS, sha } from './weight-check-server';
-import { passingWireComparison, wireBillComparisons, wireComparisonVersion } from './wire-warehouse-review';
+import { passingWireComparison, wireBillApprovals, wireBillComparisons, wireBillFailing, wireBillResult, wireComparisonVersion } from './wire-warehouse-review';
 
 function reviewKey(pkg, billId) {
   return 'wire-second-review:' + pkg.id + ':' + billId;
@@ -29,6 +29,19 @@ export async function warehouseWireReview(db, wire, userId, floor) {
     for (const row of result.data || []) reviewed.add(row.item_key + ':' + row.comparison_fp);
   }
 
+  // v55.83 wire one-list (Max 8 Dec): a service bill has no comparison, but a person may already have answered its
+  // "no warehouse receipt" item in Warehouse Check (e.g. "operational fees don't show in warehouse inventory"). Shown, never counted.
+  const serviceNotes = {};
+  const serviceKeys = bills.filter(line => isWireServiceBill(line.bill) && billAllowed(line.bill, floor)).map(line => 'b:' + line.bill_id + '|unlinked');
+  for (const keys of chunksByLength(serviceKeys, MAX_IN_CHARS)) {
+    const notes = await db.from('wc_decisions').select('item_key, kind, actor, at, reason').in('item_key', keys).in('kind', ['accept_discrepancy', 'resolve']);
+    if (notes.error) break; // information only: the list still opens without it
+    for (const row of notes.data || []) {
+      const billId = String(row.item_key).slice(2).split('|')[0];
+      if (!serviceNotes[billId] || String(serviceNotes[billId].at || '') < String(row.at || '')) serviceNotes[billId] = row;
+    }
+  }
+
   return bills.map(function (line) {
     const bill = line.bill || {};
     const service = isWireServiceBill(bill);
@@ -45,7 +58,14 @@ export async function warehouseWireReview(db, wire, userId, floor) {
       else if (!passingWireComparison(rows)) reason = 'Confirm the receipt and resolve any lines that are not passing in Warehouse Check.';
       else if (!rows.some(row => (row.bill_lines || []).some(item => item.bill_id === line.bill_id))) reason = 'Add the bill’s product lines so Warehouse Check can compare them.';
     }
-    return { bill_id: line.bill_id, bill_number: visible ? bill.bill_number : null, vendor: visible ? bill.vendor_name : null, reason,
+    const blocked = !visible || (!service && !inVendorScope(scope, bill.vendor_name));
+    const approvals = visible && !service ? wireBillApprovals(rows) : [];
+    const note = visible && service ? serviceNotes[line.bill_id] : null;
+    const result = wireBillResult({ blocked, service: service && visible, reason, approvals });
+    return { bill_id: line.bill_id, bill_number: visible ? bill.bill_number : null, vendor: visible ? bill.vendor_name : null, reason, result,
+      wire_amount: visible ? line.amount : null, lines: rows.length, approvals,
+      failing: visible && !service ? wireBillFailing(rows) : [],
+      service_note: note ? { kind: note.kind, actor: note.actor || null, at: note.at || null, reason: note.reason || '' } : null,
       service: service && visible, document: service && !reason ? bill.attachment_path || null : null, amount: service && !reason ? line.amount : null,
       confirmed: !reason && reviewed.has(key + ':' + comparison), key, comparison, version };
   });

@@ -15,6 +15,7 @@ import { requestFit } from '../lib/wire-funding';
 import { wireBillsToShow, groupByVendor, groupTotals, tickGroup } from '../lib/wire-bill-tree';
 import { billsForChosenVendors, afterValidated } from '../lib/wire-bill-tree'; // v55.83-AEF — the vendor chip narrows the list · AEG — validated in the pop-up
 import IssueDecisions, { SettledAtValidation } from './IssueDecisions'; // v55.83-AEL — ✓ Validated / ✗ Disputed + why, right under each issue
+import WireSignChecklist from './WireSignChecklist'; // v55.83 wire one-list (Max 8 Dec) — the second signer: one button, one list, sign at the bottom
 import AgreedReductionFields, { agreedMissing } from './AgreedReductionFields'; // Max 7 Dec — vendor agreed to a lower amount
 import { composeResolution, missingIssueDecisions, decisionNotes, issueTitle, issuePlainTitle } from '../lib/price-issue-notes'; // AEL // v55.83-VK — the company's bills as a tree
 import { validatedPicks } from '../lib/wire-bill-tree';
@@ -1051,15 +1052,21 @@ export default function WirePackagesPanel(props) {
       var standardLeft = standardBills.filter(function (line) { return (A.my_reviewed || []).indexOf(line.bill_id) < 0; }).length;
       var signDisabled = busy || !allValid || standardLeft > 0 || (second && (!wc || wc.error || confirmed < warehouseBills.length));
       var ovrd = (det.checks.checks || []).filter(function (c) { return c.level === 'overridden'; });
+      // v55.83 wire one-list (Max 8 Dec) — the second signer gets ONE list: every bill, PASS / PASS — REVIEWED / FAIL / SERVICE, one
+      // action each, the first validator's record under each bill, and the signature at the bottom of the same list
+      var secondList = second && perms.signoff && !A.i_signed_first;
       nextBox = <div><div className="mb-2" style={{ color: INK }}>{second ? 'First signature by ' + A.signoff1.name + '. A different person completes the second signature.' : 'The wire check passed. Open each bill below before signing.'}</div>
         {ovrd.length > 0 && <div className="rounded-lg p-2 mb-2" style={{ background: '#fff7ed', border: '1px solid #fdba74' }}>
           <div className="text-[12px] font-extrabold mb-1" style={{ color: '#9a3412' }}>{'↷ ' + ovrd.length + ' problem(s) were OVERRIDDEN — read before signing:'}</div>
           {ovrd.map(function (c, i) { return <div key={i} className="text-[12px]" style={{ color: '#7c2d12' }}>{'• ' + c.text + ' — overridden by ' + ((c.override && c.override.by_name) || 'someone') + ': “' + ((c.override && c.override.reason) || '') + '”'}</div>; })}</div>}
-        {/* v55.83-AEL (Max 7 Dec) — per bill, what the first person settled at validation: each issue's answer and every field changed */}
-        <SettledAtValidation lines={det.lines} />
+        {/* v55.83-AEL (Max 7 Dec) — per bill, what the first person settled at validation: each issue's answer and every field changed.
+            For the second signer it now sits under each bill of the one list (WireSignChecklist), right where they confirm. */}
+        {!secondList && <SettledAtValidation lines={det.lines} />}
         {A.ai_ok !== true && <div className="text-[12px] mb-2" style={{ color: '#9a3412' }}>{A.ai_ok === false ? 'The AI review raised concerns (see below) — write what you checked.' : 'The AI review did not run — write what you checked.'}</div>}
         {!perms.signoff ? <div style={{ color: SUB }}>Waiting for someone with “Wires: Sign Off”.</div>
           : (st === 'awaiting_2nd' && A.i_signed_first) ? <div className="font-bold" style={{ color: '#9a3412' }}>You signed first — the 2nd signature must be someone else.</div>
+          : secondList ? <WireSignChecklist pkg={P} lines={det.lines} wc={wc} signoff1={A.signoff1} note={note} setNote={setNote} onSign={sign} signBlocked={busy || !allValid}
+              noteRequired={A.ai_ok !== true} signHelp={A.ai_ok !== true ? 'Every bill is confirmed. The AI review did not pass — write what you checked (at least 10 characters), then sign.' : null} api={api} toast={toast} />
           : <div className="space-y-3">
             {second && wc && wc.error && <div role="alert" className="text-sm font-semibold" style={{ color: '#9a3412' }}>{wc.error}</div>}
             {second && warehouseBills.length > 0 && <div className="hub-light rounded-lg border border-blue-200 bg-blue-50 p-3" style={{ color: INK }}>
@@ -1297,7 +1304,7 @@ export default function WirePackagesPanel(props) {
       {/* the bills */}
       {/* v55.83-ZP — the partner-fee share is shown apart (its own column) but is the SAME bill lines: never added a second time */}
       <div className="text-[13px] font-extrabold mb-1" style={{ color: INK }}>{'Bills on this wire (' + det.lines.length + ') · bills $' + fmt(P.partner_fee > 0 ? P.other_bills : P.bills_total) + (P.partner_fee > 0 ? ' + partner fee $' + fmt(P.partner_fee) : '') + (P.fee_amount > 0 ? ' + ' + P.payee_name + ' fee $' + fmt(P.fee_amount) + (P.fee_note ? ' (' + P.fee_note + ')' : '') : '') + (P.partner_fee > 0 || P.fee_amount > 0 ? ' = $' + fmt(P.total) : '')}
-        {perms.warehouse && det.lines.length ? <button type="button" onClick={function () { try { window.dispatchEvent(new CustomEvent('hub-open-warehouse-check', { detail: { wire_id: P.id, seq: P.seq } })); } catch (eW) {} }} className="ml-2 px-2 py-0.5 text-[11px] font-extrabold" style={{ background: '#000000', color: '#ffffff', border: '1px solid #000000', borderRadius: 2, letterSpacing: '0.04em' }} title="Opens Bills → Warehouse check showing ONLY the bills on this wire: billed vs scanned into the warehouse, PASS or FAIL per bill">🏭 Check these bills against the warehouse</button> : null}{/* v55.83-ZL (Max 26 Nov) */}</div>
+        {(st === 'awaiting_2nd' && perms.signoff && !A.i_signed_first) ? null /* v55.83 wire one-list: the second signer uses Check the bills — one button */ : <>{perms.warehouse && det.lines.length ? <button type="button" onClick={function () { try { window.dispatchEvent(new CustomEvent('hub-open-warehouse-check', { detail: { wire_id: P.id, seq: P.seq } })); } catch (eW) {} }} className="ml-2 px-2 py-0.5 text-[11px] font-extrabold" style={{ background: '#000000', color: '#ffffff', border: '1px solid #000000', borderRadius: 2, letterSpacing: '0.04em' }} title="Opens Bills → Warehouse check showing ONLY the bills on this wire: billed vs scanned into the warehouse, PASS or FAIL per bill">🏭 Check these bills against the warehouse</button> : null}</>}{/* v55.83-ZL (Max 26 Nov) */}</div>
       {P.partner_fee > 0 && <div className="text-[11px] mb-1" style={{ color: SUB }}>The partner fee is the partner-fee bill’s share of this wire. It is counted once, as that bill (in C · Partner fee in the P&L), never also as a fee or a second bill.</div>}
       <div className="overflow-x-auto rounded-lg mb-3" style={{ border: '1px solid #e2e8f0' }}><table className="w-full text-[12px]">
         <thead><tr style={{ background: '#f1f5f9', color: SUB }}>
