@@ -77,7 +77,10 @@ export default function SalesReportTab(props) {
           <div className="rounded-lg p-2" style={{ background: '#dcfce7', color: '#052e16' }}><div className="text-[10px] font-bold">Product sales (USD)</div><div className="text-lg font-black">{fmt(tt.product_revenue)}</div></div>
           <div className="rounded-lg p-2" style={{ background: '#e0f2fe', color: '#0c2a5e' }}><div className="text-[10px] font-bold">Shipping (separate)</div><div className="text-lg font-black">{fmt(tt.shipping_revenue)}</div><div className="text-[9px]">{tt.shipping_lines} shipping line(s)</div></div>
           <div className="rounded-lg p-2" style={{ background: '#f1f5f9', color: '#0f172a' }}><div className="text-[10px] font-bold">Grand total</div><div className="text-lg font-black">{fmt(tt.grand_total)}</div></div>
-          <div className="rounded-lg p-2" style={{ background: '#fef9c3', color: '#422006' }}><div className="text-[10px] font-bold">Pounds sold · avg $ / lb</div><div className="text-lg font-black">{totalsText(tt).big}</div><div className="text-[10px] font-bold">{totalsText(tt).small}</div>{totalsText(tt).yards && <div className="text-[10px] font-bold" style={{ color: '#1d4ed8' }}>{totalsText(tt).yards}</div>}</div>
+          <div className="rounded-lg p-2" style={{ background: '#fef9c3', color: '#422006' }}><div className="text-[10px] font-bold">Pounds sold · avg $ / lb</div><div className="text-lg font-black">{totalsText(tt).big}</div><div className="text-[10px] font-bold">{totalsText(tt).small}</div>{totalsText(tt).yards && <div className="text-[10px] font-bold" style={{ color: '#1d4ed8' }}>{totalsText(tt).yards}</div>}
+            {Number(tt.cnf_shipping) > 0 && <div data-cnf-total className="text-[9px]" style={{ color: '#57534e' }} title="Max 7 Dec: the averages leave out the CNF shipping we pay. Sales totals still include it.">{'CNF shipping we pay ' + fmt(tt.cnf_shipping) + ' taken off the averages' + (tt.avg_price_per_lb_gross != null ? ' (invoiced $' + Number(tt.avg_price_per_lb_gross).toFixed(4) + ' / lb)' : '')}</div>}
+            {Number(tt.cnf_unknown_lines) > 0 && <div className="text-[9px] font-bold" style={{ color: '#b45309' }}>{tt.cnf_unknown_lines + ' CNF line(s) have no shipping cost yet — still inside the average'}</div>}
+            {tt.cnf_note && <div className="text-[9px] font-bold" style={{ color: '#b45309' }}>{tt.cnf_note}</div>}</div>
           <div className="rounded-lg p-2" style={{ background: '#f1f5f9', color: '#0f172a' }}><div className="text-[10px] font-bold">Invoices · line items</div><div className="text-lg font-black">{tt.invoices} · {tt.line_items}</div></div>
         </div>
       )}
@@ -91,11 +94,11 @@ export default function SalesReportTab(props) {
         <div className="mb-3">
           <div className="flex items-center justify-between mb-1">
             <div className="text-[12px] font-extrabold text-slate-800">🧵 By product — merged names, POUNDS, revenue, average $ per lb (click a merged product to see its names)</div>
-            <button onClick={function () { csvOf(data.products, ['product', 'pounds', 'yards', 'revenue', 'avg_price_per_lb', 'avg_price_per_yd', 'invoices'], 'sales-by-product.csv'); }} className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-white">⬇ CSV</button>
+            <button onClick={function () { csvOf(data.products, ['product', 'pounds', 'yards', 'revenue', 'avg_price_per_lb', 'avg_price_per_yd', 'invoices', 'avg_price_per_lb_gross', 'avg_price_per_yd_gross', 'cnf_shipping'], 'sales-by-product.csv'); }} className="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-white">⬇ CSV</button>
           </div>
           <div className="overflow-auto rounded border border-slate-200" style={{ maxHeight: 340 }}>
             <table className="w-full text-[11px] nt-solid-head">
-              <thead><tr>{['Product', 'Pounds (lb) · yards', 'Revenue', 'Avg $ / lb · / yd', 'Invoices'].map(function (h) { return <th key={h} className="px-2 py-1 text-left font-bold sticky top-0" style={th}>{h}</th>; })}</tr></thead>
+              <thead><tr>{['Product', 'Pounds (lb) · yards', 'Revenue', 'Avg $ / lb · / yd', 'Invoices'].map(function (h) { return <th key={h} className="px-2 py-1 text-left font-bold sticky top-0" style={th} title={h.indexOf('Avg') === 0 ? '(Revenue − the CNF shipping we pay) ÷ pounds (÷ yards for goods kept in yards). FOB and other sales have no CNF shipping, so their average is the invoice price. Grey line = the price as invoiced, shipping inside.' : undefined}>{h}</th>; })}</tr></thead>
               <tbody>{(data.products || []).map(function (p, i) {
                 var po = openProd === p.product + i; var hasNames = p.grouped && (p.names || []).length > 0;
                 var rows = [(

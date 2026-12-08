@@ -17,12 +17,16 @@ export function lineQuantity(it, qty, unit, keep, factors) {
 }
 
 // One aggregate (a product, a description, a customer × product, an invoice): pounds and yards apart, with the revenue behind each.
-export function blankQty() { return { pounds: 0, yards: 0, rev_lb: 0, rev_yd: 0, lb_missing: false }; }
-export function addQuantity(agg, q, amount) {
-  var a = Number(amount) || 0;
-  if (q.kept) { agg.yards += q.yd; agg.rev_yd += a; }
+// Max 7 Dec 2026 ("Do the Sales Report too" — the average price per lb / yd leaves out the CNF shipping KTC pays): amount is the
+// line's sale price AFTER that CNF shipping (what the averages divide); gross is the price as invoiced (kept for the grey line);
+// cnfUnknown marks a CNF line whose shipping cost is not known yet. Called with amount only, everything is as before.
+export function blankQty() { return { pounds: 0, yards: 0, rev_lb: 0, rev_yd: 0, lb_missing: false, rev_lb_g: 0, rev_yd_g: 0, cnf: 0, cnf_unknown: 0 }; }
+export function addQuantity(agg, q, amount, gross, cnfUnknown) {
+  var a = Number(amount) || 0; var g = gross === undefined || gross === null ? a : (Number(gross) || 0);
+  if (q.kept) { agg.yards += q.yd; agg.rev_yd += a; agg.rev_yd_g = (agg.rev_yd_g || 0) + g; }
   else if (q.lb === null) { agg.lb_missing = true; }
-  else { agg.pounds += q.lb; agg.rev_lb += a; }
+  else { agg.pounds += q.lb; agg.rev_lb += a; agg.rev_lb_g = (agg.rev_lb_g || 0) + g; }
+  agg.cnf = (agg.cnf || 0) + (g - a); if (cnfUnknown === true) { agg.cnf_unknown = (agg.cnf_unknown || 0) + 1; }
   return agg;
 }
 // The figures a row shows: whole pounds, whole yards, $ per pound over its pound lines, $ per yard over its yard lines. A per-pound
@@ -31,7 +35,11 @@ export function finishQuantity(agg) {
   var lb = Math.round(agg.pounds); var yd = Math.round(agg.yards);
   return { pounds: lb, yards: yd, pounds_incomplete: agg.lb_missing === true,
     avg_price_per_lb: agg.pounds > 0 && !agg.lb_missing ? Math.round(agg.rev_lb / agg.pounds * 10000) / 10000 : null,
-    avg_price_per_yd: agg.yards > 0 ? Math.round(agg.rev_yd / agg.yards * 10000) / 10000 : null };
+    avg_price_per_yd: agg.yards > 0 ? Math.round(agg.rev_yd / agg.yards * 10000) / 10000 : null,
+    // the price as invoiced (CNF shipping still inside), the CNF shipping taken off, and CNF lines whose shipping is not known yet
+    avg_price_per_lb_gross: agg.pounds > 0 && !agg.lb_missing ? Math.round((agg.rev_lb_g === undefined ? agg.rev_lb : agg.rev_lb_g) / agg.pounds * 10000) / 10000 : null,
+    avg_price_per_yd_gross: agg.yards > 0 ? Math.round((agg.rev_yd_g === undefined ? agg.rev_yd : agg.rev_yd_g) / agg.yards * 10000) / 10000 : null,
+    cnf_shipping: Math.round((agg.cnf || 0) * 100) / 100, cnf_unknown_lines: agg.cnf_unknown || 0 };
 }
 
 // v55.83-WM — an average of the whole report: revenue ÷ the UNROUNDED quantity, 4 decimals; null when there is no quantity or (for
@@ -58,6 +66,9 @@ export function totalsText(tt) {
   var avgLb = t.avg_price_per_lb !== undefined ? t.avg_price_per_lb : (Number(t.pounds) > 0 ? lbRev / t.pounds : null);
   var avgYd = t.avg_price_per_yd !== undefined ? t.avg_price_per_yd : (yd ? (Number(t.yards_revenue) || 0) / t.yards : null);
   var small = t.lines_without_unit ? t.lines_without_unit + ' line(s) have no unit set — no average per lb' : (Number(t.pounds) > 0 && avgLb != null ? 'avg $' + Number(avgLb).toFixed(4) + ' / lb' : '');
+  // Max 7 Dec — when CNF shipping was taken off, the tile says so (an answer without it keeps the old words)
+  var after = Number(t.cnf_shipping) > 0 ? ' after CNF shipping' : '';
+  if (after && small.indexOf('avg $') === 0) { small = small + after; }
   return { big: n0(t.pounds) + ' lb', small: small,
-    yards: yd ? n0(t.yards) + ' yd kept in yards · avg ' + (avgYd != null ? '$' + Number(avgYd).toFixed(4) : '—') + ' / yd' : '' };
+    yards: yd ? n0(t.yards) + ' yd kept in yards · avg ' + (avgYd != null ? '$' + Number(avgYd).toFixed(4) : '—') + ' / yd' + after : '' };
 }
