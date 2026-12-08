@@ -24,6 +24,6 @@ ok(!/<PriceCheckBox check=\{d\.price_check\}/.test(bl) && /!p\.hideCheck && <Iss
 ok(/issue: issuePlainTitle\(f\)/.test(bl) && !/issue: f\.code/.test(bl), 'a raw issue code (shipment_extra_charge) never shows');
 ok(/export function ValidateStepBar/.test(vs) && /export function ShipmentCompareTable/.test(vs) && /export function VStepHead/.test(vs), 'step bar, step heads, compare table');
 ok(!/className="[^"]*\b(bg-white|text-slate-\d+)\b/.test(vs), 'contrast rule: no bg-white / text-slate-* classes (AEK)');
-var page = src('src/app/page.jsx'); ok(/>v55\.83-AET</.test(page), 'badge AET');
+var page = src('src/app/page.jsx'); ok(/>v55\.83-A(E[T-Z]|[F-Z][A-Z])</.test(page), 'badge AET or later'); // realigned at AEU (SCO): later builds move the badge on
 console.log((fail ? '✗' : '✓') + ' AET validate steps: ' + pass + '/' + (pass + fail));
 process.exit(fail ? 1 : 0);
