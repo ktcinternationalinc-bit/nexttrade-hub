@@ -931,6 +931,9 @@ export default function BillsTab(props) {
           className={tableStyles.control}>Test mailbox connection</button>
       </div>}
     </div>
+    {/* AEV (Max 8 Dec: "when he clicks on warehouse check, it should just show him the things to review ... and that's it") — with Warehouse check open,
+        the Bills page around it (search, filters, advances, funds, the due-by lookup and the bills list) is hidden. Close it to get the list back. */}
+    {panel !== 'weightcheck' && <>
     <div className={tableStyles.searchBar}>
       <input type="search" value={billQ} onChange={function (e) { setBillQ(e.target.value); }} placeholder="Search vendor, bill #, release, reference or amount" aria-label="Search bills" className={'nt-light ' + tableStyles.control + ' ' + tableStyles.search} />
       {billQ && <button type="button" className={tableStyles.textButton} onClick={function () { setBillQ(''); }}>Clear search</button>}
@@ -963,12 +966,13 @@ export default function BillsTab(props) {
       </div>
       {(typeF || dirF || priceF || valF || sortBy !== 'due' || sortDir !== 'asc' || billQ) && <button type="button" onClick={function () { setTypeF(''); setDirF(''); setPriceF(''); setValF(''); setSortBy('due'); setSortDir('asc'); setBillQ(''); }} className={tableStyles.textButton}>Reset filters</button>}
     </div>
-    {canView && <AdvancesPanel userProfile={userProfile} toast={toast} onChanged={load} />}{/* v55.83-TX — advance balances, always visible */}
-    {canView && <FundsHeldPanel userProfile={userProfile} toast={toast} onChanged={load} openTarget={props.fundsTarget || null} />}{/* v55.83-WF — funds held, per transfer (closed until opened; reads only when opened) */}
+    </>}
+    {canView && panel !== 'weightcheck' && <AdvancesPanel userProfile={userProfile} toast={toast} onChanged={load} />}{/* v55.83-TX — advance balances, always visible */}
+    {canView && panel !== 'weightcheck' && <FundsHeldPanel userProfile={userProfile} toast={toast} onChanged={load} openTarget={props.fundsTarget || null} />}{/* v55.83-WF — funds held, per transfer (closed until opened; reads only when opened) */}
     {/* Max 8 Dec 2026 ("would probably look better on the bills validation page") — moved here from Warehouse check: trucking bills not validated yet
         whose amount differs from the warehouse / Hub estimate. Each one opens its validation, where the difference is answered ✓ Validated or ✗ Disputed.
         Light box with dark text set inline: the dark skin turns bg-white / text-slate-* grey (light-box-contrast rule). */}
-    {canView && shippingReviewBills.length > 0 && <details open data-testid="shipping-review" className="nt-paper hub-light mb-3 rounded-lg p-3" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1' }}>
+    {canView && !panel && shippingReviewBills.length > 0 && <details open data-testid="shipping-review" className="nt-paper hub-light mb-3 rounded-lg p-3" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1' }}>
       <summary className="cursor-pointer text-sm font-extrabold" style={{ color: '#0f172a' }}>{'🚚 Shipping bills to review (' + shippingReviewBills.length + ')'}<span className="ml-2 text-xs font-normal" style={{ color: '#475569' }}>trucking billed different from the estimate — validate or dispute each one</span></summary>
       {shippingReviewBills.map(bill => <div key={bill.id} className="mt-2 pt-2 text-xs" style={{ borderTop: '1px solid #e2e8f0', color: '#0f172a' }}>
         <div className="flex flex-wrap items-center gap-2"><strong>{bill.vendor_name} · {bill.bill_number || 'Unnumbered bill'}</strong><time style={{ color: '#475569' }}>{bill.bill_date}</time>
@@ -1008,7 +1012,7 @@ export default function BillsTab(props) {
 
     {/* v55.83-PE — "If I ask how much we owe through <date>, I should immediately
         receive a complete and accurate list, by vendor, with the total." */}
-    <div className={tableStyles.dueLookup}>
+    {panel !== 'weightcheck' && <div className={tableStyles.dueLookup}>
       <div className="flex gap-2 items-center flex-wrap">
         <span className="font-semibold">What do we owe</span>
         {/* v55.83-QR (Max): one vendor, or all — up to a chosen date */}
@@ -1063,7 +1067,7 @@ export default function BillsTab(props) {
         </table>}
         {(dueThru.bills || []).length === 0 && <div className="text-[11px] mt-1" style={{ color: '#065f46' }}>Nothing owed{dueThru.vendor ? ' to ' + dueThru.vendor : ''} through {dueThru.through}.</div>}
       </div>}
-    </div>
+    </div>}
 
 
 
@@ -1132,7 +1136,7 @@ export default function BillsTab(props) {
     </div>}
 
 
-    <BillsTableViewport>
+    {panel !== 'weightcheck' && <BillsTableViewport>
       <table className={tableStyles.table + ' w-full text-xs text-left'}>
         <thead><tr>
           {th('Vendor', 'vendor')}{th('Bill #', 'bill_number')}
@@ -1551,6 +1555,6 @@ export default function BillsTab(props) {
           {shown.length === 0 && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-4 text-center text-slate-500 text-[11px]">{busy ? 'Loading…' : (searching ? 'No bill matches “' + billQ + '”. Clear the search, or look under another tab (Open / Paid / All).' : 'No bills here yet.')}</td></tr>}
         </tbody>
       </table>
-    </BillsTableViewport>
+    </BillsTableViewport>}
   </section>;
 }

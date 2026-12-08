@@ -10,7 +10,8 @@ ok(wc > 0, 'Warehouse check panel still there');
 ok(s.indexOf('Shipping bills to review', wc) < 0 || s.indexOf('Shipping bills to review', wc) > s.indexOf('<WeightCheckPanel', wc) + 400, 'the box is no longer inside Warehouse check');
 var box = s.indexOf('data-testid="shipping-review"');
 ok(box > 0 && box < wc, 'the box sits on the Bills list, above the panels');
-ok(/\{canView && shippingReviewBills\.length > 0 && <details open data-testid="shipping-review"/.test(s), 'shown only when there is something to review; opens expanded');
+// realigned at AEV (Max 8 Dec: "Why is this shipping bills to review on the warehouse check validation part?"): only on the plain Bills list, no tool open
+ok(/\{canView && !panel && shippingReviewBills\.length > 0 && <details open data-testid="shipping-review"/.test(s), 'shown only when there is something to review and no tool (Warehouse check etc.) is open; opens expanded');
 var seg = s.substring(box, s.indexOf('</details>', box));
 ok(/style=\{\{ background: '#ffffff', color: '#0f172a'/.test(seg), 'white box with dark text set inline (dark skin cannot grey it)');
 ok(seg.indexOf('bg-white') < 0 && !/text-slate-\d/.test(seg) && seg.indexOf('border-slate') < 0, 'no bg-white / text-slate / border-slate classes the dark skin overrides');

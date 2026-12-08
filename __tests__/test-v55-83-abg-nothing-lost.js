@@ -40,7 +40,11 @@ var home = {}; var dup = [];
 ok(Array.isArray(reg.groups) && reg.groups.length === 10, 'the new menu has its 10 groups: the 8 approved + the neutral "USA + Egypt" group Max asked for on 2 Dec + "Bank" (Max 5 Dec) (has ' + (reg.groups || []).length + ')');
 var bankG = (reg.groups || []).filter(function (g) { return g.id === 'bank'; })[0];
 var bankOrder = bankG ? bankG.screens.map(function (sc) { return sc.tabs.map(function (tb) { return tb.id + '=' + tb.label; }).join('+'); }).join(' | ') : '';
-ok(bankOrder === 'all_txns=KTC transactions | rtm=RTM transactions | nextrade=Nextrade transactions | bank=Bank accounts | review=Bank review & matching | books_home=Books (today\'s money) | categories=Categories & rules | wave_cleanup=Wave clean-up | rtm_wires=RTM Wires', 'the Bank heading holds the bank screens in Max\'s order (' + bankOrder + ')');
+ok(bankOrder === 'all_txns=KTC transactions | rtm=RTM transactions | nextrade=Nextrade transactions | bank=Bank accounts | review=Bank review & matching | books_home=Books (today\'s money) | categories=Categories & rules | wave_cleanup=Wave clean-up', 'the Bank heading holds the bank screens in Max\'s order (' + bankOrder + ')');
+// CHANGED ON PURPOSE 8 Dec (AEV, Max: "RTM wires should be under WIRES in new menu"): RTM Wires moved from Bank to right under Wires in USA - Money out
+var outG = (reg.groups || []).filter(function (g) { return g.id === 'usa_out'; })[0];
+var outIds = outG ? outG.screens.map(function (sc) { return sc.id; }) : [];
+ok(outIds.indexOf('bank_rtm_wires') === outIds.indexOf('wires') + 1 && outIds.indexOf('wires') >= 0, 'RTM Wires sits right under Wires in USA - Money out (' + outIds.join(',') + ')');
 var gOrder = (reg.groups || []).map(function (g) { return g.id; });
 ok(gOrder.indexOf('bank') === gOrder.indexOf('usa_out') + 1 && gOrder.indexOf('bank') < gOrder.indexOf('usa_reports'), 'the Bank heading sits right after the USA money headings, before Reports (' + gOrder.join(',') + ')');
 (reg.groups || []).forEach(function (g) {

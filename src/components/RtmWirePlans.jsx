@@ -167,7 +167,7 @@ export default function RtmWirePlans({ userId, onOpenBill, onLinked }) {
       {p.status === 'cancelled' && <p className="mt-1 ml-2 text-slate-600">Cancelled by {p.cancelled_by_name || 'someone'}{p.cancelled_at ? ' on ' + new Date(p.cancelled_at).toLocaleString() : ''}: {p.cancel_reason}</p>}
     </div>;
   }
-  return <section aria-label="RTM wires set up before the bank line" className="mb-4 text-xs">
+  return <section aria-label="RTM wires set up before the bank line" className="hub-light mb-4 text-xs" style={{ color: '#0f172a' }}>
     <div className="flex flex-wrap items-center gap-2 mb-2">
       <h3 className="text-sm font-bold">Wires you created — not yet matched to RTM’s bank ({waiting.length})</h3>
       <div className="grow" />

@@ -78,6 +78,13 @@
           ]
         },
         {
+          "id": "bank_rtm_wires",
+          "label": "RTM Wires",
+          "tabs": [
+            { "id": "rtm_wires", "label": "RTM Wires", "t": "accounting", "s": "rtm_wires" }
+          ]
+        },
+        {
           "id": "cash",
           "label": "Cash on hand",
           "tabs": [
@@ -144,13 +151,6 @@
           "label": "Wave clean-up",
           "tabs": [
             { "id": "wave_cleanup", "label": "Wave clean-up", "t": "accounting", "s": "wave_cleanup" }
-          ]
-        },
-        {
-          "id": "bank_rtm_wires",
-          "label": "RTM Wires",
-          "tabs": [
-            { "id": "rtm_wires", "label": "RTM Wires", "t": "accounting", "s": "rtm_wires" }
           ]
         }
       ]
