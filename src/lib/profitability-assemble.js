@@ -27,6 +27,39 @@ export function isPaperOrFoil(text) { return /\bpapers?\b|\bfoils?\b/i.test(Stri
 function isLive(i) { var st = i.record_status; return st !== 'void' && st !== 'cancelled' && st !== 'archived' && st !== 'deleted'; }
 function lineName(it) { return String(it.wave_product_name || it.description || '').trim() || '(no description)'; }
 
+// v55.83-SCO (Max 8 Dec: "there's certain vendors that do both our shipping, freight, and our trucking ... if you can see and break it
+// out by the bill, that's great") — which part ONE line of a trucking / shipping bill is for: 'trucking', 'freight', 'both' (the line
+// itself names both) or null (cannot tell). Words only; the bill type is never used here.
+var TRUCK_WORDS = /\b(truck(?:ing|er|s)?|dray(?:age)?|deliver(?:y|ed|ies)?|pick[\s-]?up|chassis|haul(?:ing|age)?|cartage|inland|local\s+transport|ftl|ltl|flatbed|lumper|detention)\b/i;
+var FREIGHT_WORDS = /\b(freight|ocean|sea|vessel|forward(?:ing|er)?|bill\s+of\s+lading|b\/l|bl\s+fee|thc|terminal\s+handling|isf|ams|ens|baf|caf|o\/f|port\s+(?:fee|charge)s?|documentation|doc\s+fee|telex|courier|air\s*freight)\b/i;
+export function billLinePart(text) {
+  var s = String(text || '');
+  var t = TRUCK_WORDS.test(s); var f = FREIGHT_WORDS.test(s);
+  if (t && f) { return 'both'; }
+  return t ? 'trucking' : (f ? 'freight' : null);
+}
+// The parts of a whole trucking / shipping bill, read from its own lines:
+//   null                         → the lines do not tell: the bill counts under its bill type (as before)
+//   { split: { freight, trucking } } → every line is told apart: fractions of the bill (they add up to 1)
+//   { unsplit: true, why }       → the bill shows BOTH parts but some money cannot be told apart: one combined amount, a person splits it
+export function billPartsFromLines(bill, lines) {
+  var own = bill.bill_type === 'trucking' ? 'trucking' : 'freight';
+  var rows = (lines || []).filter(function (l) { var k = String(l.line_kind || 'item'); return k !== 'tax' && k !== 'payment' && k !== 'discount' && k !== 'total' && k !== 'note' && (Number(l.amount) || 0) !== 0; });
+  if (!rows.length) { return null; }
+  var sums = { freight: 0, trucking: 0 }; var both = 0; var unknown = 0;
+  rows.forEach(function (l) { var p = billLinePart(l.description); var a = Number(l.amount) || 0; if (p === 'both') { both += a; } else if (p) { sums[p] += a; } else { unknown += a; } });
+  var hasT = Math.abs(sums.trucking) > 0.004; var hasF = Math.abs(sums.freight) > 0.004;
+  if (!hasT && !hasF && !(Math.abs(both) > 0.004)) { return null; }
+  if (Math.abs(both) > 0.004) { return { unsplit: true, why: 'a line names both freight and trucking' }; }
+  var other = own === 'trucking' ? 'freight' : 'trucking';
+  var otherSeen = other === 'trucking' ? hasT : hasF;
+  if (!otherSeen) { return null; } // only its own part is named: the bill type stands (unknown lines stay with it, as before)
+  if (Math.abs(unknown) > 0.004) { return { unsplit: true, why: 'some lines cannot be told apart' }; }
+  var tot = sums.freight + sums.trucking; if (!(tot > 0) || sums.freight < 0 || sums.trucking < 0) { return { unsplit: true, why: 'the line amounts do not add up' }; }
+  return { split: { freight: sums.freight / tot, trucking: sums.trucking / tot } };
+}
+function money(v) { return '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+
 export function assembleProfitability(d) {
   var from = d.date_from || ''; var to = d.date_to || '';
   var flags = []; var unallocated = [];
@@ -137,6 +170,7 @@ export function assembleProfitability(d) {
     }
     return { id: i.id, number: i.invoice_number, date: String(i.invoice_date || '').substring(0, 10), customer: (d.customerNames || {})[i.accounting_customer_id] || '(unknown customer)',
       customer_id: i.accounting_customer_id || null, basis: tBasis, basis_source: tSource, charged_transport: charged,
+      customer_does_trucking: t.customer_does_trucking === true, customer_does_freight: t.customer_does_freight === true, // v55.83-SCO
       shipping_terms: t.shipping_terms || null, effective_terms: effTerms, has_shipping_line: hasShipLine, surcharge_on_cnf: surchargeOnCnf, shipping_cost_estimate: t.shipping_cost_estimate === undefined || t.shipping_cost_estimate === null ? null : Number(t.shipping_cost_estimate),
       embedded_transport: t.embedded_transport === undefined ? null : t.embedded_transport, manual_embedded: t.embedded_transport !== undefined && t.embedded_transport !== null && t.embedded_transport !== '', releases: relsOfInv[i.id].map(function (r) { return r.key; }), lines: lines,
       _suggest: suggestBasis(text, lines.some(function (l) { return isTransportLine(l.description); })) };
@@ -144,6 +178,7 @@ export function assembleProfitability(d) {
 
   // ── bills ──
   var billById = {}; (d.bills || []).forEach(function (b) { if (b.record_status === 'active' && b.disputed !== true) { billById[b.id] = b; } });
+  var linesOfBill = {}; (d.billLines || []).forEach(function (l) { if (billById[l.bill_id]) { (linesOfBill[l.bill_id] = linesOfBill[l.bill_id] || []).push(l); } }); // v55.83-SCO
   var costLines = []; var badUnitLines = 0;
   (d.billLines || []).forEach(function (l) {
     var b = billById[l.bill_id];
@@ -283,6 +318,11 @@ export function assembleProfitability(d) {
     }
     var sT = splitBillAcrossReleases({ amount: amount, releases: rels.map(function (r) { return { release: r.raw }; }) }, relPounds);
     if (sT.problem && sT.problem !== 'duplicate_release_link') { flags.push({ kind: 'bill_split_unresolved', bill: b.bill_number, vendor: b.vendor_name, why: sT.problem, amount: amount }); unallocated.push({ what: 'outbound_cost', bill: b.bill_number, amount: amount, why: sT.problem }); return; }
+    // v55.83-SCO — the bill's own lines decide its parts (a vendor that does both); a bill that shows both but cannot be told apart is
+    // ONE combined amount for the release, flagged for a person to split
+    var bp = billPartsFromLines(b, linesOfBill[b.id]);
+    if (bp && bp.split) { info.part_split = bp.split; if ((type === 'trucking' ? bp.split.trucking : bp.split.freight) < 0.9999) { flags.push({ kind: 'bill_split_by_its_lines', bill: b.bill_number, bill_id: b.id, vendor: b.vendor_name, bill_type: type, releases: rels.map(function (r) { return r.raw; }), amount: amount, freight: r2(amount * bp.split.freight), trucking: r2(amount * bp.split.trucking) }); } }
+    if (bp && bp.unsplit) { info.unsplit = true; info.unsplit_why = bp.why; }
     Object.keys(sT.shares).forEach(function (rel) {
       addShare(outbound, rel, sT.shares[rel], Object.assign({ share: sT.shares[rel] }, info), true);
       if (type === 'trucking') { truckCount[rel] = (truckCount[rel] || 0) + 1; }
@@ -338,6 +378,13 @@ export function assembleProfitability(d) {
   // transport), used only when there is no bill, no typed figure, no warehouse figure and no combined amount for the release.
   var relExw = {}; var relNotExw = {};
   engineInvoices.forEach(function (iv) { (iv.releases || []).forEach(function (k) { if (iv.shipping_terms === 'EXW' && !iv.has_shipping_line) { relExw[k] = true; } else { relNotExw[k] = true; } }); });
+  // v55.83-SCO (Max 8 Dec: "customers doing their trucking or customers doing their freight ... automatically 0") — the two switches on
+  // the invoice, for every release on it. A part is the customer's only when EVERY invoice of the release says so (one invoice that does
+  // not → we pay part of it → the normal order). EXW with no shipping line means both, as before.
+  var custDoes = {};
+  engineInvoices.forEach(function (iv) { (iv.releases || []).forEach(function (k) { var o = custDoes[k] || (custDoes[k] = { trucking: true, freight: true });
+    if (!iv.customer_does_trucking) { o.trucking = false; } if (!iv.customer_does_freight) { o.freight = false; } }); });
+  function customerDoes(rel, name) { return !!(custDoes[rel] && custDoes[rel][name]); }
   var whUsed = {}; var partsUsed = {};
   // v55.83-YE — the invoice box (rank 2) for a release, or null (shared by the cost and the Containers list)
   function boxOf(rel) { return (invEst[rel] && invEst[rel].amount !== null && invEst[rel].amount !== undefined && !isNaN(Number(invEst[rel].amount))) ? r2(invEst[rel].amount) : null; }
@@ -363,8 +410,16 @@ export function assembleProfitability(d) {
       return ambTrucking !== null && amount !== null && amount > 0 && Math.abs(amount - ambTrucking) <= 0.5;
     }
     function part(name, billType) {
-      var bl = (o.bills || []).filter(function (b) { return b.type === billType; });
-      if (bl.length) { return { amount: r2(bl.reduce(function (s0, b) { return s0 + (b.share !== undefined ? b.share : b.amount); }, 0)), kind: 'bill', from: 'bill ' + bl.map(function (b) { return b.bill_number; }).join(', ') }; }
+      // v55.83-SCO — a bill split by its own lines gives each part its lines' share; a bill that cannot be split is kept out here (it is
+      // the combined amount below); any other bill counts under its bill type, as before
+      var bl = (o.bills || []).filter(function (b) { return !b.unsplit && (b.part_split ? b.part_split[name] > 0.00001 : b.type === billType); });
+      if (bl.length) {
+        var amtB = r2(bl.reduce(function (s0, b) { return s0 + (b.share !== undefined ? b.share : b.amount) * (b.part_split ? b.part_split[name] : 1); }, 0));
+        if (customerDoes(rel, name)) { flags.push({ kind: 'bill_for_part_customer_does', release: relRaw[rel] || rel, part: name, amount: amtB, bills: bl.map(function (b) { return b.bill_number; }), why: 'the invoice says the customer does their own ' + name + ', but a bill for it is in the Hub — the bill is used; check which is right' }); }
+        return { amount: amtB, kind: 'bill', from: 'bill ' + bl.map(function (b) { var s = b.bill_number || '(no number)'; if (b.part_split) { s += ' (its ' + name + ' lines)'; } if (b.share !== undefined && Math.abs(b.share - b.amount) > 0.005) { s += ' — this release’s pounds share of ' + money(b.amount); } return s; }).join(', ') };
+      }
+      // v55.83-SCO — the customer does this part (ticked on every invoice of the release): $0, never "needs to be entered"; only a bill changes it
+      if (customerDoes(rel, name) && !exwOnly) { return { amount: 0, kind: 'own_transport', from: 'the customer does their own ' + name + ' (ticked on the invoice)' }; }
       // YE rev2 (Max 23 Nov: "if it's X work [EXW], then the shipping is zero, and our cost is zero ... unless there's a bill that overrides
       // it. Otherwise, it's zero") — the customer ships it himself (every invoice of the release EXW with no shipping line): $0, only a bill
       // changes that (a box, a typed figure or a warehouse estimate from before the customer took the shipping over is NOT used — flagged)
@@ -391,6 +446,20 @@ export function assembleProfitability(d) {
     var t = part('trucking', 'trucking'); var f = part('freight', 'shipping');
     var pu = { trucking: t, freight: f, legacy_total: null };
     partsUsed[rel] = pu;
+    // v55.83-SCO (Max 8 Dec) — a bill that covers BOTH freight and trucking but cannot be split by its lines: not guessed. It is ONE
+    // combined amount for the release (a bill, so it beats every estimate, box or typed figure); another part's own bill still counts
+    // beside it. Flagged so a person splits it (Work Feed, with a button to the bill).
+    var ubl = (o.bills || []).filter(function (b) { return b.unsplit; });
+    if (ubl.length) {
+      var ubAmt = r2(ubl.reduce(function (s0, b) { return s0 + (b.share !== undefined ? b.share : b.amount); }, 0));
+      ubl.forEach(function (b) { flags.push({ kind: 'bill_covers_freight_and_trucking', release: relRaw[rel] || rel, release_key: rel, bill: b.bill_number, bill_id: b.bill_id, vendor: b.vendor, amount: b.share !== undefined ? b.share : b.amount, why: 'bill covers freight and trucking — split it (' + (b.unsplit_why || 'its lines cannot be told apart') + ')' }); });
+      var tB = t && (t.kind === 'bill' || t.kind === 'own_transport') ? t : null; var fB = f && (f.kind === 'bill' || f.kind === 'own_transport') ? f : null;
+      pu.trucking = tB; pu.freight = fB;
+      pu.combined_total = ubAmt; pu.combined_remainder = ubAmt; pu.combined_from = 'bill ' + ubl.map(function (b) { return b.bill_number || '(no number)'; }).join(', ') + ' — covers freight and trucking, not split yet';
+      var ou = outbound[rel] || (outbound[rel] = o);
+      ou.actual = r2(ubAmt + (tB ? tB.amount : 0) + (fB ? fB.amount : 0)); ou.estimate = null; ou.partial = false; ou.unsplit_bill = true;
+      return;
+    }
     // YE (b) — the parts typed under "Inside the shipping" fill the box (XV); when the box was changed afterwards they differ: the box wins, said
     var tpB = typedPart[rel] || {};
     if (box !== null && tpB.trucking && tpB.freight && Math.abs(r2(tpB.trucking.amount + tpB.freight.amount) - box) > 0.005) { flags.push({ kind: 'typed_parts_differ_from_invoice_box', release: relRaw[rel] || rel, typed_trucking: tpB.trucking.amount, typed_freight: tpB.freight.amount, box: box, used: 'invoice box' }); }
@@ -591,10 +660,25 @@ export function assembleProfitability(d) {
         o.lines++; o.invoiced = r2(o.invoiced + l.amount); }); });
       return Object.keys(t).map(function (k) { return t[k]; }).sort(function (a, b) { return b.invoiced - a.invoiced; });
     })(),
-    kinds_ready: d.kinds_ready !== false, customer_terms_ready: d.customer_terms_ready !== false, manual_costs_ready: d.manual_costs_ready !== false, keep_unit_ready: d.keep_unit_ready === true, part_estimates_ready: d.part_estimates_ready === true, group_costs: d.groupCosts || [],
+    kinds_ready: d.kinds_ready !== false, customer_terms_ready: d.customer_terms_ready !== false, manual_costs_ready: d.manual_costs_ready !== false, keep_unit_ready: d.keep_unit_ready === true, part_estimates_ready: d.part_estimates_ready === true, customer_does_ready: d.customer_does_ready === true, group_costs: d.groupCosts || [],
     customer_basis: d.customerTerms || [],
     // v55.83-TE — every container (release) in the period with its shipping cost, so a missing one can be filled in one place
     containers: (function () {
+      // v55.83-SCO (Max 8 Dec: how is "Shipping cost used" made up?) — the figure in words: each part with where it came from, the
+      // combined amount when it is not divided, and every part nobody knows yet as "Unknown — needs to be entered"
+      function usedBreakdown(rel) {
+        var pu = partsUsed[rel]; if (!pu) { return null; }
+        var bits = [];
+        if (pu.freight) { bits.push('freight ' + money(pu.freight.amount) + ' (' + pu.freight.from + ')'); }
+        if (pu.trucking) { bits.push('trucking ' + money(pu.trucking.amount) + ' (' + pu.trucking.from + ')'); }
+        if (pu.other) { bits.push(pu.other.label + ' ' + money(pu.other.amount) + ' (typed on the invoice)'); }
+        var comb = pu.legacy_total !== null && pu.legacy_total !== undefined ? pu.legacy_total : (pu.combined_remainder !== undefined ? pu.combined_remainder : null);
+        if (comb !== null) { bits.push((bits.length ? 'the rest, ' : '') + 'freight and trucking together ' + money(comb) + ' (' + (pu.combined_from || 'typed for the release') + ' — not divided)'); }
+        var missing = comb !== null ? [] : ['freight', 'trucking'].filter(function (p) { return !pu[p]; });
+        var text = bits.length ? '= ' + bits.join(' + ') : '';
+        if (missing.length) { text += (text ? ' · ' : '') + missing.map(function (p) { return p + ': Unknown — needs to be entered'; }).join(' · '); }
+        return { text: text, missing: missing, unsplit_bill: !!(outbound[rel] && outbound[rel].unsplit_bill) };
+      }
       var m = {};
       cells.forEach(function (c) {
         if (!c.release) { return; }
@@ -608,14 +692,16 @@ export function assembleProfitability(d) {
         var wRow = (whByRel[k] || []).filter(function (w) { return w.section === 'main' && !w.conflict; });
         wRow = wRow.length === 1 ? wRow[0] : null;
         function partOf(name, billType) {
-          var bl = (ob.bills || []).filter(function (b) { return b.type === billType; });
-          var bill = bl.length ? r2(bl.reduce(function (s, b) { return s + (b.share !== undefined ? b.share : b.amount); }, 0)) : null;
+          var bl = (ob.bills || []).filter(function (b) { return !b.unsplit && (b.part_split ? b.part_split[name] > 0.00001 : b.type === billType); }); // v55.83-SCO — by its lines
+          var shareOfB = function (b) { return (b.share !== undefined ? b.share : b.amount) * (b.part_split ? b.part_split[name] : 1); };
+          var bill = bl.length ? r2(bl.reduce(function (s, b) { return s + shareOfB(b); }, 0)) : null;
           var est = null; var from = null;
           var typed = typedPart[k] && typedPart[k][name] ? typedPart[k][name].amount : null; // v55.83-TL — typed in the Hub for this part
           // v55.83-YE (rev2) — the same order as the cost: the customer ships it himself (EXW, no shipping line) → $0; the invoice box
           // filled → no part has its own estimate (the box is ONE amount); a figure typed in the Hub (3rd) before the warehouse (4th); a
           // total typed for the release (also by hand) keeps the warehouse parts out
           if (relExw[k] && !relNotExw[k]) { est = 0; from = 'EXW — the customer ships it'; }
+          else if (customerDoes(k, name)) { est = 0; from = 'the customer does their own ' + name; } // v55.83-SCO
           else if (boxOf(k) === null) {
             if (typed !== null) { est = typed; from = 'typed in the Hub'; }
             else if (wRow && !(estimateOf[k] !== undefined && !isNaN(Number(estimateOf[k])))) {
@@ -629,7 +715,7 @@ export function assembleProfitability(d) {
           }
           var wire = wRow && wRow[name + '_final'] !== null && wRow[name + '_final'] !== undefined ? r2(wRow[name + '_final']) : null;
           var diff = bill !== null && est !== null ? r2(bill - est) : null;
-          return { estimate: est, estimate_from: from, typed: typed, bill: bill, bills: bl.map(function (b) { return { bill_number: b.bill_number, vendor: b.vendor, date: b.bill_date, amount: b.share !== undefined ? b.share : b.amount, matched_containers: b.matched_containers, matched_invoice: b.matched_invoice }; }),
+          return { estimate: est, estimate_from: from, typed: typed, bill: bill, customer_does: customerDoes(k, name) || !!(relExw[k] && !relNotExw[k]), bills: bl.map(function (b) { return { bill_number: b.bill_number, vendor: b.vendor, date: b.bill_date, amount: r2(shareOfB(b)), by_lines: !!b.part_split, matched_containers: b.matched_containers, matched_invoice: b.matched_invoice }; }),
             used: bill !== null ? bill : est, status: bill !== null ? 'final_billed' : (est !== null ? 'estimate' : 'missing'),
             difference: diff, differs: diff !== null && Math.abs(diff) > 1, warehouse_payment: wire, payment_differs_from_bill: wire !== null && bill !== null && Math.abs(wire - bill) > 1 };
         }
@@ -639,9 +725,12 @@ export function assembleProfitability(d) {
         var combEst = exwK ? 0 : bxK !== null ? bxK : (pF.estimate !== null && pT.estimate !== null ? r2(pF.estimate + pT.estimate) : (ob.from_invoice_form || estimateOf[k] !== undefined ? ob.estimate : null));
         var parts = { freight: pF, trucking: pT, estimate_total: combEst, bill_total: pF.bill !== null || pT.bill !== null ? r2((pF.bill || 0) + (pT.bill || 0)) : null,
           final_confirmed: pF.bill !== null && pT.bill !== null, combined_estimate_from: exwK ? 'EXW — the customer ships it' : bxK !== null ? 'invoice form' : (pF.estimate !== null && pT.estimate !== null ? (pF.estimate_from === 'typed in the Hub' && pT.estimate_from === 'typed in the Hub' ? 'typed in the Hub' : (pF.estimate_from === 'typed in the Hub' || pT.estimate_from === 'typed in the Hub' ? 'typed in the Hub + warehouse' : 'warehouse')) : (ob.from_invoice_form ? 'invoice form' : (estimateOf[k] !== undefined ? 'typed release estimate' : null))) };
+        if (!exwK && pF.customer_does && pT.customer_does) { parts.combined_estimate_from = 'the customer does it'; } // v55.83-SCO
         parts.total_difference = parts.final_confirmed && combEst !== null ? r2(parts.bill_total - combEst) : null;
         parts.total_differs = parts.total_difference !== null && Math.abs(parts.total_difference) > 1;
+        var ub = usedBreakdown(k);
         return { key: k, raw: o.raw, origin: o.origin, pounds: Math.round(o.pounds), invoices: Object.keys(o.invoices), customers: Object.keys(o.customers), parts: parts,
+          used_breakdown: ub ? ub.text : '', needs_entry: ub ? ub.missing : [], unsplit_bill: ub ? ub.unsplit_bill : false,
           shipping_actual: ob.actual, shipping_estimate: ob.estimate === undefined ? null : ob.estimate, bills: (ob.bills || []).map(function (b) { return { bill_number: b.bill_number, vendor: b.vendor, amount: b.share !== undefined ? b.share : b.amount, type: b.type }; }),
           status: whUsed[k] ? (whUsed[k].final ? 'warehouse_final' : 'warehouse_estimate') : (ob.actual !== null && ob.actual !== undefined ? 'bill' : (ob.estimate !== null && ob.estimate !== undefined ? 'estimate' : 'missing')),
           warehouse_used: whUsed[k] ? ob.warehouse : null, warehouse: (whByRel[k] || []).filter(function (w) { return w.section === 'main'; }).map(function (w) { return { id: w.id, order_id: w.order_id, release_number: w.release_number, container_numbers: warehouseContainers(w), status: w.status, cost_status: w.cost_status, freight_used: w.freight_used, freight_kind: w.freight_kind, trucking_used: w.trucking_used, trucking_kind: w.trucking_kind, manual_freight: w.manual_freight, manual_trucking: w.manual_trucking, combined_used: w.combined_used, bill_checks: w.bill_checks || [], flags: w.flags || [], link: w.source_link }; }) };

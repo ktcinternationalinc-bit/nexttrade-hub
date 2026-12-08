@@ -27,8 +27,8 @@ export async function costEntry(db, req, userId, body, opts) {
     return error('Cost sources could not be loaded. Try again.', 503);
   }
   if (loaded.setup_needed || loaded.billsNote || loaded.whNote) return error('Cost sources could not be loaded. Try again.', 503);
-  const { cells } = assembleProfitability({ ...loaded.input, date_from: clampFrom(COST_ENTRY_FROM, window.floor) });
-  const tasks = profitabilityWorkItems(cells || [], loaded.input);
+  const { cells, flags } = assembleProfitability({ ...loaded.input, date_from: clampFrom(COST_ENTRY_FROM, window.floor) });
+  const tasks = profitabilityWorkItems(cells || [], loaded.input, flags || []); // v55.83-SCO — + bills to split
   if (body.action === 'cost_work_feed') {
     return Response.json({ ok: true, tasks: tasks.map(({ lineIds, ...task }) => task) });
   }
@@ -37,6 +37,7 @@ export async function costEntry(db, req, userId, body, opts) {
   const task = tasks.find(item => item.key === body.task);
   if (!task) return error('This task has changed or is already resolved. Refresh your feed.', 409);
   const { entry, lineIds } = task;
+  if (entry.kind === 'bill_split') return error('This bill is split in Bills — open the bill from the Work Feed.', 400); // v55.83-SCO — nothing typed here
   const stamp = { updated_by: userId, updated_at: new Date().toISOString() };
   const note = String(body.note || '').trim().slice(0, 300) || null;
   let result;

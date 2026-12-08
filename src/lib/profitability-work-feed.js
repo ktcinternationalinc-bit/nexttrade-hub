@@ -5,7 +5,26 @@ export const COST_FEED_KEYS = ['supplier_costs_missing', 'shipment_costs_missing
 export const COST_ENTRY_FROM = '2026-06-01';
 export const COST_ENTRY_UNITS = [['lb', 'Pounds'], ['kg', 'Kilograms'], ['t', 'Metric tons'], ['yd', 'Yards'], ['lm', 'Linear metres']];
 
-export function profitabilityWorkItems(cells, { invoices = [], lineReleasePounds = [] } = {}) {
+// v55.83-SCO (Max 8 Dec) — a bill that covers freight AND trucking but cannot be split by its lines: one Work Feed item per bill, with a
+// button that opens that bill in Bills (target kind 'bill'). The money is known (used as one combined amount), so no "enter" item.
+function unsplitBillItems(flags) {
+  const byBill = new Map();
+  for (const f of flags || []) {
+    if (!f || f.kind !== 'bill_covers_freight_and_trucking' || !f.bill_id) continue;
+    const item = byBill.get(f.bill_id) || { releases: new Set(), amount: 0, f };
+    item.releases.add(f.release); item.amount += Number(f.amount) || 0; byBill.set(f.bill_id, item);
+  }
+  return Array.from(byBill.values()).map(({ releases, amount, f }) => {
+    const rel = Array.from(releases).join(', ');
+    const title = 'Bill ' + (f.bill || '(no number)') + (f.vendor ? ' (' + f.vendor + ')' : '') + ' covers freight and trucking — split it';
+    const todo = 'Open the bill and put its freight and its trucking on separate lines (ocean freight, drayage …). Until then it counts as one amount for release ' + rel + '.';
+    return { group: COST_FEED_KEYS[1], key: COST_FEED_KEYS[1] + ':bill_split:' + f.bill_id, title, todo, entry: { kind: 'bill_split', bill_id: f.bill_id }, lineIds: [],
+      detail: 'release ' + rel + ' · $' + amount.toFixed(2), issue: title + '. Release ' + rel + '.', steps: [todo],
+      target: { kind: 'bill', id: f.bill_id, bill_number: f.bill || '', title } };
+  });
+}
+
+export function profitabilityWorkItems(cells, { invoices = [], lineReleasePounds = [] } = {}, flags = []) {
   const releaseNumbers = new Map(invoices.map(invoice => [invoice.id, invoice.release_number]));
   const savedWeights = new Map();
   for (const row of lineReleasePounds) {
@@ -55,5 +74,5 @@ export function profitabilityWorkItems(cells, { invoices = [], lineReleasePounds
     const detail = Array.from(months).join(', ') + ' · ' + lines + (lines === 1 ? ' line' : ' lines');
     const entry = ['supplier', 'release_split'].includes(item.entry.kind) ? { ...item.entry, lines: Array.from(sourceLines.values()) } : item.entry;
     return { ...item, entry, lineIds: Array.from(lineIds), detail, issue: item.title + '. ' + detail + '.' + (blocksShipping ? ' This also blocks the shipping calculation.' : ''), steps: [item.todo], target: { kind: 'cost_entry' } };
-  });
+  }).concat(unsplitBillItems(flags));
 }

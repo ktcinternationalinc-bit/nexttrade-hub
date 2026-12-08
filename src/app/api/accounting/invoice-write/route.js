@@ -274,6 +274,34 @@ export async function POST(req) {
       } catch (eG) { actG = false; }
       return NextResponse.json({ ok: true, cost_is_actual: actG, release_number: relG, shipping_terms: d0.shipping_terms || null, shipping_cost_estimate: d0.shipping_cost_estimate === undefined ? null : d0.shipping_cost_estimate, shipping_updated_at: d0.updated_at || null, ready: !gt.data || Object.prototype.hasOwnProperty.call(gt.data, 'shipping_terms'), markup_override_note: lastO && lastO.details && lastO.details.reason ? String(lastO.details.reason) : '', markup_override_at: lastO ? lastO.at : null, api_build_marker: API_BUILD_MARKER });
     }
+    // v55.83-SCO (Max 8 Dec: "add something in the invoice that says customers doing their trucking or customers doing their freight ...
+    // you'll know that it's automatically 0") — two switches per invoice, in pl_invoice_terms; they apply to every release on the
+    // invoice. Before sql/v55-83-SCO-customer-does-shipping.sql is run the columns are missing: ready:false, the switches stay hidden.
+    if (action === 'get_customer_does') {
+      var gcd = await assertPermission(db, by, 'invoices.view', req);
+      if (!gcd.ok) { return NextResponse.json({ ok: false, error: gcd.error, api_build_marker: API_BUILD_MARKER }, { status: gcd.status }); }
+      var rcd = await db.from('pl_invoice_terms').select('invoice_id, customer_does_trucking, customer_does_freight').eq('invoice_id', invoiceId).maybeSingle();
+      if (rcd.error) { return NextResponse.json({ ok: true, ready: false, api_build_marker: API_BUILD_MARKER }); }
+      return NextResponse.json({ ok: true, ready: true, customer_does_trucking: !!(rcd.data && rcd.data.customer_does_trucking === true), customer_does_freight: !!(rcd.data && rcd.data.customer_does_freight === true), api_build_marker: API_BUILD_MARKER });
+    }
+    if (action === 'set_customer_does') {
+      var scd = await assertPermission(db, by, 'invoices.edit', req);
+      if (!scd.ok) { return NextResponse.json({ ok: false, error: scd.error, api_build_marker: API_BUILD_MARKER }, { status: scd.status }); }
+      var partCD = body.part === 'trucking' || body.part === 'freight' ? body.part : null;
+      if (!partCD || typeof body.value !== 'boolean') { return NextResponse.json({ ok: false, error: 'Say which part (trucking or freight) and on or off.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      var invCD = await db.from('accounting_invoices').select('id, release_number').eq('id', invoiceId).maybeSingle();
+      if (invCD.error || !invCD.data) { return NextResponse.json({ ok: false, error: 'Invoice not found.', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
+      var colCD = 'customer_does_' + partCD;
+      var prevCD = await db.from('pl_invoice_terms').select('invoice_id, customer_does_trucking, customer_does_freight').eq('invoice_id', invoiceId).maybeSingle();
+      if (prevCD.error) { return NextResponse.json({ ok: false, error: 'The switches are not in the database yet — run sql/v55-83-SCO-customer-does-shipping.sql in Supabase.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      var was = !!(prevCD.data && prevCD.data[colCD] === true);
+      var rowCD = { invoice_id: invoiceId, updated_by: by, updated_at: new Date().toISOString() }; rowCD[colCD] = body.value;
+      var upCD = await db.from('pl_invoice_terms').upsert(rowCD, { onConflict: 'invoice_id' }).select('invoice_id, customer_does_trucking, customer_does_freight');
+      if (upCD.error) { return NextResponse.json({ ok: false, error: upCD.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      if (!(upCD.data && upCD.data.length && upCD.data[0][colCD] === body.value)) { return NextResponse.json({ ok: false, error: 'The switch did not read back — not saved.', api_build_marker: API_BUILD_MARKER }, { status: 500 }); }
+      try { await audit(db, by, 'invoice_customer_does_' + partCD + '_' + (body.value ? 'on' : 'off'), 'accounting_invoice', invoiceId, { part: partCD, from: was, to: body.value, releases: invCD.data.release_number || null, meaning: body.value ? 'the customer does their own ' + partCD + ' — our ' + partCD + ' cost is $0 unless a bill comes in' : 'we pay the ' + partCD + ' again' }); } catch (eCD) {}
+      return NextResponse.json({ ok: true, saved: upCD.data[0], api_build_marker: API_BUILD_MARKER });
+    }
     if (action === 'set_shipping_terms') {
       var sg = await assertPermission(db, by, 'invoices.edit', req);
       if (!sg.ok) { return NextResponse.json({ ok: false, error: sg.error, api_build_marker: API_BUILD_MARKER }, { status: sg.status }); }

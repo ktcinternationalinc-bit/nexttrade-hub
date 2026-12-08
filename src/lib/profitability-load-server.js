@@ -41,6 +41,13 @@ export async function loadProfitabilityInput(db) {
     // v55.83-TG — the shipping terms chosen on the invoice (same row; works before the new columns exist)
     try { setup.terms = await fetchAll(function () { return db.from('pl_invoice_terms').select('invoice_id, basis, embedded_transport, shipping_terms, shipping_cost_estimate'); }); setup.shipping_terms_ready = true; }
     catch (eST) { setup.shipping_terms_ready = false; }
+    // v55.83-SCO (Max 8 Dec) — "customer does their own trucking / freight" switches on the invoice; before the SQL is run the
+    // columns are not there: the report runs as before and the switches are hidden
+    try { var cdo = await fetchAll(function () { return db.from('pl_invoice_terms').select('invoice_id, customer_does_trucking, customer_does_freight'); });
+      var cdoBy = {}; cdo.forEach(function (r) { cdoBy[r.invoice_id] = r; });
+      (setup.terms || []).forEach(function (t) { var r = cdoBy[t.invoice_id]; if (r) { t.customer_does_trucking = r.customer_does_trucking === true; t.customer_does_freight = r.customer_does_freight === true; } });
+      setup.customer_does_ready = true; }
+    catch (eCD) { setup.customer_does_ready = false; }
     // v55.83-TD — a person's "shipping charge / product" marks (the report still runs before this table exists)
     try { setup.nameKinds = await fetchAll(function () { return db.from('pl_name_kinds').select('name_key, raw_name, kind'); }); setup.kinds_ready = true; }
     catch (eK) { if (!missingTable(eK && eK.message)) { throw eK; } setup.nameKinds = []; setup.kinds_ready = false; }
