@@ -973,8 +973,10 @@ ${today}`;
               </div>
             ) : (
               <div>
+                {/* Assistant lock-down (Max 8 Dec 2026): nothing changes until Yes; the server checks the person's own permissions again */}
+                <div className="text-[10px] font-bold mb-1" style={{color:'#fbbf24', letterSpacing:'.08em'}}>CHECK BEFORE I CHANGE ANYTHING</div>
                 <div className="text-sm mb-3" style={{color:'var(--text-secondary)'}}>
-                  {pendingAction.title || pendingAction.task}
+                  {pendingAction._summary || pendingAction.title || pendingAction.task}
                   {pendingAction.priority && <span className="ml-2 text-[10px] font-bold" style={{color: pendingAction.priority === 'high' ? '#f87171' : pendingAction.priority === 'urgent' ? '#ef4444' : '#fbbf24'}}>({pendingAction.priority})</span>}
                   {pendingAction.due_date && <span className="ml-2 text-[10px]" style={{color:'var(--text-muted)'}}>Due: {pendingAction.due_date}</span>}
                   {pendingAction.event_date && <span className="ml-2 text-[10px]" style={{color:'var(--text-muted)'}}>{pendingAction.event_date} {pendingAction.event_time || ''}</span>}
@@ -983,7 +985,7 @@ ${today}`;
                   <button onClick={executeAction}
                     className="flex-1 py-3 text-white rounded-xl text-sm font-bold"
                     style={{background:'linear-gradient(135deg, #10b981, #059669)', boxShadow:'0 2px 12px rgba(52,211,153,0.3)'}}>
-                    ✅ Execute
+                    ✅ Yes, do it
                   </button>
                   <button onClick={() => setPendingAction(null)}
                     className="px-4 py-3 rounded-xl text-xs"

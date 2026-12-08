@@ -18,6 +18,11 @@ import { checkRateLimit } from '../../../lib/rate-limit';
 // attention when the user logs in for the first time today. See
 // src/lib/briefing-engine.js for the scoring logic.
 import * as briefingEngine from '../../../lib/briefing-engine';
+// Assistant lock-down (Max 8 Dec 2026: "Yes, start step 1") — the assistant shows and changes only what the signed-in person's own
+// screens allow, every change is a proposal the person must say Yes to, and it is checked again at the Yes (assistant-guard.js).
+import { checkAssistantAction, changeRule, readScope, filterVisibleTickets, canChangeTicket, canChangeEvent, proposalFor, isChangeAction, summarizeLoginEvents, NOT_DONE } from '../../../lib/assistant-guard';
+import { loadUserPermissions } from '../../../lib/server-permissions';
+import { audit } from '../../../lib/audit-server';
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -205,6 +210,233 @@ async function executeWhatsAppSend(action, userId) {
   return { result: 'WhatsApp message sent to ' + to };
 }
 
+// ============================================================
+// Assistant lock-down (Max 8 Dec 2026: "Yes, start step 1").
+// runConfirmedAction — the ONLY place the assistant changes Hub records. It runs when the person pressed Yes on the
+// "check before I change anything" card (the screen sends the proposed action back as body.action). Everything is checked
+// again HERE, at the Yes, against the signed-in person's own switches (assistant-guard): the screen is never trusted to say
+// it was allowed. Every result — done, refused or failed — goes on the audit trail (hub_audit_log) with who, what and when.
+// The writes are the ones the assistant already made before (same tables, same fields); only the gate and the Yes are new.
+// ============================================================
+function askReply(answer, result, extra, status) {
+  return Response.json(Object.assign({ answer: answer, action_result: result }, extra || {}), { status: status || 200 });
+}
+async function loadPeople() {
+  try { var r = await supabase.from('users').select('id, name, role'); return (r && r.data) || []; } catch (e) { return []; }
+}
+function personName(people, id) {
+  var p = (people || []).find(function (u) { return u.id === id; });
+  return (p && p.name) || '';
+}
+function todayIso() { return new Date().toISOString().substring(0, 10); }
+async function dailyLog(userId, text, cat) {
+  if (!userId) return;
+  try { await supabase.from('daily_log').insert({ user_id: userId, entry_text: text, auto_generated: true, log_date: todayIso(), log_category: cat }); } catch (e) { /* the log is optional */ }
+}
+async function findTicket(a) {
+  var q = null;
+  if (a.ticket_number) q = await supabase.from('tickets').select('*').eq('ticket_number', a.ticket_number).maybeSingle();
+  else if (a.ticket_id) q = await supabase.from('tickets').select('*').eq('id', a.ticket_id).maybeSingle();
+  else if (a.title) q = await supabase.from('tickets').select('*').ilike('title', '%' + a.title + '%').limit(1).maybeSingle();
+  return (q && q.data) || null;
+}
+async function findEvent(a) {
+  var ev = null;
+  if (a.event_id) {
+    var byId = await supabase.from('calendar_events').select('*').eq('id', a.event_id).maybeSingle();
+    ev = byId && byId.data;
+  }
+  var match = a.title_match || a.event_title;
+  if (!ev && match) {
+    var q = supabase.from('calendar_events').select('*').ilike('title', '%' + match + '%');
+    if (a.event_date) q = q.eq('event_date', a.event_date);
+    var r = await q.order('event_date', { ascending: true }).limit(1);
+    ev = r && r.data && r.data[0];
+  }
+  return ev || null;
+}
+
+async function executeChange(a, userId, ctx, people) {
+  var type = a.type;
+  var myName = personName(people, userId) || 'Someone';
+  if (type === 'create_ticket') {
+    if (!a.title) return { ok: false, status: 400, answer: '⚠️ A ticket needs a title.' };
+    var recentDup = await supabase.from('tickets').select('ticket_number, title').ilike('title', '%' + String(a.title).split(' ').slice(0, 3).join('%') + '%').gte('created_at', new Date(Date.now() - 600000).toISOString()).limit(1).maybeSingle();
+    if (recentDup && recentDup.data) return { ok: false, result: 'skipped', answer: '⚠️ A similar ticket already exists: ' + recentDup.data.ticket_number + ' — "' + recentDup.data.title + '". Nothing new was created.' };
+    var tc = await supabase.from('tickets').select('*', { count: 'exact', head: true });
+    var tn = 'TKT-' + String(((tc.count || 0) + 1)).padStart(4, '0');
+    var tr = await supabase.from('tickets').insert({ ticket_number: tn, title: a.title, description: a.description || '', priority: normalizeTicketPriority(a.priority), status: 'New', assigned_to: a.assigned_to || null, due_date: a.due_date || null, created_by: userId }).select().single();
+    if (tr.error) throw tr.error;
+    await dailyLog(userId, 'AI created ' + tn + ': ' + a.title, 'ticket');
+    if (a.assigned_to && a.assigned_to !== userId) notifyTicketAssignedServer([a.assigned_to], tn + ' ' + a.title, userId).catch(function () {});
+    var tWho = a.assigned_to ? personName(people, a.assigned_to) : '';
+    return { ok: true, record: tn, answer: '✅ ' + tn + ' created' + (tWho ? ' for ' + tWho : '') + ': ' + a.title + (a.due_date ? ' (due ' + a.due_date + ')' : '') };
+  }
+  if (type === 'update_ticket') {
+    var tk = await findTicket(a);
+    if (!tk || !canSeeTicketFor(ctx, tk, userId)) return { ok: false, status: 404, answer: '⚠️ Ticket not found: ' + (a.ticket_number || a.title || 'unknown') + '. Nothing was changed.' };
+    var tGate = canChangeTicket(ctx, tk, userId);
+    if (!tGate.ok) return { ok: false, refused: true, status: 403, answer: '⛔ ' + NOT_DONE + tGate.error };
+    var up = {}; var ch = [];
+    if (a.status) { var nSt = normalizeTicketStatus(a.status); if (nSt) { up.status = nSt; ch.push('Status → ' + nSt); } }
+    if (a.priority) { var nPr = normalizeTicketPriority(a.priority); up.priority = nPr; ch.push('Priority → ' + nPr); }
+    if (a.assigned_to) { up.assigned_to = a.assigned_to; ch.push('Reassigned' + (personName(people, a.assigned_to) ? ' to ' + personName(people, a.assigned_to) : '')); }
+    if (a.due_date !== undefined) { up.due_date = a.due_date || null; ch.push('Due → ' + (a.due_date || 'removed')); }
+    if (a.new_title) { up.title = String(a.new_title); ch.push('Title → "' + String(a.new_title).substring(0, 60) + '"'); }
+    if (a.description !== undefined) { up.description = a.description ? String(a.description) : null; ch.push('Description updated'); }
+    if (a.category) { up.category = String(a.category); ch.push('Category → ' + a.category); }
+    if (a.add_comment || a.comment) { ch.push('Note added'); }
+    if (ch.length === 0) return { ok: false, status: 400, answer: '⚠️ Nothing to change on ' + (tk.ticket_number || 'the ticket') + '.' };
+    if (up.status === 'Closed') { up.closed_at = new Date().toISOString(); up.closed_by = userId; }
+    if (Object.keys(up).length > 0) {
+      up.updated_at = new Date().toISOString();
+      var upRes = await supabase.from('tickets').update(up).eq('id', tk.id);
+      if (upRes && upRes.error) throw upRes.error;
+    }
+    var note = a.add_comment || a.comment;
+    await supabase.from('ticket_comments').insert({ ticket_id: tk.id, comment_text: '🤖 AI for ' + myName + ': ' + ch.join(', ') + (note ? '\n— ' + String(note) : ''), is_system: true, created_by: userId });
+    try { await supabase.from('ai_alerts').update({ acknowledged: true, acknowledged_at: new Date().toISOString() }).eq('related_entity_id', tk.id).or('acknowledged.is.null,acknowledged.eq.false'); } catch (e) {}
+    if (a.assigned_to && a.assigned_to !== tk.assigned_to && a.assigned_to !== userId) notifyTicketReassignedServer([a.assigned_to], tk.title || tk.ticket_number, userId).catch(function () {});
+    await dailyLog(userId, 'AI updated ' + (tk.ticket_number || tk.title) + ': ' + ch.join(', '), 'ticket');
+    return { ok: true, record: tk.ticket_number, answer: '✅ ' + (tk.ticket_number || 'Ticket') + ' updated: ' + ch.join(', ') };
+  }
+  if (type === 'create_event') {
+    if (!a.title || !a.event_date) return { ok: false, status: 400, answer: '⚠️ An event needs a title and a date.' };
+    var evFor = a.assigned_to || userId;
+    if (a.event_time && !a.force) {
+      var cf = await supabase.from('calendar_events').select('id, title').eq('event_date', a.event_date).eq('assigned_to', evFor).eq('event_time', a.event_time).limit(1);
+      if (cf && cf.data && cf.data.length > 0) {
+        return { ok: false, result: 'conflict', answer: '⚠️ Time conflict: ' + (cf.data[0].title || 'another event') + ' is already at ' + a.event_time + ' on ' + a.event_date + '. Nothing was booked. Press Yes below to book both anyway.', pending: [proposalFor(Object.assign({}, a, { force: true }), people)] };
+      }
+    }
+    var ce = await supabase.from('calendar_events').insert({ title: a.title, event_date: a.event_date, event_time: a.event_time || null, event_type: a.event_type || 'meeting', notes: a.notes || null, assigned_to: evFor, created_by: userId });
+    if (ce && ce.error) throw ce.error;
+    if (evFor !== userId) notifyEventScheduledServer([evFor], a.title, a.event_date, userId).catch(function () {});
+    return { ok: true, answer: '✅ Event added' + (evFor !== userId && personName(people, evFor) ? ' for ' + personName(people, evFor) : '') + ': ' + a.title + ' on ' + a.event_date + (a.event_time ? ' at ' + a.event_time : '') + (a.force ? ' (the other event at that time is kept)' : '') };
+  }
+  if (type === 'update_event' || type === 'delete_event' || type === 'add_meeting_notes') {
+    var ev = await findEvent(a);
+    if (!ev) return { ok: false, status: 404, answer: '⚠️ No matching calendar event found. Nothing was changed.' };
+    var eGate = canChangeEvent(ctx, ev, userId);
+    if (!eGate.ok) return { ok: false, refused: true, status: 403, answer: '⛔ ' + NOT_DONE + eGate.error };
+    if (type === 'delete_event') {
+      var dRes = await supabase.from('calendar_events').delete().eq('id', ev.id);
+      if (dRes && dRes.error) throw dRes.error;
+      return { ok: true, answer: '🗑 Cancelled event: ' + ev.title + ' on ' + ev.event_date + (ev.event_time ? ' at ' + ev.event_time : ''), details: { cancelled: { id: ev.id, title: ev.title, event_date: ev.event_date, event_time: ev.event_time, assigned_to: ev.assigned_to, created_by: ev.created_by } } };
+    }
+    if (type === 'add_meeting_notes') {
+      if (!a.notes) return { ok: false, status: 400, answer: '⚠️ No notes were given.' };
+      var stamp = new Date().toISOString().substring(0, 16).replace('T', ' ');
+      var oldNotes = ev.meeting_notes || ev.notes || '';
+      var newNotes = (a.append !== false && oldNotes ? oldNotes + '\n\n' : '') + '[' + stamp + ' — ' + myName + ']\n' + a.notes;
+      var nRes = await supabase.from('calendar_events').update({ meeting_notes: newNotes, updated_at: new Date().toISOString() }).eq('id', ev.id);
+      if (nRes.error && String(nRes.error.message || '').toLowerCase().indexOf('meeting_notes') >= 0) { await supabase.from('calendar_events').update({ notes: newNotes }).eq('id', ev.id); }
+      await dailyLog(userId, 'Meeting notes added for "' + (ev.title || 'event') + '" (' + ev.event_date + '): ' + String(a.notes).substring(0, 200), 'meeting');
+      return { ok: true, answer: '✅ Notes added to "' + (ev.title || 'event') + '" on ' + ev.event_date + '.' };
+    }
+    var nDate = a.new_event_date || ev.event_date;
+    var nTime = a.new_event_time !== undefined ? a.new_event_time : ev.event_time;
+    var nWho = a.new_assigned_to || ev.assigned_to;
+    if (nTime && !a.force && (nDate !== ev.event_date || nTime !== ev.event_time || nWho !== ev.assigned_to)) {
+      var uc = await supabase.from('calendar_events').select('id, title').eq('event_date', nDate).eq('assigned_to', nWho).eq('event_time', nTime).neq('id', ev.id).limit(1);
+      if (uc && uc.data && uc.data.length > 0) {
+        return { ok: false, result: 'conflict', answer: '⚠️ Cannot move — ' + (uc.data[0].title || 'another event') + ' is already at ' + nTime + ' on ' + nDate + '. Nothing was moved. Press Yes below to move it anyway.', pending: [proposalFor(Object.assign({}, a, { force: true }), people)] };
+      }
+    }
+    var patch = { updated_at: new Date().toISOString() };
+    if (a.new_title) patch.title = a.new_title;
+    if (a.new_event_date) patch.event_date = a.new_event_date;
+    if (a.new_event_time !== undefined) patch.event_time = a.new_event_time || null;
+    if (a.new_event_type) patch.event_type = a.new_event_type;
+    if (a.new_assigned_to) patch.assigned_to = a.new_assigned_to;
+    var pRes = await supabase.from('calendar_events').update(patch).eq('id', ev.id);
+    if (pRes && pRes.error) throw pRes.error;
+    return { ok: true, answer: '✅ Event changed: ' + (patch.title || ev.title) + ' → ' + (patch.event_date || ev.event_date) + ((patch.event_time || ev.event_time) ? ' at ' + (patch.event_time || ev.event_time) : '') };
+  }
+  if (type === 'create_reminder') {
+    var rTarget = a.target_users || a.assigned_to || 'all';
+    var rr = await supabase.from('team_reminders').insert({ title: a.task || a.title, message: a.task || a.title, reminder_date: a.due_date, priority: a.priority || 'normal', target_users: rTarget, created_by: userId });
+    if (rr && rr.error) throw rr.error;
+    if (rTarget !== 'all' && rTarget !== userId) notifyReminderServer([rTarget], a.task || a.title, a.due_date, userId).catch(function () {});
+    var rWho = rTarget === 'all' ? 'everyone' : personName(people, rTarget);
+    return { ok: true, answer: '✅ Reminder set' + (rWho ? ' for ' + rWho : '') + ': ' + (a.task || a.title) + (a.due_date ? ' (' + a.due_date + ')' : '') };
+  }
+  if (type === 'create_personal_reminder') {
+    if (!a.task || !a.due_date) return { ok: false, status: 400, answer: '⚠️ A reminder needs what and when.' };
+    var pr = await supabase.from('reminders').insert({ user_id: userId, task: a.task, due_date: a.due_date, completed: false, source: 'nadia_v2' });
+    if (pr && pr.error) throw pr.error;
+    return { ok: true, answer: '✅ Personal reminder set: ' + a.task + ' (' + a.due_date + ')' };
+  }
+  if (type === 'send_team_message') {
+    var msg = a.message || a.content || '';
+    var sm = await supabase.from('ai_memory').insert({ user_id: a.target_user_id, content: myName + ' sent a message via AI: ' + msg, type: a.urgent ? 'urgent' : 'note', scope: 'private', target_user_id: a.target_user_id, created_by: userId, auto_captured: false, expires_at: a.urgent ? null : new Date(Date.now() + 7 * 86400000).toISOString() });
+    if (sm && sm.error) throw sm.error;
+    notifyTeamMessageServer(a.target_user_id, myName, msg, !!a.urgent, userId).catch(function () {});
+    return { ok: true, answer: '✅ Message queued for ' + (personName(people, a.target_user_id) || 'your team member') + ' — they will see it on their next chat or morning briefing.' };
+  }
+  if (type === 'create_rate') {
+    if (!a.vendor_name || !a.origin || !a.destination || !a.rate_amount) return { ok: false, status: 400, answer: '⚠️ A rate needs vendor, origin, destination and amount.' };
+    var rateRow = { vendor_name: a.vendor_name, origin: a.origin, destination: a.destination, rate_amount: Number(a.rate_amount), currency: a.currency || 'USD', rate_type: a.rate_type || 'ocean', container_type: a.container_type || null, transit_days: a.transit_days ? Number(a.transit_days) : null, expiry_date: a.expiry_date || null, commodity: a.commodity || null, notes: a.notes || null, shipping_line: a.shipping_line || a.vendor_name, effective_date: todayIso(), created_by: userId };
+    var ri = await supabase.from('shipping_rates').insert(rateRow).select().single();
+    if (ri.error) throw ri.error;
+    await dailyLog(userId, 'AI logged rate: ' + rateRow.vendor_name + ' ' + rateRow.origin + '→' + rateRow.destination + ' ' + rateRow.currency + ' ' + rateRow.rate_amount, 'rate');
+    return { ok: true, answer: '✅ Rate logged: ' + rateRow.vendor_name + ' ' + rateRow.origin + '→' + rateRow.destination + ' ' + rateRow.currency + ' ' + Number(rateRow.rate_amount).toLocaleString() };
+  }
+  if (type === 'flag_invoice') {
+    if (!a.invoice_id) return { ok: false, status: 400, answer: '⚠️ Which invoice? None was given.' };
+    var fields = { updated_at: new Date().toISOString(), updated_by: userId };
+    if (a.flag === 'priority') fields.priority = 'high'; else fields.at_risk = true;
+    var fi = await supabase.from('invoices').update(fields).eq('id', a.invoice_id);
+    if (fi && fi.error) throw fi.error;
+    return { ok: true, answer: '✅ Invoice flagged as ' + (a.flag === 'priority' ? 'priority' : 'at risk') + '.' };
+  }
+  return { ok: false, status: 400, answer: '⚠️ Unknown change: ' + type };
+}
+function canSeeTicketFor(ctx, t, userId) { return filterVisibleTickets([t], userId, !!(ctx && ctx.isSuperAdmin === true)).length === 1; }
+
+async function runConfirmedAction(action, userId, ctx, request) {
+  var type = action && action.type;
+  try {
+    // Not Hub-record changes — kept as before (email / WhatsApp are drafted first and sent only from the screen's Send button)
+    if (type === 'read_email') {
+      var emailResult = await executeEmailRead(action);
+      return askReply(emailResult.result, 'success', { email_data: emailResult.emails });
+    }
+    if (type === 'send_email' || type === 'send_whatsapp') {
+      if (action.draft_only) {
+        return askReply((type === 'send_email' ? 'Draft ready. To: ' + action.to + '\nSubject: ' + action.subject : 'WhatsApp draft ready. To: ' + action.to) + '\n\n' + action.body, 'draft', { pending_action: Object.assign({}, action, { draft_only: false }) });
+      }
+      var sent = type === 'send_email' ? await executeEmailSend(action, userId) : await executeWhatsAppSend(action, userId);
+      return askReply(sent.result, 'success');
+    }
+    if (type === 'request_quote') { return askReply('Quote request ready.', 'pending', { pending_action: action }); }
+    if (type === 'take_break') {
+      var mins = Number(action.minutes);
+      if (!mins || isNaN(mins) || mins < 1) mins = 20;
+      if (mins > 180) mins = 180;
+      return askReply('OK, sleeping for ' + mins + ' minutes — press the button anytime to wake me sooner.', 'success', { pending_action: { type: 'take_break', minutes: mins } });
+    }
+    if (!isChangeAction(type)) { return askReply('Unknown action type: ' + String(type || 'none') + '. Nothing was changed.', 'error', null, 400); }
+
+    // The gate, again at the Yes: the person's own switches, read fresh now
+    var gate = await checkAssistantAction(supabase, userId, action, request);
+    if (!gate.ok) {
+      audit(supabase, userId, 'assistant_action_refused', 'assistant', type, { at: 'yes', reason: gate.error });
+      return askReply('⛔ ' + gate.error, 'refused', null, gate.status || 403);
+    }
+    var people = await loadPeople();
+    var summary = proposalFor(action, people).summary;
+    var out = await executeChange(action, userId, gate.ctx, people);
+    audit(supabase, userId, out.ok ? 'assistant_action' : (out.refused ? 'assistant_action_refused' : 'assistant_action_not_done'), 'assistant', type,
+      { at: 'yes', summary: summary, result: String(out.answer || '').substring(0, 300), record: out.record || null, details: out.details || null });
+    return askReply(out.answer, out.ok ? 'success' : (out.refused ? 'refused' : (out.result || 'error')), out.pending ? { pending_actions: out.pending } : null, out.status || 200);
+  } catch (actionErr) {
+    console.error('[ask] confirmed action error:', actionErr);
+    audit(supabase, userId, 'assistant_action_failed', 'assistant', type || 'unknown', { at: 'yes', error: sanitizeErr(actionErr) });
+    return askReply('Action failed: ' + sanitizeErr(actionErr) + ' — nothing more was changed.', 'error');
+  }
+}
+
 export async function POST(request) {
   try {
     var body = await request.json();
@@ -275,6 +507,14 @@ export async function POST(request) {
         }, { status: 429 });
       }
     }
+
+    // Assistant lock-down — the person's own switches, read once (same reader as the permission check). A failed read shows
+    // nothing below the super admin and changes nothing (readScope / changeRule fail closed).
+    var askCtx = await loadUserPermissions(supabase, userId);
+    var askScope = readScope(askCtx);
+
+    // A YES from the screen: run the confirmed change (checked again here, never trusted from before)
+    if (action) { return await runConfirmedAction(action, userId, askCtx, request); }
 
     var apiKey = process.env.ANTHROPIC_API_KEY;
     if (!apiKey) return Response.json({ answer: 'API key not configured. Add ANTHROPIC_API_KEY in Vercel env vars.' });
@@ -423,19 +663,17 @@ export async function POST(request) {
         } catch(e) {}
 
         // login_events — online now + last seen + logins_7d
+        // Assistant lock-down (8 Dec 2026): the sign-in log's time column is occurred_at (supabase/login-events.sql). This read asked for
+        // created_at, the error was swallowed, and the assistant always saw nobody. A read error is now logged and told to the model.
         try {
           var since = new Date(Date.now() - 7 * 86400000).toISOString();
           var leRes = await supabase.from('login_events')
-            .select('user_id, event_type, created_at')
-            .gte('created_at', since)
-            .order('created_at', { ascending: false })
-            .limit(500);
-          var loginEv = (leRes && leRes.data) || [];
-          var byUser = {};
-          loginEv.forEach(function(ev) {
-            if (!byUser[ev.user_id]) byUser[ev.user_id] = { last_seen: ev.created_at, logins_7d: 0, last_event: ev.event_type };
-            if (ev.event_type === 'login') byUser[ev.user_id].logins_7d++;
-          });
+            .select('user_id, event_type, occurred_at')
+            .gte('occurred_at', since)
+            .order('occurred_at', { ascending: false })
+            .limit(2000);
+          if (leRes && leRes.error) { throw leRes.error; }
+          var byUser = summarizeLoginEvents((leRes && leRes.data) || []);
           if (Object.keys(byUser).length > 0) {
             superAdminBlock += '\nTEAM ACTIVITY (last 7 days — use for "is X online" / attendance questions):\n';
             Object.keys(byUser).forEach(function(uid) {
@@ -444,10 +682,15 @@ export async function POST(request) {
               var info = byUser[uid];
               var minutesAgo = Math.round((Date.now() - new Date(info.last_seen).getTime()) / 60000);
               var onlineNow = minutesAgo < 10 && info.last_event !== 'logout';
-              superAdminBlock += '- ' + u.name + ': last activity ' + minutesAgo + ' min ago' + (onlineNow ? ' [ONLINE NOW]' : '') + ' | ' + info.logins_7d + ' logins this week\n';
+              superAdminBlock += '- ' + u.name + ': last activity ' + minutesAgo + ' min ago' + (onlineNow ? ' [ONLINE NOW]' : '') + ' | ' + info.logins + ' logins this week\n';
             });
+          } else {
+            superAdminBlock += '\nTEAM ACTIVITY (last 7 days): no sign-ins recorded.\n';
           }
-        } catch(e) {}
+        } catch(e) {
+          console.warn('[ask/greeter] sign-in log read failed:', e && e.message);
+          superAdminBlock += '\nTEAM ACTIVITY: the sign-in log could not be read just now (' + sanitizeErr(e) + '). If asked who is online or who signed in, say it could not be read — never guess.\n';
+        }
 
         // Team tickets grouped by assignee
         try {
@@ -553,9 +796,8 @@ export async function POST(request) {
       }
 
       // ---------- Cross-team action syntax block ----------
-      // Action execution works for ALL users (per v25 permission reversal —
-      // any team member can send reminders/messages/tickets/events to anyone).
-      // Only the visibility data above is super_admin-gated.
+      // Assistant lock-down (8 Dec 2026): the assistant only PROPOSES these. Each proposal is checked against the person's own
+      // switches (assistant-guard changeRule), shown as a Yes / No card, and runs only after Yes (checked again then).
       var actionSyntaxBlock = '';
       if (gUsersList.length > 0) {
         actionSyntaxBlock += '\n\n===== CROSS-TEAM ACTIONS YOU CAN EXECUTE =====\n';
@@ -580,7 +822,7 @@ export async function POST(request) {
         gUsersList.forEach(function(u) {
           actionSyntaxBlock += '  - ' + u.id + ' => ' + u.name + ' (' + (u.role || 'member') + ')\n';
         });
-        actionSyntaxBlock += '\nIn your conversational text, just say "Done — reminded Omar for tomorrow" or similar. The action block is what actually executes — do not just PROMISE to do it, always emit the block.\n';
+        actionSyntaxBlock += '\nIMPORTANT: an action block does NOT do anything by itself. The person sees a "check before I change anything" card and must press Yes. So never say "Done" — say what you are proposing, e.g. "I can remind Omar tomorrow — press Yes to confirm." If they are not allowed to do something, the Hub refuses and tells them; do not argue with it.\n';
         actionSyntaxBlock += 'If the user asks you to message MULTIPLE people (e.g. "tell everyone", "message the team"), emit one action block per person. The system supports up to 10 action blocks per reply.\n';
         actionSyntaxBlock += '===========================================\n';
       }
@@ -752,7 +994,7 @@ export async function POST(request) {
           // sees everything (their AI can act across the org). Everyone
           // else: drop private tickets they don't own, and drop
           // confidential tickets where they aren't creator/assignee.
-          var rawTickets = (briefingDataRes[0] && briefingDataRes[0].data) || [];
+          var rawTickets = askScope.tickets ? ((briefingDataRes[0] && briefingDataRes[0].data) || []) : []; // Tickets switched off → none
           var visibleTickets = rawTickets;
           if (!gIsSuperAdmin) {
             visibleTickets = rawTickets.filter(function (t) {
@@ -778,11 +1020,12 @@ export async function POST(request) {
             todayStr: new Date().toISOString().substring(0, 10),
             nowMs: Date.now(),
             tickets: visibleTickets,
-            invoices: (briefingDataRes[1] && briefingDataRes[1].data) || [],
-            checks: (briefingDataRes[2] && briefingDataRes[2].data) || [],
-            calendar_events: (briefingDataRes[3] && briefingDataRes[3].data) || [],
+            // Assistant lock-down — money only with the screen's own switch (Sales / Treasury-Checks / Customers), like the menu
+            invoices: askScope.sales ? ((briefingDataRes[1] && briefingDataRes[1].data) || []) : [],
+            checks: askScope.checks ? ((briefingDataRes[2] && briefingDataRes[2].data) || []) : [],
+            calendar_events: askScope.calendar ? ((briefingDataRes[3] && briefingDataRes[3].data) || []) : [],
             follow_ups: (briefingDataRes[4] && briefingDataRes[4].data) || [],
-            customers: (briefingDataRes[5] && briefingDataRes[5].data) || [],
+            customers: askScope.customers ? ((briefingDataRes[5] && briefingDataRes[5].data) || []) : [],
           });
         } catch (briefingErr) {
           console.warn('[ask/greeter] briefing computation failed:', briefingErr && briefingErr.message);
@@ -918,6 +1161,7 @@ export async function POST(request) {
         // confirmation line, and return the cleaned text. Cap at 10 so one
         // turn can reach the full team without accidents flooding beyond.
         var actionsExecuted = [];
+        var pendingActions = []; // Assistant lock-down — proposals waiting for the person's Yes
         var aStart = '---ACTION_START---';
         var aEnd = '---ACTION_END---';
         var finalText = gText;
@@ -943,227 +1187,20 @@ export async function POST(request) {
             continue;
           }
 
+          // Assistant lock-down (8 Dec 2026): nothing runs here. An allowed change becomes a proposal (Yes / No card on the screen,
+          // runConfirmedAction at the Yes); a change the person may not make is refused in plain words. The old direct writes moved
+          // to runConfirmedAction unchanged in what they write.
           var execLine = '';
-          try {
-            if (actionData.type === 'create_reminder') {
-              var rTarget = actionData.target_users || actionData.assigned_to || 'all';
-              var rRes = await supabase.from('team_reminders').insert({
-                title: actionData.task || actionData.title,
-                message: actionData.task || actionData.title,
-                reminder_date: actionData.due_date,
-                priority: actionData.priority || 'normal',
-                target_users: rTarget,
-                created_by: userId || null,
-              });
-              if (rRes && rRes.error) throw rRes.error;
-              var rWho = '';
-              if (rTarget && rTarget !== 'all') {
-                var rFind = gUsersList.find(function(u) { return u.id === rTarget; });
-                if (rFind) rWho = ' for ' + rFind.name;
-                if (rTarget !== userId) {
-                  notifyReminderServer([rTarget], actionData.task || actionData.title, actionData.due_date, userId).catch(function(){});
-                }
-              }
-              execLine = '✅ Reminder set' + rWho + ': ' + (actionData.task || actionData.title) + (actionData.due_date ? ' (due ' + actionData.due_date + ')' : '');
-              actionsExecuted.push({ ok: true, type: 'create_reminder', message: execLine });
-            } else if (actionData.type === 'send_team_message') {
-              if (!actionData.target_user_id) throw new Error('send_team_message requires target_user_id');
-              var msgText = actionData.message || actionData.content || '';
-              var smRes = await supabase.from('ai_memory').insert({
-                user_id: actionData.target_user_id,
-                content: gCurrentUserName + ' sent a message via AI: ' + msgText,
-                type: actionData.urgent ? 'urgent' : 'note',
-                scope: 'private',
-                target_user_id: actionData.target_user_id,
-                created_by: userId || null,
-                auto_captured: false,
-                expires_at: actionData.urgent ? null : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-              });
-              if (smRes && smRes.error) throw smRes.error;
-              var mRecip = gUsersList.find(function(u) { return u.id === actionData.target_user_id; });
-              var mName = (mRecip && mRecip.name) || 'team member';
-              notifyTeamMessageServer(actionData.target_user_id, gCurrentUserName, msgText, !!actionData.urgent, userId).catch(function(){});
-              execLine = '✅ Message queued for ' + mName + ' — they will see it on their next chat or morning briefing.';
-              actionsExecuted.push({ ok: true, type: 'send_team_message', message: execLine });
-            } else if (actionData.type === 'create_ticket') {
-              if (!actionData.title) throw new Error('create_ticket requires title');
-              var tcCount = (await supabase.from('tickets').select('id', { count: 'exact', head: true })).count || 0;
-              var tcNum = 'TKT-' + String(tcCount + 1).padStart(4, '0');
-              var tcRes = await supabase.from('tickets').insert({
-                ticket_number: tcNum,
-                title: actionData.title,
-                description: actionData.description || '',
-                priority: normalizeTicketPriority(actionData.priority),
-                status: 'New',
-                assigned_to: actionData.assigned_to || null,
-                due_date: actionData.due_date || null,
-                created_by: userId || null,
-              });
-              if (tcRes && tcRes.error) throw tcRes.error;
-              if (actionData.assigned_to && actionData.assigned_to !== userId) {
-                notifyTicketAssignedServer([actionData.assigned_to], tcNum + ' ' + actionData.title, userId).catch(function(){});
-              }
-              var tcWho = '';
-              if (actionData.assigned_to) {
-                var tcUser = gUsersList.find(function(u) { return u.id === actionData.assigned_to; });
-                if (tcUser) tcWho = ' assigned to ' + tcUser.name;
-              }
-              execLine = '✅ ' + tcNum + ' created' + tcWho + ': ' + actionData.title + (actionData.due_date ? ' (due ' + actionData.due_date + ')' : '');
-              actionsExecuted.push({ ok: true, type: 'create_ticket', message: execLine, ticket_number: tcNum });
-            } else if (actionData.type === 'create_event') {
-              if (!actionData.title || !actionData.event_date) throw new Error('create_event requires title + event_date');
-              var evAssignee = actionData.assigned_to || userId;
-              // v53.3 — Conflict detection. If the assignee already has
-              // an event at the same date + time, warn and require
-              // actionData.force = true to override. This prevents
-              // accidental double-bookings.
-              if (actionData.event_time && !actionData.force) {
-                var conflictRes = await supabase.from('calendar_events')
-                  .select('id, title, event_time, assigned_to')
-                  .eq('event_date', actionData.event_date)
-                  .eq('assigned_to', evAssignee)
-                  .eq('event_time', actionData.event_time)
-                  .limit(1);
-                if (conflictRes && conflictRes.data && conflictRes.data.length > 0) {
-                  var conflict = conflictRes.data[0];
-                  execLine = '⚠️ Time conflict: ' + (conflict.title || 'existing event') + ' is already at ' + actionData.event_time + ' on ' + actionData.event_date + '. Say "schedule anyway" or "override" to book both; say "change to X:XX" to pick a different time.';
-                  actionsExecuted.push({ ok: false, type: 'create_event', conflict: true, error: execLine });
-                  // Short-circuit: do not create. Collapse + append and continue.
-                  var jc1 = beforeBlock && afterBlock ? '\n' : '';
-                  finalText = (beforeBlock + jc1 + afterBlock).trim();
-                  if (finalText) finalText += '\n\n' + execLine;
-                  else finalText = execLine;
-                  continue;
-                }
-              }
-              var ceRes = await supabase.from('calendar_events').insert({
-                title: actionData.title,
-                event_date: actionData.event_date,
-                event_time: actionData.event_time || null,
-                event_type: actionData.event_type || 'meeting',
-                assigned_to: evAssignee,
-                created_by: userId || null,
-              });
-              if (ceRes && ceRes.error) throw ceRes.error;
-              var evWho = '';
-              if (evAssignee && evAssignee !== userId) {
-                var evUser = gUsersList.find(function(u) { return u.id === evAssignee; });
-                if (evUser) evWho = ' for ' + evUser.name;
-                notifyEventScheduledServer([evAssignee], actionData.title, actionData.event_date, userId).catch(function(){});
-              }
-              execLine = '✅ Event created' + evWho + ': ' + actionData.title + ' on ' + actionData.event_date + (actionData.event_time ? ' @ ' + actionData.event_time : '');
-              if (actionData.force) execLine += ' (override — existing meeting at same time kept)';
-              actionsExecuted.push({ ok: true, type: 'create_event', message: execLine });
-            } else if (actionData.type === 'update_event') {
-              // v53.3 — Update calendar event by matching title / date / id.
-              // Accepts: event_id (preferred), OR title_match + event_date
-              // Fields that can be updated: title, event_date, event_time,
-              // event_type, assigned_to
-              var uTarget = null;
-              if (actionData.event_id) {
-                var uIdRes = await supabase.from('calendar_events').select('*').eq('id', actionData.event_id).maybeSingle();
-                uTarget = uIdRes && uIdRes.data;
-              } else if (actionData.title_match) {
-                var uQ = supabase.from('calendar_events').select('*').ilike('title', '%' + actionData.title_match + '%');
-                if (actionData.event_date) uQ = uQ.eq('event_date', actionData.event_date);
-                uQ = uQ.order('event_date', { ascending: true }).limit(1);
-                var uMRes = await uQ;
-                uTarget = uMRes && uMRes.data && uMRes.data[0];
-              }
-              if (!uTarget) throw new Error('update_event: no matching event found. Try event_id or title_match + event_date.');
-
-              var newDate = actionData.new_event_date || uTarget.event_date;
-              var newTime = actionData.new_event_time !== undefined ? actionData.new_event_time : uTarget.event_time;
-              var newAssignee = actionData.new_assigned_to || uTarget.assigned_to;
-              // v53.3 — Same conflict check on update: if we're moving this
-              // event to a date+time+person slot that already has another
-              // event, warn unless force=true.
-              if (newTime && !actionData.force &&
-                  (newDate !== uTarget.event_date || newTime !== uTarget.event_time || newAssignee !== uTarget.assigned_to)) {
-                var uConfRes = await supabase.from('calendar_events')
-                  .select('id, title, event_time, assigned_to')
-                  .eq('event_date', newDate)
-                  .eq('assigned_to', newAssignee)
-                  .eq('event_time', newTime)
-                  .neq('id', uTarget.id)
-                  .limit(1);
-                if (uConfRes && uConfRes.data && uConfRes.data.length > 0) {
-                  var uConflict = uConfRes.data[0];
-                  execLine = '⚠️ Cannot move — conflict: ' + (uConflict.title || 'existing event') + ' already at ' + newTime + ' on ' + newDate + '. Say "move anyway" or pick a different time.';
-                  actionsExecuted.push({ ok: false, type: 'update_event', conflict: true, error: execLine });
-                  var jc2 = beforeBlock && afterBlock ? '\n' : '';
-                  finalText = (beforeBlock + jc2 + afterBlock).trim();
-                  if (finalText) finalText += '\n\n' + execLine;
-                  else finalText = execLine;
-                  continue;
-                }
-              }
-              var uPatch = { updated_at: new Date().toISOString() };
-              if (actionData.new_title) uPatch.title = actionData.new_title;
-              if (actionData.new_event_date) uPatch.event_date = actionData.new_event_date;
-              if (actionData.new_event_time !== undefined) uPatch.event_time = actionData.new_event_time || null;
-              if (actionData.new_event_type) uPatch.event_type = actionData.new_event_type;
-              if (actionData.new_assigned_to) uPatch.assigned_to = actionData.new_assigned_to;
-              var uPatchRes = await supabase.from('calendar_events').update(uPatch).eq('id', uTarget.id);
-              if (uPatchRes && uPatchRes.error) throw uPatchRes.error;
-              execLine = '✅ Updated event: ' + (uPatch.title || uTarget.title) + ' → ' + (uPatch.event_date || uTarget.event_date) + (uPatch.event_time || uTarget.event_time ? ' @ ' + (uPatch.event_time || uTarget.event_time) : '');
-              if (actionData.force) execLine += ' (conflict overridden)';
-              actionsExecuted.push({ ok: true, type: 'update_event', message: execLine });
-            } else if (actionData.type === 'delete_event') {
-              // v53.3 — Delete (cancel) a calendar event.
-              var dTarget = null;
-              if (actionData.event_id) {
-                var dIdRes = await supabase.from('calendar_events').select('*').eq('id', actionData.event_id).maybeSingle();
-                dTarget = dIdRes && dIdRes.data;
-              } else if (actionData.title_match) {
-                var dQ = supabase.from('calendar_events').select('*').ilike('title', '%' + actionData.title_match + '%');
-                if (actionData.event_date) dQ = dQ.eq('event_date', actionData.event_date);
-                dQ = dQ.order('event_date', { ascending: true }).limit(1);
-                var dMRes = await dQ;
-                dTarget = dMRes && dMRes.data && dMRes.data[0];
-              }
-              if (!dTarget) throw new Error('delete_event: no matching event found.');
-              var dRes = await supabase.from('calendar_events').delete().eq('id', dTarget.id);
-              if (dRes && dRes.error) throw dRes.error;
-              execLine = '🗑 Cancelled event: ' + dTarget.title + ' on ' + dTarget.event_date + (dTarget.event_time ? ' @ ' + dTarget.event_time : '');
-              actionsExecuted.push({ ok: true, type: 'delete_event', message: execLine });
-            } else if (actionData.type === 'update_ticket') {
-              // v55.83-AF — this multi-action loop handled create_ticket but was
-              // missing update_ticket, so reassigning/updating a ticket through
-              // Nadia fell through to "Unknown action type". Mirrors the canonical
-              // single-action handler (find ticket, apply fields, comment, notify).
-              var utq = null;
-              if (actionData.ticket_number) utq = await supabase.from('tickets').select('*').eq('ticket_number', actionData.ticket_number).maybeSingle();
-              else if (actionData.title) utq = await supabase.from('tickets').select('*').ilike('title', '%' + actionData.title + '%').limit(1).maybeSingle();
-              if (!utq || !utq.data) throw new Error('Ticket not found: ' + (actionData.ticket_number || actionData.title));
-              var utk = utq.data;
-              var utUp = {};
-              var utCh = [];
-              if (actionData.status) { var utSt = normalizeTicketStatus(actionData.status); if (utSt) { utUp.status = utSt; utCh.push('Status -> ' + utSt); } }
-              if (actionData.priority) { var utPr = normalizeTicketPriority(actionData.priority); utUp.priority = utPr; utCh.push('Priority -> ' + utPr); }
-              if (actionData.assigned_to) { utUp.assigned_to = actionData.assigned_to; var utWho = gUsersList.find(function (u) { return u.id === actionData.assigned_to; }); utCh.push('Reassigned' + (utWho ? ' to ' + utWho.name : '')); }
-              if (actionData.due_date !== undefined) { utUp.due_date = actionData.due_date || null; utCh.push('Due -> ' + (actionData.due_date || 'removed')); }
-              if (actionData.new_title) { utUp.title = String(actionData.new_title); utCh.push('Title -> "' + String(actionData.new_title).substring(0, 60) + '"'); }
-              if (actionData.description !== undefined) { utUp.description = actionData.description ? String(actionData.description) : null; utCh.push('Description updated'); }
-              if (actionData.category) { utUp.category = String(actionData.category); utCh.push('Category -> ' + actionData.category); }
-              if (actionData.add_comment || actionData.comment) { utCh.push('Note added'); }
-              if (utCh.length === 0) throw new Error('update_ticket called with no recognized fields. Accepted: status, priority, assigned_to, due_date, new_title, description, category, add_comment.');
-              if (Object.keys(utUp).length > 0) { utUp.updated_at = new Date().toISOString(); var utRes = await supabase.from('tickets').update(utUp).eq('id', utk.id); if (utRes && utRes.error) throw utRes.error; }
-              var utComment = '🤖 AI: ' + utCh.join(', ');
-              var utNote = actionData.add_comment || actionData.comment;
-              if (utNote) utComment += '\n— ' + String(utNote);
-              await supabase.from('ticket_comments').insert({ ticket_id: utk.id, comment_text: utComment, is_system: true, created_by: userId });
-              if (actionData.assigned_to && actionData.assigned_to !== userId) { notifyTicketAssignedServer([actionData.assigned_to], (utk.ticket_number || '') + ' ' + (utUp.title || utk.title), userId).catch(function () {}); }
-              execLine = '✅ ' + (utk.ticket_number || 'ticket') + ' updated: ' + utCh.join(', ');
-              actionsExecuted.push({ ok: true, type: 'update_ticket', message: execLine, ticket_number: utk.ticket_number });
-            } else {
-              throw new Error('Unknown action type: ' + actionData.type);
-            }
-          } catch (execErr) {
-            console.error('[ask] action execution failed:', execErr);
-            var safeMsg = sanitizeErr(execErr);
-            execLine = '⚠️ Action failed (' + (actionData.type || 'unknown') + '): ' + safeMsg;
-            actionsExecuted.push({ ok: false, type: actionData.type, error: safeMsg });
+          var gRule = changeRule(askCtx, actionData, userId);
+          if (!gRule.ok) {
+            execLine = '⛔ ' + NOT_DONE + gRule.error;
+            actionsExecuted.push({ ok: false, refused: true, type: actionData.type, error: gRule.error });
+            audit(supabase, userId, 'assistant_action_refused', 'assistant', actionData.type, { at: 'proposal', reason: gRule.error });
+          } else {
+            var gProposal = proposalFor(actionData, gUsersList);
+            pendingActions.push(gProposal);
+            execLine = '⏸ Waiting for your Yes: ' + gProposal.summary;
+            actionsExecuted.push({ ok: false, pending: true, type: actionData.type, message: execLine });
           }
 
           // Collapse block out and append the exec line.
@@ -1203,117 +1240,14 @@ export async function POST(request) {
 
         var decision = null;
         if (decisionPromise) { try { decision = await decisionPromise; } catch(e) {} }
-        return Response.json({ answer: finalText, decision: decision, actions_executed: actionsExecuted, briefing: briefing });
+        return Response.json({ answer: finalText, decision: decision, actions_executed: actionsExecuted, pending_actions: pendingActions, briefing: briefing });
       } catch(e) {
         console.warn('[ask/greeter] exception:', e && e.message);
         return Response.json({ answer: 'AI error: ' + (e && e.message ? e.message : 'unknown') });
       }
     }
 
-    // EXECUTE ACTION
-    if (action) {
-      try {
-        if (action.type === 'create_ticket') {
-          // Duplicate check: look for similar ticket created in last 10 minutes
-          var recentDup = await supabase.from('tickets').select('ticket_number, title').ilike('title', '%' + (action.title || '').split(' ').slice(0, 3).join('%') + '%').gte('created_at', new Date(Date.now() - 600000).toISOString()).limit(1).maybeSingle();
-          if (recentDup && recentDup.data) {
-            return Response.json({ answer: '⚠️ A similar ticket already exists: ' + recentDup.data.ticket_number + ' — "' + recentDup.data.title + '". Use update_ticket to modify it instead.', action_result: 'skipped' });
-          }
-          var tktCount = await supabase.from('tickets').select('*', { count: 'exact', head: true });
-          var tktNum = 'TKT-' + String(((tktCount.count || 0) + 1)).padStart(4, '0');
-          var result = await supabase.from('tickets').insert({ ticket_number: tktNum, title: action.title, description: action.description || '', priority: normalizeTicketPriority(action.priority), status: 'New', assigned_to: action.assigned_to || null, due_date: action.due_date || null, created_by: userId || null }).select().single();
-          if (result.error) throw result.error;
-          if (userId) { await supabase.from('daily_log').insert({ user_id: userId, entry_text: 'AI created ' + tktNum + ': ' + action.title, auto_generated: true, log_date: new Date().toISOString().substring(0, 10), log_category: 'ticket' }); }
-          return Response.json({ answer: tktNum + ' created: ' + action.title + '\nPriority: ' + action.priority + (action.due_date ? '\nDue: ' + action.due_date : ''), action_result: 'success' });
-        }
-        if (action.type === 'update_ticket') {
-          // Find ticket by ticket_number or title
-          var findQuery = null;
-          if (action.ticket_number) {
-            findQuery = await supabase.from('tickets').select('*').eq('ticket_number', action.ticket_number).maybeSingle();
-          } else if (action.ticket_id) {
-            findQuery = await supabase.from('tickets').select('*').eq('id', action.ticket_id).maybeSingle();
-          } else if (action.title) {
-            findQuery = await supabase.from('tickets').select('*').ilike('title', '%' + action.title + '%').limit(1).maybeSingle();
-          }
-          if (!findQuery || !findQuery.data) return Response.json({ answer: 'Could not find ticket: ' + (action.ticket_number || action.title || 'unknown'), action_result: 'error' });
-          var ticket = findQuery.data;
-          var updates = {};
-          var changes = [];
-          if (action.status) {
-            var nStatus = normalizeTicketStatus(action.status);
-            if (nStatus && nStatus !== ticket.status) { updates.status = nStatus; changes.push('Status → ' + nStatus); }
-          }
-          if (action.priority) {
-            var nPri = normalizeTicketPriority(action.priority);
-            if (nPri !== ticket.priority) { updates.priority = nPri; changes.push('Priority → ' + nPri); }
-          }
-          if (action.assigned_to && action.assigned_to !== ticket.assigned_to) { updates.assigned_to = action.assigned_to; var aName = ''; var aUser = users.find(function(u) { return u.id === action.assigned_to; }); if (aUser) aName = aUser.name; changes.push('Assigned → ' + (aName || action.assigned_to)); }
-          if (action.due_date !== undefined) { updates.due_date = action.due_date || null; changes.push('Due date → ' + (action.due_date || 'removed')); }
-          if (action.description) { updates.description = (ticket.description ? ticket.description + '\n\n' : '') + action.description; changes.push('Description updated'); }
-          if (updates.status === 'Closed') { updates.closed_at = new Date().toISOString(); updates.closed_by = userId; }
-          updates.updated_at = new Date().toISOString();
-          if (Object.keys(updates).length === 0) return Response.json({ answer: 'No changes to make on ' + (ticket.ticket_number || ticket.title), action_result: 'success' });
-          var upResult = await supabase.from('tickets').update(updates).eq('id', ticket.id);
-          if (upResult.error) throw upResult.error;
-          // Add comment documenting the change
-          var changeText = '🤖 AI updated by ' + currentUserName + ': ' + changes.join(', ');
-          await supabase.from('ticket_comments').insert({ ticket_id: ticket.id, comment_text: changeText, is_system: true, created_by: userId });
-          // Daily log
-          if (userId) { await supabase.from('daily_log').insert({ user_id: userId, entry_text: 'AI updated ' + (ticket.ticket_number || ticket.title) + ': ' + changes.join(', '), auto_generated: true, log_date: new Date().toISOString().substring(0, 10), log_category: 'ticket' }); }
-          return Response.json({ answer: '✅ ' + (ticket.ticket_number || ticket.title) + ' updated:\n' + changes.join('\n'), action_result: 'success' });
-        }
-        if (action.type === 'create_event') {
-          var evResult = await supabase.from('calendar_events').insert({ title: action.title, event_date: action.event_date, event_time: action.event_time || '09:00', event_type: action.event_type || 'meeting', notes: action.notes || '', created_by: userId || null });
-          if (evResult.error) throw evResult.error;
-          return Response.json({ answer: 'Event created: ' + action.title + '\nDate: ' + action.event_date, action_result: 'success' });
-        }
-        if (action.type === 'create_reminder') {
-          var remResult = await supabase.from('team_reminders').insert({ title: action.task, message: action.task, reminder_date: action.due_date, priority: action.priority || 'normal', target_users: 'all', created_by: userId || null });
-          if (remResult.error) throw remResult.error;
-          return Response.json({ answer: 'Reminder set: ' + action.task + '\nDue: ' + action.due_date, action_result: 'success' });
-        }
-        if (action.type === 'read_email') {
-          var emailResult = await executeEmailRead(action);
-          return Response.json({ answer: emailResult.result, email_data: emailResult.emails, action_result: 'success' });
-        }
-        if (action.type === 'send_email') {
-          if (action.draft_only) {
-            return Response.json({ answer: 'Draft ready. To: ' + action.to + '\nSubject: ' + action.subject + '\n\n' + action.body, pending_action: { type: 'send_email', to: action.to, subject: action.subject, body: action.body, threadId: action.threadId, inReplyTo: action.inReplyTo }, action_result: 'draft' });
-          }
-          var emailSendResult = await executeEmailSend(action, userId);
-          return Response.json({ answer: emailSendResult.result, action_result: 'success' });
-        }
-        if (action.type === 'send_whatsapp') {
-          if (action.draft_only) {
-            return Response.json({ answer: 'WhatsApp draft ready. To: ' + action.to + '\n\n' + action.body, pending_action: { type: 'send_whatsapp', to: action.to, body: action.body }, action_result: 'draft' });
-          }
-          var waResult = await executeWhatsAppSend(action, userId);
-          return Response.json({ answer: waResult.result, action_result: 'success' });
-        }
-        if (action.type === 'request_quote') {
-          return Response.json({ answer: 'Quote request ready.', pending_action: action, action_result: 'pending' });
-        }
-        // v51.2 — take_break: client-side hard-stop. Return a pending_action
-        // so AIGreeter can flip its own stop state. We clamp the duration
-        // server-side so the model can't pass absurd values.
-        if (action.type === 'take_break') {
-          var mins = Number(action.minutes);
-          if (!mins || isNaN(mins) || mins < 1) mins = 20;
-          if (mins > 180) mins = 180;
-          var msg = 'OK, sleeping for ' + mins + ' minutes — say "Hey Nadia" anytime to wake me sooner.';
-          return Response.json({
-            answer: msg,
-            pending_action: { type: 'take_break', minutes: mins },
-            action_result: 'success'
-          });
-        }
-        return Response.json({ answer: 'Unknown action type: ' + action.type });
-      } catch (actionErr) {
-        console.error('[ask] action error:', actionErr);
-        return Response.json({ answer: 'Action failed: ' + sanitizeErr(actionErr), action_result: 'error' });
-      }
-    }
+    // EXECUTE ACTION — moved to runConfirmedAction (Assistant lock-down, 8 Dec 2026); it runs right after the sign-in checks above.
 
     // FETCH BUSINESS DATA
     var safe = async function(fn) { try { var r = await fn; return r.data || []; } catch(e) { return []; } };
@@ -1321,7 +1255,7 @@ export async function POST(request) {
       safe(supabase.from('invoices').select('order_number, customer_name, invoice_date, total_amount, total_collected, outstanding, sales_rep').order('invoice_date', { ascending: false }).limit(500)),
       safe(supabase.from('treasury').select('transaction_date, description, cash_in, cash_out, order_number, category, subcategory').order('transaction_date', { ascending: false }).limit(500)),
       safe(supabase.from('customers').select('name, name_en, group_name, industry, city, credit_limit, status, important, assigned_rep, phone, email, whatsapp_number').limit(200)),
-      safe(supabase.from('tickets').select('ticket_number, title, status, priority, due_date, assigned_to, created_at, description').order('created_at', { ascending: false }).limit(100)),
+      safe(supabase.from('tickets').select('ticket_number, title, status, priority, due_date, assigned_to, created_at, description, created_by, additional_assignees, is_private, private_to, is_confidential').order('created_at', { ascending: false }).limit(100)),
       safe(supabase.from('debts').select('debtor_name, total_debt').limit(100)),
       safe(supabase.from('shipping_rates').select('origin, destination, vendor_name, shipping_line, rate_type, rate_amount, currency, transit_days, expiry_date, container_type').order('effective_date', { ascending: false }).limit(200)),
       safe(supabase.from('follow_ups').select('task, due_date, completed, customer_id, assigned_to').order('due_date', { ascending: true }).limit(100)),
@@ -1334,10 +1268,24 @@ export async function POST(request) {
       safe(supabase.from('checks').select('customer_name, amount, check_date, bank_name, check_number, order_number, status, collection_date').order('check_date', { ascending: false }).limit(300)),
     ]);
     var invoices = results[0], treasury = results[1], customers = results[2], tickets = results[3];
+    // Assistant lock-down (8 Dec 2026): only what the person's own screens show, BEFORE any total below is added up. Money screens
+    // need their switch ON (like the menu); Tickets / Calendar / Shipping Rates are on unless switched OFF; private and confidential
+    // tickets follow the Tickets screen. Before this, totals were built from the full lists and the lists were emptied afterwards.
+    var askIsSuper = askCtx && askCtx.isSuperAdmin === true;
+    if (!askScope.sales) { invoices = []; }
+    if (!askScope.treasury) { treasury = []; }
+    if (!askScope.customers) { customers = []; }
+    tickets = askScope.tickets ? filterVisibleTickets(tickets, userId, askIsSuper) : [];
     var debts = results[4], shippingRates = results[5], followUps = results[6];
     var calendarEvents = results[7], inventory = results[8], dailyLog = results[9], vendorContacts = results[10];
     var recentMessages = results[11];
     var invoiceItems = results[12], checks = results[13];
+    if (!askScope.debts) { debts = []; }
+    if (!askScope.shipping) { shippingRates = []; }
+    if (!askScope.calendar) { calendarEvents = []; }
+    if (!askScope.inventory) { inventory = []; }
+    if (!askScope.sales) { invoiceItems = []; }
+    if (!askScope.checks) { checks = []; }
 
     var totalInvoiced = invoices.reduce(function(a, i) { return a + Number(i.total_amount || 0); }, 0);
     var totalCollected = invoices.reduce(function(a, i) { return a + Number(i.total_collected || 0); }, 0);
@@ -1385,20 +1333,16 @@ export async function POST(request) {
         (permResult.data || []).forEach(function(p) { userPerms[p.module_name] = p.has_access; });
       } catch(e) {}
     }
-    var hasAccess = function(module) { return isSuperAdmin || currentUserRole === 'admin' || (userPerms[module] !== false); };
+    // Assistant lock-down (8 Dec 2026) — the lists were already cut to this person's screens right after they were read (askScope).
     var restrictedModules = [];
-    if (!hasAccess('Sales')) restrictedModules.push('Sales');
-    if (!hasAccess('Treasury')) restrictedModules.push('Treasury');
-    if (!hasAccess('Debts')) restrictedModules.push('Debts');
-    if (!hasAccess('Checks')) restrictedModules.push('Checks');
-
-    // Clear restricted data
-    if (!hasAccess('Sales')) invoices = [];
-    if (!hasAccess('Sales')) invoiceItems = [];
-    if (!hasAccess('Treasury')) treasury = [];
-    if (!hasAccess('Debts')) debts = [];
-    if (!hasAccess('Checks')) checks = [];
-    if (!hasAccess('Customers')) customers = [];
+    if (!askScope.sales) restrictedModules.push('Sales');
+    if (!askScope.treasury) restrictedModules.push('Treasury');
+    if (!askScope.debts) restrictedModules.push('Debts');
+    if (!askScope.checks) restrictedModules.push('Checks');
+    if (!askScope.customers) restrictedModules.push('Customers');
+    if (!askScope.tickets) restrictedModules.push('Tickets');
+    if (!askScope.calendar) restrictedModules.push('Calendar');
+    if (!askScope.inventory) restrictedModules.push('Inventory');
 
     var gmailConnected = false;
     var gmailEmail = '';
@@ -1524,12 +1468,12 @@ export async function POST(request) {
     context += '  Trigger phrases: "take a break", "sleep for N minutes", "be quiet for a while", "go away", "stop for N min", "shut up for N min", "mute for N min", "خذي استراحة", "اسكتي".\n';
 
     context += '\nSAFETY RULES:\n';
-    context += '- Tickets, events, and reminders execute IMMEDIATELY — do NOT say "shall I create this?" just create it. Say "Creating ticket..." then include the action JSON.\n';
+    context += '- Tickets, events, reminders, messages, rates and notes are PROPOSED: include the action JSON and the person gets a "check before I change anything" card with Yes / No. Nothing changes until they press Yes. Say "Here is what I will do — press Yes to confirm", never "Done".\n';
     context += '- For emails and WhatsApp: ALWAYS draft first (draft_only:true). Say "Here is the draft, say Execute to send."\n';
     context += '- When user says "reply to X" — first read the email, THEN draft a reply for approval.\n';
     context += '- For assigned_to on tickets/events, target_users on reminders, target_user_id on messages: use the UUID from the TEAM list. Match by name match (case-insensitive, accepts nicknames). If unsure who, ask.\n';
     context += '- CROSS-TEAM AUTHORITY: any super admin can use create_ticket/create_reminder/create_event/send_team_message to delegate to ANY team member. Do not hesitate. The recipient sees it on their AI chat or briefing.\n';
-    context += '- NEVER claim an action is done unless the action JSON is included. If you include an action, say "Done" or "Created" confidently.\n';
+    context += '- NEVER claim an action is done. The Hub does it only after the person presses Yes, and refuses anything their own permissions do not allow.\n';
     context += '- Answer concisely. Use EGP currency. Format numbers with commas.\n\n';
 
     context += 'BILINGUAL / ثنائي اللغة:\n';
@@ -1791,17 +1735,12 @@ export async function POST(request) {
       try {
         var since = new Date(Date.now() - 7 * 86400000).toISOString();
         var leRes = await supabase.from('login_events')
-          .select('user_id, event_type, created_at')
-          .gte('created_at', since)
-          .order('created_at', { ascending: false })
-          .limit(500);
-        var events = (leRes && leRes.data) || [];
-        // Per-user: last_seen, login_today flag, count_this_week
-        var byUser = {};
-        events.forEach(function(e) {
-          if (!byUser[e.user_id]) byUser[e.user_id] = { last_seen: e.created_at, logins_7d: 0, last_event: e.event_type };
-          if (e.event_type === 'login') byUser[e.user_id].logins_7d++;
-        });
+          .select('user_id, event_type, occurred_at') // Assistant lock-down (8 Dec 2026): the column is occurred_at, not created_at
+          .gte('occurred_at', since)
+          .order('occurred_at', { ascending: false })
+          .limit(2000);
+        if (leRes && leRes.error) { throw leRes.error; }
+        var byUser = summarizeLoginEvents((leRes && leRes.data) || []);
         if (Object.keys(byUser).length > 0) {
           context += '\nTEAM ACTIVITY (last 7 days — for is-online / attendance questions):\n';
           Object.keys(byUser).forEach(function(uid) {
@@ -1810,10 +1749,15 @@ export async function POST(request) {
             var info = byUser[uid];
             var minutesAgo = Math.round((Date.now() - new Date(info.last_seen).getTime()) / 60000);
             var onlineNow = minutesAgo < 10 && info.last_event !== 'logout';
-            context += '- ' + u.name + ': last activity ' + minutesAgo + ' min ago' + (onlineNow ? ' [ONLINE NOW]' : '') + ' | ' + info.logins_7d + ' logins this week\n';
+            context += '- ' + u.name + ': last activity ' + minutesAgo + ' min ago' + (onlineNow ? ' [ONLINE NOW]' : '') + ' | ' + info.logins + ' logins this week\n';
           });
+        } else {
+          context += '\nTEAM ACTIVITY (last 7 days): no sign-ins recorded.\n';
         }
-      } catch(e) { /* non-fatal */ }
+      } catch(e) {
+        console.warn('[ask] sign-in log read failed:', e && e.message);
+        context += '\nTEAM ACTIVITY: the sign-in log could not be read just now (' + sanitizeErr(e) + '). If asked who is online or who signed in, say it could not be read — never guess.\n';
+      }
     }
     try {
       var currentUserProfile = null;
@@ -2022,225 +1966,17 @@ export async function POST(request) {
           return Response.json({ answer: cleanText.trim() || 'Draft ready. Say "Execute" or "Cancel".', pending_action: actionData });
         }
 
-        // Auto-execute safe actions immediately (tickets, events, reminders, rates, notes)
-        var autoExecTypes = ['create_ticket', 'update_ticket', 'create_event', 'create_reminder', 'send_team_message', 'create_rate', 'add_meeting_notes'];
-        if (autoExecTypes.indexOf(actionData.type) >= 0) {
-          // Permission gate — keep minimal so team members can collaborate freely.
-          // Any team member can send reminders, messages, events, and tickets to
-          // any other team member via Nadia (Max's requirement — "everyone can
-          // send to everyone"). Only shipping rate entry stays admin-only, since
-          // that carries pricing authority that affects quoted deals.
-          var isAdminish = isSuperAdmin || currentUserRole === 'admin';
-          var blocked = false;
-          var blockReason = '';
-          if (!isAdminish) {
-            if (actionData.type === 'create_rate') {
-              blocked = true;
-              blockReason = 'Only admins can log shipping rates into the system, since rates feed into customer quotes. Ask Max or the operations lead to record this rate.';
-            }
+        // Assistant lock-down (8 Dec 2026): a change is never run here. It is checked against the person's own switches and, if
+        // allowed, PROPOSED (pending_action = the Yes / No card; the Yes comes back as body.action → runConfirmedAction, checked again).
+        if (isChangeAction(actionData.type)) {
+          var cRule = changeRule(askCtx, actionData, userId);
+          var cLead = cleanText.trim() ? cleanText.trim() + '\n\n' : '';
+          if (!cRule.ok) {
+            audit(supabase, userId, 'assistant_action_refused', 'assistant', actionData.type, { at: 'proposal', reason: cRule.error });
+            return Response.json({ answer: cLead + '⛔ ' + NOT_DONE + cRule.error, action_result: 'refused' });
           }
-          if (blocked) {
-            return Response.json({ answer: (cleanText.trim() ? cleanText.trim() + '\n\n' : '') + '⚠️ ' + blockReason });
-          }
-
-          try {
-            var execResult = null;
-            if (actionData.type === 'create_ticket') {
-              var tc = await supabase.from('tickets').select('*', { count: 'exact', head: true });
-              var tn = 'TKT-' + String(((tc.count || 0) + 1)).padStart(4, '0');
-              var tr = await supabase.from('tickets').insert({ ticket_number: tn, title: actionData.title, description: actionData.description || '', priority: normalizeTicketPriority(actionData.priority), status: 'New', assigned_to: actionData.assigned_to || null, due_date: actionData.due_date || null, created_by: userId || null }).select().single();
-              if (tr.error) throw tr.error;
-              if (userId) await supabase.from('daily_log').insert({ user_id: userId, entry_text: 'AI created ' + tn + ': ' + actionData.title, auto_generated: true, log_date: new Date().toISOString().substring(0, 10), log_category: 'ticket' });
-              // Fire-and-forget email to assignee (never blocks response)
-              if (actionData.assigned_to && actionData.assigned_to !== userId) {
-                notifyTicketAssignedServer([actionData.assigned_to], tn + ' ' + actionData.title, userId).catch(function(){});
-              }
-              execResult = '✅ ' + tn + ' created: ' + actionData.title + (actionData.priority ? ' [' + actionData.priority + ']' : '') + (actionData.due_date ? ' Due: ' + actionData.due_date : '');
-            } else if (actionData.type === 'update_ticket') {
-              var fq = null;
-              if (actionData.ticket_number) fq = await supabase.from('tickets').select('*').eq('ticket_number', actionData.ticket_number).maybeSingle();
-              else if (actionData.title) fq = await supabase.from('tickets').select('*').ilike('title', '%' + actionData.title + '%').limit(1).maybeSingle();
-              if (!fq || !fq.data) throw new Error('Ticket not found: ' + (actionData.ticket_number || actionData.title));
-              var tk = fq.data; var up = {}; var ch = [];
-              // v51.1 — expanded field coverage. Previously only status/priority/assigned_to/due_date
-              // could be updated. Now Nadia can edit any field on Max's request.
-              if (actionData.status) {
-                var nSt = normalizeTicketStatus(actionData.status);
-                if (nSt) { up.status = nSt; ch.push('Status → ' + nSt); }
-              }
-              if (actionData.priority) {
-                var nPr = normalizeTicketPriority(actionData.priority);
-                up.priority = nPr; ch.push('Priority → ' + nPr);
-              }
-              if (actionData.assigned_to) { up.assigned_to = actionData.assigned_to; ch.push('Reassigned'); }
-              if (actionData.due_date !== undefined) { up.due_date = actionData.due_date || null; ch.push('Due → ' + (actionData.due_date || 'removed')); }
-              // v51.1 — title/description/category edits
-              if (actionData.new_title) {
-                up.title = String(actionData.new_title);
-                ch.push('Title → "' + String(actionData.new_title).substring(0, 60) + '"');
-              }
-              if (actionData.description !== undefined) {
-                up.description = actionData.description ? String(actionData.description) : null;
-                ch.push('Description updated');
-              }
-              if (actionData.category) { up.category = String(actionData.category); ch.push('Category → ' + actionData.category); }
-              // Comment-only mode: the user asked to add a note to the ticket without
-              // changing any structural field (e.g. "add a comment to TKT-0142 saying
-              // the customer paid cash"). We still write a ticket_comments row below;
-              // this branch just ensures ch[] isn't empty for the audit message.
-              if (actionData.add_comment || actionData.comment) {
-                ch.push('Note added');
-              }
-              if (ch.length === 0) {
-                throw new Error('update_ticket called with no recognized fields. Accepted: status, priority, assigned_to, due_date, new_title, description, category, add_comment.');
-              }
-              if (Object.keys(up).length > 0) {
-                up.updated_at = new Date().toISOString();
-                await supabase.from('tickets').update(up).eq('id', tk.id);
-              }
-              // Always write a system comment capturing the change + any user note.
-              var commentText = '🤖 AI: ' + ch.join(', ');
-              var userNote = actionData.add_comment || actionData.comment;
-              if (userNote) commentText += '\n— ' + String(userNote);
-              await supabase.from('ticket_comments').insert({ ticket_id: tk.id, comment_text: commentText, is_system: true, created_by: userId });
-              // v51.1 — ack stale alerts for this ticket: if Nadia just changed
-              // the status (ack-ing it), clear any unack/overdue alerts so she
-              // doesn't bring it up 14 minutes later.
-              try {
-                await supabase.from('ai_alerts')
-                  .update({ acknowledged: true, acknowledged_at: new Date().toISOString() })
-                  .eq('related_entity_id', tk.id)
-                  .or('acknowledged.is.null,acknowledged.eq.false');
-              } catch (_) {}
-              // Fire-and-forget reassignment notification
-              if (actionData.assigned_to && actionData.assigned_to !== tk.assigned_to && actionData.assigned_to !== userId) {
-                notifyTicketReassignedServer([actionData.assigned_to], tk.title || tk.ticket_number, userId).catch(function(){});
-              }
-              execResult = '✅ Updated ' + tk.ticket_number + ': ' + ch.join(', ');
-            } else if (actionData.type === 'create_event') {
-              // assigned_to optional — defaults to creator. Allows Max to schedule events for team.
-              var evAssignee = actionData.assigned_to || userId;
-              await supabase.from('calendar_events').insert({ title: actionData.title, event_date: actionData.event_date, event_time: actionData.event_time || null, event_type: actionData.event_type || 'task', assigned_to: evAssignee, created_by: userId });
-              var evWho = '';
-              if (evAssignee && evAssignee !== userId) {
-                var aFind = await supabase.from('users').select('name').eq('id', evAssignee).maybeSingle();
-                if (aFind && aFind.data) evWho = ' for ' + aFind.data.name;
-                // Fire-and-forget invitation email
-                notifyEventScheduledServer([evAssignee], actionData.title, actionData.event_date, userId).catch(function(){});
-              }
-              execResult = '✅ Event created' + evWho + ': ' + actionData.title + ' on ' + actionData.event_date;
-            } else if (actionData.type === 'create_reminder') {
-              // target_users now configurable: 'all' (everyone), uuid (specific user), or array of uuids.
-              // When AI extracts "remind Omar to..." it should set target_users to Omar's uuid.
-              var rTarget = actionData.target_users || actionData.assigned_to || 'all';
-              await supabase.from('team_reminders').insert({ title: actionData.task || actionData.title, message: actionData.task || actionData.title, reminder_date: actionData.due_date, priority: actionData.priority || 'normal', target_users: rTarget, created_by: userId });
-              var rWho = '';
-              if (rTarget && rTarget !== 'all') {
-                var rFind = await supabase.from('users').select('name').eq('id', rTarget).maybeSingle();
-                if (rFind && rFind.data) rWho = ' for ' + rFind.data.name;
-                // Fire-and-forget email to specific target (skip if 'all' — handled by broadcast path)
-                if (rTarget !== userId) {
-                  notifyReminderServer([rTarget], actionData.task || actionData.title, actionData.due_date, userId).catch(function(){});
-                }
-              }
-              execResult = '✅ Reminder set' + rWho + ': ' + (actionData.task || actionData.title) + ' on ' + actionData.due_date;
-            } else if (actionData.type === 'send_team_message') {
-              // Direct AI-mediated message to a specific team member. Lands in their ai_memory
-              // as a 'note' with target_user_id set, so it surfaces in their next chat or briefing.
-              if (!actionData.target_user_id) throw new Error('send_team_message requires target_user_id');
-              var senderName = 'Someone';
-              if (userId) {
-                var sFind = await supabase.from('users').select('name').eq('id', userId).maybeSingle();
-                if (sFind && sFind.data) senderName = sFind.data.name;
-              }
-              var msgText = actionData.message || actionData.content || '';
-              await supabase.from('ai_memory').insert({
-                user_id: actionData.target_user_id,
-                content: senderName + ' sent a message via AI: ' + msgText,
-                type: actionData.urgent ? 'urgent' : 'note',
-                scope: 'private',
-                target_user_id: actionData.target_user_id,
-                created_by: userId,
-                auto_captured: false,
-                expires_at: actionData.urgent ? null : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
-              });
-              var msgRecip = await supabase.from('users').select('name').eq('id', actionData.target_user_id).maybeSingle();
-              var recipName = (msgRecip && msgRecip.data && msgRecip.data.name) || 'team member';
-              // Fire-and-forget email alongside the in-app ai_memory insert
-              notifyTeamMessageServer(actionData.target_user_id, senderName, msgText, !!actionData.urgent, userId).catch(function(){});
-              execResult = '✅ Message queued for ' + recipName + ' — they will see it on their next chat or morning briefing.';
-            } else if (actionData.type === 'create_rate') {
-              // Log a new shipping rate into the shipping_rates table.
-              if (!actionData.vendor_name || !actionData.origin || !actionData.destination || !actionData.rate_amount) {
-                throw new Error('create_rate requires vendor_name, origin, destination, rate_amount');
-              }
-              var rateRow = {
-                vendor_name: actionData.vendor_name,
-                origin: actionData.origin,
-                destination: actionData.destination,
-                rate_amount: Number(actionData.rate_amount),
-                currency: actionData.currency || 'USD',
-                rate_type: actionData.rate_type || 'ocean',
-                container_type: actionData.container_type || null,
-                transit_days: actionData.transit_days ? Number(actionData.transit_days) : null,
-                expiry_date: actionData.expiry_date || null,
-                commodity: actionData.commodity || null,
-                notes: actionData.notes || null,
-                shipping_line: actionData.shipping_line || actionData.vendor_name,
-                effective_date: new Date().toISOString().substring(0, 10),
-                created_by: userId || null,
-              };
-              var rateIns = await supabase.from('shipping_rates').insert(rateRow).select().single();
-              if (rateIns.error) throw rateIns.error;
-              if (userId) await supabase.from('daily_log').insert({ user_id: userId, entry_text: 'AI logged rate: ' + rateRow.vendor_name + ' ' + rateRow.origin + '→' + rateRow.destination + ' ' + rateRow.currency + ' ' + rateRow.rate_amount, auto_generated: true, log_date: new Date().toISOString().substring(0, 10), log_category: 'rate' });
-              execResult = '✅ Rate logged: ' + rateRow.vendor_name + ' ' + rateRow.origin + '→' + rateRow.destination + ' ' + rateRow.currency + ' ' + Number(rateRow.rate_amount).toLocaleString() + (rateRow.container_type ? ' (' + rateRow.container_type + ')' : '') + (rateRow.transit_days ? ' • ' + rateRow.transit_days + 'd transit' : '');
-            } else if (actionData.type === 'add_meeting_notes') {
-              // Attach notes to an existing calendar event. Finds by id → title+date → title alone.
-              if (!actionData.notes) throw new Error('add_meeting_notes requires notes');
-              var foundEv = null;
-              if (actionData.event_id) {
-                var byId = await supabase.from('calendar_events').select('*').eq('id', actionData.event_id).maybeSingle();
-                if (byId && byId.data) foundEv = byId.data;
-              }
-              if (!foundEv && actionData.event_title) {
-                var q = supabase.from('calendar_events').select('*').ilike('title', '%' + actionData.event_title + '%');
-                if (actionData.event_date) q = q.eq('event_date', actionData.event_date);
-                var byTitle = await q.order('event_date', { ascending: false }).limit(1).maybeSingle();
-                if (byTitle && byTitle.data) foundEv = byTitle.data;
-              }
-              if (!foundEv && actionData.event_date) {
-                var byDate = await supabase.from('calendar_events').select('*').eq('event_date', actionData.event_date).limit(1).maybeSingle();
-                if (byDate && byDate.data) foundEv = byDate.data;
-              }
-              if (!foundEv) throw new Error('No matching event found. Try with event_id, or event_title + event_date.');
-              var nowStamp = new Date().toISOString().substring(0, 16).replace('T', ' ');
-              var authorName = 'Someone';
-              if (userId) {
-                var aFind = await supabase.from('users').select('name').eq('id', userId).maybeSingle();
-                if (aFind && aFind.data) authorName = aFind.data.name;
-              }
-              var existingNotes = foundEv.meeting_notes || foundEv.notes || '';
-              var newNotes;
-              if (actionData.append !== false && existingNotes) {
-                newNotes = existingNotes + '\n\n[' + nowStamp + ' — ' + authorName + ']\n' + actionData.notes;
-              } else {
-                newNotes = '[' + nowStamp + ' — ' + authorName + ']\n' + actionData.notes;
-              }
-              // Prefer meeting_notes column; fall back to notes if column missing
-              var updRes = await supabase.from('calendar_events').update({ meeting_notes: newNotes, updated_at: new Date().toISOString() }).eq('id', foundEv.id);
-              if (updRes.error && String(updRes.error.message || '').toLowerCase().indexOf('meeting_notes') >= 0) {
-                // Column missing — run meeting-notes.sql. Fall back to notes for now.
-                await supabase.from('calendar_events').update({ notes: newNotes }).eq('id', foundEv.id);
-              }
-              if (userId) await supabase.from('daily_log').insert({ user_id: userId, entry_text: 'Meeting notes added for "' + (foundEv.title || 'event') + '" (' + foundEv.event_date + '): ' + actionData.notes.substring(0, 200) + (actionData.notes.length > 200 ? '...' : ''), auto_generated: true, log_date: new Date().toISOString().substring(0, 10), log_category: 'meeting' });
-              execResult = '✅ Notes added to "' + (foundEv.title || 'event') + '" on ' + foundEv.event_date + '. Also posted to your Daily Log.';
-            }
-            var finalAnswer = (cleanText.trim() ? cleanText.trim() + '\n\n' : '') + (execResult || 'Done.');
-            return Response.json({ answer: finalAnswer, action_result: 'success' });
-          } catch(execErr) {
-            console.error('[ask] meeting-notes execution failed:', execErr);
-            return Response.json({ answer: (cleanText.trim() || '') + '\n\n❌ Execution failed: ' + sanitizeErr(execErr), pending_action: actionData });
-          }
+          var cProposal = proposalFor(actionData, users);
+          return Response.json({ answer: cLead + '⏸ Waiting for your Yes: ' + cProposal.summary, pending_action: Object.assign({}, actionData, { _summary: cProposal.summary }), pending_actions: [cProposal] });
         }
 
         // Quote requests and non-draft sends need approval

@@ -11,8 +11,8 @@
 // silently send an email, post to a customer, or mutate money data without
 // the user confirming in the UI.
 //
-// Write tools that DO mutate (create_ticket, set_reminder, flag_invoice) are
-// marked {danger: true} so the server-side handler can enforce extra checks.
+// Write tools (create_ticket, create_reminder, flag_invoice) are marked {danger: true}. Since the assistant lock-down (Max 8 Dec
+// 2026) they only PROPOSE: the server checks the person's own switches and the change runs only after the person presses Yes.
 // ============================================================
 
 export var NADIA_TOOLS = [
@@ -167,7 +167,7 @@ export var NADIA_TOOLS = [
 
   {
     name: 'create_ticket',
-    description: "Create a new system ticket. Use when user says 'create a ticket for X' or 'Nadia, track this issue'.",
+    description: "Propose a new ticket. Use when user says 'create a ticket for X' or 'Nadia, track this issue'. Nothing is created until the person presses Yes.",
     danger: true,
     input_schema: {
       type: 'object',
@@ -184,7 +184,7 @@ export var NADIA_TOOLS = [
 
   {
     name: 'create_reminder',
-    description: "Create a personal reminder for the current user.",
+    description: "Propose a personal reminder for the current user. Nothing is saved until the person presses Yes.",
     danger: true,
     input_schema: {
       type: 'object',
@@ -212,7 +212,7 @@ export var NADIA_TOOLS = [
 
   {
     name: 'flag_invoice',
-    description: "Mark an invoice as at-risk or priority. Updates the DB and activity log.",
+    description: "Propose marking an invoice as at-risk or priority. Needs the person's Sales / Edit Invoices switch; nothing changes until they press Yes.",
     danger: true,
     input_schema: {
       type: 'object',

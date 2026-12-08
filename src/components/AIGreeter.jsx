@@ -401,6 +401,72 @@ export default function AIGreeter({ user, userProfile, users, tickets, closedTic
   var useLang = greeterLang || lang || 'en';
   var persona = PERSONALITIES.find(function(p) { return p.id === personality; }) || PERSONALITIES[1];
 
+  // Assistant lock-down (Max 8 Dec 2026: "Yes, start step 1") — the assistant never changes anything by itself. A change it
+  // proposes comes back as pending_actions and shows here as a "Check before I change anything" card with Yes / No. Yes sends
+  // that one action to /api/ask, which checks the person's own permissions again and only then makes the change.
+  function toPendingList(list) {
+    if (!Array.isArray(list)) return [];
+    return list.filter(function (p) { return p && p.action && p.action.type; }).map(function (p, k) {
+      return { pid: 'p' + Date.now() + '_' + k + '_' + Math.random().toString(36).slice(2, 7), action: p.action, summary: p.summary || p.label || p.action.type, state: 'waiting' };
+    });
+  }
+  function setPendingState(pid, state) {
+    setMessages(function (prev) {
+      return (prev || []).map(function (m) {
+        if (!m || !Array.isArray(m.pendingActions)) return m;
+        var hit = false;
+        var list = m.pendingActions.map(function (p) { if (p.pid === pid) { hit = true; return Object.assign({}, p, { state: state }); } return p; });
+        return hit ? Object.assign({}, m, { pendingActions: list }) : m;
+      });
+    });
+  }
+  async function answerPending(p, yes) {
+    if (!p || p.state !== 'waiting') return;
+    if (!yes) {
+      setPendingState(p.pid, 'cancelled');
+      setMessages(function (prev) { return [].concat(prev || [], [{ role: 'assistant', text: useLang === 'ar' ? 'تم الإلغاء — لم يتغير شيء.' : 'Cancelled — nothing was changed.' }]); });
+      return;
+    }
+    setPendingState(p.pid, 'busy');
+    var reply = null;
+    try {
+      var r = await hubFetch('/api/ask', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: p.action, userId: myId || null }) });
+      reply = await r.json();
+    } catch (e) { reply = { answer: 'Could not reach the Hub — nothing was changed. Try again.', action_result: 'error' }; }
+    var res = (reply && reply.action_result) || 'error';
+    setPendingState(p.pid, res === 'success' ? 'done' : (res === 'refused' ? 'refused' : 'failed'));
+    var follow = { role: 'assistant', text: (reply && reply.answer) || 'Done.' };
+    var more = toPendingList(reply && reply.pending_actions);
+    if (more.length) follow.pendingActions = more;
+    setMessages(function (prev) { return [].concat(prev || [], [follow]); });
+  }
+  function renderPendingPanel(m) {
+    if (!m || !Array.isArray(m.pendingActions) || m.pendingActions.length === 0) return null;
+    return (
+      <div className="w-full max-w-[95%] mt-1" style={{ border: '2px solid #ffb020', background: '#0b0d10', borderRadius: 2 }}>
+        <div style={{ background: '#ffb020', color: '#000', padding: '4px 10px', fontSize: 11, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase' }}>
+          {useLang === 'ar' ? 'راجع قبل أي تغيير' : 'Check before I change anything'}
+        </div>
+        {m.pendingActions.map(function (p) {
+          var stateText = p.state === 'done' ? '✓ Done' : p.state === 'refused' ? '⛔ Not allowed' : p.state === 'failed' ? '⚠️ Not done' : p.state === 'cancelled' ? 'Cancelled' : p.state === 'busy' ? 'Working…' : '';
+          return (
+            <div key={p.pid} style={{ padding: '8px 10px', borderTop: '1px solid #303a46' }}>
+              <div style={{ color: '#ffffff', fontSize: 12, lineHeight: 1.45 }}>{p.summary}</div>
+              {p.state === 'waiting' ? (
+                <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+                  <button onClick={function () { answerPending(p, true); }} style={{ background: '#f5b800', color: '#000', border: 0, borderRadius: 2, padding: '6px 12px', fontSize: 12, fontWeight: 700 }}>{useLang === 'ar' ? 'نعم، نفّذ' : 'Yes, do it'}</button>
+                  <button onClick={function () { answerPending(p, false); }} style={{ background: 'transparent', color: '#c9d2dc', border: '1px solid #5a6573', borderRadius: 2, padding: '6px 12px', fontSize: 12, fontWeight: 600 }}>{useLang === 'ar' ? 'لا' : 'No'}</button>
+                </div>
+              ) : (
+                <div style={{ color: '#c9d2dc', fontSize: 11, marginTop: 4, fontWeight: 600 }}>{stateText}</div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   // v55.77 — Fix #3 — UI color resolution.
   // Previously the chat surface's outer border + message bubble backgrounds
   // used `persona.color` (the user's TONE preset like "professional"/"friendly"
@@ -2252,6 +2318,9 @@ export default function AIGreeter({ user, userProfile, users, tickets, closedTic
       // Legacy /api/ask still returns `decision` for the decision-panel UI
       var assistantMsg = { role: 'assistant', text: aiText };
       if (data.decision && data.decision.ok) assistantMsg.decision = data.decision;
+      // Assistant lock-down — proposed changes wait for the person's Yes (card under the reply)
+      var pendingList = toPendingList(data.pending_actions);
+      if (pendingList.length) assistantMsg.pendingActions = pendingList;
       // S13 — morning briefing returned only on isGreeting calls. Attach to
       // the message so the renderer shows the structured card above the text.
       if (data.briefing && (data.briefing.top3 || data.briefing.all_clear)) {
@@ -2443,7 +2512,8 @@ export default function AIGreeter({ user, userProfile, users, tickets, closedTic
           var hasBriefing = !!m.briefing;
           var hasDecision = !!m.decision;
           var hasRecordError = !!m.isRecordError;
-          if (!hasText && !hasBriefing && !hasDecision && !hasRecordError) return null;
+          var hasPending = Array.isArray(m.pendingActions) && m.pendingActions.length > 0;
+          if (!hasText && !hasBriefing && !hasDecision && !hasRecordError && !hasPending) return null;
           // Record-error messages get loud red styling so they can't be missed.
           if (m.isRecordError) {
             return (
@@ -2472,6 +2542,7 @@ export default function AIGreeter({ user, userProfile, users, tickets, closedTic
                 </div>
               )}
               {m.decision && renderDecisionPanel(m.decision, i, useLang)}
+              {m.role === 'assistant' && renderPendingPanel(m)}
             </div>
           );
         })}
@@ -2497,6 +2568,7 @@ export default function AIGreeter({ user, userProfile, users, tickets, closedTic
                 {showTypingAnim && <span className="inline-block w-0.5 h-3 bg-white/60 ml-0.5 animate-pulse" />}
               </div>
               {!showTypingAnim && lastMsg.decision && renderDecisionPanel(lastMsg.decision, -1, useLang)}
+              {!showTypingAnim && renderPendingPanel(lastMsg)}
             </div>
           )
         )}

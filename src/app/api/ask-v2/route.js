@@ -16,9 +16,9 @@
 //   - READ tools hit supabase with service role (bypass RLS, no mutation)
 //   - DRAFT tools dispatch a `tool_call_ready` payload in the response that
 //     the client listens for and opens a UI prefilled
-//   - WRITE tools (danger:true) ARE executed server-side but ONLY with
-//     userId present + all required fields. No auth elevation beyond what
-//     the user already has.
+//   - WRITE tools (danger:true) are NEVER executed here (Assistant lock-down, Max 8 Dec 2026): each is checked against the
+//     person's own switches and returned as a proposal (pending_actions). The screen shows a Yes / No card; the Yes goes to
+//     /api/ask (runConfirmedAction), which checks again and writes. READ tools return only what the person's screens show.
 // ============================================================
 
 import { createClient } from '@supabase/supabase-js';
@@ -27,6 +27,12 @@ import { sanitizeErr } from '../../../lib/sanitize-error';
 import { verifiedCaller } from '../../../lib/verified-caller'; // v55.83-WQ
 import { assertPermission } from '../../../lib/server-permissions'; // v55.83-WQ
 import { revenueScope, AI_REFUSAL } from '../../../lib/revenue-visibility'; // v55.83-XK
+import { loadUserPermissions } from '../../../lib/server-permissions'; // Assistant lock-down (8 Dec 2026)
+import { readScope, filterVisibleTickets, changeRule, proposalFor, NOT_DONE } from '../../../lib/assistant-guard';
+import { audit } from '../../../lib/audit-server';
+
+// Assistant lock-down — a read tool answers only inside the person's own screens (same rule as the menu)
+function notYours(what) { return { error: 'Not your access — ' + what + '. Nothing was looked up.' }; }
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -37,7 +43,8 @@ var MAX_TOOL_ITERATIONS = 6; // hard ceiling — model can't loop forever
 
 // ---------- Tool handlers — pure async functions, no HTTP layer ----------
 
-async function toolSearchCustomers(input) {
+async function toolSearchCustomers(input, ctx) {
+  if (!ctx || !ctx.scope || !ctx.scope.customers) return notYours('the Customers screen is not switched on for you');
   var q = String(input.query || '').trim();
   var lim = Math.min(50, Math.max(1, Number(input.limit) || 10));
   if (!q) return { error: 'empty query' };
@@ -49,7 +56,8 @@ async function toolSearchCustomers(input) {
   return { customers: r.data || [], count: (r.data || []).length };
 }
 
-async function toolQueryInvoices(input) {
+async function toolQueryInvoices(input, ctx) {
+  if (!ctx || !ctx.scope || !ctx.scope.sales) return notYours('the Sales screen is not switched on for you');
   var q = supabase.from('invoices')
     .select('id, order_number, invoice_date, due_date, customer_id, customer_name, total_amount, total_collected, outstanding, category');
   if (input.customer_id) q = q.eq('customer_id', input.customer_id);
@@ -69,7 +77,8 @@ async function toolQueryInvoices(input) {
   return { invoices: enriched, count: enriched.length };
 }
 
-async function toolQueryChecks(input) {
+async function toolQueryChecks(input, ctx) {
+  if (!ctx || !ctx.scope || !ctx.scope.checks) return notYours('checks are not switched on for you');
   var q = supabase.from('checks')
     .select('id, check_number, amount, due_date, status, customer_id, customer_name, invoice_id');
   if (input.customer_id) q = q.eq('customer_id', input.customer_id);
@@ -102,19 +111,25 @@ async function toolQueryTreasury(input, ctx) {
   return { transactions: rows, count: rows.length, total_cash_in: totIn, total_cash_out: totOut, net: totIn - totOut };
 }
 
-async function toolSearchTickets(input) {
+async function toolSearchTickets(input, ctx) {
+  if (!ctx || !ctx.scope || !ctx.scope.tickets) return notYours('the Tickets screen is switched off for you');
   var q = supabase.from('tickets')
-    .select('id, ticket_number, title, description, priority, status, assigned_to, due_date, created_at');
+    .select('id, ticket_number, title, description, priority, status, assigned_to, due_date, created_at, created_by, additional_assignees, is_private, private_to, is_confidential');
   if (input.status === 'open') q = q.neq('status', 'Closed').neq('status', 'Fixed');
   if (input.status === 'closed') q = q.in('status', ['Closed', 'Fixed']);
   if (input.assigned_to) q = q.eq('assigned_to', input.assigned_to);
   if (input.query) q = q.or('title.ilike.%' + input.query + '%,description.ilike.%' + input.query + '%');
   var r = await q.limit(Math.min(50, Number(input.limit) || 20)).order('created_at', { ascending: false });
   if (r.error) return { error: sanitizeErr(r.error) };
-  return { tickets: r.data || [], count: (r.data || []).length };
+  // private / confidential tickets: the Tickets screen's own rule
+  var seen = filterVisibleTickets(r.data || [], ctx.userId, ctx.isSuper === true).map(function (t) {
+    return { id: t.id, ticket_number: t.ticket_number, title: t.title, description: t.description, priority: t.priority, status: t.status, assigned_to: t.assigned_to, due_date: t.due_date, created_at: t.created_at };
+  });
+  return { tickets: seen, count: seen.length };
 }
 
-async function toolGetCalendar(input) {
+async function toolGetCalendar(input, ctx) {
+  if (!ctx || !ctx.scope || !ctx.scope.calendar) return notYours('the Calendar is switched off for you');
   if (!input.date_from || !input.date_to) return { error: 'date_from and date_to required' };
   var q = supabase.from('calendar_events')
     .select('id, title, event_date, event_type, assigned_to, location, notes')
@@ -126,10 +141,12 @@ async function toolGetCalendar(input) {
   return { events: r.data || [], count: (r.data || []).length };
 }
 
-async function toolGetAIAlerts(input) {
+async function toolGetAIAlerts(input, ctx) {
   var q = supabase.from('ai_alerts')
     .select('id, severity, alert_type, subject, body, recommendation, related_entity_type, related_entity_id, created_at')
     .is('resolved_at', null);
+  // Assistant lock-down: a person sees the alerts written for them; only the super admin sees everyone's
+  if (!ctx || ctx.isSuper !== true) q = q.eq('target_user_id', (ctx && ctx.userId) || '00000000-0000-0000-0000-000000000000');
   if (input.severity && input.severity !== 'all') q = q.eq('severity', input.severity);
   var r = await q.limit(Math.min(50, Number(input.limit) || 20)).order('created_at', { ascending: false });
   if (r.error) return { error: sanitizeErr(r.error) };
@@ -178,54 +195,33 @@ function normalizeTicketPriority(raw) {
   return 'medium';
 }
 
+// Assistant lock-down (Max 8 Dec 2026): the write tools PROPOSE only. Each is checked against the person's own switches
+// (assistant-guard changeRule); an allowed one is kept in ctx.proposals and goes back to the screen as a Yes / No card. The Yes is
+// sent to /api/ask (runConfirmedAction), which checks again and makes the change (tickets numbered TKT-, like every other path).
+function proposeChange(action, ctx) {
+  if (!ctx || !ctx.userId) return { error: 'user not signed in' };
+  var rule = changeRule(ctx.permCtx, action, ctx.userId);
+  if (!rule.ok) {
+    audit(supabase, ctx.userId, 'assistant_action_refused', 'assistant', action.type, { at: 'proposal', route: 'ask-v2', reason: rule.error });
+    return { refused: true, error: NOT_DONE + rule.error };
+  }
+  var p = proposalFor(action, ctx.people || []);
+  ctx.proposals.push(p);
+  return { proposed: true, waiting_for_yes: true, summary: p.summary, note: 'NOT done yet. The person sees a Yes / No card and the Hub makes the change only after they press Yes. Tell them that; never say it is done.' };
+}
 async function toolCreateTicket(input, ctx) {
   if (!input.title) return { error: 'title required' };
-  if (!ctx.userId)  return { error: 'user not signed in' };
-  try {
-    var count = (await supabase.from('tickets').select('id', { count: 'exact', head: true })).count || 0;
-    var tktNum = 'T' + String(count + 1).padStart(5, '0');
-    var r = await supabase.from('tickets').insert({
-      ticket_number: tktNum,
-      title: input.title,
-      description: input.description || '',
-      priority: normalizeTicketPriority(input.priority),
-      due_date: input.due_date || null,
-      assigned_to: input.assigned_to || null,
-      status: 'New',
-      created_by: ctx.userId,
-    }).select('id, ticket_number').maybeSingle();
-    if (r.error) return { error: sanitizeErr(r.error) };
-    return { created: true, ticket_number: tktNum, id: r.data && r.data.id };
-  } catch (e) { return { error: sanitizeErr(e) }; }
+  return proposeChange({ type: 'create_ticket', title: input.title, description: input.description || '', priority: input.priority, due_date: input.due_date || null, assigned_to: input.assigned_to || null }, ctx);
 }
 
 async function toolCreateReminder(input, ctx) {
   if (!input.task || !input.due_date) return { error: 'task + due_date required' };
-  if (!ctx.userId) return { error: 'user not signed in' };
-  try {
-    var r = await supabase.from('reminders').insert({
-      user_id: ctx.userId,
-      task: input.task,
-      due_date: input.due_date,
-      completed: false,
-      source: 'nadia_v2',
-    }).select('id').maybeSingle();
-    if (r.error) return { error: sanitizeErr(r.error) };
-    return { created: true, id: r.data && r.data.id, due_date: input.due_date };
-  } catch (e) { return { error: sanitizeErr(e) }; }
+  return proposeChange({ type: 'create_personal_reminder', task: input.task, due_date: input.due_date }, ctx);
 }
 
 async function toolFlagInvoice(input, ctx) {
   if (!input.invoice_id) return { error: 'invoice_id required' };
-  if (!ctx.userId) return { error: 'user not signed in' };
-  try {
-    var fields = { updated_at: new Date().toISOString(), updated_by: ctx.userId };
-    if (input.flag === 'priority') fields.priority = 'high';
-    else fields.at_risk = true;
-    var r = await supabase.from('invoices').update(fields).eq('id', input.invoice_id);
-    if (r.error) return { error: sanitizeErr(r.error) };
-    return { flagged: true, invoice_id: input.invoice_id, flag: input.flag || 'at_risk' };
-  } catch (e) { return { error: sanitizeErr(e) }; }
+  return proposeChange({ type: 'flag_invoice', invoice_id: input.invoice_id, flag: input.flag === 'priority' ? 'priority' : 'at_risk' }, ctx);
 }
 
 var HANDLERS = {
@@ -380,10 +376,16 @@ export async function POST(request) {
       "When the user asks a factual question, call the appropriate tool, then respond in plain language. " +
       "Be concise. Be direct. Prefer bullet points for lists of items. Surface the 2-3 most important numbers. " +
       "When drafting emails, call draft_email — don't write the email out as prose. " +
+      "create_ticket, create_reminder and flag_invoice only PROPOSE a change: the person must press Yes before anything happens, so never say it is done. A tool that answers 'Not your access' means this person may not see or do that: say so plainly. " +
       "For decision-oriented questions, reason step by step, then give a clear recommendation.";
 
-    var result = await runToolLoop(apiKey, system, messages, { userId: userId, canTotals: !!(totWQ && totWQ.ok), authHeader: request.headers.get('authorization') || '' });
-    return Response.json({ ok: true, answer: result.answer, iterations: result.iterations, tool_calls: result.tool_calls, drafts: result.drafts, hit_ceiling: !!result.hit_ceiling });
+    // Assistant lock-down — the person's own switches (read once) decide what the tools may show and propose
+    var permCtx = await loadUserPermissions(supabase, userId);
+    var peopleRes = null; try { peopleRes = await supabase.from('users').select('id, name, role'); } catch (eP) { peopleRes = null; }
+    var toolCtx = { userId: userId, canTotals: !!(totWQ && totWQ.ok), authHeader: request.headers.get('authorization') || '',
+      permCtx: permCtx, scope: readScope(permCtx), isSuper: permCtx && permCtx.isSuperAdmin === true, people: (peopleRes && peopleRes.data) || [], proposals: [] };
+    var result = await runToolLoop(apiKey, system, messages, toolCtx);
+    return Response.json({ ok: true, answer: result.answer, iterations: result.iterations, tool_calls: result.tool_calls, drafts: result.drafts, pending_actions: toolCtx.proposals, hit_ceiling: !!result.hit_ceiling });
   } catch (e) {
     console.error('[ask-v2] error:', e);
     return Response.json({ ok: false, error: sanitizeErr(e) });
