@@ -60,6 +60,7 @@ import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
 import { currentDestKey, readFrameChoice, writeFrameChoice, frameLookFor } from '../lib/hub-nav';
+import { readWideView, pageIsWide, WIDE_VIEW_EVENT } from '../lib/wide-view'; // Max 8 Dec 2026: Profitability uses the whole window
 import QuotesTab from '../components/QuotesTab';
 import EgyptBankTab from '../components/EgyptBankTab';
 import OpenAccountsTab from '../components/OpenAccountsTab';
@@ -2145,6 +2146,10 @@ function HubApp() {
   const [oldHomeOpen, setOldHomeOpen] = useState(false); // New Home: the old Home folded under it until opened
   const [nhFeedCounts, setNhFeedCounts] = useState(null); // New Home step 2: the work feed's own counts for the number strip
   const [acctSub, setAcctSub] = useState('dashboard'); // the Accounting screen showing now (told by AccountingTab)
+  // Max 8 Dec 2026 ("need to be able to pull the screen out to see the entire page") — on Profitability the 1280 px cap is lifted while
+  // the person's Wide view is on (default on, remembered in this browser; the button sits on the Profitability screen)
+  const [wideView, setWideView] = useState(true);
+  useEffect(() => { setWideView(readWideView()); const heard = (e) => setWideView(!!(e && e.detail)); window.addEventListener(WIDE_VIEW_EVENT, heard); return () => window.removeEventListener(WIDE_VIEW_EVENT, heard); }, []);
   const [frameAcctSub, setFrameAcctSub] = useState(null); // { k, n } | null — an Accounting screen picked in the new menu
   const [frameLastTab, setFrameLastTab] = useState({}); // menu line → the tab last used there
   // The browser's storage is touched ONLY for a person who may use the switch, and never unguarded: where site storage is blocked the
@@ -5712,7 +5717,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFF</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFG</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -6202,7 +6207,7 @@ function HubApp() {
         </aside>
 
         {/* Content */}
-        <main role="main" aria-label="Content area" data-hub-look={hubLook || undefined} className={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' ? 'flex-1 p-2 w-full max-w-none' : 'flex-1 p-4 max-w-7xl mx-auto lg:ml-0'} style={{ minWidth: 0 }}>
+        <main role="main" aria-label="Content area" data-hub-look={hubLook || undefined} className={tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' ? 'flex-1 p-2 w-full max-w-none' : pageIsWide(tab, acctSub, wideView) ? 'flex-1 p-4 w-full max-w-none' : 'flex-1 p-4 max-w-7xl mx-auto lg:ml-0'} style={{ minWidth: 0 }}>
 
           {/* v55.83-ABG — new menu ON: where you are (group › screen) and the tabs of that screen. The screen below is untouched. */}
           {newFrameOn && <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" />}

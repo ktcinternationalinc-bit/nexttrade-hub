@@ -28,6 +28,7 @@ import KeepYardsPreview from './KeepYardsPreview'; // v55.83-VX — before / aft
 import BillPeek from './BillPeek'; // v55.83-VY — a bill paid from RTM / NextTrade funds, opened on top
 import ExpenseDetail from './ExpenseDetail'; // v55.83-VT — what is behind one expense figure
 import PnlFormula from './PnlFormula'; // v55.83-VT — the formula of a row, with its numbers
+import { readWideView, writeWideView } from '../lib/wide-view'; // Max 8 Dec 2026 — Wide view: the page uses the whole window
 import PeriodPaidComparison, { negativeInk } from './PeriodPaidComparison';
 import { combinePaidComparisons } from '../lib/period-paid-comparison';
 import { pnlFormula, periodInvoices } from '../lib/pnl-expense-detail';
@@ -40,7 +41,9 @@ import { KTC_EXPENSES_CHANGED, notifyKtcExpensesChanged } from '../lib/expense-r
 var INK = '#0f172a'; var SUB = '#475569'; var LINE = '#e2e8f0';
 // v55.83-TC (Max, Nov 16: "you need a bottom and side scroll bar to move within the square") — the Hub's dark theme draws 6 px white
 // scroll bars, invisible on these white tables. These are grey, 14 px, always there.
-var SCROLL_CSS = '.pl-scroll{scrollbar-width:auto;scrollbar-color:#94a3b8 #e2e8f0}.pl-scroll::-webkit-scrollbar{width:14px;height:14px}.pl-scroll::-webkit-scrollbar-track{background:#e2e8f0}.pl-scroll::-webkit-scrollbar-thumb{background:#94a3b8;border-radius:7px;border:3px solid #e2e8f0}.pl-scroll::-webkit-scrollbar-thumb:hover{background:#64748b}.pl-scroll::-webkit-scrollbar-corner{background:#e2e8f0}';
+var SCROLL_CSS = '.pl-scroll{scrollbar-width:auto;scrollbar-color:#94a3b8 #e2e8f0}.pl-scroll::-webkit-scrollbar{width:14px;height:14px}.pl-scroll::-webkit-scrollbar-track{background:#e2e8f0}.pl-scroll::-webkit-scrollbar-thumb{background:#94a3b8;border-radius:7px;border:3px solid #e2e8f0}.pl-scroll::-webkit-scrollbar-thumb:hover{background:#64748b}.pl-scroll::-webkit-scrollbar-corner{background:#e2e8f0}' +
+  // Max 8 Dec 2026 — every figure on one line (no 8-line stacks); the description, Needs attention and the drill-down panel wrap on purpose
+  '.pl-cells td,.pl-cells th{white-space:nowrap}.pl-cells td.pl-wrap,.pl-cells th.pl-wrap{white-space:normal}';
 function fmt(n) { if (n === undefined) { return '🔒'; } return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); } // v55.83-XK — undefined = hidden by the server (🔒), never 0
 function usd(n) { return n === undefined ? '🔒' : '$' + fmt(n); } // Keep hidden values redacted; format visible amounts without recursion.
 function pf(n) { return n === undefined ? '🔒 hidden' : usd(n); } // v55.83-TG — profit hidden without 'P&L: See profit & margin'
@@ -124,6 +127,12 @@ export default function ProfitabilityTab(props) {
   // v55.83-UI (Max, Nov 18: "more professional ... extra text on hover ... a scroll bar to move left to right ... show more of the screen")
   var sAb = useState(false); var showAbout = sAb[0]; var setShowAbout = sAb[1];
   var sFull = useState(false); var full = sFull[0]; var setFull = sFull[1];
+  // Max 8 Dec 2026 ("need to be able to pull the screen out to see the entire page") — Wide view lifts the Hub's 1280 px page cap on
+  // this screen (page.jsx listens); on by default, remembered in this browser. costOpen: the "Cost from" bills folded out per line.
+  var sWide = useState(true); var wideOn = sWide[0]; var setWideOn = sWide[1];
+  useEffect(function () { setWideOn(readWideView()); }, []);
+  function toggleWide() { var on = !wideOn; setWideOn(on); writeWideView(on); }
+  var sCostOpen = useState({}); var costOpen = sCostOpen[0]; var setCostOpen = sCostOpen[1];
   var topBar = useRef(null); var topInner = useRef(null); var tableBox = useRef(null); 
   // v55.83-UI (Max: "2 layers ... when we scroll the second layer that starts with invoice disappears") — the shipments header sticks
   // right UNDER the main header while its shipments are on screen; outerHead measures how tall the main header is
@@ -600,7 +609,7 @@ export default function ProfitabilityTab(props) {
     if (!canEdit || !c.release || (partName === 'trucking' ? c.trucking_kind : c.freight_kind) === 'bill') { return null; }
     if (!data.part_estimates_ready) { return null; }
     var k = 'cp:' + c.release + ':' + partName; var rel = c.release_raw || c.release;
-    return <div className="mt-0.5 flex gap-1 items-center justify-end flex-wrap" onClick={function (e) { e.stopPropagation(); }}>
+    return <div className="mt-0.5 flex gap-1 items-center justify-end flex-nowrap" onClick={function (e) { e.stopPropagation(); }}>
       <span style={{ fontSize: 9 }}>$</span>
       <input value={draft[k] === undefined ? '' : draft[k]} onChange={function (e) { d(k, e.target.value); }} placeholder="release total" aria-label={partName + ' cost for release ' + rel} title={'The ' + partName + ' cost for the WHOLE release ' + rel + ' (shared over its lines by pounds). Used until its bill is in the Hub.'} className="nt-light px-1 py-0.5 rounded text-[10px]" style={Object.assign({ width: 72 }, inp)} />
       <button type="button" disabled={busy || draft[k] === undefined || String(draft[k]).trim() === ''} onClick={function (e) { e.stopPropagation(); act({ action: 'set_part_estimate', release: rel, part: partName, amount: draft[k] }, (partName === 'trucking' ? 'Trucking' : 'Freight') + ' saved for release ' + rel + '. The bill replaces it when it arrives.').then(function (ok) { if (ok) { var o = Object.assign({}, draft); delete o[k]; setDraft(o); } }); }} className="px-1.5 py-0.5 rounded font-extrabold text-[10px]" style={{ background: '#b45309', color: '#ffffff' }}>save</button>
@@ -610,14 +619,14 @@ export default function ProfitabilityTab(props) {
   function cellsTable(cells, invoiceRow, nested) {
     // nested (inside a report table): no scroll box of its own, so its header sticks against the report's scroll box, under the main header
     return <div className={(nested ? '' : 'overflow-auto pl-scroll ') + 'rounded nt-solid-head'} style={nested ? { border: '1px solid #7dd3fc' } : { border: '1px solid #cbd5e1', maxHeight: '55vh' }}>
-      <table className="w-full text-[10px]" style={{ minWidth: 1500 }}>
+      <table className="w-full text-[10px] pl-cells" style={{ minWidth: 1500 }}>
         <thead style={{ top: nested ? headH : 0, zIndex: 4 }}><tr>{['Invoice', 'Customer', 'Release', 'Original description', 'Original qty', 'Pounds', 'Goods revenue', '$ / lb', 'Transport charged', 'Goods cost', 'Cost from', 'Commission', 'Inbound', 'Bonded / brokerage', 'Goods profit', 'Trucking (our cost)', 'Freight / shipping (our cost)', 'Transport profit', 'Total profit', 'Needs attention'].filter(showColumn).map(function (h) { return <th key={h} className="px-1.5 py-1 text-left font-bold nt-th-sub" style={th}>{h}</th>; })}</tr></thead>
         <tbody>{cells.map(function (c, i) {
           return <tr key={c.invoice_id + ':' + c.line_id + ':' + c.release + ':' + i} style={{ background: i % 2 ? '#f8fafc' : '#ffffff', color: INK, borderTop: '1px solid ' + LINE }}>
-            <td className="px-1.5 py-1 font-bold">{c.invoice}<div style={{ color: SUB }}>{c.invoice_date}</div>{showProfit && c.invoice_id && <button type="button" onClick={function (e) { e.stopPropagation(); setPeekId(c.invoice_id); }} className="mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold" title={'See invoice ' + c.invoice + ' — Edit invoice is inside'} style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #93c5fd' }}>view invoice</button>}</td>
+            <td className="px-1.5 py-1 font-bold">{c.invoice}<div style={{ color: SUB }}>{c.invoice_date}{showProfit && c.invoice_id && <button type="button" onClick={function (e) { e.stopPropagation(); setPeekId(c.invoice_id); }} className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-bold" title={'See invoice ' + c.invoice + ' — Edit invoice is inside'} style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #93c5fd' }}>view invoice</button>}</div></td>
             <td className="px-1.5 py-1">{c.customer}</td>
             <td className="px-1.5 py-1">{c.release_raw || <span style={{ color: '#b45309' }}>none</span>}<div style={{ color: c.origin ? SUB : '#b45309' }}>{c.origin || 'origin unknown'}</div></td>
-            <td className="px-1.5 py-1">{c.description}</td>
+            <td className="px-1.5 py-1 pl-wrap" style={{ minWidth: 240, maxWidth: 380 }}>{c.description}</td>
             <td className="px-1.5 py-1 text-right">{fmt(c.orig_qty) + ' ' + (c.orig_unit ? (UNIT_WORDS[c.orig_unit] || c.orig_unit) : '')}{showProfit && <div style={{ color: SUB }}>{'@ $' + Number(c.orig_unit_price || 0).toFixed(4) + (c.unit_factor && c.unit_factor !== 1 ? ' · ×' + c.unit_factor : '')}</div>}</td>
             <td className="px-1.5 py-1 text-right font-bold">{c.pounds === null ? <span style={{ color: '#b45309' }}>unit not set</span> : (c.keep_unit ? <span title={'Kept in yards — not converted to pounds. Shipping weight ' + fmt0(c.pounds) + ' lb is used only to share the release’s shipping cost.'}>{fmt0(c.sold_qty) + (c.sold_unit === 'lm' ? ' m' : ' yd')}<div style={{ color: SUB, fontWeight: 400 }}>{c.sold_unit === 'lm' ? 'kept in metres (= ' + fmt0(c.sold_yards) + ' yd)' : 'kept in yards'}</div></span> : fmt0(c.pounds))}</td>
             {showProfit && <td className="px-1.5 py-1 text-right">{cellMoney(c.goods_revenue)}{c.cnf_shipping_included && <div style={{ color: SUB }}>Included shipping: {cellMoney(c.cnf_shipping_cost)}<br />Product after shipping: {cellMoney(c.product_net_revenue)}</div>}{!c.goods_price_confirmed && <div style={{ color: '#b45309' }}>not confirmed</div>}</td>}
@@ -641,7 +650,13 @@ export default function ProfitabilityTab(props) {
                 {c.keep_unit ? <span>{c.sold_unit === 'lm' ? 'per m' : 'per yd'}</span> : null}{c.keep_unit ? null : <span>+</span>}<input hidden={!!c.keep_unit} value={draft['lm:' + c.line_id] !== undefined ? draft['lm:' + c.line_id] : (c.cost_method === 'manual' ? String(c.commission_per_lb || 0) : '')} onChange={function (e) { d('lm:' + c.line_id, e.target.value); }} placeholder="comm. / lb" className="nt-light rounded px-1 text-[10px]" style={Object.assign({ width: 64 }, inp)} title="Commission per pound (0 if none)" />
                 <button disabled={busy || !data.manual_costs_ready} onClick={function () { act({ action: 'set_manual_cost', level: 'line', invoice_item_id: c.line_id, cost_unit: c.keep_unit ? 'sold_unit' : 'lb', cost_per_lb: draft['lc:' + c.line_id] === undefined ? (c.cost_method === 'manual' ? (c.keep_unit ? c.base_cost_per_sold_unit : c.base_cost_per_lb) : '') : draft['lc:' + c.line_id], commission_per_lb: c.keep_unit ? '' : draft['lm:' + c.line_id] === undefined ? (c.cost_method === 'manual' ? c.commission_per_lb : '') : draft['lm:' + c.line_id] }, 'Cost for this sale saved (typed by hand).'); }} className="px-1.5 rounded text-[10px] font-extrabold" style={{ background: '#7c2d12', color: '#ffffff' }} title={data.manual_costs_ready ? 'Save this cost for this sale only. Leave the cost empty and save to remove it.' : 'Run sql/v55-83-SY-profitability.sql in Supabase once more to turn this on'}>save</button>
               </div>}
-              {(c.cost_sources || []).length > 0 && <div style={{ color: SUB }}>{(c.cost_sources || []).slice(0, 3).map(function (s) { return s.bill_number || '?'; }).join(', ') + ((c.cost_sources || []).length > 3 ? ' +' + ((c.cost_sources || []).length - 3) : '')}</div>}</td>
+              {(c.cost_sources || []).length > 0 && (function () {
+                // Max 8 Dec 2026 — one line: how many bills, then the bills themselves on hover or folded out (nothing dropped)
+                var ck = c.invoice_id + ':' + c.line_id + ':' + c.release + ':' + i; var srcs = c.cost_sources || []; var isOpenC = !!costOpen[ck];
+                var nums = srcs.map(function (s) { return s.bill_number || '?'; }).filter(function (x, ix, arr) { return arr.indexOf(x) === ix; });
+                return <span>{' · '}<button type="button" onClick={function (e) { e.stopPropagation(); var o = Object.assign({}, costOpen); if (isOpenC) { delete o[ck]; } else { o[ck] = true; } setCostOpen(o); }} aria-expanded={isOpenC} className="font-bold" style={{ color: '#1d4ed8', background: 'transparent', padding: 0 }} title={'Bills ' + nums.join(', ') + ' — click to ' + (isOpenC ? 'fold them away' : 'list them here')}>{(isOpenC ? '▾ ' : '▸ ') + nums.length + (nums.length === 1 ? ' bill' : ' bills') + ' (' + nums[0] + (nums.length > 1 ? ' +' + (nums.length - 1) : '') + ')'}</button>
+                  {isOpenC && <div className="mt-0.5" style={{ color: SUB }}>{srcs.map(function (s, si) { return <div key={si}>{(s.vendor ? s.vendor + ' ' : '') + (s.bill_number || '?') + ' · ' + (s.bill_date || '') + ' · ' + fmt0(s.pounds) + ' lb · $' + (s.cost === null ? '?' : fmt(s.cost))}</div>; })}</div>}</span>;
+              })()}</td>
             <td className="px-1.5 py-1 text-right">{cellMoney(c.commission)}</td>
             <td className="px-1.5 py-1 text-right">{cellMoney(c.inbound_allowance)}</td>
             <td className="px-1.5 py-1 text-right">{cellMoney(c.bonded)}{c.bonded_from && <div style={{ color: SUB, fontSize: 9 }}>{c.bonded_from}</div>}</td>
@@ -650,7 +665,7 @@ export default function ProfitabilityTab(props) {
             <td className="px-1.5 py-1 text-right">{c.freight_cost === null ? <span style={{ color: '#b45309' }}>none yet</span> : usd(c.freight_cost)}<div style={{ color: c.freight_kind === 'bill' ? SUB : '#b45309', fontSize: 9 }}>{c.freight_from || ''}</div>{cellPartInput(c, 'freight')}</td>
             {showProfit && <td className="px-1.5 py-1 text-right">{c.transport_profit === undefined ? "🔒" : c.transport_profit === null ? <span style={{ color: "#b45309" }}>unknown</span> : "$" + fmt(c.transport_profit)}</td>}
             {showProfit && <td className="px-1.5 py-1 text-right font-extrabold" style={{ color: c.complete ? (c.profit >= 0 ? '#065f46' : '#7f1d1d') : '#78350f' }}>{pf(c.profit)}<div className="font-bold">{c.complete ? 'complete' : 'known part only'}</div></td>}
-            <td className="px-1.5 py-1" style={{ color: '#92400e' }}>{(c.flags || []).filter(function (f, ix, arr) { return arr.indexOf(f) === ix; }).map(function (f) { return <div key={f}>{'• ' + (FLAG_WORDS[f] || f)}</div>; })}
+            <td className="px-1.5 py-1 pl-wrap" style={{ color: '#92400e', minWidth: 260 }}>{(c.flags || []).filter(function (f, ix, arr) { return arr.indexOf(f) === ix; }).map(function (f) { return <div key={f}>{'• ' + (FLAG_WORDS[f] || f)}</div>; })}
               {invoiceRow && canEdit && <div className="mt-0.5"><select value={c.orig_unit || ''} onChange={function (e) { act({ action: 'set_line_unit', invoice_item_id: c.line_id, unit: e.target.value }, 'Unit of this one line saved.'); }} className="nt-light rounded text-[10px]" style={inp} title="Unit of THIS line only (overrides the unit of the description)">
                 <option value="">line unit: as the description</option><option value="lb">this line: pounds</option><option value="kg">this line: kilograms</option><option value="t">this line: tons</option><option value="yd">this line: yards</option><option value="lm">this line: linear metres</option></select></div>}</td>
           </tr>;
@@ -988,6 +1003,7 @@ export default function ProfitabilityTab(props) {
       </div>
       <div className="flex items-center gap-2 mb-1 text-[11px]" style={{ color: SUB }}>
         <button ref={fullBtn} onClick={function () { setFull(!full); }} className="px-2.5 py-1 rounded-lg font-extrabold" style={full ? { background: '#0f172a', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155', border: '1px solid ' + LINE }} title={full ? 'Back to the normal page (Esc)' : 'Show the table on the whole screen'}>{full ? '✕ Exit full screen' : '⤢ Full screen'}</button>
+        {!full && <button type="button" onClick={toggleWide} className="px-2.5 py-1 rounded-lg font-extrabold" style={wideOn ? { background: '#0f172a', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155', border: '1px solid ' + LINE }} aria-pressed={wideOn} title={wideOn ? 'The page uses the whole window. Click to go back to the narrower page.' : 'Use the whole width of the window for this page (remembered in this browser)'}>{wideOn ? '↔ Wide view: on' : '↔ Wide view: off'}</button>}
         <span>Click a period to open its breakdown · drag the bar below to move left / right</span>
         {!expOn && expOff && <span style={{ color: '#b45309', fontWeight: 700 }}>{expOff.long}</span>}
         {expOn && <span style={{ color: totalExp.complete ? '#065f46' : '#b45309', fontWeight: 700 }}>{'Expenses: ' + totalExp.loaded + ' of ' + totalExp.periods + ' periods loaded' + (totalExp.loading ? ' · ' + totalExp.loading + ' loading…' : '') + (totalExp.failed ? ' · ' + totalExp.failed + ' failed' : '') + (totalExp.unavailable ? ' · ' + totalExp.unavailable + ' not open to you' : '')}</span>}
@@ -1131,7 +1147,7 @@ export default function ProfitabilityTab(props) {
   function rowTds(r, isInvoice, isOpen, sub) {
     var pc = sub ? 'px-2 py-1 text-right tabular-nums' : 'px-2 py-1.5 text-right tabular-nums';
     var cells = [
-      <td key="c0" className={sub ? 'px-2 py-1' : 'px-2 py-1.5 font-bold'} style={Object.assign({ position: 'sticky', left: 0, zIndex: 1, background: 'inherit', minWidth: 220, maxWidth: 300 }, sub ? { paddingLeft: 26 } : {})}>{(isOpen ? '▾ ' : '▸ ') + r.label}
+      <td key="c0" className={sub ? 'px-2 py-1' : 'px-2 py-1.5 font-bold'} style={Object.assign({ position: 'sticky', left: 0, zIndex: 1, background: 'inherit', minWidth: 220, maxWidth: 300, whiteSpace: 'normal' }, sub ? { paddingLeft: 26 } : {})}>{(isOpen ? '▾ ' : '▸ ') + r.label}
         {!sub && r.grouped && <span className="ml-1 text-[9px] font-semibold" style={{ color: '#64748b' }}>{'(' + r.name_list.length + ' names)'}</span>}
         {isInvoice && r.invoice && <div className="font-normal" style={{ color: SUB }}>{r.invoice.date + ' · ' + r.invoice.customer + ' · ' + (r.invoice.basis ? BASIS_WORDS[r.invoice.basis] + (r.invoice.basis_source === 'customer' ? ' (customer’s usual)' : r.invoice.basis_source === 'inferred' ? ' (inferred by rule)' : r.invoice.basis_source === 'shipping_line_rule' ? ' (assumed — shipping line on the invoice, not in the price)' : r.invoice.basis_source === 'invoice_text' ? ' (stated on invoice)' : r.invoice.basis_source === 'invoice_form' ? (r.invoice.shipping_terms === 'CNF_SEPARATE' ? ' (separate shipping line — set on invoice)' : ' (set on invoice)') : '') : 'basis not set') + ' · ' + (r.invoice.releases.map(function (x) { return x.raw; }).join(', ') || 'no release')}</div>}
         {showProfit && isInvoice && !sub && r.invoice && r.invoice.id && <button type="button" onClick={function (e) { e.stopPropagation(); setPeekId(r.invoice.id); }} className="mt-0.5 px-1.5 py-0.5 rounded text-[10px] font-bold" style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe' }} title="Open a copy of this invoice. From there, Edit opens it in the Invoices screen.">🧾 view invoice</button>}</td>,
@@ -1159,7 +1175,7 @@ export default function ProfitabilityTab(props) {
     return cells;
   }
   function detailRow(key, r, cs, isInvoice, columnCount) {
-    return <tr key={key + ':d'}><td colSpan={columnCount} className="px-2 py-2" style={{ background: '#f1f5f9' }}>
+    return <tr key={key + ':d'}><td colSpan={columnCount} className="px-2 py-2 pl-wrap" style={{ background: '#f1f5f9' }}>
       {isInvoice && invoicePanel(r)}
       {view === 'customer' && customerPanel(r, cs)}
       <div className="text-[10px] mb-1" style={{ color: SUB }}>{'Releases: ' + (r.release_list.length ? r.release_list.join(', ') : 'none') + ' · ' + r.invoice_count + ' invoice(s) · ' + cs.length + ' line(s). Hover over “Cost from” to see the supplier bills behind a cost.'}</div>
@@ -1177,11 +1193,12 @@ export default function ProfitabilityTab(props) {
     var tableView = <div role={full ? 'dialog' : undefined} aria-modal={full ? 'true' : undefined} aria-label={full ? 'Profitability table, full screen' : undefined} style={full ? { position: 'fixed', inset: 0, zIndex: 200, background: '#ffffff', color: INK, padding: 10, display: 'flex', flexDirection: 'column' } : {}}>
       <div className="flex items-center gap-2 mb-1 text-[11px]" style={{ color: SUB }}>
         <button ref={fullBtn} onClick={function () { setFull(!full); }} className="px-2.5 py-1 rounded-lg font-extrabold" style={full ? { background: '#0f172a', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155', border: '1px solid ' + LINE }} title={full ? 'Back to the normal page (Esc)' : 'Show the table on the whole screen'}>{full ? '✕ Exit full screen' : '⤢ Full screen'}</button>
+        {!full && <button type="button" onClick={toggleWide} className="px-2.5 py-1 rounded-lg font-extrabold" style={wideOn ? { background: '#0f172a', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155', border: '1px solid ' + LINE }} aria-pressed={wideOn} title={wideOn ? 'The page uses the whole window. Click to go back to the narrower page.' : 'Use the whole width of the window for this page (remembered in this browser)'}>{wideOn ? '↔ Wide view: on' : '↔ Wide view: off'}</button>}
         <span>Drag the bar below to move left / right · hover, tap or Tab to an amber dot for details</span>
       </div>
       <div ref={topBar} onScroll={function () { syncFrom(topBar, tableBox); }} className="overflow-x-auto overflow-y-hidden pl-scroll" style={{ height: 16, marginBottom: 2 }}><div ref={topInner} style={{ height: 1 }} /></div>
       <div ref={tableBox} onScroll={function () { syncFrom(tableBox, topBar); }} className="overflow-auto rounded pl-scroll nt-solid-head" style={{ border: '1px solid ' + LINE, maxHeight: full ? 'none' : '75vh', flex: full ? '1 1 auto' : undefined }}>
-      <table className="w-full text-[11px]" style={{ minWidth: 1500 }}>
+      <table className="w-full text-[11px] pl-cells" style={{ minWidth: 1500 }}>
         <thead ref={outerHead}><tr>{columns.map(function (hx, i) { var h = hx[0]; return <th key={h + i} title={hx[1] || undefined} className={'px-2 py-1.5 font-bold sticky top-0 ' + (i === 0 ? 'text-left' : 'text-right')} style={i === 0 ? Object.assign({}, th, { left: 0, zIndex: 3 }) : Object.assign({}, th, { zIndex: 2, cursor: hx[1] ? 'help' : 'default' })}>{h}</th>; })}</tr></thead>
         <tbody>{rows.map(function (r, i) {
           var isOpen = open === view + ':' + r.key;
