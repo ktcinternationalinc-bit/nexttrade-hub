@@ -895,6 +895,10 @@ export async function POST(request) {
       // the ticket state changed. Fix: cross-check each alert's referenced
       // entity against live state. If the condition is no longer true,
       // auto-acknowledge the alert and skip it.
+      // Max 8 Dec (after AEX): this used to read isFirstGreeting BEFORE it was set further down (a var is undefined
+      // until then), so the watcher's alerts never reached the greeting. Decide "is this the opening greeting" here,
+      // once, for both the alerts and the morning briefing below.
+      var isFirstGreeting = body.isGreeting === true || (!question || /^(hi|hello|hey|good morning|good afternoon|good evening|what.s up|sabah)/i.test(String(question || '').trim()));
       var watcherAlerts = [];
       if (isFirstGreeting && userId) {
         try {
@@ -979,8 +983,7 @@ export async function POST(request) {
       // OR when the question is empty/looks like an opening — avoids running
       // the full scan on every chat turn.
       var briefing = null;
-      var isFirstGreeting = body.isGreeting === true || (!question || /^(hi|hello|hey|good morning|good afternoon|good evening|what.s up|sabah)/i.test(String(question || '').trim()));
-      if (isFirstGreeting && userId) {
+      if (isFirstGreeting && userId) { // isFirstGreeting is set above the alerts block
         try {
           var briefingDataRes = await Promise.all([
             supabase.from('tickets').select('id, ticket_number, title, status, priority, due_date, assigned_to, created_by, additional_assignees, is_private, private_to, is_confidential').neq('status', 'Closed').limit(500),

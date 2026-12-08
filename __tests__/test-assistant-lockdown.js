@@ -331,6 +331,18 @@ async function main() {
   var v5 = await askv2(STAFF, { question: 'alerts?' });
   check('alerts: only the person\'s own', JSON.stringify(v5.body.tool_calls).indexOf('OTHERALERT') < 0 && JSON.stringify(v5.body.tool_calls).indexOf('Staff alert') >= 0, v5.body.tool_calls);
 
+  console.log('7b. the opening greeting carries the person\'s own watcher alerts (they never showed before: read before it was set)');
+  seed(); aiCalls = []; aiReplies = ['Good morning.'];
+  await ask(STAFF, { question: 'Greet the user after sign-in.', isGreeting: true, mode: 'greeter', systemOverride: 'You are Nadia.' }); // what AIGreeter sends at sign-in
+  var greetPrompt = aiCalls.length ? aiCalls[aiCalls.length - 1].system : '';
+  check('opening greeting: the AI sees the person\'s own alert', /RECENT ALERTS FROM THE PROACTIVE WATCHER/.test(greetPrompt) && greetPrompt.indexOf('Staff alert') >= 0, greetPrompt.slice(-400));
+  check('opening greeting: someone else\'s alert is not there', greetPrompt.indexOf('OTHERALERT') < 0);
+  seed(); aiCalls = []; aiReplies = ['ok'];
+  await ask(STAFF, { question: 'open a ticket for the gate', mode: 'greeter', systemOverride: 'You are Nadia.' });
+  check('a normal question does not repeat the alerts', (aiCalls.length ? aiCalls[aiCalls.length - 1].system : 'x').indexOf('RECENT ALERTS FROM THE PROACTIVE WATCHER') < 0);
+  var routeNow = fs.readFileSync(path.join(ROOT, 'src/app/api/ask/route.js'), 'utf8');
+  check('the route decides "opening greeting" before the alerts block reads it', routeNow.indexOf('var isFirstGreeting') >= 0 && routeNow.indexOf('var isFirstGreeting') < routeNow.indexOf('if (isFirstGreeting && userId)'));
+
   console.log('8. the screens');
   var greeter = fs.readFileSync(path.join(ROOT, 'src/components/AIGreeter.jsx'), 'utf8');
   check('dashboard chat: "Check before I change anything" card with Yes / No under the reply', /Check before I change anything/.test(greeter) && /Yes, do it/.test(greeter) && /renderPendingPanel\(lastMsg\)/.test(greeter) && /renderPendingPanel\(m\)/.test(greeter));
