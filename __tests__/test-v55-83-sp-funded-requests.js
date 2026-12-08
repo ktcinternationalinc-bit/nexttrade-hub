@@ -122,7 +122,7 @@ async function approve(wid) {
   var s2 = await call(wires, 'u2', { action: 'signoff', id: wid, note: 'second check — matches' });
   return s1.ok && s2.ok && s2.approved;
 }
-var TODAY = new Date().toISOString().substring(0, 10);
+var TODAY = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); // the route checks dates against the New York business day (todayET); the UTC date broke this test from 7 pm to midnight ET
 
 (async function () {
   console.log('SP — B. a request drawn from the $50,000 transfer to RTM');

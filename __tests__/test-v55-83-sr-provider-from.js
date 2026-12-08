@@ -126,7 +126,7 @@ async function approve(wid) {
 }
 function snap(ps, cf) { var sp = ps.spending || {}; var cats = {}; (sp.categories || []).forEach(function (c) { cats[c.key] = c.total; });
   return { total_out: sp.total_out, real_spending: sp.real_spending, deductible: sp.deductible_spending, cats: cats, uncategorized: sp.uncategorized && sp.uncategorized.total, transfers: sp.transfers && sp.transfers.total, went_out: cf.summary.actual_out, came_in: cf.summary.actual_in, bills_paid: ps.bills.paid }; }
-var TODAY = new Date().toISOString().substring(0, 10);
+var TODAY = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' }); // the route checks dates against the New York business day (todayET); the UTC date broke this test from 7 pm to midnight ET
 
 (async function () {
   console.log('SR — C. the reports before and after a request to NextTrade is sent (the same money, only listed underneath)');
