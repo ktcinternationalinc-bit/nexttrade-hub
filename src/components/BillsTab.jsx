@@ -477,7 +477,7 @@ export default function BillsTab(props) {
     agreedMissing(validating.agreed, validating.bill && validating.bill.total_amount).forEach(function (m) { out.push(m); });
     return out;
   }
-  const shippingReviewBills = panel === 'weightcheck' ? bills.filter(bill => bill.record_status === 'active' && bill.validation_status !== 'validated' && !bill.price_resolved_at && bill.price_check?.flags?.some(flag => flag.code?.startsWith('shipment_')))
+  const shippingReviewBills = canView ? bills.filter(bill => bill.record_status === 'active' && bill.validation_status !== 'validated' && !bill.price_resolved_at && bill.price_check?.flags?.some(flag => flag.code?.startsWith('shipment_')))
     .sort((a, b) => String(b.bill_date || b.created_at || '').localeCompare(String(a.bill_date || a.created_at || ''))) : [];
   var pfLike = partnerFeeLookalikes(bills); // v55.83-ZP — bill id → the partner-fee bill (same vendor, same total) it looks like
   var payments = (data && data.payments) || [];
@@ -948,6 +948,17 @@ export default function BillsTab(props) {
     </div>
     {canView && <AdvancesPanel userProfile={userProfile} toast={toast} onChanged={load} />}{/* v55.83-TX — advance balances, always visible */}
     {canView && <FundsHeldPanel userProfile={userProfile} toast={toast} onChanged={load} openTarget={props.fundsTarget || null} />}{/* v55.83-WF — funds held, per transfer (closed until opened; reads only when opened) */}
+    {/* Max 8 Dec 2026 ("would probably look better on the bills validation page") — moved here from Warehouse check: trucking bills not validated yet
+        whose amount differs from the warehouse / Hub estimate. Each one opens its validation, where the difference is answered ✓ Validated or ✗ Disputed.
+        Light box with dark text set inline: the dark skin turns bg-white / text-slate-* grey (light-box-contrast rule). */}
+    {canView && shippingReviewBills.length > 0 && <details open data-testid="shipping-review" className="nt-paper hub-light mb-3 rounded-lg p-3" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #cbd5e1' }}>
+      <summary className="cursor-pointer text-sm font-extrabold" style={{ color: '#0f172a' }}>{'🚚 Shipping bills to review (' + shippingReviewBills.length + ')'}<span className="ml-2 text-xs font-normal" style={{ color: '#475569' }}>trucking billed different from the estimate — validate or dispute each one</span></summary>
+      {shippingReviewBills.map(bill => <div key={bill.id} className="mt-2 pt-2 text-xs" style={{ borderTop: '1px solid #e2e8f0', color: '#0f172a' }}>
+        <div className="flex flex-wrap items-center gap-2"><strong>{bill.vendor_name} · {bill.bill_number || 'Unnumbered bill'}</strong><time style={{ color: '#475569' }}>{bill.bill_date}</time>
+          <button type="button" className="font-bold underline" style={{ color: '#1d4ed8' }} onClick={() => { setPanel(null); showBillInList(bill); if (canManage) openValidationFor(bill); }}>{canManage ? 'Open validation' : 'Open bill'}</button></div>
+        <ul className="mt-1 list-disc pl-4" style={{ color: '#1e293b' }}>{bill.price_check.flags.filter(flag => flag.code?.startsWith('shipment_')).map((flag, index) => <li key={index}>{flag.text}</li>)}</ul>
+      </div>)}
+    </details>}
     {panel === 'nextrade' && <NextradeBillsPanel userProfile={userProfile} isSuperAdmin={isSuperAdmin} cats={cats} onClose={function () { setPanel(null); }} />}{/* v55.83-XX — grouped by the Bills categories; Pay ▸ chooser */}
     {panel === 'repeating' && <RepeatingBillsPanel userProfile={userProfile} canManage={canManage} cats={cats} toast={toast} onClose={function () { setPanel(null); }} onChanged={load} />}
     {panel === 'rules' && <PriceRulesPanel api={api} toast={toast} onClose={function () { setPanel(null); }} onChanged={load} />}
@@ -960,15 +971,6 @@ export default function BillsTab(props) {
     {panel === 'duplicates' && canView && <DuplicateBillsPanel userProfile={userProfile} onClose={function () { setPanel(null); }} onChanged={function () { load(); }} />}
     {panel === 'payments' && canView && <BillPaymentsReport api={api} onClose={function () { setPanel(null); }} />}{/* v55.83-ZZ */}
     {panel === 'weightcheck' && canWeightCheck && <>
-      <section className="mb-3 rounded-lg border border-slate-300 bg-white p-3 text-slate-900">
-        <h3 className="text-sm font-extrabold">Shipping bills to review</h3>
-        {!shippingReviewBills.length && <p className="mt-1 text-xs text-slate-600">No open shipping bill flags.</p>}
-        {shippingReviewBills.map(bill => <div key={bill.id} className="mt-2 border-t border-slate-200 pt-2 text-xs">
-          <div className="flex flex-wrap items-center gap-2"><strong>{bill.vendor_name} · {bill.bill_number || 'Unnumbered bill'}</strong><time>{bill.bill_date}</time>
-            <button type="button" className="font-bold text-blue-700 underline" onClick={() => { setPanel(null); showBillInList(bill); if (canManage) openValidationFor(bill); }}>{canManage ? 'Open validation' : 'Open bill'}</button></div>
-          <ul className="mt-1 list-disc pl-4">{bill.price_check.flags.filter(flag => flag.code?.startsWith('shipment_')).map((flag, index) => <li key={index}>{flag.text}</li>)}</ul>
-        </div>)}
-      </section>
       <WeightCheckPanel bills={bills} toast={toast} openDoc={openDoc} wirePreset={wcWire} onClose={function () { setPanel(null); }} />
     </>}{/* v55.83-XB */}
     {panel === 'statement' && canView && <VendorStatementPanel bills={bills} payments={payments} enrichWarnings={(data && data.enrich_warnings) || []} userProfile={userProfile} onClose={function () { setPanel(null); }}
