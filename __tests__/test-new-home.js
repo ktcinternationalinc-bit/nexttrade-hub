@@ -153,8 +153,8 @@ async function main() {
   console.log('5. page.jsx: only with the switch, nothing removed');
   var page = fs.readFileSync(path.join(ROOT, 'src/app/page.jsx'), 'utf8');
   check('NewHome is imported (runtime import present)', /^import NewHome from '\.\.\/components\/NewHome';/m.test(page));
-  check('the new Home renders only when newFrameOn (super admin switch)', /if \(!newFrameOn\) return homeFeed;[\s\S]{0,6000}<NewHome [\s\S]{0,200}workFeed=\{homeFeed\}/.test(page));
-  check('switch OFF → the same one work feed exactly as before (written once in page.jsx)', /var homeFeed = <WorkFeed userProfile=\{userProfile\} isSuperAdmin=\{isSuperAdmin\} modulePerms=\{modulePerms\} invoices=\{invoices\} invoicesStatus=\{invoicesStatus\} onOpen=\{openFromFeed\} backN=\{feedBackN\} \/>;\s*\/\/?[^\n]*\n?\s*if \(!newFrameOn\) return homeFeed;|var homeFeed = <WorkFeed userProfile=\{userProfile\} isSuperAdmin=\{isSuperAdmin\} modulePerms=\{modulePerms\} invoices=\{invoices\} invoicesStatus=\{invoicesStatus\} onOpen=\{openFromFeed\} backN=\{feedBackN\} \/>;\s*if \(!newFrameOn\) return homeFeed;/.test(page) && page.split('<WorkFeed ').length === 2);
+  check('the new Home renders only when newFrameOn (super admin switch)', /if \(!newFrameOn\) return homeFeed;[\s\S]{0,6000}<NewHome [\s\S]{0,200}workFeed=\{React\.cloneElement\(homeFeed, /.test(page));
+  check('switch OFF → the same one work feed exactly as before (written once in page.jsx, unchanged)', /var homeFeed = <WorkFeed userProfile=\{userProfile\} isSuperAdmin=\{isSuperAdmin\} modulePerms=\{modulePerms\} invoices=\{invoices\} invoicesStatus=\{invoicesStatus\} onOpen=\{openFromFeed\} backN=\{feedBackN\} \/>;\s*\/\/?[^\n]*\n?\s*if \(!newFrameOn\) return homeFeed;|var homeFeed = <WorkFeed userProfile=\{userProfile\} isSuperAdmin=\{isSuperAdmin\} modulePerms=\{modulePerms\} invoices=\{invoices\} invoicesStatus=\{invoicesStatus\} onOpen=\{openFromFeed\} backN=\{feedBackN\} \/>;\s*if \(!newFrameOn\) return homeFeed;/.test(page) && page.split('<WorkFeed ').length === 2);
   check('the old Home is folded only while the switch is ON and not opened', /id="old-home-wrap" data-old-home="wrap" style=\{newFrameOn && !oldHomeOpen \? \{ display: 'none' \} : undefined\}/.test(page) && /end old-home-wrap \(New Home\)/.test(page));
   var wrapAt = page.indexOf('data-old-home="wrap"'), wrapEnd = page.indexOf('end old-home-wrap (New Home)');
   var inside = page.slice(wrapAt, wrapEnd);
@@ -164,6 +164,47 @@ async function main() {
   check('every name the new block uses exists in page.jsx', ['dashboardCashFlow(', 'const pendingChecks = useMemo', 'const [treasury', 'const [fxRate', 'const [dashTickets', 'setShowReminderForm', 'setShowAddAnnouncement', 'const openDashboardModule', 'setDashboardTicketModal', 'const [oldHomeOpen, setOldHomeOpen] = useState(false)', 'todayET('].every(function (n) { return page.indexOf(n) >= 0; }));
   check('money only with the full dashboard (same gate as the old money tiles)', /var nhMoney = null;\s*if \(seeFullDashboard\) \{/.test(page));
   check('the FX pill moves under Also here only with the switch ON', /\{fxRate && !newFrameOn && \(/.test(page));
+  console.log('6. step 2 (AFE): answers you can click + the number strip');
+  var TK = [{ id: 'a', ticket_number: 'TKT-0012', title: 'Fix the scale', status: 'Open', due_date: '2020-01-01' },
+    { id: 'b', ticket_number: 'TKT-001', title: 'Short number', status: 'Open' },
+    { id: 'c', ticket_number: 'SYS-0003', title: 'System one', status: 'In Progress', due_date: '2999-01-01' }];
+  var INV = [{ id: 'i1', order_number: '2280', customer_name: 'Sample Paper Co', outstanding: 1500, total_amount: 3000, invoice_date: '2026-11-02' },
+    { id: 'i2', order_number: 'ORD-77', customer_name: 'Made Up Ltd', outstanding: 0, total_amount: 900 },
+    { id: 'i3', order_number: '5555', customer_name: 'Other Co', outstanding: 10 }];
+  var c1 = NH.answerCards('Late: TKT-0012 (Fix the scale). Also see order 2280 and ORD-77.', TK, INV);
+  check('an answer naming a ticket and invoices gives cards in the order they are named', c1.map(function (c) { return c.key; }).join(',') === 't:TKT-0012,i:2280,i:ORD-77', c1.map(function (c) { return c.key; }));
+  check('TKT-001 does not match inside TKT-0012 (whole number only)', !c1.some(function (c) { return c.key === 't:TKT-001'; }));
+  check('a plain number alone (an amount) is NOT an invoice card', NH.answerCards('You were paid $2,280 and 5555 lb shipped; 2280 kg', TK, INV).length === 0);
+  check('"#2280", "invoice 2280", "order no. 2280" are invoice cards', ['#2280', 'invoice 2280', 'Invoice #2280', 'order no. 2280', 'Order number: 2280'].every(function (s) { var r = NH.answerCards(s, [], INV); return r.length === 1 && r[0].invoice.id === 'i1'; }));
+  check('"order 22801" does not match order 2280', NH.answerCards('order 22801', [], INV).length === 0);
+  check('ticket numbers match in any case', NH.answerCards('see tkt-0012', TK, []).length === 1);
+  var many = []; for (var mi = 0; mi < 12; mi++) { many.push({ id: 'm' + mi, ticket_number: 'TKT-90' + (10 + mi), title: 'x' }); }
+  check('at most ' + NH.MAX_CARDS + ' cards', NH.answerCards(many.map(function (t) { return t.ticket_number; }).join(' '), many, []).length === NH.MAX_CARDS);
+  check('no lists → no cards (nothing beyond what the screens loaded)', NH.answerCards('TKT-0012 order 2280', [], []).length === 0 && NH.answerCards('TKT-0012', null, undefined).length === 0);
+  check('late = open and past due', NH.ticketLate(TK[0], '2026-12-08') === true && NH.ticketLate(TK[2], '2026-12-08') === false && NH.ticketLate({ status: 'Closed', due_date: '2020-01-01' }, '2026-12-08') === false);
+  var cardsHtml = RDS.renderToStaticMarkup(React.createElement(NH.AnswerCards, { cards: c1, fmtMoney: function (n) { return '$' + n; } }));
+  check('cards render: ticket with LATE, invoice OPEN with its open amount, PAID when nothing is owed, Open →', /data-card="ticket"/.test(cardsHtml) && /TKT-0012/.test(cardsHtml) && /LATE/.test(cardsHtml) && /INVOICE 2280/.test(cardsHtml) && /open \$1500/.test(cardsHtml) && /PAID/.test(cardsHtml) && /Open →/.test(cardsHtml));
+  check('no cards → nothing rendered', RDS.renderToStaticMarkup(React.createElement(NH.AnswerCards, { cards: [] })) === '');
+  check('cards only for a real answer (not for a refusal or an error)', /answer && mode !== 'refused' && mode !== 'error' \? answerCards\(answer, props\.cardTickets, props\.cardInvoices\)/.test(src));
+  check('a card opens through the page (ticket editor / invoice with Back)', /props\.onOpenTicket\(t\)/.test(src) && /props\.onOpenInvoice\(v\)/.test(src));
+
+  check('strip: no feed for this person → only Late tickets', NH.stripTiles(null, 2).map(function (t) { return t.key + '=' + t.n; }).join(',') === 'late=2');
+  check('strip: feed still reading → …, never 0', NH.stripTiles({ loading: true }, null).every(function (t) { return t.n === '…'; }) && NH.stripTiles({ loading: true }, null).length === 3);
+  check('strip: the feed\'s own numbers', NH.stripTiles({ todo: 7, stuck: 2, pay: 3 }, 0).map(function (t) { return t.key + '=' + t.n; }).join(',') === 'todo=7,stuck=2,pay=3,late=0');
+  var stripHtml = render({ userProfile: { id: SUPER, name: 'Owner' }, isSuperAdmin: false, workFeed: feedSlot, feedCounts: { todo: 4, stuck: 1, pay: 0 }, myTickets: [{ id: 't1', title: 'x', late: true }] });
+  check('the strip renders above the Ask box with To do / Stuck / Bills not paid / Late tickets', /data-new-home="strip"/.test(stripHtml) && stripHtml.indexOf('data-new-home="strip"') < stripHtml.indexOf('data-ask-hub="box"') && /data-tile="todo"/.test(stripHtml) && /data-tile="stuck"/.test(stripHtml) && /data-tile="pay"/.test(stripHtml) && /data-tile="late"/.test(stripHtml));
+  check('the work feed slot can be scrolled to from the strip', /id="new-home-feed"/.test(stripHtml));
+
+  var wf = fs.readFileSync(path.join(ROOT, 'src/components/WorkFeed.jsx'), 'utf8');
+  var earlyRet = wf.indexOf('if (!subject && !acc.any && !editor && !blocked.length) { return null; }');
+  var cntHook = wf.indexOf('useEffect(() => { if (!props.onCounts || subject) return;');
+  check('work feed: reports its counts only when asked (onCounts) and never for another person\'s feed', cntHook > 0);
+  check('work feed: the new hooks sit before its early return (React hook order kept)', cntHook > 0 && earlyRet > cntHook && wf.indexOf('const countsRef = useRef(null)') < earlyRet);
+  check('work feed: the counts are the same numbers as its own tiles', /countsRef\.current = feed \? \{ todo: total, stuck: stuckN, pay: payN \} : \{ loading: true \};/.test(wf));
+  check('page: the feed reports counts only with the switch ON (added on the new Home\'s copy; the switch-OFF feed line is unchanged)', /workFeed=\{React\.cloneElement\(homeFeed, \{ onCounts: setNhFeedCounts \}\)\}/.test(page) && page.indexOf('onCounts=') < 0);
+  check('page: invoice cards only when Sales is open to the person', /var nhCardInvoices = visibleTabs\.some\(function \(i\) \{ return i\.id === 'sales'; \}\) \? \(invoices \|\| \[\]\) : \[\];/.test(page) && /cardInvoices=\{nhCardInvoices\}/.test(page));
+  check('page: an invoice card opens like the work feed does (Back returns to Home)', /onOpenInvoice=\{function \(v\) \{ if \(v && v\.id\) openFromFeed\(\{ kind: 'invoice', id: v\.id \}/.test(page));
+
   var runner = fs.readFileSync(path.join(ROOT, 'scripts/run-accounting-bank-regression.js'), 'utf8');
   check('this test is in the regression runner', /test-new-home\.js/.test(runner));
 }

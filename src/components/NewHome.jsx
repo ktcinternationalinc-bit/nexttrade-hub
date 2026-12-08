@@ -7,10 +7,13 @@
 //     every change comes back as a "Check before I change anything" card and happens only on Yes.
 //   • My work (the existing work feed, unchanged) first; on the side: Team right now (super admin), Money today (only with the full
 //     dashboard), my open tickets, and "Also here" shortcuts.
+// Step 2 (v55.83-AFE, Max 8 Dec picked "Clickable answers + KPI strip"): tickets / invoices named in an answer become cards that open
+// the record, and a number strip at the top (the work feed's own counts + late tickets).
 // Look: the approved sharp black (25 Nov) — true black, square corners, one gold accent. Every colour is set inline (no light
 // bg-*-50 classes the dark skin would wash out).
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
+import { TILE_HINTS } from '../lib/work-feed-plain';
 
 var C = { bg: '#000000', panel: '#0b0d10', panel2: '#14181d', line: '#303a46', line2: '#5a6573', text: '#ffffff', sub: '#c9d2dc', mute: '#8b97a6',
   gold: '#f5b800', red: '#ff5d5d', amber: '#ffb020', green: '#3ddc97', blue: '#6fb1ff' };
@@ -71,6 +74,120 @@ export function resultState(status, data) {
   return 'done';
 }
 
+// Clickable answers (v55.83 step 2, Max 8 Dec): the tickets and invoices an answer names become cards that open the record.
+// Cards are matched ONLY against the lists this person's own screens already loaded (their visible tickets; invoices only when
+// they can open Sales), so a card never shows anything the screens would not. The answer text itself is unchanged.
+function escRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+function firstAt(text, re) { var m = re.exec(text); return m ? m.index : -1; }
+export var MAX_CARDS = 8;
+export function answerCards(text, tickets, invoices) {
+  var src = String(text || '');
+  if (!src) { return []; }
+  var low = src.toLowerCase();
+  var found = []; var seen = {};
+  (Array.isArray(tickets) ? tickets : []).forEach(function (t) {
+    var n = t && t.ticket_number ? String(t.ticket_number).trim() : '';
+    if (n.length < 3 || seen['t:' + n.toLowerCase()] || low.indexOf(n.toLowerCase()) < 0) { return; }
+    var at = firstAt(src, new RegExp('(^|[^A-Za-z0-9-])' + escRe(n) + '(?![A-Za-z0-9-])', 'i'));
+    if (at < 0) { return; }
+    seen['t:' + n.toLowerCase()] = 1; found.push({ kind: 'ticket', at: at, key: 't:' + n, ticket: t });
+  });
+  (Array.isArray(invoices) ? invoices : []).forEach(function (v) {
+    var n = v && v.order_number != null ? String(v.order_number).trim() : '';
+    if (n.length < 3 || seen['i:' + n.toLowerCase()] || low.indexOf(n.toLowerCase()) < 0) { return; }
+    // A number on its own could be an amount or a weight, so a plain-digit order number counts only after "order", "invoice",
+    // "inv" or "#". An order number with letters (e.g. ORD-77) counts on its own.
+    var re = /^\d+$/.test(n)
+      ? new RegExp('(order|invoice|inv\\.?|#)\\s*(no\\.?|number|#)?\\s*:?\\s*#?' + escRe(n) + '(?![0-9])', 'i')
+      : new RegExp('(^|[^A-Za-z0-9-])' + escRe(n) + '(?![A-Za-z0-9-])', 'i');
+    var at = firstAt(src, re);
+    if (at < 0) { return; }
+    seen['i:' + n.toLowerCase()] = 1; found.push({ kind: 'invoice', at: at, key: 'i:' + n, invoice: v });
+  });
+  return found.sort(function (a, b) { return a.at - b.at; }).slice(0, MAX_CARDS);
+}
+export function ticketLate(t, todayIso) {
+  if (!t || !t.due_date) { return false; }
+  var st = String(t.status || '');
+  return st !== 'Closed' && st !== 'Resolved' && String(t.due_date).substring(0, 10) < String(todayIso || new Date().toISOString()).substring(0, 10);
+}
+function money(n, fmt) {
+  var x = Number(n || 0);
+  if (typeof fmt === 'function') { try { return fmt(x); } catch (e) { /* fall back */ } }
+  return x.toLocaleString('en-US', { maximumFractionDigits: 0 });
+}
+export function AnswerCards(props) {
+  var cards = Array.isArray(props.cards) ? props.cards : [];
+  if (!cards.length) { return null; }
+  var today = new Date().toISOString();
+  return (
+    <div data-ask-hub="cards" style={{ display: 'grid', gap: 6 }}>
+      <div style={LBL}>{cards.length === 1 ? 'Open it' : 'Open any of these'}</div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 6 }}>
+        {cards.map(function (c) {
+          var isT = c.kind === 'ticket';
+          var t = c.ticket || {}; var v = c.invoice || {};
+          var late = isT && (t.late === true || ticketLate(t, today));
+          var owed = !isT && Number(v.outstanding || 0) > 0.005;
+          var edge = isT ? (late ? C.red : C.gold) : (owed ? C.amber : C.green);
+          var onClick = isT ? function () { if (props.onOpenTicket) { props.onOpenTicket(t); } } : function () { if (props.onOpenInvoice) { props.onOpenInvoice(v); } };
+          return (
+            <button key={c.key} type="button" data-card={c.kind} onClick={onClick}
+              style={{ textAlign: 'left', background: C.panel, border: '1px solid ' + C.line, borderLeft: '4px solid ' + edge, borderRadius: 0, padding: '10px 12px', color: C.text, cursor: 'pointer', display: 'grid', gap: 4 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'baseline' }}>
+                <span style={{ fontFamily: MONO, fontWeight: 700, color: C.gold, fontSize: 12.5 }}>{isT ? (t.ticket_number || 'TICKET') : 'INVOICE ' + (v.order_number || '')}</span>
+                {isT && late && <Tag c={C.red}>LATE</Tag>}
+                {!isT && <Tag c={owed ? C.amber : C.green}>{owed ? 'OPEN' : 'PAID'}</Tag>}
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 600, lineHeight: 1.35, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{isT ? (t.title || '') : (v.customer_name || '')}</div>
+              <div style={{ fontSize: 12, color: C.sub }}>
+                {isT
+                  ? [t.status || '', t.due_date ? 'due ' + String(t.due_date).substring(0, 10) : '', t.assignee || ''].filter(Boolean).join(' · ')
+                  : [v.invoice_date ? String(v.invoice_date).substring(0, 10) : '', owed ? 'open ' + money(v.outstanding, props.fmtMoney) : 'total ' + money(v.total_amount, props.fmtMoney)].filter(Boolean).join(' · ')}
+              </div>
+              <div style={{ fontSize: 11.5, fontWeight: 700, color: C.gold, letterSpacing: '.06em', textTransform: 'uppercase' }}>Open →</div>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// The number strip at the top (v55.83 step 2): the work feed's own counts (the feed reports them; nothing is counted twice) plus
+// late tickets. While the feed reads, its tiles show …; with no feed for this person they are left out, never shown as 0.
+export function stripTiles(counts, lateTickets) {
+  var tiles = [];
+  if (counts && counts.loading) {
+    [['todo', 'To do'], ['stuck', 'Stuck'], ['pay', 'Bills not paid']].forEach(function (x) { tiles.push({ key: x[0], label: x[1], n: '…', color: C.mute, hint: TILE_HINTS[x[0]], go: 'feed' }); });
+  } else if (counts) {
+    tiles.push({ key: 'todo', label: 'To do', n: Number(counts.todo || 0), color: Number(counts.todo || 0) ? C.text : C.green, hint: TILE_HINTS.todo, go: 'feed' });
+    tiles.push({ key: 'stuck', label: 'Stuck', n: Number(counts.stuck || 0), color: Number(counts.stuck || 0) ? C.red : C.green, hint: TILE_HINTS.stuck, go: 'feed' });
+    tiles.push({ key: 'pay', label: 'Bills not paid', n: Number(counts.pay || 0), color: Number(counts.pay || 0) ? C.amber : C.green, hint: TILE_HINTS.pay, go: 'feed' });
+  }
+  if (lateTickets != null) {
+    tiles.push({ key: 'late', label: 'Late tickets', n: Number(lateTickets || 0), color: Number(lateTickets || 0) ? C.red : C.green, hint: 'Your open tickets past their due date', go: 'tickets' });
+  }
+  return tiles;
+}
+function NumberStrip(props) {
+  var tiles = stripTiles(props.counts, props.lateTickets);
+  if (!tiles.length) { return null; }
+  return (
+    <div data-new-home="strip" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 2, border: '1px solid ' + C.line, background: C.line }}>
+      {tiles.map(function (t) {
+        return (
+          <button key={t.key} type="button" data-tile={t.key} title={t.hint} aria-label={t.label + ': ' + t.n + ' — ' + t.hint} onClick={function () { if (props.onGo) { props.onGo(t.go); } }}
+            style={{ textAlign: 'left', background: C.panel, border: 0, borderTop: '3px solid ' + t.color, borderRadius: 0, padding: '12px 14px', color: C.text, cursor: 'pointer' }}>
+            <div style={LBL}>{t.label}</div>
+            <div style={{ font: '700 34px/1.05 "Space Grotesk", Inter, sans-serif', color: t.color, marginTop: 4 }}>{t.n}</div>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function Tag(props) {
   return <span style={{ fontFamily: MONO, fontSize: 10.5, fontWeight: 700, letterSpacing: '.06em', padding: '2px 8px', background: props.c, color: '#000', whiteSpace: 'nowrap' }}>{props.children}</span>;
 }
@@ -88,6 +205,7 @@ export function AskHubBox(props) {
   var [micNote, setMicNote] = useState('');
   var recRef = useRef(null); var chunksRef = useRef([]); var streamRef = useRef(null); var timerRef = useRef(null);
   var inputRef = useRef(null);
+  var cards = useMemo(function () { return answer && mode !== 'refused' && mode !== 'error' ? answerCards(answer, props.cardTickets, props.cardInvoices) : []; }, [answer, mode, props.cardTickets, props.cardInvoices]);
 
   useEffect(function () { return function () { stopTracks(); if (timerRef.current) { clearTimeout(timerRef.current); } }; }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -240,6 +358,7 @@ export function AskHubBox(props) {
           {answer && (
             <div data-ask-hub="answer" style={{ font: '500 15.5px/1.5 Inter, sans-serif', color: mode === 'refused' ? '#ffb3b3' : C.text, whiteSpace: 'pre-wrap', background: mode === 'refused' ? '#3a1114' : 'transparent', border: mode === 'refused' ? '2px solid ' + C.red : 0, padding: mode === 'refused' ? '12px 16px' : 0 }}>{answer}</div>
           )}
+          {cards.length > 0 && <AnswerCards cards={cards} onOpenTicket={props.onOpenTicket} onOpenInvoice={props.onOpenInvoice} fmtMoney={props.fmtMoney} />}
           {pending.length > 0 && (
             <div data-ask-hub="confirm" style={{ border: '2px solid ' + C.amber, background: C.panel }}>
               <div style={{ background: C.amber, color: '#000', padding: '8px 14px', font: '700 12px Inter, sans-serif', letterSpacing: '.12em', textTransform: 'uppercase' }}>Check before I change anything</div>
@@ -321,10 +440,16 @@ export default function NewHome(props) {
         <p style={{ color: C.sub, margin: '6px 0 0' }}>{dateLine(nowIso)}. Your list first, then ask the Hub anything.</p>
       </div>
 
-      <AskHubBox userId={up.id} isSuperAdmin={isSuper} lang={props.lang} />
+      <NumberStrip counts={props.feedCounts || null} lateTickets={props.myTickets ? tickets.filter(function (t) { return t && t.late; }).length : null} onGo={function (go) {
+        if (go === 'tickets') { if (props.onOpenTickets) { props.onOpenTickets(); } return; }
+        try { var el = document.getElementById('new-home-feed'); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } } catch (e) { /* no scroll */ }
+      }} />
+
+      <AskHubBox userId={up.id} isSuperAdmin={isSuper} lang={props.lang} cardTickets={props.cardTickets} cardInvoices={props.cardInvoices}
+        onOpenTicket={props.onOpenTicket} onOpenInvoice={props.onOpenInvoice} fmtMoney={props.fmtMoney} />
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 22, alignItems: 'flex-start' }}>
-        <div style={{ flex: '999 1 520px', minWidth: 0 }}>{props.workFeed}</div>
+        <div id="new-home-feed" style={{ flex: '999 1 520px', minWidth: 0, scrollMarginTop: 12 }}>{props.workFeed}</div>
 
         <aside style={{ flex: '1 1 280px', minWidth: 0, display: 'grid', gap: 22 }}>
           {isSuper && <TeamNow onOpen={props.onOpenTeamActivity} />}

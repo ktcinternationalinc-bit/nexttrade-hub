@@ -358,6 +358,11 @@ export function WorkFeedView(props) {
     if (props.onOpen) { props.onOpen(item.target, { title: item.title, todo: item.todo, workFeed: feedWork(item) }); }
   }
 
+  // v55.83 new Home step 2 (Max 8 Dec): the new Home's number strip shows THESE counts (never a second count). Only the new Home
+  // passes onCounts; the old Home passes none, so nothing changes there. null = no feed shown, so the strip leaves those tiles out; { loading } = still reading.
+  const countsRef = useRef(null); const countsSent = useRef('');
+  countsRef.current = null;
+  useEffect(() => { if (!props.onCounts || subject) return; var c0 = countsRef.current; var k0 = c0 ? JSON.stringify(c0) : 'none'; if (k0 === countsSent.current) return; countsSent.current = k0; props.onCounts(c0); });
   var editor = canAssign(userProfile && userProfile.role);
   var mine = myAssignments(asg, feedUser); // { taskKey: 'primary' | 'backup' }
   var blocked = Object.keys(mine).filter(function (k) { return !feedShowsTask(acc, k); }); // assigned to me, but my switches do not show it
@@ -378,6 +383,7 @@ export function WorkFeedView(props) {
   resolved = resolved.filter(item => !orderFeedKey(item.key) || orderKeys.includes(orderFeedKey(item.key)));
   since = orders?.verdict || since;
   var total = feed ? feed.total : 0; var stuckN = feed ? feed.stuck : 0; var payN = feed ? (feed.payTotal || 0) : 0;
+  countsRef.current = feed ? { todo: total, stuck: stuckN, pay: payN } : { loading: true };
   var lane = view === 'pay' ? 'pay' : view === 'backfill' ? 'backfill' : 'main';
   function stat(label, n, color, onClick, active, hint) {
     return <button onClick={onClick} title={hint || undefined} className="px-4 py-2 text-left" style={Object.assign({ background: active ? '#171717' : 'transparent', border: '1px solid ' + (active ? INK : LINE), minWidth: 110, maxWidth: 190, cursor: onClick ? 'pointer' : 'default' }, sq)}>

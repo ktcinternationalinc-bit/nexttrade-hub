@@ -2143,6 +2143,7 @@ function HubApp() {
   const mayUseNewFrame = userProfile?.role === 'super_admin';
   const [hubFrame, setHubFrame] = useState('old'); // 'old' | 'new'
   const [oldHomeOpen, setOldHomeOpen] = useState(false); // New Home: the old Home folded under it until opened
+  const [nhFeedCounts, setNhFeedCounts] = useState(null); // New Home step 2: the work feed's own counts for the number strip
   const [acctSub, setAcctSub] = useState('dashboard'); // the Accounting screen showing now (told by AccountingTab)
   const [frameAcctSub, setFrameAcctSub] = useState(null); // { k, n } | null — an Accounting screen picked in the new menu
   const [frameLastTab, setFrameLastTab] = useState({}); // menu line → the tab last used there
@@ -5711,7 +5712,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFD</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFE</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -10398,14 +10399,18 @@ function HubApp() {
               if (isAdmin) nhAlso.push({ label: 'Message the team', onClick: function () { nhOpenOld(function () { setShowAddAnnouncement(true); }); } });
               nhAlso.push({ label: 'Voicemails', onClick: function () { nhOpenOld(null, 'voicemails-widget'); } });
               nhAlso.push({ label: 'What’s new', onClick: function () { nhOpenOld(null, 'old-home-wrap'); } });
+              // Answer cards: only the lists this person's screens already loaded (visible tickets; invoices only with Sales open to them)
+              var nhCardInvoices = visibleTabs.some(function (i) { return i.id === 'sales'; }) ? (invoices || []) : [];
               if (fxRate && fxRate.rate) nhAlso.push({ label: 'USD / EGP ' + Number(fxRate.rate).toFixed(2), onClick: null });
               return (
                 <NewHome userProfile={userProfile} isSuperAdmin={isSuperAdmin} lang={lang}
-                  workFeed={homeFeed}
+                  workFeed={React.cloneElement(homeFeed, { onCounts: setNhFeedCounts })}
                   myTickets={nhTickets} onOpenTicket={function (t) { setDashboardTicketModal(t.id); }}
                   onOpenTickets={function () { openDashboardModule('tickets'); }}
                   onOpenTeamActivity={isSuperAdmin ? function () { openDashboardModule('admin'); } : null}
                   money={nhMoney} also={nhAlso}
+                  feedCounts={nhFeedCounts} cardTickets={dashTickets || []} cardInvoices={nhCardInvoices} fmtMoney={fE}
+                  onOpenInvoice={function (v) { if (v && v.id) openFromFeed({ kind: 'invoice', id: v.id }, { title: 'Invoice ' + (v.order_number || ''), todo: '' }); }}
                   oldHomeOpen={oldHomeOpen} onToggleOldHome={function () { setOldHomeOpen(function (o) { return !o; }); }} />
               );
             })()}
