@@ -8,7 +8,8 @@
 //             Wave lines dated 1-27 Nov 2026 are comparison only (never in a total).
 //   Nextrade  Wave history archived in the Hub (cash basis, wave_history.cash_entries) up to 31 May 2026; the Hub's categorised bank
 //             lines from 1 Jun 2026. The QuickBooks history is being loaded by another session — until it is, the readiness check says so.
-//   RTM       the Hub's categorised bank lines (RTM never had Wave).
+//   RTM       the Hub's categorised bank lines. RTM's Wave books end 29 Dec 2023 (Transaction history, book 'rtm'). RTM's TAX YEAR
+//             runs 1 Nov – 31 Oct (Max 8 Dec 2026): tax year 2025 = 1 Nov 2024 – 31 Oct 2025; years, quarters and months follow it.
 import { trialBalance as waveTrialBalance, profitLoss as waveProfitLoss, balanceSheet as waveBalanceSheet } from './ktc-wave-archive';
 
 export var TP_COMPANIES = {
@@ -17,6 +18,12 @@ export var TP_COMPANIES = {
   rtm: { key: 'rtm', label: 'RTM', short: 'RTM', basis: 'Cash — money in and money out' },
 };
 export var TP_YEARS = ['2025', '2026'];
+// Tax-year end month per company (12 = the calendar year). RTM: 31 Oct (Max 8 Dec 2026: "RTM's fiscal year ends at the end of October").
+export var TP_FISCAL_END = { rtm: 10 };
+// RTM's tax year 2027 started 1 Nov 2026 — its lines have to be in the pack as they come in.
+var TP_YEARS_BY_COMPANY = { rtm: ['2025', '2026', '2027'] };
+export function yearsFor(company) { return TP_YEARS_BY_COMPANY[company] || TP_YEARS; }
+export function fiscalEnd(company) { return TP_FISCAL_END[company] || 12; }
 // Per-company access (Max 5 Dec: "specific to specific companies, for the tax purposes"). Anyone but the super admin sees ONLY the
 // companies switched on for them — in the picker, every report and every download; the route refuses the others (403).
 export var TP_COMPANY_PERMS = { ktc: 'tax_pack.company.ktc', nextrade: 'tax_pack.company.nextrade', rtm: 'tax_pack.company.rtm' };
@@ -50,14 +57,25 @@ function n(v) { return Number(v || 0); }
 function minDate(a, b) { return a < b ? a : b; }
 function maxDate(a, b) { return a > b ? a : b; }
 
-// year '2025' + kind year | quarter (part 1-4) | month (part 1-12) | custom (from, to) → { from, to } or null
-export function periodOf(year, kind, part, from, to) {
+// the tax year a day falls in: RTM 2024-11-01 → '2025'; the calendar-year companies → the day's own year
+export function fiscalYearOf(company, d) { var y = Number(String(d).substring(0, 4)); var fe = fiscalEnd(company); return String(fe < 12 && Number(String(d).substring(5, 7)) > fe ? y + 1 : y); }
+export function yearPeriod(company, year) { var y = Number(year); var fe = fiscalEnd(company); return fe < 12 ? { from: (y - 1) + '-' + pad(fe + 1) + '-01', to: lastDay(y, fe) } : { from: y + '-01-01', to: y + '-12-31' }; }
+// short button name: 'FY2025' for a Nov–Oct company, '2025' for the others
+export function yearName(company, year) { return fiscalEnd(company) < 12 ? 'FY' + year : String(year); }
+// month p (1 = the first month of the tax year) → { y, m }
+function fiscalMonth(company, year, p) { var fe = fiscalEnd(company); var m = ((fe + p - 1) % 12) + 1; return { y: fe < 12 && m > fe ? Number(year) - 1 : Number(year), m: m }; }
+var MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// the 12 month names in tax-year order (RTM: Nov, Dec, Jan … Oct)
+export function monthNames(company) { var out = []; for (var p = 1; p <= 12; p++) { out.push(MONTH_SHORT[fiscalMonth(company, 2000, p).m - 1]); } return out; }
+// year '2025' + kind year | quarter (part 1-4) | month (part 1-12, in tax-year order) | custom (from, to) → { from, to } or null.
+// company is optional: without it (or for KTC / Nextrade) the year is the calendar year.
+export function periodOf(year, kind, part, from, to, company) {
   if (kind === 'custom') { return validDate(from) && validDate(to) && from <= to ? { from: from, to: to } : null; }
   var y = Number(year); if (!(y >= 2000 && y <= 2100)) { return null; }
-  if (kind === 'year') { return { from: y + '-01-01', to: y + '-12-31' }; }
-  var p = Number(part);
-  if (kind === 'quarter' && p >= 1 && p <= 4) { return { from: y + '-' + pad(p * 3 - 2) + '-01', to: lastDay(y, p * 3) }; }
-  if (kind === 'month' && p >= 1 && p <= 12) { return { from: y + '-' + pad(p) + '-01', to: lastDay(y, p) }; }
+  if (kind === 'year') { return yearPeriod(company, y); }
+  var p = Number(part); var a; var b;
+  if (kind === 'quarter' && p >= 1 && p <= 4) { a = fiscalMonth(company, y, p * 3 - 2); b = fiscalMonth(company, y, p * 3); return { from: a.y + '-' + pad(a.m) + '-01', to: lastDay(b.y, b.m) }; }
+  if (kind === 'month' && p >= 1 && p <= 12) { a = fiscalMonth(company, y, p); return { from: a.y + '-' + pad(a.m) + '-01', to: lastDay(a.y, a.m) }; }
   return null;
 }
 
@@ -349,7 +367,8 @@ export function readiness(input) {
   var i = input || {}; var items = [];
   function add(level, area, text) { items.push({ level: level, area: area, text: text }); }
   var y = String(i.year); var today = i.today || new Date().toISOString().substring(0, 10);
-  var end = y + '-12-31' < today ? y + '-12-31' : today; var months = y + '-01-01' <= end ? monthsOf(y + '-01-01', end) : [];
+  var yf = i.year_from || y + '-01-01'; var yt = i.year_to || y + '-12-31'; // RTM: 1 Nov – 31 Oct
+  var end = yt < today ? yt : today; var months = yf <= end ? monthsOf(yf, end) : [];
   (i.notInstalled || []).forEach(function (w) { add('gap', 'Data', w); });
   // months with no data, per source that is the book for that month
   var empty = [];
@@ -359,7 +378,20 @@ export function readiness(input) {
   });
   if (empty.length) { add('gap', 'Months with no data', 'No lines at all for: ' + empty.join(', ') + '.'); }
   else if (months.length) { add('ok', 'Months with no data', 'Every month from ' + months[0] + ' to ' + months[months.length - 1] + ' has lines.'); }
-  if (y + '-12-31' > today) { add('check', 'Months with no data', y + ' is not over yet — the pack covers up to ' + today + '.'); }
+  if (yt > today) { add('check', 'Months with no data', (yt === y + '-12-31' ? y : 'Tax year ' + y + ' (' + yf + ' → ' + yt + ')') + ' is not over yet — the pack covers up to ' + today + '.'); }
+  // daily feed (Max 8 Dec 2026: "put a feed in every day … continuously update KTC, Nextrade, RTM"): the bank link pulls every 2 hours;
+  // a linked account with no new line for more than 4 days, a link in error, or an account fed only by uploaded files is listed.
+  if (i.feeds) {
+    var fed = [];
+    i.feeds.forEach(function (f) {
+      var age = f.newest ? Math.round((Date.parse(today + 'T00:00:00Z') - Date.parse(f.newest + 'T00:00:00Z')) / 86400000) : null;
+      if (!f.daily) { add('check', 'Daily feed', f.label + ': no bank link — its lines come only from uploaded statements (newest line ' + (f.newest || 'none') + '). Upload each month, or connect it on Banking.'); }
+      else if (f.status === 'error') { add('gap', 'Daily feed', f.label + ': the bank link reports an error, so no new lines arrive (newest ' + (f.newest || 'none') + '). Reconnect it on Banking.'); }
+      else if (age === null || age > 4) { add('gap', 'Daily feed', f.label + ': no new line since ' + (f.newest || 'ever') + ', though the bank link runs every 2 hours. Check it on Banking.'); }
+      else { fed.push(f.label); }
+    });
+    if (fed.length) { add('ok', 'Daily feed', fed.length + ' bank account' + (fed.length === 1 ? '' : 's') + ' feed in every day: ' + fed.join(', ') + '.'); }
+  }
   // uncategorised
   var unc = (i.uncategorized || []).filter(function (u) { return n(u.count) > 0; });
   unc.forEach(function (u) { add('gap', 'Uncategorised', u.words || (u.count + ' lines (' + (n(u.amount_minor) / 100).toFixed(2) + ') are not categorised — ' + SOURCES[u.source] + '.')); });
@@ -393,7 +425,8 @@ export function readiness(input) {
     if (!i.qboLoaded) { add('gap', 'Data', 'The Nextrade QuickBooks history is not loaded into the Hub yet. Before 1 Jun 2026 the books are Wave + QuickBooks combined; until it is loaded only the Wave part is shown.'); }
     if (i.cleanupOpen && n(i.cleanupOpen.count) > 0) { add('gap', 'Data', i.cleanupOpen.count + ' Wave vs QuickBooks differences are still open on the clean-up list.'); }
   }
-  if (i.company === 'nextrade' || i.company === 'rtm') { add('check', 'Data', 'From ' + (i.company === 'rtm' ? 'the start' : '1 Jun 2026') + ' the Hub keeps bank lines for ' + TP_COMPANIES[i.company].short + ', not a full ledger: there is no balance sheet, trial balance or customer / vendor aging until opening balances are entered.'); }
+  if (i.company === 'nextrade' || i.company === 'rtm') { add('check', 'Data', 'From ' + (i.company === 'rtm' ? '1 Nov 2024' : '1 Jun 2026') + ' the Hub keeps bank lines for ' + TP_COMPANIES[i.company].short + ', not a full ledger: there is no balance sheet, trial balance or customer / vendor aging until opening balances are entered.'); }
+  if (i.company === 'rtm') { add('check', 'Data', 'RTM’s tax year runs 1 Nov – 31 Oct. RTM’s Wave books (to 29 Dec 2023) are under Transaction history; the bank lines of accounts not linked to the Hub (0233, 3637, 0225, 0308) and 9909 before 14 Jan 2025 / 1654 before 14 Dec 2024 still need statements.'); }
   if (i.company === 'ktc') { add('check', 'Accountant decisions', 'Open accountant decisions for KTC: opening balances, customer overpayments, Professional Fees (transfers to RTM), K-1 from Nextrade, uncategorised items and the foreign-exchange revaluation Wave calculates but never booked.'); }
   if (n(i.privateLeftOut) > 0) { add('check', 'Data', i.privateLeftOut + ' lines on private bank accounts are left out for you — the super admin sees them.'); }
   var order = { gap: 0, check: 1, ok: 2 };

@@ -62,7 +62,7 @@ async function whoIsAsking(req) {
   if (!ctx || ctx.readError) { return { error: 'Permissions could not be read right now — nothing was shown. Try again.', status: 503 }; }
   if (!userHasPermission(ctx, 'tax_pack.view')) { return { error: 'The archived books are for the super admin and the people the super admin switches on in the Tax pack.', status: 403 }; }
   var books = Object.keys(BOOKS).filter(function (b) { return userHasPermission(ctx, REPORTS_PERMS[BOOK_COMPANY[b]]) === true; });
-  if (!books.length) { return { error: 'No company is switched on for you in the Tax pack yet — the super admin switches on KTC or Nextrade for each person. Nothing was shown.', status: 403 }; }
+  if (!books.length) { return { error: 'No company is switched on for you in the Tax pack yet — the super admin switches on KTC, Nextrade or RTM for each person. Nothing was shown.', status: 403 }; }
   return { db: access.db, ctx: ctx, superAdmin: false, payroll: userHasPermission(ctx, 'tax_pack.payroll') === true, books: books };
 }
 

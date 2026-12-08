@@ -14,16 +14,19 @@ export var REPORTS = { profit_loss: 1, trial_balance: 1, balance_sheet: 1, gener
 
 // v55.83 all-business history (Max 5-6 Dec 2026: "one place, every business, every category"; KANDIL EGYPT kept out, Max 6 Dec).
 // Each archived book, its last day as the record and the day the Hub took over. Never mixed: one book at a time.
-// Nextrade: QuickBooks (New) is shown on its own here; Max: Wave and QuickBooks together before 1 Jun 2026 (the merge and the
-// Wave-vs-QuickBooks clean-up list come once the Nextrade Wave export is loaded), the Hub from 1 Jun 2026.
+// Nextrade: Wave and QuickBooks (New) are each shown on their own (Max: both together before 1 Jun 2026, never added up here), the Hub
+// from 1 Jun 2026. RTM (Max 8 Dec 2026: "in history.. only ktc and nt are showing"): its Wave books end 29 Dec 2023; RTM's tax year
+// runs 1 Nov – 31 Oct (fy_end_month 10), and from 1 Nov 2024 RTM's books are the Hub bank lines in the Tax pack.
 export var BOOKS = {
   ktc: { label: 'KTC International Enterprises LLC — Wave', source: 'Wave', currency: 'USD', last_day: '2026-10-31', hub_from: '2026-11-01', first_year: 2018 },
+  nextrade: { label: 'Nextrade Industries LLC — Wave', source: 'Wave', currency: 'USD', last_day: '2026-05-31', hub_from: '2026-06-01', first_year: 2021 },
   nextrade_qbo: { label: 'Nextrade Industries LLC — QuickBooks (New)', source: 'QuickBooks', currency: 'USD', last_day: '2026-05-31', hub_from: '2026-06-01', first_year: 2023 },
+  rtm: { label: 'RTM Capital Group Inc — Wave', source: 'Wave', currency: 'USD', last_day: '2023-12-31', hub_from: '2024-11-01', first_year: 2022, fy_end_month: 10 },
 };
 export function bookOf(id) { return Object.prototype.hasOwnProperty.call(BOOKS, id) ? BOOKS[id] : null; }
 // Who may open a book (Max 6 Dec: "also available for permissions and accountant permission"): the Tax pack company switch of the
 // business the book belongs to — the same switch as the Tax pack reports, no second system. Egypt has no book here.
-export var BOOK_COMPANY = { ktc: 'ktc', nextrade_qbo: 'nextrade' };
+export var BOOK_COMPANY = { ktc: 'ktc', nextrade: 'nextrade', nextrade_qbo: 'nextrade', rtm: 'rtm' };
 
 // QuickBooks names its account groups differently from Wave; the reports below use Wave's five groups.
 var GROUPS = { asset: 'Asset', assets: 'Asset', liability: 'Liability', liabilities: 'Liability', equity: 'Equity', income: 'Income', 'other income': 'Income',

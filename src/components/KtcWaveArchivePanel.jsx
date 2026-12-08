@@ -9,10 +9,18 @@
 import React, { useState } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
 
+// [id, name, last day of the book, first year, tax-year end month (RTM: 1 Nov – 31 Oct; the others: the calendar year)]
 var BOOKS = [
-  ['ktc', 'KTC International — Wave', '2026-10-31', 2018],
-  ['nextrade_qbo', 'Nextrade Industries — QuickBooks', '2026-05-31', 2023],
+  ['ktc', 'KTC International — Wave', '2026-10-31', 2018, 12],
+  ['nextrade', 'Nextrade Industries — Wave', '2026-05-31', 2021, 12],
+  ['nextrade_qbo', 'Nextrade Industries — QuickBooks', '2026-05-31', 2023, 12],
+  ['rtm', 'RTM Capital — Wave', '2023-12-31', 2022, 10],
 ];
+// the tax year a day falls in (RTM: 1 Nov 2024 – 31 Oct 2025 is tax year 2025)
+function taxYearOf(d, fyEnd) { var y = Number(d.substring(0, 4)); return fyEnd < 12 && Number(d.substring(5, 7)) > fyEnd ? y + 1 : y; }
+function pad2(n) { return (n < 10 ? '0' : '') + n; }
+function monthEnd(y, m) { return y + '-' + pad2(m) + '-' + pad2(new Date(Date.UTC(y, m, 0)).getUTCDate()); }
+function yearRange(y, fyEnd) { var n = Number(y); return fyEnd < 12 ? { from: (n - 1) + '-' + pad2(fyEnd + 1) + '-01', to: monthEnd(n, fyEnd) } : { from: n + '-01-01', to: n + '-12-31' }; }
 var REPORTS = [['categories', 'By category'], ['profit_loss', 'Profit & Loss'], ['balance_sheet', 'Balance Sheet'], ['trial_balance', 'Trial Balance'], ['general_ledger', 'General Ledger (CSV)'], ['files', 'Saved files']];
 var KIND_LABELS = { accounting: 'Wave ledger export', customers: 'Customers', vendors: 'Vendors', bill_items: 'Bill items', estimates: 'Estimates',
   qbo_journal: 'QuickBooks journal', qbo_general_ledger: 'QuickBooks general ledger', qbo_customers: 'Customers', qbo_vendors: 'Vendors', qbo_employees: 'Employees',
@@ -53,12 +61,17 @@ export default function KtcWaveArchivePanel(props) {
   var [error, setError] = useState('');
   var [busy, setBusy] = useState(false);
   var book = shown.find(function (b) { return b[0] === business; }) || shown[0] || BOOKS[0];
-  var lastDay = book[2];
+  var lastDay = book[2]; var fyEnd = book[4] || 12;
   var asOf = report === 'trial_balance' || report === 'balance_sheet';
-  var years = []; for (var yy = Number(lastDay.substring(0, 4)); yy >= book[3]; yy--) { years.push(String(yy)); }
+  var lastYear = taxYearOf(lastDay, fyEnd);
+  var years = []; for (var yy = lastYear; yy >= book[3]; yy--) { years.push(String(yy)); }
 
-  function choose(b) { setBusiness(b); setRes(null); setLines(null); setError(''); }
-  function year(y) { setFrom(y + '-01-01'); setTo(y === lastDay.substring(0, 4) ? lastDay : y + '-12-31'); }
+  function choose(b) {
+    setBusiness(b); setRes(null); setLines(null); setError('');
+    // open the new book on its own last tax year (RTM's Wave ends in 2023 — a 2025 period would show nothing)
+    var nb = BOOKS.find(function (x) { return x[0] === b; }); if (nb) { var r = yearRange(taxYearOf(nb[2], nb[4] || 12), nb[4] || 12); setFrom(r.from); setTo(r.to < nb[2] ? r.to : nb[2]); }
+  }
+  function year(y) { var r = yearRange(y, fyEnd); setFrom(r.from); setTo(r.to < lastDay ? r.to : lastDay); }
   function run() {
     setBusy(true); setError(''); setRes(null); setLines(null);
     post({ business: business, report: report, from: from, to: to })
@@ -106,7 +119,7 @@ export default function KtcWaveArchivePanel(props) {
     <div className="rounded-xl border border-slate-200 bg-white p-4">
       <h3 className="font-bold">📚 {picker ? 'Transaction history — the old Wave and QuickBooks books, kept in the Hub' : 'KTC Wave archive — the full Wave ledger, kept in the Hub (for taxes)'}</h3>
       <p className="text-sm mt-1"><a href="/tax-pack" className="font-semibold text-sky-700 underline">🧾 Open the Tax pack</a> — KTC, Nextrade and RTM for 2025 and 2026: every report the accountants need, a 1099 list and a readiness check, with Excel and PDF downloads.</p>
-      <p className="text-xs text-slate-500 mt-1">One business at a time — never added together. {book[1]} is the book up to <strong>{longDay(lastDay)}</strong>; after that the Hub is the book, so no day is counted twice.{business === 'nextrade_qbo' ? ' Nextrade also kept books in Wave; the Wave-vs-QuickBooks clean-up list comes once that Wave export is loaded.' : ''}</p>
+      <p className="text-xs text-slate-500 mt-1">One business at a time — never added together. {book[1]} is the book up to <strong>{longDay(lastDay)}</strong>; after that the Hub is the book, so no day is counted twice.{business === 'nextrade' || business === 'nextrade_qbo' ? ' Nextrade kept books in both Wave and QuickBooks before 1 Jun 2026 — each is shown on its own here, never added together.' : ''}{business === 'rtm' ? ' RTM\u2019s tax year runs 1 Nov – 31 Oct. Wave holds RTM only up to 29 Dec 2023; from 1 Nov 2024 RTM\u2019s books are its Hub bank lines — open the Tax pack, RTM, tax year 2025 or 2026.' : ''}</p>
       {picker && <div className="flex flex-wrap gap-1 mt-3" role="tablist" aria-label="Business">{shown.map(function (b) {
         return <button key={b[0]} role="tab" aria-selected={business === b[0]} onClick={function () { choose(b[0]); }} className={'rounded border px-3 py-1 text-sm ' + (business === b[0] ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-300')}>{b[1]}</button>;
       })}</div>}
@@ -117,7 +130,7 @@ export default function KtcWaveArchivePanel(props) {
         {report !== 'files' && <label className="flex flex-col text-xs">{asOf ? 'As of' : 'To'}<input type="date" value={to} onChange={function (e) { setTo(e.target.value); }} className="rounded border border-slate-300 px-2 py-1 text-sm" /></label>}
         <button onClick={run} disabled={busy} className="rounded border border-sky-600 px-3 py-1.5">{busy ? 'Reading…' : 'Show'}</button>
       </div>
-      {report !== 'files' && <div className="flex flex-wrap gap-1 mt-2 text-xs">{years.map(function (y) { return <button key={y} onClick={function () { year(y); }} className="rounded border border-slate-300 px-2 py-0.5">{y === lastDay.substring(0, 4) ? y + ' (to ' + longDay(lastDay) + ')' : y}</button>; })}</div>}
+      {report !== 'files' && <div className="flex flex-wrap gap-1 mt-2 text-xs">{years.map(function (y) { var r = yearRange(y, fyEnd); return <button key={y} onClick={function () { year(y); }} title={r.from + ' → ' + (r.to < lastDay ? r.to : lastDay)} className="rounded border border-slate-300 px-2 py-0.5">{(fyEnd < 12 ? 'Tax year ' : '') + y + (r.to > lastDay ? ' (to ' + longDay(lastDay) + ')' : '')}</button>; })}</div>}
       {error && <div role="alert" className="mt-3 rounded border border-rose-400 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
       {res && res.report !== 'files' && !res.archive_period && <p className="mt-3 text-sm text-amber-800">This period is after {longDay(lastDay)} — use the Hub's own reports for it.</p>}
       {res && res.archive_period && res.archive_period.to !== res.to && <p className="mt-3 text-sm text-amber-800">Shown up to {longDay(lastDay)} (the last day of this book). Use the Hub's own reports for {res.after_cutover_period.from} to {res.after_cutover_period.to}.</p>}

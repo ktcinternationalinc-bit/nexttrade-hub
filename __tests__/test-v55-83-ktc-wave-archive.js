@@ -149,7 +149,7 @@ function call(body) { global.__KWA_WHO = who; return route.POST(new Request('htt
     check('payroll: a customer list opens', r.status === 200 && Buffer.from(r.j.base64, 'base64').toString() === 'ABC', r.j);
     global.__KWA_PERMS = ['tax_pack.view', 'tax_pack.company.ktc', 'tax_pack.company.nextrade', 'tax_pack.payroll'];
     r = await call({ report: 'scope' });
-    check('grants: both companies switched on -> both books, payroll on', r.status === 200 && JSON.stringify(r.j.books) === '["ktc","nextrade_qbo"]' && r.j.payroll === true, r.j);
+    check('grants: both companies switched on -> their books (Nextrade: Wave + QuickBooks, each on its own), payroll on', r.status === 200 && JSON.stringify(r.j.books) === '["ktc","nextrade","nextrade_qbo"]' && r.j.payroll === true, r.j);
     r = await call({ business: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
     check('payroll: with "Tax pack: payroll" the full P&L shows (1000 - 500 = 500)', r.status === 200 && r.j.data.net_minor === 500 && !r.j.payroll_left_out, r.j);
     r = await call({ business: 'ktc', report: 'files' });

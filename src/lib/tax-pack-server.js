@@ -92,6 +92,29 @@ export async function bankLines(db, company, from, to) {
   }
   return { rows: out };
 }
+// Daily-feed status per bank account of a company (Max 8 Dec 2026). Accounts with the same last four digits (a bank re-link makes a
+// second row) are one account. Never reads the connection's access token. Private accounts are left out unless privateAll.
+export async function feedStatus(db, company, privateAll) {
+  var cid = BANK_COMPANY_IDS[company]; if (!cid) { return { rows: [] }; }
+  var r = await db.from('plaid_accounts').select('plaid_account_id, name, mask, connection_id, is_private').eq('wave_business_id', cid);
+  if (r.error) { return { error: r.error }; }
+  var accts = (r.data || []).filter(function (a) { return privateAll === true || a.is_private !== true; });
+  var conIds = []; accts.forEach(function (a) { if (a.connection_id && conIds.indexOf(a.connection_id) < 0) { conIds.push(a.connection_id); } });
+  var cons = {};
+  if (conIds.length) { var c = await db.from('bank_connections').select('id, last_sync_status').in('id', conIds); if (c.error) { return { error: c.error }; } (c.data || []).forEach(function (x) { cons[x.id] = x; }); }
+  var byMask = {}; var order = [];
+  for (var i = 0; i < accts.length; i++) {
+    var a = accts[i]; var k = a.mask || a.plaid_account_id;
+    var g = byMask[k]; if (!g) { g = byMask[k] = { label: (a.name || 'Account') + (a.mask ? ' ••' + a.mask : ''), newest: null, daily: false, okLink: false }; order.push(k); }
+    var t = await db.from('bank_transactions').select('date').eq('account_id', a.plaid_account_id).order('date', { ascending: false }).limit(1);
+    if (t.error) { return { error: t.error }; }
+    var d = t.data && t.data[0] && t.data[0].date; if (d && (!g.newest || d > g.newest)) { g.newest = d; }
+    var con = a.connection_id ? cons[a.connection_id] : null; if (con) { g.daily = true; if (con.last_sync_status !== 'error') { g.okLink = true; } }
+  }
+  return { rows: order.map(function (k) { var g = byMask[k]; return { label: g.label, newest: g.newest, daily: g.daily, status: g.daily && !g.okLink ? 'error' : 'ok' }; })
+    .filter(function (g) { return g.newest || g.daily; }) };
+}
+
 export async function bankCategories(db, company) {
   var cid = BANK_COMPANY_IDS[company];
   var r = await db.from('company_categories').select('key, label, kind, is_payroll').eq('company_id', cid);

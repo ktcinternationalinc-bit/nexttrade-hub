@@ -7,7 +7,7 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { hubFetch } from '../../lib/hub-fetch';
-import { TP_COMPANIES, TP_YEARS, TP_REPORTS, SOURCES, AGING_BUCKETS, DUE_1099, periodOf, exportRows } from '../../lib/tax-pack-reports';
+import { TP_COMPANIES, TP_REPORTS, SOURCES, AGING_BUCKETS, DUE_1099, periodOf, exportRows, yearsFor, yearPeriod, yearName, monthNames, fiscalEnd } from '../../lib/tax-pack-reports';
 import { AccountantBank, AccountantCategories, accountantCall } from '../../components/AccountantPanels';
 import KtcWaveArchivePanel, { archiveScope } from '../../components/KtcWaveArchivePanel';
 // Accountant access (Max 5 Dec): beside the reports, Bank transactions and Categories tabs — each shown only when the super admin
@@ -175,7 +175,10 @@ export default function TaxPackPage() {
     });
   }, [signedIn]); // eslint-disable-line react-hooks/exhaustive-deps
   var mayOpen = !!(allowed && allowed.indexOf(company) >= 0);
-  var period = periodOf(year, kind, part, cFrom, cTo);
+  var period = periodOf(year, kind, part, cFrom, cTo, company);
+  // RTM's tax year is 1 Nov – 31 Oct: the year buttons, quarters and months follow the company chosen
+  function pickYear(c, y) { var p = yearPeriod(c, y); setYear(y); setCFrom(p.from); setCTo(p.to); setRes(null); }
+  function pickCompany(k) { setCompany(k); setRes(null); var ys = yearsFor(k); pickYear(k, ys.indexOf(year) >= 0 ? year : ys[0]); }
 
   function show(rep) {
     var r = rep || report; setReport(r);
@@ -184,10 +187,10 @@ export default function TaxPackPage() {
     fetchReport(company, r, period).then(function (j) { if (j && j.ok) { setRes(j); } else { setErr((j && j.error) || 'Could not load.'); } }).then(function () { setBusy(''); });
   }
   function wholeYear() {
-    var p = periodOf(year, 'year'); var list = []; var i = 0;
+    var p = periodOf(year, 'year', null, null, null, company); var list = []; var i = 0;
     setErr(''); setBusy('Building the whole-year workbook…');
     function next() {
-      if (i >= REPORT_KEYS.length) { return toExcel(list, TP_COMPANIES[company].short + '-Tax-pack-' + year + '.xlsx').catch(function () { setErr('The Excel file could not be made.'); }).then(function () { setBusy(''); }); }
+      if (i >= REPORT_KEYS.length) { return toExcel(list, TP_COMPANIES[company].short + '-Tax-pack-' + yearName(company, year) + '.xlsx').catch(function () { setErr('The Excel file could not be made.'); }).then(function () { setBusy(''); }); }
       var k = REPORT_KEYS[i++]; setBusy('Building the whole-year workbook… ' + TP_REPORTS[k]);
       return fetchReport(company, k, p).then(function (j) { list.push(j && j.ok ? j : { ok: false, company: company, report: k, from: p.from, to: p.to, basis: TP_COMPANIES[company].basis, error: (j && j.error) || 'not available' }); return next(); });
     }
@@ -215,15 +218,16 @@ export default function TaxPackPage() {
       {tab === 'reports' && <>
       <div style={{ display: 'flex', gap: 6, margin: '14px 0 8px', flexWrap: 'wrap', alignItems: 'center' }}>
         {allowed === null && <span style={{ color: C.dim, fontSize: 12 }}>Checking your companies…</span>}
-        {(allowed || []).map(function (k) { return <button key={k} type="button" onClick={function () { setCompany(k); setRes(null); }} style={Object.assign({}, ctl, company === k ? on : {})}>{TP_COMPANIES[k].short}</button>; })}
+        {(allowed || []).map(function (k) { return <button key={k} type="button" onClick={function () { pickCompany(k); }} style={Object.assign({}, ctl, company === k ? on : {})}>{TP_COMPANIES[k].short}</button>; })}
         <span style={{ width: 14 }} />
-        {TP_YEARS.map(function (y) { return <button key={y} type="button" onClick={function () { setYear(y); setCFrom(y + '-01-01'); setCTo(y + '-12-31'); setRes(null); }} style={Object.assign({}, ctl, year === y ? on : {})}>{y}</button>; })}
+        {yearsFor(company).map(function (y) { var yp = yearPeriod(company, y); return <button key={y} type="button" title={yp.from + ' → ' + yp.to} onClick={function () { pickYear(company, y); }} style={Object.assign({}, ctl, year === y ? on : {})}>{yearName(company, y)}</button>; })}
+        {fiscalEnd(company) < 12 && <span style={{ color: C.dim, fontSize: 12 }}>tax year 1 Nov – 31 Oct</span>}
         <span style={{ width: 14 }} />
         <select style={ctl} value={kind} onChange={function (e) { setKind(e.target.value); setPart('1'); setRes(null); }} aria-label="Period">
           <option value="year">Whole year</option><option value="quarter">Quarter</option><option value="month">Month</option><option value="custom">Custom dates</option>
         </select>
         {kind === 'quarter' && <select style={ctl} value={part} onChange={function (e) { setPart(e.target.value); }} aria-label="Quarter">{['1', '2', '3', '4'].map(function (q) { return <option key={q} value={q}>Q{q}</option>; })}</select>}
-        {kind === 'month' && <select style={ctl} value={part} onChange={function (e) { setPart(e.target.value); }} aria-label="Month">{MONTHS.map(function (m, i) { return <option key={m} value={String(i + 1)}>{m}</option>; })}</select>}
+        {kind === 'month' && <select style={ctl} value={part} onChange={function (e) { setPart(e.target.value); }} aria-label="Month">{monthNames(company).map(function (m, i) { return <option key={m} value={String(i + 1)}>{m}</option>; })}</select>}
         {kind === 'custom' && <><input type="date" style={ctl} value={cFrom} onChange={function (e) { setCFrom(e.target.value); }} aria-label="From" /><input type="date" style={ctl} value={cTo} onChange={function (e) { setCTo(e.target.value); }} aria-label="To" /></>}
         <span style={{ color: C.dim, fontSize: 12 }}>{period ? period.from + ' → ' + period.to : 'invalid period'}</span>
       </div>
@@ -231,7 +235,7 @@ export default function TaxPackPage() {
       <div style={{ display: 'flex', gap: 6, margin: '0 0 10px', flexWrap: 'wrap', alignItems: 'center' }}>
         {REPORT_KEYS.map(function (k) { return <button key={k} type="button" disabled={!!busy || !mayOpen} onClick={function () { show(k); }} style={Object.assign({}, ctl, report === k && res ? on : {}, k === 'readiness' ? { borderColor: C.gap } : {})}>{TP_REPORTS[k]}</button>; })}
         <span style={{ width: 14 }} />
-        <button type="button" disabled={!!busy || !mayOpen} onClick={wholeYear} style={Object.assign({}, ctl, { borderColor: C.ok })}>Whole {year} → one Excel</button>
+        <button type="button" disabled={!!busy || !mayOpen} onClick={wholeYear} style={Object.assign({}, ctl, { borderColor: C.ok })}>Whole {yearName(company, year)} → one Excel</button>
       </div>
       {mayOpen && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>{TP_COMPANIES[company].label} · balance sheet, trial balance and aging are at the last day of the period.</div>}
 

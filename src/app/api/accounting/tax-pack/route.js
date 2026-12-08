@@ -15,11 +15,11 @@ import {
   mergePnl, pnlRowsFromWave, pnlRowsFromClickbooks, pnlRowsFromCash, pnlFromBank, cashToWaveShape, cashAccountClass,
   trialBalanceFromWave, balanceSheetFromWave, trialBalanceFromClickbooks, balanceSheetFromClickbooks,
   glFromWave, glFromClickbooks, glFromCash, glFromBank, sortGl, arAgingFromWave, agingFromDocs,
-  list1099, paymentsFromWave, paymentsFromCash, paymentsFromBank, readiness,
+  list1099, paymentsFromWave, paymentsFromCash, paymentsFromBank, readiness, fiscalYearOf, yearPeriod,
 } from '../../../../lib/tax-pack-reports';
 import {
   isMissing, waveTotals, waveLines, clickbooks, cashTotals, cashLines, reconciledMonths, bankLines, bankCategories, bankAccounts,
-  hubInvoices, hubBills, hubPaidInvoiceNumbers, unlinkedWavePayments,
+  hubInvoices, hubBills, hubPaidInvoiceNumbers, unlinkedWavePayments, feedStatus,
 } from '../../../../lib/tax-pack-server';
 import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access';
 import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-server';
@@ -189,10 +189,11 @@ async function build(db, who, company, report, from, to, out) {
   }
 
   if (report === 'readiness') {
-    var yr = yearOf(from); var today = new Date().toISOString().substring(0, 10); var yEnd = yr + '-12-31' < today ? yr + '-12-31' : today;
-    out.year = yr;
-    var rsegs = segmentsFor(company, yr + '-01-01', yEnd); out.segments = rsegs;
-    var input = { company: company, year: yr, today: today, segments: rsegs, monthCounts: {}, uncategorized: [], guessedAccounts: [], payrollMonths: {}, notInstalled: [], privateLeftOut: 0 };
+    // the tax year of the period's first day (RTM: 1 Nov – 31 Oct; the others: the calendar year)
+    var yr = fiscalYearOf(company, from); var yp = yearPeriod(company, yr); var today = new Date().toISOString().substring(0, 10); var yEnd = yp.to < today ? yp.to : today;
+    out.year = yr; out.year_from = yp.from; out.year_to = yp.to;
+    var rsegs = segmentsFor(company, yp.from, yEnd); out.segments = rsegs;
+    var input = { company: company, year: yr, year_from: yp.from, year_to: yp.to, today: today, segments: rsegs, monthCounts: {}, uncategorized: [], guessedAccounts: [], payrollMonths: {}, notInstalled: [], privateLeftOut: 0 };
     var count = function (src, ym) { var m = input.monthCounts[src] || (input.monthCounts[src] = {}); m[ym] = (m[ym] || 0) + 1; }
     for (i = 0; i < rsegs.length; i++) {
       s = rsegs[i];
@@ -241,6 +242,7 @@ async function build(db, who, company, report, from, to, out) {
       input.reconciledMonths = []; // the Hub records statement reconciliations only for the KTC books
       if (company === 'nextrade') { var q = await db.rpc('wave_history_ledger_totals', { p_business: 'nextrade_qbo', p_from: FIRST_DAY, p_to: '2026-12-31' }); input.qboLoaded = !q.error && Array.isArray(q.data) && q.data.length > 0; }
     }
+    if (yp.to >= today) { var fs = await feedStatus(db, company, who.privateAll === true); if (!fs.error) { input.feeds = fs.rows; } } // the year still running: is every bank feeding in?
     out.data = readiness(input);
     out.data.month_counts = input.monthCounts;
     return null;

@@ -253,7 +253,7 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     var page = fs.readFileSync(path.join(root, 'src/app/page.jsx'), 'utf8');
     check('Hub page: role accountant goes straight to /tax-pack', /profile\.role === 'accountant'[^\n]*window\.location\.replace\('\/tax-pack'\)/.test(page));
     var tp = fs.readFileSync(path.join(root, 'src/app/tax-pack/page.jsx'), 'utf8');
-    check('screen: calls only the tax-pack route, with the sign-in token (hubFetch), Excel + PDF + whole-year workbook', /hubFetch\('\/api\/accounting\/tax-pack'/.test(tp) && (tp.match(/hubFetch\(/g) || []).length === 1 && /import\('xlsx'\)/.test(tp) && /window\.print\(\)/.test(tp) && /Whole \{year\} → one Excel/.test(tp));
+    check('screen: calls only the tax-pack route, with the sign-in token (hubFetch), Excel + PDF + whole-year workbook', /hubFetch\('\/api\/accounting\/tax-pack'/.test(tp) && (tp.match(/hubFetch\(/g) || []).length === 1 && /import\('xlsx'\)/.test(tp) && /window\.print\(\)/.test(tp) && /Whole \{yearName\(company, year\)\} → one Excel/.test(tp));
     check('screen: read-only (no write calls)', !/method: '(PUT|PATCH|DELETE)'/.test(tp) && !/supabase\.from\(/.test(tp));
     var arch = fs.readFileSync(path.join(root, 'src/components/KtcWaveArchivePanel.jsx'), 'utf8');
     check('Wave archive panel links to the Tax pack', /href="\/tax-pack"/.test(arch));
