@@ -45,6 +45,7 @@ export var SOURCES = {
   hub_bank: 'Hub bank lines (categorised in the Hub)',
   hub_invoices: 'Hub invoices and payments',
   hub_bills: 'Hub bills and bill payments',
+  ktc_wave_to_rtm: 'KTC’s Wave — money KTC sent to RTM (RTM accounts / days the Hub has no RTM bank line for)',
 };
 export var GROUPS = { income: 'Income', cogs: 'Cost of goods sold', expense: 'Expenses', other_income: 'Other income', other_expense: 'Other expenses' };
 var GROUP_ORDER = ['income', 'cogs', 'expense', 'other_income', 'other_expense'];
@@ -243,12 +244,50 @@ export function glFromCash(lines) {
   return (lines || []).map(function (l) { return { date: l.posted_date, source: 'wave_cash', account: l.account_name, description: l.description || '', debit_minor: n(l.debit_minor), credit_minor: n(l.credit_minor), party: '', ref: 'Wave row ' + l.source_row, bank: '' }; });
 }
 // A bank line is one side: money out = a debit to its category, money in = a credit to it. The bank account is its own column.
+// ---------- RTM: money KTC sent to RTM, from KTC's Wave (Max 8 Dec 2026: "can you use wave statement for the rtm needs that you need") ----------
+// RTM's own Wave ends 29 Dec 2023 and the Hub has RTM bank lines only for 9909 (from 14 Jan 2025) and 1654 (from 14 Dec 2024). KTC's Wave
+// records every send from KTC to an RTM account, so RTM's income from KTC is complete from it: each send becomes an RTM money-in line,
+// Professional Fee Payment (Max: anything KTC sends to RTM is a professional fee). Only where the Hub has no RTM bank line for it — the
+// account is not linked, or the day is before the Hub's first line for that account — and never when a Hub line of the same account, amount
+// and ±3 days exists (no day counted twice). RTM's own spending from those accounts is NOT in KTC's books: that still needs statements.
+export var RTM_KNOWN_MASKS = { '9909': 1, '1654': 1, '0233': 1, '3637': 1, '0225': 1, '0308': 1, '1149': 1, '0086': 1, '3776': 1 };
+// the RTM account a KTC Wave description points at: a known RTM last-4 after ... / xxxx / *, or any last-4 (or 'wire') when it names RTM CAPITAL
+export function rtmMaskOf(desc) {
+  var s = String(desc || ''); var re = /(?:\.{3}|x{3,}|\*)\s*(\d{4})\b/gi; var m; var first = null;
+  while ((m = re.exec(s))) { if (RTM_KNOWN_MASKS[m[1]]) { return m[1]; } if (!first) { first = m[1]; } }
+  if (/RTM CAPITAL/i.test(s)) { return first || 'wire'; }
+  return null;
+}
+export function ktcWaveAccountLabel(mask) { return mask === 'wire' ? 'RTM account not named (wire) — from KTC’s Wave' : 'RTM ••' + mask + ' — from KTC’s Wave'; }
+function dayNum(d) { return Date.parse(String(d) + 'T00:00:00Z') / 86400000; }
+// waveRows: KTC's Wave lines (wave_history_ledger_lines). hubFirstByMask: { mask: first Hub line date }. hubRows + maskById: the RTM Hub
+// bank lines of the period and their account's last four digits. → RTM bank-shaped lines (direction in, Professional Fee Payment).
+export function rtmLinesFromKtcWave(waveRows, hubFirstByMask, hubRows, maskById) {
+  var out = []; var seen = {}; var hubByMask = {};
+  (hubRows || []).forEach(function (h) { var mk = maskById && maskById[h.account_id]; if (!mk || h.direction !== 'in') { return; } (hubByMask[mk] || (hubByMask[mk] = [])).push(h); });
+  (waveRows || []).forEach(function (l) {
+    if (!l || l.account_type !== 'Cash and Bank' || !(n(l.credit_minor) > 0)) { return; } // money OUT of a KTC bank account
+    var d = String(l.description || ''); if (!/(transfer|wire)/i.test(d)) { return; }
+    var mask = rtmMaskOf(d); if (!mask) { return; }
+    var day = l.posted_date; var first = hubFirstByMask && hubFirstByMask[mask];
+    if (first && day >= first) { return; } // the Hub has this RTM account from that day — its bank line is the record
+    var amt = n(l.credit_minor);
+    var twin = (hubByMask[mask] || []).some(function (h) { return Math.round(n(h.amount_abs) * 100) === amt && Math.abs(dayNum(h.posted_date || h.date) - dayNum(day)) <= 3; });
+    if (twin) { return; }
+    var key = String(l.wave_transaction_id) + ':' + String(l.source_row); if (seen[key]) { return; } seen[key] = true;
+    out.push({ id: 'ktcwave:' + key, date: day, posted_date: day, amount_abs: amt / 100, direction: 'in', account_id: 'ktcwave:' + mask, name: 'From KTC: ' + d,
+      merchant_name: 'KTC International Enterprises LLC', pending: false, review_status: null, company_category: 'professional_fee_payment', transfer_group_id: null, hub_category: null,
+      source: 'ktc_wave_to_rtm', ktc_booked_as: String(l.other_accounts || ''), wave_transaction_id: l.wave_transaction_id });
+  });
+  return out;
+}
+
 export function glFromBank(lines, cats, accountLabels) {
   var byKey = {}; (cats || []).forEach(function (c) { byKey[c.key] = c; });
   return (lines || []).filter(function (l) { return l && l.pending !== true; }).map(function (l) {
     var amt = Math.round(n(l.amount_abs) * 100); var c = byKey[l.company_category];
     var account = l.transfer_group_id ? 'Transfer between own accounts' : c ? c.label : 'Not categorised yet';
-    return { date: l.posted_date || l.date, source: 'hub_bank', account: account, description: l.name || l.merchant_name || '', debit_minor: l.direction === 'in' ? 0 : amt, credit_minor: l.direction === 'in' ? amt : 0,
+    return { date: l.posted_date || l.date, source: l.source || 'hub_bank', account: account, description: l.name || l.merchant_name || '', debit_minor: l.direction === 'in' ? 0 : amt, credit_minor: l.direction === 'in' ? amt : 0,
       party: l.merchant_name || '', ref: '', bank: (accountLabels && accountLabels[l.account_id]) || '' };
   });
 }
@@ -426,7 +465,12 @@ export function readiness(input) {
     if (i.cleanupOpen && n(i.cleanupOpen.count) > 0) { add('gap', 'Data', i.cleanupOpen.count + ' Wave vs QuickBooks differences are still open on the clean-up list.'); }
   }
   if (i.company === 'nextrade' || i.company === 'rtm') { add('check', 'Data', 'From ' + (i.company === 'rtm' ? '1 Nov 2024' : '1 Jun 2026') + ' the Hub keeps bank lines for ' + TP_COMPANIES[i.company].short + ', not a full ledger: there is no balance sheet, trial balance or customer / vendor aging until opening balances are entered.'); }
-  if (i.company === 'rtm') { add('check', 'Data', 'RTM’s tax year runs 1 Nov – 31 Oct. RTM’s Wave books (to 29 Dec 2023) are under Transaction history; the bank lines of accounts not linked to the Hub (0233, 3637, 0225, 0308) and 9909 before 14 Jan 2025 / 1654 before 14 Dec 2024 still need statements.'); }
+  if (i.company === 'rtm') {
+    add('check', 'Data', 'RTM’s tax year runs 1 Nov – 31 Oct. RTM’s Wave books (to 29 Dec 2023) are under Transaction history.');
+    var kf = i.ktcFill;
+    if (kf && n(kf.count) > 0) { add('ok', 'Data', kf.count + ' sends from KTC to RTM (' + (n(kf.amount_minor) / 100).toFixed(2) + ') come from KTC’s Wave, for RTM accounts / days the Hub has no RTM bank line for (' + (kf.accounts || []).join(', ') + '). They count as Professional Fee Payment.'); }
+    add('gap', 'Data', 'RTM’s own spending is only in the Hub for 9909 (from 14 Jan 2025) and 1654 (from 14 Dec 2024). What RTM paid out of its other accounts (0233, 3637, 0225, 0308, 1149, 0086, 3776, the TD account) and out of 9909 / 1654 before those days is in no book yet — it needs the bank statements.');
+  }
   if (i.company === 'ktc') { add('check', 'Accountant decisions', 'Open accountant decisions for KTC: opening balances, customer overpayments, Professional Fees (transfers to RTM), K-1 from Nextrade, uncategorised items and the foreign-exchange revaluation Wave calculates but never booked.'); }
   if (n(i.privateLeftOut) > 0) { add('check', 'Data', i.privateLeftOut + ' lines on private bank accounts are left out for you — the super admin sees them.'); }
   var order = { gap: 0, check: 1, ok: 2 };

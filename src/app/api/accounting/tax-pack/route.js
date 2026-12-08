@@ -15,11 +15,11 @@ import {
   mergePnl, pnlRowsFromWave, pnlRowsFromClickbooks, pnlRowsFromCash, pnlFromBank, cashToWaveShape, cashAccountClass,
   trialBalanceFromWave, balanceSheetFromWave, trialBalanceFromClickbooks, balanceSheetFromClickbooks,
   glFromWave, glFromClickbooks, glFromCash, glFromBank, sortGl, arAgingFromWave, agingFromDocs,
-  list1099, paymentsFromWave, paymentsFromCash, paymentsFromBank, readiness, fiscalYearOf, yearPeriod,
+  list1099, paymentsFromWave, paymentsFromCash, paymentsFromBank, readiness, fiscalYearOf, yearPeriod, rtmLinesFromKtcWave, ktcWaveAccountLabel,
 } from '../../../../lib/tax-pack-reports';
 import {
   isMissing, waveTotals, waveLines, clickbooks, cashTotals, cashLines, reconciledMonths, bankLines, bankCategories, bankAccounts,
-  hubInvoices, hubBills, hubPaidInvoiceNumbers, unlinkedWavePayments, feedStatus,
+  hubInvoices, hubBills, hubPaidInvoiceNumbers, unlinkedWavePayments, feedStatus, rtmHubCoverage,
 } from '../../../../lib/tax-pack-server';
 import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access';
 import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-server';
@@ -61,7 +61,26 @@ async function loadBank(db, company, from, to, who) {
   if (company !== 'ktc') { var cr = await bankCategories(db, company); if (cr.error) { return readError('The categories', cr.error); } cats = cr.rows; }
   var rows = lr.rows; var left = 0;
   if (!who.privateAll) { rows = rows.filter(function (l) { if (l.account_id && ac.private[l.account_id]) { left++; return false; } return true; }); }
-  return { rows: rows, cats: cats, accounts: ac, privateLeftOut: left };
+  var fill = null;
+  if (company === 'rtm') {
+    // Max 8 Dec 2026: use KTC's Wave for what RTM's books are missing — every send from KTC to an RTM account the Hub has no line for
+    var cov = await rtmHubCoverage(db); if (cov.error) { return readError('The RTM bank accounts', cov.error); }
+    var wl = await waveLines(db, from, to); if (wl.error) { return readError('The KTC Wave archive (KTC’s sends to RTM)', wl.error); }
+    if (!wl.complete) { return { fail: 'This period holds too many KTC Wave lines to add KTC’s sends to RTM — choose a shorter period.', status: 422 }; }
+    var add = rtmLinesFromKtcWave(wl.rows, cov.firstByMask, lr.rows, cov.maskById);
+    if (add.length) {
+      var labels = Object.assign({}, ac.labels); var amt = 0; var accts = {};
+      add.forEach(function (l) { var mk = l.account_id.substring(8); labels[l.account_id] = ktcWaveAccountLabel(mk); amt += Math.round(l.amount_abs * 100); accts[mk === 'wire' ? 'wire' : '••' + mk] = true; });
+      ac = Object.assign({}, ac, { labels: labels }); rows = rows.concat(add);
+      fill = { count: add.length, amount_minor: amt, accounts: Object.keys(accts) };
+    }
+  }
+  return { rows: rows, cats: cats, accounts: ac, privateLeftOut: left, fill: fill };
+}
+function fillNote(out, fill) {
+  if (!fill || !out || !out.notes) { return; }
+  var t = 'Includes ' + fill.count + ' sends from KTC to RTM (' + (fill.amount_minor / 100).toFixed(2) + ') taken from KTC’s Wave, for RTM accounts / days the Hub has no RTM bank line for (' + fill.accounts.join(', ') + '). They count as Professional Fee Payment. RTM’s own spending from those accounts is not in any book yet.';
+  if (out.notes.indexOf(t) < 0) { out.notes.push(t); }
 }
 
 function payrollIn(rows, key) { return (rows || []).some(function (r) { return r.payroll === true || PAYROLL_RE.test(String(r[key || 'account'] || '')); }); }
@@ -104,7 +123,7 @@ async function build(db, who, company, report, from, to, out) {
       if (s.source === 'wave_ktc') { x = await waveTotals(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); } parts.push({ source: s.source, rows: pnlRowsFromWave(x.rows) }); }
       else if (s.source === 'clickbooks') { x = await clickbooks(db, 'profit_loss', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); } parts.push({ source: s.source, rows: pnlRowsFromClickbooks(x.data) }); }
       else if (s.source === 'wave_cash') { x = await cashTotals(db, s.from, s.to); if (x.error) { if (isMissing(x.error)) { out.notes.push(NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', x.error); } parts.push({ source: s.source, rows: pnlRowsFromCash(x.rows) }); }
-      else if (s.source === 'hub_bank') { x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; } var pb = pnlFromBank(x.rows, x.cats); parts.push({ source: s.source, rows: pb.rows, review: pb.review }); out.private_left_out = (out.private_left_out || 0) + x.privateLeftOut; }
+      else if (s.source === 'hub_bank') { x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; } fillNote(out, x.fill); var pb = pnlFromBank(x.rows, x.cats); parts.push({ source: s.source, rows: pb.rows, review: pb.review }); out.private_left_out = (out.private_left_out || 0) + x.privateLeftOut; }
     }
     if (!who.payroll && parts.some(function (p) { return payrollIn(p.rows); })) { return { fail: PAYROLL_REFUSED, status: 403 }; }
     out.data = mergePnl(parts);
@@ -146,7 +165,7 @@ async function build(db, who, company, report, from, to, out) {
       if (s.source === 'wave_ktc') { x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); } if (!x.complete) { return { fail: 'This period holds too many lines — choose a shorter period.', status: 422 }; } gl = gl.concat(glFromWave(x.rows)); }
       else if (s.source === 'clickbooks') { x = await clickbooks(db, 'general_ledger', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); } gl = gl.concat(glFromClickbooks(x.data)); }
       else if (s.source === 'wave_cash') { x = await cashLines(db, s.from, s.to); if (x.error) { if (isMissing(x.error)) { out.notes.push(NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', x.error); } if (!x.complete) { return { fail: 'This period holds too many lines — choose a shorter period.', status: 422 }; } gl = gl.concat(glFromCash(x.rows)); }
-      else if (s.source === 'hub_bank') { x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; } var cats = x.cats; var payKeys = {}; (cats || []).forEach(function (c) { if (c.is_payroll) { payKeys[c.label] = true; } });
+      else if (s.source === 'hub_bank') { x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; } fillNote(out, x.fill); var cats = x.cats; var payKeys = {}; (cats || []).forEach(function (c) { if (c.is_payroll) { payKeys[c.label] = true; } });
         var rowsB = glFromBank(x.rows, cats, x.accounts.labels); rowsB.forEach(function (r) { if (payKeys[r.account]) { r.payroll = true; } }); gl = gl.concat(rowsB); out.private_left_out = (out.private_left_out || 0) + x.privateLeftOut; }
       if (gl.length > MAX_GL_ROWS) { return { fail: 'This period holds more than ' + MAX_GL_ROWS + ' lines — choose a shorter period.', status: 422 }; }
     }
@@ -219,7 +238,7 @@ async function build(db, who, company, report, from, to, out) {
         input.uncategorized.push({ source: 'wave_cash', count: cu, amount_minor: ca, words: cu + ' Nextrade Wave lines (' + (ca / 100).toFixed(2) + ') sit in Uncategorized Income / Expense between ' + s.from + ' and ' + s.to + '.' });
         input.guessedAccounts = Object.keys(guessed).sort();
       } else if (s.source === 'hub_bank') {
-        x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; }
+        x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; } if (x.fill) { input.ktcFill = x.fill; }
         var catBy = {}; (x.cats || []).forEach(function (c) { catBy[c.key] = c; }); var hu = 0, ha = 0;
         x.rows.forEach(function (l) { var ym = String(l.posted_date || l.date).substring(0, 7); count('hub_bank', ym); var c = catBy[l.company_category];
           if (!c && !l.transfer_group_id) { hu++; ha += Math.round(Number(l.amount_abs || 0) * 100); }

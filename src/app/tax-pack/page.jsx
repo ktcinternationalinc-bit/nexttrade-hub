@@ -18,7 +18,7 @@ var ACCT_TABS = [['reports', 'Reports'], ['bank', 'Bank transactions'], ['catego
 function companiesFor(acct, area) { return ['ktc', 'nextrade', 'rtm'].filter(function (k) { return !!(acct && acct.companies && acct.companies[k] && acct.companies[k][area] === true); }); }
 
 var C = { bg: '#000', panel: '#0b0b0b', line: '#262626', text: '#f5f5f5', dim: '#a3a3a3', gap: '#dc2626', check: '#ca8a04', ok: '#16a34a', blue: '#2563eb' };
-var SRC_COLOR = { wave_ktc: '#7c3aed', clickbooks: '#2563eb', wave_cash: '#9333ea', hub_bank: '#0891b2', hub_invoices: '#2563eb', hub_bills: '#2563eb' };
+var SRC_COLOR = { wave_ktc: '#7c3aed', clickbooks: '#2563eb', wave_cash: '#9333ea', hub_bank: '#0891b2', hub_invoices: '#2563eb', hub_bills: '#2563eb', ktc_wave_to_rtm: '#b45309' };
 var cell = { padding: '5px 8px', borderBottom: '1px solid ' + C.line, verticalAlign: 'top', fontSize: 13 };
 var num = Object.assign({}, cell, { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' });
 var head = Object.assign({}, cell, { color: C.dim, fontWeight: 700, textAlign: 'left', position: 'sticky', top: 0, background: C.panel, fontSize: 12 });
@@ -115,7 +115,7 @@ function Gl(props) {
   var rows = props.d.rows;
   return <div><div style={{ color: C.dim, fontSize: 13, marginBottom: 6 }}>{rows.length.toLocaleString()} lines{rows.length > GL_SHOWN ? ' — the first ' + GL_SHOWN + ' are shown here; the Excel and PDF hold every line' : ''}.</div>
     <div style={{ maxHeight: '60vh', overflow: 'auto', border: '1px solid ' + C.line }}><table style={{ borderCollapse: 'collapse', width: '100%' }}><thead><tr>{['Date', 'Source', 'Account', 'Description', 'Debit', 'Credit', 'Customer / vendor', 'Reference', 'Bank account'].map(function (h) { return <th key={h} style={head}>{h}</th>; })}</tr></thead><tbody>
-      {rows.slice(0, GL_SHOWN).map(function (r, i) { return <tr key={i}><td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>{r.date}</td><td style={cell}><span style={block(SRC_COLOR[r.source] || C.blue)}>{r.source === 'wave_ktc' || r.source === 'wave_cash' ? 'Wave' : r.source === 'clickbooks' ? 'Hub books' : 'Hub bank'}</span></td><td style={cell}>{r.account}</td><td style={cell}>{r.description}</td><td style={num}>{r.debit_minor ? money(r.debit_minor) : ''}</td><td style={num}>{r.credit_minor ? money(r.credit_minor) : ''}</td><td style={cell}>{r.party}</td><td style={cell}>{r.ref}</td><td style={cell}>{r.bank}</td></tr>; })}
+      {rows.slice(0, GL_SHOWN).map(function (r, i) { return <tr key={i}><td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>{r.date}</td><td style={cell}><span style={block(SRC_COLOR[r.source] || C.blue)}>{r.source === 'wave_ktc' || r.source === 'wave_cash' ? 'Wave' : r.source === 'clickbooks' ? 'Hub books' : r.source === 'ktc_wave_to_rtm' ? 'KTC Wave' : 'Hub bank'}</span></td><td style={cell}>{r.account}</td><td style={cell}>{r.description}</td><td style={num}>{r.debit_minor ? money(r.debit_minor) : ''}</td><td style={num}>{r.credit_minor ? money(r.credit_minor) : ''}</td><td style={cell}>{r.party}</td><td style={cell}>{r.ref}</td><td style={cell}>{r.bank}</td></tr>; })}
     </tbody></table></div></div>;
 }
 function AgingTable(props) {

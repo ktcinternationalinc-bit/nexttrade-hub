@@ -92,6 +92,21 @@ export async function bankLines(db, company, from, to) {
   }
   return { rows: out };
 }
+// RTM: the first Hub bank line of each RTM account (by last four digits) and each account's last four — so KTC's Wave sends to RTM fill
+// only what the Hub does not have (tax-pack-reports rtmLinesFromKtcWave). Read-only.
+export async function rtmHubCoverage(db) {
+  var r = await db.from('plaid_accounts').select('plaid_account_id, mask').eq('wave_business_id', RTM_COMPANY_ID);
+  if (r.error) { return { error: r.error }; }
+  var firstByMask = {}; var maskById = {};
+  for (var i = 0; i < (r.data || []).length; i++) {
+    var a = r.data[i]; if (!a.mask) { continue; } maskById[a.plaid_account_id] = a.mask;
+    var t = await db.from('bank_transactions').select('date').eq('account_id', a.plaid_account_id).order('date', { ascending: true }).limit(1);
+    if (t.error) { return { error: t.error }; }
+    var d = t.data && t.data[0] && t.data[0].date; if (d && (!firstByMask[a.mask] || d < firstByMask[a.mask])) { firstByMask[a.mask] = d; }
+  }
+  return { firstByMask: firstByMask, maskById: maskById };
+}
+
 // Daily-feed status per bank account of a company (Max 8 Dec 2026). Accounts with the same last four digits (a bank re-link makes a
 // second row) are one account. Never reads the connection's access token. Private accounts are left out unless privateAll.
 export async function feedStatus(db, company, privateAll) {
