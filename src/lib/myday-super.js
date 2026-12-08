@@ -65,23 +65,49 @@ export function flaggedPaidItems(flaggedBills) {
     });
 }
 
+// Max 8 Dec 2026 ("need a clear button for each listing so I can confirm or remove ... and they can remain in a confirmed grouping"):
+// one stable key per line; the super admin's choice (confirmed / removed) is kept by the watch route in hub_audit_log and comes back
+// with the list as data.decisions = { key: { decision, at, by_name, note } }. A confirmed line leaves its card and is listed under
+// ✓ Confirmed; a removed line is hidden (listed under Removed, never deleted). Undo puts it back.
+export function findingKey(f) {
+  var F = f || {};
+  return [txt(F.area), txt(F.kind), F.id == null ? '' : String(F.id), txt(F.ref), dayOf(F.date), F.amount == null ? '' : num(F.amount).toFixed(2)].join('|').substring(0, 300);
+}
+// audit rows (oldest first) → the latest choice per key; 'undo' clears it
+export function latestDecisions(rows, userNames) {
+  var out = {}; var names = userNames || {};
+  (rows || []).forEach(function (r) {
+    var d = (r && r.details) || {}; var k = txt(r && r.entity_id);
+    if (!k) { return; }
+    if (d.decision === 'undo') { delete out[k]; return; }
+    if (d.decision === 'confirmed' || d.decision === 'removed') { out[k] = { decision: d.decision, at: r.created_at || null, by_name: names[r.actor_id] || null, note: txt(d.note) }; }
+  });
+  return out;
+}
+
 // data = the /api/super-admin/watch answer; period = '7' | '30' | '90' | 'all'; today = 'YYYY-MM-DD'
-// → { US: [card], EG: [card], sev: { high, medium, low } (lines shown), start }
+// → { US: [card], EG: [card], sev: { high, medium, low } (lines still open), start, confirmed: { US: [line], EG: [line] }, removed: { US, EG } }
 // card = { key, business, area, kind, severity, title, count, total, items }
 export function mydayCards(data, period, today) {
   var start = periodStart(period, today);
   var D = data || {};
   var findings = (D.findings || []).filter(function (f) { return f && inPeriod(f.date, start); });
   var flagged = flaggedPaidItems(D.flagged_bills).filter(function (f) { return inPeriod(f.date, start); });
+  var decisions = D.decisions || {};
+  var done = { confirmed: { US: [], EG: [] }, removed: { US: [], EG: [] } };
   var groups = {}; var order = [];
   function add(f) {
+    var k = findingKey(f); var dec = decisions[k];
+    if (dec && (dec.decision === 'confirmed' || dec.decision === 'removed')) { done[dec.decision][f.area === 'egypt_invoice' ? 'EG' : 'US'].push(Object.assign({}, f, { _key: k, _dec: dec })); return; }
+    f = Object.assign({}, f, { _key: k });
     var key = f.area + ':' + f.kind;
     if (!groups[key]) { groups[key] = { key: key, business: f.area === 'egypt_invoice' ? 'EG' : 'US', area: f.area, kind: f.kind, severity: f.severity, firstTitle: f.title, items: [] }; order.push(key); }
     var g = groups[key]; g.items.push(f);
     if (SEV_RANK[f.severity] < SEV_RANK[g.severity]) { g.severity = f.severity; }
   }
   flagged.forEach(add); findings.forEach(add);
-  var out = { US: [], EG: [], sev: { high: 0, medium: 0, low: 0 }, start: start };
+  var out = { US: [], EG: [], sev: { high: 0, medium: 0, low: 0 }, start: start, confirmed: done.confirmed, removed: done.removed };
+  ['confirmed', 'removed'].forEach(function (w) { ['US', 'EG'].forEach(function (b) { done[w][b].sort(function (x, y) { return String((y._dec && y._dec.at) || '').localeCompare(String((x._dec && x._dec.at) || '')); }); }); });
   order.forEach(function (key) {
     var g = groups[key]; var n = g.items.length;
     g.items.sort(function (a, b) { return (SEV_RANK[a.severity] - SEV_RANK[b.severity]) || dayOf(b.date).localeCompare(dayOf(a.date)); });

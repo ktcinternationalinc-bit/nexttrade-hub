@@ -44,7 +44,7 @@ ok(all.US.every(function (c) { return c.business === 'US'; }) && all.EG.every(fu
 var linesIn = 0; all.US.concat(all.EG).forEach(function (c) { linesIn += c.items.length; });
 ok(linesIn === data.findings.length + 1, 'every watch finding is on a card, plus the one flagged-then-paid bill (no line dropped or invented)');
 var a8 = null; all.US.forEach(function (c) { c.items.forEach(function (x) { if (x.id === 8) { a8 = x; } }); });
-ok(a8 === data.findings[7], 'a line is the watch finding itself, unchanged (same object)');
+ok(!!a8 && Object.keys(data.findings[7]).every(function (k) { return a8[k] === data.findings[7][k]; }) && typeof a8._key === 'string', 'a line is the watch finding itself, every field unchanged (plus its key for Confirm / Remove, Max 8 Dec)');
 var fp = all.US.filter(function (c) { return c.kind === 'flagged_paid'; })[0];
 ok(fp && fp.count === 1 && fp.items[0].id === 11 && fp.severity === 'high', 'flagged-then-paid = the /watch 3rd-audit default: a price flag at any time AND money paid (unpaid and non-price flags left out)');
 ok(fp && /^1 bill flagged by the Hub's price check was paid anyway$/.test(fp.title), 'flagged-then-paid card says it in one plain sentence');
@@ -64,7 +64,7 @@ var pu7 = d7.US.filter(function (c) { return c.key === 'bill:paid_unvalidated'; 
 ok(pu7 && pu7.count === 1 && pu7.items[0].id === 1, 'last 7 days keeps only recent lines');
 ok(L.mydayCards(null, '30', '2026-12-05').US.length === 0, 'no answer = empty, no crash');
 ok(L.MYDAY_PERIODS.map(function (p) { return p[0]; }).join(',') === '7,30,90,all', 'periods: 7 / 30 / 90 days / all time');
-ok(!/hubFetch|fetch\(|supabase|insert|update\(|delete/.test(lib), 'the grouping reads and saves nothing');
+ok(!/hubFetch|fetch\(|supabase|insert|update\(|\.delete\(/.test(lib), 'the grouping reads and saves nothing (it only applies the saved Confirm / Remove choices it is given, Max 8 Dec)');
 
 // ── 2. a plain sentence for every kind the watch produces ──
 var watch = R('src/lib/super-admin-watch.js');
@@ -78,7 +78,7 @@ kl.forEach(function (k) { ok(lib.indexOf(":" + k + "': function") >= 0, 'plain s
 // ── 3. the screen ──
 var sc = R('src/components/MyDaySuperTab.jsx');
 ok(sc.indexOf("hubFetch('/api/super-admin/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'load' }) })") >= 0, 'reads the super-admin watch exactly as /watch does');
-ok((sc.match(/hubFetch\(/g) || []).length === 1 && !/supabase|dbInsert|dbUpdate|dbDelete|\.rpc\(|logActivity|bank-write/.test(sc), 'the screen calls nothing else and saves nothing');
+ok((sc.match(/hubFetch\(/g) || []).length === 2 && (sc.match(/hubFetch\('\/api\/super-admin\/watch'/g) || []).length === 2 && !/supabase|dbInsert|dbUpdate|dbDelete|\.rpc\(|logActivity|bank-write/.test(sc), 'the screen calls only the watch route (load + Confirm / Remove / Undo, Max 8 Dec) and nothing else');
 ok(sc.indexOf("props.onOpen({ kind: 'bill', id: f.id, bill_number: f.ref, title: f.title }, info)") >= 0, 'a bill opens through the work feed\'s own hand-over');
 ok(sc.indexOf("props.onOpen({ kind: 'invoice', id: f.id }, info)") >= 0 && /if \(card\.area === 'egypt_invoice'\)/.test(sc), 'an Egypt invoice opens in Sales through the same hand-over');
 ok(/if \(card\.area === 'invoice'\) \{ setPeekId\(f\.id\); return; \}/.test(sc) && /<InvoicePeek invoiceId=\{peekId\}/.test(sc) && sc.indexOf("window.__ntOpenInvoiceEdit = id2; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id2 }))") >= 0, 'a US invoice opens in the existing peek; Edit uses the usual invoice hand-over');

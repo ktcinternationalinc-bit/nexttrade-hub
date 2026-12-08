@@ -1,12 +1,14 @@
 // Super-admin watch (Max, 4 Dec 2026) — the third audit: bills the Hub / AI flagged (at any time) and what was paid on them,
 // plus anything out of normal for a customer or vendor. SUPER ADMIN ONLY (verified sign-in + role read from the database;
-// a failed read refuses). READ ONLY: no table is written, no flag or bill is changed. SWC-safe: var + string concatenation only.
+// a failed read refuses). READ ONLY towards bills / invoices: no flag or bill is changed. Max 8 Dec 2026: the one write is the super
+// admin's Confirm / Remove / Undo of a line (action 'decide'), kept as a hub_audit_log row (who, when, which line, choice) — nothing deleted. SWC-safe: var + string concatenation only.
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { verifiedCaller } from '../../../../lib/verified-caller';
 import { loadUserPermissions } from '../../../../lib/server-permissions';
 import { fetchAllRows } from '../../../../lib/profitability-load-server';
 import { WATCH_BUILD, flaggedBillRows, watchFindings } from '../../../../lib/super-admin-watch';
+import { latestDecisions } from '../../../../lib/myday-super';
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
@@ -24,6 +26,17 @@ export async function POST(req) {
   if (ctx.readError) { return out({ ok: false, error: 'Your access could not be read right now — nothing shown. Try again.' }, 503); }
   if (ctx.isSuperAdmin !== true) { return out({ ok: false, error: 'This page is for the super admin only.' }, 403); }
   var action = String(body.action || 'load');
+  if (action === 'decide') {
+    var key = typeof body.key === 'string' ? body.key.trim() : '';
+    var decision = String(body.decision || '');
+    if (!key || key.length > 300) { return out({ ok: false, error: 'Which line? Reload and try again. Nothing was saved.' }, 400); }
+    if (['confirmed', 'removed', 'undo'].indexOf(decision) < 0) { return out({ ok: false, error: 'Choose Confirm, Remove or Undo. Nothing was saved.' }, 400); }
+    var cut = function (x) { return typeof x === 'string' ? x.substring(0, 300) : ''; };
+    var ins = await db.from('hub_audit_log').insert({ actor_id: who.userId, action: 'watch_finding_decided', entity: 'watch_finding', entity_id: key,
+      details: { decision: decision, note: cut(body.note), title: cut(body.title), ref: cut(body.ref), area: cut(body.area), kind: cut(body.kind) } });
+    if (ins.error) { return out({ ok: false, error: 'Not saved: ' + ins.error.message }, 503); }
+    return out({ ok: true, key: key, decision: decision, at: new Date().toISOString() });
+  }
   if (action !== 'load') { return out({ ok: false, error: 'Unknown action.' }, 400); }
   try {
     var all = fetchAllRows;
@@ -37,8 +50,9 @@ export async function POST(req) {
     var customers = await all(function () { return db.from('accounting_customers').select('id, company_name, contact_name').order('id'); });
     var egypt = await all(function () { return db.from('invoices').select('id, order_number, customer_id, customer_name, customer_name_en, invoice_date, total_amount, total_collected, amount_paid').order('id'); });
     var userNames = {}; users.forEach(function (u) { userNames[u.id] = u.name || u.email || null; });
+    var decided = await all(function () { return db.from('hub_audit_log').select('entity_id, actor_id, details, created_at').eq('action', 'watch_finding_decided').order('created_at'); });
     var input = { bills: bills, events: events, payments: payments, audits: audits, userNames: userNames, invoices: invoices, items: items, customers: customers, egyptInvoices: egypt };
-    return out({ ok: true, generated_at: new Date().toISOString(), flagged_bills: flaggedBillRows(input), findings: watchFindings(input),
+    return out({ ok: true, generated_at: new Date().toISOString(), flagged_bills: flaggedBillRows(input), findings: watchFindings(input), decisions: latestDecisions(decided, userNames),
       counts: { bills: bills.length, invoices: invoices.length, egypt_invoices: egypt.length } });
   } catch (e) {
     return out({ ok: false, error: 'The watch list could not be read: ' + ((e && e.message) || 'error') + '. Nothing was changed.' }, 503);

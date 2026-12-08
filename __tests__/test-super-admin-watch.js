@@ -172,11 +172,14 @@ test('watchFindings: most serious first', () => {
 // ---------- route + page (static: the gate and read-only promise)
 const route = fs.readFileSync(path.join(root, 'src/app/api/super-admin/watch/route.js'), 'utf8');
 const page = fs.readFileSync(path.join(root, 'src/app/watch/page.jsx'), 'utf8');
-test('route: verified sign-in, super admin only, fails closed, writes nothing', () => {
+test('route: verified sign-in, super admin only, fails closed, writes only the Confirm / Remove choice', () => {
   assert.match(route, /verifiedCaller\(req, body, createClient\)/);
   assert.match(route, /ctx\.readError\)[^\n]*503/);
   assert.match(route, /ctx\.isSuperAdmin !== true\)[^\n]*403/);
-  assert.equal(/\.(insert|update|upsert|delete|rpc)\(/.test(route), false, 'no writes, no RPC');
+  assert.equal(/\.(update|upsert|delete|rpc)\(/.test(route), false, 'no updates, deletes or RPC');
+  assert.equal((route.match(/\.insert\(/g) || []).length, 1, 'one insert only');
+  assert.match(route, /from\('hub_audit_log'\)\.insert\(\{ actor_id: who\.userId, action: 'watch_finding_decided'/, 'the one insert is the audit row of a Confirm / Remove / Undo (Max 8 Dec)');
+  assert.ok(route.indexOf('ctx.isSuperAdmin !== true') < route.indexOf("action === 'decide'"), 'decide runs only after the super-admin gate');
   assert.equal(/\b(let|const)\b|`/.test(route.replace(/^export const [a-zA-Z]+ = [^;]+;\r?$/gm, '')), false, 'API route stays var + concat (Next config exports aside)');
   assert.match(route, /import \{ verifiedCaller \} from/);
   assert.match(route, /import \{ loadUserPermissions \} from/);

@@ -2,7 +2,9 @@
 // My day — "Out of the ordinary" (super admin try-out, 5 Dec 2026). Max: "My Day ... super admin like things to show me things that
 // are weird". One screen, plain words, each card opens to its lines, each line opens the real record.
 // Built ON the existing super-admin watch (ADH): it asks /api/super-admin/watch exactly as /watch does (the server refuses anyone but
-// the super admin) and only re-groups the answer (src/lib/myday-super.js). READ ONLY: nothing is saved, nothing is decided here.
+// the super admin) and only re-groups the answer (src/lib/myday-super.js). Nothing on a bill or invoice is changed here.
+// Max 8 Dec 2026: each line has ✓ Confirm and ✕ Remove. Confirmed lines leave their card and stay listed under ✓ Confirmed; removed
+// lines are hidden under Removed (never deleted). Undo puts a line back. Each choice is saved by the watch route (hub_audit_log).
 // Opening a record uses the work feed's own hand-over (props.onOpen = page.jsx openFromFeed) and the existing InvoicePeek.
 // US and Egypt are two businesses: two separate sections, never one list or one total.
 import React, { useEffect, useState } from 'react';
@@ -36,6 +38,27 @@ export default function MyDaySuperTab(props) {
   var [open, setOpen] = useState({});
   var [showAll, setShowAll] = useState({});
   var [peekId, setPeekId] = useState(null);
+  var [saving, setSaving] = useState('');
+  var [showDone, setShowDone] = useState({});
+
+  // Confirm / Remove / Undo one line — saved first, then the line moves (nothing moves when the save fails)
+  function decide(f, decision) {
+    var key = f._key; if (!key) { return; }
+    setSaving(key); setErr('');
+    hubFetch('/api/super-admin/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'decide', key: key, decision: decision, title: f.title || '', ref: f.ref || '', area: f.area || '', kind: f.kind || '' }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!(j && j.ok)) { setErr((j && j.error) || 'Not saved. Try again.'); return; }
+        setData(function (d0) { var d = Object.assign({}, d0); var m = Object.assign({}, d0.decisions || {}); if (decision === 'undo') { delete m[key]; } else { m[key] = { decision: decision, at: j.at, by_name: 'you', note: '' }; } d.decisions = m; return d; });
+      })
+      .catch(function () { setErr('Not saved — the Hub could not be reached. Try again.'); })
+      .finally(function () { setSaving(''); });
+  }
+  function DecideBtn(p) {
+    var c = p.kind === 'confirm' ? '#16a34a' : p.kind === 'remove' ? '#dc2626' : LINE;
+    return <button type="button" data-decide={p.kind} disabled={!!saving} onClick={p.onClick} title={p.title}
+      style={{ border: '1px solid ' + c, background: p.kind === 'confirm' ? '#16a34a' : 'transparent', color: '#ffffff', padding: '4px 8px', fontSize: 12, fontWeight: 800, borderRadius: 2, cursor: saving ? 'default' : 'pointer', opacity: saving === p.k ? 0.5 : 1 }}>{p.children}</button>;
+  }
 
   function load() {
     setBusy(true); setErr('');
@@ -67,7 +90,7 @@ export default function MyDaySuperTab(props) {
           <div style={{ fontFamily: '"Space Grotesk", Inter, sans-serif', fontSize: 15, fontWeight: 700 }}>{usd ? '🇺🇸 US business' : '🇪🇬 Egypt business'}</div>
           <span style={{ fontSize: 11, color: DIM }}>{usd ? 'bills and invoices · USD' : 'Egypt invoices · amounts as entered (EGP)'}</span>
         </div>
-        {list.length === 0 && <div style={{ fontSize: 12, color: DIM, padding: '6px 0' }}>Nothing out of the ordinary in this period.</div>}
+        {list.length === 0 && <div style={{ fontSize: 12, color: DIM, padding: '6px 0' }}>Nothing open out of the ordinary in this period.</div>}
         {list.map(function (c) {
           var isOpen = open[c.key] === true;
           var rows = showAll[c.key] ? c.items : c.items.slice(0, SHOW_FIRST);
@@ -83,19 +106,21 @@ export default function MyDaySuperTab(props) {
               {isOpen && (
                 <div style={{ borderTop: '1px solid ' + LINE, overflowX: 'auto' }}>
                   <div style={{ minWidth: 860 }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '64px 92px minmax(150px,1fr) 110px 110px minmax(240px,2fr) 130px', columnGap: 14, fontSize: 11, color: DIM, fontWeight: 700, padding: '4px 10px', borderBottom: '1px solid ' + LINE }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '64px 92px minmax(150px,1fr) 110px 110px minmax(240px,2fr) 250px', columnGap: 14, fontSize: 11, color: DIM, fontWeight: 700, padding: '4px 10px', borderBottom: '1px solid ' + LINE }}>
                       <div>Level</div><div>Date</div><div>{c.area === 'bill' ? 'Vendor' : 'Customer'}</div><div>Ref</div><div style={{ textAlign: 'right' }}>Amount</div><div>What is unusual</div><div></div>
                     </div>
                     {rows.map(function (f, i) {
                       return (
-                        <div key={c.key + ':' + i} style={{ display: 'grid', gridTemplateColumns: '64px 92px minmax(150px,1fr) 110px 110px minmax(240px,2fr) 130px', columnGap: 14, fontSize: 12, padding: '5px 10px', borderBottom: '1px solid #1c232b', background: i % 2 ? '#0b0d10' : '#000000', alignItems: 'start' }}>
+                        <div key={c.key + ':' + i} style={{ display: 'grid', gridTemplateColumns: '64px 92px minmax(150px,1fr) 110px 110px minmax(240px,2fr) 250px', columnGap: 14, fontSize: 12, padding: '5px 10px', borderBottom: '1px solid #1c232b', background: i % 2 ? '#0b0d10' : '#000000', alignItems: 'start' }}>
                           <div><SevBlock sev={f.severity} /></div>
                           <div style={{ fontFamily: '"JetBrains Mono", monospace' }}>{String(f.date || '').slice(0, 10) || '—'}</div>
                           <div style={{ fontWeight: 600 }}>{f.who || '—'}</div>
                           <div style={{ fontFamily: '"JetBrains Mono", monospace' }}>{f.ref || '—'}</div>
                           <div style={{ textAlign: 'right', fontFamily: '"JetBrains Mono", monospace' }}>{f.amount == null ? '—' : (usd ? money(f.amount) : plainNum(f.amount))}</div>
                           <div style={{ color: '#e5e7eb' }}>{c.kind === 'flagged_paid' ? '' : <b style={{ color: '#ffffff' }}>{f.title}. </b>}{f.detail}</div>
-                          <div style={{ textAlign: 'right' }}>{f.id != null && <Btn onClick={function () { openItem(c, f); }} title="Open the record itself (Back returns to the work feed)">{openWord(c.area)}</Btn>}</div>
+                          <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end', flexWrap: 'wrap' }}>{f.id != null && <Btn onClick={function () { openItem(c, f); }} title="Open the record itself (Back returns to the work feed)">{openWord(c.area)}</Btn>}
+                            <DecideBtn kind="confirm" k={f._key} onClick={function () { decide(f, 'confirmed'); }} title="Looked at it — it is fine or known. Moves to ✓ Confirmed (with your name and the time).">✓ Confirm</DecideBtn>
+                            <DecideBtn kind="remove" k={f._key} onClick={function () { decide(f, 'removed'); }} title="Not a real problem — hide it. Kept under Removed; Undo brings it back.">✕ Remove</DecideBtn></div>
                         </div>
                       );
                     })}
@@ -106,6 +131,41 @@ export default function MyDaySuperTab(props) {
             </div>
           );
         })}
+        {DoneGroup({ biz: p.biz, which: 'confirmed', usd: usd })}
+        {DoneGroup({ biz: p.biz, which: 'removed', usd: usd })}
+      </div>
+    );
+  }
+
+  // ✓ Confirmed (open by default) and Removed (closed) — each line keeps who / when, Open and Undo
+  function DoneGroup(p) {
+    var rows = (cards && cards[p.which] && cards[p.which][p.biz]) || [];
+    if (!rows.length) { return null; }
+    var gk = p.which + ':' + p.biz; var isOpen = showDone[gk] != null ? showDone[gk] : p.which === 'confirmed';
+    var color = p.which === 'confirmed' ? '#16a34a' : '#6b7280';
+    return (
+      <div data-done-group={p.which} style={{ border: '1px solid ' + LINE, borderLeft: '4px solid ' + color, background: PANEL, marginTop: 8 }}>
+        <button type="button" onClick={function () { setShowDone(function (s0) { var s1 = Object.assign({}, s0); s1[gk] = !isOpen; return s1; }); }}
+          style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 10, padding: '8px 10px', background: 'transparent', color: '#ffffff', border: 'none', textAlign: 'left', cursor: 'pointer' }}>
+          <span style={{ background: color, color: '#ffffff', padding: '1px 6px', fontSize: 10, fontWeight: 800, minWidth: 54, textAlign: 'center' }}>{p.which === 'confirmed' ? '✓ OK' : 'HIDDEN'}</span>
+          <span style={{ flex: 1, fontSize: 13, fontWeight: 700 }}>{(p.which === 'confirmed' ? '✓ Confirmed' : 'Removed') + ' (' + rows.length + ')'}</span>
+          <span style={{ fontSize: 12, color: GOLD, fontWeight: 800 }}>{isOpen ? 'Hide ▴' : 'Show ▾'}</span>
+        </button>
+        {isOpen && <div style={{ borderTop: '1px solid ' + LINE, overflowX: 'auto' }}><div style={{ minWidth: 860 }}>
+          {rows.map(function (f) {
+            var d = f._dec || {};
+            return <div key={f._key} style={{ display: 'grid', gridTemplateColumns: '92px minmax(150px,1fr) 110px 110px minmax(240px,2fr) 210px 170px', columnGap: 14, fontSize: 12, padding: '5px 10px', borderBottom: '1px solid #1c232b' }}>
+              <div style={{ fontFamily: '"JetBrains Mono", monospace' }}>{String(f.date || '').slice(0, 10) || '—'}</div>
+              <div style={{ fontWeight: 600 }}>{f.who || '—'}</div>
+              <div style={{ fontFamily: '"JetBrains Mono", monospace' }}>{f.ref || '—'}</div>
+              <div style={{ textAlign: 'right', fontFamily: '"JetBrains Mono", monospace' }}>{f.amount == null ? '—' : (p.usd ? money(f.amount) : plainNum(f.amount))}</div>
+              <div style={{ color: '#e5e7eb' }}><b style={{ color: '#ffffff' }}>{f.title}. </b>{f.detail}</div>
+              <div style={{ color: DIM }}>{(p.which === 'confirmed' ? 'Confirmed' : 'Removed') + ' by ' + (d.by_name || 'someone') + (d.at ? ' · ' + new Date(d.at).toLocaleString() : '')}</div>
+              <div style={{ display: 'flex', gap: 4, justifyContent: 'flex-end' }}>{f.id != null && <Btn onClick={function () { openItem({ area: f.area }, f); }}>{openWord(f.area)}</Btn>}
+                <DecideBtn kind="undo" k={f._key} onClick={function () { decide(f, 'undo'); }} title="Put this line back in its card">↩ Undo</DecideBtn></div>
+            </div>;
+          })}
+        </div></div>}
       </div>
     );
   }
@@ -115,7 +175,7 @@ export default function MyDaySuperTab(props) {
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', borderBottom: '2px solid #ffffff', paddingBottom: 8, marginBottom: 10 }}>
         <div style={{ fontFamily: '"Space Grotesk", Inter, sans-serif', fontSize: 20, fontWeight: 700 }}>My day · out of the ordinary</div>
         <span style={{ fontSize: 10, fontWeight: 800, background: GOLD, color: INK, padding: '2px 6px', borderRadius: 2 }}>TRY-OUT · SUPER ADMIN</span>
-        <span style={{ fontSize: 11, color: DIM }}>What looks unusual in bills and invoices, in plain words. Click a line to see each one. Read only — nothing is changed here.</span>
+        <span style={{ fontSize: 11, color: DIM }}>What looks unusual in bills and invoices, in plain words. Open a line, then ✓ Confirm it (it stays under ✓ Confirmed) or ✕ Remove it (hidden; Undo brings it back). Bills and invoices are never changed here.</span>
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
