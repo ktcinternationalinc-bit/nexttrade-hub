@@ -58,6 +58,7 @@ export default function KtcWaveArchivePanel(props) {
   var [to, setTo] = useState('2025-12-31');
   var [res, setRes] = useState(null);
   var [lines, setLines] = useState(null);
+  var [openAcct, setOpenAcct] = useState('');
   var [error, setError] = useState('');
   var [busy, setBusy] = useState(false);
   var book = shown.find(function (b) { return b[0] === business; }) || shown[0] || BOOKS[0];
@@ -88,6 +89,9 @@ export default function KtcWaveArchivePanel(props) {
       .finally(function () { setBusy(false); });
   }
   function openCategory(account) {
+    // Max 8 Dec: the lines open right under the category clicked (not at the bottom of the page); a second click closes them
+    if (openAcct === account && lines) { setLines(null); setOpenAcct(''); return; }
+    setOpenAcct(account);
     setBusy(true); setError(''); setLines(null);
     post({ business: business, report: 'category_lines', account: account, from: from, to: to })
       .then(function (j) { if (!(j && j.ok)) { setError((j && j.error) || 'The lines could not be read.'); return; } setLines(j); })
@@ -107,6 +111,17 @@ export default function KtcWaveArchivePanel(props) {
       })
       .catch(function () { setError('The file could not be opened — check your connection.'); })
       .finally(function () { setBusy(false); });
+  }
+
+  // the lines of the category clicked, drawn right under that category's row
+  function linesBox() {
+    return <div className="mt-1 rounded border border-sky-200 bg-white p-3 font-normal">
+      {lines.payroll_left_out > 0 && <p className="mb-2 text-sm text-amber-800">{lines.payroll_left_out} line{lines.payroll_left_out === 1 ? '' : 's'} of this category touch payroll and are left out (super admin / "Tax pack: payroll" only).</p>}
+      <div className="flex items-center justify-between"><div className="font-semibold text-sm">{lines.account} — {lines.total_lines} line{lines.total_lines === 1 ? '' : 's'}{lines.complete === false ? ' (first 3,000 shown — choose a shorter period)' : ''}</div><button onClick={function () { setLines(null); setOpenAcct(''); }} className="text-xs underline">Close</button></div>
+      <div className="max-h-96 overflow-auto mt-2"><table className="w-full text-xs"><thead><tr className="text-left text-slate-500"><th>Date</th><th>Transaction</th><th>Customer / vendor</th><th>Note</th><th className="text-right">Debit</th><th className="text-right">Credit</th></tr></thead><tbody>
+        {lines.rows.map(function (l, i) { return <tr key={i} className="border-b border-slate-100"><td className="py-0.5 pr-2 whitespace-nowrap">{l.date}</td><td className="pr-2">{l.description}</td><td className="pr-2">{l.customer || l.vendor || ''}</td><td className="pr-2">{l.line || l.memo || ''}</td><td className="text-right tabular-nums">{l.debit_minor ? usd(l.debit_minor) : ''}</td><td className="text-right tabular-nums">{l.credit_minor ? usd(l.credit_minor) : ''}</td></tr>; })}
+      </tbody></table></div>
+    </div>;
   }
 
   var d = res && res.data;
@@ -130,7 +145,7 @@ export default function KtcWaveArchivePanel(props) {
         {report !== 'files' && <label className="flex flex-col text-xs">{asOf ? 'As of' : 'To'}<input type="date" value={to} onChange={function (e) { setTo(e.target.value); }} className="rounded border border-slate-300 px-2 py-1 text-sm" /></label>}
         <button onClick={run} disabled={busy} className="rounded border border-sky-600 px-3 py-1.5">{busy ? 'Reading…' : 'Show'}</button>
       </div>
-      {report !== 'files' && <div className="flex flex-wrap gap-1 mt-2 text-xs">{years.map(function (y) { var r = yearRange(y, fyEnd); return <button key={y} onClick={function () { year(y); }} title={r.from + ' → ' + (r.to < lastDay ? r.to : lastDay)} className="rounded border border-slate-300 px-2 py-0.5">{(fyEnd < 12 ? 'Tax year ' : '') + y + (r.to > lastDay ? ' (to ' + longDay(lastDay) + ')' : '')}</button>; })}</div>}
+      {report !== 'files' && <div className="flex flex-wrap gap-1 mt-2 text-xs">{years.map(function (y) { var r = yearRange(y, fyEnd); var yTo = r.to < lastDay ? r.to : lastDay; var on = to === yTo && (asOf || from === r.from); return <button key={y} aria-pressed={on} onClick={function () { year(y); }} title={r.from + ' → ' + yTo} className={'rounded border px-2 py-0.5 ' + (on ? 'border-sky-700 bg-sky-700 text-white font-semibold' : 'border-slate-300')}>{(fyEnd < 12 ? 'Tax year ' : '') + y + (r.to > lastDay ? ' (to ' + longDay(lastDay) + ')' : '')}</button>; })}</div>}
       {error && <div role="alert" className="mt-3 rounded border border-rose-400 bg-rose-50 p-3 text-sm text-rose-800">{error}</div>}
       {res && res.report !== 'files' && !res.archive_period && <p className="mt-3 text-sm text-amber-800">This period is after {longDay(lastDay)} — use the Hub's own reports for it.</p>}
       {res && res.archive_period && res.archive_period.to !== res.to && <p className="mt-3 text-sm text-amber-800">Shown up to {longDay(lastDay)} (the last day of this book). Use the Hub's own reports for {res.after_cutover_period.from} to {res.after_cutover_period.to}.</p>}
@@ -143,18 +158,13 @@ export default function KtcWaveArchivePanel(props) {
         {catGroups.map(function (g) {
           return <div key={g.group} className="mt-3"><div className="font-semibold text-sm">{GROUP_LABELS[g.group] || g.group}</div>
             <table className="w-full text-sm"><thead><tr className="text-left text-xs text-slate-500"><th>Category</th><th className="text-right">Lines</th><th className="text-right">Debits</th><th className="text-right">Credits</th><th className="text-right">Amount</th></tr></thead><tbody>
-              {g.rows.map(function (r) { return <tr key={r.account} className="border-b border-slate-100 cursor-pointer hover:bg-sky-50" onClick={function () { openCategory(r.account); }} title="Show the lines"><td className="py-1 pr-2 text-sky-800 underline">{r.account}</td><td className="text-right tabular-nums">{r.lines}</td><td className="text-right tabular-nums">{usd(r.debit_minor)}</td><td className="text-right tabular-nums">{usd(r.credit_minor)}</td><td className="text-right tabular-nums">{usd(r.amount_minor)}</td></tr>; })}
+              {g.rows.map(function (r) { var isOpen = openAcct === r.account; return <React.Fragment key={r.account}><tr className={'border-b border-slate-100 cursor-pointer hover:bg-sky-50' + (isOpen && lines ? ' bg-sky-50 font-semibold' : '')} aria-expanded={isOpen && !!lines} onClick={function () { openCategory(r.account); }} title={isOpen && lines ? 'Hide the lines' : 'Show the lines'}><td className="py-1 pr-2 text-sky-800 underline">{isOpen && lines ? '▾ ' : '▸ '}{r.account}</td><td className="text-right tabular-nums">{r.lines}</td><td className="text-right tabular-nums">{usd(r.debit_minor)}</td><td className="text-right tabular-nums">{usd(r.credit_minor)}</td><td className="text-right tabular-nums">{usd(r.amount_minor)}</td></tr>
+                {isOpen && busy && !lines && <tr><td colSpan={5} className="py-2 text-xs text-slate-500">Reading the lines…</td></tr>}
+                {isOpen && lines && <tr><td colSpan={5} className="pb-3">{linesBox()}</td></tr>}</React.Fragment>; })}
               <tr className="font-semibold"><td>Total {(GROUP_LABELS[g.group] || g.group).toLowerCase()}</td><td></td><td></td><td></td><td className="text-right tabular-nums">{usd(g.total)}</td></tr>
             </tbody></table></div>;
         })}
         {res.after_cutover_wave && <p className="text-xs text-slate-500 mt-2">For comparison only (not in the totals): the old book also holds {usd(res.after_cutover_wave.net_minor)} net profit after {longDay(lastDay)}.</p>}
-      </div>}
-      {lines && lines.payroll_left_out > 0 && <p className="mt-3 text-sm text-amber-800">{lines.payroll_left_out} line{lines.payroll_left_out === 1 ? '' : 's'} of this category touch payroll and are left out (super admin / "Tax pack: payroll" only).</p>}
-      {lines && <div className="mt-4 rounded border border-sky-200 p-3">
-        <div className="flex items-center justify-between"><div className="font-semibold text-sm">{lines.account} — {lines.total_lines} line{lines.total_lines === 1 ? '' : 's'}{lines.complete === false ? ' (first 3,000 shown — choose a shorter period)' : ''}</div><button onClick={function () { setLines(null); }} className="text-xs underline">Close</button></div>
-        <div className="max-h-96 overflow-auto mt-2"><table className="w-full text-xs"><thead><tr className="text-left text-slate-500"><th>Date</th><th>Transaction</th><th>Customer / vendor</th><th>Note</th><th className="text-right">Debit</th><th className="text-right">Credit</th></tr></thead><tbody>
-          {lines.rows.map(function (l, i) { return <tr key={i} className="border-b border-slate-100"><td className="py-0.5 pr-2 whitespace-nowrap">{l.date}</td><td className="pr-2">{l.description}</td><td className="pr-2">{l.customer || l.vendor || ''}</td><td className="pr-2">{l.line || l.memo || ''}</td><td className="text-right tabular-nums">{l.debit_minor ? usd(l.debit_minor) : ''}</td><td className="text-right tabular-nums">{l.credit_minor ? usd(l.credit_minor) : ''}</td></tr>; })}
-        </tbody></table></div>
       </div>}
       {d && res.report === 'profit_loss' && <div className="mt-3">
         <Rows rows={d.income} label="Total income" total={d.income_minor} />
