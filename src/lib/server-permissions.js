@@ -282,6 +282,6 @@ export async function assertPermission(db, userId, perm, request, opts) {
   if (!userId) { return { ok: false, status: 403, error: 'Unauthorized — this action requires the "' + perm + '" permission (no user provided).' }; }
   var ctx = await loadUserPermissions(db, userId);
   if (ctx.readError && ctx.isSuperAdmin !== true) { return { ok: false, status: 503, error: 'Permissions could not be read right now — nothing was shown or changed. Try again.' }; } // v55.83-XK
-  if (userHasPermission(ctx, perm)) { return { ok: true, via: ctx.isSuperAdmin ? 'super_admin' : 'permission', ctx: ctx }; }
+  if (userHasPermission(ctx, perm)) { return { ok: true, via: ctx.isSuperAdmin ? 'super_admin' : 'permission', ctx: ctx, userId: userId }; } // userId: the person checked (audit coverage, Max 9 Dec — routes name them in the audit line)
   return { ok: false, status: 403, error: 'You do not have permission to perform this action ("' + perm + '").' };
 }

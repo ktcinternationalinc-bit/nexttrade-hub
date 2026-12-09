@@ -7,6 +7,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { assertPermission } from '../../../../lib/server-permissions';
+import { audit } from '../../../../lib/audit-server'; // audit coverage (Max 9 Dec): a Wave setting change leaves a who/when/what line
 
 var API_BUILD_MARKER = 'v55.83-IZ-registry-flags';
 // Only these flags may be set through this route.
@@ -70,6 +71,7 @@ export async function POST(req) {
     if (row[field] !== value) {
       return NextResponse.json({ ok: false, error: 'Registry flag readback mismatch: requested ' + JSON.stringify(value) + ', saved ' + JSON.stringify(row[field]) + '. The database did not persist the change (check triggers/RLS on wave_business_registry).', requested: value, saved: row[field], wave_business_id: waveBusinessId, field: field, registry_label: row.label || null, api_build_marker: API_BUILD_MARKER }, { status: 409 });
     }
+    await audit(db, gate.userId || by, 'wave_registry_flag_set', 'wave_business', waveBusinessId, { field: field, value: row[field], label: row.label || null });
     return NextResponse.json({ ok: true, field: field, value: row[field], row: row, requested: value, saved: row[field], wave_business_id: waveBusinessId, registry_label: row.label || null, api_build_marker: API_BUILD_MARKER });
   } catch (e) {
     return NextResponse.json({ ok: false, error: (e && e.message) || String(e), api_build_marker: API_BUILD_MARKER }, { status: 500 });

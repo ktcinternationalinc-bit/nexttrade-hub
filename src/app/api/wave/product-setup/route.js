@@ -5,6 +5,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { assertPermission } from '../../../../lib/server-permissions';
+import { audit } from '../../../../lib/audit-server'; // audit coverage (Max 9 Dec): a Wave setting change leaves a who/when/what line
 
 var API_BUILD_MARKER = 'v55.83-MS-product-setup-mirror-select';
 var API_ROUTE = '/api/wave/product-setup';
@@ -110,6 +111,7 @@ export async function POST(req) {
         if (match.is_sold === false) { return NextResponse.json({ error: 'That product is not marked as sold (income) in Wave. Pick a sold product for invoices.', api_build_marker: API_BUILD_MARKER, route: API_ROUTE }, { status: 400 }); }
         var savedSel = await saveDefault(db, bid, match.wave_product_id, match.name, 'manual_selected');
         if (!savedSel.ok) { return NextResponse.json({ error: 'Could not save the default product to the database: ' + savedSel.error, api_build_marker: API_BUILD_MARKER, route: API_ROUTE, saved: false, db_error: savedSel.error }, { status: 500 }); }
+        await audit(db, _perm.userId || body.user_id || null, 'wave_default_product_set', 'wave_business', bid, { product_id: match.wave_product_id, product_name: match.name, source: 'manual_selected' });
         return NextResponse.json({ api_build_marker: API_BUILD_MARKER, route: API_ROUTE, saved: true, default_invoice_product_id: match.wave_product_id, default_invoice_product_name: match.name, source: 'manual_selected', saved_row: savedSel.row });
       }
       var fq = 'query($bid:ID!){ business(id:$bid){ products(page:1,pageSize:100){ edges{ node{ id name isSold isArchived } } } } }';
@@ -122,6 +124,7 @@ export async function POST(req) {
       if (!foundId) { return NextResponse.json({ error: 'No product named exactly "NextTrade Hub Item" found in Wave. Create it in Wave (marked as sold, with an income account) or use Create, then try again.', api_build_marker: API_BUILD_MARKER, route: API_ROUTE, found: false, wave: fd }, { status: 404 }); }
       var savedF = await saveDefault(db, bid, foundId, foundName, 'found_exact_name');
       if (!savedF.ok) { return NextResponse.json({ error: 'Could not save the default product to the database: ' + savedF.error, api_build_marker: API_BUILD_MARKER, route: API_ROUTE, saved: false, db_error: savedF.error }, { status: 500 }); }
+      await audit(db, _perm.userId || body.user_id || null, 'wave_default_product_set', 'wave_business', bid, { product_id: foundId, product_name: foundName, source: 'found_exact_name' });
       return NextResponse.json({ api_build_marker: API_BUILD_MARKER, route: API_ROUTE, saved: true, default_invoice_product_id: foundId, default_invoice_product_name: foundName, source: 'found_exact_name', saved_row: savedF.row });
     }
 
@@ -142,6 +145,7 @@ export async function POST(req) {
       if (pc && pc.didSucceed && pc.product && pc.product.id) {
         var savedC = await saveDefault(db, bid, pc.product.id, pc.product.name || 'NextTrade Hub Item', 'created');
         if (!savedC.ok) { return NextResponse.json({ error: 'Product created in Wave but could not save default to database: ' + savedC.error, api_build_marker: API_BUILD_MARKER, route: API_ROUTE, saved: false, db_error: savedC.error, default_invoice_product_id: pc.product.id }, { status: 500 }); }
+        await audit(db, _perm.userId || body.user_id || null, 'wave_default_product_set', 'wave_business', bid, { product_id: pc.product.id, product_name: pc.product.name || null, source: 'created' });
         return NextResponse.json({ api_build_marker: API_BUILD_MARKER, route: API_ROUTE, saved: true, default_invoice_product_id: pc.product.id, source: 'created', saved_row: savedC.row });
       }
       var reasons = waveMessages(pcData);

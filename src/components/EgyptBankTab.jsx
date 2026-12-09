@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { supabase, dbInsert, dbUpdate, dbDelete, logActivity } from '../lib/supabase';
+import { supabase, dbInsert, dbUpdate, dbDelete, logActivity, auditWrite, auditWriteMany } from '../lib/supabase'; // auditWrite: audit coverage (Max 9 Dec) for the direct writes below
 import * as XLSX from 'xlsx';
 import { pdfRowsForImport, importBlockedByPdf } from '../lib/pdf-statement';
 import { readPdfStatementInBrowser } from '../lib/pdf-statement-browser'; // v55.83-VF — bank statement PDFs
@@ -99,7 +99,8 @@ export default function EgyptBankTab({ toast, user, userProfile, isAdmin, invoic
   };
   const deleteAccount = async (id) => {
     if (!confirm('Delete this account and all its transactions?')) return;
-    await supabase.from('egypt_bank_transactions').delete().eq('account_id', id);
+    const delAccTx = await supabase.from('egypt_bank_transactions').delete().eq('account_id', id).select('id, date, description, amount');
+    if (delAccTx && !delAccTx.error && (delAccTx.data || []).length) { await auditWrite('egypt_bank_transactions', delAccTx.data.map(function (r) { return r.id; }), 'delete', myId, null, { via: 'account deleted', account_id: id, lines: delAccTx.data.length }); }
     await dbDelete('egypt_bank_accounts', id, myId);
     load();
   };
@@ -776,6 +777,7 @@ export default function EgyptBankTab({ toast, user, userProfile, isAdmin, invoic
       try {
         await supabase.from('egypt_bank_transactions').update({ category: batch.category, subcategory: batch.subcategory || null }).in('id', batch.ids);
         matched += batch.ids.length;
+        await auditWrite('egypt_bank_transactions', batch.ids, 'update', myId, null, { category: batch.category, subcategory: batch.subcategory || null, via: 'auto-categorize' });
       } catch(e) { console.warn(e); }
     }
 
@@ -791,6 +793,7 @@ export default function EgyptBankTab({ toast, user, userProfile, isAdmin, invoic
         try {
           await supabase.from('egypt_bank_transactions').update({ subcategory: sub }).in('id', ids);
           propagated += ids.length;
+          await auditWrite('egypt_bank_transactions', ids, 'update', myId, null, { subcategory: sub, via: 'auto-categorize' });
         } catch(e) { console.warn(e); }
       }
     }
@@ -1158,6 +1161,7 @@ export default function EgyptBankTab({ toast, user, userProfile, isAdmin, invoic
             }).select().single();
             if (insErr) throw insErr;
             touchedTreasuryId = newRow && newRow.id;
+            await auditWrite('treasury', touchedTreasuryId, 'create', myId, null, newRow);
           }
         } else {
           // Step 3: no placeholder, no matching check. Create a fresh
@@ -1178,6 +1182,7 @@ export default function EgyptBankTab({ toast, user, userProfile, isAdmin, invoic
           }).select().single();
           if (insErr) throw insErr;
           touchedTreasuryId = newRow && newRow.id;
+          await auditWrite('treasury', touchedTreasuryId, 'create', myId, null, newRow);
         }
       }
 
@@ -1232,6 +1237,7 @@ export default function EgyptBankTab({ toast, user, userProfile, isAdmin, invoic
           if (wasAutoCreated && !tRow.source_check_id) {
             // We created it solely for this bank match — delete it.
             await supabase.from('treasury').delete().eq('id', treasuryId);
+            await auditWrite('treasury', treasuryId, 'delete', myId, tRow, { via: 'bank line unmatched' });
           } else if (tRow.source_check_id) {
             // Treasury row backs a collected check. Revert check + delete the bank-side row.
             await dbUpdate('checks', tRow.source_check_id, {
@@ -1239,6 +1245,7 @@ export default function EgyptBankTab({ toast, user, userProfile, isAdmin, invoic
               collection_date: null,
             }, myId);
             await supabase.from('treasury').delete().eq('id', treasuryId);
+            await auditWrite('treasury', treasuryId, 'delete', myId, tRow, { via: 'bank line unmatched (check reverted)' });
           } else {
             // It's an existing placeholder we promoted — revert it.
             await dbUpdate('treasury', treasuryId, {
@@ -1857,12 +1864,14 @@ export default function EgyptBankTab({ toast, user, userProfile, isAdmin, invoic
                   if (sub) updates.subcategory = sub;
                   const ids = [...selectedTxns];
                   await supabase.from('egypt_bank_transactions').update(updates).in('id', ids);
+                  auditWrite('egypt_bank_transactions', ids, 'update', myId, null, Object.assign({ via: 'bulk category' }, updates));
                   setTransactions(prev => prev.map(t => selectedTxns.has(t.id) ? {...t, ...updates} : t));
                   setSelectedTxns(new Set());
                 }} className="px-3 py-1 bg-blue-500 text-white rounded-lg text-[10px] font-bold">Apply</button>
                 <button onClick={async () => {
                   const ids = [...selectedTxns];
                   await supabase.from('egypt_bank_transactions').update({ category: null, subcategory: null }).in('id', ids);
+                  auditWrite('egypt_bank_transactions', ids, 'update', myId, null, { category: null, subcategory: null, via: 'bulk clear category' });
                   setTransactions(prev => prev.map(t => selectedTxns.has(t.id) ? {...t, category: '', subcategory: ''} : t));
                   setSelectedTxns(new Set());
                 }} className="px-3 py-1 bg-amber-100 text-amber-900 border border-amber-400 rounded-lg text-[10px] font-bold">✕ Clear Category</button>
@@ -1873,13 +1882,16 @@ export default function EgyptBankTab({ toast, user, userProfile, isAdmin, invoic
                   <button onClick={async () => {
                     if (!confirm(`Delete ${selectedTxns.size} transactions permanently?`)) return;
                     const ids = [...selectedTxns];
-                    await supabase.from('egypt_bank_transactions').delete().in('id', ids);
+                    const goneTx = transactions.filter(t => selectedTxns.has(t.id));
+                    const delTx = await supabase.from('egypt_bank_transactions').delete().in('id', ids);
+                    if (!(delTx && delTx.error)) { auditWriteMany('egypt_bank_transactions', 'delete', myId, goneTx.map(function (t) { return { id: t.id, old: t, new: { via: 'bulk delete' } }; })); }
                     setTransactions(prev => prev.filter(t => !selectedTxns.has(t.id)));
                     setSelectedTxns(new Set());
                   }} className="px-3 py-1.5 bg-red-500 text-white rounded-lg text-xs font-bold">🗑️ Delete</button>
                   <button onClick={async () => {
                     const ids = [...selectedTxns];
                     await supabase.from('egypt_bank_transactions').update({ hidden: true }).in('id', ids);
+                    auditWrite('egypt_bank_transactions', ids, 'update', myId, null, { hidden: true, via: 'bulk hide' });
                     setTransactions(prev => prev.map(t => selectedTxns.has(t.id) ? {...t, hidden: true} : t));
                     // v55.83-VG — when every selected line has the same words, offer to hide the rest with those words (asked once)
                     const picked = transactions.filter(t => selectedTxns.has(t.id));

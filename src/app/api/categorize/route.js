@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { sanitizeErr } from '../../../lib/sanitize-error';
 import { requireSignedIn, isCronCall, isAdminRole, guardFail } from '../../../lib/route-guards';
+import { audit } from '../../../lib/audit-server'; // audit coverage (Max 9 Dec): who applied the rules, and to which entries
 // Closed 5 Dec 2026 (Max: "Yes, close them now") — POST (apply the rules) needs a signed-in admin; GET (counts) the nightly timer (CRON_SECRET) or a signed-in person.
 
 const supabase = createClient(
@@ -36,6 +37,7 @@ export async function POST(req) {
 
     let applied = 0;
     let errored = 0;
+    var changedIds = []; // audit coverage (Max 9 Dec): which entries the rules changed, in one audit line
     for (const txn of uncategorized) {
       try {
         const desc = txn.description || '';
@@ -54,6 +56,7 @@ export async function POST(req) {
             subcategory: rule.subcategory || '',
           }).eq('id', txn.id);
           applied++;
+          if (changedIds.length < 200) { changedIds.push({ id: txn.id, category: rule.category, subcategory: rule.subcategory || '' }); }
         }
       } catch (rowErr) {
         // Per-row isolation — one bad row doesn't fail the whole batch
@@ -62,6 +65,7 @@ export async function POST(req) {
       }
     }
 
+    if (applied > 0) { await audit(supabase, who.userId, 'category_rules_applied', 'treasury', null, { applied: applied, errored: errored, entries: changedIds }); }
     return Response.json({
       applied,
       errored,

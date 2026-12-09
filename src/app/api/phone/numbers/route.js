@@ -12,6 +12,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { requireUser, checkRateLimit, getRateLimitKey } from '../../../../lib/phone-auth';
+import { audit } from '../../../../lib/audit-server'; // audit coverage (Max 9 Dec): add / change / remove of a phone number leaves a who/when/what line
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -85,6 +86,7 @@ export async function POST(req) {
       .select()
       .single();
     if (res.error) return NextResponse.json({ error: res.error.message }, { status: 500 });
+    await audit(supabase, adminCheck.user.id, 'phone_number_saved', 'phone_number', res.data && res.data.id, { phone_number: phone_number, label: record.label, number_type: record.number_type, assigned_to: record.assigned_to, recording_enabled: record.recording_enabled, voicemail_enabled: record.voicemail_enabled });
     return NextResponse.json({ ok: true, number: res.data });
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 500 });
@@ -109,6 +111,7 @@ export async function PATCH(req) {
 
     var res = await supabase.from('phone_numbers').update(updates).eq('id', id).select().single();
     if (res.error) return NextResponse.json({ error: res.error.message }, { status: 500 });
+    await audit(supabase, adminCheck.user.id, 'phone_number_changed', 'phone_number', id, { changes: updates, phone_number: res.data && res.data.phone_number });
     return NextResponse.json({ ok: true, number: res.data });
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 500 });
@@ -123,8 +126,11 @@ export async function DELETE(req) {
     var body = await req.json();
     var id = body.id;
     if (!id) return NextResponse.json({ error: 'id is required' }, { status: 400 });
+    var before = null; // the row as it was, kept in the audit line (audit coverage, Max 9 Dec)
+    try { var bRes = await supabase.from('phone_numbers').select('id, phone_number, label, number_type, assigned_to').eq('id', id).maybeSingle(); before = (bRes && bRes.data) || null; } catch (eB) { before = null; }
     var res = await supabase.from('phone_numbers').delete().eq('id', id);
     if (res.error) return NextResponse.json({ error: res.error.message }, { status: 500 });
+    await audit(supabase, adminCheck.user.id, 'phone_number_removed', 'phone_number', id, { was: before });
     return NextResponse.json({ ok: true });
   } catch (e) {
     return NextResponse.json({ error: e.message }, { status: 500 });

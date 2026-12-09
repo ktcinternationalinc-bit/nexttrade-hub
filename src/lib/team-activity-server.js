@@ -136,19 +136,29 @@ export function workdays(sessions) {
 }
 
 // ---- Hub actions -------------------------------------------------------------------------------------------------------------
-var NAME_FIELDS = ['ticket_number', 'invoice_number', 'proforma_number', 'bill_number', 'quote_number', 'release_number', 'reference_number', 'product_code', 'customer_name', 'title', 'name'];
+var NAME_FIELDS = ['ticket_number', 'invoice_number', 'proforma_number', 'bill_number', 'quote_number', 'release_number', 'reference_number', 'product_code', 'customer_name', 'title', 'name',
+  'order_number', 'check_number', 'account_name', 'recipient_name', 'bank_name', 'currency', 'description']; // audit coverage (Max 9 Dec): names of the newly covered tables
 var PRIVATE_TABLE_RE = /payroll|salary|salaries|advance|password|token|secret/i;
 var TABLE_WORDS = {
   tickets: 'ticket', ticket_comments: 'ticket comment', accounting_invoices: 'invoice', accounting_invoice_items: 'invoice line', invoices: 'invoice',
   invoice_items: 'invoice line', accounting_proformas: 'proforma', accounting_proforma_items: 'proforma line', inventory_stock_receipts: 'stock receipt',
   inventory_shipment_headers: 'shipment', inventory_products: 'product', customers: 'customer', accounting_customers: 'customer', calendar_events: 'calendar event',
   treasury: 'treasury entry', shipping_rates: 'shipping rate', open_account_entries: 'open-account entry', open_accounts: 'open account', follow_ups: 'follow-up',
-  client_notes: 'client note', daily_log: 'daily log entry', egypt_bank_transactions: 'Egypt bank line'
+  client_notes: 'client note', daily_log: 'daily log entry', egypt_bank_transactions: 'Egypt bank line',
+  // audit coverage (Max 9 Dec 2026): the tables that now leave an audit line (screens + the trigger SQL waiting for Max's yes)
+  egypt_bank_accounts: 'Egypt bank account', egypt_bank_rules: 'Egypt bank rule', checks: 'check', expense_rules: 'category rule', fx_rates: 'FX rate',
+  warehouse_advances: 'warehouse advance', warehouse_expenses: 'warehouse expense', warehouse_buckets: 'warehouse bucket', warehouse_bucket_entries: 'warehouse bucket entry',
+  open_account_invoices: 'open-account invoice', open_account_invoice_items: 'open-account invoice line', purchase_orders: 'purchase order', purchase_order_items: 'purchase order line',
+  customs_clearances: 'customs clearance', customs_rates: 'customs rate', customs_settings: 'customs settings', categories: 'category', business_entities: 'business entity',
+  inv_adjustments: 'stock adjustment', inv_movements: 'stock movement', inv_shipments: 'Egypt stock shipment', inv_shipment_skus: 'Egypt stock shipment line', inv_fx_rates: 'stock FX rate',
+  nexpac_expected_shipments: 'NexPac expected shipment', nexpac_expected_lines: 'NexPac expected line', inventory_list_rules: 'inventory list rule',
+  contact_log: 'contact log entry', customer_quotes: 'customer quote', quote_companies: 'quote company', vendor_contacts: 'vendor contact', meeting_notes: 'meeting note', attachments: 'attachment',
+  users: 'team member settings', module_permissions: 'permission', team_profiles: 'team profile', notification_prefs: 'notification settings', company_profile: 'company profile'
 };
 function short(x, n) { var s = String(x === null || x === undefined ? '' : x).replace(/\s+/g, ' ').trim(); return s.length > n ? s.substring(0, n - 1) + '…' : s; }
 function nameFrom(obj) {
   if (!obj || typeof obj !== 'object') { return ''; }
-  for (var i = 0; i < NAME_FIELDS.length; i++) { var v = obj[NAME_FIELDS[i]]; if (typeof v === 'string' || typeof v === 'number') { var s = short(v, 60); if (s) { return s; } } }
+  for (var i = 0; i < NAME_FIELDS.length; i++) { var v = obj[NAME_FIELDS[i]]; if (typeof v === 'string' || typeof v === 'number') { var s = short(v, 60); if (s && s !== '***' && s !== '[hidden]') { return s; } } } // a masked money / secret value is never a name
   return '';
 }
 function verb(a) {
@@ -172,6 +182,10 @@ export function hubEvent(source, row, opts) {
   }
   if (source === 'hub_audit_log') {
     if (!superAdmin && PRIVATE_TABLE_RE.test(String(row.entity || '') + ' ' + String(row.action || ''))) { return null; }
+    // audit coverage (Max 9 Dec): downloads / exports / prints → "Downloaded bills.csv (bills)" / "Printed (invoices)"
+    if (row.action === 'downloaded' || row.action === 'printed') {
+      return { at: row.at || row.created_at, source: 'Hub', area: words(row.entity), text: short((row.action === 'downloaded' ? 'Downloaded ' + (row.entity_id ? short(row.entity_id, 80) : 'a file') : 'Printed') + (row.entity ? ' (' + words(row.entity) + ')' : ''), 160) };
+    }
     return { at: row.at || row.created_at, source: 'Hub', area: words(row.entity), text: short(words(row.action) + (row.entity ? ' · ' + words(row.entity) : '') + (row.entity_id ? ' ' + short(row.entity_id, 40) : ''), 160) };
   }
   if (source === 'vendor_bill_events') {

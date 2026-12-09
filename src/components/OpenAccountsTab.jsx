@@ -18,7 +18,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import RestrictedNotice from './RestrictedNotice';
-import { supabase, dbInsert, dbUpdate } from '../lib/supabase';
+import { supabase, dbInsert, dbUpdate, auditWrite } from '../lib/supabase'; // auditWrite: audit coverage (Max 9 Dec) — deletes + invoice saves here wrote no audit line
 import { printAccountLedger, exportAccountLedgerToExcel } from '../lib/open-account-export';
 import { printOpenAccountInvoice } from '../lib/open-account-invoice-print';
 // v55.83-A.6.27.72 — Unified Counterparty Ledger model (FIFO auto-apply + 4 pots per currency).
@@ -712,7 +712,8 @@ export default function OpenAccountsTab(props) {
     if (!confirm(prompt_msg)) return;
     setBusy(true);
     try {
-      await supabase.from('open_accounts').delete().eq('id', a.id);
+      var delAcc = await supabase.from('open_accounts').delete().eq('id', a.id);
+      if (!(delAcc && delAcc.error)) { await auditWrite('open_accounts', a.id, 'delete', (userProfile && userProfile.id), a, { entries_removed_with_it: summaryFor(a.id).entryCount }); }
       toast.success('Account deleted: ' + a.account_name);
       await reload();
     } catch (e) {
@@ -848,8 +849,9 @@ export default function OpenAccountsTab(props) {
     try {
       if (isOffsetHalf) {
         // Delete both halves by pair_id
-        var delPair = await supabase.from('open_account_entries').delete().eq('offset_pair_id', entry.offset_pair_id);
+        var delPair = await supabase.from('open_account_entries').delete().eq('offset_pair_id', entry.offset_pair_id).select('id');
         if (delPair.error) throw delPair.error;
+        await auditWrite('open_account_entries', (delPair.data || []).map(function (r) { return r.id; }), 'delete', (userProfile && userProfile.id), entry, { offset_pair_id: entry.offset_pair_id });
         toast.success('Offset pair deleted (both halves)');
       } else {
         // Check: if this entry is REFERENCED by an offset (as invoice or bill being offset),
@@ -866,7 +868,8 @@ export default function OpenAccountsTab(props) {
             'Delete anyway?');
           if (!proceed) { setBusy(false); return; }
         }
-        await supabase.from('open_account_entries').delete().eq('id', entry.id);
+        var delEntry = await supabase.from('open_account_entries').delete().eq('id', entry.id);
+        if (!(delEntry && delEntry.error)) { await auditWrite('open_account_entries', entry.id, 'delete', (userProfile && userProfile.id), entry, null); }
         toast.success('Entry deleted');
       }
       await reload();
@@ -1270,6 +1273,7 @@ export default function OpenAccountsTab(props) {
         if (insLinkedRes.error) throw insLinkedRes.error;
       }
 
+      await auditWrite('open_account_invoices', invoiceId, invoiceDraft.id ? 'update' : 'create', nowUserId, null, Object.assign({}, invPayload, { lines: itemRows.length }));
       toast.success(invoiceDraft.id ? 'Invoice updated' : 'Invoice saved + linked to ledger');
       // v55.83-A.6.27.72 HOTFIX 12 — auto-offset cascade after invoice save too.
       var offsetsPosted = await autoOffsetCascade(invoiceDraft.account_id);
@@ -1309,6 +1313,7 @@ export default function OpenAccountsTab(props) {
       // Items also cascade via invoice_id FK.
       var delRes = await supabase.from('open_account_invoices').delete().eq('id', invoice.id);
       if (delRes.error) throw delRes.error;
+      await auditWrite('open_account_invoices', invoice.id, 'delete', (userProfile && userProfile.id), invoice, { linked_ledger_entry_removed: true });
       toast.success('Invoice deleted + linked ledger entry removed');
       await reload();
     } catch (e) {

@@ -1,6 +1,6 @@
 'use client';
 import React, { useState, useEffect, useMemo, useCallback, useRef, useContext, createContext } from 'react';
-import { supabase, dbInsert, dbUpdate, dbDelete } from '../lib/supabase';
+import { supabase, dbInsert, dbUpdate, dbDelete, setAuditPerson, auditWrite } from '../lib/supabase';
 import { filterActiveUsers } from '../lib/active-users';
 import { useBankVisibility } from '../lib/use-bank-visibility';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM — /api/notify needs the signed-in person's token
@@ -470,6 +470,7 @@ function HubApp() {
 
   // Navigation
   const [tab, setTab] = useState('dashboard');
+  useEffect(function () { try { window.__hubScreen = tab; } catch (eScr) { /* none */ } }, [tab]); // audit coverage (Max 9 Dec): which screen a download / print came from
   // v55.83-IN — deep-link from the raw Bank tab "Match in Bank Review" button into
   // Accounting → Bank Review & Matching, carrying the bank transaction id so it auto-selects.
   const [acctDeepLink, setAcctDeepLink] = useState(null); // { sub, txnId } | null
@@ -1786,6 +1787,7 @@ function HubApp() {
             if (profile.role === 'accountant' && typeof window !== 'undefined') { window.location.replace('/tax-pack'); return; }
             setUserProfile(profile);
             profileIdRef.current = profile.id;
+            setAuditPerson(authUser.id, profile.id); // audit coverage (Max 9 Dec): audit lines name the Hub person, not the sign-in id
             // Load greeter settings
             setGreeterSettings({
               personality: profile.greeter_personality || 'friendly',
@@ -2724,6 +2726,7 @@ function HubApp() {
           }).select('id').single();
           if (!ins.data) continue;
           var newTxnId = ins.data.id;
+          auditWrite('treasury', newTxnId, 'create', (userProfile?.id || user?.id), null, { via: 'auto-match check to bank line', source_check_id: chk.id, matched_bank_txn_id: bank.id, bank_in: Number(chk.amount), order_number: chk.order_number || '' });
 
           // 2. Mark check collected
           await supabase.from('checks').update({
@@ -3755,6 +3758,7 @@ function HubApp() {
         }
         return;
       }
+      if (inserted && inserted.id) { auditWrite('invoices', inserted.id, 'create', (userProfile?.id || user?.id), null, { order_number: orderNum, customer_name: sanitize(resolvedCustomerName), total_amount: parseAmount(formData.amount), source: 'manual' }); }
 
       // BACKFILL: link any existing treasury rows that reference this order_number
       // but don't yet have linked_invoice_id. Recalc collected afterward.
@@ -4551,7 +4555,8 @@ function HubApp() {
           else {
             bulkQ = bulkQ.eq('id', txn.id);
           }
-          await bulkQ;
+          const bulkRes = await bulkQ.select('id');
+          if (bulkRes && !bulkRes.error && (bulkRes.data || []).length) { auditWrite('treasury', bulkRes.data.map(function (r) { return r.id; }), 'update', (userProfile?.id || user?.id), { category: txn.category || null, subcategory: txn.subcategory || null, description: desc }, Object.assign({ via: 'same-description rows' }, batchUpdates)); }
 
           // Create/update rule — "income" if money flowed in (cash or bank), else "expense"
           const inflow = Number(txn.cash_in || 0) + Number(txn.bank_in || 0);
@@ -5225,6 +5230,7 @@ function HubApp() {
           source_check_id: reconcileCheck.id,
           payment_source: 'check',
         }).select('id').single();
+        if (newTxn && newTxn.id) { auditWrite('treasury', newTxn.id, 'create', (userProfile?.id || user?.id), null, { via: 'check reconciled', source_check_id: reconcileCheck.id, amount: checkAmt, physical_check_returned: physicalReturned, order_number: reconcileCheck.order_number || '' }); }
         await dbUpdate('checks', reconcileCheck.id, {
           status: 'collected',
           collection_date: reconcileDate,
@@ -5334,6 +5340,7 @@ function HubApp() {
           console.log('[uncollect] deleting treasury row', treasuryRow.id);
           const delRes = await supabase.from('treasury').delete().eq('id', treasuryRow.id);
           if (delRes.error) throw new Error('Could not delete treasury row: ' + delRes.error.message);
+          auditWrite('treasury', treasuryRow.id, 'delete', (userProfile?.id || user?.id), treasuryRow, { via: 'check un-collected', source_check_id: check.id });
         } else {
           console.log('[uncollect] unstamping treasury row', treasuryRow.id);
           const upRes = await supabase.from('treasury').update({
@@ -5717,7 +5724,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFH</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFI</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -6427,7 +6434,8 @@ function HubApp() {
                               console.warn('[invoice-delete] legacy reverse failed:', revErr && revErr.message);
                             }
                             await supabase.from('invoice_items').delete().eq('invoice_id', selectedInvoice.id);
-                            await supabase.from('invoices').delete().eq('id', selectedInvoice.id);
+                            const delInvRes = await supabase.from('invoices').delete().eq('id', selectedInvoice.id);
+                            if (!(delInvRes && delInvRes.error)) { await auditWrite('invoices', selectedInvoice.id, 'delete', (userProfile?.id || user?.id), selectedInvoice, { items_removed_with_it: true }); }
                             setSelectedInvoice(null); setFormData({});
                             await loadAllData();
                           } catch(err) { toast.error(err.message); }
@@ -7492,6 +7500,7 @@ function HubApp() {
                               }).select().single();
                               if (insertRes.error) throw insertRes.error;
                               var newTreasuryId = insertRes.data && insertRes.data.id;
+                              auditWrite('treasury', newTreasuryId, 'create', (userProfile?.id || user?.id), null, insertRes.data);
                               await dbUpdate('egypt_bank_transactions', txn.id, {
                                 matched_invoice_id: selectedInvoice.id,
                                 matched_treasury_id: newTreasuryId,
@@ -8738,7 +8747,8 @@ function HubApp() {
                                           if (editSubValue !== (txn.subcategory || '')) updates.subcategory = editSubValue;
                                           if (Object.keys(updates).length === 0) { setEditSubTxnId(null); return; }
                                           if (desc) {
-                                            await supabase.from('treasury').update(updates).eq('description', desc);
+                                            const descRes = await supabase.from('treasury').update(updates).eq('description', desc).select('id');
+                                            if (descRes && !descRes.error && (descRes.data || []).length) { auditWrite('treasury', descRes.data.map(function (r) { return r.id; }), 'update', (userProfile?.id || user?.id), { category: txn.category || null, subcategory: txn.subcategory || null, description: desc }, Object.assign({ via: 'same-description rows' }, updates)); }
                                             const existing = expenseRules.find(r => r.description_match === desc);
                                             const ruleUpdates = {};
                                             if (updates.category !== undefined) ruleUpdates.category = editCatValue;
@@ -9743,6 +9753,7 @@ function HubApp() {
                     total_collected: 0, outstanding: totalAmt, sales_rep: formData.salesRep || '',
                     notes: sanitize(formData.notes || ''), source: 'manual',
                   }).select('id').single();
+                  if (newInv && newInv.id) { auditWrite('invoices', newInv.id, 'create', (userProfile?.id || user?.id), null, { order_number: orderNum, customer_name: sanitize(resolvedCustomerName), total_amount: totalAmt, lines: items.length, source: 'manual' }); }
                   if (newInv && items.length > 0) {
                     for (const item of items) {
                       // v55.83-T — SINGLE inventory engine. Inventory-linked items carry
@@ -12876,9 +12887,11 @@ function HubApp() {
                       for (const name of targets) {
                         if (name === finalName) continue;
                         // Update invoices
-                        await supabase.from('invoices').update({ customer_name: finalName, customer_id: targetCust?.id || null }).eq('customer_name', name);
+                        const mInv = await supabase.from('invoices').update({ customer_name: finalName, customer_id: targetCust?.id || null }).eq('customer_name', name).select('id');
+                        if (mInv && !mInv.error && (mInv.data || []).length) { await auditWrite('invoices', mInv.data.map(function (r) { return r.id; }), 'update', (userProfile?.id || user?.id), { customer_name: name }, { customer_name: finalName, customer_id: targetCust?.id || null, via: 'customer merge' }); }
                         // Update checks
-                        await supabase.from('checks').update({ customer_name: finalName }).eq('customer_name', name);
+                        const mChk = await supabase.from('checks').update({ customer_name: finalName }).eq('customer_name', name).select('id');
+                        if (mChk && !mChk.error && (mChk.data || []).length) { await auditWrite('checks', mChk.data.map(function (r) { return r.id; }), 'update', (userProfile?.id || user?.id), { customer_name: name }, { customer_name: finalName, via: 'customer merge' }); }
                         // Update treasury descriptions that reference this customer
                         // Delete the old customer record
                         const oldCust = customers.find(c => c.name === name || c.name_ar === name);

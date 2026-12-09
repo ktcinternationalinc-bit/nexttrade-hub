@@ -1,6 +1,6 @@
 'use client';
 import { useState, useEffect, useCallback } from 'react';
-import { supabase, dbInsert, dbUpdate } from '../lib/supabase';
+import { supabase, dbInsert, dbUpdate, auditWrite } from '../lib/supabase'; // auditWrite: audit coverage (Max 9 Dec) for the direct writes below
 import { fetchUserAdmin } from '../lib/user-admin-client';
 import { EXPENSE_CATS } from '../lib/utils';
 import TranslationPanel from './TranslationPanel';
@@ -725,6 +725,7 @@ function PhoneSettingsPanel({ users, userProfile, toast, isAdmin, isSuperAdmin }
       updates[field] = value;
       const res = await supabase.from('users').update(updates).eq('id', userId);
       if (res.error) throw res.error;
+      auditWrite('users', userId, 'update', myId, null, updates);
       setUsersWithRouting(function(prev) {
         return prev.map(function(u) {
           return u.id === userId ? Object.assign({}, u, updates) : u;
@@ -1940,6 +1941,7 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                         try {
                           const { error } = await supabase.from('users').update({ greeter_enabled: e.target.checked }).eq('id', u.id);
                           if (error) { if (toast) toast.error('Save failed: ' + error.message); return; }
+                          auditWrite('users', u.id, 'update', user?.id, { greeter_enabled: u.greeter_enabled !== false }, { greeter_enabled: e.target.checked });
                           if (toast) toast.success(e.target.checked ? 'Greeter enabled ✓' : 'Greeter disabled');
                           onReload();
                         } catch(err) { if (toast) toast.error(err.message); }
@@ -1956,6 +1958,7 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                         try {
                           const { error } = await supabase.from('users').update({ greeter_personality: val }).eq('id', u.id);
                           if (error) { if (toast) toast.error('Save failed: ' + error.message); return; }
+                          auditWrite('users', u.id, 'update', user?.id, { greeter_personality: u.greeter_personality || null }, { greeter_personality: val });
                           if (toast) toast.success('Personality updated ✓');
                           onReload();
                         } catch(err) { if (toast) toast.error(err.message); }
@@ -1974,6 +1977,7 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                         try {
                           const { error } = await supabase.from('users').update({ greeter_language: val }).eq('id', u.id);
                           if (error) { if (toast) toast.error('Save failed: ' + error.message); return; }
+                          auditWrite('users', u.id, 'update', user?.id, { greeter_language: u.greeter_language || null }, { greeter_language: val });
                           if (toast) toast.success('Language updated ✓');
                           onReload();
                         } catch(err) { if (toast) toast.error(err.message); }
@@ -2383,8 +2387,10 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                       for (const desc of mergeTargets) {
                         if (desc === newName) continue;
                         // Batch update — single query per description
-                        await supabase.from('treasury').update({ description: newName }).eq('description', desc);
-                        await supabase.from('expense_rules').delete().eq('description_match', desc);
+                        const mergedT = await supabase.from('treasury').update({ description: newName }).eq('description', desc).select('id');
+                        const goneR = await supabase.from('expense_rules').delete().eq('description_match', desc).select('id, description_match, category, subcategory, rule_type');
+                        if (mergedT && !mergedT.error && (mergedT.data || []).length) { await auditWrite('treasury', mergedT.data.map(function (r) { return r.id; }), 'update', user?.id, { description: desc }, { description: newName, via: 'merge descriptions' }); }
+                        if (goneR && !goneR.error && (goneR.data || []).length) { await auditWrite('expense_rules', goneR.data.map(function (r) { return r.id; }), 'delete', user?.id, goneR.data[0], { via: 'merge descriptions into ' + newName }); }
                       }
                       alert('Merged ' + mergeTargets.length + ' descriptions into "' + newName + '"');
                       setMergeMode(null); setMergeTargets([]); setTimeout(() => { loadPrefs(); onReload(); }, 800);
@@ -2437,7 +2443,8 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                               const newCat = e.target.value;
                               try {
                                 // Single batch update
-                                await supabase.from('treasury').update({ category: newCat }).eq('description', d.description);
+                                const catT = await supabase.from('treasury').update({ category: newCat }).eq('description', d.description).select('id');
+                                if (catT && !catT.error && (catT.data || []).length) { await auditWrite('treasury', catT.data.map(function (r) { return r.id; }), 'update', user?.id, { category: d.category || null, description: d.description }, { category: newCat }); }
                                 const existing = rules.find(r => r.description_match === d.description);
                                 if (existing) await dbUpdate('expense_rules', existing.id, { category: newCat }, user?.id);
                                 else await dbInsert('expense_rules', { description_match: d.description, category: newCat, subcategory: d.subcategory || '', rule_type: 'expense' }, user?.id);
@@ -2456,7 +2463,8 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                               if (newSub === (d.subcategory || '')) return;
                               try {
                                 // Single batch update
-                                await supabase.from('treasury').update({ subcategory: newSub }).eq('description', d.description);
+                                const subT = await supabase.from('treasury').update({ subcategory: newSub }).eq('description', d.description).select('id');
+                                if (subT && !subT.error && (subT.data || []).length) { await auditWrite('treasury', subT.data.map(function (r) { return r.id; }), 'update', user?.id, { subcategory: d.subcategory || null, description: d.description }, { subcategory: newSub }); }
                                 const existing = rules.find(r => r.description_match === d.description);
                                 if (existing) await dbUpdate('expense_rules', existing.id, { subcategory: newSub }, user?.id);
                                 else await dbInsert('expense_rules', { description_match: d.description, category: d.category || '', subcategory: newSub, rule_type: 'expense' }, user?.id);

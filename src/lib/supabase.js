@@ -15,6 +15,21 @@ export const supabase = createClient(supabaseUrl, supabaseKey, {
   },
 });
 
+// Audit coverage (Max 9 Dec 2026). audit_log.changed_by must be the HUB PERSON id (it references users.id). The main screen passes
+// the SIGN-IN id (session.user.id) to dbInsert / dbUpdate / dbDelete in many places; for the 6 people whose sign-in id is not their Hub
+// id that audit line was refused by the database (foreign key) and silently lost. The main screen tells this module, once, which sign-in
+// id belongs to which Hub person; every audit line written from this browser then names the Hub person. Any other id passes unchanged.
+var AUDIT_PERSON = { signIn: null, person: null };
+export function setAuditPerson(signInId, personId) {
+  AUDIT_PERSON.signIn = signInId ? String(signInId).toLowerCase() : null;
+  AUDIT_PERSON.person = personId || null;
+}
+export function auditPersonId(id) {
+  if (!id) { return null; }
+  if (AUDIT_PERSON.signIn && AUDIT_PERSON.person && String(id).toLowerCase() === AUDIT_PERSON.signIn) { return AUDIT_PERSON.person; }
+  return id;
+}
+
 // Helper: fetch with error handling
 export async function dbQuery(table, options = {}) {
   let query = supabase.from(table).select(options.select || '*');
@@ -125,7 +140,7 @@ export async function dbInsert(table, record, userId) {
     try {
       var auditRes = await supabase.from('audit_log').insert({
         table_name: table, record_id: data && data.id, action: 'create',
-        changed_by: userId, new_values: attemptRecord
+        changed_by: auditPersonId(userId), new_values: attemptRecord
       });
       if (auditRes && auditRes.error) {
         console.warn('[dbInsert] audit_log insert failed (write itself succeeded):', auditRes.error.message || auditRes.error);
@@ -201,13 +216,17 @@ export async function dbUpdate(table, id, changes, userId) {
     const changedFields = Object.keys(attemptChanges).filter(k => old && old[k] !== attemptChanges[k]);
     const sensitiveChanges = changedFields.filter(f => SENSITIVE_FIELDS.includes(f));
 
-    await supabase.from('audit_log').insert({
-      table_name: table, record_id: id, action: 'update',
-      changed_by: userId, old_values: old, new_values: attemptChanges,
-      is_late_edit: isLateEdit,
-      hours_since_creation: Math.round(hoursSinceCreation),
-      sensitive_fields_changed: sensitiveChanges.length > 0 ? sensitiveChanges : null,
-    });
+    // audit coverage (Max 9 Dec): a refused audit line is now shown in the console (it used to vanish), like dbInsert
+    try {
+      var auditUp = await supabase.from('audit_log').insert({
+        table_name: table, record_id: id, action: 'update',
+        changed_by: auditPersonId(userId), old_values: old, new_values: attemptChanges,
+        is_late_edit: isLateEdit,
+        hours_since_creation: Math.round(hoursSinceCreation),
+        sensitive_fields_changed: sensitiveChanges.length > 0 ? sensitiveChanges : null,
+      });
+      if (auditUp && auditUp.error) { console.warn('[dbUpdate] audit_log insert failed (write itself succeeded):', auditUp.error.message || auditUp.error); }
+    } catch (auditErrU) { console.warn('[dbUpdate] audit_log threw (write itself succeeded):', (auditErrU && auditErrU.message) || auditErrU); }
   }
   // Same diagnostic tag as dbInsert
   if (strippedColumns.length > 0 && data && typeof data === 'object') {
@@ -222,11 +241,53 @@ export async function dbDelete(table, id, userId) {
   const { error } = await supabase.from(table).delete().eq('id', id);
   if (error) throw error;
   if (userId) {
-    await supabase.from('audit_log').insert({
-      table_name: table, record_id: id, action: 'delete',
-      changed_by: userId, old_values: old
-    });
+    try {
+      var auditDel = await supabase.from('audit_log').insert({
+        table_name: table, record_id: id, action: 'delete',
+        changed_by: auditPersonId(userId), old_values: old
+      });
+      if (auditDel && auditDel.error) { console.warn('[dbDelete] audit_log insert failed (delete itself succeeded):', auditDel.error.message || auditDel.error); }
+    } catch (auditErrD) { console.warn('[dbDelete] audit_log threw (delete itself succeeded):', (auditErrD && auditErrD.message) || auditErrD); }
   }
+}
+
+// Audit coverage (Max 9 Dec 2026: "what doesn't it keep track of, the audit?"). For a screen that writes with
+// supabase.from(table).insert/update/upsert/delete directly (not through dbInsert / dbUpdate / dbDelete), this writes the
+// same audit_log line those helpers write: who (the Hub person), when, which table + row, and what (old / new values).
+// Best-effort like the helpers — a refused audit line never undoes or blocks the work, it is shown in the console.
+// recordId: one id, or an array of ids (one line each, max 200). A record id that is not a uuid is kept in new_values._record_ref
+// (audit_log.record_id is a uuid column). Never throws.
+var AUDIT_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function auditRow(table, recordId, action, userId, oldValues, newValues) {
+  var rid = recordId === undefined || recordId === null ? null : String(recordId);
+  var isUuid = !!rid && AUDIT_UUID_RE.test(rid);
+  var nv = newValues === undefined ? null : newValues;
+  if (rid && !isUuid) { nv = Object.assign({}, (nv && typeof nv === 'object' && !Array.isArray(nv)) ? nv : (nv === null ? {} : { value: nv }), { _record_ref: rid }); }
+  return {
+    table_name: String(table || 'unknown'), record_id: isUuid ? rid : null, action: String(action || 'update'),
+    changed_by: auditPersonId(userId), old_values: oldValues === undefined ? null : oldValues, new_values: nv,
+  };
+}
+export async function auditWrite(table, recordId, action, userId, oldValues, newValues) {
+  if (!userId) { return false; } // same rule as the helpers: no person, no line
+  try {
+    var ids = Array.isArray(recordId) ? recordId.slice(0, 200) : [recordId];
+    if (ids.length === 0) { ids = [null]; }
+    var rows = ids.map(function (rid) { return auditRow(table, rid, action, userId, oldValues, newValues); });
+    var res = await supabase.from('audit_log').insert(rows);
+    if (res && res.error) { console.warn('[auditWrite] audit_log insert failed (' + table + ' ' + action + ' itself succeeded):', res.error.message || res.error); return false; }
+    return true;
+  } catch (e) { console.warn('[auditWrite] audit_log threw (' + table + ' ' + action + ' itself succeeded):', (e && e.message) || e); return false; }
+}
+// the same, one line per row with that row's own old / new values: items = [{ id, old, new }] (max 500, one request)
+export async function auditWriteMany(table, action, userId, items) {
+  if (!userId || !Array.isArray(items) || items.length === 0) { return false; }
+  try {
+    var rows = items.slice(0, 500).map(function (it) { return auditRow(table, it && it.id, action, userId, it ? it.old : null, it ? it.new : null); });
+    var res = await supabase.from('audit_log').insert(rows);
+    if (res && res.error) { console.warn('[auditWriteMany] audit_log insert failed (' + table + ' ' + action + ' itself succeeded):', res.error.message || res.error); return false; }
+    return true;
+  } catch (e) { console.warn('[auditWriteMany] audit_log threw (' + table + ' ' + action + ' itself succeeded):', (e && e.message) || e); return false; }
 }
 
 // Activity logger — auto-captures all user actions to daily_log
@@ -234,7 +295,7 @@ export async function logActivity(userId, text, category) {
   if (!userId) return;
   try {
     const today = new Date().toISOString().substring(0, 10);
-    var record = { user_id: userId, entry_text: text, auto_generated: true, log_date: today };
+    var record = { user_id: auditPersonId(userId), entry_text: text, auto_generated: true, log_date: today };
     if (category) record.log_category = category;
     await supabase.from('daily_log').insert(record);
   } catch(e) { console.log('Log error:', e); }

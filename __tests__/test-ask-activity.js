@@ -133,6 +133,36 @@ async function main() {
   check('speech: the screen\'s language is no longer forced on the speaker (Whisper hears it)', !/fd\.append\('language'/.test(tr) && /Whisper now hears which language was spoken/.test(tr));
   var runner = fs.readFileSync(path.join(ROOT, 'scripts/run-accounting-bank-regression.js'), 'utf8');
   check('this test is in the regression runner', /test-ask-activity\.js/.test(runner));
+
+  // audit coverage (Max 9 Dec: "When they are taken care of, you need to link to that so she knows what's going on as well"):
+  // the newly recorded actions reach the assistant through the same two sources (audit_log, hub_audit_log) — named, no money, private stays private
+  console.log('5. the newly recorded actions reach the assistant');
+  var d5 = seed();
+  var y5 = new Date(Date.parse(d5.yday + 'T16:00:00Z')).toISOString();
+  store.audit_log = store.audit_log.concat([
+    { id: 'a3', table_name: 'egypt_bank_transactions', action: 'update', changed_by: SARAH, created_at: y5, old_values: { category: null }, new_values: { category: 'fees', amount: '***', description: 'Bank fee November', via: 'bulk category' } },
+    { id: 'a4', table_name: 'open_account_invoices', action: 'delete', changed_by: SARAH, created_at: y5, old_values: { invoice_number: 'OA-77', total_amount: 98765 }, new_values: { linked_ledger_entry_removed: true } },
+    { id: 'a5', table_name: 'treasury', action: 'update', changed_by: SARAH, created_at: y5, old_values: { category: 'x' }, new_values: { category: 'sales', cash_in: '***', order_number: 'ORD-4455', _source: 'trigger' } },
+    { id: 'a6', table_name: 'warehouse_advances', action: 'create', changed_by: SARAH, created_at: y5, new_values: { recipient_name: 'Made Up Driver', amount: 4321 } },
+    { id: 'a7', table_name: 'egypt_bank_accounts', action: 'create', changed_by: SARAH, created_at: y5, new_values: { account_number: '[hidden]', bank_name: 'Sample Bank' } },
+  ]);
+  store.hub_audit_log = store.hub_audit_log.concat([
+    { id: 'h2', at: y5, created_at: y5, actor_id: SARAH, action: 'downloaded', entity: 'bills', entity_id: 'bills-2026-12.csv' },
+    { id: 'h3', at: y5, created_at: y5, actor_id: SARAH, action: 'printed', entity: 'invoices', entity_id: null },
+    { id: 'h4', at: y5, created_at: y5, actor_id: SARAH, action: 'visibility_window_changed', entity: 'setting', entity_id: 'accounting_visibility_window' },
+  ]);
+  var c5 = await AA.activityContext(db, BOSS, ['What did Salma do yesterday?']);
+  check('Egypt bank bulk change is named ("Changed Egypt bank line — Bank fee November")', /Changed Egypt bank line — Bank fee November/.test(c5), c5.slice(0, 900));
+  check('an open-account invoice delete is named ("Removed open-account invoice — OA-77")', /Removed open-account invoice — OA-77/.test(c5));
+  check('a trigger line is named by its order, never by the masked amount', /Changed treasury entry — ORD-4455/.test(c5) && !/\*\*\*/.test(c5));
+  check('a bank account is named by the bank, the hidden account number never shows', /Added Egypt bank account — Sample Bank/.test(c5) && !/hidden/.test(c5));
+  check('downloads and prints reach the assistant ("Downloaded bills-2026-12.csv (bills)", "Printed (invoices)")', /Downloaded bills-2026-12\.csv \(bills\)/.test(c5) && /Printed \(invoices\)/.test(c5));
+  check('a setting change from a server route is there (visibility window)', /visibility window changed/.test(c5));
+  check('the super admin sees the warehouse advance (by recipient), never its amount', /Added warehouse advance — Made Up Driver/.test(c5) && !/4321|98765/.test(c5));
+  seed();
+  store.audit_log = store.audit_log.concat([{ id: 'a6', table_name: 'warehouse_advances', action: 'create', changed_by: SARAH, created_at: y5, new_values: { recipient_name: 'Made Up Driver', amount: 4321 } }]);
+  var m5 = await AA.activityContext(db, MGR, ['What did Salma do yesterday?']);
+  check('her manager (not super admin) does NOT see the advance (payroll-type stays private)', /-- Salma Sample/.test(m5) && !/warehouse advance|Made Up Driver/.test(m5));
 }
 
 main().catch(function (e) { fail++; console.log('  ✗ crashed: ' + (e && e.stack)); }).finally(function () {

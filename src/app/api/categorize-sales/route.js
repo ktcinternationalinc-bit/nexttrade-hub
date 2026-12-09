@@ -15,6 +15,7 @@
 
 import { createClient } from '@supabase/supabase-js';
 import { requireSignedIn, guardFail } from '../../../lib/route-guards';
+import { audit } from '../../../lib/audit-server'; // audit coverage (Max 9 Dec): a back-fill that writes invoice categories leaves one who/when/what line
 // Closed 5 Dec 2026 (Max: "Yes, close them now") — 'predict' (one invoice's likely category) for any signed-in person; the counts, 'learn' and
 // 'backfill' (which writes invoice categories) for the signed-in super admin only.
 
@@ -202,7 +203,7 @@ async function runPredict(invoiceId, providedRow) {
 async function runBackfill(minConfidence, dryRun) {
   var conf = (typeof minConfidence === 'number' && minConfidence >= 0 && minConfidence <= 1) ? minConfidence : 0.6;
   var dry = !!dryRun;
-  var summary = { scanned: 0, updated: 0, skipped_low_confidence: 0, no_prediction: 0, dry_run: dry };
+  var summary = { scanned: 0, updated: 0, skipped_low_confidence: 0, no_prediction: 0, dry_run: dry, changed: [] };
 
   var lastId = null;
   var BATCH = 200;
@@ -229,7 +230,10 @@ async function runBackfill(minConfidence, dryRun) {
           category: p.prediction.category,
           subcategory: p.prediction.subcategory,
         }).eq('id', inv.id);
-        if (!up.error) summary.updated++;
+        if (!up.error) {
+          summary.updated++;
+          if (summary.changed.length < 200) { summary.changed.push({ id: inv.id, from: inv.category || null, to: p.prediction.category, subcategory: p.prediction.subcategory || null }); }
+        }
       } else {
         summary.updated++;
       }
@@ -278,6 +282,7 @@ export async function POST(req) {
     }
     if (action === 'backfill') {
       var bf = await runBackfill(body.min_confidence, body.dry_run);
+      if (!bf.dry_run && bf.updated > 0) { await audit(supabase, who.userId, 'sales_categories_backfilled', 'invoices', null, { updated: bf.updated, scanned: bf.scanned, invoices: bf.changed }); }
       return new Response(JSON.stringify({ ok: true, action: 'backfill', summary: bf }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     return new Response(JSON.stringify({ ok: false, error: 'unknown action (use learn | predict | backfill)' }), { status: 400 });

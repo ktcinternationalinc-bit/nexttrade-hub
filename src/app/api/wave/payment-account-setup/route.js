@@ -6,6 +6,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { assertPermission } from '../../../../lib/server-permissions';
+import { audit } from '../../../../lib/audit-server'; // audit coverage (Max 9 Dec): a Wave setting change leaves a who/when/what line
 
 var API_BUILD_MARKER = 'v55.83-LU-payment-account-setup';
 var API_ROUTE = '/api/wave/payment-account-setup';
@@ -109,6 +110,7 @@ export async function POST(req) {
       if (!match.payment_capable && !allowAny) { return NextResponse.json({ error: 'That account was not auto-detected as bank/cash. If it really is your bank/cash account, use "Show all accounts" → "Use anyway" to set it.', api_build_marker: API_BUILD_MARKER, route: API_ROUTE, needs_override: true }, { status: 400 }); }
       var saved = await saveDefault(db, bid, match.id, match.name);
       if (!saved.ok) { return NextResponse.json({ db_error: saved.error, api_build_marker: API_BUILD_MARKER, route: API_ROUTE }, { status: 200 }); }
+      await audit(db, _perm.userId || body.user_id || null, 'wave_default_payment_account_set', 'wave_business', bid, { default_payment_account_id: match.id, default_payment_account_name: match.name, allow_any: allowAny });
       return NextResponse.json({ saved: true, default_payment_account_id: match.id, default_payment_account_name: match.name, saved_row: saved.row, api_build_marker: API_BUILD_MARKER, route: API_ROUTE });
     }
 

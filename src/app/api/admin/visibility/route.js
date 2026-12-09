@@ -8,6 +8,7 @@ import { verifiedCaller } from '../../../../lib/verified-caller'; // v55.83-WQ â
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { isValidWindowKey } from '../../../../lib/visibility-window';
+import { audit } from '../../../../lib/audit-server'; // audit coverage (Max 9 Dec): every change of the window leaves a who/when/what line
 
 var API_BUILD_MARKER = 'v55.83-JE-visibility';
 var SETTING_KEY = 'accounting_visibility_window';
@@ -79,6 +80,8 @@ export async function POST(req) {
     // the new (key/value jsonb) AND the legacy (setting_key/setting_value text) shapes so the insert
     // satisfies a NOT-NULL setting_key constraint. If the legacy columns don't exist on this DB, retry
     // with the new shape only.
+    var before = null; // audit coverage (Max 9 Dec): the window as it was, for the audit line (a failed read only leaves "from" empty)
+    try { var bRes = await db.from('app_settings').select('value').eq('key', SETTING_KEY).maybeSingle(); before = (bRes && bRes.data && bRes.data.value) || null; } catch (eB) { before = null; }
     var fullRow = { key: SETTING_KEY, value: value, setting_key: SETTING_KEY, setting_value: JSON.stringify(value), updated_by: by, updated_at: new Date().toISOString() };
     var up = await db.from('app_settings').upsert(fullRow, { onConflict: 'key' }).select();
     if (up && up.error && /setting_key|setting_value|column/.test(up.error.message || '')) {
@@ -95,6 +98,7 @@ export async function POST(req) {
       return NextResponse.json({ ok: false, error: 'Could not save the window: ' + msg, api_build_marker: API_BUILD_MARKER }, { status: 400 });
     }
     if (!(up && up.data && up.data.length)) { return NextResponse.json({ ok: false, error: 'Saved nothing (0 rows). Refresh and retry.', api_build_marker: API_BUILD_MARKER }, { status: 500 }); }
+    await audit(db, by, 'visibility_window_changed', 'setting', SETTING_KEY, { from: before, to: value });
     return NextResponse.json({ ok: true, value: value, api_build_marker: API_BUILD_MARKER });
   } catch (e) {
     return NextResponse.json({ ok: false, error: (e && e.message) || String(e), api_build_marker: API_BUILD_MARKER }, { status: 500 });

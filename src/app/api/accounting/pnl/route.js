@@ -20,6 +20,7 @@ import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, pnlAccess } f
 import { NextResponse } from 'next/server';
 import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-server'; // v55.83-UD: employees see only their history window
 import { assertPermission } from '../../../../lib/server-permissions';
+import { audit } from '../../../../lib/audit-server'; // audit coverage (Max 9 Dec): a typed product cost (set / delete) leaves a who/when/what line
 import { MARGIN_PERMISSION, TYPED_PNL_PERMISSION } from '../../../../lib/margin-visibility'; // v55.83-TG
 import { revenueScope, stripRevenue } from '../../../../lib/revenue-visibility'; // v55.83-XK
 import { verifiedCaller } from '../../../../lib/verified-caller'; // v55.83-TG
@@ -80,8 +81,11 @@ export async function POST(req) {
       if (!pe || pe.ok !== true) { return NextResponse.json({ error: 'This needs the "P&L: Edit Product Costs" permission — grant it in Settings → Module Access.' }, { status: 403 }); }
       if (action === 'delete_cost') {
         if (!body.id) { return NextResponse.json({ error: 'id required.' }, { status: 400 }); }
+        var wasR = null; // the cost as it was, kept in the audit line (a failed read only leaves it empty)
+        try { wasR = await db.from('product_costs').select('id, product_key, product_label, cost_per_unit, effective_from, notes, created_by').eq('id', body.id).maybeSingle(); } catch (eW) { wasR = null; }
         var delR = await db.from('product_costs').delete().eq('id', body.id).select('id');
         if (delR.error) { return NextResponse.json({ error: delR.error.message }, { status: 400 }); }
+        if ((delR.data || []).length) { await audit(db, userId, 'product_cost_deleted', 'product_cost', body.id, { was: (wasR && wasR.data) || null }); }
         return NextResponse.json({ ok: true, deleted: ((delR.data || []).length), api_build_marker: API_BUILD_MARKER });
       }
       var rawName = String(body.product || '').trim().replace(/\s+/g, ' ');
@@ -93,6 +97,7 @@ export async function POST(req) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(eff)) { return NextResponse.json({ error: 'Effective-from date required (YYYY-MM-DD).' }, { status: 400 }); }
       var up = await db.from('product_costs').upsert({ product_key: key, product_label: rawName, cost_per_unit: r2(cost), effective_from: eff, notes: body.notes || null, created_by: userId }, { onConflict: 'product_key,effective_from' }).select('id');
       if (up.error) { return NextResponse.json({ error: up.error.message }, { status: 400 }); }
+      await audit(db, userId, 'product_cost_set', 'product_cost', (up.data && up.data[0] && up.data[0].id) || key, { product: rawName, product_key: key, cost_per_unit: r2(cost), effective_from: eff, notes: body.notes || null });
       return NextResponse.json({ ok: true, saved: { product: rawName, cost_per_unit: r2(cost), effective_from: eff }, api_build_marker: API_BUILD_MARKER });
     }
 

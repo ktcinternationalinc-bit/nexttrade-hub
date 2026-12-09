@@ -13,7 +13,7 @@
 //   <WarehouseAdvancesTab toast={toast} userProfile={userProfile} canEdit={canEdit} />
 
 import { useState, useEffect, useMemo } from 'react';
-import { supabase, dbInsert, dbUpdate } from '../lib/supabase';
+import { supabase, dbInsert, dbUpdate, auditWrite } from '../lib/supabase'; // auditWrite: audit coverage (Max 9 Dec) — every advance issue / close / reopen / delete leaves a line
 
 function fmtMoney(n, cur) {
   if (n == null || isNaN(Number(n))) return '0.00';
@@ -230,6 +230,8 @@ export default function WarehouseAdvancesTab(props) {
         throw advRes.error;
       }
 
+      await auditWrite('treasury', createdTreasuryId, 'create', nowUserId, null, treasuryPayload);
+      await auditWrite('warehouse_advances', advRes.data && advRes.data.id, 'create', nowUserId, null, advPayload);
       toast.success('Advance issued: ' + fmtMoney(amt, cur) + ' to ' + issueDraft.recipient_name);
       setIssueModalOpen(false);
       setIssueDraft(null);
@@ -259,6 +261,7 @@ export default function WarehouseAdvancesTab(props) {
         close_reason: (closeModal.reason || '').trim() || null,
       }).eq('id', closeModal.advance.id);
       if (updRes.error) throw updRes.error;
+      await auditWrite('warehouse_advances', closeModal.advance.id, 'update', nowUserId, { status: closeModal.advance.status || 'open' }, { status: 'closed', close_reason: (closeModal.reason || '').trim() || null });
       toast.success('Advance closed');
       setCloseModal(null);
       await reload();
@@ -282,6 +285,7 @@ export default function WarehouseAdvancesTab(props) {
         close_reason: null,
       }).eq('id', adv.id);
       if (updRes.error) throw updRes.error;
+      await auditWrite('warehouse_advances', adv.id, 'update', (userProfile && userProfile.id), { status: adv.status || 'closed', closed_at: adv.closed_at || null, close_reason: adv.close_reason || null }, { status: 'open' });
       toast.success('Advance reopened');
       await reload();
     } catch (e) {
@@ -308,6 +312,7 @@ export default function WarehouseAdvancesTab(props) {
       // FK is ON DELETE SET NULL, so expenses keep their data, just lose the link
       var delRes = await supabase.from('warehouse_advances').delete().eq('id', adv.id);
       if (delRes.error) throw delRes.error;
+      await auditWrite('warehouse_advances', adv.id, 'delete', (userProfile && userProfile.id), adv, null);
       toast.success('Advance deleted');
       await reload();
     } catch (e) {

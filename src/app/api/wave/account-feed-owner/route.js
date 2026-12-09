@@ -9,6 +9,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { assertPermission } from '../../../../lib/server-permissions';
+import { audit } from '../../../../lib/audit-server'; // audit coverage (Max 9 Dec): a Wave setting change leaves a who/when/what line
 import { isPlaceholderWaveBusiness } from '../../../../lib/wave-business-shared';
 import { waveBankCashCandidates, classifyWaveAccount } from '../../../../lib/wave-bank-account-resolver';
 
@@ -79,6 +80,7 @@ export async function POST(req) {
         var hint = /wave_feed_owner/.test(em) || /column/.test(em) ? ' — the wave_feed_owner column is missing; a super admin must run sql/v55-83-MC-wave-feed-owner.sql.' : '';
         return NextResponse.json({ db_error: em + hint, api_build_marker: API_BUILD_MARKER, route: API_ROUTE }, { status: 200 });
       }
+      await audit(db, _perm.userId || body.user_id || null, 'wave_feed_owner_set', 'wave_business', bid, { wave_account_ids: acctIds, wave_feed_owner: owner });
       return NextResponse.json({ saved: true, wave_account_id: acctIds[0], wave_account_ids: acctIds, wave_feed_owner: owner, api_build_marker: API_BUILD_MARKER, route: API_ROUTE });
     }
 
