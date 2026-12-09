@@ -270,7 +270,7 @@ export async function POST(req) {
       + '  </div>'
       + '  <div style="background:#f8fafc; border:1px solid #e2e8f0; border-top:none; padding:12px 24px; border-radius:0 0 12px 12px;">'
       + '    <p style="color:#94a3b8; font-size:11px; margin:0;">'
-      + '      <a href="https://nexttrade-hub.vercel.app" style="color:#3b82f6;">Open NextTrade Hub</a>'
+      + '      <a href="' + String(process.env.NEXT_PUBLIC_APP_URL || 'https://nexttrade-hub.vercel.app').replace(/\/+$/, '') + '" style="color:#3b82f6;">Open NextTrade Hub</a>'
       + '    </p>'
       + '  </div>'
       + '</div>';

@@ -1,6 +1,14 @@
 # Portal URL Cutover Playbook — `nexttrade-hub.vercel.app` → `hub.ktcus.com`
 
-**Status: DRAFT — not yet executed.** This is the planned cutover document. Follow it in order when ready.
+**Status (9 Dec 2026): hub.ktcus.com is LIVE.**
+- DNS for ktcus.com is at **Hostinger**, not Bluehost: hPanel → Domains → DNS → ktcus.com. The A record `hub → 76.76.21.21` was added on 9 Dec.
+- The domain has been on the Vercel project since 7 Apr. Vercel issued the HTTPS certificate on 9 Dec.
+- Vercel `NEXT_PUBLIC_APP_URL=https://hub.ktcus.com` is set for Production only. Preview builds keep the vercel.app fallback.
+- Email links follow `NEXT_PUBLIC_APP_URL` (build v55.83-AFM).
+- Left on the old address on purpose, because it keeps working: the Twilio number and TwiML App webhooks (the phone signature check accepts both addresses), `GOOGLE_REDIRECT_URI` (switch it only after the new callback is added in Google Cloud), and the warehouse `HUB_FEED_PING_URL`.
+- Sign-in is by password only, and Supabase accepts any origin. The Supabase Site URL only changes the links in invite and reset emails.
+
+The original plan follows.
 
 ---
 

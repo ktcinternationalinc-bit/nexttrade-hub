@@ -31,7 +31,7 @@ var FEED_WAIT_SECONDS = 150; var FEED_WAIT_MS = FEED_WAIT_SECONDS * 1000;
 var API_BUILD_MARKER = 'v55.83-UU-order-monitor';
 var SQL_HINT = 'Run sql/v55-83-TI-order-monitor.sql in Supabase first.';
 var ARCHIVE_SQL_HINT = 'Run sql/v55-83-UC-order-report-archive.sql in Supabase first (the Non issue / Corrected archive).';
-var HUB_URL = 'https://nexttrade-hub.vercel.app'; // the Hub's real address (hub.ktcus.com was never connected)
+var HUB_URL = String(process.env.NEXT_PUBLIC_APP_URL || 'https://nexttrade-hub.vercel.app').replace(/\/+$/, ''); // Max 9 Dec: the Hub's own address (hub.ktcus.com) from Vercel; the old vercel.app address still works
 function admin() { return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } }); }
 function bad(msg, st) { return NextResponse.json({ ok: false, error: msg, api_build_marker: API_BUILD_MARKER }, { status: st || 400 }); }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
