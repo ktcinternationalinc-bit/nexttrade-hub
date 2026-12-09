@@ -22,7 +22,7 @@ export function accountingScreenVisible(k, ctx) {
   if (k === 'wavehistory' && c.mayViewWaveHistory !== true) { return false; }
   if (k === 'cash' && !(isSuper || mp['bank.view_private'] === true)) { return false; }
   if (k === 'profitability' && !(isSuper || mp['pnl.view'] === true)) { return false; }
-  if (k === 'profitability_cash_flow' && !(isSuper || (mp['pnl.view'] === true && mp['pnl.view_margin'] === true && mp['pnl.view_revenue'] !== false && mp['accounting.view_totals'] === true && mp['accounting.view_invoicing'] === true))) { return false; }
+  if (k === 'profitability_cash_flow' && !(isSuper || (mp['pnl.view'] === true && mp['pnl.view_margin'] === true && mp['pnl.view_revenue'] !== false && mp['accounting.view_totals'] === true && mp['accounting.view_invoicing'] === true && mp['accounting.managerial_insight'] === true))) { return false; }
   if (k === 'pnl' && !canOpenTypedPnl(isSuper, mp)) { return false; }
   if (k === 'profitability_merged' && !isSuper) { return false; } // Profitability merge (4 Dec 2026): super admin try-out
   if (k === 'invoices_merged' && !isSuper) { return false; } // Invoices merge (5 Dec 2026): super admin try-out

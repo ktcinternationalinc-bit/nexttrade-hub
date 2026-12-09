@@ -52,7 +52,7 @@ check('SCOPE: a voided invoice, another company’s invoice, one older than the 
 check('a customer with nothing held and nothing owed is not listed; the list is sorted by the biggest amounts', run({ invoices: [inv('f', 'A', 70, 70)] }).customers.length === 0);
 
 // ── the REAL route
-var world = { perms: { 'pnl.view': true }, tables: {}, priv: { all: true, hidden: {} } };
+var world = { perms: { 'pnl.view': true, 'accounting.managerial_insight': true }, tables: {}, priv: { all: true, hidden: {} } };
 function stub(file, exportsObj) { var id = require.resolve(file); var m0 = new Module(id); m0.filename = id; m0.loaded = true; m0.exports = exportsObj; require.cache[id] = m0; }
 function chain(table) { var q = { f: [] };
   ['select', 'order', 'limit'].forEach(function (k) { q[k] = function () { return q; }; });
@@ -66,7 +66,7 @@ function chain(table) { var q = { f: [] };
 stub(path.join(root, 'node_modules/next/server.js'), { NextResponse: { json: function (body, init) { return { status: (init && init.status) || 200, body: body }; } } });
 stub('@supabase/supabase-js', { createClient: function () { return { from: chain, rpc: function () { return Promise.resolve({ data: null, error: null }); } }; } });
 stub(path.join(root, 'src/lib/verified-caller.js'), { verifiedCaller: async function () { return { userId: 'u1' }; } });
-stub(path.join(root, 'src/lib/server-permissions.js'), { revenueSwitchedOff: function () { return false; } /* v55.83-XK */, assertPermission: async function (db, userId, key) { return world.perms[key] ? { ok: true, ctx: {} } : { ok: false }; }, loadUserPermissions: async function () { return {}; }, userHasPermission: function () { return false; } });
+stub(path.join(root, 'src/lib/server-permissions.js'), { revenueSwitchedOff: function () { return false; } /* v55.83-XK */, assertPermission: async function (db, userId, key) { return world.perms[key] ? { ok: true, ctx: {} } : { ok: false }; }, loadUserPermissions: async function () { return {}; }, userHasPermission: function (ctx, key) { return key === 'accounting.managerial_insight' ? world.perms[key] === true : false; } /* Max 9 Dec — customer balances also need Managerial accounting insight */ });
 stub(path.join(root, 'src/lib/visibility-window-server.js'), { windowFloorFor: async function () { return { floor: world.floor || null }; }, clampFrom: function (d0) { return d0; } });
 stub(path.join(root, 'src/lib/private-accounts-server.js'), { privateScope: async function () { return world.priv; }, dropPrivate: function (r) { return r; }, isPrivateRow: function () { return false; } });
 var US = require(path.join(root, 'src/lib/business-of.js')).US_WAVE_BUSINESS_ID;
@@ -85,7 +85,7 @@ function post(body) { return ROUTE.POST({ json: async function () { return body;
   check('ROUTE: read only — nothing written', !world.writes);
   world.perms = {}; var r0 = await post({ user_id: 'u1', action: 'customer_balances' });
   check('ROUTE: without the P&L permission → refused, no figure in the answer', r0.status === 403 && JSON.stringify(r0.body).indexOf('3000') < 0 && !r0.body.customers);
-  world.perms = { 'pnl.view': true }; world.priv = { error: 'Could not check private accounts (x)' }; var rp = await post({ user_id: 'u1', action: 'customer_balances' });
+  world.perms = { 'pnl.view': true, 'accounting.managerial_insight': true }; world.priv = { error: 'Could not check private accounts (x)' }; var rp = await post({ user_id: 'u1', action: 'customer_balances' });
   check('ROUTE: if private accounts cannot be checked → nothing shown (fails closed)', rp.status === 503 && !rp.body.customers);
   world.priv = { all: false, hidden: { ACC1: true } }; var rh = await post({ user_id: 'u1', action: 'customer_balances' });
   check('ROUTE: credits and deposits from a private account this person may not see are left out (held 0, unidentified 0), invoices still shown', rh.status === 200 && custOf(rh.body, 'Alpha').held_cents === 0 && rh.body.totals.unidentified_cents === 0 && custOf(rh.body, 'Alpha').owed_cents === 3000);

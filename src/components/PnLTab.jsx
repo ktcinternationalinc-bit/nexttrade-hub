@@ -149,7 +149,7 @@ export default function PnLTab(props) {
             var t0 = rep.views[m[0]].totals; var on = mode === m[0];
             return <button key={m[0]} onClick={function () { setMode(m[0]); }} className="rounded-lg p-2 text-left" style={{ background: m[3], color: m[4], border: on ? '2px solid #0f172a' : '2px solid transparent' }}>
               <div className="text-[11px] font-extrabold">{m[1]}{on ? ' ◂ showing' : ''}</div>
-              <div className="text-[11px]">Revenue <b>{fmt(t0.revenue)}</b> · COGS <b>{fmt(t0.cogs)}</b></div>
+              <div className="text-[11px]">Revenue <b>{rep.revenue_hidden === true ? '🔒' : fmt(t0.revenue)}</b> · COGS <b>{fmt(t0.cogs)}</b></div>
               <div className="text-[11px]">Profit <b>{t0.gross_profit === undefined ? '🔒' : fmt(t0.gross_profit)}</b> · Margin <b>{t0.margin_pct === undefined ? '🔒' : t0.margin_pct != null ? t0.margin_pct + '%' : '—'}</b> · {t0.lines} sale line(s)</div>
               <div className="text-[9px] mt-0.5">{m[2]}</div>
             </button>;
@@ -161,6 +161,7 @@ export default function PnLTab(props) {
         var v = rep ? (rep.views ? rep.views[mode] : rep) : null;
         if (!v) { return null; }
         var tt = v.totals;
+        function rv(x) { return rep.revenue_hidden === true ? '🔒 hidden' : fmt(x); } // the server sent no revenue (researcher, or no Managerial accounting insight) — never show 0.00
         function badge(r) {
           if (!r.status) { return null; }
           var st = r.status === 'confirmed' ? { t: '✅ confirmed', bg: '#dcfce7', fg: '#065f46' } : r.status === 'partly' ? { t: '◐ partly confirmed', bg: '#fef9c3', fg: '#713f12' } : { t: '🟡 tentative', bg: '#fef3c7', fg: '#92400e' };
@@ -169,19 +170,20 @@ export default function PnLTab(props) {
           return <span><span className="ml-1 px-1 py-0.5 rounded text-[9px] font-extrabold" style={{ background: st.bg, color: st.fg }} title={(why ? why + ' · ' : '') + (allw ? 'includes ' + allw : '')}>{st.t}</span>{allw && r.status === 'confirmed' ? <div className="text-[9px] font-normal" style={{ color: '#475569' }}>includes {allw}</div> : null}{why && r.status !== 'confirmed' ? <div className="text-[9px] font-normal" style={{ color: '#92400e' }}>missing: {why}</div> : null}</span>;
         }
         return <div>
+          {rep.revenue_hidden === true && <div data-testid="pnl-revenue-note" className="hub-light rounded-lg p-2 mb-2 text-[12px] font-bold" style={{ background: '#fef3c7', color: '#451a03', border: '1px solid #b45309' }}>🔒 {rep.revenue_note || 'Sales, revenue, profit and margin are hidden for you.'}</div>}
           {tt && (
             <div className="grid grid-cols-2 sm:grid-cols-6 gap-2 mb-2">
-              <div className="rounded-lg p-2" style={{ background: '#f1f5f9', color: '#0f172a' }}><div className="text-[10px] font-bold">Revenue (USD, goods{rep.views ? ' — included CNF shipping is in COGS' : ''})</div><div className="text-lg font-black">{fmt(tt.revenue)}</div></div>
+              <div className="rounded-lg p-2" style={{ background: '#f1f5f9', color: '#0f172a' }}><div className="text-[10px] font-bold">Revenue (USD, goods{rep.views ? ' — included CNF shipping is in COGS' : ''})</div><div className="text-lg font-black">{rv(tt.revenue)}</div></div>
               <div className="rounded-lg p-2" style={{ background: '#fee2e2', color: '#450a0a' }}><div className="text-[10px] font-bold">COGS</div><div className="text-lg font-black">{fmt(tt.cogs)}</div>{rep.views && <div className="text-[9px]">goods + commission + inbound + brokerage + bonded</div>}</div>
               <div className="rounded-lg p-2" style={{ background: tt.gross_profit >= 0 ? '#dcfce7' : '#fee2e2', color: tt.gross_profit >= 0 ? '#052e16' : '#450a0a' }}><div className="text-[10px] font-bold">Gross profit</div><div className="text-lg font-black">{tt.gross_profit === undefined ? '🔒 hidden' : fmt(tt.gross_profit)}</div></div>
               <div className="rounded-lg p-2" style={{ background: '#f1f5f9', color: '#0f172a' }}><div className="text-[10px] font-bold">Margin</div><div className="text-lg font-black">{tt.margin_pct === undefined ? '🔒 hidden' : tt.margin_pct != null ? tt.margin_pct + '%' : '—'}</div><div className="text-[9px]">on costed revenue</div></div>
-              <div className="rounded-lg p-2" style={{ background: '#e0f2fe', color: '#0c2a5e' }}><div className="text-[10px] font-bold">Shipping (separate)</div><div className="text-lg font-black">{fmt(tt.shipping_revenue)}</div>{tt.shipping_cost != null && <div className="text-[9px]">charged · our shipping cost {fmt(tt.shipping_cost)}</div>}</div>
-              <div className="rounded-lg p-2" style={{ background: tt.uncosted_revenue ? '#ffedd5' : '#dcfce7', color: tt.uncosted_revenue ? '#431407' : '#052e16' }}><div className="text-[10px] font-bold">Uncosted revenue</div><div className="text-lg font-black">{fmt(tt.uncosted_revenue)}</div><div className="text-[9px]">{tt.uncosted_lines} line(s) missing a cost</div></div>
+              <div className="rounded-lg p-2" style={{ background: '#e0f2fe', color: '#0c2a5e' }}><div className="text-[10px] font-bold">Shipping (separate)</div><div className="text-lg font-black">{rv(tt.shipping_revenue)}</div>{tt.shipping_cost != null && <div className="text-[9px]">charged · our shipping cost {fmt(tt.shipping_cost)}</div>}</div>
+              <div className="rounded-lg p-2" style={{ background: tt.uncosted_revenue ? '#ffedd5' : '#dcfce7', color: tt.uncosted_revenue ? '#431407' : '#052e16' }}><div className="text-[10px] font-bold">Uncosted revenue</div><div className="text-lg font-black">{rv(tt.uncosted_revenue)}</div><div className="text-[9px]">{tt.uncosted_lines} line(s) missing a cost</div></div>
             </div>
           )}
           {mode === 'all' && rep.uncosted_products && rep.uncosted_products.length > 0 && (
             <div className="text-[11px] font-bold p-2 rounded mb-3" style={{ background: '#ffedd5', color: '#431407' }}>
-              ⚠️ Not in the margin until costed: {rep.uncosted_products.slice(0, 8).map(function (u) { return u.product + ' (' + fmt(u.revenue) + (u.reason && rep.views ? ' — ' + u.reason : '') + ')'; }).join(' · ')}{rep.uncosted_products.length > 8 ? ' · +' + (rep.uncosted_products.length - 8) + ' more' : ''} — {rep.views ? 'link its supplier bills in 📊 Profitability (product groups), or' : 'open'} 💲 Product costs and enter them with the right effective date.
+              ⚠️ Not in the margin until costed: {rep.uncosted_products.slice(0, 8).map(function (u) { return u.product + ' (' + rv(u.revenue) + (u.reason && rep.views ? ' — ' + u.reason : '') + ')'; }).join(' · ')}{rep.uncosted_products.length > 8 ? ' · +' + (rep.uncosted_products.length - 8) + ' more' : ''} — {rep.views ? 'link its supplier bills in 📊 Profitability (product groups), or' : 'open'} 💲 Product costs and enter them with the right effective date.
             </div>
           )}
           {rep.bills_note && <div className="text-[11px] p-2 rounded mb-2" style={{ background: '#fef2f2', color: '#991b1b' }}>{rep.bills_note}</div>}
@@ -197,7 +199,7 @@ export default function PnLTab(props) {
                       <td className="px-2 py-1 font-bold">{nm}{p.uncosted_revenue ? ' ⚠️' : ''}{badge(p)}</td>
                       <td className="px-2 py-1 text-right font-mono">{fmt(p.qty)}</td>
                       <td className="px-2 py-1 text-right font-mono">{p.pounds != null ? fmt(p.pounds) : '—'}</td>
-                      <td className="px-2 py-1 text-right font-mono">{fmt(p.revenue)}</td>
+                      <td className="px-2 py-1 text-right font-mono">{rv(p.revenue)}</td>
                       <td className="px-2 py-1 text-right font-mono">{(p.avg_price != null ? p.avg_price : p.avg_sale_price) != null ? fmt(p.avg_price != null ? p.avg_price : p.avg_sale_price) : '—'}</td>
                       <td className="px-2 py-1 text-right font-mono">{p.avg_price_per_lb != null ? Number(p.avg_price_per_lb).toFixed(4) : '—'}</td>
                       <td className="px-2 py-1 text-right font-mono">{p.avg_cost != null ? fmt(p.avg_cost) : '—'}</td>
@@ -224,7 +226,7 @@ export default function PnLTab(props) {
                       <td className="px-2 py-1 font-bold font-mono">{no}{badge(b)}</td>
                       <td className="px-2 py-1 truncate">{b.customer}</td>
                       <td className="px-2 py-1">{b.invoice_date || '—'}</td>
-                      <td className="px-2 py-1 text-right font-mono">{fmt(b.revenue)}</td>
+                      <td className="px-2 py-1 text-right font-mono">{rv(b.revenue)}</td>
                       <td className="px-2 py-1 text-right font-mono">{fmt(b.cogs)}</td>
                       <td className={'px-2 py-1 text-right font-mono font-black ' + (b.profit < 0 ? 'text-rose-700' : 'text-emerald-700')}>{b.profit === undefined ? '🔒' : fmt(b.profit)}</td>
                       <td className="px-2 py-1 text-right font-bold">{b.margin_pct === undefined ? '🔒' : b.margin_pct != null ? b.margin_pct + '%' : '—'}</td>

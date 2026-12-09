@@ -22,7 +22,7 @@ import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-ser
 import { assertPermission } from '../../../../lib/server-permissions';
 import { audit } from '../../../../lib/audit-server'; // audit coverage (Max 9 Dec): a typed product cost (set / delete) leaves a who/when/what line
 import { MARGIN_PERMISSION, TYPED_PNL_PERMISSION } from '../../../../lib/margin-visibility'; // v55.83-TG
-import { revenueScope, stripRevenue } from '../../../../lib/revenue-visibility'; // v55.83-XK
+import { revenueScope, stripRevenue, withInsight, insightNote } from '../../../../lib/revenue-visibility'; // v55.83-XK
 import { verifiedCaller } from '../../../../lib/verified-caller'; // v55.83-TG
 import { createClient } from '@supabase/supabase-js';
 import { normalizeProductKey, pickCost, groupCosts } from '../../../../lib/product-cost';
@@ -113,11 +113,12 @@ export async function POST(req) {
     body.date_from = clampFrom(body.date_from, vwin.floor);
     // v55.83-XK — one permission read for the answer; a researcher gets no revenue, profit or margin (a failed read refuses)
     var rsP = await revenueScope(db, userId); if (rsP.error) { return NextResponse.json({ error: rsP.error }, { status: rsP.status }); }
+    rsP = withInsight(rsP); // Max 9 Dec — P&L revenue, profit and margin need Managerial accounting insight
     // report_typed's invoice rows carry the customer's shipping charge under the plain name "shipping" — removed by contract here
     function researcherView(o) {
       var c = Object.assign({}, o);
       if (Array.isArray(c.invoices)) { c.invoices = c.invoices.map(function (i) { var x = Object.assign({}, i); delete x.shipping; return x; }); }
-      return stripRevenue(c);
+      return insightNote(stripRevenue(c), rsP);
     }
 
     var costRowsAll = await fetchAll(function () { return db.from('product_costs').select('id, product_key, product_label, cost_per_unit, effective_from, notes, created_at').order('effective_from', { ascending: false }); });

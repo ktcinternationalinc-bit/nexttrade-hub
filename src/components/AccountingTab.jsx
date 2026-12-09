@@ -217,7 +217,7 @@ export default function AccountingTab(props) {
   var userProfile = props.userProfile; // v55.83-RG — was referenced (Audit Trail tab, wires gate) but never declared
   var isSuper = props.isSuperAdmin === true || (props.userProfile && props.userProfile.role === 'super_admin');
   var canOpenProfitability = isSuper || mp['pnl.view'] === true;
-  var canOpenCashProfit = isSuper || (mp['pnl.view'] === true && mp['pnl.view_margin'] === true && mp['pnl.view_revenue'] !== false && mp['accounting.view_totals'] === true && mp['accounting.view_invoicing'] === true);
+  var canOpenCashProfit = isSuper || (mp['pnl.view'] === true && mp['pnl.view_margin'] === true && mp['pnl.view_revenue'] !== false && mp['accounting.view_totals'] === true && mp['accounting.view_invoicing'] === true && mp['accounting.managerial_insight'] === true); // Max 9 Dec — + Managerial accounting insight
   var canOpenPnl = canOpenTypedPnl(isSuper, mp);
   var canOpenRtmWires = isSuper || (mp['pnl.view_revenue'] !== false && (mp['company.rtm.view'] === true || mp['company.rtm.manage'] === true) && (mp['accounting.view_totals'] === true || mp['company.rtm.wires'] === true) /* v55.83-AEH */ && (mp['bills.view'] === true || mp['bills.manage'] === true));
   tabs = tabs.filter(function (tab) {

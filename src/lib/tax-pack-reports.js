@@ -536,7 +536,7 @@ export function exportRows(report, data) {
     (data.rows || []).forEach(function (r) { rows.push([r.date, SOURCES[r.source] || r.source, r.account, r.description, r.debit_minor ? d2(r.debit_minor) : '', r.credit_minor ? d2(r.credit_minor) : '', r.party, r.ref, r.bank]); });
   } else if (report === 'aging') {
     [['Customers (AR)', data.ar], ['Vendors (AP)', data.ap]].forEach(function (x) {
-      var a = x[1]; rows.push([x[0] + (a ? ' — ' + (SOURCES[a.source] || '') + ', at ' + a.as_of + ', aged from ' + a.aged_from : ' — not available')]);
+      var a = x[1]; rows.push([x[0] + (a ? ' — ' + (SOURCES[a.source] || '') + ', at ' + a.as_of + ', aged from ' + a.aged_from : (x[0] === 'Customers (AR)' && data.ar_restricted === true ? ' — restricted (needs Managerial accounting insight)' : ' — not available'))]);
       if (!a) { return; }
       rows.push(['Number', 'Customer / vendor', 'Date', 'Due', 'Days', 'Open']);
       a.items.forEach(function (r) { rows.push([r.number, r.party, r.date, r.due || '', r.days, d2(r.open_minor)]); });

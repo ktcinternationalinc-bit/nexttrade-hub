@@ -65,7 +65,7 @@ ok(/\['profitability', '📊 Profitability \(product · customer · invoice\)'\]
 var nav = loadEsm(R('src/lib/accounting-access.js') + '\n' + R('src/lib/margin-visibility.js') + '\n' + R('src/lib/accounting-nav-visibility.js'));
 ok(nav.ACCOUNTING_KEYS.indexOf('profitability_merged') >= 0, 'new menu rules know the screen');
 ok(nav.accountingScreenVisible('profitability_merged', { isSuper: true, mp: {}, role: 'super_admin' }) === true, 'new menu: super admin sees it');
-var allPnl = { 'accounting.view': true, 'pnl.view': true, 'pnl.view_margin': true, 'pnl.view_revenue': true, 'accounting.view_totals': true, 'accounting.view_invoicing': true, 'accounting.clickbooks.access': true };
+var allPnl = { 'accounting.view': true, 'pnl.view': true, 'pnl.view_margin': true, 'pnl.view_revenue': true, 'accounting.view_totals': true, 'accounting.view_invoicing': true, 'accounting.clickbooks.access': true, 'accounting.managerial_insight': true }; // Max 9 Dec — Profitability & Cash Flow also needs Managerial accounting insight
 ok(nav.accountingScreenVisible('profitability_merged', { isSuper: false, mp: allPnl, role: 'accountant' }) === false, 'new menu: a non-super-admin with every P&L permission does NOT see it (try-out)');
 ok(nav.accountingScreenVisible('profitability_cash_flow', { isSuper: false, mp: allPnl, role: 'accountant' }) === true, 'the old Profitability & Cash Flow is unchanged for that person');
 var reg = JSON.parse(R('src/lib/hub-nav-registry.json'));

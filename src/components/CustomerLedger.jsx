@@ -255,7 +255,7 @@ export default function CustomerLedger(props) {
     lines.push(['Date', 'Type', 'Reference', 'Description', 'Debit', 'Credit', 'Running Balance'].join(','));
     displayStatement.forEach(function (e) {
       function q(x) { return '"' + String(x == null ? '' : x).replace(/"/g, '""') + '"'; }
-      lines.push([q(e.date), q(e.type), q(e.ref), q(e.desc), e.debit ? e.debit.toFixed(2) : '', e.credit ? e.credit.toFixed(2) : '', e.running.toFixed(2)].join(','));
+      lines.push([q(e.date), q(e.type), q(e.ref), q(e.desc), e.debit ? e.debit.toFixed(2) : '', e.credit ? e.credit.toFixed(2) : '', seeInsight ? e.running.toFixed(2) : 'Restricted'].join(','));
     });
     var blob = new Blob([lines.join('\n')], { type: 'text/csv' });
     var url = URL.createObjectURL(blob);
@@ -267,15 +267,15 @@ export default function CustomerLedger(props) {
   function printStatement() {
     var c = selectedCustomer || {};
     var rows = displayStatement.map(function (e) {
-      return '<tr><td>' + (e.date || '') + '</td><td>' + e.type + '</td><td>' + (e.ref || '') + '</td><td>' + (e.desc || '') + '</td><td style="text-align:right">' + (e.debit ? e.debit.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '') + '</td><td style="text-align:right">' + (e.credit ? e.credit.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '') + '</td><td style="text-align:right">' + e.running.toLocaleString('en-US', { minimumFractionDigits: 2 }) + '</td></tr>';
+      return '<tr><td>' + (e.date || '') + '</td><td>' + e.type + '</td><td>' + (e.ref || '') + '</td><td>' + (e.desc || '') + '</td><td style="text-align:right">' + (e.debit ? e.debit.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '') + '</td><td style="text-align:right">' + (e.credit ? e.credit.toLocaleString('en-US', { minimumFractionDigits: 2 }) : '') + '</td><td style="text-align:right">' + (seeInsight ? e.running.toLocaleString('en-US', { minimumFractionDigits: 2 }) : 'Restricted') + '</td></tr>';
     }).join('');
     var html = '<html><head><title>Customer Statement</title><style>body{font-family:Arial,sans-serif;color:#0f172a;padding:24px}h1{margin:0}table{width:100%;border-collapse:collapse;margin-top:12px;font-size:12px}th,td{border:1px solid #cbd5e1;padding:4px 8px}th{background:#f1f5f9;text-align:left}.sum{margin-top:8px;font-size:13px}.r{text-align:right}</style></head><body>'
       + '<h1>KTC International — Customer Statement</h1>'
       + '<div style="font-size:13px;margin-top:6px"><b>' + (c.company_name || '') + '</b>' + (c.email ? '<br>' + c.email : '') + '</div>'
       + '<div class="sum">Currency: <b>' + currency + '</b> &nbsp; Statement date: ' + todayStr() + (fromDate || toDate ? ' &nbsp; Range: ' + (fromDate || '…') + ' to ' + (toDate || '…') : '') + '</div>'
       + '<table><thead><tr><th>Date</th><th>Type</th><th>Reference</th><th>Description</th><th class="r">Debit</th><th class="r">Credit</th><th class="r">Running Balance</th></tr></thead><tbody>' + rows + '</tbody></table>'
-      + '<div class="sum" style="margin-top:12px"><b>Balance due: ' + money(summary.balance, currency) + '</b>'
-      + (summary.draftCount ? ' &nbsp; (excludes ' + summary.draftCount + ' draft invoice(s) worth ' + money(summary.draftValue, currency) + ')' : '') + '</div>'
+      + '<div class="sum" style="margin-top:12px"><b>Balance due: ' + tot(summary.balance, currency) + '</b>'
+      + (summary.draftCount ? ' &nbsp; (excludes ' + summary.draftCount + ' draft invoice(s)' + (seeInsight ? ' worth ' + money(summary.draftValue, currency) : '') + ')' : '') + '</div>'
       + '</body></html>';
     var w = window.open('', '_blank');
     if (w) { w.document.write(html); w.document.close(); w.focus(); w.print(); }
@@ -478,7 +478,7 @@ export default function CustomerLedger(props) {
                       <td className="px-2 py-1.5 text-slate-300">{e.desc}</td>
                       <td className="px-2 py-1.5 text-right text-rose-300">{e.debit ? e.debit.toLocaleString('en-US', { minimumFractionDigits: 2 }) : ''}</td>
                       <td className="px-2 py-1.5 text-right text-emerald-300">{e.credit ? e.credit.toLocaleString('en-US', { minimumFractionDigits: 2 }) : ''}</td>
-                      <td className={'px-2 py-1.5 text-right font-bold ' + (e.running > 0.005 ? 'text-rose-300' : 'text-emerald-300')}>{e.running.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+                      <td className={'px-2 py-1.5 text-right font-bold ' + (e.running > 0.005 ? 'text-rose-300' : 'text-emerald-300')}>{seeInsight ? e.running.toLocaleString('en-US', { minimumFractionDigits: 2 }) : 'Restricted'}</td>
                     </tr>;
                   })}
                   {statement.length === 0 && <tr><td colSpan={7} className="px-3 py-4 text-center text-slate-500">No AR activity in {currency}.</td></tr>}

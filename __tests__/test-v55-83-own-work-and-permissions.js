@@ -347,6 +347,54 @@ var BOTH = { 'accounting.clickbooks.access': true, 'bills.manage': true, 'bills.
     && ah7.indexOf("function tot(v) { return seeInsight ? money(v, showAmt) : (showAmt ? 'Restricted' : '•••'); }") > 0 && cl7.split('val={tot(summary.').length === 6 && cl7.indexOf('{tot(summary.balance, currency)}</td></tr>}') > 0
     && cl7.indexOf("function tot(v, cur) { return seeInsight ? money(v, cur) : 'Restricted'; }") > 0 && ah7.indexOf('val={money(sum.') < 0 && cl7.indexOf('val={money(summary.') < 0);
 
+  console.log('8 — Max 9 Dec: "the tax pack and the AR aging, the profitability, and the PL revenue, the printed customer statement ... should be also for managerial permissioning"');
+  var RV = require(path.join(root, 'src/lib/revenue-visibility.js'));
+  var ctxOff = { role: 'employee', isSuperAdmin: false, mp: { 'pnl.view': true, 'pnl.view_margin': true }, deny: {} };
+  var ctxOn = { role: 'employee', isSuperAdmin: false, mp: { 'pnl.view': true, 'pnl.view_margin': true, 'accounting.managerial_insight': true }, deny: {} };
+  var rsOff = RV.withInsight({ canSee: true, ctx: ctxOff }), rsOnIn = { canSee: true, ctx: ctxOn }, rsSuperIn = { canSee: true, ctx: { role: 'super_admin', isSuperAdmin: true, mp: {}, deny: {} } }, rsErr = { error: 'x', status: 503 };
+  check('8a: Profitability / P&L: a person with every P&L switch but NO Managerial accounting insight is treated as "may not see revenue"; with the switch, and the super admin, nothing changes; a failed read stays a refusal',
+    rsOff.canSee === false && rsOff.insightOff === true && rsOff.ctx === ctxOff && RV.withInsight(rsOnIn) === rsOnIn && RV.withInsight(rsSuperIn) === rsSuperIn && RV.withInsight(rsErr) === rsErr, rsOff);
+  var profAns = { ok: true, can_see_margin: true, totals: { goods_revenue: 5000.5, goods_cost: 3000.25, profit: 2000.25, margin_pct: 40, pounds: 1200 }, rows: [{ product: 'PVC', invoiced: 5000.5, unit_price: 4.17, goods_cost: 3000.25, profit: 2000.25, pounds: 1200 }] };
+  var profOut = RV.insightNote(RV.stripRevenue(profAns), rsOff), profTxt = JSON.stringify(profOut);
+  check('8b: … and the answer that leaves the server has NO revenue, price, profit or margin in it (costs and pounds stay), and says it needs Managerial accounting insight',
+    profTxt.indexOf('5000.5') < 0 && profTxt.indexOf('2000.25') < 0 && profTxt.indexOf('4.17') < 0 && profOut.totals.goods_cost === 3000.25 && profOut.totals.pounds === 1200 && profOut.rows[0].goods_cost === 3000.25
+    && profOut.revenue_hidden === true && profOut.can_see_revenue === false && profOut.can_see_margin === false && profOut.insight_restricted === true && /Managerial accounting insight/.test(profOut.revenue_note)
+    && RV.insightNote(RV.stripRevenue(profAns), { canSee: false }).insight_restricted === undefined, profOut);
+  var pnlR = src('src/app/api/accounting/pnl/route.js'), profR = src('src/app/api/accounting/profitability/route.js');
+  check('8c: both routes apply it right after the one permission read, before any answer is built (P&L and Profitability)',
+    pnlR.indexOf('rsP = withInsight(rsP);') > pnlR.indexOf('var rsP = await revenueScope(db, userId);') && pnlR.indexOf('rsP = withInsight(rsP);') < pnlR.indexOf('function researcherView(o) {') && pnlR.indexOf('return insightNote(stripRevenue(c), rsP);') > 0
+    && profR.indexOf('rs = withInsight(rs);') > profR.indexOf('var rs = await revenueScope(db, userId);') && profR.indexOf('rs = withInsight(rs);') < profR.indexOf('var REV_ONLY = {') && profR.indexOf('NextResponse.json(insightNote(stripRevenue(Object.assign({ ok: true, can_edit:') > 0
+    && profR.indexOf('(rs.insightOff === true ? INSIGHT_REVENUE_REFUSAL : REVENUE_REFUSAL)') > 0 && profR.indexOf('insight_restricted: rs.insightOff === true') > 0);
+  var cashR = src('src/app/api/accounting/profitability-cash-flow/route.js'), selR = src('src/app/api/accounting/profitability-report-selections/route.js'), navV = src('src/lib/accounting-nav-visibility.js'), accT = src('src/components/AccountingTab.jsx');
+  var NEEDS = "'accounting.view_invoicing', 'accounting.managerial_insight'].every(key => userHasPermission(ctx, key))";
+  check('8d: Profitability cash flow (and its saved selections) is refused without the switch, and its menu entry and screen follow the same rule', cashR.indexOf(NEEDS) > 0 && selR.indexOf(NEEDS) > 0
+    && navV.indexOf("mp['accounting.view_invoicing'] === true && mp['accounting.managerial_insight'] === true))) { return false; }") > 0 && accT.indexOf("mp['accounting.view_invoicing'] === true && mp['accounting.managerial_insight'] === true);") > 0);
+  var statsP2 = { invoices: { invoiced: 1 }, paid_comparison: { rows: [1] } };
+  check('8e: the paid-in-period comparison Profitability asks for (collected invoice money) is not sent without the switch', route.indexOf("if (psPayload.insight_restricted === true) { delete psPayload.paid_comparison; delete psPayload.internal_expenses_error; psPayload.revenue_restricted = true; }") > route.indexOf('psPayload = maskStatsInsight(psPayload, userHasPermission(rsPs.ctx, MANAGERIAL_INSIGHT) === true);')
+    && AA.maskStatsInsight(statsP2, false).insight_restricted === true);
+  var pnlT = src('src/components/PnLTab.jsx'), profT = src('src/components/ProfitabilityTab.jsx');
+  check('8f: the P&L and Profitability screens say why and never show a withheld revenue as 0.00', pnlT.indexOf('data-testid="pnl-revenue-note"') > 0 && pnlT.indexOf("function rv(x) { return rep.revenue_hidden === true ? '🔒 hidden' : fmt(x); }") > 0
+    && pnlT.indexOf('{rv(tt.revenue)}') > 0 && pnlT.indexOf('{rv(p.revenue)}') > 0 && pnlT.indexOf('{rv(b.revenue)}') > 0 && pnlT.indexOf('{fmt(tt.revenue)}') < 0 && pnlT.indexOf("{rep.revenue_hidden === true ? '🔒' : fmt(t0.revenue)}") > 0
+    && profT.indexOf("{data.insight_restricted === true ? 'Sales, revenue, profit and margin are restricted — needs Managerial accounting insight.'") > 0);
+  var cbL = src('src/lib/clickbooks-us-reports.js'), cbS = src('src/components/ClickBooksUSReports.jsx');
+  check('8g: the ClickBooks Profit & Loss (Financial Reports) needs it too — server refusal and the screen', cbL.indexOf("if(!userHasPermission({...ctx,isSuperAdmin:false},'accounting.managerial_insight'))fail('Profit & Loss needs the Managerial accounting insight permission.") > 0
+    && cbS.indexOf("perms['pnl.view_revenue']!==false&&perms['accounting.managerial_insight']===true") > 0);
+  var tpR = src('src/app/api/accounting/tax-pack/route.js'), tpP = src('src/app/tax-pack/page.jsx');
+  var TPR = require(path.join(root, 'src/lib/tax-pack-reports.js'));
+  var apAging = TPR.agingFromDocs('ap', 'hub_bills', [], [], '2026-12-01');
+  var agRows = TPR.exportRows('aging', { ar: null, ap: apAging, ar_restricted: true }), agTxt = JSON.stringify(agRows);
+  check('8h: Tax pack: the customer (AR) aging is not sent without the switch — the vendor (AP) aging stays; the screen and the export say Restricted (never "not available")',
+    tpR.indexOf("ar: who.insight === true ? arAgingFromWave(x.rows, at, 'ar') : null, ap: arAgingFromWave(x.rows, at, 'ap'), ar_restricted: who.insight !== true") > 0
+    && tpR.indexOf("ar: who.insight === true ? agingFromDocs('ar', 'hub_invoices', hi.docs, hi.pays, at) : null, ap: agingFromDocs('ap', 'hub_bills', hb.docs, hb.pays, at), ar_restricted: who.insight !== true") > 0
+    && tpR.indexOf("insight: !ctx.readError && effectiveSwitch(ctx.mp, ctx.deny, 'accounting.managerial_insight') === true") > 0 && tpR.indexOf('privateAll: true, insight: true, companies: companiesAllowed(true)') > 0
+    && tpP.indexOf('data-testid="aging-ar-restricted"') > 0 && tpP.indexOf('restricted={res.data.ar_restricted === true}') > 0
+    && agTxt.indexOf('Customers (AR) — restricted (needs Managerial accounting insight)') > 0 && agTxt.indexOf('Vendors (AP) — ') > 0 && agTxt.indexOf('Customers (AR) — not available') < 0, agRows.slice(0, 3));
+  var led8 = src('src/components/CustomerLedger.jsx');
+  check('8i: Customer Ledger: the printed statement, the CSV and the running-balance column carry no balance without the switch (the invoice and payment lines stay)',
+    led8.indexOf("<b>Balance due: ' + tot(summary.balance, currency) + '</b>'") > 0 && led8.indexOf("(seeInsight ? e.running.toLocaleString('en-US', { minimumFractionDigits: 2 }) : 'Restricted') + '</td></tr>';") > 0
+    && led8.indexOf("seeInsight ? e.running.toFixed(2) : 'Restricted'].join(','));") > 0 && led8.indexOf("{seeInsight ? e.running.toLocaleString('en-US', { minimumFractionDigits: 2 }) : 'Restricted'}</td>") > 0
+    && led8.indexOf("(seeInsight ? ' worth ' + money(summary.draftValue, currency) : '')") > 0 && led8.indexOf("Balance due: ' + money(summary.balance, currency)") < 0);
+
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);
 })().catch(function (e) { console.error(e); process.exit(1); });

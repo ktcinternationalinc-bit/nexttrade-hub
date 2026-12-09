@@ -2720,6 +2720,7 @@ export async function POST(req) {
       // Max 9 Dec — Books "Still open" needs Managerial accounting insight: without it the total and its rows are not sent
       // Max 9 Dec — Managerial accounting insight: Stats AND Books get no invoice totals / income side without the switch (the same mask for both)
       psPayload = maskStatsInsight(psPayload, userHasPermission(rsPs.ctx, MANAGERIAL_INSIGHT) === true);
+      if (psPayload.insight_restricted === true) { delete psPayload.paid_comparison; delete psPayload.internal_expenses_error; psPayload.revenue_restricted = true; } // Max 9 Dec — the paid comparison (Profitability) is collected invoice money
       if (!rsPs.canSee) { psPayload.revenue_restricted = true; }
       if (xoRestrict) { psPayload.spending = null; psPayload.spending_restricted = { reason: xoRestrict.reason, hidden_starting_balances: xoRestrict.hidden_starting_balances, words: 'Spending, tax and P&L figures for these dates are withheld: they ' + xoRestrict.reason + '. Ask the super admin.' }; } // v55.83-XO
       psPayload.totals_masked = !canTotals; psPayload.rows_visible = canRows; psPayload.vis = vis; psPayload.date_filters_locked = pLocked;

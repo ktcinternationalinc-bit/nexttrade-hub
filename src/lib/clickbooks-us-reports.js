@@ -23,6 +23,7 @@ export function createReportsHandlers(authorize,env){
     if(ctx.readError)fail('Profit and loss permissions could not be verified.',503);
     // Keep the report's super-admin decision tied to the verified session above.
     if(ctx.deny[LEDGER_PNL_PERMISSION]||!userHasPermission({...ctx,isSuperAdmin:false},MARGIN_PERMISSION))fail('Open ClickBooks P&L and Show profit & margin are required.',403);
+    if(!userHasPermission({...ctx,isSuperAdmin:false},'accounting.managerial_insight'))fail('Profit & Loss needs the Managerial accounting insight permission. Ask the super admin.',403); // Max 9 Dec
    }
    if(BANK_REQUIRED.has(report)&&!bank)fail('Banking information access is required for this report.',403);
    let result;

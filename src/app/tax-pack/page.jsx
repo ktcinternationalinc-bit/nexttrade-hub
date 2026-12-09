@@ -123,6 +123,7 @@ function Gl(props) {
 }
 function AgingTable(props) {
   var a = props.a;
+  if (!a && props.restricted === true) { return <div data-testid="aging-ar-restricted" style={{ background: '#fef3c7', color: '#451a03', border: '1px solid #b45309', padding: '8px 10px', fontWeight: 800, marginBottom: 12 }}>🔒 {props.title}: restricted — needs the Managerial accounting insight permission. The super admin grants it in Settings → Banking & Accounting Access.</div>; }
   if (!a) { return <div style={{ color: C.dim, marginBottom: 12 }}>{props.title}: not available.</div>; }
   return <div style={{ marginBottom: 18 }}>
     <div style={{ fontWeight: 800, margin: '6px 0' }}>{props.title} <span style={block(SRC_COLOR[a.source] || C.blue)}>{SOURCES[a.source]}</span><span style={{ color: C.dim, fontSize: 12 }}>at {a.as_of} · aged from the {a.aged_from}</span></div>
@@ -263,7 +264,7 @@ export default function TaxPackPage() {
         {res.data && res.report === 'balance_sheet' && <Sections d={res.data} />}
         {res.data && res.report === 'trial_balance' && <Tb d={res.data} />}
         {res.data && res.report === 'general_ledger' && <Gl d={res.data} />}
-        {res.data && res.report === 'aging' && <div><AgingTable title="Customers who owe us (AR)" party="Customer" a={res.data.ar} /><AgingTable title="Vendors we owe (AP)" party="Vendor" a={res.data.ap} /></div>}
+        {res.data && res.report === 'aging' && <div><AgingTable title="Customers who owe us (AR)" party="Customer" a={res.data.ar} restricted={res.data.ar_restricted === true} /><AgingTable title="Vendors we owe (AP)" party="Vendor" a={res.data.ap} /></div>}
         {res.data && res.report === 'list_1099' && <List1099 d={res.data} />}
         {res.data && res.report === 'readiness' && <Readiness d={res.data} />}
       </div>}

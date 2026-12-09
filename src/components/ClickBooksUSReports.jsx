@@ -17,7 +17,7 @@ export default function ClickBooksUSReports(props){
  const visibility=useBankVisibility(),[selectedReport,setReport]=useState(null),[from,setFrom]=useState(new Date(new Date().getFullYear(),0,1).toISOString().slice(0,10)),[to,setTo]=useState(new Date().toISOString().slice(0,10));
  const perms=props.modulePerms||{};
  const showPnl=visibility.isVerifiedSuperAdmin||(
-  canSeeMargin(false,perms)&&perms[LEDGER_PNL_PERMISSION]!==false&&perms['pnl.view_revenue']!==false
+  canSeeMargin(false,perms)&&perms[LEDGER_PNL_PERMISSION]!==false&&perms['pnl.view_revenue']!==false&&perms['accounting.managerial_insight']===true // Max 9 Dec
  );
  const pnlReports=new Set(['profit_loss','profit_loss_cash']); // AAC: both P&L bases need the same P&L permission
  const report=showPnl ? selectedReport||'profit_loss' : selectedReport&&!pnlReports.has(selectedReport) ? selectedReport : 'balance_sheet';

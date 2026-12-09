@@ -1402,7 +1402,7 @@ export default function ProfitabilityTab(props) {
     {costGroupNotice && view === 'setup' && <div role="status" className="p-2 mb-2 text-[12px]" style={{ background: '#eff6ff', color: '#1e40af', border: '1px solid #bfdbfe' }}>{costGroupNotice}</div>}
     <div className="flex gap-2 items-center flex-wrap mb-2">
       {!props.hideOwnBar && <div className="text-sm font-extrabold" style={{ color: INK }}>📊 Profitability — by product, customer and invoice</div>}
-      {data && data.revenue_hidden === true && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>🔒 Sales, revenue, profit and margin are hidden for you (“P&L: See sales & revenue” is off). Costs, pounds, releases and the list of what remains open are all here.</div>}
+      {data && data.revenue_hidden === true && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>🔒 {data.insight_restricted === true ? 'Sales, revenue, profit and margin are restricted — needs Managerial accounting insight.' : 'Sales, revenue, profit and margin are hidden for you (“P&L: See sales & revenue” is off).'} Costs, pounds, releases and the list of what remains open are all here.</div>}
       {data && data.can_see_margin === false && data.revenue_hidden !== true && <div className="text-[11px] font-bold mt-1" style={{ color: '#92400e' }}>🔒 Profit, margin and goods revenue are hidden. Your super admin can enable Show profit & margin in Settings → Banking & Accounting Access.</div>}
       {!props.hideOwnBar && <><input type="date" value={from} onChange={function (e) { setFrom(e.target.value); }} className="nt-light px-2 py-1 rounded text-xs" style={inp} />
       <span style={{ color: SUB }}>→</span>

@@ -17,6 +17,23 @@ export async function revenueScope(db, userId) {
   return { canSee: ctx.isSuperAdmin === true || !revenueSwitchedOff(ctx), ctx: ctx };
 }
 
+// Max 9 Dec 2026 — "the profitability, and the PL revenue ... should be also for managerial permissioning": on Profitability and P&L a
+// person WITHOUT Managerial accounting insight gets the same answer as a researcher — no sale / revenue figure and no profit or margin
+// (revenue can be rebuilt from them); costs, pounds, releases and open tasks stay. Only these two routes use it: the wider researcher
+// restrictions (bills, wires, assistant) do NOT follow from a missing insight switch.
+export var INSIGHT_REVENUE_NOTE = 'Sales, revenue, profit and margin are restricted — needs Managerial accounting insight. Costs, pounds, releases and the list of what remains open are all here.';
+export var INSIGHT_REVENUE_REFUSAL = 'This shows sales / customer money — it needs the "Managerial accounting insight" permission. Ask the super admin.';
+export function withInsight(rs) {
+  if (!rs || rs.error) { return rs; }
+  if (rs.ctx && (rs.ctx.isSuperAdmin === true || userHasPermission(rs.ctx, 'accounting.managerial_insight') === true)) { return rs; }
+  return { canSee: false, ctx: rs.ctx, insightOff: true };
+}
+// after stripRevenue: say WHY in the answer (the screen shows these words instead of the researcher sentence)
+export function insightNote(o, rs) {
+  if (o && typeof o === 'object' && !Array.isArray(o) && rs && rs.insightOff === true) { o.insight_restricted = true; o.revenue_note = INSIGHT_REVENUE_NOTE; }
+  return o;
+}
+
 // field names that only ever carry a sale / revenue figure (anywhere in a profitability or P&L answer)
 var REV_FIELDS = { invoiced: 1, orig_unit_price: 1, unit_price: 1, goods_revenue: 1, product_net_revenue: 1, transport_revenue: 1, uncounted_revenue: 1, embedded_transport: 1,
   embedded_used: 1, embedded_source: 1, avg_goods_price_per_lb: 1, avg_goods_price_per_yd: 1, avg_goods_price_gross_per_lb: 1, avg_goods_price_gross_per_yd: 1, revenue: 1, costed_revenue: 1, uncosted_revenue: 1,

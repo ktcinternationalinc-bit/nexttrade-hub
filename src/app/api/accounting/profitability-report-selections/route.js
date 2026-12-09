@@ -20,8 +20,8 @@ export async function POST(request) {
     const ctx = await loadUserPermissions(db, who.userId);
     if (ctx.readError) return reply({ ok: false, error: 'Report permissions could not be verified.' }, 503);
     if (!acctAccess(ctx.isSuperAdmin, ctx.mp, ctx.role, 'ktc').access ||
-      !['pnl.view', 'pnl.view_margin', 'pnl.view_revenue', 'accounting.view_totals', 'accounting.view_invoicing'].every(key => userHasPermission(ctx, key))) {
-      return reply({ ok: false, error: 'This report requires KTC accounting access, profitability, revenue, margin, financial totals and invoicing access.' }, 403);
+      !['pnl.view', 'pnl.view_margin', 'pnl.view_revenue', 'accounting.view_totals', 'accounting.view_invoicing', 'accounting.managerial_insight'].every(key => userHasPermission(ctx, key))) { // Max 9 Dec — + Managerial accounting insight
+      return reply({ ok: false, error: 'This report requires KTC accounting access, profitability, revenue, margin, financial totals, invoicing access and Managerial accounting insight.' }, 403);
     }
     const canManage = ctx.isSuperAdmin === true;
     if (body.action === 'set' && !canManage) return reply({ ok: false, error: 'Only the super admin can change report-only selections.' }, 403);

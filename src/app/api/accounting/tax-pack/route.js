@@ -13,6 +13,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { authorizeBankVisibility } from '../../../../lib/bank-visibility';
 import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
+import { effectiveSwitch } from '../../../../lib/permission-aliases';
 import {
   TP_COMPANIES, TP_REPORTS, TP_COMPANY_PERMS, companiesAllowed, SOURCES, PAYROLL_RE, KTC_WAVE_LAST_DAY, KTC_HUB_FIRST_DAY, validDate, segmentsFor, asOfSource, monthsOf,
   mergePnl, pnlRowsFromWave, pnlRowsFromClickbooks, pnlRowsFromCash, pnlFromBank, cashToWaveShape, cashAccountClass,
@@ -48,13 +49,13 @@ async function whoIsAsking(req) {
   var access;
   try { access = await authorizeBankVisibility(req, createClient, process.env); } catch (e) { return { error: (e && e.status === 401) ? 'Sign in again.' : 'Your sign-in could not be verified.', status: (e && e.status) || 401 }; }
   if (!access || !access.db) { return { error: 'Your sign-in could not be verified.', status: 401 }; }
-  if (access.isVerifiedSuperAdmin === true) { return { db: access.db, superAdmin: true, payroll: true, privateAll: true, companies: companiesAllowed(true) }; }
+  if (access.isVerifiedSuperAdmin === true) { return { db: access.db, superAdmin: true, payroll: true, privateAll: true, insight: true, companies: companiesAllowed(true) }; }
   var ctx = await loadUserPermissions(access.db, access.profileId);
   if (ctx.readError) { return { error: 'Permissions could not be read right now — nothing was shown. Try again.', status: 503 }; }
   if (!userHasPermission(ctx, TAX_PACK_VIEW)) { return { error: 'The Tax pack is for the super admin and the accountants the super admin names.', status: 403 }; }
   var companies = companiesAllowed(false, function (p) { return userHasPermission(ctx, p); });
   if (!companies.length) { return { error: NO_COMPANY, status: 403 }; }
-  return { db: access.db, ctx: ctx, superAdmin: false, payroll: userHasPermission(ctx, TAX_PACK_PAYROLL), privateAll: userHasPermission(ctx, 'bank.view_private'), companies: companies };
+  return { db: access.db, ctx: ctx, superAdmin: false, insight: !ctx.readError && effectiveSwitch(ctx.mp, ctx.deny, 'accounting.managerial_insight') === true, payroll: userHasPermission(ctx, TAX_PACK_PAYROLL), privateAll: userHasPermission(ctx, 'bank.view_private'), companies: companies };
 }
 
 // Hub bank lines for a company, without private accounts for a person who may not see them
@@ -191,14 +192,14 @@ async function build(db, who, company, report, from, to, out) {
     if (company !== 'ktc') { out.data = { ar: null, ap: null }; out.notes.push(TP_COMPANIES[company].short + ' books are kept on the cash basis (money in and out), so the Hub holds no customer or vendor balances for it.'); return null; }
     if (at <= KTC_WAVE_LAST_DAY) {
       x = await waveLines(db, FIRST_DAY, at); if (x.error) { return readError('The KTC Wave archive', x.error); } if (!x.complete) { return { fail: 'The Wave archive is too large to age in one go.', status: 422 }; }
-      out.data = { ar: arAgingFromWave(x.rows, at, 'ar'), ap: arAgingFromWave(x.rows, at, 'ap') };
+      out.data = { ar: who.insight === true ? arAgingFromWave(x.rows, at, 'ar') : null, ap: arAgingFromWave(x.rows, at, 'ap'), ar_restricted: who.insight !== true }; // Max 9 Dec — what customers owe needs Managerial accounting insight
       if (!out.data.ap.items.length) { out.notes.push('Wave held no unpaid vendor bills for KTC at this date (KTC bills were paid straight from the bank in Wave).'); }
       out.notes.push('Wave’s export has no due dates, so invoices are aged from the invoice date.');
       return null;
     }
     var hi = await hubInvoices(db, at); if (hi.error) { return readError('The Hub invoices', hi.error); }
     var hb = await hubBills(db, at); if (hb.error) { return readError('The Hub bills', hb.error); }
-    out.data = { ar: agingFromDocs('ar', 'hub_invoices', hi.docs, hi.pays, at), ap: agingFromDocs('ap', 'hub_bills', hb.docs, hb.pays, at) };
+    out.data = { ar: who.insight === true ? agingFromDocs('ar', 'hub_invoices', hi.docs, hi.pays, at) : null, ap: agingFromDocs('ap', 'hub_bills', hb.docs, hb.pays, at), ar_restricted: who.insight !== true };
     out.notes.push('After 31 Oct 2026 the aging comes from the Hub’s approved invoices and its bills, with every payment recorded in the Hub up to the date.');
     return null;
   }
