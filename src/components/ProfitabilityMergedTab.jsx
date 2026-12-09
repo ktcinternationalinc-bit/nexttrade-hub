@@ -16,7 +16,7 @@ import ProfitabilityCashFlowTab from './ProfitabilityCashFlowTab';
 export var MERGED_TABS = [
   { id: 'result', label: 'Company result', cash: 'profitability', more: [['Profit ladder', 'Company result, step by step'], ['Monthly comparison', 'Monthly comparison'], ['KTC vendor bills', 'Vendor bills'], ['Source drilldown', 'Every line behind the numbers'], ['Wire allocations', 'Funds sent to RTM / NextTrade'], ['Warnings', 'Unresolved items and warnings']] },
   { id: 'cash', label: 'Cash', cash: 'cash', more: [['Monthly comparison', 'Monthly comparison'], ['Source drilldown', 'Every bank line'], ['Wire allocations', 'RTM and wire reconciliation'], ['Bank split allocations', 'Bank split allocations'], ['Warnings', 'Unresolved items and warnings']] },
-  { id: 'product', label: 'By product', subs: [['product', 'P&L by product (totals)'], ['months', 'Month by month (new)']] },
+  { id: 'product', label: 'By product', subs: [['product', 'P&L by product (totals)'], ['months', 'Month by month (new)'], ['stock', 'In & out (stock)']] },
   { id: 'customer', label: 'By customer', subs: [['customer', 'P&L by customer'], ['customer_months', 'Month by month (new)']] },
   { id: 'invoice', label: 'By invoice', subs: [['invoice', 'By invoice']] },
   { id: 'period', label: 'P&L by period', subs: [['period', 'P&L by period']] },

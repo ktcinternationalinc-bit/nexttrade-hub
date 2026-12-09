@@ -21,6 +21,7 @@ import { balanceOfCustomer } from '../lib/customer-balances';
 import UndoPickBar from './UndoPickBar'; // v55.83-WS — undo the last category pick
 import { keepUndoBar, undoChangedSomething } from '../lib/undo-bar-state'; // v55.83-WS — the Undo bar stays only when the undo can be finished
 import CombinedShippingNote from './CombinedShippingNote'; // v55.83-VS — neutral note: a combined transportation cost is known, nothing to fix
+import ProfitabilityStockInOut from './ProfitabilityStockInOut'; // Max 9 Dec 2026 — In & out: bought, scanned, sold, left, worth, future profit
 import InboundTruckingView from './InboundTruckingView'; // v55.83-VR — Kronos freight against pounds received (tracking only)
 import { expenseScope, expenseRequests, pendingRequests, loadExpensePeriods, totalExpenses, finalPnl, expensesOffReason } from '../lib/pnl-expenses'; // v55.83-VQ — expense columns and the final P&L per period
 import ProfitabilityMonthly from './ProfitabilityMonthly'; // Profitability merge (4 Dec 2026) — average price and cost per month
@@ -1454,7 +1455,7 @@ export default function ProfitabilityTab(props) {
         {/* v55.83-VL (Max, Nov 19: "Names, units and supplier links should be in a separate place ... different button and look" · "just make them look separated somehow") — three groups: reports, shipping, set-up */}
         <span className="flex gap-1.5 flex-wrap items-center px-1.5 py-1 rounded-lg" style={{ border: '1px solid ' + LINE }}>
           <span className="text-[10px] font-extrabold uppercase" style={{ color: SUB }}>Reports</span>
-          {[['period', showProfit ? '📅 P&L by period (goods · transport)' : '📅 Costs by period (goods · transport)'], ['product', 'By product'], ['customer', 'By customer'], ['invoice', 'By invoice']].map(function (v) {
+          {[['period', showProfit ? '📅 P&L by period (goods · transport)' : '📅 Costs by period (goods · transport)'], ['product', 'By product'], ['customer', 'By customer'], ['invoice', 'By invoice'], ['stock', '📦 In & out (stock)']].map(function (v) {
             return <button key={v[0]} onClick={function () { setView(v[0]); setOpen(null); setFixFrom(null); setFixReturned(null); }} className="px-3 py-1.5 rounded-lg text-[12px] font-extrabold" style={view === v[0] ? { background: '#0f172a', color: '#ffffff' } : { background: '#f1f5f9', color: '#334155' }}>{v[1]}</button>; })}
         </span>
         <span className="flex gap-1.5 flex-wrap items-center px-1.5 py-1 rounded-lg" style={{ border: '1px solid #7dd3fc', background: '#f0f9ff' }}>
@@ -1488,6 +1489,7 @@ export default function ProfitabilityTab(props) {
       {view === 'setup' && setupView()}
       {view === 'containers' && containersView()}
       {view === 'estfinal' && estFinalView()}
+      {view === 'stock' && <ProfitabilityStockInOut userProfile={userProfile} />}
       {view === 'inbound' && <InboundTruckingView report={inb.report} busy={inb.busy} error={inb.error} onReload={loadInbound} yardPounds={inb.report && inb.report.yard_pounds} />}
       <div className="text-[10px] mt-2" style={{ color: SUB }}>
         Goods profit = invoiced goods − included CNF shipping − goods cost − commission − inbound allowance − bonded/brokerage. Transport profit = shipping charged to customers less shipping costs not already deducted from CNF products. Total profit = both. Averages are total ÷ total pounds. Costs that belong to a release are split across all the goods on that release by pounds, before any grouping or filter. Bonded / brokerage (the same thing) is $200 per Houston container (release 1002-), none on paper / foil containers or Canada (1001-). A bonded or brokerage bill that names exactly that one Houston release replaces the $200; any other bonded / brokerage bill is only listed for comparison.
