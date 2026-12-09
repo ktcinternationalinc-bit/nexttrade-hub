@@ -121,6 +121,20 @@ check('end of July: new 0, old 85,000 (30,000 new used up, 15,000 off the old)',
 check('…while by pallet 55,000 of the June 1 pallets are still there — a note only', gx.left_old_by_pallet.lb === 55000, gx.left_old_by_pallet);
 check('a product with no start-up cost (Boat decking) shows its June 1 quantity, value blank, says why', (function () { var bx = P.buildProductBoard(P.productTotals({ months: m2, receipts: [{ id: 'z', receipt_date: '2026-05-01', warehouse: { name: 'CANADA' }, logs: [log({ cgt: 37, weight: '500' })] }], lookups: { cgt_grades: { '37': 'Boat Decking' } }, bills: [], billLines: [], cells: [] }), '2026-07-31').lines[0].places[0]; return bx.opening.lb === 500 && bx.start_value.paid === null && /no start-up cost set/.test(bx.start_value.missing.join(' ')); })());
 
+console.log('— purges are LOST product, not a sale (Max 9 Dec)');
+function purged(d) { return { is_scan_out: 1, out_count: 1, out_in_house: 1, out_status: 'shipped', out_shipped_date: d + ' 08:00:00' }; }
+var rp = JSON.parse(JSON.stringify(rc)); rp[0].logs[0] = log({ cgt: 6, weight: '50000' });
+rp.push({ id: 'e', receipt_date: '2026-05-03', warehouse: { name: 'CANADA' }, logs: [log(Object.assign({ cgt: 6, weight: '5000' }, purged('2026-06-25')))] });
+var gp = P.buildProductBoard(P.productTotals({ months: m2, receipts: rp, lookups: lookups, bills: [], billLines: [], cells: [] }), '2026-07-31');
+var pp = gp.lines[0].places[0];
+check('same start 100,000 lb; a June 1 pallet of 5,000 lb is purged in June', pp.opening.lb === 100000 && pp.purged.lb === 5000 && pp.purged_old.lb === 5000, pp.purged);
+check('the purge is not a sale: "left the warehouse" stays 75,000 (30,000 + 45,000), the purge apart', pp.left_wh.lb === 75000, pp.left_wh);
+check('the purge comes off the stock it came from (old), NOT off the new goods: June end new 20,000, old 95,000', pp.months[0].left_new.lb === 20000 && pp.months[0].left_old.lb === 95000, pp.months[0]);
+check('July: 30,000 new used up, 15,000 off the old → old 80,000', pp.months[1].left_new.lb === 0 && pp.months[1].left_old.lb === 80000, pp.months[1]);
+check('lost at what we paid: 5,000 lb × $0.15 start-up cost = $750 (and in the grand total)', pp.lost_paid === 750 && gp.grand.lost_paid === 750, [pp.lost_paid, gp.grand.lost_paid]);
+var ui2 = fs.readFileSync(path.join(root, 'src/components/StockByProductBoard.jsx'), 'utf8');
+check('the screen says "lost (purged)" and "Purged is lost, not sold"', /lost \(purged\)/.test(ui2) && /Purged is lost, not sold/.test(ui2));
+
 console.log('— money a person may not see');
 var b2 = JSON.parse(JSON.stringify(board)); P.stripBoardMoney(b2, false, false);
 var c2 = b2.lines.filter(function (l) { return l.key === 'thirds'; })[0].places.filter(function (p) { return p.place === 'Canada'; })[0];
