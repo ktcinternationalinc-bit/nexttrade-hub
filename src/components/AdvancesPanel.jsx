@@ -64,13 +64,13 @@ export default function AdvancesPanel(props) {
   var parties = (data && data.parties) || [];
   var canMove = !!(data && data.can_move);
   var retired = !!(data && data.wf); // v55.83-WF B2: once Funds-with-company is in the database, the old pool moves are retired (the database refuses them too)
-  return <div className="mb-2">
-    <div className="flex items-center gap-2 flex-wrap rounded-lg px-2 py-1" style={{ background: '#fefce8', color: '#713f12', border: '1px solid #fde68a' }}>
-      <span className="text-[11px] font-extrabold">💼 Advances held:</span>
-      {parties.map(function (p) { return <span key={p.name} className="text-[11px]"><b>{p.name}</b> {p.advance == null ? <span title={p.balance_hidden || ''}>hidden ({p.balance_hidden})</span> : <span>${fmt(p.advance)}{p.fee ? <span style={{ color: '#a16207' }}> · extra fees ${fmt(p.fee)}</span> : null}</span>}</span>; })}
+  return <div id="nt-advances">
+    <div className="flex items-center gap-2 flex-wrap" style={{ background: '#ffffff', color: '#0a0a0a', borderBottom: '1px solid #d4d4d4', padding: '.5rem 0', minHeight: 30 }}>
+      <span style={{ width: '7rem', flex: 'none', fontSize: 10, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: '#525252' }}>Advances held</span>
+      {parties.map(function (p) { return <span key={p.name} className="text-[11px]"><b>{p.name}</b> {p.advance == null ? <span title={p.balance_hidden || ''}>hidden ({p.balance_hidden})</span> : <span>${fmt(p.advance)}{p.fee ? <span style={{ color: '#525252' }}> · extra fees ${fmt(p.fee)}</span> : null}</span>}</span>; })}
       {!data && <span className="text-[11px]">loading…</span>}
       <div className="flex-1" />
-      <button onClick={function () { setOpen(!open); if (!open) { load(); } }} className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#a16207', color: '#ffffff' }}>{open ? '✕ Close' : '💼 Advances & fees'}</button>
+      <button onClick={function () { setOpen(!open); if (!open) { load(); } }} className="px-3 py-1 rounded text-[12px] font-semibold" style={open ? { background: '#0a0a0a', color: '#ffffff', border: '1px solid #0a0a0a' } : { background: '#ffffff', color: '#0a0a0a', border: '1px solid #a3a3a3' }}>{open ? '✕ Close' : 'Advances & fees'}</button>
     </div>
     {err && <div className="text-[11px] p-2 rounded mt-1" style={{ background: '#fef2f2', color: '#991b1b' }}>{err}</div>}
     {open && <div className="rounded-xl p-3 mt-2" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #fde68a' }}>

@@ -202,9 +202,10 @@ export default function FundsHeldPanel(props) {
   }
   var chip = function (st) { var w = STATUS_WORDS[st] || STATUS_WORDS.needs_reconciliation; return <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded" style={{ background: w.bg, color: w.fg }}>{w.text}</span>; };
 
-  return <div id="nt-funds-held" className="rounded-xl p-3 mt-3" style={{ background: '#ffffff', color: INK, border: '1px solid #e2e8f0' }}>
-    <div className="flex items-center gap-2 flex-wrap">
-      <button type="button" onClick={function () { setShown(!shown); }} className="text-[14px] font-extrabold" style={{ color: INK }}>{(shown ? '▾ ' : '▸ ') + '🏦 Funds with RTM / NextTrade'}</button>
+  return <div id="nt-funds-held" style={{ background: '#ffffff', color: INK, borderBottom: '1px solid #d4d4d4', padding: '.5rem 0' }}>
+    <div className="flex items-center gap-2 flex-wrap" style={{ minHeight: 30 }}>
+      <span style={{ width: '7rem', flex: 'none', fontSize: 10, fontWeight: 700, letterSpacing: '.1em', textTransform: 'uppercase', color: '#525252' }}>Funds held</span>
+      <button type="button" onClick={function () { setShown(!shown); }} className="text-[13px] font-bold" style={{ color: '#0a0a0a' }}>{(shown ? '▾ ' : '▸ ') + 'Funds with RTM / NextTrade'}</button>
       <span className="text-[11px]" style={{ color: MUTED }}>Money already sent to each company: what it paid, services rendered, reserved, and what is still available. Unused money is never an expense.</span>
       {shown && <button type="button" onClick={load} disabled={busy} className="px-2 py-1 rounded text-[10px] font-bold" style={{ background: '#e0f2fe', color: '#075985' }}>{busy ? 'Loading…' : '↻ Refresh'}</button>}
     </div>

@@ -56,7 +56,7 @@ function BillGroupLabel({ label, expanded, onToggle, title }) {
   </button>;
 }
 
-function BillsTableViewport({ children }) {
+function BillsTableViewport({ children, full, onToggleFull }) {
   const top = useRef(null);
   const spacer = useRef(null);
   const viewport = useRef(null);
@@ -89,10 +89,12 @@ function BillsTableViewport({ children }) {
       onScroll={function (event) { syncScroll(event.currentTarget, viewport.current); }}>
       <div ref={spacer} className={tableStyles.spacer} />
     </div>
-    <div ref={viewport} className={tableStyles.viewport} tabIndex={0} role="region" aria-label="Bills table"
+    <div ref={viewport} className={tableStyles.viewport} data-full={full ? 'true' : 'false'} tabIndex={0} role="region" aria-label="Bills table"
       onScroll={function (event) { syncScroll(event.currentTarget, top.current); }}>
       {children}
     </div>
+    {onToggleFull && <button type="button" className={tableStyles.fullToggle} aria-pressed={!!full} onClick={onToggleFull}
+      title={full ? 'Put the list back in a box that scrolls inside the page' : 'Open the whole list on the page — no scrolling inside a box'}>{full ? '▴ Fit the list to the screen' : '▾ Show the full list'}</button>}
   </div>;
 }
 // v55.83-RP — where an imported value came from, said plainly to the person validating it
@@ -198,6 +200,10 @@ export default function BillsTab(props) {
   var s19v = useState(''); var thruVendor = s19v[0]; var setThruVendor = s19v[1]; // v55.83-QR — '' = all vendors
   var s20p = useState([{ name: 'RTM Capital', kind: 'service_provider' }, { name: 'NextTrade Industries', kind: 'affiliate' }]); var parties = s20p[0]; var setParties = s20p[1]; // v55.83-QY
   var [importOpen, setImportOpen] = useState(false);
+  // Max 7 Dec: "I should also be able to expand the page to see the bills" — the whole list on the page, no inner scroll box. Kept per browser.
+  var [fullList, setFullList] = useState(false);
+  useEffect(function () { try { if (window.localStorage.getItem('hub_bills_full_list') === '1') { setFullList(true); } } catch (eFl) {} }, []);
+  function toggleFullList() { var next = !fullList; setFullList(next); try { window.localStorage.setItem('hub_bills_full_list', next ? '1' : '0'); } catch (eFl2) {} }
   var importPanelId = useId();
   var importButtonRef = useRef(null);
 
@@ -552,7 +558,7 @@ export default function BillsTab(props) {
     if (!ids.length && !waiting) { return null; }
     var byId = {}; ids.forEach(function (id) { byId[id] = true; });
     var c = 0; (list || []).forEach(function (b) { if (byId[b.id]) { c += Math.round((Number(b.open) || 0) * 100); } });
-    var wait = waiting ? <span className={tableStyles.lateTag} title="Open bills that are not validated yet. They cannot go on a wire until they are validated (Validation column → PENDING).">{waiting + ' awaiting validation'}</span> : null;
+    var wait = waiting ? <span className={tableStyles.waitTag} title="Open bills that are not validated yet. They cannot go on a wire until they are validated (Validation column → PENDING).">{waiting + ' awaiting validation'}</span> : null;
     return <span className={tableStyles.groupActions}>{ids.length > 0 && <button onClick={function () { payNtGroup(list, label); }} title={'Opens Wires → ＋ New wire to NextTrade Industries with these ' + ids.length + ' validated open bill(s) ticked. You pick the KTC transfer it is paid from; the usual check and two signatures follow. Nothing is paid by opening it.'}
       className={tableStyles.payButton}>{'Pay ' + ids.length + ' · $' + fmt(c / 100)}</button>}{wait}</span>;
   }
@@ -577,7 +583,8 @@ export default function BillsTab(props) {
     return <tr key={'ntc:' + c.key} className={tableStyles.group} data-expanded={isO}>
       <td colSpan={4 + SHIPMENT_COLUMN_COUNT}><div className={tableStyles.groupMeta}>
         <BillGroupLabel label={c.label} expanded={isO} onToggle={searching || ntCats.length === 1 ? null : function () { toggleNt(c.key); }} />
-        <span>{c.count + (c.count === 1 ? ' bill' : ' bills') + ' · ' + c.vendors.length + (c.vendors.length === 1 ? ' vendor' : ' vendors')}</span>
+        <span>{c.count + (c.count === 1 ? ' bill' : ' bills')}</span>
+        <span>{c.vendors.length + (c.vendors.length === 1 ? ' vendor' : ' vendors')}</span>
         {c.payroll && <span className={tableStyles.tag}>Super admin only</span>}
         {c.late > 0 && <span className={tableStyles.lateTag}>{c.late + ' late'}</span>}
         {payNtButton(c.bills, c.label)}
@@ -948,6 +955,7 @@ export default function BillsTab(props) {
         <button type="button" className={tableStyles.textButton} onClick={function () { var next = {}; vendorGroups.forEach(function (group) { next[group.key] = true; }); setOpenVendors(next); }}>Expand vendors</button>
         <button type="button" className={tableStyles.textButton} onClick={function () { setOpenVendors({}); }}>Collapse vendors</button>
       </span>}
+      <button type="button" className={tableStyles.textButton} aria-pressed={fullList} onClick={toggleFullList} title={fullList ? 'Put the list back in a box that scrolls inside the page' : 'Open the whole list on the page — no scrolling inside a box'}>{fullList ? 'Fit list to screen' : 'Show full list'}</button>
       <span className={tableStyles.resultCount} role="status">{data ? shown.length + (shown.length === 1 ? ' bill' : ' bills') + (searching ? ' of ' + beforeSearch : '') : loadErr ? 'Bills unavailable' : 'Loading bills…'}</span>
     </div>
     <div className={tableStyles.filterBar} role="group" aria-label="Filters and sort">
@@ -1136,7 +1144,7 @@ export default function BillsTab(props) {
     </div>}
 
 
-    {panel !== 'weightcheck' && <BillsTableViewport>
+    {panel !== 'weightcheck' && <BillsTableViewport full={fullList} onToggleFull={toggleFullList}>
       <table className={tableStyles.table + ' w-full text-xs text-left'}>
         <thead><tr>
           {th('Vendor', 'vendor')}{th('Bill #', 'bill_number')}
