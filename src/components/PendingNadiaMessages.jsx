@@ -18,6 +18,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
+import { pollWhenVisible } from '../lib/poll-when-visible'; // database load cut (Max, 7 Dec 2026)
 
 export default function PendingNadiaMessages({ userId, getUserName }) {
   var [messages, setMessages] = useState([]);
@@ -58,8 +59,8 @@ export default function PendingNadiaMessages({ userId, getUserName }) {
   // minute of being sent.
   useEffect(function () {
     if (!userId) return undefined;
-    var iv = setInterval(load, 60000);
-    return function () { clearInterval(iv); };
+    // database load cut (Max, 7 Dec 2026): only while the tab is on screen, and at once on coming back
+    return pollWhenVisible(load, 60000);
   }, [userId, load]);
 
   var acknowledge = async function (table, id) {

@@ -26,6 +26,9 @@ import { requireSignedIn, sameCaller, guardFail } from '../../../../lib/route-gu
 function idIn(v, who) { return !!v && (v === who.userId || v === who.authUserId); }
 
 var ALLOWED_TABLES = ['ai_memory', 'team_reminders'];
+// database load cut (Max, 7 Dec 2026) — see the reminders read in GET
+var REMINDER_ACK_RETRY_MS = 10 * 60 * 1000;
+var REMINDER_ACK_MISSING_UNTIL = 0;
 
 export async function POST(req) {
   var who = await requireSignedIn(req);
@@ -122,12 +125,19 @@ export async function GET(req) {
     var todayIso = new Date().toISOString().substring(0, 10);
     var sevenDaysAgoDate = new Date(Date.now() - 7 * 86400000).toISOString().substring(0, 10);
 
-    var remRes = await supabase.from('team_reminders')
-      .select('id, title, body, message, reminder_date, priority, target_users, created_by, created_at')
-      .or('target_users.eq.all,target_users.eq.' + userId + ',assigned_to.eq.' + userId)
-      .is('acknowledged_at', null)
-      .order('reminder_date', { ascending: true })
-      .limit(20);
+    // Database load cut (Max, 7 Dec 2026): team_reminders has no acknowledged_at column on the live database, so this read failed
+    // for every open Hub tab every minute (about 1,250 failed reads a day) and the list was always empty. Once the database says
+    // the column is missing, this server stops asking for 10 minutes — the answer shown is the same empty list as before.
+    var remRes = null;
+    if (Date.now() >= REMINDER_ACK_MISSING_UNTIL) {
+      remRes = await supabase.from('team_reminders')
+        .select('id, title, body, message, reminder_date, priority, target_users, created_by, created_at')
+        .or('target_users.eq.all,target_users.eq.' + userId + ',assigned_to.eq.' + userId)
+        .is('acknowledged_at', null)
+        .order('reminder_date', { ascending: true })
+        .limit(20);
+      if (remRes && remRes.error && /acknowledged_at/.test(remRes.error.message || '')) { REMINDER_ACK_MISSING_UNTIL = Date.now() + REMINDER_ACK_RETRY_MS; }
+    }
 
     var remindersAll = (remRes && remRes.data) || [];
     var reminders = remindersAll.filter(function (r) {

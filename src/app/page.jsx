@@ -194,6 +194,7 @@ const Modal = ({ onClose, title, children }) => (
   </div>
 );
 import CommunicationsTab from '../components/CommunicationsTab';
+import { pollWhenVisible } from '../lib/poll-when-visible'; // database load cut (Max, 7 Dec 2026)
 import { isAccountantToken } from '../lib/token-claims'; // accountant database lock (6 Dec): the token says where an accountant goes
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
@@ -1442,8 +1443,9 @@ function HubApp() {
     };
 
     fetchCount();
-    var interval = setInterval(fetchCount, 30 * 1000);
-    return function () { cancelled = true; clearInterval(interval); };
+    // database load cut (Max, 7 Dec 2026): the badge refreshes only while the tab is on screen, and at once on coming back
+    var stopCount = pollWhenVisible(fetchCount, 30 * 1000);
+    return function () { cancelled = true; stopCount(); };
   }, [user]);
 
   // Import
@@ -5769,7 +5771,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFL</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFM</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"

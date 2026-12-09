@@ -27,6 +27,13 @@ export function accountantMayUse(request) {
 }
 export function isAccountantRole(role) { return String(role || '') === ACCOUNTANT_ROLE; }
 
+// The fence for a role that is already known (no database read): the same answer fenceProfile gives once it has read the role.
+export function fenceRole(role, request) {
+  var known = String(role || '');
+  if (isAccountantRole(known) && !accountantMayUse(request)) { return { ok: false, status: 403, error: ACCOUNTANT_REFUSED, role: known }; }
+  return { ok: true, role: known };
+}
+
 // db: a service-role client. → { ok: true, role } | { ok: false, status, error }
 // A role that cannot be read refuses (fail closed): nothing is shown when we cannot tell who this is.
 export async function fenceProfile(db, profileId, request) {
@@ -36,8 +43,7 @@ export async function fenceProfile(db, profileId, request) {
     if (!r || r.error) { return { ok: false, status: 503, error: 'Your Hub role could not be checked right now — nothing was shown or changed. Try again.' }; }
     role = (r.data && r.data.role) || '';
   } catch (e) { return { ok: false, status: 503, error: 'Your Hub role could not be checked right now — nothing was shown or changed. Try again.' }; }
-  if (isAccountantRole(role) && !accountantMayUse(request)) { return { ok: false, status: 403, error: ACCOUNTANT_REFUSED, role: role }; }
-  return { ok: true, role: role };
+  return fenceRole(role, request);
 }
 
 // For checks that only know the Supabase sign-in (auth user id): maps it to the Hub person with the same RPC the money routes use.

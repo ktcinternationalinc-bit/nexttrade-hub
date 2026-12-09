@@ -1,6 +1,7 @@
 'use client';
 import { useState, useEffect, useCallback } from 'react';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM — the bell goes through /api/notifications (signed-in person, own rows only)
+import { pollWhenVisible } from '../lib/poll-when-visible';
 
 export default function NotificationBell({ userId, users }) {
   const [notifications, setNotifications] = useState([]);
@@ -20,7 +21,8 @@ export default function NotificationBell({ userId, users }) {
     } catch (e) { /* table may not exist yet */ }
   }, [userId]);
 
-  useEffect(() => { load(); const iv = setInterval(load, 60000); return () => clearInterval(iv); }, [load]);
+  // database load cut (Max, 7 Dec 2026): the bell refreshes every minute only while the tab is on screen, and at once on coming back
+  useEffect(() => { load(); return pollWhenVisible(load, 60000); }, [load]);
 
   const markRead = async (id) => {
     await hubFetch('/api/notifications', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'mark_read', ids: [id] }) }).catch(() => null); // ZM: own rows only, on the server

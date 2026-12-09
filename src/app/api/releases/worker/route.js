@@ -9,6 +9,7 @@ import register from '../../../../../release-management/release-register.json';
 import { readReleasePause } from '../../../../lib/release-pause'; // v55.83-YQ — the stop switch
 import releaseWindow from '../../../../../release-management/lib/window'; // maintenance window (Max, 4 Dec 2026)
 import { readWindows } from '../../../../lib/release-window';
+import { onlyClaimable } from '../../../../lib/release-claimable'; // database load cut (Max, 7 Dec 2026)
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 // v55.83-YW — GET database reads in this route are never kept in Next's Data Cache (it froze Change Schedule at 24 Nov 12:08 UTC)
@@ -51,6 +52,9 @@ export async function POST(request) {
       }
       case 'requests': {
         result = await db.from('release_signoffs').select('*').eq('scope', 'warehouse').order('id', { ascending: true }).limit(5000).in('action', ['go', 'rollback']);
+        // Database load cut (Max, 7 Dec 2026): requests release_claim would refuse anyway (already claimed once, or no longer the
+        // newest entry for their change) are not handed out, so the worker stops asking about finished releases every minute.
+        if (!result.error && Array.isArray(result.data)) result = { data: await onlyClaimable(db, result.data) };
         break;
       }
       case 'authorized':

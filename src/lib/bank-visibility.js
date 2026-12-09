@@ -2,7 +2,7 @@
 // bills and categorization retain their own permissions. Neither a legacy role
 // nor a writable module_permissions row can grant account balances.
 import { effectiveSwitch } from './permission-aliases.js'; // v55.83-XK — the researcher check (no import of server-permissions: no cycle)
-import { fenceProfile } from './accountant-fence.js'; // Tax pack accountant: one route only (Max 5 Dec)
+import { fenceProfile, fenceRole } from './accountant-fence.js'; // Tax pack accountant: one route only (Max 5 Dec)
 export class BankVisibilityError extends Error {
   constructor(message, status) { super(message); this.name = 'BankVisibilityError'; this.status = status; }
 }
@@ -52,6 +52,62 @@ export async function authorizeBankIdentity(request, createClient, env) {
   return identity;
 }
 
+// Database load cut (Max, 7 Dec 2026 — the Hub database ran out of its disk allowance and stopped for 20 minutes). Every Hub action
+// asked Supabase three things to learn who is calling (is the token good, which Hub person is it, what is their role): about
+// 10,000 of each in one afternoon. A token that was JUST verified is now remembered by this server for a short time, so a screen
+// that makes ten calls in a row is checked once, not ten times.
+//   · only a fully verified answer is remembered, never a refusal;
+//   · never past the token's own expiry, and never longer than IDENTITY_CACHE_MAX_SECONDS;
+//   · the accountant fence is still applied to EVERY call (the role is remembered, the route is not);
+//   · what a person may do (module_permissions switches, bank balance grants) is still read fresh on every call.
+// Cost: a person who is signed out, banned, deactivated or made an accountant keeps their previous answer for up to that many seconds.
+// On for the live Hub (Vercel sets VERCEL=1), 30 seconds. HUB_IDENTITY_CACHE_SECONDS sets another length; 0 switches it off.
+var IDENTITY_CACHE = typeof Map === 'function' ? new Map() : null;
+var IDENTITY_CACHE_MAX_ENTRIES = 500;
+export var IDENTITY_CACHE_MAX_SECONDS = 120;
+export var IDENTITY_CACHE_DEFAULT_SECONDS = 30;
+export function identityCacheSeconds(env) {
+  var raw = env ? env.HUB_IDENTITY_CACHE_SECONDS : undefined;
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+    var n = Number(raw);
+    if (!(n > 0)) { return 0; }
+    return Math.min(Math.floor(n), IDENTITY_CACHE_MAX_SECONDS);
+  }
+  return env && String(env.VERCEL || '') === '1' ? IDENTITY_CACHE_DEFAULT_SECONDS : 0;
+}
+export function clearIdentityCacheForTests() { try { if (IDENTITY_CACHE) { IDENTITY_CACHE.clear(); } } catch (_) { /* nothing kept */ } }
+// → the moment the token itself expires (ms), 0 when it cannot be read (then nothing is remembered)
+function tokenExpiryMs(token) {
+  try {
+    var parts = String(token).split('.');
+    if (parts.length !== 3) { return 0; }
+    var b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (b64.length % 4) { b64 += '='; }
+    var json = typeof atob === 'function' ? atob(b64) : (typeof Buffer !== 'undefined' ? Buffer.from(b64, 'base64').toString('binary') : '');
+    var exp = Number(JSON.parse(json).exp);
+    return exp > 0 ? exp * 1000 : 0;
+  } catch (_) { return 0; }
+}
+function rememberedIdentity(token, seconds) {
+  if (!IDENTITY_CACHE || !(seconds > 0)) { return null; }
+  var hit = IDENTITY_CACHE.get(token);
+  if (!hit) { return null; }
+  // the length in force now also applies to an answer kept earlier (a shorter setting takes effect at once)
+  if (hit.until > Date.now() && hit.at + seconds * 1000 > Date.now()) { return hit; }
+  IDENTITY_CACHE.delete(token);
+  return null;
+}
+function keepIdentity(token, seconds, authUserId, profileId, role) {
+  if (!IDENTITY_CACHE || !(seconds > 0)) { return; }
+  var now = Date.now(); var exp = tokenExpiryMs(token);
+  if (!(exp > now)) { return; } // expiry unknown or passed → not remembered
+  if (IDENTITY_CACHE.size >= IDENTITY_CACHE_MAX_ENTRIES) {
+    var oldest = IDENTITY_CACHE.keys().next();
+    if (oldest && !oldest.done) { IDENTITY_CACHE.delete(oldest.value); }
+  }
+  IDENTITY_CACHE.set(token, { at: now, until: Math.min(now + seconds * 1000, exp), authUserId: authUserId, profileId: profileId, role: role });
+}
+
 // perm-identity — the token check on its own (no same-origin rule): Supabase verifies the sign-in token, then the service-role RPC maps
 // it to exactly one active Hub profile. Same checks and messages as before; throws BankVisibilityError.
 // request: the call being made — an 'accountant' Hub person is refused on every route but the Tax pack (accountant-fence.js).
@@ -60,6 +116,14 @@ export async function identityFromBearerToken(token, createClient, env, request)
   if (!match) reject('Sign in to use bank data.', 401);
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.NEXT_PUBLIC_SUPABASE_ANON_KEY || !env.SUPABASE_SERVICE_ROLE_KEY)
     reject('The hub server database connection needs configuration.', 503);
+  // database load cut — a token this server verified moments ago: no new questions to Supabase, the accountant fence still applies
+  var keepSeconds = identityCacheSeconds(env);
+  var kept = rememberedIdentity(match[1], keepSeconds);
+  if (kept) {
+    var keptFence = fenceRole(kept.role, request);
+    if (!keptFence.ok) reject(keptFence.error, keptFence.status);
+    return { db: createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, OPTIONS), authUserId: kept.authUserId, profileId: kept.profileId, role: kept.role };
+  }
   var authClient = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.NEXT_PUBLIC_SUPABASE_ANON_KEY, OPTIONS);
   // Max, 7 Dec 2026 ("not sure why it is failing asking for sign in again"): the Supabase sign-in service itself timed out (504 at
   // 17:15 UTC) and that was shown as "sign in again". A slow / unreachable sign-in service is now tried once more, and if it is
@@ -89,6 +153,7 @@ export async function identityFromBearerToken(token, createClient, env, request)
     reject('Your verified sign-in does not resolve to one active hub profile.', 403);
   var fence = await fenceProfile(db, mapped.data[0].profile_id, request);
   if (!fence.ok) reject(fence.error, fence.status);
+  keepIdentity(match[1], keepSeconds, user.id.toLowerCase(), mapped.data[0].profile_id, fence.role);
   return { db: db, authUserId: user.id.toLowerCase(), profileId: mapped.data[0].profile_id, role: fence.role };
 }
 
