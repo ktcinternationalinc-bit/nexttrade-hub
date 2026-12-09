@@ -606,6 +606,31 @@ export function assembleProfitability(d) {
   }
   var cells = full.cells.filter(function (c) { return periodIds[c.invoice_id]; });
   cells.forEach(function (c) { c.name_key = nameKey(c.description); });
+  // D3 (Max 9 Dec: "you're going to stretch it") — a direct load costed from its same-release supplier bill is charged the bill's
+  // rate × the quantity SOLD, even when more was sold than the bill shows. When that happens it is said on the load and becomes a Work
+  // Feed item ("It's likely the customer's invoiced on a different weight than the supplier ... you should make a note of it to someone
+  // so they can take a look at it"). Counted over every sale of the release (not only these dates), shown when the release is in them.
+  var soldVsBilled = {};
+  full.cells.forEach(function (c) {
+    if (c.cost_method !== 'release' || !c.release || !(c.pounds > 0)) { return; }
+    var srcs = c.cost_sources || []; if (!srcs.length) { return; }
+    var sk = c.release + '|' + srcs.map(function (x) { return String(x.bill_id) + ':' + String(x.line_id || x.description || ''); }).sort().join(',');
+    var o = soldVsBilled[sk] || (soldVsBilled[sk] = { release: c.release, release_raw: c.release_raw || c.release, product: c.product, sources: srcs, sold_lb: 0, cells: [], invoices: {} });
+    o.sold_lb += c.pounds; o.cells.push(c); o.invoices[c.invoice_id] = c.invoice;
+  });
+  var inPeriodIds = {}; full.cells.forEach(function (c) { if (periodIds[c.invoice_id]) { inPeriodIds[c.invoice_id + '|' + (c.line_id || '') + '|' + c.release] = true; } });
+  Object.keys(soldVsBilled).forEach(function (sk) {
+    var o = soldVsBilled[sk];
+    var billed = o.sources.reduce(function (t, x) { return t + (Number(x.pounds) || 0); }, 0);
+    if (!(billed > 0) || !(o.sold_lb > billed + 0.5)) { return; }
+    var diff = Math.round((o.sold_lb - billed) * 100) / 100;
+    var bills = []; var seenB = {}; o.sources.forEach(function (x) { if (x.bill_id && !seenB[x.bill_id]) { seenB[x.bill_id] = true; bills.push({ bill_id: x.bill_id, bill_number: x.bill_number || null, vendor: x.vendor || null }); } });
+    var note = 'Sold ' + Math.round(o.sold_lb).toLocaleString('en-US') + ' lb on release ' + o.release_raw + ' but the supplier bill shows ' + Math.round(billed).toLocaleString('en-US') + ' lb (' + Math.round(diff).toLocaleString('en-US') + ' lb more sold). The cost is stretched: the bill\'s rate × the pounds sold. Likely: the customer was invoiced on a different weight than the supplier billed; or a second supplier bill is not entered yet; or a typing mistake on the invoice or the bill.';
+    o.cells.forEach(function (c) { if (c.flags.indexOf('release_sold_more_than_billed') < 0) { c.flags.push('release_sold_more_than_billed'); } c.sold_more_than_billed = { billed_lb: Math.round(billed * 100) / 100, sold_lb: Math.round(o.sold_lb * 100) / 100, diff_lb: diff, note: note }; });
+    var shown = o.cells.some(function (c) { return inPeriodIds[c.invoice_id + '|' + (c.line_id || '') + '|' + c.release]; });
+    if (shown) { flags.push({ kind: 'release_sold_more_than_billed', release: o.release, release_raw: o.release_raw, product: o.product, billed_lb: Math.round(billed * 100) / 100, sold_lb: Math.round(o.sold_lb * 100) / 100, diff_lb: diff, bills: bills,
+      invoices: Object.keys(o.invoices).map(function (id) { return { invoice_id: id, invoice: o.invoices[id] }; }), note: note }); }
+  });
   // D5 (Max 9 Dec) — every line says what its inbound rests on: the actual receipt cost, the 2¢ / lb default, or none (1001- / 1003-)
   var inboundBasis = { actual: 0, default_2c: 0, none: 0 };
   cells.forEach(function (c) {

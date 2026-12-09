@@ -37,6 +37,7 @@ export async function costEntry(db, req, userId, body, opts) {
   const task = tasks.find(item => item.key === body.task);
   if (!task) return error('This task has changed or is already resolved. Refresh your feed.', 409);
   const { entry, lineIds } = task;
+  if (entry.kind === 'sold_more_than_billed') return error('Nothing is typed here — open the supplier bill and the invoice from the Work Feed and check the weights.', 400); // D3 (Max 9 Dec)
   if (entry.kind === 'bill_split') return error('This bill is split in Bills — open the bill from the Work Feed.', 400); // v55.83-SCO — nothing typed here
   const stamp = { updated_by: userId, updated_at: new Date().toISOString() };
   const note = String(body.note || '').trim().slice(0, 300) || null;

@@ -71,6 +71,7 @@ var FLAG_WORDS = {
   bill_line_unit_unknown: 'A linked supplier bill line has no usable unit',
   brokerage_bill_on_non_houston_release: 'Brokerage / bonded bill is on a release that is not Houston',
   bill_split_unresolved: 'A bill could not be split between its releases',
+  release_sold_more_than_billed: 'More was sold on this release than the supplier bill shows — cost stretched at the bill rate, check the weights', // D3 (Max 9 Dec)
   transport_bill_not_marked_outbound: 'A trucking / shipping bill on this release is not marked OUTBOUND, so it was not counted',
   service_bill_on_release_not_counted: 'An Other services bill is tied to this shipment and is NOT in its profit yet', // v55.83-ZY (Codex ZY-01)
   two_trucking_bills_on_one_release: 'TWO trucking bills on one release (only one is allowed)',
@@ -1434,6 +1435,10 @@ export default function ProfitabilityTab(props) {
       {showProfit && (tt.uncounted_lines || 0) > 0 && <div data-d1-no-cost="1" className="rounded-lg p-2 mb-2 text-[12px] font-bold flex gap-2 items-center flex-wrap" style={{ background: '#fffbeb', color: '#78350f', border: '1px solid #f59e0b' }}>
         <span>{'⚠ ' + tt.uncounted_lines + ' sale line(s)' + (tt.uncounted_revenue === undefined || tt.uncounted_revenue === null ? '' : ' · $' + fmt(tt.uncounted_revenue)) + ' with no cost data — left out of the profit total until a figure is entered (a bill, the invoice’s “Our shipping cost” box, a typed cost or an estimate). Every other sale counts on the best figure there is now and updates by itself when the bill comes in.'}</span>
         <button type="button" onClick={function () { setMissingOnly(true); setSearchQ(''); setView('invoice'); setOpen(null); setFixFrom(null); setFixReturned(null); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#b45309', color: '#ffffff' }}>Show these sales and fix them →</button>
+      </div>}
+      {showProfit && (data.flags || []).some(function (f) { return f.kind === 'release_sold_more_than_billed'; }) && <div data-d3-sold-more="1" className="rounded-lg p-2 mb-2 text-[11px]" style={{ background: '#fffbeb', color: '#78350f', border: '1px solid #f59e0b' }}>
+        <div className="font-extrabold text-[12px]">⚠ Direct loads sold for more than the supplier billed (the cost is stretched: the bill’s rate × the pounds sold)</div>
+        {(data.flags || []).filter(function (f) { return f.kind === 'release_sold_more_than_billed'; }).map(function (f) { return <div key={f.release}>{'• ' + f.note + ((f.bills || []).length ? ' Bill ' + f.bills.map(function (b) { return (b.bill_number || '(no number)') + (b.vendor ? ' (' + b.vendor + ')' : ''); }).join(', ') + '.' : '') + ((f.invoices || []).length ? ' Invoice ' + f.invoices.map(function (x) { return x.invoice; }).join(', ') + '.' : '') + ' It is on the Work Feed of the person who handles supplier costs.'}</div>; })}
       </div>}
       {missingOnly && view === 'invoice' && <div className="rounded-lg p-2 mb-2 text-[11px] font-bold flex gap-2 items-center" style={{ background: '#fffbeb', color: '#78350f', border: '1px solid #f59e0b' }}>
         <span>Showing only the invoices with a sale that has no cost data. Open an invoice: each missing cost says what is missing, with a button to the place to enter it.</span>

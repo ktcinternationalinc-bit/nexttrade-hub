@@ -219,6 +219,9 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
       }
       const sold = weights.reduce((a, b) => a + b, 0), bought = purchaseWeights.reduce((a, b) => a + b, 0);
       const coveredFraction = Math.min(1, bought / sold);
+      // D3 (Max 9 Dec: "you're going to stretch it") — when more was sold than the same-release bill shows, the part past the bill is
+      // charged at the bill's own rate (rate × pounds sold), shown as an estimate; no cap at the bill, no fall-back to "unknown".
+      if (sold > bought) warn('supplier_sold_more_than_billed', 'More was sold on this release than the supplier bill shows; the cost past the bill is the bill rate × the pounds sold (estimate).', rows[0].invoice_id, day(rows[0].invoice_date));
       const keys = rows.map(cellKey);
       ['base_cost', 'commission'].forEach(component => {
         const sourceField = component === 'base_cost' ? 'cost' : 'commission';
@@ -236,10 +239,12 @@ export function buildProfitabilityCashFlow(input = {}, options = {}) {
               unit: 'lb', status: 'source_quantity_remaining' });
           });
         }
+        // the part sold past the bill, at the bill's own rate (D3 stretch), shared by pounds sold
+        const stretched = sold > bought ? apportion(Math.round(purchase * (sold - bought) / bought), weights, keys) : rows.map(() => 0);
         rows.forEach((c, i) => {
           const fallback = estimates.get(cellKey(c));
           const original = fallback?.cost_method === 'manual' ? minor(fallback[component]) : null;
-          const remaining = coveredFraction === 1 ? 0 : original === null ? null : Math.round(original * (1 - coveredFraction));
+          const remaining = coveredFraction === 1 ? 0 : stretched[i];
           if (!supplierCoverage.has(cellKey(c))) supplierCoverage.set(cellKey(c), {});
           const parts = apportion(actual[i], sourceBudgets, pool.sourceKeys);
           const fundingCoverage = pool.sources.flatMap((source, j) => {

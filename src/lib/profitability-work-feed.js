@@ -24,6 +24,25 @@ function unsplitBillItems(flags) {
   });
 }
 
+// D3 (Max 9 Dec: "you should make a note of it to someone so they can take a look at it ... warning somewhere on someone's feed") —
+// a direct load where more was sold than its same-release supplier bill shows. The cost is already stretched (bill rate × pounds sold);
+// this item asks the owner of "Missing supplier costs" to check why. One item per release; it leaves the feed by itself once the
+// quantities agree (a second bill entered, or the weight corrected). Button: opens the supplier bill.
+export function soldMoreThanBilledItems(flags) {
+  const seen = new Set();
+  return (flags || []).filter(f => f && f.kind === 'release_sold_more_than_billed' && f.release && !seen.has(f.release) && seen.add(f.release)).map(f => {
+    const lb = n => Math.round(Number(n) || 0).toLocaleString('en-US');
+    const bill = (f.bills || [])[0] || null;
+    const billWords = (f.bills || []).map(b => (b.bill_number || '(no number)') + (b.vendor ? ' (' + b.vendor + ')' : '')).join(', ');
+    const invWords = (f.invoices || []).map(x => x.invoice).filter(Boolean).join(', ');
+    const title = 'Release ' + (f.release_raw || f.release) + ': sold ' + lb(f.diff_lb) + ' lb more than the supplier billed — check it';
+    const todo = 'Supplier bill ' + billWords + ' shows ' + lb(f.billed_lb) + ' lb; invoice(s) ' + (invWords || '—') + ' sold ' + lb(f.sold_lb) + ' lb. Check: was the customer invoiced on a different weight than the supplier? Is a second supplier bill not entered yet? A typing mistake on the invoice or the bill? Until then the cost is the bill\'s rate × the pounds sold.';
+    return { group: COST_FEED_KEYS[0], key: COST_FEED_KEYS[0] + ':sold_more_than_billed:' + f.release, title, todo, entry: { kind: 'sold_more_than_billed', release: f.release }, lineIds: [],
+      detail: (f.product ? f.product + ' · ' : '') + 'billed ' + lb(f.billed_lb) + ' lb · sold ' + lb(f.sold_lb) + ' lb · +' + lb(f.diff_lb) + ' lb', issue: title + '. ' + todo, steps: [todo],
+      target: bill ? { kind: 'bill', id: bill.bill_id, bill_number: bill.bill_number || '', title } : { kind: 'cost_entry' } };
+  });
+}
+
 export function profitabilityWorkItems(cells, { invoices = [], lineReleasePounds = [] } = {}, flags = []) {
   const releaseNumbers = new Map(invoices.map(invoice => [invoice.id, invoice.release_number]));
   const savedWeights = new Map();
@@ -70,9 +89,11 @@ export function profitabilityWorkItems(cells, { invoices = [], lineReleasePounds
       }
     }
   }
-  return Array.from(grouped.values()).map(({ months, lines, blocksShipping, lineIds, sourceLines, ...item }) => {
+  const items = Array.from(grouped.values()).map(({ months, lines, blocksShipping, lineIds, sourceLines, ...item }) => {
     const detail = Array.from(months).join(', ') + ' · ' + lines + (lines === 1 ? ' line' : ' lines');
     const entry = ['supplier', 'release_split'].includes(item.entry.kind) ? { ...item.entry, lines: Array.from(sourceLines.values()) } : item.entry;
     return { ...item, entry, lineIds: Array.from(lineIds), detail, issue: item.title + '. ' + detail + '.' + (blocksShipping ? ' This also blocks the shipping calculation.' : ''), steps: [item.todo], target: { kind: 'cost_entry' } };
   }).concat(unsplitBillItems(flags));
+  // D3 — the "sold more than billed" checks go first in their group (Max 3 Dec: a cost problem sits high on the person's feed)
+  return soldMoreThanBilledItems(flags).concat(items);
 }
