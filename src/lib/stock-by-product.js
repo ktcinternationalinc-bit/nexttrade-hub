@@ -183,7 +183,7 @@ export function productTotals(input) {
     var m = day(cl.invoice_date).substring(0, 7); if (months.indexOf(m) < 0) { return; }
     var yd = cl.keep_unit ? num(cl.sold_yards) : 0; var lb = cl.keep_unit ? 0 : (cl.pounds > 0 ? num(cl.pounds) : 0);
     if (!(yd > 0) && !(lb > 0)) { return; }
-    var R = slot(productLine([cl.product, cl.description]), regionOfRelease(cl.release)); var c = R.months[m];
+    var R = slot(productLine([cl.product, cl.description]), regionOfRelease(cl.release_raw || cl.release)); var c = R.months[m]; // the engine's release is the bare key ("10025"); the place reads the written one ("1002-5")
     addQ(c.sold, lb, yd);
     var rev = cl.goods_revenue; var shipKnown = cl.cnf_shipping_included && cl.cnf_shipping_cost !== null && cl.cnf_shipping_cost !== undefined;
     if (cl.goods_price_confirmed && rev !== null && rev !== undefined && !(cl.cnf_shipping_included && !shipKnown)) {

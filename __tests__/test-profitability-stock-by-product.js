@@ -70,7 +70,7 @@ var billLines = [
   { bill_id: 'b3', description: 'Cambridge Thirds (LBS)', qty: 99999, unit: 'LBS', amount: 99999 }
 ];
 var cells = [
-  { invoice_date: '2026-07-01', product: 'Grade C Thirds', release: '1001-5', pounds: 1000, goods_revenue: 500, goods_price_confirmed: true, cnf_shipping_included: true, cnf_shipping_cost: 100 },
+  { invoice_date: '2026-07-01', product: 'Grade C Thirds', release: '10015', release_raw: '1001-5', pounds: 1000, goods_revenue: 500, goods_price_confirmed: true, cnf_shipping_included: true, cnf_shipping_cost: 100 },
   { invoice_date: '2026-07-01', product: 'Grade C Thirds', release: '1002-5', keep_unit: true, sold_yards: 200, pounds: 150, goods_revenue: 200, goods_price_confirmed: true }
 ];
 var pt = P.productTotals({ months: months, receipts: receipts, lookups: lookups, bills: bills, billLines: billLines, cells: cells });
@@ -103,6 +103,8 @@ check('a draft receipt is left out (no 9,999 lb anywhere)', JSON.stringify(board
 check('an unknown warehouse grade becomes its own line by name', !!line('other:mystery grade'));
 check('Seconds / Thirds / Obsoletes come first, own-name lines after the named lines', board.lines[0].key === 'thirds' && board.lines[board.lines.length - 1].key.indexOf('other:') === 0, board.lines.map(function (l) { return l.key; }));
 check('grand total keeps pounds and yards side by side, never added together', board.grand.qty.left_total.lb === 1300 + 800 + 50 && board.grand.qty.left_total.yd === 1000, board.grand.qty.left_total);
+check('a sale is placed by the WRITTEN release (engine cells carry release "10015" + release_raw "1001-5" → Canada, not "Place not known")', thC.sold.lb === 1000 && !place('thirds', 'Place not known'), [thC.sold, th.places.map(function (p) { return p.place; })]);
+check('regionOfRelease never guesses from a bare key: "10015" alone is Place not known', P.regionOfRelease('10015') === 'Place not known' && P.regionOfRelease('1001-5') === 'Canada' && P.regionOfRelease('1002 - 955') === 'USA');
 check('bill months counted (2 bills in June, void left out)', board.bills_per_month['2026-06'] === 2 && board.bills_per_month['2026-07'] === 0, board.bills_per_month);
 check('a month with far fewer bills than the busiest is named (July 0 vs June 2)', board.thin_bill_months.length === 1 && board.thin_bill_months[0].month === '2026-07', board.thin_bill_months);
 
