@@ -9,7 +9,8 @@
 // A section is only asked for when the person's switches would open that screen. Look: the approved sharp black style (25 Nov).
 import React, { useEffect, useRef, useState } from 'react';
 import { waitingFor } from '../lib/waiting-list';
-import { buildFeed, compareFeed, addResolved, tally, inboundFeedState, INBOUND_FEED_KEYS } from '../lib/work-feed';
+import { buildFeed, compareFeed, addResolved, tally, inboundFeedState, INBOUND_FEED_KEYS, mineOnly } from '../lib/work-feed';
+import { egyptAllowed } from '../lib/egypt-access';
 import { acctAccess, screenHub } from '../lib/accounting-access';
 import { hubFetch } from '../lib/hub-fetch';
 import WorkAssignmentsPanel from './WorkAssignmentsPanel'; // v55.83-AAH — admin / super admin pick who owns each task
@@ -31,6 +32,13 @@ var resolvedMem = { user: null, list: [] };
 // Which groups this person opened (every group starts closed). Kept while the page is open, so Back and Refresh keep them open.
 var openMem = { user: null, groups: {} };
 
+// v55.83-AFI — the same access with the Egypt invoices part removed (no Egypt Treasury switch). Pure.
+export function withoutEgypt(a) {
+  if (!a || !a.canInvoices) { return a; }
+  var out = Object.assign({}, a, { canInvoices: false });
+  out.any = !!(out.canBills || out.canWires || out.canCosts || out.canShipping || out.canInbound || (out.orderKeys && out.orderKeys.length > 0));
+  return out;
+}
 export function feedAccess(isSuper, mp, role) {
   var m = mp || {}; var boss = isSuper === true;
   var v = acctAccess(boss, m, role);
@@ -125,6 +133,12 @@ export function WorkFeedView(props) {
   var isSuper = props.isSuperAdmin === true || (userProfile && userProfile.role === 'super_admin');
   var personalAccess = feedAccess(isSuper, props.modulePerms, userProfile && userProfile.role);
   var acc = subject ? teamAccess || {} : personalAccess;
+  // v55.83-AFI (Max 9 Dec): "they shouldn't see anything dealing with the Egyptian business if they don't have the Egyptian treasury link".
+  // The Egypt invoices task needs the Egypt rule ON TOP of its own card gate (feedAccess, unchanged) — for a team view the viewer's too.
+  if (!egyptAllowed(isSuper, props.modulePerms)) {
+    personalAccess = withoutEgypt(personalAccess);
+    acc = withoutEgypt(acc);
+  }
   if (resolvedMem.user !== me) { resolvedMem = { user: me, list: [] }; } // never show one person's Resolved to another
   if (openMem.user !== me) { openMem = { user: me, groups: {} }; }
   var s1 = useState(null); var feed = s1[0]; var setFeed = s1[1];
@@ -137,6 +151,7 @@ export function WorkFeedView(props) {
   var s8 = useState('todo'); var view = s8[0]; var setView = s8[1];
   var s9 = useState(null); var asg = s9[0]; var setAsg = s9[1]; // v55.83-AAH — { tasks, names } from /api/work-feed/assignments (null = none / not readable)
   var s10 = useState(false); var asgOpen = s10[0]; var setAsgOpen = s10[1];
+  var [asgState, setAsgState] = useState('loading'); // v55.83-AFI: 'loading' | 'ok' | 'failed' — the feed shows only owned tasks, so it must know
   var [costTask, setCostTask] = useState(null);
   const [expandedGroups, setExpandedGroups] = useState({});
   const [activityRefresh, setActivityRefresh] = useState(0);
@@ -310,8 +325,8 @@ export function WorkFeedView(props) {
   }, [accessKey]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-AAH — who owns each task. Read for every signed-in person (names only); a failed read = today's behaviour (no owner tags).
   function loadAssignments() {
-    if (!me) { setAsg(null); return; }
-    hubFetch('/api/work-feed/assignments', { method: 'GET' }).then(function (r) { return r.json(); }).then(function (j) { setAsg(j && j.ok ? { tasks: j.tasks || {}, names: j.names || {} } : null); }).catch(function () { setAsg(null); });
+    if (!me) { setAsg(null); setAsgState('failed'); return; }
+    hubFetch('/api/work-feed/assignments', { method: 'GET' }).then(function (r) { return r.json(); }).then(function (j) { var ok = !!(j && j.ok); setAsg(ok ? { tasks: j.tasks || {}, names: j.names || {} } : null); setAsgState(ok ? 'ok' : 'failed'); }).catch(function () { setAsg(null); setAsgState('failed'); });
   }
   useEffect(function () { loadAssignments(); }, [me]); // eslint-disable-line react-hooks/exhaustive-deps
   // Codex AAA-02: the invoices on the home screen load and change on their own (a bank match changes an AMOUNT, not the count). Watch
@@ -382,6 +397,12 @@ export function WorkFeedView(props) {
   if (visibleOrders.length) feed = tally([...(feed?.groups || []), ...visibleOrders], feed?.inbound);
   resolved = resolved.filter(item => !orderFeedKey(item.key) || orderKeys.includes(orderFeedKey(item.key)));
   since = orders?.verdict || since;
+  // v55.83-AFI (Max 9 Dec): ONLY the tasks this person owns or backs up (for a team member's feed: that member's). Everyone, the super
+  // admin included. Assignments not read yet / not readable → nothing is shown (never everybody's work); unowned work is named below.
+  var mineCut = mineOnly(feed, asgState === 'ok' ? asg : null, feedUser);
+  feed = feed ? mineCut.feed : feed;
+  var unowned = mineCut.unowned;
+  resolved = resolved.filter(function (r) { return !!(r && r.group && mine[r.group]); });
   var total = feed ? feed.total : 0; var stuckN = feed ? feed.stuck : 0; var payN = feed ? (feed.payTotal || 0) : 0;
   countsRef.current = feed ? { todo: total, stuck: stuckN, pay: payN } : { loading: true };
   var lane = view === 'pay' ? 'pay' : view === 'backfill' ? 'backfill' : 'main';
@@ -397,7 +418,7 @@ export function WorkFeedView(props) {
     <div className="flex items-center gap-3 flex-wrap px-4 py-3" style={{ borderBottom: '1px solid ' + LINE }}>
       <div>
         <div style={{ fontSize: 16, fontWeight: 900, letterSpacing: '0.08em' }}>{subject ? subject.name + '’s work feed' : '📋 MY WORK FEED'}</div>
-        <div className="text-[11px]" style={{ color: SUB }}>{(subject ? 'Read-only · work you both have access to' : 'What needs you, from the screens you can open') + (at ? ' · updated ' + at : '')}</div>
+        <div className="text-[11px]" style={{ color: SUB }}>{(subject ? 'Read-only · only the tasks ' + subject.name + ' owns or backs up' : 'Only the tasks you own or back up (⚙ Work assignments)') + (at ? ' · updated ' + at : '')}</div>
       </div>
       <div className="flex-1" />
       {editor && <button onClick={function () { setAsgOpen(!asgOpen); }} className="px-3 py-1.5 text-[11px] font-extrabold" style={Object.assign({}, btnGhost, asgOpen ? { background: INK, color: '#000000' } : {})} data-testid="open-work-assignments">⚙ Work assignments</button>}
@@ -408,6 +429,9 @@ export function WorkFeedView(props) {
       {editor && asgOpen && <WorkAssignmentsPanel userProfile={userProfile} onSaved={loadAssignments} onClose={function () { setAsgOpen(false); }} />}
       {!subject && blocked.length > 0 && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#1c1300', color: '#fde68a', border: '1px solid ' + AMBER }} data-testid="feed-assigned-not-visible">{'You are assigned: ' + blocked.map(function (k) { var t = taskOf(k); return t ? t.label + (t.live ? '' : ' (its feed items come in a later build)') : k; }).join(' · ') + '. ' + (blocked.some(function (k) { var t = taskOf(k); return t && t.live; }) ? 'Your account does not have the switch to see some of these (' + blocked.map(function (k) { var t = taskOf(k); return t && t.live ? t.needsWords : null; }).filter(Boolean).join(', ') + ') — ask the super admin. Being assigned does not open them.' : '')}</div>}
       {!subject && !acc.any && <div className="text-[12px] mb-2" style={{ color: SUB }}>No feed items for your switches. Use ⚙ Work assignments to choose who owns each task.</div>}
+      {asgState === 'loading' && <div role="status" className="text-[12px] mb-2" style={{ color: SUB }} data-testid="feed-owners-loading">Checking which tasks are yours…</div>}
+      {asgState === 'failed' && <div role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }} data-testid="feed-owners-failed">{'Could not read who owns each task, so nothing is shown (your feed shows only the tasks you own or back up). Press ↻ Refresh to try again.'}</div>}
+      {!subject && editor && asgState === 'ok' && unowned.length > 0 && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#1c1300', color: '#fde68a', border: '1px solid ' + AMBER }} data-testid="feed-unowned">{'Work waiting with no owner — it is in nobody’s feed: ' + unowned.map(function (u) { return u.title + ' (' + u.n + ')'; }).join(' · ') + '. Set an owner or a backup in ⚙ Work assignments.'}</div>}
       {/* counts = the two groups */}
       <div className="flex gap-2 flex-wrap mb-3">
         {stat('To do', feed ? total : '…', total ? INK : GREEN, function () { setView('todo'); }, view === 'todo', TILE_HINTS.todo)}
@@ -464,7 +488,7 @@ export function WorkFeedView(props) {
           <div className="text-[12px] mt-1" style={{ color: SUB }}>Every validated bill due within 7 days is already on a wire.</div></div>}
         {feed && view === 'todo' && !total && !errs.length && !feed.inbound?.notice && !orders?.loading && !orders?.error && <div className="px-4 py-6 text-center" style={{ background: PANEL, border: '1px solid ' + LINE }}>
           <div style={{ fontSize: 15, fontWeight: 900, color: GREEN }}>{subject ? 'No open work in this view' : '✓ You are all caught up'}</div>
-          <div className="text-[12px] mt-1" style={{ color: SUB }}>{subject ? 'No tasks are visible under your shared access.' : 'Nothing is waiting for you on the screens you can open.'}</div></div>}
+          <div className="text-[12px] mt-1" style={{ color: SUB }}>{subject ? 'No tasks are visible under your shared access.' : 'Nothing is waiting on the tasks you own or back up.'}</div></div>}
         {feed && sortFeedGroups(feed.groups.filter(function (g) { return (g.lane || 'main') === lane; }), mine).map(function (g) {
           var own = ownerLine(asg, g.key, me);
           const canExpand = (subject || g.key === SHIPPING_QUOTE_TASK || INBOUND_FEED_KEYS.includes(g.key) || orderFeedKey(g.key)) && g.items.length > 15;
@@ -609,7 +633,9 @@ export function sortMineFirst(groups, mine) {
 // then the groups with anything stuck, then the rest, each block in its usual order.
 export function sortFeedGroups(groups, mine) {
   var m = mine || {};
-  function tier(g) { return g.priority === 'high' || m[g.key] ? 0 : (g.items || []).some(function (x) { return x && x.stuck; }) ? 1 : 2; }
+  // v55.83-AFI: every group on the feed is now the person's own (owner or backup), so only the MAIN-person groups jump ahead; backup
+  // groups take their place by urgency (stuck first) like the rest
+  function tier(g) { return g.priority === 'high' || m[g.key] === 'primary' ? 0 : (g.items || []).some(function (x) { return x && x.stuck; }) ? 1 : 2; }
   return sortMineFirst(groups, m).map(function (g, i) { return { g: g, i: i }; }).sort(function (a, b) { return tier(a.g) - tier(b.g) || a.i - b.i; }).map(function (x) { return x.g; });
 }
 // v55.83-AAG (Codex AAA-03) — the invoice tasks after a failed reload: the page's retained list when it has tasks, else the last good copy

@@ -24,7 +24,8 @@ import { payrollBillScope, payrollFilteredDb, requestNamesPayroll } from '../../
 import { verifiedCaller } from '../../../../lib/verified-caller'; // v55.83-WQ — the route acts only for the verified signed-in person
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { assertPermission } from '../../../../lib/server-permissions';
+import { assertPermission, loadUserPermissions } from '../../../../lib/server-permissions';
+import { egyptAllowedCtx, EGYPT_REFUSED } from '../../../../lib/egypt-access'; // v55.83-AFI
 import { revenueScope, AI_REFUSAL } from '../../../../lib/revenue-visibility'; // v55.83-XK
 import { todayET } from '../../../../lib/et-time';
 import { HISTORICAL_TEMPLATES } from '../../../../lib/historical-report';
@@ -154,12 +155,19 @@ var TOOL_PERMISSION = {
   reconcile_orders: 'invoices.view'
 };
 
+var EGYPT_TOOLS = { list_invoices: 1, list_payments: 1, customer_statement: 1, list_checks: 1 }; // v55.83-AFI: Egypt tables (invoices, treasury, checks)
+
 // ── TOOL EXECUTORS (the kitchen) ───────────────────────────────────────────
 async function execTool(db, name, input, userId, req) {
   var permKey = TOOL_PERMISSION[name];
   var gate = await assertPermission(db, userId, permKey, req);
   if (!gate.ok) {
     return { permission_denied: true, needed: permKey, message: 'The asking user does not have the "' + permKey + '" permission. Tell them plainly that this report needs that permission (granted in Settings > Permissions) and do NOT guess any figures.' };
+  }
+  // v55.83-AFI (Max 9 Dec): Egypt invoices / payments (treasury) / statements / checks only for the super admin or the Egypt Treasury permission
+  if (EGYPT_TOOLS[name] && gate.via !== 'cron') {
+    var egyptCtx = await loadUserPermissions(db, userId);
+    if (!egyptAllowedCtx(egyptCtx)) { return { permission_denied: true, needed: 'Treasury', message: EGYPT_REFUSED }; }
   }
   input = input || {};
   var df = input.date_from || null; var dt = input.date_to || null;

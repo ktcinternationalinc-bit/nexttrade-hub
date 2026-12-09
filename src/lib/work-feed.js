@@ -210,6 +210,22 @@ export function buildFeed(input) {
 }
 
 // counts per lane: total / stuck = the main feed only; payTotal / payStuck = 💸 Bills not paid
+// v55.83-AFI — Max 9 Dec 2026: "In the work feed, I should only see the stuff that's associated to me that I've become either a backup
+// or I'm the main person ... Otherwise, I shouldn't see everybody's work feed. I only see my stuff." A feed keeps ONLY the task groups
+// this person is the owner (primary) or the backup of in ⚙ Work assignments — the super admin included. Work that nobody owns is in no
+// one's feed; it is returned as `unowned` so the person who sets owners is told (nothing silently lost). Pure.
+//   asg = { tasks: { key: { primary, backup } } } | null (not read) → nothing is shown (never everybody's work).
+export function mineOnly(feed, asg, personId) {
+  if (!feed) { return { feed: feed, unowned: [] }; }
+  var tasks = (asg && asg.tasks) || null;
+  var unowned = [];
+  var keep = (feed.groups || []).filter(function (g) {
+    var a = tasks ? tasks[g.key] : null;
+    if (tasks && (!a || (!a.primary && !a.backup)) && g.items && g.items.length) { unowned.push({ key: g.key, title: g.title || g.key, n: g.items.length }); }
+    return !!(a && personId && (a.primary === personId || a.backup === personId));
+  });
+  return { feed: tally(keep, feed.inbound), unowned: unowned };
+}
 export function tally(groups, inbound) {
   var t = { groups: groups || [], total: 0, stuck: 0, payTotal: 0, payStuck: 0, backfillTotal: 0 };
   if (inbound) t.inbound = inbound;
@@ -242,7 +258,7 @@ export function addResolved(resolved, fixed, after, at) {
   var seen = {}; var out = [];
   (fixed || []).forEach(function (f) {
     if (isInboundItem(f?.item) && !(after?.inbound?.ok && after.inbound.resolvable.includes(receiptKey(f.item.target)))) return;
-    if (f && f.item && !seen[f.item.key] && !now[f.item.key]) { seen[f.item.key] = 1; out.push({ key: f.item.key, title: f.item.title, issue: f.item.issue || '', groupTitle: f.groupTitle, area: f.area || '', at: at || '',
+    if (f && f.item && !seen[f.item.key] && !now[f.item.key]) { seen[f.item.key] = 1; out.push({ key: f.item.key, title: f.item.title, issue: f.item.issue || '', group: f.group || '', groupTitle: f.groupTitle, area: f.area || '', at: at || '',
     ...(isInboundItem(f.item) ? { inbound_scope: after?.inbound?.scopeKey, receipt_key: receiptKey(f.item.target) } : {}) }); } });
   (resolved || []).forEach(function (r) {
     if (r?.inbound_scope && (!after?.inbound?.ok || r.inbound_scope !== after.inbound.scopeKey || !after.inbound.resolvable.includes(r.receipt_key))) return;

@@ -13,6 +13,11 @@ var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 600))); }
 console.log('AAA rev3 — the feed starts when sign-in finishes; invoice changes are seen by content; failed loads never resolve anything');
 
+// v55.83-AFI (Max 9 Dec: "I only see my stuff") — the feed shows only the tasks the person owns or backs up in Work assignments. The
+// journeys that click a task on screen (04 on) give the person on screen an owners list naming them owner of every task, so every check
+// below is unchanged. (Ownership itself is proven in test-feed-mine-egypt.js.)
+var FT0 = require(path.join(root, 'src/lib/work-feed-tasks.js'));
+function allMine(who) { var t = {}; FT0.FEED_TASKS.forEach(function (x) { t[x.key] = { primary: who, backup: null }; }); return { ok: true, tasks: t, names: {} }; }
 // fake server
 var srv = { calls: [], bills: [], packages: [] };
 stub(path.join(root, 'src/lib/hub-fetch.js'), { hubFetch: function (url, opts) {
@@ -139,6 +144,7 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
   var back1 = [{ id: 'back1', order_number: 'EG-77', customer_name: 'Y', total_pending_bank: 250 }];
   var jumps = [];
   srv.calls = []; resolvedMemReset();
+  srv.assignments = allMine('u-back'); // AFI: u-back owns the tasks (the feed shows only owned tasks)
   props = { userProfile: { id: 'u-back', role: 'staff' }, modulePerms: { Treasury: true }, isSuperAdmin: false, invoices: back1, invoicesStatus: { ok: true, n: 20 }, backN: 0, onOpen: function (t) { jumps.push(t); } };
   await flush();
   // Work feed tidy-up (Max 5 Dec): every group now starts as one CLOSED heading, so the person opens it first, exactly as on screen.
@@ -191,6 +197,7 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
     await flush();
   }
   H.states = []; H.effects = []; H.refs = [];
+  srv.assignments = allMine('u-ops'); // AFI: u-ops owns the tasks
   props = { userProfile: { id: 'u-ops', role: 'staff' }, modulePerms: { ...MGR, 'orders.monitor': true, 'orders.manage': true } };
   var quote = { key: 'shipping_quotes_missing:nextrade-live:1', title: 'Release R1', target: { kind: 'warehouse_quote', href: 'https://nextradeindustries.com/admin/orders/edit-order/1' } };
   srv.bills = [BILL];

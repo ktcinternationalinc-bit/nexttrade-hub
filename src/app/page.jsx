@@ -42,6 +42,7 @@ import PersonalDashboard from '../components/PersonalDashboard';
 // that renders on the dashboard without a tab switch.
 import DashboardPrioritySections from '../components/DashboardPrioritySections';
 import WorkFeed from '../components/WorkFeed';
+import { egyptAllowed, EGYPT_TABS } from '../lib/egypt-access'; // v55.83-AFI: one Egypt rule (super admin or the Treasury switch)
 import NewHome from '../components/NewHome'; // New Home: Ask the Hub + the black layout (Max 8 Dec) — only with the New menu switch ON
 import MyDaySuperTab from '../components/MyDaySuperTab'; // My day try-out (5 Dec 2026): super admin "out of the ordinary"
 import { fetchAllPagesStrict } from '../lib/paged-fetch'; // v55.83-AAA rev4 — the invoice list stops with an error on any failed page // v55.83-AAA — 📋 My work feed, first on the home screen
@@ -463,7 +464,7 @@ export default function App() {
 }
 
 function HubApp() {
-  const { canViewFullDashboard: seeFullDashboard, canViewBankBalances: seeBankBalances } = useBankVisibility();
+  let { canViewFullDashboard: seeFullDashboard, canViewBankBalances: seeBankBalances } = useBankVisibility(); // let: narrowed to the Egypt rule below (v55.83-AFI)
   // Auth
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -2063,6 +2064,12 @@ function HubApp() {
   // ==========================================
   const isAdmin = userProfile?.role === 'super_admin' || userProfile?.role === 'admin';
   const isSuperAdmin = userProfile?.role === 'super_admin';
+  // v55.83-AFI (Max 9 Dec): "the AR and overdue invoices on the top part there, that's only for someone who has super admin or has the
+  // specific Egyptian accounting" + "they shouldn't see anything dealing with the Egyptian business if they don't have the Egyptian treasury
+  // link". Every dashboard money block (top ticker: A/R, OVERDUE, CHECKS PEND, MTD cash; money tiles; the new Home's Money today) is Egypt
+  // treasury money and reads seeFullDashboard — so the Full Dashboard grant alone no longer shows it: the Egypt rule must pass too.
+  const seeEgypt = egyptAllowed(isSuperAdmin, modulePerms);
+  seeFullDashboard = seeFullDashboard === true && seeEgypt;
   const activeTeamUsers = useMemo(() => filterActiveUsers(teamUsers), [teamUsers]);
   // v55.83-UK/UM — App now wraps HubApp in the ToastProvider, so HubApp always gets the real toast here.
   // The fallback below exists only if the provider were ever missing: messages go to the console and an
@@ -2128,6 +2135,8 @@ function HubApp() {
       if (t.id === 'vault') { return vaultAccess === true; } // Document Vault: only people given a vault or folder (the server decides; /api/vault 'me')
       if (t.id === 'canadahistory') { return modulePerms['canada_history.access'] === true; } // v55.83-YH — the explicit switch only, never a role
       if (t.id === 'mydaysuper') { return false; } // My day try-out: super admin only (super admin returned above)
+      // v55.83-AFI (Max 9 Dec): the Egypt screens need the Egypt Treasury switch as well as their own (Open Accounts is shared — not here)
+      if (EGYPT_TABS.indexOf(t.id) >= 0 && !egyptAllowed(false, modulePerms)) { return false; }
       const moduleName = TAB_MODULE_MAP[t.id];
       // If permission explicitly set, use it
       if (moduleName && modulePerms[moduleName] !== undefined) return modulePerms[moduleName];
@@ -5717,7 +5726,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFH</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFI</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -5861,12 +5870,13 @@ function HubApp() {
 
             {/* Dashboard alerts bell — same data as before, redesigned */}
             {(() => {
-              const overdueCount = invoices.filter(i => i.outstanding > 0 && i.invoice_date && (Date.now() - new Date(i.invoice_date).getTime()) > 30 * 86400000).length;
+              // v55.83-AFI (Max 9 Dec): overdue Egypt invoices and Egypt checks in the bell only with the Egypt rule (super admin or Treasury)
+              const overdueCount = !seeEgypt ? 0 : invoices.filter(i => i.outstanding > 0 && i.invoice_date && (Date.now() - new Date(i.invoice_date).getTime()) > 30 * 86400000).length;
               const openTickets = dashTickets.filter(t => t.status !== 'Closed' && t.status !== 'Resolved').length;
               const todayN = todayET();
               const tomorrowN = new Date(Date.now() + 86400000).toISOString().substring(0, 10);
-              const overdueChecks = pendingChecks.filter(c => (c.due_date || c.check_date || '') < todayN && (c.due_date || c.check_date));
-              const dueTomorrowChecks = pendingChecks.filter(c => (c.due_date || c.check_date || '') === tomorrowN);
+              const overdueChecks = !seeEgypt ? [] : pendingChecks.filter(c => (c.due_date || c.check_date || '') < todayN && (c.due_date || c.check_date));
+              const dueTomorrowChecks = !seeEgypt ? [] : pendingChecks.filter(c => (c.due_date || c.check_date || '') === tomorrowN);
               const total = overdueCount + openTickets + overdueChecks.length + dueTomorrowChecks.length;
               return (
                 <div className="relative notif-bell-wrap">
@@ -5986,7 +5996,7 @@ function HubApp() {
             <div className="flex items-center gap-3 px-4 py-3 border-b">
               <span className="text-lg">🔍</span>
               <input autoFocus value={globalSearch} onChange={e => setGlobalSearch(e.target.value)}
-                placeholder={(isSuperAdmin || modulePerms?.['Treasury'] === true || modulePerms?.['Egypt Bank'] === true)
+                placeholder={seeEgypt
                   ? 'Search invoices, customers, tickets, bank...'
                   : 'Search customers, tickets...'}
                 aria-label="Global search" className="flex-1 outline-none text-sm" />
@@ -6004,8 +6014,8 @@ function HubApp() {
               // module permission. Sales (invoice amounts) gets its own
               // gate so non-sales people don't see invoice totals either.
               const canSeeTreasury = isSuperAdmin || modulePerms?.['Treasury'] === true;
-              const canSeeBank = isSuperAdmin || modulePerms?.['Egypt Bank'] === true || modulePerms?.['Treasury'] === true;
-              const canSeeSales = isSuperAdmin || modulePerms?.['Sales'] === true;
+              const canSeeBank = seeEgypt && (isSuperAdmin || modulePerms?.['Egypt Bank'] === true || modulePerms?.['Treasury'] === true); // v55.83-AFI: Egypt rule
+              const canSeeSales = seeEgypt && (isSuperAdmin || modulePerms?.['Sales'] === true);
 
               const invResults = canSeeSales
                 ? (invoices || []).filter(i => [i.invoice_number, i.order_number, i.customer, i.customer_name, i.customer_name_en].filter(Boolean).join(' ').toLowerCase().includes(q)).slice(0, 5)
@@ -10533,13 +10543,13 @@ function HubApp() {
                 immediately follow the priority cards per Max May 15 2026
                 ("Move Invoices Awaiting Bank Confirmation immediately after
                 Your Daily Priorities"). */}
-            <PendingBankConfirmationsWidget
+            {seeEgypt && <PendingBankConfirmationsWidget /* v55.83-AFI: Egypt invoices — only with the Egypt Treasury switch (Max 9 Dec) */
               invoices={invoices}
               isSuperAdmin={isSuperAdmin}
               modulePerms={modulePerms}
               onSelectInvoice={(inv) => { setTab('sales'); setSelectedInvoice(inv); }}
               fE={fE}
-            />
+            />}
 
             {/* v55.83-A.6.27.11 (Max May 15 2026) — Summary cards (Team
                 Tickets / Today's Events / Follow-ups) + Today widget +
@@ -10550,7 +10560,7 @@ function HubApp() {
                 the priorities per Max's spec: "These should be kept but go
                 below (not above) the new dashboard GUI". */}
             <PersonalDashboard user={user} userProfile={userProfile} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin}
-              invoices={invoices} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
+              invoices={seeEgypt ? invoices : []} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
               canViewFullDashboard={seeFullDashboard}
               onOpenCompanySales={visibleTabs.some(item => item.id === 'sales') ? opts => openDashboardModule('sales', opts) : undefined}
               renderSection="rest" />
@@ -10835,10 +10845,11 @@ function HubApp() {
               const firstName = (userProfile.name || '').split(' ')[0];
 
               // Permission checks
-              const hasTreasury = seeFullDashboard || isSuperAdmin || modulePerms?.['Treasury'];
-              const hasSales = seeFullDashboard || isSuperAdmin || modulePerms?.['Sales'];
+              // v55.83-AFI (Max 9 Dec): the Egypt treasury / sales / checks lines need the Egypt rule (seeEgypt) as well
+              const hasTreasury = seeEgypt && (seeFullDashboard || isSuperAdmin || modulePerms?.['Treasury']);
+              const hasSales = seeEgypt && (seeFullDashboard || isSuperAdmin || modulePerms?.['Sales']);
               const hasTickets = isSuperAdmin || modulePerms?.['Tickets'];
-              const hasChecks = seeFullDashboard || isSuperAdmin || modulePerms?.['Checks'];
+              const hasChecks = seeEgypt && (seeFullDashboard || isSuperAdmin || modulePerms?.['Checks']);
 
               // Login analysis
               const prevLogins = (lastLoginInfo || []).filter(s => s.date !== todayStr);
@@ -11070,7 +11081,7 @@ function HubApp() {
               const teamTicketsCount = dashTickets.filter(t => t.status !== 'Closed' && t.assigned_to !== myId && t.created_by !== myId).length;
               const todayEvents = dashEvents.filter(e => e.event_date === todayStr && (e.assigned_to === myId || e.created_by === myId || !e.assigned_to));
               // Check due reminders (today + tomorrow) — for treasury-access users
-              const hasTreasuryAccess = seeFullDashboard || userProfile?.role === 'super_admin' || userProfile?.role === 'admin' || modulePerms?.['Treasury'] === true;
+              const hasTreasuryAccess = seeEgypt && (seeFullDashboard || userProfile?.role === 'super_admin' || userProfile?.role === 'admin' || modulePerms?.['Treasury'] === true); // v55.83-AFI: Egypt checks need the Egypt rule
               const tomorrowStr = new Date(Date.now() + 86400000).toISOString().substring(0, 10);
               const checksDueToday = hasTreasuryAccess ? pendingChecks.filter(c => (c.due_date || c.check_date || '') === todayStr) : [];
               const checksDueTomorrow = hasTreasuryAccess ? pendingChecks.filter(c => (c.due_date || c.check_date || '') === tomorrowStr) : [];
@@ -12437,7 +12448,7 @@ function HubApp() {
               ) : null;
               return (
                 <PersonalDashboard user={user} userProfile={userProfile} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin}
-                  invoices={invoices} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
+                  invoices={seeEgypt ? invoices : []} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
                   chatSurface={nadiaChatSurface} renderSection="ai" />
               );
             })()}

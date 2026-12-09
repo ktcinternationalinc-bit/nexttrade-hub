@@ -14,7 +14,13 @@ stub('@supabase/supabase-js', { createClient: function () { return {}; } });
 process.env.NEXT_PUBLIC_SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co'; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder';
 // Every request stays pending: the feed on screen is the one this test puts there, and the count proves opening / closing reads nothing.
 var calls = [];
-stub(path.join(root, 'src/lib/hub-fetch.js'), { hubFetch: function (url) { calls.push(url); return new Promise(function () {}); } });
+// v55.83-AFI (Max 9 Dec: "I only see my stuff") — the feed shows only the tasks the person owns or backs up in Work assignments. The
+// owners list here names the person on screen as owner of every task, so everything this test puts on the feed is still shown and every
+// check below is unchanged. (Ownership itself is proven in test-feed-mine-egypt.js.)
+var FT0 = require(path.join(root, 'src/lib/work-feed-tasks.js'));
+// u-max is the BACKUP of every task, so the order on screen is still decided by priority / stuck (check 24); check 25 covers a main-person group.
+function allMine(who) { var t = {}; FT0.FEED_TASKS.forEach(function (x) { t[x.key] = { primary: null, backup: who }; }); return { ok: true, tasks: t, names: {} }; }
+stub(path.join(root, 'src/lib/hub-fetch.js'), { hubFetch: function (url) { calls.push(url); if (url.indexOf('/api/work-feed/assignments') >= 0) { return Promise.resolve({ status: 200, json: function () { return Promise.resolve(allMine('u-max')); } }); } return new Promise(function () {}); } });
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 700))); }
 console.log('Work feed tidy-up — closed headings with one plain sentence, How to fix behind a fold, Back on every opened panel');

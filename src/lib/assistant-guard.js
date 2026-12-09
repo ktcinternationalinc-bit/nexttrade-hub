@@ -44,10 +44,11 @@ export function readScope(ctx) {
     tickets: canUseModule(ctx, 'Tickets'),
     calendar: canUseModule(ctx, 'Calendar'),
     shipping: canUseModule(ctx, 'Shipping Rates'),
-    sales: canSeeMoneyModule(ctx, ['Sales']),
+    // v55.83-AFI (Max 9 Dec): nothing of the Egypt business without the Egypt Treasury switch — Sales / Checks / Debts need it too
+    sales: canSeeMoneyModule(ctx, ['Treasury']) && canSeeMoneyModule(ctx, ['Sales']),
     treasury: canSeeMoneyModule(ctx, ['Treasury']),
-    checks: canSeeMoneyModule(ctx, ['Checks', 'Treasury']),
-    debts: canSeeMoneyModule(ctx, ['Debts']),
+    checks: canSeeMoneyModule(ctx, ['Treasury']) && canSeeMoneyModule(ctx, ['Checks', 'Treasury']),
+    debts: canSeeMoneyModule(ctx, ['Treasury']) && canSeeMoneyModule(ctx, ['Debts']),
     customers: canSeeMoneyModule(ctx, ['Customers']),
     inventory: canSeeMoneyModule(ctx, ['Inventory']),
     team: isSuperCtx(ctx) // sign-ins, team profiles, everyone's tickets / log: super admin only (unchanged)
@@ -147,6 +148,8 @@ export function changeRule(ctx, action, userId) {
     return { ok: true };
   }
   if (type === 'flag_invoice') {
+    // v55.83-AFI (Max 9 Dec): an Egypt invoice — never without the Egypt Treasury switch (no invoices.edit fallback either)
+    if (!canSeeMoneyModule(ctx, ['Treasury'])) { return { ok: false, status: 403, error: 'flagging an invoice needs the Egypt "Treasury" switch — invoices belong to the Egypt business.' }; }
     // the Sales screen's own edit rule (page.jsx canEditInvoices): super admin, "Edit Invoices" or "Sales" switched ON
     if (canSeeMoneyModule(ctx, ['Edit Invoices', 'Sales'])) { return { ok: true }; }
     return { ok: false, status: 403, error: 'flagging an invoice needs the "Edit Invoices" or "Sales" switch.', tryPerm: 'invoices.edit' };
