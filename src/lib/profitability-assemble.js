@@ -679,6 +679,15 @@ export function assembleProfitability(d) {
         if (missing.length) { text += (text ? ' · ' : '') + missing.map(function (p) { return p + ': Unknown — needs to be entered'; }).join(' · '); }
         return { text: text, missing: missing, unsplit_bill: !!(outbound[rel] && outbound[rel].unsplit_bill) };
       }
+      // Max 4 Dec 2026 ("I'm looking at the transport P&L and I looked at the cost is incorrect, I should be able to change it there") —
+      // each part exactly as the cost uses it (amount, kind bill / manual / estimate / own_transport, where it comes from) plus the
+      // combined amount when it is not divided, so the change box on the shipment shows the same figure as the report
+      function usedParts(rel) {
+        var pu = partsUsed[rel]; if (!pu) { return null; }
+        function one(x) { return x ? { amount: x.amount, kind: x.kind, from: x.from } : null; }
+        var comb = pu.legacy_total !== null && pu.legacy_total !== undefined ? pu.legacy_total : (pu.combined_remainder !== undefined ? pu.combined_remainder : null);
+        return { freight: one(pu.freight), trucking: one(pu.trucking), combined: comb, combined_from: comb !== null ? (pu.combined_from || 'typed for the release') : null };
+      }
       var m = {};
       cells.forEach(function (c) {
         if (!c.release) { return; }
@@ -726,11 +735,13 @@ export function assembleProfitability(d) {
         var parts = { freight: pF, trucking: pT, estimate_total: combEst, bill_total: pF.bill !== null || pT.bill !== null ? r2((pF.bill || 0) + (pT.bill || 0)) : null,
           final_confirmed: pF.bill !== null && pT.bill !== null, combined_estimate_from: exwK ? 'EXW — the customer ships it' : bxK !== null ? 'invoice form' : (pF.estimate !== null && pT.estimate !== null ? (pF.estimate_from === 'typed in the Hub' && pT.estimate_from === 'typed in the Hub' ? 'typed in the Hub' : (pF.estimate_from === 'typed in the Hub' || pT.estimate_from === 'typed in the Hub' ? 'typed in the Hub + warehouse' : 'warehouse')) : (ob.from_invoice_form ? 'invoice form' : (estimateOf[k] !== undefined ? 'typed release estimate' : null))) };
         if (!exwK && pF.customer_does && pT.customer_does) { parts.combined_estimate_from = 'the customer does it'; } // v55.83-SCO
+        parts.invoice_box = bxK; // Max 4 Dec — the invoice's "Our shipping cost" box (null when empty): while it is filled a typed part is not used
         parts.total_difference = parts.final_confirmed && combEst !== null ? r2(parts.bill_total - combEst) : null;
         parts.total_differs = parts.total_difference !== null && Math.abs(parts.total_difference) > 1;
         var ub = usedBreakdown(k);
         return { key: k, raw: o.raw, origin: o.origin, pounds: Math.round(o.pounds), invoices: Object.keys(o.invoices), customers: Object.keys(o.customers), parts: parts,
           used_breakdown: ub ? ub.text : '', needs_entry: ub ? ub.missing : [], unsplit_bill: ub ? ub.unsplit_bill : false,
+          used_parts: usedParts(k), // Max 4 Dec — what each part really uses in the cost, for the change box on the shipment
           shipping_actual: ob.actual, shipping_estimate: ob.estimate === undefined ? null : ob.estimate, bills: (ob.bills || []).map(function (b) { return { bill_number: b.bill_number, vendor: b.vendor, amount: b.share !== undefined ? b.share : b.amount, type: b.type }; }),
           status: whUsed[k] ? (whUsed[k].final ? 'warehouse_final' : 'warehouse_estimate') : (ob.actual !== null && ob.actual !== undefined ? 'bill' : (ob.estimate !== null && ob.estimate !== undefined ? 'estimate' : 'missing')),
           warehouse_used: whUsed[k] ? ob.warehouse : null, warehouse: (whByRel[k] || []).filter(function (w) { return w.section === 'main'; }).map(function (w) { return { id: w.id, order_id: w.order_id, release_number: w.release_number, container_numbers: warehouseContainers(w), status: w.status, cost_status: w.cost_status, freight_used: w.freight_used, freight_kind: w.freight_kind, trucking_used: w.trucking_used, trucking_kind: w.trucking_kind, manual_freight: w.manual_freight, manual_trucking: w.manual_trucking, combined_used: w.combined_used, bill_checks: w.bill_checks || [], flags: w.flags || [], link: w.source_link }; }) };

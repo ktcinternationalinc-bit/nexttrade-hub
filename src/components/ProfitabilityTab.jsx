@@ -687,7 +687,7 @@ export default function ProfitabilityTab(props) {
   }
   // v55.83-TE — every container (release) in the period and what its shipping cost
   // v55.83-TG (Max, Nov 16 workflow) — one part (freight or trucking): estimate → bill (final) → difference
-  function partText(pp, rel, partName) {
+  function partText(pp, rel, partName, x) {
     if (!pp) { return <span style={{ color: SUB }}>—</span>; }
     return <div>
       <div>{'est. ' + (pp.estimate === null ? 'missing' : usd(pp.estimate))}{pp.estimate_from ? <span style={{ color: SUB }}>{' (' + pp.estimate_from + ')'}</span> : null}</div>
@@ -695,7 +695,7 @@ export default function ProfitabilityTab(props) {
       {(pp.bills || []).filter(bill => bill.matched_containers?.length || bill.matched_invoice).map((bill, index) => <div key={index} style={{ color: SUB, fontSize: 10 }}>{(bill.bill_number || 'Bill') + ' matched by ' + (bill.matched_invoice ? 'invoice ' + bill.matched_invoice : 'container ' + bill.matched_containers.join(', '))}</div>)}
       {pp.differs && <div style={{ color: '#b91c1c', fontWeight: 800 }}>{'⚠ difference ' + (pp.difference > 0 ? '+' : '') + usd(pp.difference)}</div>}
       {pp.payment_differs_from_bill && <div style={{ color: '#b91c1c', fontWeight: 700 }}>{'⚠ warehouse payment $' + fmt(pp.warehouse_payment) + ' ≠ bill'}</div>}
-      {partInput(rel, partName, pp)}
+      {partInput(rel, partName, pp, x)}
     </div>;
   }
   // v55.83-TL (Max, Nov 17: "we should manually be able to enter it, and then it gets overridden if you have a bill ... for that
@@ -704,13 +704,29 @@ export default function ProfitabilityTab(props) {
   function partCell(r, f, word) {
     var unk = r.unknown_fields && r.unknown_fields.indexOf(f) >= 0; var v = Number(r[f]) || 0;
     var go = <div><button onClick={function (e) { e.stopPropagation(); setView('containers'); setOpen(null); }} className="mt-0.5 px-1.5 py-0.5 rounded font-bold" title="Open Containers to type it" style={{ background: '#fffbeb', color: '#92400e', border: '1px solid #fcd34d', fontSize: 10 }}>⚠ type it</button></div>;
+    // Max 4 Dec 2026 ("when I'm ... going through shipment by shipment ... and the cost is incorrect, I should be able to change it
+    // there") — on By invoice the shipment opens right here, with its change box, instead of leaving for Containers
+    if (view === 'invoice' && r && r.key) {
+      var here = function (label, tip) { return <div><button onClick={function (e) { e.stopPropagation(); setOpen('invoice:' + r.key); }} className="mt-0.5 px-1.5 py-0.5 rounded font-bold" title={tip} style={{ background: '#fffbeb', color: '#92400e', border: '1px solid #fcd34d', fontSize: 10 }}>{label}</button></div>; };
+      if (!unk) { return <span>{usd(v)}{canEdit && here('✎ change', 'Open this shipment to change its ' + word + ' cost')}</span>; }
+      if (v === 0) { return <span>{dash('No ' + word + ' bill, Nextrade figure or typed amount yet.')}{canEdit && here('⚠ type it', 'Open this shipment to type its ' + word + ' cost')}</span>; }
+      return <span>{usd(v)}{dot('Some containers have no ' + word + ' yet — only the known part is shown')}{canEdit && here('✎ change', 'Open this shipment to change its ' + word + ' cost')}</span>;
+    }
     if (!unk) { return usd(v); }
     if (v === 0) { return <span>{dash('No ' + word + ' bill, Nextrade figure or typed amount yet.')}{canEdit && go}</span>; }
     return <span>{usd(v)}{dot('Some containers have no ' + word + ' yet — only the known part is shown')}</span>;
   }
-  function partInput(rel, partName, pp) {
+  // Max 4 Dec 2026 — when a figure typed for this part would NOT be used, say why instead of offering a box that changes nothing
+  function partBlocked(pp, x) {
+    if (x && x.unsplit_bill) { return 'A bill covers freight and trucking together — split it in Bills (the bill wins over a typed figure).'; }
+    if (pp && pp.customer_does) { return 'The customer does this part (' + (pp.estimate_from || 'set on the invoice') + ') — $0 unless a bill comes in. Change it on the invoice.'; }
+    if (x && x.parts && x.parts.invoice_box !== null && x.parts.invoice_box !== undefined) { return 'The invoice’s “Our shipping cost” box ($' + fmt(x.parts.invoice_box) + ', freight and trucking together) is used for this release, so a figure typed here is not used. Change that box on the invoice (🧾 view invoice → Edit).'; }
+    return null;
+  }
+  function partInput(rel, partName, pp, x) {
     if (!canEdit || !rel || !partName) { return null; }
     if (pp && pp.bill !== null) { return null; }
+    var blocked = partBlocked(pp, x); if (blocked) { return <div className="mt-0.5" style={{ color: '#92400e', fontSize: 10, fontWeight: 700, whiteSpace: 'normal' }}>{blocked}</div>; }
     var k = 'pe:' + rel + ':' + partName;
     if (!data.part_estimates_ready) { return <div style={{ color: SUB, fontSize: 10 }}>Run sql/v55-83-TL-trucking-freight.sql in Supabase to type it here.</div>; }
     return <div className="mt-0.5 flex gap-1 items-center flex-wrap" onClick={function (e) { e.stopPropagation(); }}>
@@ -1095,7 +1111,7 @@ export default function ProfitabilityTab(props) {
               <td className="px-2 py-1.5 font-bold">{x.raw}</td><td className="px-2 py-1.5 font-mono">{[...new Set((x.warehouse || []).flatMap(order => order.container_numbers || []))].join(', ') || '—'}</td><td className="px-2 py-1.5">{x.origin || <span style={{ color: '#b45309' }}>unknown</span>}</td>
               <td className="px-2 py-1.5">{x.customers.join(', ')}</td><td className="px-2 py-1.5">{x.invoices.join(', ')}</td><td className="px-2 py-1.5 text-right tabular-nums">{fmt0(x.pounds)}</td>
               <td className="px-2 py-1.5 text-right tabular-nums font-bold" style={{ minWidth: 230 }}>{x.status === 'bill' || x.status === 'warehouse_final' ? usd(x.shipping_actual) : x.status === 'estimate' || x.status === 'warehouse_estimate' ? usd(x.shipping_estimate) : <span style={{ color: '#b45309' }}>Unknown — needs to be entered</span>}{x.used_breakdown && <div className="text-left font-normal" style={{ color: SUB, fontSize: 10, whiteSpace: 'normal', lineHeight: 1.35 }} title="How Shipping cost used is made up: each part and where its figure comes from (1 bill, 2 the invoice's Our shipping cost box, 3 typed in the Hub, 4 the NexTrade warehouse estimate)">{x.used_breakdown}</div>}{(x.needs_entry || []).length > 0 && x.status !== 'missing' && <div className="text-left" style={{ color: '#b45309', fontSize: 10, fontWeight: 800 }}>{'Needs to be entered: ' + x.needs_entry.join(' and ') + ' — it is on the Work Feed'}</div>}{x.unsplit_bill && <div className="text-left" style={{ color: '#b91c1c', fontSize: 10, fontWeight: 800 }}>{'⚠ A bill covers freight and trucking — split it in Bills'}</div>}</td>
-              <td className="px-2 py-1.5">{partText(x.parts && x.parts.freight, x.raw, 'freight')}</td><td className="px-2 py-1.5">{partText(x.parts && x.parts.trucking, x.raw, 'trucking')}</td>
+              <td className="px-2 py-1.5">{partText(x.parts && x.parts.freight, x.raw, 'freight', x)}</td><td className="px-2 py-1.5">{partText(x.parts && x.parts.trucking, x.raw, 'trucking', x)}</td>
               <td className="px-2 py-1.5">{x.status === 'warehouse_final' || x.status === 'warehouse_estimate' ? <span style={{ color: x.status === 'warehouse_final' ? '#166534' : '#b45309', fontWeight: 700 }}>{(x.status === 'warehouse_final' ? 'FINAL — billed' : 'ESTIMATE — final only when the bills are in the Hub') + (x.bills.length ? ' + Hub bill ' + x.bills.map(function (b0) { return (b0.bill_number || '') + ' $' + fmt(b0.amount); }).join(' · ') : '')}</span> : x.status === 'bill' ? x.bills.map(function (b0) { return (b0.vendor || '') + ' ' + (b0.bill_number || '') + ' $' + fmt(b0.amount); }).join(' · ') : x.status === 'estimate' ? <span style={{ color: '#b45309', fontWeight: 700 }}>ESTIMATE (no bill yet)</span> : <span style={{ color: '#b45309' }}>no outbound bill with this release number</span>}</td>
               <td className="px-2 py-1.5">{(x.warehouse || []).length === 0 ? <span style={{ color: SUB }}>not in the warehouse sync</span> : x.warehouse.map(function (w) { return <div key={w.id}>
                 <a href={w.link || '#'} target="_blank" rel="noreferrer" style={{ color: '#1d4ed8', fontWeight: 700 }}>{'order ' + w.order_id}</a>{' · freight ' + wPart(w.freight_used, w.freight_kind, w.manual_freight) + ' + trucking ' + wPart(w.trucking_used, w.trucking_kind, w.manual_trucking)}
@@ -1134,11 +1150,49 @@ export default function ProfitabilityTab(props) {
             {canEdit && <Btn onClick={function () { var p = {}; iv.releases.forEach(function (r) { var v = Number(String(draft['r:' + c.line_id + ':' + r.key] || '').replace(/,/g, '')); if (v > 0) { p[r.key] = v; } }); act({ action: 'set_line_release_pounds', invoice_item_id: c.line_id, pounds: p }, 'Pounds per release saved.'); }}>save</Btn>}
           </div>; })}
       </div>}
-      {iv.releases.map(function (r) { var k = 'x:' + r.key; var cur = mine.filter(function (c) { return c.release === r.key; })[0];
-        if (!cur || cur.outbound_kind === 'actual') { return null; }
-        // v55.83-TK (Max, Nov 17: "No ability to manual update. Just take it directly through shipping in progress") — no typing here
-        return <div key={r.key} className="mt-1 text-[11px]" style={{ color: '#92400e' }}>
-          <b>{'Outbound for ' + r.raw + ': '}</b>{cur.outbound_kind === 'estimate' ? 'ESTIMATE from Nextrade “Shipping In Progress” until the trucking / shipping bill is in the Hub.' : 'no bill in the Hub and no figure in Nextrade “Shipping In Progress” yet — fill freight and trucking on that order in Nextrade, or enter the bill on the Bills screen.'}
+      {shipCostEditor(iv)}
+    </div>;
+  }
+  // Max 4 Dec 2026: "If I need to change the freight cost or the trucking cost when I'm in the profitability place and I'm going
+  // through shipment by shipment ... I should be able to change it there, and wherever I change it there, I should update everywhere
+  // else, unless you get the invoices [bills] ... The bills overtake everything ... Otherwise, whatever I put in the hub takes
+  // precedence. And then thirdly, it's whatever's in the estimate ... from the NT warehouse." (Replaces the v55.83-TK note that said typing was not possible here.)
+  // Each release of the opened shipment: freight and trucking as the cost uses them, where each comes from, and a change box. Saved
+  // into the same per-release figure as Containers (set_part_estimate), so every screen built on the Profitability engine uses it.
+  function shipCostEditor(iv) {
+    var rels = (iv.releases || []).map(function (r) { return { r: r, x: (data.containers || []).filter(function (c) { return c.key === r.key; })[0] }; }).filter(function (o) { return !!o.x; });
+    if (!rels.length) { return null; }
+    var PARTS = [['freight', 'Freight / shipping'], ['trucking', 'Trucking']];
+    return <div className="mt-2 rounded p-2 hub-light" data-ship-cost-editor="1" style={{ background: '#ffffff', border: '1px solid #fcd34d', color: INK }} onClick={function (e) { e.stopPropagation(); }}>
+      <div className="text-[12px] font-extrabold" style={{ color: '#7c2d12' }}>Shipping cost for this shipment — change it here</div>
+      <div className="text-[10px] mb-1" style={{ color: SUB, whiteSpace: 'normal' }}>Which figure counts: 1 a bill for that part (always wins — a trucking bill goes to trucking, a freight / shipping bill to freight; a bill with both is split by its lines) · 2 the invoice’s “Our shipping cost” box, only when it is filled · 3 the figure typed here (or in Containers) · 4 the NexTrade warehouse estimate. A figure saved here is used everywhere the Hub shows this shipment — every Profitability view, Containers, Month by month, the P&L and the average price per lb / yd — until a bill for that part comes in. The NexTrade warehouse itself is not changed. Every change is recorded with your name and the amount before.</div>
+      {rels.map(function (o) { var x = o.x; var up = x.used_parts || {};
+        var used = x.status === 'bill' || x.status === 'warehouse_final' ? x.shipping_actual : x.shipping_estimate;
+        return <div key={x.key} className="mt-1 pt-1" style={{ borderTop: '1px solid ' + LINE }}>
+          <div className="text-[11px] font-extrabold">{'Release ' + x.raw + ' — shipping cost used: '}{used === null || used === undefined ? <span style={{ color: '#b45309' }}>Unknown — needs to be entered</span> : usd(used)}</div>
+          {x.used_breakdown && <div className="text-[10px]" style={{ color: SUB, whiteSpace: 'normal' }}>{x.used_breakdown}</div>}
+          <table className="text-[11px] mt-1"><tbody>{PARTS.map(function (pn) {
+            var name = pn[0]; var pp = (x.parts || {})[name] || null; var u = up[name] || null; var k = 'pe:' + x.raw + ':' + name;
+            var now = u ? <span><b>{usd(u.amount)}</b><span style={{ color: SUB }}>{' — ' + (u.kind === 'estimate' ? 'estimate, ' : '') + u.from}</span></span>
+              : (up.combined !== null && up.combined !== undefined) ? <span style={{ color: SUB }}>{'inside the combined ' + usd(up.combined) + ' (' + up.combined_from + ' — freight and trucking not divided)'}</span>
+              : <span style={{ color: '#b45309', fontWeight: 700 }}>Unknown — needs to be entered</span>;
+            var billIn = pp && pp.bill !== null && pp.bill !== undefined;
+            var blocked = billIn ? null : partBlocked(pp, x);
+            var cur = draft[k] !== undefined ? draft[k] : (pp && pp.typed !== null && pp.typed !== undefined ? String(pp.typed) : '');
+            return <tr key={name}>
+              <td className="pr-2 py-0.5 font-bold" style={{ whiteSpace: 'nowrap', verticalAlign: 'top' }}>{pn[1]}</td>
+              <td className="pr-3 py-0.5" style={{ whiteSpace: 'normal', verticalAlign: 'top', minWidth: 260 }}>{now}</td>
+              <td className="py-0.5" style={{ whiteSpace: 'normal', verticalAlign: 'top' }}>{!canEdit ? null
+                : billIn ? <span style={{ color: '#166534', fontWeight: 700 }}>{'The bill wins (' + (pp.bills || []).map(function (b) { return b.bill_number || 'bill'; }).join(', ') + '). Wrong? Correct the bill in Accounting → Bills.'}</span>
+                : blocked ? <span style={{ color: '#92400e', fontWeight: 700 }}>{blocked}</span>
+                : !data.part_estimates_ready ? <span style={{ color: SUB }}>Run sql/v55-83-TL-trucking-freight.sql in Supabase to type it here.</span>
+                : <span className="flex gap-1 items-center flex-wrap">
+                  <span>{'$'}</span>
+                  <input value={cur} onChange={function (e) { d(k, e.target.value); }} aria-label={pn[1] + ' cost for release ' + x.raw} placeholder={name === 'trucking' ? 'trucking' : 'freight'} className="nt-light px-1.5 py-0.5 rounded text-[11px]" style={Object.assign({ width: 96 }, inp)} title="Used for this release until its bill is in the Hub. 0 is a figure. Empty + save removes it." />
+                  <Btn bg="#7c2d12" color="#ffffff" onClick={function () { act({ action: 'set_part_estimate', release: x.raw, part: name, amount: cur }, pn[1] + ' saved for ' + x.raw + ' — used everywhere until the bill arrives.').then(function (ok) { if (ok) { var o2 = Object.assign({}, draft); delete o2[k]; setDraft(o2); } }); }}>save</Btn>
+                  {pp && pp.typed !== null && pp.typed !== undefined && <span style={{ color: SUB, fontSize: 10 }}>{'typed now: ' + usd(pp.typed)}</span>}
+                </span>}</td>
+            </tr>; })}</tbody></table>
         </div>; })}
     </div>;
   }
