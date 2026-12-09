@@ -13,10 +13,39 @@
 import { trialBalance as waveTrialBalance, profitLoss as waveProfitLoss, balanceSheet as waveBalanceSheet } from './ktc-wave-archive';
 
 export var TP_COMPANIES = {
-  ktc: { key: 'ktc', label: 'KTC International Enterprises LLC', short: 'KTC', basis: 'Accrual — the ledger as Wave kept it (cash-basis decisions are on the accountant list)' },
+  ktc: { key: 'ktc', label: 'KTC International Enterprises LLC', short: 'KTC', basis: 'Cash — money in and money out (KTC files on the cash basis)', both_bases: true },
   nextrade: { key: 'nextrade', label: 'Nextrade Industries LLC', short: 'Nextrade', basis: 'Cash — money in and money out' },
   rtm: { key: 'rtm', label: 'RTM', short: 'RTM', basis: 'Cash — money in and money out' },
 };
+// KTC files on the CASH basis (Max 9 Dec 2026: "we are on a cash basis … That's how we do our taxes") and wants a switch: "a button that
+// shows us based on accrual and based on cash". Cash is the default. Nextrade and RTM books are cash only.
+export var TP_BASES = { cash: 'Cash', accrual: 'Accrual' };
+export var BASIS_WORDS = {
+  cash: 'Cash — money in and money out (KTC files on the cash basis)',
+  accrual: 'Accrual — sales when invoiced, as Wave kept the ledger (for comparison; KTC files on the cash basis)',
+};
+// → 'cash' | 'accrual' (only KTC has the choice; anything unknown is cash)
+export function basisFor(company, asked) { return TP_COMPANIES[company] && TP_COMPANIES[company].both_bases === true && asked === 'accrual' ? 'accrual' : 'cash'; }
+export function basisWords(company, basis) { return TP_COMPANIES[company] && TP_COMPANIES[company].both_bases === true ? BASIS_WORDS[basis === 'accrual' ? 'accrual' : 'cash'] : TP_COMPANIES[company].basis; }
+export var CASH_ADJ = {
+  ar: 'Cash basis: change in customer balances (invoiced, not yet collected / collected from earlier invoices)',
+  ap: 'Cash basis: change in vendor balances (billed, not yet paid / paid from earlier bills)',
+  prepay: 'Cash basis: change in customer prepayments and credits (money received before the sale)',
+};
+// Wave per-account totals for a period → the lines that turn Wave's ACCRUAL profit into CASH profit:
+//   cash income   = accrual income − increase in receivables + increase in customer prepayments
+//   cash expenses = accrual expenses − increase in payables
+// Each is ONE visible line (never hidden inside another account), so the accountant can see exactly what the switch changes.
+export function cashAdjustFromWave(totals) {
+  var ar = 0, ap = 0, pre = 0;
+  (totals || []).forEach(function (a) { var t = String(a.account_type || ''); var d = n(a.debit_minor) - n(a.credit_minor);
+    if (t === 'System Receivable Invoice') { ar += d; } else if (t === 'System Payable Bill') { ap -= d; } else if (t === 'Customer Prepayments and Customer Credits') { pre -= d; } });
+  var out = [];
+  if (ar !== 0) { out.push({ account: CASH_ADJ.ar, group: 'income', amount_minor: -ar, cash_adjustment: true }); }
+  if (pre !== 0) { out.push({ account: CASH_ADJ.prepay, group: 'income', amount_minor: pre, cash_adjustment: true }); }
+  if (ap !== 0) { out.push({ account: CASH_ADJ.ap, group: 'expense', amount_minor: -ap, cash_adjustment: true }); }
+  return out;
+}
 export var TP_YEARS = ['2025', '2026'];
 // Tax-year end month per company (12 = the calendar year). RTM: 31 Oct (Max 8 Dec 2026: "RTM's fiscal year ends at the end of October").
 export var TP_FISCAL_END = { rtm: 10 };
@@ -148,9 +177,9 @@ export function mergePnl(parts) {
     (p.rows || []).forEach(function (r) {
       if (!GROUPS[r.group]) { return; }
       var k = r.group + '|' + r.account;
-      var row = byKey[k] || (byKey[k] = { group: r.group, account: r.account, amounts: {}, total_minor: 0, guessed: false, uncategorized: false });
+      var row = byKey[k] || (byKey[k] = { group: r.group, account: r.account, amounts: {}, total_minor: 0, guessed: false, uncategorized: false, cash_adjustment: false });
       row.amounts[p.source] = n(row.amounts[p.source]) + n(r.amount_minor); row.total_minor += n(r.amount_minor);
-      if (r.guessed) { row.guessed = true; } if (r.uncategorized) { row.uncategorized = true; }
+      if (r.guessed) { row.guessed = true; } if (r.uncategorized) { row.uncategorized = true; } if (r.cash_adjustment) { row.cash_adjustment = true; }
     });
     if (p.review) { review.count += n(p.review.count); review.money_in_minor += n(p.review.money_in_minor); review.money_out_minor += n(p.review.money_out_minor); review.by_source[p.source] = p.review; }
   });

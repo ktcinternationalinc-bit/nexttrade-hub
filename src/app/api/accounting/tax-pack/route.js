@@ -5,6 +5,9 @@
 // the super admin or "Tax pack: payroll"; private bank accounts only for the super admin or "Bank: view private accounts".
 // COMPANIES (Max 5 Dec): anyone but the super admin opens ONLY the companies switched on for them (Tax pack: KTC / Nextrade / RTM);
 // any other company is refused here (403), not just hidden on the screen. report 'scope' → the companies this person may open.
+// BASIS (Max 9 Dec 2026): KTC files on the CASH basis and has a Cash / Accrual switch (body.basis, cash unless 'accrual'). Cash: the Wave
+// months get visible lines for the change in customer / vendor balances; the Hub books (from 1 Nov 2026) use their own cash P&L.
+// Nextrade and RTM are cash only. Balance sheet, trial balance, ledger and aging are the books as kept (the switch changes the P&L).
 // READ-ONLY: nothing is written anywhere. Fails closed. SWC-safe: var + string concatenation.
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
@@ -17,6 +20,7 @@ import {
   glFromWave, glFromClickbooks, glFromCash, glFromBank, sortGl, arAgingFromWave, agingFromDocs,
   list1099, paymentsFromWave, paymentsFromCash, paymentsFromBank, readiness, fiscalYearOf, yearPeriod, rtmLinesFromKtcWave, ktcWaveAccountLabel,
 } from '../../../../lib/tax-pack-reports';
+import { basisFor, basisWords, cashAdjustFromWave } from '../../../../lib/tax-pack-reports';
 import {
   isMissing, waveTotals, waveLines, clickbooks, cashTotals, cashLines, reconciledMonths, bankLines, bankCategories, bankAccounts,
   hubInvoices, hubBills, hubPaidInvoiceNumbers, unlinkedWavePayments, feedStatus, rtmHubCoverage,
@@ -102,7 +106,8 @@ export async function POST(req) {
     var wf = await windowFloorFor(who.db, who.ctx); if (wf.error) { return fail(wf.error, 503); }
     from = clampFrom(from, wf.floor); if (from > to) { return fail('This period is before the history you may see (from ' + wf.floor + '). Nothing was shown.', 403); }
   }
-  var db = who.db; var out = { ok: true, company: company, report: report, from: from, to: to, basis: TP_COMPANIES[company].basis, notes: [], sources: SOURCES, companies: who.companies };
+  var basis = basisFor(company, body.basis);
+  var db = who.db; var out = { ok: true, company: company, report: report, from: from, to: to, basis: basisWords(company, basis), basis_key: basis, notes: [], sources: SOURCES, companies: who.companies };
   try {
     var r = await build(db, who, company, report, from, to, out);
     if (r && r.fail) { return fail(r.fail, r.status || 503); }
@@ -120,20 +125,27 @@ async function build(db, who, company, report, from, to, out) {
     var parts = [];
     for (i = 0; i < segs.length; i++) {
       s = segs[i];
-      if (s.source === 'wave_ktc') { x = await waveTotals(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); } parts.push({ source: s.source, rows: pnlRowsFromWave(x.rows) }); }
-      else if (s.source === 'clickbooks') { x = await clickbooks(db, 'profit_loss', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); } parts.push({ source: s.source, rows: pnlRowsFromClickbooks(x.data) }); }
+      if (s.source === 'wave_ktc') { x = await waveTotals(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
+        var wr = pnlRowsFromWave(x.rows); if (out.basis_key === 'cash') { wr = wr.concat(cashAdjustFromWave(x.rows)); }
+        parts.push({ source: s.source, rows: wr }); }
+      else if (s.source === 'clickbooks') { x = await clickbooks(db, out.basis_key === 'cash' ? 'profit_loss_cash' : 'profit_loss', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); } parts.push({ source: s.source, rows: pnlRowsFromClickbooks(x.data) }); }
       else if (s.source === 'wave_cash') { x = await cashTotals(db, s.from, s.to); if (x.error) { if (isMissing(x.error)) { out.notes.push(NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', x.error); } parts.push({ source: s.source, rows: pnlRowsFromCash(x.rows) }); }
       else if (s.source === 'hub_bank') { x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; } fillNote(out, x.fill); var pb = pnlFromBank(x.rows, x.cats); parts.push({ source: s.source, rows: pb.rows, review: pb.review }); out.private_left_out = (out.private_left_out || 0) + x.privateLeftOut; }
     }
     if (!who.payroll && parts.some(function (p) { return payrollIn(p.rows); })) { return { fail: PAYROLL_REFUSED, status: 403 }; }
     out.data = mergePnl(parts);
+    if (company === 'ktc') { out.notes.push(out.basis_key === 'cash'
+      ? 'Cash basis: a sale counts when the customer pays. Wave kept the ledger on accrual, so the Wave months carry one line for the change in what customers owe (and in customer prepayments). From 1 Nov 2026 the Hub books count invoice income when paid and bills when paid.'
+      : 'Accrual basis, for comparison: sales when invoiced, as Wave kept the ledger. KTC files on the cash basis — switch to Cash for the tax numbers.'); }
     if (company === 'ktc' && to > KTC_WAVE_LAST_DAY) {
       // comparison only: what Wave still holds after the cut-over. NEVER added to a total.
       var late = await waveTotals(db, from > KTC_WAVE_LAST_DAY ? from : KTC_HUB_FIRST_DAY, to);
-      if (!late.error && late.rows.length) { var lp = mergePnl([{ source: 'wave_ktc', rows: pnlRowsFromWave(late.rows) }]); out.after_cutover_wave_net_minor = lp.net_minor; }
+      if (!late.error && late.rows.length) { var lr0 = pnlRowsFromWave(late.rows); if (out.basis_key === 'cash') { lr0 = lr0.concat(cashAdjustFromWave(late.rows)); } var lp = mergePnl([{ source: 'wave_ktc', rows: lr0 }]); out.after_cutover_wave_net_minor = lp.net_minor; }
     }
     return null;
   }
+
+  if (company === 'ktc' && report !== 'profit_loss' && report !== 'readiness' && report !== 'list_1099') { out.notes.push('The Cash / Accrual switch changes the Profit & Loss. This report shows the books as they were kept (customer and vendor balances included).'); }
 
   if (report === 'balance_sheet' || report === 'trial_balance') {
     var asOf = to; var src = asOfSource(company, asOf); out.as_of = asOf; out.as_of_source = src;

@@ -199,7 +199,9 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     check('route: unknown company refused', r.status === 400, r);
     r = await call({ company: 'ktc', report: 'nope', from: '2025-01-01', to: '2025-12-31' });
     check('route: unknown report refused', r.status === 400, r);
-    calls = []; r = await call({ company: 'ktc', report: 'profit_loss', from: '2026-01-01', to: '2026-12-31' });
+    // Max 9 Dec 2026: KTC now opens on the CASH basis with a Cash / Accrual switch. These two checks are about where the numbers come
+    // from (Wave to 31 Oct, Hub books from 1 Nov), so they ask for accrual explicitly; the cash side is checked in test-v55-83-ktc-cash-basis.js.
+    calls = []; r = await call({ company: 'ktc', report: 'profit_loss', from: '2026-01-01', to: '2026-12-31', basis: 'accrual' });
     var tot = calls.filter(function (c) { return c[0] === 'wave_history_ledger_totals'; }); var cbc = calls.filter(function (c) { return c[0] === 'clickbooks_us_report_read'; });
     check('route: KTC 2026 P&L = Wave to 31 Oct + Hub books from 1 Nov', r.status === 200 && tot[0][1].p_to === '2026-10-31' && cbc[0][1].p_from === '2026-11-01' && cbc[0][1].p_to === '2026-12-31' && r.j.data.sources.join() === 'wave_ktc,clickbooks', [r.j, calls]);
     check('route: Wave lines after 31 Oct are a comparison figure, never in the total', tot[1][1].p_from === '2026-11-01' && r.j.after_cutover_wave_net_minor === 50000 && r.j.data.net_minor === 85000, r.j);

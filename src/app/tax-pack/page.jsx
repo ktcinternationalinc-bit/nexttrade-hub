@@ -7,7 +7,9 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { hubFetch } from '../../lib/hub-fetch';
-import { TP_COMPANIES, TP_REPORTS, SOURCES, AGING_BUCKETS, DUE_1099, periodOf, exportRows, yearsFor, yearPeriod, yearName, monthNames, fiscalEnd } from '../../lib/tax-pack-reports';
+import { TP_COMPANIES, TP_REPORTS, TP_BASES, SOURCES, AGING_BUCKETS, DUE_1099, periodOf, exportRows, yearsFor, yearPeriod, yearName, monthNames, fiscalEnd } from '../../lib/tax-pack-reports';
+// KTC: Cash / Accrual switch (Max 9 Dec 2026: "a button that shows us based on accrual and based on cash" — cash is what the taxes are
+// filed on, so it is the default). Nextrade and RTM are cash only, so the switch is not shown for them.
 import { AccountantBank, AccountantCategories, accountantCall } from '../../components/AccountantPanels';
 import KtcWaveArchivePanel, { archiveScope } from '../../components/KtcWaveArchivePanel';
 // Accountant access (Max 5 Dec): beside the reports, Bank transactions and Categories tabs — each shown only when the super admin
@@ -30,8 +32,8 @@ var REPORT_KEYS = Object.keys(TP_REPORTS);
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 var GL_SHOWN = 500;
 
-function fetchReport(company, report, p) {
-  return hubFetch('/api/accounting/tax-pack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company: company, report: report, from: p.from, to: p.to }) })
+function fetchReport(company, report, p, basis) {
+  return hubFetch('/api/accounting/tax-pack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ company: company, report: report, from: p.from, to: p.to, basis: basis === 'accrual' ? 'accrual' : 'cash' }) })
     .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The answer was not readable (' + r.status + ').' }; }); })
     .catch(function (e) { return { ok: false, error: 'Could not reach the Hub: ' + ((e && e.message) || 'network') }; });
 }
@@ -45,7 +47,8 @@ function titleRows(res) {
   rows.push(['Made from the Hub on ' + new Date().toISOString().substring(0, 10) + '. Read only.']); rows.push([]);
   return rows;
 }
-function fileName(res, ext) { return TP_COMPANIES[res.company].short + '-' + TP_REPORTS[res.report].replace(/[^A-Za-z0-9]+/g, '-') + '-' + res.from + '-to-' + res.to + '.' + ext; }
+function basisTag(res) { return res && TP_COMPANIES[res.company] && TP_COMPANIES[res.company].both_bases && res.basis_key ? '-' + res.basis_key : ''; }
+function fileName(res, ext) { return TP_COMPANIES[res.company].short + '-' + TP_REPORTS[res.report].replace(/[^A-Za-z0-9]+/g, '-') + basisTag(res) + '-' + res.from + '-to-' + res.to + '.' + ext; }
 async function toExcel(list, name) {
   var XLSX = await import('xlsx'); var wb = XLSX.utils.book_new();
   list.forEach(function (res) {
@@ -87,7 +90,7 @@ function Pnl(props) {
       <tbody>
         {d.sections.filter(function (sec) { return sec.rows.length; }).map(function (sec) { return [
           <tr key={sec.group}><td colSpan={src.length + 2} style={Object.assign({}, cell, { fontWeight: 800, paddingTop: 12 })}>{sec.label}</td></tr>,
-        ].concat(sec.rows.map(function (r) { return <tr key={sec.group + r.account}><td style={cell}>{r.account}{r.guessed && <span style={Object.assign(block(C.check), { marginLeft: 6 })}>grouped by name</span>}{r.uncategorized && <span style={Object.assign(block(C.gap), { marginLeft: 6 })}>uncategorised</span>}</td>{src.map(function (s) { return <td key={s} style={num}>{r.amounts[s] ? money(r.amounts[s]) : ''}</td>; })}<td style={num}>{money(r.total_minor)}</td></tr>; }))
+        ].concat(sec.rows.map(function (r) { return <tr key={sec.group + r.account}><td style={cell}>{r.account}{r.guessed && <span style={Object.assign(block(C.check), { marginLeft: 6 })}>grouped by name</span>}{r.uncategorized && <span style={Object.assign(block(C.gap), { marginLeft: 6 })}>uncategorised</span>}{r.cash_adjustment && <span style={Object.assign(block(C.blue), { marginLeft: 6 })}>cash adjustment</span>}</td>{src.map(function (s) { return <td key={s} style={num}>{r.amounts[s] ? money(r.amounts[s]) : ''}</td>; })}<td style={num}>{money(r.total_minor)}</td></tr>; }))
           .concat([<tr key={sec.group + 't'}><td style={Object.assign({}, cell, { fontWeight: 700 })}>Total {sec.label.toLowerCase()}</td>{src.map(function (s) { return <td key={s} style={Object.assign({}, num, { fontWeight: 700 })}>{money(sec.totals[s])}</td>; })}<td style={Object.assign({}, num, { fontWeight: 700 })}>{money(sec.total_minor)}</td></tr>]); })}
         <tr><td style={Object.assign({}, cell, { fontWeight: 800, fontSize: 15 })}>Net profit</td>{src.map(function (s) { return <td key={s} style={Object.assign({}, num, { fontWeight: 800 })}>{money(d.net_by_source[s])}</td>; })}<td style={Object.assign({}, num, { fontWeight: 800, fontSize: 15 })}>{money(d.net_minor)}</td></tr>
       </tbody>
@@ -160,6 +163,7 @@ export default function TaxPackPage() {
   var [acct, setAcct] = useState(null); // accountant access per company (reports / bank / categories / categories_edit)
   var [tab, setTab] = useState('reports');
   var [histBooks, setHistBooks] = useState(null); // the archived books the server opens for this person
+  var [basis, setBasis] = useState('cash'); // KTC only; cash is what the taxes are filed on
   useEffect(function () { supabase.auth.getSession().then(function (s) { setSignedIn(!!(s && s.data && s.data.session)); }); }, []);
   useEffect(function () {
     if (signedIn !== true) { return; }
@@ -180,19 +184,21 @@ export default function TaxPackPage() {
   function pickYear(c, y) { var p = yearPeriod(c, y); setYear(y); setCFrom(p.from); setCTo(p.to); setRes(null); }
   function pickCompany(k) { setCompany(k); setRes(null); var ys = yearsFor(k); pickYear(k, ys.indexOf(year) >= 0 ? year : ys[0]); }
 
-  function show(rep) {
-    var r = rep || report; setReport(r);
+  var bothBases = TP_COMPANIES[company] && TP_COMPANIES[company].both_bases === true;
+  function pickBasis(b) { setBasis(b); if (res && res.company === company) { show(res.report, b); } }
+  function show(rep, b) {
+    var r = rep || report; setReport(r); var useBasis = b || basis;
     if (!period) { setErr('Choose a valid period.'); return; }
     setBusy('Reading…'); setErr(''); setRes(null);
-    fetchReport(company, r, period).then(function (j) { if (j && j.ok) { setRes(j); } else { setErr((j && j.error) || 'Could not load.'); } }).then(function () { setBusy(''); });
+    fetchReport(company, r, period, useBasis).then(function (j) { if (j && j.ok) { setRes(j); } else { setErr((j && j.error) || 'Could not load.'); } }).then(function () { setBusy(''); });
   }
   function wholeYear() {
     var p = periodOf(year, 'year', null, null, null, company); var list = []; var i = 0;
     setErr(''); setBusy('Building the whole-year workbook…');
     function next() {
-      if (i >= REPORT_KEYS.length) { return toExcel(list, TP_COMPANIES[company].short + '-Tax-pack-' + yearName(company, year) + '.xlsx').catch(function () { setErr('The Excel file could not be made.'); }).then(function () { setBusy(''); }); }
+      if (i >= REPORT_KEYS.length) { return toExcel(list, TP_COMPANIES[company].short + (bothBases ? '-' + basis : '') + '-Tax-pack-' + yearName(company, year) + '.xlsx').catch(function () { setErr('The Excel file could not be made.'); }).then(function () { setBusy(''); }); }
       var k = REPORT_KEYS[i++]; setBusy('Building the whole-year workbook… ' + TP_REPORTS[k]);
-      return fetchReport(company, k, p).then(function (j) { list.push(j && j.ok ? j : { ok: false, company: company, report: k, from: p.from, to: p.to, basis: TP_COMPANIES[company].basis, error: (j && j.error) || 'not available' }); return next(); });
+      return fetchReport(company, k, p, basis).then(function (j) { list.push(j && j.ok ? j : { ok: false, company: company, report: k, from: p.from, to: p.to, basis: TP_COMPANIES[company].basis, error: (j && j.error) || 'not available' }); return next(); });
     }
     next();
   }
@@ -236,6 +242,10 @@ export default function TaxPackPage() {
         {REPORT_KEYS.map(function (k) { return <button key={k} type="button" disabled={!!busy || !mayOpen} onClick={function () { show(k); }} style={Object.assign({}, ctl, report === k && res ? on : {}, k === 'readiness' ? { borderColor: C.gap } : {})}>{TP_REPORTS[k]}</button>; })}
         <span style={{ width: 14 }} />
         <button type="button" disabled={!!busy || !mayOpen} onClick={wholeYear} style={Object.assign({}, ctl, { borderColor: C.ok })}>Whole {yearName(company, year)} → one Excel</button>
+        {bothBases && <span role="group" aria-label="Basis" style={{ display: 'inline-flex', gap: 0, marginLeft: 14, alignItems: 'center' }}>
+          <span style={{ color: C.dim, fontSize: 12, marginRight: 6 }}>Basis</span>
+          {['cash', 'accrual'].map(function (b) { return <button key={b} type="button" aria-pressed={basis === b} disabled={!!busy} onClick={function () { pickBasis(b); }} style={Object.assign({}, ctl, { padding: '6px 14px' }, basis === b ? on : {})}>{TP_BASES[b]}{b === 'cash' ? ' (taxes)' : ''}</button>; })}
+        </span>}
       </div>
       {mayOpen && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>{TP_COMPANIES[company].label} · balance sheet, trial balance and aging are at the last day of the period.</div>}
 
@@ -243,7 +253,7 @@ export default function TaxPackPage() {
       {err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{err}</div>}
       {res && <div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <h2 style={{ fontSize: 18, margin: 0 }}>{TP_REPORTS[res.report]} — {TP_COMPANIES[res.company].short}, {res.from} to {res.to}</h2>
+          <h2 style={{ fontSize: 18, margin: 0 }}>{TP_REPORTS[res.report]} — {TP_COMPANIES[res.company].short}, {res.from} to {res.to}{TP_COMPANIES[res.company].both_bases && res.basis_key ? ' · ' + TP_BASES[res.basis_key] + ' basis' : ''}</h2>
           {res.data && <button type="button" style={ctl} onClick={function () { toExcel([res], fileName(res, 'xlsx')).catch(function () { setErr('The Excel file could not be made.'); }); }}>⬇ Excel</button>}
           {res.data && <button type="button" style={ctl} onClick={function () { if (!toPdf(res)) { setErr('Allow pop-ups for the Hub to make the PDF (it opens the print window: choose "Save as PDF").'); } }}>⬇ PDF</button>}
         </div>
