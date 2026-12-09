@@ -38,6 +38,61 @@ export var P3 = 'accounting.view_invoicing';
 // "Restricted" for Still open. OFF for everyone until the super admin switches it on (never from a role); the super admin always has it.
 export var MANAGERIAL_INSIGHT = 'accounting.managerial_insight';
 export function canSeeInsight(isSuperAdmin, mp) { return isSuperAdmin === true || !!(mp && mp[MANAGERIAL_INSIGHT] === true); }
+// Max 9 Dec (later, on the Stats screen): "another place ... also needs to be restricted. Same places, same things ... it should be
+// restricted in every place that has those items." ONE mask for the Stats / Books period answer: without the switch the server
+// sends NO invoice totals (invoiced, collected, still open — with their counts and rows), no per-month invoiced / collected / net
+// cash, and no income side of the Income Statement (money in by category, real income, taxable income). Bills and spending stay.
+export var INSIGHT_WORDS = 'needs Managerial accounting insight';
+var INSIGHT_INCOME_KEYS = ['in_categories', 'in_transfers', 'in_uncategorized', 'total_in', 'real_income', 'taxable_income', 'not_pnl_in'];
+export function maskStatsInsight(p, allowed) {
+  if (!p || allowed === true) { return p; }
+  var o = Object.assign({}, p);
+  if (p.invoices) { o.invoices = Object.keys(p.invoices).reduce(function (a, k) { a[k] = null; return a; }, {}); }
+  if (p.drills) { o.drills = Object.assign({}, p.drills, { invoiced: [], collected: [], collected_on_period: [], open_invoices: [] }); }
+  if (p.months) {
+    o.months = p.months.map(function (m) {
+      var c = Object.assign({}, m);
+      ['invoiced', 'invoiced_count', 'collected', 'collected_count', 'net', 'net_cash'].forEach(function (k) { if (k in c) { c[k] = null; } });
+      return c;
+    });
+  }
+  if (p.spending) {
+    var s = Object.assign({}, p.spending);
+    INSIGHT_INCOME_KEYS.forEach(function (k) { delete s[k]; });
+    s.in_rows = []; s.income_restricted = true;
+    o.spending = s;
+  }
+  o.insight_restricted = true;
+  return o;
+}
+// Books cash flow: the money collected on invoices (of which SALES) and what is expected in (open invoices due) are invoice totals.
+// The invoice ROWS stay; the totals and what is worked out from them (projected net) are not sent.
+export function maskCashflowInsight(p, allowed) {
+  if (!p || allowed === true) { return p; }
+  var o = Object.assign({}, p);
+  o.sales_in = null;
+  if (p.ahead) { o.ahead = Object.assign({}, p.ahead, { expected_in: null, projected_net: null }); }
+  if (p.drills) {
+    var d = Object.assign({}, p.drills);
+    ['sales_in', 'expected_in'].forEach(function (k) { if (d[k] && !d[k].masked) { d[k] = Object.assign({}, d[k], { sum: null }); } });
+    o.drills = d;
+  }
+  o.insight_restricted = true;
+  return o;
+}
+// Forecast (also the Expected / Late cards on Books): what is coming in per due window is open A/R. Rows stay; the per-window
+// totals, the net / running position worked out from them and the left-out older total are not sent.
+export function maskForecastInsight(p, allowed) {
+  if (!p || allowed === true) { return p; }
+  var o = Object.assign({}, p);
+  if (p.buckets) {
+    o.buckets = {};
+    Object.keys(p.buckets).forEach(function (k) { o.buckets[k] = Object.assign({}, p.buckets[k], { ar: null, net: null, running: null }); });
+  }
+  if (p.excluded_old) { o.excluded_old = Object.assign({}, p.excluded_old, { sum: null }); }
+  o.insight_restricted = true;
+  return o;
+}
 // Books (view: 'books') for a person without the switch: the Still open total and its rows are not sent at all.
 export function maskBooksInsight(p, allowed) {
   if (!p || allowed === true) { return p; }

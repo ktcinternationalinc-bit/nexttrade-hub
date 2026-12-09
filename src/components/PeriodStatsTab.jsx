@@ -8,7 +8,7 @@ import React, { Fragment, useState, useEffect } from 'react';
 import UndoPickBar from './UndoPickBar'; // v55.83-WP — undo the last category pick
 import { keepUndoBar, undoChangedSomething } from '../lib/undo-bar-state'; // v55.83-WS — the Undo bar stays only when the undo can be finished
 import InvoicePeek from './InvoicePeek'; // v55.83-PS — click a reference → the invoice pops up
-import { acctAccess } from '../lib/accounting-access'; // v55.83-RE
+import { acctAccess, canSeeInsight, INSIGHT_WORDS } from '../lib/accounting-access'; // v55.83-RE
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 // v55.83-ZD — a CSV money cell: a withheld figure (null / missing) is "restricted", never 0 and never a crash
 export function csvMoney(x) { return x === null || x === undefined || isNaN(Number(x)) ? 'restricted' : Number(x).toFixed(2); }
@@ -17,7 +17,7 @@ export function historyCoverageCsv(lines, coverage) {
   return coverage && coverage.status === 'unverified' ? lines.concat(['', '"WARNING: ' + HISTORY_WARNING + '"']) : lines;
 }
 export function HistoryCoverageNotice({ coverage }) {
-  return coverage && coverage.status === 'unverified' ? <div role="status" className="mb-3 border-l-4 border-amber-600 bg-amber-50 p-2 text-xs text-amber-950">{HISTORY_WARNING}</div> : null;
+  return coverage && coverage.status === 'unverified' ? <div role="status" className="hub-light mb-3 border-l-4 border-amber-600 bg-amber-50 p-2 text-xs" style={{ color: '#451a03' }}>{HISTORY_WARNING}</div> : null;
 }
 
 var KIND_LABELS = { income: 'Income', cogs: 'Cost of goods sold', expense: 'Expense', other_income: 'Other income', other_expense: 'Other expense', transfer: 'Transfer', not_pnl: 'Not P&L (loan/owner)' }; // v55.83-PW
@@ -332,6 +332,7 @@ export default function PeriodStatsTab(props) {
     var blockedWhy = data && data.spending ? taxPackBlocked(data.spending) : null; // v55.83-XR — no definitive pack from an incomplete report
     if (blockedWhy) { toast.error('The accountant pack is not available: this report is incomplete — ' + blockedWhy + ' Reload and try again.', { duration: 12000 }); return; }
     if (data && data.totals_masked) { toast.error('The accountant pack needs the "Accounting: See Money Totals" permission — totals are hidden for your account.'); return; } // v55.83-QI
+    if (data && data.insight_restricted) { toast.error('The accountant pack needs the "Managerial accounting insight" permission — the invoice and income figures are restricted for your account.'); return; } // Max 9 Dec — never a pack with empty revenue files
     if (data && data.spending_restricted) { toast.error('The accountant pack is not available for these dates: ' + (data.spending_restricted.words || 'the figures include a starting balance only the super admin may see.')); return; } // v55.83-XO (Codex 14:52 P1) — never a pack without its spending files
     // v55.83-PQ (Max, Nov 7 05:09): "need to make sure we have the reports
     // necessary to file our taxes" — one click, every hub CSV the accountant
@@ -380,10 +381,15 @@ export default function PeriodStatsTab(props) {
   var inv = (data && data.invoices) || null;
   var bl = (data && data.bills) || null;
   var dV = (data && data.vis) || VS; // v55.83-RE — the server's decision wins
-  return <div className="rounded-xl p-3" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #e2e8f0' }}><UndoPickBar point={undoPt} busy={undoBusy} onUndo={undoPick} onClose={function () { setUndoPt(null); }} />{/* v55.83-SX (Max, Nov 16: "the font under month can't be seen") — the dark theme repaints the bg-white class (with !important), so that class is gone and the white panel is set inline so dark text is never on a dark background */}
+  // Max 9 Dec — the invoice totals (Invoiced, Collected, Still open, the per-month figures, the income side) need Managerial accounting
+  // insight; the server does not send them without it (insight_restricted), so this only decides what the locked box says
+  var noInsight = !canSeeInsight(isSuperAdmin === true, modulePerms) || !!(data && data.insight_restricted === true);
+  var invOk = !!dV.inv && !noInsight;
+  var invWhy = dV.inv ? INSIGHT_WORDS : 'needs P3 · Invoicing & Collections';
+  return <div className="hub-light rounded-xl p-3" data-testid="period-stats-panel" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #e2e8f0' }}><UndoPickBar point={undoPt} busy={undoBusy} onUndo={undoPick} onClose={function () { setUndoPt(null); }} />{/* v55.83-SX (Max, Nov 16: "the font under month can't be seen") — the dark theme repaints the bg-white class (with !important), so that class is gone and the white panel is set inline so dark text is never on a dark background */}
     <InvoicePeek invoiceId={peekId} onClose={function () { setPeekId(null); }} onEdit={function (id2) { try { window.__ntOpenInvoiceEdit = id2; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id2 })); } catch (e4) {} setPeekId(null); onGo('invoices'); }} />
     <div className="flex gap-2 items-center flex-wrap mb-2">
-      <div className="text-sm font-extrabold text-slate-900">📉 Stats — invoices & bills</div>
+      <div className="text-sm font-extrabold" style={{ color: '#0f172a' }}>📉 Stats — invoices & bills</div>
       <input type="date" className="nt-light px-2 py-1 rounded-lg border border-slate-300 text-xs text-slate-900 bg-white" value={from} onChange={function (e) { setFrom(e.target.value); }} />
       <span className="text-[10px] text-slate-500">→</span>
       <input type="date" className="nt-light px-2 py-1 rounded-lg border border-slate-300 text-xs text-slate-900 bg-white" value={to} onChange={function (e) { setTo(e.target.value); }} />
@@ -418,9 +424,9 @@ export default function PeriodStatsTab(props) {
       <HistoryCoverageNotice coverage={data.history_coverage} />
       <div className="text-[10px] font-extrabold uppercase mb-1" style={{ color: '#065f46' }}>Invoices (money we earn) · {data.from} → {data.to}</div>
       <div className="flex gap-2 flex-wrap mb-3">
-        <Card locked={!dV.inv} why="needs P3 · Invoicing & Collections" onClick={function () { openDrill('invoiced', 'Invoiced in period', 'Customer'); }} label={'Invoiced' + (dV.inv ? ' (' + inv.count + ')' : '')} value={'$' + fmt(inv.invoiced)} bg="#d1fae5" border="#a7f3d0" fg="#065f46" sub="invoices dated in period" />
-        <Card locked={!dV.inv} why="needs P3 · Invoicing & Collections" onClick={function () { openDrill('collected', 'Collected in period', 'Customer'); }} label={'Collected' + (dV.inv ? ' (' + inv.collected_count + ' payments)' : '')} value={'$' + fmt(inv.collected)} bg="#ecfeff" border="#a5f3fc" fg="#155e75" sub="payments received in period" />
-        <Card locked={!dV.inv} why="needs P3 · Invoicing & Collections" onClick={function () { openDrill('open_invoices', 'Still open — period invoices', 'Customer'); }} label="Still open from these" value={'$' + fmt(inv.still_open_from_period)} bg="#ffedd5" border="#fed7aa" fg="#431407" sub="unpaid balance of period invoices" />
+        <Card locked={!invOk} why={invWhy} onClick={function () { openDrill('invoiced', 'Invoiced in period', 'Customer'); }} label={'Invoiced' + (invOk ? ' (' + inv.count + ')' : '')} value={'$' + fmt(inv.invoiced)} bg="#d1fae5" border="#a7f3d0" fg="#065f46" sub="invoices dated in period" />
+        <Card locked={!invOk} why={invWhy} onClick={function () { openDrill('collected', 'Collected in period', 'Customer'); }} label={'Collected' + (invOk ? ' (' + inv.collected_count + ' payments)' : '')} value={'$' + fmt(inv.collected)} bg="#ecfeff" border="#a5f3fc" fg="#155e75" sub="payments received in period" />
+        <Card locked={!invOk} why={invWhy} onClick={function () { openDrill('open_invoices', 'Still open — period invoices', 'Customer'); }} label="Still open from these" value={'$' + fmt(inv.still_open_from_period)} bg="#ffedd5" border="#fed7aa" fg="#431407" sub="unpaid balance of period invoices" />
       </div>
       <div className="text-[10px] font-extrabold uppercase mb-1" style={{ color: '#7f1d1d' }}>Bills (money we owe)</div>
       <div className="flex gap-2 flex-wrap mb-3">
@@ -553,6 +559,7 @@ export default function PeriodStatsTab(props) {
 
         {/* v55.83-PV (Max): "tax reports need data for all of 2026" — the income
             side, from the bank feed (the only DATED full-year money record). */}
+        {data.spending.income_restricted && <div data-testid="stats-income-restricted" className="mt-3 rounded-lg p-2 text-[12px] font-bold" style={{ background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1' }}>🔒 Money in by category and the Income Statement are restricted — {INSIGHT_WORDS}.</div>}
         {data.spending.in_categories && <div className="mt-3">
           <div className="text-xs font-extrabold mb-1" style={{ color: '#0f172a' }}>💰 Money in by category — {data.from} → {data.to} (bank deposits)</div>
           <table className="w-full text-[11px]">

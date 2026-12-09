@@ -54,7 +54,7 @@ import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
 import { feedActivity } from '../../../../lib/work-feed-activity';
 import { privateScope, dropPrivate, isPrivateRow } from '../../../../lib/private-accounts-server'; // v55.83-TP — private bank accounts // v55.83-TO (Codex P1: verified identity for money actions)
 import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server'; // v55.83-QZ2 — review fix
-import { maskCashflow, maskPeriodStats, maskForecast, booksOpenInvoices, maskBooksInsight, MANAGERIAL_INSIGHT } from '../../../../lib/accounting-access'; // v55.83-RE — unified accounting permissions
+import { maskCashflow, maskPeriodStats, maskForecast, booksOpenInvoices, maskBooksInsight, maskStatsInsight, maskCashflowInsight, maskForecastInsight, MANAGERIAL_INSIGHT } from '../../../../lib/accounting-access'; // v55.83-RE — unified accounting permissions
 import { revenueScope } from '../../../../lib/revenue-visibility'; // v55.83-XK
 import { pairReturnedDeposits } from '../../../../lib/returned-deposit-pairing'; // v55.83-ZO
 import { createPeriodStatsReadSafety } from '../../../../lib/period-stats-read-safety';
@@ -386,6 +386,9 @@ export async function POST(req) {
     var canRows = true; // v55.83-RE — card navigation is decided per card group, never blanket-blocked
     var visI = await assertPermission(db, userId, 'accounting.view_invoicing', req);
     var vis = { access: true, fin: canTotals, inv: !!visI.ok, ops: true }; // P1 already passed above
+    // Max 9 Dec — Managerial accounting insight: invoice TOTALS (invoiced, collected, still open / expected in) on Books, Stats and the Forecast
+    var visIns = await assertPermission(db, userId, MANAGERIAL_INSIGHT, req);
+    vis.insight = !!(visIns && visIns.ok === true);
     var visD = await assertPermission(db, userId, 'accounting.change_dates', req);
     var canDates = !!visD.ok;
     var ROW_KEYS = { drills: 1, rows: 1, in_rows: 1, bills_due: 1, expected_in: 1 };
@@ -1177,6 +1180,7 @@ export async function POST(req) {
       var cfPayload = { transfers_between: trfBetween, transfers_unlinked: trfUnlinked, summary: summary, ahead: aheadL, sales_in: r2(sumSalesL), sales_in_count: salesRowsL.length, bills_due: dueBills, expected_in: expIn, drills: drillsL };
       cfPayload.payroll_note = payrollBillsNote(payZD); cfPayload.payroll_lines_note = payrollLinesNote(payZD); // ZD — bills due here leave payroll bills out for a non-super-admin
       cfPayload = maskCashflow(cfPayload, vis); // v55.83-RE — P2 values masked, P1 cards (expected / bills due) stay
+      cfPayload = maskCashflowInsight(cfPayload, vis.insight === true); // Max 9 Dec — sales collected + expected in are invoice totals
       if (!canTotals) { cfPayload.transfers_between = { count: trfBetween.count, total: null }; cfPayload.transfers_unlinked = { count: trfUnlinked.count, total: null }; } // v55.83-SO — money totals stay behind "See Money Totals"
       cfPayload.ok = true; cfPayload.marker = API_BUILD_MARKER; cfPayload.from = fromD; cfPayload.to = toD;
       cfPayload.totals_masked = !canTotals; cfPayload.rows_visible = canRows; cfPayload.vis = vis; cfPayload.date_filters_locked = cfLocked;
@@ -2126,6 +2130,7 @@ export async function POST(req) {
         unflagged: { expenses: unrevOut.count || 0, deposits: unmatchedIn.count || 0 } };
       fcPayload.payroll_note = payrollBillsNote(payZD); fcPayload.payroll_lines_note = payrollLinesNote(payZD); // ZD
       fcPayload = maskForecast(fcPayload, vis); // v55.83-RE — expected / late / bills due stay (P1); net + balance need P2
+      fcPayload = maskForecastInsight(fcPayload, vis.insight === true); // Max 9 Dec — coming in per window is open A/R
       fcPayload.ok = true; fcPayload.marker = API_BUILD_MARKER; fcPayload.today = todayF; fcPayload.bucket_order = BUCKETS;
       fcPayload.bank_balance = vis.fin ? balF : null; // v55.83-RE/RF — P2 + the Bank Balances switch (decided above)
       fcPayload.totals_masked = !canTotals; fcPayload.rows_visible = canRows; fcPayload.vis = vis;
@@ -2713,7 +2718,8 @@ export async function POST(req) {
       }
       if (body.view === 'books' && !userHasPermission(rsPs.ctx, MARGIN_PERMISSION)) { psPayload = booksOpenInvoices(psPayload); }
       // Max 9 Dec — Books "Still open" needs Managerial accounting insight: without it the total and its rows are not sent
-      if (body.view === 'books') { psPayload = maskBooksInsight(psPayload, userHasPermission(rsPs.ctx, MANAGERIAL_INSIGHT) === true); }
+      // Max 9 Dec — Managerial accounting insight: Stats AND Books get no invoice totals / income side without the switch (the same mask for both)
+      psPayload = maskStatsInsight(psPayload, userHasPermission(rsPs.ctx, MANAGERIAL_INSIGHT) === true);
       if (!rsPs.canSee) { psPayload.revenue_restricted = true; }
       if (xoRestrict) { psPayload.spending = null; psPayload.spending_restricted = { reason: xoRestrict.reason, hidden_starting_balances: xoRestrict.hidden_starting_balances, words: 'Spending, tax and P&L figures for these dates are withheld: they ' + xoRestrict.reason + '. Ask the super admin.' }; } // v55.83-XO
       psPayload.totals_masked = !canTotals; psPayload.rows_visible = canRows; psPayload.vis = vis; psPayload.date_filters_locked = pLocked;

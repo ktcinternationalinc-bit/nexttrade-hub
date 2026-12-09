@@ -21,9 +21,11 @@ var STATUS = { paid: ['Paid', '#065f46', '#d1fae5'], partial: ['Partially paid',
 export function CustomersOverviewView(p) {
   var rep = p.report; var sym = rep.currency === 'EGP' ? 'EGP ' : '$';
   var q = String(p.search || '').trim().toLowerCase();
-  var rows = (rep.rows || []).filter(function (r) { return !q || String(r.name).toLowerCase().indexOf(q) >= 0; }).filter(function (r) { return !p.onlyOwing || owesOrUnknown(r); });
+  var rows = (rep.rows || []).filter(function (r) { return !q || String(r.name).toLowerCase().indexOf(q) >= 0; }).filter(function (r) { return !p.onlyOwing || rep.insight_restricted === true || owesOrUnknown(r); });
   // a figure that is only the known part says so; one that is not known at all says "not shown" — never a plain zero
-  function part(v, r) { return v === null || v === undefined ? 'not shown' : sym + fmt(v) + (r.balance_incomplete ? ' (known part)' : ''); }
+  var insOff = rep.insight_restricted === true; // Max 9 Dec — without Managerial accounting insight the server sends no totals (grand or per customer)
+  function part(v, r) { return v === null || v === undefined ? (insOff ? 'Restricted' : 'not shown') : sym + fmt(v) + (r.balance_incomplete ? ' (known part)' : ''); }
+  function amt(v) { return v === null || v === undefined ? 'Restricted' : sym + fmt(v); }
   function overdueInk(amount) { return rep.currency === 'USD' && amount > 0 && amount <= SMALL_OPEN_USD ? '#991b1b' : '#b45309'; }
   var head = [['Customer', 'left'], ['Invoices', 'right'], ['Invoiced in the period', 'right'], ['Paid on those invoices (to date)', 'right'], ['Received in the period', 'right'], ['Still owed on those invoices (today)', 'right'], ['Overdue (today)', 'right']];
   function invoiceTable(r) {
@@ -60,11 +62,11 @@ export function CustomersOverviewView(p) {
           var out = [<tr key={key} onClick={function () { p.onOpen(isOpen ? null : key); }} title={isOpen ? 'Close' : 'Show the invoices of ' + r.name} style={Object.assign({ background: isOpen ? '#e0f2fe' : (i % 2 ? '#f8fafc' : '#ffffff'), color: INK, borderTop: '1px solid ' + LINE, cursor: 'pointer' }, TONE[tone] || {})}>
             <td className="px-2 py-1.5 font-bold">{(isOpen ? '▾ ' : '▸ ') + r.name}{r.arrived_unpaid > 0 && <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-extrabold" style={{ color: '#ffffff', background: '#dc2626' }}>{r.arrived_unpaid + ' arrived, not paid'}</span>}</td>
             <td className="px-2 py-1.5 text-right tabular-nums">{r.invoice_count}{r.open_count > 0 && <span style={{ color: SUB }}>{' · ' + r.open_count + ' open'}</span>}{r.limited_count > 0 && <div style={{ color: '#92400e', fontSize: 9, fontWeight: 700 }}>{r.limited_count + ' not in paid / owed (payments before your history)'}</div>}</td>
-            <td className="px-2 py-1.5 text-right tabular-nums">{sym + fmt(r.invoiced)}</td>
+            <td className="px-2 py-1.5 text-right tabular-nums">{amt(r.invoiced)}</td>
             <td className="px-2 py-1.5 text-right tabular-nums">{part(r.paid_on_those, r)}{r.paid_in_wave_undated > 0 && <div style={{ color: SUB, fontSize: 9 }}>{sym + fmt(r.paid_in_wave_undated) + ' of it paid in Wave, date not recorded'}</div>}</td>
-            <td className="px-2 py-1.5 text-right tabular-nums">{sym + fmt(r.received)}{r.received_on_older > 0 && <div style={{ color: SUB, fontSize: 9 }}>{sym + fmt(r.received_on_older) + ' of it on older invoices'}</div>}{r.received_on_other > 0 && <div style={{ color: SUB, fontSize: 9 }}>{sym + fmt(r.received_on_other) + ' of it on invoices dated after the period, or with no date'}</div>}</td>
+            <td className="px-2 py-1.5 text-right tabular-nums">{amt(r.received)}{r.received_on_older > 0 && <div style={{ color: SUB, fontSize: 9 }}>{sym + fmt(r.received_on_older) + ' of it on older invoices'}</div>}{r.received_on_other > 0 && <div style={{ color: SUB, fontSize: 9 }}>{sym + fmt(r.received_on_other) + ' of it on invoices dated after the period, or with no date'}</div>}</td>
             <td className="px-2 py-1.5 text-right tabular-nums font-extrabold" style={{ color: r.owed > 0 ? '#991b1b' : (r.balance_incomplete ? '#92400e' : '#065f46') }}>{part(r.owed, r)}</td>
-            <td className="px-2 py-1.5 text-right tabular-nums" style={{ color: r.overdue > 0 ? overdueInk(r.overdue) : SUB, fontWeight: r.overdue > 0 ? 800 : 400 }}>{r.overdue === null ? 'not shown' : (r.overdue > 0 ? sym + fmt(r.overdue) + ' (' + r.overdue_count + ')' + (r.balance_incomplete ? ' (known part)' : '') : (r.balance_incomplete ? 'not known' : '—'))}</td>
+            <td className="px-2 py-1.5 text-right tabular-nums" style={{ color: r.overdue > 0 ? overdueInk(r.overdue) : SUB, fontWeight: r.overdue > 0 ? 800 : 400 }}>{r.overdue === null ? (insOff ? 'Restricted' : 'not shown') : (r.overdue > 0 ? sym + fmt(r.overdue) + ' (' + r.overdue_count + ')' + (r.balance_incomplete ? ' (known part)' : '') : (r.balance_incomplete ? 'not known' : '—'))}</td>
           </tr>];
           if (isOpen) { out.push(<tr key={key + ':open'}><td colSpan={7} className="px-3 py-2" style={{ background: '#f0f9ff', borderTop: '1px solid #7dd3fc' }}>{invoiceTable(r)}</td></tr>); }
           return out; })}
@@ -82,7 +84,8 @@ export function CustomersOverviewView(p) {
       </table>
     </div>
     {(rep.rows || []).some(function (r) { return r.limited_count > 0; }) && <div className="text-[11px] mt-1 font-bold rounded p-1.5" style={{ color: '#92400e', background: '#fef3c7', border: '1px solid #fcd34d' }}>Some invoices have payments from before the history you can see. Their paid and left-to-pay are not shown, and they are NOT counted in paid, owed or overdue — so those figures are a known part only, not the full amount. These customers stay in the list when “only customers who still owe” is ticked.</div>}
-    {rep.totals_masked && <div className="text-[11px] mt-1" style={{ color: SUB }}>The grand total row is shown only to people with the “see totals” switch.{rep.other_currencies_exist ? ' Some invoices in another currency are not in this list.' : ''}</div>}
+    {insOff && <div data-testid="overview-insight-note" className="text-[11px] mt-1 font-bold rounded p-1.5" style={{ color: '#334155', background: '#f1f5f9', border: '1px solid #cbd5e1' }}>🔒 Invoiced, paid, received, still owed and overdue totals are restricted — needs Managerial accounting insight. Open a customer to see its invoices.</div>}
+    {rep.totals_masked && !insOff && <div className="text-[11px] mt-1" style={{ color: SUB }}>The grand total row is shown only to people with the “see totals” switch.{rep.other_currencies_exist ? ' Some invoices in another currency are not in this list.' : ''}</div>}
     {(rep.other_currencies || []).length > 0 && <div className="text-[11px] mt-1 font-bold" style={{ color: '#92400e' }}>{'Not in these figures (other currency, never added in): ' + rep.other_currencies.map(function (c) { return c.count + ' invoice(s) in ' + c.currency + ' = ' + fmt(c.invoiced); }).join(' · ')}</div>}
   </div>;
 }

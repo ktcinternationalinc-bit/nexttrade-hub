@@ -8,6 +8,7 @@ import InvoicePeek from './InvoicePeek'; // v55.83-QN (Max 15:49: "invoices shou
 import { isArEligible } from '../lib/ar-eligibility';
 import { supabase } from '../lib/supabase';
 import { canViewAccountingCustomers, canViewCustomerAr, canSeeAmounts } from '../lib/bank-permissions';
+import { canSeeInsight } from '../lib/accounting-access'; // Max 9 Dec — a customer's invoiced / paid / open TOTALS need Managerial accounting insight
 import { fetchAllRows } from '../lib/fetch-all-rows';
 import { isPaymentVoid } from '../lib/payment-matching';
 import { getActiveWaveBusiness, scopeIfRegistered } from '../lib/wave-business';
@@ -32,6 +33,8 @@ export default function AccountingCustomerHistory(props) {
   var _role = userProfile && userProfile.role;
   var mayView = canViewAccountingCustomers(isSuperAdmin, modulePerms, _role) || canViewCustomerAr(isSuperAdmin, modulePerms);
   var showAmt = canSeeAmounts(isSuperAdmin, modulePerms);
+  var seeInsight = canSeeInsight(isSuperAdmin === true, modulePerms);
+  function tot(v) { return seeInsight ? money(v, showAmt) : (showAmt ? 'Restricted' : '•••'); } // the invoice rows below keep their own amounts
   var toast = props.toast || { error: function () {}, success: function () {} };
 
   var [customers, setCustomers] = useState([]);
@@ -214,7 +217,7 @@ export default function AccountingCustomerHistory(props) {
                       {groupMembers(c.id).length > 1 && <span className="text-[9px] rounded px-1 py-0.5 font-extrabold" style={{ background: '#e0e7ff', color: '#312e81' }}>⛓ {groupMembers(c.id).length} merged</span>}
                       {c.needs_review === true && <span className="text-[9px] bg-amber-400 text-amber-950 rounded px-1 font-bold">review</span>}
                     </div>
-                    <div className="text-[10px] text-slate-400">Open: {money(st.open, showAmt)}</div>
+                    <div className="text-[10px] text-slate-400">Open: {tot(st.open)}</div>
                   </div>
                 );
               })}
@@ -255,10 +258,10 @@ export default function AccountingCustomerHistory(props) {
 
               {/* AR summary — v55.83-KB: EVERY bubble reflects the permitted window for employees; super-admin sees all. */}
               <div className="grid grid-cols-4 gap-2 mb-3">
-                <Card label="Total invoiced" val={money(sum.invoiced, showAmt)} bg="bg-slate-100 text-slate-900" />
-                <Card label="Paid (Wave)" val={money(sum.waveePaid, showAmt)} bg="bg-sky-100 text-sky-950" />
-                <Card label="Paid (Hub/Plaid)" val={money(sum.hubPaid, showAmt)} bg="bg-violet-100 text-violet-950" />
-                <Card label="Open balance" val={money(sum.open, showAmt)} bg="bg-rose-100 text-rose-950" />
+                <Card label="Total invoiced" val={tot(sum.invoiced)} bg="bg-slate-100 text-slate-900" />
+                <Card label="Paid (Wave)" val={tot(sum.waveePaid)} bg="bg-sky-100 text-sky-950" />
+                <Card label="Paid (Hub/Plaid)" val={tot(sum.hubPaid)} bg="bg-violet-100 text-violet-950" />
+                <Card label="Open balance" val={tot(sum.open)} bg="bg-rose-100 text-rose-950" />
               </div>
               <div className="text-[10px] text-slate-500 mb-2 -mt-1">{sum.windowed ? <span>These totals show the permitted window only: <b>{labelForWindow(visCfg.window, visCfg.customDays)}</b> (from {arFloor}). A super-admin set this in Settings → Accounting Visibility.</span> : <span>Showing <b>all history</b> (super-admin).</span>}</div>
               <div className="flex gap-2 mb-2 text-[11px]">
@@ -266,7 +269,7 @@ export default function AccountingCustomerHistory(props) {
                 <Pill label="Paid" v={sum.paidCount} c="bg-emerald-600 text-white" />
                 <Pill label="Partial" v={sum.partialCount} c="bg-amber-500 text-amber-950" />
                 <Pill label="Overdue" v={sum.overdueCount} c="bg-rose-800 text-white" />
-                <Pill label="Total paid" v={money(sum.totalPaid, showAmt)} c="bg-slate-700 text-white" />
+                <Pill label="Total paid" v={tot(sum.totalPaid)} c="bg-slate-700 text-white" />
               </div>
               {/* v55.83-JZ — invoice-count breakdown so a "98 vs 53" mismatch is explainable on-screen. */}
               {(function () {

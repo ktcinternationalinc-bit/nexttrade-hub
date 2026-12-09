@@ -10,7 +10,7 @@ import { createClient } from '@supabase/supabase-js';
 import { verifiedCaller } from '../../../../lib/verified-caller';
 import { assertPermission } from '../../../../lib/server-permissions';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
-import { buildCustomersOverview, maskOverviewTotals } from '../../../../lib/customers-overview';
+import { buildCustomersOverview, maskOverviewTotals, maskOverviewInsight } from '../../../../lib/customers-overview';
 
 var API_BUILD_MARKER = 'v55.83-VN-customers-overview';
 var PAGE = 1000; var MAX_ROWS = 60000;
@@ -69,6 +69,8 @@ export async function POST(req) {
       today: new Date().toISOString().substring(0, 10), business: body.business === 'EG' ? 'EG' : 'US'
     });
     report = maskOverviewTotals(report, canTotals);
+    var ins = await assertPermission(db, userId, 'accounting.managerial_insight', req); // Max 9 Dec — invoice totals need Managerial accounting insight
+    report = maskOverviewInsight(report, !!(ins && ins.ok === true));
     report.ok = true;
     report.warehouse_source = whSource; report.warehouse_is_staging = whSource !== 'nextrade-live'; report.warehouse_note = whNote;
     report.api_build_marker = API_BUILD_MARKER;

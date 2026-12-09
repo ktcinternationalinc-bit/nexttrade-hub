@@ -34,12 +34,12 @@ ok('4: AR summary() windows EVERYTHING (filter gates the whole bubble incl. open
   /s\.invoiced \+= total; s\.waveePaid \+= wave; s\.hubPaid \+= hub; s\.open \+= bal;/.test(ar) &&
   !/openAllTime/.test(ar));
 ok('KB-AR1: AR Open balance card uses the windowed sum.open (not an all-time value)',
-  /<Card label="Open balance" val=\{money\(sum\.open, showAmt\)\}/.test(ar));
+  /<Card label="Open balance" val=\{tot\(sum\.open\)\}/.test(ar)); // Max 9 Dec — tot() = the same windowed sum, Restricted without Managerial accounting insight
 var led = rd('src/components/CustomerLedger.jsx');
 ok('KB-LED1: CustomerLedger summary windows EVERYTHING incl. the balance (no all-time bypass)',
   /if \(!isWithinWindow\(i\.invoice_date, ledgerFloor\)\) \{ return; \} \/\/ employees: only the permitted period/.test(led) &&
   /s\.balance \+= bal;/.test(led) &&
-  /<Card label="Balance due" val=\{money\(summary\.balance, currency\)\}/.test(led));
+  /<Card label="Balance due" val=\{tot\(summary\.balance, currency\)\}/.test(led));
 ok('KB-LED2: ledger statement running balance is period-based for employees (recomputed over the window)',
   /var win = statement\.filter\(function \(e\) \{ return \(e\.date \|\| ''\) >= ledgerFloor; \}\);[\s\S]{0,120}run \+= e\.debit - e\.credit; return Object\.assign\(\{\}, e, \{ running: run \}\)/.test(led));
 

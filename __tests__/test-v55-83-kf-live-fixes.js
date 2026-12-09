@@ -35,7 +35,7 @@ ok('2: AR invoice table sorts by date, default newest-first (desc), with a click
 ok('3: AR Paid/Partial/Total-paid pills use solid high-contrast classes (readable on dark bg)',
   /label="Paid" v=\{sum\.paidCount\} c="bg-emerald-600 text-white"/.test(ar) &&
   /label="Partial" v=\{sum\.partialCount\} c="bg-amber-500 text-amber-950"/.test(ar) &&
-  /label="Total paid" v=\{money\(sum\.totalPaid, showAmt\)\} c="bg-slate-700 text-white"/.test(ar));
+  /label="Total paid" v=\{tot\(sum\.totalPaid\)\} c="bg-slate-700 text-white"/.test(ar));
 
 // (4) Bank silo grouping by account effective silo
 ok('4: Bank tab groups by each ACCOUNT\'s effective silo (override → connection → unassigned)',

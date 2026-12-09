@@ -36,12 +36,12 @@ ok('2a: four labeled groups, each answering one question',
   /4 · WHAT'S AHEAD — falling due in the NEXT 30 DAYS/.test(bh)); // (PS made group 4 forward-looking)
 ok('2b: cohort group = INVOICED / PAID ON THESE / STILL OPEN, with the cohort drill wired',
   // RE (Max Nov 8 15:12, unified permissions) moved the count into the label only when the card's group is allowed — realigned
-  /PAID ON THESE' \+ \(V\.inv \? ' \(/.test(bh) && /received in period, on THESE invoices only/.test(bh) &&
+  /PAID ON THESE' \+ \(VI \? ' \(/.test(bh) && /received in period, on THESE invoices only/.test(bh) &&
   /keys: \[\{ key: 'collected_on_period', sign: 1 \}\]/.test(bh) &&
   /collected_on_period: \{ count: inv2\.collected_on_period_count \|\| 0, sum: inv2\.collected_on_period \|\| 0/.test(bh));
 ok('2c: all-collections card explains itself (old invoices included, rows say which)',
   // RE (Max Nov 8 15:12, unified permissions) moved the count into the label only when the card's group is allowed — realigned
-  /COLLECTED — ALL INVOICES' \+ \(V\.inv \? ' \(/.test(bh) && /each row says if its invoice is from this period or older/.test(bh));
+  /COLLECTED — ALL INVOICES' \+ \(VI \? ' \(/.test(bh) && /each row says if its invoice is from this period or older/.test(bh));
 ok('2d: bank cards say how transfers are treated (SO: linked transfers between own accounts are NOT counted), SALES is "of which"',
   // RE (Max Nov 8 15:12, unified permissions) moved the count into the label only when the card's group is allowed — realigned
   // v55.83-SO realign (Max Nov 15: "Internal transfers must not incorrectly inflate income, expenses, or totals") — superseded: the cards used to INCLUDE transfers.

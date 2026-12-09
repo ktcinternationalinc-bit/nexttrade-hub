@@ -110,9 +110,10 @@ export async function POST(req) {
         var rem = await db.from('invoice_reminders').select('invoice_id, channel, created_at').in('invoice_id', ids.slice(0, 500)).order('created_at', { ascending: false });
         (rem.data || []).forEach(function (r) { if (!lastBy[r.invoice_id]) { lastBy[r.invoice_id] = { channel: r.channel, at: r.created_at }; } });
       }
+      var remIns = await assertPermission(db, userId, 'accounting.managerial_insight', req); // Max 9 Dec — the open total needs Managerial accounting insight; the rows stay
       return NextResponse.json({ ok: true, min_days: minDays,
         rows: late.slice(0, 100).map(function (r) { return Object.assign({}, r, { last_reminder: lastBy[r.invoice_id] || null }); }),
-        total_late: late.length, total_open: r2(late.reduce(function (s, r) { return s + r.open; }, 0)) });
+        total_late: late.length, total_open: (remIns && remIns.ok === true) ? r2(late.reduce(function (s, r) { return s + r.open; }, 0)) : null });
     }
 
     if (action === 'send') {

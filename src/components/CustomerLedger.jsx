@@ -10,6 +10,7 @@ import RestrictedNotice from './RestrictedNotice';
 import { fetchAllRows } from '../lib/fetch-all-rows';
 import { isArEligible } from '../lib/ar-eligibility';
 import { canViewCustomerAr, canViewInvoices } from '../lib/bank-permissions';
+import { canSeeInsight } from '../lib/accounting-access'; // Max 9 Dec — the summary TOTALS need Managerial accounting insight
 import { getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered, canWriteToWaveBusiness } from '../lib/wave-business';
 import { isPaymentVoid as isPaymentVoidCanonical } from '../lib/payment-matching';
 import { invoiceClosedTag, wavePaidWithoutClosed } from '../lib/invoice-closed'; // Max 5 Dec 2026 — closed as paid without a payment
@@ -41,6 +42,8 @@ export default function CustomerLedger(props) {
   // and a legit admin/owner without explicit invoice/AR grants was wrongly blocked from this tab.
   var role = userProfile && userProfile.role;
   var allowed = isSuperAdmin || canViewCustomerAr(isSuperAdmin, modulePerms) || canViewInvoices(isSuperAdmin, modulePerms, role);
+  var seeInsight = canSeeInsight(isSuperAdmin === true, modulePerms);
+  function tot(v, cur) { return seeInsight ? money(v, cur) : 'Restricted'; } // the statement lines keep their own amounts
 
   var [loading, setLoading] = useState(true);
   var [customers, setCustomers] = useState([]);
@@ -355,11 +358,11 @@ export default function CustomerLedger(props) {
 
           {/* Summary cards */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-slate-100">
-            <Card label="Total invoiced (AR)" val={money(summary.invoiced, currency)} bg="bg-slate-800" />
-            <Card label="Wave-imported paid" val={money(summary.waveePaid, currency)} bg="bg-slate-800" />
-            <Card label="Hub / Plaid / manual paid" val={money(summary.hubPaid, currency)} bg="bg-slate-800" />
-            <Card label="Total paid" val={money(summary.waveePaid + summary.hubPaid, currency)} bg="bg-emerald-100 text-emerald-950" />
-            <Card label="Balance due" val={money(summary.balance, currency)} bg="bg-rose-100 text-rose-950" />
+            <Card label="Total invoiced (AR)" val={tot(summary.invoiced, currency)} bg="bg-slate-800" />
+            <Card label="Wave-imported paid" val={tot(summary.waveePaid, currency)} bg="bg-slate-800" />
+            <Card label="Hub / Plaid / manual paid" val={tot(summary.hubPaid, currency)} bg="bg-slate-800" />
+            <Card label="Total paid" val={tot(summary.waveePaid + summary.hubPaid, currency)} bg="bg-emerald-100 text-emerald-950" />
+            <Card label="Balance due" val={tot(summary.balance, currency)} bg="bg-rose-100 text-rose-950" />
             <Card label="Open invoices" val={summary.openCount} bg="bg-slate-800" />
             <Card label="Overdue invoices" val={summary.overdue} bg="bg-amber-100 text-amber-950" />
             <Card label={'Drafts (not in AR)'} val={summary.draftCount + ' · ' + money(summary.draftValue, currency)} bg="bg-slate-800" />
@@ -479,7 +482,7 @@ export default function CustomerLedger(props) {
                     </tr>;
                   })}
                   {statement.length === 0 && <tr><td colSpan={7} className="px-3 py-4 text-center text-slate-500">No AR activity in {currency}.</td></tr>}
-                  {statement.length > 0 && <tr className="bg-slate-950/60"><td colSpan={6} className="px-2 py-2 text-right font-extrabold text-slate-200">Balance due</td><td className="px-2 py-2 text-right font-extrabold text-rose-300">{money(summary.balance, currency)}</td></tr>}
+                  {statement.length > 0 && <tr className="bg-slate-950/60"><td colSpan={6} className="px-2 py-2 text-right font-extrabold text-slate-200">Balance due</td><td className="px-2 py-2 text-right font-extrabold text-rose-300">{tot(summary.balance, currency)}</td></tr>}
                 </tbody>
               </table>
             </div>

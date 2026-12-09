@@ -154,6 +154,16 @@ export function maskOverviewTotals(report, canSeeTotals) {
   return Object.assign({}, report, { totals: null, other_currencies: [], other_currencies_exist: (report.other_currencies || []).length > 0, totals_masked: true });
 }
 
+// Max 9 Dec — Managerial accounting insight: without the switch the answer carries NO totals — not the grand total row and not the
+// per-customer invoiced / paid / received / owed / overdue. The customers and their invoices (the rows) stay.
+var INSIGHT_ROW_KEYS = ['invoiced', 'paid_on_those', 'paid_in_wave_undated', 'received', 'received_on_older', 'received_on_other', 'owed', 'overdue'];
+export function maskOverviewInsight(report, allowed) {
+  if (!report || allowed === true) { return report; }
+  var o = Object.assign({}, report, { totals: null, totals_masked: true, other_currencies: [], other_currencies_exist: (report.other_currencies || []).length > 0 || report.other_currencies_exist === true, insight_restricted: true });
+  o.rows = (report.rows || []).map(function (r) { var c = Object.assign({}, r); INSIGHT_ROW_KEYS.forEach(function (k) { if (k in c) { c[k] = null; } }); return c; });
+  return o;
+}
+
 // "Only customers who still owe" — a customer whose balance is withheld (in part or in full) STAYS in that list: an unknown
 // balance is not a settled one.
 export function owesOrUnknown(row) { return !!row && ((Number(row.owed) || 0) > 0 || (row.limited_count || 0) > 0); }

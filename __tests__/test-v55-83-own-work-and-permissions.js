@@ -176,7 +176,7 @@ var BOTH = { 'accounting.clickbooks.access': true, 'bills.manage': true, 'bills.
   check('3b: Books without the switch: the Still open total and its rows are not sent; bills owed are untouched; the answer says why', masked.invoices.still_open_from_period === null && masked.drills.open_invoices.length === 0 && masked.drills.billed.length === 1 && masked.bills.still_open_from_period === 77 && masked.insight_restricted === true, masked);
   check('3c: … the original figures are not changed in place, and with the switch nothing is touched', payload.invoices.still_open_from_period === 1234.5 && payload.drills.open_invoices.length === 1 && AA.maskBooksInsight(payload, true) === payload);
   var route = src('src/app/api/accounting/bills/route.js');
-  check('3d: the Books request (view: books) applies it on the server from the signed-in person’s own switches (import + use)', /maskBooksInsight, MANAGERIAL_INSIGHT \} from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/accounting-access'/.test(route) && /if \(body\.view === 'books'\) \{ psPayload = maskBooksInsight\(psPayload, userHasPermission\(rsPs\.ctx, MANAGERIAL_INSIGHT\) === true\); \}/.test(route));
+  check('3d: the Books request (view: books) applies it on the server from the signed-in person’s own switches (import + use)', route.indexOf("maskStatsInsight, maskCashflowInsight, maskForecastInsight, MANAGERIAL_INSIGHT } from '../../../../lib/accounting-access'") > 0 && route.indexOf('psPayload = maskStatsInsight(psPayload, userHasPermission(rsPs.ctx, MANAGERIAL_INSIGHT) === true);') > 0 && route.indexOf("if (body.view === 'books') { psPayload = maskBooksInsight(") < 0);
   var SP = src('src/lib/server-permissions.js');
   check('3e: only the super admin can switch it on (never from a role)', SP.indexOf("SENSITIVE_PERMS['accounting.managerial_insight'] = 1;") > 0);
   check('3f: the switch is on both permission screens', src('src/components/SettingsTab.jsx').indexOf("key: 'accounting.managerial_insight'") > 0 && src('src/components/BankingAccessPanel.jsx').indexOf("key: 'accounting.managerial_insight'") > 0);
@@ -258,6 +258,94 @@ var BOTH = { 'accounting.clickbooks.access': true, 'bills.manage': true, 'bills.
   check('5d: what the assistant may read: Sales, Checks and Debts each ALSO need the Treasury switch; flagging an invoice too', guard5.indexOf("sales: canSeeMoneyModule(ctx, ['Treasury']) && canSeeMoneyModule(ctx, ['Sales']),") > 0
     && guard5.indexOf("checks: canSeeMoneyModule(ctx, ['Treasury']) && canSeeMoneyModule(ctx, ['Checks', 'Treasury']),") > 0 && guard5.indexOf("debts: canSeeMoneyModule(ctx, ['Treasury']) && canSeeMoneyModule(ctx, ['Debts']),") > 0
     && guard5.indexOf("if (!canSeeMoneyModule(ctx, ['Treasury'])) { return { ok: false, status: 403") > 0);
+
+  console.log('6 — the same invoice totals are restricted in EVERY place (Max 9 Dec, on the Stats screen: "Same places, same things")');
+  var statsP = { invoices: { invoiced: 2290934.22, count: 106, collected: 2108737.73, collected_count: 240, collected_on_period: 9, collected_on_period_count: 1, still_open_from_period: 705369.79 },
+    bills: { billed: 1215223.58, count: 308, paid: 5, paid_count: 1, still_open_from_period: 496494.86 },
+    months: [{ month: '2026-06', invoiced: 400876.98, invoiced_count: 17, collected: 303477.4, collected_count: 9, billed: 384040.35, billed_count: 73, bills_paid: 10, net: 293477.4, net_cash: 293477.4 }],
+    spending: { categories: [{ key: 'rent', total: 5 }], total_out: 5, real_spending: 5, rows: [{ id: 1 }], deductible_spending: 5, in_categories: [{ key: 'sales', total: 9 }], in_transfers: { total: 1 }, in_uncategorized: { total: 2 }, total_in: 12, real_income: 11, in_rows: [{ id: 2 }], taxable_income: 9, not_pnl_in: { total: 0 } },
+    drills: { invoiced: [{ ref: 'A' }], collected: [{ ref: 'A' }], collected_on_period: [{ ref: 'A' }], open_invoices: [{ ref: 'A' }], billed: [{ ref: 'B' }], bills_paid: [{ ref: 'B' }], open_bills: [{ ref: 'B' }] } };
+  var sm = AA.maskStatsInsight(statsP, false), smJson = JSON.stringify(sm);
+  check('6a: Stats without the switch: Invoiced, Collected and Still open (figures, counts and rows) are not sent at all', Object.keys(sm.invoices).length === 7 && Object.keys(sm.invoices).every(function (k) { return sm.invoices[k] === null; })
+    && sm.drills.invoiced.length === 0 && sm.drills.collected.length === 0 && sm.drills.collected_on_period.length === 0 && sm.drills.open_invoices.length === 0 && sm.insight_restricted === true, sm.invoices);
+  check('6b: … month by month: Invoiced, Collected and Net cash are withheld; bills entered and bills paid stay', sm.months[0].invoiced === null && sm.months[0].invoiced_count === null && sm.months[0].collected === null && sm.months[0].net === null && sm.months[0].net_cash === null
+    && sm.months[0].billed === 384040.35 && sm.months[0].bills_paid === 10 && sm.months[0].month === '2026-06', sm.months[0]);
+  check('6c: … the income side of the Income Statement is withheld (money in by category, real income, taxable income, deposit rows); spending stays', !('in_categories' in sm.spending) && !('real_income' in sm.spending) && !('taxable_income' in sm.spending) && !('total_in' in sm.spending)
+    && sm.spending.in_rows.length === 0 && sm.spending.income_restricted === true && sm.spending.categories.length === 1 && sm.spending.total_out === 5 && sm.spending.rows.length === 1 && sm.spending.deductible_spending === 5, sm.spending);
+  check('6d: … none of the invoice or income figures is anywhere in the answer; bills owed are untouched', ['2290934.22', '2108737.73', '705369.79', '400876.98', '303477.4', '293477.4'].every(function (n) { return smJson.indexOf(n) < 0; })
+    && sm.bills.billed === 1215223.58 && sm.bills.still_open_from_period === 496494.86 && sm.drills.billed.length === 1 && sm.drills.open_bills.length === 1);
+  check('6e: … the original is not changed in place; with the switch nothing is touched; the small Books answer is masked the same way', statsP.invoices.invoiced === 2290934.22 && statsP.months[0].collected === 303477.4 && statsP.spending.real_income === 11 && AA.maskStatsInsight(statsP, true) === statsP
+    && AA.maskStatsInsight({ invoices: { still_open_from_period: 5 }, drills: { open_invoices: [{ ref: 'A' }] }, books_open_only: true }, false).invoices.still_open_from_period === null);
+  var stats6 = src('src/components/PeriodStatsTab.jsx');
+  check('6f: the Stats screen: the three invoice boxes are locked by the insight rule and say what is needed; the accountant pack refuses; the income note shows',
+    stats6.split('<Card locked={!invOk} why={invWhy}').length === 4 && stats6.indexOf('<Card locked={!dV.inv}') < 0
+    && stats6.indexOf('var noInsight = !canSeeInsight(isSuperAdmin === true, modulePerms) || !!(data && data.insight_restricted === true);') > 0
+    && stats6.indexOf("var invWhy = dV.inv ? INSIGHT_WORDS : 'needs P3 · Invoicing & Collections';") > 0
+    && stats6.indexOf("if (data && data.insight_restricted) { toast.error('The accountant pack needs the \"Managerial accounting insight\" permission") > 0
+    && stats6.indexOf('data-testid="stats-income-restricted"') > 0);
+  check('6g: the Stats screen text can be read on its white panel ("you can\'t see the font there"): the panel and its yellow note carry hub-light, the title has its own dark colour',
+    stats6.indexOf('<div className="hub-light rounded-xl p-3" data-testid="period-stats-panel" style={{ background: \'#ffffff\', color: \'#0f172a\'') > 0
+    && stats6.indexOf('className="hub-light mb-3 border-l-4 border-amber-600 bg-amber-50 p-2 text-xs" style={{ color: \'#451a03\' }}') > 0
+    && stats6.indexOf('<div className="text-sm font-extrabold" style={{ color: \'#0f172a\' }}>📉 Stats — invoices & bills</div>') > 0 && stats6.indexOf('text-sm font-extrabold text-slate-900">📉 Stats') < 0);
+  check('6h: Books: Invoiced, Paid on these and Collected follow the same rule as Still open (figure, count and click)', books.split('gv(VI, ').length === 4 && books.split('go(VI, ').length === 4 && books.indexOf('gv(V.inv, ') < 0 && books.indexOf('go(V.inv, ') < 0
+    && books.indexOf('var VI = !!V.inv && seeInsight;') > 0 && books.split('sub={insSub(').length === 4);
+
+  console.log('7 — … and on every other U.S. screen that shows them (Dashboard, Customers overview, Open Balances, Forecast, Books, Sales Report, AR History, Ledger)');
+  var cfP = { sales_in: 900.5, sales_in_count: 3, summary: { came_in: 1000 }, ahead: { expected_in: 4321.25, expected_in_count: 4, due_out: 50, projected_net: 4271.25 }, expected_in: [{ ref: 'A', open: 4321.25 }],
+    drills: { sales_in: { count: 3, sum: 900.5, rows: [{ ref: 'A' }] }, expected_in: { count: 4, sum: 4321.25, rows: [{ ref: 'A' }] }, bills_due: { count: 1, sum: 50, rows: [{ ref: 'B' }] }, came_in: { masked: true, count: null, sum: null, rows: [] } } };
+  var cfM = AA.maskCashflowInsight(cfP, false);
+  check('7a: Books cash flow without the switch: the SALES collected, EXPECTED IN and the projected net are not sent; the invoice rows and bills due stay', cfM.sales_in === null && cfM.ahead.expected_in === null && cfM.ahead.projected_net === null && cfM.ahead.due_out === 50
+    && cfM.drills.sales_in.sum === null && cfM.drills.sales_in.rows.length === 1 && cfM.drills.expected_in.sum === null && cfM.drills.expected_in.rows.length === 1 && cfM.drills.bills_due.sum === 50 && cfM.drills.came_in.masked === true
+    && cfM.insight_restricted === true && cfP.sales_in === 900.5 && cfP.ahead.expected_in === 4321.25 && AA.maskCashflowInsight(cfP, true) === cfP, cfM);
+  var fcP = { buckets: { 'D0-30': { ar: 700.75, ar_count: 2, ap: 30, ap_count: 1, net: 670.75, running: 670.75 }, 'L1-30': { ar: 55.5, ar_count: 1, ap: 0, ap_count: 0, net: 55.5, running: 726.25 } }, rows: [{ kind: 'in', amount: 700.75 }], excluded_old: { count: 2, sum: 99.99 } };
+  var fcM = AA.maskForecastInsight(fcP, false);
+  check('7b: Forecast without the switch: coming in per window, the net / running position and the left-out older total are not sent; bills due, counts and rows stay', fcM.buckets['D0-30'].ar === null && fcM.buckets['L1-30'].ar === null && fcM.buckets['D0-30'].net === null && fcM.buckets['L1-30'].running === null
+    && fcM.buckets['D0-30'].ap === 30 && fcM.buckets['D0-30'].ar_count === 2 && fcM.rows.length === 1 && fcM.excluded_old.sum === null && fcM.excluded_old.count === 2 && fcM.insight_restricted === true
+    && fcP.buckets['D0-30'].ar === 700.75 && AA.maskForecastInsight(fcP, true) === fcP, fcM);
+  var CO = require(path.join(root, 'src/lib/customers-overview.js'));
+  var ovP = { currency: 'USD', rows: [{ customer_id: 'c1', name: 'Houston Co', invoice_count: 2, open_count: 1, limited_count: 0, invoiced: 1500.25, paid_on_those: 400.5, paid_in_wave_undated: 0, received: 400.5, received_on_older: 0, received_on_other: 0, owed: 1099.75, overdue: 300.25, overdue_count: 1,
+    invoices: [{ id: 'a1', number: 'US-1', date: '2026-07-01', total: 1000, paid: 400.5, balance: 599.5, status: 'partial' }] }],
+    totals: { customers: 1, invoice_count: 2, invoiced: 1500.25, paid_on_those: 400.5, received: 400.5, owed: 1099.75, overdue: 300.25 }, other_currencies: [{ currency: 'EGP', count: 1, invoiced: 77.7 }], totals_masked: false };
+  var ovM = CO.maskOverviewInsight(ovP, false);
+  check('7c: Customers overview without the switch: no grand total, no per-customer invoiced / paid / received / owed / overdue, no other-currency total; the customers and their invoices stay',
+    ovM.totals === null && ovM.totals_masked === true && ovM.other_currencies.length === 0 && ovM.other_currencies_exist === true && ovM.insight_restricted === true && ovM.rows.length === 1
+    && ['invoiced', 'paid_on_those', 'received', 'owed', 'overdue'].every(function (k) { return ovM.rows[0][k] === null; }) && ovM.rows[0].name === 'Houston Co' && ovM.rows[0].invoice_count === 2 && ovM.rows[0].invoices.length === 1
+    && ovP.rows[0].invoiced === 1500.25 && ovP.totals.owed === 1099.75 && CO.maskOverviewInsight(ovP, true) === ovP, ovM.rows[0]);
+  var ReactDS = require('react-dom/server'), ReactReal = require('react');
+  var COV = require(path.join(root, 'src/components/CustomersOverviewTab.jsx')).CustomersOverviewView;
+  var htmlOff = ReactDS.renderToStaticMarkup(ReactReal.createElement(COV, { report: ovM, open: null, onOpen: function () {}, search: '', onlyOwing: true, onOpenInvoice: function () {} }));
+  var htmlOn = ReactDS.renderToStaticMarkup(ReactReal.createElement(COV, { report: ovP, open: null, onOpen: function () {}, search: '', onlyOwing: false, onOpenInvoice: function () {} }));
+  check('7d: the REAL Customers overview table without the switch: every money cell says Restricted, no figure is on the screen, the customer is still listed (even under "only customers who still owe"), and the note says why',
+    htmlOff.indexOf('Houston Co') > 0 && htmlOff.split('Restricted').length >= 6 && ['1,500.25', '400.50', '1,099.75', '300.25', '77.70'].every(function (n) { return htmlOff.indexOf(n) < 0; })
+    && htmlOff.indexOf('data-testid="overview-insight-note"') > 0 && htmlOff.indexOf('$0.00') < 0 && htmlOff.indexOf('not shown') < 0, htmlOff.slice(0, 400));
+  check('7e: … and with the switch it is exactly as before (1,500.25 invoiced · 1,099.75 owed · the grand total row)', htmlOn.indexOf('$1,500.25') > 0 && htmlOn.indexOf('$1,099.75') > 0 && htmlOn.indexOf('All 1 customers') > 0 && htmlOn.indexOf('overview-insight-note') < 0 && htmlOn.indexOf('Restricted') < 0);
+  check('7f: the server applies all of it from the signed-in person’s own switch: Books cash flow, Forecast, Customers overview, Open Balances, late-reminder total, Sales Report',
+    route.indexOf('var visIns = await assertPermission(db, userId, MANAGERIAL_INSIGHT, req);') > 0 && route.indexOf('vis.insight = !!(visIns && visIns.ok === true);') > 0
+    && route.indexOf('cfPayload = maskCashflowInsight(cfPayload, vis.insight === true);') > 0 && route.indexOf('fcPayload = maskForecastInsight(fcPayload, vis.insight === true);') > 0
+    && src('src/app/api/accounting/customers-overview/route.js').indexOf("var ins = await assertPermission(db, userId, 'accounting.managerial_insight', req);") > 0 && src('src/app/api/accounting/customers-overview/route.js').indexOf('report = maskOverviewInsight(report, !!(ins && ins.ok === true));') > 0
+    && src('src/app/api/reconcile/nexttrade/route.js').indexOf("var prIns = await assertPermission(db, userId, 'accounting.managerial_insight', req);") > 0 && src('src/app/api/reconcile/nexttrade/route.js').indexOf('obInsight = !!(prIns && prIns.ok === true);') > 0
+    && src('src/app/api/reconcile/nexttrade/route.js').indexOf('total_open: obInsight ? Math.round(totOpen * 100) / 100 : null') > 0 && src('src/app/api/reconcile/nexttrade/route.js').indexOf('overdue_open: obInsight ? Math.round(totOd * 100) / 100 : null') > 0
+    && src('src/app/api/accounting/reminders/route.js').indexOf("var remIns = await assertPermission(db, userId, 'accounting.managerial_insight', req);") > 0 && src('src/app/api/accounting/reminders/route.js').indexOf('total_open: (remIns && remIns.ok === true) ? r2(late.reduce(') > 0
+    && src('src/app/api/accounting/sales-report/route.js').indexOf("var permIns = await assertPermission(db, userId, 'accounting.managerial_insight', req);") > 0 && src('src/app/api/accounting/sales-report/route.js').indexOf('if (!permIns || permIns.ok !== true) {') > 0 && src('src/app/api/accounting/sales-report/route.js').indexOf('insight_restricted: true }, { status: 403 });') > 0);
+  var dash7 = src('src/components/AccountingDashboard.jsx');
+  check('7g: Accounting Dashboard: Open AR, Paid in period, Overdue, the Due windows, other-currency Open AR, the Σ line, money received today and customer balances all follow the rule; the screen says why',
+    dash7.indexOf("function tmoney(n) { return seeTotals && seeInsight ? (csym() + fmt(n)) : 'Restricted'; }") > 0 && dash7.indexOf("function tdue(n) { return seeUpcoming && seeInsight ? (csym() + fmt(n)) : 'Restricted'; }") > 0
+    && dash7.indexOf("function tover(n) { return seeOverdue && seeInsight ? (csym() + fmt(n)) : 'Restricted'; }") > 0 && dash7.indexOf("big={seeTotals && seeInsight ? (n.cur + ' ' + fmt(n.open)) : 'Restricted'}") > 0
+    && dash7.indexOf('data-testid="dash-drill-restricted"') > 0 && dash7.indexOf("sub={(seeInsight ? money(d.paidTodayTotal) : 'Restricted') + (") > 0 && dash7.indexOf('data-testid="dash-cust-restricted"') > 0 && dash7.indexOf('data-testid="dash-insight-note"') > 0
+    && dash7.indexOf('var seeInsight = canSeeInsight(isSuperAdmin === true, modulePerms);') > 0);
+  var ob7 = src('src/components/OpenBalancesTab.jsx'), cf7 = src('src/components/CashForecastTab.jsx'), sr7 = src('src/components/SalesReportTab.jsx'), ah7 = src('src/components/AccountingCustomerHistory.jsx'), cl7 = src('src/components/CustomerLedger.jsx');
+  check('7h: Open Balances and the Forecast show Restricted for a withheld total (never a zero)', ob7.indexOf("{tt.total_open == null ? 'Restricted' : Number(tt.total_open).toLocaleString()}") > 0 && ob7.indexOf("{tt.overdue_open == null ? 'Restricted' : Number(tt.overdue_open).toLocaleString()}") > 0
+    && ob7.indexOf("{data.insight_restricted ? 'amount restricted' : '$' + hiddenSum.toLocaleString()}") > 0 && cf7.indexOf("{B[b].ar == null ? 'Restricted' : '$' + fmt(B[b].ar)}") > 0
+    && cf7.indexOf("{data.insight_restricted && drill && drill.kind !== 'out' ? 'Restricted' : '$' + fmt(Math.abs(drillSum()))}") > 0 && cf7.indexOf("(data.excluded_old.sum == null ? 'amount restricted' : '$' + fmt(data.excluded_old.sum))") > 0);
+  check('7i: Books: SALES collected, EXPECTED, LATE, TOTAL OVERDUE, the strip, the running position and the late-reminder total follow the rule', books.indexOf('function insAmt(v) { return (!seeInsight || v === null || v === undefined) ? RESTRICTED : ') > 0
+    && books.split('value={insAmt(fc.buckets[').length === 3 && books.indexOf('value={insAmt(cf.ahead.expected_in)}') > 0 && books.indexOf('<Card label="TOTAL OVERDUE" value={insAmt([') > 0 && books.indexOf('>{insAmt(fc.buckets[b].ar)}<div') > 0
+    && books.indexOf("value={gv(V.fin && seeInsight && cf.sales_in !== null, ") > 0 && books.indexOf('value={gv(V.fin && seeInsight && cf.ahead.projected_net !== null, ') > 0 && books.indexOf('{V.fin && seeInsight && <tr style=') > 0
+    && books.indexOf('{fc.bank_balance && seeInsight && <tr style=') > 0 && books.indexOf("{late.total_open == null ? 'amount restricted' : '$' + fmt(late.total_open) + ' open'}") > 0 && books.indexOf("value={'$' + fmt(fc.buckets[") < 0);
+  check('7j: Sales Report: refused by the server, and the screen says Restricted in plain words (never blank)', sr7.indexOf("if (j && j.insight_restricted === true) { setData({ insight_restricted: true, error: j.error }); return; }") > 0 && sr7.indexOf('data-testid="sales-report-restricted"') > 0
+    && sr7.indexOf('if (data && data.insight_restricted === true) {') < sr7.indexOf('  var tt = data && data.totals;') && sr7.indexOf('if (data && data.insight_restricted === true) {') > 0);
+  check('7k: Customer AR History and Customer Ledger: the summary boxes (invoiced, paid, open / balance due) follow the rule; the invoice lines keep their amounts', ah7.split('val={tot(sum.').length === 5 && ah7.indexOf('<Pill label="Total paid" v={tot(sum.totalPaid)}') > 0 && ah7.indexOf('Open: {tot(st.open)}</div>') > 0
+    && ah7.indexOf("function tot(v) { return seeInsight ? money(v, showAmt) : (showAmt ? 'Restricted' : '•••'); }") > 0 && cl7.split('val={tot(summary.').length === 6 && cl7.indexOf('{tot(summary.balance, currency)}</td></tr>}') > 0
+    && cl7.indexOf("function tot(v, cur) { return seeInsight ? money(v, cur) : 'Restricted'; }") > 0 && ah7.indexOf('val={money(sum.') < 0 && cl7.indexOf('val={money(summary.') < 0);
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

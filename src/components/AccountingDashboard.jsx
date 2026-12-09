@@ -12,7 +12,7 @@ import { isPaymentVoid } from '../lib/payment-matching';
 import { canViewBank, canSeeAmounts, canViewCompanyTotals, canViewArSummary, canViewArCustomerBalances, canViewArOverdue, canViewArUpcomingDue, canViewArInvoiceBalances, canManageOverdueDashboard } from '../lib/bank-permissions';
 import { isArEligible } from '../lib/ar-eligibility';
 import { canSeeMargin } from '../lib/margin-visibility';
-import { acctAccess } from '../lib/accounting-access'; // v55.83-RE
+import { acctAccess, canSeeInsight, INSIGHT_WORDS } from '../lib/accounting-access'; // v55.83-RE
 import { fetchAllRows } from '../lib/fetch-all-rows';
 import { getActiveWaveBusiness, scopeIfRegistered } from '../lib/wave-business';
 import { businessOfInvoice } from '../lib/business-of';
@@ -54,9 +54,12 @@ export default function AccountingDashboard(props) {
   var showPaidInPeriod = canSeeMargin(isSuperAdmin, modulePerms);
   function csym() { return d && d.activeCur === 'EGP' ? 'EGP ' : '$'; }
   function money(n) { return (seeAmounts && AV.fin) ? (csym() + fmt(n)) : (AV.fin ? '•••••' : 'Restricted'); } // v55.83-RE — money received is a P2 value
-  function tmoney(n) { return seeTotals ? (csym() + fmt(n)) : 'Restricted'; }
-  function tdue(n) { return seeUpcoming ? (csym() + fmt(n)) : 'Restricted'; }
-  function tover(n) { return seeOverdue ? (csym() + fmt(n)) : 'Restricted'; }
+  // Max 9 Dec — every invoice TOTAL on this screen (Open AR, Paid in period, Overdue, Due windows, customer balances) needs Managerial
+  // accounting insight. The cards still open their invoices (the rows stay); only the totals say Restricted.
+  var seeInsight = canSeeInsight(isSuperAdmin === true, modulePerms);
+  function tmoney(n) { return seeTotals && seeInsight ? (csym() + fmt(n)) : 'Restricted'; }
+  function tdue(n) { return seeUpcoming && seeInsight ? (csym() + fmt(n)) : 'Restricted'; }
+  function tover(n) { return seeOverdue && seeInsight ? (csym() + fmt(n)) : 'Restricted'; }
   function armoney(n) { return seeInvoiceBal ? (csym() + fmt(n)) : 'Restricted'; }
   // v55.83-GH — overdue write actions (seeWaveSync is computed above, before anyAccess).
   var canManageOverdue = canManageOverdueDashboard(isSuperAdmin, modulePerms, _role);
@@ -335,7 +338,7 @@ export default function AccountingDashboard(props) {
           drill.rows.forEach(function (r) { sT += Number(r.total) || 0; sP += Number(r.paid) || 0; sB += Number(r.balance) || 0; });
           return (
             <div className="flex gap-4 flex-wrap text-[11px] font-extrabold mb-2 px-2 py-1.5 rounded" style={{ background: '#f1f5f9', color: '#0f172a' }}>
-              <span>Σ Total: {fmt(sT)}</span><span>Σ Paid: {fmt(sP)}</span><span>Σ Balance: {fmt(sB)}</span>
+              {seeInsight ? <><span>Σ Total: {fmt(sT)}</span><span>Σ Paid: {fmt(sP)}</span><span>Σ Balance: {fmt(sB)}</span></> : <span data-testid="dash-drill-restricted">Σ totals restricted — {INSIGHT_WORDS}</span>}
               <span className="font-semibold text-slate-500">— these rows ARE the card's number; the matching Σ equals it to the cent</span>
             </div>
           );
@@ -423,6 +426,7 @@ export default function AccountingDashboard(props) {
       )}
 
       {/* A — Receivables Summary */}
+      {!seeInsight && <div data-testid="dash-insight-note" className="mb-2 rounded-lg p-2 text-[12px] font-bold" style={{ background: '#1e293b', color: '#fde68a', border: '1px solid #92400e' }}>🔒 Invoice totals on this screen (Open AR, Paid in period, Overdue, Due) are restricted — {INSIGHT_WORDS}. Each card still opens its invoices.</div>}
       <Section title="A · Receivables summary">
         <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))' }}>
           <Stat title={'Open AR (' + (d.activeCur || 'USD') + ')'} big={tmoney(d.openTotal)} sub={seeTotals ? (d.openCount + ' open · invoices DATED in this period · same number as Books → "Still open (from these)"') : ''} tone="bg-slate-800"
@@ -441,7 +445,7 @@ export default function AccountingDashboard(props) {
           <div className="mt-2">
             <div className="text-[11px] font-bold text-amber-300 mb-1">This business, other currency (e.g. an Egyptian customer invoiced in USD) — shown separately, never summed into {d.activeCur === 'EGP' ? 'EGP' : 'USD'}:</div>
             <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))' }}>
-              {d.nonUsd.map(function (n) { return <Stat key={n.cur} title={'Open AR (' + n.cur + ')'} big={seeTotals ? (n.cur + ' ' + fmt(n.open)) : 'Restricted'} sub={seeTotals ? (n.count + ' invoice(s) · native') : ''} tone="bg-amber-900" />; })}
+              {d.nonUsd.map(function (n) { return <Stat key={n.cur} title={'Open AR (' + n.cur + ')'} big={seeTotals && seeInsight ? (n.cur + ' ' + fmt(n.open)) : 'Restricted'} sub={seeTotals ? (n.count + ' invoice(s) · native') : ''} tone="bg-amber-900" />; })}
             </div>
             <div className="text-[10px] text-slate-400 mt-1">To fold these into one USD figure, log the USD↔currency rate in FX Rates and they’ll convert; until then they stay in their own currency.</div>
           </div>
@@ -510,7 +514,7 @@ export default function AccountingDashboard(props) {
       <Section title="D · Bank review">
         <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))' }}>
           {mayView ? <Stat title="Unmatched bank txns" big={d.unmatchedCount} sub="not yet reviewed/matched" tone={d.unmatchedCount ? 'bg-amber-900' : 'bg-slate-800'} /> : <Stat title="Unmatched bank txns" big="Restricted" sub="bank view permission required" tone="bg-slate-800" />}
-          {mayView ? <Stat title="Payments received today" big={d.paidTodayCount} sub={money(d.paidTodayTotal) + (d.paidTodayDefaultScoped ? ' · default account' : ' · all silo accounts')} tone="bg-emerald-900" /> : <Stat title="Payments received today" big="Restricted" sub="bank view permission required" tone="bg-slate-800" />}
+          {mayView ? <Stat title="Payments received today" big={d.paidTodayCount} sub={(seeInsight ? money(d.paidTodayTotal) : 'Restricted') + (d.paidTodayDefaultScoped ? ' · default account' : ' · all silo accounts')} tone="bg-emerald-900" /> : <Stat title="Payments received today" big="Restricted" sub="bank view permission required" tone="bg-slate-800" />}
         </div>
         <div className="flex items-center gap-2 mt-2">
           {mayView && <button onClick={function () { if (props.onOpenBankReview) { props.onOpenBankReview(); } }} className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-xs font-bold">🏦 Open Bank Review &amp; Matching</button>}
@@ -537,7 +541,7 @@ export default function AccountingDashboard(props) {
       {/* Top customers — separate permission: ar.view_customer_balances */}
       <Section title="Top customer balances">
         <div className="bg-white text-slate-900 rounded-lg p-3">
-          {!seeCustBalances ? <div className="text-xs text-slate-500 italic">You don't have permission to view customer balances.</div> :
+          {!seeInsight ? <div data-testid="dash-cust-restricted" className="text-xs italic" style={{ color: '#475569' }}>Customer balance totals are restricted — {INSIGHT_WORDS}.</div> : !seeCustBalances ? <div className="text-xs text-slate-500 italic">You don't have permission to view customer balances.</div> :
             d.custBalances.length === 0 ? <div className="text-xs text-slate-500 italic">No outstanding balances.</div> :
             d.custBalances.map(function (c, i) {
               return <div key={i} className="flex justify-between text-xs py-1 border-b border-slate-100 last:border-0"><span className="font-medium text-slate-900 truncate">{c.name}</span><span className="font-mono font-bold text-slate-900">{'$' + fmt(c.bal)}</span></div>;

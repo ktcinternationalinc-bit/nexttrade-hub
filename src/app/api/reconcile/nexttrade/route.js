@@ -164,8 +164,11 @@ export async function POST(req) {
     // v55.83-OK — Open Balances is money data: gated by the SAME grant that
     // governs invoice balances everywhere (AI Reports, checks): Settings →
     // Permissions → "AR: View Invoice Balances". Super admin passes always.
+    var obInsight = true; // Max 9 Dec — the Open Balances totals need Managerial accounting insight (the rows stay)
     if (action === 'open_balances') {
       var pr2 = await assertPermission(db, userId, 'ar.view_invoice_balances', req);
+      var prIns = await assertPermission(db, userId, 'accounting.managerial_insight', req);
+      obInsight = !!(prIns && prIns.ok === true);
       if (!pr2 || pr2.ok !== true) { return NextResponse.json({ error: 'This needs the "AR: View Invoice Balances" permission — grant it in Settings → Module Access.' }, { status: 403 }); }
     } else if (RUN_ACTIONS[action] === true) {
       // v55.83-RG — saved reconciliations: Owner/Admin, or anyone granted
@@ -387,7 +390,7 @@ export async function POST(req) {
       rows2.sort(function (a, b) { return b.balance_due - a.balance_due; });
       var totOpen = 0; var totOd = 0; var cOd = 0;
       rows2.forEach(function (r) { totOpen += r.balance_due; if (r.overdue) { cOd += 1; totOd += r.balance_due; } });
-      return NextResponse.json({ ok: true, rows: rows2.slice(0, 500), totals: { count: rows2.length, total_open: Math.round(totOpen * 100) / 100, overdue_count: cOd, overdue_open: Math.round(totOd * 100) / 100 }, api_build_marker: API_BUILD_MARKER });
+      return NextResponse.json({ ok: true, rows: rows2.slice(0, 500), totals: { count: rows2.length, total_open: obInsight ? Math.round(totOpen * 100) / 100 : null, overdue_count: cOd, overdue_open: obInsight ? Math.round(totOd * 100) / 100 : null }, insight_restricted: !obInsight, api_build_marker: API_BUILD_MARKER });
     }
 
     if (action === 'report') {

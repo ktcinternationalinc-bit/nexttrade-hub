@@ -39,7 +39,7 @@ export default function SalesReportTab(props) {
     hubFetch('/api/accounting/sales-report', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ user_id: userProfile && userProfile.id, date_from: f || null, date_to: t || null }) })
       .then(function (r) { return r.json(); })
-      .then(function (j) { if (!j || j.ok !== true) { toast.error((j && j.error) || 'Report failed'); return; } setData(j); })
+      .then(function (j) { if (j && j.insight_restricted === true) { setData({ insight_restricted: true, error: j.error }); return; } if (!j || j.ok !== true) { toast.error((j && j.error) || 'Report failed'); return; } setData(j); })
       .catch(function (e) { toast.error('Report failed: ' + ((e && e.message) || 'network')); })
       .finally(function () { setBusy(false); });
   }
@@ -53,6 +53,13 @@ export default function SalesReportTab(props) {
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
   }
 
+  // Max 9 Dec — the server refuses the Sales Report without Managerial accounting insight: say so plainly (never a blank screen)
+  if (data && data.insight_restricted === true) {
+    return <div data-testid="sales-report-restricted" className="hub-light rounded-xl p-3" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #e2e8f0' }}>
+      <div className="text-sm font-extrabold mb-1" style={{ color: '#0f172a' }}>📈 Sales Report</div>
+      <div className="rounded-lg p-2 text-[12px] font-bold" style={{ background: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1' }}>🔒 Restricted — the Sales Report needs the Managerial accounting insight permission. The super admin grants it in Settings → Banking & Accounting Access.</div>
+    </div>;
+  }
   var tt = data && data.totals;
   var th = { background: '#0f172a', color: '#fff' };
   return (

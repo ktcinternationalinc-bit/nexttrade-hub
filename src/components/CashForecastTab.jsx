@@ -95,7 +95,7 @@ export default function CashForecastTab(props) {
                 return <td key={b} className="py-1 px-1 text-right">
                   <button onClick={function () { setDrill({ bucket: b, kind: 'in' }); }} className="w-full rounded-lg px-2 py-1.5 text-right"
                     style={{ background: '#d1fae5', color: '#065f46', border: '1px solid #a7f3d0' }}>
-                    <div className="font-extrabold tabular-nums">${fmt(B[b].ar)}</div>
+                    <div className="font-extrabold tabular-nums">{B[b].ar == null ? 'Restricted' : '$' + fmt(B[b].ar)}</div>
                     <div className="text-[10px] font-semibold" style={{ opacity: 0.8 }}>{B[b].ar_count} invoice(s)</div>
                   </button></td>;
               })}
@@ -133,7 +133,7 @@ export default function CashForecastTab(props) {
         </table>
       </div>
       <div className="text-[10px] mt-2" style={{ color: '#64748b' }}>
-        Dates come from each invoice's/bill's due date (falling back to its document date). ⚠ columns are money already LATE, aged by how long — never dressed up as future cash. Click any green/red card for the exact rows behind it.{data.excluded_old && data.excluded_old.count > 0 ? ' · Only invoices CREATED since Apr 1, 2026 are counted — ' + data.excluded_old.count + ' older invoice(s) ($' + fmt(data.excluded_old.sum) + ') excluded as pre-system history (payments may never have been matched); they remain in All Invoices / Open Balances.' : ''}
+        Dates come from each invoice's/bill's due date (falling back to its document date). ⚠ columns are money already LATE, aged by how long — never dressed up as future cash. Click any green/red card for the exact rows behind it.{data.excluded_old && data.excluded_old.count > 0 ? ' · Only invoices CREATED since Apr 1, 2026 are counted — ' + data.excluded_old.count + ' older invoice(s) (' + (data.excluded_old.sum == null ? 'amount restricted' : '$' + fmt(data.excluded_old.sum)) + ') excluded as pre-system history (payments may never have been matched); they remain in All Invoices / Open Balances.' : ''}
       </div>
     </div>
 
@@ -180,7 +180,7 @@ export default function CashForecastTab(props) {
         </tbody>
         <tfoot><tr style={{ borderTop: '2px solid #cbd5e1', color: '#0f172a' }}>
           <td className="py-2 pr-2 font-extrabold" colSpan={6}>Σ total — equals the card to the cent</td>
-          <td className="py-2 pr-2 text-right font-extrabold tabular-nums">${fmt(Math.abs(drillSum()))}</td><td /></tr></tfoot>
+          <td className="py-2 pr-2 text-right font-extrabold tabular-nums">{data.insight_restricted && drill && drill.kind !== 'out' ? 'Restricted' : '$' + fmt(Math.abs(drillSum()))}</td><td /></tr></tfoot>
       </table></div>
     </div>}
   </div>;

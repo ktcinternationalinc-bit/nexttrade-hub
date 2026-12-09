@@ -79,9 +79,9 @@ export default function OpenBalancesTab(props) {
       {tt && (
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mb-2">
           <div className="rounded-lg p-2" style={{ background: '#f1f5f9', color: '#0f172a' }}><div className="text-[10px] font-bold">Invoices with balance</div><div className="text-lg font-black">{tt.count}</div></div>
-          <div className="rounded-lg p-2" style={{ background: '#fee2e2', color: '#450a0a' }}><div className="text-[10px] font-bold">Total open</div><div className="text-lg font-black">{Number(tt.total_open).toLocaleString()}</div></div>
+          <div className="rounded-lg p-2" style={{ background: '#fee2e2', color: '#450a0a' }}><div className="text-[10px] font-bold">Total open</div><div className="text-lg font-black">{tt.total_open == null ? 'Restricted' : Number(tt.total_open).toLocaleString()}</div></div>
           <div className="rounded-lg p-2" style={{ background: '#ffedd5', color: '#431407' }}><div className="text-[10px] font-bold">Overdue invoices</div><div className="text-lg font-black">{tt.overdue_count}</div></div>
-          <div className="rounded-lg p-2" style={{ background: '#ffedd5', color: '#431407' }}><div className="text-[10px] font-bold">Overdue amount</div><div className="text-lg font-black">{Number(tt.overdue_open).toLocaleString()}</div></div>
+          <div className="rounded-lg p-2" style={{ background: '#ffedd5', color: '#431407' }}><div className="text-[10px] font-bold">Overdue amount</div><div className="text-lg font-black">{tt.overdue_open == null ? 'Restricted' : Number(tt.overdue_open).toLocaleString()}</div></div>
         </div>
       )}
       {data && (data.rows || []).length === 0 && <div className="text-[11px] font-bold p-2 rounded" style={{ background: '#dcfce7', color: '#052e16' }}>🎉 No open balances in this period.</div>}
@@ -126,7 +126,7 @@ export default function OpenBalancesTab(props) {
               );
             })}</tbody>
           </table>
-          {hideSmall && hiddenCount > 0 && <div className="text-[10px] mt-1 font-bold" style={{ color: '#9a3412' }}>{hiddenCount} small balance(s) under $200 hidden — ${hiddenSum.toLocaleString()} in total, still open and still counted in the cards above.</div>}
+          {hideSmall && hiddenCount > 0 && <div className="text-[10px] mt-1 font-bold" style={{ color: '#9a3412' }}>{hiddenCount} small balance(s) under $200 hidden — {data.insight_restricted ? 'amount restricted' : '$' + hiddenSum.toLocaleString()} in total, still open and still counted in the cards above.</div>}
         </div>
       ); })()}
     </div>

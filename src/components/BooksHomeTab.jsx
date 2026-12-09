@@ -212,6 +212,9 @@ export default function BooksHomeTab(props) {
   var RESTRICTED = 'Restricted';
   // Max 9 Dec 2026 — Books "Still open" needs Managerial accounting insight (the server does not send the number without it)
   var seeInsight = canSeeInsight(isSuperAdmin === true, modulePerms) && !(ps && ps.insight_restricted === true);
+  var VI = !!V.inv && seeInsight; // Max 9 Dec — every invoice total on Books (Invoiced, Paid on these, Collected, Still open) needs Managerial accounting insight
+  function insAmt(v) { return (!seeInsight || v === null || v === undefined) ? RESTRICTED : '$' + fmt(v); } // an invoice total the server may have withheld
+  function insSub(t) { return V.inv && !seeInsight ? 'needs Managerial accounting insight' : t; }
   function gv(ok, text) { return ok ? text : RESTRICTED; }
   function go(ok, fn) { return ok ? fn : null; }
   function Card(p2) {
@@ -257,7 +260,7 @@ export default function BooksHomeTab(props) {
             <div className="flex gap-2 flex-wrap">
               <Card label={'CAME IN' + (V.fin ? ' (' + sum.actual_in_count + ' bank txns)' : '')} value={gv(V.fin, '$' + fmt(sum.actual_in))} bg="#d1fae5" border="#a7f3d0" fg="#065f46" sub="settled deposits — transfers between your own accounts are not counted"
                 onClick={go(V.fin, function () { setCfDrill({ title: 'Came in — settled bank deposits', keys: [{ key: 'came_in', sign: 1 }] }); })} />
-              <Card label={'of which SALES' + (V.fin ? ' (' + (cf.sales_in_count || 0) + ')' : '')} value={gv(V.fin, '$' + fmt(cf.sales_in || 0))} bg="#ecfdf5" border="#6ee7b7" fg="#064e3b" sub="deposits matched to invoices / customer payments"
+              <Card label={'of which SALES' + (V.fin ? ' (' + (cf.sales_in_count || 0) + ')' : '')} value={gv(V.fin && seeInsight && cf.sales_in !== null, '$' + fmt(cf.sales_in || 0))} bg="#ecfdf5" border="#6ee7b7" fg="#064e3b" sub="deposits matched to invoices / customer payments"
                 onClick={go(V.fin, function () { setCfDrill({ title: 'Sales received — deposits matched to invoices or categorized customer payment', keys: [{ key: 'sales_in', sign: 1 }] }); })} />
               <Card label={'WENT OUT' + (V.fin ? ' (' + sum.actual_out_count + ')' : '')} value={gv(V.fin, '$' + fmt(sum.actual_out))} bg="#fee2e2" border="#fecaca" fg="#7f1d1d" sub="settled spending — transfers between your own accounts are not counted"
                 onClick={go(V.fin, function () { setCfDrill({ title: 'Went out — settled bank spending', keys: [{ key: 'went_out', sign: -1 }] }); })} />
@@ -273,10 +276,10 @@ export default function BooksHomeTab(props) {
           {ps && ps.invoices && <div>
             <div className="text-[11px] font-extrabold mb-1 rounded px-2 py-1" style={{ color: '#0f172a', background: '#e2e8f0', display: 'inline-block' }}>🧾 2 · INVOICES CREATED IN THIS PERIOD — and what happened to those exact invoices</div>
             <div className="flex gap-2 flex-wrap">
-              {showInvoiceActivity && <><Card label={'INVOICED' + (V.inv ? ' (' + (ps.invoices.count || 0) + ' invoices)' : '')} value={gv(V.inv, '$' + fmt(ps.invoices.invoiced))} bg="#eef2ff" border="#c7d2fe" fg="#312e81" sub="invoices issued in the period"
-                onClick={go(V.inv, function () { setCfDrill({ src: 'ps', title: 'Invoiced — actual invoices issued in this period', keys: [{ key: 'invoiced', sign: 1 }] }); })} />
-              <Card label={'PAID ON THESE' + (V.inv ? ' (' + (ps.invoices.collected_on_period_count || 0) + ' payments)' : '')} value={gv(V.inv, '$' + fmt(ps.invoices.collected_on_period || 0))} bg="#ecfdf5" border="#6ee7b7" fg="#064e3b" sub="received in period, on THESE invoices only"
-                onClick={go(V.inv, function () { setCfDrill({ src: 'ps', title: 'Paid in this period on invoices created in this period', keys: [{ key: 'collected_on_period', sign: 1 }] }); })} /></>}
+              {showInvoiceActivity && <><Card label={'INVOICED' + (VI ? ' (' + (ps.invoices.count || 0) + ' invoices)' : '')} value={gv(VI, '$' + fmt(ps.invoices.invoiced))} bg="#eef2ff" border="#c7d2fe" fg="#312e81" sub={insSub('invoices issued in the period')}
+                onClick={go(VI, function () { setCfDrill({ src: 'ps', title: 'Invoiced — actual invoices issued in this period', keys: [{ key: 'invoiced', sign: 1 }] }); })} />
+              <Card label={'PAID ON THESE' + (VI ? ' (' + (ps.invoices.collected_on_period_count || 0) + ' payments)' : '')} value={gv(VI, '$' + fmt(ps.invoices.collected_on_period || 0))} bg="#ecfdf5" border="#6ee7b7" fg="#064e3b" sub={insSub('received in period, on THESE invoices only')}
+                onClick={go(VI, function () { setCfDrill({ src: 'ps', title: 'Paid in this period on invoices created in this period', keys: [{ key: 'collected_on_period', sign: 1 }] }); })} /></>}
               <Card label="STILL OPEN (from these)" value={gv(V.inv && seeInsight, '$' + fmt(ps.invoices.still_open_from_period))} bg="#fffbeb" border="#fcd34d" fg="#78350f" sub={V.inv && !seeInsight ? 'needs Managerial accounting insight' : 'invoiced in period, not yet paid (any date)'}
                 onClick={go(V.inv && seeInsight, function () { setCfDrill({ src: 'ps', title: 'Still open — invoiced in this period, not yet paid', keys: [{ key: 'open_invoices', sign: 1 }] }); })} />
             </div>
@@ -284,8 +287,8 @@ export default function BooksHomeTab(props) {
           {showInvoiceActivity && ps.invoices && <div>
             <div className="text-[11px] font-extrabold mb-1 rounded px-2 py-1" style={{ color: '#0f172a', background: '#e2e8f0', display: 'inline-block' }}>💰 3 · ALL INVOICE MONEY RECEIVED THIS PERIOD — whatever the invoice's date (old invoices included)</div>
             <div className="flex gap-2 flex-wrap">
-              <Card label={'COLLECTED — ALL INVOICES' + (V.inv ? ' (' + (ps.invoices.collected_count || 0) + ' payments)' : '')} value={gv(V.inv, '$' + fmt(ps.invoices.collected))} bg="#ecfdf5" border="#6ee7b7" fg="#064e3b" sub="each row says if its invoice is from this period or older"
-                onClick={go(V.inv, function () { setCfDrill({ src: 'ps', title: 'Collected — every invoice payment received in this period (old invoices included)', keys: [{ key: 'collected', sign: 1 }] }); })} />
+              <Card label={'COLLECTED — ALL INVOICES' + (VI ? ' (' + (ps.invoices.collected_count || 0) + ' payments)' : '')} value={gv(VI, '$' + fmt(ps.invoices.collected))} bg="#ecfdf5" border="#6ee7b7" fg="#064e3b" sub={insSub('each row says if its invoice is from this period or older')}
+                onClick={go(VI, function () { setCfDrill({ src: 'ps', title: 'Collected — every invoice payment received in this period (old invoices included)', keys: [{ key: 'collected', sign: 1 }] }); })} />
             </div>
           </div>}
           {cf.ahead && <div>
@@ -299,14 +302,14 @@ export default function BooksHomeTab(props) {
                   fed by the SAME buckets as the strip (one source of truth). */}
               {fc && fc.buckets && ['D0-30', 'D31-60', 'D61-90', 'D90+'].map(function (bk) {
                 var LB = { 'D0-30': 'EXPECTED ≤30 DAYS', 'D31-60': 'EXPECTED 31–60', 'D61-90': 'EXPECTED 61–90', 'D90+': 'EXPECTED 90+ DAYS' };
-                return <Card key={bk} label={LB[bk] + ' (' + fc.buckets[bk].ar_count + ' inv)'} value={'$' + fmt(fc.buckets[bk].ar)} bg="#ecfeff" border="#a5f3fc" fg="#155e75" sub={bk === 'D0-30' ? 'open invoices due in the next 30 days' : 'open invoices due in this window'}
+                return <Card key={bk} label={LB[bk] + ' (' + fc.buckets[bk].ar_count + ' inv)'} value={insAmt(fc.buckets[bk].ar)} bg="#ecfeff" border="#a5f3fc" fg="#155e75" sub={bk === 'D0-30' ? 'open invoices due in the next 30 days' : 'open invoices due in this window'}
                   onClick={function () { setFcDrill({ bucket: bk, kind: 'in' }); }} />;
               })}
-              {!(fc && fc.buckets) && <Card label={'EXPECTED IN (' + cf.ahead.expected_in_count + ' invoices due)'} value={'$' + fmt(cf.ahead.expected_in)} bg="#ecfeff" border="#a5f3fc" fg="#155e75" sub="open invoices due in the next 30 days"
+              {!(fc && fc.buckets) && <Card label={'EXPECTED IN (' + cf.ahead.expected_in_count + ' invoices due)'} value={insAmt(cf.ahead.expected_in)} bg="#ecfeff" border="#a5f3fc" fg="#155e75" sub="open invoices due in the next 30 days"
                 onClick={function () { setCfDrill({ title: 'Expected in — open invoices due in the next 30 days', keys: [{ key: 'expected_in', sign: 1 }] }); }} />}
               <Card label={'BILLS DUE (' + cf.ahead.due_out_count + ')'} value={'$' + fmt(cf.ahead.due_out)} bg="#ffedd5" border="#fed7aa" fg="#431407" sub="open bills due in the next 30 days"
                 onClick={function () { setCfDrill({ title: 'Bills due in the next 30 days', keys: [{ key: 'bills_due', sign: -1 }] }); }} />
-              <Card label="PROJECTED NET (30d)" value={gv(V.fin, (cf.ahead.projected_net >= 0 ? '+$' : '−$') + fmt(Math.abs(cf.ahead.projected_net)))} bg={cf.ahead.projected_net >= 0 ? '#d1fae5' : '#fee2e2'} border={cf.ahead.projected_net >= 0 ? '#a7f3d0' : '#fecaca'} fg={cf.ahead.projected_net >= 0 ? '#065f46' : '#7f1d1d'} sub="expected in − bills due, next 30 days"
+              <Card label="PROJECTED NET (30d)" value={gv(V.fin && seeInsight && cf.ahead.projected_net !== null, (cf.ahead.projected_net >= 0 ? '+$' : '−$') + fmt(Math.abs(cf.ahead.projected_net)))} bg={cf.ahead.projected_net >= 0 ? '#d1fae5' : '#fee2e2'} border={cf.ahead.projected_net >= 0 ? '#a7f3d0' : '#fecaca'} fg={cf.ahead.projected_net >= 0 ? '#065f46' : '#7f1d1d'} sub="expected in − bills due, next 30 days"
                 onClick={go(V.fin, function () { setCfDrill({ title: 'Projected net, next 30 days — expected in (+) vs bills due (−)', keys: [{ key: 'expected_in', sign: 1 }, { key: 'bills_due', sign: -1 }] }); })} />
             </div>
           </div>}
@@ -318,10 +321,10 @@ export default function BooksHomeTab(props) {
             <div className="flex gap-2 flex-wrap">
               {['L1-30', 'L31-60', 'L61-90', 'L90+'].map(function (lk) {
                 var LL = { 'L1-30': 'LATE 1–30 DAYS', 'L31-60': 'LATE 31–60', 'L61-90': 'LATE 61–90', 'L90+': 'LATE 91+ DAYS' };
-                return <Card key={lk} label={LL[lk] + ' (' + fc.buckets[lk].ar_count + ' inv)'} value={'$' + fmt(fc.buckets[lk].ar)} bg="#fee2e2" border="#fecaca" fg="#7f1d1d" sub="click for the exact invoices"
+                return <Card key={lk} label={LL[lk] + ' (' + fc.buckets[lk].ar_count + ' inv)'} value={insAmt(fc.buckets[lk].ar)} bg="#fee2e2" border="#fecaca" fg="#7f1d1d" sub="click for the exact invoices"
                   onClick={function () { setFcDrill({ bucket: lk, kind: 'in' }); }} />;
               })}
-              <Card label="TOTAL OVERDUE" value={'$' + fmt((fc.buckets['L1-30'].ar + fc.buckets['L31-60'].ar + fc.buckets['L61-90'].ar + fc.buckets['L90+'].ar))} bg="#fff1f2" border="#fecdd3" fg="#7f1d1d" sub={(fc.buckets['L1-30'].ar_count + fc.buckets['L31-60'].ar_count + fc.buckets['L61-90'].ar_count + fc.buckets['L90+'].ar_count) + ' invoices late in total'}
+              <Card label="TOTAL OVERDUE" value={insAmt(['L1-30', 'L31-60', 'L61-90', 'L90+'].reduce(function (s, k) { var a = fc.buckets[k].ar; return s === null || a === null || a === undefined ? null : s + a; }, 0))} bg="#fff1f2" border="#fecdd3" fg="#7f1d1d" sub={(fc.buckets['L1-30'].ar_count + fc.buckets['L31-60'].ar_count + fc.buckets['L61-90'].ar_count + fc.buckets['L90+'].ar_count) + ' invoices late in total'}
                 onClick={function () { setFcDrill({ buckets: ['L1-30', 'L31-60', 'L61-90', 'L90+'], kind: 'in', label: 'All overdue invoices' }); }} />
             </div>
           </div>}
@@ -463,7 +466,7 @@ export default function BooksHomeTab(props) {
               return <td key={b} className="py-0.5 px-0.5 text-right">
                 <button onClick={function () { setFcDrill({ bucket: b, kind: 'in' }); }} title="Show the invoices behind this number"
                   className="w-full rounded px-1 py-0.5 text-right tabular-nums font-semibold"
-                  style={{ background: '#d1fae5', color: '#065f46', border: '1px solid #a7f3d0' }}>${fmt(fc.buckets[b].ar)}<div className="text-[8px] font-bold" style={{ opacity: 0.75 }}>{fc.buckets[b].ar_count} invoice(s)</div></button></td>;
+                  style={{ background: '#d1fae5', color: '#065f46', border: '1px solid #a7f3d0' }}>{insAmt(fc.buckets[b].ar)}<div className="text-[8px] font-bold" style={{ opacity: 0.75 }}>{fc.buckets[b].ar_count} invoice(s)</div></button></td>;
             })}</tr>
           <tr><td className="py-1 pr-2 font-bold whitespace-nowrap" style={{ color: '#7f1d1d' }}>Out — open bills<div className="text-[9px] font-semibold" style={{ color: '#64748b' }}>what we owe vendors</div></td>
             {(fc.bucket_order || []).map(function (b) {
@@ -472,7 +475,7 @@ export default function BooksHomeTab(props) {
                   className="w-full rounded px-1 py-0.5 text-right tabular-nums font-semibold"
                   style={{ background: '#fee2e2', color: '#7f1d1d', border: '1px solid #fecaca' }}>${fmt(fc.buckets[b].ap)}<div className="text-[8px] font-bold" style={{ opacity: 0.75 }}>{fc.buckets[b].ap_count} bill(s)</div></button></td>;
             })}</tr>
-          {V.fin && <tr style={{ borderTop: '1px solid #e2e8f0' }}><td className="py-1 pr-2 font-bold" style={{ color: '#334155' }}>Position<div className="text-[9px] font-semibold" style={{ color: '#64748b' }}>running in − out</div></td>
+          {V.fin && seeInsight && <tr style={{ borderTop: '1px solid #e2e8f0' }}><td className="py-1 pr-2 font-bold" style={{ color: '#334155' }}>Position<div className="text-[9px] font-semibold" style={{ color: '#64748b' }}>running in − out</div></td>
             {(fc.bucket_order || []).map(function (b) {
               var pos = fc.buckets[b].running >= 0;
               return <td key={b} className="py-0.5 px-0.5 text-right">
@@ -480,7 +483,7 @@ export default function BooksHomeTab(props) {
                   className="w-full rounded px-1 py-1 text-right font-extrabold tabular-nums"
                   style={{ color: pos ? '#065f46' : '#7f1d1d', background: pos ? '#f0fdf4' : '#fff1f2', border: '1px solid ' + (pos ? '#bbf7d0' : '#fecdd3') }}>{(pos ? '+' : '−') + '$' + fmt(Math.abs(fc.buckets[b].running))}</button></td>;
             })}</tr>}
-          {fc.bank_balance && <tr style={{ borderTop: '1px solid #e2e8f0' }}>
+          {fc.bank_balance && seeInsight && <tr style={{ borderTop: '1px solid #e2e8f0' }}>
             <td className="py-1 pr-2 font-bold whitespace-nowrap" style={{ color: '#1d4ed8' }}>💰 Projected balance<div className="text-[9px] font-semibold" style={{ color: '#64748b' }}>bank ${fmt(fc.bank_balance.total)} (as of {fc.bank_balance.as_of}) + position</div></td>
             {(fc.bucket_order || []).map(function (b) {
               var pb = Math.round((fc.bank_balance.total + fc.buckets[b].running) * 100) / 100;
@@ -489,7 +492,7 @@ export default function BooksHomeTab(props) {
             })}</tr>}
         </tbody>
       </table></div>
-      <div className="text-[10px] mt-1" style={{ color: '#64748b' }}>Every number here is real invoices/bills by DUE DATE — nothing else. ⚠ side = already late (aged by how long). Green side = on time, by when it comes due. Position = running in − out; where it turns red is where cash runs short. Click any number for the exact invoices/bills behind it.{fc.excluded_old && fc.excluded_old.count > 0 ? ' · Only invoices CREATED since Apr 1, 2026 are counted — ' + fc.excluded_old.count + ' older invoice(s) ($' + fmt(fc.excluded_old.sum) + ') are left out as pre-system history whose payments may simply never have been matched.' : ''}</div>
+      <div className="text-[10px] mt-1" style={{ color: '#64748b' }}>Every number here is real invoices/bills by DUE DATE — nothing else. ⚠ side = already late (aged by how long). Green side = on time, by when it comes due. Position = running in − out; where it turns red is where cash runs short. Click any number for the exact invoices/bills behind it.{fc.excluded_old && fc.excluded_old.count > 0 ? ' · Only invoices CREATED since Apr 1, 2026 are counted — ' + fc.excluded_old.count + ' older invoice(s) (' + (fc.excluded_old.sum == null ? 'amount restricted' : '$' + fmt(fc.excluded_old.sum)) + ') are left out as pre-system history whose payments may simply never have been matched.' : ''}</div>
       {fcDrill && (function () {
         var L2 = { 'L90+': '⚠ 90+ days late', 'L61-90': '⚠ 61–90 late', 'L31-60': '⚠ 31–60 late', 'L1-30': '⚠ 1–30 late', 'D0-30': 'Due ≤30 days', 'D31-60': 'Due 31–60', 'D61-90': 'Due 61–90', 'D90+': 'Due 90+' };
         // v55.83-ST — one tested helper picks the rows (TOTAL OVERDUE now opens ALL late invoices, not only 1–30 days)
@@ -606,7 +609,7 @@ export default function BooksHomeTab(props) {
     {/* v55.83-PF — "if something's late... a quick button" */}
     <div className="bg-white rounded-xl border border-slate-200 p-3">
       <div className="text-xs font-extrabold text-slate-900 mb-1">⏰ Late customers (30+ days)
-        {late && <span className="font-semibold text-slate-500"> — {late.total_late} invoice(s), ${fmt(late.total_open)} open</span>}</div>
+        {late && <span className="font-semibold text-slate-500"> — {late.total_late} invoice(s), {late.total_open == null ? 'amount restricted' : '$' + fmt(late.total_open) + ' open'}</span>}</div>
       {!late ? <div className="text-[11px] text-slate-500">Loading…</div> :
         late.denied ? <div className="text-[11px]" style={{ color: '#92400e' }}>{late.error || 'Needs the AR balances permission.'}</div> :
         (late.rows || []).length === 0 ? <div className="text-[11px]" style={{ color: '#065f46' }}>nobody is 30+ days late ✓</div> :

@@ -112,10 +112,10 @@ ok('7b: inside, the area gate is P1 (acctAccess) for KTC Hub and Wave Hub screen
 var bh = R('src/components/BooksHomeTab.jsx');
 ok('7c: KTC Hub Books — P2 cards Restricted + not clickable without P2; P3 cards follow P3; Expected / Bills Due / Late / Total Overdue untouched and clickable',
   /value=\{gv\(V\.fin, '\$' \+ fmt\(sum\.actual_in\)\)\}/.test(bh) && /onClick=\{go\(V\.fin, function \(\) \{ setCfDrill\(\{ title: 'Came in/.test(bh) &&
-  /value=\{gv\(V\.inv, '\$' \+ fmt\(ps\.invoices\.invoiced\)\)\}/.test(bh) && /onClick=\{go\(V\.inv, function \(\) \{ setCfDrill\(\{ src: 'ps', title: 'Collected/.test(bh) &&
-  /label="PROJECTED NET \(30d\)" value=\{gv\(V\.fin,/.test(bh) &&
+  /var VI = !!V\.inv && seeInsight;/.test(bh) && /value=\{gv\(VI, '\$' \+ fmt\(ps\.invoices\.invoiced\)\)\}/.test(bh) && /onClick=\{go\(VI, function \(\) \{ setCfDrill\(\{ src: 'ps', title: 'Collected/.test(bh) && // Max 9 Dec — P3 AND Managerial accounting insight
+  /label="PROJECTED NET \(30d\)" value=\{gv\(V\.fin && seeInsight && /.test(bh) &&
   /<Card label=\{'BILLS DUE \(' \+ cf\.ahead\.due_out_count \+ '\)'\} value=\{'\$' \+ fmt\(cf\.ahead\.due_out\)\}/.test(bh) &&
-  /label="TOTAL OVERDUE"/.test(bh) && /\{V\.fin && <tr style=\{\{ borderTop/.test(bh));
+  /label="TOTAL OVERDUE"/.test(bh) && /\{V\.fin && seeInsight && <tr style=\{\{ borderTop/.test(bh));
 var ad = R('src/components/AccountingDashboard.jsx');
 ok('7d: Wave Hub dashboard — same definitions: Open AR/Paid/credits = P3, due windows + overdue (incl. the Overdue total) = P1 and clickable, money received = P2',
   /var AV = acctAccess\(isSuperAdmin, modulePerms, _role, 'wave'\); \/\/ RF — a Wave Hub screen\n\s+seeTotals = AV\.inv; seeCustBalances = AV\.inv;\n\s+seeUpcoming = AV\.ops; seeOverdue = AV\.ops; seeInvoiceBal = AV\.access;/.test(ad) &&
@@ -123,7 +123,7 @@ ok('7d: Wave Hub dashboard — same definitions: Open AR/Paid/credits = P3, due 
   /return \(seeAmounts && AV\.fin\)/.test(ad));
 var st = R('src/components/PeriodStatsTab.jsx');
 ok('7e: Stats — Invoiced/Collected/Still open locked only without P3, Bills paid only without P2; restricted cards show "Restricted" and no number',
-  /<Card locked=\{!dV\.inv\} why="needs P3 · Invoicing & Collections" onClick=\{function \(\) \{ openDrill\('invoiced'/.test(st) &&
+  /var invOk = !!dV\.inv && !noInsight;/.test(st) && /var invWhy = dV\.inv \? INSIGHT_WORDS : 'needs P3 · Invoicing & Collections';/.test(st) && /<Card locked=\{!invOk\} why=\{invWhy\} onClick=\{function \(\) \{ openDrill\('invoiced'/.test(st) && // Max 9 Dec — P3 AND Managerial accounting insight
   /<Card locked=\{!dV\.fin\} why="needs P2 · Bank & Financial Summary" onClick=\{function \(\) \{ openDrill\('bills_paid'/.test(st));
 var settings = R('src/components/SettingsTab.jsx');
 // RF (Max, Nov 8 15:25: "2 switches with same permissioning for both" · "yes in settings bank balances") — realigned:

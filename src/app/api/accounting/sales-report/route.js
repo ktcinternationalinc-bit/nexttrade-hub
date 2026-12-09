@@ -62,6 +62,11 @@ export async function POST(req) {
     if (!perm || perm.ok !== true) {
       return NextResponse.json({ error: 'This needs the "AR: View Invoice Balances" permission — grant it in Settings → Module Access.' }, { status: 403 });
     }
+    // Max 9 Dec — the Sales Report is invoiced totals and prices from top to bottom: it needs Managerial accounting insight
+    var permIns = await assertPermission(db, userId, 'accounting.managerial_insight', req);
+    if (!permIns || permIns.ok !== true) {
+      return NextResponse.json({ error: 'The Sales Report needs the "Managerial accounting insight" permission — the super admin grants it in Settings → Banking & Accounting Access.', insight_restricted: true }, { status: 403 });
+    }
     // v55.83-UD (Codex 12:00 P1) — employees see ONLY the permitted history window; super admin sees all-time. Fails closed.
     var vwin = await windowFloorFor(db, perm.ctx); if (vwin.error) { return NextResponse.json({ error: vwin.error }, { status: 503 }); }
     body.date_from = clampFrom(body.date_from, vwin.floor);

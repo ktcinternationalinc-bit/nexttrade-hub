@@ -589,7 +589,7 @@ if (failures.length) {
     /gte\('invoice_date', df2\)/.test(rj) && /company_name \|\| c\.contact_name/.test(rj) &&
     /businessOfInvoice\(v, tag2\) !== biz2/.test(rj) && /bal2 <= 0\.009\) \{ return; \}/.test(rj));
   okJ('OJ2: totals computed server-side (count, total open, overdue count + amount)',
-    /total_open: Math\.round\(totOpen \* 100\) \/ 100/.test(rj) && /overdue_open: Math\.round\(totOd/.test(rj));
+    /total_open: obInsight \? Math\.round\(totOpen \* 100\) \/ 100 : null/.test(rj) && /overdue_open: obInsight \? Math\.round\(totOd/.test(rj)); // Max 9 Dec — sent only with Managerial accounting insight
   okJ('OJ3: overdue rows are LIGHT ORANGE with readable dark text (Max spec + contrast rule)',
     /r\.overdue \? \{ background: '#ffedd5', color: '#431407' \}/.test(cj));
   okJ('OJ4: periods 1/3/6 months, this year, 2025, all history AND custom from/to',
