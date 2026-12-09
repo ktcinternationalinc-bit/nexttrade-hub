@@ -54,7 +54,7 @@ import { teamFeedSourceScope } from '../../../../lib/team-work-feed-server';
 import { feedActivity } from '../../../../lib/work-feed-activity';
 import { privateScope, dropPrivate, isPrivateRow } from '../../../../lib/private-accounts-server'; // v55.83-TP — private bank accounts // v55.83-TO (Codex P1: verified identity for money actions)
 import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server'; // v55.83-QZ2 — review fix
-import { maskCashflow, maskPeriodStats, maskForecast, booksOpenInvoices } from '../../../../lib/accounting-access'; // v55.83-RE — unified accounting permissions
+import { maskCashflow, maskPeriodStats, maskForecast, booksOpenInvoices, maskBooksInsight, MANAGERIAL_INSIGHT } from '../../../../lib/accounting-access'; // v55.83-RE — unified accounting permissions
 import { revenueScope } from '../../../../lib/revenue-visibility'; // v55.83-XK
 import { pairReturnedDeposits } from '../../../../lib/returned-deposit-pairing'; // v55.83-ZO
 import { createPeriodStatsReadSafety } from '../../../../lib/period-stats-read-safety';
@@ -2712,6 +2712,8 @@ export async function POST(req) {
         psPayload.internal_expenses_error = nextradeExpenseError || paidComparison?.unavailable || 'The expense sources could not be reconciled. Retry the report.';
       }
       if (body.view === 'books' && !userHasPermission(rsPs.ctx, MARGIN_PERMISSION)) { psPayload = booksOpenInvoices(psPayload); }
+      // Max 9 Dec — Books "Still open" needs Managerial accounting insight: without it the total and its rows are not sent
+      if (body.view === 'books') { psPayload = maskBooksInsight(psPayload, userHasPermission(rsPs.ctx, MANAGERIAL_INSIGHT) === true); }
       if (!rsPs.canSee) { psPayload.revenue_restricted = true; }
       if (xoRestrict) { psPayload.spending = null; psPayload.spending_restricted = { reason: xoRestrict.reason, hidden_starting_balances: xoRestrict.hidden_starting_balances, words: 'Spending, tax and P&L figures for these dates are withheld: they ' + xoRestrict.reason + '. Ask the super admin.' }; } // v55.83-XO
       psPayload.totals_masked = !canTotals; psPayload.rows_visible = canRows; psPayload.vis = vis; psPayload.date_filters_locked = pLocked;

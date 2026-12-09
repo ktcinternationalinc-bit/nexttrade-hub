@@ -42,7 +42,7 @@ function seed() {
     ],
     module_permissions: [
       { user_id: POSTER, module_name: 'Post Reminders', has_access: true },
-      { user_id: SALESP, module_name: 'Sales', has_access: true },
+      { user_id: SALESP, module_name: 'Sales', has_access: true }, { user_id: SALESP, module_name: 'Treasury', has_access: true }, // AFJ: Sales needs the Egypt Treasury switch too (Max 9 Dec)
       { user_id: NOTIX, module_name: 'Tickets', has_access: false },
       { user_id: NOTIX, module_name: 'Calendar', has_access: false },
     ],
@@ -176,7 +176,8 @@ async function main() {
   var s = guard.readScope(ctxOf('team'));
   check('staff, no switches: Tickets + Calendar shown, Sales / Treasury / Checks / Customers / Debts / Inventory hidden', s.tickets && s.calendar && !s.sales && !s.treasury && !s.checks && !s.customers && !s.debts && !s.inventory, s);
   check('admin role, no switches: money still hidden (only the switches Max turns on)', guard.readScope(ctxOf('admin')).sales === false);
-  check('Sales switched ON → sales shown', guard.readScope(ctxOf('team', { Sales: true })).sales === true);
+  check('Sales + the Egypt Treasury switch ON → sales shown', guard.readScope(ctxOf('team', { Sales: true, Treasury: true })).sales === true);
+  check('AFJ (Max 9 Dec): Sales ON but NO Egypt Treasury switch → sales, checks, debts hidden', guard.readScope(ctxOf('team', { Sales: true, Checks: true, Debts: true })).sales === false && guard.readScope(ctxOf('team', { Sales: true, Checks: true, Debts: true })).checks === false && guard.readScope(ctxOf('team', { Sales: true, Checks: true, Debts: true })).debts === false);
   check('Treasury ON → checks shown too (the Checks screen lives under Treasury)', guard.readScope(ctxOf('team', { Treasury: true })).checks === true);
   check('Tickets switched OFF → no tickets', guard.readScope(ctxOf('team', {}, { Tickets: true })).tickets === false);
   var sup = guard.readScope(ctxOf('super_admin', {}, { Tickets: true }));
@@ -200,7 +201,9 @@ async function main() {
   check('reminder with no one named (= whole team) without the switch: refused', guard.changeRule(st, { type: 'create_reminder', task: 'x' }, STAFF).ok === false);
   check('"Post Reminders" ON → reminder for others allowed', guard.changeRule(ctxOf('team', { 'Post Reminders': true }), { type: 'create_reminder', task: 'x', target_users: 'all' }, POSTER).ok === true);
   check('shipping rate: staff refused, admin allowed', guard.changeRule(st, { type: 'create_rate' }, STAFF).ok === false && guard.changeRule(ctxOf('admin'), { type: 'create_rate' }, ADMIN).ok === true);
-  check('invoice flag: staff refused, Sales ON allowed, Edit Invoices ON allowed', guard.changeRule(st, { type: 'flag_invoice' }, STAFF).ok === false && guard.changeRule(ctxOf('team', { Sales: true }), { type: 'flag_invoice' }, SALESP).ok === true && guard.changeRule(ctxOf('team', { 'Edit Invoices': true }), { type: 'flag_invoice' }, SALESP).ok === true);
+  check('invoice flag: staff refused, Sales ON allowed, Edit Invoices ON allowed', guard.changeRule(st, { type: 'flag_invoice' }, STAFF).ok === false && guard.changeRule(ctxOf('team', { Sales: true, Treasury: true }), { type: 'flag_invoice' }, SALESP).ok === true && guard.changeRule(ctxOf('team', { 'Edit Invoices': true, Treasury: true }), { type: 'flag_invoice' }, SALESP).ok === true);
+  var noEg = guard.changeRule(ctxOf('team', { Sales: true, 'Edit Invoices': true }), { type: 'flag_invoice' }, SALESP);
+  check('AFJ: invoice flag with Sales / Edit Invoices but NO Egypt Treasury switch → refused, no invoices.edit fallback', noEg.ok === false && noEg.status === 403 && !noEg.tryPerm, noEg);
   check('team message must name one person (not "all")', guard.changeRule(st, { type: 'send_team_message', target_user_id: 'all' }, STAFF).ok === false && guard.changeRule(st, { type: 'send_team_message', target_user_id: OTHER }, STAFF).ok === true);
   check('unknown change refused', guard.changeRule(st, { type: 'drop_table' }, STAFF).ok === false);
   var rb = guard.changeRule(ctxOf('team', {}, {}, { readError: 'x' }), { type: 'create_ticket' }, STAFF);

@@ -15,7 +15,7 @@ import { readRuleModes } from '../lib/bank-rule-storage';
 import { bestRule } from '../lib/expense-rules'; // v55.83-PI — suggest from learned rules
 import InvoicePeek from './InvoicePeek'; // v55.83-PS — click a reference → the invoice pops up
 import { bankSessionHeaders } from '../lib/bank-visibility-client';
-import { acctAccess } from '../lib/accounting-access'; // v55.83-RE — unified accounting permissions
+import { acctAccess, canSeeInsight } from '../lib/accounting-access'; // v55.83-RE — unified accounting permissions
 import { canSeeMargin } from '../lib/margin-visibility';
 
 function nd(x) { return (x === null || x === undefined) ? '—' : '$' + (Number(x) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); } // v55.83-PO
@@ -208,7 +208,10 @@ export default function BooksHomeTab(props) {
   var showInvoiceActivity = canSeeMargin(isSuperAdmin, modulePerms) && !!ps && ps.books_open_only !== true;
   var openInvoiceDetailsOnly = !!cfDrill && cfDrill.src === 'ps' && !showInvoiceActivity;
   var canShowDrill = !cfDrill || cfDrill.src !== 'ps' || (V.inv && (showInvoiceActivity || cfDrill.keys[0].key === 'open_invoices'));
+  if (cfDrill && cfDrill.src === 'ps' && cfDrill.keys[0].key === 'open_invoices' && !canSeeInsight(isSuperAdmin === true, modulePerms)) { canShowDrill = false; }
   var RESTRICTED = 'Restricted';
+  // Max 9 Dec 2026 — Books "Still open" needs Managerial accounting insight (the server does not send the number without it)
+  var seeInsight = canSeeInsight(isSuperAdmin === true, modulePerms) && !(ps && ps.insight_restricted === true);
   function gv(ok, text) { return ok ? text : RESTRICTED; }
   function go(ok, fn) { return ok ? fn : null; }
   function Card(p2) {
@@ -274,8 +277,8 @@ export default function BooksHomeTab(props) {
                 onClick={go(V.inv, function () { setCfDrill({ src: 'ps', title: 'Invoiced — actual invoices issued in this period', keys: [{ key: 'invoiced', sign: 1 }] }); })} />
               <Card label={'PAID ON THESE' + (V.inv ? ' (' + (ps.invoices.collected_on_period_count || 0) + ' payments)' : '')} value={gv(V.inv, '$' + fmt(ps.invoices.collected_on_period || 0))} bg="#ecfdf5" border="#6ee7b7" fg="#064e3b" sub="received in period, on THESE invoices only"
                 onClick={go(V.inv, function () { setCfDrill({ src: 'ps', title: 'Paid in this period on invoices created in this period', keys: [{ key: 'collected_on_period', sign: 1 }] }); })} /></>}
-              <Card label="STILL OPEN (from these)" value={gv(V.inv, '$' + fmt(ps.invoices.still_open_from_period))} bg="#fffbeb" border="#fcd34d" fg="#78350f" sub="invoiced in period, not yet paid (any date)"
-                onClick={go(V.inv, function () { setCfDrill({ src: 'ps', title: 'Still open — invoiced in this period, not yet paid', keys: [{ key: 'open_invoices', sign: 1 }] }); })} />
+              <Card label="STILL OPEN (from these)" value={gv(V.inv && seeInsight, '$' + fmt(ps.invoices.still_open_from_period))} bg="#fffbeb" border="#fcd34d" fg="#78350f" sub={V.inv && !seeInsight ? 'needs Managerial accounting insight' : 'invoiced in period, not yet paid (any date)'}
+                onClick={go(V.inv && seeInsight, function () { setCfDrill({ src: 'ps', title: 'Still open — invoiced in this period, not yet paid', keys: [{ key: 'open_invoices', sign: 1 }] }); })} />
             </div>
           </div>}
           {showInvoiceActivity && ps.invoices && <div>

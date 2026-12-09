@@ -33,6 +33,20 @@ export var P1_KTC = 'accounting.clickbooks.access';
 export var P1_WAVE = 'accounting.wavehub.access';
 export var P2 = 'accounting.view_totals';
 export var P3 = 'accounting.view_invoicing';
+// Max 9 Dec 2026: "certain things need special permissioning ... managerial accounting insight, and that has to be a new permission"
+// — U.S. side. Without it: All Invoices shows "Restricted" for Invoiced, Paid in period and Still open, and Books shows
+// "Restricted" for Still open. OFF for everyone until the super admin switches it on (never from a role); the super admin always has it.
+export var MANAGERIAL_INSIGHT = 'accounting.managerial_insight';
+export function canSeeInsight(isSuperAdmin, mp) { return isSuperAdmin === true || !!(mp && mp[MANAGERIAL_INSIGHT] === true); }
+// Books (view: 'books') for a person without the switch: the Still open total and its rows are not sent at all.
+export function maskBooksInsight(p, allowed) {
+  if (!p || allowed === true) { return p; }
+  var o = Object.assign({}, p);
+  if (p.invoices) { o.invoices = Object.assign({}, p.invoices, { still_open_from_period: null }); }
+  if (p.drills) { o.drills = Object.assign({}, p.drills, { open_invoices: [] }); }
+  o.insight_restricted = true;
+  return o;
+}
 export var KTC_SCREENS = ['books_home', 'all_txns', 'categories', 'bills', 'wires', 'waiting', /* v55.83-SI */ 'monthend', /* v55.83-SK */ 'journals', /* v55.83-SL */ 'period_stats', 'forecast', 'clickbooks_reports', 'clickbooks_admin', 'profitability_cash_flow', /* v55.83-AAI */ 'wave_cleanup', /* Profitability merge 4 Dec */ 'profitability_merged'];
 export var WAVE_SCREENS = ['dashboard', 'review', 'invoices', /* Invoices merge 5 Dec */ 'invoices_merged', 'all_invoices', 'proformas', 'recon', 'customers', 'arhistory', 'ledger', 'customers_overview', 'balances', 'sales_report', 'pnl', 'purchaseorders', 'wavehub', 'company'];
 

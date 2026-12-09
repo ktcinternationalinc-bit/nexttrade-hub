@@ -7,6 +7,7 @@
 // Visibility: super_admin sees all; admin sees if they have the
 // "View Financial Reports" permission. Hidden from regular users.
 import { useState, useMemo } from 'react';
+import { egyptAccess } from '../lib/egypt-access';
 
 export default function PendingBankConfirmationsWidget({
   invoices,
@@ -38,9 +39,9 @@ export default function PendingBankConfirmationsWidget({
   // financial data on the dashboard from the banks or transactions or sales
   // or otherwise (except for monthly sales)". Pending Bank Confirmations
   // counts as bank/financial data — gate to Treasury OR Financial Reports.
-  var canView = isSuperAdmin
-    || (modulePerms && modulePerms['Treasury'] === true)
-    || (modulePerms && modulePerms['View Financial Reports'] === true);
+  // Max 9 Dec 2026 — "They shouldn't see anything dealing with the Egyptian business if they don't have the Egyptian treasury
+  // link": the Treasury switch (or super admin) only; View Financial Reports alone no longer opens this Egypt card.
+  var canView = egyptAccess(isSuperAdmin === true, modulePerms);
   if (!canView) return null;
 
   if (pending.length === 0) return null;

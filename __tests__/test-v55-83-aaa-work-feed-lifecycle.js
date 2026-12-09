@@ -14,9 +14,10 @@ function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } con
 console.log('AAA rev3 — the feed starts when sign-in finishes; invoice changes are seen by content; failed loads never resolve anything');
 
 // fake server
+function ownsAll() { var t = {}; require(path.join(root, 'src/lib/work-feed-tasks.js')).FEED_TASKS.forEach(function (k) { t[k.key] = { primary: (props.userProfile && props.userProfile.id) || null, backup: (props.subject && props.subject.id) || null }; }); return { ok: true, tasks: t, names: {} }; }
 var srv = { calls: [], bills: [], packages: [] };
 stub(path.join(root, 'src/lib/hub-fetch.js'), { hubFetch: function (url, opts) {
-  if (url.indexOf('/api/work-feed/assignments') >= 0) { srv.calls.push({ url: url, action: 'assignments' }); var aj = srv.assignments || { ok: true, tasks: {}, names: {} }; return Promise.resolve({ status: 200, json: function () { return Promise.resolve(aj); } }); } // v55.83-AAH
+  if (url.indexOf('/api/work-feed/assignments') >= 0) { srv.calls.push({ url: url, action: 'assignments' }); var aj = srv.assignments || ownsAll(); /* Max 9 Dec: the feed shows only the person's own work, so these journeys run as the owner of every task (a team view: the viewed person is the backup) */ return Promise.resolve({ status: 200, json: function () { return Promise.resolve(aj); } }); } // v55.83-AAH
   if (url.startsWith('/api/work-feed/team?')) return Promise.resolve(srv.team);
   var b = JSON.parse(opts.body); srv.calls.push({ url: url, action: b.action, user: b.user_id, subject: b.feed_for });
   var j = url.endsWith('/order-monitor') ? { ok: true, source: 'nextrade-live', taskKeys: [], tasks: [], resolved: [] }
@@ -48,7 +49,9 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
   check('01a: before sign-in is known: no request, no panel', lists().length === 0 && out === null);
   props = { userProfile: { id: 'u-staff', role: 'staff' }, modulePerms: {}, isSuperAdmin: false, invoices: [], invoicesStatus: null };
   await flush();
-  check('01b: the person is known but the switches are not loaded yet: still no request (nothing to show)', lists().length === 0 && out === null);
+  // 9 Dec: this person owns every task here, so until the switches arrive the feed only says "assigned, but your switches do not show it" — no list, no group
+  function noGroups() { return findAll(out, function (n) { return n.props && n.props['data-feed-group']; }).length === 0; }
+  check('01b: the person is known but the switches are not loaded yet: still no request (nothing to show)', lists().length === 0 && noGroups());
   srv.bills = [BILL];
   props = { userProfile: { id: 'u-staff', role: 'staff' }, modulePerms: MGR, isSuperAdmin: false, invoices: [], invoicesStatus: null };
   await flush();
@@ -65,7 +68,7 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
   srv.calls = [];
   props = { userProfile: { id: 'u-other', role: 'staff' }, modulePerms: {}, isSuperAdmin: false, invoices: [], invoicesStatus: null };
   await flush();
-  check('01g: switches taken away → panel gone, no request', out === null && lists().length === 0);
+  check('01g: switches taken away → no groups left, no request', noGroups() && lists().length === 0);
 
   // ── AAA-02: same invoice, amount changes ──
   srv.calls = []; srv.bills = [];

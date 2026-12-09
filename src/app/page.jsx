@@ -6,6 +6,7 @@ import { useBankVisibility } from '../lib/use-bank-visibility';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-ZM — /api/notify needs the signed-in person's token
 import { authHeaderNow } from '../lib/session-token'; // 5 Dec 2026 — log-out / heartbeat events carry the sign-in even while the page closes
 import { dashboardCashFlow, dashboardCurrencyRows } from '../lib/dashboard-financial-data';
+import { egyptAccess, egyptLoadGate } from '../lib/egypt-access'; // Max 9 Dec — Egyptian numbers on Home only with the Egyptian Treasury switch
 import { fmt, fE, COLORS, EXPENSE_CATS, getReconStatus, STATUS_STYLES, today, inRange, monthOf, getWarehouseCat, sanitize, stripBankMatchMetadata, resolveCatName, buildCatOptions, isKnownCat, aggregatePaymentSources, PAYMENT_SOURCE_META, parseAmount, isValidAmount } from '../lib/utils';
 import { evaluateCheckReconcile as libEvaluateCheckReconcile } from '../lib/check-reconcile';
 import { fmtET, todayET, etDateStr } from '../lib/et-time';
@@ -458,6 +459,7 @@ function PaymentForm({ invoice, categories, catOptions, existingSubcats, onSave,
 // v55.83-UK (Max, Nov 18: Nextrade "Save and use it" — "it has NO message. nothing happens") — App read the toast context
 // ABOVE itself while rendering the ToastProvider INSIDE itself, so its `toast` was always the silent fallback and every
 // screen that gets toast from App (all of Accounting) showed no success or error message. The provider now wraps App.
+const NO_EGYPT_ROWS = []; // v55.83-AFJ — what Home and the assistant get in place of Egypt rows when the person lacks the Egyptian Treasury rule (one fixed list, never a new one per render)
 export default function App() {
   return <ToastProvider><HubApp /></ToastProvider>;
 }
@@ -608,6 +610,15 @@ function HubApp() {
         if (!alive || error || !Array.isArray(data)) return;
         const m = {}; data.forEach(p => { m[p.module_name] = p.has_access; });
         setModulePerms(prev => (JSON.stringify(prev) === JSON.stringify(m) ? prev : m));
+        // v55.83-AFJ — the Egypt lists follow the switches as they are NOW: turned on → load them; turned off → drop them from this browser
+        const g = egyptGateRef.current;
+        if (g && g.known) {
+          const now = egyptLoadGate(userProfile && userProfile.role, m, true);
+          if (!now.money && g.money) { setTreasury([]); setChecks([]); setDebts([]); setEgyptBankTxns([]); setEgyptBankAccounts([]); }
+          if (!now.inv && g.inv) { setInvoices([]); setInvoiceItems([]); }
+          if ((now.money && !g.money) || (now.inv && !g.inv)) { if (loadAllDataRef.current) loadAllDataRef.current(); }
+          else if (now.money !== g.money || now.inv !== g.inv) { egyptGateRef.current = now; }
+        }
       } catch (e) { /* keep what we have */ }
     };
     const onFront = () => { if (document.visibilityState === 'visible') refresh(); };
@@ -1675,10 +1686,36 @@ function HubApp() {
   const fetchAllStrict = (table, orderCol, asc = false) => fetchAllPagesStrict(function (from, to) { return supabase.from(table).select('*').order(orderCol, { ascending: asc }).order('id', { ascending: true }).range(from, to); }, 1000);
 
   const loadingRef = useRef(false);
+  const egyptGateRef = useRef(null); // v55.83-AFJ — what the last load was allowed to fetch of the Egypt lists { known, money, inv }
+  const loadAllDataRef = useRef(null);
   const loadAllData = async () => {
     if (loadingRef.current) return; // Prevent concurrent loads
     loadingRef.current = true;
     try {
+      // v55.83-AFJ (Max 9 Dec — "security gaps ... for anyone who doesn't have permissions for the Egyptian accounting"): WHO is
+      // signed in is read FIRST (own row + own switches — two small reads). A person with no Egypt accounting switch is sent no
+      // treasury, checks, debts or Egypt bank lines, and no invoices unless a screen they hold lists them. If the person cannot
+      // be read, nothing new is loaded and the last good lists stay (never a blank screen for someone who is allowed).
+      let egGate = egyptLoadGate(null, null, false);
+      try {
+        const sess0 = (await supabase.auth.getSession())?.data?.session;
+        const au0 = sess0 && sess0.user;
+        if (au0) {
+          const em0 = (au0.email || '').toLowerCase().trim();
+          const { data: u0, error: uErr0 } = await supabase.from('users').select('id, email, role');
+          if (!uErr0 && Array.isArray(u0)) {
+            const me0 = (em0 ? u0.find(u => (u.email || '').toLowerCase().trim() === em0) : null) || u0.find(u => u.id === au0.id) || null;
+            if (!me0) { egGate = egyptLoadGate(null, {}, true); } // signed in but not on the team list: nothing of Egypt
+            else if (me0.role === 'super_admin') { egGate = egyptLoadGate('super_admin', {}, true); }
+            else {
+              const { data: p0, error: pErr0 } = await supabase.from('module_permissions').select('module_name, has_access').eq('user_id', me0.id);
+              if (!pErr0 && Array.isArray(p0)) { const m0 = {}; p0.forEach(p => { m0[p.module_name] = p.has_access; }); egGate = egyptLoadGate(me0.role, m0, true); }
+            }
+          }
+        }
+      } catch (e) { egGate = egyptLoadGate(null, null, false); }
+      if (egGate.known) egyptGateRef.current = egGate;
+      const none = () => Promise.resolve([]);
       // Per QA charter principle #5: each table query is independently safe.
       // Promise.allSettled never rejects — one failed table cannot nuke the whole dashboard.
       // Previously Promise.all here caused: single RLS hiccup on any of 9 tables → all setState
@@ -1686,16 +1723,17 @@ function HubApp() {
       let invLoadOk = false; // v55.83-AAA rev3 (Codex AAA-02) — told to the work feed together with the list itself
       const safe = (p) => p.catch((e) => { try { console.warn('[loadAllData]', e?.message || e); } catch(_){} return []; });
       const [inv, tres, chk, dbt, cust, wh, items, rules, stock] = await Promise.all([
-        safe(fetchAllStrict('invoices', 'invoice_date').then(function (r) { invLoadOk = true; return r; })), // v55.83-AAA rev3/rev4: errors on any page propagate; remember whether it worked
-        safe(fetchAll('treasury', 'transaction_date')),
-        safe(fetchAll('checks', 'check_date', true)),
-        safe(fetchAll('debts', 'total_debt')),
+        !egGate.inv ? none() : safe(fetchAllStrict('invoices', 'invoice_date').then(function (r) { invLoadOk = true; return r; })), // v55.83-AAA rev3/rev4: errors on any page propagate; remember whether it worked
+        !egGate.money ? none() : safe(fetchAll('treasury', 'transaction_date')),
+        !egGate.money ? none() : safe(fetchAll('checks', 'check_date', true)),
+        !egGate.money ? none() : safe(fetchAll('debts', 'total_debt')),
         safe(fetchAll('customers', 'name', true)),
         safe(fetchAll('warehouse_expenses', 'expense_date')),
-        safe(fetchAll('invoice_items', 'created_at', true)),
+        !egGate.inv ? none() : safe(fetchAll('invoice_items', 'created_at', true)),
         safe(fetchAll('expense_rules', 'created_at', true)),
         safe(fetchAll('inventory', 'created_at', true)),
       ]);
+      if (egGate.known && !egGate.inv) invLoadOk = true; // not this person's list: an empty list IS the right answer (not a failed load)
       // Load bilingual categories (may not exist yet if SQL not run)
       try {
         const { data: cats } = await supabase.from('categories').select('*').eq('active', true).order('sort_order').order('name_ar');
@@ -1859,12 +1897,10 @@ function HubApp() {
         }
       } catch(e) { console.warn('Users table not ready'); }
       if (invLoadOk) { setInvoices(inv); } setInvoicesStatus({ ok: invLoadOk, n: Date.now() }); // rev4: a failed load keeps the last good list (never blanks it) // v55.83-AAA rev3 — same moment as the list: a failed load (empty list) is never read as resolved
-      setTreasury(tres);
-      setChecks(chk);
-      setDebts(dbt);
+      if (egGate.known) { setTreasury(tres); setChecks(chk); setDebts(dbt); } // person not read → the last good lists stay
       setCustomers(cust);
       setWarehouse(wh);
-      setInvoiceItems(items);
+      if (egGate.known) { setInvoiceItems(items); }
       setExpenseRules(rules);
       setInventory(stock);
       // Load inbounds (may not exist yet)
@@ -2008,6 +2044,8 @@ function HubApp() {
         setClosedTicketsForAI(filteredClosed);
       } catch(e) { setClosedTicketsForAI([]); }
       // Load Egypt bank transactions
+      // v55.83-AFJ — Egypt bank lines and accounts only for people with an Egypt accounting switch (same gate as treasury above)
+      if (egGate.money) {
       try {
         const { data: ebt } = await supabase.from('egypt_bank_transactions').select('*').order('date', { ascending: false }).limit(500);
         setEgyptBankTxns(ebt || []);
@@ -2016,6 +2054,7 @@ function HubApp() {
         const { data: eba } = await supabase.from('egypt_bank_accounts').select('*').order('bank_name');
         setEgyptBankAccounts(eba || []);
       } catch(e) { setEgyptBankAccounts([]); }
+      } else if (egGate.known) { setEgyptBankTxns([]); setEgyptBankAccounts([]); }
       // Load activity feed (recent auto-generated log entries)
       try {
         const { data: feed } = await supabase.from('daily_log').select('*').eq('auto_generated', true).order('created_at', { ascending: false }).limit(50);
@@ -2065,6 +2104,12 @@ function HubApp() {
   // ==========================================
   const isAdmin = userProfile?.role === 'super_admin' || userProfile?.role === 'admin';
   const isSuperAdmin = userProfile?.role === 'super_admin';
+  // Max 9 Dec 2026: "They shouldn't see anything dealing with the Egyptian business if they don't have the Egyptian treasury link
+  // ... It should be all closed up or not included." seeEgypt = super admin or the Treasury switch. seeEgyptDash = the Home blocks that
+  // already needed the full-dashboard grant now ALSO need it (it only ever closes a block, never opens one).
+  const seeEgypt = egyptAccess(isSuperAdmin, modulePerms);
+  const seeEgyptDash = seeFullDashboard && seeEgypt;
+  loadAllDataRef.current = loadAllData; // the switch re-read (above) calls the newest loader
   const activeTeamUsers = useMemo(() => filterActiveUsers(teamUsers), [teamUsers]);
   // v55.83-UK/UM — App now wraps HubApp in the ToastProvider, so HubApp always gets the real toast here.
   // The fallback below exists only if the provider were ever missing: messages go to the console and an
@@ -5664,8 +5709,8 @@ function HubApp() {
       return (
       <NadiaFloatingOverlay
         user={user} userProfile={userProfile} users={teamUsers}
-        tickets={dashTickets} invoices={invoices} treasury={treasury}
-        checks={pendingChecks} loginHistory={lastLoginInfo} loginHistoryLoaded={loginHistoryLoaded}
+        tickets={dashTickets} invoices={seeEgypt ? invoices : NO_EGYPT_ROWS} treasury={seeEgypt ? treasury : NO_EGYPT_ROWS}
+        checks={seeEgypt ? pendingChecks : NO_EGYPT_ROWS} loginHistory={lastLoginInfo} loginHistoryLoaded={loginHistoryLoaded}
         lang={lang} personality={greeterSettings.personality}
         greeterLang={greeterSettings.language}
         enabled={greeterSettings.enabled}
@@ -5724,7 +5769,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFI</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AFJ</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -5744,7 +5789,7 @@ function HubApp() {
                 focus): left = go to Treasury, right = show/hide. When masked we
                 also drop the coloured status dot, because a green-vs-red dot
                 would still leak whether the company is up or down. */}
-            {(tab === 'dashboard' ? seeFullDashboard : (isSuperAdmin || modulePerms?.['Treasury'] === true)) && (
+            {(tab === 'dashboard' ? seeEgyptDash : seeEgypt) && (
               <div className="flex items-center border border-zinc-800 hover:border-zinc-600 rounded-sm transition-colors"
                 style={{ background: '#0a0a0a' }}>
                 <button onClick={() => { if (openDashboardModule('treasury')) setMode('all'); }}
@@ -5868,12 +5913,13 @@ function HubApp() {
 
             {/* Dashboard alerts bell — same data as before, redesigned */}
             {(() => {
-              const overdueCount = invoices.filter(i => i.outstanding > 0 && i.invoice_date && (Date.now() - new Date(i.invoice_date).getTime()) > 30 * 86400000).length;
+              // Max 9 Dec — overdue Egypt invoices and Egypt checks count here only for the super admin / the Egyptian Treasury switch
+              const overdueCount = seeEgypt ? invoices.filter(i => i.outstanding > 0 && i.invoice_date && (Date.now() - new Date(i.invoice_date).getTime()) > 30 * 86400000).length : 0;
               const openTickets = dashTickets.filter(t => t.status !== 'Closed' && t.status !== 'Resolved').length;
               const todayN = todayET();
               const tomorrowN = new Date(Date.now() + 86400000).toISOString().substring(0, 10);
-              const overdueChecks = pendingChecks.filter(c => (c.due_date || c.check_date || '') < todayN && (c.due_date || c.check_date));
-              const dueTomorrowChecks = pendingChecks.filter(c => (c.due_date || c.check_date || '') === tomorrowN);
+              const overdueChecks = seeEgypt ? pendingChecks.filter(c => (c.due_date || c.check_date || '') < todayN && (c.due_date || c.check_date)) : [];
+              const dueTomorrowChecks = seeEgypt ? pendingChecks.filter(c => (c.due_date || c.check_date || '') === tomorrowN) : [];
               const total = overdueCount + openTickets + overdueChecks.length + dueTomorrowChecks.length;
               return (
                 <div className="relative notif-bell-wrap">
@@ -5953,8 +5999,8 @@ function HubApp() {
 
         {/* SECONDARY ROW — live ticker of key metrics. Pure terminal flair.
             Renders only on dashboard to keep other tabs distraction-free. */}
-        {tab === 'dashboard' && seeFullDashboard && (
-          <div className="hidden md:block px-4 py-1.5 border-t border-zinc-900 overflow-hidden" style={{ background: '#0a0a0a' }}>
+        {tab === 'dashboard' && seeEgyptDash && (
+          <div className="hidden md:block px-4 py-1.5 border-t border-zinc-900 overflow-hidden" data-egypt-strip="1" style={{ background: '#0a0a0a' }}>
             <div className="flex items-center gap-6 text-[10px] font-mono whitespace-nowrap overflow-x-auto" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
               {(() => {
                 const todayN = todayET();
@@ -10394,7 +10440,7 @@ function HubApp() {
               }).map(function (t) { return Object.assign({}, t, { late: !!(t.due_date && t.due_date < nhToday) }); })
                 .sort(function (a, b) { return (b.late ? 1 : 0) - (a.late ? 1 : 0) || String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')); });
               var nhMoney = null;
-              if (seeFullDashboard) {
+              if (seeEgyptDash) {
                 var nhFlow = dashboardCashFlow(treasury, nhToday.substring(0, 7) + '-01', seeBankBalances);
                 var nhAr = (invoices || []).reduce(function (a, i) { return a + Number(i.outstanding || 0); }, 0);
                 var nhCk = (pendingChecks || []).reduce(function (a, c) { return a + Number(c.amount || 0); }, 0);
@@ -10416,7 +10462,7 @@ function HubApp() {
               nhAlso.push({ label: 'Voicemails', onClick: function () { nhOpenOld(null, 'voicemails-widget'); } });
               nhAlso.push({ label: 'What’s new', onClick: function () { nhOpenOld(null, 'old-home-wrap'); } });
               // Answer cards: only the lists this person's screens already loaded (visible tickets; invoices only with Sales open to them)
-              var nhCardInvoices = visibleTabs.some(function (i) { return i.id === 'sales'; }) ? (invoices || []) : [];
+              var nhCardInvoices = seeEgypt && visibleTabs.some(function (i) { return i.id === 'sales'; }) ? (invoices || []) : [];
               if (fxRate && fxRate.rate) nhAlso.push({ label: 'USD / EGP ' + Number(fxRate.rate).toFixed(2), onClick: null });
               return (
                 <NewHome userProfile={userProfile} isSuperAdmin={isSuperAdmin} lang={lang}
@@ -10561,8 +10607,8 @@ function HubApp() {
                 the priorities per Max's spec: "These should be kept but go
                 below (not above) the new dashboard GUI". */}
             <PersonalDashboard user={user} userProfile={userProfile} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin}
-              invoices={invoices} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
-              canViewFullDashboard={seeFullDashboard}
+              invoices={seeEgypt ? invoices : NO_EGYPT_ROWS} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
+              canViewFullDashboard={seeEgyptDash}
               onOpenCompanySales={visibleTabs.some(item => item.id === 'sales') ? opts => openDashboardModule('sales', opts) : undefined}
               renderSection="rest" />
 
@@ -10602,7 +10648,7 @@ function HubApp() {
                 in JetBrains Mono. Sharp corners. Click-through on every
                 tile to the relevant tab.
                 =========================================================== */}
-            {seeFullDashboard && (() => {
+            {seeEgyptDash && (() => {
               const todayN = todayET();
               const monthStart = todayN.substring(0, 7) + '-01';
               const sevenDaysOut = new Date(Date.now() + 7 * 86400000).toISOString().substring(0, 10);
@@ -10846,10 +10892,11 @@ function HubApp() {
               const firstName = (userProfile.name || '').split(' ')[0];
 
               // Permission checks
-              const hasTreasury = seeFullDashboard || isSuperAdmin || modulePerms?.['Treasury'];
-              const hasSales = seeFullDashboard || isSuperAdmin || modulePerms?.['Sales'];
+              // Max 9 Dec — Egypt invoice / check / treasury lines in this greeting only with the Egyptian Treasury switch (or super admin)
+              const hasTreasury = seeEgypt;
+              const hasSales = seeEgypt;
               const hasTickets = isSuperAdmin || modulePerms?.['Tickets'];
-              const hasChecks = seeFullDashboard || isSuperAdmin || modulePerms?.['Checks'];
+              const hasChecks = seeEgypt;
 
               // Login analysis
               const prevLogins = (lastLoginInfo || []).filter(s => s.date !== todayStr);
@@ -11081,7 +11128,7 @@ function HubApp() {
               const teamTicketsCount = dashTickets.filter(t => t.status !== 'Closed' && t.assigned_to !== myId && t.created_by !== myId).length;
               const todayEvents = dashEvents.filter(e => e.event_date === todayStr && (e.assigned_to === myId || e.created_by === myId || !e.assigned_to));
               // Check due reminders (today + tomorrow) — for treasury-access users
-              const hasTreasuryAccess = seeFullDashboard || userProfile?.role === 'super_admin' || userProfile?.role === 'admin' || modulePerms?.['Treasury'] === true;
+              const hasTreasuryAccess = seeEgypt; // Max 9 Dec — Egypt check reminders: super admin or the Egyptian Treasury switch only (an admin role alone no longer shows them)
               const tomorrowStr = new Date(Date.now() + 86400000).toISOString().substring(0, 10);
               const checksDueToday = hasTreasuryAccess ? pendingChecks.filter(c => (c.due_date || c.check_date || '') === todayStr) : [];
               const checksDueTomorrow = hasTreasuryAccess ? pendingChecks.filter(c => (c.due_date || c.check_date || '') === tomorrowStr) : [];
@@ -11712,7 +11759,7 @@ function HubApp() {
                 per Max's reorder request May 15 2026. See new mount below. */}
 
             {/* ===== PENDING CHECKS ===== */}
-            {pendingChecks && pendingChecks.length > 0 && seeFullDashboard && (() => {
+            {pendingChecks && pendingChecks.length > 0 && seeEgyptDash && (() => {
               const expanded = hideSections.dash_pendChecks;
               const sorted = [...pendingChecks].sort((a,b) => (a.check_date || a.date || '').localeCompare(b.check_date || b.date || ''));
               const visible = expanded ? sorted : sorted.slice(0, 5);
@@ -11752,7 +11799,7 @@ function HubApp() {
 
             {/* Shared financial overview requires the dedicated verified
                 dashboard grant. Bank summaries still require their own grant. */}
-            {seeFullDashboard && (<>
+            {seeEgyptDash && (<>
             {/* Section: Financial */}
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '20px 0 12px' }}>
               <div style={{ width: 3, height: 20, borderRadius: 2, background: '#10b981' }} />
@@ -11787,7 +11834,7 @@ function HubApp() {
             </div>
 
             {/* Dashboard read access does not change invoice edit permissions. */}
-            {seeFullDashboard && (<>
+            {seeEgyptDash && (<>
             <div className="bg-blue-100 rounded-lg px-3 py-2 mb-3 flex justify-between items-center cursor-pointer" onClick={() => setHideSections({...hideSections, invoices: !hideSections.invoices})}>
               <span className="text-sm font-bold text-blue-800">📋 INVOICES / فواتير العملاء</span>
               <span className="text-xs text-blue-600">{hideSections.invoices ? '👁️ Show' : '🙈 Hide'}</span>
@@ -11801,7 +11848,7 @@ function HubApp() {
             </>)}
 
             {/* Physical cash figures are part of the shared dashboard. */}
-            {seeFullDashboard && (<>
+            {seeEgyptDash && (<>
             <div className="bg-emerald-100 rounded-lg px-3 py-2 mb-3 flex justify-between items-center cursor-pointer" onClick={() => setHideSections({...hideSections, cash: !hideSections.cash})}>
               <div>
                 <span className="text-sm font-bold text-emerald-800">🏦 CASH REGISTER / الخزنة</span>
@@ -11861,7 +11908,7 @@ function HubApp() {
             </>)}{/* end treasury gate */}
 
             {/* Company monthly sales, current year only. */}
-            {seeFullDashboard && (
+            {seeEgyptDash && (
             <div className="bg-white rounded-xl p-4 mb-4">
               <h3 className="text-sm font-bold mb-2">📊 Monthly Sales — {new Date().getFullYear()} / المبيعات الشهرية</h3>
               {(() => {
@@ -11979,7 +12026,7 @@ function HubApp() {
             })()}
 
             {/* Company income/expense figures; underlying write rights stay separate. */}
-            {seeFullDashboard && (<>
+            {seeEgyptDash && (<>
             {/* Income Buckets */}
             {incomeBuckets.length > 0 && (
               <div className="bg-white rounded-xl p-4 mb-4">
@@ -12074,7 +12121,7 @@ function HubApp() {
             </>)}{/* end verified Full dashboard access gate */}
 
             {/* ===== EGYPT BANK TRANSACTIONS DASHBOARD ===== */}
-            {egyptBankTxns.length > 0 && (isSuperAdmin || modulePerms['Egypt Bank']) && (() => {
+            {egyptBankTxns.length > 0 && seeEgypt && (isSuperAdmin || modulePerms['Egypt Bank']) && (() => {
               const recent = egyptBankTxns.slice(0, 20);
               const totalIn = egyptBankTxns.filter(t => t.amount > 0).reduce((s, t) => s + Number(t.amount), 0);
               const totalOut = egyptBankTxns.filter(t => t.amount < 0).reduce((s, t) => s + Math.abs(Number(t.amount)), 0);
@@ -12130,7 +12177,7 @@ function HubApp() {
 
 
             {/* ===== USD DOLLAR LEDGER ===== */}
-            {seeFullDashboard && (() => {
+            {seeEgyptDash && (() => {
               const usdIn = dashboardCurrencyTreasury.reduce((a, t) => a + Number(t.usd_in || 0), 0);
               const usdOut = dashboardCurrencyTreasury.reduce((a, t) => a + Number(t.usd_out || 0), 0);
               const usdNet = usdIn - usdOut;
@@ -12188,7 +12235,7 @@ function HubApp() {
             })()}
 
             {/* ===== FOREIGN CURRENCY LEDGER (EUR/GBP/SAR/AED/etc) ===== */}
-            {seeFullDashboard && (() => {
+            {seeEgyptDash && (() => {
               const foreignTxns = dashboardCurrencyTreasury.filter(t => Number(t.foreign_amount || 0) > 0 && t.foreign_currency);
               if (foreignTxns.length === 0) return null;
               const byCur = {};
@@ -12249,7 +12296,7 @@ function HubApp() {
 
 
             {/* ===== SALES BY DIVISION + TREASURY CATEGORIES (side by side) ===== */}
-            {seeFullDashboard && (() => {
+            {seeEgyptDash && (() => {
               const divData = {};
               filteredInvoices.forEach(inv => {
                 const cust = customers.find(c => c.id === inv.customer_id || c.name === inv.customer_name);
@@ -12426,8 +12473,8 @@ function HubApp() {
                     <AIGreeter
                       user={user} userProfile={userProfile} users={teamUsers}
                       tickets={dashTickets} closedTickets={closedTicketsForAI}
-                      invoices={invoices} treasury={treasury}
-                      checks={pendingChecks} loginHistory={lastLoginInfo} loginHistoryLoaded={loginHistoryLoaded}
+                      invoices={seeEgypt ? invoices : NO_EGYPT_ROWS} treasury={seeEgypt ? treasury : NO_EGYPT_ROWS}
+                      checks={seeEgypt ? pendingChecks : NO_EGYPT_ROWS} loginHistory={lastLoginInfo} loginHistoryLoaded={loginHistoryLoaded}
                       lang={lang} personality={greeterSettings.personality}
                       greeterLang={greeterSettings.language}
                       enabled={greeterSettings.enabled}
@@ -12448,7 +12495,7 @@ function HubApp() {
               ) : null;
               return (
                 <PersonalDashboard user={user} userProfile={userProfile} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin}
-                  invoices={invoices} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
+                  invoices={seeEgypt ? invoices : NO_EGYPT_ROWS} customers={customers} navigate={navigate} fE={fE} users={teamUsers}
                   chatSurface={nadiaChatSurface} renderSection="ai" />
               );
             })()}

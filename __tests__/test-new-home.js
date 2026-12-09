@@ -162,7 +162,8 @@ async function main() {
     /<AIGreeter/.test(inside) && /<VoicemailsWidget/.test(inside) && /showAddAnnouncement &&/.test(inside) && /showReminderForm &&/.test(inside) && /<WhatsNewWidget/.test(inside) && /<DashboardPrioritySections/.test(inside) && /<PendingBankConfirmationsWidget/.test(inside));
   check('the ticket editor stays outside the fold (opens from My tickets)', page.indexOf('<DashboardTicketModalOverlay') < wrapAt && page.indexOf('<DashboardTicketModalOverlay') > page.indexOf('<NewHome '));
   check('every name the new block uses exists in page.jsx', ['dashboardCashFlow(', 'const pendingChecks = useMemo', 'const [treasury', 'const [fxRate', 'const [dashTickets', 'setShowReminderForm', 'setShowAddAnnouncement', 'const openDashboardModule', 'setDashboardTicketModal', 'const [oldHomeOpen, setOldHomeOpen] = useState(false)', 'todayET('].every(function (n) { return page.indexOf(n) >= 0; }));
-  check('money only with the full dashboard (same gate as the old money tiles)', /var nhMoney = null;\s*if \(seeFullDashboard\) \{/.test(page));
+  // Max 9 Dec: the money tiles are Egypt figures — the full-dashboard grant AND the Egyptian Treasury switch (seeEgyptDash)
+  check('money only with the full dashboard AND the Egypt switch (same gate as the old money tiles)', /var nhMoney = null;\s*if \(seeEgyptDash\) \{/.test(page) && /const seeEgyptDash = seeFullDashboard && seeEgypt;/.test(page));
   check('the FX pill moves under Also here only with the switch ON', /\{fxRate && !newFrameOn && \(/.test(page));
   console.log('6. step 2 (AFE): answers you can click + the number strip');
   var TK = [{ id: 'a', ticket_number: 'TKT-0012', title: 'Fix the scale', status: 'Open', due_date: '2020-01-01' },
@@ -196,13 +197,13 @@ async function main() {
   check('the work feed slot can be scrolled to from the strip', /id="new-home-feed"/.test(stripHtml));
 
   var wf = fs.readFileSync(path.join(ROOT, 'src/components/WorkFeed.jsx'), 'utf8');
-  var earlyRet = wf.indexOf('if (!subject && !acc.any && !editor && !blocked.length) { return null; }');
+  var earlyRet = wf.indexOf('if (!subject && !rawAcc.any && !editor && !blocked.length) { return null; }'); // 9 Dec: rawAcc = what the switches open (acc is now narrowed to the person's own work)
   var cntHook = wf.indexOf('useEffect(() => { if (!props.onCounts || subject) return;');
   check('work feed: reports its counts only when asked (onCounts) and never for another person\'s feed', cntHook > 0);
   check('work feed: the new hooks sit before its early return (React hook order kept)', cntHook > 0 && earlyRet > cntHook && wf.indexOf('const countsRef = useRef(null)') < earlyRet);
   check('work feed: the counts are the same numbers as its own tiles', /countsRef\.current = feed \? \{ todo: total, stuck: stuckN, pay: payN \} : \{ loading: true \};/.test(wf));
   check('page: the feed reports counts only with the switch ON (added on the new Home\'s copy; the switch-OFF feed line is unchanged)', /workFeed=\{React\.cloneElement\(homeFeed, \{ onCounts: setNhFeedCounts \}\)\}/.test(page) && page.indexOf('onCounts=') < 0);
-  check('page: invoice cards only when Sales is open to the person', /var nhCardInvoices = visibleTabs\.some\(function \(i\) \{ return i\.id === 'sales'; \}\) \? \(invoices \|\| \[\]\) : \[\];/.test(page) && /cardInvoices=\{nhCardInvoices\}/.test(page));
+  check('page: invoice cards only when Sales is open to the person AND they have the Egypt switch (Max 9 Dec)', /var nhCardInvoices = seeEgypt && visibleTabs\.some\(function \(i\) \{ return i\.id === 'sales'; \}\) \? \(invoices \|\| \[\]\) : \[\];/.test(page) && /cardInvoices=\{nhCardInvoices\}/.test(page));
   check('page: an invoice card opens like the work feed does (Back returns to Home)', /onOpenInvoice=\{function \(v\) \{ if \(v && v\.id\) openFromFeed\(\{ kind: 'invoice', id: v\.id \}/.test(page));
 
   var runner = fs.readFileSync(path.join(ROOT, 'scripts/run-accounting-bank-regression.js'), 'utf8');

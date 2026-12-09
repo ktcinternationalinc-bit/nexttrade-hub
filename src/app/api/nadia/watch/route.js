@@ -24,6 +24,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { scanForAlerts } from '../../../../lib/decision-engine';
 import { loadUserPermissions, revenueSwitchedOff } from '../../../../lib/server-permissions'; // v55.83-XK
+import { egyptAllowedCtx } from '../../../../lib/egypt-access'; // v55.83-AFJ
 import * as briefingEngine from '../../../../lib/briefing-engine';
 import { isCronCall, requireSignedIn, sameCaller, guardFail } from '../../../../lib/route-guards';
 // Closed 5 Dec 2026 (Max: "Yes, close them now") — GET = the Vercel cron only (Authorization: Bearer CRON_SECRET); POST (manual flush) = a signed-in
@@ -101,9 +102,13 @@ async function runWatch(specificUserId) {
     var moneyOk = false;
     try { var ctxR = await loadUserPermissions(supabase, uid); moneyOk = !ctxR.readError && !revenueSwitchedOff(ctxR); } catch (eR) { moneyOk = false; }
     if (!moneyOk) { summary.revenue_skipped = (summary.revenue_skipped || 0) + 1; }
+    // v55.83-AFJ (Max 9 Dec): Egypt invoices / checks / treasury only for the super admin or the Egypt Treasury permission (fail closed)
+    var egyptOk = false;
+    try { egyptOk = egyptAllowedCtx(ctxR); } catch (eE) { egyptOk = false; }
+    if (!egyptOk) { summary.egypt_skipped = (summary.egypt_skipped || 0) + 1; }
 
     // SCAN 1 — original decision engine alerts
-    if (moneyOk) try {
+    if (moneyOk && egyptOk) try { // the decision engine reads only Egypt invoices / treasury / checks
       var alerts = await scanForAlerts(uid);
       if (alerts && alerts.length > 0) {
         var insRes = await supabase.from('ai_alerts')
@@ -123,6 +128,7 @@ async function runWatch(specificUserId) {
     // SCAN 2 — Phase 2 briefing engine. Top 3 become alerts.
     if (moneyOk) try {
       var ctx = await loadUserBusinessContext(uid);
+      if (!egyptOk) { ctx.invoices = []; ctx.checks = []; } // v55.83-AFJ: tickets / calendar / follow-ups stay; no Egypt money
       var briefing = briefingEngine.buildBriefing(ctx);
       if (briefing && briefing.top3 && briefing.top3.length > 0) {
         var briefingRows = briefing.top3.map(function(it) { return briefingItemToAlert(it, uid); });

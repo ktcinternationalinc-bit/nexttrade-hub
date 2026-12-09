@@ -52,7 +52,7 @@ export var FEED_TASKS = [
   { key: 'wire_send', label: 'Wires to send', job: 'Wires — send', live: true, needs: [KTC, ['wires.send']], needsWords: 'Wires: Send' },
   { key: 'wire_bank', label: 'Sent wires with no bank line', job: 'Wires — send', live: true, needs: [KTC, ['wires.send']], needsWords: 'Wires: Send' },
   { key: 'wire_proof', label: 'Paid wires waiting for proof', job: 'Wires — send', live: true, needs: [KTC, ['wires.send']], needsWords: 'Wires: Send' },
-  { key: 'invoice_bank', label: 'Egypt invoices awaiting bank confirmation', job: 'Egypt bank confirmations', live: true, needs: [['Treasury', 'View Financial Reports']], needsWords: 'Treasury or View Financial Reports' },
+  { key: 'invoice_bank', label: 'Egypt invoices awaiting bank confirmation', job: 'Egypt bank confirmations', live: true, needs: [['Treasury']], needsWords: 'Treasury' }, // Max 9 Dec: Egyptian items only with the Egyptian Treasury switch
   { key: 'supplier_costs_missing', label: 'Missing supplier costs', job: 'Cost entry', live: true, needs: COSTS, needsWords: 'Cost Entry' },
   { key: 'shipment_costs_missing', label: 'Missing shipment costs and units', job: 'Cost entry', live: true, needs: COSTS, needsWords: 'Cost Entry' },
   { key: SHIPPING_QUOTE_TASK, label: 'Missing shipping rates or quotes', job: 'Warehouse shipping', live: true, needs: SHIPPING_QUOTE_PERMISSIONS, needsWords: 'Accounting Access + Orders: See orders and Work orders' },

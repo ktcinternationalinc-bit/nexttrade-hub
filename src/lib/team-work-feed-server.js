@@ -1,4 +1,5 @@
 import { isActiveUser } from './active-users';
+import { egyptAccess } from './egypt-access';
 import { loadUserPermissions, userHasPermission } from './server-permissions';
 import { COST_ENTRY_PERMISSION, SHIPPING_QUOTE_READ_PERMISSIONS, orderFeedKeys } from './work-feed-tasks';
 import { windowFloorFor } from './visibility-window-server';
@@ -13,7 +14,7 @@ const WORK_FEED_SOURCES = {
 export function canReadWorkFeedSource(ctx, source) {
   if (!ctx?.role || ctx.readError) return false;
   if (source === 'invoices') {
-    return ctx.isSuperAdmin || ctx.mp.Treasury === true || ctx.mp['View Financial Reports'] === true;
+    return egyptAccess(ctx.isSuperAdmin === true, ctx.mp); // Max 9 Dec: Egyptian items only with the Egyptian Treasury switch
   }
   return WORK_FEED_SOURCES[source].every(group => group.some(permission => userHasPermission(ctx, permission)));
 }

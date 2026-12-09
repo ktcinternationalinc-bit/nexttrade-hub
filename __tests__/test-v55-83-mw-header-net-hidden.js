@@ -92,7 +92,10 @@ ok('D2: NET navigation preserves all-time mode and cannot confer Treasury module
   /onClick=\{\(\) => \{ if \(openDashboardModule\('treasury'\)\) setMode\('all'\); \}\}/.test(netBlock) &&
   /const openDashboardModule = \(target, opts\) => \{\s*if \(!visibleTabs\.some\(item => item\.id === target\)\) return false;\s*navigate\(target, opts\);\s*return true;/.test(page));
 ok('D3: dashboard NET requires Full Dashboard while operational Treasury keeps its regular permission',
-  /\(tab === 'dashboard' \? seeFullDashboard : \(isSuperAdmin \|\| modulePerms\?\.\['Treasury'\] === true\)\) && \(/.test(page) &&
+  // Max 9 Dec: the Home box also needs the Egyptian Treasury switch — seeEgyptDash = Full Dashboard AND (Treasury or super admin);
+  // away from Home it is seeEgypt = the same Treasury / super admin rule as before
+  /\(tab === 'dashboard' \? seeEgyptDash : seeEgypt\) && \(/.test(page) && /const seeEgyptDash = seeFullDashboard && seeEgypt;/.test(page) &&
+  /const seeEgypt = egyptAccess\(isSuperAdmin, modulePerms\);/.test(page) &&
   /canViewFullDashboard: seeFullDashboard, canViewBankBalances: seeBankBalances \} = useBankVisibility\(\)/.test(page));
 ok('D4: the NET caption is still shown (only the figure is masked)',
   /uppercase tracking-wider">NET<\/span>/.test(netBlock));

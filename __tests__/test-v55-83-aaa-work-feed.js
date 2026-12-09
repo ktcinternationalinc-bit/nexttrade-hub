@@ -83,7 +83,8 @@ check('19: ClickBooks access + Bills: Manage → bill items, but no wire items',
 var A3 = WF.feedAccess(false, { 'accounting.clickbooks.access': true, 'bills.manage': true, 'wires.signoff': true, 'pnl.view_revenue': false }, 'staff');
 check('20: a revenue-hidden researcher (XK) gets no bill / wire items even with the switches', A3.canBills === false && A3.canWires === false && A3.perms.bills === false && A3.perms.signoff === false);
 var A4 = WF.feedAccess(false, { Treasury: true }, 'staff');
-check('21: invoices awaiting bank confirmation = the existing card’s gate (Treasury / View Financial Reports / super admin), nothing else', A4.canInvoices === true && A4.canBills === false && WF.feedAccess(false, { 'View Financial Reports': true }).canInvoices === true && WF.feedAccess(false, { 'bills.manage': true }).canInvoices === false);
+// Max 9 Dec: Egyptian items only with the Egyptian Treasury switch — View Financial Reports alone no longer opens them
+check('21: invoices awaiting bank confirmation = the existing card’s gate (Treasury / super admin), nothing else', A4.canInvoices === true && A4.canBills === false && WF.feedAccess(false, { 'View Financial Reports': true }).canInvoices === false && WF.feedAccess(true, {}).canInvoices === true && WF.feedAccess(false, { 'bills.manage': true }).canInvoices === false);
 var A5 = WF.feedAccess(false, { 'accounting.clickbooks.access': true, 'bills.manage': true }, 'admin');
 check('22: an admin / owner role alone opens nothing extra (UG: only the super admin bypasses)', A5.canWires === false && WF.feedAccess(false, {}, 'admin').any === false);
 var A6 = WF.feedAccess(true, {}, 'super_admin');

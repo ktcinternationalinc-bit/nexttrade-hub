@@ -11,7 +11,7 @@ import { bankSessionHeaders } from '../lib/bank-visibility-client'; // v55.83-QM
 import InvoicePeek from './InvoicePeek'; // v55.83-QN — click an invoice number → details + ✏ Edit
 import { isPaymentVoid } from '../lib/payment-matching';
 import { canViewArInvoiceBalances } from '../lib/bank-permissions'; // eslint-disable-line no-unused-vars
-import { acctAccess } from '../lib/accounting-access'; // v55.83-RE
+import { acctAccess, canSeeInsight } from '../lib/accounting-access'; // v55.83-RE
 import { fetchAllRows } from '../lib/fetch-all-rows';
 import { businessOfInvoice } from '../lib/business-of';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
@@ -26,6 +26,8 @@ export default function BusinessBooksTab(props) {
   // v55.83-RE (Max, Nov 8 15:12): All Invoices = Invoiced / Paid / Still Open
   // and their invoices — the P3 Invoicing & Collections group (P1 required).
   var mayView = acctAccess(isSuperAdmin, modulePerms, userProfile && userProfile.role, 'wave').inv; // RF — Wave Hub screen
+  // Max 9 Dec 2026 — Managerial accounting insight (U.S.): without it the three money totals show "Restricted"; the rows stay.
+  var seeInsight = canSeeInsight(isSuperAdmin === true, modulePerms);
 
   var [biz, setBiz] = useState('US');
   var [from, setFrom] = useState('2026-06-01');
@@ -83,6 +85,8 @@ export default function BusinessBooksTab(props) {
   if (loading || !raw) { return <div className="bg-white rounded-xl border border-slate-200 p-4 text-xs text-slate-500">Loading all invoices…</div>; }
 
   var activeCur = biz === 'EG' ? 'EGP' : 'USD';
+  var lockTotals = biz === 'US' && !seeInsight; // the U.S. side only (Max 9 Dec)
+  function tot(n) { return lockTotals ? 'Restricted' : fmt(n); }
   var sym = activeCur === 'EGP' ? 'EGP ' : '$';
   var custName = {}; var custBizTag = {};
   raw.custs.forEach(function (c) { custName[c.id] = c.company_name || c.contact_name || ''; if (c.business_tag) { custBizTag[c.id] = c.business_tag; } });
@@ -220,9 +224,9 @@ export default function BusinessBooksTab(props) {
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-2">
         {/* v55.83-QM (Max 15:33): cards are CLICKABLE — the table below IS the underlying data */}
-        <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: show every invoice behind this number below" style={dkCard({ background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'all' ? '2px solid #0369a1' : 'none' }, '#ffffff')}><div className="text-[10px] font-bold">Invoiced ({activeCur})</div><div className="text-lg font-black">{fmt(tInvoiced)}</div><div className="text-[9px]">drafts counted — entered = real · click for rows</div></div>
-        <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: the rows below — the Paid column is what was collected" style={dkCard({ background: '#dcfce7', color: '#052e16' }, '#3ddc97')}><div className="text-[10px] font-bold">Paid in period</div><div className="text-lg font-black">{fmt(paidInPeriod)}</div><div className="text-[9px]">recorded payments · click for rows</div></div>
-        <div onClick={function () { setStatusFilter('open'); }} className="rounded-lg p-2 cursor-pointer" title="Click: only the invoices still carrying a balance" style={dkCard({ background: tOpen ? '#fee2e2' : '#dcfce7', color: tOpen ? '#450a0a' : '#052e16', outline: statusFilter === 'open' ? '2px solid #0369a1' : 'none' }, tOpen ? '#ff5d5d' : '#3ddc97')}><div className="text-[10px] font-bold">Still open</div><div className="text-lg font-black">{fmt(tOpen)}</div><div className="text-[9px]">click for rows</div></div>
+        <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: show every invoice behind this number below" style={dkCard({ background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'all' ? '2px solid #0369a1' : 'none' }, '#ffffff')}><div className="text-[10px] font-bold">Invoiced ({activeCur})</div><div className="text-lg font-black" data-insight-total="invoiced">{tot(tInvoiced)}</div><div className="text-[9px]">{lockTotals ? 'needs Managerial accounting insight · click for rows' : 'drafts counted — entered = real · click for rows'}</div></div>
+        <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: the rows below — the Paid column is what was collected" style={dkCard({ background: '#dcfce7', color: '#052e16' }, '#3ddc97')}><div className="text-[10px] font-bold">Paid in period</div><div className="text-lg font-black" data-insight-total="paid">{tot(paidInPeriod)}</div><div className="text-[9px]">{lockTotals ? 'needs Managerial accounting insight · click for rows' : 'recorded payments · click for rows'}</div></div>
+        <div onClick={function () { setStatusFilter('open'); }} className="rounded-lg p-2 cursor-pointer" title="Click: only the invoices still carrying a balance" style={dkCard(lockTotals ? { background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'open' ? '2px solid #0369a1' : 'none' } : { background: tOpen ? '#fee2e2' : '#dcfce7', color: tOpen ? '#450a0a' : '#052e16', outline: statusFilter === 'open' ? '2px solid #0369a1' : 'none' }, lockTotals ? '#4a5868' : tOpen ? '#ff5d5d' : '#3ddc97')}><div className="text-[10px] font-bold">Still open</div><div className="text-lg font-black" data-insight-total="open">{tot(tOpen)}</div><div className="text-[9px]">{lockTotals ? 'needs Managerial accounting insight · click for rows' : 'click for rows'}</div></div>
         <div onClick={function () { setStatusFilter('paid'); }} className="rounded-lg p-2 cursor-pointer" title="Click: the closed (fully paid) invoices" style={dkCard({ background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'paid' ? '2px solid #0369a1' : 'none' }, '#3ddc97')}><div className="text-[10px] font-bold">Closed · Open</div><div className="text-lg font-black">{cPaid} · {cOpen}</div>{cCredit ? <div className="text-[9px]">+ {cCredit} overpaid</div> : <div className="text-[9px]">click for rows</div>}</div>
         <div onClick={function () { setStatusFilter('draft'); }} className="rounded-lg p-2 cursor-pointer" title="Click: entered but not approved yet" style={dkCard({ background: cDraft ? '#e2e8f0' : '#f1f5f9', color: '#334155', outline: statusFilter === 'draft' ? '2px solid #0369a1' : 'none' }, '#b0b8c4')}><div className="text-[10px] font-bold">Drafts</div><div className="text-lg font-black">{cDraft}</div><div className="text-[9px]">entered, not approved yet · click for rows</div></div>
       </div>

@@ -120,6 +120,9 @@ function clickTile(re) { findAll(out, function (n) { return n.type === 'button' 
 (async function () {
   props = { userProfile: { id: 'u-max', role: 'super_admin' }, isSuperAdmin: true, modulePerms: {}, invoices: [], invoicesStatus: null, backN: 0, onOpen: function (t) { jumps.push(t); } };
   var jumps = [];
+  // Max 9 Dec: the feed shows only the person's own work — this screen test runs as the owner of every task (state 9 = who owns what)
+  var ownAll = {}; T.FEED_TASKS.forEach(function (k) { ownAll[k.key] = { primary: 'u-max', backup: null }; });
+  H.states[9] = { tasks: ownAll, names: {} };
   await flush();
   // the feed on screen: every kind of item the feed can show (bills + wires, Egypt invoice, cost entry, Warehouse quote, order, inbound daily + older)
   var costTasks = [{ group: 'supplier_costs_missing', key: 'supplier_costs_missing:p1:pound', title: 'Foil — no supplier cost', todo: 'Enter the supplier cost in USD per pound. It applies to the missing lines shown here.', entry: { kind: 'supplier', per: 'pound', lines: [{ id: 'l1' }] }, detail: 'Jun 2026 · 1 line', issue: 'Foil — no supplier cost. Jun 2026 · 1 line.', steps: ['Enter the supplier cost in USD per pound. It applies to the missing lines shown here.'], target: { kind: 'cost_entry' } },

@@ -37,6 +37,7 @@ export var BANKING_GROUPS = [
     { key: 'pnl.view_revenue', label: 'See sales & revenue', desc: 'On by default with Open Profitability. Turning it off enables researcher restrictions across the Hub. The Hub checks for conflicting permissions before saving.', needsBooks: true }, // v55.83-XK
     { key: 'pnl.edit_costs', label: 'Edit product costs', desc: 'Type or change product costs (with the date they start). The most sensitive accounting change.', needsBooks: true },
     { key: 'accounting.view_invoicing', label: 'Invoices & collections', desc: 'Lets staff open Still Open in Books. Show profit & margin also controls the other invoice activity cards in Books.', needsBooks: true },
+    { key: 'accounting.managerial_insight', label: 'Managerial accounting insight 🔒', desc: 'U.S. invoice totals: Invoiced, Paid in period and Still open on All Invoices, and Still open in Books. Without it those show “Restricted”; the invoice rows stay. Super admin grants only.', sensitive: true },
     { special: 'canViewBankBalances', label: 'Bank balances', desc: 'Account balances, trial balance, general ledger, cash flow, bank reconciliation. Super admin grants only.' },
     { special: 'canViewFullDashboard', label: 'Company financial overview & ClickBooks reports', desc: 'The company-wide financial dashboard and the ClickBooks Financial Reports tab. Super admin grants only.' },
   ] },

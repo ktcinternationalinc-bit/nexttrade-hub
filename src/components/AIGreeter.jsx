@@ -709,9 +709,10 @@ export default function AIGreeter({ user, userProfile, users, tickets, closedTic
     // or financial data". Super_admin always sees everything; Treasury or
     // View Financial Reports permission grants financial-data access in
     // the briefing.
+    // Max 9 Dec 2026 — these are EGYPT figures (EGP invoices, checks, treasury net): the Egyptian Treasury switch or super admin only;
+    // View Financial Reports alone no longer opens them.
     var canSeeFinancials = isSuperAdmin
-      || (modulePerms && modulePerms['Treasury'] === true)
-      || (modulePerms && modulePerms['View Financial Reports'] === true);
+      || (modulePerms && modulePerms['Treasury'] === true);
     var canSeeSales = canSeeFinancials
       || (modulePerms && modulePerms['Sales'] === true);
 
