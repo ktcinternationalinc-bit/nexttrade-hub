@@ -113,6 +113,9 @@ export default function ProfitabilityTab(props) {
   var focusedCostGroup = useRef(null);
   // v55.83-VG (Max, Nov 19: "need a search on this page" · "click on the view invoice and see a copy of the invoice and edit it from there")
   var sQ = useState(''); var searchQ = sQ[0]; var setSearchQ = sQ[1];
+  // D1 (Max 9 Dec) — "you have to also advise that there is no data on how to fix it. Take us right there": the invoice list showing
+  // only the sales left out of the profit because a cost has no figure at all
+  var mO = useState(false); var missingOnly = mO[0]; var setMissingOnly = mO[1];
   var sPk = useState(null); var peekId = sPk[0]; var setPeekId = sPk[1];
   var onGo = props.onGo || function () {};
   var s6 = useState(null); var open = s6[0]; var setOpen = s6[1];
@@ -1242,6 +1245,7 @@ export default function ProfitabilityTab(props) {
     if (view === 'customer') { columns.splice(1, 0, columns.pop()); }
     var columnCount = columns.length;
     var rows = filterRowsBySearch(rowsAll, searchQ); // v55.83-VG — search only chooses which rows are shown
+    if (missingOnly && isInvoice) { rows = rows.filter(function (r0) { return (r0.uncounted_lines || 0) > 0; }); }
     // v55.83-TA — under each MERGED product, its original descriptions, each with its own totals and averages
     var subsOf = {};
     if (view === 'product') { ((data && data.by_product_names) || []).forEach(function (s0) { (subsOf[s0.parent] = subsOf[s0.parent] || []).push(s0); }); }
@@ -1427,8 +1431,18 @@ export default function ProfitabilityTab(props) {
         {(showProfit ? [['Goods revenue', money(tt, 'goods_revenue'), '#16a34a']] : []).concat([['Transport charged', money(tt, 'transport_revenue'), '#0284c7'], ['Goods cost', money(tt, 'base_cost'), '#dc2626'], ['Commission', money(tt, 'commission'), '#dc2626'], ['Inbound allowance', money(tt, 'inbound_allowance'), '#ea580c'], ['Outbound transport', money(tt, 'outbound_cost'), '#dc2626']]).concat(showProfit ? [[tt.complete ? 'Profit (goods + transport)' : 'Profit (known lines only)', pf(tt.profit), tt.complete ? '#059669' : '#d97706', tt.complete || !tt.uncounted_lines ? '' : tt.uncounted_lines + ' line(s) · $' + fmt(tt.uncounted_revenue) + ' not counted', tt.complete ? 'Goods profit + transport profit' : 'Goods profit + transport profit, known lines only' + (tt.uncounted_lines ? ' — ' + tt.uncounted_lines + ' line(s) / $' + fmt(tt.uncounted_revenue) + ' revenue not counted until their cost is known' : '')]] : []).map(function (k) {
           return <div key={k[0]} className="rounded-lg px-3 py-2" title={k[4] || undefined} style={{ background: '#ffffff', border: '1px solid ' + LINE, borderLeft: '4px solid ' + k[2], color: INK }}><div className="text-[10px] font-bold uppercase tracking-wide" style={{ color: '#64748b' }}>{k[0]}</div><div className="text-[16px] font-black tabular-nums" style={{ color: '#0f172a' }}>{k[1]}</div>{k[3] ? <div className="text-[10px] font-semibold" style={{ color: '#92400e' }}>{k[3]}</div> : null}</div>; })}
       </div>
+      {showProfit && (tt.uncounted_lines || 0) > 0 && <div data-d1-no-cost="1" className="rounded-lg p-2 mb-2 text-[12px] font-bold flex gap-2 items-center flex-wrap" style={{ background: '#fffbeb', color: '#78350f', border: '1px solid #f59e0b' }}>
+        <span>{'⚠ ' + tt.uncounted_lines + ' sale line(s)' + (tt.uncounted_revenue === undefined || tt.uncounted_revenue === null ? '' : ' · $' + fmt(tt.uncounted_revenue)) + ' with no cost data — left out of the profit total until a figure is entered (a bill, the invoice’s “Our shipping cost” box, a typed cost or an estimate). Every other sale counts on the best figure there is now and updates by itself when the bill comes in.'}</span>
+        <button type="button" onClick={function () { setMissingOnly(true); setSearchQ(''); setView('invoice'); setOpen(null); setFixFrom(null); setFixReturned(null); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#b45309', color: '#ffffff' }}>Show these sales and fix them →</button>
+      </div>}
+      {missingOnly && view === 'invoice' && <div className="rounded-lg p-2 mb-2 text-[11px] font-bold flex gap-2 items-center" style={{ background: '#fffbeb', color: '#78350f', border: '1px solid #f59e0b' }}>
+        <span>Showing only the invoices with a sale that has no cost data. Open an invoice: each missing cost says what is missing, with a button to the place to enter it.</span>
+        <button type="button" onClick={function () { setMissingOnly(false); }} className="px-2 py-0.5 rounded" style={{ background: '#ffffff', color: '#334155', border: '1px solid #f59e0b' }}>Show all invoices</button>
+      </div>}
       <div className="flex gap-2 items-center flex-wrap mb-2 text-[11px]">
         <span style={{ color: SUB }}>{fmt0(tt.pounds) + ' lb · ' + data.counts.invoices_in_period + ' invoice(s) · bonded / brokerage $' + fmt(tt.bonded) + ' (standard $' + fmt(data.bonded_per_houston_release || 200) + ' per Houston shipment)'}</span>
+        {data.inbound_basis_counts && <span data-d5-inbound-basis="1" style={{ color: SUB }}>{'Inbound trucking: ' + data.inbound_basis_counts.actual + ' sale line(s) on the actual receipt cost · ' + data.inbound_basis_counts.default_2c + ' on the 2¢ / lb default (no receipt cost yet)' + (data.inbound_basis_counts.none ? ' · ' + data.inbound_basis_counts.none + ' with none (1001- / 1003- loads, or goods kept in yards)' : '')}</span>}
+        {data.inbound_note && <span className="font-bold" style={{ color: '#b45309' }}>{data.inbound_note}</span>}
         {(data.actual_bonded_bills || []).length > 0 && <span style={{ color: SUB }}>{'Actual bonded bills dated in this period: $' + fmt(data.actual_bonded_total) + ' (' + data.actual_bonded_bills.length + ') — for comparison only, not added.'}</span>}
         <span className="px-1.5 py-0.5 rounded font-extrabold" style={data.reconciled.product && data.reconciled.customer && data.reconciled.invoice ? { background: '#d1fae5', color: '#065f46' } : { background: '#fee2e2', color: '#7f1d1d' }}>{data.reconciled.product && data.reconciled.customer && data.reconciled.invoice ? '✓ the three views add up to the same totals' : '⛔ the views do NOT add up — tell the developer'}</span>
         {data.counts.invoices_brought_in_for_shared_releases > 0 && <span style={{ color: SUB }}>{data.counts.invoices_brought_in_for_shared_releases + ' invoice(s) outside these dates share a release and were used for the cost split only'}</span>}

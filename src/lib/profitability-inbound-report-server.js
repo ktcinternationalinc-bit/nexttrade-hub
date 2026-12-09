@@ -30,3 +30,17 @@ export async function loadInboundReportContext(db, { warehouseRows = [], warehou
   }
   return { source: feed.source, warehouseRows, proofs, calculated: evidence.calculated, bills: evidence.bills };
 }
+
+// D5 (Max 9 Dec: "I would use the actual cost, but if there's some data missing, you always default to the 2 cents") — the reports
+// never break on the receipt-cost read. A load with no receipt cost keeps the 2¢/lb default by itself (the projection leaves those
+// lines alone); if the read itself fails, EVERY line keeps the 2¢ default and the note says why. Nothing is written.
+export async function loadInboundReportContextSafe(db, opts) {
+  const env = (opts && opts.env) || process.env;
+  if (env.PNL_INBOUND_RECEIPT_COSTS !== 'yes') return { context: null, note: null, switch_on: false };
+  try {
+    return { context: await loadInboundReportContext(db, opts), note: null, switch_on: true };
+  } catch (e) {
+    return { context: null, switch_on: true,
+      note: 'Inbound trucking: the actual receipt costs could not be read (' + ((e && e.message) || 'unknown error') + '), so every sale uses the 2¢ / lb default this time.' };
+  }
+}

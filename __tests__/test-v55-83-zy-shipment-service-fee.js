@@ -31,7 +31,8 @@ check('Operational bills (QuickBooks, office supplies) are never on a container,
 var other = run([bill('s3', 'other_services', 'outbound', '1001-55', 30)]);
 check('an Other services bill on a release that is not in this report is not listed here', !(other.unallocated || []).some(function (x) { return x.bill === 'B-s3'; }));
 var trk = run([bill('t1', 'trucking', 'outbound', '1002-901', 75)]);
-check('control: the same $75 as a trucking bill is still counted on the container as before', row(trk).profit !== row(none).profit && !(trk.unallocated || []).some(function (x) { return x.bill === 'B-t1'; }), [row(trk).profit, row(none).profit]);
+// D1 (Max 9 Dec): this fixture has no goods cost, so the line is out of the profit total either way — compare the shipping cost itself
+check('control: the same $75 as a trucking bill is still counted on the container as before', JSON.stringify(row(trk).outbound_cost) !== JSON.stringify(row(none).outbound_cost) && !(trk.unallocated || []).some(function (x) { return x.bill === 'B-t1'; }), [row(trk).outbound_cost, row(none).outbound_cost]);
 var tab = fs.readFileSync(path.join(root, 'src/components/ProfitabilityTab.jsx'), 'utf8');
 check('the screen words the flag and shows it with the bill warnings', /service_bill_on_release_not_counted: 'An Other services bill is tied to this shipment and is NOT in its profit yet'/.test(tab) && /f\.kind === 'service_bill_on_release_not_counted' \|\|/.test(tab));
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

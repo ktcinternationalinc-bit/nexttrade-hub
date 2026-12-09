@@ -509,10 +509,15 @@ export function buildCells(input) {
     // v55.83-UD (Max, Nov 18: "why is the total profit more than goods profit and then we have a loss on transport") — profit is
     // goods profit + transport profit, each counted only when its costs are known. Before, the revenue of a line with an unknown
     // cost was counted as profit. The revenue NOT counted yet is kept separately so the screen can say so.
-    c.goods_profit_counted = c.goods_profit === null ? 0 : c.goods_profit;
-    c.transport_profit_counted = c.transport_profit === null ? 0 : c.transport_profit;
+    // D1 (Max 9 Dec: "we should have a P&L based on whatever data we currently have. If there's no data at all, that's different.
+    // But you have to also advise that there is no data on how to fix it") — ONE rule on every screen: a sale line counts in the
+    // profit only when every cost on it has a figure (bill, invoice box, typed or estimate — the best one there is now). A line with
+    // any cost that has NO figure at all is left out of the profit WHOLE (not its known half) and counted as "with no cost data".
+    var lineKnown = c.goods_profit !== null && c.transport_profit !== null;
+    c.goods_profit_counted = lineKnown ? c.goods_profit : 0;
+    c.transport_profit_counted = lineKnown ? c.transport_profit : 0;
     c.profit = money(cents(c.goods_profit_counted) + cents(c.transport_profit_counted));
-    c.uncounted_revenue = r2((c.goods_profit === null ? Number(c.goods_revenue) || 0 : 0) + (c.transport_profit === null ? Number(c.transport_revenue) || 0 : 0));
+    c.uncounted_revenue = lineKnown ? 0 : r2((Number(c.goods_revenue) || 0) + (Number(c.transport_revenue) || 0));
     c.uncounted_lines = c.goods_profit === null || c.transport_profit === null ? 1 : 0;
   });
   return { cells: cells, flags: flags, unallocated: unallocated };

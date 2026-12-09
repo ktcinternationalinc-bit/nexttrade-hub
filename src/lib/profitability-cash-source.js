@@ -8,7 +8,7 @@ import { billLineUnit, nameKey, unitKey } from './profitability';
 import { normalizeProductKey, pickCost } from './product-cost';
 import { combinePartial, exactLineCost, indexMatches, ktcCostSourceKeys } from './nextrade-exact-cost';
 import { ntGroupIndex, ntGroupInjection, pickNtEstimate } from './nextrade-own-groups';
-import { loadInboundReportContext } from './profitability-inbound-report-server';
+import { loadInboundReportContextSafe } from './profitability-inbound-report-server';
 import { indexNtLineCosts, ntLineKey, ntLineLatestId, ntLineUnit, pickNtLineCost } from './nextrade-line-costs';
 
 const nexttradeContexts = new WeakMap();
@@ -382,7 +382,9 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
   if (loaded.setup_needed) throw new Error('Shipment cost setup is not available. No profitability total was produced.');
   if (loaded.billsNote) throw new Error('Validated shipment bills could not be read. No profitability total was produced.');
   if (loaded.whNote) throw new Error('Warehouse shipment costs could not be verified. No profitability total was produced.');
-  if (!inboundCostContext) inboundCostContext = await loadInboundReportContext(db, { ...loaded.input, floor });
+  // D5 (Max 9 Dec) — a failed receipt-cost read keeps the 2¢ / lb default for every sale instead of stopping the report
+  let inboundNote = null;
+  if (!inboundCostContext) { const safe = await loadInboundReportContextSafe(db, { ...loaded.input, floor }); inboundCostContext = safe.context; inboundNote = safe.note; }
   // Retain all sale quantities for allocation across invoices; the report engine applies
   // the authorized date range before returning rows. A period must not reuse a whole bill.
   // Customer-billed sales use the legacy invoice population, independently of the
@@ -445,5 +447,6 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
     nexttradeContexts.set(result, { input: { ...loaded.input, bills: costBills },
       typedCosts, ktcCells: sales.cells, reportSelections, billReviews });
   }
+  if (inboundNote && result && typeof result === 'object') result.inbound_note = inboundNote;
   return result;
 }

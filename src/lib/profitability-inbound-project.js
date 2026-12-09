@@ -24,11 +24,12 @@ function distribute(amount, cells) {
 function recalculate(cell) {
   const values = [cell.product_net_revenue, cell.base_cost, cell.commission, cell.inbound_allowance, cell.brokerage, cell.bonded].map(cents);
   cell.goods_profit = values.some(value => value === null) ? null : (values[0] - values.slice(1).reduce((sum, value) => sum + value, 0)) / 100;
-  cell.goods_profit_counted = cell.goods_profit ?? 0;
-  cell.transport_profit_counted = cell.transport_profit ?? 0;
+  // D1 (Max 9 Dec) — the same one rule as the engine: the whole line counts only when every cost on it has a figure
+  const lineKnown = cell.goods_profit !== null && cell.goods_profit !== undefined && cell.transport_profit !== null && cell.transport_profit !== undefined;
+  cell.goods_profit_counted = lineKnown ? cell.goods_profit : 0;
+  cell.transport_profit_counted = lineKnown ? cell.transport_profit : 0;
   cell.profit = (cents(cell.goods_profit_counted) + cents(cell.transport_profit_counted)) / 100;
-  cell.uncounted_revenue = ((cell.goods_profit === null ? cents(cell.goods_revenue) || 0 : 0)
-    + (cell.transport_profit === null ? cents(cell.transport_revenue) || 0 : 0)) / 100;
+  cell.uncounted_revenue = lineKnown ? 0 : ((cents(cell.goods_revenue) || 0) + (cents(cell.transport_revenue) || 0)) / 100;
   cell.uncounted_lines = cell.goods_profit === null || cell.transport_profit === null ? 1 : 0;
 }
 

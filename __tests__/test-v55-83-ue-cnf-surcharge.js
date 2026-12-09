@@ -26,7 +26,10 @@ var r = A.assembleProfitability(base);
 check('Maa Kirpa + surcharge stays CNF included', inv(r).basis === 'CNF' && !hasFlag(r, 'basis_assumed_from_shipping_line') && cell(r).cnf_shipping_cost === 800, inv(r));
 check('Invoiced goods stay 10,000; product amount after included shipping is 9,200', cell(r).goods_revenue === 10000 && cell(r).product_net_revenue === 9200, cell(r));
 check('Transport charged is only the 150 customer surcharge', cell(r).transport_revenue === 150, cell(r));
-check('transport profit = the surcharge, 150 (the shipping itself breaks even)', cell(r).transport_profit === 150, cell(r));
+// D1 (Max 9 Dec): the goods cost of this fixture has no figure, so the whole line is out of the row's profit total; the line's own
+// transport profit is still the surcharge
+check('transport profit = the surcharge, 150 (the shipping itself breaks even) — on the sale line', r.cells[0].transport_profit === 150, r.cells[0]);
+check('D1: goods cost has no figure → the whole line is out of the profit total and counted as with no cost data', cell(r).profit === 0 && cell(r).uncounted_lines === 1 && cell(r).uncounted_revenue === 10150, cell(r));
 check('no "charged below cost + 7%" warning (that check is for shipping on its own line)', !hasFlag(r, 'shipping_charged_below_cost_plus_7pct') && !hasFlag(r, 'cnf_separate_without_shipping_line'));
 
 var on = A.assembleProfitability(Object.assign({}, base, { warehouseOn: true }));
@@ -48,7 +51,7 @@ check('EXW customer with a surcharge → not touched by this rule', inv(exw).bas
 check('ANY line with "surcharge" is a surcharge (Overweight / Fuel / Trucking / Shipping / Freight surcharge); overweight alone too; "Ocean freight" is not',
   ['Overweight surcharge', 'Fuel surcharge', 'Trucking surcharge', 'Shipping surcharge', 'Freight surcharge', 'SURCHARGE', 'Overweight'].every(function (d) { return ST.isSurchargeOnlyLine(d); }) && !ST.isSurchargeOnlyLine('Ocean freight') && !ST.isSurchargeOnlyLine('Overweight freight'));
 var frs = A.assembleProfitability(Object.assign({}, base, { items: [base.items[0], { id: 'l3', invoice_id: 'i1', description: 'Freight surcharge', quantity: 1, unit_price: 150 }] }));
-check('Freight surcharge: products after shipping 9,200, shipping charged and profit 150', cell(frs).product_net_revenue === 9200 && cell(frs).transport_revenue === 150 && cell(frs).transport_profit === 150, cell(frs));
+check('Freight surcharge: products after shipping 9,200, shipping charged and profit 150', cell(frs).product_net_revenue === 9200 && cell(frs).transport_revenue === 150 && frs.cells[0].transport_profit === 150, cell(frs));
 var w = ST.checkShippingTerms('CNF_INCLUDED', '800', [{ description: 'Paper', amount: 10000 }, { description: 'Overweight surcharge', amount: 150 }], require(path.join(root, 'src/lib/profitability.js')).isTransportLine);
 check('invoice form: CNF included + a surcharge saves with NO "looks like a separate shipping charge" warning', w.ok === true && w.warnings.length === 0, w);
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

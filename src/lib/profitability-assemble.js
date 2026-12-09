@@ -606,6 +606,12 @@ export function assembleProfitability(d) {
   }
   var cells = full.cells.filter(function (c) { return periodIds[c.invoice_id]; });
   cells.forEach(function (c) { c.name_key = nameKey(c.description); });
+  // D5 (Max 9 Dec) — every line says what its inbound rests on: the actual receipt cost, the 2¢ / lb default, or none (1001- / 1003-)
+  var inboundBasis = { actual: 0, default_2c: 0, none: 0 };
+  cells.forEach(function (c) {
+    c.inbound_basis = c.inbound_receipt_cost && c.inbound_receipt_cost.applied === true ? 'actual' : (c.inbound_exempt || Number(c.inbound_allowance) === 0) ? 'none' : 'default_2c';
+    inboundBasis[c.inbound_basis]++;
+  });
   var inPeriodFlag = function (f) { return !f.invoice_id || periodIds[f.invoice_id]; };
   flags = flags.concat(full.flags.filter(inPeriodFlag));
   unallocated = unallocated.concat(full.unallocated.filter(function (u) { return !u.invoice_id || periodIds[u.invoice_id]; }));
@@ -649,6 +655,7 @@ export function assembleProfitability(d) {
     cells: cells, flags: flags, unallocated: unallocated,
     inbound_stock_sources: inboundProjection ? inboundProjection.stock_sources : [],
     inbound_order_reviews: inboundProjection ? inboundProjection.orders : [],
+    inbound_basis_counts: inboundBasis,
     reconciled: { product: reconcile(cells, byProduct).ok, product_names: reconcile(cells.filter(function (c) { return c.product_key.indexOf('g:') === 0; }), byProductName).ok, customer: reconcile(cells, byCustomer).ok, invoice: reconcile(cells, byInvoice).ok },
     groups: Object.keys(groupById).map(function (k) { var g0 = groupById[k]; g0.link_stats = linkStats[k] || { lines: 0, usable: 0, first: '' }; return g0; }).sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); }),
     invoice_names: Object.keys(invNames).map(function (k) { return invNames[k]; }).sort(function (a, b) { return b.invoiced - a.invoiced; }),
