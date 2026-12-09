@@ -476,3 +476,93 @@ test('name + date rule on its own: dates, generic words, joined words', () => {
   assert.equal(m.descriptionNamesNameDate('07/17/26 - Acme Rio Bravo', 'Acme Rio Bravo - 7/16/2026'), false, 'another day');
   assert.equal(m.descriptionNamesNameDate('07/16/25 - Acme Rio Bravo', 'Acme Rio Bravo - 7/16/2026'), false, 'another year');
 });
+
+// ---- Max 9 Dec ("YES" to the small bill-linking fix): a one-load bill that writes the load number only in its header ----
+const Medusa = (h, extra = {}, lines = [['Laredo TX - San Antonio tx', 1000]]) =>
+  bill(h, { number: '1700', vendor: 'MEDUSA Logistics LLC', release_number: '80222715', bill_date: '2026-12-04', ...extra }, lines);
+
+test('header: a one-line inbound bill whose header names one load links it (MEDUSA 1700 "80222715" = load "80222715 - Buckland")', async () => {
+  const h = setup(); receipt(h, '21', '80222715 - Buckland'); receipt(h, '22', '80299999');
+  const medusa = Medusa(h);
+  const dry = await h.job({});
+  assert.deepEqual(dry.links.map(l => [l.receipt_id, l.bill_line_id, l.via, l.status, l.amount_cents]), [['21', medusa.lines[0].id, 'header', 'would_link', 100000]]);
+  assert.equal(h.saves.length, 0);
+  const out = await h.job({ apply: true });
+  assert.deepEqual(out.links.map(l => [l.receipt_id, l.status, l.covered_weight_lb, l.coverage_kind]), [['21', 'linked', 1000, 'full_receipt']]);
+  assert.equal(reasons(out)['22'], 'no_bill_line_names_this_load');
+  assert.equal(h.tables.pnl_inbound_cost_versions.length, 1);
+  assert.equal(h.tables.pnl_inbound_cost_versions[0].reason, 'Linked automatically: bill 1700 header names load 80222715 - Buckland');
+  assert.equal(h.saves[0].actor, SUPER); assert.equal(h.saves[0].revision, 0);
+  // a second run changes nothing
+  const again = await h.job({ apply: true });
+  assert.equal(again.counts.linked, 0); assert.equal(reasons(again)['21'], 'receipt_already_mapped');
+  assert.equal(h.tables.pnl_inbound_cost_versions.length, 1); assert.deepEqual(h.violations, []);
+});
+
+test('header: the header written the other way round (header has the longer reference) also links', async () => {
+  const h = setup(); receipt(h, '21', '80222715');
+  Medusa(h, { release_number: 'Load 80222715 - Buckland' });
+  const out = await h.job({ apply: true });
+  assert.deepEqual(out.links.map(l => [l.receipt_id, l.via, l.status]), [['21', 'header', 'linked']]);
+});
+
+test('header: skipped when the bill has two lines, its one line names a load, two headers name the load, or the header names two loads', async () => {
+  const h = setup();
+  receipt(h, '21', '80220001'); receipt(h, '22', '80220002'); receipt(h, '23', '80220003'); receipt(h, '24', '80220004');
+  receipt(h, '25', '80220005'); receipt(h, '26', '80220005 - B');
+  bill(h, { number: 'TWO', release_number: '80220001' }, [['Freight', 600], ['Fuel surcharge', 50]]);
+  bill(h, { number: 'NAMES', release_number: '80220002' }, [['Freight 80220004', 600]]);
+  bill(h, { number: 'H1', release_number: '80220003' }, [['Freight', 600]]);
+  bill(h, { number: 'H2', release_number: '80220003' }, [['Freight', 610]]);
+  bill(h, { number: 'BOTH', release_number: '80220005' }, [['Freight', 600]]);
+  const out = await h.job({ apply: true });
+  const r = reasons(out);
+  assert.equal(r['21'], 'header_bill_not_one_line');
+  assert.equal(r['22'], 'header_bill_line_names_a_load');
+  assert.equal(r['23'], 'reference_on_several_bill_headers');
+  assert.equal(r['25'], 'bill_header_names_several_loads'); assert.equal(r['26'], 'bill_header_names_several_loads');
+  // load 24 is named by the line of bill NAMES (the line rule), so it links through that line, not through a header
+  assert.deepEqual(out.links.map(l => [l.receipt_id, l.via, l.bill_number]), [['24', 'line', 'NAMES']]);
+  assert.equal(h.tables.pnl_inbound_cost_versions.length, 1);
+});
+
+test('header: a line naming the load always wins; sale releases, outbound and unvalidated bills never link by header', async () => {
+  const h = setup(); receipt(h, '31', '80240001'); receipt(h, '32', '80240002'); receipt(h, '33', '80240003'); receipt(h, '34', '80240004');
+  const kronos = bill(h, { number: '14490' }, [['Freight Kronos Invoice # KLNX200 - 80240001', 725]]);
+  const header = Medusa(h, { number: '1701', release_number: '80240001' });
+  bill(h, { number: 'OUT', release_number: '80240002', shipment_direction: 'outbound' }, [['Freight', 600]]);
+  bill(h, { number: 'SALE', release_number: '1002-80240003' }, [['Freight', 600]]);
+  bill(h, { number: 'PEND', release_number: '80240004', validated: false }, [['Freight', 600]]);
+  const out = await h.job({ apply: true });
+  assert.deepEqual(out.links.map(l => [l.receipt_id, l.via, l.bill_line_id]), [['31', 'line', kronos.lines[0].id]]);
+  assert(!h.tables.pnl_inbound_cost_versions.some(v => v.bill_line_id === header.lines[0].id), 'the header bill is not linked when a line names the load');
+  const r = reasons(out);
+  assert.equal(r['32'], 'no_bill_line_names_this_load'); assert.equal(r['33'], 'no_bill_line_names_this_load');
+  assert.equal(r['34'], 'bill_not_validated');
+});
+
+test('header: validating the bill links its header load right away; another bill\'s validation leaves it alone', async () => {
+  const h = setup(); receipt(h, '21', '80222715 - Buckland'); receipt(h, '41', '80250001');
+  const other = bill(h, { number: '14491' }, [['Freight Kronos 80250001', 700]]);
+  const medusa = Medusa(h);
+  const r1 = await h.lib().inboundAutoLinkAfterValidation(h.db, other.bill.id, h.state.env);
+  assert.deepEqual(r1, { ok: true, linked: 1, failed: 0 });
+  assert.deepEqual(h.tables.pnl_inbound_cost_versions.map(v => v.bill_line_id), [other.lines[0].id]);
+  const r2 = await h.lib().inboundAutoLinkAfterValidation(h.db, medusa.bill.id, h.state.env);
+  assert.deepEqual(r2, { ok: true, linked: 1, failed: 0 });
+  assert.deepEqual(h.tables.pnl_inbound_cost_versions.map(v => v.bill_line_id), [other.lines[0].id, medusa.lines[0].id]);
+});
+
+test('header reference rules on their own', () => {
+  const h = setup(); const lib = h.lib();
+  assert.equal(lib.headerLoadReference({ shipment_direction: 'inbound', release_number: ' 80222715 ' }), '80222715');
+  assert.equal(lib.headerLoadReference({ shipment_direction: 'outbound', release_number: '80222715' }), null);
+  assert.equal(lib.headerLoadReference({ shipment_direction: 'inbound', release_number: '1002-1159' }), null);
+  assert.equal(lib.headerLoadReference({ shipment_direction: 'inbound', release_number: '1001 - 1022' }), null);
+  assert.equal(lib.headerLoadReference({ shipment_direction: 'inbound', release_number: '12345' }), null);
+  assert.equal(lib.headerLoadReference({ shipment_direction: 'inbound', release_number: null }), null);
+  const ref = lib.autoLinkReference({ reference_number: '80222715 - Buckland' });
+  assert.equal(lib.headerNamesReference('80222715', ref), true);
+  assert.equal(lib.headerNamesReference('802227150', ref), false);
+  assert.equal(lib.headerNamesReference('8022271', ref), false);
+});

@@ -18,6 +18,14 @@
 //   5. the receipt has no current mapping, and the line has never been mapped (no version at all, retired ones included, so a
 //      person's "Retire mapping" is never undone by the Hub);
 //   6. the receipt is complete and verified (receiptProblem, the Work Feed's readiness rule).
+// Max, 9 Dec ("YES" to the small bill-linking fix): a ONE-LOAD bill that writes the load number only in the bill's header
+// (Release / reference field), e.g. MEDUSA 1700 "80222715" with one line "Laredo TX - San Antonio tx", also links, when:
+//   a. no line of any active bill names that load (a line naming it always decides, as above);
+//   b. the bill is an inbound bill, its header reference is not a sale release (100x-…) and has at least 6 letters / digits;
+//   c. the header names exactly ONE stored receipt (the reference written either way round as a whole token run:
+//      header "80222715" = receipt "80222715 - Buckland"), and no other active bill's header names that receipt;
+//   d. the bill has exactly ONE line, and that line names no load itself;
+//   then rules 1, 5 and 6 and the editor's check apply exactly as for a line. Reason: "... bill <number> header names load ...".
 // The mapping covers the whole load ("Full receipt": every scanned pound of the receipt, as the editor's Full receipt choice)
 // and the line's full amount. It is checked by the editor's own checkMappingDraft and saved by saveInboundCostMapping, the
 // manual save path (RPC hub_save_pnl_inbound_cost_mapping, with its lock, revision, snapshot, payroll and capacity guards).
@@ -102,8 +110,22 @@ function names(description, ref) {
 }
 
 export function isAutoLinkReason(reason) { return typeof reason === 'string' && reason.indexOf(INBOUND_AUTOLINK_REASON_PREFIX) === 0; }
-export function autoLinkReason(bill, ref) {
-  return (INBOUND_AUTOLINK_REASON_PREFIX + 'bill ' + (text(bill && bill.bill_number).slice(0, 120) || String(bill && bill.id)) + ' line names load ' + ref.raw).slice(0, 1000);
+export function autoLinkReason(bill, ref, via) {
+  return (INBOUND_AUTOLINK_REASON_PREFIX + 'bill ' + (text(bill && bill.bill_number).slice(0, 120) || String(bill && bill.id)) + (via === 'header' ? ' header names load ' : ' line names load ') + ref.raw).slice(0, 1000);
+}
+
+// Max, 9 Dec: the bill header's reference (release_number) of an inbound bill, when it can name a load: not a sale release
+// (1001- / 1002- / 1003- …), at least 6 letters / digits once separators are dropped
+export function headerLoadReference(bill) {
+  if (!bill || bill.shipment_direction !== 'inbound') { return null; }
+  var raw = text(bill.release_number);
+  if (!raw || raw.length > 160 || /^100\d\s*-/.test(raw) || normRef(raw).length < INBOUND_AUTOLINK_MIN_REFERENCE) { return null; }
+  return raw;
+}
+// rule c: the header and the receipt's reference name each other as a whole token run, either way round
+export function headerNamesReference(header, ref) {
+  if (!header || !ref) { return false; }
+  return descriptionNamesReference(header, ref.raw, INBOUND_AUTOLINK_MIN_REFERENCE) || descriptionNamesReference(ref.raw, header, INBOUND_AUTOLINK_MIN_REFERENCE);
 }
 
 function latestReceipts(rows, source) {
@@ -164,6 +186,15 @@ export async function planInboundAutoLinks(db, opts) {
   var billMap = new Map(bills.map(function (b) { return [String(b.id), b]; }));
   var activeLines = lines.filter(function (l) { var b = billMap.get(String(l.bill_id)); return !!b && b.record_status === 'active'; });
 
+  // 4. (Max 9 Dec) one-load bills that name the load only in the header: active inbound bills whose header can name a load,
+  //    with their lines
+  var headerBills = (await readPages(function () { return db.from('vendor_bills').select(BILL_COLUMNS).eq('record_status', 'active').eq('shipment_direction', 'inbound').order('id'); }, 'Bills'))
+    .filter(function (b) { return !!headerLoadReference(b); })
+    .map(function (b) { var h = headerLoadReference(b); return { bill: b, header: h, receipts: refs.filter(function (r) { return headerNamesReference(h, r.ref); }).map(function (r) { return r.receipt_id; }) }; })
+    .filter(function (hb) { return hb.receipts.length > 0; });
+  var headerLines = await readByIds(db, 'vendor_bill_lines', LINE_COLUMNS, 'bill_id', headerBills.map(function (hb) { return hb.bill.id; }), 'Bill lines');
+  headerBills.forEach(function (hb) { hb.lines = headerLines.filter(function (l) { return String(l.bill_id) === String(hb.bill.id); }); });
+
   var links = [], skipped = [];
   function skip(entry, reason, extra) { skipped.push(Object.assign({ receipt_id: entry.receipt_id, reference: entry.ref.raw, reason: reason }, extra || {})); }
   refs.sort(function (a, b) { return a.receipt_id < b.receipt_id ? -1 : a.receipt_id > b.receipt_id ? 1 : 0; });
@@ -172,14 +203,30 @@ export async function planInboundAutoLinks(db, opts) {
     var date = text(row.data && row.data.receipt_date).slice(0, 10);
     if (floor && (!validSelectionDate(date) || date < floor)) { return; } // outside the permitted history: never linked, never listed
     var naming = activeLines.filter(function (l) { return names(l.description, entry.ref); });
-    if (onlyBills && !naming.some(function (l) { return onlyBills.has(String(l.bill_id)); })) { return; }
+    var byHeader = naming.length === 0 ? headerBills.filter(function (hb) { return hb.receipts.indexOf(entry.receipt_id) >= 0; }) : [];
+    if (onlyBills && naming.length === 0 && !byHeader.some(function (hb) { return onlyBills.has(String(hb.bill.id)); })) { return; }
+    if (onlyBills && naming.length > 0 && !naming.some(function (l) { return onlyBills.has(String(l.bill_id)); })) { return; }
     if (mappedReceipts.has(source + '|' + entry.receipt_id)) { return skip(entry, 'receipt_already_mapped'); }
-    if (naming.length === 0) { return skip(entry, 'no_bill_line_names_this_load'); }
+    if (naming.length === 0 && byHeader.length === 0) { return skip(entry, 'no_bill_line_names_this_load'); }
     if (naming.length > 1) { return skip(entry, 'reference_on_several_bill_lines', { bill_line_ids: naming.map(function (l) { return l.id; }).sort() }); }
-    var line = naming[0], bill = billMap.get(String(line.bill_id));
+    var via = 'line', line, bill;
+    if (naming.length === 1) {
+      line = naming[0]; bill = billMap.get(String(line.bill_id));
+    } else {
+      // Max 9 Dec: the load is named only in a bill header
+      if (byHeader.length > 1) { return skip(entry, 'reference_on_several_bill_headers', { bill_ids: byHeader.map(function (hb) { return hb.bill.id; }).sort() }); }
+      var hb = byHeader[0];
+      var at = { bill_id: hb.bill.id, bill_number: text(hb.bill.bill_number) || null };
+      if (hb.receipts.length !== 1) { return skip(entry, 'bill_header_names_several_loads', Object.assign({ receipt_ids: hb.receipts.slice().sort() }, at)); }
+      if (hb.lines.length !== 1) { return skip(entry, 'header_bill_not_one_line', Object.assign({ line_count: hb.lines.length }, at)); }
+      line = hb.lines[0]; bill = hb.bill; via = 'header';
+      if (refs.some(function (other) { return names(line.description, other.ref); })) { return skip(entry, 'header_bill_line_names_a_load', Object.assign({ bill_line_id: line.id }, at)); }
+    }
     var where = { bill_id: bill.id, bill_number: text(bill.bill_number) || null, bill_line_id: line.id };
-    var loads = refs.filter(function (other) { return names(line.description, other.ref); }).map(function (other) { return other.receipt_id; });
-    if (new Set(loads).size !== 1) { return skip(entry, 'bill_line_names_several_loads', Object.assign({ receipt_ids: loads.sort() }, where)); }
+    if (via === 'line') {
+      var loads = refs.filter(function (other) { return names(line.description, other.ref); }).map(function (other) { return other.receipt_id; });
+      if (new Set(loads).size !== 1) { return skip(entry, 'bill_line_names_several_loads', Object.assign({ receipt_ids: loads.sort() }, where)); }
+    }
     if (linesWithHistory.has(String(line.id))) { return skip(entry, 'bill_line_already_mapped', where); }
     if (bill.validation_status !== 'validated') { return skip(entry, 'bill_not_validated', where); }
     if (bill.disputed === true) { return skip(entry, 'bill_disputed', where); }
@@ -205,7 +252,7 @@ export async function planInboundAutoLinks(db, opts) {
     links.push({ receipt_id: entry.receipt_id, reference: entry.ref.raw, bill_id: bill.id, bill_number: text(bill.bill_number) || null,
       vendor: text(bill.vendor_name) || null, bill_date: bill.bill_date, bill_line_id: line.id, description: text(line.description).slice(0, 200),
       amount_cents: checked.payloadParts[0].amount_cents, covered_weight_lb: checked.payloadParts[0].covered_weight_lb, coverage_kind: 'full_receipt',
-      reason: autoLinkReason(bill, entry.ref), parts: checked.payloadParts, snapshot: inboundBillSnapshot(bill, line) });
+      via: via, reason: autoLinkReason(bill, entry.ref, via), parts: checked.payloadParts, snapshot: inboundBillSnapshot(bill, line) });
   });
   return { source: source, floor: floor, receipts_checked: receipts.size, references_usable: refs.length, links: links, skipped: skipped };
 }
@@ -232,7 +279,7 @@ export async function runInboundAutoLink(db, opts) {
     var l = plan.links[i];
     var out = { receipt_id: l.receipt_id, reference: l.reference, bill_id: l.bill_id, bill_number: l.bill_number, vendor: l.vendor, bill_date: l.bill_date,
       bill_line_id: l.bill_line_id, description: l.description, amount_cents: l.amount_cents, covered_weight_lb: l.covered_weight_lb,
-      coverage_kind: l.coverage_kind, reason: l.reason, status: apply ? 'linked' : 'would_link' };
+      coverage_kind: l.coverage_kind, via: l.via, reason: l.reason, status: apply ? 'linked' : 'would_link' };
     if (apply) {
       try {
         var saved = await saveInboundCostMapping(db, { bill_line_id: l.bill_line_id, revision: 0, bill_snapshot: l.snapshot, parts: l.parts, reason: l.reason },
