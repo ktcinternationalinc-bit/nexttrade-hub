@@ -164,11 +164,11 @@ export default function VaultTab(props) {
           <div className="flex items-center gap-2 flex-wrap mt-1">
             <div className="text-[17px] font-extrabold">{(cur.kind === 'vault' ? '🔐 ' : '📁 ') + cur.name}</div>
             {cur.archived && <span className="text-[11px] font-extrabold px-2 rounded" style={{ background: '#e2e8f0', color: '#475569' }}>REMOVED (ARCHIVED)</span>}
-            {!superAdmin && <span className="text-[11px] font-extrabold px-2 rounded" style={{ background: canUpload ? '#d1fae5' : '#e2e8f0', color: canUpload ? '#065f46' : '#475569' }}>{canUpload ? 'You can view, download and upload' : 'You can view and download'}</span>}
+            {!superAdmin && <span className="text-[11px] font-extrabold px-2 rounded" style={{ background: canUpload ? '#d1fae5' : '#e2e8f0', color: canUpload ? '#065f46' : '#475569' }}>{canUpload ? 'You can view, download, upload and add folders' : 'You can view and download'}</span>}
             <div className="flex-1" />
             {canUpload && !cur.archived && !cur.hidden_by_archive && <label className="rounded-lg font-extrabold px-3 py-1.5 text-[12px] cursor-pointer" style={{ background: '#047857', color: '#ffffff', opacity: busy ? 0.6 : 1 }}>
               ⬆ Upload files<input type="file" multiple style={{ display: 'none' }} disabled={busy} onChange={function (e) { upload(e.target.files); e.target.value = ''; }} /></label>}
-            {superAdmin && !cur.archived && !cur.hidden_by_archive && <Btn light onClick={function () { setAsk({ kind: 'new_folder' }); setTyped(''); }} disabled={busy}>+ New folder</Btn>}
+            {(superAdmin || canUpload) && !cur.archived && !cur.hidden_by_archive && <Btn light onClick={function () { setAsk({ kind: 'new_folder' }); setTyped(''); }} disabled={busy}>+ New folder</Btn>}
             {superAdmin && <Btn light onClick={function () { setAsk({ kind: 'rename' }); setTyped(cur.name); }} disabled={busy}>Rename</Btn>}
             {superAdmin && <Btn light onClick={function () { var v = side === 'access' ? null : 'access'; setSide(v); if (v) { loadGrants(cur.id); if (!people) { api({ action: 'people' }).then(function (j) { setPeople(j.people || []); }, function (e) { toast.error(e.message); }); } } }}>👤 Access</Btn>}
             {superAdmin && <Btn light onClick={function () { var v = side === 'history' ? null : 'history'; setSide(v); if (v) { loadHistory(cur.id); } }}>🕘 History</Btn>}

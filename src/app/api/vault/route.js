@@ -203,9 +203,16 @@ export async function POST(req) {
   }
 
   // ─────────────── everything below: super admin only ───────────────
+  // v55.83-AFT (Max, 9 Dec 2026: "Yes, allow it") — ONE exception: a person with UPLOAD access to a vault / folder may add a folder
+  // inside it. Making a vault, renaming, removing, bringing back, giving access and the history stay with the super admin.
   if (!who.superAdmin) {
     var known = { create_node: 1, rename_node: 1, archive_node: 1, restore_node: 1, archive_file: 1, restore_file: 1, people: 1, grants: 1, grant: 1, revoke: 1, history: 1 };
-    return known[action] ? fail(SUPER_ONLY, 403) : fail('Unknown action.');
+    if (action !== 'create_node' || !isUuid(body.parent_id)) { return known[action] ? fail(SUPER_ONLY, 403) : fail('Unknown action.'); }
+    w = await loadWorld(db, who); if (w.error) { return dbFail(w.error); }
+    var fAcc = accessFor(w.byId, w.gm, body.parent_id, false);
+    // not theirs, not there or removed: the same refusal as before this build, so nothing about the place leaks
+    if (!fAcc.view) { return fail(SUPER_ONLY, 403); }
+    if (!fAcc.upload) { return fail('You can view this folder, but adding a folder to it needs upload access. Ask the super admin.', 403); }
   }
 
   if (action === 'create_node') {

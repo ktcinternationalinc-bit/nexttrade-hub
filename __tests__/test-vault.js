@@ -286,6 +286,54 @@ function evs(action) { return S.vault_events.filter(function (e) { return e.acti
     var xo = await call(TOK.a, { action: 'tree' }, { origin: 'https://evil.test' });
     check('a call from another site is refused', xo.status === 403);
 
+    console.log('8b. v55.83-AFT (Max 9 Dec: "Yes, allow it") — upload access may add a folder inside; nothing else opens up');
+    var fv = await call(TOK.s, { action: 'create_node', name: 'Folder rule vault', parent_id: null }); var FV = fv.j.id;
+    var fUp = await call(TOK.s, { action: 'create_node', name: 'Upload place', parent_id: FV }); var FUP = fUp.j.id;
+    var fVw = await call(TOK.s, { action: 'create_node', name: 'View place', parent_id: FV }); var FVW = fVw.j.id;
+    var fNo = await call(TOK.s, { action: 'create_node', name: 'Closed place', parent_id: FV }); var FNO = fNo.j.id;
+    await call(TOK.s, { action: 'grant', node_id: FUP, user_id: OTHER, can_upload: true });
+    await call(TOK.s, { action: 'grant', node_id: FVW, user_id: OTHER, can_upload: false });
+    var foldersBefore = evs('create_folder').length;
+    var mk = await call(TOK.b, { action: 'create_node', name: '  Payslips  2026 ', parent_id: FUP });
+    var made = S.vault_nodes.filter(function (n) { return n.id === (mk.j && mk.j.id); })[0];
+    check('upload access: a folder is created inside, tidied name, kind folder, created by that person', mk.status === 200 && !!made && made.parent_id === FUP && made.kind === 'folder' && made.name === 'Payslips 2026' && made.created_by === OTHER, mk);
+    check('history: create_folder by that person', evs('create_folder').length === foldersBefore + 1 && evs('create_folder').slice(-1)[0].actor_id === OTHER && evs('create_folder').slice(-1)[0].node_id === made.id);
+    var deep = await call(TOK.b, { action: 'create_node', name: 'January', parent_id: made.id });
+    check('the grant covers the new folder: they see it, can upload to it and add a folder inside it', deep.status === 200
+      && (await call(TOK.b, { action: 'tree' })).j.nodes.some(function (n) { return n.id === made.id && n.upload === true; })
+      && (await call(TOK.b, { action: 'upload_start', node_id: made.id, file_name: 'jan.pdf', size: 5 })).status === 200);
+    check('the same folder name twice in one place is still refused', (await call(TOK.b, { action: 'create_node', name: 'payslips 2026', parent_id: FUP })).status === 409);
+    var snapF = snapshot();
+    var vOnly = await call(TOK.b, { action: 'create_node', name: 'Nope', parent_id: FVW });
+    check('view-only: refused (403) with a plain reason', vOnly.status === 403 && /upload access/.test(String(vOnly.j.error || '')), vOnly.j);
+    var closed = await call(TOK.b, { action: 'create_node', name: 'Nope', parent_id: FNO });
+    var ghost = await call(TOK.b, { action: 'create_node', name: 'Nope', parent_id: 'aaaaaaaa-0000-4000-8000-00000000dead' });
+    var sib = await call(TOK.b, { action: 'create_node', name: 'Nope', parent_id: FV });
+    check('no access, a place that does not exist, and the vault above their folder: all the same refusal as before (403, nothing leaks)',
+      closed.status === 403 && ghost.status === 403 && sib.status === 403 && closed.j.error === ghost.j.error && ghost.j.error === sib.j.error && !/upload access/.test(String(closed.j.error || '')), [closed.j, ghost.j, sib.j]);
+    check('a new VAULT stays super admin only (no parent, or a junk parent)', (await call(TOK.b, { action: 'create_node', name: 'My vault', parent_id: null })).status === 403
+      && (await call(TOK.b, { action: 'create_node', name: 'My vault' })).status === 403 && (await call(TOK.b, { action: 'create_node', name: 'My vault', parent_id: 'not-an-id' })).status === 403);
+    var still = ['rename_node', 'archive_node', 'restore_node', 'archive_file', 'restore_file', 'people', 'grants', 'grant', 'revoke', 'history'];
+    var wrongS = [];
+    for (var si = 0; si < still.length; si++) {
+      var sr = await call(TOK.b, { action: still[si], node_id: FUP, file_id: FILE1, user_id: OTHER, can_upload: true, name: 'Hacked', parent_id: FUP, grant_id: 'aaaaaaaa-0000-4000-8000-000000000001' });
+      if (sr.status !== 403) { wrongS.push(still[si] + ' ' + sr.status); }
+    }
+    check('with upload access every other manage action is still refused: rename, remove, bring back, people, access, give, take, history', wrongS.length === 0, wrongS);
+    check('all of those refusals changed nothing and wrote no history', snapshot() === snapF);
+    await call(TOK.s, { action: 'archive_node', node_id: FUP });
+    var gone = await call(TOK.b, { action: 'create_node', name: 'After removal', parent_id: FUP });
+    check('a removed (archived) place: refused like a place that is not theirs', gone.status === 403 && gone.j.error === closed.j.error);
+    await call(TOK.s, { action: 'restore_node', node_id: FUP });
+    var gList = await call(TOK.s, { action: 'grants', node_id: FUP });
+    var liveG = (gList.j.grants || []).filter(function (g) { return g.user_id === OTHER; })[0];
+    await call(TOK.s, { action: 'revoke', grant_id: liveG && liveG.id });
+    check('upload access taken away: adding a folder is refused again', (await call(TOK.b, { action: 'create_node', name: 'After revoke', parent_id: FUP })).status === 403, liveG);
+    var compF = read('src/components/VaultTab.jsx');
+    check('screen: "+ New folder" shows for the super admin or a person with upload access; the other manage buttons stay super admin only',
+      /\{\(superAdmin \|\| canUpload\) && !cur\.archived && !cur\.hidden_by_archive && <Btn light[^>]*>\+ New folder<\/Btn>\}/.test(compF)
+      && /\{superAdmin && <Btn light[^>]*>Rename<\/Btn>\}/.test(compF) && /\{superAdmin && !cur\.archived && <Btn color="#7f1d1d"/.test(compF) && /upload and add folders/.test(compF));
+
     console.log('9. the rules (pure) and the code');
     var byId = V.indexNodes([{ id: 'v', parent_id: null, name: 'V' }, { id: 'a', parent_id: 'v', name: 'A' }, { id: 'b', parent_id: 'a', name: 'B', archived_at: 'x' }, { id: 'c', parent_id: 'b', name: 'C' }]);
     var gm = V.grantMap([{ node_id: 'v', user_id: 'u', can_upload: false }, { node_id: 'a', user_id: 'u', can_upload: true }, { node_id: 'v', user_id: 'z', can_upload: true, revoked_at: 'x' }], 'u');
