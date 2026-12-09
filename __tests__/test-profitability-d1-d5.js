@@ -43,6 +43,14 @@ check('the box is only for people who may see profit', /\{showProfit && \(tt\.un
 
 console.log('— D5: inbound actual where it exists, 2¢ default otherwise');
 check('a Texas load with no receipt cost keeps the 2¢ / lb default (10,000 lb → $200) and says so', c.inbound_allowance === 200 && c.inbound_basis === 'default_2c' && r.inbound_basis_counts.default_2c === 1, [c.inbound_allowance, c.inbound_basis, r.inbound_basis_counts]);
+check('…and says WHY it is on the default (receipt costs not read this time)', c.inbound_default_reason === 'actual receipt costs were not read this time' && r.cells.every(function (x) { return x.inbound_basis !== 'actual'; }), c.inbound_default_reason);
+var rr = A.assembleProfitability({ date_from: '', date_to: '', windowDays: 90, warehouseOn: false, customerNames: {}, bills: [], billLines: [], warehouseRows: [], inboundCostContext: { source: 'nextrade-live', warehouseRows: [], proofs: [], calculated: [], bills: [] },
+  invoices: [{ id: 'i1', invoice_number: 'HOU 7', accounting_customer_id: 'x', invoice_date: '2026-09-22', record_status: 'active', currency: 'USD', release_number: '1002-77' }],
+  items: [{ id: 'l1', invoice_id: 'i1', description: 'Paper per LBs', quantity: 10000, unit_price: 0.1 }], nameUnits: [{ name_key: 'paper per lbs', unit: 'lb' }] });
+var cr = rr.cells.filter(function (x) { return x.inbound_basis === 'default_2c'; })[0];
+check('receipt costs read, but this load has no warehouse order with them → 2¢ default with that reason', cr && cr.inbound_allowance === 200 && /warehouse order/.test(cr.inbound_default_reason || ''), cr && [cr.inbound_allowance, cr.inbound_default_reason]);
+check('a line the receipt check stopped gives the check’s reason in plain words', (function () { var src = fs.readFileSync(path.join(root, 'src/lib/profitability-assemble.js'), 'utf8'); return /no_reviewed_receipt_cost_mapping: 'no inbound trucking bill is linked \(reviewed\) to these pallets yet'/.test(src) && /c\.inbound_receipt_review && c\.inbound_receipt_review\.flags/.test(src); })());
+check('each line on the screen says "actual receipt cost" or "2¢ default — why"', /data-d5-line-basis="actual"/.test(fs.readFileSync(path.join(root, 'src/components/ProfitabilityTab.jsx'), 'utf8')) && /'2¢ default' \+ \(c\.inbound_default_reason/.test(fs.readFileSync(path.join(root, 'src/components/ProfitabilityTab.jsx'), 'utf8')));
 var rc = run('1001-55', []);
 check('a 1001- load has no inbound (Max 8 Dec rule kept) and says "none"', rc.cells[0].inbound_allowance === 0 && rc.cells[0].inbound_basis === 'none' && rc.inbound_basis_counts.none === 1, [rc.cells[0].inbound_allowance, rc.inbound_basis_counts]);
 var S = require(path.join(root, 'src/lib/profitability-inbound-report-server.js'));

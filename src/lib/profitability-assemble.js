@@ -60,6 +60,23 @@ export function billPartsFromLines(bill, lines) {
 }
 function money(v) { return '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
+// D5 (Max 9 Dec) — plain words for why a line kept the 2¢ / lb inbound default instead of the actual receipt cost
+var INBOUND_DEFAULT_WORDS = {
+  warehouse_order_identity_unresolved: 'the warehouse order for this release was not found',
+  complete_order_evidence_required: 'the warehouse order has no complete scan-in record yet',
+  warehouse_order_changed: 'the warehouse order changed after it was checked',
+  order_pallet_population_differs: 'the pallets on the order differ from the pallets that were costed',
+  order_inbound_cost_unknown: 'the order’s inbound cost could not be worked out',
+  product_presentation_allocation_unresolved: 'the cost could not be shared between the products on this order',
+  no_reviewed_receipt_cost_mapping: 'no inbound trucking bill is linked (reviewed) to these pallets yet',
+  order_cost_conservation_unverified: 'the order’s cost did not add up exactly when shared out'
+};
+function inboundDefaultReason(c, contextLoaded) {
+  var f = c.inbound_receipt_review && c.inbound_receipt_review.flags || [];
+  if (f.length) { return INBOUND_DEFAULT_WORDS[f[0]] || String(f[0]).replace(/_/g, ' '); }
+  return contextLoaded ? 'no warehouse order with receipt costs matched this release' : 'actual receipt costs were not read this time';
+}
+
 export function assembleProfitability(d) {
   var from = d.date_from || ''; var to = d.date_to || '';
   var flags = []; var unallocated = [];
@@ -636,6 +653,8 @@ export function assembleProfitability(d) {
   cells.forEach(function (c) {
     c.inbound_basis = c.inbound_receipt_cost && c.inbound_receipt_cost.applied === true ? 'actual' : (c.inbound_exempt || Number(c.inbound_allowance) === 0) ? 'none' : 'default_2c';
     inboundBasis[c.inbound_basis]++;
+    // D5 — WHY a line stayed on the 2¢ default, in plain words (first reason the receipt check gave; none = no receipt cost reached it)
+    c.inbound_default_reason = c.inbound_basis !== 'default_2c' ? null : inboundDefaultReason(c, !!d.inboundCostContext);
   });
   var inPeriodFlag = function (f) { return !f.invoice_id || periodIds[f.invoice_id]; };
   flags = flags.concat(full.flags.filter(inPeriodFlag));
