@@ -49,7 +49,7 @@ function Row(props) {
     <td className={cell} style={{ color: SUB }}><Q q={diff(r.bought || {}, r.scanned_in || {})} /></td>
     <td className={cell}><Q q={r.sold} /></td>
     <td className={cell}><Q q={r.left_wh} />{r.purged && (r.purged.lb || r.purged.yd) ? <div style={{ color: SUB }}>{'purged ' + (r.purged.lb ? n0(r.purged.lb) + ' lb ' : '') + (r.purged.yd ? n0(r.purged.yd) + ' yd' : '')}</div> : null}</td>
-    <td className={cell}><Q q={r.left_old} /><div style={{ color: SUB }}>{'worth ' + usd((r.old_value || {}).worth)}</div></td>
+    <td className={cell}><Q q={r.left_old} /><div style={{ color: SUB }}>{'worth ' + usd((r.old_value || {}).worth)}</div>{r.left_old_by_pallet && (r.left_old_by_pallet.lb || r.left_old_by_pallet.yd) ? <div style={{ color: '#94a3b8', fontSize: 10 }} title="Note only: the June 1 pallets themselves that are still in the warehouse. The main figure follows Max's rule: what leaves comes off the new stock first.">{'by pallet: ' + (r.left_old_by_pallet.lb ? n0(r.left_old_by_pallet.lb) + ' lb ' : '') + (r.left_old_by_pallet.yd ? n0(r.left_old_by_pallet.yd) + ' yd' : '')}</div> : null}</td>
     <td className={cell}><Q q={r.left_new} /><div style={{ color: SUB }}>{'worth ' + usd((r.new_value || {}).worth)}</div></td>
     <td className={cell + ' font-extrabold'}><Q q={r.left_total} /></td>
     <td className={cell}><Money v={lv} /></td>
@@ -64,14 +64,14 @@ function MonthTable(props) {
   var cell = 'px-2 py-1.5 tabular-nums align-top';
   return <div className="overflow-auto rounded nt-solid-head mb-2" style={{ border: '1px solid ' + LINE }} data-stock-months={props.id}>
     <table className="w-full text-[11px]" style={{ minWidth: 1250 }}>
-      <thead><tr>{['Month', 'Bought (bills)', 'Scanned in', 'Sold (invoices)', 'Left the warehouse', 'Purged (IH)', 'Left: from June 1 stock', 'Left: received since June', 'Left: total', 'Avg selling price (3 months, after CNF)', 'Avg paid (bills to date)', 'Paid for what is left', 'Worth', 'Possible future profit'].map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-bold" style={th}>{h}</th>; })}</tr></thead>
+      <thead><tr>{['Month', 'Bought (bills)', 'Scanned in', 'Sold (invoices)', 'Left the warehouse', 'Purged (IH)', 'Left: from June 1 stock', 'Left: received since June', 'Left: total', 'Avg selling price (3 months, after CNF)', 'Avg paid (bills to date, for new goods)', 'Paid for what is left (old at start-up cost)', 'Worth', 'Possible future profit'].map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-bold" style={th}>{h}</th>; })}</tr></thead>
       <tbody>
         <tr style={{ background: '#eef2ff', borderTop: '1px solid ' + LINE }} data-start-line="1">
           <td className="px-2 py-1.5 font-extrabold">Starting stock 1 June</td>
           <td className={cell} colSpan={5} style={{ color: SUB }}>in the NT warehouse on June 1: scanned in before, not shipped or purged</td>
           <td className={cell + ' font-extrabold'}><Q q={p.opening} /></td><td className={cell}>—</td><td className={cell + ' font-extrabold'}><Q q={p.opening} /></td>
           <td className={cell}>{p4(p.price_lb, 'lb')}{p.price_yd !== null && p.price_yd !== undefined && <div>{p4(p.price_yd, 'yd')}</div>}</td>
-          <td className={cell}>{p4(p.cost_lb, 'lb')}{p.cost_yd !== null && p.cost_yd !== undefined && <div>{p4(p.cost_yd, 'yd')}</div>}</td>
+          <td className={cell}>{p.start_cost_lb === null || p.start_cost_lb === undefined ? <span style={{ color: WARN, fontWeight: 700 }}>no start-up cost set</span> : <span>{'start-up ' + p4(p.start_cost_lb, 'lb')}{p.start_cost_yd !== null && p.start_cost_yd !== undefined && <div>{p4(p.start_cost_yd, 'yd')}</div>}</span>}</td>
           <td className={cell}>{usd((p.start_value || {}).paid)}</td><td className={cell}>{usd((p.start_value || {}).worth)}</td>
           <td className={cell + ' font-extrabold'} style={{ color: profitColor((p.start_value || {}).profit) }}>{usd((p.start_value || {}).profit)}</td>
         </tr>
@@ -125,7 +125,7 @@ export default function StockByProductBoard(props) {
       <div className="text-[11px]" style={{ color: SUB, whiteSpace: 'normal' }}>
         Each product shows its USA and Canada rows under it. Click a row with ▸ to open its month-by-month table, which starts with the June 1 stock on its own line.
         <b>{' Left now'}</b>{' is split in two: what is still left of the stock we already had on June 1, and what is left of the goods received since June. What goes out comes from the goods received since June first; only when more goes out than came in does it come out of the June 1 stock. '}
-        <b>Paid</b>{' = quantity × the average we paid on supplier bills since June 1 for that product and place. '}<b>Worth</b>{' = quantity × the average selling price of the last 3 months for that product and place, after the CNF shipping we pay. '}
+        <b>Paid</b>{' — the June 1 stock at Max\'s start-up cost (Seconds $0.30 / lb, Thirds $0.15 / lb, USA and Canada alike; yards through the scanned weight of those rolls; other products: no start-up cost set yet, so no value); the goods received since June at the average we paid on supplier bills since June 1 for that product and place. '}<b>Worth</b>{' = quantity × the average selling price of the last 3 months for that product and place, after the CNF shipping we pay. '}
         Pounds and yards are never added together; totals across products are in dollars, with pounds and yards side by side.
       </div>
     </div>

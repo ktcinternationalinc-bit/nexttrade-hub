@@ -15,8 +15,9 @@ function k(x) { return P.productLine(x).key; }
 check('Seconds USA / Seconds Canada / Grade A Seconds / Premium Seconds → Seconds', ['Seconds USA', 'Seconds Canada', 'Grade A Seconds', 'Premium Seconds', 'Texas Seconds (YDS)'].every(function (n) { return k(n) === 'seconds'; }));
 check('Thirds USA / Thirds Canada / Grade C Thirds / Fortis Thirds → Thirds', ['Thirds USA', 'Thirds Canada', 'Grade C Thirds', 'Fortis Thirds', 'Cambridge Thirds (LBS)'].every(function (n) { return k(n) === 'thirds'; }));
 check('Obsoletes USA / Cambridge Obsoletes / Obsolete Leather → Obsoletes', ['Obsoletes USA', 'Cambridge Obsoletes (YDS)', 'Obsolete Leather'].every(function (n) { return k(n) === 'obsoletes'; }));
-check('Box Seconds is its own line, not Seconds', k('Box Seconds') === 'box_seconds' && k('Cambridge Boxed Seconds (LBS)') === 'box_seconds');
-check('Folds is its own line (Folds Texas, Texas Third Folds, Folds PVC — not Thirds, not PVC)', k('Folds Texas') === 'folds' && k('Texas Third Folds (LBS)') === 'folds' && k('Folds PVC') === 'folds');
+check('Max 9 Dec (corrected): Folds and Box Seconds TOGETHER on one line, box seconds NOT in Seconds', ['Box Seconds', 'Cambridge Boxed Seconds (LBS)', 'Folds Texas', 'Texas Third Folds (LBS)', 'Folds PVC', 'FOLDS WITH FABRICS BY TON'].every(function (n) { return k(n) === 'folds_box'; }) && P.productLine('Box Seconds').label === 'Folds + Box Seconds');
+check('Fortis Thirds goes under Thirds (Max 9 Dec)', k('Fortis Thirds') === 'thirds' && k('FORTIS MATERIAL BY TONS') === 'thirds');
+check('Stock PVC Foam and First Quality Egypt PVC stay on their own lines (not Seconds, not PVC)', P.productLine('Stock PVC Foam').label === 'PVC Foam' && P.productLine('First Quality Egypt PVC').label === 'First Quality Egypt PVC' && k('Cambridge PVC (LBS)') === 'pvc');
 check('Paper (incl. cardboard / release paper), Roofing, Boat decking each on their own', k('Paper Canada') === 'paper' && k('Cardboard Paper') === 'paper' && k('Release Paper (CAM)') === 'paper' && k('Roofing') === 'roofing' && k('PVC Boat Decking') === 'boat_decking' && k('Decking (CAM)') === 'boat_decking');
 check('Chemicals / Plastisol and Fabrics on their own', k('Plastisol Chemicals') === 'chemicals' && k('Texas Chemicals (LBS)') === 'chemicals' && k('Auto Fabrics') === 'fabrics' && k('Fabrics Canada') === 'fabrics');
 check('Headliner "2nd" is Headliner, not Seconds', k('Headliner By-Lam 2nd Assorted - BLK') === 'headliner');
@@ -85,8 +86,10 @@ check('outs come from the new goods first: left of the received-since-June = 0, 
 check('the month table starts the walk at June 1: end of June old 2,000 / new 500', thC.months[0].left_old.lb === 2000 && thC.months[0].left_new.lb === 500, thC.months[0]);
 check('Thirds Canada average paid = $60 / 600 lb = $0.10', thC.cost_lb === 0.1, thC.cost_lb);
 check('Thirds Canada average selling price after CNF = ($500 − $100) / 1,000 lb = $0.40', thC.price_lb === 0.4, thC.price_lb);
-check('Thirds Canada left now: paid 1,300 × 0.10 = $130, worth 1,300 × 0.40 = $520, profit $390', thC.left_value.paid === 130 && thC.left_value.worth === 520 && thC.left_value.profit === 390, thC.left_value);
-check('June 1 value BOTH ways: paid 2,000 × 0.10 = $200, worth 2,000 × 0.40 = $800', thC.start_value.paid === 200 && thC.start_value.worth === 800, thC.start_value);
+check('Thirds Canada left now is all June 1 stock → costed at Max\'s start-up cost: paid 1,300 × $0.15 = $195, worth 1,300 × 0.40 = $520, profit $325', thC.left_value.paid === 195 && thC.left_value.worth === 520 && thC.left_value.profit === 325, thC.left_value);
+check('June 1 value BOTH ways: paid 2,000 × $0.15 start-up cost = $300, worth 2,000 × 0.40 = $800', thC.start_value.paid === 300 && thC.start_value.worth === 800 && thC.start_cost_lb === 0.15, thC.start_value);
+check('June 1 Thirds USA yards costed through the rolls\' scanned weight: $0.15 × 900 lb / 1,000 yd = $0.135 / yd → paid $135', thU.start_cost_yd === 0.135 && thU.start_value.paid === 135, [thU.start_cost_yd, thU.start_value]);
+check('by-pallet note: of the June 1 Thirds Canada pallets, 2,000 − 700 that left = 1,300 still there', thC.left_old_by_pallet.lb === 1300, thC.left_old_by_pallet);
 check('Thirds USA: 800 lb scanned in POUNDS on a product billed in yards → named as a cause', thU.scanned_in.lb === 800 && thU.causes.some(function (c) { return c.code === 'yards_scanned_as_pounds' && /800 lb/.test(c.text); }), thU.causes);
 check('Thirds USA price per yard from the yard sale: $200 / 200 yd = $1.00; paid $0.30 / yd', thU.price_yd === 1 && thU.cost_yd === 0.3, [thU.price_yd, thU.cost_yd]);
 check('Thirds USA left: 1,000 yd + 800 lb; the 800 lb has no pound price/bill → named, yards valued', thU.left_total.yd === 1000 && thU.left_total.lb === 800 && thU.left_value.worth === 1000 && thU.left_value.missing.length > 0, thU.left_value);
@@ -103,10 +106,25 @@ check('grand total keeps pounds and yards side by side, never added together', b
 check('bill months counted (2 bills in June, void left out)', board.bills_per_month['2026-06'] === 2 && board.bills_per_month['2026-07'] === 0, board.bills_per_month);
 check('a month with far fewer bills than the busiest is named (July 0 vs June 2)', board.thin_bill_months.length === 1 && board.thin_bill_months[0].month === '2026-07', board.thin_bill_months);
 
+console.log('— GM\'s example to Max (9 Dec): old 100,000; June 50,000 in / 30,000 out; July 10,000 in / 45,000 out');
+var m2 = S.monthsFrom('2026-06-01', '2026-07-31'); var rc = [{ id: 'a', receipt_date: '2026-05-01', warehouse: { name: 'CANADA' }, logs: [] }];
+rc[0].logs.push(log({ cgt: 6, weight: '100000' }));
+rc.push({ id: 'b', receipt_date: '2026-06-02', warehouse: { name: 'CANADA' }, logs: [log(Object.assign({ cgt: 6, weight: '30000' }, shipped('2026-06-20'))), log({ cgt: 6, weight: '20000' })] });
+rc.push({ id: 'c', receipt_date: '2026-07-02', warehouse: { name: 'CANADA' }, logs: [log({ cgt: 6, weight: '10000' })] });
+// 45,000 out in July, physically from the June 1 pallets (the counting rule ignores which pallet)
+rc.push({ id: 'd', receipt_date: '2026-05-02', warehouse: { name: 'CANADA' }, logs: [log(Object.assign({ cgt: 6, weight: '45000' }, shipped('2026-07-10')))] });
+rc[0].logs[0] = log({ cgt: 6, weight: '55000' });
+var gx = P.buildProductBoard(P.productTotals({ months: m2, receipts: rc, lookups: lookups, bills: [], billLines: [], cells: [] }), '2026-07-31').lines[0].places[0];
+check('start 100,000 lb old', gx.opening.lb === 100000, gx.opening);
+check('end of June: new 20,000, old 100,000', gx.months[0].left_new.lb === 20000 && gx.months[0].left_old.lb === 100000, gx.months[0]);
+check('end of July: new 0, old 85,000 (30,000 new used up, 15,000 off the old)', gx.months[1].left_new.lb === 0 && gx.months[1].left_old.lb === 85000, gx.months[1]);
+check('…while by pallet 55,000 of the June 1 pallets are still there — a note only', gx.left_old_by_pallet.lb === 55000, gx.left_old_by_pallet);
+check('a product with no start-up cost (Boat decking) shows its June 1 quantity, value blank, says why', (function () { var bx = P.buildProductBoard(P.productTotals({ months: m2, receipts: [{ id: 'z', receipt_date: '2026-05-01', warehouse: { name: 'CANADA' }, logs: [log({ cgt: 37, weight: '500' })] }], lookups: { cgt_grades: { '37': 'Boat Decking' } }, bills: [], billLines: [], cells: [] }), '2026-07-31').lines[0].places[0]; return bx.opening.lb === 500 && bx.start_value.paid === null && /no start-up cost set/.test(bx.start_value.missing.join(' ')); })());
+
 console.log('— money a person may not see');
 var b2 = JSON.parse(JSON.stringify(board)); P.stripBoardMoney(b2, false, false);
 var c2 = b2.lines.filter(function (l) { return l.key === 'thirds'; })[0].places.filter(function (p) { return p.place === 'Canada'; })[0];
-check('no revenue switch: worth, price and profit hidden; paid and volumes stay', c2.left_value.worth === undefined && c2.left_value.profit === undefined && c2.price_lb === undefined && c2.left_value.paid === 130 && c2.left_total.lb === 1300 && b2.grand.left_value.worth === undefined, c2.left_value);
+check('no revenue switch: worth, price and profit hidden; paid and volumes stay', c2.left_value.worth === undefined && c2.left_value.profit === undefined && c2.price_lb === undefined && c2.left_value.paid === 195 && c2.left_total.lb === 1300 && b2.grand.left_value.worth === undefined, c2.left_value);
 var b3 = JSON.parse(JSON.stringify(board)); P.stripBoardMoney(b3, true, false);
 check('revenue but no margin switch: worth shown, profit hidden', b3.grand.left_value.worth !== undefined && b3.grand.left_value.profit === undefined && b3.money_hidden === true);
 
