@@ -23,6 +23,7 @@ import * as briefingEngine from '../../../lib/briefing-engine';
 import { checkAssistantAction, changeRule, readScope, filterVisibleTickets, canChangeTicket, canChangeEvent, proposalFor, isChangeAction, summarizeLoginEvents, NOT_DONE } from '../../../lib/assistant-guard';
 import { loadUserPermissions } from '../../../lib/server-permissions';
 import { audit } from '../../../lib/audit-server';
+import { activityContext } from '../../../lib/ask-activity'; // Max 9 Dec: the assistant knows what a named team member did (Team activity records + rule)
 
 var supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -1076,6 +1077,12 @@ export async function POST(request) {
         }
 
         var fullSystem = body.systemOverride + superAdminBlock + actionSyntaxBlock + crossTeamBlock;
+        // Team activity (Max 9 Dec 2026): a team member named in the question or the last few turns → their last 7 days, under the
+        // Admin → Team activity rule (super admin: everyone; a manager: the people under them; anyone else: told it is not open).
+        try {
+          var gActTexts = [question].concat((Array.isArray(body.history) ? body.history : []).slice(-6).reverse().map(function (m) { return (m && (m.text || m.content)) || ''; }));
+          fullSystem += await activityContext(supabase, userId, gActTexts);
+        } catch (eActG) { /* optional: the chat answers without it */ }
 
         // S13 — When briefing is computed, tell Claude about it so the chat
         // answer is CONSISTENT with what the visual cards will show. Claude
@@ -1773,6 +1780,12 @@ export async function POST(request) {
         context += '\n\n' + memoryCtx.prompt + '\n';
       }
     } catch (memErr) { /* memory is optional — continue without it */ }
+
+    // Team activity (Max 9 Dec 2026): same as the chat path above — a named team member's last 7 days, under the Team activity rule.
+    try {
+      var actTexts = [question].concat((Array.isArray(history) ? history : []).slice(-6).reverse().map(function (m) { return (m && (m.text || m.content)) || ''; }));
+      context += await activityContext(supabase, userId, actTexts);
+    } catch (eAct) { /* optional: the answer comes without it */ }
 
     // BUILD MESSAGES
     //

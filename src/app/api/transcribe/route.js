@@ -114,16 +114,17 @@ export async function POST(request) {
       }, { status: 413 });
     }
 
-    // Optional language hint ('en' / 'ar') — lets Whisper avoid guessing
-    // and improves accuracy on short clips.
-    var lang = incoming.get('language');
+    // Language: Whisper now hears which language was spoken by itself (Max 9 Dec 2026: "if I'm speaking in English, why is it
+    // translating everything in Arabic?"). The browser still sends the screen's language ('en' / 'ar'), but that is the language
+    // of the MENUS, not of the speaker: the Hub's screens default to Arabic, so English speech was being forced into Arabic
+    // letters. The hint is read and ignored on purpose — every microphone (Ask the Hub, Nadia / Jenna / Sara) gets the fix.
+    var lang = incoming.get('language'); // eslint-disable-line no-unused-vars
 
     // Build the multipart body for OpenAI. We keep the original filename/type
     // so Whisper sniffs the format correctly.
     var fd = new FormData();
     fd.append('file', audio, (typeof audio.name === 'string' && audio.name) || 'recording.webm');
     fd.append('model', 'whisper-1');
-    if (lang && (lang === 'en' || lang === 'ar')) fd.append('language', String(lang));
     // 'text' response_format returns a plain string — we wrap it in JSON below.
     fd.append('response_format', 'text');
 

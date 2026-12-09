@@ -175,7 +175,8 @@ export function hubEvent(source, row, opts) {
     return { at: row.at || row.created_at, source: 'Hub', area: words(row.entity), text: short(words(row.action) + (row.entity ? ' · ' + words(row.entity) : '') + (row.entity_id ? ' ' + short(row.entity_id, 40) : ''), 160) };
   }
   if (source === 'vendor_bill_events') {
-    return { at: row.created_at, source: 'Hub', area: 'bill', text: 'Bill — ' + words(row.kind) };
+    var bl = opts && opts.bills && row.bill_id ? opts.bills[row.bill_id] : null; // which bill (Max 9 Dec: "did she validate any bills?")
+    return { at: row.created_at, source: 'Hub', area: 'bill', text: 'Bill — ' + words(row.kind) + (bl ? ' — ' + short([bl.vendor_name, bl.bill_number].filter(Boolean).join(' '), 80) : '') };
   }
   if (source === 'customer_history') {
     return { at: row.changed_at, source: 'Hub', area: 'customer', text: verb(row.action) + ' customer' + (row.customer_name ? ' — ' + short(row.customer_name, 60) : '') };
@@ -224,15 +225,27 @@ export function nyDay(iso) {
 export async function loadHubActions(db, personId, range, opts) {
   var win = utcWindow(range);
   var events = []; var problems = []; var truncated = [];
+  var billRows = []; // vendor_bill_events rows: named by their bill (vendor + bill number) after the reads
   await Promise.all(HUB_SOURCES.map(async function (src) {
     try {
       var res = await db.from(src.table).select(src.cols).eq(src.who, personId).gte(src.at, win.from).lt(src.at, win.to).order(src.at, { ascending: false }).limit(PER_SOURCE_LIMIT);
       if (res && res.error) { problems.push(src.table + ': ' + (res.error.message || 'could not be read')); return; }
       var rows = (res && res.data) || [];
       if (rows.length >= PER_SOURCE_LIMIT) { truncated.push(src.table); }
+      if (src.table === 'vendor_bill_events') { billRows = rows; return; }
       rows.forEach(function (r) { var ev = hubEvent(src.table, r, opts); if (ev && ev.at) { events.push(ev); } });
     } catch (e) { problems.push(src.table + ': ' + ((e && e.message) || 'could not be read')); }
   }));
+  if (billRows.length) {
+    var bills = {}; var ids = [];
+    billRows.forEach(function (r) { if (r.bill_id && ids.indexOf(r.bill_id) < 0) { ids.push(r.bill_id); } });
+    try { // a failed name look-up only leaves the bill unnamed — the event is still shown
+      var bRes = ids.length ? await db.from('vendor_bills').select('id, vendor_name, bill_number').in('id', ids.slice(0, 500)) : null;
+      ((bRes && !bRes.error && bRes.data) || []).forEach(function (b) { bills[b.id] = b; });
+    } catch (eB) { /* unnamed */ }
+    var bOpts = Object.assign({}, opts || {}, { bills: bills });
+    billRows.forEach(function (r) { var ev = hubEvent('vendor_bill_events', r, bOpts); if (ev && ev.at) { events.push(ev); } });
+  }
   events = events.filter(function (e) { var d = nyDay(e.at); return d && d >= range.from && d <= range.to; });
   return { events: events, problems: problems, truncated: truncated };
 }
