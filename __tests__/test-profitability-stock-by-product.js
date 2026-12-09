@@ -1,0 +1,128 @@
+// Profitability → In & out (stock) BY PRODUCT — Max 9 Dec 2026: "Box seconds and folds are in their own place ... Thirds USA and
+// thirds Canada together. Obsoletes USA, obsoletes Canada together. All the others are separate." Value both ways (paid / worth).
+// June 1 stock is the start; outs take from goods received since June first, then from the June 1 stock. CAM = pounds; every goods
+// line is counted, a unit nobody knows is shown, never dropped. Runs the real pure functions on made-up values.
+var path = require('path'); var fs = require('fs');
+var root = path.join(__dirname, '..');
+require(path.join(root, 'node_modules/sucrase/register'));
+var P = require(path.join(root, 'src/lib/stock-by-product.js'));
+var S = require(path.join(root, 'src/lib/stock-in-out.js'));
+var pass = 0, failN = 0;
+function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).substring(0, 900))); }
+
+console.log('— product lines (Max 9 Dec)');
+function k(x) { return P.productLine(x).key; }
+check('Seconds USA / Seconds Canada / Grade A Seconds / Premium Seconds → Seconds', ['Seconds USA', 'Seconds Canada', 'Grade A Seconds', 'Premium Seconds', 'Texas Seconds (YDS)'].every(function (n) { return k(n) === 'seconds'; }));
+check('Thirds USA / Thirds Canada / Grade C Thirds / Fortis Thirds → Thirds', ['Thirds USA', 'Thirds Canada', 'Grade C Thirds', 'Fortis Thirds', 'Cambridge Thirds (LBS)'].every(function (n) { return k(n) === 'thirds'; }));
+check('Obsoletes USA / Cambridge Obsoletes / Obsolete Leather → Obsoletes', ['Obsoletes USA', 'Cambridge Obsoletes (YDS)', 'Obsolete Leather'].every(function (n) { return k(n) === 'obsoletes'; }));
+check('Box Seconds is its own line, not Seconds', k('Box Seconds') === 'box_seconds' && k('Cambridge Boxed Seconds (LBS)') === 'box_seconds');
+check('Folds is its own line (Folds Texas, Texas Third Folds, Folds PVC — not Thirds, not PVC)', k('Folds Texas') === 'folds' && k('Texas Third Folds (LBS)') === 'folds' && k('Folds PVC') === 'folds');
+check('Paper (incl. cardboard / release paper), Roofing, Boat decking each on their own', k('Paper Canada') === 'paper' && k('Cardboard Paper') === 'paper' && k('Release Paper (CAM)') === 'paper' && k('Roofing') === 'roofing' && k('PVC Boat Decking') === 'boat_decking' && k('Decking (CAM)') === 'boat_decking');
+check('Chemicals / Plastisol and Fabrics on their own', k('Plastisol Chemicals') === 'chemicals' && k('Texas Chemicals (LBS)') === 'chemicals' && k('Auto Fabrics') === 'fabrics' && k('Fabrics Canada') === 'fabrics');
+check('Headliner "2nd" is Headliner, not Seconds', k('Headliner By-Lam 2nd Assorted - BLK') === 'headliner');
+check('a product no rule knows becomes its OWN line by its name (place words taken off)', P.productLine('Miatex Goods').key === 'other:miatex goods' && P.productLine('Vinyl Auto VA 111').label === 'Vinyl Auto VA 111');
+check('no name at all → Not sorted yet', k('') === 'not_sorted');
+
+console.log('— USA / Canada');
+check('warehouse CANADA → Canada; USA / Non-Bonded USA → USA', P.regionOfWarehouse('CANADA', 'Boat Decking') === 'Canada' && P.regionOfWarehouse('Non-Bonded USA', 'Thirds USA') === 'USA');
+check('bill: Cambridge / (CAM) → Canada, Texas / (TEX) → USA, else place not known', P.regionOfBillLine({ description: 'Decking (CAM)', unit: 'CAM' }) === 'Canada' && P.regionOfBillLine({ description: 'Texas Paper (LBS)' }) === 'USA' && P.regionOfBillLine({ description: 'Vinyl Auto VA 111' }) === 'Place not known');
+check('sale: release 1001- Canada, 1002- USA, other place not known', P.regionOfRelease('1001-1587') === 'Canada' && P.regionOfRelease('1002-88') === 'USA' && P.regionOfRelease('1003-054') === 'Place not known');
+
+console.log('— bill lines: CAM = pounds, no unit = pounds, a unit nobody knows is shown, services are not goods');
+check('CAM counts as pounds (Max 9 Dec)', JSON.stringify(P.billGoods({ qty: 100, unit: 'CAM' })) === JSON.stringify({ lb: 100, yd: 0, cam: true }));
+check('no unit → pounds', P.billGoods({ qty: 50, unit: '' }).lb === 50);
+check('linear metres → yards', Math.abs(P.billGoods({ qty: 470, unit: 'LINEAR METER' }).yd - 514) < 1);
+check('a commission / charge line is not goods', P.billGoods({ qty: 1, unit: '', line_kind: 'charge' }) === null && P.billGoods({ qty: 1, line_kind: 'commission' }) === null);
+check('an unknown unit is NOT dropped: it comes back as "unit not understood"', P.billGoods({ qty: 9, unit: 'BALES' }).unknown_unit === 'BALES');
+
+console.log('— the board on a small made-up warehouse');
+var months = S.monthsFrom('2026-06-01', '2026-07-15');
+function log(o) { return Object.assign({ weight: '0', yards: null, is_scan_out: 0, out_count: 0, out_draft: 0, out_in_house: 0, out_status: null, out_shipped_date: null }, o); }
+function shipped(d) { return { is_scan_out: 1, out_count: 1, out_status: 'shipped', out_shipped_date: d + ' 08:00:00' }; }
+var lookups = { cgt_grades: { '1': 'Thirds USA', '6': 'Thirds Canada', '12': 'Box Seconds', '99': 'Mystery Grade' }, product_types: { '1': 'Leather' } };
+var receipts = [
+  // June 1 stock: Thirds USA 1,000 yd + Thirds Canada 2,000 lb
+  { id: '1', receipt_date: '2026-05-10', warehouse: { name: 'USA' }, logs: [log({ cgt: 1, product_type: 1, weight: '900', yards: '1000' })] },
+  { id: '2', receipt_date: '2026-05-12', warehouse: { name: 'CANADA' }, logs: [log({ cgt: 6, product_type: 1, weight: '2000' }), log(Object.assign({ cgt: 6, product_type: 1, weight: '300' }, shipped('2026-05-20')))] },
+  // June: Thirds Canada 500 lb in; July: 1,200 lb of Thirds Canada leaves (500 new + 700 from the June 1 stock)
+  { id: '3', receipt_date: '2026-06-03', warehouse: { name: 'CANADA' }, logs: [log({ cgt: 6, product_type: 1, weight: '500' })] },
+  { id: '4', receipt_date: '2026-05-01', warehouse: { name: 'CANADA' }, logs: [] },
+  // Thirds USA scanned in pounds only at the Non-Bonded USA warehouse (no yards on the line)
+  { id: '5', receipt_date: '2026-06-10', warehouse: { name: 'Non-Bonded USA' }, logs: [log({ cgt: 1, product_type: 1, weight: '800' })] },
+  { id: '6', receipt_date: '2026-06-11', warehouse: { name: 'USA' }, logs: [log({ cgt: 99, product_type: 1, weight: '50' })] },
+  { id: '7', receipt_date: '2026-06-12', is_draf: 1, warehouse: { name: 'USA' }, logs: [log({ cgt: 1, weight: '9999' })] }
+];
+// the July outs of Thirds Canada: mark 500 (new) + 700 (of the 2,000 old) as shipped — modelled as two pallet lines leaving
+receipts[1].logs.push(log(Object.assign({ cgt: 6, product_type: 1, weight: '0' }, {})));
+receipts[2].logs[0] = log(Object.assign({ cgt: 6, product_type: 1, weight: '500' }, shipped('2026-07-02')));
+receipts[1].logs[0] = log({ cgt: 6, product_type: 1, weight: '1300' });
+receipts[1].logs.push(log(Object.assign({ cgt: 6, product_type: 1, weight: '700' }, shipped('2026-07-03'))));
+var bills = [{ id: 'b1', record_status: 'active', bill_type: 'supplier', shipment_direction: 'inbound', bill_date: '2026-06-15', bill_number: 'X1' },
+  { id: 'b2', record_status: 'active', bill_type: 'supplier', shipment_direction: 'inbound', bill_date: '2026-06-20', bill_number: 'X2' },
+  { id: 'b3', record_status: 'void', bill_type: 'supplier', shipment_direction: 'inbound', bill_date: '2026-06-20' }];
+var billLines = [
+  { bill_id: 'b1', description: 'Texas Thirds (YDS)', item_key: 'texas thirds', qty: 1000, unit: 'YDS', amount: 300 },
+  { bill_id: 'b1', description: 'Cambridge Thirds (LBS)', item_key: 'cambridge thirds', qty: 600, unit: 'LBS', amount: 60 },
+  { bill_id: 'b1', description: 'Operational fee', qty: 1, unit: '', line_kind: 'charge', amount: 45000 },
+  { bill_id: 'b2', description: 'Decking (CAM)', item_key: 'decking', qty: 400, unit: 'CAM', amount: 40 },
+  { bill_id: 'b2', description: 'Odd goods', qty: 7, unit: 'BALES', amount: 70 },
+  { bill_id: 'b3', description: 'Cambridge Thirds (LBS)', qty: 99999, unit: 'LBS', amount: 99999 }
+];
+var cells = [
+  { invoice_date: '2026-07-01', product: 'Grade C Thirds', release: '1001-5', pounds: 1000, goods_revenue: 500, goods_price_confirmed: true, cnf_shipping_included: true, cnf_shipping_cost: 100 },
+  { invoice_date: '2026-07-01', product: 'Grade C Thirds', release: '1002-5', keep_unit: true, sold_yards: 200, pounds: 150, goods_revenue: 200, goods_price_confirmed: true }
+];
+var pt = P.productTotals({ months: months, receipts: receipts, lookups: lookups, bills: bills, billLines: billLines, cells: cells });
+var board = P.buildProductBoard(pt, '2026-07-15');
+function line(key) { return board.lines.filter(function (l) { return l.key === key; })[0]; }
+function place(key, pl) { var L = line(key); return L ? L.places.filter(function (p) { return p.place === pl; })[0] : null; }
+var th = line('thirds'); var thC = place('thirds', 'Canada'); var thU = place('thirds', 'USA');
+check('Thirds is ONE line with USA and Canada under it', th && thC && thU && th.places.length === 2, th && th.places.map(function (p) { return p.place; }));
+check('Thirds Canada June 1 stock = 1,300 + 700 = 2,000 lb (the May shipment is gone)', thC.opening.lb === 2000, thC.opening);
+check('Thirds USA June 1 stock = 1,000 yd (yard line counted in yards)', thU.opening.yd === 1000 && thU.opening.lb === 0, thU.opening);
+check('Thirds Canada: 500 lb received since June, 1,200 lb left the warehouse in July', thC.scanned_in.lb === 500 && thC.left_wh.lb === 1200, thC);
+check('outs come from the new goods first: left of the received-since-June = 0, left of the June 1 stock = 2,000 − 700 = 1,300', thC.left_new.lb === 0 && thC.left_old.lb === 1300 && thC.left_total.lb === 1300, [thC.left_old, thC.left_new]);
+check('the month table starts the walk at June 1: end of June old 2,000 / new 500', thC.months[0].left_old.lb === 2000 && thC.months[0].left_new.lb === 500, thC.months[0]);
+check('Thirds Canada average paid = $60 / 600 lb = $0.10', thC.cost_lb === 0.1, thC.cost_lb);
+check('Thirds Canada average selling price after CNF = ($500 − $100) / 1,000 lb = $0.40', thC.price_lb === 0.4, thC.price_lb);
+check('Thirds Canada left now: paid 1,300 × 0.10 = $130, worth 1,300 × 0.40 = $520, profit $390', thC.left_value.paid === 130 && thC.left_value.worth === 520 && thC.left_value.profit === 390, thC.left_value);
+check('June 1 value BOTH ways: paid 2,000 × 0.10 = $200, worth 2,000 × 0.40 = $800', thC.start_value.paid === 200 && thC.start_value.worth === 800, thC.start_value);
+check('Thirds USA: 800 lb scanned in POUNDS on a product billed in yards → named as a cause', thU.scanned_in.lb === 800 && thU.causes.some(function (c) { return c.code === 'yards_scanned_as_pounds' && /800 lb/.test(c.text); }), thU.causes);
+check('Thirds USA price per yard from the yard sale: $200 / 200 yd = $1.00; paid $0.30 / yd', thU.price_yd === 1 && thU.cost_yd === 0.3, [thU.price_yd, thU.cost_yd]);
+check('Thirds USA left: 1,000 yd + 800 lb; the 800 lb has no pound price/bill → named, yards valued', thU.left_total.yd === 1000 && thU.left_total.lb === 800 && thU.left_value.worth === 1000 && thU.left_value.missing.length > 0, thU.left_value);
+check('line total adds USA + Canada in dollars: worth $520 + $1,000', th.total.left_value.worth === 1520, th.total.left_value);
+var bd = place('boat_decking', 'Canada');
+check('CAM bill line counted as 400 lb of Boat decking, Canada; nothing scanned → "never scanned" cause', bd && bd.bought.lb === 400 && bd.causes.some(function (c) { return c.code === 'never_scanned'; }), bd);
+check('the BALES line is shown as "unit not understood" (not dropped) with its dollars', board.unknown_units.length === 1 && board.unknown_units[0].unit === 'BALES' && board.unknown_units[0].usd === 70, board.unknown_units);
+check('the $45,000 operational fee is a service: not in bought dollars', board.grand.bought_usd === 300 + 60 + 40, board.grand.bought_usd);
+check('a void bill is left out', thC.bought.lb === 600, thC.bought);
+check('a draft receipt is left out (no 9,999 lb anywhere)', JSON.stringify(board).indexOf('9999') < 0);
+check('an unknown warehouse grade becomes its own line by name', !!line('other:mystery grade'));
+check('Seconds / Thirds / Obsoletes come first, own-name lines after the named lines', board.lines[0].key === 'thirds' && board.lines[board.lines.length - 1].key.indexOf('other:') === 0, board.lines.map(function (l) { return l.key; }));
+check('grand total keeps pounds and yards side by side, never added together', board.grand.qty.left_total.lb === 1300 + 800 + 50 && board.grand.qty.left_total.yd === 1000, board.grand.qty.left_total);
+check('bill months counted (2 bills in June, void left out)', board.bills_per_month['2026-06'] === 2 && board.bills_per_month['2026-07'] === 0, board.bills_per_month);
+check('a month with far fewer bills than the busiest is named (July 0 vs June 2)', board.thin_bill_months.length === 1 && board.thin_bill_months[0].month === '2026-07', board.thin_bill_months);
+
+console.log('— money a person may not see');
+var b2 = JSON.parse(JSON.stringify(board)); P.stripBoardMoney(b2, false, false);
+var c2 = b2.lines.filter(function (l) { return l.key === 'thirds'; })[0].places.filter(function (p) { return p.place === 'Canada'; })[0];
+check('no revenue switch: worth, price and profit hidden; paid and volumes stay', c2.left_value.worth === undefined && c2.left_value.profit === undefined && c2.price_lb === undefined && c2.left_value.paid === 130 && c2.left_total.lb === 1300 && b2.grand.left_value.worth === undefined, c2.left_value);
+var b3 = JSON.parse(JSON.stringify(board)); P.stripBoardMoney(b3, true, false);
+check('revenue but no margin switch: worth shown, profit hidden', b3.grand.left_value.worth !== undefined && b3.grand.left_value.profit === undefined && b3.money_hidden === true);
+
+console.log('— wiring');
+var srv = fs.readFileSync(path.join(root, 'src/lib/stock-in-out-server.js'), 'utf8');
+var route = fs.readFileSync(path.join(root, 'src/app/api/accounting/stock-in-out/route.js'), 'utf8');
+var ui = fs.readFileSync(path.join(root, 'src/components/ProfitabilityStockInOut.jsx'), 'utf8');
+var board2 = fs.readFileSync(path.join(root, 'src/components/StockByProductBoard.jsx'), 'utf8');
+check('the feed reader returns the warehouse names (lookups) for grades and product types', /not_read: notRead, lookups: lookups/.test(srv));
+check('the server builds the board from the same warehouse read, bills and engine lines', /report\.by_product = buildProductBoard\(productTotals\(/.test(srv));
+check('the route strips the board money by the revenue / margin switches', /stripBoardMoney\(report\.by_product, rs\.canSee === true/.test(route));
+check('the route stays var + string concatenation (no template strings)', route.indexOf('`') < 0 && srv.indexOf('`') < 0);
+check('the screen imports and shows the board', /import StockByProductBoard from '\.\/StockByProductBoard'/.test(ui) && /<StockByProductBoard board=\{rep\.by_product\} \/>/.test(ui));
+check('the month table starts with "Starting stock 1 June" as its own line', /Starting stock 1 June/.test(board2) && /data-start-line/.test(board2));
+check('light boxes use hub-light; long list has a full-list switch', /hub-light/.test(board2) && /Show full list/.test(board2));
+check('the bought vs scanned explanation is on the screen', /Why "bought" and "scanned in" are not the same/.test(board2) && /Billed in yards, scanned in pounds/.test(board2));
+
+console.log('\n' + pass + ' passed, ' + failN + ' failed');
+process.exit(failN ? 1 : 0);

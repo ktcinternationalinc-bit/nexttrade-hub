@@ -4,6 +4,7 @@
 // possible future profit on it. Read-only. The data is read on demand (the warehouse is asked for every receipt, about a minute).
 import React, { useState } from 'react';
 import { supabase } from '../lib/supabase';
+import StockByProductBoard from './StockByProductBoard';
 
 var INK = '#0f172a'; var SUB = '#475569'; var LINE = '#e2e8f0';
 function n0(v) { return v === null || v === undefined ? '—' : Math.round(Number(v)).toLocaleString('en-US'); }
@@ -15,6 +16,7 @@ function qty(x) { if (!x) { return <span style={{ color: SUB }}>—</span>; } re
 export default function ProfitabilityStockInOut(props) {
   var userProfile = props.userProfile;
   var [state, setState] = useState({ loading: false, error: null, report: null });
+  var [showAll, setShowAll] = useState(false);
   function load() {
     setState({ loading: true, error: null, report: state.report });
     supabase.auth.getSession().then(function (sres) {
@@ -40,7 +42,9 @@ export default function ProfitabilityStockInOut(props) {
         <div className="text-[12px] font-extrabold">{'Starting stock on ' + rep.start_date + ' (NT warehouse: scanned in before that day and not shipped or purged yet): ' + n0(rep.opening.lb) + ' lb' + (rep.opening.yd > 0 ? ' + ' + n0(rep.opening.yd) + ' yd' : '')}</div>
         <div className="text-[11px]" style={{ color: SUB }}>{(rep.opening.by_warehouse || []).map(function (x) { return x.warehouse + ': ' + n0(x.lb) + ' lb' + (x.yd > 0 ? ' + ' + n0(x.yd) + ' yd' : ''); }).join(' · ')}</div>
       </div>}
-      <div className="overflow-auto rounded nt-solid-head" style={{ border: '1px solid ' + LINE }}>
+      {rep.by_product && <StockByProductBoard board={rep.by_product} />}
+      <button onClick={function () { setShowAll(!showAll); }} className="mt-2 mb-1 px-2 py-1 rounded text-[11px] font-bold" style={{ background: '#e2e8f0', color: INK }} data-all-products-months="1">{showAll ? '▾ Hide all products together, month by month' : '▸ All products together, month by month'}</button>
+      {showAll && <div className="overflow-auto rounded nt-solid-head" style={{ border: '1px solid ' + LINE }}>
         <table className="w-full text-[11px]" style={{ minWidth: 1250 }}>
           <thead><tr>{['Month', 'Bought (supplier bills)', 'Scanned in (warehouse)', 'Sold (invoices)', 'Left the warehouse (shipped)', 'Purged (IH)', 'Left at month end (warehouse)', 'Avg selling price (last 3 months, after CNF)', 'Avg we paid (bills since June 1)', 'Worth at that price', 'Paid for it', 'Possible future profit'].map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-bold" style={th}>{h}</th>; })}</tr></thead>
           <tbody>{rep.rows.map(function (r, i) {
@@ -59,7 +63,7 @@ export default function ProfitabilityStockInOut(props) {
               <td className="px-2 py-1.5 tabular-nums font-extrabold" style={{ color: r.future_profit === null || r.future_profit === undefined ? SUB : r.future_profit >= 0 ? '#065f46' : '#7f1d1d' }}>{usd(r.future_profit)}{(r.why_no_value || []).length > 0 && <div style={{ color: '#b45309', fontWeight: 700 }}>{r.why_no_value.join('; ')}</div>}</td>
             </tr>; })}</tbody>
         </table>
-      </div>
+      </div>}
       <div className="text-[10px] mt-1" style={{ color: SUB, whiteSpace: 'normal' }}>
         {'Warehouse pounds are SCANNED weight: they include the pallet (about 55 lb) and the roll cores (1.5–3 lb a roll), so they run higher than billed or invoiced pounds. '}
         {'Supplier bills reach the Hub when they are entered: a month with no bill shows nothing bought even when goods came in. '}

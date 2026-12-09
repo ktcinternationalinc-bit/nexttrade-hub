@@ -14,9 +14,10 @@ import { revenueScope } from '../../../../lib/revenue-visibility';
 import { MARGIN_PERMISSION } from '../../../../lib/margin-visibility';
 import { stockInOutReport } from '../../../../lib/stock-in-out-server';
 import { stripStockMoney } from '../../../../lib/stock-in-out';
+import { stripBoardMoney } from '../../../../lib/stock-by-product';
 
 export const maxDuration = 300;
-var API_BUILD_MARKER = 'stock-in-out-v1';
+var API_BUILD_MARKER = 'stock-in-out-v2-by-product';
 
 function admin() { return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY); }
 function bad(msg, status) { return NextResponse.json({ ok: false, error: msg, api_build_marker: API_BUILD_MARKER }, { status: status || 400 }); }
@@ -39,6 +40,7 @@ export async function POST(req) {
     var out = await stockInOutReport(readDb, process.env, vwin.floor, {});
     if (!out.ok) { return bad(out.error, out.status || 503); }
     var report = stripStockMoney(out.report, rs.canSee === true, !!(mg && mg.ok === true));
+    if (report.by_product) { stripBoardMoney(report.by_product, rs.canSee === true, !!(mg && mg.ok === true)); }
     return NextResponse.json({ ok: true, report: report, api_build_marker: API_BUILD_MARKER });
   } catch (e) {
     return bad('The In & out report could not be built: ' + ((e && e.message) || 'unknown error') + '. Nothing was changed.', 500);

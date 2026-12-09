@@ -7,6 +7,7 @@ import { fetchReceipts, MAX_IDS } from './weight-check-feed-server';
 import { loadProfitabilityInput } from './profitability-load-server';
 import { assembleProfitability } from './profitability-assemble';
 import { START_DATE, monthsFrom, warehouseTotals, billTotals, saleTotals, buildStockReport } from './stock-in-out';
+import { productTotals, buildProductBoard } from './stock-by-product';
 
 var PARALLEL = 4;
 var EMPTY_BLOCKS_TO_STOP = 4; // 400 receipt numbers in a row that do not exist = past the last receipt
@@ -41,7 +42,7 @@ export async function readAllReceipts(env, knownMax, fetchImpl) {
     var one = await fetchReceipts(env, { ids: [missingAgain[j]] }, fetchImpl);
     if (one.ok && one.receipts.length) { one.receipts.forEach(function (r) { all.push(r); }); } else if (!(one.ok && (one.not_found_ids || []).length)) { notRead.push(missingAgain[j]); }
   }
-  return { ok: true, receipts: all, site: site, source: source, generated_at: generated, asked: asked, last_receipt: lastFound, not_read: notRead };
+  return { ok: true, receipts: all, site: site, source: source, generated_at: generated, asked: asked, last_receipt: lastFound, not_read: notRead, lookups: lookups };
 }
 
 function todayNY() { return new Date(Date.now() - 5 * 3600 * 1000).toISOString().substring(0, 10); }
@@ -63,6 +64,11 @@ export async function stockInOutReport(db, env, floor, opts) {
   var wt = wh.ok ? warehouseTotals(wh.receipts, months) : null;
   var report = buildStockReport({ months: months, warehouse: wt,
     bills: billTotals(ld.input.bills || [], ld.input.billLines || [], months), sales: saleTotals(eng.cells || [], months) });
+  // Max 9 Dec: the same count, product by product (Seconds / Thirds / Obsoletes with USA and Canada, every other product on its own)
+  var today = o.today || todayNY();
+  report.by_product = buildProductBoard(productTotals({ months: months, receipts: wh.ok ? wh.receipts : [], lookups: wh.ok ? wh.lookups : {},
+    bills: ld.input.bills || [], billLines: ld.input.billLines || [], cells: eng.cells || [] }), today);
+  report.by_product.warehouse_read = !!wh.ok;
   if (wh.ok) {
     report.warehouse = { ok: true, site: wh.site, source: wh.source, read_at: wh.generated_at, receipts: wt.receipts, lines: wt.logs, last_receipt: wh.last_receipt,
       skipped_drafts: wt.skipped_drafts, incomplete_receipts: wt.incomplete_receipts, not_read: wh.not_read.length, logs_without_date: wt.logs_without_date, on_order_not_shipped: wt.on_order_not_shipped };
