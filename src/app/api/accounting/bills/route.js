@@ -42,6 +42,7 @@ import { scanBills, checkOne, pairKey } from '../../../../lib/bill-dup-scan'; //
 import { audit } from '../../../../lib/audit-server'; // v55.83-QI
 import { bankLineRemaining, checkBankPayment } from '../../../../lib/bill-bank-pay'; // v55.83-TH
 import { addAuditSubjects, billName, bankName } from '../../../../lib/audit-subjects-server'; // v55.83-TH
+import { bankPayReady, notValidatedMessage } from '../../../../lib/bill-payable'; // v55.83-AFX — Max 10 Dec: "Yes, block it" (validated bills only, from a bank line too)
 import { billWireStates, wireStateWords } from '../../../../lib/bill-wire-state'; // v55.83-RZ
 import { buildPaymentsReport, hideTotals } from '../../../../lib/bill-payments-report'; // v55.83-ZZ
 import { loadWireVendorBalances } from '../../../../lib/wire-vendor-balances-server';
@@ -415,7 +416,7 @@ export async function POST(req) {
       var L = await loadBills(db); var enrichWarn = []; // v55.83-WT
       var rows = decorate(L.bills, L.pays, L.credits);
       var nextradeLinks = await markNextradeBills(db, rows);
-      rows.forEach(function (b) { b.bank_payment_eligible = nextradeLinks.ok && !b.nextrade_bill; });
+      rows.forEach(function (b) { var okNtB = nextradeLinks.ok && !b.nextrade_bill; b.bank_payment_eligible = okNtB && bankPayReady(b); b.bank_payment_needs_validation = okNtB && !bankPayReady(b); }); // AFX — Max 10 Dec: validated bills only
       if (!nextradeLinks.ok) { enrichWarn.push('Bank payment selection is unavailable while Nextrade bill links cannot be checked.'); }
       // v55.83-ZD — the super admin sees WHY each payroll bill is payroll; the screen puts them all in one "Payroll" group
       if (payZD.isSuper === true) { rows.forEach(function (b) { var why = payZD.pay.ids[b.id]; if (why && why.length) { b.payroll_reasons = why; } }); }
@@ -868,7 +869,7 @@ export async function POST(req) {
       if (!(await guardsReady())) { return NextResponse.json({ error: GUARD_OFF }, { status: 503 }); }
       var reqIdR = reqIdOf(body);
       if (reqIdR) { var dupR = await db.from('vendor_bill_payments').select('id').eq('request_id', reqIdR).eq('bill_id', billId).limit(1); if (dupR.error) { return readFail('earlier payments', dupR.error); } if (dupR.data && dupR.data.length) { return NextResponse.json({ ok: true, payment_id: dupR.data[0].id, already_recorded: true }); } }
-      var bRow = await db.from('vendor_bills').select('id, record_status, total_amount, vendor_name').eq('id', billId).maybeSingle();
+      var bRow = await db.from('vendor_bills').select('id, record_status, total_amount, vendor_name, bill_number, validation_status').eq('id', billId).maybeSingle();
       if (bRow.error) { return readFail('the bill', bRow.error); }
       if (!bRow.data) { return NextResponse.json({ error: 'Bill not found.' }, { status: 404 }); }
       if (bRow.data.record_status !== 'active') { return NextResponse.json({ error: 'This bill is void.' }, { status: 409 }); }
@@ -877,6 +878,10 @@ export async function POST(req) {
       var nbR = await nextradeBillIds(db, [billId]);
       if (!nbR.ok) { return readFail('whether this is a Nextrade bill', { message: nbR.error }); }
       if (nbR.ids[String(billId)]) { return NextResponse.json({ error: 'This is a Nextrade bill — it is paid only through NextTrade, not recorded from a bank line here. ' + NEXTRADE_PAY_POINTER + ' Nothing was recorded.', nextrade_bill: true }, { status: 409 }); }
+      // v55.83-AFX — Max 10 Dec 2026 ("Yes, block it"): only a VALIDATED bill is paid from a bank line, the same rule as wires.
+      // Read fresh on every call, so a bill whose validation was reopened after the screen loaded is refused too. (After the
+      // Nextrade check, so a Nextrade bill still gets its own pointer to the NextTrade wire / starting balance.)
+      if (!bankPayReady(bRow.data)) { return NextResponse.json({ error: notValidatedMessage([bRow.data], false), not_validated: [bRow.data.id] }, { status: 409 }); }
       // v55.83-RH (Max 16:04) — a bill on a prepared wire is paid BY THAT WIRE (when its bank line is attached), never twice by hand
       try {
         var onWire = await db.from('wire_package_lines').select('package_id').eq('bill_id', billId).eq('is_open', true).limit(1);
@@ -1013,7 +1018,7 @@ export async function POST(req) {
       if (bkPays.error) { return readFail('what is already paid from that bank line', bkPays.error); } // TO — fail closed (Codex P1)
       var bkRem = bankLineRemaining(bk.data.amount_abs, (bkPays && bkPays.data) || []);
       var pIdsP = picksP.map(function (x) { return x && x.bill_id; }).filter(Boolean);
-      var bRowsP = pIdsP.length ? await db.from('vendor_bills').select('id, vendor_name, bill_number, total_amount, record_status').in('id', pIdsP) : { data: [] };
+      var bRowsP = pIdsP.length ? await db.from('vendor_bills').select('id, vendor_name, bill_number, total_amount, record_status, validation_status').in('id', pIdsP) : { data: [] };
       var bPaysP = pIdsP.length ? await db.from('vendor_bill_payments').select('id, bill_id, amount, voided').in('bill_id', pIdsP) : { data: [] };
       if (bRowsP.error) { return readFail('the bills', bRowsP.error); }
       // v55.83-XX — Nextrade bills are paid only through NextTrade (a NextTrade wire or the NextTrade starting balance). Fails closed.
@@ -1021,6 +1026,10 @@ export async function POST(req) {
       if (!nbP.ok) { return readFail('whether these are Nextrade bills', { message: nbP.error }); }
       var ntHitP = ((bRowsP && bRowsP.data) || []).filter(function (b) { return nbP.ids[String(b.id)]; });
       if (ntHitP.length) { return NextResponse.json({ error: ntHitP.map(function (b) { return billName(b); }).join(', ') + (ntHitP.length === 1 ? ' is a Nextrade bill' : ' are Nextrade bills') + ' — paid only through NextTrade, not from a KTC bank line. ' + NEXTRADE_PAY_POINTER + ' Untick ' + (ntHitP.length === 1 ? 'it' : 'them') + '. Nothing was recorded.', nextrade_bill: true }, { status: 409 }); }
+      // v55.83-AFX — Max 10 Dec 2026 ("Yes, block it"): every ticked bill must be VALIDATED. One unvalidated bill refuses the
+      // whole batch, so nothing at all is recorded (no half-used bank line).
+      var nvP = ((bRowsP && bRowsP.data) || []).filter(function (b) { return !bankPayReady(b); });
+      if (nvP.length) { return NextResponse.json({ error: notValidatedMessage(nvP, pIdsP.length > 1), not_validated: nvP.map(function (b) { return b.id; }) }, { status: 409 }); }
       if (bPaysP.error) { return readFail('what is already paid on these bills', bPaysP.error); } // TO — fail closed (Codex P1)
       var onWireP = {};
       try { var wlP = pIdsP.length ? await db.from('wire_package_lines').select('bill_id, package_id').in('bill_id', pIdsP).eq('is_open', true) : { data: [] }; if (wlP.error && !missingRel(wlP.error)) { return readFail('the wires these bills are on', wlP.error); } var wpIds = ((wlP && wlP.data) || []).map(function (x) { return x.package_id; }); var wpR = wpIds.length ? await db.from('wire_packages').select('id, seq, status').in('id', wpIds) : { data: [] }; if (wpR.error && !missingRel(wpR.error)) { return readFail('the wires these bills are on', wpR.error); } var wpBy = {}; ((wpR && wpR.data) || []).forEach(function (w) { wpBy[w.id] = w; }); ((wlP && wlP.data) || []).forEach(function (x) { var w = wpBy[x.package_id]; if (w && w.status !== 'cancelled') { onWireP[x.bill_id] = 'WP-' + String(w.seq || 0).padStart(4, '0'); } }); } catch (eWP) { /* RH SQL not run */ }
@@ -1753,7 +1762,7 @@ export async function POST(req) {
         return b.record_status === 'active' && b.paid_via && b.open > 0.005 && (!payerQ || partyKey(b.paid_via) === payerQ);
       }).map(function (b) {
         return { id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, bill_date: b.bill_date,
-          due_date: b.due_date, category: b.category, total_amount: r2(b.total_amount), paid: b.paid, open: b.open, paid_via: b.paid_via };
+          due_date: b.due_date, category: b.category, total_amount: r2(b.total_amount), paid: b.paid, open: b.open, paid_via: b.paid_via, validated: bankPayReady(b) }; // AFX
       });
       // This picker submits record_payment. Nextrade bills use the wire and company-funds workflows.
       var legacyLinks = await nextradeBillIds(db, rowsR.map(function (b) { return b.id; }));
@@ -2042,7 +2051,7 @@ export async function POST(req) {
         return { b: b1, sc: sc };
       }).sort(function (a, b2) { return b2.sc - a.sc || b2.b.open - a.b.open; }).slice(0, 20);
       var candsBm = scoredBm.map(function (x) {
-        return { bill_id: x.b.id, ref: x.b.bill_number || '—', vendor: x.b.vendor_name || '', open: r2(x.b.open), total: r2(x.b.total_amount), due: x.b.due_date || null, score: x.sc, exact: Math.abs(x.b.open - amtBm) <= 0.01 };
+        return { bill_id: x.b.id, ref: x.b.bill_number || '—', vendor: x.b.vendor_name || '', open: r2(x.b.open), total: r2(x.b.total_amount), due: x.b.due_date || null, score: x.sc, exact: Math.abs(x.b.open - amtBm) <= 0.01, validated: bankPayReady(x.b) }; // AFX — shown, but only a validated bill can be applied
       });
       var txOutBm = Object.assign({}, txBm.data, { applied: apBm, remaining: Math.max(0, r2(amtBm - apBm)), applied_detail: apDetailB });
       return NextResponse.json({ ok: true, txn: txOutBm, candidates: candsBm, api_build_marker: API_BUILD_MARKER });

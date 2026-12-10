@@ -14,6 +14,7 @@ import { keepUndoBar, undoChangedSomething } from '../lib/undo-bar-state'; // v5
 import DuplicateCheckPanel from './DuplicateCheckPanel'; // v55.83-SO
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-TO — verified sign-in + one id per click for money actions
+import { NOT_VALIDATED_LABEL } from '../lib/bill-payable'; // v55.83-AFX — Max 10 Dec: only validated bills are paid from a bank line
 import { bankSessionHeaders } from '../lib/bank-visibility-client';
 import WireQuickView from './WireQuickView'; // v55.83-RM
 import { matchesTransaction, searchFragments } from '../lib/transaction-search';
@@ -202,12 +203,13 @@ export default function AllTransactionsTab(props) {
         if (j && j.ok) {
           var remQ = (j.txn.remaining != null) ? j.txn.remaining : j.txn.amount_abs;
           var d2 = {};
-          (j.candidates || []).forEach(function (c2) { d2[c2.id || c2.bill_id] = String(Math.min(c2.open, remQ)); });
+          (j.candidates || []).forEach(function (c2) { if (c2.validated === false) { return; } d2[c2.id || c2.bill_id] = String(Math.min(c2.open, remQ)); });
           setMAmt(d2); setMPanel({ kind: isBill ? 'bill' : 'invoice', txn: j.txn, candidates: j.candidates || [], src: t });
         } else { toast.error((j && j.error) || 'Could not load match candidates.'); }
       }).finally(function () { setBusy(false); });
   }
   function doBillMatch(cand) {
+    if (cand.validated === false) { toast.error(NOT_VALIDATED_LABEL + ' — only validated bills can be paid (Max, 10 Dec). Nothing was recorded.'); return; } // AFX
     var amt = Number(mAmt[cand.bill_id]);
     if (!(amt > 0)) { toast.error('Enter the amount to apply.'); return; }
     setBusy(true);
@@ -308,15 +310,10 @@ export default function AllTransactionsTab(props) {
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (!j || !j.id) { throw new Error((j && j.error) || 'Could not create the bill.'); }
-        return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'record_payment', bill_id: j.id, amount: t.amount_abs,
-            paid_date: t.posted_date || t.date, bank_transaction_id: t.id, user_id: userProfile && userProfile.id }) })
-          .then(function (r2) { return r2.json(); })
-          .then(function (j2) {
-            if (j2 && j2.error) { toast.success('Bill created for ' + vend + ' — but the payment link failed: ' + j2.error); }
-            else { toast.success('Bill created for ' + vend + ' ($' + fmt(t.amount_abs) + ') and PAID by this transaction ✓'); }
-            setMPanel(null); load();
-          });
+        // v55.83-AFX — Max 10 Dec 2026 ("Yes, block it"): a new bill starts NOT validated and only validated bills are paid from a
+        // bank line, so this saves the bill only. The bank line stays free until the bill is validated and paid from Bills → Pay.
+        toast.success('Bill created for ' + vend + ' ($' + fmt(t.amount_abs) + '). It is NOT marked paid yet: only validated bills can be paid (Max, 10 Dec). Validate it in 🧾 Bills, then press Pay there and pick this bank line.', { duration: 9000 });
+        setMPanel(null); load();
       })
       .catch(function (e) { toast.error((e && e.message) || 'Could not create the bill.'); })
       .finally(function () { setBusy(false); });
@@ -396,7 +393,7 @@ export default function AllTransactionsTab(props) {
   function saveRtm() {
     var t = rtmPanel.txn;
     var picks = [];
-    (rtmPanel.bills || []).forEach(function (b) { var a = Number(rtmPanel.amt[b.id]); if (a > 0) { picks.push({ bill: b, amount: Math.round(a * 100) / 100 }); } });
+    (rtmPanel.bills || []).forEach(function (b) { var a = Number(rtmPanel.amt[b.id]); if (a > 0) { picks.push({ bill: b, amount: Math.round(a * 100) / 100 }); } }); var nvR = picks.filter(function (p) { return p.bill.validated === false; }); if (nvR.length) { toast.error(nvR.map(function (p) { return p.bill.vendor_name + (p.bill.bill_number ? ' · ' + p.bill.bill_number : ''); }).join(', ') + ': not validated. Only validated bills can be paid (Max, 10 Dec); validate in 🧾 Bills first. Nothing was saved.'); return; } // AFX
     var sum = 0; picks.forEach(function (p) { sum += p.amount; });
     if (sum > t.amount + 0.005) { toast.error('Selected bills ($' + fmt(sum) + ') exceed this payment ($' + fmt(t.amount) + ') — RTM cannot cover more than you sent.'); return; }
     setBusy(true);
@@ -630,7 +627,7 @@ export default function AllTransactionsTab(props) {
               {mPanel.src && mPanel.src.account ? <span className="font-semibold" style={{ color: '#64748b' }}> — {mPanel.src.account}</span> : null}
             </div></div>
           <div className="flex-1" />
-          {mPanel.kind === 'bill' && <button onClick={createBillFromTxn} disabled={busy} title="No bill entered yet? Create it from this transaction (vendor, date, amount) and record this payment against it — one click"
+          {mPanel.kind === 'bill' && <button onClick={createBillFromTxn} disabled={busy} title="No bill entered yet? Create it from this transaction (vendor, date, amount). It starts NOT validated: validate it in Bills, then pay it from this bank line (Max, 10 Dec)"
             className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#047857', color: '#ffffff', opacity: busy ? 0.5 : 1 }}>➕ Create bill from this transaction</button>}
           {((mPanel.txn.applied || 0) > 0.005 || (mPanel.src && mPanel.src.matched)) && <button onClick={function () { doUnmatch(mPanel.src || mPanel.txn); }} className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#fff1f2', color: '#9f1239' }}>↩ unmatch all & start over</button>}
           <button onClick={function () { onGo('review'); }} className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>splits / unapplied → Bank Review</button>
@@ -687,18 +684,18 @@ export default function AllTransactionsTab(props) {
         {(Number(mPanel.txn.applied) || 0) > 0.005 && (Number(mPanel.txn.remaining) || 0) <= 0.005 ? <div className="rounded-lg p-2 text-[11px] font-extrabold" style={{ background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#064e3b' }}>✅ Fully placed — every dollar of this transaction is accounted for (see above). To change it: ↩ unmatch all & start over.</div> :
         mPanel.candidates.length === 0 ? <div className="text-[10px]" style={{ color: '#312e81' }}>{mQ ? 'Nothing matches "' + mQ + '" among the OPEN ' + (mPanel.kind === 'bill' ? 'bills' : 'invoices') + ' — try fewer words, or just digits of the amount.' : 'No open ' + (mPanel.kind === 'bill' ? 'bills' : 'invoices') + ' found to match against.'}</div> :
           mPanel.candidates.map(function (c3, ci3) {
-            var cid = c3.id || c3.bill_id;
+            var cid = c3.id || c3.bill_id; var nv3 = mPanel.kind === 'bill' && c3.validated === false; // AFX — shown, not payable
             return <div key={cid}>
             {ci3 === 0 && <div className="text-[10px] font-extrabold mb-0.5 mt-1" style={{ color: '#312e81' }}>{(Number(mPanel.txn.applied) || 0) > 0.005 ? '➡ Put the REST (or ✓ done parks it as UNCATEGORIZED):' : '➡ Pick where this money goes:'}</div>}
             <div className="py-1 px-1 rounded" style={{ borderBottom: '1px solid #e0e7ff', background: ci3 % 2 ? '#f8fafc' : 'transparent', display: 'grid', gridTemplateColumns: 'minmax(0,1fr) 110px 84px', gap: 8, alignItems: 'center' }}>
               <div style={{ minWidth: 0 }}>
                 <span className="text-[11px] font-extrabold" style={{ color: '#0f172a' }}>{c3.exact ? '💯 ' : ''}{c3.ref}{c3.rel ? ' · ' + c3.rel : ''}</span>
                 <span className="text-[10px] font-semibold ml-1" style={{ color: '#334155' }}>{String(c3.customer || c3.vendor || '').substring(0, 34)}</span>
-                <div className="text-[10px]" style={{ color: '#64748b' }}>due {c3.due || '—'} · open <b style={{ color: '#78350f' }}>${fmt(c3.open)}</b> of ${fmt(c3.total)}</div>
+                <div className="text-[10px]" style={{ color: '#64748b' }}>due {c3.due || '—'} · open <b style={{ color: '#78350f' }}>${fmt(c3.open)}</b> of ${fmt(c3.total)}</div>{nv3 && <div className="text-[10px] font-extrabold" style={{ color: '#991b1b' }}>{NOT_VALIDATED_LABEL + ' (only validated bills can be paid)'}</div>}
               </div>
-              <input value={mAmt[cid] || ''} onChange={function (e) { var n3 = Object.assign({}, mAmt); n3[cid] = e.target.value; setMAmt(n3); }}
+              <input disabled={nv3} value={mAmt[cid] || ''} onChange={function (e) { var n3 = Object.assign({}, mAmt); n3[cid] = e.target.value; setMAmt(n3); }}
                 className="px-1.5 py-0.5 rounded border border-slate-300 text-[10px] text-right tabular-nums nt-light" />
-              <button onClick={function () { if (mPanel.kind === 'bill') { doBillMatch(c3); } else { doMatch(c3); } }} disabled={busy} className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#1d4ed8', color: '#ffffff', opacity: busy ? 0.5 : 1 }}>apply ✓</button>
+              <button onClick={function () { if (mPanel.kind === 'bill') { doBillMatch(c3); } else { doMatch(c3); } }} disabled={busy || nv3} className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: nv3 ? '#e2e8f0' : '#1d4ed8', color: nv3 ? '#334155' : '#ffffff', opacity: busy ? 0.5 : 1 }}>{nv3 ? 'validate first' : 'apply ✓'}</button>
             </div>
             </div>;
           })}
@@ -757,11 +754,11 @@ export default function AllTransactionsTab(props) {
         {(rtmPanel.bills || []).map(function (b5) {
           return <div key={b5.id} className="flex gap-2 items-center py-1 flex-wrap" style={{ borderBottom: '1px solid #fce7f3' }}>
             <span className="text-[11px] font-extrabold" style={{ color: '#0f172a' }}>{b5.vendor_name}{b5.bill_number ? ' · ' + b5.bill_number : ''}</span>
-            <span className="text-[10px]" style={{ color: '#64748b' }}>{b5.category || 'uncategorized'} · due {b5.due_date || '—'} · open <b style={{ color: '#78350f' }}>${fmt(b5.open)}</b> of ${fmt(b5.total_amount)}</span>
+            <span className="text-[10px]" style={{ color: '#64748b' }}>{b5.category || 'uncategorized'} · due {b5.due_date || '—'} · open <b style={{ color: '#78350f' }}>${fmt(b5.open)}</b> of ${fmt(b5.total_amount)}</span>{b5.validated === false && <span className="text-[10px] font-extrabold" style={{ color: '#991b1b' }}>{NOT_VALIDATED_LABEL}</span>}
             <div className="flex-1" />
-            <input value={rtmPanel.amt[b5.id] || ''} placeholder="0.00" onChange={function (e) { var n5 = Object.assign({}, rtmPanel.amt); n5[b5.id] = e.target.value; setRtmPanel(Object.assign({}, rtmPanel, { amt: n5 })); }}
+            <input disabled={b5.validated === false} value={rtmPanel.amt[b5.id] || ''} placeholder="0.00" onChange={function (e) { var n5 = Object.assign({}, rtmPanel.amt); n5[b5.id] = e.target.value; setRtmPanel(Object.assign({}, rtmPanel, { amt: n5 })); }}
               className="px-1.5 py-0.5 rounded border border-slate-300 text-[10px] text-right tabular-nums nt-light" style={{ color: '#0f172a', background: '#ffffff', width: 100 }} />
-            <button onClick={function () { var n6 = Object.assign({}, rtmPanel.amt); n6[b5.id] = String(Math.min(b5.open, rtmPanel.txn.amount)); setRtmPanel(Object.assign({}, rtmPanel, { amt: n6 })); }} className="px-1.5 py-0.5 rounded text-[9px] font-bold" style={{ background: '#fce7f3', color: '#9d174d' }}>fill</button>
+            <button disabled={b5.validated === false} onClick={function () { var n6 = Object.assign({}, rtmPanel.amt); n6[b5.id] = String(Math.min(b5.open, rtmPanel.txn.amount)); setRtmPanel(Object.assign({}, rtmPanel, { amt: n6 })); }} className="px-1.5 py-0.5 rounded text-[9px] font-bold" style={{ background: '#fce7f3', color: '#9d174d' }}>fill</button>
           </div>;
         })}
         <div className="flex gap-2 items-center mt-2 flex-wrap">
