@@ -8,7 +8,7 @@ import { fetchAllRows } from '../lib/fetch-all-rows';
 import { floorDateFor, labelForWindow } from '../lib/visibility-window';
 import { scopeIfRegistered, getActiveWaveBusiness } from '../lib/wave-business';
 import { businessOfInvoice, US_WAVE_BUSINESS_ID, isScopedUsInvoice, US_INVOICE_EDIT_PERMISSION } from '../lib/business-of';
-import { canViewInvoices, canCreateInvoice, canApproveInvoices } from '../lib/bank-permissions';
+import { canViewInvoices, canCreateInvoice, canApproveInvoices, canMatchPayments } from '../lib/bank-permissions';
 import { roundMoney, isPaymentVoid } from '../lib/payment-matching';
 import { canDeleteInvoices, INVOICE_DELETE_DENIED } from '../lib/invoice-delete-access'; // v55.83-UM
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-UM — signed-in token on lifecycle calls
@@ -79,6 +79,10 @@ export default function AccountingInvoicesTab(props) {
   var mayView = canViewInvoices(isSuperAdmin, modulePerms, _role);
   var mayEdit = canCreateInvoice(isSuperAdmin, modulePerms, _role);
   function mayScopedEdit(row) { return isInvoice() && mayView && modulePerms[US_INVOICE_EDIT_PERMISSION] === true && isScopedUsInvoice(row); }
+  // Max 10 Dec 2026 — a U.S. invoice lowered below what is already paid: the extra becomes an open customer credit.
+  // The screen's guess only; the server checks the access again and its answer (serverCredit) wins.
+  function mayUsServerEdit(row) { return isInvoice() && mayView && isScopedUsInvoice(row) && (isSuperAdmin === true || modulePerms[US_INVOICE_EDIT_PERMISSION] === true); }
+  function mayCreditExtra(row) { return mayUsServerEdit(row) && canMatchPayments(isSuperAdmin, modulePerms); }
   var mayApprove = canApproveInvoices(isSuperAdmin, modulePerms, _role);
   // v55.83-UM — delete / void / cancel / archive / restore: the super admin, or the “Delete / void invoices 🔒” switch ON (no role gives it)
   var mayLifecycle = canDeleteInvoices(isSuperAdmin, modulePerms);
@@ -516,6 +520,7 @@ export default function AccountingInvoicesTab(props) {
   var [scopedLinesReady, setScopedLinesReady] = useState(null);
   var [scopedShippingReady, setScopedShippingReady] = useState(false);
   var [scopedMarkupRequired, setScopedMarkupRequired] = useState(false);
+  var [serverCredit, setServerCredit] = useState(null); // Max 10 Dec — the server's own paid figure + credit access, after a "below paid" answer
   var editRead = useRef(null);
   function startEdit(row) {
     var request = { id: row.id };
@@ -523,6 +528,7 @@ export default function AccountingInvoicesTab(props) {
     setScopedLinesReady(null);
     setScopedShippingReady(false);
     setScopedMarkupRequired(false);
+    setServerCredit(null);
     setSaveBlock('');
     forgetShipActual();
     var tbl = isInvoice() ? 'accounting_invoice_items' : 'accounting_proforma_items';
@@ -662,8 +668,21 @@ export default function AccountingInvoicesTab(props) {
 
   function scopedEditor(row) { return mayScopedEdit(row) && (!mayEdit || (getInvStatus(row) === 'approved' && !mayApprove)); }
   function locked(row) { return isInvoice() && getInvStatus(row) === 'approved' && !scopedEditor(row); }
-  function saveScopedInvoice() {
+  // Max 10 Dec 2026 — paid now vs the new total. Paid = Wave-imported paid + the Hub's non-void payments
+  // (or the server's own figure after it answered "below paid"). Null when the new total is not below paid.
+  function creditInfo() {
+    if (!isInvoice() || !editing || editing === 'new' || scopedLinesReady !== editing.id) return null;
+    var fromServer = serverCredit && serverCredit.id === editing.id ? serverCredit : null;
+    var paid = fromServer && fromServer.paid != null ? roundMoney(Number(fromServer.paid))
+      : roundMoney((Number(editing.wave_imported_paid) || 0) + (Number(hubPaidMap[editing.id]) || 0));
+    var total = docTotal(items);
+    if (!(paid > 0) || total >= paid - 0.005) return null;
+    var may = fromServer && typeof fromServer.may_credit === 'boolean' ? fromServer.may_credit : mayCreditExtra(editing);
+    return { paid: paid, total: total, extra: roundMoney(paid - total), may: may, us: mayUsServerEdit(editing) };
+  }
+  function saveScopedInvoice(credit) {
     if (scopedLinesReady !== editing.id) return;
+    var invId = editing.id;
     var request = editRead.current;
     var previousShipping = request && request.shipping;
     var shipping = previousShipping && (hdr.shipping_terms !== previousShipping.shipping_terms ||
@@ -682,6 +701,7 @@ export default function AccountingInvoicesTab(props) {
       body: JSON.stringify(Object.assign(details, { action: 'edit_us_invoice', invoice_id: editing.id, expected_updated_at: editing.updated_at,
         due_date: hdr.due_date || null, notes: hdr.notes || null, terms: hdr.terms || null, reason: reason,
         shipping: shipping, markup_override_note: hdr.markup_override_note || '',
+        credit_reason: credit ? credit.reason : null, credit_expected: credit ? credit.expected : null,
         items: items.filter(function (it) { return it.id || (it.description || '').trim() || Number(it.unit_price) || it.wave_product_id; })
           .map(function (it) {
             var line = { id: it.id, description: it.description, quantity: it.quantity, unit_price: it.unit_price };
@@ -690,8 +710,11 @@ export default function AccountingInvoicesTab(props) {
           }) })),
     }).then(function (r) { return r.json(); }).then(function (j) {
       if (j.code === 'markup_note_needed') setScopedMarkupRequired(true);
+      if (j.code === 'below_paid') setServerCredit({ id: invId, paid: j.paid, may_credit: j.may_credit });
       if (!j.ok) throw new Error(j.error || 'The invoice was not saved.');
-      toast.success(j.reopened ? 'Saved and returned for approval' : 'Saved');
+      var moved = j.credit && Number(j.credit.credit_total) > 0 ? Number(j.credit.credit_total) : 0;
+      if (moved) toast.success('Saved. $' + fmt(moved) + ' moved to an open credit for the customer' + (j.reopened ? ' — returned for approval' : '') + '.', { duration: 10000 });
+      else toast.success(j.reopened ? 'Saved and returned for approval' : 'Saved');
       setEditing(null); load();
     }).catch(function (e) { setSaveBlock(e.message || 'The invoice was not saved.'); toast.error(e.message || 'The invoice was not saved.'); })
       .finally(function () { setBusy(false); });
@@ -711,6 +734,17 @@ export default function AccountingInvoicesTab(props) {
     if (a.changed) { setItems(a.items); setAutoShip(a.amount); toast.success(a.why === 'added' ? ('Shipping line added at $' + Number(a.amount).toFixed(2) + ' (the cost you typed). Change the amount if you charge more or less.') : ('The shipping line now follows the cost: $' + Number(a.amount).toFixed(2) + '.')); }
   }
   function save() {
+    var cx = creditInfo();
+    if (cx && cx.us && !locked(editing)) {
+      var creditWhy = String(hdr.credit_reason || '').replace(/\s+/g, ' ').trim();
+      if (cx.may && !creditWhy) {
+        var cw = 'The new total ($' + fmt(cx.total) + ') is below what is already paid ($' + fmt(cx.paid) + '). Type the reason in the yellow credit box above Save; the extra $' + fmt(cx.extra) + ' then becomes an open credit for the customer.';
+        toast.error(cw); setSaveBlock(cw);
+        setTimeout(function () { try { var bx = document.getElementById('nt-credit-box'); if (bx) { bx.scrollIntoView({ block: 'center' }); var ta = bx.querySelector('textarea'); if (ta) { ta.focus(); } } } catch (eC) { /* the box is shown either way */ } }, 150);
+        return;
+      }
+      saveScopedInvoice(cx.may ? { reason: creditWhy, expected: cx.extra } : null); return;
+    }
     if (scopedEditor(editing)) { saveScopedInvoice(); return; }
     if (!mayEdit) { toast.error('You do not have permission to edit.'); return; }
     if (editing !== 'new' && locked(editing)) { toast.error('Approved invoice is locked. Reopen to edit.'); return; }
@@ -736,13 +770,16 @@ export default function AccountingInvoicesTab(props) {
     var fk = isInvoice() ? 'invoice_id' : 'proforma_id';
     // Recompute paid from ACTUAL non-void payments (not the stale header amount_paid), so
     // editing line items on an invoice that already has payments can't drift the balance.
-    var realPaid = (editing && editing !== 'new') ? (Number(hubPaidMap[editing]) || 0) : 0;
+    // Max 10 Dec 2026 — was hubPaidMap[editing] (the object, never a key), so paid was always 0 and a save wrote amount_paid 0 / 'unpaid'
+    // over invoices that had payments. Now the same figure the list and the server use: Wave-imported paid + Hub payments.
+    var realPaid = (editing && editing !== 'new') ? roundMoney((Number(editing.wave_imported_paid) || 0) + (Number(hubPaidMap[editing.id]) || 0)) : 0;
     // v55.83-JP (audit) — do NOT silently floor the balance to 0 when the new total is BELOW what's
     // already been paid: that hides an overpayment and falsely shows the invoice "paid". Block the edit
     // and tell the user to handle the existing payment first (unmatch / issue a credit).
     if (isInvoice() && total < roundMoney(realPaid) - 0.01) {
       setBusy(false);
-      toast.error('This invoice already has ' + fmt(realPaid) + ' applied, but the new total is ' + fmt(total) + '. Reducing it below the paid amount would hide an overpayment. Unmatch/reverse the excess payment first, or raise the total.');
+      var jp = 'This invoice already has ' + fmt(realPaid) + ' applied, but the new total is ' + fmt(total) + '. Reducing it below the paid amount would hide an overpayment. Unmatch/reverse the excess payment first, or raise the total.' + (isScopedUsInvoice(editing) ? ' (A person with U.S. invoice edit access and "Payments: Match" access can save it and move the extra to an open credit for the customer.)' : '');
+      toast.error(jp); setSaveBlock(jp);
       return;
     }
     var newBalance = roundMoney(Math.max(0, total - realPaid));
@@ -1366,6 +1403,22 @@ export default function AccountingInvoicesTab(props) {
           {editing !== 'new' && editing.id && <div className="mb-2"><ProformaLinkBox kind={isInvoice() ? 'invoice' : 'proforma'} docId={editing.id} doc={editing} mayEdit={mayEdit} toast={toast}
                   invoices={scopeIfRegistered(invoices, waveBiz, waveReg, true)} proformas={scopeIfRegistered(proformas, waveBiz, waveReg, true)} customerName={custName} linkMap={linkMap}
                   onOpenInvoice={openPeekInvoice} onOpenProforma={openPeekProforma} onChanged={loadLinkMap} /></div>}
+          {/* Max 10 Dec 2026 — new total below what is already paid: the extra becomes an open credit for the customer (server: hub_edit_us_invoice_v2) */}
+          {(mayEdit || scopedEditor(editing)) && !locked(editing) && (function () {
+            var cx = creditInfo();
+            if (!cx || !cx.us) return null;
+            var who = custName(hdr.accounting_customer_id || editing.accounting_customer_id);
+            if (!who || who === '—') who = 'this customer';
+            return (<div id="nt-credit-box" role="status" className="rounded-lg p-2 mb-2" style={{ background: '#fffbeb', border: '2px solid #d97706', color: '#451a03', maxWidth: 760 }}>
+              <div className="text-[12px] font-extrabold" style={{ color: '#78350f' }}>The new total is below what is already paid</div>
+              <div className="text-[12px] mt-1 font-bold" style={{ color: '#451a03' }}>{'Already paid $' + fmt(cx.paid) + '   ·   New total $' + fmt(cx.total) + '   ·   Extra $' + fmt(cx.extra)}</div>
+              {cx.may ? <div>
+                <div className="text-[11px] mt-1" style={{ color: '#451a03' }}>{'Saving moves the extra $' + fmt(cx.extra) + ' off this invoice into an open credit for ' + who + '. The invoice then shows paid $' + fmt(cx.total) + ' and balance $0.00. The credit stays on the same bank deposit and can be put on another invoice of this customer later. If a payment on this invoice is already in Wave, the Hub stops and changes nothing (that payment needs a correction by hand).'}</div>
+                <textarea value={hdr.credit_reason || ''} onChange={function (e) { uh('credit_reason', e.target.value); }} rows={2} maxLength={500} placeholder="Why is this invoice lower than what the customer paid? (for example: 60 rolls short, price corrected with the customer)" aria-label="Reason for moving the extra to a customer credit" className="nt-light w-full mt-1 px-2 py-1 rounded text-[12px]" style={{ background: '#ffffff', color: '#0f172a', border: '1px solid #d97706' }} />
+                <div className="text-[11px] mt-1" style={{ color: '#78350f' }}>Required to save. Kept on the audit trail with your name, the old and new totals and the credit amount.</div>
+              </div> : <div className="text-[11px] mt-1" style={{ color: '#451a03' }}>Moving the extra to a customer credit needs U.S. invoice edit access and &quot;Payments: Match&quot; access. Ask an admin, or raise the total.</div>}
+            </div>);
+          })()}
           {(mayEdit || scopedEditor(editing)) && !locked(editing) && (
             <div className="flex gap-2 flex-wrap">
               {saveBlock && <span className="text-[11px] font-bold mr-2" style={{ color: '#fca5a5', maxWidth: 520 }}>⛔ Not saved: {saveBlock}</span>}

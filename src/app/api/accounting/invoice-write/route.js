@@ -65,6 +65,35 @@ async function checkUsInvoiceShipping(db, invoice, release, lines, shipping, ove
   return { expected: current.updated_at || null, value: shipping ? checked.value : null, override: override };
 }
 
+// Max 10 Dec 2026 — an invoice may be lowered below what is already paid; the extra becomes an open customer credit
+// (sql/v55-83-invoice-below-paid-credit.sql, hub_edit_us_invoice_v2). Money is rounded to cents like the SQL does.
+var CREDIT_DONE_STATUSES = ['void', 'voided', 'cancelled', 'reversed', 'deleted'];
+function cents(n) { var v = Number(n) || 0; return Math.round(v * 100 + (v >= 0 ? 1e-7 : -1e-7)) / 100; }
+// What is paid on the invoice now: Wave-imported paid + non-void Hub payments (the same rule as the SQL). Null if it cannot be read.
+async function paidOnInvoice(db, invoiceId) {
+  var inv = await db.from('accounting_invoices').select('wave_imported_paid').eq('id', invoiceId).maybeSingle();
+  var pays = await db.from('accounting_invoice_payments').select('amount, voided, sync_status').eq('accounting_invoice_id', invoiceId);
+  if (inv.error || pays.error) return null;
+  var paid = Number(inv.data && inv.data.wave_imported_paid) || 0;
+  (pays.data || []).forEach(function (p) {
+    if (p.voided === true || CREDIT_DONE_STATUSES.indexOf(String(p.sync_status || '').toLowerCase()) >= 0) return;
+    paid += Number(p.amount) || 0;
+  });
+  return cents(paid);
+}
+function linesTotal(lines) { return cents(lines.reduce(function (sum, line) { return sum + cents(line.quantity * line.unit_price); }, 0)); }
+// The "below paid" answer with the figures the editor shows in its credit box. changed = the paid amount moved while editing.
+function belowPaidJson(ctx, paid, total, changed) {
+  var mayCredit = userHasPermission(ctx, 'payments.match');
+  var extra = cents(paid - total);
+  var words = changed
+    ? 'What is paid on this invoice changed while you were editing. Now: already paid $' + paid.toFixed(2) + ', new total $' + total.toFixed(2) + ', extra $' + extra.toFixed(2) + '. Check the yellow credit box and press Save again. Nothing was changed.'
+    : 'The new total ($' + total.toFixed(2) + ') is below what is already paid ($' + paid.toFixed(2) + '). ' +
+      (mayCredit ? 'The extra $' + extra.toFixed(2) + ' can become an open credit for this customer: type the reason in the yellow credit box above Save, then press Save again.'
+        : 'Moving the extra $' + extra.toFixed(2) + ' to a customer credit needs the "Payments: Match" access. Ask an admin, or raise the total.');
+  return NextResponse.json({ ok: false, code: 'below_paid', paid: paid, total: total, extra: extra, may_credit: mayCredit, error: words }, { status: 409 });
+}
+
 async function editUsInvoice(db, by, invoiceId, body) {
   var ctx = await loadUserPermissions(db, by);
   if (!userHasPermission(ctx, US_INVOICE_EDIT_PERMISSION) || !userHasPermission(ctx, 'invoices.view')) {
@@ -86,6 +115,18 @@ async function editUsInvoice(db, by, invoiceId, body) {
   var reason = typeof body.reason === 'string' ? body.reason.trim() : '';
   if (reason.length > 500 || (invoice.approval_status === 'approved' && !reason)) {
     return editError('Enter a reason of up to 500 characters for the approved invoice change.', 400);
+  }
+  var creditReason = typeof body.credit_reason === 'string' ? body.credit_reason.replace(/\s+/g, ' ').trim() : '';
+  var creditExpected = null;
+  if (creditReason) {
+    if (creditReason.length > 500) return editError('Keep the credit reason to 500 characters or less.', 400);
+    creditExpected = Number(body.credit_expected);
+    if (!Number.isFinite(creditExpected) || creditExpected <= 0) {
+      return editError('The credit amount is missing. Close and reopen the editor before saving.', 400);
+    }
+    if (!userHasPermission(ctx, 'payments.match')) {
+      return editError('Moving the extra to a customer credit needs the "Payments: Match" access. Ask an admin, or raise the total. Nothing was changed.', 403);
+    }
   }
   if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 500) {
     return editError('Enter between 1 and 500 invoice lines.', 400);
@@ -147,19 +188,39 @@ async function editUsInvoice(db, by, invoiceId, body) {
     if (shipping.value) details.shipping = shipping.value;
     if (shipping.override) details.shipping_override = shipping.override;
   }
-  var saved = await db.rpc('hub_edit_us_invoice', {
+  var args = {
     p_invoice: invoiceId, p_actor: by, p_expected: body.expected_updated_at, p_floor: win.floor || null,
     p_due: body.due_date || null, p_notes: body.notes || null, p_terms: body.terms || null,
     p_reason: reason, p_items: lines, p_original: current.data, p_details: details,
-  });
+  };
+  if (creditReason) {
+    // The screen sends the extra it showed. If what is paid moved since the list loaded, answer with the fresh figures
+    // (nothing written) so the credit box can show them; the database function checks the same again under its locks.
+    var paidNow = await paidOnInvoice(db, invoiceId);
+    if (paidNow === null) return editError('Could not check what is paid on this invoice. Nothing was changed.', 503);
+    var totalNow = linesTotal(lines);
+    if (paidNow - totalNow > 0.005 && Math.abs(cents(paidNow - totalNow) - creditExpected) > 0.005) return belowPaidJson(ctx, paidNow, totalNow, true);
+    args.p_credit_reason = creditReason; args.p_credit_expected = creditExpected;
+  }
+  var saved = await db.rpc(creditReason ? 'hub_edit_us_invoice_v2' : 'hub_edit_us_invoice', args);
   if (saved.error) {
+    if (saved.error.code === 'P0001' && !creditReason && /below the amount already paid/i.test(saved.error.message || '')) {
+      var paidV1 = await paidOnInvoice(db, invoiceId);
+      if (paidV1 === null) return NextResponse.json({ ok: false, code: 'below_paid', may_credit: userHasPermission(ctx, 'payments.match'), error: saved.error.message }, { status: 409 });
+      return belowPaidJson(ctx, paidV1, linesTotal(lines), false);
+    }
     if (saved.error.code === 'P0001') return editError(saved.error.message, 409);
+    if (saved.error.code === 'PGRST202' && creditReason) {
+      return editError('Moving the extra to a customer credit needs its database update installed first (sql/v55-83-invoice-below-paid-credit.sql). Nothing was changed.', 503);
+    }
     if (saved.error.code === '22023') return editError(saved.error.message, 400);
     if (['22003', '22007', '22008', '22P02'].includes(saved.error.code)) return editError('Enter valid invoice dates, quantities and prices.', 400);
     if (saved.error.code === 'PGRST202') return editError('U.S. invoice editing needs its database migration installed.', 503);
     return editError('Could not save invoice changes.', 500);
   }
-  return NextResponse.json({ ok: true, reopened: invoice.approval_status === 'approved' });
+  var reply = { ok: true, reopened: invoice.approval_status === 'approved' };
+  if (creditReason) reply.credit = saved.data || null;
+  return NextResponse.json(reply);
 }
 
 var ALLOWED_STATUS = { 'draft': 1, 'internal_review': 1, 'approved': 1 };
