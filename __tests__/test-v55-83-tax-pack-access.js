@@ -92,7 +92,7 @@ var OPEN_TO_ACCOUNTANT = [TAX_PACK_API, ACCOUNTANT_API, ARCHIVE_API];
 var FENCED_RE = /assertPermission|authorizeBank[A-Za-z]*|verifiedCaller|waveCaller|notifySender|authorizeLedgerly|authorizePlaidOperation|createPlaidAuthorizer|requireUser|fenceSignIn|createBackupHandlers|createLedgerlyDataHandler|createBankVisibilityHandlers|authorizeWaveHistory|createUserAdminHandlers|requireSignedIn|requirePermission|from '\.\.\/_auth'|from '\.\.\/\.\.\/_auth'/;
 // only a machine with a secret / signature / scheduler token gets in (never a person's sign-in)
 var MACHINE_ONLY = ['/api/accounting/bills/inbound', '/api/accounting/clickbooks-us/rules-job', '/api/accounting/clickbooks-us/shadow-job', '/api/accounting/expense-rules/job',
-  '/api/claude-handoff', '/api/commercial/worker', '/api/gmail/callback', '/api/hub-feed/product-costs', '/api/ledgerly/sync', '/api/phone/call-status', '/api/phone/incoming',
+  '/api/claude-handoff', '/api/commercial/worker', '/api/gmail/callback', '/api/hub-feed/product-costs', '/api/hub-feed/release-costs', '/api/ledgerly/sync', '/api/phone/call-status', '/api/phone/incoming',
   '/api/phone/outbound', '/api/phone/recording-callback', '/api/phone/transcribe-async', '/api/phone/transcribe-cron', '/api/phone/voicemail-record', '/api/releases/worker',
   '/api/wave/sync-pull', '/api/whatsapp/webhook',
   // closed 5 Dec 2026 (Max: "Yes, close them now"): scheduler-only (CRON_SECRET) / a signed 15-minute link / a 410 stub that serves nothing

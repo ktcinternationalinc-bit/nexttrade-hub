@@ -591,6 +591,19 @@ function HubApp() {
   const [teamUsers, setTeamUsers] = useState([]);
   const [userProfile, setUserProfile] = useState(null);
   const profileIdRef = useRef(null);
+  // Release-costs feed (Max 10 Dec 2026): each bill the warehouse Close section gets from the Hub carries a link <hub>/?bill=<bill id>.
+  // Once the person is signed in, it opens that bill in Accounting → Bills (the Bills screen still decides what this person may see).
+  const billLinkDone = useRef(false);
+  useEffect(() => {
+    if (billLinkDone.current || !userProfile?.id) return;
+    var m0 = null; try { m0 = String(window.location.search || '').match(/[?&]bill=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e0) {}
+    if (!m0) return;
+    billLinkDone.current = true;
+    try { var u0 = new URL(window.location.href); u0.searchParams.delete('bill'); window.history.replaceState(window.history.state, '', u0.pathname + u0.search + u0.hash); } catch (e1) {}
+    setAcctReturn(null);
+    setAcctDeepLink({ sub: 'bills', bill: { id: m0[1].toLowerCase(), bill_number: '', title: '', section: '' } });
+    setTab('accounting');
+  }, [userProfile?.id]);
   const [modulePerms, setModulePerms] = useState({});
   // Document Vault (Max 6 Dec 2026) — the Vault shows in the menu for the super admin and for people given a vault or folder. The server
   // decides from the verified sign-in (/api/vault 'me'); a failed check simply leaves the Vault out of the menu (it gives nobody a file).
