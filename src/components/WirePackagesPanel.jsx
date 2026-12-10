@@ -13,7 +13,7 @@ import { createPortal } from 'react-dom'; // v55.83-AEG — Validate now opens i
 import { fillToAmount, fillVendors } from '../lib/wire-fill'; // v55.83-SC — build a wire for an amount
 import { requestFit } from '../lib/wire-funding';
 import { wireBillsToShow, groupByVendor, groupTotals, tickGroup } from '../lib/wire-bill-tree';
-import { billsForChosenVendors, afterValidated } from '../lib/wire-bill-tree'; // v55.83-AEF — the vendor chip narrows the list · AEG — validated in the pop-up
+import { billsForChosenVendors, afterValidated, switchWireVendor } from '../lib/wire-bill-tree'; // v55.83-AEF — the vendor chip narrows the list · AEG — validated in the pop-up
 import IssueDecisions, { SettledAtValidation } from './IssueDecisions'; // v55.83-AEL — ✓ Validated / ✗ Disputed + why, right under each issue
 import WireSignChecklist from './WireSignChecklist'; // v55.83 wire one-list (Max 8 Dec) — the second signer: one button, one list, sign at the bottom
 import AgreedReductionFields, { agreedMissing } from './AgreedReductionFields'; // Max 7 Dec — vendor agreed to a lower amount
@@ -25,8 +25,11 @@ import { todayET, fmtET } from '../lib/et-time';
 import { applyConfirmationAnswer, startConfirmationFile, confirmationSendProblem } from '../lib/wire-confirmation';
 import { PKG_STATUS_LABEL, wireReady, validationExempt, NEXTRADE_BILL_NOTE } from '../lib/wire-audit';
 import { presetPick, presetPickMany, isCurrentBillsReply } from '../lib/wire-bill-tree'; // v55.83-XX — "Pay ▸ From a KTC transfer to NextTrade" ticks that one bill
-import { BILL_TYPES, BILL_TYPE_LABEL, BILL_DIRECTIONS, BILL_DIRECTION_LABEL } from '../lib/bill-extract'; // ZY + directions
+import { BILL_TYPES, BILL_TYPE_LABEL, BILL_DIRECTIONS, BILL_DIRECTION_LABEL, isServiceOnlyBill } from '../lib/bill-extract'; // ZY + directions
 import BillLinesPanel, { PriceCheckBox } from './BillLinesPanel';
+import { ValidateStepBar, VStepHead, ShipmentCompareTable } from './ValidateSteps'; // Max 10 Dec — Validate now: the same 4 steps as 💸 Bills
+import WarehouseCheckBox from './WarehouseCheckBox'; // Max 10 Dec — the Warehouse Check (weights) runs in step 1 of Validate now
+import BillDocViewer from './BillDocViewer'; // Max 10 Dec — the bill itself, beside its charges
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import WirePaidEmail from './WirePaidEmail'; // Max 8 Dec 2026 — ✉ email the vendor which bills this wire paid (by hand)
@@ -167,16 +170,35 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
   var s11 = useState({}); var pn = s11[0]; var setPn = s11[1]; // v55.83-AEF — one note per issue
   var s12 = useState({}); var dec = s12[0]; var setDec = s12[1]; // v55.83-AEL — ✓ Validated / ✗ Disputed + why, per issue
   var tRef = useRef(null);
+  var sChk = useState('idle'); var chk = sChk[0]; var setChk = sChk[1]; // idle → running → done | failed
+  var sChkE = useState(''); var chkErr = sChkE[0]; var setChkErr = sChkE[1];
+  var sLn = useState([]); var billLines = sLn[0]; var setBillLines = sLn[1];
+  var sAt = useState(null); var billFile = sAt[0]; var setBillFile = sAt[1];
+  var sWc = useState('loading'); var wcState = sWc[0]; var setWcState = sWc[1]; // weights: loading | ok | na (not in the check / not switched on) | failed
+  var wcKeyRef = useRef(0); // Codex 17:18: each check (open, reopen, ↻ again) gets a new key; an answer for an older key is ignored
   function post(body) {
     return hubFetch('/api/accounting/bills', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: p.userId }, body, body && body.action === 'validate_bill' ? { agreed_reduction: agreedBody(ar) } : {}, body && body.action === 'validate_bill' && issueOpen ? { issue_decisions: dec } : {})) }) // AEL: each issue's answer rides on the request too // Max 7 Dec — vendor agreed to a lower amount
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer (HTTP ' + r.status + ').' }; }); })
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
   }
+  // Max 10 Dec: "When you validate now, it should also do the warehouse check as well before the user is able to validate it ... and then it
+  // should go through the same process". Opening the window runs the Warehouse check for this one bill (bill_lines re-runs the Warehouse order /
+  // shipping-cost check on the server; the Warehouse Check of weights loads in step 1). ✓ Mark validated stays off until it has run. Then the
+  // same 4 steps as 💸 Bills. The server re-runs the order check again at validate_bill and refuses unanswered issues, as before.
+  function runCheck() {
+    wcKeyRef.current = wcKeyRef.current + 1; setWcState('loading'); // the weights are read again too (WarehouseCheckBox reloadKey)
+    setChk('running'); setChkErr('');
+    return post({ action: 'bill_lines', id: p.billId }).then(function (j) {
+      if (!(j && j.ok)) { setChk('failed'); setChkErr((j && j.error) || 'the server did not answer'); return null; }
+      setPc({ check: j.price_check, status: j.price_check_status, resolved: j.price_resolved_note });
+      setBillLines(j.lines || []); setBillFile(j.attachment_path || null); setChk('done');
+      return j;
+    });
+  }
   function begin() {
     setOpen(true);
-    post({ action: 'bill_lines', id: p.billId }).then(function (j) {
+    runCheck().then(function (j) {
       if (!(j && j.ok)) { return; }
-      setPc({ check: j.price_check, status: j.price_check_status, resolved: j.price_resolved_note });
       if (!dir && j.default_direction) { setDir(j.default_direction); setSavedTxt('Pre-picked ' + j.default_direction + ' (this vendor’s bills are always ' + j.default_direction + ') — click the other to change'); } // RW
       var dr = j.validation_draft || {};
       if (dr.checks) { setCk({ matches_records: dr.checks.matches_records === true, goods_received: dr.checks.goods_received === true, charges_accurate: dr.checks.charges_accurate === true }); }
@@ -200,6 +222,13 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
     if (now) { go(); } else { tRef.current = setTimeout(go, 700); }
   }
   var stillNeeded = [];
+  var shipType = ['shipping', 'trucking', 'other_services', 'bonded_brokerage'].indexOf(btype) >= 0 && ['inbound', 'operational'].indexOf(dir) < 0;
+  var weighs = !isServiceOnlyBill({ bill_type: btype, shipment_direction: dir }); // the same rule as 💸 Bills: never for a service / operational bill
+  if (chk === 'idle' || chk === 'running') { stillNeeded.push('wait for the Warehouse check to finish (step 1)'); }
+  if (chk === 'failed') { stillNeeded.push('the Warehouse check did not run — press ↻ Run the Warehouse check again (step 1)'); }
+  var weightsOk = !weighs || wcState === 'ok' || wcState === 'na';
+  if (weighs && wcState === 'loading') { stillNeeded.push('wait for the Warehouse Check of weights to load (step 1)'); }
+  if (weighs && wcState === 'failed') { stillNeeded.push('the Warehouse Check of weights did not load — press ↻ Run the Warehouse check again (step 1)'); }
   if (!btype) { stillNeeded.push('pick the TYPE of bill'); } if (!dir) { stillNeeded.push('mark it Inbound or Outbound'); }
   if (!all3) { stillNeeded.push('tick all three checks'); } if (!issueOpen && how.trim().length < 10) { stillNeeded.push('write HOW you verified it (10+ characters)'); } // AEL: with issues, the answers are the record
   issueMissing.forEach(function (m) { stillNeeded.push('issue “' + String(m.title).substring(0, 120) + '” — ' + m.why); });
@@ -228,15 +257,23 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
     {p.label && <div className="flex items-start justify-between gap-2 mb-1"><div className="text-[14px] font-extrabold" style={{ color: '#0f172a' }}>{'Validate ' + p.label}</div>
       <button onClick={function () { setOpen(false); setErr(''); }} className="px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff' }}>✕ Close — what you entered is kept</button></div>}
     <div className="text-[11px] font-extrabold mb-0.5" style={{ color: '#334155' }}>Validate — only what you actually checked (audited with your name; saved as you go)</div>
-    <div className="flex gap-1 my-1 flex-wrap">
-      {BILL_TYPES.map(function (t) { var on = btype === t; return <button key={t} onClick={function () { setBtype(t); setErr(''); keep({ fields: { bill_type: t } }, true); }} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: on ? '#7c2d12' : '#ffffff', color: on ? '#ffffff' : '#7c2d12', border: '1px solid ' + (on ? '#7c2d12' : (btype ? '#cbd5e1' : '#f87171')) }}>{BILL_TYPE_LABEL[t]}</button>; })}
+    {/* Max 10 Dec — the same 4 steps as 💸 Bills; step 1 = the Warehouse check, run when this window opened */}
+    <ValidateStepBar steps={[
+      { n: 1, label: 'Warehouse check & what the Hub found', done: chk === 'done' && weightsOk && issueMissing.length === 0, detail: chk === 'failed' ? 'The check did not run — run it again' : chk !== 'done' ? 'Checking the Warehouse…' : (issueOpen ? (issueFlags.length - issueMissing.length) + ' of ' + issueFlags.length + ' issues answered' : 'No issues found') },
+      { n: 2, label: 'Bill type & direction', done: !!(btype && dir), detail: [btype ? BILL_TYPE_LABEL[btype] : 'type?', dir ? BILL_DIRECTION_LABEL[dir] : 'direction?'].join(' · ') },
+      { n: 3, label: 'Your three checks', done: !!all3, detail: [ck.matches_records, ck.goods_received, ck.charges_accurate].filter(Boolean).length + ' of 3 ticked' },
+      { n: 4, label: 'Mark validated', done: false, detail: stillNeeded.length ? stillNeeded.length + ' thing(s) still needed' : 'Ready — press ✓ Mark validated' },
+    ]} />
+    <VStepHead n={1} title="Warehouse check — what the Hub found" hint="runs by itself when this window opens; answer every issue right under it" done={chk === 'done' && weightsOk && issueMissing.length === 0} />
+    <div data-testid="wire-validate-check" className="flex flex-wrap items-center gap-2 text-[12px] mb-1" style={{ color: INK }}>
+      {chk === 'done' ? <span style={{ color: '#065f46', fontWeight: 800 }}>✓ Warehouse check run just now for this bill</span>
+        : chk === 'failed' ? <span style={{ color: '#b91c1c', fontWeight: 800 }}>{'⛔ The Warehouse check did not run: ' + chkErr}</span>
+        : <span style={{ color: '#b45309', fontWeight: 800 }}>Checking this bill against the Warehouse…</span>}
+      <button type="button" disabled={chk === 'running' || busy} onClick={function () { runCheck(); }} className="px-2 py-1 rounded text-[11px] font-bold" style={{ background: '#ffffff', color: '#1e293b', border: '1px solid #94a3b8', opacity: chk === 'running' ? 0.6 : 1 }}>↻ Run the Warehouse check again</button>
     </div>
-    <div className="flex gap-1 my-1">
-      {BILL_DIRECTIONS.map(function (k) { return [k, BILL_DIRECTION_LABEL[k]]; }).map(function (o) { var on = dir === o[0]; return <button key={o[0]} onClick={function () { setDir(o[0]); setErr(''); keep({ fields: { shipment_direction: o[0] } }, true); }} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: on ? '#1d4ed8' : '#ffffff', color: on ? '#ffffff' : '#1e3a8a', border: '1px solid ' + (on ? '#1d4ed8' : (dir ? '#cbd5e1' : '#f87171')) }}>{o[1]}</button>; })}
-      <span className="text-[10px] self-center" style={{ color: '#78350f' }}>(required)</span>
-    </div>
-    {box('matches_records', 'Matches our records (PO / shipment / order)')}{box('goods_received', 'Goods or services were received')}{box('charges_accurate', 'Charges are accurate and legitimate')}
-    {!issueOpen && <input value={how} onChange={function (e) { setHow(e.target.value); setErr(''); keep({ how: e.target.value }); }} placeholder="HOW did you verify it? (required)" className="w-full mt-1 px-1.5 py-1 rounded border text-[11px] nt-light" style={{ color: '#0f172a', background: '#ffffff', borderColor: how.trim().length < 10 ? '#f87171' : '#cbd5e1' }} />}
+    {shipType && chk === 'done' && pc && pc.check ? <div className="mb-1" style={{ maxWidth: 900 }}><ShipmentCompareTable check={pc.check} /></div> : null}
+    {weighs ? <WarehouseCheckBox bill={{ id: p.billId }} reloadKey={wcKeyRef.current} onStart={function (k) { if (k === wcKeyRef.current) { setWcState('loading'); } }} onLoaded={function (j, st, k) { if (k === wcKeyRef.current) { setWcState(st); } }} /> : null}
+    {weighs && wcState === 'failed' ? <div data-testid="wire-validate-weights-failed" className="text-[12px] font-extrabold mt-1" style={{ color: '#b91c1c' }}>⛔ The Warehouse Check of weights did not load — press ↻ Run the Warehouse check again. ✓ Mark validated stays off until it does.</div> : null}
     {/* v55.83-AEL — the issues as readable cards, each answered right under it (✓ Validated / ✗ Disputed + why) */}
     {issueOpen ? <div style={{ maxWidth: 900 }}><IssueDecisions flags={issueFlags} decisions={dec} legacyNotes={pn} meName={p.meName} disabled={busy} ruleNotes={(pc && pc.check && pc.check.notes) || []}
       onDraft={function (k, val) { var n2 = Object.assign({}, pn); n2[k] = val; setPn(n2); keep({ pn: n2 }); }}
@@ -248,10 +285,26 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
         return post({ action: 'dispute_bill', id: p.billId, reason: note + ' (issue: ' + plain + ')', issue: { key: k, code: f.code || '', title: plain, text: String(issueTitle(f)).substring(0, 300) } });
       }} /></div>
       : pc && pc.status === 'flagged' && <div style={{ maxWidth: 900 }}><PriceCheckBox check={pc.check} status="flagged" resolved={pc.resolved} /></div>}
+    {chk === 'done' && (billFile || billLines.length > 0) ? <div data-testid="wire-validate-bill-and-charges" className="mt-2 grid grid-cols-1 lg:grid-cols-2 gap-3">
+      <div><div className="text-[12px] font-extrabold mb-1" style={{ color: INK }}>The bill</div>{billFile ? <BillDocViewer bill={{ id: p.billId, attachment_path: billFile }} canManage={false} /> : <div className="text-[11px]" style={{ color: '#64748b' }}>No bill file attached.</div>}</div>
+      <div><div className="text-[12px] font-extrabold mb-1" style={{ color: INK }}>The charges on it</div>{billLines.length ? <table className="w-full text-[11px]" style={{ color: INK }}><tbody>{billLines.map(function (l, li) { return <tr key={(l.id || '') + ':' + li} style={{ borderTop: '1px solid #e2e8f0' }}><td className="py-1 pr-2">{l.description || '—'}</td><td className="py-1 pr-2 text-right tabular-nums">{l.qty != null ? l.qty + (l.unit ? ' ' + l.unit : '') : ''}</td><td className="py-1 text-right tabular-nums">{l.amount != null ? '$' + fmt(l.amount) : ''}</td></tr>; })}</tbody></table> : <div className="text-[11px]" style={{ color: '#64748b' }}>No charges read from the bill yet.</div>}</div>
+    </div> : null}
+    <VStepHead n={2} title="Bill type and direction" hint="pick one of each" done={!!(btype && dir)} />
+    <div className="flex gap-1 my-1 flex-wrap">
+      {BILL_TYPES.map(function (t) { var on = btype === t; return <button key={t} onClick={function () { setBtype(t); setErr(''); keep({ fields: { bill_type: t } }, true); }} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: on ? '#7c2d12' : '#ffffff', color: on ? '#ffffff' : '#7c2d12', border: '1px solid ' + (on ? '#7c2d12' : (btype ? '#cbd5e1' : '#f87171')) }}>{BILL_TYPE_LABEL[t]}</button>; })}
+    </div>
+    <div className="flex gap-1 my-1">
+      {BILL_DIRECTIONS.map(function (k) { return [k, BILL_DIRECTION_LABEL[k]]; }).map(function (o) { var on = dir === o[0]; return <button key={o[0]} onClick={function () { setDir(o[0]); setErr(''); keep({ fields: { shipment_direction: o[0] } }, true); }} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: on ? '#1d4ed8' : '#ffffff', color: on ? '#ffffff' : '#1e3a8a', border: '1px solid ' + (on ? '#1d4ed8' : (dir ? '#cbd5e1' : '#f87171')) }}>{o[1]}</button>; })}
+      <span className="text-[10px] self-center" style={{ color: '#78350f' }}>(required)</span>
+    </div>
+    <VStepHead n={3} title="Your three checks" hint="tick each one only if you did it" done={!!all3} />
+    {box('matches_records', 'Matches our records (PO / shipment / order)')}{box('goods_received', 'Goods or services were received')}{box('charges_accurate', 'Charges are accurate and legitimate')}
+    {!issueOpen && <input value={how} onChange={function (e) { setHow(e.target.value); setErr(''); keep({ how: e.target.value }); }} placeholder="HOW did you verify it? (required)" className="w-full mt-1 px-1.5 py-1 rounded border text-[11px] nt-light" style={{ color: '#0f172a', background: '#ffffff', borderColor: how.trim().length < 10 ? '#f87171' : '#cbd5e1' }} />}
     <AgreedReductionFields value={ar} onChange={function (n) { setAr(n); setErr(''); }} total={p.total} />
+    <VStepHead n={4} title="Mark validated" hint="when steps 1–3 are done" done={false} />
     {stillNeeded.length > 0 && <div className="mt-1 rounded px-2 py-1 text-[11px]" style={{ background: '#fff7ed', border: '1px solid #fdba74', color: '#7c2d12' }}><b>{'Still needed (' + stillNeeded.length + '):'}</b><ul className="list-disc ml-4">{stillNeeded.map(function (t, i) { return <li key={i}>{t}</li>; })}</ul></div>}
     <div className="flex gap-1 mt-1 items-center">
-      <button onClick={save} disabled={busy} title={missing ? 'Still needed: ' + missing : ''} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: missing ? '#94a3b8' : '#047857', color: '#ffffff' }}>{busy ? 'Saving…' : '✓ Mark validated'}</button>
+      <button onClick={save} disabled={busy || chk !== 'done' || !weightsOk} title={missing ? 'Still needed: ' + missing : ''} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: missing ? '#94a3b8' : '#047857', color: '#ffffff' }}>{busy ? 'Saving…' : '✓ Mark validated'}</button>
       <button onClick={function () { setOpen(false); setErr(''); }} className="px-2 py-1 rounded text-[11px] font-bold" style={{ background: '#e2e8f0', color: '#334155' }}>close — finish later</button>
       {savedTxt && <span className="text-[10px] font-bold" style={{ color: /^⛔/.test(savedTxt) ? '#b91c1c' : '#065f46' }}>{savedTxt}</span>}
     </div>
@@ -558,6 +611,15 @@ export default function WirePackagesPanel(props) {
       + (f.short > 0.005 ? ' There are not enough validated bills: $' + fmt(f.short) + ' short of the amount.' : '') + ' Change any tick or amount below before saving.';
     setEd(Object.assign({}, ed, { picks: f.picks, fillMsg: { bad: f.short > 0.005, text: text } }));
   }
+  // Max 10 Dec ("i am not able to select multiple validated bills..only one") — make this direct wire the given vendor's; other ticks come off
+  function switchVendor(vendor, tick) {
+    var sw = switchWireVendor(ed.bills || [], ed.picks, vendor);
+    var pk = sw.picks; if (tick && wireReady(tick)) { pk = Object.assign({}, pk); pk[tick.id] = String(tick.open); }
+    var words = sw.dropped.map(function (b) { return b.vendor_name + ' bill ' + (b.bill_number || '—'); }).join(', ');
+    var text = 'This wire is now for ' + vendor + ' — tick as many of its validated bills as you need.' + (words ? ' Unticked ' + words + ' (a wire straight to a vendor pays one vendor).' : '');
+    setEd(Object.assign({}, ed, { fillVendors: [vendor], picks: pk, fillMsg: { bad: false, text: text } }));
+    if (words) { toast.success(text); }
+  }
   function togglePick(b) {
     if (!wireReady(b)) { return; }
     var pk = Object.assign({}, ed.picks);
@@ -806,7 +868,7 @@ export default function WirePackagesPanel(props) {
         {!scoped && <td className="px-2 py-2"><BillFields bill={b} editable={!!perms.prepare} busy={busy} releaseOptional={b.release_optional} onSave={function (field, value, done) { saveField(b.id, field, value, done); }} /></td>}
         <td className="px-2 py-2 text-right text-[12px] tabular-nums" style={{ color: SUB }}>${fmt(b.open)}{original && Math.round(Number(original.open) * 100) !== Math.round(Number(b.open) * 100) && <div className="text-[11px]">{'$' + fmt(original.open) + ' at selection'}</div>}</td>
         <td className="px-2 py-2 text-right" onClick={function (e) { e.stopPropagation(); }}>{on && !notValid ? <input value={ed.picks[b.id]} inputMode="decimal" aria-label={'Amount to pay for ' + b.vendor_name + ' bill ' + (b.bill_number || '')} onChange={function (e) { var pk = Object.assign({}, ed.picks); pk[b.id] = e.target.value; setEd(Object.assign({}, ed, { picks: pk })); }}
-          className="px-1.5 py-1 rounded border text-[12px] text-right nt-light" style={{ width: 100, color: INK, background: '#ffffff', borderColor: '#cbd5e1' }} /> : <span className="text-[11px]" style={{ color: MUTED }}>{notValid ? 'Not payable' : (off ? 'another vendor — this wire pays ' + pickedVendor + ' only' : 'tick to pay')}</span>}</td>
+          className="px-1.5 py-1 rounded border text-[12px] text-right nt-light" style={{ width: 100, color: INK, background: '#ffffff', borderColor: '#cbd5e1' }} /> : <span className="text-[11px]" style={{ color: MUTED }}>{notValid ? 'Not payable' : (off ? 'another vendor — this wire pays ' + pickedVendor + ' only' : 'tick to pay')}</span>}{off && !notValid && ed.kind === 'vendor' && pickedVendor ? <div><button type="button" onClick={function (e) { e.stopPropagation(); switchVendor(b.vendor_name, b); }} className="mt-1 px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: '#0f766e', color: '#ffffff' }}>{'Switch this wire to ' + b.vendor_name}</button></div> : null}</td>
       </tr>;
     };
     var head = <thead><tr style={{ background: '#f1f5f9', color: SUB }}><th></th><th className="px-2 py-1.5 text-left text-[11px]">Vendor · bill</th>{!scoped && <th className="px-2 py-1.5 text-left text-[11px]">In / Out · Release # · Reference</th>}<th className="px-2 py-1.5 text-right text-[11px]">Still owed</th><th className="px-2 py-1.5 text-right text-[11px]">Pay now</th></tr></thead>;
@@ -917,6 +979,7 @@ export default function WirePackagesPanel(props) {
           {fillVendors(ed.bills).map(function (v) {
             var on = (ed.fillVendors || []).indexOf(v.vendor) >= 0;
             return <button key={v.vendor} onClick={function () {
+              if (ed.kind === 'vendor' && (ed.fillVendors || []).indexOf(v.vendor) < 0) { switchVendor(v.vendor); return; } // Max 10 Dec: the chip switches the wire
               var cur = (ed.fillVendors || []).slice(); var ix = cur.indexOf(v.vendor);
               if (ed.kind === 'vendor') { cur = ix >= 0 ? [] : [v.vendor]; } else if (ix >= 0) { cur.splice(ix, 1); } else { cur.push(v.vendor); }
               setEd(Object.assign({}, ed, { fillVendors: cur, fillMsg: null }));

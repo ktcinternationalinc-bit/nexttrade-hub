@@ -2,7 +2,7 @@
 // What the supplier billed (per product, in lb or yards) beside what was actually scanned into the NextTrade warehouse, the
 // receipt and scan rows behind it, and an audited decision on every difference. The server (api/accounting/weight-check)
 // decides everything; this box only shows it and sends the person's choices. It never changes the bill, a payment or a wire.
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
 import { SettledList, hasSettled } from './IssueDecisions'; // v55.83-AEL — each issue's answer + what was changed, from the first validation
 
@@ -220,16 +220,36 @@ export function FirstValidationFor(props) {
   return <div style={{ marginTop: 6 }}>{props.label ? <div style={{ fontSize: 11, fontWeight: 800, color: SUB }}>{props.label}</div> : null}<FirstValidation v={v} /></div>;
 }
 
+// Codex 17:18 (P1 on the wire Validate now): a weights read counts as DONE only when it really answered. ok → 'ok'; this bill is not in the
+// Warehouse check, or the person does not have it switched on → 'na' (nothing to wait for, the box shows nothing); anything else
+// (timeout, HTTP 500, an answer that could not be read, tables missing) → 'failed', and the wire window keeps ✓ Mark validated off.
+export function weightsReadState(j) {
+  if (!j || typeof j !== 'object') { return 'failed'; }
+  if (j.ok === true) { return 'ok'; }
+  if (j.out_of_scope === true) { return 'na'; }
+  if (j.http_status === 403 && /Warehouse check: View/.test(String(j.error || ''))) { return 'na'; }
+  return 'failed';
+}
 export default function WarehouseCheckBox(props) {
   var bill = props.bill;
   var _d = useState(null); var data = _d[0], setData = _d[1];
   var _b = useState(''); var busy = _b[0], setBusy = _b[1];
   var _q = useState(null); var ask = _q[0], setAsk = _q[1];
+  // Codex 17:18 — only the newest read may answer (an older one finishing late is dropped), nothing answers after the box is gone, and
+  // the caller hears start + result of each full read ('bill' or 'recheck') with the reloadKey it was started for.
+  var seqRef = useRef(0); var aliveRef = useRef(true);
+  useEffect(function () { aliveRef.current = true; return function () { aliveRef.current = false; }; }, []);
   function load(payload) {
+    var my = seqRef.current + 1; seqRef.current = my; var key = props.reloadKey; var full = payload.action === 'bill' || payload.action === 'recheck';
     setBusy(payload.action);
-    wcApi(Object.assign({ bill_id: bill.id }, payload)).then(function (j) { setBusy(''); setData(j); if (j && !j.ok && payload.action !== 'bill') { say(props.toast, j.error || 'Not done.', 'error'); } });
+    if (full && props.onStart) { props.onStart(key); }
+    wcApi(Object.assign({ bill_id: bill.id }, payload)).then(function (j) {
+      if (!aliveRef.current || my !== seqRef.current) { return; }
+      setBusy(''); setData(j); if (j && !j.ok && payload.action !== 'bill') { say(props.toast, j.error || 'Not done.', 'error'); }
+      if (full && props.onLoaded) { props.onLoaded(j, weightsReadState(j), key); } // the wire's Validate now waits for this
+    });
   }
-  useEffect(function () { load({ action: 'bill' }); }, [bill.id]);
+  useEffect(function () { load({ action: 'bill' }); }, [bill.id, props.reloadKey]); // reloadKey: the wire window's ↻ Run the Warehouse check again
   if (!data) { return <div className="text-[11px] mt-2" style={{ color: SUB }}>Warehouse Check: loading…</div>; }
   if (data.http_status === 403 && /Warehouse check: View/.test(String(data.error || ''))) { return null; } // not switched on for this person
   if (data.out_of_scope) { return null; } // v55.83-YX: this vendor is not in the warehouse check (NexPac + the vendors Max selects)

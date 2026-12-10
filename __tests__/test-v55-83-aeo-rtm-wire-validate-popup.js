@@ -21,12 +21,12 @@ ok(/^export function ValidateInline\(p\)/m.test(wp), 'ValidateInline exported fr
 ok(/import \{ ValidateInline \} from '\.\/WirePackagesPanel';/.test(ui), 'RTM wire screen imports the same pop-up');
 ok(/<ValidateInline billId=\{b\.id\}/.test(ui), 'each not-validated bill has the Validate now pop-up');
 ok(/✓ Validated — ready to add/.test(ui), 'the addable list is labelled validated');
-ok(/⛔ Not validated yet/.test(ui), 'the not-validated list has its own heading');
+ok(/⛔ NOT VALIDATED \(\{waitingResults\.length\}\) — these cannot go on a wire/.test(ui), 'the not-validated list has its own heading'); // v55.83-AFX (Max 10 Dec: a really strong split) — solid red heading
 ok(/onDone=\{\(\) => \{ setValidatedMsg\([\s\S]{0,200}reload\(\); \}\}/.test(ui), 'after validating, the lists load again (bill moves up)');
 ok(/function reload\(\) \{ return call\(userId, \{ action: 'setup' \}\)\.then\(setSetup\)/.test(ui), 'reload keeps the picked rows (only setup reloads)');
 var addBtn = ui.match(/results\.slice\(0, 30\)\.map[\s\S]{0,600}Add<\/button>/);
 ok(!!addBtn && addBtn[0].indexOf('waitingResults') < 0, '+ Add only on the validated list');
-ok(/className="hub-light mb-3 border rounded"/.test(ui) && /hub-light p-2 mb-2 bg-emerald-50/.test(ui), 'light boxes use hub-light (AEK contrast rule)');
+ok(/data-testid="rtm-not-validated-list" className="hub-light mb-3"/.test(ui) /* AFX: solid red block, still hub-light */ && /hub-light p-2 mb-2 bg-emerald-50/.test(ui), 'light boxes use hub-light (AEK contrast rule)');
 // the pop-up saves as you go (draft) and validates through the audited bills route
 ok(/action: 'save_validation_progress'/.test(wp) && /action: 'validate_bill'/.test(wp), 'pop-up saves progress and validates via the audited bills route');
 console.log('AEO RTM wire validate pop-up: ' + pass + ' passed, ' + fail + ' failed');

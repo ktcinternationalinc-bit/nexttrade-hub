@@ -1528,7 +1528,7 @@ export async function POST(req) {
       var blCR = commissionRuleFor(await loadCommissionRules(db), blB.data.vendor_name);
       var blCheck = blFresh && blFresh.ok && blFresh.unsaved && (blB.data.validation_status !== 'validated' || !blB.data.price_check) ? blFresh.check : (blB.data.price_check || null); // RY — a bill validated before price checks existed shows today's check (not saved)
       return NextResponse.json({ ok: true, can_manage: !!(blMgr && blMgr.ok === true), lines: blL.lines, commission_rule: blCR, price_check: blCheck, price_check_status: blCheck ? blCheck.status : (blB.data.price_check_status || null),
-        price_resolved_note: blB.data.price_resolved_note || null, locked: blB.data.validation_status === 'validated', validation_draft: blB.data.validation_draft || null, default_direction: defaultDirectionFor(await loadCommissionRules(db), blB.data.vendor_name) });
+        price_resolved_note: blB.data.price_resolved_note || null, locked: blB.data.validation_status === 'validated', attachment_path: blB.data.attachment_path || null, validation_draft: blB.data.validation_draft || null, default_direction: defaultDirectionFor(await loadCommissionRules(db), blB.data.vendor_name) });
     }
     // v55.83-RU (Max, Nov 9 21:48: "please save entries when we validate even if we have not yet fully validated. such as just
     // entering the type or the direction") — the type and direction are saved on the bill at once (audited); the ticks and

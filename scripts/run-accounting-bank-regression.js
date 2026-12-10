@@ -451,6 +451,7 @@ var MANIFEST = [
   { f: 'test-v55-83-bank-pay-validated-only.js', label: 'new', why: 'v55.83-AFX (Max 10 Dec: "Yes, block it"): a bill is paid from a bank line only once validated. record_payment + pay_bills_from_bank refuse pending/null/rejected, a mixed batch records nothing, a bill reopened after the screen loaded is refused, the pickers show but disable unvalidated bills, void and old payments unchanged' },
   { f: 'test-v55-83-bills-search-fullscreen.js', label: 'new', why: 'v55.83-AFX (Max 10 Dec: "the find is NOT working ... i should be able to click on a search button" + "maximize screen"): Search button + Enter, search looks in every tab, Shipping bills to review follows the search, found line under the box, Full screen with Esc' },
   { f: 'test-v55-83-old-order-wording.js', label: 'new', why: 'v55.83-AFX (Max 10 Dec, bill 18550 / 1002-796: "what do you mean ... no warehouse order found" -> "Yes, reword it"): real check says not-in-copy vs several orders, same issue key, plain title, help text names the Warehouse feed window' },
+  { f: 'test-v55-83-wire-validate-warehouse-first.js', label: 'new', why: 'v55.83-AFX (Max 10 Dec): wire Validate now runs the Warehouse check first and follows the 4 Bills steps (rendered); vendor chip switches a direct wire (NexPac multi-select); RTM validated green / not validated red' },
   { f: 'test-v55-83-dl-wave-sync.js', label: 'stale-excluded', why: 'asserts pre-implementation "push unsupported" era; superseded by dl-libs+fl+fj+ip — needs rewrite' },
 ];
 

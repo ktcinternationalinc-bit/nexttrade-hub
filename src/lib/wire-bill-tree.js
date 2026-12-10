@@ -133,3 +133,14 @@ export function isCurrentBillsReply(ed, kind, payee, seq, latest) {
   if (!ed || ed.kind !== kind || String(ed.payee || '') !== String(payee || '')) { return false; }
   return seq === latest;
 }
+
+// Max, 10 Dec 2026 (screenshot: a wire straight to NexPac, a Concentric bill ticked, every NexPac bill greyed out): "when sending wire
+// for nexpac to vendor directly .. i am not able to select multiple validated bills..only one". A wire straight to a vendor pays ONE vendor,
+// and the first tick decided which. Choosing a vendor now makes the wire that vendor's: ticks on any other vendor's bills are taken off and
+// named (never silently). A tick on a bill no longer in the list is left alone.
+export function switchWireVendor(bills, picks, vendor) {
+  var byId = {}; (bills || []).forEach(function (b) { byId[String(b.id)] = b; });
+  var kept = {}; var dropped = [];
+  Object.keys(picks || {}).forEach(function (k) { var b = byId[String(k)]; if (b && String(b.vendor_name || '') !== String(vendor || '')) { dropped.push(b); } else { kept[k] = picks[k]; } });
+  return { picks: kept, dropped: dropped };
+}

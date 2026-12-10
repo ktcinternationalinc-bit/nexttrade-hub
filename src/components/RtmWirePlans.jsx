@@ -72,15 +72,17 @@ function NewWire({ userId, onClose, onSaved, onOpenBill }) {
     {setup && <>
       {!funding.length && <p className="text-amber-800 mb-2">No KTC-to-RTM transfer has money left for new bill portions. Send RTM the money first (or check Bills / Funds).</p>}
       <label className="block font-semibold">Find bills by vendor, bill number, release or category<input type="search" value={search} onChange={e => setSearch(e.target.value)} className={field + ' block mt-1 w-full font-normal'} /></label>
-      <p className="mt-2 font-semibold text-emerald-800">✓ Validated — ready to add ({results.length})</p>
-      <ul className="max-h-48 overflow-auto mt-1 mb-3 border rounded">{results.slice(0, 30).map(b => <li key={b.id} className="flex items-center justify-between gap-2 border-b px-2 py-1.5">
+      {/* Max 10 Dec: "a really strong split ... the colors of the validated versus the colors of the unvalidated ... they're all one big page" — two solid blocks */}
+      <div data-testid="rtm-validated-list" className="hub-light" style={{ border: '3px solid #15803d', marginTop: 10, marginBottom: 18, background: '#ffffff' }}>
+      <p className="px-3 py-2 text-[13px] font-extrabold" style={{ background: '#15803d', color: '#ffffff', margin: 0 }}>✓ Validated — ready to add ({results.length}) <span className="text-[11px] font-semibold" style={{ color: '#dcfce7' }}>· press + Add to put a bill on this wire</span></p>
+      <ul className="max-h-48 overflow-auto">{results.slice(0, 30).map(b => <li key={b.id} className="flex items-center justify-between gap-2 px-2 py-1.5" style={{ background: '#f0fdf4', color: '#052e16', borderBottom: '1px solid #bbf7d0' }}>
         <span><b>{billLabel(b)}</b> <span className="text-slate-600">Open {money(b.open)}{b.on_waiting_wire > 0 ? ' (after ' + money(b.on_waiting_wire) + ' on another waiting RTM wire)' : ''}</span></span>
         <button type="button" disabled={busy || !funding.length || rows.length >= 100} onClick={() => add(b)} className="flex gap-1 items-center border rounded px-2 py-1 disabled:opacity-50"><Plus size={13} /> Add</button>
-      </li>)}{!results.length && <li className="p-2 text-slate-600">{terms.length ? 'No validated open bill matches.' : 'No more validated open bills RTM can pay.'}</li>}</ul>
+      </li>)}{!results.length && <li className="p-2 text-slate-600">{terms.length ? 'No validated open bill matches.' : 'No more validated open bills RTM can pay.'}</li>}</ul></div>
       {validatedMsg && <p role="status" className="hub-light p-2 mb-2 bg-emerald-50 text-emerald-900">{validatedMsg}</p>}
-      {waitingResults.length > 0 && <div className="hub-light mb-3 border rounded" style={{ borderColor: '#fcd34d' }}>
-        <p className="hub-light px-2 py-1.5 font-semibold bg-amber-50 text-amber-900">⛔ Not validated yet ({waitingResults.length}) — these cannot go on a wire. Press ✓ Validate now: the bill opens in a window; when you finish it moves up to the list above and is validated everywhere (Bills, wires, Warehouse check).</p>
-        <ul className="max-h-56 overflow-auto">{waitingResults.slice(0, 30).map(b => <li key={b.id} className="flex items-center justify-between gap-2 border-t px-2 py-1.5" style={{ background: '#ffffff', color: '#0f172a' }}>
+      {waitingResults.length > 0 && <div data-testid="rtm-not-validated-list" className="hub-light mb-3" style={{ border: '3px solid #b91c1c', background: '#ffffff' }}>
+        <p className="px-3 py-2 text-[13px] font-extrabold" style={{ background: '#b91c1c', color: '#ffffff', margin: 0 }}>⛔ NOT VALIDATED ({waitingResults.length}) — these cannot go on a wire<span className="block text-[11px] font-semibold" style={{ color: '#fee2e2' }}>Press ✓ Validate now: the bill opens in a window, the Warehouse check runs first, and when you finish it moves up to the green list and is validated everywhere (Bills, wires, Warehouse check).</span></p>
+        <ul className="max-h-56 overflow-auto">{waitingResults.slice(0, 30).map(b => <li key={b.id} className="flex items-center justify-between gap-2 px-2 py-1.5" style={{ background: '#fef2f2', color: '#450a0a', borderTop: '1px solid #fecaca' }}>
           <span><b>{billLabel(b)}</b> <span className="text-slate-600">Open {money(b.open)}</span></span>
           <ValidateInline billId={b.id} total={b.total_amount} label={billLabel(b) + ' · $' + money(b.open)} dir={b.shipment_direction} btype={b.bill_type} userId={userId} canValidate={true}
             onDone={() => { setValidatedMsg('✓ ' + billLabel(b) + ' validated — it is now in the list above; press + Add.'); reload(); }} />
