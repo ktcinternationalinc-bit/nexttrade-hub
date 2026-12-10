@@ -223,9 +223,12 @@ export function FirstValidationFor(props) {
 // Codex 17:18 (P1 on the wire Validate now): a weights read counts as DONE only when it really answered. ok → 'ok'; this bill is not in the
 // Warehouse check, or the person does not have it switched on → 'na' (nothing to wait for, the box shows nothing); anything else
 // (timeout, HTTP 500, an answer that could not be read, tables missing) → 'failed', and the wire window keeps ✓ Mark validated off.
+// Codex 17:28: a Recheck whose live warehouse refresh FAILED still answers ok:true (it shows the stored, last-good evidence with
+// recheck.ok=false) — that is 'failed' too: the refresh the person asked for did not happen. A plain read ('bill') shows the stored
+// evidence and never claims a refresh, so its ok:true stays 'ok' (the same evidence 💸 Bills shows).
 export function weightsReadState(j) {
   if (!j || typeof j !== 'object') { return 'failed'; }
-  if (j.ok === true) { return 'ok'; }
+  if (j.ok === true) { return j.recheck && j.recheck.ok === false ? 'failed' : 'ok'; }
   if (j.out_of_scope === true) { return 'na'; }
   if (j.http_status === 403 && /Warehouse check: View/.test(String(j.error || ''))) { return 'na'; }
   return 'failed';

@@ -228,7 +228,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
   if (chk === 'failed') { stillNeeded.push('the Warehouse check did not run — press ↻ Run the Warehouse check again (step 1)'); }
   var weightsOk = !weighs || wcState === 'ok' || wcState === 'na';
   if (weighs && wcState === 'loading') { stillNeeded.push('wait for the Warehouse Check of weights to load (step 1)'); }
-  if (weighs && wcState === 'failed') { stillNeeded.push('the Warehouse Check of weights did not load — press ↻ Run the Warehouse check again (step 1)'); }
+  if (weighs && wcState === 'failed') { stillNeeded.push('the Warehouse Check of weights did not load, or its Recheck of the warehouse failed — press ↻ Run the Warehouse check again (step 1)'); }
   if (!btype) { stillNeeded.push('pick the TYPE of bill'); } if (!dir) { stillNeeded.push('mark it Inbound or Outbound'); }
   if (!all3) { stillNeeded.push('tick all three checks'); } if (!issueOpen && how.trim().length < 10) { stillNeeded.push('write HOW you verified it (10+ characters)'); } // AEL: with issues, the answers are the record
   issueMissing.forEach(function (m) { stillNeeded.push('issue “' + String(m.title).substring(0, 120) + '” — ' + m.why); });
@@ -273,7 +273,7 @@ export function ValidateInline(p) { // exported: RTM Wires → Create a wire use
     </div>
     {shipType && chk === 'done' && pc && pc.check ? <div className="mb-1" style={{ maxWidth: 900 }}><ShipmentCompareTable check={pc.check} /></div> : null}
     {weighs ? <WarehouseCheckBox bill={{ id: p.billId }} reloadKey={wcKeyRef.current} onStart={function (k) { if (k === wcKeyRef.current) { setWcState('loading'); } }} onLoaded={function (j, st, k) { if (k === wcKeyRef.current) { setWcState(st); } }} /> : null}
-    {weighs && wcState === 'failed' ? <div data-testid="wire-validate-weights-failed" className="text-[12px] font-extrabold mt-1" style={{ color: '#b91c1c' }}>⛔ The Warehouse Check of weights did not load — press ↻ Run the Warehouse check again. ✓ Mark validated stays off until it does.</div> : null}
+    {weighs && wcState === 'failed' ? <div data-testid="wire-validate-weights-failed" className="text-[12px] font-extrabold mt-1" style={{ color: '#b91c1c' }}>⛔ The Warehouse Check of weights did not load, or its Recheck of the warehouse failed — press ↻ Run the Warehouse check again. ✓ Mark validated stays off until it answers.</div> : null}
     {/* v55.83-AEL — the issues as readable cards, each answered right under it (✓ Validated / ✗ Disputed + why) */}
     {issueOpen ? <div style={{ maxWidth: 900 }}><IssueDecisions flags={issueFlags} decisions={dec} legacyNotes={pn} meName={p.meName} disabled={busy} ruleNotes={(pc && pc.check && pc.check.notes) || []}
       onDraft={function (k, val) { var n2 = Object.assign({}, pn); n2[k] = val; setPn(n2); keep({ pn: n2 }); }}
