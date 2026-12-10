@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { hubFetch } from '../../lib/hub-fetch';
 import { TP_COMPANIES, TP_REPORTS, TP_BASES, SOURCES, AGING_BUCKETS, DUE_1099, periodOf, exportRows, yearsFor, yearPeriod, yearName, monthNames, fiscalEnd } from '../../lib/tax-pack-reports';
+import { ARCHIVE_RECONCILIATION_AREA, ARCHIVE_RECONCILIATION_COLUMNS, ARCHIVE_RECONCILIATION_STATUS } from '../../lib/tax-pack-reports';
 // KTC: Cash / Accrual switch (Max 9 Dec 2026: "a button that shows us based on accrual and based on cash" — cash is what the taxes are
 // filed on, so it is the default). Nextrade and RTM are cash only, so the switch is not shown for them.
 import { AccountantBank, AccountantCategories, accountantCall } from '../../components/AccountantPanels';
@@ -145,6 +146,20 @@ function List1099(props) {
 function Readiness(props) {
   var d = props.d; var color = { gap: C.gap, check: C.check, ok: C.ok }; var word = { gap: 'GAP', check: 'CHECK', ok: 'OK' };
   return <div><div style={{ fontSize: 15, fontWeight: 800, marginBottom: 8 }}>{d.gaps ? d.gaps + ' gaps to close before ' + d.year + ' can be filed' : 'No gaps found for ' + d.year}</div>
+    {(d.archive_reconciliations || []).length > 0 && <div style={{ overflowX: 'auto', marginBottom: 12 }}>
+      <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+        <caption style={{ textAlign: 'left', fontWeight: 800, padding: '6px 0' }}>{ARCHIVE_RECONCILIATION_AREA}</caption>
+        <thead><tr>{ARCHIVE_RECONCILIATION_COLUMNS.map(function (h) { return <th key={h} scope="col" style={head}>{h}</th>; })}</tr></thead>
+        <tbody>{d.archive_reconciliations.map(function (r) {
+          var completed = r.status === 'reconciled';
+          return <tr key={r.account_mask + '-' + r.month}>
+            <th scope="row" style={Object.assign({}, cell, { textAlign: 'left' })}>••{r.account_mask}</th><td style={cell}>{r.month}</td>
+            <td style={cell}><span style={block(completed ? C.ok : C.check)}>{completed && <span aria-hidden="true">✓ </span>}{ARCHIVE_RECONCILIATION_STATUS[r.status]}</span></td>
+            <td style={num}>{r.matched_count === null ? '—' : r.matched_count}</td><td style={num}>{r.difference_cents === null ? '—' : money(r.difference_cents)}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>}
     {d.items.map(function (it, i) { return <div key={i} style={{ display: 'flex', gap: 8, padding: '6px 0', borderBottom: '1px solid ' + C.line, fontSize: 13 }}><span style={Object.assign(block(color[it.level]), { minWidth: 52, textAlign: 'center' })}>{word[it.level]}</span><span style={{ color: C.dim, minWidth: 150 }}>{it.area}</span><span>{it.text}</span></div>; })}</div>;
 }
 

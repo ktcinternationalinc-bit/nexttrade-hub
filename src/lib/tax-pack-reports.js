@@ -430,7 +430,12 @@ export function paymentsFromBank(lines, cats, cardAccounts, source) {
 // The plain-words list of every gap for one company and year. input (all optional, built by the server):
 //   company, year, today, segments, monthCounts {source: {ym: lines}}, uncategorized [{source, count, amount_minor, words}],
 //   guessedAccounts [names], reconciledMonths [ym] | null (unknown), payrollMonths {ym: true}, paidHubOpenWave [{number, customer, open_minor}],
+//   archiveReconciliations [account-month rows] | null (unavailable),
 //   unlinkedPayments {count, amount_minor}, cleanupOpen {count}, qboLoaded bool, notInstalled [words], clickbooksReadiness {...}, privateLeftOut n
+export var ARCHIVE_RECONCILIATION_AREA = 'Wave archive reconciliation';
+export var ARCHIVE_RECONCILIATION_COLUMNS = ['Account', 'Month', 'Status', 'Matched transactions', 'Difference (USD)'];
+export var ARCHIVE_RECONCILIATION_STATUS = { reconciled: 'Reconciled', needs_review: 'Needs review' };
+
 export function readiness(input) {
   var i = input || {}; var items = [];
   function add(level, area, text) { items.push({ level: level, area: area, text: text }); }
@@ -471,13 +476,28 @@ export function readiness(input) {
     if (n(cbr.accountsNeedingReview) > 0) { add('check', 'Uncategorised', cbr.accountsNeedingReview + ' Hub (ClickBooks) accounts still need their tax / cash-flow setting reviewed.'); }
   }
   // bank reconciliation
-  if (i.reconciledMonths === null || i.reconciledMonths === undefined) { add('gap', 'Bank reconciliation', 'The Hub cannot tell which months were reconciled yet (database update pending). Treat every month as not reconciled.'); }
-  else {
-    var notRec = months.filter(function (ym) { return i.reconciledMonths.indexOf(ym) < 0; });
-    if (notRec.length) { add('gap', 'Bank reconciliation', 'No bank statement reconciliation recorded in the Hub for: ' + notRec.join(', ') + '. Each bank and card account needs its month-end statement balance checked.'); }
-    else if (months.length) { add('ok', 'Bank reconciliation', 'Every month has a recorded reconciliation.'); }
+  var segments = i.segments || [];
+  var nativeMonths = i.company === 'ktc' ? segments.filter(function (s) { return s.source === 'clickbooks'; }).flatMap(function (s) { return monthsOf(s.from, s.to); }) : months;
+  if (nativeMonths.length) {
+    if (i.reconciledMonths === null || i.reconciledMonths === undefined) { add('gap', 'Bank reconciliation', 'The Hub cannot tell which months were reconciled yet (database update pending). Treat every month as not reconciled.'); }
+    else {
+      var notRec = nativeMonths.filter(function (ym) { return i.reconciledMonths.indexOf(ym) < 0; });
+      if (notRec.length) { add('gap', 'Bank reconciliation', 'No bank statement reconciliation recorded in the Hub for: ' + notRec.join(', ') + '. Each bank and card account needs its month-end statement balance checked.'); }
+      else if (i.company === 'ktc') { add('check', 'Bank reconciliation', 'Each ClickBooks month has at least one recorded reconciliation. Confirm coverage for each bank and card account.'); }
+      else { add('ok', 'Bank reconciliation', 'Every month has a recorded reconciliation.'); }
+    }
   }
-  if ((i.segments || []).some(function (s) { return s.source === 'wave_ktc' || s.source === 'wave_cash'; })) { add('check', 'Bank reconciliation', 'Wave did not include which months were reconciled in its export — reconcile the Wave months against the bank statements.'); }
+  var archive = i.archiveReconciliations;
+  if (i.company === 'ktc' && segments.some(function (s) { return s.source === 'wave_ktc'; })) {
+    if (archive === undefined) { add('check', ARCHIVE_RECONCILIATION_AREA, 'No Wave archive reconciliation months are available in your history window.'); }
+    else if (archive === null) { add('gap', ARCHIVE_RECONCILIATION_AREA, 'The Hub could not load the Wave archive reconciliation register.'); }
+    else if (!archive.length) { add('gap', ARCHIVE_RECONCILIATION_AREA, 'No account-month reconciliations are recorded for the Wave archive in this period.'); }
+    else {
+      var review = archive.filter(function (r) { return r.status === 'needs_review'; }).length;
+      add(review ? 'gap' : 'check', ARCHIVE_RECONCILIATION_AREA, (archive.length - review) + ' of ' + archive.length + ' recorded account-months are reconciled. Check coverage for each bank and card account across the Wave period.');
+    }
+  }
+  if (segments.some(function (s) { return s.source === 'wave_cash'; })) { add('check', 'Bank reconciliation', 'Wave did not include which months were reconciled in its export — reconcile the Wave months against the bank statements.'); }
   // invoices paid in the Hub but open in Wave
   if (i.company === 'ktc') {
     var ph = i.paidHubOpenWave || [];
@@ -504,7 +524,9 @@ export function readiness(input) {
   if (n(i.privateLeftOut) > 0) { add('check', 'Data', i.privateLeftOut + ' lines on private bank accounts are left out for you — the super admin sees them.'); }
   var order = { gap: 0, check: 1, ok: 2 };
   items.sort(function (a, b) { return order[a.level] - order[b.level]; });
-  return { company: i.company, year: y, items: items, gaps: items.filter(function (x) { return x.level === 'gap'; }).length };
+  var out = { company: i.company, year: y, items: items, gaps: items.filter(function (x) { return x.level === 'gap'; }).length };
+  if (i.company === 'ktc' && archive !== undefined) { out.archive_reconciliations = archive; }
+  return out;
 }
 
 // ---------- export rows (Excel and PDF use the same rows) ----------
@@ -550,6 +572,12 @@ export function exportRows(report, data) {
   } else if (report === 'readiness') {
     rows.push(['Status', 'Area', 'What']);
     (data.items || []).forEach(function (r) { rows.push([r.level === 'gap' ? 'GAP' : r.level === 'check' ? 'CHECK' : 'OK', r.area, r.text]); });
+    if ((data.archive_reconciliations || []).length) {
+      rows.push([ARCHIVE_RECONCILIATION_AREA], ARCHIVE_RECONCILIATION_COLUMNS);
+      data.archive_reconciliations.forEach(function (r) {
+        rows.push(['••' + r.account_mask, r.month, ARCHIVE_RECONCILIATION_STATUS[r.status], r.matched_count === null ? '' : r.matched_count, r.difference_cents === null ? '' : d2(r.difference_cents)]);
+      });
+    }
   }
   return rows;
 }

@@ -51,6 +51,31 @@ export async function reconciledMonths(db, from, to) {
   var r = await db.rpc('tax_pack_reconciled_months', { p_from: from, p_to: to });
   return r.error ? { error: r.error } : { months: Array.isArray(r.data) ? r.data : [] };
 }
+// The RPC is KTC-only and exposes only registered, non-private account masks.
+export async function archiveReconciliations(db, from, to) {
+  var r = await db.rpc('tax_pack_archive_reconciliations', { p_from: from, p_to: to });
+  if (r.error) { return { error: r.error }; }
+  if (!Array.isArray(r.data)) { return { error: { message: 'Invalid archive reconciliation data' } }; }
+  var rows = []; var seen = {};
+  for (var i = 0; i < r.data.length; i++) {
+    var a = r.data[i];
+    if (!a || typeof a.account_mask !== 'string' || !/^\d{4}$/.test(a.account_mask) ||
+      typeof a.month !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])-01$/.test(a.month) ||
+      (a.status !== 'reconciled' && a.status !== 'needs_review') ||
+      (a.matched_count !== null && (!Number.isSafeInteger(a.matched_count) || a.matched_count < 0)) ||
+      (a.difference_cents !== null && !Number.isSafeInteger(a.difference_cents)) ||
+      (a.status === 'reconciled' && (a.matched_count === null || a.difference_cents !== 0))) {
+      return { error: { message: 'Invalid archive reconciliation row' } };
+    }
+    var end = new Date(Date.UTC(Number(a.month.substring(0, 4)), Number(a.month.substring(5, 7)), 0)).toISOString().substring(0, 10);
+    if (a.month < from || end > to) { continue; }
+    var month = a.month.substring(0, 7); var key = a.account_mask + '-' + month;
+    if (seen[key]) { return { error: { message: 'Duplicate archive reconciliation row' } }; }
+    seen[key] = true;
+    rows.push({ account_mask: a.account_mask, month: month, status: a.status, matched_count: a.matched_count, difference_cents: a.difference_cents });
+  }
+  return { rows: rows.sort(function (a, b) { return a.account_mask.localeCompare(b.account_mask) || a.month.localeCompare(b.month); }) };
+}
 
 // Hub bank lines of one company (Nextrade / RTM books, or KTC's own Hub lines), posted in the period. Same rules as the company books'
 // tax report: no pending line, no duplicate, RTM accounts hidden from RTM stay hidden; Nextrade bill category splits are applied.

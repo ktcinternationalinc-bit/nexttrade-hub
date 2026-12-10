@@ -113,15 +113,27 @@ var wp = L.paymentsFromWave(wl);
 check('Wave payments: payroll never a 1099 payment; a card-funded expense is marked by card', wp.length === 2 && wp.some(function (p) { return p.payee === 'FIX IT' && p.by_card; }) && wp.some(function (p) { return p.payee === 'BOB' && !p.by_card; }), wp);
 
 // ---------- readiness ----------
+var archiveSample = [
+  { account_mask: '0091', month: '2025-01-01', status: 'reconciled', matched_count: 12, difference_cents: 0 },
+  { account_mask: '0082', month: '2025-01-01', status: 'needs_review', matched_count: 9, difference_cents: -320 },
+  { account_mask: '0091', month: '2025-02-01', status: 'needs_review', matched_count: null, difference_cents: null },
+];
 var rd = L.readiness({ company: 'ktc', year: '2025', today: '2026-12-05', segments: L.segmentsFor('ktc', '2025-01-01', '2025-12-31'),
   monthCounts: { wave_ktc: { '2025-01': 5, '2025-02': 3, '2025-04': 1, '2025-05': 1, '2025-06': 1, '2025-07': 1, '2025-08': 1, '2025-09': 1, '2025-10': 1, '2025-11': 1, '2025-12': 1 } },
-  uncategorized: [{ source: 'wave_ktc', count: 4, amount_minor: 1000, words: '4 Wave lines uncategorised' }], payrollMonths: { '2025-01': true }, reconciledMonths: [],
+  uncategorized: [{ source: 'wave_ktc', count: 4, amount_minor: 1000, words: '4 Wave lines uncategorised' }], payrollMonths: { '2025-01': true }, archiveReconciliations: [],
   paidHubOpenWave: [{ number: '777', open_minor: 5000 }], unlinkedPayments: { count: 2, amount_minor: 300 } });
 var txt = rd.items.map(function (i) { return i.level + ':' + i.text; }).join('\n');
 check('readiness: the month with no lines is named (2025-03)', /gap:No lines at all for: 2025-03/.test(txt), txt);
 check('readiness: uncategorised lines, missing payroll months, not-reconciled months, Hub-paid-Wave-open invoices, unlinked payments are gaps',
-  /gap:4 Wave lines uncategorised/.test(txt) && /gap:Payroll found in some months but not in: 2025-02/.test(txt) && /gap:No bank statement reconciliation recorded in the Hub for: 2025-01/.test(txt) && /gap:1 invoices are paid in the Hub but still open in Wave/.test(txt) && /gap:2 customer payments in Wave are not linked/.test(txt), txt);
+  /gap:4 Wave lines uncategorised/.test(txt) && /gap:Payroll found in some months but not in: 2025-02/.test(txt) && /gap:No account-month reconciliations are recorded/.test(txt) && /gap:1 invoices are paid in the Hub but still open in Wave/.test(txt) && /gap:2 customer payments in Wave are not linked/.test(txt), txt);
 check('readiness: gaps listed first, then checks, then OKs', rd.items[0].level === 'gap' && rd.items[rd.items.length - 1].level !== 'gap' && rd.gaps >= 5);
+var oneArchiveRow = Object.assign({}, archiveSample[0], { month: '2025-01' });
+var ro = L.readiness({ company: 'ktc', year: '2025', today: '2026-12-05', segments: L.segmentsFor('ktc', '2025-01-01', '2025-12-31'),
+  archiveReconciliations: [oneArchiveRow], reconciledMonths: ['2025-01'] });
+var smallArchiveCheck = ro.items.find(function (i) { return i.area === L.ARCHIVE_RECONCILIATION_AREA; });
+check('readiness: clean evidence for one account-month never marks any other account or the entire archive complete',
+  ro.archive_reconciliations.length === 1 && smallArchiveCheck.level === 'check' && /1 of 1 recorded account-months/.test(smallArchiveCheck.text) &&
+    /each bank and card account across the Wave period/.test(smallArchiveCheck.text) && !ro.items.some(function (i) { return i.area === 'Bank reconciliation'; }), ro);
 var rn = L.readiness({ company: 'nextrade', year: '2026', today: '2026-12-05', segments: L.segmentsFor('nextrade', '2026-01-01', '2026-12-05'), monthCounts: {}, payrollMonths: {}, reconciledMonths: null, qboLoaded: false });
 var tn = rn.items.map(function (i) { return i.level + ':' + i.text; }).join('\n');
 check('readiness: Nextrade without QuickBooks loaded, no payroll, reconciliation unknown and year not over are all said', /gap:The Nextrade QuickBooks history is not loaded/.test(tn) && /gap:No payroll found in 2026/.test(tn) && /gap:The Hub cannot tell which months were reconciled/.test(tn) && /check:2026 is not over yet/.test(tn), tn);
@@ -132,7 +144,7 @@ check('export: every report has rows', ['balance_sheet', 'trial_balance', 'gener
   var d = k === 'balance_sheet' ? bs : k === 'trial_balance' ? tb : k === 'general_ledger' ? { rows: L.glFromBank(bank, cats, {}) } : k === 'aging' ? { ar: ar, ap: ag } : k === 'list_1099' ? l99 : rd; return L.exportRows(k, d).length > 1; }));
 
 // ---------- the real route ----------
-var calls = []; var tables = {}; var missingRpc = {};
+var calls = []; var tables = {}; var missingRpc = {}; var archiveRows = archiveSample;
 function rpcData(name, a) {
   if (missingRpc[name]) { return { data: null, error: { code: 'PGRST202' } }; }
   if (name === 'wave_history_ledger_totals') { return { data: a.p_business === 'nextrade_qbo' ? [] : wave, error: null }; }
@@ -141,6 +153,7 @@ function rpcData(name, a) {
   if (name === 'tax_pack_cash_totals') { return { data: cashAll, error: null }; }
   if (name === 'tax_pack_cash_lines') { return { data: a.p_after_import ? [] : [{ import_id: 1, source_row: 7, posted_date: '2025-02-01', account_name: 'Office Supplies', description: 'ZELLE TO BOB', debit_minor: 70000, credit_minor: 0 }], error: null }; }
   if (name === 'tax_pack_reconciled_months') { return { data: [], error: null }; }
+  if (name === 'tax_pack_archive_reconciliations') { return { data: archiveRows, error: null }; }
   return { data: null, error: { code: 'X' } };
 }
 function qb(table) {
@@ -180,6 +193,8 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     check('route: switched on for Nextrade only → KTC refused 403, nothing read', r.status === 403 && /not switched on for KTC/.test(r.j.error) && dataCalls().length === 0, r);
     r = await call({ company: 'rtm', report: 'list_1099', from: '2025-01-01', to: '2025-12-31' });
     check('route: … RTM refused too (every report, downloads use the same call)', r.status === 403 && /not switched on for RTM/.test(r.j.error), r);
+    calls = []; r = await call({ company: 'ktc', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
+    check('route: company denial also applies to the archive reconciliation register', r.status === 403 && dataCalls().length === 0, [r, calls]);
     r = await call({ report: 'scope' });
     check('route: scope → only the companies switched on (Nextrade), payroll off', r.status === 200 && r.j.companies.join() === 'nextrade' && r.j.payroll === false && r.j.super_admin === false, r);
     tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.company.ktc', has_access: true }];
@@ -191,6 +206,8 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
     check('route: accountant with View + Payroll + KTC → 200, and the answer lists the companies open to them', r.status === 200 && r.j.ok && r.j.data.expense_minor === 39000 && r.j.companies.join() === 'ktc', r);
     wave = saveWave;
+    r = await call({ company: 'ktc', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
+    check('route: a KTC-authorized accountant sees the eligible archive masks from the register', r.status === 200 && r.j.data.archive_reconciliations.length === 3, r);
 
     who = { isVerifiedSuperAdmin: true }; calls = [];
     r = await call({ report: 'scope' });
@@ -226,10 +243,39 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     check('route: RTM aging → none (cash basis), said why', r.status === 200 && r.j.data.ar === null && /cash basis/.test(r.j.notes.join(' ')));
     r = await call({ company: 'nextrade', report: 'list_1099', from: '2025-04-01', to: '2025-06-30' });
     check('route: 1099 always covers the whole calendar year, says so', r.status === 200 && r.j.year === '2025' && r.j.segments[0].from === '2025-01-01' && /whole calendar year/.test(r.j.notes.join(' ')) && r.j.data.rows.some(function (x) { return x.payee === 'BOB' && x.total_minor === 70000; }), r.j);
-    r = await call({ company: 'ktc', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
+    calls = []; r = await call({ company: 'ktc', report: 'readiness', from: '2025-02-01', to: '2025-02-28' });
     check('route: KTC readiness 2025 answers with gaps first', r.status === 200 && r.j.data.items.length > 3 && r.j.data.items[0].level === 'gap', r.j);
-    r = await call({ company: 'nextrade', report: 'readiness', from: '2026-01-01', to: '2026-12-31' });
+    var reconcileCalls = calls.filter(function (c) { return c[0] === 'tax_pack_archive_reconciliations' || c[0] === 'tax_pack_reconciled_months'; });
+    var register = r.j.data.archive_reconciliations;
+    check('route: KTC 2025 has only the archival reconciliation reader, for the whole tax year', reconcileCalls.length === 1 && reconcileCalls[0][0] === 'tax_pack_archive_reconciliations' &&
+      reconcileCalls[0][1].p_from === '2025-01-01' && reconcileCalls[0][1].p_to === '2025-12-31', reconcileCalls);
+    check('route: the same month can have different statuses per account and a stale result has unknown figures',
+      register.length === 3 && register[0].account_mask === '0082' && register[0].status === 'needs_review' && register[1].account_mask === '0091' &&
+      register[1].month === register[0].month && register[1].status === 'reconciled' && register[2].difference_cents === null &&
+      r.j.data.items.some(function (i) { return i.area === L.ARCHIVE_RECONCILIATION_AREA && i.level === 'gap' && /1 of 3 recorded/.test(i.text); }), r.j.data);
+    var archiveExport = L.exportRows('readiness', r.j.data).slice(-3);
+    check('export: keeps masks, review state, signed dollar differences, true zero and unknown figures',
+      JSON.stringify(archiveExport) === JSON.stringify([['••0082', '2025-01', 'Needs review', 9, -3.2], ['••0091', '2025-01', 'Reconciled', 12, 0], ['••0091', '2025-02', 'Needs review', '', '']]), archiveExport);
+    calls = []; r = await call({ company: 'ktc', report: 'readiness', from: '2026-01-01', to: '2026-12-31' });
+    reconcileCalls = calls.filter(function (c) { return c[0] === 'tax_pack_archive_reconciliations' || c[0] === 'tax_pack_reconciled_months'; });
+    check('route: KTC 2026 keeps archive evidence through October and the ClickBooks reconciliation check from November', r.status === 200 &&
+      reconcileCalls.length === 2 && reconcileCalls[0][1].p_from === '2026-01-01' && reconcileCalls[0][1].p_to === '2026-10-31' &&
+      reconcileCalls[1][1].p_from === '2026-11-01' && r.j.data.archive_reconciliations.length === 0 &&
+      r.j.data.items.some(function (i) { return i.area === 'Bank reconciliation' && /2026-11/.test(i.text) && !/2026-10/.test(i.text); }), [r, reconcileCalls]);
+    missingRpc.tax_pack_archive_reconciliations = true;
+    r = await call({ company: 'ktc', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
+    check('route: missing archive RPC keeps other readiness findings and marks the register unavailable', r.status === 200 && r.j.data.archive_reconciliations === null &&
+      r.j.data.items.some(function (i) { return i.area === L.ARCHIVE_RECONCILIATION_AREA && /could not load/.test(i.text); }) &&
+      r.j.data.items.some(function (i) { return i.area === 'Payroll'; }), r);
+    missingRpc = {}; archiveRows = [Object.assign({}, archiveSample[0], { difference_cents: 1 })];
+    r = await call({ company: 'ktc', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
+    check('route: an invalid reconciled row never gets a truthful checkmark', r.status === 200 && r.j.data.archive_reconciliations === null, r);
+    archiveRows = archiveSample;
+    calls = []; r = await call({ company: 'nextrade', report: 'readiness', from: '2026-01-01', to: '2026-12-31' });
     check('route: Nextrade readiness says QuickBooks not loaded', r.status === 200 && r.j.data.items.some(function (i) { return /QuickBooks history is not loaded/.test(i.text); }), r.j);
+    var rr = await call({ company: 'rtm', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
+    check('route: non-KTC reports never read or include archival reconciliation', rr.status === 200 && !calls.some(function (c) { return c[0] === 'tax_pack_archive_reconciliations'; }) &&
+      r.j.data.archive_reconciliations === undefined && rr.j.data.archive_reconciliations === undefined, [r.j, rr.j]);
 
     // ---------- source checks ----------
     var rsrc = fs.readFileSync(path.join(root, 'src/app/api/accounting/tax-pack/route.js'), 'utf8');

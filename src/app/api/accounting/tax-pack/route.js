@@ -23,7 +23,7 @@ import {
 } from '../../../../lib/tax-pack-reports';
 import { basisFor, basisWords, cashAdjustFromWave } from '../../../../lib/tax-pack-reports';
 import {
-  isMissing, waveTotals, waveLines, clickbooks, cashTotals, cashLines, reconciledMonths, bankLines, bankCategories, bankAccounts,
+  isMissing, waveTotals, waveLines, clickbooks, cashTotals, cashLines, reconciledMonths, archiveReconciliations, bankLines, bankCategories, bankAccounts,
   hubInvoices, hubBills, hubPaidInvoiceNumbers, unlinkedWavePayments, feedStatus, rtmHubCoverage,
 } from '../../../../lib/tax-pack-server';
 import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access';
@@ -105,6 +105,7 @@ export async function POST(req) {
   // super admin gets report periods that start no earlier than the window, and a period wholly before it is refused.
   if (REPORTS_USE_VISIBILITY_WINDOW === true && !who.superAdmin) {
     var wf = await windowFloorFor(who.db, who.ctx); if (wf.error) { return fail(wf.error, 503); }
+    who.historyFloor = wf.floor;
     from = clampFrom(from, wf.floor); if (from > to) { return fail('This period is before the history you may see (from ' + wf.floor + '). Nothing was shown.', 403); }
   }
   var basis = basisFor(company, body.basis);
@@ -230,6 +231,11 @@ async function build(db, who, company, report, from, to, out) {
     for (i = 0; i < rsegs.length; i++) {
       s = rsegs[i];
       if (s.source === 'wave_ktc') {
+        var af = clampFrom(s.from, who.historyFloor);
+        if (af <= s.to) {
+          var ar = await archiveReconciliations(db, af, s.to);
+          input.archiveReconciliations = ar.error ? null : ar.rows;
+        }
         x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
         var uc = 0, ua = 0;
         x.rows.forEach(function (l) { var ym = l.posted_date.substring(0, 7); count('wave_ktc', ym);
@@ -240,6 +246,8 @@ async function build(db, who, company, report, from, to, out) {
         x = await clickbooks(db, 'general_ledger', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); }
         ((x.data && x.data.rows) || []).forEach(function (r) { var ym = String(r.date || '').substring(0, 7); if (ym) { count('clickbooks', ym); if (PAYROLL_RE.test(r.accountName || '')) { input.payrollMonths[ym] = true; } } });
         var rd = await clickbooks(db, 'readiness', s.from, s.to); if (!rd.error) { input.clickbooksReadiness = rd.data; }
+        var rm = await reconciledMonths(db, s.from, s.to); input.reconciledMonths = rm.error ? null : rm.months;
+        if (rm.error && isMissing(rm.error)) { input.notInstalled.push('Bank reconciliation status needs one database update first (sql/tax-pack-read.sql).'); }
       } else if (s.source === 'wave_cash') {
         x = await cashLines(db, s.from, s.to);
         if (x.error) { if (isMissing(x.error)) { input.notInstalled.push(NOT_INSTALLED_CASH); input.monthCounts.wave_cash = null; continue; } return readError('The Nextrade Wave history', x.error); }
@@ -261,8 +269,6 @@ async function build(db, who, company, report, from, to, out) {
       }
     }
     if (company === 'ktc') {
-      var rm = await reconciledMonths(db, yr + '-01-01', yr + '-12-31'); input.reconciledMonths = rm.error ? null : rm.months;
-      if (rm.error && isMissing(rm.error)) { input.notInstalled.push('Bank reconciliation status needs one database update first (sql/tax-pack-read.sql).'); }
       var hp = await hubPaidInvoiceNumbers(db);
       var wl = await waveLines(db, FIRST_DAY, KTC_WAVE_LAST_DAY);
       if (!hp.error && !wl.error && wl.complete) {
