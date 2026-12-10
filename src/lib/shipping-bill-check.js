@@ -1,5 +1,6 @@
 import { fetchAllRows } from './profitability-load-server';
 import { indexWarehouseShippingReferences, outboundBillConflicts, outboundBillReleases, splitReleases } from './warehouse-shipping';
+import { WAREHOUSE_FEED_WINDOW } from './price-issue-notes';
 
 const transportParts = { shipping: 'freight', trucking: 'trucking' };
 const shipmentCostTypes = ['shipping', 'trucking', 'bonded_brokerage', 'other_services'];
@@ -53,7 +54,13 @@ export function compareShippingBill(bill, lines, { warehouse, estimates, previou
     return false;
   });
   if (requiresOrder && unverified.length) {
-    flags.push(issue('order_required', 'Verify the Warehouse order for ' + unverified.map(release => release.raw).join(', ') + ' before validating.', { rule_id: unverified.map(release => release.key).join(','), blocking: true, overridable: true })); // AEF: the release is named, so a written note may clear it (the one-bill-per-release claim still applies)
+    // Max 10 Dec: say WHY. Not in the Hub's copy at all = usually an order older than what the Warehouse sends; more than one = check which.
+    // Same rule_id as before, so decisions already written on a bill stay attached to this issue.
+    const notInCopy = unverified.filter(release => !(index.releases.get(release.key) || []).length);
+    const several = unverified.filter(release => (index.releases.get(release.key) || []).length);
+    const missingWords = notInCopy.length ? notInCopy.map(release => release.raw).join(', ') + (notInCopy.length === 1 ? ' is' : ' are') + ' not in the Warehouse orders the Hub receives. The Warehouse sends the Hub only ' + WAREHOUSE_FEED_WINDOW + ', so an older order is missing here even though it is still in the Warehouse. Look it up on the Warehouse Orders screen; if it is right, validate with your reason.' : '';
+    const severalWords = several.length ? 'The Warehouse has more than one order, or a conflicting order, for ' + several.map(release => release.raw).join(', ') + '. Check on the Warehouse Orders screen which order this bill is for before validating.' : '';
+    flags.push(issue('order_required', [missingWords, severalWords].filter(Boolean).join(' '), { rule_id: unverified.map(release => release.key).join(','), blocking: true, overridable: true, missing: several.length ? 'several' : 'not_in_copy' })); // AEF: the release is named, so a written note may clear it (the one-bill-per-release claim still applies)
   }
   const conflicts = outboundBillConflicts(previousBills, index);
   for (const release of link.releases) {

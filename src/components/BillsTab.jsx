@@ -156,7 +156,10 @@ export default function BillsTab(props) {
   // which of the two sections are closed, and which NexTrade categories / vendor sub-groups are open
   var sSc = useState(nullDict); var shutSec = sSc[0]; var setShutSec = sSc[1];
   var sNo = useState(nullDict); var openNt = sNo[0]; var setOpenNt = sNo[1];
-  function sortOn(k) { if (sortBy === k) { setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); } else { setSortBy(k); setSortDir(k === 'amount' || k === 'open' ? 'desc' : 'asc'); } }
+  // Max 10 Dec: "need to be able to sort by validated and not validated" — the sort was there, but inside closed vendor groups nothing seemed to move.
+  // Sorting by Validation (or payment Status) now splits the list into those sections: ▾ Unvalidated · n / ▾ Validated · n (▼ again = Validated first).
+  function statusSortView(k) { if ((k === 'validation' || k === 'payment') && listView !== 'all' && listView !== k) { setListView(k); } }
+  function sortOn(k) { statusSortView(k); if (sortBy === k) { setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); } else { setSortBy(k); setSortDir(k === 'amount' || k === 'open' ? 'desc' : 'asc'); } }
   var s21 = useState(null); var panel = s21[0]; var setPanel = s21[1]; // 'rules' | 'reports'
   useEffect(function () { if (wcWire && wcWire.wire_id && canWeightCheck) { setPanel('weightcheck'); } }, [wcWire && wcWire.n]); // eslint-disable-line react-hooks/exhaustive-deps -- v55.83-ZL: opened from a wire
   var s21b = useState(null); var rulePrefill = s21b[0]; var setRulePrefill = s21b[1]; // v55.83-ZP — { vendor_match, amount_exact, category, name, n }
@@ -204,6 +207,11 @@ export default function BillsTab(props) {
   var [fullList, setFullList] = useState(false);
   useEffect(function () { try { if (window.localStorage.getItem('hub_bills_full_list') === '1') { setFullList(true); } } catch (eFl) {} }, []);
   function toggleFullList() { var next = !fullList; setFullList(next); try { window.localStorage.setItem('hub_bills_full_list', next ? '1' : '0'); } catch (eFl2) {} }
+  // Max 10 Dec: "the find is NOT working ... i should be able to click on a search button" — 🔍 Search (or Enter) jumps to the results.
+  // "i need to be able to maximize screen as well" — ⛶ Full screen fills the window with the Bills screen; Esc or the button leaves it.
+  function runBillSearch() { var q0 = String(billQ || '').trim(); if (q0 !== billQ) { setBillQ(q0); } setTimeout(function () { var el = document.getElementById('nt-bills-results'); if (el && el.scrollIntoView) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, 60); }
+  var [maxed, setMaxed] = useState(false);
+  useEffect(function () { if (!maxed) { return undefined; } function onKeyMax(e) { if (e.key === 'Escape') { setMaxed(false); } } window.addEventListener('keydown', onKeyMax); return function () { window.removeEventListener('keydown', onKeyMax); }; }, [maxed]);
   var importPanelId = useId();
   var importButtonRef = useRef(null);
 
@@ -484,7 +492,8 @@ export default function BillsTab(props) {
     agreedMissing(validating.agreed, validating.bill && validating.bill.total_amount).forEach(function (m) { out.push(m); });
     return out;
   }
-  const shippingReviewBills = canView ? bills.filter(bill => bill.record_status === 'active' && bill.validation_status !== 'validated' && !bill.price_resolved_at && bill.price_check?.flags?.some(flag => flag.code?.startsWith('shipment_')))
+  var reviewHits = null; if (String(billQ || '').trim() !== '') { reviewHits = {}; searchBills(bills, billQ, catLabelOf).forEach(function (rb) { reviewHits[rb.id] = true; }); } // Max 10 Dec: the search filters "Shipping bills to review" too
+  const shippingReviewBills = canView ? bills.filter(bill => (!reviewHits || reviewHits[bill.id] === true) && bill.record_status === 'active' && bill.validation_status !== 'validated' && !bill.price_resolved_at && bill.price_check?.flags?.some(flag => flag.code?.startsWith('shipment_')))
     .sort((a, b) => String(b.bill_date || b.created_at || '').localeCompare(String(a.bill_date || a.created_at || ''))) : [];
   var pfLike = partnerFeeLookalikes(bills); // v55.83-ZP — bill id → the partner-fee bill (same vendor, same total) it looks like
   var payments = (data && data.payments) || [];
@@ -497,6 +506,7 @@ export default function BillsTab(props) {
     <button onClick={saveBillAnyway} disabled={busy} className="mt-1 px-3 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#6b21a8', color: '#ffffff' }}>Save anyway — it is a different bill</button>
   </div> : null;
   var shown = bills.filter(function (b) {
+    if (String(billQ || '').trim() !== '') { return true; } // Max 10 Dec ("the find is NOT working"): a search looks in EVERY tab — Open, Paid, Disputed, Void
     if (filter === 'open') { return b.record_status === 'active' && b.disputed !== true && b.open > 0.005; }
     if (filter === 'paid') { return b.record_status === 'active' && b.open <= 0.005; }
     if (filter === 'disputed') { return b.disputed === true && b.record_status === 'active'; }
@@ -846,7 +856,7 @@ export default function BillsTab(props) {
   }
 
   var inp = 'px-2 py-1 rounded-lg border border-slate-300 text-xs text-slate-900 bg-white nt-light';
-  return <section className={'nt-paper ' + tableStyles.screen} aria-label="Bills">
+  return <div data-maximized={maxed ? 'true' : 'false'} style={maxed ? { position: 'fixed', inset: 0, zIndex: 300, overflow: 'auto', background: '#ffffff', padding: 12 } : undefined}><section className={'nt-paper ' + tableStyles.screen} aria-label="Bills">
     {wireQuick && <WireQuickView wire={wireQuick} userProfile={userProfile} onClose={function () { setWireQuick(null); }} />}
     {peekBill && <div onClick={function () { setPeekBill(null); }} style={{ position: 'fixed', inset: 0, zIndex: 320, background: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}><div onClick={function (e) { e.stopPropagation(); }}>
       <BillPeek row={{ bill_number: peekBill.bill_number, vendor: peekBill.vendor_name, bill_date: peekBill.bill_date, release: peekBill.release_number, bill_total_cents: Math.round((Number(peekBill.total) || 0) * 100), cents: Math.round((Number(peekBill.paid) || 0) * 100), attachment_path: peekBill.attachment_path }}
@@ -867,7 +877,7 @@ export default function BillsTab(props) {
       <div className={tableStyles.heading}>
         <h2>Bills</h2>
         <div className={tableStyles.actions}>
-          <button type="button" onClick={load} disabled={busy} className={tableStyles.control}>Refresh</button>
+          <button type="button" onClick={function () { setMaxed(!maxed); }} aria-pressed={maxed} className={tableStyles.control} title={maxed ? 'Back to the normal screen (or press Esc)' : 'Fill the whole window with the Bills screen'}>{maxed ? '✕ Exit full screen' : '⛶ Full screen'}</button><button type="button" onClick={load} disabled={busy} className={tableStyles.control}>Refresh</button>
           {canManage && <button ref={importButtonRef} type="button" onClick={function () { setImportOpen(!importOpen); }}
             disabled={busy || reading} aria-expanded={importOpen} aria-controls={importOpen ? importPanelId : undefined}
             className={tableStyles.control}>{reading ? 'Reading…' : 'Import bills'}</button>}
@@ -942,8 +952,8 @@ export default function BillsTab(props) {
         the Bills page around it (search, filters, advances, funds, the due-by lookup and the bills list) is hidden. Close it to get the list back. */}
     {panel !== 'weightcheck' && <>
     <div className={tableStyles.searchBar}>
-      <input type="search" value={billQ} onChange={function (e) { setBillQ(e.target.value); }} placeholder="Search vendor, bill #, release, reference or amount" aria-label="Search bills" className={'nt-light ' + tableStyles.control + ' ' + tableStyles.search} />
-      {billQ && <button type="button" className={tableStyles.textButton} onClick={function () { setBillQ(''); }}>Clear search</button>}
+      <input type="search" value={billQ} onChange={function (e) { setBillQ(e.target.value); }} onKeyDown={function (e) { if (e.key === 'Enter') { e.preventDefault(); runBillSearch(); } }} placeholder="Search vendor, bill #, release, reference or amount" aria-label="Search bills" className={'nt-light ' + tableStyles.control + ' ' + tableStyles.search} />
+      <button type="button" className={tableStyles.primary} onClick={runBillSearch} data-testid="bill-search-button">🔍 Search</button>{billQ && <button type="button" className={tableStyles.textButton} onClick={function () { setBillQ(''); }}>Clear search</button>}
       <select className={tableStyles.control + ' nt-light'} value={listView} aria-label="Group bills by" onChange={function (event) {
         var view = event.target.value;
         setListView(view);
@@ -958,6 +968,10 @@ export default function BillsTab(props) {
       <button type="button" className={tableStyles.textButton} aria-pressed={fullList} onClick={toggleFullList} title={fullList ? 'Put the list back in a box that scrolls inside the page' : 'Open the whole list on the page — no scrolling inside a box'}>{fullList ? 'Fit list to screen' : 'Show full list'}</button>
       <span className={tableStyles.resultCount} role="status">{data ? shown.length + (shown.length === 1 ? ' bill' : ' bills') + (searching ? ' of ' + beforeSearch : '') : loadErr ? 'Bills unavailable' : 'Loading bills…'}</span>
     </div>
+    {searching && <div role="status" data-testid="bill-search-result" className="rounded-lg px-3 py-2 mb-2 text-[13px] font-extrabold flex gap-2 items-center flex-wrap" style={shown.length ? { background: '#14532d', color: '#ffffff' } : { background: '#991b1b', color: '#ffffff' }}>
+      <span>{shown.length ? 'Found ' + shown.length + (shown.length === 1 ? ' bill' : ' bills') + ' for “' + String(billQ).trim() + '”, looking in every tab' + (shippingReviewBills.length ? ' (' + shippingReviewBills.length + ' of them also in Shipping bills to review)' : '') : 'No bill matches “' + String(billQ).trim() + '” in any tab. Check the number, or press Reset to clear the other filters.'}</span>
+      {shown.length > 0 && <button type="button" onClick={runBillSearch} className="px-2 py-0.5 rounded text-[12px] font-extrabold" style={{ background: '#ffffff', color: '#14532d' }}>Show them ↓</button>}
+    </div>}
     <div className={tableStyles.filterBar} role="group" aria-label="Filters and sort">
       <select className={tableStyles.control + ' nt-light'} value={typeF} onChange={function (e) { setTypeF(e.target.value); }} aria-label="Bill type">
         <option value="">All bill types</option>{BILL_TYPES.map(function (t) { return <option key={t} value={t}>{BILL_TYPE_LABEL[t]}</option>; })}<option value="none">❔ type not set</option></select>
@@ -969,7 +983,7 @@ export default function BillsTab(props) {
         <option value="">Any validation</option><option value="validated">✓ Validated</option><option value="not_validated">Not validated</option></select>
       <div className={tableStyles.sort}>
         <span>Sort by</span>
-        <select className={tableStyles.control + ' nt-light'} value={sortBy} onChange={function (e) { setSortBy(e.target.value); }} aria-label="Sort by">{BILL_SORTS.map(function (o) { return <option key={o.key} value={o.key}>{o.label}</option>; })}</select>
+        <select className={tableStyles.control + ' nt-light'} value={sortBy} onChange={function (e) { statusSortView(e.target.value); setSortBy(e.target.value); }} aria-label="Sort by">{BILL_SORTS.map(function (o) { return <option key={o.key} value={o.key}>{o.label}</option>; })}</select>
         <button type="button" onClick={function () { setSortDir(sortDir === 'asc' ? 'desc' : 'asc'); }} className={tableStyles.control} aria-label={sortDir === 'asc' ? 'Ascending. Switch to descending' : 'Descending. Switch to ascending'} title={sortDir === 'asc' ? 'Ascending' : 'Descending'}>{sortDir === 'asc' ? '↑' : '↓'}</button>
       </div>
       {(typeF || dirF || priceF || valF || sortBy !== 'due' || sortDir !== 'asc' || billQ) && <button type="button" onClick={function () { setTypeF(''); setDirF(''); setPriceF(''); setValF(''); setSortBy('due'); setSortDir('asc'); setBillQ(''); }} className={tableStyles.textButton}>Reset filters</button>}
@@ -1144,6 +1158,7 @@ export default function BillsTab(props) {
     </div>}
 
 
+    <div id="nt-bills-results" style={{ scrollMarginTop: 72 }} />
     {panel !== 'weightcheck' && <BillsTableViewport full={fullList} onToggleFull={toggleFullList}>
       <table className={tableStyles.table + ' w-full text-xs text-left'}>
         <thead><tr>
@@ -1560,9 +1575,9 @@ export default function BillsTab(props) {
               </td></tr>}
             </React.Fragment>;
           })}
-          {shown.length === 0 && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-4 text-center text-slate-500 text-[11px]">{busy ? 'Loading…' : (searching ? 'No bill matches “' + billQ + '”. Clear the search, or look under another tab (Open / Paid / All).' : 'No bills here yet.')}</td></tr>}
+          {shown.length === 0 && <tr><td colSpan={BILL_COLUMN_COUNT} className="py-4 text-center text-slate-500 text-[11px]">{busy ? 'Loading…' : (searching ? 'No bill matches “' + billQ + '” in any tab. Check the number, or press Reset to clear the other filters.' : 'No bills here yet.')}</td></tr>}
         </tbody>
       </table>
     </BillsTableViewport>}
-  </section>;
+  </section></div>;
 }

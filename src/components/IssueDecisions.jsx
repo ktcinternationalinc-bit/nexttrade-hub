@@ -8,13 +8,13 @@
 // CONTRAST RULE (AEK): the root carries hub-light and every colour is an inline style with dark text — no Tailwind bg-white /
 // text-slate-* classes here (the dark skin turns those light-on-dark / light-on-light).
 import React, { useState } from 'react';
-import { issueKey, noteRule, issueTitle, issuePlainTitle, issueFigures, cleanDecision, ISSUE_NOTE_MIN } from '../lib/price-issue-notes';
+import { issueKey, noteRule, issueTitle, issuePlainTitle, issueFigures, cleanDecision, ISSUE_NOTE_MIN, WAREHOUSE_FEED_WINDOW } from '../lib/price-issue-notes';
 
 var INK = '#0f172a'; var SUB = '#475569'; var MUTED = '#64748b'; var LINE = '#e2e8f0';
 var GREEN = '#047857'; var RED = '#b91c1c'; var AMBER = '#b45309';
 
 var RULE_HINT = {
-  override: 'This normally stops validation. Validate it only if you are sure the order is right without the Warehouse order (for example an old order from before the Hub copied the Warehouse). Your reason is kept and the bill shows on Watch.',
+  override: 'The Hub checks its own copy of the Warehouse orders, and the Warehouse sends it only ' + WAREHOUSE_FEED_WINDOW + '. An older order can be real in the Warehouse and still missing here. Look it up on the Warehouse Orders screen; validate only if it is right, and say so in your reason. This normally stops validation; your reason is kept and the bill shows on Watch.',
   fix: 'This must be corrected on the bill (release #, duplicate or conflicting order) — it cannot be validated with a note. You can dispute it.',
 };
 

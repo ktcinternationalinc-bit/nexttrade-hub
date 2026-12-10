@@ -58,7 +58,7 @@ var flags = [
   { code: 'shipment_duplicate_bill', rule_id: '10021219:b9', text: '1002-1219 already has a trucking bill (T-9).', blocking: true }];
 var dec = {}; dec[N.issueKey(flags[1], 1)] = { decision: 'validated', note: 'Order from 2023, before the Hub copied the Warehouse', by_name: 'Clerk One', at: '2026-12-07T15:04:00Z' };
 var html = renderToStaticMarkup(React.createElement(C.default, { flags: flags, decisions: dec, onDecide: function () {}, onDispute: function () {}, meName: 'Clerk One' }));
-var t1 = html.indexOf('1. Trucking billed more than the warehouse estimate'), t2 = html.indexOf('2. No Warehouse order found for this release'), t3 = html.indexOf('3. This release already has a bill like this');
+var t1 = html.indexOf('1. Trucking billed more than the warehouse estimate'), t2 = html.indexOf('2. This order is not in the Hub’s copy of the Warehouse (usually an older order)') /* reworded v55.83-AFX — Max 10 Dec: explain what “no Warehouse order found” means */, t3 = html.indexOf('3. This release already has a bill like this');
 ok('rendered: plain words for each issue, in order (no code shown as the title)', t1 > 0 && t2 > t1 && t3 > t2 && html.indexOf('>shipment_amount_differs<') < 0);
 var card1 = html.substring(t1, t2);
 ok('rendered: under issue 1 — what the Hub saw, the figures, a Why? box, ✓ Validated and ✗ Disputed', card1.indexOf('trucking billed $2,450.00') > 0 && card1.indexOf('billed $2,450.00 · expected $1,850.00 · +$600.00') > 0 && card1.indexOf('<textarea') > 0 && card1.indexOf('✓ Validated') > card1.indexOf('<textarea') && card1.indexOf('✗ Disputed') > 0);

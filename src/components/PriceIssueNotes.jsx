@@ -1,11 +1,11 @@
 'use client';
 // v55.83-AEF — Max, 7 Dec 2026: "give validation for every reason given to check .. needs clarity". One note box under EACH issue the
 // Hub's check raised (price, shipping, extra charge, flagged for review), each saying what it needs. Used in 💸 Bills and on a wire.
-import { issueKey, noteRule, issueTitle, ISSUE_NOTE_MIN } from '../lib/price-issue-notes';
+import { issueKey, noteRule, issueTitle, ISSUE_NOTE_MIN, WAREHOUSE_FEED_WINDOW } from '../lib/price-issue-notes';
 
 var RULE_WORDS = {
   note: 'Write how you checked this issue.',
-  override: 'This stops validation. Validate only if you are sure: say how you know the order is right without the Warehouse order (for example an old order from before the Hub copied the Warehouse). Your note is kept and the bill shows on Watch.',
+  override: 'This stops validation. The Hub checks its own copy of the Warehouse orders, and the Warehouse sends it only ' + WAREHOUSE_FEED_WINDOW + ', so an older order can be real and still missing here. Validate only if you are sure: say how you checked the order in the Warehouse. Your note is kept and the bill shows on Watch.',
   fix: 'This must be corrected on the bill (release #, duplicate or conflicting order). A note cannot clear it.',
 };
 

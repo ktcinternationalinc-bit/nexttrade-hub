@@ -6,6 +6,10 @@
 //   missingIssueNotes(...)   → what is still needed, issue by issue, in plain words
 //   composeResolution(...)   → the one text kept on the bill and the audit trail: every issue with its note
 export var ISSUE_NOTE_MIN = 10;
+// Max 10 Dec (bill 18550, release 1002-796: "This order does exist in the system ... what do you mean ... no warehouse order found").
+// The Hub checks its OWN COPY of the Warehouse orders, and the Warehouse sends only these (nextrade-app HubFeedController.php shipping():
+// created_at >= today − 2 years, OR shipped_date >= 2026-06-01, OR load_date >= 2026-06-01). If that feed window changes, change this line.
+export var WAREHOUSE_FEED_WINDOW = 'orders created in the last 2 years, or shipped or loaded since 1 June 2026';
 
 // A stopping issue a note may clear: no Warehouse order found for the release (e.g. an order older than the Hub's copy of the
 // Warehouse). A duplicate bill for the same release, or a release that disagrees with its container / invoice, must be corrected.
@@ -82,7 +86,7 @@ export function issuePlainTitle(flag) {
     return part + ' billed ' + moreLess(f) + ' ' + src;
   }
   if (c === 'shipment_combined_amount_differs') { return 'Shipping and trucking together cost ' + moreLess(f) + ' the estimate'; }
-  if (c === 'shipment_order_required') { return noteRule(f) === 'override' ? 'No Warehouse order found for this release (often an old order)' : 'No Warehouse order matched — the release # is missing or unclear'; }
+  if (c === 'shipment_order_required') { if (noteRule(f) !== 'override') { return 'No Warehouse order matched — the release # is missing or unclear'; } return f.missing === 'several' ? 'More than one Warehouse order has this release' : 'This order is not in the Hub’s copy of the Warehouse (usually an older order)'; }
   if (c === 'shipment_order_conflict') { return 'The release # and the container / invoice point to different orders'; }
   if (c === 'shipment_duplicate_bill') { return 'This release already has a bill like this (possible duplicate)'; }
   if (c === 'shipment_extra_charge') { return 'Extra charge that may not be in the estimate'; }
