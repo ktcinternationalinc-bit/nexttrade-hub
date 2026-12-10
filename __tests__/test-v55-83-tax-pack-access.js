@@ -96,7 +96,9 @@ var MACHINE_ONLY = ['/api/accounting/bills/inbound', '/api/accounting/clickbooks
   '/api/phone/outbound', '/api/phone/recording-callback', '/api/phone/transcribe-async', '/api/phone/transcribe-cron', '/api/phone/voicemail-record', '/api/releases/worker',
   '/api/wave/sync-pull', '/api/whatsapp/webhook',
   // closed 5 Dec 2026 (Max: "Yes, close them now"): scheduler-only (CRON_SECRET) / a signed 15-minute link / a 410 stub that serves nothing
-  '/api/social/dispatch', '/api/gmail/connect', '/api/plaid/match'];
+  '/api/social/dispatch', '/api/gmail/connect', '/api/plaid/match',
+  // 10 Dec 2026 (Max: "Yes, build Hub link"): the warehouse Receipt Reconciliation feed, secret RECEIPT_FEED_TOKEN only, read only
+  '/api/hub-feed/card-charges'];
 // NO sign-in check at all: the 22 routes listed here on 5 Dec were closed the same day (Max: "Yes, close them now";
 // test-v55-83-close-open-routes.js walks them). The list must stay empty — a new route uses the sign-in check or a machine list on purpose.
 var OPEN_NO_SIGN_IN = [];
