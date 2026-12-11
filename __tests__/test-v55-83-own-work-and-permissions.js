@@ -380,13 +380,17 @@ var BOTH = { 'accounting.clickbooks.access': true, 'bills.manage': true, 'bills.
   check('8g: the ClickBooks Profit & Loss (Financial Reports) needs it too — server refusal and the screen', cbL.indexOf("if(!userHasPermission({...ctx,isSuperAdmin:false},'accounting.managerial_insight'))fail('Profit & Loss needs the Managerial accounting insight permission.") > 0
     && cbS.indexOf("perms['pnl.view_revenue']!==false&&perms['accounting.managerial_insight']===true") > 0);
   var tpR = src('src/app/api/accounting/tax-pack/route.js'), tpP = src('src/app/tax-pack/page.jsx');
+  var identitySource = src('src/lib/tax-pack-identity.js');
   var TPR = require(path.join(root, 'src/lib/tax-pack-reports.js'));
   var apAging = TPR.agingFromDocs('ap', 'hub_bills', [], [], '2026-12-01');
   var agRows = TPR.exportRows('aging', { ar: null, ap: apAging, ar_restricted: true }), agTxt = JSON.stringify(agRows);
   check('8h: Tax pack: the customer (AR) aging is not sent without the switch — the vendor (AP) aging stays; the screen and the export say Restricted (never "not available")',
     tpR.indexOf("ar: who.insight === true ? arAgingFromWave(x.rows, at, 'ar') : null, ap: arAgingFromWave(x.rows, at, 'ap'), ar_restricted: who.insight !== true") > 0
     && tpR.indexOf("ar: who.insight === true ? agingFromDocs('ar', 'hub_invoices', hi.docs, hi.pays, at) : null, ap: agingFromDocs('ap', 'hub_bills', hb.docs, hb.pays, at), ar_restricted: who.insight !== true") > 0
-    && tpR.indexOf("insight: !ctx.readError && effectiveSwitch(ctx.mp, ctx.deny, 'accounting.managerial_insight') === true") > 0 && tpR.indexOf('privateAll: true, insight: true, companies: companiesAllowed(true)') > 0
+    && tpR.includes("import { taxPackIdentity } from '../../../../lib/tax-pack-identity'")
+    && tpR.includes('var who = await taxPackIdentity(req); if (who.error)')
+    && identitySource.includes("insight: !ctx.readError && effectiveSwitch(ctx.mp, ctx.deny, 'accounting.managerial_insight') === true")
+    && identitySource.includes('privateAll: true, insight: true, companies: companiesAllowed(true)')
     && tpP.indexOf('data-testid="aging-ar-restricted"') > 0 && tpP.indexOf('restricted={res.data.ar_restricted === true}') > 0
     && agTxt.indexOf('Customers (AR) — restricted (needs Managerial accounting insight)') > 0 && agTxt.indexOf('Vendors (AP) — ') > 0 && agTxt.indexOf('Customers (AR) — not available') < 0, agRows.slice(0, 3));
   var led8 = src('src/components/CustomerLedger.jsx');
