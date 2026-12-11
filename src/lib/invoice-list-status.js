@@ -9,10 +9,19 @@
 //
 // total = the stored invoice total; paid = Wave's imported payments + the Hub's non-void payment rows
 // (the same "paid" both lists already show).
+// Settled (Max 10 + 11 Dec 2026). The same rule as isInvoiceSettled in invoice-settled.js, written out here because this helper
+// file imports nothing (it is loaded on its own by its tests). test-invoice-settled.js checks both give the same answer.
+function settledRow(inv) { return !!(inv && inv.settled_at && String(inv.settled_at).trim() !== ''); }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
 
-// 'draft' | 'credit' | 'paid' | 'partial' | 'unpaid'
+// 'draft' | 'credit' | 'paid' | 'partial' | 'unpaid' | 'settled'
+// settled (Max 10 + 11 Dec 2026): an unpaid or part-paid invoice marked settled — "balance 0 as per settlement", never Open.
+// All Invoices does the same right after its copy of this rule (st = 'SETTLED').
 export function invoiceListStatus(inv, paidAmount) {
+  var st0 = invoiceListStatusBeforeSettled(inv, paidAmount);
+  return (st0 === 'unpaid' || st0 === 'partial') && settledRow(inv) ? 'settled' : st0;
+}
+function invoiceListStatusBeforeSettled(inv, paidAmount) {
   var i = inv || {};
   var total = r2(i.total_amount);
   var paid = r2(paidAmount);
@@ -31,5 +40,6 @@ export function invoiceListGroup(status) {
   if (status === 'unpaid' || status === 'partial') { return 'open'; }
   if (status === 'paid') { return 'paid'; }
   if (status === 'draft') { return 'draft'; }
+  if (status === 'settled') { return 'settled'; } // its own group: not Open, not Paid
   return 'other';
 }

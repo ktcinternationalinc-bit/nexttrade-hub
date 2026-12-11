@@ -25,6 +25,7 @@ import { MARGIN_PERMISSION } from '../../../../lib/margin-visibility';
 import { createClient } from '@supabase/supabase-js';
 import { businessOfInvoice, US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { isArEligible } from '../../../../lib/ar-eligibility';
+import { isInvoiceSettled, isSettleSqlMissing } from '../../../../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 import { isPaymentVoid } from '../../../../lib/payment-matching';
 import { billOpenBalance, billStatus, cashflowSummary } from '../../../../lib/cashflow';
 import { loadBillCredits } from '../../../../lib/vendor-credits-server'; // v55.83-YD
@@ -243,12 +244,17 @@ function isPayable(b) { return b.record_status === 'active' && b.disputed !== tr
 
 // Canonical open AR per invoice (same formula as the dashboard/Open Balances),
 // US business only, live + AR-eligible.
+// Each row carries settled: true for an invoice marked Settled (Max 10 + 11 Dec 2026). The cash flow and the forecast leave those
+// out (no money is expected); deposit matching keeps them (a real bank line may still arrive). Before sql/v55-83-invoice-settled.sql
+// is run the column is missing and the rows read exactly as before (nothing settled).
+var OPEN_INV_COLS = 'id, invoice_number, release_number, invoice_date, due_date, currency, total_amount, wave_imported_paid, record_status, approval_status, wave_status, wave_invoice_id, wave_business_id, source, accounting_customer_id';
 async function loadOpenUsInvoices(db) {
-  var invs = await fetchAll(function () {
-    return db.from('accounting_invoices')
-      .select('id, invoice_number, release_number, invoice_date, due_date, currency, total_amount, wave_imported_paid, record_status, approval_status, wave_status, wave_invoice_id, wave_business_id, source, accounting_customer_id')
-      .order('created_at', { ascending: false });
-  });
+  var invs;
+  try { invs = await fetchAll(function () { return db.from('accounting_invoices').select(OPEN_INV_COLS + ', settled_at').order('created_at', { ascending: false }); }); }
+  catch (eSet) {
+    if (!isSettleSqlMissing(eSet)) { throw eSet; }
+    invs = await fetchAll(function () { return db.from('accounting_invoices').select(OPEN_INV_COLS).order('created_at', { ascending: false }); });
+  }
   var pays = await fetchAll(function () {
     return db.from('accounting_invoice_payments')
       .select('id, accounting_invoice_id, amount, voided, sync_status');
@@ -275,6 +281,7 @@ async function loadOpenUsInvoices(db) {
       id: inv.id, invoice_number: inv.invoice_number, release_number: inv.release_number || null, customer: nameById[inv.accounting_customer_id] || '',
       invoice_date: inv.invoice_date, due_date: inv.due_date, open_balance: open,
       total: totA, paid: r2(totA - open), // PO: original + paid visible in every drill
+      settled: isInvoiceSettled(inv),
     });
   });
   return out;
@@ -1115,7 +1122,7 @@ export async function POST(req) {
       var bankTx = bank.map(function (t) {
         return { direction: t.direction, amount_abs: t.amount_abs, pending: t.pending, date: t.posted_date || t.date };
       });
-      var openInvs = await loadOpenUsInvoices(db);
+      var openInvs = (await loadOpenUsInvoices(db)).filter(function (v) { return !v.settled; }); // a settled invoice brings no cash in
       var L2 = await loadBills(db);
       var openBills = decorate(L2.bills, L2.pays, L2.credits).filter(isPayable);
       var summary = cashflowSummary({ from: fromD, to: toD, today: today2, bankTx: bankTx, invoices: openInvs, openBills: openBills });
@@ -2072,7 +2079,7 @@ export async function POST(req) {
       // COUNTED AND REPORTED (never silently dropped), and they still exist
       // everywhere else (All Invoices, Open Balances, ClickBooks AR).
       var FORECAST_CREATED_FROM = '2026-04-01';
-      var allOpenF = await loadOpenUsInvoices(db);
+      var allOpenF = (await loadOpenUsInvoices(db)).filter(function (v) { return !v.settled; }); // Settled: no money expected (Max 11 Dec 2026)
       var exCount = 0; var exSum = 0;
       var openInvsF = allOpenF.filter(function (v) {
         if ((v.invoice_date || '') >= FORECAST_CREATED_FROM) { return true; }

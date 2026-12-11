@@ -14,6 +14,7 @@ import { createClient } from '@supabase/supabase-js';
 import { businessOfInvoice } from '../../../../lib/business-of';
 import { isArEligible } from '../../../../lib/ar-eligibility';
 import { isPaymentVoid } from '../../../../lib/payment-matching';
+import { isInvoiceSettled, isSettleSqlMissing } from '../../../../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — a settled invoice is never chased
 
 var PAGE = 1000; var MAX_ROWS = 20000;
 function admin() { return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY); }
@@ -48,11 +49,10 @@ function composeMessage(opts) {
 
 async function loadLate(db, minDays) {
   var today = new Date().toISOString().substring(0, 10);
-  var invs = await fetchAll(function () {
-    return db.from('accounting_invoices')
-      .select('id, invoice_number, invoice_date, due_date, currency, total_amount, wave_imported_paid, record_status, approval_status, wave_status, wave_invoice_id, wave_business_id, source, accounting_customer_id')
-      .order('created_at', { ascending: false });
-  });
+  var LATE_COLS = 'id, invoice_number, invoice_date, due_date, currency, total_amount, wave_imported_paid, record_status, approval_status, wave_status, wave_invoice_id, wave_business_id, source, accounting_customer_id';
+  var invs;
+  try { invs = await fetchAll(function () { return db.from('accounting_invoices').select(LATE_COLS + ', settled_at').order('created_at', { ascending: false }); }); }
+  catch (eSet) { if (!isSettleSqlMissing(eSet)) { throw eSet; } invs = await fetchAll(function () { return db.from('accounting_invoices').select(LATE_COLS).order('created_at', { ascending: false }); }); }
   var pays = await fetchAll(function () {
     return db.from('accounting_invoice_payments').select('id, accounting_invoice_id, amount, voided, sync_status');
   });
@@ -66,6 +66,7 @@ async function loadLate(db, minDays) {
   var out = [];
   invs.forEach(function (inv) {
     if (!isArEligible(inv)) { return; }
+    if (isInvoiceSettled(inv)) { return; } // Settled (Max 10 Dec 2026): "no longer necessary to look for that money" — never reminded
     // v55.83-PQ (Max, Nov 7 05:07): "late customers... only after april 1st
     // 2026 showing should be displayed" — pre-system invoices (whose payments
     // were often never matched) don't belong on the reminder list; nobody

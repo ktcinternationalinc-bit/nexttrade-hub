@@ -62,7 +62,8 @@ ok(/\{!M && <input value=\{search\} onChange=\{function \(e\) \{ setSearch\(e\.t
 ok(/useEffect\(function \(\) \{ if \(M && typeof M\.onCounts === 'function'\) \{ M\.onCounts\(mergedCounts\); \} \}, \[mergedCountsKey\]\);/.test(ai), 'invoice list: counts are reported only when merged, and only when they change (no render loop)');
 ok(/\n  var M = props\.merged \|\| null;\n  if \(M\) \{ biz = M\.biz === 'EG' \? 'EG' : 'US'; q = M\.search \|\| ''; \}\n  var dk = !!M;\n/.test(bb), 'All Invoices: business / search from the header ONLY when merged; the black look ONLY when merged');
 ok(/function dkCard\(base, tone\) \{ if \(!dk\) \{ return base; \}/.test(bb) && /function dkBtn\(base, act\) \{ if \(!dk\) \{ return base; \}/.test(bb) && /\n  if \(dk\) \{ STATUS_STYLE = /.test(bb), 'All Invoices: without the switch every style is the old one');
-ok(bb.indexOf("style={dk ? { background: i % 2 ? '#0b0d10' : '#000000', color: '#ffffff', borderColor: '#303a46' } : { background: i % 2 ? '#f8fafc' : '#fff', color: '#0f172a' }}>") >= 0, 'All Invoices: old row colours kept for the old screen');
+// Settled invoices (Max 10 + 11 Dec 2026) put a teal branch in front; every row that is not settled keeps the old colours, word for word.
+ok(bb.indexOf(" : (dk ? { background: i % 2 ? '#0b0d10' : '#000000', color: '#ffffff', borderColor: '#303a46' } : { background: i % 2 ? '#f8fafc' : '#fff', color: '#0f172a' })}>") >= 0 && bb.indexOf('style={r.settled ? (dk ? ') >= 0, 'All Invoices: old row colours kept for the old screen (a settled row is teal)');
 ok(bb.indexOf("{!M && [['US', '🇺🇸 US (USD)'], ['EG', '🇪🇬 Egypt (EGP)']].map(function (b) {") >= 0 && bb.indexOf('{!M && <input value={q}') >= 0, 'All Invoices: old business buttons and search on the old screen');
 // none of the merge lines save, delete or fetch
 function mergeLines(src) { return src.split('\n').filter(function (l) { return /\bM\b|merged|dkCard|dkBtn|\bdk\b/.test(l); }); }

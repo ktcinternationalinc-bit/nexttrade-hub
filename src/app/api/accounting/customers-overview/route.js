@@ -11,6 +11,7 @@ import { verifiedCaller } from '../../../../lib/verified-caller';
 import { assertPermission } from '../../../../lib/server-permissions';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { buildCustomersOverview, maskOverviewTotals, maskOverviewInsight } from '../../../../lib/customers-overview';
+import { isSettleSqlMissing } from '../../../../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 
 var API_BUILD_MARKER = 'v55.83-VN-customers-overview';
 var PAGE = 1000; var MAX_ROWS = 60000;
@@ -44,9 +45,15 @@ export async function POST(req) {
     if (body.date_from && !isDay(body.date_from)) { return bad('The start date is not a date.', 400); }
     if (body.date_to && !isDay(body.date_to)) { return bad('The end date is not a date.', 400); }
 
-    var invoices = await fetchAll(function () {
-      return db.from('accounting_invoices').select('id, invoice_number, release_number, accounting_customer_id, invoice_date, due_date, total_amount, wave_imported_paid, record_status, wave_status, currency, source, wave_invoice_id, wave_business_id').order('id', { ascending: true });
-    });
+    // settled_at (Settled invoices, sql/v55-83-invoice-settled.sql): read when the column is there; before that SQL is run the
+    // report comes back exactly as before (nothing is settled yet).
+    var INV_COLS = 'id, invoice_number, release_number, accounting_customer_id, invoice_date, due_date, total_amount, wave_imported_paid, record_status, wave_status, currency, source, wave_invoice_id, wave_business_id';
+    var invoices;
+    try { invoices = await fetchAll(function () { return db.from('accounting_invoices').select(INV_COLS + ', settled_at').order('id', { ascending: true }); }); }
+    catch (eSet) {
+      if (!isSettleSqlMissing(eSet)) { throw eSet; }
+      invoices = await fetchAll(function () { return db.from('accounting_invoices').select(INV_COLS).order('id', { ascending: true }); });
+    }
     var customers = await fetchAll(function () { return db.from('accounting_customers').select('id, company_name, contact_name, business_tag').order('id', { ascending: true }); });
     var payments = await fetchAll(function () { return db.from('accounting_invoice_payments').select('id, accounting_invoice_id, amount, payment_date, voided, sync_status').order('id', { ascending: true }); });
 

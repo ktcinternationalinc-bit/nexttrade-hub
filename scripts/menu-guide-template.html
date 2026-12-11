@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hub menu guide</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;700&display=swap">
+<style>
+/* Help · New menu guide. Made by scripts/build-menu-guide.js; shown by the Hub's Help button (src/components/MenuGuideButton.jsx) and downloadable.
+   VOICE work: a store directory for the Hub, read on a phone by people looking for a screen
+   IDEA the "you are here" board in a big building: old floor plan on the left, new floor plan on the right, arrows between
+   PICTURE one flow drawing: 21 old menu places to 10 new groups, band width = screens moved; tap a side to list them
+   COLOUR the Hub's house look: true black ground, white ink, one gold accent, solid green / blue / red blocks with black text
+   TYPE Space Grotesk 700 for titles and figures + Inter for text
+   LAYOUT laptop: title, gold notice, figure row, the flow drawing full width, then search + table, then both menus as cards; phone: same order, one column */
+:root{color-scheme:dark;--bg:#000;--ink:#fff;--ink2:#d5dce4;--ink3:#9aa6b4;--panel:#0b0d10;--panel2:#161b21;--line:#303a46;--gold:#f5b800;--g:#22c55e;--b:#38bdf8;--r:#f87171}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,system-ui,sans-serif;font-weight:700;letter-spacing:-.02em;line-height:1.08;margin:0}
+h1{font-size:clamp(32px,5vw,50px);text-wrap:balance}
+h2{font-size:clamp(24px,3vw,32px);margin-bottom:6px}
+.band{padding:clamp(22px,3.5vw,48px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lede{color:var(--ink2);max-width:68ch;margin:10px 0 0}
+section[id]{scroll-margin-top:56px}
+.nav{position:sticky;top:0;z-index:5;background:#000;border-bottom:1px solid var(--line);display:flex;gap:2px;overflow-x:auto;padding:0 max(5vw,16px)}
+.nav a{flex:none;color:var(--ink2);text-decoration:none;font-weight:600;font-size:14px;padding:12px 12px}
+.nav a:hover,.nav a:focus-visible{color:#000;background:var(--gold);outline:none}
+.notice{background:var(--gold);color:#000;border-radius:2px;padding:16px 18px;margin-top:20px;display:grid;gap:6px}
+.notice b{font-size:18px}
+.notice p{margin:0}
+.mine{flex:none;display:inline-block;font-style:normal;font-weight:700;font-size:12px;line-height:1.3;padding:2px 7px;margin-top:6px;border-radius:2px;color:var(--gold);border:1px solid var(--gold);white-space:nowrap}
+.item .ck{color:var(--gold);font-weight:700}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(10.5em,1fr));gap:0;margin-top:22px;border-top:2px solid var(--ink)}
+.fig1{padding:12px 14px 10px 0;border-right:1px solid var(--line)}
+.fig1:last-child{border-right:0}
+.fig1 strong{display:block;font:700 clamp(30px,4vw,44px)/1 "Space Grotesk",Inter,sans-serif;font-variant-numeric:tabular-nums}
+.fig1 span{display:block;color:var(--ink2);font-size:14px;margin-top:6px}
+.fig1.ok strong{color:var(--g)}
+.cap{color:var(--ink2);font-size:15px;max-width:80ch;margin:4px 0 14px}
+.scroll{overflow-x:auto}
+#flowbox{border:1px solid var(--line);background:var(--panel);border-radius:2px}
+#flow{display:block}
+#flow text{font:600 12.5px Inter,system-ui,sans-serif;fill:#fff;paint-order:stroke;stroke:var(--panel);stroke-width:4px;cursor:pointer}
+#flow .hd{fill:var(--gold);font-weight:700}
+#flow .node,#flow .band{cursor:pointer}
+.moved{margin-top:12px;border:1px solid var(--line);border-radius:2px;background:var(--panel);padding:14px 16px}
+.moved h3{font-size:19px;margin-bottom:8px}
+.moved ul{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.moved li{display:grid;grid-template-columns:minmax(0,14em) minmax(0,1fr);gap:10px;align-items:start}
+.moved .to{background:var(--gold);color:#000;font-weight:700;padding:3px 8px;border-radius:2px}
+.find{display:grid;gap:12px}
+label.big{font-weight:700;font-size:15px}
+#q{width:100%;font:16px Inter,system-ui,sans-serif;padding:13px 14px;background:#000;color:#fff;border:2px solid var(--gold);border-radius:2px}
+#q:focus{outline:3px solid #fff;outline-offset:1px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{min-height:44px;padding:8px 14px;font:600 14px Inter,system-ui,sans-serif;background:var(--panel2);color:#fff;border:1px solid var(--line);border-radius:2px;cursor:pointer}
+.chip[aria-pressed=true]{background:var(--gold);color:#000;border-color:var(--gold)}
+.chip:focus-visible,.item:focus-visible{outline:3px solid #fff;outline-offset:1px}
+.tryit{color:var(--ink2);font-size:14px}
+.tryit button{min-height:36px;padding:4px 10px;margin:2px 4px 2px 0;font:600 14px Inter,sans-serif;background:#000;color:var(--gold);border:1px solid var(--gold);border-radius:2px;cursor:pointer}
+#count{font-weight:700}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th:nth-child(2),th:nth-child(3){width:25%}
+th{text-align:left;font-size:13px;color:var(--ink3);font-weight:600;border-bottom:2px solid var(--ink);padding:8px 10px 8px 0}
+td{border-bottom:1px solid var(--line);padding:10px 10px 10px 0;vertical-align:top}
+tr.flash td{background:#2a2206}
+.nm{font-weight:700}
+.was{display:block;color:var(--ink3);font-size:13px}
+.route{display:inline-flex;flex-wrap:wrap;align-items:center;gap:3px}
+.route b{font-weight:600;font-size:13.5px;padding:2px 7px;border-radius:2px;background:var(--panel2);border:1px solid var(--line);color:#fff}
+.route.nw b{border-color:var(--gold)}
+.route i{font-style:normal;color:var(--gold);font-weight:700}
+.none{display:inline-block;font-weight:700;font-size:13px;padding:2px 7px;border-radius:2px;background:#fff;color:#000}
+.who{display:flex;gap:8px;align-items:flex-start}
+.blk{flex:none;display:inline-block;font-style:normal;font-weight:700;font-size:12px;line-height:1.3;padding:3px 7px;border-radius:2px;color:#000;white-space:nowrap}
+.blk.g{background:var(--g)}.blk.b{background:var(--b)}.blk.r{background:var(--r)}.blk.w{background:#fff}
+.who span:last-child{color:var(--ink2);font-size:13.5px}
+.inside{display:block;margin-top:6px;font-size:13.5px;color:var(--ink2)}
+.inside em{font-style:normal;color:#000;background:var(--gold);padding:0 4px;border-radius:2px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px;align-items:start}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:2px}
+.card>header{display:flex;justify-content:space-between;gap:10px;align-items:baseline;background:var(--gold);color:#000;padding:8px 12px;font:700 17px "Space Grotesk",Inter,sans-serif;border-radius:2px 2px 0 0}
+.card.old>header{background:#fff}
+.card>header small{font:700 13px Inter,sans-serif}
+.card ul{list-style:none;margin:0;padding:6px 0}
+.item{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px;align-items:start;width:100%;text-align:left;background:none;border:0;color:#fff;font:15px/1.35 Inter,system-ui,sans-serif;padding:7px 12px;cursor:pointer;min-height:40px}
+.item:hover{background:var(--panel2)}
+.item .sq{width:12px;height:12px;margin-top:4px;border-radius:1px}
+.sq.g{background:var(--g)}.sq.b{background:var(--b)}.sq.r{background:var(--r)}
+.item small{display:block;color:var(--ink3);font-size:13px}
+.item small i{font-style:normal;color:var(--gold);font-weight:700}
+.line{padding:6px 12px 2px;font-weight:700;font-size:15px;border-top:1px solid var(--line)}
+.line:first-child{border-top:0}
+.tabs .item{padding-left:26px}
+.row{margin:4px 10px 8px;border:1px solid var(--line);border-radius:2px}
+.row>div{padding:5px 10px;background:var(--panel2);font-size:13px;font-weight:700;color:var(--ink2)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin:6px 0 14px;font-size:14px;color:var(--ink2)}
+.legend span{display:inline-flex;gap:6px;align-items:center}
+.doors{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr));gap:12px}
+.door{border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:2px;padding:12px 14px;background:var(--panel)}
+.door h3{font-size:17px;margin-bottom:4px}
+.door p{margin:0;color:var(--ink2);font-size:15px}
+.changes{display:grid;gap:10px;margin:0;padding:0;list-style:none;max-width:90ch}
+.changes li{padding:12px 14px;background:var(--panel);border:1px solid var(--line);border-radius:2px}
+.changes b{color:var(--gold)}
+footer{color:var(--ink3);font-size:14px;border-top:1px solid var(--line)}
+@media(max-width:600px){
+ table{font-size:14px}
+ .stack thead{display:none}
+ .stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}
+ .stack td{display:block;border:0;padding:4px 0}
+ .stack td::before{content:attr(data-l);display:block;font-size:12px;color:var(--ink3);font-weight:600}
+ .moved li{grid-template-columns:minmax(0,1fr)}
+ .fig1{border-right:0;border-bottom:1px solid var(--line)}
+}
+@media(prefers-reduced-motion:no-preference){#flow .band{transition:fill-opacity .2s}}
+</style>
+</head>
+<body>
+<nav class="nav" aria-label="Sections"><a href="#map">Old → new</a><a href="#find">Find a screen</a><a href="#new">New menu</a><a href="#old">Old menu</a><a href="#doors">Other doors</a><a href="#changed">What changed</a></nav>
+
+<section class="band"><div class="wrap">
+ <h1>Where everything lives in the Hub</h1>
+ <p class="lede">Every screen of the Hub, where it sits in the old left-hand menu, where it sits in the new one, and who can open it. Search by screen name or by the job you want to do.</p>
+ <div class="notice" role="note" id="notice"></div>
+ <div class="figs" id="figs"></div>
+</div></section>
+
+<section class="band" id="map" style="padding-top:8px"><div class="wrap">
+ <h2>Old menu → new menu</h2>
+ <p class="cap">Left: the old left-hand menu, with the Accounting button opened up into its <span data-n="rows"></span> rows. Right: the <span data-n="groups"></span> groups of the new menu. Each band is a set of screens that moved; a thicker band is more screens. Tap any name on either side to list the screens.</p>
+ <div class="scroll" id="flowbox"><svg id="flow" role="img" aria-label="Flow drawing: each old menu group on the left splits into the new menu groups on the right."></svg></div>
+ <div class="moved" id="moved" aria-live="polite"></div>
+</div></section>
+
+<section class="band" id="find"><div class="wrap find">
+ <h2>Find a screen</h2>
+ <label class="big" for="q">Type a screen name, or a job like "wire", "vendor statement", "reminder", "payroll"</label>
+ <input id="q" type="search" autocomplete="off" placeholder="Search every screen and what is inside it">
+ <div class="tryit">Try: <button type="button" data-q="wire">wire</button><button type="button" data-q="vendor statement">vendor statement</button><button type="button" data-q="reminder">reminder</button><button type="button" data-q="warehouse">warehouse</button><button type="button" data-q="proforma">proforma</button><button type="button" data-q="treasury">treasury</button></div>
+ <div class="chips" id="filters" role="group" aria-label="Show"></div>
+ <div class="legend"><span><i class="blk g">Everyone</i> unless turned off</span><span><i class="blk b">Needs a switch</i> given in Settings</span><span><i class="blk r">Super admin only</i></span><span><i class="blk w">Only in new menu</i></span></div>
+ <div><span id="count"></span></div>
+ <div class="scroll"><table class="stack"><thead><tr><th>Screen</th><th>Old menu: how to get there</th><th>New menu: how to get there</th><th>Who sees it</th></tr></thead><tbody id="rows"></tbody></table></div>
+ <div id="every"></div>
+</div></section>
+
+<section class="band" id="new"><div class="wrap">
+ <h2>The new menu</h2>
+ <p class="cap"><span data-n="groups"></span> groups, <span data-n="lines"></span> menu lines. A line with more than one screen shows them as tabs across the top of the page. A person only sees the lines they are allowed to open; a group with nothing for them disappears. Tap any screen to see both ways to it.</p>
+ <div class="cards" id="newcards"></div>
+</div></section>
+
+<section class="band" id="old"><div class="wrap">
+ <h2>The old menu</h2>
+ <p class="cap"><span data-n="oldgroups"></span> groups in the left menu. The Accounting button opens a page with its own rows of buttons across the top: those <span data-n="rows"></span> rows are drawn inside USA FINANCE. Under each screen: where it is now.</p>
+ <div class="cards" id="oldcards"></div>
+</div></section>
+
+<section class="band" id="doors"><div class="wrap">
+ <h2>Not a menu line, but still there</h2>
+ <p class="cap">Some things live inside a screen or in their own page. This is how to reach them.</p>
+ <div class="doors">
+  <div class="door"><h3>This guide</h3><p>The Help button at the top of every screen, in both menus. "Download" saves a copy you can open without the Hub.</p></div>
+  <div class="door"><h3>Top bar, on every screen</h3><p>Search, the notification bell, the phone, quick-add, keyboard shortcuts, the language switch and the version badge. Same in both menus.</p></div>
+  <div class="door"><h3>Back bar on every USA accounting screen</h3><p>Takes you back to where you came from, with your filters kept. Same in both menus.</p></div>
+  <div class="door"><h3>Sign out</h3><p>Bottom of the left menu, in both menus.</p></div>
+  <div class="door"><h3>New Home (Ask the Hub)</h3><p>With the new menu on, My day › My work › Work feed & home shows the new black Home. The old Home is folded underneath it.</p></div>
+  <div class="door"><h3>Who owns each task</h3><p>On the work feed: the "Pick owners" button. Admins and the super admin only.</p></div>
+  <div class="door"><h3>Team activity</h3><p>Old: SYSTEM › Admin › Team Activity. New: Set-up › Admin & HR › Team Activity. Super admin, and people who have others reporting to them.</p></div>
+  <div class="door"><h3>In & out (stock bought, scanned, sold, left)</h3><p>Inside Profitability: the "In & out (stock)" view. Old: USA FINANCE › Accounting › REPORTS · SALES & CUSTOMERS › Profitability. New: USA · Reports › Profitability.</p></div>
+  <div class="door"><h3>Tax pack</h3><p>Its own page: hub.ktcus.com/tax-pack. Outside accountants land there right after signing in and see nothing else. The super admin also finds an "Open the Tax pack" link inside Transaction history and Wave clean-up.</p></div>
+  <div class="door"><h3>Watch page</h3><p>hub.ktcus.com/watch. Linked as "Full watch page" from My day › My work › Out of the ordinary. Super admin only.</p></div>
+  <div class="door"><h3>Warehouse in its own window</h3><p>Live warehouse and Test copy both have an "open in its own window" button. The warehouse keeps its own sign-in.</p></div>
+ </div>
+</div></section>
+
+<section class="band" id="changed"><div class="wrap">
+ <h2>What changed</h2>
+ <ul class="changes" id="changes"></ul>
+</div></section>
+
+<footer class="band"><div class="wrap" id="foot"></div></footer>
+
+<script type="application/json" id="data">__DATA__</script>
+<script>
+{
+const D = JSON.parse(document.getElementById('data').textContent);
+// who is looking (set by the Hub's Help button): viewer 'super' sees every screen; 'person' gets the screens they can open marked
+let MINE = D.viewer === 'person' && Array.isArray(D.mine) ? new Set(D.mine) : null;
+const isMine = k => !!MINE && MINE.has(k);
+document.querySelectorAll('[data-n]').forEach(el => { const n = el.dataset.n; el.textContent = n === 'rows' ? D.acctRows.length : n === 'groups' ? D.newMenu.length : n === 'lines' ? D.newMenu.reduce((a, g) => a + g.lines.length, 0) : n === 'oldgroups' ? D.oldSidebar.length : ''; });
+document.getElementById('notice').innerHTML = D.newMenuSuperOnly
+ ? '<b>Today only the super admin can turn the new menu on.</b><p>It sits behind a switch nobody else sees. Everyone else still has the old menu. Both menus open the same screens, with the same data and the same permissions.</p>' +
+   (D.viewer === 'super' ? '<p>To try it: at the top of the left menu tap the gold button "New menu: OFF · tap to try it". Tap it again to go back. It only changes the menu on that one computer or phone.</p>'
+    : '<p>Until it is switched on for everyone, use the "Old menu" column. When it is, use the "New menu" column: the screens and what you may open stay the same.</p>')
+ : '<b>The new menu is on.</b><p>Both columns are kept so you can find a screen you knew from the old menu. The screens and what you may open are the same.</p>';
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const byKey = {}; D.dests.forEach(d => { byKey[d.key] = d; });
+const WHO = { all: ['Everyone', 'g'], sw: ['Needs a switch', 'b'], sa: ['Super admin only', 'r'] };
+const shortRow = r => String(r || '').split(' — ')[0];
+const oldRoute = d => d.old ? (d.top ? d.old : ['USA FINANCE', 'Accounting', shortRow(d.oldRow), d.oldName]) : null;
+const route = (arr, cls) => arr ? '<span class="route ' + cls + '">' + arr.filter((p, i) => i === 0 || p !== arr[i - 1]).map(p => '<b>' + esc(p) + '</b>').join('<i>›</i>') + '</span>' : '<span class="none">No button in the old menu</span>';
+const whoHtml = d => '<div class="who"><i class="blk ' + WHO[d.whoKind][1] + '">' + WHO[d.whoKind][0] + '</i><span>' + esc(d.who) + '</span></div>';
+const newShort = d => d.nw ? d.nw.slice(0, 2).join(' › ') : 'not in the new menu';
+
+// ── order: the old menu, top to bottom ──
+const leftIds = [];
+D.oldSidebar.forEach(g => { leftIds.push(g.group); if (g.group === 'USA FINANCE') D.acctRows.forEach(r => leftIds.push('Accounting · ' + shortRow(r.row))); });
+leftIds.push('No button');
+const rightIds = D.newMenu.map(g => g.label);
+const order = {}; let n = 0;
+D.oldSidebar.forEach(g => { g.items.forEach(k => { order[k] = n++; }); if (g.group === 'USA FINANCE') D.acctRows.forEach(r => r.items.forEach(k => { order['accounting:' + k] = n++; })); });
+const sorted = D.dests.slice().sort((a, b) => (order[a.key] ?? 999) - (order[b.key] ?? 999));
+
+// ── figures ──
+const acctN = D.dests.filter(d => !d.top).length, onlyNew = D.dests.filter(d => d.flag === 'new-only').length, missing = D.dests.filter(d => d.flag === 'old-only').length;
+const lines = D.newMenu.reduce((a, g) => a + g.lines.length, 0);
+document.getElementById('figs').innerHTML = [
+ [D.dests.length, 'screens in the Hub'], [D.newMenu.length, 'groups in the new menu (' + lines + ' lines)'], [missing, 'screens missing from the new menu', 'ok'],
+ [onlyNew, 'screens only in the new menu'], [acctN, 'Accounting screens, now spread over ' + new Set(D.dests.filter(d => !d.top).map(d => d.newGroup)).size + ' groups']
+].map(f => '<div class="fig1 ' + (f[2] || '') + '"><strong>' + f[0] + '</strong><span>' + esc(f[1]) + '</span></div>').join('');
+
+// ── the flow drawing ──
+const svg = document.getElementById('flow'), box = document.getElementById('flowbox');
+const leftLabel = id => id === 'USA FINANCE' ? 'USA FINANCE › Bank' : id.indexOf('Accounting · ') === 0 ? (s => s.charAt(0) + s.slice(1).toLowerCase())(id.slice(13)).replace('reports · ', 'Reports: ').replace('Reports · ', 'Reports: ').replace(' (clickbooks)', '') : id === 'No button' ? 'No button (old menu)' : id;
+const flows = {};
+D.dests.forEach(d => { const k = d.oldGroup + '|' + d.newGroup; (flows[k] = flows[k] || { l: d.oldGroup, r: d.newGroup, items: [] }).items.push(d); });
+let sel = { side: 'l', id: leftIds.indexOf('Accounting · BUYING') >= 0 ? 'Accounting · BUYING' : leftIds[0] };
+function draw() {
+ const W = Math.max(740, box.clientWidth), u = 7, gap = 8, head = 24, top = 14;
+ const cnt = (side, id) => D.dests.filter(d => (side === 'l' ? d.oldGroup : d.newGroup) === id).length;
+ const firstAcct = leftIds.findIndex(id => id.indexOf('Accounting · ') === 0);
+ const L = {}; let y = top;
+ leftIds.forEach((id, i) => { if (i === firstAcct) y += head; L[id] = { y, h: cnt('l', id) * u }; y += L[id].h + gap; });
+ const Hl = y - gap - top, used = D.dests.length * u, rg = (Hl - used) / (rightIds.length - 1);
+ const R = {}; y = top; rightIds.forEach(id => { R[id] = { y, h: cnt('r', id) * u }; y += R[id].h + rg; });
+ const H = Hl + top * 2, xl = 214, xr = W - 222, nw = 10;
+ const lo = {}, ro = {};
+ const fl = Object.values(flows);
+ leftIds.forEach(id => { let o = L[id].y; fl.filter(f => f.l === id).sort((a, b) => rightIds.indexOf(a.r) - rightIds.indexOf(b.r)).forEach(f => { f.y0 = o; o += f.items.length * u; }); });
+ rightIds.forEach(id => { let o = R[id].y; fl.filter(f => f.r === id).sort((a, b) => leftIds.indexOf(a.l) - leftIds.indexOf(b.l)).forEach(f => { f.y1 = o; o += f.items.length * u; }); });
+ const on = f => (sel.side === 'l' && f.l === sel.id) || (sel.side === 'r' && f.r === sel.id) || (sel.side === 'f' && f.l + '|' + f.r === sel.id);
+ const x1 = xl + nw, x2 = xr, xm = (x1 + x2) / 2;
+ let s = '';
+ fl.forEach(f => { const h = f.items.length * u, a = f.y0, b = f.y1, hit = on(f);
+  s += '<path class="band" data-f="' + esc(f.l + '|' + f.r) + '" d="M' + x1 + ' ' + a + 'C' + xm + ' ' + a + ' ' + xm + ' ' + b + ' ' + x2 + ' ' + b + 'L' + x2 + ' ' + (b + h) + 'C' + xm + ' ' + (b + h) + ' ' + xm + ' ' + (a + h) + ' ' + x1 + ' ' + (a + h) + 'Z" fill="' + (hit ? '#f5b800' : '#3b4757') + '" fill-opacity="' + (hit ? .9 : .55) + '"><title>' + esc(leftLabel(f.l) + ' → ' + f.r + ': ' + f.items.length) + '</title></path>'; });
+ s += '<text class="hd" x="' + (xl - 10) + '" y="' + (L[leftIds[firstAcct]].y - 9) + '" text-anchor="end">USA FINANCE › Accounting:</text>';
+ leftIds.forEach(id => { const p = L[id], hit = sel.side === 'l' && sel.id === id;
+  s += '<rect class="node" data-l="' + esc(id) + '" x="' + xl + '" y="' + p.y + '" width="' + nw + '" height="' + Math.max(p.h, 2) + '" fill="' + (hit ? '#f5b800' : '#ffffff') + '"/>';
+  s += '<text data-l="' + esc(id) + '" x="' + (xl - 8) + '" y="' + (p.y + p.h / 2 + 4) + '" text-anchor="end"' + (hit ? ' style="fill:#f5b800"' : '') + '>' + esc(leftLabel(id)) + ' (' + cnt('l', id) + ')</text>'; });
+ rightIds.forEach(id => { const p = R[id], hit = sel.side === 'r' && sel.id === id;
+  s += '<rect class="node" data-r="' + esc(id) + '" x="' + xr + '" y="' + p.y + '" width="' + nw + '" height="' + p.h + '" fill="' + (hit ? '#f5b800' : '#ffffff') + '"/>';
+  s += '<text data-r="' + esc(id) + '" x="' + (xr + nw + 8) + '" y="' + (p.y + p.h / 2 + 4) + '"' + (hit ? ' style="fill:#f5b800"' : '') + '>' + esc(id) + ' (' + cnt('r', id) + ')</text>'; });
+ svg.setAttribute('width', W); svg.setAttribute('height', H); svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+ svg.innerHTML = s;
+ showMoved(fl.filter(on));
+}
+function showMoved(list) {
+ const el = document.getElementById('moved');
+ const lname = id => (id.indexOf('Accounting · ') === 0 ? 'Accounting › ' : '') + leftLabel(id);
+ const title = sel.side === 'l' ? lname(sel.id) + ': where its screens went' : sel.side === 'r' ? 'New group ' + sel.id + ': where its screens came from' : lname(sel.id.split('|')[0]) + ' → ' + sel.id.split('|')[1];
+ el.innerHTML = '<h3>' + esc(title) + '</h3><ul>' + list.map(f => '<li><span class="to">' + esc(sel.side === 'r' ? 'from ' + lname(f.l) : '→ ' + f.r) + '</span><span>' + f.items.map(d => esc(d.oldName) + (d.renamed ? ' (now "' + esc(d.name) + '")' : '')).join(' · ') + '</span></li>').join('') + '</ul>';
+}
+svg.addEventListener('click', e => { const t = e.target.closest('[data-l],[data-r],[data-f]'); if (!t) return;
+ sel = t.dataset.l ? { side: 'l', id: t.dataset.l } : t.dataset.r ? { side: 'r', id: t.dataset.r } : { side: 'f', id: t.dataset.f }; draw(); });
+let lastW = 0;
+const flowRO = new ResizeObserver(() => { if (box.clientWidth !== lastW) { lastW = box.clientWidth; draw(); } }); flowRO.observe(box);
+
+// ── find a screen ──
+const FILTERS = [['all', 'All screens', () => true], ['mine', 'Screens I can open', d => isMine(d.key)], ['acct', 'Were under Accounting', d => !d.top], ['newonly', 'Only in new menu', d => d.flag === 'new-only'], ['sa', 'Super admin only', d => d.whoKind === 'sa'], ['renamed', 'New name', d => d.renamed]];
+let filt = 'all';
+const fbox = document.getElementById('filters');
+function renderFilters() { fbox.innerHTML = FILTERS.filter(f => f[0] !== 'mine' || MINE).map(f => '<button type="button" class="chip" data-f="' + f[0] + '" aria-pressed="' + (f[0] === filt) + '">' + esc(f[1]) + ' (' + D.dests.filter(f[2]).length + ')</button>').join(''); }
+renderFilters();
+fbox.addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; filt = b.dataset.f; fbox.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.f === filt)); render(); });
+const hay = d => [d.name, d.oldName, (oldRoute(d) || []).join(' '), (d.nw || []).join(' '), d.who, d.oldGroup, d.newGroup].join(' ').toLowerCase();
+const qEl = document.getElementById('q');
+let flashKey = '';
+function render() {
+ const q = qEl.value.trim().toLowerCase(), words = q.split(/\s+/).filter(Boolean), test = FILTERS.find(f => f[0] === filt)[2];
+ const ins = {}; if (q.length >= 3) D.inside.forEach(r => { if (r.t.toLowerCase().indexOf(q) >= 0) (ins[r.d] = ins[r.d] || []).push(r.t); });
+ const rows = sorted.filter(d => test(d) && (!words.length || words.every(w => hay(d).indexOf(w) >= 0) || ins[d.key]));
+ document.getElementById('count').textContent = rows.length + (rows.length === 1 ? ' screen' : ' screens') + (q ? ' match "' + qEl.value.trim() + '"' : '');
+ const mark = t => { const i = t.toLowerCase().indexOf(q); return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<em>' + esc(t.slice(i, i + q.length)) + '</em>' + esc(t.slice(i + q.length)); };
+ document.getElementById('rows').innerHTML = rows.map(d => '<tr id="r-' + esc(d.key.replace(/[^a-z0-9]/gi, '-')) + '"' + (d.key === flashKey ? ' class="flash"' : '') + '><td data-l="Screen"><span class="nm">' + esc(d.name) + '</span>' + (d.renamed ? '<span class="was">old name: ' + esc(d.oldName) + '</span>' : '') + (ins[d.key] ? '<span class="inside">Inside: ' + ins[d.key].slice(0, 4).map(mark).join(' · ') + (ins[d.key].length > 4 ? ' · and ' + (ins[d.key].length - 4) + ' more' : '') + '</span>' : '') + '</td><td data-l="Old menu">' + route(oldRoute(d), 'od') + '</td><td data-l="New menu">' + route(d.nw, 'nw') + (d.flag === 'new-only' ? ' <i class="blk w">Only in new menu</i>' : '') + '</td><td data-l="Who sees it">' + whoHtml(d) + (isMine(d.key) ? '<i class="mine">You can open it</i>' : '') + '</td></tr>').join('') || '<tr><td colspan="4">Nothing found. Try a shorter word, or "All screens".</td></tr>';
+ const ev = []; ['header', 'accounting_shell'].forEach(k => { if (ins[k]) ev.push((k === 'header' ? 'Top bar, every screen: ' : 'Every USA accounting screen: ') + ins[k].map(mark).join(' · ')); });
+ document.getElementById('every').innerHTML = ev.map(t => '<p class="inside">' + t + '</p>').join('');
+}
+qEl.addEventListener('input', () => { flashKey = ''; render(); });
+document.querySelector('.tryit').addEventListener('click', e => { const b = e.target.closest('[data-q]'); if (!b) return; qEl.value = b.dataset.q; flashKey = ''; render(); });
+function jump(key) { const d = byKey[key]; if (!d) return; filt = 'all'; fbox.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.f === 'all')); qEl.value = d.name; flashKey = key; render();
+ const row = document.getElementById('r-' + key.replace(/[^a-z0-9]/gi, '-')); (row || document.getElementById('find')).scrollIntoView({ block: 'center' }); }
+
+// ── the two menus as cards ──
+const itemBtn = (d, label, sub) => '<li><button type="button" class="item" data-k="' + esc(d.key) + '"><span class="sq ' + WHO[d.whoKind][1] + '" title="' + WHO[d.whoKind][0] + '"></span><span>' + esc(label) + (isMine(d.key) ? ' <span class="ck" title="You can open it">✓</span>' : '') + (sub ? '<small>' + sub + '</small>' : '') + '</span></button></li>';
+function renderCards() {
+document.getElementById('newcards').innerHTML = D.newMenu.map(g => {
+ const n = g.lines.reduce((a, l) => a + l.tabs.length, 0);
+ return '<article class="card"><header><span>' + esc(g.label) + '</span><small>' + n + (n === 1 ? ' screen' : ' screens') + '</small></header><ul>' + g.lines.map(l => {
+  const one = l.tabs.length === 1 && l.tabs[0].label === l.label;
+  const sub = d => d.flag === 'new-only' ? '<i>new</i> · no button in the old menu' : 'was: ' + esc((d.top ? oldRoute(d).slice(-2) : oldRoute(d).slice(1)).join(' › '));
+  if (one) { const d = byKey[l.tabs[0].key]; return itemBtn(d, l.label, sub(d)); }
+  return '<li><div class="line">' + esc(l.label) + '</div><ul class="tabs">' + l.tabs.map(t => itemBtn(byKey[t.key], t.label, sub(byKey[t.key]))).join('') + '</ul></li>';
+ }).join('') + '</ul></article>';
+}).join('');
+const nowSub = d => '<i>now:</i> ' + esc(newShort(d));
+document.getElementById('oldcards').innerHTML = D.oldSidebar.map(g => {
+ let body = g.items.map(k => { const d = byKey[k]; if (d) return itemBtn(d, d.oldName, nowSub(d));
+  return '<li><div class="line">Accounting (one button, ' + acctN + ' screens)</div>' + D.acctRows.map(r => '<div class="row"><div>' + esc(r.row) + '</div><ul>' + r.items.map(a => { const x = byKey['accounting:' + a]; return x ? itemBtn(x, x.oldName, nowSub(x)) : ''; }).join('') + '</ul></div>').join('') + '</li>'; }).join('');
+ return '<article class="card old"><header><span>' + esc(g.group) + '</span><small>' + (g.group === 'USA FINANCE' ? 1 + acctN : g.items.length) + '</small></header><ul>' + body + '</ul></article>';
+}).join('') + '<article class="card old"><header><span>No button</span><small>' + onlyNew + '</small></header><ul>' + D.dests.filter(d => d.flag === 'new-only').map(d => itemBtn(d, d.oldName, nowSub(d))).join('') + '</ul></article>';
+}
+renderCards();
+document.querySelectorAll('.cards').forEach(c => c.addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (b) jump(b.dataset.k); }));
+
+// ── what changed ──
+const ren = D.dests.filter(d => d.renamed);
+const nwOnly = D.dests.filter(d => d.flag === 'new-only');
+const acctGroups = [...new Set(D.dests.filter(d => !d.top).map(d => d.newGroup))];
+document.getElementById('changes').innerHTML = [
+ '<b>Nothing is missing.</b> All ' + D.dests.length + ' screens have exactly one place in the new menu. Checked line by line against the Hub code' + (D.problems.length ? ', with these problems: ' + esc(D.problems.join('; ')) : '') + '.',
+ '<b>Accounting is no longer one button.</b> Its ' + acctN + ' screens now sit in ' + esc(acctGroups.join(', ')) + '. Its row of buttons across the top is replaced by the new menu and the tabs above each screen.',
+ '<b>Only in the new menu (' + nwOnly.length + '):</b> ' + esc(nwOnly.map(d => d.name).join(', ')) + '. The old menu never had a button for them.' + (nwOnly.every(d => d.whoKind === 'sa') ? ' All are super admin only.' : ''),
+ '<b>Same permissions.</b> The new menu shows a person exactly the screens the old menu shows them. It gives nobody a new screen.',
+ '<b>New names (' + ren.length + '):</b> ' + ren.map(d => esc(d.oldName) + ' → ' + esc(d.name)).join(' · ') + '.',
+ '<b>My day gathers your own work:</b> the work feed (old OVERVIEW › Dashboard), "Waiting for me" (old Accounting › BUYING) and the Calendar (old PEOPLE).'
+].map(t => '<li>' + t + '</li>').join('');
+const footText = () => 'Made from the Hub\'s own menu code, so it shows the menus as they are. The "inside a screen" search uses the Hub screen register (the list of what each screen holds).' + (MINE ? ' A ✓ marks the screens you can open today.' : '');
+document.getElementById('foot').textContent = footText();
+// the Hub tells this page later which screens the person can open (one of them needs a server check first)
+window.addEventListener('message', e => {
+ if (e.source !== window.parent || !e.data || e.data.type !== 'hub-guide-mine' || !Array.isArray(e.data.keys) || D.viewer !== 'person') return;
+ MINE = new Set(e.data.keys); D.mine = e.data.keys;
+ renderFilters(); renderCards(); render(); document.getElementById('foot').textContent = footText();
+});
+
+// in-page links (the section bar): scroll inside this page. In the Hub this page sits in a frame whose base address is the Hub's,
+// so a plain #link would load another page into the frame instead of scrolling.
+document.addEventListener('click', e => {
+ const a = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+ if (!a) return;
+ const t = document.getElementById(a.getAttribute('href').slice(1));
+ e.preventDefault();
+ if (t) t.scrollIntoView({ block: 'start' });
+});
+
+// Esc: in the search box with words in it, clear the words; anywhere else, ask the Hub to close the guide. Keys typed in here never
+// reach the Hub's own window, so the Hub cannot see this Esc itself. Outside the Hub (the downloaded file) there is nothing to close.
+document.addEventListener('keydown', e => {
+ if (e.key !== 'Escape') return;
+ if (e.target === qEl && qEl.value) { e.preventDefault(); qEl.value = ''; flashKey = ''; render(); return; }
+ if (window.parent !== window) window.parent.postMessage({ type: 'hub-guide-close' }, '*');
+});
+render();
+}
+</script>
+</body>
+</html>

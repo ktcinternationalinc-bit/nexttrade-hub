@@ -23,6 +23,8 @@ import CustomsInvoiceBox from './CustomsInvoiceBox'; // v55.83-XD — customs in
 import ShippingPartsBox from './ShippingPartsBox'; // v55.83-WH — internal breakdown of the shipping (never printed)
 import CustomerDoesBox from './CustomerDoesBox'; // v55.83-SCO — customer does their own trucking / freight
 import { CashInvoiceReceipt } from './CashOnHandPanel';
+import { isInvoiceSettled, settledOpen, SETTLED_COLOURS, SETTLED_BALANCE_TEXT } from '../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
+import InvoiceSettleBox from './InvoiceSettleBox';
 import { invoiceListStatus, invoiceListGroup } from '../lib/invoice-list-status'; // Invoices merge (5 Dec 2026) — Open / Paid / Drafts buttons, display only
 import { invoiceClosedTag } from '../lib/invoice-closed'; // Max 5 Dec 2026 — closed as paid without a payment (small grey tag)
 import { sortInvoiceRows, nextInvoiceSort, invoiceDaysLate, localToday, aggregateByCustomer, CUSTOMER_SORT_COLUMNS, CUSTOMER_DEFAULT_SORT } from '../lib/invoice-sort-late'; // Invoices try-out (Max 5 Dec) — column sort + late rows, display only
@@ -346,7 +348,7 @@ export default function AccountingInvoicesTab(props) {
   // By customer (Max 5 Dec: "sort by customer and get their aggregated values ... what his totals are, how much he owes") —
   // one line per customer from the SAME rows and the SAME amounts the list shows (aggregateByCustomer adds them up, nothing else).
   function mergedCustKey(r) { return r.accounting_customer_id ? String(r.accounting_customer_id) : '__none__'; }
-  function mergedCustItem(r) { var c = rowCalc(r); return { customerId: mergedCustKey(r), name: custName(r.accounting_customer_id), total: c.total, paid: c.paid, balance: c.balance, daysLate: mergedDaysLate(r), invoiceDate: r.invoice_date, dueDate: r.due_date }; }
+  function mergedCustItem(r) { var c = rowCalc(r); return { customerId: mergedCustKey(r), name: custName(r.accounting_customer_id), total: c.total, paid: c.paid, balance: settledOpen(r, c.balance), daysLate: mergedDaysLate(r), invoiceDate: r.invoice_date, dueDate: r.due_date }; }
   var mergedCustomers = null;   // By customer view lines
   var mergedCustSummary = null; // the one-customer strip above the list
   var mergedCounts = null;
@@ -999,6 +1001,13 @@ export default function AccountingInvoicesTab(props) {
       var compName = c.company_name || businessName;
       var compLines = [c.address, c.phone, c.email, c.website, (c.tax_id ? 'Tax ID: ' + c.tax_id : '')].filter(Boolean).map(esc).join('<br>');
       var paidRows = isInvoice() ? ('<tr><td colspan="3" class="r">Amount paid</td><td class="r">' + fmt(paid) + '</td></tr><tr><td colspan="3" class="r tot">Balance due</td><td class="r tot">' + fmt(bal) + '</td></tr>') : '';
+      // Settled (Max 11 Dec 2026: "in the invoice ... it's been [settled] to the customer, they can see it"): the printed invoice says it
+      // was settled and shows balance due 0. The internal note and the settle amount are never printed.
+      if (isInvoice() && isInvoiceSettled(row) && bal > 0.005) {
+        paidRows = '<tr><td colspan="3" class="r">Amount paid</td><td class="r">' + fmt(paid) + '</td></tr>'
+          + '<tr><td colspan="3" class="r">Settled ' + esc(String(row.settled_at).substring(0, 10)) + '</td><td class="r">' + fmt(bal) + '</td></tr>'
+          + '<tr><td colspan="3" class="r tot">Balance due (as per settlement)</td><td class="r tot">' + fmt(0) + '</td></tr>';
+      }
       var html = '<html><head><title>' + esc(num) + '</title><style>'
         + 'body{font-family:Arial,Helvetica,sans-serif;color:#111;padding:32px;max-width:780px;margin:auto}'
         + 'h1{font-size:22px;margin:0}.muted{color:#555}.r{text-align:right}'
@@ -1204,9 +1213,9 @@ export default function AccountingInvoicesTab(props) {
                     : <div className="px-2 py-1.5 text-[11px] text-slate-300">{(isInvoice() ? row.due_date : row.valid_until) || '—'}</div>}
                   <div className="px-2 py-1.5 text-right text-xs font-mono font-bold">{fmt(row.total_amount)}</div>
                   <div className="px-2 py-1.5 text-right text-[11px] font-mono text-slate-300">{isInvoice() ? fmt(rc.paid) : '—'}</div>
-                  <div className="px-2 py-1.5 text-right text-[11px] font-mono text-slate-200">{isInvoice() ? fmt(rc.balance) : '—'}</div>
+                  <div className="px-2 py-1.5 text-right text-[11px] font-mono text-slate-200" title={isInvoice() && isInvoiceSettled(row) ? SETTLED_BALANCE_TEXT : undefined}>{isInvoice() ? fmt(settledOpen(row, rc.balance)) : '—'}</div>
                   <div className="px-2 py-1.5">{isInvoice() ? <span className={'text-[9px] rounded px-1 py-0.5 font-bold ' + (row.source === 'wave_import' ? 'bg-sky-700 text-white' : 'bg-emerald-700 text-white')}>{row.source === 'wave_import' ? 'Wave' : 'Hub'}</span> : '—'}</div>
-                  <div className="px-2 py-1.5"><span className={'text-[10px] px-1.5 py-0.5 rounded font-bold ' + statusColor(isInvoice() ? row.approval_status : row.status)}>{labelStatus(isInvoice() ? row.approval_status : row.status)}</span>{isInvoice() ? <span className={'ml-1 text-[9px] px-1 py-0.5 rounded font-bold ' + (rc.paymentStatus === 'paid' ? 'bg-emerald-700 text-white' : (rc.paymentStatus === 'partial' ? 'bg-amber-200 text-amber-950' : 'bg-slate-600 text-white'))}>{rc.paymentStatus}</span> : null}{isInvoice() && invoiceClosedTag(row) ? <span className="ml-1 text-[9px] rounded px-1 py-0.5" style={{ background: '#e2e8f0', color: '#475569' }} title={invoiceClosedTag(row).title}>{invoiceClosedTag(row).label}</span> : null}{row.record_status && row.record_status !== 'active' ? <span className="ml-1 text-[9px] bg-slate-600 text-white rounded px-1 font-bold">{String(row.record_status).toUpperCase()}</span> : null}</div>
+                  <div className="px-2 py-1.5"><span className={'text-[10px] px-1.5 py-0.5 rounded font-bold ' + statusColor(isInvoice() ? row.approval_status : row.status)}>{labelStatus(isInvoice() ? row.approval_status : row.status)}</span>{isInvoice() ? (isInvoiceSettled(row) && rc.balance > 0.005 ? <span className="ml-1 text-[9px] px-1 py-0.5 rounded font-bold" style={{ background: SETTLED_COLOURS.chip, color: SETTLED_COLOURS.text }} title={SETTLED_BALANCE_TEXT + ' — the books, Wave and the tax reports still show it open'}>settled</span> : <span className={'ml-1 text-[9px] px-1 py-0.5 rounded font-bold ' + (rc.paymentStatus === 'paid' ? 'bg-emerald-700 text-white' : (rc.paymentStatus === 'partial' ? 'bg-amber-200 text-amber-950' : 'bg-slate-600 text-white'))}>{rc.paymentStatus}</span>) : null}{isInvoice() && invoiceClosedTag(row) ? <span className="ml-1 text-[9px] rounded px-1 py-0.5" style={{ background: '#e2e8f0', color: '#475569' }} title={invoiceClosedTag(row).title}>{invoiceClosedTag(row).label}</span> : null}{row.record_status && row.record_status !== 'active' ? <span className="ml-1 text-[9px] bg-slate-600 text-white rounded px-1 font-bold">{String(row.record_status).toUpperCase()}</span> : null}</div>
                   <div className="px-2 py-1.5 flex gap-1 flex-wrap">
                     <button onClick={function () { openView(row); }} className="text-[10px] bg-sky-700 hover:bg-sky-600 text-white rounded px-1.5 py-0.5 font-bold">View</button>
                     <button onClick={function () { printDoc(row); }} className="text-[10px] bg-slate-700 hover:bg-slate-600 text-white rounded px-1.5 py-0.5 font-bold" title="Print / Save PDF">Print</button>
@@ -1271,8 +1280,12 @@ export default function AccountingInvoicesTab(props) {
                   <Row k="Total" v={fmt(vc.docTot)} bold={true} />
                   {isInvoice() && <Row k="Wave imported paid" v={fmt(vc.waveImported)} />}
                   {isInvoice() && <Row k="Payments recorded in the Hub" v={fmt(vc.hubPaid)} />}
-                  {isInvoice() && <Row k="Balance due" v={fmt(vc.balance)} bold={true} />}
+                  {isInvoice() && <Row k="Balance due" v={isInvoiceSettled(viewing) && vc.balance > 0.005 ? '0.00 — as per settlement' : fmt(vc.balance)} bold={true} />}
                 </div></div>
+                {/* Settled (Max 10 + 11 Dec 2026): the mark for everyone; the note, amount and Settle / Undo for the super admin and switch holders */}
+                {isInvoice() && <div className="hub-light rounded-lg px-2 pb-2 mt-2" style={{ background: '#ffffff', color: '#0f172a' }}>
+                  <InvoiceSettleBox invoice={viewing} open={vc.balance} onChanged={function (j) { setViewing(Object.assign({}, viewing, { settled_at: j && j.action === 'settle' ? j.settled_at : null })); load(); }} />
+                </div>}
 
                 {isInvoice() && (
                   <div className="mt-3">

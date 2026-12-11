@@ -57,6 +57,7 @@ export var BANKING_GROUPS = [
     { key: US_INVOICE_EDIT_PERMISSION, label: 'Edit existing U.S. invoices', desc: 'Edit existing KTC U.S. invoices you can already see. Saving changes to an approved invoice sends it back for approval.', needsBooks: true },
     { key: 'invoice.create', label: 'Create / edit invoices', desc: 'Make and change invoices and proformas.', needsBooks: true },
     { key: 'invoice.delete', label: 'Delete / void invoices 🔒', desc: 'Delete, void, cancel, archive and restore invoices and proformas (also “Delete incl. Wave”). Only the super admin can switch it on; no role (Accounting Manager, Owner, Admin) has it by itself.', needsBooks: true },
+    { key: 'invoice.settle', label: 'Mark invoices settled 🔒', desc: 'Mark an invoice Settled (Max 10 + 11 Dec 2026): it stops being overdue or chased and shows “balance 0 as per settlement” inside the Hub, with a note and a settle amount. Also: see those notes and amounts, undo a settlement, and the Settle bucket card. The books, Wave and the tax reports keep the invoice open. Only the super admin can switch it on; no role has it by itself.', needsBooks: true },
     { key: 'accounting.customers.view', label: 'See customers', desc: 'Accounting customers (not the CRM).', needsBooks: true },
     { key: 'accounting.customers.edit', label: 'Add / change customers', desc: 'Create, edit and archive accounting customers.', needsBooks: true },
     { key: 'payments.match', label: 'Match payments to invoices', desc: 'Match a bank deposit to a customer invoice.', needsBooks: true },

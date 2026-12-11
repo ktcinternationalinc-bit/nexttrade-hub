@@ -13,6 +13,7 @@ import { fetchAllRows } from '../lib/fetch-all-rows';
 import { isPaymentVoid } from '../lib/payment-matching';
 import { getActiveWaveBusiness, scopeIfRegistered } from '../lib/wave-business';
 import { floorDateFor, labelForWindow, isWithinWindow } from '../lib/visibility-window';
+import { isInvoiceSettled, SETTLED_COLOURS, SETTLED_BALANCE_TEXT } from '../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 
 function n(v) { return v == null || v === '' ? 0 : Number(v) || 0; }
 function money(v, show) { if (!show) return '•••'; var x = n(v); return x.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -135,7 +136,7 @@ export default function AccountingCustomerHistory(props) {
   // arFloor is set → every total/count is limited to invoices dated within the window.
   function summary(custId) {
     var invs = invoicesFor(custId);
-    var s = { invoiced: 0, waveePaid: 0, hubPaid: 0, open: 0, openCount: 0, paidCount: 0, partialCount: 0, overdueCount: 0, windowed: !!arFloor };
+    var s = { invoiced: 0, waveePaid: 0, hubPaid: 0, open: 0, openCount: 0, paidCount: 0, partialCount: 0, overdueCount: 0, settledCount: 0, windowed: !!arFloor };
     var today = new Date().toISOString().substring(0, 10);
     invs.forEach(function (i) {
       if (!isArEligible(i)) return;  // shared rule: drafts + void/cancelled/archived/deleted excluded; unsent INCLUDED
@@ -145,8 +146,12 @@ export default function AccountingCustomerHistory(props) {
       var wave = n(i.wave_imported_paid);
       var hub = hubPaidForInvoice(i.id);
       var bal = total - wave - hub;
+      // Settled: balance 0 as per settlement — not open, not overdue, and NOT counted as paid (Codex 11 Dec 05:30). The paid amounts
+      // (Wave and Hub) are the recorded payments, unchanged.
+      var settledNow = bal > 0.0001 && isInvoiceSettled(i); if (settledNow) { bal = 0; }
       s.invoiced += total; s.waveePaid += wave; s.hubPaid += hub; s.open += bal;
-      if (bal <= 0.0001) s.paidCount++;
+      if (settledNow) s.settledCount++;
+      else if (bal <= 0.0001) s.paidCount++;
       else { s.openCount++; if (wave + hub > 0.0001) s.partialCount++; if (i.due_date && i.due_date < today) s.overdueCount++; }
     });
     s.totalPaid = s.waveePaid + s.hubPaid;
@@ -173,7 +178,8 @@ export default function AccountingCustomerHistory(props) {
       else {
         b.arUsd++;
         var bal = n(i.total_amount) - n(i.wave_imported_paid) - hubPaidForInvoice(i.id);
-        if (bal <= 0.0001) { b.paid++; } else { b.open++; }
+        if (bal > 0.0001 && isInvoiceSettled(i)) { b.settled = (b.settled || 0) + 1; } // Settled: neither open nor paid
+        else if (bal <= 0.0001) { b.paid++; } else { b.open++; }
       }
       // displayed in the windowed detail list (super-admin: arFloor null → all shown)
       if (isWithinWindow(i.invoice_date, arFloor)) { b.displayed++; } else { b.hiddenByWindow++; }
@@ -267,6 +273,7 @@ export default function AccountingCustomerHistory(props) {
               <div className="flex gap-2 mb-2 text-[11px]">
                 <Pill label="Open" v={sum.openCount} c="bg-rose-600 text-white" />
                 <Pill label="Paid" v={sum.paidCount} c="bg-emerald-600 text-white" />
+                {sum.settledCount > 0 && <span className="rounded px-2 py-1 font-bold" style={{ background: SETTLED_COLOURS.chip, color: SETTLED_COLOURS.text }} title={SETTLED_BALANCE_TEXT}>Settled: {sum.settledCount}</span>}
                 <Pill label="Partial" v={sum.partialCount} c="bg-amber-500 text-amber-950" />
                 <Pill label="Overdue" v={sum.overdueCount} c="bg-rose-800 text-white" />
                 <Pill label="Total paid" v={tot(sum.totalPaid)} c="bg-slate-700 text-white" />
@@ -277,7 +284,7 @@ export default function AccountingCustomerHistory(props) {
                 var excluded = b.excludedDraft + b.excludedDead + b.excludedNonUsd;
                 return (
                   <div className="mb-4 text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded p-2 leading-5">
-                    <b>Invoice count for this customer:</b> {b.total} total ({b.byAcctId} linked directly{b.byWaveId > 0 ? ', ' + b.byWaveId + ' linked via Wave customer id' : ''}) · <b>{b.arUsd}</b> counted in AR all-time (USD) = {b.open} open + {b.paid} paid.
+                    <b>Invoice count for this customer:</b> {b.total} total ({b.byAcctId} linked directly{b.byWaveId > 0 ? ', ' + b.byWaveId + ' linked via Wave customer id' : ''}) · <b>{b.arUsd}</b> counted in AR all-time (USD) = {b.open} open + {b.paid} paid{b.settled ? ' + ' + b.settled + ' settled' : ''}.
                     {excluded > 0 ? <span> · {excluded} excluded from AR ({b.excludedDraft} draft, {b.excludedDead} void/cancelled/archived/deleted, {b.excludedNonUsd} non-USD).</span> : null}
                     {arFloor ? <span> · Employees see only the window: <b>{b.displayed} invoice row(s) shown, {b.hiddenByWindow} older hidden</b>, and every total/balance above is limited to that window. (You, super-admin, see all-time.)</span> : null}
                   </div>
@@ -290,10 +297,11 @@ export default function AccountingCustomerHistory(props) {
                   <thead><tr className="text-slate-400 text-left"><th className="py-1">Invoice</th><th>Source</th><th className="cursor-pointer select-none text-sky-300 hover:text-sky-200" onClick={function () { setInvSort(invSort === 'desc' ? 'asc' : 'desc'); }} title="Click to sort by date">Date {invSort === 'desc' ? '▼' : '▲'}</th><th>Due</th><th>Status</th><th className="text-right">Total</th><th className="text-right">Wave paid</th><th className="text-right">Hub paid</th><th className="text-right">Balance</th><th>Sync</th></tr></thead>
                   <tbody>{invoicesFor(selCust.id).filter(function (i) { return isWithinWindow(i.invoice_date, arFloor); }).slice().sort(function (a, b) { var da = a.invoice_date || ''; var db = b.invoice_date || ''; if (da === db) return 0; return (invSort === 'desc' ? (da < db ? 1 : -1) : (da < db ? -1 : 1)); }).map(function (i) {
                     var hub = hubPaidForInvoice(i.id); var bal = n(i.total_amount) - n(i.wave_imported_paid) - hub; var dead = isDead(i);
+                    var settledRow = !dead && bal > 0.0001 && isInvoiceSettled(i); if (settledRow) { bal = 0; } // balance 0 as per settlement
                     return <tr key={i.id} className={'border-t border-slate-800 ' + (dead ? 'opacity-50 line-through' : '')}>
                       <td className="py-1 font-bold"><button onClick={function () { setPeekId(i.id); }} title="Open this invoice — details, items, payments, and ✏ Edit" className="underline decoration-dotted" style={{ color: '#7dd3fc' }}>{i.invoice_number || i.id.slice(0, 6)}</button></td>
                       <td>{i.source === 'wave_import' ? <span className="text-[9px] bg-sky-700 text-white rounded px-1">Wave</span> : <span className="text-[9px] bg-emerald-700 text-white rounded px-1">Hub</span>}{i.is_historical ? <span className="ml-1 text-[9px] bg-slate-600 text-white rounded px-1">hist</span> : null}</td>
-                      <td>{i.invoice_date || ''}</td><td>{i.due_date || ''}</td><td>{i.payment_status || ''}{i.record_status && i.record_status !== 'active' ? ' · ' + i.record_status : ''}</td>
+                      <td>{i.invoice_date || ''}</td><td>{i.due_date || ''}</td><td>{settledRow ? <span className="px-1 rounded text-[10px] font-extrabold" style={{ background: SETTLED_COLOURS.chip, color: SETTLED_COLOURS.text }} title={SETTLED_BALANCE_TEXT}>SETTLED</span> : (i.payment_status || '')}{i.record_status && i.record_status !== 'active' ? ' · ' + i.record_status : ''}</td>
                       <td className="text-right">{money(i.total_amount, showAmt)}</td><td className="text-right">{money(i.wave_imported_paid, showAmt)}</td><td className="text-right">{money(hub, showAmt)}</td>
                       <td className="text-right font-bold">{money(bal, showAmt)}</td><td>{i.wave_sync_status || ''}</td>
                     </tr>;

@@ -9,6 +9,8 @@ import { supabase } from '../lib/supabase';
 import ProformaLinkBox from './ProformaLinkBox'; // v55.83-VZ — the proforma this invoice came from + its signed copies
 import ProformaPeek from './ProformaPeek';
 import { invoiceClosedTag, wavePaidWithoutClosed } from '../lib/invoice-closed'; // Max 5 Dec 2026 — closed as paid without a payment
+import InvoiceSettleBox from './InvoiceSettleBox'; // Max 10 + 11 Dec 2026 — Settled: balance 0 as per settlement; note + amount for permitted people only
+import { isInvoiceSettled, SETTLED_BALANCE_TEXT, SETTLED_COLOURS } from '../lib/invoice-settled';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
@@ -22,10 +24,12 @@ export default function InvoicePeek(props) {
   var onClose = props.onClose || function () {};
   var s1 = useState(null); var d = s1[0]; var setD = s1[1];
   var s2 = useState(null); var err = s2[0]; var setErr = s2[1];
+  var s3 = useState(0); var reloadN = s3[0]; var setReloadN = s3[1]; // Settled: read the invoice again after a settle / undo
 
   useEffect(function () {
     if (!invoiceId) { return; }
-    setD(null); setErr(null);
+    // a reload of the SAME invoice (after a settle / undo) keeps it on screen, so the Settled box and its message stay; another invoice clears first
+    setD(function (old) { return old && old.inv && old.inv.id === invoiceId ? old : null; }); setErr(null);
     Promise.all([
       supabase.from('accounting_invoices').select('*').eq('id', invoiceId).maybeSingle(),
       supabase.from('accounting_invoice_items').select('*').eq('invoice_id', invoiceId).order('sort_order'),
@@ -48,7 +52,7 @@ export default function InvoicePeek(props) {
           open: r2((Number(inv.total_amount) || 0) - paid) });
       });
     }).catch(function (e) { setErr((e && e.message) || 'Could not load the invoice.'); });
-  }, [invoiceId]); // eslint-disable-line
+  }, [invoiceId, reloadN]); // eslint-disable-line
 
   if (!invoiceId) { return null; }
   return <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.6)', zIndex: 95, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
@@ -71,7 +75,9 @@ export default function InvoicePeek(props) {
         <div className="flex gap-2 flex-wrap mb-2">
           <span className="px-2 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#eef2ff', color: '#312e81' }}>Original ${fmt(d.inv.total_amount)}</span>
           <span className="px-2 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#ecfdf5', color: '#064e3b' }}>Paid ${fmt(d.paid)}</span>
-          <span className="px-2 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: d.open > 0.005 ? '#fffbeb' : '#ecfdf5', color: d.open > 0.005 ? '#78350f' : '#064e3b' }}>Balance ${fmt(d.open)}</span>
+          {isInvoiceSettled(d.inv)
+            ? <span className="px-2 py-1 rounded-lg text-[11px] font-extrabold" title="Settled: no longer chased. The books, Wave and the tax reports still show the invoice open." style={{ background: SETTLED_COLOURS.chip, color: SETTLED_COLOURS.text }}>{SETTLED_BALANCE_TEXT}</span>
+            : <span className="px-2 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: d.open > 0.005 ? '#fffbeb' : '#ecfdf5', color: d.open > 0.005 ? '#78350f' : '#064e3b' }}>Balance ${fmt(d.open)}</span>}
         </div>
         {d.items.length > 0 && <table className="w-full text-[11px] mb-2">
           <thead><tr style={{ borderBottom: '1px solid #cbd5e1', color: '#475569' }}>
@@ -96,6 +102,7 @@ export default function InvoicePeek(props) {
             <span className="font-extrabold tabular-nums" style={{ color: '#064e3b' }}>+${fmt(p.amount)}</span></div>;
         })}
         {d.inv.notes && <div className="text-[10px] mt-2" style={{ color: '#64748b' }}>Notes: {d.inv.notes}</div>}
+        <InvoiceSettleBox invoice={d.inv} open={d.open} onChanged={function () { setReloadN(function (n) { return n + 1; }); if (props.onChanged) { props.onChanged(invoiceId); } }} />
         <ProformaLinkBox kind="invoice" docId={invoiceId} light={true} readOnly={true}
           onOpenProforma={function (pid) { if (props.onOpenProforma) { props.onOpenProforma(pid); } else { setPeekPf(pid); } }} />
       </div>}

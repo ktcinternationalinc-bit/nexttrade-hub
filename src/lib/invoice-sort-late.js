@@ -4,6 +4,9 @@
 //
 // DISPLAY ONLY: these helpers order rows that are already loaded and say whether a row is late. Nothing is saved,
 // loaded or recalculated — the balance passed in is the one the list already shows.
+// Settled (Max 10 + 11 Dec 2026). The same rule as isInvoiceSettled in invoice-settled.js, written out here because this helper
+// file imports nothing (it is loaded on its own by its tests). test-invoice-settled.js checks both give the same answer.
+function settledRow(inv) { return !!(inv && inv.settled_at && String(inv.settled_at).trim() !== ''); }
 
 // The columns of the invoice list that can be sorted, and how each one compares.
 //   num  = Total / Paid / Balance (as numbers)
@@ -72,6 +75,7 @@ function dayNumber(ymd) {
 // Returns the number of days late (0 = not late). Paid, zero-balance and overpaid rows are never late.
 export function invoiceDaysLate(row, balance, today) {
   var r = row || {};
+  if (settledRow(r)) { return 0; } // Settled (Max 10 Dec 2026): "it'll no longer show as being overdue"
   var rs = r.record_status;
   if (rs === 'void' || rs === 'cancelled' || rs === 'archived' || rs === 'deleted') { return 0; }
   if (!(Math.round((Number(balance) || 0) * 100) / 100 > 0.005)) { return 0; }

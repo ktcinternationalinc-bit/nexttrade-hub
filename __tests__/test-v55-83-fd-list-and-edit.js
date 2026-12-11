@@ -7,7 +7,7 @@ ok(/setHubPaidMap\(paidMap\)/.test(ai),'builds hubPaidMap');
 ok(/if \(isPaymentVoid\(p\)\) \{ return; \}/.test(ai),'excludes voided payments from map (via isPaymentVoid)');
 ok(/function rowCalc\(row\)/.test(ai),'rowCalc helper exists');
 ok(/\{isInvoice\(\) \? fmt\(rc\.paid\) : '\u2014'\}/.test(ai),'list Paid uses rc.paid');
-ok(/\{isInvoice\(\) \? fmt\(rc\.balance\) : '\u2014'\}/.test(ai),'list Balance uses rc.balance');
+ok(/\{isInvoice\(\) \? fmt\((settledOpen\(row, )?rc\.balance\)?\) : '\u2014'\}/.test(ai),'list Balance uses rc.balance (0 when settled, Max 11 Dec 2026)');
 ok(/rc\.paymentStatus/.test(ai),'list shows payment status pill');
 ok(/position: 'fixed', inset: 0[\s\S]{0,260}if \(!busy\) setEditing\(null\)/.test(ai),'edit form wrapped in modal overlay');
 ok(/maxHeight: 'calc\(100vh - 120px\)', overflowY: 'auto' \}\} onClick=\{function \(e\) \{ e\.stopPropagation/.test(ai),'edit modal container scrolls');

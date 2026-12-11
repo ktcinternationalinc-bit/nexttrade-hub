@@ -23,6 +23,7 @@ import { privateScope, dropPrivate, isPrivateRow } from '../../../../lib/private
 import { warehouseFeedConfig, feedIdentityProblem } from '../../../../lib/warehouse-feed-config'; // v55.83-UU — approved warehouse addresses only
 import { readFeedBody } from '../../../../lib/warehouse-feed-read'; // v55.83-YA
 import { fetchAllPagesStrict } from '../../../../lib/paged-fetch';
+import { isInvoiceSettled, isSettleSqlMissing } from '../../../../lib/invoice-settled'; // Max 11 Dec 2026 — a settled invoice lets the order close
 import { orderWorkFeed } from '../../../../lib/order-work-feed';
 import { orderWorkFeedScope } from '../../../../lib/team-work-feed-server';
 import { nextMove } from '../../../../lib/order-next-move'; // Max 10 Dec: Now → Next and the full list the next move needs (the warehouse rule)
@@ -90,10 +91,18 @@ async function loadAll(db, opts) {
   var obsRel = {}; (feed.obsolete_orders || []).forEach(function (o) { var k = relKey(o.release_number); if (k) { obsRel[k] = true; } });
   var mainRelCount = {}; (feed.orders || []).forEach(function (o) { var k = relKey(o.release_number); if (k && o.status !== 'cancelled') { mainRelCount[k] = (mainRelCount[k] || 0) + 1; } });
   // Hub side
-  function invoiceQuery() { return db.from('accounting_invoices').select('id, invoice_number, release_number, po_so_number, accounting_customer_id, total_amount, wave_imported_paid, record_status, approval_status, wave_sync_status, invoice_date'); }
-  var invs = opts?.workFeed
-    ? await fetchAllPagesStrict((from, to) => invoiceQuery().order('id').range(from, to))
-    : await fetchAll(invoiceQuery);
+  // settled_at (Settled invoices, Max 11 Dec 2026: "it shows as the order is closed"): read when the column is there; before
+  // sql/v55-83-invoice-settled.sql is run the invoices read exactly as before.
+  var invSettledCol = true;
+  function invoiceQuery() { return db.from('accounting_invoices').select('id, invoice_number, release_number, po_so_number, accounting_customer_id, total_amount, wave_imported_paid, record_status, approval_status, wave_sync_status, invoice_date' + (invSettledCol ? ', settled_at' : '')); }
+  function readInvoices() {
+    return opts?.workFeed
+      ? fetchAllPagesStrict((from, to) => invoiceQuery().order('id').range(from, to))
+      : fetchAll(invoiceQuery);
+  }
+  var invs;
+  try { invs = await readInvoices(); }
+  catch (eSet) { if (!isSettleSqlMissing(eSet)) { throw eSet; } invSettledCol = false; invs = await readInvoices(); }
   var custIds = {}; invs.forEach(function (i) { if (i.accounting_customer_id) { custIds[i.accounting_customer_id] = true; } });
   var custs = Object.keys(custIds).length ? await inChunks(db, 'accounting_customers', 'id, company_name, contact_name', 'id', Object.keys(custIds)) : [];
   var custName = {}; custs.forEach(function (c) { custName[c.id] = c.company_name || c.contact_name || null; });
@@ -127,7 +136,7 @@ async function loadAll(db, opts) {
     Object.keys(sg).forEach(function (st) { rows[st] = latestRow(sg[st]); });
     // v55.83-TM — Wave invoices carry the release in their P.O./S.O. field (the Hub pushes it there; Wave imports keep it there), so a
     // P.O./S.O. match COUNTS as linked; it is only noted that Release Number is empty (one click copies it).
-    function invObj(i, poOnly) { var p = (paysBy[i.id] || []).reduce(function (t, x) { return t + (Number(x.amount) || 0); }, 0); return { id: i.id, number: i.invoice_number, record_status: i.record_status || 'active', approval_status: i.approval_status, wave_sync_status: i.wave_sync_status, customer_name: custName[i.accounting_customer_id] || null, total: r2(i.total_amount), paid: r2(p + (Number(i.wave_imported_paid) || 0)), date: i.invoice_date, terms: termsBy[i.id] || null, po_so_only: !!poOnly }; }
+    function invObj(i, poOnly) { var p = (paysBy[i.id] || []).reduce(function (t, x) { return t + (Number(x.amount) || 0); }, 0); return { id: i.id, settled: isInvoiceSettled(i), number: i.invoice_number, record_status: i.record_status || 'active', approval_status: i.approval_status, wave_sync_status: i.wave_sync_status, customer_name: custName[i.accounting_customer_id] || null, total: r2(i.total_amount), paid: r2(p + (Number(i.wave_imported_paid) || 0)), date: i.invoice_date, terms: termsBy[i.id] || null, po_so_only: !!poOnly }; }
     var invList = (rk ? (invByRel[rk] || []) : []).map(function (i) { return invObj(i, false); });
     var have = {}; invList.forEach(function (i) { have[i.id] = true; });
     (rk ? (poByRel[rk] || []) : []).forEach(function (i) { if (!have[i.id]) { have[i.id] = true; invList.push(invObj(i, true)); } });
