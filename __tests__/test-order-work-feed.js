@@ -283,3 +283,53 @@ test('manager activity uses the actual recorded actor, skips restricted rows, an
   const result = await reply.json();
   assert.deepEqual([result.completed, result.updated, result.rows.length], [1, 0, 1]);
 });
+
+// Max 10 Dec 2026: "The feeds — They need to have a button that will take me to the exact place where i can update or fix the issue."
+test('each order item names the exact Nextrade section to fix it in (or opens the one draft / in-approval invoice); the report row says Now → Next', async () => {
+  const page = 'https://qa.nextrade-staging.com/admin/orders/edit-order/';
+  const staff = await (await orderList('fixture-1', { feed_for: orderStaff })).json();
+  assert.deepEqual(byRelease(staff, '1002-9100', 'order_paperwork').fix,
+    { kind: 'nextrade', href: page + '100#post_loading_documentation_status_submission', section: 'post_loading_documentation', label: 'Post Load Documentation' });
+  assert.match(byRelease(staff, '1002-9100', 'order_paperwork').steps[0], /^Press “Fix in Nextrade → Post Load Documentation ↗”/);
+  assert.match(byRelease(staff, '1002-9100', 'order_paperwork').steps[1], /^In Post Load Documentation, fill in: .*KTC Report Sent.*Then press Submit\.$/);
+  const preload = byRelease(staff, '1002-9104', 'order_preload');
+  assert.equal(preload.fix.href, page + '104#preload_status_submission', 'the earliest section with something missing');
+  assert.match(preload.steps[1], /in Pre-Load Ready — Deposit; in Shipping In Process — .*Booking Number/);
+  assert.equal(byRelease(staff, '1002-9104', 'order_load_stage').fix.href, page + '104#shipping_in_process_status_submission');
+  assert.equal(byRelease(staff, '1002-9105', 'order_scan_stage').fix.href, page + '105#shipped_status_submission');
+  assert(staff.tasks.every(item => item.fix && item.fix.kind === 'nextrade' && item.fix.href.startsWith(page + item.target.id + '#')));
+  const invoices = await (await orderList('fixture-1', { feed_for: invoiceStaff })).json();
+  assert.deepEqual(byRelease(invoices, '1002-9101', 'order_no_invoice').fix, { kind: 'invoice', id: 'draft' });
+  assert.deepEqual(byRelease(invoices, '1002-9102', 'order_no_invoice').fix, { kind: 'invoice', id: 'approval' });
+  assert.match(byRelease(invoices, '1002-9101', 'order_no_invoice').steps[0], /Open the invoice →/);
+  assert.equal(byRelease(invoices, '1002-9100', 'order_no_invoice').fix, null, 'no invoice yet: the Order report stays the way in');
+  assert.equal(byRelease(invoices, '1002-9103', 'order_no_invoice').fix, null, 'only a void invoice: nothing to open');
+  assert.doesNotMatch(JSON.stringify(invoices), /1234567|Fixture customer|"invoice_number"|"amount"/);
+  const report = await (await POST(request('/api/accounting/order-monitor', 'fixture-6', { action: 'report' }))).json();
+  const row = release => report.rows.find(item => item.release_number === release);
+  assert.equal(row('1002-9100').next_move.now.label, 'Shipped');
+  assert.equal(row('1002-9100').next_move.next.label, 'Post Load Documentation');
+  assert.equal(row('1002-9104').next_move.next.label, 'Shipping In Process');
+  assert(row('1002-9104').next_move.needs.some(item => item.key === 'booking_number' && item.state === 'missing' && item.section === 'shipping_in_process'));
+  assert.equal(row('1002-9105').next_move.next.label, 'Shipped');
+});
+
+test('without a Nextrade address there is no Fix button (the Order report stays the way in); two drafts are not guessed between', () => {
+  const evaluation = { order: { id: 300, release_number: '1002-9300', status: 'shipped', shipped_date: day(-1) },
+    items: [{ key: 'ktc_report_sent', stage: 'post_loading_documentation', label: 'KTC Report Sent', applies: true, status: 'missing' }],
+    invoice: { state: 'draft_only', all: [{ id: 'd1', approval_status: 'draft', record_status: 'active' }, { id: 'd2', approval_status: 'draft', record_status: 'active' }], blocking_flags: [] } };
+  const options = { source, taskKeys: ['order_paperwork', 'order_no_invoice'], archived: () => false, invoiceReviewed: () => false };
+  let result = orderWorkFeed([evaluation], options);
+  assert.equal(result.tasks.find(item => item.key.startsWith('order_paperwork:')).fix, null);
+  assert.match(result.tasks.find(item => item.key.startsWith('order_paperwork:')).steps[0], /^Open the Order report, then its Warehouse link\.$/);
+  assert.equal(result.tasks.find(item => item.key.startsWith('order_no_invoice:')).fix, null);
+  // a look-alike address (not a Nextrade order edit page) is never linked
+  evaluation.links = { nextrade: 'javascript:alert(1)//admin/orders/edit-order/300' };
+  result = orderWorkFeed([evaluation], options);
+  assert.equal(result.tasks.find(item => item.key.startsWith('order_paperwork:')).fix, null);
+  // a bonded Houston order: the 8 bonded details the Hub is not sent are named as a step
+  evaluation.links = { nextrade: 'https://warehouse.example.test/admin/orders/edit-order/300' };
+  evaluation.next_move = { next: { stage: 'post_loading_documentation' }, needs: [1, 2, 3, 4, 5, 6, 7, 8].map(n => ({ key: 'not_sent_' + n, state: 'not_sent' })) };
+  const steps = orderWorkFeed([evaluation], options).tasks.find(item => item.key.startsWith('order_paperwork:')).steps;
+  assert.match(steps[2], /Bonded Houston order: also check its 8 bonded details .* They are not sent to the Hub\./);
+});

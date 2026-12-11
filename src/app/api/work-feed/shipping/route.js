@@ -51,7 +51,8 @@ export async function POST(request) {
     const latest = await completedRuns().limit(1).maybeSingle();
     if (latest.error || latest.data?.id !== last.data.id) throw new Error('Warehouse sync changed.');
 
-    return respond({ ok: true, source, stale, tasks: shippingQuoteWorkItems(rows, source, config.url) });
+    // synced_at (10 Dec, ✓ Corrected): a quote said corrected after this sync is checked again at the next sync, not called "still not fixed"
+    return respond({ ok: true, source, stale, synced_at: run.finished_at, tasks: shippingQuoteWorkItems(rows, source, config.url) });
   } catch {
     return respond({ error: 'The Warehouse quote list could not be verified. Try again after the next shipping sync.' }, 503);
   }

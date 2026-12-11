@@ -25,6 +25,7 @@ import { readFeedBody } from '../../../../lib/warehouse-feed-read'; // v55.83-YA
 import { fetchAllPagesStrict } from '../../../../lib/paged-fetch';
 import { orderWorkFeed } from '../../../../lib/order-work-feed';
 import { orderWorkFeedScope } from '../../../../lib/team-work-feed-server';
+import { nextMove } from '../../../../lib/order-next-move'; // Max 10 Dec: Now → Next and the full list the next move needs (the warehouse rule)
 
 export const maxDuration = 300; // v55.83-YR (Max, Nov 24): the warehouse sends its list slowly — wait up to 150 s for the WHOLE list instead of 40
 var FEED_WAIT_SECONDS = 150; var FEED_WAIT_MS = FEED_WAIT_SECONDS * 1000;
@@ -140,10 +141,12 @@ async function loadAll(db, opts) {
     if (/^\s*test\b/i.test(String(o.customer_name || ''))) { blockers.push('test order on the warehouse copy'); }
     var ovs = (ovr[o.id] || []).map(function (x) { return Object.assign({}, x, { by_name: names[x.set_by] || 'someone' }); });
     var closeOv = ovs.filter(function (x) { return x.kind === 'keep_open' || x.kind === 'force_close'; }).sort(function (a, b) { return String(b.set_at).localeCompare(String(a.set_at)); })[0] || null;
-    var ev = evaluateOrder({ order: o, rows: rows, history: histBy[o.id] || [], obsolete: !!(Number(o.is_obs_order_included) === 1 || o.is_obs_order_included === true || (rk && obsRel[rk])),
+    var isObs = !!(Number(o.is_obs_order_included) === 1 || o.is_obs_order_included === true || (rk && obsRel[rk]));
+    var ev = evaluateOrder({ order: o, rows: rows, history: histBy[o.id] || [], obsolete: isObs,
       invoices: invList, invoicePayments: invPays, importedPaid: imported, depositHub: depHub[o.id] || null, depositLinks: (links[o.id] || []).map(function (l) { return { bank_transaction_id: l.bank_transaction_id, amount: l.amount }; }),
       bills: rk ? (billsByRel[rk] || []) : [], exw: exw, blockers: blockers, closeOverride: closeOv, itemOverrides: ovs.filter(function (x) { return x.kind === 'item_na'; }), untracked: untracked }, nowMs);
     ev.links = { nextrade: site ? 'https://' + site + '/admin/orders/edit-order/' + o.id : null, hub: HUB_URL + '/?order=' + o.id };
+    try { ev.next_move = nextMove(ev, rows, { untracked: untracked, obsolete: isObs }); } catch (eNM) { ev.next_move = null; } // Max 10 Dec — where it is, where it goes next, what that needs (never blocks the list: the row falls back to Outstanding)
     ev.bills = rk ? (billsByRel[rk] || []) : []; ev.overrides = ovs; ev.deposit_links = links[o.id] || [];
     ev.invoice_release_linked = releasesOf(o.release_number).some(function (key) {
       return (invByRel[key] || []).some(activeInvoice);
@@ -230,7 +233,7 @@ function rowOf(ev, reviews, archives) {
     invoice: { state: ev.invoice.state, words: ev.invoice.words, severe: ev.invoice.severe, numbers: ev.invoice.all.map(function (i) { return i.number; }), flags: ev.invoice.flags || [],
       items: ev.invoice.all.map(function (i) { return { id: i.id, number: i.number, po_so_only: !!i.po_so_only, approval_status: i.approval_status || null, record_status: i.record_status || 'active' }; }) },
     deposit: { status: ev.deposit.status, words: ev.deposit.words, blocked: ev.deposit.blocked }, outstanding: ev.outstanding.map(function (i) { return i.label; }),
-    next_action: ev.next_action, closable: ev.closure.eligible, shipped_outstanding: ev.shipped_outstanding, links: ev.links };
+    next_action: ev.next_action, closable: ev.closure.eligible, shipped_outstanding: ev.shipped_outstanding, links: ev.links, next_move: ev.next_move || null };
 }
 
 // ── the 30-hour check: record, send (only when switched on), resolve ──

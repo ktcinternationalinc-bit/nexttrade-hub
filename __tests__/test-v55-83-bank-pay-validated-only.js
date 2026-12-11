@@ -146,7 +146,8 @@ function rp(billId, amount, extra) { return call(Object.assign({ action: 'record
   check('34: the route imports the shared rule and reads validation_status in both payment actions', /from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/bill-payable'/.test(RT) && /select\('id, record_status, total_amount, vendor_name, bill_number, validation_status'\)\.eq\('id', billId\)/.test(RT) && /select\('id, vendor_name, bill_number, total_amount, record_status, validation_status'\)\.in\('id', pIdsP\)/.test(RT));
   var WN = read('src/components/WhatsNewWidget.jsx'); var PG = read('src/app/page.jsx');
   var top = (/BUILD_HISTORY = \[\s*\{ version: '([^']+)'/.exec(WN) || [])[1];
-  check('35: What’s New has this entry on top and the badge names it', top === 'v55.83-AGI' && PG.indexOf('v55.83-AGI') >= 0, top);
+  // AGJ push (11 Dec): a later release goes on top, so this checks the AGI entry is kept and the badge names the newest entry (AGI or later)
+  check('35: What’s New keeps this entry (on top until a later release) and the badge names the newest entry', /version: 'v55\.83-AGI'/.test(WN) && !!top && top.length === 'v55.83-AGI'.length && top >= 'v55.83-AGI' && PG.indexOf(top) >= 0, top);
 
   console.log('\nAFX validated bills only, from a bank line too: ' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

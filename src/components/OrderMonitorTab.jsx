@@ -5,6 +5,7 @@
 // person's decisions (deposit not required, a deposit matched to an order, overrides, a manual close) — each with a reason.
 import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from '../lib/supabase';
+import { sectionLink, sectionLabel, NOT_SENT_WORDS } from '../lib/order-sections'; // Max 10 Dec — where each item is entered in Nextrade
 
 var INK = '#14202e'; var SUB = '#5b6676'; var LINE = '#dfe3ea'; var BG = '#f6f7f9';
 var S = { done: ['#157347', '#e3f4ea'], prog: ['#1f5fbf', '#e6eefb'], wait: ['#a35a00', '#fdf1df'], blocked: ['#b42318', '#fde8e6'], na: ['#6b7380', '#eef0f3'] };
@@ -21,6 +22,45 @@ function nd(d) { var m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](
 function when(iso) { if (!iso) { return 'never'; } try { return new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(new Date(iso)); } catch (e) { return String(iso); } }
 function Pill(p) { var c = S[p.k] || S.na; return <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap" style={{ color: c[0], background: c[1] }}><span style={{ width: 6, height: 6, borderRadius: 9, background: c[0] }} />{p.children}</span>; }
 function Btn(p) { return <button type="button" onClick={p.onClick} disabled={p.disabled} className="px-2.5 py-1 rounded-lg text-[11px] font-bold" style={Object.assign({ background: p.dark ? INK : '#ffffff', color: p.dark ? '#ffffff' : INK, border: '1px solid ' + (p.dark ? INK : LINE), opacity: p.disabled ? 0.5 : 1 }, p.style || {})}>{p.children}</button>; }
+
+// Max 10 Dec 2026 — "what stage it's in, what items are missing, or it's looking for ... where it is and where it should be". The row
+// and the order report say: Now → Next, and the FULL list that next move needs (green ✓ done, yellow ✗ missing, grey ? not sent to the
+// Hub), each with the Nextrade section it is entered in — a link that opens the order in Nextrade at that section. Gaps in an earlier
+// section that will stop a later stage, and what the Hub's own checklist still counts as open, are listed apart. Worked out on the
+// server (lib/order-next-move.js, the warehouse's own stage rule); this only shows it.
+var MARK = { done: ['✓', '#157347', '#ffffff', 'done'], na: ['N/A', '#4b5563', '#ffffff', 'not applicable'], missing: ['✗', '#facc15', '#111111', 'missing'],
+  answered: ['✗', '#facc15', '#111111', 'not done'], untracked: ['✗', '#facc15', '#111111', 'not tracked on this warehouse copy'], not_sent: ['?', '#d1d5db', '#111111', 'not sent to the Hub'] };
+function Mark(p) { var m = MARK[p.s] || MARK.missing; return <span title={m[3]} aria-label={m[3]} style={{ display: 'inline-block', flex: '0 0 auto', minWidth: 20, padding: '0 3px', marginRight: 6, textAlign: 'center', fontSize: 10, fontWeight: 900, lineHeight: '16px', background: m[1], color: m[2] }}>{m[0]}</span>; }
+function SecLink(p) {
+  var href = sectionLink(p.link, p.section); var words = sectionLabel(p.section);
+  return href ? <a href={href} target="_blank" rel="noreferrer" data-section-link={p.section} style={{ color: '#0f5c8c', fontWeight: 700, textDecoration: 'underline' }} title={'Opens the order in Nextrade at ' + words}>{words + ' ↗'}</a> : <b>{words}</b>;
+}
+function itemTail(it) {
+  if (it.state === 'answered') { return ' — answered “' + it.answer + '”' + (it.why ? ' — ' + it.why : ''); }
+  return it.why && it.state !== 'done' ? ' — ' + it.why : '';
+}
+export function NextMove(p) {
+  var m = p.m; var link = p.link;
+  if (!m) { return null; }
+  if (!m.next) { return <div data-next-move="none"><b>{'Now: ' + m.now.label}</b>{m.note && <div style={{ color: SUB }}>{m.note}</div>}</div>; }
+  var own = m.next.section;
+  var listed = m.needs.filter(function (it) { return it.state !== 'not_sent'; });
+  var notSent = m.needs.filter(function (it) { return it.state === 'not_sent'; });
+  function line(it, here) {
+    return <li key={it.key} data-next-item={it.key} data-state={it.state} style={{ listStyle: 'none', display: 'flex', alignItems: 'flex-start', margin: '2px 0' }}><Mark s={it.state} />
+      <span>{it.label}<span style={{ color: SUB }}>{itemTail(it)}</span>{it.section !== here && (it.section === 'hub' ? <span style={{ color: SUB }}>{' — in the Hub'}</span> : <span style={{ color: SUB }}>{' — enter in '}<SecLink link={link} section={it.section} /></span>)}</span></li>;
+  }
+  var head = { fontWeight: 800, color: '#8a5a00', marginTop: 4 };
+  return <div data-next-move={m.next.stage} style={{ color: INK }}>
+    <div style={{ fontWeight: 800, fontSize: 12 }}>{'Now: ' + m.now.label}<span style={{ color: SUB }}>{' → '}</span>{'Next: ' + m.next.label}</div>
+    <div style={{ color: SUB }}>{m.counts.done + ' of ' + (m.counts.done + m.counts.open) + ' done · entered in Nextrade → '}<SecLink link={link} section={own} /></div>
+    <ul style={{ margin: '2px 0 0', padding: 0 }}>{listed.map(function (it) { return line(it, own); })}</ul>
+    {notSent.length > 0 && <div data-next-not-sent={notSent.length} style={{ display: 'flex', alignItems: 'flex-start', margin: '2px 0' }}><Mark s="not_sent" /><span>{notSent.length + ' order-detail field' + (notSent.length === 1 ? '' : 's') + ' — ' + NOT_SENT_WORDS + ' ('}<SecLink link={link} section="order_details" />{'): ' + notSent.map(function (it) { return it.label; }).join(' · ')}</span></div>}
+    {m.blocks_later.map(function (b) { return <div key={b.stage} data-next-blocks={b.stage}><div style={head}>{'Will block ' + b.label + ':'}</div><ul style={{ margin: 0, padding: 0 }}>{b.items.map(function (it) { return line(it, null); })}</ul></div>; })}
+    {m.earlier_open.length > 0 && <div data-next-earlier={m.earlier_open.length}><div style={head}>Left open in stages already reached — the Hub will not close the order until done:</div><ul style={{ margin: 0, padding: 0 }}>{m.earlier_open.map(function (it) { return line(it, null); })}</ul></div>}
+    {m.hub_close.length > 0 && <div data-next-hub-close={m.hub_close.length}><div style={head}>The Hub’s closing check also needs:</div><ul style={{ margin: 0, padding: 0 }}>{m.hub_close.map(function (h, i) { return <li key={i} style={{ listStyle: 'none', display: 'flex', alignItems: 'flex-start', margin: '2px 0' }}><Mark s="missing" /><span>{h}</span></li>; })}</ul></div>}
+  </div>;
+}
 
 var REVIEW_WORDS = { open: 'Open', corrected: 'Corrected', invoice_created: 'Invoice created', non_issue: 'No issue', linked: 'Invoice linked' };
 function reviewWords(review) {
@@ -272,8 +312,8 @@ export default function OrderMonitorTab(props) {
       {filter === 'archived' && <ArchiveView list={archShown} canManage={!!data.can_manage} busy={busy} backF={backF} setBackF={setBackF} putBack={putBack} openOrder={openOrder} />}
       {filter !== 'archived' && <div>
       <div className="overflow-auto nt-solid-head" style={{ borderTop: '1px solid ' + LINE, maxHeight: '62vh' }}>
-        <table className="w-full text-[11px]" style={{ minWidth: 1080 }}>
-          <thead><tr>{['Release · order', 'Customer · destination', 'Scheduled / shipped', 'Stage', 'Readiness', 'Invoice', 'Deposit', 'Outstanding · next action', ''].map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-semibold sticky top-0" style={{ background: BG, color: SUB, borderBottom: '1px solid ' + LINE }}>{h}</th>; })}</tr></thead>
+        <table className="w-full text-[11px]" style={{ minWidth: 1180 }}>
+          <thead><tr>{['Release · order', 'Customer · destination', 'Scheduled / shipped', 'Stage', 'Readiness', 'Invoice', 'Deposit', 'Now → Next · what it needs', ''].map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-semibold sticky top-0" style={{ background: BG, color: SUB, borderBottom: '1px solid ' + LINE }}>{h}</th>; })}</tr></thead>
           <tbody>{shown.map(function (r) {
             var sev = r.readiness.key === 'blocked' || r.invoice.severe;
             return <tr key={r.id} style={{ borderBottom: '1px solid ' + LINE, background: openId === r.id ? '#eef4fb' : '#ffffff', boxShadow: sev ? 'inset 3px 0 0 ' + S.blocked[0] : (r.readiness.key === 'wait' ? 'inset 3px 0 0 ' + S.wait[0] : 'none') }}>
@@ -286,7 +326,7 @@ export default function OrderMonitorTab(props) {
                 <InvoiceReview review={r.invoice_review} canManage={data.can_manage} busy={busy} onSave={function (choice, note) { return saveInvoiceReview(r, 'main', data.source, choice, note); }} />
               </td>
               <td className="px-2 py-1.5"><Pill k={DEP_KEY[r.deposit.status] || 'na'}>{DEP_WORDS[r.deposit.status] || r.deposit.status}</Pill></td>
-              <td className="px-2 py-1.5" style={{ maxWidth: 320 }}>{r.outstanding.length > 0 && <div style={{ color: S.blocked[0] }}>{r.outstanding.slice(0, 4).join(' · ') + (r.outstanding.length > 4 ? ' · +' + (r.outstanding.length - 4) + ' more' : '')}</div>}<div style={{ color: SUB }}>{r.next_action ? 'Next: ' + r.next_action : ''}</div></td>
+              <td className="px-2 py-1.5" style={{ minWidth: 320, maxWidth: 440, verticalAlign: 'top' }}>{r.next_move ? <NextMove m={r.next_move} link={r.links && r.links.nextrade} /> : (r.outstanding.length > 0 && <div style={{ color: S.blocked[0] }}>{r.outstanding.join(' · ')}</div>)}<div className="mt-1" style={{ color: SUB }}>{r.next_action ? 'Next step: ' + r.next_action : ''}</div></td>
               <td className="px-2 py-1.5" style={{ minWidth: 120 }}><div className="grid gap-1 justify-items-stretch">
                 <Btn onClick={function () { openOrder(r.id); setTimeout(function () { try { document.getElementById('nt-order-report').scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }, 80); }}>Open report</Btn>
                 {canArchive && (!r.invoice_review || r.invoice_review.origin !== 'orders_archive') && (!archF || archF.id !== r.id) && <>
@@ -400,14 +440,15 @@ function OrderReport(p) {
                   <span className="flex items-center gap-1">{p.canManage && it.status === 'missing' && <button type="button" title="Mark this requirement not applicable for this order (needs a reason)" onClick={function () { setF({ na: it.key, na_label: it.label, reason: '' }); }} className="text-[10px] underline" style={{ color: SUB, background: 'none', border: 0 }}>N/A?</button>}<Pill k={key}>{STATUS_WORDS[it.status] || it.status}</Pill></span></div>; })}</div>; })}
         </div>
         <div className="grid gap-3 content-start">
+          {r.next_move && <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '2px solid ' + INK }} data-testid="order-next-move"><b className="text-[13px]">Where it is and where it goes next</b><NextMove m={r.next_move} link={r.links && r.links.nextrade} /></div>}
           <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '2px solid ' + (missing.length ? S.blocked[0] : S.done[0]) }}><b className="text-[13px]" style={{ color: missing.length ? S.blocked[0] : S.done[0] }}>{missing.length ? 'Missing — ' + missing.length + ' item' + (missing.length === 1 ? '' : 's') : 'Nothing missing for the stages reached'}</b>
-            <ol className="text-[12px] grid gap-1" style={{ margin: 0, paddingLeft: 18 }}>{missing.slice(0, 12).map(function (it) { return <li key={it.key}>{it.label}</li>; })}</ol></div>
+            <ol className="text-[12px] grid gap-1" style={{ margin: 0, paddingLeft: 18 }}>{missing.map(function (it) { return <li key={it.key}>{it.label}</li>; })}</ol></div>
           {r.next_action && <div className="rounded-lg p-3" style={{ background: INK, color: '#ffffff' }}><div className="text-[10px] uppercase opacity-75">Next action</div><b className="text-[13px]">{r.next_action}</b></div>}
           <div className="flex flex-wrap gap-2 text-[11px]">{j.closing_allowed === false && <span style={{ color: SUB }}>{'Closing from the Hub: off (' + (j.closing_blocked_why || '') + ')'}</span>}{r.links.nextrade && <a href={r.links.nextrade} target="_blank" rel="noreferrer" style={{ color: '#0f5c8c', border: '1px solid ' + LINE, borderRadius: 5, padding: '3px 9px' }}>Order in Nextrade ↗</a>}<a href={r.links.hub} style={{ color: '#0f5c8c', border: '1px solid ' + LINE, borderRadius: 5, padding: '3px 9px' }}>Link to this report</a></div>
           <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>Closing</b>
             {j.extra.closures.length > 0 && j.extra.closures.map(function (c, i) { return <div key={i} style={{ color: SUB }}>{'Closed (' + c.mode + ') ' + when(c.closed_at) + (c.written_to_nextrade ? ' — also closed in Nextrade' : ' — NOT closed in Nextrade') + (c.reason ? ': ' + c.reason : '')}</div>; })}
             <div>{r.closure.eligible ? <span style={{ color: S.done[0], fontWeight: 700 }}>{r.closure.forced ? 'Will be closed: ' + r.closure.words : 'Ready — closes automatically in the overnight review (when automatic closing is on).'}</span> : r.closure.held ? <span style={{ color: S.wait[0], fontWeight: 700 }}>{r.closure.words}</span> : <span style={{ color: SUB }}>{'Not ready to close: ' + (r.closure.missing || []).slice(0, 4).join('; ')}</span>}</div>
-            {r.closure.forced && (r.closure.missing || []).length > 0 && <div style={{ color: S.wait[0] }}>{'Still open underneath: ' + r.closure.missing.slice(0, 4).join('; ')}</div>}
+            {r.closure.forced && (r.closure.missing || []).length > 0 && <div style={{ color: S.wait[0] }}>{'Still open underneath: ' + r.closure.missing.join('; ')}</div>}
           </div>
           <div className="rounded-lg p-3 grid gap-1 text-[12px]" style={{ border: '1px solid ' + LINE }}><b>Bills on this release</b>
             {(r.bills || []).length === 0 ? <span style={{ color: SUB }}>No forwarder or trucker bill in the Hub yet.</span> : r.bills.map(function (b) { return <div key={b.id}>{(b.bill_type === 'shipping' ? 'Forwarder' : 'Trucker') + ' · ' + (b.vendor || '') + ' ' + (b.number || '') + ' · $' + fmt(b.total) + ' · ' + (b.paid + 0.005 >= b.total ? 'paid' : 'paid $' + fmt(b.paid))}</div>; })}</div>

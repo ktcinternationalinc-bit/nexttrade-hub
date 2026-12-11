@@ -24,6 +24,8 @@ import InboundCostMappingsPanel from './InboundCostMappingsPanel';
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 // Work feed tidy-up (Max, 5 Dec: "drill downs as drill downs ... I don't have to see 1,000 things ... Clear it up"): display and wording only
 import { groupPlain, groupTone, groupSteps, itemHelp, rowFact, ownerWords, TILE_HINTS, costEntryIntro, inboundIntro, PALLET_LINKS_INTRO, BACK_TO_FEED } from '../lib/work-feed-plain';
+// v55.83 (Max 10 Dec: "a button that will take me to the exact place ... and a confirm button that it was corrected")
+import { applyCorrected, correctedBy } from '../lib/work-feed-corrected';
 
 // Kept only in this open page (never stored): the feed as it was when the person pressed a button (so Back can tell Resolved / Still
 // open), and the Resolved group of this person while the page is open.
@@ -31,6 +33,8 @@ var lastJump = null; // { before, key, y, backN } | null
 var resolvedMem = { user: null, list: [] };
 // Which groups this person opened (every group starts closed). Kept while the page is open, so Back and Refresh keep them open.
 var openMem = { user: null, groups: {} };
+// ✓ Corrected items the Hub then confirmed fixed (for the note on Resolved). Kept while the page is open, per person.
+var correctedMem = { user: null, confirmed: {} };
 
 export function feedAccess(isSuper, mp, role) {
   var m = mp || {}; var boss = isSuper === true;
@@ -185,6 +189,7 @@ export function WorkFeedView(props) {
     if (!answer.ok || !Array.isArray(answer.tasks) || !Array.isArray(answer.resolved) || !Array.isArray(answer.taskKeys)) {
       lastOrders.current = [401, 403, 404].includes(answer.status) ? null : previous;
       setOrders({ error: 'Orders could not be verified. Press Refresh to try again.', verdict });
+      afterCheck(true, [], [], undefined, false);
       return;
     }
 
@@ -207,6 +212,7 @@ export function WorkFeedView(props) {
     const next = { groups, source: answer.source, taskKeys, verdict };
     lastOrders.current = next;
     setOrders(next);
+    afterCheck(true, groups, subject ? [] : compareFeed(previous, { groups }).fixed.filter(({ item }) => verified.has(item.key)), undefined, true);
   }
 
   async function load(prev) {
@@ -305,6 +311,7 @@ export function WorkFeedView(props) {
       if (seqRef.current !== mySeq) { return; } // a newer load (other person / other switches) started meanwhile: drop this answer
       prevRef.current = f; setFeed(f);
       setAt(stamp);
+      afterCheck(false, f.groups, c && c.fixed, shippingLoaded ? r[3].synced_at || null : undefined, othersOk);
     }).finally(function () { if (seqRef.current === mySeq) { setBusy(false); } });
   }
   // Codex AAA-01: on a normal sign-in the page shows before the person and their switches are known. Load when they are ready, and
@@ -359,15 +366,20 @@ export function WorkFeedView(props) {
     </ol>;
   }
 
-  function openIt(item) {
+  function openIt(item, place) {
     if (item.target?.kind === 'inbound_cost_mapping') {
       if (!subject && acc.canInboundMapping && !item.stale && !inboundTask) setInboundTask(item);
       return;
     }
     if (item.target?.kind === 'cost_entry') { setCostTask(item.key); return; }
     var y0 = 0; try { y0 = window.scrollY || 0; } catch (e0) {}
-    lastJump = { user: me, before: feed, orders: lastOrders.current, key: item.key, title: item.title, y: y0, backN: Number(props.backN || 0), view: view };
-    if (props.onOpen) { props.onOpen(item.target, { title: item.title, todo: item.todo, workFeed: feedWork(item) }); }
+    lastJump = { user: me, before: feedAll || feed, orders: lastOrders.current, key: item.key, title: item.title, y: y0, backN: Number(props.backN || 0), view: view };
+    if (props.onOpen) { props.onOpen(place || item.target, { title: item.title, todo: item.todo, workFeed: feedWork(item) }); }
+  }
+  // "Open the invoice →" (an order with one draft / in-approval KTC invoice): the invoice editor opens on it (as the Order report's ✏ Open invoice does)
+  function openInvoiceFix(item) {
+    try { window.__ntOpenInvoiceEdit = item.fix.id; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: item.fix.id })); } catch (e0) {}
+    openIt(item, { kind: 'acct', sub: 'invoices' });
   }
 
   // v55.83 new Home step 2 (Max 8 Dec): the new Home's number strip shows THESE counts (never a second count). Only the new Home
@@ -375,6 +387,63 @@ export function WorkFeedView(props) {
   const countsRef = useRef(null); const countsSent = useRef('');
   countsRef.current = null;
   useEffect(() => { if (!props.onCounts || subject) return; var c0 = countsRef.current; var k0 = c0 ? JSON.stringify(c0) : 'none'; if (k0 === countsSent.current) return; countsSent.current = k0; props.onCounts(c0); });
+  // v55.83 (Max 10 Dec) — ✓ Corrected. claims: who said which item is corrected (from /api/work-feed/corrected); pending: pressed, the Hub is
+  // checking again; ready: the table is installed (true) / not yet (false) / not known (null — no button is shown until the server says ready).
+  const fixRef = useRef(null);
+  if (!fixRef.current || fixRef.current.user !== me) { fixRef.current = { user: me, claims: {}, pending: {}, ready: null, shippingSyncedAt: null, saying: null, notice: null, seq: { f: 0, o: 0 } }; }
+  const [, setFixTick] = useState(0);
+  if (correctedMem.user !== me) { correctedMem = { user: me, confirmed: {} }; }
+  function fixChanged() { setFixTick(function (n) { return n + 1; }); }
+  function refreshClaims(keys, part) {
+    var fx = fixRef.current; if (!fx || !me) { return; }
+    var mySeq = ++fx.seq[part];
+    if (!keys.length) { return; }
+    post('/api/work-feed/corrected', { action: 'claims', keys: keys.slice(0, 2000) }).then(function (j) {
+      if (fixRef.current !== fx || fx.seq[part] !== mySeq) { return; }
+      if (!j || j.ok !== true || !j.claims || typeof j.claims !== 'object') { return; } // not readable: nothing marked, no button
+      fx.ready = j.ready === true ? true : j.ready === false ? false : fx.ready;
+      keys.forEach(function (k) { if (j.claims[k]) { fx.claims[k] = j.claims[k]; } else if (!fx.pending[k]) { delete fx.claims[k]; } });
+      fixChanged();
+    });
+  }
+  // a check finished (orders: isOrders; everything else: the rest). fixed = what the check verified as gone.
+  function afterCheck(isOrders, groups, fixed, syncedAt, verifiedOk) {
+    var fx = fixRef.current; if (!fx || fx.user !== me) { return; }
+    if (!isOrders && syncedAt !== undefined) { fx.shippingSyncedAt = syncedAt; }
+    var mine0 = function (k) { return !!orderFeedKey(k) === isOrders; };
+    var wasPending = Object.keys(fx.pending).filter(mine0);
+    wasPending.forEach(function (k) { delete fx.pending[k]; });
+    var keys = []; var staleK = {}; (groups || []).forEach(function (g) { (g.items || []).forEach(function (x) { if (mine0(x.key)) { keys.push(x.key); if (g.stale || x.stale) { staleK[x.key] = true; } } }); });
+    var gone = subject ? [] : (fixed || []).map(function (f0) { return f0 && f0.item && f0.item.key; }).filter(function (k) { return k && mine0(k) && fx.claims[k]; });
+    if (gone.length) {
+      gone.forEach(function (k) { correctedMem.confirmed[k] = fx.claims[k]; delete fx.claims[k]; });
+      post('/api/work-feed/corrected', { action: 'confirmed', keys: gone });
+    }
+    var n0 = fx.notice;
+    if (n0 && n0.key && mine0(n0.key) && wasPending.includes(n0.key)) {
+      fx.notice = gone.includes(n0.key) ? { tone: 'ok', text: n0.title + ' — the Hub checked again: it is fixed. It moved to ✓ Resolved.' }
+        : keys.includes(n0.key) && staleK[n0.key] ? { tone: 'warn', text: n0.title + ' — the Hub could not check it again (the last refresh of that list failed). It stays on your feed as “not yet verified”. Press ↻ Refresh in a moment.' }
+        : keys.includes(n0.key) ? { tone: 'warn', text: n0.title + ' — the Hub checked again and still sees the problem. It stays on your feed, marked “still not fixed”.' }
+        : { tone: 'warn', text: n0.title + ' — ' + (verifiedOk ? 'it left your feed, but the Hub could not confirm why.' : 'the Hub could not check it again.') + ' Press ↻ Refresh in a moment.' };
+    }
+    refreshClaims(keys, isOrders ? 'o' : 'f');
+    fixChanged();
+  }
+  function sayCorrected(item) {
+    var fx = fixRef.current; if (!fx || subject || fx.saying) { return; }
+    var rid = 'wfc-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    var before = feedAll || feed; var title = item.title || 'This item';
+    fx.saying = item.key; fx.notice = null; fixChanged();
+    post('/api/work-feed/corrected', { action: 'say', key: item.key, request_id: rid }).then(function (j) {
+      if (fixRef.current !== fx) { return; }
+      fx.saying = null;
+      if (!j || j.ok !== true || !j.claim) { fx.notice = { tone: 'bad', text: title + ': ' + ((j && j.error) || 'could not be saved') + ' Nothing changed.' }; fixChanged(); return; }
+      fx.claims[item.key] = j.claim; fx.pending[item.key] = true;
+      fx.notice = { tone: 'info', key: item.key, title: title, text: title + ' — marked ✓ Corrected. The Hub is checking it again now…' };
+      fixChanged();
+      load(before);
+    });
+  }
   var editor = canAssign(userProfile && userProfile.role);
   var blocked = Object.keys(mine).filter(function (k) { return !feedShowsTask(rawAcc, k); }); // assigned to me, but my switches do not show it
   if (!subject && !rawAcc.any && !editor && !blocked.length) { return null; }
@@ -398,6 +467,10 @@ export function WorkFeedView(props) {
   // Only my own work (Max 9 Dec): whatever was read, a group this person is not the main person or backup for is never drawn,
   // counted or listed under Resolved. Nothing to read for this person = an empty feed, not a waiting one.
   if (feed) feed = tally(feed.groups.filter(function (g) { return !!mine[g.key]; }), feed.inbound);
+  var feedAll = feed; // what the last check shows — the next check compares with THIS, so an item hidden below still counts as fixed when it goes
+  var fx0 = fixRef.current || {};
+  var fixView = feed ? applyCorrected(feed.groups, fx0.claims, { pending: fx0.pending, shippingSyncedAt: fx0.shippingSyncedAt }, me) : { groups: [], hidden: [], waiting: [] };
+  if (feed) feed = tally(fixView.groups, feed.inbound);
   resolved = resolved.filter(function (r) { return !!mine[String(r.key || '').split(':', 1)[0]]; });
   if (!feed && !busy && asgReady && !subject && !acc.any) feed = tally([]);
   var ownedHere = Object.keys(mine).filter(function (k) { return feedShowsTask(rawAcc, k) || (!!subject && INBOUND_FEED_KEYS.includes(k) && personalAccess.canInbound); });
@@ -420,7 +493,7 @@ export function WorkFeedView(props) {
       </div>
       <div className="flex-1" />
       {editor && <button onClick={function () { setAsgOpen(!asgOpen); }} className="px-3 py-1.5 text-[11px] font-extrabold" style={Object.assign({}, btnGhost, asgOpen ? { background: INK, color: '#000000' } : {})} data-testid="open-work-assignments">⚙ Work assignments</button>}
-      <button onClick={function () { load(feed); loadAssignments(); setActivityRefresh(value => value + 1); }} disabled={busy} className="px-3 py-1.5 text-[11px] font-extrabold" style={btnGhost}>{busy ? 'Loading…' : '↻ Refresh'}</button>
+      <button onClick={function () { load(feedAll); loadAssignments(); setActivityRefresh(value => value + 1); }} disabled={busy} className="px-3 py-1.5 text-[11px] font-extrabold" style={btnGhost}>{busy ? 'Loading…' : '↻ Refresh'}</button>
       <button onClick={function () { setShut(!shut); }} disabled={!!inboundTask} title={inboundTask ? 'Close cost mappings first' : undefined} className="px-3 py-1.5 text-[11px] font-extrabold" style={btnGhost}>{shut ? '▼ Show' : '▲ Hide'}</button>
     </div>
     {!shut && <div className="px-4 py-3">
@@ -470,6 +543,10 @@ export function WorkFeedView(props) {
         }} /></section>}
       {/* v55.83-AAA rev4 (Codex HOLD) — the home screen's invoice list failed to load: say so; the last good invoice tasks stay, nothing resolves */}
       {acc.canInvoices && props.invoicesStatus && props.invoicesStatus.ok === false && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }} data-testid="feed-invoices-unavailable">{'⛔ Invoices: unavailable — the invoice list could not be loaded. The invoice tasks shown are from the last good load, and none of them is marked resolved until the list loads again. Reload the page to try again.'}</div>}
+      {/* v55.83 (Max 10 Dec) — ✓ Corrected: what the Hub saw when it checked again */}
+      {!subject && fx0.notice && <div role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={fx0.notice.tone === 'ok' ? { background: '#052e16', color: '#bbf7d0', border: '1px solid ' + GREEN } : fx0.notice.tone === 'info' ? { background: PANEL, color: INK, border: '1px solid #525252' } : fx0.notice.tone === 'bad' ? { background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED } : { background: '#1c1300', color: '#fde68a', border: '1px solid ' + AMBER }} data-testid="feed-corrected-notice">{fx0.notice.text}</div>}
+      {fixView.waiting.length > 0 && <div role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: PANEL, color: INK, border: '1px solid #525252' }} data-testid="feed-corrected-waiting">{fixView.waiting.length + ' Warehouse quote' + (fixView.waiting.length === 1 ? ' was' : 's were') + ' said corrected after the last Warehouse shipping sync (' + fixView.waiting.join(', ') + '). The Hub checks ' + (fixView.waiting.length === 1 ? 'it' : 'them') + ' at the next sync (about every 3 hours).'}</div>}
+      {!subject && isSuper && fx0.ready === false && <div role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#1c1300', color: '#fde68a', border: '1px solid ' + AMBER }} data-testid="feed-corrected-not-installed">✓ Corrected is not switched on yet — it needs its one-time database step (sql/v55-83-work-feed-corrected.sql in Supabase → SQL Editor). Until then there are no ✓ Corrected buttons, nothing is recorded, and the feed works as before.</div>}
       {/* what happened to the item just opened */}
       {since && since.openedKey && since.unverified && <div className="px-3 py-2 mb-3 flex items-center gap-2 flex-wrap" style={{ background: '#1c1300', border: '1px solid ' + AMBER }} data-testid="feed-back-unverified">
         <span className="px-2 py-0.5 text-[11px] font-extrabold" style={{ background: AMBER, color: '#000000' }}>COULD NOT VERIFY</span>
@@ -529,7 +606,7 @@ export function WorkFeedView(props) {
               </>)}</div>
               {(allItems ? g.items : g.items.slice(0, 15)).map(function (x) {
                 var opened = since && since.openedKey === x.key && (since.openedStillOpen || since.unverified);
-                var edge = x.stuck ? RED : opened ? AMBER : '#525252';
+                var edge = x.stuck ? RED : opened || x.corrected ? AMBER : '#525252';
                 const fact = rowFact(x);
                 const own1 = itemHelp(x, help);
                 const intro = x.entry ? costEntryIntro(x) : null;
@@ -541,8 +618,13 @@ export function WorkFeedView(props) {
                     <span style={{ fontSize: 11, color: SUB }}>{x.chip ? x.chip : (x.age == null ? '' : x.age === 0 ? 'since today' : 'waiting ' + x.age + ' day' + (x.age === 1 ? '' : 's'))}</span>
                     {x.amount && <span className="tabular-nums" style={{ fontSize: 14, fontWeight: 900, color: INK }}>{x.amount}</span>}
                     {!subject && x.target?.kind === 'warehouse_quote' && <a href={x.target.href} target="_blank" rel="noopener noreferrer" className="px-3 py-1.5 text-[12px] font-extrabold" style={{ background: INK, color: BG }}>Open release ↗</a>}
-                    {!subject && x.target?.kind !== 'warehouse_quote' && <button onClick={function () { openIt(x); }} disabled={x.target?.kind === 'inbound_cost_mapping' && (!!inboundTask || x.stale || !acc.canInboundMapping)} title={x.entry ? 'Open entry form here' : 'Open the source records for this task'} className="px-3 py-1.5 text-[12px] font-extrabold" style={Object.assign({ background: INK, color: '#000000', border: '1px solid ' + INK, whiteSpace: 'nowrap' }, sq)}>{x.target?.kind === 'inbound_cost_mapping' ? 'Review cost mapping' : x.entry ? 'Enter ' + (x.entry.kind === 'unit' ? 'unit' : x.entry.kind === 'release_split' ? 'weights' : 'cost') : 'Go resolve →'}</button>}
+                    {!subject && x.fix?.kind === 'nextrade' && x.fix.href && <a href={x.fix.href} target="_blank" rel="noopener noreferrer" data-feed-fix={x.key} title="Opens the order in Nextrade (new tab) at this section — click the section heading to open it" className="px-3 py-1.5 text-[12px] font-extrabold" style={{ background: INK, color: '#000000', border: '1px solid ' + INK, whiteSpace: 'nowrap' }}>{'Fix in Nextrade → ' + x.fix.label + ' ↗'}</a>}
+                    {!subject && x.fix?.kind === 'invoice' && <button type="button" onClick={function () { openInvoiceFix(x); }} data-feed-fix={x.key} title="Opens this invoice in the invoice editor" className="px-3 py-1.5 text-[12px] font-extrabold" style={Object.assign({ background: INK, color: '#000000', border: '1px solid ' + INK, whiteSpace: 'nowrap' }, sq)}>Open the invoice →</button>}
+                    {!subject && x.target?.kind !== 'warehouse_quote' && <button onClick={function () { openIt(x); }} disabled={x.target?.kind === 'inbound_cost_mapping' && (!!inboundTask || x.stale || !acc.canInboundMapping)} title={x.entry ? 'Open entry form here' : x.fix ? 'Open the Hub’s Order report on this release (the full list of what is missing)' : 'Open the source records for this task'} className="px-3 py-1.5 text-[12px] font-extrabold" style={Object.assign(x.fix ? { background: 'transparent', color: INK, border: '1px solid #525252', whiteSpace: 'nowrap' } : { background: INK, color: '#000000', border: '1px solid ' + INK, whiteSpace: 'nowrap' }, sq)}>{x.target?.kind === 'inbound_cost_mapping' ? 'Review cost mapping' : x.entry ? 'Enter ' + (x.entry.kind === 'unit' ? 'unit' : x.entry.kind === 'release_split' ? 'weights' : 'cost') : x.fix ? 'Order report →' : 'Go resolve →'}</button>}
+                    {!subject && fx0.ready === true && <button type="button" onClick={function () { sayCorrected(x); }} disabled={!!fx0.saying} data-feed-corrected={x.key} title="Press after you fixed it. The Hub checks again at once: fixed → Resolved; not fixed → it stays, marked." className="px-3 py-1.5 text-[12px] font-extrabold" style={Object.assign({ background: 'transparent', color: '#86efac', border: '1px solid ' + GREEN, whiteSpace: 'nowrap' }, sq)}>{fx0.saying === x.key ? 'Saving…' : '✓ Corrected'}</button>}
                   </div>
+                  {x.corrected && x.corrected.state === 'unverified' && <p className="px-3 pb-1 text-[12px] font-bold" style={{ color: '#fde68a', margin: 0 }} data-feed-unverified={x.key}><span className="px-1.5 py-0.5 mr-2" style={{ fontSize: 10, fontWeight: 900, background: AMBER, color: '#000000' }}>NOT YET VERIFIED</span>{x.corrected.words.charAt(0).toUpperCase() + x.corrected.words.slice(1) + ' — the last refresh of this list failed, so the Hub has not checked it again yet. Press ↻ Refresh in a moment.'}</p>}
+                  {x.corrected && x.corrected.state !== 'unverified' && <p className="px-3 pb-1 text-[12px] font-bold" style={{ color: '#fde68a', margin: 0 }} data-feed-still-open={x.key}><span className="px-1.5 py-0.5 mr-2" style={{ fontSize: 10, fontWeight: 900, background: AMBER, color: '#000000' }}>STILL NOT FIXED</span>{x.corrected.words.charAt(0).toUpperCase() + x.corrected.words.slice(1) + ' — the Hub checked again and still sees the problem.'}</p>}
                   {x.stale && <p role="status" className="px-3 pb-1 text-xs" style={{ color: '#fde68a', margin: 0 }}>Coverage not reverified. This item has not been resolved.</p>}
                   {own1 && <div className="px-3 pb-2">{fold('item:' + x.key, 'How to fix', <>
                     {own1.explanation && <p className="text-[12px]" style={{ color: INK, lineHeight: 1.45, margin: 0 }}>{own1.explanation}</p>}
@@ -584,6 +666,7 @@ export function WorkFeedView(props) {
             <div style={{ flex: '1 1 300px', minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 800, color: INK }}>{r.title}</div>
               <div style={{ fontSize: 11, color: SUB }}>{(r.area ? r.area + ' · ' : '') + r.groupTitle + (r.issue ? ' · was: ' + r.issue : '')}</div>
+              {correctedMem.confirmed[r.key] && <div style={{ fontSize: 11, color: '#86efac', fontWeight: 700 }} data-feed-confirmed={r.key}>{'✓ ' + (function (w) { return w.charAt(0).toUpperCase() + w.slice(1); })(correctedBy(correctedMem.confirmed[r.key], me)) + ' — the Hub checked again and confirmed it is fixed.'}</div>}
             </div>
             {r.at && <span className="tabular-nums" style={{ fontSize: 11, color: SUB }}>{r.at}</span>}
           </div>;
