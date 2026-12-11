@@ -62,6 +62,7 @@ import NotificationBell from '../components/NotificationBell';
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
+import MenuGuideButton from '../components/MenuGuideButton'; // Help · New menu guide (Max 11 Dec 2026): top-bar button for everyone, old and new menu
 import { currentDestKey, readFrameChoice, writeFrameChoice, frameLookFor } from '../lib/hub-nav';
 import { readWideView, pageIsWide, WIDE_VIEW_EVENT } from '../lib/wide-view'; // Max 8 Dec 2026: Profitability uses the whole window
 import QuotesTab from '../components/QuotesTab';
@@ -5790,7 +5791,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AGO</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AGP</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -5859,6 +5860,9 @@ function HubApp() {
                 </button>
               </div>
             )}
+
+            {/* Help · New menu guide (Max 11 Dec 2026): where every screen is, old menu → new menu; view it or download it */}
+            <MenuGuideButton visibleTabs={visibleTabs} user={user} userProfile={userProfile} modulePerms={modulePerms} isSuperAdmin={isSuperAdmin} />
 
             {/* Global search — terminal command convention */}
             <button onClick={() => setShowGlobalSearch(true)}
