@@ -87,7 +87,7 @@ export async function loadProfitabilityInput(db) {
   }
   var bills = []; var billLines = []; var billsNote = null;
   try {
-    bills = await fetchAll(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, total_amount, record_status, validation_status, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, disputed, shipment_releases:price_check->shipment_releases, shipment_match:price_check->shipment_match, shipment_flags:price_check->flags').order('id'); });
+    bills = await fetchAll(function () { return db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, currency, total_amount, record_status, validation_status, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, disputed, shipment_releases:price_check->shipment_releases, shipment_match:price_check->shipment_match, shipment_flags:price_check->flags').order('id'); });
     billLines = await fetchAll(function () { return db.from('vendor_bill_lines').select('id, bill_id, line_kind, description, qty, unit, unit_price, amount, cost_amount, commission_amount'); });
   } catch (eB) { billsNote = 'The bills could not be read (' + ((eB && eB.message) || 'error') + ') — every cost shows as missing.'; }
   // v55.83-TG — shipping costs synced from the Nextrade warehouse: always shown on Containers, used in the numbers only when the switch is on

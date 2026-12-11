@@ -116,10 +116,29 @@ rc.push({ id: 'c', receipt_date: '2026-07-02', warehouse: { name: 'CANADA' }, lo
 // 45,000 out in July, physically from the June 1 pallets (the counting rule ignores which pallet)
 rc.push({ id: 'd', receipt_date: '2026-05-02', warehouse: { name: 'CANADA' }, logs: [log(Object.assign({ cgt: 6, weight: '45000' }, shipped('2026-07-10')))] });
 rc[0].logs[0] = log({ cgt: 6, weight: '55000' });
-var gx = P.buildProductBoard(P.productTotals({ months: m2, receipts: rc, lookups: lookups, bills: [], billLines: [], cells: [] }), '2026-07-31').lines[0].places[0];
+var exampleBoard = P.buildProductBoard(P.productTotals({ months: m2, receipts: rc, lookups: lookups, bills: [], billLines: [], cells: [] }), '2026-07-31');
+var gx = exampleBoard.lines[0].places[0];
 check('start 100,000 lb old', gx.opening.lb === 100000, gx.opening);
 check('end of June: new 20,000, old 100,000', gx.months[0].left_new.lb === 20000 && gx.months[0].left_old.lb === 100000, gx.months[0]);
 check('end of July: new 0, old 85,000 (30,000 new used up, 15,000 off the old)', gx.months[1].left_new.lb === 0 && gx.months[1].left_old.lb === 85000, gx.months[1]);
+var june = exampleBoard.monthly[0]; var july = exampleBoard.monthly[1];
+check('June movement: open 100,000 + 50,000 received - 30,000 shipped from current receipts = close 120,000',
+  june.opening.lb === 100000 && june.received.lb === 50000 && june.shipped_current.lb === 30000 && june.shipped_carry.lb === 0 && june.shipped_opening.lb === 0 && june.closing.lb === 120000);
+check('July movement: use 10,000 current receipts, then 20,000 carried post-June, then 15,000 from the June 1 balance',
+  july.opening.lb === june.closing.lb && july.shipped.lb === 45000 && july.shipped_current.lb === 10000 && july.shipped_carry.lb === 20000 && july.shipped_opening.lb === 15000 && july.closing.lb === 85000);
+check('June cannot use future July sales to assign a June profit',
+  board.monthly[0].valuation_status === 'unavailable' && board.monthly[0].possible_profit === null);
+check('July profit aggregates only product/region/unit portions with both rates; missing 850 lb remain visible',
+  board.monthly[1].valuation_status === 'partial' && board.monthly[1].unvalued.lb === 850 && board.monthly[1].unvalued.yd === 0 &&
+  board.monthly[1].inventory_cost === 330 && board.monthly[1].estimated_sales_value === 1520 && board.monthly[1].possible_profit === 1190);
+check('distinct goods without a parsed unit still contribute their bill dollars; services and voids do not', board.monthly[0].billed_usd === 470);
+check('monthly bill quantities include CAM in pounds, keep yards separate, and flag the bale line separately',
+  board.monthly[0].billed_quantity.lb === 1000 && board.monthly[0].billed_quantity.yd === 1000 && board.monthly[0].billed_unknown_lines === 1);
+check('a month without bills shows zero billed quantity and unknown lines',
+  board.monthly[1].billed_quantity.lb === 0 && board.monthly[1].billed_quantity.yd === 0 && board.monthly[1].billed_unknown_lines === 0);
+var emptyBoard = P.buildProductBoard(P.productTotals({ months: m2 }), '2026-07-31');
+check('read of empty stock differs from positive stock with no prices', emptyBoard.monthly[0].valuation_status === 'empty' &&
+  emptyBoard.monthly[0].possible_profit === 0 && exampleBoard.monthly[0].valuation_status === 'unavailable' && exampleBoard.monthly[0].possible_profit === null);
 check('…while by pallet 55,000 of the June 1 pallets are still there — a note only', gx.left_old_by_pallet.lb === 55000, gx.left_old_by_pallet);
 check('a product with no start-up cost (Boat decking) shows its June 1 quantity, value blank, says why', (function () { var bx = P.buildProductBoard(P.productTotals({ months: m2, receipts: [{ id: 'z', receipt_date: '2026-05-01', warehouse: { name: 'CANADA' }, logs: [log({ cgt: 37, weight: '500' })] }], lookups: { cgt_grades: { '37': 'Boat Decking' } }, bills: [], billLines: [], cells: [] }), '2026-07-31').lines[0].places[0]; return bx.opening.lb === 500 && bx.start_value.paid === null && /no start-up cost set/.test(bx.start_value.missing.join(' ')); })());
 
@@ -133,6 +152,88 @@ check('same start 100,000 lb; a June 1 pallet of 5,000 lb is purged in June', pp
 check('the purge is not a sale: "left the warehouse" stays 75,000 (30,000 + 45,000), the purge apart', pp.left_wh.lb === 75000, pp.left_wh);
 check('the purge comes off the stock it came from (old), NOT off the new goods: June end new 20,000, old 95,000', pp.months[0].left_new.lb === 20000 && pp.months[0].left_old.lb === 95000, pp.months[0]);
 check('July: 30,000 new used up, 15,000 off the old → old 80,000', pp.months[1].left_new.lb === 0 && pp.months[1].left_old.lb === 80000, pp.months[1]);
+check('monthly bridge separates June write-off of 5,000 lb from 30,000 lb shipped and ties to July opening',
+  gp.monthly[0].purged.lb === 5000 && gp.monthly[0].shipped.lb === 30000 && gp.monthly[0].closing.lb === 115000 &&
+  gp.monthly[1].opening.lb === 115000);
+var fractionalBoard = P.buildProductBoard(P.productTotals({ months: m2, lookups: lookups, receipts: [
+  { receipt_date: '2026-06-11', warehouse: { name: 'USA' }, logs: [log({ cgt: 1, weight: 0.35 }), log({ cgt: 99, weight: 0.35 })] }
+] }), '2026-07-31');
+check('fractional warehouse quantities survive product-level aggregation and carry to next month',
+  fractionalBoard.monthly[0].closing.lb === 0.7 && fractionalBoard.monthly[1].opening.lb === 0.7);
+// Before June 1 an actual pallet is 100 lb. June receives 10 lb and ships 100 lb;
+// July receives 15 lb but a 10 lb June pallet is written off. Its physical cohort
+// was used first by the June accounting model, so the write-off must still reduce stock.
+var crossVintageBoard = P.buildProductBoard(P.productTotals({ months: m2, lookups: lookups, receipts: [
+  { receipt_date: '2026-05-02', warehouse: { name: 'USA' }, logs: [log(Object.assign({ cgt: 1, weight: 100 }, shipped('2026-06-21')))] },
+  { receipt_date: '2026-06-03', warehouse: { name: 'USA' }, logs: [log(Object.assign({ cgt: 1, weight: 10 }, purged('2026-07-03')))] },
+  { receipt_date: '2026-07-01', warehouse: { name: 'USA' }, logs: [log({ cgt: 1, weight: 15 })] }
+] }), '2026-07-31');
+check('the stock bridge reconciles a write-off even if modeled and actual pallet vintages differ',
+  crossVintageBoard.monthly[1].opening.lb === 10 && crossVintageBoard.monthly[1].purged.lb === 10 &&
+  crossVintageBoard.monthly[1].closing.lb === 15 && crossVintageBoard.monthly[1].purged_unmatched.lb === 0);
+var mixedIhReceipts = [
+  { receipt_date: '2026-05-10', warehouse: { name: 'Canada' }, logs: [
+    log({ cgt: 6, weight: 80 }), log({ cgt: 6, yards: 3 }),
+    log(Object.assign({ cgt: 6, weight: 20 }, purged('2026-06-01'))), log(Object.assign({ cgt: 6, yards: 2 }, purged('2026-06-01'))),
+    log(Object.assign({ cgt: 6, weight: 400 }, purged('2026-05-31')))
+  ] },
+  { receipt_date: '2026-06-02', warehouse: { name: 'Canada' }, logs: [
+    log({ cgt: 6, weight: 50 }), log({ cgt: 6, yards: 3 }),
+    log(Object.assign({ cgt: 6, weight: 10 }, shipped('2026-06-05'))), log(Object.assign({ cgt: 6, yards: 4 }, shipped('2026-06-05'))),
+    log(Object.assign({ cgt: 6, weight: 7 }, purged('2026-06-29'))), log(Object.assign({ cgt: 6, yards: 6 }, purged('2026-06-29'))),
+    log(Object.assign({ cgt: 6, weight: 3 }, purged('2026-07-03'))), log(Object.assign({ cgt: 6, yards: 2 }, purged('2026-07-03')))
+  ] }
+];
+var mixedIh = P.buildProductBoard(P.productTotals({ months: m2, receipts: mixedIhReceipts, lookups: lookups }), '2026-07-31').monthly;
+check('the June 1 physical opening includes pallets deducted on June IH orders and excludes May IH',
+  mixedIh[0].opening.lb === 100 && mixedIh[0].opening.yd === 5);
+check('June shows both June IH orders, separately from real shipments, split between opening and new stock by unit',
+  mixedIh[0].purged.lb === 27 && mixedIh[0].purged.yd === 8 &&
+  mixedIh[0].purged_opening.lb === 20 && mixedIh[0].purged_opening.yd === 2 &&
+  mixedIh[0].purged_new.lb === 7 && mixedIh[0].purged_new.yd === 6 &&
+  mixedIh[0].shipped.lb === 10 && mixedIh[0].shipped.yd === 4 &&
+  mixedIh[0].closing.lb === 133 && mixedIh[0].closing.yd === 8);
+check('July opens with the post-June-IH closing balance and deducts only July IH',
+  mixedIh[1].opening.lb === 133 && mixedIh[1].opening.yd === 8 &&
+  mixedIh[1].purged.lb === 3 && mixedIh[1].purged.yd === 2 && mixedIh[1].purged_opening.lb === 0 &&
+  mixedIh[1].purged_new.lb === 3 && mixedIh[1].purged_new.yd === 2 &&
+  mixedIh[1].closing.lb === 130 && mixedIh[1].closing.yd === 6);
+var physical = S.warehouseTotals(mixedIhReceipts, m2);
+check('modeled monthly closing reconciles with the independent physical pallet snapshot for both units in both months',
+  mixedIh.every(function (row) {
+    return ['lb', 'yd'].every(function (u) {
+      return row.opening[u] + row.received[u] - row.shipped[u] - row.purged[u] === row.closing[u] &&
+        row.purged_opening[u] + row.purged_new[u] + row.purged_unmatched[u] === row.purged[u] &&
+        row.closing[u] === physical.rows[row.month].end_stock[u];
+    });
+  }));
+var cutoff = '2026-06-20';
+var cutoffReceipts = [
+  { receipt_date: '2026-05-20', warehouse: { name: 'Canada' }, logs: [log(Object.assign({ cgt: 6, weight: 30 }, purged('2026-06-19'))), log({ cgt: 6, weight: 90 })] },
+  { receipt_date: '2026-06-19', warehouse: { name: 'Canada' }, logs: [log({ cgt: 6, weight: 22 }), log(Object.assign({ cgt: 6, weight: 18 }, shipped('2026-06-19')))] },
+  { receipt_date: cutoff, warehouse: { name: 'Canada' }, logs: [log(Object.assign({ cgt: 6, weight: 35 }, shipped(cutoff))), log(Object.assign({ cgt: 6, weight: 3 }, purged('2026-07-01')))] }
+];
+var cutWarehouse = S.warehouseTotals(cutoffReceipts, m2, cutoff);
+var cutBills = bills.map(function (b) { return Object.assign({}, b, { bill_date: b.id === 'b1' ? cutoff : '2026-06-19' }); });
+var cutSales = [Object.assign({}, cells[0], { invoice_date: '2026-06-19', goods_revenue: 99999 }), Object.assign({}, cells[0], { invoice_date: cutoff })];
+var cutInput = { months: m2, startDate: cutoff, openingRatesApply: true, receipts: cutoffReceipts, lookups: lookups, bills: cutBills, billLines: billLines, cells: cutSales };
+var cutBoard = P.buildProductBoard(P.productTotals(cutInput), '2026-07-31');
+var cutJune = cutBoard.monthly[0];
+check('opening after the final June IH includes pre-cutoff receipts on hand and removes all earlier physical shipments and write-offs',
+  cutWarehouse.start_date === cutoff && cutWarehouse.opening.lb === 112 && cutBoard.start_date === cutoff && cutJune.opening.lb === 112);
+check('the cutoff day is inclusive for movements and the June IH is excluded from both report paths',
+  cutWarehouse.rows[m2[0]].purged.lb === 0 && cutWarehouse.rows[m2[0]].scanned_in.lb === 38 && cutWarehouse.rows[m2[0]].scanned_out.lb === 35 &&
+  cutJune.received.lb === 38 && cutJune.shipped.lb === 35 && cutJune.purged.lb === 0 && cutJune.closing.lb === 115 &&
+  cutJune.closing_opening.lb === 112 && cutBoard.monthly[1].purged.lb === 3 && cutBoard.monthly[1].opening.lb === 115);
+check('first partial month excludes earlier bill dollars and earlier sales from the price; uses approved opening-stock rate',
+  cutJune.billed_usd === 360 && cutJune.estimated_sales_value === 46 && cutJune.inventory_cost === 17.1 && cutJune.valuation_status === 'complete');
+check('first partial month excludes the pre-opening CAM and bale quantities alongside their invoice dollars',
+  cutJune.billed_quantity.lb === 600 && cutJune.billed_quantity.yd === 1000 && cutJune.billed_unknown_lines === 0);
+var restricted = P.buildProductBoard(P.productTotals(Object.assign({}, cutInput, { openingRatesApply: false })), '2026-07-31').monthly[0];
+check('restricted later windows do not use the approved post-IH opening rates',
+  restricted.unvalued.lb === 112 && restricted.valuation_status === 'partial');
+var boundary = P.buildProductBoard(P.productTotals(Object.assign({}, cutInput, { months: ['2026-07'], startDate: '2026-07-01' })), '2026-07-31');
+check('a June 30 cutoff may start July with the approved opening rates', boundary.start_date === '2026-07-01' && boundary.lines[0].places[0].start_cost_lb === 0.15);
 check('lost at what we paid: 5,000 lb × $0.15 start-up cost = $750 (and in the grand total)', pp.lost_paid === 750 && gp.grand.lost_paid === 750, [pp.lost_paid, gp.grand.lost_paid]);
 var ui2 = fs.readFileSync(path.join(root, 'src/components/StockByProductBoard.jsx'), 'utf8');
 check('the screen says "lost (purged)" and "Purged is lost, not sold"', /lost \(purged\)/.test(ui2) && /Purged is lost, not sold/.test(ui2));
@@ -143,18 +244,21 @@ var c2 = b2.lines.filter(function (l) { return l.key === 'thirds'; })[0].places.
 check('no revenue switch: worth, price and profit hidden; paid and volumes stay', c2.left_value.worth === undefined && c2.left_value.profit === undefined && c2.price_lb === undefined && c2.left_value.paid === 195 && c2.left_total.lb === 1300 && b2.grand.left_value.worth === undefined, c2.left_value);
 var b3 = JSON.parse(JSON.stringify(board)); P.stripBoardMoney(b3, true, false);
 check('revenue but no margin switch: worth shown, profit hidden', b3.grand.left_value.worth !== undefined && b3.grand.left_value.profit === undefined && b3.money_hidden === true);
+check('month overview also strips restricted price/profit fields before serialization while retaining quantities',
+  b2.monthly[1].estimated_sales_value === undefined && b2.monthly[1].possible_profit === undefined && b2.monthly[1].closing.yd === 1000 &&
+  b3.monthly[1].estimated_sales_value === 1520 && b3.monthly[1].possible_profit === undefined);
 
 console.log('— wiring');
 var srv = fs.readFileSync(path.join(root, 'src/lib/stock-in-out-server.js'), 'utf8');
 var route = fs.readFileSync(path.join(root, 'src/app/api/accounting/stock-in-out/route.js'), 'utf8');
 var ui = fs.readFileSync(path.join(root, 'src/components/ProfitabilityStockInOut.jsx'), 'utf8');
 var board2 = fs.readFileSync(path.join(root, 'src/components/StockByProductBoard.jsx'), 'utf8');
-check('the feed reader returns the warehouse names (lookups) for grades and product types', /not_read: notRead, lookups: lookups/.test(srv));
+check('the feed reader returns the warehouse names (lookups) for grades and product types', /not_read: notRead/.test(srv) && /lookups: lookups/.test(srv));
 check('the server builds the board from the same warehouse read, bills and engine lines', /report\.by_product = buildProductBoard\(productTotals\(/.test(srv));
 check('the route strips the board money by the revenue / margin switches', /stripBoardMoney\(report\.by_product, rs\.canSee === true/.test(route));
 check('the route stays var + string concatenation (no template strings)', route.indexOf('`') < 0 && srv.indexOf('`') < 0);
 check('the screen imports and shows the board', /import StockByProductBoard from '\.\/StockByProductBoard'/.test(ui) && /<StockByProductBoard board=\{rep\.by_product\} \/>/.test(ui));
-check('the month table starts with "Starting stock 1 June" as its own line', /Starting stock 1 June/.test(board2) && /data-start-line/.test(board2));
+check('the month table starts with its effective opening stock', />Opening stock</.test(board2) && /data-start-line/.test(board2));
 check('light boxes use hub-light; long list has a full-list switch', /hub-light/.test(board2) && /Show full list/.test(board2));
 check('the bought vs scanned explanation is on the screen', /Why "bought" and "scanned in" are not the same/.test(board2) && /Billed in yards, scanned in pounds/.test(board2));
 

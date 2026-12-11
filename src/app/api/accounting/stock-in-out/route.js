@@ -7,7 +7,8 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { verifiedCaller } from '../../../../lib/verified-caller';
-import { assertPermission } from '../../../../lib/server-permissions';
+import { assertPermission, userHasPermission } from '../../../../lib/server-permissions';
+import { privateScope } from '../../../../lib/private-accounts-server';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { payrollBillScope, payrollFilteredDb, pnlAccess } from '../../../../lib/payroll-bills';
 import { revenueScope } from '../../../../lib/revenue-visibility';
@@ -33,11 +34,19 @@ export async function POST(req) {
     if (!pv || pv.ok !== true) { return bad('Ask your super admin to turn on Open Profitability in Settings → Banking & Accounting Access.', 403); }
     var pay = await payrollBillScope(db, userId); if (pay.error) { return bad(pay.error, pay.status || 503); }
     var pnlOk = pay.isSuper === true || await pnlAccess(db, userId, req);
-    var readDb = pnlOk ? db : payrollFilteredDb(db, pay);
+    var billsDb = payrollFilteredDb(db, pay);
+    var readDb = pnlOk ? db : billsDb;
     var vwin = await windowFloorFor(db, pv.ctx); if (vwin.error) { return bad(vwin.error, 503); }
     var rs = await revenueScope(db, userId); if (rs.error) { return bad(rs.error, rs.status); }
     var mg = await assertPermission(db, userId, MARGIN_PERMISSION, req);
-    var out = await stockInOutReport(readDb, process.env, vwin.floor, {});
+    var canReadPayments = userHasPermission(pv.ctx, 'accounting.view') &&
+      userHasPermission(pv.ctx, 'accounting.view_totals') &&
+      (userHasPermission(pv.ctx, 'bills.view') || userHasPermission(pv.ctx, 'bills.manage'));
+    var out = await stockInOutReport(readDb, process.env, vwin.floor, {
+      canReadPayments: canReadPayments,
+      paymentDb: canReadPayments ? billsDb : null,
+      privateAccounts: canReadPayments ? await privateScope(db, userId) : null
+    });
     if (!out.ok) { return bad(out.error, out.status || 503); }
     var report = stripStockMoney(out.report, rs.canSee === true, !!(mg && mg.ok === true));
     if (report.by_product) { stripBoardMoney(report.by_product, rs.canSee === true, !!(mg && mg.ok === true)); }

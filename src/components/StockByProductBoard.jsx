@@ -2,7 +2,7 @@
 // Profitability → In & out (stock) → BY PRODUCT (Max 9 Dec 2026). One row per product line (Seconds / Thirds / Obsoletes with their
 // USA and Canada rows, Box Seconds, Folds, Paper, Roofing, Boat decking, Chemicals / Plastisol, Fabrics, every other product on its
 // own), and a total in dollars with pounds and yards side by side. Click a row to open its month-by-month table, which starts with
-// the June 1 stock as its own line. Read-only.
+// the opening stock as its own line. Read-only.
 import React, { useState } from 'react';
 
 var INK = '#0f172a'; var SUB = '#475569'; var LINE = '#e2e8f0'; var WARN = '#b45309';
@@ -14,25 +14,25 @@ function Q(props) {
   var x = props.q; if (!x || (!(x.lb > 0) && !(x.yd > 0) && !(x.lb < 0) && !(x.yd < 0))) { return <span style={{ color: SUB }}>—</span>; }
   return <span>{x.lb ? <div>{n0(x.lb) + ' lb'}</div> : null}{x.yd ? <div>{n0(x.yd) + ' yd'}</div> : null}</span>;
 }
-function Money(props) { var v = props.v || {}; return <span>{props.paid !== false && <div>{'paid ' + usd(v.paid)}</div>}<div style={{ fontWeight: 800 }}>{'worth ' + usd(v.worth)}</div></span>; }
+function Money(props) { var v = props.v || {}; return <span>{props.paid !== false && <div>{'est. cost ' + usd(v.paid)}</div>}<div style={{ fontWeight: 800 }}>{'worth ' + usd(v.worth)}</div></span>; }
 function profitColor(v) { return v === null || v === undefined ? SUB : v >= 0 ? '#065f46' : '#7f1d1d'; }
 function diff(a, b) { return { lb: (a.lb || 0) - (b.lb || 0), yd: (a.yd || 0) - (b.yd || 0) }; }
 
 var HEAD = [
   ['Product', ''],
-  ['START 1 June', 'in the NT warehouse'],
+  ['Opening stock', 'in the NT warehouse'],
   ['Start value', 'paid / worth'],
   ['IN: bought', 'supplier bills'],
   ['IN: scanned in', 'NT warehouse'],
   ['Bought − scanned', ''],
   ['OUT: sold', 'invoices'],
   ['OUT: left the warehouse', 'shipped · lost (purged) apart'],
-  ['LEFT NOW: from June 1 stock', 'qty / worth'],
-  ['LEFT NOW: received since June', 'qty / worth'],
+  ['LEFT NOW: from opening stock', 'qty / worth'],
+  ['LEFT NOW: received after opening', 'qty / worth'],
   ['LEFT NOW: total', 'qty'],
   ['Left value', 'paid / worth'],
   ['Avg selling price', 'last 3 months, after CNF'],
-  ['Avg paid', 'bills since June 1'],
+  ['Avg billed cost', 'bills since opening'],
   ['Possible future profit', 'worth − paid']
 ];
 
@@ -49,7 +49,7 @@ function Row(props) {
     <td className={cell} style={{ color: SUB }}><Q q={diff(r.bought || {}, r.scanned_in || {})} /></td>
     <td className={cell}><Q q={r.sold} /></td>
     <td className={cell}><Q q={r.left_wh} />{r.purged && (r.purged.lb || r.purged.yd) ? <div style={{ color: '#991b1b', fontWeight: 700 }} title="Purged (in-house order): lost product, not a sale. It leaves the stock it came from.">{'lost (purged): ' + (r.purged.lb ? n0(r.purged.lb) + ' lb ' : '') + (r.purged.yd ? n0(r.purged.yd) + ' yd' : '') + (r.lost_paid === undefined ? '' : ' · paid ' + usd(r.lost_paid))}</div> : null}</td>
-    <td className={cell}><Q q={r.left_old} /><div style={{ color: SUB }}>{'worth ' + usd((r.old_value || {}).worth)}</div>{r.left_old_by_pallet && (r.left_old_by_pallet.lb || r.left_old_by_pallet.yd) ? <div style={{ color: '#94a3b8', fontSize: 10 }} title="Note only: the June 1 pallets themselves that are still in the warehouse. The main figure follows Max's rule: what leaves comes off the new stock first.">{'by pallet: ' + (r.left_old_by_pallet.lb ? n0(r.left_old_by_pallet.lb) + ' lb ' : '') + (r.left_old_by_pallet.yd ? n0(r.left_old_by_pallet.yd) + ' yd' : '')}</div> : null}</td>
+    <td className={cell}><Q q={r.left_old} /><div style={{ color: SUB }}>{'worth ' + usd((r.old_value || {}).worth)}</div>{r.left_old_by_pallet && (r.left_old_by_pallet.lb || r.left_old_by_pallet.yd) ? <div style={{ color: '#94a3b8', fontSize: 10 }} title="Note only: the opening pallets themselves that are still in the warehouse. The main figure follows Max's rule: what leaves comes off the new stock first.">{'by pallet: ' + (r.left_old_by_pallet.lb ? n0(r.left_old_by_pallet.lb) + ' lb ' : '') + (r.left_old_by_pallet.yd ? n0(r.left_old_by_pallet.yd) + ' yd' : '')}</div> : null}</td>
     <td className={cell}><Q q={r.left_new} /><div style={{ color: SUB }}>{'worth ' + usd((r.new_value || {}).worth)}</div></td>
     <td className={cell + ' font-extrabold'}><Q q={r.left_total} /></td>
     <td className={cell}><Money v={lv} /></td>
@@ -64,11 +64,11 @@ function MonthTable(props) {
   var cell = 'px-2 py-1.5 tabular-nums align-top';
   return <div className="overflow-auto rounded nt-solid-head mb-2" style={{ border: '1px solid ' + LINE }} data-stock-months={props.id}>
     <table className="w-full text-[11px]" style={{ minWidth: 1250 }}>
-      <thead><tr>{['Month', 'Bought (bills)', 'Scanned in', 'Sold (invoices)', 'Left the warehouse (shipped)', 'Lost — purged (not a sale)', 'Left: from June 1 stock', 'Left: received since June', 'Left: total', 'Avg selling price (3 months, after CNF)', 'Avg paid (bills to date, for new goods)', 'Paid for what is left (old at start-up cost)', 'Worth', 'Possible future profit'].map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-bold" style={th}>{h}</th>; })}</tr></thead>
+      <thead><tr>{['Month', 'Bought (bills)', 'Scanned in', 'Sold (invoices)', 'Left the warehouse (shipped)', 'Lost — purged (not a sale)', 'Left: from opening stock', 'Left: received after opening', 'Left: total', 'Avg selling price (3 months, after CNF)', 'Avg billed cost (bills to date, for new goods)', 'Estimated cost of stock left', 'Worth', 'Possible future profit'].map(function (h) { return <th key={h} className="px-2 py-1.5 text-left font-bold" style={th}>{h}</th>; })}</tr></thead>
       <tbody>
         <tr style={{ background: '#eef2ff', borderTop: '1px solid ' + LINE }} data-start-line="1">
-          <td className="px-2 py-1.5 font-extrabold">Starting stock 1 June</td>
-          <td className={cell} colSpan={5} style={{ color: SUB }}>in the NT warehouse on June 1: scanned in before, not shipped or purged</td>
+          <td className="px-2 py-1.5 font-extrabold">Opening stock</td>
+          <td className={cell} colSpan={5} style={{ color: SUB }}>in the warehouse at the start of this reporting period</td>
           <td className={cell + ' font-extrabold'}><Q q={p.opening} /></td><td className={cell}>—</td><td className={cell + ' font-extrabold'}><Q q={p.opening} /></td>
           <td className={cell}>{p4(p.price_lb, 'lb')}{p.price_yd !== null && p.price_yd !== undefined && <div>{p4(p.price_yd, 'yd')}</div>}</td>
           <td className={cell}>{p.start_cost_lb === null || p.start_cost_lb === undefined ? <span style={{ color: WARN, fontWeight: 700 }}>no start-up cost set</span> : <span>{'start-up ' + p4(p.start_cost_lb, 'lb')}{p.start_cost_yd !== null && p.start_cost_yd !== undefined && <div>{p4(p.start_cost_yd, 'yd')}</div>}</span>}</td>
@@ -123,9 +123,9 @@ export default function StockByProductBoard(props) {
     <div className="rounded p-2 mb-2 hub-light" style={{ background: '#ffffff', border: '1px solid ' + LINE }}>
       <div className="text-[13px] font-extrabold">By product — start, in, out, what is left, and what it could still earn</div>
       <div className="text-[11px]" style={{ color: SUB, whiteSpace: 'normal' }}>
-        Each product shows its USA and Canada rows under it. Click a row with ▸ to open its month-by-month table, which starts with the June 1 stock on its own line.
-        <b>{' Left now'}</b>{' is split in two: what is still left of the stock we already had on June 1, and what is left of the goods received since June. What goes out comes from the goods received since June first; only when more goes out than came in does it come out of the June 1 stock. '}
-        <b>Paid</b>{' — the June 1 stock at Max\'s start-up cost (Seconds $0.30 / lb, Thirds $0.15 / lb, USA and Canada alike; yards through the scanned weight of those rolls; other products: no start-up cost set yet, so no value); the goods received since June at the average we paid on supplier bills since June 1 for that product and place. '}<b>Worth</b>{' = quantity × the average selling price of the last 3 months for that product and place, after the CNF shipping we pay. '}
+        Each product shows its USA and Canada rows under it. Click a row with ▸ to open its month-by-month table, which starts with the opening stock on its own line.
+        <b>{' Left now'}</b>{' is split in two: what is still left of the stock we held at the opening date, and what is left of the goods received after opening. What goes out comes from the goods received after opening first; only when more goes out than came in does it come out of the opening stock. '}
+        <b>Estimated cost</b>{' — the opening stock at Max\'s start-up cost (Seconds $0.30 / lb, Thirds $0.15 / lb, USA and Canada alike; yards through the scanned weight of those rolls; other products: no start-up cost set yet, so no value); the goods received after opening at the average we paid on supplier bills since opening for that product and place. '}<b>Worth</b>{' = quantity × the average selling price of the last 3 months for that product and place, after the CNF shipping we pay. '}
         Pounds and yards are never added together; totals across products are in dollars, with pounds and yards side by side.
       </div>
     </div>
@@ -163,7 +163,7 @@ export default function StockByProductBoard(props) {
         <li><b>Bills not entered yet.</b> A bill reaches the Hub when somebody enters it. {(b.thin_bill_months || []).length > 0 ? ('Months with far fewer bills than the busiest month (' + b.busiest_bill_month + '): ' + b.thin_bill_months.map(function (x) { return monthName(x.month) + ' ' + x.bills; }).join(', ') + ' — goods scanned in those months may have no bill yet.') : 'Every month has a normal number of bills.'}</li>
         <li><b>Bill date is not the scan date.</b> A bill dated in one month can cover goods scanned in the month before or after. Look at the months side by side.</li>
         <li><b>Scanned weight includes the pallet and the cores.</b> About 55 lb per pallet and 1.5–3 lb per roll, so scanned pounds run higher than billed pounds.</li>
-        <li><b>Purged is lost, not sold.</b> Goods on an in-house order (purge) left the warehouse but were never sold: they are shown as lost, with what we had paid for them, and they come off the stock they came from (June 1 or new).</li>
+        <li><b>Purged is lost, not sold.</b> Goods on an in-house order (purge) left the warehouse but were never sold: they are shown as lost, with what we had paid for them, and they come off the stock they came from (opening or later receipts).</li>
         <li><b>Unit not understood.</b> {(b.unknown_units || []).length ? ((b.unknown_units || []).length + ' bill line(s) have a unit the Hub does not know; they are shown on their product and not counted: ' + b.unknown_units.map(function (x) { return x.line + ' ' + n0(x.qty) + ' ' + x.unit + ' (' + usd(x.usd) + ', ' + monthName(x.month) + ')'; }).join('; ') + '.') : 'None — every goods line has a unit the Hub understands.'}{b.cam_lines ? (' ' + b.cam_lines + ' line(s) in CAM are counted as pounds (Max 9 Dec).') : ''}{b.assumed_lb_lines ? (' ' + b.assumed_lb_lines + ' goods line(s) with no unit are counted as pounds.') : ''}</li>
       </ul>
       {causesAll.length > 0 && <div className="mt-1 overflow-auto rounded" style={{ border: '1px solid ' + LINE }}>

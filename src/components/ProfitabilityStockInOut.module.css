@@ -1,0 +1,71 @@
+.report {
+  --ink: #172d36;
+  --muted: #4b626d;
+  --line: #d4dfe2;
+  --accent: #075a58;
+  color: var(--ink);
+  background: #f5f8f8;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: clamp(12px, 2vw, 24px);
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.report h2, .report h3, .report h4, .report p, .report dl { margin: 0; }
+.report h2 { font-size: clamp(22px, 3vw, 30px); font-weight: 750; letter-spacing: -.035em; }
+.report h3 { font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
+.report h4 { font-size: 15px; font-weight: 700; }
+.header, .sectionHead, .balance, .baseline { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.header p, .sectionHead span, .baseline p, .card p, .sources p, .balance span { color: var(--muted); }
+.header p { margin-top: 3px; }
+.primary, .productButton { font: inherit; font-weight: 650; padding: 8px 14px; border-radius: 6px; cursor: pointer; }
+.primary { background: var(--accent); color: white; border: 1px solid var(--accent); }
+.primary:disabled { opacity: .65; cursor: wait; }
+.report :focus-visible { outline: 3px solid #177aaf; outline-offset: 2px; }
+.baseline { margin-top: 20px; background: #e4f0ed; border-left: 4px solid var(--accent); padding: 12px 16px; border-radius: 4px; justify-content: flex-start; gap: 6px 30px; }
+.baseline span, .baseline strong { display: block; }
+.baseline span { font-size: 13px; color: var(--accent); font-weight: 650; }
+.baseline strong { font-size: 21px; }
+.section, .detail { margin-top: 22px; }
+.sectionHead { margin-bottom: 9px; }
+.sectionHead label { font-size: 12px; font-weight: 650; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.sectionHead select { background: white; color: var(--ink); border: 1px solid #a0b1b8; border-radius: 5px; padding: 7px 8px; font: inherit; font-size: 14px; }
+.scroll { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 7px; background: white; }
+.table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.table th, .table td { text-align: right; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+.table thead th { font-weight: 650; font-size: 12px; color: var(--muted); background: #eef3f4; }
+.table tbody td { white-space: nowrap; }
+.table th:first-child { text-align: left; position: sticky; left: 0; z-index: 1; background: #fff; }
+.table thead th:first-child { background: #eef3f4; }
+.table th button { background: transparent; text-align: left; white-space: nowrap; font: inherit; color: var(--accent); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.table tr[data-selected=true] > * { background: #e7f3ef; }
+.table tr[data-selected=true] > th { box-shadow: inset 3px 0 var(--accent); }
+.table tbody tr:last-child > * { border-bottom: 0; }
+.table small { display: block; color: var(--muted); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 10px; }
+.card { background: white; border: 1px solid var(--line); border-radius: 7px; padding: 15px; min-width: 0; }
+.card h4 { margin-bottom: 10px; }
+.figures > div { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; padding: 5px 0; }
+.figures dt { color: var(--muted); font-size: 13px; }
+.figures dd { margin: 0; text-align: right; font-weight: 650; }
+.figures > div:last-child { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 5px; }
+.card p, .sources p { margin-top: 10px; font-size: 13px; }
+.card .coverage, .notice { color: #754512; background: #fff5dc; padding: 9px 12px; border-radius: 5px; }
+.report .notice, .report .loading { margin-top: 12px; }
+.balance { padding: 12px 4px; border-bottom: 1px solid var(--line); }
+.sources, .products { margin-top: 15px; }
+.sources summary { cursor: pointer; color: var(--accent); font-weight: 650; }
+.sources dl { margin-top: 10px; max-width: 480px; }
+.orderList { margin: 10px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+.productButton { background: white; border: 1px solid var(--line); color: var(--accent); margin-bottom: 8px; }
+@media (max-width: 600px) {
+  .report { padding: 12px; }
+  .baseline { padding: 10px; }
+  .sectionHead label { flex-wrap: wrap; }
+  .table th, .table td { padding: 8px; }
+}
+
+.report .table thead th { color: #334b55 !important; background: #eef3f4 !important; }
+.report .table tbody th button { color: #075a58 !important; }

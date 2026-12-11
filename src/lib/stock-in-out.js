@@ -43,6 +43,9 @@ export function logFacts(receipt, log) {
   var left = one && !purge && Number(log.is_scan_out) === 1 && shipped !== '' && !!SHIPPED_STATUSES[String(log.out_status || '')];
   var unclear = Number(log.is_scan_out) === 1 && !left && !purge; // on an order, but not (yet) shipped by the rule, or on several orders
   return { in_date: day(receipt.receipt_date), lb: lb, yd: yd, out_date: left ? shipped : '', purge_date: purge ? shipped : '', unclear: unclear,
+    ih_order_id: purge && log.out_order_id ? String(log.out_order_id) : null,
+    ih_release: purge && log.out_release_number ? String(log.out_release_number) : null,
+    multiple_order_links: Number(log.out_count) > 1,
     warehouse: (receipt.warehouse && receipt.warehouse.name) || ('warehouse ' + (receipt.warehouse_id || '?')) };
 }
 
@@ -50,7 +53,8 @@ function blank() { return { lb: 0, yd: 0 }; }
 function add(t, f) { t.lb += f.lb; t.yd += f.yd; }
 
 // Everything the warehouse says, per month: scanned in, left (shipped), purged (IH write-offs), and what is still there on a date.
-export function warehouseTotals(receipts, months) {
+export function warehouseTotals(receipts, months, startDate) {
+  var start = startDate || months[0] + '-01';
   var facts = []; var skippedDrafts = 0; var incomplete = 0; var noDate = 0;
   (receipts || []).forEach(function (r) {
     if (Number(r.is_draf) === 1) { skippedDrafts++; return; }
@@ -58,25 +62,42 @@ export function warehouseTotals(receipts, months) {
     (r.logs || []).forEach(function (l) { var f = logFacts(r, l); if (!f.in_date) { noDate++; return; } facts.push(f); });
   });
   function stockOn(date) { // still in the warehouse at the start of `date`
-    var t = blank(); var byWh = {};
+    var t = blank(); var byWh = {}; var ambiguous = 0;
     facts.forEach(function (f) {
       if (!(f.in_date < date)) { return; }
       if (f.out_date && f.out_date < date) { return; }
       if (f.purge_date && f.purge_date < date) { return; }
+      if (f.multiple_order_links) { ambiguous++; }
       add(t, f); add(byWh[f.warehouse] || (byWh[f.warehouse] = blank()), f);
     });
-    return { lb: r0(t.lb), yd: r0(t.yd), by_warehouse: Object.keys(byWh).sort().map(function (w) { return { warehouse: w, lb: r0(byWh[w].lb), yd: r0(byWh[w].yd) }; }) };
+    return { lb: r2(t.lb), yd: r2(t.yd), multiple_order_lines: ambiguous, by_warehouse: Object.keys(byWh).sort().map(function (w) { return { warehouse: w, lb: r2(byWh[w].lb), yd: r2(byWh[w].yd) }; }) };
   }
   var rows = {}; months.forEach(function (m) { rows[m] = { scanned_in: blank(), scanned_out: blank(), purged: blank() }; });
+  var ihOrders = new Map();
   var unclearT = blank();
   facts.forEach(function (f) {
-    var mi = f.in_date.substring(0, 7); if (rows[mi]) { add(rows[mi].scanned_in, f); }
-    if (f.out_date) { var mo = f.out_date.substring(0, 7); if (rows[mo]) { add(rows[mo].scanned_out, f); } }
-    if (f.purge_date) { var mp = f.purge_date.substring(0, 7); if (rows[mp]) { add(rows[mp].purged, f); } }
+    var mi = f.in_date.substring(0, 7); if (f.in_date >= start && rows[mi]) { add(rows[mi].scanned_in, f); }
+    if (f.out_date >= start) { var mo = f.out_date.substring(0, 7); if (rows[mo]) { add(rows[mo].scanned_out, f); } }
+    if (f.purge_date >= start) {
+      var mp = f.purge_date.substring(0, 7);
+      if (rows[mp]) {
+        add(rows[mp].purged, f);
+        var key = JSON.stringify([f.purge_date, f.ih_order_id, f.ih_release]);
+        if (!ihOrders.has(key)) { ihOrders.set(key, { date: f.purge_date, order_id: f.ih_order_id, release: f.ih_release, lb: 0, yd: 0 }); }
+        add(ihOrders.get(key), f);
+      }
+    }
     if (f.unclear) { add(unclearT, f); }
   });
-  months.forEach(function (m) { var x = rows[m]; ['scanned_in', 'scanned_out', 'purged'].forEach(function (k) { x[k] = { lb: r0(x[k].lb), yd: r0(x[k].yd) }; }); x.end_stock = stockOn(firstDayAfter(m)); });
-  return { opening: stockOn(months[0] + '-01'), rows: rows, logs: facts.length, receipts: (receipts || []).length, skipped_drafts: skippedDrafts, incomplete_receipts: incomplete,
+  months.forEach(function (m) {
+    var x = rows[m];
+    ['scanned_in', 'scanned_out', 'purged'].forEach(function (k) { x[k] = { lb: r2(x[k].lb), yd: r2(x[k].yd) }; });
+    x.ih_orders = Array.from(ihOrders.values()).filter(function (order) { return order.date.substring(0, 7) === m; })
+      .sort(function (a, b) { return a.date.localeCompare(b.date) || String(a.order_id).localeCompare(String(b.order_id)); })
+      .map(function (order) { return Object.assign({}, order, { lb: r2(order.lb), yd: r2(order.yd) }); });
+    x.end_stock = stockOn(firstDayAfter(m));
+  });
+  return { start_date: start, opening: stockOn(start), rows: rows, logs: facts.length, receipts: (receipts || []).length, skipped_drafts: skippedDrafts, incomplete_receipts: incomplete,
     logs_without_date: noDate, on_order_not_shipped: { lb: r0(unclearT.lb), yd: r0(unclearT.yd) } };
 }
 
@@ -165,12 +186,12 @@ export function buildStockReport(input) {
     }
     return { month: m, bought: { lb: b.lb, yd: b.yd, usd: r2(b.usd_lb + b.usd_yd), bills: b.bills, assumed_lb_lines: b.assumed_lb_lines },
       sold: { lb: s.lb, yd: s.yd, lines: s.lines },
-      scanned_in: w ? w.scanned_in : null, scanned_out: w ? w.scanned_out : null, purged: w ? w.purged : null, leftover: left,
+      scanned_in: w ? w.scanned_in : null, scanned_out: w ? w.scanned_out : null, purged: w ? w.purged : null, ih_orders: w ? w.ih_orders : null, leftover: left,
       price_lb: price_lb === null ? null : Math.round(price_lb * 10000) / 10000, price_yd: price_yd === null ? null : Math.round(price_yd * 10000) / 10000,
       cost_lb: cost_lb === null ? null : Math.round(cost_lb * 10000) / 10000, cost_yd: cost_yd === null ? null : Math.round(cost_yd * 10000) / 10000,
       worth: worth, paid: paid, future_profit: profit, valued: valued, why_no_value: missing };
   });
-  return { start_date: months[0] + '-01', opening: wh ? wh.opening : null, rows: rows, service_lines: bt.service_lines };
+  return { start_date: wh ? wh.start_date || months[0] + '-01' : months[0] + '-01', opening: wh ? wh.opening : null, rows: rows, service_lines: bt.service_lines };
 }
 
 // Money a person may not see is taken out (revenue switch / profit & margin switch); volumes stay.

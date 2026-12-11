@@ -125,19 +125,19 @@ function q0() { return { lb: 0, yd: 0 }; }
 function addQ(t, lb, yd) { t.lb += lb; t.yd += yd; }
 function roundQ(t) { return { lb: r0(t.lb), yd: r0(t.yd) }; }
 function cellBlank() {
-  return { bought: q0(), bought_usd_lb: 0, bought_usd_yd: 0, bought_unknown: [], scanned_in: q0(), left_wh: q0(), purged: q0(), purged_old: q0(), sold: q0(), old_pallets_out: q0(),
+  return { bought: q0(), bought_usd_lb: 0, bought_usd_yd: 0, bought_unknown: [], scanned_in: q0(), left_wh: q0(), purged: q0(), purged_old: q0(), purged_current: q0(), sold: q0(), old_pallets_out: q0(),
     net_lb: 0, priced_lb: 0, net_yd: 0, priced_yd: 0 };
 }
 
 // Everything, per product line × place × month. lookups: the feed's names ({ cgt_grades: {id: name}, product_types: {…} }).
 export function productTotals(input) {
-  var months = input.months; var start = months[0] + '-01';
+  var months = input.months; var start = input.startDate || months[0] + '-01';
   var lookups = input.lookups || {}; var grades = lookups.cgt_grades || {}; var types = lookups.product_types || {};
   var lines = {}; // key → { key, label, regions: { USA: { months: {m: cell}, opening: q, facts: [] } } }
   function slot(pl, region) {
     var L = lines[pl.key] || (lines[pl.key] = { key: pl.key, label: pl.label, regions: {} });
     var R = L.regions[region];
-    if (!R) { R = L.regions[region] = { line: pl.key, opening: q0(), opening_yd_weight: 0, months: {}, unclear: q0() }; months.forEach(function (m) { R.months[m] = cellBlank(); }); }
+    if (!R) { R = L.regions[region] = { line: pl.key, opening: q0(), opening_yd_weight: 0, opening_yd_missing_weight: false, months: {}, unclear: q0() }; months.forEach(function (m) { R.months[m] = cellBlank(); }); }
     return R;
   }
   // 1 the warehouse
@@ -152,14 +152,25 @@ export function productTotals(input) {
       if (f.in_date < start) {
         var gone = (f.out_date && f.out_date < start) || (f.purge_date && f.purge_date < start);
         if (!gone) {
-          addQ(R.opening, f.lb, f.yd); if (f.yd > 0) { R.opening_yd_weight += num(l.weight); }
+          addQ(R.opening, f.lb, f.yd);
+          if (f.yd > 0) {
+            R.opening_yd_weight += num(l.weight);
+            if (!(num(l.weight) > 0)) { R.opening_yd_missing_weight = true; }
+          }
           // secondary note only: the June 1 pallets themselves that left (by pallet, not the counting rule)
           var od = f.out_date || f.purge_date; var mm = od ? od.substring(0, 7) : ''; if (mm && R.months[mm]) { addQ(R.months[mm].old_pallets_out, f.lb, f.yd); }
         }
       } else { var mi = f.in_date.substring(0, 7); if (R.months[mi]) { addQ(R.months[mi].scanned_in, f.lb, f.yd); } }
       if (f.out_date && f.out_date >= start) { var mo = f.out_date.substring(0, 7); if (R.months[mo]) { addQ(R.months[mo].left_wh, f.lb, f.yd); } }
       // a purge (IH order) is LOST product, never a sale (Max 9 Dec): it leaves the stock it came from — June 1 or new — by its own pallet
-      if (f.purge_date && f.purge_date >= start) { var mp = f.purge_date.substring(0, 7); if (R.months[mp]) { addQ(R.months[mp].purged, f.lb, f.yd); if (f.in_date < start) { addQ(R.months[mp].purged_old, f.lb, f.yd); } } }
+      if (f.purge_date && f.purge_date >= start) {
+        var mp = f.purge_date.substring(0, 7);
+        if (R.months[mp]) {
+          addQ(R.months[mp].purged, f.lb, f.yd);
+          if (f.in_date < start) { addQ(R.months[mp].purged_old, f.lb, f.yd); }
+          else if (f.in_date.substring(0, 7) === mp) { addQ(R.months[mp].purged_current, f.lb, f.yd); }
+        }
+      }
       if (f.unclear) { addQ(R.unclear, f.lb, f.yd); }
     });
   });
@@ -169,7 +180,7 @@ export function productTotals(input) {
   var unknownUnits = []; var assumedLb = 0; var camLines = 0;
   (input.billLines || []).forEach(function (l) {
     var b = live[l.bill_id]; if (!b) { return; }
-    var m = day(b.bill_date).substring(0, 7); if (!billsPerMonth[m]) { return; }
+    var billDate = day(b.bill_date); var m = billDate.substring(0, 7); if (billDate < start || !billsPerMonth[m]) { return; }
     var g = billGoods(l); if (!g) { return; }
     billsPerMonth[m][b.id] = true;
     var pl = productLine([l.description, l.item_key]);
@@ -180,7 +191,7 @@ export function productTotals(input) {
   });
   // 3 sales (the Profitability engine's lines: pounds, or yards for lines kept in yards; net of the CNF shipping we pay)
   (input.cells || []).forEach(function (cl) {
-    var m = day(cl.invoice_date).substring(0, 7); if (months.indexOf(m) < 0) { return; }
+    var invoiceDate = day(cl.invoice_date); var m = invoiceDate.substring(0, 7); if (invoiceDate < start || months.indexOf(m) < 0) { return; }
     var yd = cl.keep_unit ? num(cl.sold_yards) : 0; var lb = cl.keep_unit ? 0 : (cl.pounds > 0 ? num(cl.pounds) : 0);
     if (!(yd > 0) && !(lb > 0)) { return; }
     var R = slot(productLine([cl.product, cl.description]), regionOfRelease(cl.release_raw || cl.release)); var c = R.months[m]; // the engine's release is the bare key ("10025"); the place reads the written one ("1002-5")
@@ -192,7 +203,8 @@ export function productTotals(input) {
     }
   });
   var bills = {}; months.forEach(function (m) { bills[m] = Object.keys(billsPerMonth[m]).length; });
-  return { months: months, lines: lines, bills_per_month: bills, unknown_units: unknownUnits, assumed_lb_lines: assumedLb, cam_lines: camLines,
+  return { months: months, start_date: start, opening_rates_apply: input.openingRatesApply === undefined ? months[0] === '2026-06' : input.openingRatesApply,
+    lines: lines, bills_per_month: bills, unknown_units: unknownUnits, assumed_lb_lines: assumedLb, cam_lines: camLines,
     skipped_drafts: skippedDrafts, logs: logsSeen };
 }
 
@@ -202,14 +214,33 @@ export function productTotals(input) {
 function oldNewWalk(opening, months, cells, unit) {
   var oldQ = opening[unit]; var newQ = 0; var short = 0; var out = {};
   months.forEach(function (m) {
-    var c = cells[m]; newQ += c.scanned_in[unit];
-    var po = c.purged_old[unit]; var pn = c.purged[unit] - po;
-    var a = Math.min(oldQ, po); oldQ -= a; short += po - a;
-    var b = Math.min(newQ, pn); newQ -= b; var bRest = pn - b; var b2 = Math.min(oldQ, bRest); oldQ -= b2; short += bRest - b2;
-    var o = c.left_wh[unit];
-    var fromNew = Math.min(newQ, o); newQ -= fromNew; var rest = o - fromNew;
-    var fromOld = Math.min(oldQ, rest); oldQ -= fromOld; short += rest - fromOld;
-    out[m] = { old: oldQ, new: newQ, more_out_than_known: short };
+    var c = cells[m]; var atStart = oldQ + newQ;
+    var stock = { current: c.scanned_in[unit], carry: newQ, opening: oldQ };
+    function take(source, requested) {
+      var used = Math.min(stock[source], Math.max(0, requested));
+      stock[source] -= used;
+      return used;
+    }
+    // Remove dated physical write-offs before attributing shipments. The accounting
+    // cohorts may differ from the physical pallet vintages after a previous shipment.
+    var totalPurge = c.purged[unit];
+    var oldPurge = c.purged_old[unit]; var currentPurge = c.purged_current[unit];
+    var lost = take('opening', oldPurge) + take('current', currentPurge) + take('carry', totalPurge - oldPurge - currentPurge);
+    var purgeRemainder = totalPurge - lost;
+    purgeRemainder -= take('carry', purgeRemainder);
+    purgeRemainder -= take('current', purgeRemainder);
+    purgeRemainder -= take('opening', purgeRemainder);
+    var purgedOpening = oldQ - stock.opening;
+    var purgedNew = c.scanned_in[unit] - stock.current + (newQ - stock.carry);
+    var shipped = c.left_wh[unit];
+    var fromCurrent = take('current', shipped);
+    var fromCarry = take('carry', shipped - fromCurrent);
+    var fromOld = take('opening', shipped - fromCurrent - fromCarry);
+    var unmatched = Math.max(0, shipped - fromCurrent - fromCarry - fromOld);
+    oldQ = stock.opening; newQ = stock.current + stock.carry; short += unmatched + purgeRemainder;
+    out[m] = { old: oldQ, new: newQ, opening: atStart, shipped_current: fromCurrent, shipped_carry: fromCarry,
+      shipped_opening: fromOld, shipped_unmatched: unmatched, purged_opening: purgedOpening, purged_new: purgedNew,
+      purged_unmatched: purgeRemainder, more_out_than_known: short };
   });
   return out;
 }
@@ -237,15 +268,22 @@ function combine(a, b) {
   return { paid: r2(t.paid), worth: r2(t.worth), profit: r2(t.worth - t.paid), missing: missing };
 }
 // The cost of the June 1 stock: Max's start-up cost per lb; yards are costed through the scanned weight of those same rolls.
-function startCost(R) {
-  var c = START_COST_PER_LB[R.line]; if (c === undefined) { return { lb: null, yd: null, why: 'June 1 stock: no start-up cost set for this product' }; }
-  return { lb: c, yd: R.opening.yd > 0 && R.opening_yd_weight > 0 ? c * R.opening_yd_weight / R.opening.yd : null, why: null };
+function startCost(R, useRates) {
+  if (!useRates) { return { lb: null, yd: null, why: 'Opening inventory cost unavailable for this reporting window' }; }
+  var c = START_COST_PER_LB[R.line]; if (c === undefined) { return { lb: null, yd: null, why: 'Opening stock: no start-up cost set for this product' }; }
+  return { lb: c, yd: R.opening.yd > 0 && R.opening_yd_weight > 0 && !R.opening_yd_missing_weight ? c * R.opening_yd_weight / R.opening.yd : null, why: null };
 }
 function valueOld(q, price, sc) { var v = valueOf(q, price, sc); if (sc.why && (q.lb > 0 || q.yd > 0)) { v.missing = [sc.why].concat(v.missing.filter(function (x) { return !/supplier bill/.test(x); })); } return v; }
 
 // The board: one row per product line (and its places), plus a grand total in dollars. Each place gets its own month table.
 export function buildProductBoard(pt, today) {
   var months = pt.months; var last = months[months.length - 1];
+  var monthly = months.map(function (m) {
+    return { month: m, opening: q0(), received: q0(), shipped: q0(), shipped_current: q0(), shipped_carry: q0(),
+      shipped_opening: q0(), shipped_unmatched: q0(), purged: q0(), purged_opening: q0(), purged_new: q0(), purged_unmatched: q0(), closing: q0(),
+      closing_opening: q0(), closing_new: q0(), billed_quantity: q0(), billed_unknown_lines: 0, billed_usd: 0, inventory_cost: 0, estimated_sales_value: 0,
+      possible_profit: 0, unvalued: q0(), valuation_status: 'empty' };
+  });
   var tri = months.slice(Math.max(0, months.length - 3));
   var order = {}; PRODUCT_LINES.forEach(function (p, i) { order[p.key] = i; });
   function placeRow(R, label) {
@@ -253,7 +291,7 @@ export function buildProductBoard(pt, today) {
     var s = { net_lb: 0, priced_lb: 0, net_yd: 0, priced_yd: 0 }; tri.forEach(function (m) { var c = R.months[m]; s.net_lb += c.net_lb; s.priced_lb += c.priced_lb; s.net_yd += c.net_yd; s.priced_yd += c.priced_yd; });
     var b = { lb: 0, yd: 0, ul: 0, uy: 0 }; months.forEach(function (m) { var c = R.months[m]; b.lb += c.bought.lb; b.yd += c.bought.yd; b.ul += c.bought_usd_lb; b.uy += c.bought_usd_yd; });
     var price = { lb: avg(s.net_lb, s.priced_lb), yd: avg(s.net_yd, s.priced_yd) }; var cost = { lb: avg(b.ul, b.lb), yd: avg(b.uy, b.yd) };
-    var sc = startCost(R);
+    var sc = startCost(R, pt.opening_rates_apply === undefined ? months[0] === '2026-06' : pt.opening_rates_apply);
     var wl = oldNewWalk(R.opening, months, R.months, 'lb'); var wy = oldNewWalk(R.opening, months, R.months, 'yd');
     var sum = { bought: q0(), bought_usd: 0, bought_unknown: [], scanned_in: q0(), sold: q0(), left_wh: q0(), purged: q0(), purged_old: q0() };
     var cumB = { lb: 0, yd: 0, ul: 0, uy: 0 };
@@ -268,6 +306,26 @@ export function buildProductBoard(pt, today) {
       var oldQ = { lb: wl[m].old, yd: wy[m].old }; var newQ = { lb: wl[m].new, yd: wy[m].new }; var tot = { lb: oldQ.lb + newQ.lb, yd: oldQ.yd + newQ.yd };
       // old at the start-up cost, new at the average paid on bills so far — both at the same average selling price
       var v = combine(valueOld(oldQ, mp, sc), valueOf(newQ, mp, mc));
+      // Sum raw quantities after applying the drawing order separately within
+      // each product, region and unit. Rounding per product would lose stock.
+      var bridge = monthly[i];
+      [['lb', wl[m]], ['yd', wy[m]]].forEach(function (entry) {
+        var u = entry[0]; var walk = entry[1];
+        ['opening', 'shipped_current', 'shipped_carry', 'shipped_opening', 'shipped_unmatched', 'purged_opening', 'purged_new', 'purged_unmatched'].forEach(function (key) {
+          bridge[key][u] += walk[key];
+        });
+        bridge.received[u] += c.scanned_in[u]; bridge.shipped[u] += c.left_wh[u]; bridge.purged[u] += c.purged[u];
+        bridge.closing[u] += tot[u]; bridge.closing_opening[u] += oldQ[u]; bridge.closing_new[u] += newQ[u];
+        if (mp[u] === null || sc[u] === null) { bridge.unvalued[u] += oldQ[u]; }
+        if (mp[u] === null || mc[u] === null) { bridge.unvalued[u] += newQ[u]; }
+      });
+      addQ(bridge.billed_quantity, c.bought.lb, c.bought.yd);
+      bridge.billed_unknown_lines += c.bought_unknown.length;
+      bridge.billed_usd += c.bought_usd_lb + c.bought_usd_yd;
+      c.bought_unknown.forEach(function (item) { bridge.billed_usd += item.usd; });
+      if (v.profit !== null) {
+        bridge.inventory_cost += v.paid; bridge.estimated_sales_value += v.worth;
+      }
       return { month: m, bought: roundQ(c.bought), bought_usd: r2(c.bought_usd_lb + c.bought_usd_yd), bought_unknown: c.bought_unknown, scanned_in: roundQ(c.scanned_in),
         sold: roundQ(c.sold), left_wh: roundQ(c.left_wh), purged: roundQ(c.purged), left_old: roundQ(oldQ), left_new: roundQ(newQ), left_total: roundQ(tot),
         price_lb: r4(mp.lb), price_yd: r4(mp.yd), cost_lb: r4(mc.lb), cost_yd: r4(mc.yd), paid: v.paid, worth: v.worth, future_profit: v.profit, why_no_value: v.missing,
@@ -286,8 +344,8 @@ export function buildProductBoard(pt, today) {
     var causes = [];
     if (sum.bought.yd > 0 && sum.scanned_in.lb > 0) { causes.push({ code: 'yards_scanned_as_pounds', text: 'Billed in yards, but ' + r0(sum.scanned_in.lb).toLocaleString('en-US') + ' lb of it was scanned in pounds (the scan line has no yards) — those pounds cannot be set against the billed yards.' }); }
     if (sum.bought.lb > 0 && sum.scanned_in.yd > 0) { causes.push({ code: 'pounds_scanned_as_yards', text: 'Billed in pounds, but ' + r0(sum.scanned_in.yd).toLocaleString('en-US') + ' yd of it was scanned in yards.' }); }
-    if ((sum.bought.lb > 0 || sum.bought.yd > 0) && !(sum.scanned_in.lb > 0) && !(sum.scanned_in.yd > 0)) { causes.push({ code: 'never_scanned', text: 'Bought on bills, but nothing of this product and place was scanned in at the NT warehouse since June 1.' }); }
-    if (!(sum.bought.lb > 0) && !(sum.bought.yd > 0) && (sum.scanned_in.lb > 0 || sum.scanned_in.yd > 0)) { causes.push({ code: 'no_bill', text: 'Scanned in at the NT warehouse, but no supplier bill for this product and place since June 1 (not entered yet, or billed under another name).' }); }
+    if ((sum.bought.lb > 0 || sum.bought.yd > 0) && !(sum.scanned_in.lb > 0) && !(sum.scanned_in.yd > 0)) { causes.push({ code: 'never_scanned', text: 'Bought on bills, but nothing of this product and place was scanned in at the NT warehouse during the reporting period.' }); }
+    if (!(sum.bought.lb > 0) && !(sum.bought.yd > 0) && (sum.scanned_in.lb > 0 || sum.scanned_in.yd > 0)) { causes.push({ code: 'no_bill', text: 'Scanned in at the NT warehouse, but no supplier bill for this product and place during the reporting period (not entered yet, or billed under another name).' }); }
     if (sum.bought_unknown.length) { causes.push({ code: 'unit_not_understood', text: sum.bought_unknown.length + ' bill line(s) with a unit the Hub does not understand (' + sum.bought_unknown.map(function (x) { return x.unit; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).join(', ') + ') — shown apart, not counted.' }); }
     return { place: label, opening: roundQ(R.opening), start_value: vStart, bought: roundQ(sum.bought), bought_usd: r2(sum.bought_usd), bought_unknown: sum.bought_unknown,
       scanned_in: roundQ(sum.scanned_in), sold: roundQ(sum.sold), left_wh: roundQ(sum.left_wh), purged: roundQ(sum.purged), purged_old: roundQ(sum.purged_old), lost_paid: lostPaid,
@@ -323,7 +381,21 @@ export function buildProductBoard(pt, today) {
   // months where far fewer bills were entered than the busiest month — likely bills not entered yet
   var counts = months.map(function (m) { return pt.bills_per_month[m]; }); var most = Math.max.apply(null, counts.concat([0]));
   var thinMonths = months.filter(function (m) { return most > 0 && pt.bills_per_month[m] < most / 2; }).map(function (m) { return { month: m, bills: pt.bills_per_month[m] }; });
-  return { start_date: months[0] + '-01', as_of: today || null, last_month: last, price_months: tri, lines: rows,
+  monthly.forEach(function (row) {
+    var anyStock = row.closing.lb > 0 || row.closing.yd > 0;
+    var missing = row.unvalued.lb > 0 || row.unvalued.yd > 0;
+    if (anyStock) {
+      var covered = row.closing.lb - row.unvalued.lb > 0.000001 || row.closing.yd - row.unvalued.yd > 0.000001;
+      row.valuation_status = missing ? (covered ? 'partial' : 'unavailable') : 'complete';
+    }
+    row.billed_usd = r2(row.billed_usd);
+    row.inventory_cost = r2(row.inventory_cost); row.estimated_sales_value = r2(row.estimated_sales_value);
+    row.possible_profit = r2(row.estimated_sales_value - row.inventory_cost);
+    if (row.valuation_status === 'unavailable') {
+      row.inventory_cost = null; row.estimated_sales_value = null; row.possible_profit = null;
+    }
+  });
+  return { start_date: pt.start_date || months[0] + '-01', as_of: today || null, last_month: last, price_months: tri, lines: rows, monthly: monthly,
     grand: { start_value: moneyOut(grand.start), old_value: moneyOut(grand.old), new_value: moneyOut(grand.new), left_value: moneyOut(grand.left), bought_usd: r2(grand.bought_usd), lost_paid: r2(grand.lost_paid), lost_paid_incomplete: grand.lost_unknown, qty: (function () { var o = {}; Object.keys(grand.q).forEach(function (f) { o[f] = roundQ(grand.q[f]); }); return o; })() },
     bills_per_month: pt.bills_per_month, thin_bill_months: thinMonths, busiest_bill_month: most, unknown_units: pt.unknown_units, assumed_lb_lines: pt.assumed_lb_lines, cam_lines: pt.cam_lines };
 }
@@ -340,6 +412,10 @@ export function stripBoardMoney(board, canSeeRevenue, canSeeMargin) {
     L.places.forEach(function (p) { ['start_value', 'old_value', 'new_value', 'left_value'].forEach(function (k) { strip(p[k]); }); stripRow(p); p.months.forEach(stripRow); });
   });
   ['start_value', 'old_value', 'new_value', 'left_value'].forEach(function (k) { strip(board.grand[k]); });
+  (board.monthly || []).forEach(function (r) {
+    if (!canSeeRevenue) { r.estimated_sales_value = undefined; }
+    if (!canSeeRevenue || !canSeeMargin) { r.possible_profit = undefined; }
+  });
   board.money_hidden = !canSeeRevenue || !canSeeMargin;
   return board;
 }

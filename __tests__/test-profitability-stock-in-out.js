@@ -39,6 +39,17 @@ check('…+ 2,000 yd from the yard line (counted in yards, not its weight)', wt.
 check('…split by warehouse: CANADA 1,000 lb, HOUSTON 1,700 lb + 2,000 yd', JSON.stringify(wt.opening.by_warehouse) === JSON.stringify([{ warehouse: 'CANADA', lb: 1000, yd: 0 }, { warehouse: 'HOUSTON', lb: 1700, yd: 2000 }]), wt.opening.by_warehouse);
 check('June: scanned in 2,000 lb, left 700 lb', wt.rows['2026-06'].scanned_in.lb === 2000 && wt.rows['2026-06'].scanned_out.lb === 700, wt.rows['2026-06']);
 check('July: the IH purge (400 lb) is its own column, never "left"', wt.rows['2026-07'].purged.lb === 400 && wt.rows['2026-07'].scanned_out.lb === 0, wt.rows['2026-07']);
+var juneIH = { out_count: 1, out_in_house: 1, out_order_id: 42, out_release_number: 'IH-42', out_shipped_date: '2026-06-03' };
+var trace = S.warehouseTotals([{ receipt_date: '2026-05-31', logs: [
+  log(Object.assign({}, juneIH, { weight: 18.25 })), log(Object.assign({}, juneIH, { yards: 41.75 })),
+  log(Object.assign({}, juneIH, { out_release_number: 'IH-43', out_order_id: 43, weight: 10 })),
+  log(Object.assign({}, juneIH, { out_draft: 1, weight: 20 }))
+] }], months);
+check('June IH groups scan lines by order in native units and preserves the pre-IH opening',
+  trace.opening.lb === 48.25 && trace.opening.yd === 41.75 && trace.rows['2026-06'].scanned_out.lb === 0 &&
+  trace.rows['2026-06'].ih_orders.length === 2 && trace.rows['2026-06'].ih_orders[0].release === 'IH-42' &&
+  trace.rows['2026-06'].ih_orders[0].lb === 18.25 && trace.rows['2026-06'].ih_orders[0].yd === 41.75 &&
+  trace.rows['2026-06'].purged.lb === 28.25 && trace.rows['2026-06'].end_stock.lb === 20);
 check('a draft receipt is left out (9,999 lb never counted)', wt.skipped_drafts === 1 && wt.rows['2026-07'].scanned_in.lb === 800, wt);
 check('June month end = 2,700 + 2,000 − 700 = 4,000 lb', wt.rows['2026-06'].end_stock.lb === 4000, wt.rows['2026-06'].end_stock);
 check('July month end = 4,000 − 400 purged + 800 (on two orders: unclear, stays counted) = 4,400 lb', wt.rows['2026-07'].end_stock.lb === 4400, wt.rows['2026-07'].end_stock);
@@ -140,14 +151,14 @@ SV.readAllReceipts(env, 0, fakeFetch).then(function (r) {
   check('route writes nothing (no insert / update / upsert / delete)', !/\.(insert|update|upsert|delete)\(/.test(route));
   var srv = fs.readFileSync(path.join(root, 'src/lib/stock-in-out-server.js'), 'utf8');
   check('server reads only (no insert / update / upsert / delete)', !/\.(insert|update|upsert|delete)\(/.test(srv));
-  check('employees: the whole count starts at their window', srv.indexOf("windowStart = String(floor).substring(0, 7) + '-01'; start = windowStart;") > 0);
+  check('opening is June 1; a later visibility floor starts on the exact allowed day', SV.inventoryStartDate(null) === '2026-06-01' && SV.inventoryStartDate('2026-08-18') === '2026-08-18');
   var tab = fs.readFileSync(path.join(root, 'src/components/ProfitabilityTab.jsx'), 'utf8');
   check('Profitability has the "📦 In & out (stock)" button and shows the view', tab.indexOf("['stock', '📦 In & out (stock)']") > 0 && tab.indexOf("{view === 'stock' && <ProfitabilityStockInOut userProfile={userProfile} />}") > 0 && tab.indexOf("import ProfitabilityStockInOut from './ProfitabilityStockInOut';") > 0);
   var merged = fs.readFileSync(path.join(root, 'src/components/ProfitabilityMergedTab.jsx'), 'utf8');
   check('the merged Profitability screen has it under By product', merged.indexOf("['stock', 'In & out (stock)']") > 0);
   var ui = fs.readFileSync(path.join(root, 'src/components/ProfitabilityStockInOut.jsx'), 'utf8');
-  check('the screen says scanned pounds include pallet and cores, and when no bill is entered for a month', ui.indexOf('about 55 lb') > 0 && ui.indexOf('no supplier bill entered for this month yet') > 0);
-  check('the screen explains every column in plain words (In, Out, Left, Worth, Paid, Possible future profit)', ui.indexOf('<b>In</b>') > 0 && ui.indexOf('<b>Out</b>') > 0 && ui.indexOf('<b>Left</b>') > 0 && ui.indexOf('<b>Worth</b>') > 0 && ui.indexOf('<b>Paid</b>') > 0 && ui.indexOf('<b>Possible future profit</b>') > 0);
+  check('the monthly report explains scan weight and missing bills', ui.includes('about 55 lb') && ui.includes('No supplier goods bill'));
+  check('the monthly report distinguishes inventory sources, cash and valuation', ['shipped_current', 'shipped_carry', 'shipped_opening', 'Payments on goods bills', 'Estimated inventory cost', 'Potential gross profit'].every(label => ui.includes(label)));
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   if (failN) { process.exit(1); }
 }).catch(function (e) { console.log('  ✗ FAIL: threw ' + (e && e.stack)); process.exit(1); });
