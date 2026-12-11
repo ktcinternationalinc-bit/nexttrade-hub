@@ -15,6 +15,7 @@ import { getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered, canWri
 import { isPaymentVoid as isPaymentVoidCanonical } from '../lib/payment-matching';
 import { invoiceClosedTag, wavePaidWithoutClosed } from '../lib/invoice-closed'; // Max 5 Dec 2026 — closed as paid without a payment
 import { floorDateFor, labelForWindow, isWithinWindow } from '../lib/visibility-window';
+import { isInvoiceSettled, SETTLED_COLOURS, SETTLED_BALANCE_TEXT } from '../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 
 function num(v) { var n = Number(String(v == null ? 0 : v).replace(/,/g, '')); return isNaN(n) ? 0 : n; }
 function money(v, cur) { return (cur || 'USD') + ' ' + num(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -165,7 +166,7 @@ export default function CustomerLedger(props) {
   // v55.83-KB (Max, final call): EMPLOYEES see ONLY the permitted period in EVERY card, INCLUDING the
   // balance. Super-admin (ledgerFloor null) sees all-time. Everything is gated by the same window.
   var summary = useMemo(function () {
-    var s = { invoiced: 0, waveePaid: 0, hubPaid: 0, balance: 0, openCount: 0, overdue: 0, draftValue: 0, draftCount: 0, windowed: !!ledgerFloor };
+    var s = { invoiced: 0, waveePaid: 0, hubPaid: 0, balance: 0, openCount: 0, overdue: 0, draftValue: 0, draftCount: 0, settledValue: 0, settledCount: 0, windowed: !!ledgerFloor };
     var today = todayStr();
     curInvoices.forEach(function (i) {
       if (!isWithinWindow(i.invoice_date, ledgerFloor)) { return; } // employees: only the permitted period (every card)
@@ -175,6 +176,8 @@ export default function CustomerLedger(props) {
       s.waveePaid += num(i.wave_imported_paid);
       s.hubPaid += hubPaid(i.id);
       var bal = invBalance(i);
+      // Settled (Max 11 Dec 2026: "does not show as owed in customer statement"): balance 0 as per settlement, not open, not overdue
+      if (bal > 0.005 && isInvoiceSettled(i)) { s.settledValue += bal; s.settledCount += 1; bal = 0; }
       s.balance += bal;
       if (bal > 0.005) { s.openCount += 1; if (i.due_date && i.due_date < today) s.overdue += 1; }
     });
@@ -191,9 +194,10 @@ export default function CustomerLedger(props) {
       if (fromDate && (i.invoice_date || '') < fromDate) return false;
       if (toDate && (i.invoice_date || '') > toDate) return false;
       var bal = invBalance(i);
-      if (statusFilter === 'open' && !(isArEligible(i) && bal > 0.005)) return false;
+      var balOwed = isInvoiceSettled(i) ? 0 : bal; // Settled: shown under All only — not Open, not Overdue, not Paid
+      if (statusFilter === 'open' && !(isArEligible(i) && balOwed > 0.005)) return false;
       if (statusFilter === 'paid' && !(isArEligible(i) && bal <= 0.005)) return false;
-      if (statusFilter === 'overdue' && !(isArEligible(i) && bal > 0.005 && i.due_date && i.due_date < today)) return false;
+      if (statusFilter === 'overdue' && !(isArEligible(i) && balOwed > 0.005 && i.due_date && i.due_date < today)) return false;
       return true;
     }).sort(function (a, b) { return (a.invoice_date || '') < (b.invoice_date || '') ? -1 : 1; });
   }, [curInvoices, statusFilter, sourceFilter, fromDate, toDate, payByInv, ledgerFloor]);
@@ -226,6 +230,10 @@ export default function CustomerLedger(props) {
       var wpo = wavePaidWithoutClosed(i); var ctag = invoiceClosedTag(i); var closedPart = Math.round((num(i.wave_imported_paid) - wpo) * 100) / 100;
       if (wpo > 0) ev.push({ date: i.invoice_date || '', type: 'Payment', ref: i.invoice_number || '', desc: 'Wave-imported paid', debit: 0, credit: wpo });
       if (ctag && closedPart > 0.005) ev.push({ date: i.invoice_date || '', type: 'Closed', ref: i.invoice_number || '', desc: ctag.label + ' (no payment recorded)', debit: 0, credit: closedPart });
+      // Settled (Max 11 Dec 2026): the statement does not show it as owed — one line takes the rest off, so the running balance and
+      // the printed "Balance due" leave it out. The internal note and the settle amount are never on the statement.
+      var leftS = Math.round(invBalance(i) * 100) / 100;
+      if (isInvoiceSettled(i) && leftS > 0.005) ev.push({ date: String(i.settled_at).substring(0, 10), type: 'Settled', ref: i.invoice_number || '', desc: 'Settled — nothing more due', debit: 0, credit: leftS });
     });
     paymentHistory.forEach(function (row) {
       var p = row.p;
@@ -363,6 +371,7 @@ export default function CustomerLedger(props) {
             <Card label="Hub / Plaid / manual paid" val={tot(summary.hubPaid, currency)} bg="bg-slate-800" />
             <Card label="Total paid" val={tot(summary.waveePaid + summary.hubPaid, currency)} bg="bg-emerald-100 text-emerald-950" />
             <Card label="Balance due" val={tot(summary.balance, currency)} bg="bg-rose-100 text-rose-950" />
+            {summary.settledCount > 0 && <Card label={'Settled (balance 0 as per settlement)'} val={summary.settledCount + ' · ' + tot(summary.settledValue, currency)} bg="bg-teal-200 text-teal-950" />}
             <Card label="Open invoices" val={summary.openCount} bg="bg-slate-800" />
             <Card label="Overdue invoices" val={summary.overdue} bg="bg-amber-100 text-amber-950" />
             <Card label={'Drafts (not in AR)'} val={summary.draftCount + ' · ' + money(summary.draftValue, currency)} bg="bg-slate-800" />
@@ -392,6 +401,7 @@ export default function CustomerLedger(props) {
                 <tbody>
                   {listInvoices.map(function (i) {
                     var dead = isDeadInv(i); var draft = isDraftInv(i); var bal = invBalance(i);
+                    var settledRow = !dead && !draft && bal > 0.005 && isInvoiceSettled(i); if (settledRow) { bal = 0; } // balance 0 as per settlement
                     var hp = hubPaid(i.id);
                     var rowPays = payByInv[i.id] || [];
                     var sync = rowPays.length ? (rowPays.every(function (p) { return p.sync_status === 'synced'; }) ? 'synced' : 'pending') : '—';
@@ -401,7 +411,7 @@ export default function CustomerLedger(props) {
                           <td className="px-2 py-1.5 font-bold text-slate-100">{expanded[i.id] ? '▼ ' : '► '}{i.invoice_number || '—'}</td>
                           <td className="px-2 py-1.5 text-slate-300">{i.invoice_date || '—'}</td>
                           <td className="px-2 py-1.5 text-slate-300">{i.due_date || '—'}</td>
-                          <td className="px-2 py-1.5"><span className={'px-1.5 py-0.5 rounded text-[10px] font-bold ' + (draft ? 'bg-slate-600 text-white' : dead ? 'bg-slate-700 text-slate-300' : 'bg-indigo-900 text-indigo-100')}>{statusLabel(i)}</span></td>
+                          <td className="px-2 py-1.5"><span className={'px-1.5 py-0.5 rounded text-[10px] font-bold ' + (draft ? 'bg-slate-600 text-white' : dead ? 'bg-slate-700 text-slate-300' : 'bg-indigo-900 text-indigo-100')}>{statusLabel(i)}</span>{settledRow && <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-extrabold" style={{ background: SETTLED_COLOURS.chip, color: SETTLED_COLOURS.text }} title={SETTLED_BALANCE_TEXT}>SETTLED</span>}</td>
                           <td className="px-2 py-1.5 text-slate-400">{i.currency || 'USD'}</td>
                           <td className="px-2 py-1.5 text-right text-slate-200">{num(i.total_amount).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
                           <td className="px-2 py-1.5 text-right text-slate-400">{num(i.wave_imported_paid).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>

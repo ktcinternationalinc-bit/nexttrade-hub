@@ -6,6 +6,7 @@ import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import InvoicePeek from './InvoicePeek';
 import { presetRange, owesOrUnknown, invoiceTone, customerTone, SMALL_OPEN_USD } from '../lib/customers-overview';
+import { SETTLED_COLOURS, SETTLED_BALANCE_TEXT } from '../lib/invoice-settled';
 
 var INK = '#0f172a'; var SUB = '#475569'; var LINE = '#cbd5e1';
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -13,9 +14,10 @@ var PRESETS = [['month', 'Last 30 days'], ['quarter', 'Last 3 months'], ['year',
 var TONE = {
   green: { background: '#86efac', boxShadow: 'inset 5px 0 0 #15803d' },
   yellow: { background: '#fde047', boxShadow: 'inset 5px 0 0 #a16207' },
-  smallBalance: { background: '#f0fdf4', boxShadow: 'inset 4px 0 0 #bbf7d0' }
+  smallBalance: { background: '#f0fdf4', boxShadow: 'inset 4px 0 0 #bbf7d0' },
+  settled: { background: SETTLED_COLOURS.row, boxShadow: 'inset 5px 0 0 ' + SETTLED_COLOURS.bar } // Max 10 + 11 Dec 2026
 };
-var STATUS = { paid: ['Paid', '#065f46', '#d1fae5'], partial: ['Partially paid', '#92400e', '#fef3c7'], unpaid: ['Unpaid', '#991b1b', '#fee2e2'], limited: ['Payments before your history — not shown', '#334155', '#e2e8f0'] };
+var STATUS = { paid: ['Paid', '#065f46', '#d1fae5'], partial: ['Partially paid', '#92400e', '#fef3c7'], unpaid: ['Unpaid', '#991b1b', '#fee2e2'], settled: ['Settled', SETTLED_COLOURS.text, SETTLED_COLOURS.chip], limited: ['Payments before your history — not shown', '#334155', '#e2e8f0'] };
 
 // the table and the opened customer — no state of its own, so it can be rendered and checked on its own
 export function CustomersOverviewView(p) {
@@ -47,7 +49,7 @@ export function CustomersOverviewView(p) {
           </td>
           <td className="px-2 py-1 text-right tabular-nums">{sym + fmt(v.total)}</td>
           <td className="px-2 py-1 text-right tabular-nums">{v.paid === null ? 'not shown' : sym + fmt(v.paid)}{v.paid_in_wave_undated > 0 && <div style={{ color: SUB, fontSize: 9 }}>{sym + fmt(v.paid_in_wave_undated) + ' paid in Wave, date not recorded'}</div>}</td>
-          <td className="px-2 py-1 text-right tabular-nums font-extrabold" style={{ color: v.balance > 0 ? '#991b1b' : (v.balance === null ? SUB : '#065f46') }}>{v.balance === null ? 'not shown' : (v.balance > 0 ? sym + fmt(v.balance) : '—')}</td>
+          <td className="px-2 py-1 text-right tabular-nums font-extrabold" style={{ color: v.balance > 0 ? '#991b1b' : (v.balance === null ? SUB : '#065f46') }}>{v.balance === null ? 'not shown' : (v.balance > 0 ? sym + fmt(v.balance) : (v.status === 'settled' ? <span style={{ color: SETTLED_COLOURS.text }} title={SETTLED_BALANCE_TEXT}>{sym}0.00 · as per settlement</span> : '—'))}</td>
         </tr>; })}
         {r.invoices.length === 0 && <tr><td colSpan={8} className="px-2 py-2" style={{ color: SUB }}>No invoice dated in this period — the amount received was on other invoices (older ones, or ones dated after the period).</td></tr>}</tbody>
     </table>;
@@ -148,6 +150,7 @@ export default function CustomersOverviewTab(props) {
     <div className="flex items-center gap-2 flex-wrap text-[11px] mb-2" style={{ color: INK }}>
       <span className="px-2 py-0.5 rounded font-extrabold" style={{ background: '#86efac', color: '#052e16', border: '1px solid #15803d' }}>Green = arrived and fully paid</span>
       {biz === 'US' && <span className="px-2 py-0.5 rounded font-extrabold" style={{ background: TONE.smallBalance.background, color: '#14532d', border: '1px solid #bbf7d0' }}>Light green = $200 or less still owed</span>}
+      <span className="px-2 py-0.5 rounded font-extrabold" style={{ background: SETTLED_COLOURS.row, color: SETTLED_COLOURS.text, border: '1px solid ' + SETTLED_COLOURS.bar }}>Teal = settled, balance 0 as per settlement</span>
       <span className="px-2 py-0.5 rounded font-extrabold" style={{ background: '#fde047', color: '#422006', border: '1px solid #a16207' }}>Yellow = partially paid{biz === 'US' ? ', more than $200 owed' : ''}</span>
       <span className="px-2 py-0.5 rounded font-extrabold" style={{ background: '#dc2626', color: '#ffffff' }}>{report && report.currency === 'EGP' ? 'Red date = arrived, not paid' : 'Red date = arrived, not paid (more than $200 still owed)'}</span>
       <span style={{ color: SUB }}>A fully paid customer row is green when every invoice in the period has arrived.</span>

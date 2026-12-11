@@ -13,6 +13,7 @@ import { releasesOf, sameCustomer } from './order-lifecycle';
 import { isEmail, uncertainFailure } from './commercial-mail';
 import { daysBetween, phaseOf, slotOf, balanceOf, langOf, missingFields, statusOf, polOfRelease, releaseList, recipientsOf, autoCheck, SIGNATURE, DEFAULT_CC, REQUIRED_FROM, MAX_INVOICE_PDFS } from './arrival-reminders';
 import { buildInvoicePdf } from './invoice-pdf';
+import { isInvoiceSettled } from './invoice-settled'; // Max 10 + 11 Dec 2026 — a settled invoice is never chased
 
 // the same orders the warehouse lists under "Arrival Dates": shipped and not closed
 export var ARRIVAL_STATUSES = ['shipped', 'post_loading_documentation', 'end_stage'];
@@ -68,10 +69,18 @@ export function buildReminderRows(input) {
       var c = custById[i.accounting_customer_id] || null;
       return { id: i.id, number: i.invoice_number, total: r2(i.total_amount), paid: r2((Number(i.wave_imported_paid) || 0) + (paidBy[i.id] || 0) / 100), currency: i.currency || 'USD',
         customer_id: i.accounting_customer_id || null, customer_name: c ? (c.company_name || c.contact_name || null) : null, releases: releasesOf(i.release_number || i.po_so_number).length, release_names: releasesAsWritten(i.release_number || i.po_so_number),
-        us: businessOfInvoice(i, tagById) === 'US', date: dayOf(i.invoice_date), restricted: !!(floor && (!dayOf(i.invoice_date) || dayOf(i.invoice_date) < floor || hiddenPay[i.id])) };
+        us: businessOfInvoice(i, tagById) === 'US', settled: isInvoiceSettled(i), date: dayOf(i.invoice_date), restricted: !!(floor && (!dayOf(i.invoice_date) || dayOf(i.invoice_date) < floor || hiddenPay[i.id])) };
     });
     var limited = invs.some(function (i) { return i.restricted; });
-    var bal = limited ? { ok: false, reason: LIMITED_WORDS } : balanceOf(invs);
+    // Settled (Max 10 + 11 Dec 2026; Codex 11 Dec 05:30): a settled invoice is no longer chased, but it never stops the reminder for
+    // ANOTHER invoice of the same release that is still owed. The amounts, the release list and the attached invoices come from the
+    // invoices still owed only. Every other gate below (history window, KTC USA only, before April 2026, one customer) still looks at
+    // ALL the invoices of the release, as before. Only a release whose invoices are ALL settled has nothing to ask for.
+    var settledInv = invs.filter(function (i) { return i.settled; });
+    var owedInv = invs.filter(function (i) { return !i.settled; });
+    var allSettled = invs.length > 0 && owedInv.length === 0;
+    var settledWords = 'Invoice ' + settledInv.map(function (i) { return i.number; }).join(', ') + (settledInv.length > 1 ? ' are' : ' is') + ' marked Settled — balance 0 as per settlement, this money is no longer chased.';
+    var bal = limited ? { ok: false, reason: LIMITED_WORDS } : (allSettled ? { ok: false, reason: settledWords } : balanceOf(owedInv));
     var custIds = {}; invs.forEach(function (i) { custIds[String(i.customer_id)] = true; });
     var cust = Object.keys(custIds).length === 1 && invs.length ? (custById[invs[0].customer_id] || null) : null;
     var polR = polOfRelease(o.release_number); // XG (Max 22 Nov): 1002 = Houston, 1001 = Canada; any other prefix is confirmed by a person, never guessed
@@ -81,12 +90,14 @@ export function buildReminderRows(input) {
       release: o.release_number, pol: polR.certain ? polR.pol : '', destination: o.country, container: o.container, arrival_date: arrival, days: days,
       total: bal.ok ? bal.total : null, received: bal.ok ? bal.received : null, remaining: bal.ok ? bal.remaining : null,
       // Max 22 Nov: an invoice covering several releases → the message lists them all (this order's release first) with the invoice totals
-      releases: invs.some(function (i) { return i.releases > 1; }) ? releaseList([o.release_number].concat.apply([o.release_number], invs.map(function (i) { return i.release_names; }))) : [] };
+      releases: owedInv.some(function (i) { return i.releases > 1; }) ? releaseList([o.release_number].concat.apply([o.release_number], owedInv.map(function (i) { return i.release_names; }))) : [] };
     var blocks = []; var warnings = [];
     if (/^\s*test\b/i.test(String(o.customer_name || ''))) { blocks.push('This is a test order on the warehouse copy.'); }
     if (rk && relCount[rk] > 1) { blocks.push('This release number is on ' + relCount[rk] + ' warehouse orders — it is not certain which one the invoice belongs to.'); }
     if (!bal.ok) { blocks.push(bal.reason); }
     else if (bal.paid_in_full) { blocks.push('The invoice is paid in full — there is nothing to ask for.'); }
+    // a release with a settled AND an owed invoice: the message asks only for the owed one(s); a person checks it before it goes
+    if (settledInv.length && owedInv.length) { warnings.push(settledWords + ' It is left out of the amounts and the attached invoices: this message asks only for ' + owedInv.map(function (i) { return i.number; }).join(', ') + '.'); }
     // KTC USA only (the same business rule as the late-invoice reminders, businessOfInvoice): an invoice of the Egypt books is never
     // reminded about from here — these texts, this mailbox and the dollar figures are the USA company's (Codex 22 Nov 14:19).
     var notUs = invs.filter(function (i) { return !i.us; });
@@ -96,7 +107,7 @@ export function buildReminderRows(input) {
     if (invs.length && Object.keys(custIds).length > 1) { blocks.push('The invoices on this release belong to different customers in the Hub.'); }
     var miss = missingFields(polR.certain ? fields : Object.assign({}, fields, { pol: 'to be confirmed' })); if (miss.length) { blocks.push('Missing: ' + miss.join(', ') + '.'); }
     if (differs) { warnings.push('The warehouse names the customer "' + (o.customer_name || '?') + '", the Hub invoice is for "' + (cust.company_name || cust.contact_name) + '". Check it is the same customer before sending.'); }
-    if (invs.some(function (i) { return i.releases > 1; })) { warnings.push('An invoice here covers more than one release (' + fields.releases.join(', ') + '). The message lists all of them and states the totals of the WHOLE invoice, not only this release.'); }
+    if (owedInv.some(function (i) { return i.releases > 1; })) { warnings.push('An invoice here covers more than one release (' + fields.releases.join(', ') + '). The message lists all of them and states the totals of the WHOLE invoice, not only this release.'); }
     if (poOnly) { warnings.push('The invoice was found by its P.O./S.O. number (its Release Number field is empty).'); }
     if (truthy(o.payment_made) && bal.ok && !bal.paid_in_full) { warnings.push('The warehouse has "Payment Received" ticked for this order, but the Hub still shows ' + bal.remaining.toFixed(2) + ' owed.'); }
     // v55.83-XY (Max 23 Nov: "change that .. take from hub customer") — Send-to = the e-mail(s) on the HUB invoice customer. Nothing is
@@ -117,7 +128,7 @@ export function buildReminderRows(input) {
       // whose invoices are KNOWN to be fully paid has no payment stage. No invoice, another currency or a withheld balance is NOT "paid".
       paid_in_full: !limited && bal.ok === true && bal.paid_in_full === true,
       language: langOf(cust && cust.correspondence_language), language_chosen: !!(cust && cust.correspondence_language), email: hubEmail, email_from: hubEmail ? 'hub' : null, recipients: hb.list, recipients_bad: hb.bad, whatsapp: o.customer_whatsapp || null,
-      invoices: limited ? [] : invs.map(function (i) { return { id: i.id, number: i.number, total: i.total, paid: i.paid }; }), invoice_count: invs.length, balance: bal.ok ? { total: bal.total, received: bal.received, remaining: bal.remaining, overpaid: bal.overpaid } : null,
+      invoices: limited ? [] : owedInv.map(function (i) { return { id: i.id, number: i.number, total: i.total, paid: i.paid }; }), invoice_count: owedInv.length, settled_invoices: limited ? [] : settledInv.map(function (i) { return i.number; }), balance: bal.ok ? { total: bal.total, received: bal.received, remaining: bal.remaining, overpaid: bal.overpaid } : null,
       pol: polR.certain ? polR.pol : null, pol_needs_confirm: !polR.certain, pol_suggestion: polR.certain ? null : (o.warehouse_name || null), release_prefix: polR.prefix,
       fields: fields, blocks: blocks, warnings: warnings, reminders: rem });
   });

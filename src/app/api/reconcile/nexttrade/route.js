@@ -32,6 +32,7 @@ import { verifiedCaller } from '../../../../lib/verified-caller'; // v55.83-WQ �
 import { NextResponse } from 'next/server';
 import { assertPermission } from '../../../../lib/server-permissions';
 import { businessOfInvoice } from '../../../../lib/business-of';
+import { isInvoiceSettled, isSettleSqlMissing } from '../../../../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 import { createClient } from '@supabase/supabase-js';
 import { audit } from '../../../../lib/audit-server';
 import { revenueScope, REVENUE_REFUSAL } from '../../../../lib/revenue-visibility'; // v55.83-XK
@@ -42,6 +43,12 @@ var PAGE = 1000; var MAX_ROWS = 20000;
 
 function admin() {
   return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+}
+// Settled invoices (Max 10 + 11 Dec 2026): buildQ(extra) adds ', settled_at' to its column list; before sql/v55-83-invoice-settled.sql
+// is run that column is missing and the rows are read exactly as before (nothing settled).
+async function fetchAllSettled(buildQ) {
+  try { return await fetchAll(function () { return buildQ(', settled_at'); }); }
+  catch (eSet) { if (!isSettleSqlMissing(eSet)) { throw eSet; } return fetchAll(function () { return buildQ(''); }); }
 }
 async function fetchAll(buildQ) {
   var out = []; var from = 0;
@@ -228,9 +235,9 @@ export async function POST(req) {
         // v55.83-NW — sales invoices have NO invoice_number column (order_number only); selecting it 42703'd the whole report
         return db.from('invoices').select('order_number, release_number, customer_name, customer_name_en, invoice_date, total_amount, outstanding');
       });
-      var acctInv = await fetchAll(function () {
+      var acctInv = await fetchAllSettled(function (xs) {
         // v55.83-NX — accounting_invoices has payment_status + approval_status, NO 'status' (the NW guess 42703'd the report)
-        return db.from('accounting_invoices').select('id, invoice_number, release_number, po_so_number, accounting_customer_id, invoice_date, due_date, total_amount, wave_imported_paid, record_status, wave_status, currency, source, wave_invoice_id, wave_business_id');
+        return db.from('accounting_invoices').select('id, invoice_number, release_number, po_so_number, accounting_customer_id, invoice_date, due_date, total_amount, wave_imported_paid, record_status, wave_status, currency, source, wave_invoice_id, wave_business_id' + xs);
       });
       var custMapR = {}; var custLookupNote = ''; var custTagR = {};
       try {
@@ -264,6 +271,7 @@ export async function POST(req) {
         var paidC = r2OB((Number(v.wave_imported_paid) || 0) + (payByR[v.id] || 0));
         var bal = r2OB((Number(v.total_amount) || 0) - paidC);
         if (bal <= 0.009) { return; }
+        if (isInvoiceSettled(v)) { return; } // Settled: balance 0 as per settlement — not an open balance, never overdue
         if (df && v.invoice_date && v.invoice_date < df) { return; }
         if (dt && v.invoice_date && v.invoice_date > dt) { return; }
         var od = 0;
@@ -354,8 +362,8 @@ export async function POST(req) {
       // stale balance_due column), split by business (US default, EG option).
       var df2 = body.date_from || null; var dt2 = body.date_to || null;
       var biz2 = body.business === 'EG' ? 'EG' : 'US';
-      var inv2 = await fetchAll(function () {
-        var q = db.from('accounting_invoices').select('invoice_number, release_number, po_so_number, accounting_customer_id, invoice_date, due_date, total_amount, wave_imported_paid, record_status, wave_status, currency, source, wave_invoice_id, wave_business_id, id').order('invoice_date', { ascending: false });
+      var inv2 = await fetchAllSettled(function (xs) {
+        var q = db.from('accounting_invoices').select('invoice_number, release_number, po_so_number, accounting_customer_id, invoice_date, due_date, total_amount, wave_imported_paid, record_status, wave_status, currency, source, wave_invoice_id, wave_business_id, id' + xs).order('invoice_date', { ascending: false });
         if (df2) { q = q.gte('invoice_date', df2); }
         if (dt2) { q = q.lte('invoice_date', dt2); }
         return q;
@@ -383,6 +391,7 @@ export async function POST(req) {
         var paid2 = r2OB((Number(v.wave_imported_paid) || 0) + (payBy2[v.id] || 0));
         var bal2 = r2OB((Number(v.total_amount) || 0) - paid2);
         if (bal2 <= 0.009) { return; }
+        if (isInvoiceSettled(v)) { return; } // Settled: balance 0 as per settlement — not an open balance, never overdue
         var od2 = 0;
         if (v.due_date && v.due_date < tISO) { od2 = Math.round((new Date(tISO) - new Date(v.due_date)) / 86400000); }
         rows2.push({ invoice: v.invoice_number, customer: cm2[v.accounting_customer_id] || '', release: v.release_number || v.po_so_number || '', invoice_date: v.invoice_date, due_date: v.due_date, total: v.total_amount != null ? Number(v.total_amount) : null, paid: paid2, balance_due: bal2, days_overdue: od2, overdue: od2 > 0 });

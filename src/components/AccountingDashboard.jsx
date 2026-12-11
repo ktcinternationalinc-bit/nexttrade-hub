@@ -16,6 +16,8 @@ import { acctAccess, canSeeInsight, INSIGHT_WORDS } from '../lib/accounting-acce
 import { fetchAllRows } from '../lib/fetch-all-rows';
 import { getActiveWaveBusiness, scopeIfRegistered } from '../lib/wave-business';
 import { businessOfInvoice } from '../lib/business-of';
+import { isInvoiceSettled, canSettleInvoices } from '../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
+import SettleBucketCard from './SettleBucketCard';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
@@ -201,6 +203,9 @@ export default function AccountingDashboard(props) {
       arInv.forEach(function (i) {
         var ob = openOf(i);
         var cur = i.currency || 'USD';
+        // Settled (Max 10 + 11 Dec 2026): "balance 0 as per settlement" — out of Open AR, Overdue AR, the due windows and the
+        // customer balances on this screen (its settle amount is in the Settle bucket card). The books and Wave still show it open.
+        if (ob > 0.005 && isInvoiceSettled(i)) { return; }
         if (cur !== activeCur) {
           // v55.83-OQ — the OTHER business / other currencies: counted in the
           // separate strip, never mixed into the active business's numbers.
@@ -290,7 +295,8 @@ export default function AccountingDashboard(props) {
       .then(function (r) { setViewItems((r && r.data) || []); }).catch(function () { setViewItems([]); });
   }
 
-  if (!anyAccess) return <div className="p-3"><RestrictedNotice title="Restricted" message="You don't have permission to view the Accounting dashboard. Ask an admin for an AR or Bank viewing permission." /></div>;
+  // Settled (Max 11 Dec 2026): a person with the "Mark invoices settled 🔒" switch sees the Settle bucket card even without the rest of the dashboard
+  if (!anyAccess) return <div className="p-3"><RestrictedNotice title="Restricted" message="You don't have permission to view the Accounting dashboard. Ask an admin for an AR or Bank viewing permission." />{canSettleInvoices(isSuperAdmin, modulePerms) && <div className="mt-2" style={{ maxWidth: 360 }}><SettleBucketCard business="US" currency="USD" /></div>}</div>;
   if (loading || !d) return <div className="p-4 text-slate-400 text-sm">Loading dashboard…</div>;
 
   // overdue filter: default hide <$200 and ignored; toggle shows all
@@ -439,6 +445,7 @@ export default function AccountingDashboard(props) {
             onClick={seeTotals ? function () { openDrill('Customer credits', d.creditRows || [], 'Invoices where the customer PAID MORE than the invoice total — money owed back to them or applied to their next invoice. Negative balance = the credit amount.'); } : null} />
           <Stat title="Approvals pending" big={AV.access ? d.pendingApproval : 'Restricted'} sub={AV.access ? 'invoices in review (all time)' : ''} tone={d.pendingApproval ? 'bg-blue-900' : 'bg-slate-800'}
             onClick={AV.access ? function () { openDrill('Approvals pending', d.approvalRows || [], 'Hub invoices sitting in internal review, waiting to be approved and pushed. Not period-scoped.'); } : null} />
+          {canSettleInvoices(isSuperAdmin, modulePerms) && <SettleBucketCard business={biz} currency={d.activeCur || (biz === 'EG' ? 'EGP' : 'USD')} />}
         </div>
         <DrillPanel />
         {d.nonUsd && d.nonUsd.length > 0 && (

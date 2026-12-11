@@ -19,6 +19,7 @@ import { verifiedCaller } from '../../../../lib/verified-caller';
 import { audit } from '../../../../lib/audit-server';
 import { warehouseFeedConfig, feedIdentityProblem } from '../../../../lib/warehouse-feed-config';
 import { readFeedBody } from '../../../../lib/warehouse-feed-read'; // v55.83-YA
+import { isSettleSqlMissing } from '../../../../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 import { windowFloorFor } from '../../../../lib/visibility-window-server'; // the history window: employees see only the permitted window, in every figure (Max's rule)
 import { composeReminder, htmlOf, langOf, todayInNewYork, recipientsOf, LANGS, PHASE_WORDS, AUTO_MAX_PER_RUN, AUTO_MAX_OVERDUE_DAYS, REQUIRED_FROM } from '../../../../lib/arrival-reminders';
 import { buildReminderRows, reminderMailConfig, sendReminderMail, readSetting, writeSetting, autoIsOn, AUTO_SWITCH_KEY, AUTO_LAST_RUN_KEY, CC_KEY, ccFor, buildInvoiceAttachments, insertLog } from '../../../../lib/arrival-reminders-server';
@@ -51,7 +52,11 @@ async function fetchFeed(cfg) {
 async function loadRows(db, floor) {
   var cfg = warehouseFeedConfig(process.env); if (cfg.error) { return { error: cfg.error }; }
   var feed = await fetchFeed(cfg);
-  var invs = await fetchAll(function () { return db.from('accounting_invoices').select('id, invoice_number, release_number, po_so_number, accounting_customer_id, total_amount, wave_imported_paid, currency, record_status, approval_status, wave_status, wave_business_id, wave_invoice_id, source, invoice_date'); });
+  // settled_at: a settled invoice is never chased (read when the column is there; before sql/v55-83-invoice-settled.sql, as before)
+  var REM_COLS = 'id, invoice_number, release_number, po_so_number, accounting_customer_id, total_amount, wave_imported_paid, currency, record_status, approval_status, wave_status, wave_business_id, wave_invoice_id, source, invoice_date';
+  var invs;
+  try { invs = await fetchAll(function () { return db.from('accounting_invoices').select(REM_COLS + ', settled_at'); }); }
+  catch (eSet) { if (!isSettleSqlMissing(eSet)) { throw eSet; } invs = await fetchAll(function () { return db.from('accounting_invoices').select(REM_COLS); }); }
   var pays = await fetchAll(function () { return db.from('accounting_invoice_payments').select('id, accounting_invoice_id, amount, payment_date, voided, sync_status'); });
   var custIds = {}; invs.forEach(function (i) { if (i.accounting_customer_id) { custIds[i.accounting_customer_id] = true; } });
   var custs = []; var languageReady = true;

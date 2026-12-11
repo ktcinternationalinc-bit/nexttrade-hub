@@ -4,6 +4,7 @@
 // paid or still not paid. also would like to see the arrival dates and that should be in red if they already arrived" —
 // and "only unpaid ones stay red".
 // PURE: no database, no clock of its own. Money is added in whole cents. Server-safe and client-safe (var + concatenation).
+import { isInvoiceSettled } from './invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 import { isArEligible, arCurrencyOf } from './ar-eligibility';
 import { isPaymentVoid } from './payment-matching';
 import { businessOfInvoice } from './business-of';
@@ -86,7 +87,7 @@ export function buildCustomersOverview(o) {
     var r = by[key];
     if (!r) {
       r = by[key] = { customer_id: inv.accounting_customer_id || null, name: nameById[inv.accounting_customer_id] || String(inv.customer_name || '').trim() || '(no customer)',
-        invoice_count: 0, open_count: 0, limited_count: 0, invoiced: 0, paid_on_those: 0, paid_in_wave_undated: 0, received: 0, received_on_older: 0, received_on_other: 0, owed: 0, overdue: 0, overdue_count: 0, arrived_unpaid: 0, invoices: [] };
+        invoice_count: 0, open_count: 0, limited_count: 0, settled_count: 0, invoiced: 0, paid_on_those: 0, paid_in_wave_undated: 0, received: 0, received_on_older: 0, received_on_other: 0, owed: 0, overdue: 0, overdue_count: 0, arrived_unpaid: 0, invoices: [] };
       order.push(key);
     }
     return r;
@@ -102,7 +103,11 @@ export function buildCustomersOverview(o) {
     }
     var total = cents(inv.total_amount); var wave = cents(inv.wave_imported_paid); var paid = wave + (paidDated[id] || 0);
     var bal = total - paid; var open = bal > 0;
-    var status = !open ? 'paid' : (paid > 0 ? 'partial' : 'unpaid');
+    // Settled (Max 10 + 11 Dec 2026): "balance 0 as per settlement" — not owed, not overdue, never the red "arrived, not paid";
+    // its own teal status. The stored total and paid stay: the books, Wave and the tax reports still show it open.
+    var settledNow = open && isInvoiceSettled(inv);
+    if (settledNow) { open = false; }
+    var status = settledNow ? 'settled' : (!open ? 'paid' : (paid > 0 ? 'partial' : 'unpaid'));
     var due = day(inv.due_date); var od = 0;
     if (open && due && today && due < today) { od = dayNo(today) - dayNo(due); }
     // arrived = EVERY release on the invoice has a date and the last of them is not after today. When only some releases have a
@@ -118,9 +123,10 @@ export function buildCustomersOverview(o) {
     }
     var small = open && cur === 'USD' && bal <= SMALL_OPEN_USD * 100; // cents
     r.invoice_count += 1; r.invoiced += total; r.paid_on_those += paid; r.paid_in_wave_undated += wave; r.received += rec;
+    if (settledNow) { r.settled_count += 1; }
     if (open) { r.open_count += 1; r.owed += bal; if (od > 0) { r.overdue += bal; r.overdue_count += 1; } if (arrived && !small) { r.arrived_unpaid += 1; } }
     r.invoices.push({ id: inv.id, number: inv.invoice_number || '', release: inv.release_number || '', invoice_date: d, due_date: due || null,
-      total: total / 100, paid: paid / 100, balance: (open ? bal : 0) / 100, overpaid: (bal < 0 ? -bal : 0) / 100, status: status, days_overdue: od,
+      total: total / 100, paid: paid / 100, balance: (open ? bal : 0) / 100, overpaid: (bal < 0 ? -bal : 0) / 100, status: status, days_overdue: od, settled: settledNow,
       received_in_period: rec / 100, paid_in_wave_undated: wave / 100,
       arrival_date: arr.date, arrival_partial: arr.date ? !arr.all : false, arrived: arrived, arrival_red: arrived && open && !small, small_open: small });
   });
@@ -184,6 +190,7 @@ export var SINCE_JUNE = '2026-06-01';
 export var SMALL_OPEN_USD = 200; // this many dollars OR LESS (Max, same day: "anything owed $200 or under does not require a red flag")
 export function invoiceTone(v) {
   if (!v) { return ''; }
+  if (v.status === 'settled') { return 'settled'; } // teal (Max 11 Dec 2026)
   if (v.small_open === true) { return 'smallBalance'; }
   if (v.status === 'partial') { return 'yellow'; }
   if (v.status === 'paid' && v.arrived === true) { return 'green'; }

@@ -210,7 +210,8 @@ export function closureCheck(order, items, invoice, bills, exw, blockers, overri
   (items || []).forEach(function (it) { if (it.applies && it.status !== 'done' && it.status !== 'na' && stageRank(it.stage) <= R_END) { miss.push(STAGE_LABEL[it.stage] + ': ' + it.label); } });
   var inv = invoice || {};
   if (inv.state !== 'current') { miss.push('no current KTC invoice'); }
-  else { inv.current.forEach(function (i) { if (r2(i.total) - r2(i.paid) > 0.005) { miss.push('invoice ' + i.number + ' not fully paid ($' + r2(r2(i.total) - r2(i.paid)).toFixed(2) + ' open)'); } }); }
+  // a Settled invoice (Max 11 Dec 2026: "it shows as the order is closed") is not waited for: balance 0 as per settlement
+  else { inv.current.forEach(function (i) { if (r2(i.total) - r2(i.paid) > 0.005 && i.settled !== true) { miss.push('invoice ' + i.number + ' not fully paid ($' + r2(r2(i.total) - r2(i.paid)).toFixed(2) + ' open)'); } }); }
   (inv.blocking_flags || []).forEach(function (f) { miss.push(f); }); // v55.83-TO (Codex P1)
   // v55.83-TO (Codex QA 16 Nov, P1) — EXW never waives a KNOWN bill: every forwarder / trucker bill on the release must be paid.
   // Only a MISSING bill is excused, and only when it is confirmed that we handled no shipping (`exw` = confirmed, see the route).

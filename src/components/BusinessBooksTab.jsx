@@ -15,6 +15,7 @@ import { acctAccess, canSeeInsight } from '../lib/accounting-access'; // v55.83-
 import { fetchAllRows } from '../lib/fetch-all-rows';
 import { businessOfInvoice } from '../lib/business-of';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
+import { isInvoiceSettled, SETTLED_COLOURS, SETTLED_BALANCE_TEXT } from '../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
@@ -96,6 +97,7 @@ export default function BusinessBooksTab(props) {
   raw.pays.forEach(function (p) { if (isPaymentVoid(p)) { return; } payByInv[p.accounting_invoice_id] = (payByInv[p.accounting_invoice_id] || 0) + (Number(p.amount) || 0); });
 
   var rows = []; var tInvoiced = 0, tPaidAmt = 0, tOpen = 0; var cPaid = 0, cOpen = 0, cDraft = 0, cCredit = 0; var otherCurCount = 0;
+  var cSettled = 0; // Settled invoices (Max 10 + 11 Dec 2026)
   var paidInPeriod = 0;
   raw.inv.forEach(function (i) {
     var rs = i.record_status;
@@ -115,6 +117,10 @@ export default function BusinessBooksTab(props) {
     else if (bal <= 0.005) { st = 'PAID'; cPaid += 1; }
     else if (paid > 0.005) { st = 'PARTIAL'; cOpen += 1; }
     else { st = 'UNPAID'; cOpen += 1; }
+    // Settled (Max 10 + 11 Dec 2026): "balance 0 as per settlement" — its own SETTLED status (teal), out of Open and Still open.
+    // The stored total and paid are untouched: the books, Wave and the tax reports still show the invoice open.
+    var settled = isInvoiceSettled(i) && (st === 'UNPAID' || st === 'PARTIAL');
+    if (settled) { st = 'SETTLED'; cOpen -= 1; cSettled += 1; }
     var rowCur = i.currency || 'USD';
     // Money cards stay single-currency (the book's main currency); invoices in
     // another currency are listed with their own symbol and counted separately.
@@ -122,9 +128,9 @@ export default function BusinessBooksTab(props) {
     // v55.83-OV: true WAVE drafts (unapproved inside Wave) stay out of money
     // totals, matching the dashboard's isArEligible — listed with chip only.
     var isWaveDraft = i.wave_status === 'DRAFT';
-    if (rowCur === activeCur && !isWaveDraft) { tInvoiced = r2(tInvoiced + total); tPaidAmt = r2(tPaidAmt + paid); if (bal > 0.005) { tOpen = r2(tOpen + bal); } }
+    if (rowCur === activeCur && !isWaveDraft) { tInvoiced = r2(tInvoiced + total); tPaidAmt = r2(tPaidAmt + paid); if (bal > 0.005 && !settled) { tOpen = r2(tOpen + bal); } }
     if (rowCur !== activeCur) { otherCurCount += 1; }
-    rows.push({ id: i.id, num: i.invoice_number || '(no number)', cust: custName[i.accounting_customer_id] || '', inv_date: idt, due_date: i.due_date || '', total: total, paid: paid, balance: bal, status: st, cur: rowCur, in_wave: !!i.wave_invoice_id, source: i.source === 'wave_import' ? 'Wave' : 'Hub', rel: String(i.release_number || i.po_so_number || '') });
+    rows.push({ id: i.id, num: i.invoice_number || '(no number)', cust: custName[i.accounting_customer_id] || '', inv_date: idt, due_date: i.due_date || '', total: total, paid: paid, balance: settled ? 0 : bal, settled: settled, status: st, cur: rowCur, in_wave: !!i.wave_invoice_id, source: i.source === 'wave_import' ? 'Wave' : 'Hub', rel: String(i.release_number || i.po_so_number || '') });
   });
   raw.pays.forEach(function (p) {
     if (isPaymentVoid(p)) { return; }
@@ -153,6 +159,7 @@ export default function BusinessBooksTab(props) {
     if (statusFilter === 'open') { return r.status === 'UNPAID' || r.status === 'PARTIAL'; }
     if (statusFilter === 'paid') { return r.status === 'PAID'; }
     if (statusFilter === 'draft') { return r.status === 'DRAFT'; }
+    if (statusFilter === 'settled') { return r.status === 'SETTLED'; }
     return true;
   });
 
@@ -196,9 +203,10 @@ export default function BusinessBooksTab(props) {
   var STATUS_STYLE = {
     PAID: { background: '#dcfce7', color: '#052e16' }, PARTIAL: { background: '#fef3c7', color: '#451a03' },
     UNPAID: { background: '#fee2e2', color: '#450a0a' }, DRAFT: { background: '#e2e8f0', color: '#334155' },
-    CREDIT: { background: '#ede9fe', color: '#3b0764' }
+    CREDIT: { background: '#ede9fe', color: '#3b0764' },
+    SETTLED: { background: SETTLED_COLOURS.chip, color: SETTLED_COLOURS.text }
   };
-  if (dk) { STATUS_STYLE = { PAID: { background: '#3ddc97', color: '#000000' }, PARTIAL: { background: '#ffb020', color: '#000000' }, UNPAID: { background: '#ff5d5d', color: '#000000' }, DRAFT: { background: '#b0b8c4', color: '#000000' }, CREDIT: { background: '#b79bff', color: '#000000' } }; }
+  if (dk) { STATUS_STYLE = { PAID: { background: '#3ddc97', color: '#000000' }, PARTIAL: { background: '#ffb020', color: '#000000' }, UNPAID: { background: '#ff5d5d', color: '#000000' }, DRAFT: { background: '#b0b8c4', color: '#000000' }, CREDIT: { background: '#b79bff', color: '#000000' }, SETTLED: { background: SETTLED_COLOURS.chip, color: '#000000' } }; }
   var th = { background: '#0f172a', color: '#fff' };
   return (
     <div className="bg-white rounded-xl border border-slate-200 p-3">
@@ -231,7 +239,7 @@ export default function BusinessBooksTab(props) {
         <div onClick={function () { setStatusFilter('draft'); }} className="rounded-lg p-2 cursor-pointer" title="Click: entered but not approved yet" style={dkCard({ background: cDraft ? '#e2e8f0' : '#f1f5f9', color: '#334155', outline: statusFilter === 'draft' ? '2px solid #0369a1' : 'none' }, '#b0b8c4')}><div className="text-[10px] font-bold">Drafts</div><div className="text-lg font-black">{cDraft}</div><div className="text-[9px]">entered, not approved yet · click for rows</div></div>
       </div>
       <div className="flex gap-1 mb-2">
-        {[['all', 'All'], ['open', 'Open'], ['paid', 'Closed (paid)'], ['draft', 'Drafts']].map(function (f) {
+        {[['all', 'All'], ['open', 'Open'], ['paid', 'Closed (paid)'], ['draft', 'Drafts'], ['settled', 'Settled']].map(function (f) {
           var act = statusFilter === f[0];
           return <button key={f[0]} onClick={function () { setStatusFilter(f[0]); }}
             className="px-2 py-1 rounded text-[10px] font-extrabold"
@@ -239,7 +247,7 @@ export default function BusinessBooksTab(props) {
         })}
         {!M && <input value={q} onChange={function (e) { setQ(e.target.value); }} placeholder="🔍 search invoice #, customer, release, amount…" className="ml-2 px-2 py-1 rounded border border-slate-300 text-[11px] nt-light" style={{ width: 260, background: '#ffffff', color: '#0f172a' }} />}
         {!M && q && <button onClick={function () { setQ(''); }} className="px-1.5 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕</button>}
-        <span className="text-[10px] text-slate-500 self-center ml-1">{shown.length} invoice(s) — Hub-entered and Wave-pushed alike, nothing hidden{otherCurCount ? ' · ' + otherCurCount + ' in another currency (listed with own symbol, excluded from the money cards)' : ''}</span>
+        <span className="text-[10px] text-slate-500 self-center ml-1">{shown.length} invoice(s) — Hub-entered and Wave-pushed alike, nothing hidden{cSettled ? ' · ' + cSettled + ' settled (' + SETTLED_BALANCE_TEXT.toLowerCase() + ')' : ''}{otherCurCount ? ' · ' + otherCurCount + ' in another currency (listed with own symbol, excluded from the money cards)' : ''}</span>
       </div>
       <div className="overflow-auto rounded border border-slate-200 nt-solid-head" style={{ maxHeight: 480 }}>
         <table className="w-full text-[11px]">
@@ -249,14 +257,14 @@ export default function BusinessBooksTab(props) {
               onClick={h[0] ? function () { if (sortK === h[0]) { setSortD(-sortD); } else { setSortK(h[0]); setSortD(NUMERIC[h[0]] || h[0] === 'inv_date' || h[0] === 'due_date' ? -1 : 1); } } : undefined}>{h[1]}{on ? (sortD > 0 ? ' ▲' : ' ▼') : ''}</th>; })}</tr></thead>
           <tbody>{shown.map(function (r, i) {
             return (
-              <tr key={r.id} className="border-t border-slate-200" style={dk ? { background: i % 2 ? '#0b0d10' : '#000000', color: '#ffffff', borderColor: '#303a46' } : { background: i % 2 ? '#f8fafc' : '#fff', color: '#0f172a' }}>
+              <tr key={r.id} className="border-t border-slate-200" data-settled={r.settled ? '1' : undefined} style={r.settled ? (dk ? { background: '#000000', color: '#ffffff', borderColor: '#303a46', boxShadow: 'inset 4px 0 0 ' + SETTLED_COLOURS.chip } : { background: SETTLED_COLOURS.row, color: SETTLED_COLOURS.text, boxShadow: 'inset 4px 0 0 ' + SETTLED_COLOURS.bar }) : (dk ? { background: i % 2 ? '#0b0d10' : '#000000', color: '#ffffff', borderColor: '#303a46' } : { background: i % 2 ? '#f8fafc' : '#fff', color: '#0f172a' })}>
                 <td className="px-2 py-1 font-mono font-bold whitespace-nowrap"><button onClick={function () { setPeekId2(r.id); }} title="Open this invoice — details, items, payments, and ✏ Edit" className="underline decoration-dotted" style={{ color: dk ? '#f5b800' : '#0369a1' }}>{r.num}</button></td>
                 <td className="px-2 py-1 truncate" style={{ maxWidth: 220 }}>{r.cust}</td>
                 <td className="px-2 py-1 whitespace-nowrap">{r.inv_date || '—'}</td>
                 <td className="px-2 py-1 whitespace-nowrap">{r.due_date || '—'}</td>
                 <td className="px-2 py-1 text-right font-mono">{(r.cur === 'EGP' ? 'EGP ' : '$')}{fmt(r.total)}</td>
                 <td className="px-2 py-1 text-right font-mono">{(r.cur === 'EGP' ? 'EGP ' : '$')}{fmt(r.paid)}</td>
-                <td className="px-2 py-1 text-right font-mono font-bold">{(r.cur === 'EGP' ? 'EGP ' : '$')}{fmt(r.balance)}</td>
+                <td className="px-2 py-1 text-right font-mono font-bold" title={r.settled ? SETTLED_BALANCE_TEXT + ' — the books, Wave and the tax reports still show it open' : undefined}>{(r.cur === 'EGP' ? 'EGP ' : '$')}{fmt(r.balance)}{r.settled && <div className="text-[9px] font-bold" style={{ fontFamily: 'inherit' }}>as per settlement</div>}</td>
                 <td className="px-2 py-1"><span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={STATUS_STYLE[r.status]}>{r.status}</span></td>
                 <td className="px-2 py-1"><span className={'text-[9px] rounded px-1 py-0.5 font-bold text-white ' + (r.source === 'Wave' ? 'bg-sky-700' : 'bg-emerald-700')}>{r.source}</span></td>
                 <td className="px-2 py-1 text-[10px] font-bold">{r.in_wave ? '✓' : '—'}</td>
