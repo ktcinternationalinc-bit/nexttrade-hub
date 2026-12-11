@@ -59,6 +59,7 @@ function component(filename, hooks, overrides) {
   const load = name => {
     if (name === 'react') return hooks;
     if (Object.hasOwn(overrides, name)) return overrides[name];
+    if (name === './ProfitabilityEstimateSnapshotsPanel') return { __esModule: true, default: child('ProfitabilityEstimateSnapshotsPanel'), snapshotRecoveryScope: () => null, retainSnapshotRecoveryScope: () => [] };
     if (name === 'react-dom') return { createPortal: element => element };
     if (name.endsWith('.module.css')) return {};
     if (name === 'lucide-react') return require(name);

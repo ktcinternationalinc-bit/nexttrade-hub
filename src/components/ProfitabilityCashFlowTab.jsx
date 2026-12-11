@@ -2,7 +2,7 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, Download, FileText, ListTree, RefreshCw, Pencil, X } from 'lucide-react';
+import { AlertTriangle, Camera, Download, FileText, ListTree, RefreshCw, Pencil, X } from 'lucide-react';
 import InvoicePeek from './InvoicePeek';
 import BillPeek from './BillPeek';
 import { hubFetch } from '../lib/hub-fetch';
@@ -16,6 +16,7 @@ import ProfitabilitySalesSelection from './ProfitabilitySalesSelection';
 import ProfitabilityProfitLadder from './ProfitabilityProfitLadder';
 import InboundCostMappingsPanel from './InboundCostMappingsPanel';
 import NextradeReportCostsPanel from './NextradeReportCostsPanel';
+import ProfitabilityEstimateSnapshotsPanel, { snapshotRecoveryScope, retainSnapshotRecoveryScope } from './ProfitabilityEstimateSnapshotsPanel';
 import { ORDER_METRICS } from '../lib/profitability-order-costs';
 import styles from './ProfitabilityCashFlowTab.module.css';
 
@@ -402,6 +403,8 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const [sourceChangedSinceLoad, setSourceChanged] = useState(false);
   const [selection, setSelection] = useState(null);
   const [inboundMappingsOpen, setInboundMappingsOpen] = useState(false);
+  const [snapshotsOpen, setSnapshotsOpen] = useState(false);
+  const [snapshotsVisited, setSnapshotsVisited] = useState(false);
   const [nextradeCostsOpen, setNextradeCostsOpen] = useState(false);
   const [expenseFocus, setExpenseFocus] = useState(null);
   const [salesFocus, setSalesFocus] = useState(null);
@@ -420,6 +423,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
   const salesDisclosure = useRef(null);
   const dialog = useRef(null);
   const inboundTrigger = useRef(null);
+  const snapshotsTrigger = useRef(null);
   const generation = useRef(0);
   const sourceRevision = useRef(0);
   const categorySourceRevision = useRef(0);
@@ -602,7 +606,8 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     });
   }
 
-  useEffect(() => { setResults({}); setInboundMappingsOpen(false); setNextradeCostsOpen(false); }, [accessKey]);
+  useEffect(() => { setResults({}); setInboundMappingsOpen(false); setNextradeCostsOpen(false); setSnapshotsOpen(false); setSnapshotsVisited(false); }, [accessKey]);
+  useEffect(() => { retainSnapshotRecoveryScope(snapshotRecoveryScope(userProfile, !!superUser, accessKey)); }, [accessKey, superUser]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setPeek(null); }, [requestKey, isActive]);
   useEffect(() => {
     setSelection(null); setExpenseFocus(null); setSalesFocus(null); setSalesVisited(false);
@@ -718,12 +723,16 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
     <header className={styles.header}>
       {hideTitle ? <div /> : <div><h2>Profitability &amp; Cash Flow</h2><div className={styles.meta}>KTC <span>Internal management report</span></div></div>}
       <div className={styles.actions}>
+        {superUser && <button ref={snapshotsTrigger} type="button" className={styles.refreshButton} aria-expanded={snapshotsOpen} onClick={() => { setSnapshotsVisited(true); setSnapshotsOpen(true); }}><Camera size={17} />Profitability snapshots</button>}
         {canReviewNextradeCosts && <button type="button" className={styles.refreshButton} aria-expanded={nextradeCostsOpen} onClick={() => setNextradeCostsOpen(true)}><ListTree size={17} />Nextrade product costs</button>}
         {canMapInbound && <button ref={inboundTrigger} type="button" className={styles.refreshButton} title="Review inbound cost mappings" aria-expanded={inboundMappingsOpen} onClick={() => setInboundMappingsOpen(true)}><ListTree size={17} />Inbound trucking allocations</button>}
         {!hideDateControls && <button type="button" className={styles.refreshButton} title="Refresh report" aria-label="Refresh report" disabled={!validDates || !userId || result?.busy || selectionBusy} onClick={() => setRefresh(value => value + 1)}><RefreshCw size={17} className={result?.busy ? styles.spin : ''} />{result?.busy ? 'Refreshing...' : 'Refresh report'}</button>}
         {!hideDateControls && <button type="button" className={styles.iconButton} title="Export CSV" aria-label="Export CSV" disabled={!report} onClick={exportCsv}><Download size={17} /></button>}
       </div>
     </header>
+    {snapshotsVisited && superUser && <ProfitabilityEstimateSnapshotsPanel key={accessKey} userProfile={userProfile} isSuperAdmin={superUser} accessKey={accessKey}
+      month={dates.date_from.slice(0, 7)} active={isActive && snapshotsOpen} onOpen={openSource}
+      onClose={() => { setSnapshotsOpen(false); snapshotsTrigger.current?.focus(); }} />}
     {nextradeCostsOpen && canReviewNextradeCosts && <NextradeReportCostsPanel key={accessKey} userId={userId} from={dates.date_from} to={dates.date_to}
       active={isActive} scopeKey={accessKey} canManage={editPermissions.nexttrade} onOpenCostGroup={onOpenCostGroup}
       onSaved={() => notifyKtcExpensesChanged(dates.date_from)} onClose={() => setNextradeCostsOpen(false)} />}
@@ -864,7 +873,7 @@ export default function ProfitabilityCashFlowTab({ userProfile, modulePerms = {}
       </>}
     </div>
     {editing && report && isActive && getCategoryTarget(editing) && <ProfitabilityCategoryEditor key={editing.id} row={editing} target={getCategoryTarget(editing)} userId={userId} stale={categoryNeedsRefresh || !!result?.busy} onClose={() => setEditing(null)} onSaved={row => { setEditing(null); notifyKtcExpensesChanged(row.date); setRefresh(value => value + 1); }} />}
-    {peek && report && isActive && typeof document !== 'undefined' && createPortal(<dialog ref={dialog} className={styles.dialog} aria-label={peek.invoice_id ? 'Invoice evidence' : 'Bill evidence'} onCancel={() => setPeek(null)} onClick={event => { if (event.target === dialog.current) setPeek(null); }}>
+    {peek && (report || snapshotsVisited) && isActive && typeof document !== 'undefined' && createPortal(<dialog ref={dialog} className={styles.dialog} aria-label={peek.invoice_id ? 'Invoice evidence' : 'Bill evidence'} onCancel={() => setPeek(null)} onClick={event => { if (event.target === dialog.current) setPeek(null); }}>
       {peek.invoice_id && canInvoice ? <InvoicePeek invoiceId={peek.invoice_id} onClose={() => setPeek(null)} /> : canBill ? <BillPeek row={{ bill_number: peek.ref, vendor: peek.who || peek.label, bill_date: peek.date, bill_total_cents: null, cents: peek.cents, comparison_record: true, source: peek.sourceType, bank_ref: peek.reason }} onClose={() => setPeek(null)} /> : null}
     </dialog>, document.body)}
   </section>;

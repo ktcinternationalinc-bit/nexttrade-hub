@@ -54,6 +54,8 @@ const server = load(SERVER, {
   './profitability-report-selections-server': load('src/lib/profitability-report-selections-server.js'),
 });
 const perms = load('src/lib/server-permissions.js', {
+  './accountant-fence.js': load('src/lib/accountant-fence.js'),
+  './accountant-access.js': load('src/lib/accountant-access.js'),
   './permission-aliases.js': load('src/lib/permission-aliases.js'),
   './bank-visibility.js': { BankVisibilityError: Error },
   './work-feed-tasks.js': { COST_ENTRY_PERMISSION: 'pnl.record_costs' },

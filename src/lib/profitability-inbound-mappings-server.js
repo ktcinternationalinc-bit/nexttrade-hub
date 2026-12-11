@@ -36,22 +36,35 @@ export async function readInboundMappingRequest(request, actions = ['list', 'sav
   return body;
 }
 
-async function pages(build, name) {
+export async function readInboundPages(build, name, strict = false) {
   const rows = [];
-  for (let offset = 0; offset < INBOUND_MAPPING_LIMITS.rows; offset += INBOUND_MAPPING_LIMITS.page) {
-    const result = await build().range(offset, offset + INBOUND_MAPPING_LIMITS.page - 1);
+  const seen = new Set();
+  let expected = null;
+  while (rows.length < INBOUND_MAPPING_LIMITS.rows) {
+    const result = await build(strict ? { count: 'exact' } : undefined).range(rows.length, rows.length + INBOUND_MAPPING_LIMITS.page - 1);
     if (result.error || !Array.isArray(result.data)) throw Object.assign(inboundMappingError(name + ' could not be read. No partial result was used.', 503), { db: result.error });
+    if (strict) {
+      if (!Number.isSafeInteger(result.count) || result.count < 0 || expected !== null && result.count !== expected
+        || rows.length + result.data.length > result.count || !result.data.length && rows.length < result.count)
+        throw inboundMappingError(name + ' returned incomplete or changing evidence.', 503);
+      if (result.count > INBOUND_MAPPING_LIMITS.rows) throw inboundMappingError(name + ' exceeds the safe read limit.', 413);
+      expected = result.count;
+      for (const record of result.data) {
+        if (record?.id == null || seen.has(record.id)) throw inboundMappingError(name + ' returned missing or duplicate identities.', 503);
+        seen.add(record.id);
+      }
+    }
     rows.push(...result.data);
-    if (result.data.length < INBOUND_MAPPING_LIMITS.page) return rows;
+    if (strict ? rows.length === expected : result.data.length < INBOUND_MAPPING_LIMITS.page) return rows;
   }
   throw inboundMappingError(name + ' exceeds the safe read limit. No partial result was used.', 413);
 }
 
-async function byIds(db, table, columns, field, ids) {
+async function byIds(db, table, columns, field, ids, strict = false) {
   const rows = [];
   for (let offset = 0; offset < ids.length; offset += 100) {
     const batch = ids.slice(offset, offset + 100);
-    rows.push(...await pages(() => db.from(table).select(columns).in(field, batch).order('id'), table));
+    rows.push(...await readInboundPages(options => db.from(table).select(columns, options).in(field, batch).order('id'), table, strict));
     if (rows.length > INBOUND_MAPPING_LIMITS.rows) throw inboundMappingError(table + ' exceeds the safe read limit. No partial result was used.', 413);
   }
   return rows;
@@ -119,21 +132,21 @@ export function prepareInboundMappingEvidence({ versions = [], parts = [], bills
   return { source, mappings, receipts, calculated, receipt_population: 'stored_receipts_only', warehouse_read: false };
 }
 
-export async function loadInboundMappingEvidence(db, { source, floor = null }) {
+export async function loadInboundMappingEvidence(db, { source, floor = null, strict = false }) {
   let versions;
-  try { versions = await pages(() => db.from('pnl_inbound_cost_versions').select('*').order('bill_line_id').order('revision', { ascending: false }), 'Inbound cost mappings'); }
+  try { versions = await readInboundPages(options => db.from('pnl_inbound_cost_versions').select('*', options).order('bill_line_id').order('revision', { ascending: false }), 'Inbound cost mappings', strict); }
   catch (error) {
     if (['42P01', 'PGRST205'].includes(error.db?.code)) throw inboundMappingError('Receipt cost mappings are not installed. Existing profitability is unchanged.', 503);
     throw error;
   }
   // Latest is global: selecting a source first could resurrect a superseded mapping.
   const current = [...latest(versions, row => row.bill_line_id, 'revision').values()].filter(row => row.source === source);
-  const parts = await byIds(db, 'pnl_inbound_cost_parts', '*', 'version_id', current.map(row => row.id));
-  const bills = await pages(() => db.from('vendor_bills').select(BILL_COLUMNS).order('id'), 'Bills');
+  const parts = await byIds(db, 'pnl_inbound_cost_parts', '*', 'version_id', current.map(row => row.id), strict);
+  const bills = await readInboundPages(options => db.from('vendor_bills').select(BILL_COLUMNS, options).order('id'), 'Bills', strict);
   const visible = bills.filter(bill => visibleBill(bill, floor));
-  const lines = await byIds(db, 'vendor_bill_lines', LINE_COLUMNS, 'bill_id', visible.map(bill => bill.id));
-  const receiptVersions = await pages(() => db.from('wc_receipt_versions').select('id,source,receipt_id,version_no,content_hash,state,data,fetched_at')
-    .eq('source', source).order('receipt_id').order('version_no', { ascending: false }), 'Stored warehouse receipts');
+  const lines = await byIds(db, 'vendor_bill_lines', LINE_COLUMNS, 'bill_id', visible.map(bill => bill.id), strict);
+  const receiptVersions = await readInboundPages(options => db.from('wc_receipt_versions').select('id,source,receipt_id,version_no,content_hash,state,data,fetched_at', options)
+    .eq('source', source).order('receipt_id').order('version_no', { ascending: false }), 'Stored warehouse receipts', strict);
   return { ...prepareInboundMappingEvidence({ versions: current, parts, bills: visible, lines, receiptVersions, source, floor }), bills: visible, lines, receiptVersions };
 }
 

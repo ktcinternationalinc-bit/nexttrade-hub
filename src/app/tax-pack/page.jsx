@@ -4,10 +4,10 @@
 // and the readiness check — each number tagged with where it comes from. Every report downloads as Excel and as PDF (print → Save as
 // PDF), and "Whole year → one Excel" puts all seven in one workbook for the accountant.
 // For the super admin and the accountants the super admin names (permission "Tax pack: View"). READ-ONLY: nothing can be changed here.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { hubFetch } from '../../lib/hub-fetch';
-import { TP_COMPANIES, TP_REPORTS, TP_BASES, SOURCES, AGING_BUCKETS, DUE_1099, periodOf, exportRows, yearsFor, yearPeriod, yearName, monthNames, fiscalEnd } from '../../lib/tax-pack-reports';
+import { TP_COMPANIES, TP_REPORTS, TP_BASES, SOURCES, AGING_BUCKETS, periodOf, exportRows, yearsFor, yearPeriod, yearName, monthNames, fiscalEnd } from '../../lib/tax-pack-reports';
 import { ARCHIVE_RECONCILIATION_AREA, ARCHIVE_RECONCILIATION_COLUMNS, ARCHIVE_RECONCILIATION_STATUS } from '../../lib/tax-pack-reports';
 // KTC: Cash / Accrual switch (Max 9 Dec 2026: "a button that shows us based on accrual and based on cash" — cash is what the taxes are
 // filed on, so it is the default). Nextrade and RTM are cash only, so the switch is not shown for them.
@@ -43,7 +43,11 @@ function fetchScope() { return fetchReport('', 'scope', { from: '', to: '' }); }
 function titleRows(res) {
   var co = TP_COMPANIES[res.company];
   var rows = [[co.label + ' — ' + TP_REPORTS[res.report]], ['Period: ' + res.from + ' to ' + res.to + (res.as_of ? ' (as of ' + res.as_of + ')' : '')], ['Basis: ' + res.basis]];
-  (res.segments || []).forEach(function (s) { rows.push(['Source ' + s.from + ' to ' + s.to + ': ' + s.label]); });
+  if (res.selected_payees) { rows.push(['Selected payees: ' + res.selected_payees + ' of ' + res.available_payees]); }
+  (res.segments || []).forEach(function (s) {
+    rows.push(['Source ' + s.from + ' to ' + s.to + ': ' + s.label]);
+    if (s.evidence) { rows.push([s.evidence]); }
+  });
   (res.notes || []).forEach(function (t) { rows.push(['Note: ' + t]); });
   rows.push(['Made from the Hub on ' + new Date().toISOString().substring(0, 10) + '. Read only.']); rows.push([]);
   return rows;
@@ -75,7 +79,8 @@ function Sources(props) {
   return (
     <div style={{ margin: '10px 0', padding: '8px 10px', background: C.panel, border: '1px solid ' + C.line }}>
       <div style={{ fontSize: 12, color: C.dim, marginBottom: 4 }}>Where these numbers come from · basis: {res.basis}</div>
-      {(res.segments || []).map(function (s, i) { return <div key={i} style={{ fontSize: 13, marginBottom: 2 }}><span style={block(SRC_COLOR[s.source] || C.blue)}>{s.from} → {s.to}</span>{s.label}</div>; })}
+      {(res.segments || []).map(function (s, i) { return <div key={i} style={{ fontSize: 13, marginBottom: 4 }}><span style={block(SRC_COLOR[s.source] || C.blue)}>{s.from} → {s.to}</span>{s.label}
+        {s.evidence && <div style={{ color: C.dim }}>{s.evidence}</div>}</div>; })}
       {res.as_of_source && <div style={{ fontSize: 13 }}><span style={block(SRC_COLOR[res.as_of_source])}>at {res.as_of}</span>{SOURCES[res.as_of_source]}</div>}
       {(res.notes || []).map(function (t, i) { return <div key={'n' + i} style={{ fontSize: 12, color: '#fcd34d', marginTop: 3 }}>• {t}</div>; })}
       {res.private_left_out > 0 && <div style={{ fontSize: 12, color: '#fcd34d', marginTop: 3 }}>• {res.private_left_out} lines on private bank accounts are left out for you.</div>}
@@ -137,15 +142,37 @@ function AgingTable(props) {
 }
 function List1099(props) {
   var d = props.d;
-  return <div><div style={{ marginBottom: 8, fontSize: 13 }}>Paid <strong>$600 or more</strong> in {d.year} (card payments left out). <strong>{d.rows.length}</strong> payees · <strong>{d.likely}</strong> look like they need a 1099. {d.year === '2025' ? <span style={{ color: '#fca5a5' }}>The 2025 1099s were due 31 Jan 2026 — they are late, file them now.</span> : <span>The {d.year} 1099s are due <strong>{d.year === '2026' && DUE_1099 === '2027-01-31' ? '31 Jan 2027' : '31 Jan ' + (Number(d.year) + 1)}</strong>.</span>}</div>
-    <div style={{ maxHeight: '60vh', overflow: 'auto', border: '1px solid ' + C.line }}><table style={{ borderCollapse: 'collapse', width: '100%' }}><thead><tr>{['Payee', 'Paid', 'Payments', 'Looks like', 'Accounts', 'Check'].map(function (h) { return <th key={h} style={head}>{h}</th>; })}</tr></thead><tbody>
-      {d.rows.map(function (r, i) { var color = r.entity === 'corporation' ? C.dim : r.entity === 'lawyer' ? C.gap : C.check;
-        return <tr key={i}><td style={Object.assign({}, cell, { fontWeight: 700 })}>{r.payee}</td><td style={num}>{money(r.total_minor)}</td><td style={num}>{r.count}</td><td style={cell}><span style={block(color)}>{r.entity}</span>{r.entity_words}</td><td style={Object.assign({}, cell, { color: C.dim })}>{r.accounts.join(', ')}</td><td style={Object.assign({}, cell, { color: '#fcd34d' })}>{r.flags.join(' · ')}</td></tr>; })}
+  var [search, setSearch] = useState('');
+  var [selected, setSelected] = useState(function () { return new Set(); });
+  var searchTerm = search.trim().toLocaleLowerCase();
+  var matches = d.rows.filter(function (row) { return row.payee.toLocaleLowerCase().includes(searchTerm); });
+  var chosen = d.rows.filter(function (row) { return selected.has(row.payee); });
+  function toggle(payee) {
+    setSelected(function (current) {
+      var next = new Set(current);
+      if (next.has(payee)) { next.delete(payee); } else { next.add(payee); }
+      return next;
+    });
+  }
+  return <div><div style={{ marginBottom: 8, fontSize: 13 }}><strong>{d.rows.length}</strong> payees meet the {money(d.limit_minor)} review floor for {d.year} after known card payments are excluded.
+    {' '}<strong>{d.likely}</strong> pass the preliminary payee checks. <strong>{d.purpose_review_count}</strong> need a purchase-purpose review.
+    {' '}Confirm the payment method, invoice and vendor tax documentation before deciding which forms to file.</div>
+    {d.rows.length > 0 && <div role="group" aria-label="Select payee companies" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, margin: '12px 0' }}>
+      <input type="search" aria-label="Search payee companies" placeholder="Search payee companies" value={search} onChange={function (e) { setSearch(e.target.value); }} style={Object.assign({}, ctl, { flex: '1 1 180px', minWidth: 0, maxWidth: 320 })} />
+      <button type="button" style={ctl} disabled={chosen.length === d.rows.length} title="Select every payee in this report" onClick={function () { setSelected(new Set(d.rows.map(function (row) { return row.payee; }))); }}>Select all</button>
+      <button type="button" style={ctl} disabled={!chosen.length} onClick={function () { setSelected(new Set()); }}>Clear selection</button>
+      <span role="status" style={{ color: C.dim, fontSize: 13 }}>{chosen.length} selected</span>
+      <button type="button" style={Object.assign({}, ctl, chosen.length ? on : {})} disabled={!chosen.length} onClick={function () { props.onExport(chosen); }}>Export selected</button>
+    </div>}
+    <div style={{ maxHeight: '60vh', overflow: 'auto', border: '1px solid ' + C.line }}><table aria-label="1099 payees" style={{ borderCollapse: 'collapse', width: '100%' }}><thead><tr>{['Payee', 'Paid (USD)', 'Payments', 'Looks like', 'Accounts', 'Check'].map(function (h) { return <th key={h} scope="col" style={head}>{h}</th>; })}</tr></thead><tbody>
+      {!matches.length && <tr><td colSpan={6} style={cell}>{searchTerm ? 'No payee companies match your search.' : 'No payees meet the review floor in the available sources.'}</td></tr>}
+      {matches.map(function (r) { var color = r.entity === 'corporation' ? C.dim : r.entity === 'lawyer' ? C.gap : C.check;
+        return <tr key={r.payee}><td style={Object.assign({}, cell, { fontWeight: 700 })}><label style={{ display: 'flex', alignItems: 'baseline', gap: 6, cursor: 'pointer' }}><input type="checkbox" aria-label={'Select ' + r.payee} checked={selected.has(r.payee)} onChange={function () { toggle(r.payee); }} />{r.payee}</label></td><td style={num}>{money(r.total_minor)}</td><td style={num}>{r.count}</td><td style={cell}><span style={block(color)}>{r.entity}</span>{r.entity_words}</td><td style={Object.assign({}, cell, { color: C.dim })}>{r.accounts.join(', ')}</td><td style={Object.assign({}, cell, { color: '#fcd34d' })}>{r.flags.join(' · ')}</td></tr>; })}
     </tbody></table></div></div>;
 }
 function Readiness(props) {
   var d = props.d; var color = { gap: C.gap, check: C.check, ok: C.ok }; var word = { gap: 'GAP', check: 'CHECK', ok: 'OK' };
-  return <div><div style={{ fontSize: 15, fontWeight: 800, marginBottom: 8 }}>{d.gaps ? d.gaps + ' gaps to close before ' + d.year + ' can be filed' : 'No gaps found for ' + d.year}</div>
+  return <div><div style={{ fontSize: 15, fontWeight: 800, marginBottom: 8 }}>{d.gaps ? d.gaps + ' gaps to review for ' + d.year : d.items.some(function (item) { return item.level === 'check'; }) ? 'Review outstanding checks for ' + d.year : 'Readiness checks for ' + d.year}</div>
     {(d.archive_reconciliations || []).length > 0 && <div style={{ overflowX: 'auto', marginBottom: 12 }}>
       <table style={{ borderCollapse: 'collapse', width: '100%' }}>
         <caption style={{ textAlign: 'left', fontWeight: 800, padding: '6px 0' }}>{ARCHIVE_RECONCILIATION_AREA}</caption>
@@ -180,6 +207,7 @@ export default function TaxPackPage() {
   var [tab, setTab] = useState('reports');
   var [histBooks, setHistBooks] = useState(null); // the archived books the server opens for this person
   var [basis, setBasis] = useState('cash'); // KTC only; cash is what the taxes are filed on
+  var readNumber = useRef(0);
   useEffect(function () { supabase.auth.getSession().then(function (s) { setSignedIn(!!(s && s.data && s.data.session)); }); }, []);
   useEffect(function () {
     if (signedIn !== true) { return; }
@@ -197,16 +225,23 @@ export default function TaxPackPage() {
   var mayOpen = !!(allowed && allowed.indexOf(company) >= 0);
   var period = periodOf(year, kind, part, cFrom, cTo, company);
   // RTM's tax year is 1 Nov – 31 Oct: the year buttons, quarters and months follow the company chosen
-  function pickYear(c, y) { var p = yearPeriod(c, y); setYear(y); setCFrom(p.from); setCTo(p.to); setRes(null); }
-  function pickCompany(k) { setCompany(k); setRes(null); var ys = yearsFor(k); pickYear(k, ys.indexOf(year) >= 0 ? year : ys[0]); }
+  function clearReport() { readNumber.current++; setRes(null); setErr(''); if (busy === 'Reading…') { setBusy(''); } }
+  function pickYear(c, y) { var p = yearPeriod(c, y); clearReport(); setYear(y); setCFrom(p.from); setCTo(p.to); }
+  function pickCompany(k) { setCompany(k); var ys = yearsFor(k); pickYear(k, ys.indexOf(year) >= 0 ? year : ys[0]); }
 
   var bothBases = TP_COMPANIES[company] && TP_COMPANIES[company].both_bases === true;
   function pickBasis(b) { setBasis(b); if (res && res.company === company) { show(res.report, b); } }
   function show(rep, b) {
     var r = rep || report; setReport(r); var useBasis = b || basis;
-    if (!period) { setErr('Choose a valid period.'); return; }
+    if (r !== 'list_1099' && !period) { setErr('Choose a valid period.'); return; }
+    var currentRead = ++readNumber.current;
+    var dates = r === 'list_1099' ? { from: year + '-01-01', to: year + '-12-31' } : period;
     setBusy('Reading…'); setErr(''); setRes(null);
-    fetchReport(company, r, period, useBasis).then(function (j) { if (j && j.ok) { setRes(j); } else { setErr((j && j.error) || 'Could not load.'); } }).then(function () { setBusy(''); });
+    fetchReport(company, r, dates, useBasis).then(function (j) {
+      if (currentRead !== readNumber.current) { return; }
+      if (j && j.ok) { setRes(j); } else { setErr((j && j.error) || 'Could not load.'); }
+      setBusy('');
+    });
   }
   function wholeYear() {
     var p = periodOf(year, 'year', null, null, null, company); var list = []; var i = 0;
@@ -214,7 +249,8 @@ export default function TaxPackPage() {
     function next() {
       if (i >= REPORT_KEYS.length) { return toExcel(list, TP_COMPANIES[company].short + (bothBases ? '-' + basis : '') + '-Tax-pack-' + yearName(company, year) + '.xlsx').catch(function () { setErr('The Excel file could not be made.'); }).then(function () { setBusy(''); }); }
       var k = REPORT_KEYS[i++]; setBusy('Building the whole-year workbook… ' + TP_REPORTS[k]);
-      return fetchReport(company, k, p, basis).then(function (j) { list.push(j && j.ok ? j : { ok: false, company: company, report: k, from: p.from, to: p.to, basis: TP_COMPANIES[company].basis, error: (j && j.error) || 'not available' }); return next(); });
+      var dates = k === 'list_1099' ? { from: year + '-01-01', to: year + '-12-31' } : p;
+      return fetchReport(company, k, dates, basis).then(function (j) { list.push(j && j.ok ? j : { ok: false, company: company, report: k, from: dates.from, to: dates.to, basis: TP_COMPANIES[company].basis, error: (j && j.error) || 'not available' }); return next(); });
     }
     next();
   }
@@ -245,12 +281,12 @@ export default function TaxPackPage() {
         {yearsFor(company).map(function (y) { var yp = yearPeriod(company, y); return <button key={y} type="button" title={yp.from + ' → ' + yp.to} onClick={function () { pickYear(company, y); }} style={Object.assign({}, ctl, year === y ? on : {})}>{yearName(company, y)}</button>; })}
         {fiscalEnd(company) < 12 && <span style={{ color: C.dim, fontSize: 12 }}>tax year 1 Nov – 31 Oct</span>}
         <span style={{ width: 14 }} />
-        <select style={ctl} value={kind} onChange={function (e) { setKind(e.target.value); setPart('1'); setRes(null); }} aria-label="Period">
+        <select style={ctl} value={kind} onChange={function (e) { setKind(e.target.value); setPart('1'); clearReport(); }} aria-label="Period">
           <option value="year">Whole year</option><option value="quarter">Quarter</option><option value="month">Month</option><option value="custom">Custom dates</option>
         </select>
-        {kind === 'quarter' && <select style={ctl} value={part} onChange={function (e) { setPart(e.target.value); }} aria-label="Quarter">{['1', '2', '3', '4'].map(function (q) { return <option key={q} value={q}>Q{q}</option>; })}</select>}
-        {kind === 'month' && <select style={ctl} value={part} onChange={function (e) { setPart(e.target.value); }} aria-label="Month">{monthNames(company).map(function (m, i) { return <option key={m} value={String(i + 1)}>{m}</option>; })}</select>}
-        {kind === 'custom' && <><input type="date" style={ctl} value={cFrom} onChange={function (e) { setCFrom(e.target.value); }} aria-label="From" /><input type="date" style={ctl} value={cTo} onChange={function (e) { setCTo(e.target.value); }} aria-label="To" /></>}
+        {kind === 'quarter' && <select style={ctl} value={part} onChange={function (e) { setPart(e.target.value); clearReport(); }} aria-label="Quarter">{['1', '2', '3', '4'].map(function (q) { return <option key={q} value={q}>Q{q}</option>; })}</select>}
+        {kind === 'month' && <select style={ctl} value={part} onChange={function (e) { setPart(e.target.value); clearReport(); }} aria-label="Month">{monthNames(company).map(function (m, i) { return <option key={m} value={String(i + 1)}>{m}</option>; })}</select>}
+        {kind === 'custom' && <><input type="date" style={ctl} value={cFrom} onChange={function (e) { setCFrom(e.target.value); clearReport(); }} aria-label="From" /><input type="date" style={ctl} value={cTo} onChange={function (e) { setCTo(e.target.value); clearReport(); }} aria-label="To" /></>}
         <span style={{ color: C.dim, fontSize: 12 }}>{period ? period.from + ' → ' + period.to : 'invalid period'}</span>
       </div>
 
@@ -267,7 +303,7 @@ export default function TaxPackPage() {
 
       {busy && <div style={{ color: C.dim }}>{busy}</div>}
       {err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{err}</div>}
-      {res && <div>
+      {res && mayOpen && res.company === company && <div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <h2 style={{ fontSize: 18, margin: 0 }}>{TP_REPORTS[res.report]} — {TP_COMPANIES[res.company].short}, {res.from} to {res.to}{TP_COMPANIES[res.company].both_bases && res.basis_key ? ' · ' + TP_BASES[res.basis_key] + ' basis' : ''}</h2>
           {res.data && <button type="button" style={ctl} onClick={function () { toExcel([res], fileName(res, 'xlsx')).catch(function () { setErr('The Excel file could not be made.'); }); }}>⬇ Excel</button>}
@@ -280,7 +316,10 @@ export default function TaxPackPage() {
         {res.data && res.report === 'trial_balance' && <Tb d={res.data} />}
         {res.data && res.report === 'general_ledger' && <Gl d={res.data} />}
         {res.data && res.report === 'aging' && <div><AgingTable title="Customers who owe us (AR)" party="Customer" a={res.data.ar} restricted={res.data.ar_restricted === true} /><AgingTable title="Vendors we owe (AP)" party="Vendor" a={res.data.ap} /></div>}
-        {res.data && res.report === 'list_1099' && <List1099 d={res.data} />}
+        {res.data && res.report === 'list_1099' && <List1099 key={company + '-' + res.data.year} d={res.data} onExport={function (rows) {
+          var filtered = Object.assign({}, res, { selected_payees: rows.length, available_payees: res.data.rows.length, data: Object.assign({}, res.data, { rows: rows }) });
+          toExcel([filtered], fileName(filtered, 'xlsx').replace('.xlsx', '-selected.xlsx')).catch(function () { setErr('The selected payee workbook could not be made.'); });
+        }} />}
         {res.data && res.report === 'readiness' && <Readiness d={res.data} />}
       </div>}
       {!res && !busy && !err && <div style={{ color: C.dim, marginTop: 20 }}>Pick a company, a year and a report. Start with the <strong>Readiness check</strong> — it lists every gap to close before filing.</div>}

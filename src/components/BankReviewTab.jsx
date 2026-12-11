@@ -2,6 +2,7 @@
 // Money math comes from src/lib/payment-matching.js (validated). Permissions from
 // src/lib/bank-permissions.js. No Wave sync here. No deletes. Approved = locked.
 import { useState, useEffect, useMemo, useRef } from 'react';
+import { beginCredit, pendingCredit, finishCredit } from '../lib/bank-credit-intent';
 import RestrictedNotice from './RestrictedNotice';
 import SiloBanner from './SiloBanner';
 import { assertMatchSameSilo } from '../lib/wave-silo-guard';
@@ -68,7 +69,7 @@ function Typeahead(props) {
 }
 
 export default function BankReviewTab(props) {
-  var toast = props.toast || { success: function () {}, error: function () {}, warn: function () {} };
+  var toast = props.toast || { success: function () {}, error: function () {}, info: function () {}, warn: function () {} };
   var userProfile = props.userProfile || null;
   var isSuperAdmin = props.isSuperAdmin === true || (userProfile && userProfile.role === 'super_admin');
   var modulePerms = props.modulePerms || {};
@@ -179,7 +180,7 @@ export default function BankReviewTab(props) {
       supabase.from('wave_business_settings').select('wave_business_id, default_plaid_account_id'),
       fetchAllRows('accounting_invoice_payments', 'id, bank_transaction_id, accounting_invoice_id, amount, voided, sync_status, wave_payment_id, source', 'id', true),
       fetchAllRows('bank_transaction_splits', 'id, bank_transaction_id, split_amount, linked_type', 'id', true),
-      fetchAllRows('unapplied_deposits', 'id, bank_transaction_id, amount, status, accounting_customer_id', 'id', true),
+      fetchAllRows('unapplied_deposits', 'id, bank_transaction_id, amount, status, accounting_customer_id, customer_id, business_id, wave_business_id', 'id', true),
       fetchAllRows('customer_credits', 'id, source_transaction_id, amount, status, accounting_customer_id', 'id', true),
     ]).then(function (res) {
       var reg = (res[4] && res[4].data) || []; var t = scopeIfRegistered((res[0] && res[0].data) || [], getActiveWaveBusiness(), reg, true);
@@ -445,7 +446,7 @@ export default function BankReviewTab(props) {
     return bankSessionHeaders(supabase, true)
       .then(function (headers) { return fetch('/api/accounting/bank-write', { method: 'POST', headers: headers, body: JSON.stringify(bodyObj) }); })
       .then(function (r) { return r.json(); })
-      .then(function (j) { if (!j || !j.ok) { throw new Error((j && j.error) || 'Server rejected the write.'); } return j; });
+        .then(function (j) { if (!j || !j.ok) { var error = new Error((j && j.error) || 'Server rejected the write.'); error.outcome = j && j.outcome; throw error; } return j; });
   }
 
   function markHiddenDuplicates() {
@@ -912,7 +913,16 @@ export default function BankReviewTab(props) {
     if (!defCust && t.accounting_customer_id) { defCust = t.accounting_customer_id; }
     var cust = (creditDraft.id === t.id) ? creditDraft.cust : defCust;
     var parkedAll = 0, parkedNoName = 0, parkedUsable = 0, credits = 0;
-    pk.unapplied.forEach(function (u) { var a = Number(u.amount) || 0; parkedAll += a; if (!u.accounting_customer_id) { parkedNoName += a; } if (!u.accounting_customer_id || (cust && u.accounting_customer_id === cust)) { parkedUsable += a; } });
+    var recipient = acctCustomers.find(function (c) { return c.id === cust; });
+    var businessId = t.business_id || (recipient && recipient.business_id);
+    var waveId = t.wave_business_id || (recipient && recipient.wave_business_id);
+    pk.unapplied.forEach(function (u) {
+      var amount = Number(u.amount) || 0;
+      parkedAll += amount;
+      if ((u.business_id && u.business_id !== businessId) || (u.wave_business_id && u.wave_business_id !== waveId)) return;
+      if (!u.accounting_customer_id && !u.customer_id) { parkedNoName += amount; parkedUsable += amount; }
+      else if (cust && u.accounting_customer_id === cust) { parkedUsable += amount; }
+    });
     pk.credits.forEach(function (c) { credits += Number(c.amount) || 0; });
     var free = Math.max(0, roundMoney(al.remaining));
     return { alloc: al, cust: cust, parkedAll: roundMoney(parkedAll), parkedNoName: roundMoney(parkedNoName), credits: roundMoney(credits), free: free, available: roundMoney(free + parkedUsable) };
@@ -925,17 +935,53 @@ export default function BankReviewTab(props) {
     var ci = creditInfo(t);
     if (!ci.alloc.hasPiecewise) { toast.error('Match this deposit to an invoice or park it first — a deposit categorized as one whole has nothing left over.'); return; }
     if (!ci.cust) { toast.error('Pick the customer who gets the credit.'); return; }
-    var amt = roundMoney(Number(creditDraft.id === t.id && creditDraft.amt != null ? creditDraft.amt : ci.available));
+    var amountText = String(creditDraft.id === t.id && creditDraft.amt != null ? creditDraft.amt : ci.available).trim();
+    if (!/^(?:\d+(?:\.\d{0,2})?|\.\d{1,2})$/.test(amountText)) { toast.error('Enter a dollar amount with up to two decimal places.'); return; }
+    var amt = Number(amountText);
     if (!(amt > 0)) { toast.error('Enter an amount greater than zero.'); return; }
-    if (amt > ci.available + 0.01) { toast.error('Only ' + fmt(ci.available) + ' of this deposit is free or parked without a customer.'); return; }
+    if (amt > ci.available || ci.alloc.remaining < 0) { toast.error('Check the exact cents available on this deposit.'); return; }
     var cu = acctCustomers.find(function (c) { return c.id === ci.cust; });
     var cuName = (cu && (cu.company_name || cu.contact_name)) || 'this customer';
     if (!window.confirm('Give ' + fmt(amt) + ' of this deposit to ' + cuName + ' as a customer credit?\n\nThe invoice match on this deposit stays exactly as it is — nothing is unmatched or uncategorized. ' + (ci.parkedNoName > 0 ? 'The unallocated part is used first, then money parked without a customer. ' : '') + 'The credit is kept in the Hub (nothing is sent to Wave).')) { return; }
+    try {
+      var intent = beginCredit(window.localStorage, userProfile.id, t.id, ci.cust, amt);
+      if (intent.customer_id !== ci.cust || intent.amount !== amt) {
+        toast.info('Another credit request was saved for this deposit. Check its outcome first.');
+        setCreditDraft({ id: null, cust: '', amt: null });
+        return;
+      }
+      sendCreditIntent(intent, false);
+    } catch (_) { toast.error('The request could not be retained on this device. Check browser storage and try again.'); }
+  }
+
+  function clearCreditRequest(intent) {
+    try { finishCredit(window.localStorage, userProfile.id, intent); return ''; }
+    catch (_) { return ' This browser could not clear the saved request. Check it again when storage is available.'; }
+  }
+
+  function sendCreditIntent(intent, checkOnly) {
     setBusy(true);
-    bankWrite('remainder_to_credit', { bank_transaction_id: t.id, customer_id: ci.cust, amount: amt, wave_business_id: t.wave_business_id || getActiveWaveBusiness() || null })
-      .then(function (j) { toast.success(fmt(j.amount) + ' is now a credit for ' + cuName + ((j.leftover_parked > 0) ? ' · ' + fmt(j.leftover_parked) + ' stays parked' : '') + '.'); if (j.warning) { toast.error('Saved, but: ' + j.warning + ' — refresh; screenshot for Claude if it looks off.'); } setCreditDraft({ id: null, cust: '', amt: null }); onReload(); load(); })
-      .catch(function (e) { console.error('[remainder-to-credit]', e); toast.error('Could not move it to a customer credit: ' + ((e && e.message) || 'unknown error')); load(); })
-      .finally(function () { setBusy(false); });
+    bankWrite('remainder_to_credit', Object.assign({}, intent, { check_only: checkOnly }))
+      .then(function (result) {
+        if (!result.recorded) {
+          toast.info('No completed credit was found for this request. Retry the saved request to submit it again safely.');
+          return;
+        }
+        var cleanupNote = clearCreditRequest(intent);
+        toast.success(fmt(result.amount) + ' was recorded as a customer credit.' +
+          (result.leftover_parked > 0 ? ' ' + fmt(result.leftover_parked) + ' remains parked.' : '') + cleanupNote);
+        setCreditDraft({ id: null, cust: '', amt: null });
+        // Refreshing the dashboard is independent of the committed credit result.
+        Promise.resolve().then(onReload).catch(function () { toast.info(fmt(result.amount) + ' credit recorded. Refresh the dashboard to see the updated balances.'); });
+        load();
+      }, function (e) {
+        if (!checkOnly && e.outcome === 'rejected') {
+          toast.error(e.message + clearCreditRequest(intent));
+        } else {
+          toast.error('Credit outcome unconfirmed. Check the saved request. ' + (e.message || ''));
+        }
+        load();
+      }).finally(function () { setBusy(false); });
   }
   // 4 Dec 2026 (Max: "place overpayments on invoices and keep track of the over or under payments by customers") — an open
   // credit on this deposit goes on another invoice of the same customer as a NEW payment from this same deposit (bank-write
@@ -1276,7 +1322,17 @@ export default function BankReviewTab(props) {
 
             {/* 3 Dec 2026 — give the deposit's extra (unallocated or parked without a customer) to the customer as a credit,
                 straight from the payment: the invoice match stays as it is, nothing is unmatched or uncategorized. */}
-            {mayMatch && !isLocked(sel) && !isReviewDuplicate(sel) && sel.direction !== 'out' && (function () {
+            {mayMatch && (function () {
+              var pending;
+              try { pending = pendingCredit(window.localStorage, userProfile.id, sel.id); }
+              catch (_) { return <p>Browser storage is unavailable. Check it before moving a deposit to credit.</p>; }
+              if (pending) return <div className="border border-amber-500 rounded p-2 mb-2" role="status">
+                <p>A previous credit request needs confirmation.</p>
+                <p className="text-xs break-all">Request {pending.request_id}</p>
+                <button type="button" disabled={busy} onClick={function () { sendCreditIntent(pending, true); }}>Check request</button>
+                <button type="button" className="ml-3" disabled={busy} onClick={function () { sendCreditIntent(pending, false); }}>Retry same request</button>
+              </div>;
+              if (isLocked(sel) || isReviewDuplicate(sel) || sel.direction !== 'in') return null;
               var ci = creditInfo(sel);
               if (!ci.alloc.hasPiecewise || !(ci.available > 0.005)) { return null; } // a deposit categorized as one whole has nothing left over
               var amtVal = (creditDraft.id === sel.id && creditDraft.amt != null) ? creditDraft.amt : String(ci.available);

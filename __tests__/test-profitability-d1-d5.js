@@ -63,7 +63,7 @@ var S = require(path.join(root, 'src/lib/profitability-inbound-report-server.js'
   var route = fs.readFileSync(path.join(root, 'src/app/api/accounting/profitability/route.js'), 'utf8');
   var cash = fs.readFileSync(path.join(root, 'src/lib/profitability-cash-source.js'), 'utf8');
   check('the Profitability route uses the safe read and passes the note to the screen', /loadInboundReportContextSafe\(payrollFilteredDb\(db, payZD\)/.test(route) && /out\.inbound_note = inbSafe\.note/.test(route) && !/await loadInboundReportContext\(/.test(route));
-  check('the Profitability & Cash Flow source uses the safe read too (a failed read no longer throws "No partial report")', /loadInboundReportContextSafe\(db, \{ \.\.\.loaded\.input, floor \}\)/.test(cash) && /result\.inbound_note = inboundNote/.test(cash));
+  check('the Profitability & Cash Flow source keeps safe fallback; only explicit strict capture rejects it', /loadInboundReportContextSafe\(db, \{ \.\.\.loaded\.input, floor, strict \}\)/.test(cash) && /strict = false/.test(cash) && /if \(strict && inboundNote\) reject\(/.test(cash) && /result\.inbound_note = inboundNote/.test(cash));
   check('the screen shows how many lines are on the actual receipt cost vs the 2¢ default, and the note', /data-d5-inbound-basis="1"/.test(ui) && /data\.inbound_note/.test(ui));
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

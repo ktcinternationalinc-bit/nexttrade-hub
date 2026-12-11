@@ -12,6 +12,7 @@ import { createClient } from '@supabase/supabase-js';
 import { learnRule, waveAccountForCategory, applyRuleToAll, applyLookAlikes } from '../../../../lib/expense-rules-server'; // v55.83-PI/PZ — remember picks + Wave ride-along
 import { audit } from '../../../../lib/audit-server'; // v55.83-QI — who did what, when (append-only, fail-soft)
 import { assertPermission } from '../../../../lib/server-permissions';
+import { requestRemainderCredit } from '../../../../lib/bank-remainder-credit-server';
 import { refusePending } from '../../../../lib/pending-guard'; // v55.83-XT
 import { authorizeBankIdentity, bankSuperAdminIds, readBankJson, BankVisibilityError, bankVisibilityErrorResponse } from '../../../../lib/bank-visibility';
 import { classifyApplication, roundMoney, isPaymentVoid, bankAllocationStatus, summarizeBankAllocation } from '../../../../lib/payment-matching';
@@ -194,7 +195,7 @@ export async function POST(req) {
 
     // v55.83-XT — a pending bank line is never categorized, matched, split, parked, reviewed or pushed (Max 22 Nov).
     // Unmatch / duplicate marking / silo moves stay open so a person can always undo.
-    var PENDING_GUARDED = { create_unapplied: 1, save_splits: 1, classify: 1, set_wave_category: 1, match_invoice: 1, update_match: 1, remainder_to_credit: 1 };
+    var PENDING_GUARDED = { create_unapplied: 1, save_splits: 1, classify: 1, set_wave_category: 1, match_invoice: 1, update_match: 1 };
     if (PENDING_GUARDED[action] || (action === 'set_status' && (body.status === 'reviewed' || body.status === 'approved'))) {
       var pg = await refusePending(db, [body.bank_transaction_id, body.txn && body.txn.id]);
       if (!pg.ok) { return NextResponse.json({ ok: false, error: pg.error, pending: true, api_build_marker: API_BUILD_MARKER }, { status: pg.status }); }
@@ -310,7 +311,7 @@ export async function POST(req) {
     // the deposit's allocation; never auto-reviews a still-partial deposit.
     // v55.83-YD / YF (Codex 24 Nov) — a line taken WHOLE as a vendor credit refund or as cash taken to the bank cannot be parked, split, matched
     // or re-matched: said before anything is written (the database refuses it too). A failed check stops here (never guessed free).
-    if (action === 'create_unapplied' || action === 'save_splits' || action === 'match_invoice' || action === 'update_match' || action === 'remainder_to_credit') {
+    if (action === 'create_unapplied' || action === 'save_splits' || action === 'match_invoice' || action === 'update_match') {
       var exLine = (body.txn && body.txn.id) || body.bank_transaction_id || null;
       var exU = await exclusiveUseOf(db, exLine);
       if (exU.error) { return NextResponse.json({ ok: false, error: exU.error + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
@@ -760,94 +761,10 @@ export async function POST(req) {
     // old rows are restored and the new rows voided so the deposit is NEVER left half-changed. BLOCKS if
     // the existing payment was already pushed to Wave (returns needs_wave_reversal) — never silently
     // overwrites a synced row. Recomputes the OLD invoice(s) + the NEW invoice. No orphans/duplicates.
-    // ── remainder_to_credit: give a deposit's unallocated / parked no-name money to a customer as an open credit ──
-    // Bank Review credit button (Max 3 Dec 2026: "apply an overpayment as a credit to the customer directly from the payment without having to
-    // uncategorize it"). The invoice match stays exactly as it is. Money used = the deposit's unallocated remainder plus its OPEN
-    // parked (unapplied) rows that have no customer or the same customer. Order: new credit first → leftover re-parked → used parked
-    // rows marked moved_to_credit (never deleted). Any failure: new rows voided, old statuses restored, nothing changed.
+    // The database receipt, credit, consumed parked rows and audit entry commit together.
     if (action === 'remainder_to_credit') {
-      var rcTid = body.bank_transaction_id; var rcCust = body.customer_id || null;
-      if (!rcTid || !rcCust) { return NextResponse.json({ ok: false, error: 'bank_transaction_id and customer_id are required.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
-      var rcTxR = await db.from('bank_transactions').select('id, business_id, wave_business_id, direction, review_status, accounting_customer_id, classification').eq('id', rcTid).limit(1);
-      if (rcTxR && rcTxR.error) { return NextResponse.json({ ok: false, error: rcTxR.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
-      var rcTx = (rcTxR && rcTxR.data && rcTxR.data.length) ? rcTxR.data[0] : null;
-      if (!rcTx) { return NextResponse.json({ ok: false, error: 'Transaction not found.', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
-      if (rcTx.review_status === 'approved') { return NextResponse.json({ ok: false, error: 'Transaction is approved — reopen it first. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
-      if (rcTx.review_status === 'duplicate') { return NextResponse.json({ ok: false, error: 'This row is a duplicate. Work from the original transaction. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
-      if (rcTx.direction === 'out') { return NextResponse.json({ ok: false, error: 'This is money OUT — a customer credit can only come from a deposit. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
-      var rcCuR = await db.from('accounting_customers').select('*').eq('id', rcCust).limit(1);
-      if (rcCuR && rcCuR.error) { return NextResponse.json({ ok: false, error: 'Could not read the customer: ' + rcCuR.error.message + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
-      var rcCu = (rcCuR && rcCuR.data && rcCuR.data.length) ? rcCuR.data[0] : null;
-      if (!rcCu) { return NextResponse.json({ ok: false, error: 'Customer not found. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
-      if (rcTx.wave_business_id && rcCu.wave_business_id && rcTx.wave_business_id !== rcCu.wave_business_id) { return NextResponse.json({ ok: false, error: 'That customer belongs to a different company (Wave business) than this deposit. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
-      var rcPre;
-      try { rcPre = await allocationForTxn(db, rcTid); } catch (eRc0) { return NextResponse.json({ ok: false, error: 'Could not check how this deposit is allocated: ' + ((eRc0 && eRc0.message) || eRc0) + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
-      if (!rcPre || rcPre.missing) { return NextResponse.json({ ok: false, error: 'Transaction not found.', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
-      // A deposit categorized as ONE whole (no invoice payment, split or parked row) is already fully used by its category;
-      // giving part of it as a credit would count the same dollars twice. Match it to an invoice or park it first.
-      if (!rcPre.hasPiecewise) { return NextResponse.json({ ok: false, error: 'This deposit has no invoice match, split or parked money yet, so nothing is left over to give as a credit. Match it to an invoice (an overpayment then becomes a credit) or park it for the customer. Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
-      var rcUnR = await db.from('unapplied_deposits').select('id, amount, status, accounting_customer_id, created_at').eq('bank_transaction_id', rcTid).eq('status', 'open').order('created_at', { ascending: true });
-      if (rcUnR && rcUnR.error) { return NextResponse.json({ ok: false, error: 'Could not read the parked money: ' + rcUnR.error.message + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
-      var rcParked = ((rcUnR && rcUnR.data) || []).filter(function (u) { return !u.accounting_customer_id || u.accounting_customer_id === rcCust; });
-      var rcParkedSum = 0; var rci;
-      for (rci = 0; rci < rcParked.length; rci++) { rcParkedSum += Number(rcParked[rci].amount) || 0; }
-      rcParkedSum = roundMoney(rcParkedSum);
-      var rcFree = roundMoney(Math.max(0, Number(rcPre.remaining) || 0));
-      var rcAvail = roundMoney(rcFree + rcParkedSum);
-      var rcAmt = (body.amount === undefined || body.amount === null || body.amount === '') ? rcAvail : roundMoney(Number(body.amount));
-      if (!(rcAmt > 0)) { return NextResponse.json({ ok: false, error: rcAvail > 0 ? 'Amount must be greater than zero. Nothing was changed.' : 'Nothing on this deposit is left to give as a credit — it is fully allocated to invoices or other lines. Nothing was changed.', available: rcAvail, api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
-      if (rcAmt > rcAvail + 0.01) { return NextResponse.json({ ok: false, error: 'Only ' + rcAvail.toFixed(2) + ' of this deposit is free or parked without a customer; ' + rcAmt.toFixed(2) + ' would over-allocate it. Nothing was changed.', available: rcAvail, allocation: rcPre, api_build_marker: API_BUILD_MARKER }, { status: 409 }); }
-      // Which parked rows the credit uses (oldest first); anything not needed from the last one is re-parked as a new open row.
-      var rcUse = []; var rcUsed = 0; var rcNeedFromParked = roundMoney(Math.min(Math.max(0, rcAmt - rcFree), rcParkedSum)); // review R6 — the free remainder first, parked no-name money only for the rest
-      for (rci = 0; rci < rcParked.length && rcUsed < rcNeedFromParked - 0.005; rci++) { rcUse.push(rcParked[rci]); rcUsed = roundMoney(rcUsed + (Number(rcParked[rci].amount) || 0)); }
-      var rcLeftover = roundMoney(rcUsed - rcNeedFromParked);
-      var rcSilo = rcTx.wave_business_id || rcCu.wave_business_id || body.wave_business_id || null;
-      var rcBiz = rcTx.business_id || null;
-      var rcNote = 'Moved to customer credit from bank deposit (' + (body.note_ref || 'Bank Review') + ')' + (rcUse.length ? ' — includes ' + rcUsed.toFixed(2) + ' that was parked without a customer' : '');
-      // 1) the credit
-      var rcCrIns = await db.from('customer_credits').insert({ business_id: rcBiz, wave_business_id: rcSilo, accounting_customer_id: rcCust, source_transaction_id: rcTid, amount: rcAmt, status: 'open', notes: rcNote, created_by: by }).select();
-      if (rcCrIns && rcCrIns.error) { return NextResponse.json({ ok: false, error: 'Could not record the customer credit: ' + rcCrIns.error.message + ' Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
-      var rcCreditId = (rcCrIns && rcCrIns.data && rcCrIns.data.length) ? rcCrIns.data[0].id : null;
-      if (!rcCreditId) { return NextResponse.json({ ok: false, error: 'The credit was not saved (0 rows). Nothing was changed.', api_build_marker: API_BUILD_MARKER }, { status: 500 }); }
-      // 2) leftover of a partly-used parked row stays parked (new open row, same customer-less state)
-      var rcFail = null; var rcLeftId = null;
-      if (rcLeftover > 0.005) {
-        var rcLast = rcUse[rcUse.length - 1];
-        var rcLIns = await db.from('unapplied_deposits').insert({ business_id: rcBiz, wave_business_id: rcSilo, bank_transaction_id: rcTid, accounting_customer_id: (rcLast && rcLast.accounting_customer_id) || null, amount: rcLeftover, status: 'open', notes: 'Still parked after ' + rcAmt.toFixed(2) + ' moved to customer credit', created_by: by }).select();
-        if (rcLIns && rcLIns.error) { rcFail = 'leftover park: ' + rcLIns.error.message; }
-        else if (rcLIns && rcLIns.data && rcLIns.data.length) { rcLeftId = rcLIns.data[0].id; }
-        else { rcFail = 'leftover park saved 0 rows'; }
-      }
-      // 3) retire the used parked rows (kept for history, status moved_to_credit)
-      var rcDone = [];
-      for (rci = 0; !rcFail && rci < rcUse.length; rci++) {
-        var rcUp = await db.from('unapplied_deposits').update({ status: 'moved_to_credit', updated_by: by }).eq('id', rcUse[rci].id).eq('status', 'open').select('id');
-        if (rcUp && rcUp.error) { rcFail = 'parked row: ' + rcUp.error.message; }
-        else if (!(rcUp && rcUp.data && rcUp.data.length)) { rcFail = 'a parked row changed while saving — refresh and retry'; }
-        else { rcDone.push(rcUse[rci].id); }
-      }
-      // 4) the result must not over-allocate (a second person may have allocated at the same moment)
-      var rcAfter = null;
-      if (!rcFail) {
-        try { rcAfter = await allocationForTxn(db, rcTid); } catch (eRc1) { rcFail = 'allocation check: ' + ((eRc1 && eRc1.message) || eRc1); }
-        if (rcAfter && rcAfter.overAllocated) { rcFail = 'the deposit would be over-allocated (someone else changed it at the same time)'; }
-      }
-      if (rcFail) {
-        for (rci = 0; rci < rcDone.length; rci++) { try { await db.from('unapplied_deposits').update({ status: 'open', updated_by: by }).eq('id', rcDone[rci]); } catch (eRb1) {} }
-        if (rcLeftId) { try { await db.from('unapplied_deposits').update({ status: 'void', updated_by: by }).eq('id', rcLeftId); } catch (eRb2) {} }
-        try { await db.from('customer_credits').update({ status: 'void', updated_by: by }).eq('id', rcCreditId); } catch (eRb3) {}
-        return NextResponse.json({ ok: false, error: 'Could not move the money to a customer credit cleanly (' + rcFail + '). Put everything back — nothing was changed.', restored: true, api_build_marker: API_BUILD_MARKER }, { status: 500 });
-      }
-      // 5) finish the row the same way create_unapplied does: only an unreviewed row that is now complete becomes reviewed.
-      var rcPatch = { updated_by: by };
-      if (!rcTx.accounting_customer_id) { rcPatch.accounting_customer_id = rcCust; }
-      if (!rcTx.classification) { rcPatch.classification = 'customer_payment'; }
-      if (rcTx.review_status === 'unreviewed' && rcAfter && rcAfter.complete) { rcPatch.review_status = 'reviewed'; rcPatch.reviewed_by = by; rcPatch.reviewed_at = new Date().toISOString(); }
-      var rcWarn = null;
-      var rcSt = await db.from('bank_transactions').update(rcPatch).eq('id', rcTid);
-      if (rcSt && rcSt.error) { rcWarn = 'credit saved, but the transaction row was not updated: ' + rcSt.error.message; }
-      await audit(db, by, 'deposit_remainder_to_credit', 'bank_transaction', rcTid, { customer_id: rcCust, amount: rcAmt, credit_id: rcCreditId, parked_rows_used: rcDone, leftover_parked: rcLeftover > 0.005 ? rcLeftover : 0 });
-      return NextResponse.json({ ok: true, credit_id: rcCreditId, amount: rcAmt, from_parked: rcUsed, leftover_parked: rcLeftover > 0.005 ? rcLeftover : 0, allocation: rcAfter, marked_reviewed: rcPatch.review_status === 'reviewed', warning: rcWarn, api_build_marker: API_BUILD_MARKER });
+      var rc = await requestRemainderCredit(db, by, body, verifiedSuper ? { isSuperAdmin: true } : gate.ctx);
+      return NextResponse.json(Object.assign({ api_build_marker: API_BUILD_MARKER }, rc.body), { status: rc.status });
     }
 
     // ── apply_credit / unapply_credit: put a customer's open credit (an overpayment) on another of their invoices ──

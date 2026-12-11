@@ -3,11 +3,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
 const { transform } = require('sucrase');
+require('sucrase/register');
 const filename = path.resolve(__dirname, '../src/lib/profitability-inbound-report-server.js');
 const source = 'nextrade-live';
 let events, evidence, feed, resolver;
 const deps = {
   './profitability-inbound-mappings-server': {
+    readInboundPages: require('../src/lib/profitability-inbound-mappings-server').readInboundPages,
     inboundMappingError: (message, status) => Object.assign(new Error(message), { status }),
     loadInboundMappingEvidence: async (db, scope) => { events.push({ kind: 'mapping', scope }); if (evidence instanceof Error) throw evidence; return evidence; },
   },
@@ -51,7 +53,7 @@ async function test(name, fn) { setup(); await fn(); console.log('ok ' + ++passe
     feed = { error: 'synthetic token unavailable' }; await assert.rejects(run(null), /sources do not agree/); assert.equal(events.length, 0);
   });
   await test('loader receives the authorized floor and exact source', async () => {
-    await run(db()); assert.deepEqual(events[0].scope, { source, floor: '2025-01-01' });
+    await run(db()); assert.deepEqual(events[0].scope, { source, floor: '2025-01-01', strict: false });
   });
   await test('uninstalled or failed mapping source never silently falls back', async () => {
     evidence = new Error('not installed'); await assert.rejects(run(db()), /not installed/); assert.equal(events.length, 1);
@@ -61,7 +63,7 @@ async function test(name, fn) { setup(); await fn(); console.log('ok ' + ++passe
     assert.equal(events.find(e => e.kind === 'resolve').args.reads.length, 251);
   });
   await test('later proof page failure cannot produce partial costs', async () => {
-    await assert.rejects(run(db(rows(251), 250)), /No partial report/); assert.ok(!events.some(e => e.kind === 'resolve'));
+    await assert.rejects(run(db(rows(251), 250)), /No partial result/); assert.ok(!events.some(e => e.kind === 'resolve'));
   });
   await test('full read limit fails closed', async () => {
     await assert.rejects(run(db(rows(20000))), /safe read limit/); assert.ok(!events.some(e => e.kind === 'resolve'));

@@ -87,7 +87,7 @@ function cbReports() { return calls.filter(function (c) { return c[0] === 'click
   var page = fs.readFileSync(path.join(root, 'src/app/tax-pack/page.jsx'), 'utf8');
   check('page: the switch starts on Cash', /useState\('cash'\)/.test(page));
   check('page: the switch is shown only for a company with both bases (KTC)', /both_bases === true/.test(page) && /\{bothBases && <span role="group" aria-label="Basis"/.test(page));
-  check('page: every report request sends the basis', /basis: basis === 'accrual' \? 'accrual' : 'cash'/.test(page) && /fetchReport\(company, r, period, useBasis\)/.test(page) && /fetchReport\(company, k, p, basis\)/.test(page));
+  check('page: single-report and whole-year requests send the selected basis alongside their report dates', /basis: basis === 'accrual' \? 'accrual' : 'cash'/.test(page) && /fetchReport\(company, r, dates, useBasis\)/.test(page) && /fetchReport\(company, k, dates, basis\)/.test(page));
   check('page: switching re-reads the open report on the other basis', /function pickBasis\(b\) \{ setBasis\(b\); if \(res && res\.company === company\) \{ show\(res\.report, b\); \} \}/.test(page));
   check('page: downloads are named cash / accrual', /basisTag\(res\)/.test(page) && /\(bothBases \? '-' \+ basis : ''\)/.test(page));
   check('page: the cash adjustment line is labelled', /r\.cash_adjustment && <span/.test(page));

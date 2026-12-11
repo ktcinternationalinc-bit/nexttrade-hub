@@ -3,23 +3,29 @@
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
 import { activeSplit, expandNextradeSplit, NEXTRADE_BILL_SPLITS } from './nextrade-bill-splits';
+import { PAYROLL_RE } from './tax-pack-reports';
 
 var PAGE = 1000;
 var MAX_PAGES = 60;
 export var BANK_COMPANY_IDS = { nextrade: NEXTRADE_COMPANY_ID, rtm: RTM_COMPANY_ID, ktc: US_WAVE_BUSINESS_ID };
 export function isMissing(e) { return !!(e && (e.code === 'PGRST202' || e.code === '42883' || e.code === '42P01' || e.code === 'PGRST205')); }
+function reportBankLabel(mask) { return typeof mask === 'string' && /^\d{4}$/.test(mask) ? 'Account ••' + mask : 'Account (mask unavailable)'; }
+function rowsResponse(r) {
+  if (r.error) { return { error: r.error }; }
+  return Array.isArray(r.data) ? { rows: r.data } : { error: { message: 'Unexpected report data' } };
+}
 
 // KTC Wave archive
 export async function waveTotals(db, from, to) {
   var r = await db.rpc('wave_history_ledger_totals', { p_business: 'ktc', p_from: from, p_to: to });
-  return r.error ? { error: r.error } : { rows: Array.isArray(r.data) ? r.data : [] };
+  return rowsResponse(r);
 }
 export async function waveLines(db, from, to) {
   var all = []; var after = null;
   for (var p = 0; p < MAX_PAGES; p++) {
     var r = await db.rpc('wave_history_ledger_lines', { p_business: 'ktc', p_from: from, p_to: to, p_after_month: after ? after.month_start : null, p_after_row: after ? after.source_row : null, p_limit: PAGE });
-    if (r.error) { return { error: r.error }; }
-    var got = Array.isArray(r.data) ? r.data : []; all = all.concat(got);
+    var result = rowsResponse(r); if (result.error) { return result; }
+    var got = result.rows; all = all.concat(got);
     if (got.length < PAGE) { return { rows: all, complete: true }; }
     after = got[got.length - 1];
   }
@@ -29,19 +35,21 @@ export async function waveLines(db, from, to) {
 // tax pack is for the super admin or the accountant the super admin named).
 export async function clickbooks(db, report, from, to) {
   var r = await db.rpc('clickbooks_us_report_read', { p_report: report, p_from: from, p_to: to, p_with_bank: true });
-  return r.error ? { error: r.error } : { data: r.data || {} };
+  if (r.error) { return { error: r.error }; }
+  if (!r.data || typeof r.data !== 'object' || Array.isArray(r.data) || (['profit_loss', 'profit_loss_cash', 'general_ledger'].indexOf(report) >= 0 && !Array.isArray(r.data.rows))) { return { error: { message: 'Unexpected ClickBooks report data' } }; }
+  return { data: r.data };
 }
 // Nextrade Wave cash history (needs sql/tax-pack-read.sql)
 export async function cashTotals(db, from, to) {
   var r = await db.rpc('tax_pack_cash_totals', { p_from: from, p_to: to });
-  return r.error ? { error: r.error } : { rows: Array.isArray(r.data) ? r.data : [] };
+  return rowsResponse(r);
 }
 export async function cashLines(db, from, to) {
   var all = []; var after = null;
   for (var p = 0; p < MAX_PAGES; p++) {
     var r = await db.rpc('tax_pack_cash_lines', { p_from: from, p_to: to, p_after_import: after ? after.import_id : null, p_after_row: after ? after.source_row : null, p_limit: PAGE });
-    if (r.error) { return { error: r.error }; }
-    var got = Array.isArray(r.data) ? r.data : []; all = all.concat(got);
+    var result = rowsResponse(r); if (result.error) { return result; }
+    var got = result.rows; all = all.concat(got);
     if (got.length < PAGE) { return { rows: all, complete: true }; }
     after = got[got.length - 1];
   }
@@ -49,7 +57,7 @@ export async function cashLines(db, from, to) {
 }
 export async function reconciledMonths(db, from, to) {
   var r = await db.rpc('tax_pack_reconciled_months', { p_from: from, p_to: to });
-  return r.error ? { error: r.error } : { months: Array.isArray(r.data) ? r.data : [] };
+  var result = rowsResponse(r); return result.error ? result : { months: result.rows };
 }
 // The RPC is KTC-only and exposes only registered, non-private account masks.
 export async function archiveReconciliations(db, from, to) {
@@ -85,8 +93,8 @@ export async function bankLines(db, company, from, to) {
   var hidden = [];
   if (cid === RTM_COMPANY_ID) {
     var hp = await db.from('plaid_accounts').select('plaid_account_id').eq('excluded_wave_business_id', cid).eq('hide_unlinked_transactions', true);
-    if (hp.error) { return { error: hp.error }; }
-    hidden = (hp.data || []).map(function (a) { return a.plaid_account_id; }).filter(Boolean);
+    var hiddenResult = rowsResponse(hp); if (hiddenResult.error) { return hiddenResult; }
+    hidden = hiddenResult.rows.map(function (a) { return a.plaid_account_id; }).filter(Boolean);
   }
   var hiddenFilter = hidden.map(function (id) { return '"' + String(id).replace(/["\\]/g, '\\$&') + '"'; }).join(',');
   var out = [];
@@ -95,9 +103,9 @@ export async function bankLines(db, company, from, to) {
       .or('and(posted_date.gte.' + from + ',posted_date.lte.' + to + '),and(posted_date.is.null,date.gte.' + from + ',date.lte.' + to + ')');
     if (hiddenFilter) { q = q.or('account_id.is.null,account_id.not.in.(' + hiddenFilter + ')'); }
     var r = await q.order('date', { ascending: true }).order('id', { ascending: true }).range(pg * PAGE, pg * PAGE + PAGE - 1);
-    if (r.error) { return { error: r.error }; }
-    out = out.concat(r.data || []);
-    if (!r.data || r.data.length < PAGE) { break; }
+    var result = rowsResponse(r); if (result.error) { return result; }
+    out = out.concat(result.rows);
+    if (result.rows.length < PAGE) { break; }
     if (pg === 39) { return { error: { message: 'too many lines' }, capped: true }; }
   }
   if (cid === NEXTRADE_COMPANY_ID && out.length) {
@@ -134,18 +142,18 @@ export async function rtmHubCoverage(db) {
 
 // Daily-feed status per bank account of a company (Max 8 Dec 2026). Accounts with the same last four digits (a bank re-link makes a
 // second row) are one account. Never reads the connection's access token. Private accounts are left out unless privateAll.
-export async function feedStatus(db, company, privateAll) {
+export async function feedStatus(db, company, privateAll, canSeePayroll) {
   var cid = BANK_COMPANY_IDS[company]; if (!cid) { return { rows: [] }; }
   var r = await db.from('plaid_accounts').select('plaid_account_id, name, mask, connection_id, is_private').eq('wave_business_id', cid);
   if (r.error) { return { error: r.error }; }
-  var accts = (r.data || []).filter(function (a) { return privateAll === true || a.is_private !== true; });
+  var accts = (r.data || []).filter(function (a) { return (privateAll === true || a.is_private !== true) && (canSeePayroll || !PAYROLL_RE.test(a.name || '')); });
   var conIds = []; accts.forEach(function (a) { if (a.connection_id && conIds.indexOf(a.connection_id) < 0) { conIds.push(a.connection_id); } });
   var cons = {};
   if (conIds.length) { var c = await db.from('bank_connections').select('id, last_sync_status').in('id', conIds); if (c.error) { return { error: c.error }; } (c.data || []).forEach(function (x) { cons[x.id] = x; }); }
   var byMask = {}; var order = [];
   for (var i = 0; i < accts.length; i++) {
     var a = accts[i]; var k = a.mask || a.plaid_account_id;
-    var g = byMask[k]; if (!g) { g = byMask[k] = { label: (a.name || 'Account') + (a.mask ? ' ••' + a.mask : ''), newest: null, daily: false, okLink: false }; order.push(k); }
+    var g = byMask[k]; if (!g) { g = byMask[k] = { label: reportBankLabel(a.mask), newest: null, daily: false, okLink: false }; order.push(k); }
     var t = await db.from('bank_transactions').select('date').eq('account_id', a.plaid_account_id).order('date', { ascending: false }).limit(1);
     if (t.error) { return { error: t.error }; }
     var d = t.data && t.data[0] && t.data[0].date; if (d && (!g.newest || d > g.newest)) { g.newest = d; }
@@ -160,15 +168,14 @@ export async function bankCategories(db, company) {
   var r = await db.from('company_categories').select('key, label, kind, is_payroll').eq('company_id', cid);
   return r.error ? { error: r.error } : { rows: r.data || [] };
 }
-// account_id → "Name ••1234", card accounts, private accounts (for a person without the private-accounts switch)
+// Internal IDs carry permissions; only a validated last-four mask is used in report labels.
 export async function bankAccounts(db, company) {
   var cid = BANK_COMPANY_IDS[company];
   var r = await db.from('plaid_accounts').select('plaid_account_id, name, mask, type, is_private').eq('wave_business_id', cid);
-  if (r.error && /is_private/.test(String(r.error.message || ''))) { r = await db.from('plaid_accounts').select('plaid_account_id, name, mask, type').eq('wave_business_id', cid); }
-  if (r.error) { return { error: r.error }; }
-  var labels = {}; var cards = {}; var priv = {};
-  (r.data || []).forEach(function (a) { labels[a.plaid_account_id] = (a.name || 'Account') + (a.mask ? ' ••' + a.mask : ''); if (a.type === 'credit') { cards[a.plaid_account_id] = true; } if (a.is_private === true) { priv[a.plaid_account_id] = true; } });
-  return { labels: labels, cards: cards, private: priv };
+  var result = rowsResponse(r); if (result.error) { return result; }
+  var labels = {}; var cards = {}; var priv = {}; var payroll = {};
+  result.rows.forEach(function (a) { labels[a.plaid_account_id] = reportBankLabel(a.mask); if (a.type === 'credit') { cards[a.plaid_account_id] = true; } if (a.is_private === true) { priv[a.plaid_account_id] = true; } if (PAYROLL_RE.test(a.name || '')) { payroll[a.plaid_account_id] = true; } });
+  return { labels: labels, cards: cards, private: priv, payroll: payroll };
 }
 
 // KTC Hub invoices (US) open at a date, with their payments

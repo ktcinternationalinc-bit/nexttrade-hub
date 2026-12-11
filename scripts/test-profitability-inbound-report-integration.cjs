@@ -73,7 +73,7 @@ async function cashSource(f, options = {}) {
     fetchAllRows: async build => { const result = await build(); if (result.error) throw Error(result.error.message); return result.data; },
   };
   const request = name => name === './profitability-load-server' ? reader
-    : name === './profitability-inbound-report-server' ? { loadInboundReportContext: async () => context(f) } : localRequire(name);
+    : name === './profitability-inbound-report-server' ? { loadInboundReportContextSafe: async () => ({ context: context(f), note: null }) } : localRequire(name);
   new Function('require', 'module', 'exports', transform(fs.readFileSync(file, 'utf8'), { transforms: ['imports'] }).code)(request, module, module.exports);
   const db = { from(table) {
     assert.equal(table, 'vendor_bills', 'Fixture permits only the current bill review read');

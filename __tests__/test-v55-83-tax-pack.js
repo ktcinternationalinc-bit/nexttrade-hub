@@ -111,6 +111,27 @@ var wl = [{ account_group: 'Liability', account_type: 'Credit Card', account_nam
   { account_group: 'Expense', account_type: 'Operating Expense', account_name: 'Consulting', description: 'ZELLE TO BOB', other_accounts: 'CHECKING', debit_minor: 7000, credit_minor: 0, posted_date: '2025-01-01' }];
 var wp = L.paymentsFromWave(wl);
 check('Wave payments: payroll never a 1099 payment; a card-funded expense is marked by card', wp.length === 2 && wp.some(function (p) { return p.payee === 'FIX IT' && p.by_card; }) && wp.some(function (p) { return p.payee === 'BOB' && !p.by_card; }), wp);
+var purposeLines = ['Freight & Shipping Costs', 'Purchases – Resale Items', 'Contract labor', 'Cost of goods sold'].map(function (account, i) {
+  return { account_group: 'Expense', account_type: 'Cost of Goods Sold', account_name: account, description: 'Test Vendor', posted_date: '2025-02-12', debit_minor: 100000 + i, credit_minor: 0, mapped_kind: 'cogs' };
+});
+var purposeWave = L.paymentsFromWave(purposeLines), purposeCash = L.paymentsFromCash(purposeLines);
+var expectedPurposes = ['freight_storage', 'merchandise', 'service', 'review_cogs'];
+check('KTC Wave and Nextrade cash distinguish freight, resale goods, purchased services and generic COGS', [purposeWave, purposeCash].every(function (payments) {
+  return JSON.stringify(payments.map(function (p) { return p.purpose; })) === JSON.stringify(expectedPurposes);
+}));
+var purposeCats = purposeLines.map(function (l, i) { return { key: String(i), label: l.account_name, kind: 'cogs' }; });
+var purposeBank = L.paymentsFromBank(purposeLines.map(function (l, i) { return { direction: 'out', date: l.posted_date, name: l.description, amount_abs: l.debit_minor / 100, account_id: i === 2 ? 'card' : 'bank', company_category: String(i) }; }), purposeCats, { card: true });
+check('Hub bank keeps the same purchase-purpose evidence and card source', JSON.stringify(purposeBank.map(function (p) { return p.purpose; })) === JSON.stringify(expectedPurposes) && purposeBank[2].by_card);
+var mixedReview = L.list1099(purposeBank, '2025');
+var mixed = mixedReview.rows[0];
+check('mixed bank supplier stays visible with separate freight and merchandise evidence, excluding card-paid services', mixedReview.rows.length === 1 && mixedReview.purpose_review_count === 1 && mixedReview.likely === 0 && mixed.total_minor === 300004 && mixed.freight_minor === 100000 && mixed.goods_minor === 100001 && mixed.card_minor === 100002 && mixed.service_minor === 0 && mixed.unclear_minor === 100003 && mixed.unverified_method_minor === 0);
+var freightReview = L.list1099([purposeCash[0]],'2025');
+check('ordinary freight remains visible for review without a goods or filing conclusion', freightReview.rows.length === 1 && freightReview.likely === 0 && freightReview.purpose_review_count === 1 && freightReview.rows[0].goods_minor === 0 && !/goods need no|must file/i.test(freightReview.rows[0].flags.join(' ')));
+check('cash import review discloses unknown payment method in UI and exported checks', freightReview.rows[0].unverified_method_minor === 100000 && /payment method unverified/i.test(L.exportRows('list_1099', freightReview)[1].join(' ')));
+var merchandiseReview = L.list1099([purposeWave[1]],'2025');
+check('resale-only purchase retains goods evidence; no expense account changes', merchandiseReview.rows.length === 1 && merchandiseReview.rows[0].goods_minor === 100001 && merchandiseReview.likely === 0 && merchandiseReview.purpose_review_count === 0 && L.pnlRowsFromCash(purposeLines).every(function (p) { return p.group === 'cogs'; }));
+check('a service booked to COGS retains service evidence for review', L.list1099([purposeWave[2]], '2025').rows[0].service_minor === 100002);
+check('card-only freight stays outside the existing payee list', L.list1099([Object.assign({}, purposeWave[0], {by_card:true})], '2025').rows.length === 0);
 
 // ---------- readiness ----------
 var archiveSample = [
@@ -136,7 +157,7 @@ check('readiness: clean evidence for one account-month never marks any other acc
     /each bank and card account across the Wave period/.test(smallArchiveCheck.text) && !ro.items.some(function (i) { return i.area === 'Bank reconciliation'; }), ro);
 var rn = L.readiness({ company: 'nextrade', year: '2026', today: '2026-12-05', segments: L.segmentsFor('nextrade', '2026-01-01', '2026-12-05'), monthCounts: {}, payrollMonths: {}, reconciledMonths: null, qboLoaded: false });
 var tn = rn.items.map(function (i) { return i.level + ':' + i.text; }).join('\n');
-check('readiness: Nextrade without QuickBooks loaded, no payroll, reconciliation unknown and year not over are all said', /gap:The Nextrade QuickBooks history is not loaded/.test(tn) && /gap:No payroll found in 2026/.test(tn) && /gap:The Hub cannot tell which months were reconciled/.test(tn) && /check:2026 is not over yet/.test(tn), tn);
+check('readiness: imported Wave cash is the only historical source, unread months leave payroll unverified, and the year is open', /QuickBooks archive is for comparison only/.test(tn) && /unverified for the source months/.test(tn) && /gap:The Hub cannot tell which months were reconciled/.test(tn) && /check:2026 is not over yet/.test(tn), tn);
 
 // ---------- export rows ----------
 check('export: P&L rows have a column per source + total, then Net profit', JSON.stringify(L.exportRows('profit_loss', pl)[0]) === JSON.stringify(['Account', L.SOURCES.wave_ktc, L.SOURCES.clickbooks, 'Total']) && L.exportRows('profit_loss', pl).some(function (r) { return r[0] === 'Net profit' && r[3] === 850; }));
@@ -145,9 +166,10 @@ check('export: every report has rows', ['balance_sheet', 'trial_balance', 'gener
 
 // ---------- the real route ----------
 var calls = []; var tables = {}; var missingRpc = {}; var archiveRows = archiveSample;
+var qboRows = [];
 function rpcData(name, a) {
   if (missingRpc[name]) { return { data: null, error: { code: 'PGRST202' } }; }
-  if (name === 'wave_history_ledger_totals') { return { data: a.p_business === 'nextrade_qbo' ? [] : wave, error: null }; }
+  if (name === 'wave_history_ledger_totals') { return { data: a.p_business === 'nextrade_qbo' ? qboRows : wave, error: null }; }
   if (name === 'wave_history_ledger_lines') { return { data: a.p_after_month ? [] : arLines.map(function (l, i) { return Object.assign({ month_start: l.posted_date.substring(0, 8) + '01', source_row: i + 1, account_name: 'AR', account_group: 'Asset' }, l); }), error: null }; }
   if (name === 'clickbooks_us_report_read') { return { data: a.p_report === 'profit_loss' ? cb : a.p_report === 'general_ledger' ? { rows: [{ date: '2026-11-03', accountName: 'Utilities', debitCents: 5000, creditCents: 0 }] } : a.p_report === 'readiness' ? { usedTaxAccountsUnmapped: 2 } : { rows: [], totals: {} }, error: null }; }
   if (name === 'tax_pack_cash_totals') { return { data: cashAll, error: null }; }
@@ -208,6 +230,10 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     wave = saveWave;
     r = await call({ company: 'ktc', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
     check('route: a KTC-authorized accountant sees the eligible archive masks from the register', r.status === 200 && r.j.data.archive_reconciliations.length === 3, r);
+    for (var basis of ['cash', 'accrual']) {
+      r = await call({ company: 'ktc', report: 'profit_loss', from: '2026-10-01', to: '2026-11-30', basis: basis });
+      check('KTC cutover identifies the ' + basis + ' source basis', r.status === 200 && r.j.basis_key === basis && r.j.segments[0].to === '2026-10-31' && r.j.segments[1].from === '2026-11-01' && r.j.segments[0].evidence.includes(basis === 'cash' ? 'Cash profit adjusts' : 'Accrual profit uses'), r.j.segments);
+    }
 
     who = { isVerifiedSuperAdmin: true }; calls = [];
     r = await call({ report: 'scope' });
@@ -230,7 +256,12 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     check('route: Nextrade before the SQL is run → still 200, says the update is needed, Hub part shown', r.status === 200 && r.j.notes.some(function (t) { return /sql\/tax-pack-read\.sql/.test(t); }) && r.j.data.income_minor === 30000, r.j);
     var bt = calls.filter(function (c) { return c[0] === 'from' && c[1] === 'bank_transactions'; })[0];
     check('route: Nextrade Hub lines read from 1 Jun 2026, Nextrade books only, no duplicates, no pending', JSON.stringify(bt[2]).indexOf('posted_date.gte.2026-06-01') >= 0 && JSON.stringify(bt[2]).indexOf('"NEXTRADE_BOOKS"') >= 0 && JSON.stringify(bt[2]).indexOf('neq.duplicate') >= 0 && JSON.stringify(bt[2]).indexOf('"pending","is",true') >= 0, bt);
+    check('missing historical source explicitly marked unavailable alongside the loaded bank segment', /unavailable/.test(r.j.segments[0].evidence) && /saved Hub bank categories/.test(r.j.segments[1].evidence));
     missingRpc = {};
+    cashAll[2].mapped_kind = 'income';
+    r = await call({ company: 'nextrade', report: 'profit_loss', from: '2026-05-01', to: '2026-06-30' });
+    check('P&L source controls use the split periods and actual P&L classifications', r.j.segments[0].to === '2026-05-31' && /1 mapped in the Hub, 1 inferred/.test(r.j.segments[0].evidence) && r.j.segments[1].from === '2026-06-01' && /statements/.test(r.j.segments[1].evidence), r.j.segments);
+    delete cashAll[2].mapped_kind;
     r = await call({ company: 'nextrade', report: 'balance_sheet', from: '2025-01-01', to: '2025-12-31' });
     check('route: Nextrade 2025 balance sheet from the Wave history, balanced, guessed accounts named', r.status === 200 && r.j.data.balanced && r.j.as_of_source === 'wave_cash' && r.j.guessed.length === 4, r.j);
     r = await call({ company: 'rtm', report: 'balance_sheet', from: '2025-01-01', to: '2025-12-31' });
@@ -243,6 +274,17 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     check('route: RTM aging → none (cash basis), said why', r.status === 200 && r.j.data.ar === null && /cash basis/.test(r.j.notes.join(' ')));
     r = await call({ company: 'nextrade', report: 'list_1099', from: '2025-04-01', to: '2025-06-30' });
     check('route: 1099 always covers the whole calendar year, says so', r.status === 200 && r.j.year === '2025' && r.j.segments[0].from === '2025-01-01' && /whole calendar year/.test(r.j.notes.join(' ')) && r.j.data.rows.some(function (x) { return x.payee === 'BOB' && x.total_minor === 70000; }), r.j);
+    var exported1099 = L.exportRows('list_1099', r.j.data);
+    var exportedBob = exported1099.find(function (row) { return row[0] === 'BOB'; });
+    check('1099 workbook source, amount and currency use actual year and payment records', r.j.from === '2025-01-01' && r.j.to === '2025-12-31' && r.j.basis === 'Payments in USD' && exported1099[0][1].includes('USD') && exportedBob[1] === 700 && exportedBob[8] === L.SOURCES.wave_cash);
+    missingRpc.tax_pack_cash_lines = true;
+    r = await call({ company: 'nextrade', report: 'list_1099', from: '2025-01-01', to: '2025-12-31' });
+    check('unavailable annual payee source is distinguishable from zero eligible companies', r.status === 200 && r.j.data === null && r.j.segments[0].status === 'unavailable');
+    r = await call({ company: 'nextrade', report: 'list_1099', from: '2026-01-01', to: '2026-12-31' });
+    check('partially available annual sources are recorded for the report and every export', r.status === 200 && r.j.data && r.j.notes.some(function (note) { return note.includes('Partial payee list'); }) && r.j.segments[0].status === 'unavailable');
+    delete missingRpc.tax_pack_cash_lines;
+    r = await call({ company: 'ktc', report: 'list_1099', from: '2026-01-01', to: '2026-12-31', basis: 'accrual' });
+    check('KTC payees use actual bank funding source after cutover and the payment basis', r.status === 200 && r.j.segments[1].source === 'hub_bank' && r.j.segments[1].label === L.SOURCES.hub_bank && r.j.basis_key === 'cash');
     calls = []; r = await call({ company: 'ktc', report: 'readiness', from: '2025-02-01', to: '2025-02-28' });
     check('route: KTC readiness 2025 answers with gaps first', r.status === 200 && r.j.data.items.length > 3 && r.j.data.items[0].level === 'gap', r.j);
     var reconcileCalls = calls.filter(function (c) { return c[0] === 'tax_pack_archive_reconciliations' || c[0] === 'tax_pack_reconciled_months'; });
@@ -272,10 +314,50 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     check('route: an invalid reconciled row never gets a truthful checkmark', r.status === 200 && r.j.data.archive_reconciliations === null, r);
     archiveRows = archiveSample;
     calls = []; r = await call({ company: 'nextrade', report: 'readiness', from: '2026-01-01', to: '2026-12-31' });
-    check('route: Nextrade readiness says QuickBooks not loaded', r.status === 200 && r.j.data.items.some(function (i) { return /QuickBooks history is not loaded/.test(i.text); }), r.j);
+    check('route: historical Nextrade explicitly uses Wave cash and preserves the QBO comparison separately', r.status === 200 && r.j.data.items.some(function (i) { return i.area === 'Cash source' && i.text.includes('historical P&L uses the Nextrade Wave cash import'); }), r.j);
     var rr = await call({ company: 'rtm', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
     check('route: non-KTC reports never read or include archival reconciliation', rr.status === 200 && !calls.some(function (c) { return c[0] === 'tax_pack_archive_reconciliations'; }) &&
       r.j.data.archive_reconciliations === undefined && rr.j.data.archive_reconciliations === undefined, [r.j, rr.j]);
+    r = await call({ company: 'nextrade', report: 'readiness', from: '2026-01-01', to: '2026-12-31' });
+    check('the 2026 historical source stops at May 31 regardless of comparison-archive contents', r.status === 200 && r.j.data.items.some(function (i) { return i.area === 'Cash source' && /2026-01-01 to 2026-05-31/.test(i.text); }), r.j);
+    qboRows = [{ account_name: 'Private comparison source', credit_minor: 900000 }];
+    calls = [];
+    r = await call({ company: 'nextrade', report: 'readiness', from: '2026-03-01', to: '2026-03-31' });
+    var qboCall = calls.find(function (entry) { return entry[0] === 'wave_history_ledger_totals' && entry[1].p_business === 'nextrade_qbo'; });
+    check('comparison ledger stays out of calculations and its names stay out of source evidence', !qboCall && !JSON.stringify(r.j).includes('Private comparison source'));
+    missingRpc.wave_history_ledger_totals = true;
+    r = await call({ company: 'nextrade', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
+    check('a QBO outage does not block the sole historical Wave cash source', r.status === 200 && r.j.data.items.some(function (item) { return item.area === 'Cash source' && /2025-01-01 to 2025-12-31/.test(item.text); }));
+    missingRpc.tax_pack_cash_lines = true;
+    r = await call({ company: 'nextrade', report:'readiness', from:'2025-01-01', to:'2025-12-31' });
+    check('missing sole source produces an unavailable month-count marker and no green coverage or uncategorised assurance', r.status === 200 && r.j.data.month_counts.wave_cash === null && !r.j.data.items.some(function (item) { return item.level === 'ok' && ['Uncategorised','Payroll','Months with no data'].indexOf(item.area)>=0; }));
+    missingRpc.tax_pack_cash_totals = true;
+    r = await call({ company: 'nextrade', report:'profit_loss', from:'2025-01-01', to:'2025-12-31' });
+    check('missing sole P&L reader returns no monetary result; unavailable differs from an empty period', r.status === 200 && r.j.data === null && r.j.segments[0].status === 'unavailable');
+    missingRpc = {};
+    var restoredCash = cashAll; cashAll = null;
+    r = await call({ company:'nextrade', report:'profit_loss', from:'2025-01-01', to:'2025-12-31' });
+    check('a malformed response is a reader failure, not a zero or no-activity report', r.status === 503 && !r.j.data);
+    cashAll = [];
+    r = await call({ company:'nextrade', report:'profit_loss', from:'2025-01-01', to:'2025-12-31' });
+    check('a successful empty response identifies no visible rows in the source', r.status === 200 && r.j.segments[0].status === 'empty' && /no visible rows/.test(r.j.segments[0].evidence));
+    cashAll = restoredCash;
+    who = { isVerifiedSuperAdmin: false, profileId: 'p1' };
+    tables.users = [{ id: 'p1', role: 'accountant' }];
+    tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.company.nextrade', has_access: true }];
+    tables.plaid_accounts = [{ plaid_account_id: 'private-test', name: 'Restricted cash account', is_private: true }];
+    tables.bank_transactions = [{ account_id: 'private-test', direction: 'in', amount_abs: 98765, company_category: 'sales', date: '2026-07-10' }];
+    r = await call({ company: 'nextrade', report: 'profit_loss', from: '2026-07-01', to: '2026-07-31' });
+    check('private-only activity leaves the P&L source empty for the restricted accountant', r.status === 200 && r.j.data.net_minor === 0 && /no visible rows/.test(r.j.segments[0].evidence) && !/Restricted cash account|private-test|98765/.test(JSON.stringify(r.j)));
+    tables.plaid_accounts.push({ plaid_account_id: 'visible', name: 'Private account alias 9876543210', mask: '1234' });
+    tables.plaid_accounts.push({ plaid_account_id: 'sensitive', name: 'Test payroll wages', mask: '4567' });
+    tables.bank_transactions.push({ account_id: 'sensitive', direction: 'out', amount_abs: 65, company_category: 'wages', date: '2026-07-12' });
+    tables.bank_transactions.push({ account_id: 'visible', direction: 'out', amount_abs: 50, company_category: 'rent', date: '2026-07-09' });
+    r = await call({ company: 'nextrade', report: 'readiness', from: '2026-07-01', to: '2026-07-31' });
+    var coverage = r.j.data.items.filter(function (item) { return item.area === 'Statement coverage'; });
+    check('readiness exposes just the permitted last four and visible month; no raw aliases, internal keys, or payroll detail', coverage.length === 1 && coverage[0].level === 'check' && /••1234.*2026-07/.test(coverage[0].text) && !/Restricted cash account|private-test|98765|Private account alias|Test payroll wages|4567/.test(JSON.stringify(r.j)), coverage);
+    var statementItems = L.readiness({ company: 'ktc', year: '2026', today: '2027-01-01', segments: [{source:'clickbooks',from:'2026-11-01',to:'2026-12-31'}], reconciledMonths: ['2026-11','2026-12'] }).items.filter(function (item) { return item.area === 'Bank reconciliation'; });
+    check('one statement per native month does not certify every account', statementItems.some(function (item) { return item.level === 'check' && /at least one recorded reconciliation/.test(item.text); }) && !statementItems.some(function (item) { return item.level === 'ok'; }));
 
     // ---------- source checks ----------
     var rsrc = fs.readFileSync(path.join(root, 'src/app/api/accounting/tax-pack/route.js'), 'utf8');
@@ -301,6 +383,22 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     var page = fs.readFileSync(path.join(root, 'src/app/page.jsx'), 'utf8');
     check('Hub page: role accountant goes straight to /tax-pack', /profile\.role === 'accountant'[^\n]*window\.location\.replace\('\/tax-pack'\)/.test(page));
     var tp = fs.readFileSync(path.join(root, 'src/app/tax-pack/page.jsx'), 'utf8');
+    var screen = new Module('tax-pack-screen-fixture');
+    screen.require = function (name) {
+      if (name === '../../lib/tax-pack-reports') { return L; }
+      if (['../../lib/supabase', '../../lib/hub-fetch', '../../components/AccountantPanels', '../../components/KtcWaveArchivePanel'].includes(name)) { return {}; }
+      return require(name);
+    };
+    screen._compile(require('sucrase').transform(tp + '\nexport { Sources, titleRows, Readiness };', { transforms: ['jsx', 'imports'], jsxRuntime: 'automatic' }).code, 'tax-pack-page.jsx');
+    var sourceReport = (await call({ company: 'nextrade', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' })).j;
+    var headerText = screen.exports.titleRows(sourceReport).flat().join('\n');
+    var sourceHtml = require('react-dom/server').renderToStaticMarkup(require('react').createElement(screen.exports.Sources, { res: sourceReport }));
+    var safeReadiness = (await call({ company:'nextrade', report:'readiness', from:'2026-07-01',to:'2026-07-31' })).j.data;
+    var readyHtml = require('react-dom/server').renderToStaticMarkup(require('react').createElement(screen.exports.Readiness, { d:safeReadiness }));
+    check('accountant view and exported statement checks show only permitted account/month labels', [readyHtml,L.exportRows('readiness',safeReadiness).flat().join(' ')].every(function(t){ return t.includes('••1234') && t.includes('2026-07') && !/9876543210|Restricted cash account|private-test|Test payroll wages/.test(t); }));
+    check('screen and shared workbook/PDF header carry the same evidence for the loaded period', [sourceHtml.replace(/&amp;/g, '&'), headerText].every(function (text) {
+      return text.includes('2025-01-01') && text.includes('2025-12-31') && text.includes(sourceReport.segments[0].evidence);
+    }));
     check('screen: calls only the tax-pack route, with the sign-in token (hubFetch), Excel + PDF + whole-year workbook', /hubFetch\('\/api\/accounting\/tax-pack'/.test(tp) && (tp.match(/hubFetch\(/g) || []).length === 1 && /import\('xlsx'\)/.test(tp) && /window\.print\(\)/.test(tp) && /Whole \{yearName\(company, year\)\} → one Excel/.test(tp));
     check('screen: read-only (no write calls)', !/method: '(PUT|PATCH|DELETE)'/.test(tp) && !/supabase\.from\(/.test(tp));
     var arch = fs.readFileSync(path.join(root, 'src/components/KtcWaveArchivePanel.jsx'), 'utf8');

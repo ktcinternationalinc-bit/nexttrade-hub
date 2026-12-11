@@ -93,7 +93,7 @@ ok('5b: Bank Review side lists (matches, payments, splits, parked money, credits
   // runner-clean: 9daba92a (overpayment → customer credit from Bank Review) added accounting_customer_id to the paged reads
   /fetchAllRows\('customer_credits', 'id, source_transaction_id, amount, status(, accounting_customer_id)?', 'id', true\)/.test(br) &&
   /fetchAllRows\('bank_transaction_splits', 'id, bank_transaction_id, split_amount, linked_type', 'id', true\)/.test(br) &&
-  /fetchAllRows\('unapplied_deposits', 'id, bank_transaction_id, amount, status(, accounting_customer_id)?', 'id', true\)/.test(br) &&
+  /fetchAllRows\('unapplied_deposits', 'id, bank_transaction_id, amount, status, accounting_customer_id, customer_id, business_id, wave_business_id', 'id', true\)/.test(br) &&
   !/supabase\.from\('unapplied_deposits'\)\.select\('bank_transaction_id, amount, status'\)/.test(br));
 ok('6: verified on a real Postgres — scenario file kept in the repo',
   fs.existsSync(path.join(__dirname, '..', 'clickbooks/tests/qz2-ledger-drift/13_rb.sql')));

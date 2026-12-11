@@ -21,7 +21,7 @@ import {
   glFromWave, glFromClickbooks, glFromCash, glFromBank, sortGl, arAgingFromWave, agingFromDocs,
   list1099, paymentsFromWave, paymentsFromCash, paymentsFromBank, readiness, fiscalYearOf, yearPeriod, rtmLinesFromKtcWave, ktcWaveAccountLabel,
 } from '../../../../lib/tax-pack-reports';
-import { basisFor, basisWords, cashAdjustFromWave } from '../../../../lib/tax-pack-reports';
+import { basisFor, basisWords, cashAdjustFromWave, pnlSourceEvidence } from '../../../../lib/tax-pack-reports';
 import {
   isMissing, waveTotals, waveLines, clickbooks, cashTotals, cashLines, reconciledMonths, archiveReconciliations, bankLines, bankCategories, bankAccounts,
   hubInvoices, hubBills, hubPaidInvoiceNumbers, unlinkedWavePayments, feedStatus, rtmHubCoverage,
@@ -84,7 +84,7 @@ async function loadBank(db, company, from, to, who) {
 }
 function fillNote(out, fill) {
   if (!fill || !out || !out.notes) { return; }
-  var t = 'Includes ' + fill.count + ' sends from KTC to RTM (' + (fill.amount_minor / 100).toFixed(2) + ') taken from KTC’s Wave, for RTM accounts / days the Hub has no RTM bank line for (' + fill.accounts.join(', ') + '). They count as Professional Fee Payment. RTM’s own spending from those accounts is not in any book yet.';
+  var t = 'Includes ' + fill.count + ' sends from KTC to RTM (' + (fill.amount_minor / 100).toFixed(2) + ') taken from KTC’s Wave (' + fill.accounts.join(', ') + '). They count as Professional Fee Payment. Verify receipt and any overlap against RTM’s own bank statements.';
   if (out.notes.indexOf(t) < 0) { out.notes.push(t); }
 }
 
@@ -131,11 +131,16 @@ async function build(db, who, company, report, from, to, out) {
         var wr = pnlRowsFromWave(x.rows); if (out.basis_key === 'cash') { wr = wr.concat(cashAdjustFromWave(x.rows)); }
         parts.push({ source: s.source, rows: wr }); }
       else if (s.source === 'clickbooks') { x = await clickbooks(db, out.basis_key === 'cash' ? 'profit_loss_cash' : 'profit_loss', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); } parts.push({ source: s.source, rows: pnlRowsFromClickbooks(x.data) }); }
-      else if (s.source === 'wave_cash') { x = await cashTotals(db, s.from, s.to); if (x.error) { if (isMissing(x.error)) { out.notes.push(NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', x.error); } parts.push({ source: s.source, rows: pnlRowsFromCash(x.rows) }); }
+      else if (s.source === 'wave_cash') { x = await cashTotals(db, s.from, s.to); if (x.error) { if (isMissing(x.error)) { s.status = 'unavailable'; s.evidence = pnlSourceEvidence(s.source, out.basis_key, null, company); out.notes.push(NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', x.error); } parts.push({ source: s.source, rows: pnlRowsFromCash(x.rows) }); }
       else if (s.source === 'hub_bank') { x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; } fillNote(out, x.fill); var pb = pnlFromBank(x.rows, x.cats); parts.push({ source: s.source, rows: pb.rows, review: pb.review }); out.private_left_out = (out.private_left_out || 0) + x.privateLeftOut; }
+      var evidenceRows = s.source === 'clickbooks' ? x.data.rows : x.rows;
+      if (s.source === 'hub_bank' && x.fill) { evidenceRows = evidenceRows.filter(function (row) { return row.source !== 'ktc_wave_to_rtm'; }); }
+      s.status = evidenceRows.length ? 'available' : 'empty';
+      s.evidence = pnlSourceEvidence(s.source, out.basis_key, evidenceRows, company);
     }
     if (!who.payroll && parts.some(function (p) { return payrollIn(p.rows); })) { return { fail: PAYROLL_REFUSED, status: 403 }; }
-    out.data = mergePnl(parts);
+    out.data = parts.length ? mergePnl(parts) : null;
+    if (parts.length && parts.length < segs.length) { out.notes.push('Partial P&L. The totals include only the sources that could be read.'); }
     if (company === 'ktc') { out.notes.push(out.basis_key === 'cash'
       ? 'Cash basis: a sale counts when the customer pays. Wave kept the ledger on accrual, so the Wave months carry one line for the change in what customers owe (and in customer prepayments). From 1 Nov 2026 the Hub books count invoice income when paid and bills when paid.'
       : 'Accrual basis, for comparison: sales when invoiced, as Wave kept the ledger. KTC files on the cash basis — switch to Cash for the tax numbers.'); }
@@ -206,17 +211,23 @@ async function build(db, who, company, report, from, to, out) {
   }
 
   if (report === 'list_1099') {
-    var y = yearOf(from); out.year = y; var ysegs = segmentsFor(company, y + '-01-01', y + '-12-31'); out.segments = ysegs;
+    var y = yearOf(from); out.year = y;
+    out.from = y + '-01-01'; out.to = y + '-12-31'; out.basis = 'Payments in USD'; out.basis_key = 'cash';
+    if (who.historyFloor && out.from < who.historyFloor) { return { fail: 'The complete calendar year is outside your permitted reporting dates.', status: 403 }; }
+    var ysegs = segmentsFor(company, out.from, out.to); out.segments = ysegs;
     if (from !== y + '-01-01' || to !== y + '-12-31') { out.notes.push('A 1099 covers the whole calendar year, so this list always shows all of ' + y + '.'); }
-    var pays = [];
+    var pays = []; var loaded = 0;
     for (i = 0; i < ysegs.length; i++) {
       s = ysegs[i];
       if (s.source === 'wave_ktc') { x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); } pays = pays.concat(paymentsFromWave(x.rows)); }
-      else if (s.source === 'clickbooks') { x = await loadBank(db, 'ktc', s.from, s.to, who); if (x.fail) { return x; } pays = pays.concat(paymentsFromBank(x.rows, null, x.accounts.cards, 'hub_bank')); out.private_left_out = (out.private_left_out || 0) + x.privateLeftOut; out.notes.push('From 1 Nov 2026 KTC payments are read from the Hub bank lines (money out, not transfers, not payroll).'); }
-      else if (s.source === 'wave_cash') { x = await cashLines(db, s.from, s.to); if (x.error) { if (isMissing(x.error)) { out.notes.push(NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', x.error); } pays = pays.concat(paymentsFromCash(x.rows)); }
+      else if (s.source === 'clickbooks') { x = await loadBank(db, 'ktc', s.from, s.to, who); if (x.fail) { return x; } pays = pays.concat(paymentsFromBank(x.rows, null, x.accounts.cards, 'hub_bank')); out.private_left_out = (out.private_left_out || 0) + x.privateLeftOut; s.source = 'hub_bank'; s.label = SOURCES.hub_bank; out.notes.push('From 1 Nov 2026 KTC payments are read from the Hub bank lines (money out, not transfers, not payroll).'); }
+      else if (s.source === 'wave_cash') { x = await cashLines(db, s.from, s.to); if (x.error) { if (isMissing(x.error)) { s.status = 'unavailable'; s.evidence = 'Source unavailable for this period.'; out.notes.push(NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', x.error); } pays = pays.concat(paymentsFromCash(x.rows)); }
       else if (s.source === 'hub_bank') { x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; } pays = pays.concat(paymentsFromBank(x.rows, x.cats, x.accounts.cards, 'hub_bank')); out.private_left_out = (out.private_left_out || 0) + x.privateLeftOut; }
+      if (x.complete === false) { return { fail: 'This calendar year exceeds the report reader limit. The complete payee list could not be produced.', status: 422 }; }
+      loaded++;
     }
-    out.data = list1099(pays, y);
+    out.data = loaded ? list1099(pays, y) : null;
+    if (loaded && loaded < ysegs.length) { out.notes.push('Partial payee list. The amounts and review floor use only the available sources.'); }
     out.notes.push('Payee names come from the bank descriptions — check each one against the vendor’s W-9 before filing. Payroll is never on this list (employees get a W-2).');
     return null;
   }
@@ -225,11 +236,13 @@ async function build(db, who, company, report, from, to, out) {
     // the tax year of the period's first day (RTM: 1 Nov – 31 Oct; the others: the calendar year)
     var yr = fiscalYearOf(company, from); var yp = yearPeriod(company, yr); var today = new Date().toISOString().substring(0, 10); var yEnd = yp.to < today ? yp.to : today;
     out.year = yr; out.year_from = yp.from; out.year_to = yp.to;
-    var rsegs = segmentsFor(company, yp.from, yEnd); out.segments = rsegs;
-    var input = { company: company, year: yr, year_from: yp.from, year_to: yp.to, today: today, segments: rsegs, monthCounts: {}, uncategorized: [], guessedAccounts: [], payrollMonths: {}, notInstalled: [], privateLeftOut: 0 };
+    var coverageFrom = clampFrom(yp.from, who.historyFloor);
+    var rsegs = coverageFrom <= yEnd ? segmentsFor(company, coverageFrom, yEnd) : []; out.segments = rsegs;
+    var input = { company: company, year: yr, year_from: yp.from, year_to: yp.to, coverageFrom: coverageFrom, today: today, segments: rsegs, monthCounts: {}, uncategorized: [], guessedAccounts: [], payrollMonths: {}, notInstalled: [], privateLeftOut: 0 };
     var count = function (src, ym) { var m = input.monthCounts[src] || (input.monthCounts[src] = {}); m[ym] = (m[ym] || 0) + 1; }
     for (i = 0; i < rsegs.length; i++) {
       s = rsegs[i];
+      input.monthCounts[s.source] = {};
       if (s.source === 'wave_ktc') {
         var af = clampFrom(s.from, who.historyFloor);
         if (af <= s.to) {
@@ -237,6 +250,7 @@ async function build(db, who, company, report, from, to, out) {
           input.archiveReconciliations = ar.error ? null : ar.rows;
         }
         x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
+        if (!x.complete) { return { fail: 'The Wave archive read was incomplete. Readiness cannot be assessed.', status: 422 }; }
         var uc = 0, ua = 0;
         x.rows.forEach(function (l) { var ym = l.posted_date.substring(0, 7); count('wave_ktc', ym);
           if (/^Uncategorized/i.test(l.account_type || '')) { uc++; ua += Math.abs(Number(l.debit_minor || 0) - Number(l.credit_minor || 0)); }
@@ -245,12 +259,13 @@ async function build(db, who, company, report, from, to, out) {
       } else if (s.source === 'clickbooks') {
         x = await clickbooks(db, 'general_ledger', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); }
         ((x.data && x.data.rows) || []).forEach(function (r) { var ym = String(r.date || '').substring(0, 7); if (ym) { count('clickbooks', ym); if (PAYROLL_RE.test(r.accountName || '')) { input.payrollMonths[ym] = true; } } });
-        var rd = await clickbooks(db, 'readiness', s.from, s.to); if (!rd.error) { input.clickbooksReadiness = rd.data; }
+        var rd = await clickbooks(db, 'readiness', s.from, s.to); if (rd.error) { input.notInstalled.push('ClickBooks account review status could not be read.'); } else { input.clickbooksReadiness = rd.data; }
         var rm = await reconciledMonths(db, s.from, s.to); input.reconciledMonths = rm.error ? null : rm.months;
         if (rm.error && isMissing(rm.error)) { input.notInstalled.push('Bank reconciliation status needs one database update first (sql/tax-pack-read.sql).'); }
       } else if (s.source === 'wave_cash') {
         x = await cashLines(db, s.from, s.to);
         if (x.error) { if (isMissing(x.error)) { input.notInstalled.push(NOT_INSTALLED_CASH); input.monthCounts.wave_cash = null; continue; } return readError('The Nextrade Wave history', x.error); }
+        if (!x.complete) { return { fail: 'The Wave cash archive read was incomplete. Readiness cannot be assessed.', status: 422 }; }
         var cu = 0, ca = 0; var guessed = {};
         x.rows.forEach(function (l) { var ym = l.posted_date.substring(0, 7); count('wave_cash', ym); var c = cashAccountClass(l.account_name, l.mapped_kind);
           if (c.uncategorized) { cu++; ca += Math.abs(Number(l.debit_minor || 0) - Number(l.credit_minor || 0)); }
@@ -261,11 +276,21 @@ async function build(db, who, company, report, from, to, out) {
       } else if (s.source === 'hub_bank') {
         x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; } if (x.fill) { input.ktcFill = x.fill; }
         var catBy = {}; (x.cats || []).forEach(function (c) { catBy[c.key] = c; }); var hu = 0, ha = 0;
-        x.rows.forEach(function (l) { var ym = String(l.posted_date || l.date).substring(0, 7); count('hub_bank', ym); var c = catBy[l.company_category];
+        var byAccount = new Map();
+        x.rows.forEach(function (l) { var ym = String(l.posted_date || l.date).substring(0, 7); var sender = l.source === 'ktc_wave_to_rtm'; count(sender ? 'ktc_wave_to_rtm' : 'hub_bank', ym); var c = catBy[l.company_category];
+          var accountLabel = x.accounts.labels[l.account_id];
+          var payrollDetail = (c && c.is_payroll) || x.accounts.payroll[l.account_id] || (c && PAYROLL_RE.test(c.label || ''));
+          if (!sender && accountLabel && (who.payroll || !payrollDetail)) {
+            if (!byAccount.has(l.account_id)) { byAccount.set(l.account_id, new Set()); }
+            byAccount.get(l.account_id).add(ym);
+          }
           if (!c && !l.transfer_group_id) { hu++; ha += Math.round(Number(l.amount_abs || 0) * 100); }
           if (c && c.is_payroll) { input.payrollMonths[ym] = true; } });
         input.uncategorized.push({ source: 'hub_bank', count: hu, amount_minor: ha, words: hu + ' Hub bank lines (' + (ha / 100).toFixed(2) + ') are not categorised yet between ' + s.from + ' and ' + s.to + '.' });
         input.privateLeftOut += x.privateLeftOut;
+        input.bankActivity = Array.from(byAccount, function (entry) {
+          return { label: x.accounts.labels[entry[0]], months: Array.from(entry[1]).sort() };
+        });
       }
     }
     if (company === 'ktc') {
@@ -278,9 +303,8 @@ async function build(db, who, company, report, from, to, out) {
       var up = await unlinkedWavePayments(db, yr + '-01-01', yr + '-12-31'); if (!up.error) { input.unlinkedPayments = up; }
     } else {
       input.reconciledMonths = []; // the Hub records statement reconciliations only for the KTC books
-      if (company === 'nextrade') { var q = await db.rpc('wave_history_ledger_totals', { p_business: 'nextrade_qbo', p_from: FIRST_DAY, p_to: '2026-12-31' }); input.qboLoaded = !q.error && Array.isArray(q.data) && q.data.length > 0; }
     }
-    if (yp.to >= today) { var fs = await feedStatus(db, company, who.privateAll === true); if (!fs.error) { input.feeds = fs.rows; } } // the year still running: is every bank feeding in?
+    if (yp.to >= today) { var fs = await feedStatus(db, company, who.privateAll === true, who.payroll); if (fs.error) { input.notInstalled.push('Daily bank feed status could not be verified.'); } else { input.feeds = fs.rows; } }
     out.data = readiness(input);
     out.data.month_counts = input.monthCounts;
     return null;

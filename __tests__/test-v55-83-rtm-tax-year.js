@@ -73,7 +73,7 @@ check('panel: RTM year buttons are tax years (Nov–Oct) and a new book opens on
 check('panel: Nextrade Wave and QuickBooks never added together', /never added together/.test(panel));
 var route = read('src/app/api/accounting/tax-pack/route.js');
 check('route: readiness on the company tax year', /fiscalYearOf\(company, from\)/.test(route) && /year_from: yp\.from/.test(route));
-check('route: feed status only for the year still running', /if \(yp\.to >= today\) \{ var fs = await feedStatus\(db, company, who\.privateAll === true\)/.test(route));
+check('route: feed status only for the year still running, using the viewer’s private and payroll grants', /if \(yp\.to >= today\) \{ var fs = await feedStatus\(db, company, who\.privateAll === true, who\.payroll\)/.test(route));
 var server = read('src/lib/tax-pack-server.js');
 var fsFn = server.substring(server.indexOf('export async function feedStatus'), server.indexOf('export async function bankCategories'));
 check('feed status never reads the access token', fsFn.length > 100 && !/access_token/.test(fsFn) && /select\('id, last_sync_status'\)/.test(fsFn));

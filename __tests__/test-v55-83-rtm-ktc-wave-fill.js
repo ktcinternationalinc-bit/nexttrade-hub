@@ -55,7 +55,7 @@ check('the source has a name', /KTC’s Wave/.test(L.SOURCES.ktc_wave_to_rtm));
 // readiness says what was filled and what is still missing
 var r = L.readiness({ company: 'rtm', year: '2025', year_from: '2024-11-01', year_to: '2025-10-31', today: '2026-12-08', segments: [], monthCounts: {}, reconciledMonths: [], payrollMonths: {}, ktcFill: { count: 3, amount_minor: 13500000, accounts: ['••9909', '••3637', 'wire'] } });
 check('readiness: the filled sends are listed (ok)', r.items.some(function (x) { return x.level === 'ok' && /3 sends from KTC to RTM \(135000\.00\)/.test(x.text); }));
-check('readiness: RTM’s own spending still needs statements (gap)', r.items.some(function (x) { return x.level === 'gap' && /needs the bank statements/.test(x.text) && /0233/.test(x.text); }));
+check('readiness: sender-side records keep RTM spending and bank statement coverage open', r.items.some(function (x) { return x.level === 'check' && /RTM receipts and spending to monthly statements for every bank and card account/.test(x.text) && /only the sender side/.test(x.text); }));
 check('readiness: KTC is not given RTM’s notes', !L.readiness({ company: 'ktc', year: '2025', today: '2026-12-08', segments: [], monthCounts: {}, reconciledMonths: [], payrollMonths: {} }).items.some(function (x) { return /sends from KTC to RTM/.test(x.text); }));
 
 // wiring (static)

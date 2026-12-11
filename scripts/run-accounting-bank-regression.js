@@ -12,6 +12,10 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: '../scripts/test-profitability-estimate-snapshots.cjs', label: 'new', why: 'Capture a complete KTC profitability estimate with its source evidence' },
+  { f: '../scripts/test-profitability-estimate-comparison.cjs', label: 'new', why: 'Compare saved costs and source changes while keeping the original capture intact' },
+  { f: '../scripts/test-profitability-estimate-snapshots-server.cjs', label: 'new', why: 'Check snapshot revisions, permissions and recovery of an uncertain save' },
+  { f: '../scripts/test-profitability-estimate-snapshots-route.cjs', label: 'new', why: 'Limit estimate reads and captures to verified superadmins in their reporting window' },
   { f: 'test-dashboard-toolbar-totals.js', label: 'new', why: 'Dashboard toolbar totals follow the signed-in user’s display preference on this browser, including first paint and refresh' },
   { f: 'test-card-charges-feed.js', label: 'new', why: 'Receipt reconciliation feed (Max 10 Dec: "pulling out any charges from the credit cards"): the warehouse reads company credit-card lines with a secret; credit cards only, duplicates left out, few fields, paging, read only' },
   { f: 'test-hub-own-address.js', label: 'new', why: 'Hub on its own address (Max 9 Dec: "we need this" — hub.ktcus.com): the order-alert email link and both notification email links follow NEXT_PUBLIC_APP_URL; when it is not set they fall back to the old nexttrade-hub.vercel.app address, which keeps working' },
@@ -120,6 +124,7 @@ var MANIFEST = [
   { f: 'test-v55-83-cj-unmatch.js', label: 'updated', why: 'unmatch now server-route contract' },
   { f: 'test-v55-83-ho-unmatch-credit-reversal.js', label: 'updated', why: 'overpayment credit reversal now server-side' },
   { f: 'test-bank-remainder-to-credit.js', label: 'new', why: 'Bank Review: give a deposit leftover / parked no-name money to the customer as a credit without unmatching; Matched box counts parked + credits' },
+  { f: 'test-bank-remainder-credit-request.js', label: 'new', why: 'Bank Review credit checks use the saved request identity after an uncertain response, with current account and period permissions.' },
   { f: 'test-customer-credit-apply.js', label: 'new', why: 'put a customer credit on another invoice of the same customer (add-only payment on the same deposit), undo it, and the per-customer over or under tracker' },
   { f: 'test-v55-83-ic-active-matches.js', label: 'updated', why: 'only active matches; server-side void' },
   { f: 'test-v55-83-ie-no-local-reverse-of-synced.js', label: 'must-pass', why: 'block local reverse of Wave-synced payments' },

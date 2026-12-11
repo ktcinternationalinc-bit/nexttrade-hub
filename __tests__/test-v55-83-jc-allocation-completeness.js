@@ -37,7 +37,7 @@ ok('B3: txnAllocation uses the loaded allocation map + bankAllocationStatus',
 ok('B4: allocation map is built from payments + splits + open unapplied deposits in load()',
   // RB (Max Nov 8 12:23, gap review) moved these loads to fetchAllRows (paged past 1,000) — same columns, same intent; realigned.
   /fetchAllRows\('bank_transaction_splits', 'id, bank_transaction_id, split_amount, linked_type', 'id', true\)/.test(br) &&
-  /fetchAllRows\('unapplied_deposits', 'id, bank_transaction_id, amount, status(, accounting_customer_id)?', 'id', true\)/.test(br) && // 3 Dec: + customer, for the credit box
+  /fetchAllRows\('unapplied_deposits', 'id, bank_transaction_id, amount, status, accounting_customer_id, customer_id, business_id, wave_business_id', 'id', true\)/.test(br) && // Credit availability also needs historical owner and company.
   /bucket\(p\.bank_transaction_id\)\.paid/.test(br) && /setAllocByTxn\(allocBy\)/.test(br));
 
 // --- C. saveSplits requires exact allocation before marking reviewed ---

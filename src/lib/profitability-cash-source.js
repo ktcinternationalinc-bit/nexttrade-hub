@@ -10,6 +10,8 @@ import { combinePartial, exactLineCost, indexMatches, ktcCostSourceKeys } from '
 import { ntGroupIndex, ntGroupInjection, pickNtEstimate } from './nextrade-own-groups';
 import { loadInboundReportContextSafe } from './profitability-inbound-report-server';
 import { indexNtLineCosts, ntLineKey, ntLineLatestId, ntLineUnit, pickNtLineCost } from './nextrade-line-costs';
+import { createHash } from 'node:crypto';
+import { canonicalEstimateSnapshot } from './profitability-estimate-snapshots';
 
 const nexttradeContexts = new WeakMap();
 const amount = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -377,27 +379,58 @@ export function confirmedCostDb(db) {
   };
 }
 
-export async function loadCashProfitability(db, { from, to, floor, includeNexttradeSales, reportSelections, inboundCostContext = null }) {
-  const loaded = await loadProfitabilityInput(db);
+export async function loadCashProfitability(db, { from, to, floor, includeNexttradeSales, reportSelections = [], inboundCostContext = null, strict = false }) {
+  const reject = message => { const error = new Error(message); error.status = 503; throw error; };
+  if (strict === true && (includeNexttradeSales || inboundCostContext || !Array.isArray(reportSelections))) reject('Strict capture requires freshly loaded KTC sources and saved selections.');
+  const loaded = await loadProfitabilityInput(db, { strict: strict === true });
+  if (strict === true) {
+    const arrays = ['invoices', 'items', 'bills', 'billLines', 'warehouseRows', 'groups', 'groupNames', 'nameUnits', 'lineUnits', 'factors', 'terms',
+      'lineReleasePounds', 'estimates', 'nameKinds', 'customerTerms', 'lineCosts', 'groupCosts', 'partEstimates', 'freeBillNames'];
+    const flags = ['keep_unit_ready', 'shipping_terms_ready', 'kinds_ready', 'customer_terms_ready', 'manual_costs_ready', 'part_estimates_ready', 'free_names_ready'];
+    if (!loaded?.input || arrays.some(key => !Array.isArray(loaded.input[key])) || flags.some(key => loaded.input[key] !== true)
+      || loaded.input.warehouseOn !== true || !loaded.input.customerNames) reject('Strict profitability input is incomplete.');
+    // Match assembleProfitability's isLive + USD population exactly. Draft,
+    // proforma, voided and null statuses still enter that engine's calculations.
+    const includedInvoices = loaded.input.invoices.filter(invoice =>
+      !['void', 'cancelled', 'archived', 'deleted'].includes(invoice.record_status) && (invoice.currency || 'USD') === 'USD');
+    const itemInvoices = new Set(loaded.input.items.map(item => item.invoice_id));
+    if (includedInvoices.some(invoice => {
+      const relevant = invoice.invoice_date >= from && invoice.invoice_date <= to;
+      // Off-month lines participate in shared supplier allocations; unrelated old
+      // empty invoices do not prevent capturing a different, complete month.
+      return (relevant || itemInvoices.has(invoice.id)) && (!invoice.currency || !invoice.invoice_date
+        || relevant && !itemInvoices.has(invoice.id));
+    })) reject('Invoice currency, date or line input is missing.');
+    const usdInvoices = new Set(includedInvoices.map(invoice => invoice.id));
+    if (loaded.input.items.some(item => usdInvoices.has(item.invoice_id) && [item.quantity, item.unit_price].some(value =>
+      value === null || value === undefined || value === '' || typeof value === 'boolean' || !Number.isFinite(Number(value)))))
+      reject('Invoice quantity or sales price is missing.');
+  }
   if (loaded.setup_needed) throw new Error('Shipment cost setup is not available. No profitability total was produced.');
   if (loaded.billsNote) throw new Error('Validated shipment bills could not be read. No profitability total was produced.');
   if (loaded.whNote) throw new Error('Warehouse shipment costs could not be verified. No profitability total was produced.');
   // D5 (Max 9 Dec) — a failed receipt-cost read keeps the 2¢ / lb default for every sale instead of stopping the report
   let inboundNote = null;
-  if (!inboundCostContext) { const safe = await loadInboundReportContextSafe(db, { ...loaded.input, floor }); inboundCostContext = safe.context; inboundNote = safe.note; }
+  if (!inboundCostContext) { const safe = await loadInboundReportContextSafe(db, { ...loaded.input, floor, strict }); inboundCostContext = safe.context; inboundNote = safe.note; }
+  if (strict && inboundNote) reject('Receipt costs could not be verified for capture.');
   // Retain all sale quantities for allocation across invoices; the report engine applies
   // the authorized date range before returning rows. A period must not reuse a whole bill.
   // Customer-billed sales use the legacy invoice population, independently of the
   // cost-review gate. Included CNF shipping is a cost, never additional sales.
   const sales = assembleProfitability({ ...loaded.input });
-  const eligible = await fetchAllRows(() => db.from('vendor_bills').select('id,validation_status,disputed')
+  const eligible = await fetchAllRows(() => db.from('vendor_bills').select('id,validation_status,disputed', strict === true ? { count: 'exact' } : undefined)
     .eq('currency', 'USD')
-    .or('wave_business_id.is.null,wave_business_id.eq.' + US_WAVE_BUSINESS_ID).order('id'));
+    .or('wave_business_id.is.null,wave_business_id.eq.' + US_WAVE_BUSINESS_ID).order('id'), { strict: strict === true });
+  if (strict === true && eligible.some(bill => !Object.hasOwn(bill, 'validation_status') || !Object.hasOwn(bill, 'disputed'))) reject('Bill review input is incomplete.');
   const billReviews = new Map(eligible.map(bill => [bill.id, bill.disputed ? 'disputed' : bill.validation_status]));
   const costBills = loaded.input.bills.filter(bill => billReviews.has(bill.id) && billReviews.get(bill.id) !== 'disputed');
   const report = projectForWindow(assembleProfitability({ ...loaded.input,
     bills: costBills, inboundCostContext }), floor);
   const estimates = assembleProfitability({ ...loaded.input, bills: [], billLines: [] });
+  if (strict === true) estimates.cells.forEach(c => {
+    c.cost_evidence = Object.fromEntries(['base_cost', 'commission', 'inbound_allowance', 'brokerage', 'bonded', 'trucking_cost', 'freight_cost', 'shipping_other', 'shipping_combined_share']
+      .map(category => [category, costEvidence(c, category, new Map(), floor)]));
+  });
   const estimateByCell = new Map(estimates.cells.map(c => [JSON.stringify([c.invoice_id, c.line_id, c.release]), c]));
   const releaseCells = new Map();
   report.cells.forEach(c => { if (!releaseCells.has(c.release)) releaseCells.set(c.release, []); releaseCells.get(c.release).push(c); });
@@ -446,6 +479,24 @@ export async function loadCashProfitability(db, { from, to, floor, includeNexttr
       .select('id,product_key,product_label,cost_per_unit,effective_from,currency').order('effective_from'));
     nexttradeContexts.set(result, { input: { ...loaded.input, bills: costBills },
       typedCosts, ktcCells: sales.cells, reportSelections, billReviews });
+  }
+  if (strict === true) {
+    const lineCosts = new Map(loaded.input.lineCosts.map(row => [row.invoice_item_id, row]));
+    const corrections = new Map(loaded.input.lineCostCorrections.map(row => [row.invoice_item_id, row]));
+    const groupCosts = new Map(loaded.input.groupCosts.map(row => [row.group_id, row]));
+    const invoiceTerms = new Map(loaded.input.terms.map(row => [row.invoice_id, row]));
+    for (const cell of [...result.cells, ...result.estimate_cells]) cell.snapshot_source_context = {
+      configured_line_cost: lineCosts.get(cell.line_id) || null,
+      documented_correction: corrections.get(cell.line_id) || null,
+      configured_group_cost: groupCosts.get(cell.group_id) || null,
+      invoice_terms: invoiceTerms.get(cell.invoice_id) || null
+    };
+    // Hash exactly the loaded policy inputs, not wall-clock metadata or a rounded
+    // display projection. Maps/sets in allocation context retain their contents.
+    const source = JSON.parse(JSON.stringify({ input: loaded.input, eligible, inboundCostContext }, (key, value) =>
+      value instanceof Map ? [...value.entries()] : value instanceof Set ? [...value.values()] : value));
+    result.snapshot_input_validity = { strict: true, complete: true, inbound_receipts: inboundCostContext ? 'enabled' : 'disabled',
+      source_digest: { algorithm: 'sha256', value: createHash('sha256').update(canonicalEstimateSnapshot(source)).digest('hex') } };
   }
   if (inboundNote && result && typeof result === 'object') result.inbound_note = inboundNote;
   return result;

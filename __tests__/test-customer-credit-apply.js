@@ -142,7 +142,9 @@ t('review R4: rollbacks only restore rows still as this request left them', func
   assert.ok(un.indexOf(".eq('id', ucP.id).eq('sync_status', 'void').eq('voided_by', by)") > 0);
 });
 t('review R5: invoice re-checked after the write (never paid past its total)', function () { assert.ok(ap.indexOf('would be paid past its total') > 0); });
-t('review R6: green box uses the free remainder before parked no-name money', function () { assert.ok(route.indexOf('Math.min(Math.max(0, rcAmt - rcFree), rcParkedSum)') > 0); });
+t('review R6: the credit transaction uses free remainder before parked no-name money', function () {
+  assert.ok(rd('sql/bank-remainder-credit-atomic.sql').includes('needed := greatest(0,amount-free)'));
+});
 t('review R8: undo stops when the deposit cannot be read', function () { assert.ok(un.indexOf('Could not read the bank deposit') > 0); });
 t('ledger labels credit payments in words', function () { assert.ok(rd('src/components/CustomerLedger.jsx').indexOf("p.source === 'customer_credit' ? 'Customer credit") > 0); });
 t('lib: orphans listed with their own total, never in held/owed', function () {
