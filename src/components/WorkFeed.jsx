@@ -166,7 +166,7 @@ export function WorkFeedView(props) {
 
   function post(url, payload, signal) {
     return hubFetch(url, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ user_id: me, feed_for: subject?.id }, payload)) })
-      .then(async function (r) { return { ...await r.json().catch(function () { return { ok: false, error: 'the server did not answer properly (HTTP ' + r.status + ')' }; }), status: r.status }; })
+      .then(async function (r) { return { ...await r.json().catch(function () { return { ok: false, unread: true, error: 'the server did not answer properly (HTTP ' + r.status + ')' }; }), status: r.status }; })
       .catch(function (e) { return { ok: false, error: 'could not reach the server (' + ((e && e.message) || 'network') + ')' }; });
   }
   async function loadOrders(keys, sequence) {
@@ -431,13 +431,23 @@ export function WorkFeedView(props) {
   }
   function sayCorrected(item) {
     var fx = fixRef.current; if (!fx || subject || fx.saying) { return; }
-    var rid = 'wfc-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    fx.retry = fx.retry || {}; // a click whose answer was lost is sent again with the same click id, so the server never saves it twice
+    var rid = fx.retry[item.key] || 'wfc-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
     var before = feedAll || feed; var title = item.title || 'This item';
     fx.saying = item.key; fx.notice = null; fixChanged();
     post('/api/work-feed/corrected', { action: 'say', key: item.key, request_id: rid }).then(function (j) {
       if (fixRef.current !== fx) { return; }
       fx.saying = null;
-      if (!j || j.ok !== true || !j.claim) { fx.notice = { tone: 'bad', text: title + ': ' + ((j && j.error) || 'could not be saved') + ' Nothing changed.' }; fixChanged(); return; }
+      // Codex 11 Dec 13:50: a lost or unclear answer is "not confirmed" (it may already be saved), never "nothing changed"; a clear refusal
+      // shows the server's own words.
+      var lost = !j || !j.status || j.unconfirmed === true || j.unread === true;
+      if (!j || j.ok !== true || !j.claim) {
+        if (lost) { fx.retry[item.key] = rid; } else { delete fx.retry[item.key]; }
+        fx.notice = lost ? { tone: 'warn', text: title + ': not confirmed — the Hub did not answer clearly, so it may or may not be saved. Press ✓ Corrected again or ↻ Refresh to check.' }
+          : { tone: 'bad', text: title + ': ' + ((j && j.error) || 'the Hub refused it.') };
+        fixChanged(); return;
+      }
+      delete fx.retry[item.key];
       fx.claims[item.key] = j.claim; fx.pending[item.key] = true;
       fx.notice = { tone: 'info', key: item.key, title: title, text: title + ' — marked ✓ Corrected. The Hub is checking it again now…' };
       fixChanged();

@@ -89,7 +89,8 @@ export async function POST(request) {
     if (ins.error) {
       if (notInstalled(ins.error)) { return bad('✓ Corrected needs its one-time database step first (sql/v55-83-work-feed-corrected.sql). Nothing was saved.', 503); }
       if (/duplicate key|23505/.test(String(ins.error.message || '') + String(ins.error.code || ''))) { return bad('This click was already saved — refresh the feed.', 409); }
-      return bad('✓ Corrected could not be saved. Nothing changed — try again.', 503);
+      // Codex 11 Dec 13:50: the insert's outcome is unknown here (it may have been written), so never say "nothing changed"
+      return out({ ok: false, unconfirmed: true, error: '✓ Corrected was not confirmed — the Hub could not tell whether it was saved. Press ✓ Corrected again or ↻ Refresh to check.' }, 503);
     }
     await audit(db, who.userId, 'work_feed_corrected', 'work_feed_item', key, { task: task, request_id: rid, correction_id: ins.data.id });
     return out({ ok: true, claim: { said_at: ins.data.said_at, said_by: ins.data.said_by, said_by_name: ins.data.said_by_name } });

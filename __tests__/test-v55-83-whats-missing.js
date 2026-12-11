@@ -45,6 +45,10 @@ function q(table) {
     if (table === 'users') { var u = DB.users.filter(match)[0] || null; return Promise.resolve({ data: u, error: null }); }
     if (table !== 'work_feed_corrections') { return Promise.resolve({ data: [], error: null }); }
     if (DB.missing) { return Promise.resolve({ data: null, error: missingErr() }); }
+    if (st.ins && DB.insertFail) { // the insert's answer is lost: either nothing was written, or it was written and the answer never came back
+      if (DB.insertFail === 'wroteThenLost') { DB.rows.push(Object.assign({ id: 'c' + (DB.nextId++), said_at: new Date().toISOString(), confirmed_at: null }, st.ins)); }
+      return Promise.resolve({ data: null, error: { message: 'fetch failed: socket hang up' } });
+    }
     if (st.ins) {
       if (DB.rows.some(function (r) { return r.request_id === st.ins.request_id; })) { return Promise.resolve({ data: null, error: { message: 'duplicate key value violates unique constraint', code: '23505' } }); }
       var row = Object.assign({ id: 'c' + (DB.nextId++), said_at: new Date().toISOString(), confirmed_at: null }, st.ins); DB.rows.push(row);
@@ -229,6 +233,14 @@ var ORDER_KEY = 'order_paperwork:nextrade-live:12:1002-9148';
   var c5 = await call('u-max', { action: 'claims', keys: ['bill_validate:b1'] });
   check('40: confirmed: the open row gets confirmed_at once (a second time changes nothing); a confirmed item has no open claim; nothing is deleted',
     k1.j.confirmed === 1 && !!DB.rows[0].confirmed_at && k2.j.confirmed === 0 && Object.keys(c5.j.claims).length === 0 && DB.rows.length === 2, [k1.j, k2.j]);
+  DB.insertFail = 'wroteThenLost'; var u1 = await call('u-sam', { action: 'say', key: 'bill_validate:b4', request_id: 'wfc-test-0101' });
+  DB.insertFail = null; var u2 = await call('u-sam', { action: 'say', key: 'bill_validate:b4', request_id: 'wfc-test-0101' });
+  DB.insertFail = 'unknown'; var u3 = await call('u-sam', { action: 'say', key: 'bill_validate:b5', request_id: 'wfc-test-0102' });
+  DB.insertFail = null; var u4 = await call('u-sam', { action: 'say', key: 'bill_validate:b5', request_id: 'wfc-test-0102' });
+  check('40b: Codex 11 Dec 13:50 — the insert answer is lost: the route says “not confirmed … press ✓ Corrected again or refresh”, never “nothing changed”; the same click sent again is saved once (already recorded if it was written, saved now if it was not)',
+    u1.status === 503 && u1.j.unconfirmed === true && /^✓ Corrected was not confirmed — the Hub could not tell whether it was saved\. Press ✓ Corrected again or ↻ Refresh to check\.$/.test(u1.j.error) && !/[Nn]othing (changed|was saved)/.test(u1.j.error)
+    && u2.status === 200 && u2.j.already_recorded === true && u3.status === 503 && u3.j.unconfirmed === true && u4.status === 200 && u4.j.ok === true && !u4.j.already_recorded
+    && DB.rows.filter(function (r) { return r.request_id === 'wfc-test-0101'; }).length === 1 && DB.rows.filter(function (r) { return r.request_id === 'wfc-test-0102'; }).length === 1, [u1, u2, u3, u4]);
   var ROUTE = fs.readFileSync(path.join(root, 'src/app/api/work-feed/corrected/route.js'), 'utf8');
   check('41: the route never deletes, never touches any other table than its own + the users name + the audit row; SWC-safe (no arrow functions / template strings)',
     !/\.delete\(|\.upsert\(/.test(ROUTE) && (ROUTE.match(/db\.from\('([a-z_]+)'\)/g) || []).every(function (s) { return /users/.test(s); }) && !/=>|`/.test(ROUTE));
@@ -248,6 +260,10 @@ async function feedScreen() {
     var b = JSON.parse(opts.body); srv.calls.push({ url: url, action: b.action, key: b.key, keys: b.keys, rid: b.request_id });
     if (url === '/api/work-feed/corrected') {
       if (b.action === 'claims') { var cl = {}; (b.keys || []).forEach(function (k) { if (srv.claims[k]) { cl[k] = srv.claims[k]; } }); return Promise.resolve(answer({ ok: true, ready: srv.ready, claims: srv.ready ? cl : {} })); }
+      if (b.action === 'say' && srv.sayMode === 'lost') { return Promise.reject(new TypeError('Failed to fetch')); }
+      if (b.action === 'say' && srv.sayMode === 'html') { return Promise.resolve({ status: 504, json: function () { return Promise.reject(new SyntaxError('Unexpected token <')); } }); }
+      if (b.action === 'say' && srv.sayMode === 'unconfirmed') { return Promise.resolve({ status: 503, json: function () { return Promise.resolve({ ok: false, unconfirmed: true, error: '✓ Corrected was not confirmed — the Hub could not tell whether it was saved. Press ✓ Corrected again or ↻ Refresh to check.' }); } }); }
+      if (b.action === 'say' && srv.sayMode === 'refused') { return Promise.resolve({ status: 403, json: function () { return Promise.resolve({ ok: false, error: 'Your switches do not show this work feed task, so it cannot be marked corrected.' }); } }); }
       if (b.action === 'say') { var c0 = { said_at: '2026-12-10T19:30:00.000Z', said_by: 'u-max', said_by_name: 'Max' }; srv.claims[b.key] = c0; return Promise.resolve(answer({ ok: true, claim: c0 })); }
       if (b.action === 'confirmed') { (b.keys || []).forEach(function (k) { delete srv.claims[k]; }); return Promise.resolve(answer({ ok: true, confirmed: (b.keys || []).length })); }
     }
@@ -355,6 +371,24 @@ async function feedScreen() {
     !!unv && /^NOT YET VERIFIEDSaid corrected .* by you — the last refresh of this list failed, so the Hub has not checked it again yet\. Press ↻ Refresh in a moment\.$/.test(txt(unv)) && byAttr('data-feed-still-open', 'shipping_quotes_missing:nextrade-live:7').length === 0, unv && txt(unv));
   srv.quotesStale = false; refresh(); await flush(); await openAll();
   check('57c: once the list refreshes again and the quote is still missing, it is “STILL NOT FIXED” again', byAttr('data-feed-still-open', 'shipping_quotes_missing:nextrade-live:7').length === 1 && byAttr('data-feed-unverified').length === 0);
+  // Codex 11 Dec 13:50 — a lost answer is “not confirmed”, never “nothing changed”; pressing again re-sends the SAME click id
+  function notice() { return txt(byAttr('data-testid', 'feed-corrected-notice')[0]); }
+  function saysFor(k) { return srv.calls.filter(function (c) { return c.action === 'say' && c.key === k; }); }
+  var lostTexts = [];
+  srv.sayMode = 'lost'; buttonIn(row(SCAN), '✓ Corrected').props.onClick(); await flush(); await openAll(); lostTexts.push(notice());
+  srv.sayMode = 'html'; buttonIn(row(SCAN), '✓ Corrected').props.onClick(); await flush(); await openAll(); lostTexts.push(notice());
+  srv.sayMode = 'unconfirmed'; buttonIn(row(SCAN), '✓ Corrected').props.onClick(); await flush(); await openAll(); lostTexts.push(notice());
+  check('57d: no answer, an unreadable answer, or the server saying it could not tell → “not confirmed … Press ✓ Corrected again or ↻ Refresh to check”, never “Nothing changed”; the item and its button stay',
+    lostTexts.length === 3 && lostTexts.every(function (t) { return t === 'Release 1002-9150: not confirmed — the Hub did not answer clearly, so it may or may not be saved. Press ✓ Corrected again or ↻ Refresh to check.'; })
+    && !!row(SCAN) && !!buttonIn(row(SCAN), '✓ Corrected'), lostTexts);
+  srv.sayMode = null; buttonIn(row(SCAN), '✓ Corrected').props.onClick(); await flush(); await openAll();
+  var sc = saysFor(SCAN);
+  check('57e: pressing again after a lost answer re-sends the same click id every time (the server saves it once)', sc.length === 4 && sc.every(function (c) { return c.rid === sc[0].rid; }) && /^wfc-/.test(sc[0].rid), sc.map(function (c) { return c.rid; }));
+  srv.sayMode = 'refused'; buttonIn(row(NOINV), '✓ Corrected').props.onClick(); await flush(); await openAll(); var rtx = notice();
+  srv.sayMode = null; buttonIn(row(NOINV), '✓ Corrected').props.onClick(); await flush(); var ni = saysFor(NOINV);
+  check('57f: a clear refusal shows the server’s own words (no “not confirmed”, no “Nothing changed”), and the next press is a new click',
+    rtx === 'Release 1002-9149: Your switches do not show this work feed task, so it cannot be marked corrected.' && ni.length === 2 && ni[0].rid !== ni[1].rid, [rtx, ni]);
+  check('57g: “Nothing changed” is gone from the ✓ Corrected screen and route', !/Nothing changed/.test(fs.readFileSync(path.join(root, 'src/components/WorkFeed.jsx'), 'utf8')) && !/Nothing changed/.test(fs.readFileSync(path.join(root, 'src/app/api/work-feed/corrected/route.js'), 'utf8')));
   var WFsrc = fs.readFileSync(path.join(root, 'src/components/WorkFeed.jsx'), 'utf8');
   check('58: a team member’s feed (read-only view) never shows Fix / ✓ Corrected buttons', /\{!subject && x\.fix\?\.kind === 'nextrade'/.test(WFsrc) && /\{!subject && x\.fix\?\.kind === 'invoice'/.test(WFsrc) && /\{!subject && fx0\.ready === true && <button/.test(WFsrc));
   React.useState = realUseState; React.useEffect = realUseEffect; React.useRef = realUseRef;
