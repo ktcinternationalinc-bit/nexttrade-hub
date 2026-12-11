@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { authorizeWaveHistory, waveHistoryRpc } from '../../../../lib/wave-history-server';
 import { MAX_WAVE_CSV_BYTES, waveCurrency, WaveHistoryError } from '../../../../lib/wave-history';
-import { parseWaveCashHistory, cashHistoryPeriod } from '../../../../lib/wave-cash-history';
+import { parseWaveCashHistory, cashHistoryPeriod, WAVE_CASH_KIND_KEYS } from '../../../../lib/wave-cash-history';
 import { scrubCashRead, ledgerWriteTouchesPayroll } from '../../../../lib/payroll-ledger'; // v55.83-ZD rev3
 
 export const dynamic = 'force-dynamic';
@@ -61,7 +61,7 @@ export async function POST(request) {
     }
     const input = await request.json();
     if (input.action !== 'mapping' || typeof input.account !== 'string' || !input.account || input.account.length > 600 ||
-        !['expense','income','other','unclassified'].includes(input.kind) || !Number.isSafeInteger(input.revision) || input.revision < 0 ||
+        !WAVE_CASH_KIND_KEYS.includes(input.kind) || !Number.isSafeInteger(input.revision) || input.revision < 0 ||
         [input.nextrade, input.ktc].some(v => v !== null && (typeof v !== 'string' || v.length > 100))) {
       throw new WaveHistoryError('Choose valid account classifications and category mappings.');
     }

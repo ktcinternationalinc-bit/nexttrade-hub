@@ -65,3 +65,27 @@ export function cashHistoryPeriod(from, to) {
   if (!parseDate(from || '') || !parseDate(to || '') || from > to) throw new WaveHistoryError('Choose a valid From and To date.');
   return { p_from: from, p_to: to };
 }
+
+// v55.83-AGH (Max 11 Dec 2026): the account types an archived Wave cash account can be given. Same list as the database check
+// wave_history.cash_mappings_kind_check (sql/v55-83-wave-cash-kinds.sql, run live 11 Dec). The Tax pack reads the saved type
+// (tax-pack-reports.js cashAccountClass) and only guesses from the name when none is saved.
+export const WAVE_CASH_KINDS = [
+  { kind: 'unclassified', label: 'Unclassified (the Tax pack guesses from the name)' },
+  { kind: 'income', label: 'Income' },
+  { kind: 'other_income', label: 'Other income' },
+  { kind: 'cogs', label: 'Cost of goods sold' },
+  { kind: 'expense', label: 'Expense' },
+  { kind: 'other_expense', label: 'Other expense' },
+  { kind: 'asset', label: 'Asset (bank, cash, money owed to us, equipment)' },
+  { kind: 'liability', label: 'Liability (card, loans, money we owe)' },
+  { kind: 'equity', label: 'Owner equity' },
+  { kind: 'transfer', label: 'Transfer between own accounts' },
+  { kind: 'other', label: 'Balance sheet / clearing / other (old choice)' }
+];
+export const WAVE_CASH_KIND_KEYS = WAVE_CASH_KINDS.map(k => k.kind);
+export const WAVE_CASH_INCOME_KINDS = ['income', 'other_income'];
+export const WAVE_CASH_COST_KINDS = ['cogs', 'expense', 'other_expense'];
+export function waveCashKindLabel(kind) {
+  const k = WAVE_CASH_KINDS.find(x => x.kind === (kind || 'unclassified'));
+  return k ? k.label.replace(/ \(.*\)$/, '') : String(kind);
+}

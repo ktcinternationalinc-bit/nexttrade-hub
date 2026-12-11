@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Download, Upload, Pencil, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { currencyScale } from '../lib/wave-history';
+import { WAVE_CASH_KINDS, WAVE_CASH_INCOME_KINDS, WAVE_CASH_COST_KINDS, waveCashKindLabel } from '../lib/wave-cash-history';
 
 const field = 'rounded border border-slate-500 bg-white px-2 py-1.5 text-sm text-slate-900';
 const button = 'inline-flex items-center justify-center gap-2 rounded border border-slate-500 px-3 py-2 text-sm disabled:opacity-40';
@@ -34,9 +35,9 @@ function Mapping({ row, data, onClose, onSaved }) {
       catch (err) { setError(err.message); } finally { setBusy(false); }
     }}>
       <div className="flex items-start justify-between gap-3"><h3 className="text-lg font-semibold break-words">{row.account_name}</h3><button type="button" disabled={busy} title="Close" aria-label="Close mapping" className={icon} onClick={onClose}><X size={18} /></button></div>
-      <p className="text-sm text-amber-200">Research mapping only. No bank category, bill or KTC P&amp;L will change.</p>
+      <p className="text-sm text-amber-200">The account type is what the Tax pack uses for Nextrade's Wave history (profit &amp; loss, balance sheet). The two categories are research only. No bank category or bill will change.</p>
       <label className="block">Account type<select autoFocus className={field + ' mt-1 w-full'} value={kind} onChange={e => setKind(e.target.value)}>
-        <option value="unclassified">Unclassified</option><option value="expense">Expense</option><option value="income">Income</option><option value="other">Balance sheet / clearing / other</option>
+        {WAVE_CASH_KINDS.map(k => <option key={k.kind} value={k.kind}>{k.label}</option>)}
       </select></label>
       <label className="block">NextTrade Hub category<select className={field + ' mt-1 w-full'} value={nt} onChange={e => setNt(e.target.value)}><option value="">Unmapped</option>{data.nextrade_categories.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}</select></label>
       <label className="block">KTC internal reporting category<select className={field + ' mt-1 w-full'} value={ktc} onChange={e => setKtc(e.target.value)}><option value="">Unmapped</option>{data.ktc_categories.map(c => <option key={c.key} value={c.key}>{c.label}</option>)}</select></label>
@@ -96,7 +97,7 @@ export default function WaveCashHistory({ mayManage }) {
     {!data && !error && <p role="status">Loading cash history...</p>}
     {data && <>
       <div className="flex flex-wrap gap-6 border-y border-slate-600 py-3">
-        {['expense','income'].map(kind => <div key={kind}><span className="block text-sm">Classified {kind}</span><strong>{data.imports.length ? money(data.accounts.filter(r => r.mapping?.kind === kind).reduce((sum,r) => sum + (kind === 'expense' ? Number(r.debit_minor)-Number(r.credit_minor) : Number(r.credit_minor)-Number(r.debit_minor)),0), filters.currency) : 'Unavailable'}</strong></div>)}
+        {[['costs', WAVE_CASH_COST_KINDS], ['income', WAVE_CASH_INCOME_KINDS]].map(([label, kinds]) => <div key={label}><span className="block text-sm">Classified {label}</span><strong>{data.imports.length ? money(data.accounts.filter(r => kinds.includes(r.mapping?.kind)).reduce((sum,r) => sum + (label === 'costs' ? Number(r.debit_minor)-Number(r.credit_minor) : Number(r.credit_minor)-Number(r.debit_minor)),0), filters.currency) : 'Unavailable'}</strong></div>)}
         <div><span className="block text-sm">Unclassified accounts</span><strong>{data.accounts.filter(r => !r.mapping || r.mapping.kind === 'unclassified').length}</strong></div>
       </div>
       <details><summary>Archived source coverage ({data.imports.length})</summary>{data.imports.map(i => <div key={i.id} className="flex flex-wrap items-center gap-2 py-2 text-sm"><button className={icon} title="Download original CSV" aria-label={'Download '+i.file_name} onClick={() => download(i)}><Download size={16} /></button><span>{i.date_from} to {i.date_to} | {i.row_count.toLocaleString()} entries | {i.file_name}</span></div>)}{!data.imports.length && <p>No cash history imported for this period.</p>}</details>
@@ -104,7 +105,7 @@ export default function WaveCashHistory({ mayManage }) {
         <td className="px-2 py-3"><button className="text-cyan-300 underline" onClick={() => { setAccount(r.account_key); setOffset(0); }}>{r.account_name}</button></td>
         <td className="px-2">{data.nextrade_categories.find(c => c.key === r.mapping?.nextrade_category)?.label || r.mapping?.nextrade_category || 'Unmapped'}</td>
         <td className="px-2">{data.ktc_categories.find(c => c.key === r.mapping?.ktc_category)?.label || r.mapping?.ktc_category || 'Unmapped'}</td>
-        <td className="px-2">{r.mapping?.kind || 'unclassified'}</td><td className="px-2 text-right tabular-nums">{money(r.debit_minor, filters.currency)}</td><td className="px-2 text-right tabular-nums">{money(r.credit_minor, filters.currency)}</td>
+        <td className="px-2">{waveCashKindLabel(r.mapping?.kind)}</td><td className="px-2 text-right tabular-nums">{money(r.debit_minor, filters.currency)}</td><td className="px-2 text-right tabular-nums">{money(r.credit_minor, filters.currency)}</td>
         <td>{editable && <button className={icon} title="Edit category mapping" aria-label={'Map '+r.account_name} onClick={() => setMapping(r)}><Pencil size={15} /></button>}</td>
       </tr>)}</tbody></table></div>
       {account && <div className="space-y-3 border-t border-slate-500 pt-4"><div className="flex items-center justify-between"><h4 className="font-semibold">{data.accounts.find(r => r.account_key === account)?.account_name} entries</h4><button className={icon} title="Close entries" aria-label="Close entries" onClick={() => setAccount('')}><X size={16} /></button></div>
