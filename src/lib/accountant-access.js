@@ -12,7 +12,7 @@ export var ACCOUNTANT_COMPANIES = ['ktc', 'nextrade', 'rtm'];
 export var ACCOUNTANT_COMPANY_SHORT = { ktc: 'KTC', nextrade: 'Nextrade', rtm: 'RTM' };
 // the same names the Tax pack uses (tax-pack-reports.js TP_COMPANY_PERMS) — Reports per company
 export var REPORTS_PERMS = { ktc: 'tax_pack.company.ktc', nextrade: 'tax_pack.company.nextrade', rtm: 'tax_pack.company.rtm' };
-export var ACCOUNTANT_AREAS = ['bank', 'categories', 'categories_edit'];
+export var ACCOUNTANT_AREAS = ['bank', 'categories', 'categories_edit', 'statements'];
 export var ACCOUNTANT_AREA_LABELS = { reports: 'Reports (P&L, balance sheet, Tax pack)', bank: 'Bank transactions', categories: 'Categories', categories_edit: 'Change categories' };
 export var ACCOUNTANT_PERM_PREFIX = 'accountant.';
 
@@ -21,7 +21,7 @@ export function accountantPerm(area, company) {
   if (ACCOUNTANT_AREAS.indexOf(area) < 0 || ACCOUNTANT_COMPANIES.indexOf(company) < 0) { return null; }
   return ACCOUNTANT_PERM_PREFIX + area + '.' + company;
 }
-// the 9 new switch names (bank / categories / categories_edit × KTC / Nextrade / RTM)
+// Sensitive, per-company switches, with no role defaults.
 export var ACCOUNTANT_PERMS = (function () {
   var out = [];
   ACCOUNTANT_AREAS.forEach(function (a) { ACCOUNTANT_COMPANIES.forEach(function (c) { out.push(accountantPerm(a, c)); }); });

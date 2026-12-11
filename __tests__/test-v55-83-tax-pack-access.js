@@ -86,10 +86,11 @@ var ACCOUNTANT_API = '/api/accounting/accountant';
 // 6 Dec (Max: "also available for ... accountant permission"): the archived books route is the third — it checks the Tax pack company
 // switch per book and payroll itself (test-v55-83-ktc-wave-archive.js).
 var ARCHIVE_API = '/api/accounting/ktc-wave-archive';
-var OPEN_TO_ACCOUNTANT = [TAX_PACK_API, ACCOUNTANT_API, ARCHIVE_API];
+var ORIGINAL_API = '/api/accounting/monthly-statement-original';
+var OPEN_TO_ACCOUNTANT = [TAX_PACK_API, ACCOUNTANT_API, ARCHIVE_API, ORIGINAL_API];
 
 // ---- route classification (step 2 of the GM job: list every route that lets someone in without the shared sign-in check)
-var FENCED_RE = /assertPermission|authorizeBank[A-Za-z]*|verifiedCaller|waveCaller|notifySender|authorizeLedgerly|authorizePlaidOperation|createPlaidAuthorizer|requireUser|fenceSignIn|createBackupHandlers|createLedgerlyDataHandler|createBankVisibilityHandlers|authorizeWaveHistory|createUserAdminHandlers|requireSignedIn|requirePermission|from '\.\.\/_auth'|from '\.\.\/\.\.\/_auth'/;
+var FENCED_RE = /assertPermission|authorizeBank[A-Za-z]*|taxPackIdentity|authorizeMonthlyStatementAccount|verifiedCaller|waveCaller|notifySender|authorizeLedgerly|authorizePlaidOperation|createPlaidAuthorizer|requireUser|fenceSignIn|createBackupHandlers|createLedgerlyDataHandler|createBankVisibilityHandlers|authorizeWaveHistory|createUserAdminHandlers|requireSignedIn|requirePermission|from '\.\.\/_auth'|from '\.\.\/\.\.\/_auth'/;
 // only a machine with a secret / signature / scheduler token gets in (never a person's sign-in)
 var MACHINE_ONLY = ['/api/accounting/bills/inbound', '/api/accounting/clickbooks-us/rules-job', '/api/accounting/clickbooks-us/shadow-job', '/api/accounting/expense-rules/job',
   '/api/claude-handoff', '/api/commercial/worker', '/api/gmail/callback', '/api/hub-feed/product-costs', '/api/hub-feed/release-costs', '/api/ledgerly/sync', '/api/phone/call-status', '/api/phone/incoming',
@@ -116,18 +117,19 @@ var OPEN_NO_SIGN_IN = [];
 
     console.log('2. the shared sign-in check, walked over every Hub API route (' + PATHS.length + ' routes)');
     state.role = 'accountant';
-    var leaks = [], wrongMsg = [], taxPackOk = false, acctRouteOk = false, archiveOk = false;
+    var leaks = [], wrongMsg = [], taxPackOk = false, acctRouteOk = false, archiveOk = false, originalOk = false;
     for (var i = 0; i < PATHS.length; i++) {
       var p = PATHS[i];
       try {
         var who = await BV.authorizeBankIdentity(req(p), createClient, ENV);
-        if (p === TAX_PACK_API) { taxPackOk = who && who.profileId === PROF; } else if (p === ACCOUNTANT_API) { acctRouteOk = who && who.profileId === PROF; } else if (p === ARCHIVE_API) { archiveOk = who && who.profileId === PROF; } else { leaks.push(p); }
+        if (p === TAX_PACK_API) { taxPackOk = who && who.profileId === PROF; } else if (p === ACCOUNTANT_API) { acctRouteOk = who && who.profileId === PROF; } else if (p === ARCHIVE_API) { archiveOk = who && who.profileId === PROF; } else if (p === ORIGINAL_API) { originalOk = who && who.profileId === PROF; } else { leaks.push(p); }
       } catch (e) {
         if (OPEN_TO_ACCOUNTANT.indexOf(p) >= 0) { leaks.push('REFUSED ' + p + ': ' + e.message); }
         else if (!(e.status === 403 && e.message === fence.ACCOUNTANT_REFUSED)) { wrongMsg.push(p + ' ' + e.status + ' ' + e.message); }
       }
     }
-    check('an accountant sign-in is refused (403) on every route but the Tax pack, the accountant route and the archived books', leaks.length === 0 && wrongMsg.length === 0, { leaks: leaks, wrongMsg: wrongMsg });
+    check('every route outside the four explicitly permitted accountant routes refuses accountant sign-in (403)', leaks.length === 0 && wrongMsg.length === 0, { leaks: leaks, wrongMsg: wrongMsg });
+    check('only the exact statement-original endpoint is allowed into its scoped authorization checks', originalOk && !fence.accountantMayUse(req(ORIGINAL_API + '-other')));
     check('the Tax pack route still lets the accountant in', taxPackOk);
     check('the accountant route lets the accountant in (its own switches decide the rest)', acctRouteOk);
     check('the archived books route lets the accountant in (its own Tax pack company + payroll switches decide the rest)', archiveOk);
@@ -208,7 +210,7 @@ var OPEN_NO_SIGN_IN = [];
     check('companiesAllowed: super admin all three; others only what is switched on, picker order', TPR.companiesAllowed(true).join() === 'ktc,nextrade,rtm' && TPR.companiesAllowed(false, function (p) { return p === 'tax_pack.company.rtm' || p === 'tax_pack.company.ktc'; }).join() === 'ktc,rtm' && TPR.companiesAllowed(false, function () { return false; }).length === 0 && TPR.companiesAllowed(false).length === 0);
     var route = read('src/app/api/accounting/tax-pack/route.js');
     check('route: the company is refused (403) before any report is read', route.indexOf("who.companies.indexOf(company) < 0") > 0 && route.indexOf("who.companies.indexOf(company) < 0") < route.indexOf('var r = await build('));
-    check('route: no company switched on → 403', /if \(!companies\.length\) \{ return \{ error: NO_COMPANY, status: 403 \}; \}/.test(route));
+    check('route: shared tax identity refuses a viewer with no company before reading any report', /await taxPackIdentity\(req\)/.test(route) && /if \(!companies\.length\) \{ return \{ error: NO_COMPANY, status: 403 \}; \}/.test(read('src/lib/tax-pack-identity.js')));
     var page = read('src/app/tax-pack/page.jsx');
     check('page: company buttons come from the server (scope), not the full list', /\(allowed \|\| \[\]\)\.map\(/.test(page) && page.indexOf('Object.keys(TP_COMPANIES).map(') < 0 && /fetchReport\('', 'scope'/.test(page));
     check('page: reports + whole-year Excel are off until the chosen company is allowed', (page.match(/disabled=\{!!busy \|\| !mayOpen\}/g) || []).length === 2);

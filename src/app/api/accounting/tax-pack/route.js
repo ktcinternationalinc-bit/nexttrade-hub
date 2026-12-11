@@ -8,14 +8,11 @@
 // BASIS (Max 9 Dec 2026): KTC files on the CASH basis and has a Cash / Accrual switch (body.basis, cash unless 'accrual'). Cash: the Wave
 // months get visible lines for the change in customer / vendor balances; the Hub books (from 1 Nov 2026) use their own cash P&L.
 // Nextrade and RTM are cash only. Balance sheet, trial balance, ledger and aging are the books as kept (the switch changes the P&L).
-// READ-ONLY: nothing is written anywhere. Fails closed. SWC-safe: var + string concatenation.
+// Reports are read-only. Explicit monthly statement actions store scoped evidence and review history.
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-import { authorizeBankVisibility } from '../../../../lib/bank-visibility';
-import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
-import { effectiveSwitch } from '../../../../lib/permission-aliases';
+import { taxPackIdentity } from '../../../../lib/tax-pack-identity';
 import {
-  TP_COMPANIES, TP_REPORTS, TP_COMPANY_PERMS, companiesAllowed, SOURCES, PAYROLL_RE, KTC_WAVE_LAST_DAY, KTC_HUB_FIRST_DAY, validDate, segmentsFor, asOfSource, monthsOf,
+  TP_COMPANIES, TP_REPORTS, TP_COMPANY_PERMS, SOURCES, PAYROLL_RE, KTC_WAVE_LAST_DAY, KTC_HUB_FIRST_DAY, validDate, segmentsFor, asOfSource, monthsOf,
   mergePnl, pnlRowsFromWave, pnlRowsFromClickbooks, pnlRowsFromCash, pnlFromBank, cashToWaveShape, cashAccountClass,
   trialBalanceFromWave, balanceSheetFromWave, trialBalanceFromClickbooks, balanceSheetFromClickbooks,
   glFromWave, glFromClickbooks, glFromCash, glFromBank, sortGl, arAgingFromWave, agingFromDocs,
@@ -28,35 +25,21 @@ import {
 } from '../../../../lib/tax-pack-server';
 import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access';
 import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-server';
+import { monthlyStatementRequest } from '../../../../lib/monthly-bank-statement-server';
+import { MAX_STATEMENT_BYTES } from '../../../../lib/monthly-bank-statement';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
-var TAX_PACK_VIEW = 'tax_pack.view'; // a route file may export only route fields, so the keys are local here
-var TAX_PACK_PAYROLL = 'tax_pack.payroll';
 var HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' };
 var FIRST_DAY = '2000-01-01';
 var MAX_GL_ROWS = 25000;
 var NOT_INSTALLED_CASH = 'Nextrade Wave history needs one database update first (sql/tax-pack-read.sql — the super admin runs it). Until then the Nextrade months before 1 Jun 2026 are not shown.';
-var NO_COMPANY = 'No company is switched on for you in the Tax pack yet — the super admin switches on KTC, Nextrade or RTM for each person. Nothing was shown.';
 var PAYROLL_REFUSED = 'This report holds payroll amounts. Payroll is shown to the super admin only — ask the super admin to also switch on "Tax pack: payroll" for you. Nothing was shown.';
 
 function fail(msg, st) { return NextResponse.json({ ok: false, error: msg }, { status: st || 400, headers: HEADERS }); }
 function readError(what, e) { return { fail: isMissing(e) ? what + ' is not installed yet (database update pending).' : what + ' could not be read.', status: 503 }; }
 function yearOf(d) { return d.substring(0, 4); }
 
-// Who is asking and what they may see. → { db, superAdmin, payroll, privateAll, companies } | { error, status }
-async function whoIsAsking(req) {
-  var access;
-  try { access = await authorizeBankVisibility(req, createClient, process.env); } catch (e) { return { error: (e && e.status === 401) ? 'Sign in again.' : 'Your sign-in could not be verified.', status: (e && e.status) || 401 }; }
-  if (!access || !access.db) { return { error: 'Your sign-in could not be verified.', status: 401 }; }
-  if (access.isVerifiedSuperAdmin === true) { return { db: access.db, superAdmin: true, payroll: true, privateAll: true, insight: true, companies: companiesAllowed(true) }; }
-  var ctx = await loadUserPermissions(access.db, access.profileId);
-  if (ctx.readError) { return { error: 'Permissions could not be read right now — nothing was shown. Try again.', status: 503 }; }
-  if (!userHasPermission(ctx, TAX_PACK_VIEW)) { return { error: 'The Tax pack is for the super admin and the accountants the super admin names.', status: 403 }; }
-  var companies = companiesAllowed(false, function (p) { return userHasPermission(ctx, p); });
-  if (!companies.length) { return { error: NO_COMPANY, status: 403 }; }
-  return { db: access.db, ctx: ctx, superAdmin: false, insight: !ctx.readError && effectiveSwitch(ctx.mp, ctx.deny, 'accounting.managerial_insight') === true, payroll: userHasPermission(ctx, TAX_PACK_PAYROLL), privateAll: userHasPermission(ctx, 'bank.view_private'), companies: companies };
-}
 
 // Hub bank lines for a company, without private accounts for a person who may not see them
 async function loadBank(db, company, from, to, who) {
@@ -92,12 +75,23 @@ function payrollIn(rows, key) { return (rows || []).some(function (r) { return r
 
 export async function POST(req) {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) { return fail('Server key missing.', 500); }
-  var who = await whoIsAsking(req); if (who.error) { return fail(who.error, who.status); }
+  var who = await taxPackIdentity(req); if (who.error) { return fail(who.error, who.status); }
+  var contentType = req.headers?.get('content-type');
+  if (contentType && !/^application\/json(?:\s*;|$)/i.test(contentType)) { return fail('Only report settings and verified statement fields are accepted.', 415); }
+  if (Number(req.headers?.get('content-length')) > MAX_STATEMENT_BYTES + 8192) { return fail('This Tax pack request is too large.', 413); }
   var body; try { body = await req.json(); } catch (e) { return fail('Valid JSON is required.'); }
   var company = String((body && body.company) || ''); var report = String((body && body.report) || '');
   if (report === 'scope') { return NextResponse.json({ ok: true, report: 'scope', companies: who.companies, payroll: who.payroll === true, super_admin: who.superAdmin === true }, { headers: HEADERS }); }
   if (!TP_COMPANIES[company]) { return fail('Choose KTC, Nextrade or RTM.'); }
   if (who.companies.indexOf(company) < 0) { return fail('You are not switched on for ' + TP_COMPANIES[company].short + ' in the Tax pack — the super admin switches each company on ("Tax pack: ' + TP_COMPANIES[company].short + '", ' + TP_COMPANY_PERMS[company] + '). Nothing was shown.', 403); }
+  if (report === 'monthly_statements') {
+    try {
+      var monthly = await monthlyStatementRequest(who, company, body);
+      return NextResponse.json(monthly.body, { status: monthly.status, headers: HEADERS });
+    } catch (_) {
+      return fail('The monthly statement request could not be completed. Reload before retrying.', 503);
+    }
+  }
   if (!TP_REPORTS[report]) { return fail('Unknown report.'); }
   var from = String(body.from || ''); var to = String(body.to || '');
   if (!validDate(from) || !validDate(to) || from > to) { return fail('Choose a valid period.'); }

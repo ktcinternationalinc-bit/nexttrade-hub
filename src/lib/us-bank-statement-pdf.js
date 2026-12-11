@@ -71,7 +71,7 @@ function amountCells(items, columns) {
   return amounts;
 }
 
-export function readUsStatementText(pages) {
+export function readUsStatementText(pages, forArchive = false) {
   const fail = error => ({ rows: [], error });
   const lines = statementLines(pages);
   if (!lines.length) return fail('This PDF has no readable text. Download a text-based PDF or CSV from the bank.');
@@ -166,7 +166,7 @@ export function readUsStatementText(pages) {
       }
       running += moneyIn - moneyOut;
       if (!Number.isSafeInteger(running)) return fail('A balance is outside the supported amount range.');
-      rows.push({ date, name, direction: moneyIn ? 'in' : 'out', amount_abs: (moneyIn || moneyOut) / 100 });
+      rows.push({ date, ...(forArchive ? {} : { name }), direction: moneyIn ? 'in' : 'out', amount_abs: (moneyIn || moneyOut) / 100 });
       rowBalance = amounts.balance;
       descriptionX = descriptionItems[1].x;
       previousLine = line;
@@ -177,7 +177,7 @@ export function readUsStatementText(pages) {
       if (!amounts || amounts.credit || amounts.debit) {
         return fail('An amount on page ' + line.page + ' could not be matched to a dated transaction.');
       }
-      if (descriptionItems.length) row.name += ' ' + startText;
+      if (!forArchive && descriptionItems.length) row.name += ' ' + startText;
       rowBalance = amounts.balance;
       previousLine = line;
     } else {
@@ -198,5 +198,6 @@ export function readUsStatementText(pages) {
   if (!rows.length) return fail('No transactions were found in this PDF.');
   if (closing === null && summaryClosing === null) return fail('The closing balance could not be found. Select the complete statement PDF.');
   if (closing === null && running !== summaryClosing) return fail('The extracted transactions do not match the printed closing balance.');
-  return { rows, accountMask, checkedBalances, pages: pages.length };
+  return { rows, accountMask, checkedBalances, pages: pages.length,
+    ...(forArchive ? { openingMinor: opening, closingMinor: closing ?? summaryClosing } : {}) };
 }

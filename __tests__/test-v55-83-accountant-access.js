@@ -146,11 +146,11 @@ function linesBody(co) { return { action: 'bank_lines', company: co, from: '2020
 (async function () {
   try {
     console.log('1. the switches');
-    check('9 accountant switches: bank / categories / categories_edit × ktc / nextrade / rtm', AA.ACCOUNTANT_PERMS.length === 9 && AA.ACCOUNTANT_PERMS.indexOf('accountant.bank.ktc') >= 0 && AA.ACCOUNTANT_PERMS.indexOf('accountant.categories_edit.rtm') >= 0, AA.ACCOUNTANT_PERMS);
+    check('12 accountant switches across three companies, including scoped statement review', AA.ACCOUNTANT_PERMS.length === 12 && AA.ACCOUNTANT_PERMS.indexOf('accountant.bank.ktc') >= 0 && AA.ACCOUNTANT_PERMS.indexOf('accountant.categories_edit.rtm') >= 0 && ['ktc','nextrade','rtm'].every(function(c){ return AA.ACCOUNTANT_PERMS.includes('accountant.statements.' + c); }), AA.ACCOUNTANT_PERMS);
     check('reports per company = the Tax pack company switches', AA.accountantPerm('reports', 'nextrade') === 'tax_pack.company.nextrade' && AA.accountantPerm('bank', 'egypt') === null);
     check('all 9 are sensitive (super admin only) and no role grants them (admin / owner / accounting manager)', AA.ACCOUNTANT_PERMS.every(function (p) { return SP.isSensitivePerm(p) && ['admin', 'owner', 'accounting_manager', 'accountant'].every(function (r) { return !SP.userHasPermission({ role: r, mp: {}, deny: {} }, p); }); }));
     check('the accountant role counts its accountant switches, still nothing else', SP.userHasPermission({ role: 'accountant', mp: { 'accountant.bank.ktc': true }, deny: {} }, 'accountant.bank.ktc') && !SP.userHasPermission({ role: 'accountant', mp: { 'bank_transactions.view': true, 'nextrade.view': true }, deny: {} }, 'bank_transactions.view'));
-    check('fence: the accountant route and the archived books (6 Dec) are the only routes added for the accountant role', fence.ACCOUNTANT_ALLOWED_API.join() === '/api/accounting/tax-pack,/api/accounting/accountant,/api/accounting/ktc-wave-archive');
+    check('fence: accountant access is limited to the exact tax, accountant, archive and scoped original-statement routes', fence.ACCOUNTANT_ALLOWED_API.join() === '/api/accounting/tax-pack,/api/accounting/accountant,/api/accounting/ktc-wave-archive,/api/accounting/monthly-statement-original');
     var sc = AA.accountantScope(false, function (p) { return p === 'accountant.categories_edit.rtm'; }, false);
     check('"Change categories" alone (no Bank transactions) opens nothing to change', sc.rtm.categories_edit === false && sc.rtm.bank === false);
 
