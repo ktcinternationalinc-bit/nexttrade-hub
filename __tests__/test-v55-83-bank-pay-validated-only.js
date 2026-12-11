@@ -146,7 +146,7 @@ function rp(billId, amount, extra) { return call(Object.assign({ action: 'record
   check('34: the route imports the shared rule and reads validation_status in both payment actions', /from '\.\.\/\.\.\/\.\.\/\.\.\/lib\/bill-payable'/.test(RT) && /select\('id, record_status, total_amount, vendor_name, bill_number, validation_status'\)\.eq\('id', billId\)/.test(RT) && /select\('id, vendor_name, bill_number, total_amount, record_status, validation_status'\)\.in\('id', pIdsP\)/.test(RT));
   var WN = read('src/components/WhatsNewWidget.jsx'); var PG = read('src/app/page.jsx');
   var top = (/BUILD_HISTORY = \[\s*\{ version: '([^']+)'/.exec(WN) || [])[1];
-  check('35: What’s New has this entry on top and the badge names it', top === 'v55.83-AFX' && PG.indexOf('v55.83-AFX') >= 0, top);
+  check('35: What’s New has this entry on top and the badge names it', top === 'v55.83-AGI' && PG.indexOf('v55.83-AGI') >= 0, top);
 
   console.log('\nAFX validated bills only, from a bank line too: ' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);
