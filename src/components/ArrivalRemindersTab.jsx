@@ -61,7 +61,16 @@ export function canSendNow(open) {
 }
 var UNSURE_NOTE = 'DELIVERY UNCONFIRMED — the mail server did not answer, so this reminder may or may not have reached the customer. Open the history and check before sending another one.';
 var LOST_NOTE = 'DELIVERY UNCONFIRMED — the answer from the Hub was lost, so the reminder may or may not have gone out. This order was read again: open the history and check before sending another one.';
-// io = { call(body) → Promise(answer), getOpen(), setOpen(value | updater), load(), toast(msg, kind), confirm(msg) → boolean }
+// v55.83-AFY (provisional letter) — Max 10 Dec 2026: "it's sending. It's been sending now for several minutes ... Fix it." The send had
+// gone out in 9 seconds (log + mail server 250 OK), but the Hub's answer never reached that page, so it said Sending… for ever.
+// Now: (1) while it waits, the dialog says so and offers "Check what happened" — it READS this order's history and sends nothing;
+// (2) the page never waits longer than the server can work (300 s): after SEND_LIMIT_MS the lost-answer path runs (order read again);
+// (3) a late answer for a send the dialog has already settled is ignored (sendTok).
+export var SEND_LIMIT_MS = 320000; // longer than the server's own maxDuration (300 s): after this the server cannot send any more
+export var CHECK_LIMIT_MS = 15000;
+var RELOAD_NOTE = 'Reload the page (press F5) — reloading sends nothing — then open the history for this release: it shows whether the reminder went.';
+export function withTimeLimit(p, ms) { return new Promise(function (res, rej) { var t = setTimeout(function () { rej(new Error('time limit')); }, ms); Promise.resolve(p).then(function (v) { clearTimeout(t); res(v); }, function (e) { clearTimeout(t); rej(e); }); }); }
+// io = { call(body) → Promise(answer), getOpen(), setOpen(value | updater), load(), toast(msg, kind), confirm(msg) → boolean, sendLimitMs?, checkLimitMs?, clockMarginMs? }
 export function createReminderActions(io) {
   function patch(p) { io.setOpen(function (o) { return o && Object.assign({}, o, p); }); }
   // extra = { note, check }: kept on the dialog through the fresh read (used after an unconfirmed delivery)
@@ -80,8 +89,10 @@ export function createReminderActions(io) {
     if (!test && !canSendNow(o)) { return Promise.resolve(); } // the button is disabled in this state; a stray click sends nothing
     var to = String(o.to || '').trim();
     if (!test && !io.confirm('Send this reminder to ' + to + ' now?\n\nIt goes to the customer from ' + ((o.draft.mailbox && o.draft.mailbox.from) || 'info@ktcus.com') + '.')) { return Promise.resolve(); }
-    io.setOpen(Object.assign({}, o, { sending: true, note: '' }));
-    return io.call({ action: 'send', order_id: o.row.order_id, lang: o.lang, pol: o.pol, draft_hash: o.draft.draft_hash, to: to, confirm_to: to, confirm: true, ack_warnings: o.ack, again: o.again, resend_after_unconfirmed: o.unsure, test: !!test }).then(function (j) {
+    var tok = {}; function mine() { var c = io.getOpen(); return !!c && c.sendTok === tok; }
+    io.setOpen(Object.assign({}, o, { sending: true, checking: false, note: '', sendTok: tok, sendStarted: Date.now(), sendTest: !!test }));
+    return withTimeLimit(io.call({ action: 'send', order_id: o.row.order_id, lang: o.lang, pol: o.pol, draft_hash: o.draft.draft_hash, to: to, confirm_to: to, confirm: true, ack_warnings: o.ack, again: o.again, resend_after_unconfirmed: o.unsure, test: !!test }), io.sendLimitMs || SEND_LIMIT_MS).then(function (j) {
+      if (!mine()) { return; } // "Check what happened" already settled this send (or another order is open): a late answer changes nothing
       if (!j.ok) {
         if (j.delivery_unconfirmed && !test) {
           // the reminder may have reached the customer. THIS dialog is put into the unconfirmed state at once (no text, no ticks,
@@ -97,13 +108,48 @@ export function createReminderActions(io) {
       if (j.test) { patch({ sending: false, note: 'Test sent to ' + j.to + ' — the customer received nothing.' }); }
       else { io.setOpen(null); io.load(); }
     }, function () {
+      if (!mine()) { return; }
       if (test) { patch({ sending: false, note: 'The answer was lost — the test may or may not have reached your own address.' }); return; }
       // the answer never came back: treated as unconfirmed until the order has been read again
       io.load();
       return prepare(Object.assign({}, o.row, { slot_unconfirmed: true }), o.lang, o.pol, o.to, { note: LOST_NOTE, check: true });
     });
   }
-  return { prepare: prepare, send: send };
+  // "Check what happened" — only while a send is waiting. It READS this order's history (never sends) and settles the dialog from the log.
+  function check() {
+    var o = io.getOpen(); if (!o || !o.sending || o.checking) { return Promise.resolve(); }
+    var tok = o.sendTok; var started = o.sendStarted || 0; var isTest = !!o.sendTest;
+    function mine() { var c = io.getOpen(); return !!c && c.sendTok === tok; }
+    function settle(p) { patch(Object.assign({ sending: false, checking: false, sendTok: null }, p)); }
+    patch({ checking: true, note: 'Reading the history of this order (nothing is sent)…' });
+    return withTimeLimit(io.call({ action: 'history', order_id: o.row.order_id }), io.checkLimitMs || CHECK_LIMIT_MS).then(function (j) {
+      if (!mine()) { return; }
+      if (!j || !j.ok) { patch({ checking: false, note: ((j && j.error) || 'The history could not be read.') + ' ' + RELOAD_NOTE }); return; }
+      // Log lines that COULD be this send: same stage, test or not, written after the press (5 s allowed for the computer's clock).
+      // v55.83-AGQ (Codex 11 Dec P2): the log has no id for a press, so a match is only EVIDENCE — another person's send of the same stage a
+      // moment earlier, or a computer clock that is off, can look the same. Check shows what the log says (to whom, when, by whom) and
+      // leaves the reminder DELIVERY UNCONFIRMED; it never says "WAS sent" or "nothing went out" about this press.
+      var margin = typeof io.clockMarginMs === 'number' ? io.clockMarginMs : 5000;
+      var rows = (j.rows || []).filter(function (r) { return r.slot === o.row.slot && ((r.mode === 'test') === isTest) && Date.parse(r.created_at) >= started - margin; });
+      if (!rows.length) { patch({ checking: false, note: 'Nothing is logged for this send yet. That does not prove nothing went out (the log can lag, or this computer’s clock may be off). Wait a little and press Check again. If it still shows nothing after a minute: ' + RELOAD_NOTE }); return; }
+      var r = rows[0]; var at = when(r.sent_at || r.created_at); var by = r.sent_by_name ? ' by ' + r.sent_by_name : '';
+      var NOPROOF = ' The Hub cannot prove it came from your press (the answer to this page was lost).';
+      if (rows.length > 1) { if (isTest) { settle({ note: 'More than one test is logged in the last minutes — open the history.' }); return; } io.load(); return prepare(Object.assign({}, o.row, { slot_unconfirmed: true }), o.lang, o.pol, o.to, { note: LOST_NOTE, check: true }); }
+      if (r.status === 'sent') {
+        if (isTest) { settle({ note: 'The log shows a test sent to ' + r.sent_to + ' at ' + at + by + ' — the customer received nothing.' + NOPROOF + ' Look in that inbox.' }); return; }
+        io.load(); return prepare(Object.assign({}, o.row, { slot_unconfirmed: true }), o.lang, o.pol, o.to, { note: 'DELIVERY UNCONFIRMED — the log shows this reminder sent to ' + r.sent_to + ' at ' + at + by + '.' + NOPROOF + ' If that is yours, it went out: do not send another one.', check: true });
+      }
+      if (r.status === 'failed') { var fNote = 'The log shows a failed attempt at ' + at + by + ': ' + (r.error || 'the mail server refused it') + '.' + NOPROOF; if (isTest) { settle({ note: fNote + ' You can send the test again.' }); return; } io.load(); return prepare(Object.assign({}, o.row, { slot_unconfirmed: true }), o.lang, o.pol, o.to, { note: 'DELIVERY UNCONFIRMED — t' + fNote.slice(1) + ' Open the history before sending again.', check: true }); }
+      if (r.status === 'sending' && Date.now() - Date.parse(r.created_at) < SEND_LIMIT_MS) { patch({ checking: false, note: 'A reminder for this stage is being sent right now (started ' + at + by + '). Press Check again in a few seconds.' }); return; }
+      // 'unknown' (the mail server did not answer), or a 'sending' that never finished: the same unconfirmed path as a direct answer
+      if (isTest) { settle({ note: 'The answer was lost — the test may or may not have reached your own address.' }); return; }
+      io.load(); return prepare(Object.assign({}, o.row, { slot_unconfirmed: true }), o.lang, o.pol, o.to, { note: UNSURE_NOTE, check: true });
+    }, function () {
+      if (!mine()) { return; }
+      patch({ checking: false, note: 'This page is not getting answers from the Hub. ' + RELOAD_NOTE });
+    });
+  }
+  return { prepare: prepare, send: send, check: check };
 }
 
 // v55.83-ZG (Max, 25 Nov 2026, the day the Hub was switched to the live warehouse: "this message is wrong") — the last run's stored
@@ -262,7 +308,7 @@ export default function ArrivalRemindersTab(props) {
   // the dialog's state is also kept in a ref, so an answer that arrives later always works on the CURRENT dialog (Codex 22 Nov 14:19)
   function setOpenNow(v) { var nv = typeof v === 'function' ? v(openRef.current) : v; openRef.current = nv; setOpen(nv); }
   var act = createReminderActions({ call: call, getOpen: function () { return openRef.current; }, setOpen: setOpenNow, load: load, toast: toast, confirm: function (m) { return window.confirm(m); } });
-  var prepare = act.prepare; var send = act.send;
+  var prepare = act.prepare; var send = act.send; var checkSend = act.check;
   function history(row) {
     setHist({ row: row, rows: null, note: 'Reading…' });
     call({ action: 'history', order_id: row.order_id }).then(function (j) { setHist(function (x) { return x && Object.assign({}, x, j.ok ? { rows: j.rows || [], note: '' } : { rows: [], note: j.error || 'Could not read the history.' }); }); }, function () { setHist(function (x) { return x && Object.assign({}, x, { rows: [], note: 'Could not reach the Hub.' }); }); });
@@ -377,6 +423,10 @@ export default function ArrivalRemindersTab(props) {
             <button onClick={function () { send(true); }} disabled={!d.can_send || open.sending || (warns.length > 0 && !open.ack)} className="px-4 py-2 rounded-lg text-[13px] font-extrabold" style={{ background: '#ffffff', color: INK, border: '2px solid #1d4ed8' }}>Send a test to myself</button>
             <span className="text-[11px]" style={{ color: SUB }}>{'From ' + ((d.mailbox && d.mailbox.from) || 'info@ktcus.com') + ' · replies go to that mailbox · every send is logged'}{d.mailbox && d.mailbox.wrong_from && <b style={{ color: '#991b1b' }}>{' · NOT info@ktcus.com — sending is refused'}</b>}</span>
           </div>
+          {open.sending && <div data-testid="reminder-sending-wait" className="mt-2 px-3 py-2 rounded text-[12px] flex items-center gap-2 flex-wrap" style={{ background: '#e0f2fe', color: '#0c4a6e', border: '2px solid #0369a1' }}>
+            <span><b>Waiting for the Hub’s answer.</b> A send normally takes under 15 seconds. Do not press Send again. If this stays, press <b>Check what happened</b> — it reads this order’s history and sends nothing.</span>
+            <button data-testid="reminder-check-send" onClick={function () { checkSend(); }} disabled={!!open.checking} className="px-3 py-1 rounded-lg font-extrabold" style={{ background: '#0c4a6e', color: '#ffffff', opacity: open.checking ? 0.6 : 1 }}>{open.checking ? 'Checking…' : 'Check what happened'}</button>
+          </div>}
         </div>}
       </div>
     </div>}

@@ -412,6 +412,67 @@ function logRows() { return db.t.arrival_reminders; }
   check('unknown action refused', unk.ok === false && unk._status === 400);
   check('no row was ever removed from the log', logRows().length === 14 && logRows().filter(function (r) { return r.status === 'sent'; }).length === 10 && logRows().filter(function (r) { return r.status === 'unknown'; }).length === 2 && logRows().filter(function (r) { return r.status === 'failed'; }).length === 2, logRows().map(function (r) { return r.mode + ':' + r.status; }));
 
+  // ── v55.83-AFY (provisional letter), Max 10 Dec 2026: "it's sending. It's been sending now for several minutes ... Fix it." ──
+  // On live the reminder went out in 9 s (log row sent, mail server 250 OK) but the answer never reached that page. The REAL dialog
+  // logic against the REAL route: the answer is held back (or never comes) while the route really runs.
+  var hold = ''; var lastSendP = null; var late = []; var realCallAFY = io.call; io.clockMarginMs = 0; // everything here happens within milliseconds
+  function tick() { return new Promise(function (r) { setTimeout(r, 5); }); }
+  io.call = function (body) {
+    if (body.action === 'send' && hold === 'stuck') { box.sends++; return new Promise(function () { }); } // the request never left the page
+    if (body.action === 'history' && hold === 'history-stuck') { return new Promise(function () { }); }
+    var p = realCallAFY(body);
+    if (body.action === 'send' && hold === 'late') { lastSendP = p; return p.then(function (j) { return new Promise(function (res) { late.push(function () { res(j); }); }); }); }
+    if (body.action === 'send' && hold === 'never') { lastSendP = p; return p.then(function () { return new Promise(function () { }); }); }
+    return p;
+  };
+  var lA = await call('u-send', { action: 'list' });
+  var freshA = lA.rows.filter(function (r) { return !r.slot_sent && !r.slot_unconfirmed && !(r.blocks || []).length && !r.limited && (r.recipients || []).length; })[0];
+  check('AFY: a fresh, never-sent order is available for the stuck-send checks', !!freshA, lA.rows.map(function (r) { return r.order_id + ':' + r.slot_sent + ':' + (r.blocks || []).length; }));
+  await act.prepare(freshA); if (box.open && box.open.draft && box.open.draft.warnings && box.open.draft.warnings.length) { io.setOpen(function (o) { return Object.assign({}, o, { ack: true }); }); }
+  var mA = sentMail.length; var loadsA = box.loads; var toastsA = box.toasts.length; var sendsA = box.sends;
+  hold = 'late'; var pA = act.send(false); await lastSendP;
+  check('AFY: the route sent it (once) but the page has no answer → the dialog is still waiting, with its own send token', sentMail.length === mA + 1 && !!box.open && box.open.sending === true && !!box.open.sendTok && box.sends === sendsA + 1, box.open && box.open.note);
+  await act.check();
+  check('AFY/AGQ: Check what happened reads the history and sends nothing → shows the log line (to whom, when) as evidence, never "WAS sent"; the reminder stays DELIVERY UNCONFIRMED, the list is refreshed', sentMail.length === mA + 1 && !!box.open && (box.open.row.slot_unconfirmed === true || box.open.row.slot_sent === true) && /DELIVERY UNCONFIRMED — the log shows this reminder sent to \S+@\S+ at /.test(box.open.note) && /cannot prove it came from your press/.test(box.open.note) && !/WAS sent/.test(box.open.note) && box.loads === loadsA + 1 && box.toasts.length === toastsA && box.sends === sendsA + 1 && UI0.canSendNow(box.open) === false, box.open && box.open.note);
+  late.shift()(); await pA;
+  check('AFY: the held-back answer arriving afterwards changes nothing (no message, no second refresh, nothing sent)', !!box.open && /DELIVERY UNCONFIRMED — the log shows/.test(box.open.note) && UI0.canSendNow(box.open) === false && box.toasts.length === toastsA && box.loads === loadsA + 1 && sentMail.length === mA + 1, box.open && box.open.note);
+  // the page never waits longer than the server can work
+  io.sendLimitMs = 40; await act.prepare(freshA); io.setOpen(function (o) { return Object.assign({}, o, { ack: true }); }); var mB = sentMail.length;
+  await tick(); hold = 'never'; await act.send(true); await lastSendP;
+  check('AFY: an answer that never comes ends at the time limit (test send → "the answer was lost"), Send is usable again', !!box.open && box.open.sending === false && /answer was lost/.test(box.open.note) && sentMail.length === mB + 1, box.open && box.open.note);
+  io.sendLimitMs = 0;
+  // Check on a test whose answer is held back
+  await tick(); var mC = sentMail.length; hold = 'late'; late = []; var pC = act.send(true); await lastSendP; await act.check();
+  check('AFY/AGQ: Check on a test → "The log shows a test sent to …" with "cannot prove", nothing else sent', !!box.open && box.open.sending === false && /The log shows a test sent to /.test(box.open.note) && /cannot prove/.test(box.open.note) && !/WAS sent/.test(box.open.note) && sentMail.length === mC + 1, box.open && box.open.note);
+  late.shift()(); await pC;
+  check('AFY: …and the late answer of that test changes nothing', !!box.open && /The log shows a test sent to /.test(box.open.note) && box.open.sending === false);
+  // the request never left the page: nothing is logged → the dialog says so and keeps waiting (nothing is claimed)
+  await tick(); var mD = sentMail.length; hold = 'stuck'; act.send(true); await act.check();
+  check('AFY/AGQ: nothing logged for this send → "Nothing is logged for this send yet" and "does not prove nothing went out", still waiting, nothing sent', !!box.open && box.open.sending === true && box.open.checking === false && /Nothing is logged for this send yet/.test(box.open.note) && /does not prove nothing went out/.test(box.open.note) && !/nothing has gone out/.test(box.open.note) && sentMail.length === mD, box.open && box.open.note);
+  // the page gets no answers from the Hub at all (e.g. its sign-in is stuck): Check has its own short limit and says to reload
+  io.checkLimitMs = 40; hold = 'history-stuck'; await act.check();
+  check('AFY: the history cannot be read either → "This page is not getting answers from the Hub. Reload the page (press F5)…" and Send stays off', !!box.open && box.open.sending === true && box.open.checking === false && /not getting answers from the Hub\. Reload the page \(press F5\)/.test(box.open.note) && UI0.canSendNow(box.open) === false, box.open && box.open.note);
+  io.checkLimitMs = 0;
+  // AGQ (Codex 11 Dec P2): the only log line is ANOTHER recipient's same-stage send 2 s before this press → shown as evidence, never claimed
+  io.clockMarginMs = 5000; var fakeHist = []; io.call = function (body) { if (body.action === 'send') { box.sends++; return new Promise(function () { }); } if (body.action === 'history') { return Promise.resolve({ ok: true, rows: fakeHist }); } return realCallAFY(body); };
+  await act.prepare(freshA); io.setOpen(function (o) { return Object.assign({}, o, { ack: true, again: true, unsure: true }); }); var mE = sentMail.length; var toastsE = box.toasts.length;
+  act.send(false); var stE = box.open.sendStarted; fakeHist = [{ slot: box.open.row.slot, mode: 'live', status: 'sent', sent_to: 'earlier@example.invalid', sent_by_name: 'Someone else', created_at: new Date(stE - 2000).toISOString(), sent_at: new Date(stE - 1000).toISOString() }];
+  await act.check();
+  check('AGQ: another recipient\'s same-stage send 2 s earlier is NOT claimed as this send — DELIVERY UNCONFIRMED, names that recipient and "cannot prove", no success message, Send needs the deliberate re-send box', !!box.open && /DELIVERY UNCONFIRMED/.test(box.open.note) && /earlier@example\.invalid/.test(box.open.note) && /Someone else/.test(box.open.note) && /cannot prove/.test(box.open.note) && !/WAS sent/.test(box.open.note) && box.toasts.length === toastsE && sentMail.length === mE && UI0.canSendNow(box.open) === false, box.open && box.open.note);
+  // AGQ: this computer's clock 60 s fast → the real sent line looks older than the press → Check must not say nothing went out
+  await act.prepare(freshA); io.setOpen(function (o) { return Object.assign({}, o, { ack: true, again: true, unsure: true }); }); act.send(false); var stF = box.open.sendStarted;
+  fakeHist = [{ slot: box.open.row.slot, mode: 'live', status: 'sent', sent_to: 'cust@example.invalid', created_at: new Date(stF - 60000).toISOString(), sent_at: new Date(stF - 59000).toISOString() }];
+  await act.check();
+  check('AGQ: computer clock 60 s fast (the sent line looks older than the press) → still waiting, never "nothing has gone out"', !!box.open && box.open.sending === true && /does not prove nothing went out/.test(box.open.note) && !/nothing has gone out/.test(box.open.note) && sentMail.length === mE, box.open && box.open.note);
+  // AGQ: an earlier FAILED line of the same stage is not taken as this press failing (that could invite a second email)
+  await act.prepare(freshA); io.setOpen(function (o) { return Object.assign({}, o, { ack: true, again: true, unsure: true }); }); act.send(false); var stG = box.open.sendStarted;
+  fakeHist = [{ slot: box.open.row.slot, mode: 'live', status: 'failed', error: 'refused', created_at: new Date(stG - 1000).toISOString() }];
+  await act.check();
+  check('AGQ: an earlier failed line → DELIVERY UNCONFIRMED with "cannot prove", never "You can send it again"', !!box.open && /DELIVERY UNCONFIRMED — the log shows a failed attempt/.test(box.open.note) && /failed attempt/.test(box.open.note) && /cannot prove/.test(box.open.note) && !/You can send it again/.test(box.open.note) && UI0.canSendNow(box.open) === false, box.open && box.open.note);
+  io.clockMarginMs = undefined; hold = ''; io.call = realCallAFY; box.open = null;
+  var srcAFY = fs.readFileSync(path.join(root, 'src/components/ArrivalRemindersTab.jsx'), 'utf8');
+  check('AFY: the dialog shows the waiting box with Check what happened while a send waits (dark ink on light blue), wired to the real check', srcAFY.indexOf('{open.sending && <div data-testid="reminder-sending-wait"') > 0 && srcAFY.indexOf('onClick={function () { checkSend(); }}') > 0 && srcAFY.indexOf('var checkSend = act.check;') > 0 && /reminder-sending-wait[^\n]*background: '#e0f2fe', color: '#0c4a6e'/.test(srcAFY) && UI0.SEND_LIMIT_MS > 300000);
+
   // the screen
   var React = require('react'); global.React = React; var RS = require('react-dom/server');
   var UI = require(path.join(root, 'src/components/ArrivalRemindersTab.jsx'));
