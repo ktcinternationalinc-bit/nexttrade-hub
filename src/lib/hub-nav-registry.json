@@ -320,7 +320,8 @@
           "id": "tickets",
           "label": "Tickets",
           "tabs": [
-            { "id": "tickets", "label": "Tickets", "t": "tickets" }
+            { "id": "tickets", "label": "Tickets", "t": "tickets" },
+            { "id": "ticketsmerged", "label": "Tickets + Hub problems (new · try-out)", "t": "ticketsmerged" }
           ]
         },
         {

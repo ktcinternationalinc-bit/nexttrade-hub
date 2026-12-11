@@ -100,7 +100,7 @@ ok(sc.indexOf('href="/watch"') >= 0 && /props\.onHome && <Btn onClick=\{props\.o
 
 // ── 4. wiring ──
 var page = R('src/app/page.jsx');
-ok(page.indexOf("  { id: 'mydaysuper', label: 'Out of the ordinary / غير عادي', icon: '🚩' },\n];") >= 0, 'page: one new top screen');
+ok(page.indexOf("  { id: 'mydaysuper', label: 'Out of the ordinary / غير عادي', icon: '🚩' },\n") >= 0, 'page: one new top screen (later try-outs may follow it in the list)');
 ok(page.indexOf("if (userProfile?.role === 'super_admin') return TABS; // super admin sees all") >= 0 && page.indexOf("      if (t.id === 'mydaysuper') { return false; } // My day try-out: super admin only") >= 0, 'page: only the super admin sees it in any menu');
 ok(page.indexOf("{tab === 'mydaysuper' && isSuperAdmin && (\n          <SafeSection label=\"Out of the ordinary\"><MyDaySuperTab userProfile={userProfile} onOpen={openFromFeed} onHome={() => setTab('dashboard')} /></SafeSection>") >= 0, 'page: mounted only for the super admin, with the work feed\'s hand-over');
 ok(page.indexOf('<WorkFeed userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} invoices={invoices} invoicesStatus={invoicesStatus} onOpen={openFromFeed} backN={feedBackN} />') >= 0, 'the work feed on the home screen is untouched');

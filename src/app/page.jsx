@@ -45,7 +45,8 @@ import DashboardPrioritySections from '../components/DashboardPrioritySections';
 import WorkFeed from '../components/WorkFeed';
 import DashboardToolbarTotals from '../components/DashboardToolbarTotals';
 import NewHome from '../components/NewHome'; // New Home: Ask the Hub + the black layout (Max 8 Dec) — only with the New menu switch ON
-import MyDaySuperTab from '../components/MyDaySuperTab'; // My day try-out (5 Dec 2026): super admin "out of the ordinary"
+import MyDaySuperTab from '../components/MyDaySuperTab';
+import TicketsMergedTab from '../components/TicketsMergedTab'; // Consolidation #6 (11 Dec 2026): super admin try-out // My day try-out (5 Dec 2026): super admin "out of the ordinary"
 import { fetchAllPagesStrict } from '../lib/paged-fetch'; // v55.83-AAA rev4 — the invoice list stops with an error on any failed page // v55.83-AAA — 📋 My work feed, first on the home screen
 import DashboardTicketModalOverlay from '../components/DashboardTicketModalOverlay';
 import VoicemailsWidget from '../components/VoicemailsWidget';
@@ -257,6 +258,8 @@ const TABS = [
   { id: 'vault', label: 'Vault / الخزينة', icon: '🔐' }, // Document Vault (Max 6 Dec 2026)
   // My day try-out (Max 5 Dec 2026: "super admin ... show me things that are weird") — SUPER ADMIN ONLY (gate below + mount).
   { id: 'mydaysuper', label: 'Out of the ordinary / غير عادي', icon: '🚩' },
+  // Consolidation #6 (11 Dec 2026): Tickets + System tickets — SUPER ADMIN ONLY try-out (gate below + mount).
+  { id: 'ticketsmerged', label: 'Tickets + Hub problems / تذاكر', icon: '🎫' },
 ];
 
 // v55.83-H — monochrome line-icon map for the sidebar, keyed by tab id.
@@ -271,6 +274,7 @@ const TAB_ICONS = {
   releases: CalendarClock, // v55.83-XH
   canadahistory: History, // v55.83-YH
   mydaysuper: AlertTriangle, // My day try-out (5 Dec 2026)
+  ticketsmerged: Ticket, // Consolidation #6 (11 Dec 2026)
 };
 
 // ============================================
@@ -2121,7 +2125,7 @@ function HubApp() {
   const toast = _toastRaw || HUB_TOAST_FALLBACK;
 
   // Breadcrumb — shows current location
-  const TAB_GROUPS = { dashboard:'Overview', sales:'Egypt Finance', treasury:'Egypt Finance', checks:'Egypt Finance', debts:'Egypt Finance', egyptbank:'Egypt Finance', bank:'USA Finance', accounting:'USA Finance', quotes:'Egypt Finance', openaccounts:'Open Accounts', reports:'Reports', warehouse:'Operations', inventory:'Operations', customs:'Operations', shipping:'Operations', customers:'People', crm:'People', tickets:'People', calendar:'People', comms:'People', dailylog:'People', admin:'System', ai:'System', settings:'System', import:'System', systemtickets:'System', releases:'System', canadahistory:'Archive', vault:'Documents', mydaysuper:'Overview' };
+  const TAB_GROUPS = { dashboard:'Overview', sales:'Egypt Finance', treasury:'Egypt Finance', checks:'Egypt Finance', debts:'Egypt Finance', egyptbank:'Egypt Finance', bank:'USA Finance', accounting:'USA Finance', quotes:'Egypt Finance', openaccounts:'Open Accounts', reports:'Reports', warehouse:'Operations', inventory:'Operations', customs:'Operations', shipping:'Operations', customers:'People', crm:'People', tickets:'People', calendar:'People', comms:'People', dailylog:'People', admin:'System', ai:'System', settings:'System', import:'System', systemtickets:'System', releases:'System', canadahistory:'Archive', vault:'Documents', mydaysuper:'Overview', ticketsmerged:'People' };
   const currentTabLabel = TABS.find(t => t.id === tab)?.label?.split(' / ')[0] || tab;
   const currentGroup = TAB_GROUPS[tab] || '';
 
@@ -2178,6 +2182,7 @@ function HubApp() {
       if (t.id === 'vault') { return vaultAccess === true; } // Document Vault: only people given a vault or folder (the server decides; /api/vault 'me')
       if (t.id === 'canadahistory') { return modulePerms['canada_history.access'] === true; } // v55.83-YH — the explicit switch only, never a role
       if (t.id === 'mydaysuper') { return false; } // My day try-out: super admin only (super admin returned above)
+      if (t.id === 'ticketsmerged') { return false; } // Consolidation #6 try-out: super admin only (super admin returned above)
       const moduleName = TAB_MODULE_MAP[t.id];
       // If permission explicitly set, use it
       if (moduleName && modulePerms[moduleName] !== undefined) return modulePerms[moduleName];
@@ -15159,6 +15164,23 @@ function HubApp() {
               toast={toast}
             />
           </SafeSection>
+        )}
+
+        {/* Consolidation #6 (11 Dec 2026) — SUPER ADMIN try-out: Tickets + System tickets on one screen. Each side is the old screen with
+            exactly the props of its own tab (copied, test-pinned); the Excel export is the Tickets screen's own. Old tabs unchanged. */}
+        {tab === 'ticketsmerged' && isSuperAdmin && (
+          <SafeSection label="Tickets (try-out)"><TicketsMergedTab
+            onExportWork={() => exportExcel(dashTickets.map(t => ({ Number: t.ticket_number, Title: t.title, Status: t.status, Priority: t.priority, Assigned: getUserName(t.assigned_to), Created: t.created_at, Due: t.due_date, Client: t.client_name })), 'Tickets_Export', 'Tickets')}
+            work={<TicketsTab toast={toast} customers={customers} user={user} userProfile={userProfile} users={teamUsers} onReload={loadAllData} lang={lang} isAdmin={isAdmin} modulePerms={modulePerms} openTicketId={openTicketId} onOpenTicketHandled={() => setOpenTicketId(null)} onTicketModalClosed={() => {
+              // v55.83-A.6.13 — return to whichever tab the user was on
+              // when they clicked the ticket link (e.g. dashboard).
+              if (returnToTabAfterTicket) {
+                const t = returnToTabAfterTicket;
+                setReturnToTabAfterTicket(null);
+                setTab(t);
+              }
+            }} />}
+            hub={<SystemTicketsPanel userId={userProfile?.id || user?.id} isAdmin={isAdmin} getUserName={getUserName} sanitize={sanitize} toast={toast} />} /></SafeSection>
         )}
 
 

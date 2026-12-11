@@ -1,4 +1,4 @@
-{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026; + Wave clean-up (added by build AAI) on 4 Dec 2026; + Profitability try-out (merge step 1) on 4 Dec 2026; + Invoices (new · try-out) on 5 Dec 2026; + My day: Out of the ordinary (new · try-out) on 5 Dec 2026; + Transaction history (Wave + QuickBooks), all-business history build, 6 Dec 2026; + Vault (private documents), document-vault build, 6 Dec 2026; + Training library, training-library build, 6 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
+{"source":"Built from the Hub code (screens, views, panels, functions) by the rebuild inventory, 2 Dec 2026; + RTM Wires (added by build ABH) on 3 Dec 2026; + Wave clean-up (added by build AAI) on 4 Dec 2026; + Profitability try-out (merge step 1) on 4 Dec 2026; + Invoices (new · try-out) on 5 Dec 2026; + My day: Out of the ordinary (new · try-out) on 5 Dec 2026; + Transaction history (Wave + QuickBooks), all-business history build, 6 Dec 2026; + Vault (private documents), document-vault build, 6 Dec 2026; + Training library, training-library build, 6 Dec 2026; + Tickets + Hub problems (new · try-out) on 11 Dec 2026","commit":"dcb44f4b","rows":[{"n":1,"l":1,"k":"Screen","d":"dashboard","nm":"Dashboard"},
 
 {"n":2,"l":2,"k":"View","d":"dashboard","nm":"Dashboard"},
 {"n":3,"l":2,"k":"Function","d":"dashboard","nm":"USD/EGP FX rate chip"},
@@ -823,4 +823,9 @@
 {"n":822,"l":2,"k":"Function","d":"training","nm":"Open / preview (10-minute signed link) / Download"},
 {"n":823,"l":2,"k":"Function","d":"training","nm":"Edit / move an item; Archive / Restore (never deleted)"},
 {"n":824,"l":2,"k":"Function","d":"training","nm":"Categories: add, rename, move, archive / restore (Training: Manage)"},
-{"n":825,"l":2,"k":"View","d":"training","nm":"Training record: My training record / everyone (Training: Manage)"}]}
+{"n":825,"l":2,"k":"View","d":"training","nm":"Training record: My training record / everyone (Training: Manage)"},
+{"n":826,"l":1,"k":"Screen","d":"ticketsmerged","nm":"Tickets + Hub problems (new · try-out)"},
+{"n":827,"l":2,"k":"View","d":"ticketsmerged","nm":"Switch: Work tickets / Hub problems"},
+{"n":828,"l":2,"k":"View","d":"ticketsmerged","nm":"Work tickets = the Tickets screen as it is"},
+{"n":829,"l":2,"k":"View","d":"ticketsmerged","nm":"Hub problems = the System tickets screen as it is"},
+{"n":830,"l":2,"k":"Function","d":"ticketsmerged","nm":"Export Excel (work tickets, same columns as Tickets)"}]}
