@@ -20,6 +20,13 @@ function txt(v) { return v === null || v === undefined ? '' : String(v).trim(); 
 function lc(v) { return txt(v).toLowerCase(); }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
 function has(v) { var t = txt(v); return t !== '' && t !== '0' && t !== '0000-00-00' && !/^0000-00-00/.test(t); }
+// v55.83 (Max 11 Dec, order-stages note 1) — a "Canada domestic" order (the warehouse's per-order switch, feed.orders[i].canada_domestic)
+// needs only Post Load "Customer Email and all paperwork completed", End Stage "Final Payment" and the Shipped step (scan-out + shipped
+// date: the warehouse still lists them, 11 Dec); every other warehouse field is not needed. Absent (an older warehouse copy) = not Canada
+// domestic. The Hub's own checks (deposit, KTC invoice) are unchanged.
+export var CANADA_DOMESTIC_KEEP = ['customer_email_all_paper_work', 'final_payment', 'item_shipped_scanned_out', 'shipped_date'];
+export var CANADA_DOMESTIC_WHY = 'not needed: Canada domestic order';
+export function canadaDomestic(order) { var v = order ? order.canada_domestic : null; if (v === true || v === 1) { return true; } var t = lc(v); return t === '1' || t === 'true' || t === 'yes'; }
 
 // ── destination: Egypt or Kenya (Max: "no port necessary.. just Kenya or Egypt") ──
 export function acidCountry(country) {
@@ -59,7 +66,11 @@ export function requirementItems(ctx) {
   // still blocks closure (closureCheck counts anything that is not done / na). Unknown is never complete.
   var un = ctx.untracked || {}; var UNTRACKED_WHY = 'not tracked on this warehouse copy yet';
   var items = [];
-  function add(stage, key, label, applies, status, why) { items.push({ stage: stage, key: key, label: label, applies: applies, status: applies ? status : 'na', why: why || null }); }
+  var canada = canadaDomestic(o);
+  function add(stage, key, label, applies, status, why) {
+    if (canada && applies && key !== 'deposit' && key !== 'ktc_invoice_created' && CANADA_DOMESTIC_KEEP.indexOf(key) < 0) { applies = false; why = CANADA_DOMESTIC_WHY; }
+    items.push({ stage: stage, key: key, label: label, applies: applies, status: applies ? status : 'na', why: why || null });
+  }
   // Pre-load
   var dep = ctx.deposit || {};
   add('preload', 'deposit', 'Deposit', dep.status !== 'not_required' || !dep.note, dep.status === 'received' || (dep.status === 'not_required' && !!dep.note) ? 'done' : 'missing', dep.words || null);

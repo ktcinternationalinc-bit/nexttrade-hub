@@ -11,7 +11,7 @@
 // are listed apart, and so are the items the Hub's own checklist still counts as open in stages already reached (the Hub does not
 // close an order until they are done).
 // Pure: no database, no clock. SWC-safe (var + concatenation).
-import { STAGES, stageRank, acidCountry, hasTime } from './order-lifecycle';
+import { STAGES, stageRank, acidCountry, hasTime, canadaDomestic, CANADA_DOMESTIC_KEEP, CANADA_DOMESTIC_WHY } from './order-lifecycle';
 import { STAGE_WORDS, NEXTRADE_SECTIONS, NOT_SENT_WORDS, sectionLink, sectionLabel } from './order-sections';
 
 export { STAGE_WORDS, NEXTRADE_SECTIONS, NOT_SENT_WORDS, sectionLink, sectionLabel };
@@ -60,16 +60,18 @@ export function stageChecklist(stage, ctx) {
   var end = rows.end_stage || {}; var cls = rows.closed || {};
   var hub = {}; (c.items || []).forEach(function (it) { hub[it.key] = it; });
   var bonded = bondedUsa(o);
+  var canada = canadaDomestic(o); // Max 11 Dec: only Customer Email and all paperwork + Final Payment count on a Canada domestic order
   var out = [];
   function add(key, label, section, st, extra) {
     var it = Object.assign({ key: key, label: label, section: section }, st, extra || {});
+    if (canada && CANADA_DOMESTIC_KEEP.indexOf(key) < 0) { it.state = 'na'; it.why = CANADA_DOMESTIC_WHY; delete it.answer; out.push(it); return; }
     // a person's "N/A" on the Hub's Orders report (kept with a reason) counts as N/A here too
     var h = hub[HUB_KEY[key] || key];
     if (it.state !== 'done' && h && h.status === 'na' && /^set N\/A by /.test(String(h.why || ''))) { it.state = 'na'; it.why = h.why; }
     out.push(it);
   }
   function field(row, key, label, section, ok, extra) { add(key, label, section, valueState(row[key], ok), extra); }
-  function notSent(labels, section) { labels.forEach(function (l, i) { out.push({ key: 'not_sent_' + stage + '_' + i, label: l, section: section, state: 'not_sent', why: NOT_SENT_WORDS }); }); }
+  function notSent(labels, section) { if (canada) { return; } labels.forEach(function (l, i) { out.push({ key: 'not_sent_' + stage + '_' + i, label: l, section: section, state: 'not_sent', why: NOT_SENT_WORDS }); }); }
   function typeField(key, label, value, known) {
     if (un[key]) { add(key, label, 'shipping_in_process', { state: 'untracked', why: 'this warehouse copy has no such field yet' }, { dependency: stage !== 'shipping_in_process' }); return; }
     var t = txt(value);
@@ -100,7 +102,7 @@ export function stageChecklist(stage, ctx) {
     if (bonded) { notSent(BONDED_SHIPPING, 'order_details'); }
   } else if (stage === 'shipped') {
     field(shp, 'item_shipped_scanned_out', 'Items Shipped and Scanned Out', 'shipped', YES);
-    add('shipped_date', 'Shipped Date', 'order_details', valueState(o.shipped_date, null));
+    add('shipped_date', 'Shipped Date', 'shipped', valueState(o.shipped_date, null)); // warehouse 11 Dec: the Shipped form's copy (its Submit marks the order Shipped)
   } else if (stage === 'post_loading_documentation') {
     var preDocs = txt(post.pre_shipping_docs) !== '' ? post.pre_shipping_docs : sip.pre_shipping_docs; // moved to this section; the old value still counts
     add('pre_shipping_docs', 'Pre-Shipping Docs Customer Approved', 'post_loading_documentation', valueState(preDocs, YES));
@@ -141,7 +143,7 @@ export function isOpenState(state) { return state === 'missing' || state === 'an
 export function hubItemSection(it, deposit) {
   if (it.key === 'deposit') { return deposit && deposit.status === 'unknown' ? 'preload' : 'hub'; }
   if (it.key === 'ktc_invoice_created') { return 'hub'; }
-  if (it.key === 'shipped_date') { return 'order_details'; }
+  if (it.key === 'shipped_date') { return 'shipped'; }
   return it.stage;
 }
 
@@ -150,7 +152,7 @@ export function nextMove(ev, rows, opts) {
   var e = ev || {}; var o = e.order || {}; var st = o.status; var rank = stageRank(st); var op = opts || {};
   var ctx = { order: o, rows: rows || {}, items: e.items || [], untracked: op.untracked || {}, obsolete: !!op.obsolete };
   var out = { now: { stage: st || null, label: STAGE_WORDS[st] || txt(st) || 'not known' }, next: null, needs: [], blocks_later: [], earlier_open: [], hub_close: [],
-    counts: { done: 0, open: 0, not_sent: 0 }, bonded_usa: bondedUsa(o), note: null };
+    counts: { done: 0, open: 0, not_sent: 0 }, bonded_usa: bondedUsa(o), canada_domestic: canadaDomestic(o), note: null };
   if (st === 'cancelled') { out.note = 'Cancelled in Nextrade — nothing more is needed.'; return out; }
   if (st === 'closed') { out.note = 'Closed — nothing more is needed.'; return out; }
   if (rank < 0) { out.note = 'Nextrade sent a stage the Hub does not know (' + (txt(st) || 'blank') + ') — check the order in Nextrade.'; return out; }

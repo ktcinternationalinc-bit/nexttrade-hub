@@ -22,9 +22,9 @@ export const GROUP_PLAIN = {
   shipment_costs_missing: 'Releases missing what we paid for trucking or shipping, or invoice lines missing a unit or pounds. Profit is incomplete until entered.',
   shipping_quotes_missing: 'Releases in the Warehouse app with no shipping rate or quote entered. Enter it there so the shipping cost is known.',
   order_no_invoice: 'Shipped orders whose KTC invoice is missing, still a draft, awaiting approval or needs checking. The customer may not be billed yet.',
-  order_paperwork: 'Shipped orders where the Warehouse app still shows after-loading paperwork as not done. Finish it so the order can close.',
+  order_paperwork: 'Shipped orders with items still open in Nextrade. Each row names the shipped date and every open item, stage by stage.',
   order_preload: 'Orders still in Pre-load that are missing items needed before they can move to Shipping In Process.',
-  order_load_stage: 'Orders with a scheduled load that missed the deadline to move to Shipping In Process. The load may be at risk.',
+  order_load_stage: 'Orders with a load date while Pre-load or Shipping In Process is still open, or not Shipped after it. Urgent once the date comes.',
   order_scan_stage: 'Orders scanned out of the warehouse with a passed ship date, but still not marked Shipped in the Warehouse app.',
   collections: 'Customers who are overdue, plus arrival and final-payment reminders. Not in the feed yet; coming in a later build.',
   bank_lines: 'Bank deposits to match to invoices and expenses to sort into categories. Not in the feed yet; coming in a later build.',
@@ -98,9 +98,9 @@ const GROUP_GUIDE = {
   shipping_quotes_missing: ['Press Open release — the release opens in the Warehouse app.', 'Go to Shipping In Process and enter the missing rate or quote.', 'Save the release. It leaves this list after the next Warehouse shipping sync.'],
   // v55.83 (Max 10 Dec) — order items: "Fix in Nextrade → <section> ↗" opens the order's Nextrade edit page at the right section (new tab)
   order_no_invoice: ['Press “Open the invoice →” when the row has it — the draft or the invoice awaiting approval opens in the invoice editor. Otherwise press Go resolve — the Order report opens on that release.', 'Check its linked invoices and any warning about the match.', 'Create, finish or approve the KTC invoice. It leaves this list once a clean invoice is issued.'],
-  order_paperwork: ['Press “Fix in Nextrade → Post Load Documentation ↗”. The order opens in Nextrade (new tab) at that section; click its heading to open it.', 'Fill in the paperwork items the row names and press Submit.', 'It leaves this list when the Warehouse shows them all done. “Order report →” shows the Hub’s full list.'],
+  order_paperwork: ['Press “Fix in Nextrade ↗”. The order opens in Nextrade (new tab) at the earliest section with something open; click its heading to open it.', 'Fill in the items the row names, section by section, and press Submit after each.', 'It leaves this list when nothing is open any more, or the order is set to Canada domestic. “Order report →” shows the Hub’s full list.'],
   order_preload: ['Press “Fix in Nextrade ↗”. The order opens in Nextrade (new tab) at the section the button names; click its heading to open it.', 'Fill in the missing items the row names and press Submit.', 'It leaves this list when the Warehouse shows them done. “Order report →” shows the Hub’s full list.'],
-  order_load_stage: ['Press “Fix in Nextrade → Shipping In Process ↗”. The order opens in Nextrade (new tab) at that section.', 'Check the load date and time and fill in what is missing.', 'Press Submit so the order moves to Shipping In Process.'],
+  order_load_stage: ['Press “Fix in Nextrade ↗”. The order opens in Nextrade (new tab) at the earliest section with something open.', 'Fill in the fields the row names and press Submit. If the load already left, mark it Shipped; if it did not, change the load date.', 'It leaves this list when the order is up to date. It also leaves when the order is cancelled or set to Canada domestic.'],
   order_scan_stage: ['Press “Fix in Nextrade → Shipped ↗”. The order opens in Nextrade (new tab) at that section.', 'Check the shipment, enter the shipped date and tick “I confirm the date is correct”.', 'Press Submit (or have the Warehouse team do it). It leaves this list once the order shows Shipped.']
 };
 function sameSteps(a, b) { return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((step, i) => step === b[i]); }

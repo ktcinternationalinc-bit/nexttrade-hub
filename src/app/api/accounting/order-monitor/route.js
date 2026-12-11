@@ -25,6 +25,7 @@ import { readFeedBody } from '../../../../lib/warehouse-feed-read'; // v55.83-YA
 import { fetchAllPagesStrict } from '../../../../lib/paged-fetch';
 import { isInvoiceSettled, isSettleSqlMissing } from '../../../../lib/invoice-settled'; // Max 11 Dec 2026 — a settled invoice lets the order close
 import { orderWorkFeed } from '../../../../lib/order-work-feed';
+import { openByStage } from '../../../../lib/order-open-items';
 import { orderWorkFeedScope } from '../../../../lib/team-work-feed-server';
 import { nextMove } from '../../../../lib/order-next-move'; // Max 10 Dec: Now → Next and the full list the next move needs (the warehouse rule)
 
@@ -129,6 +130,7 @@ async function loadAll(db, opts) {
   if (Object.keys(idSet).length) { try { (await inChunks(db, 'users', 'id, name, email', 'id', Object.keys(idSet))).forEach(function (u) { names[u.id] = u.name || u.email; }); } catch (eU) { /* fail-soft */ } }
   var site = String(feed.site || cfg.host || '').replace(/^https?:\/\//, '');
   var untracked = untrackedOf(feed); // UU
+  var stageFields = !!(feed && feed.capabilities && feed.capabilities.order_stage_fields === true); // Max 11 Dec — the warehouse worked open_items out this time
   var out = [];
   (feed.orders || []).forEach(function (o) {
     if (opts && opts.orderId && Number(o.id) !== Number(opts.orderId)) { return; }
@@ -155,7 +157,10 @@ async function loadAll(db, opts) {
       invoices: invList, invoicePayments: invPays, importedPaid: imported, depositHub: depHub[o.id] || null, depositLinks: (links[o.id] || []).map(function (l) { return { bank_transaction_id: l.bank_transaction_id, amount: l.amount }; }),
       bills: rk ? (billsByRel[rk] || []) : [], exw: exw, blockers: blockers, closeOverride: closeOv, itemOverrides: ovs.filter(function (x) { return x.kind === 'item_na'; }), untracked: untracked }, nowMs);
     ev.links = { nextrade: site ? 'https://' + site + '/admin/orders/edit-order/' + o.id : null, hub: HUB_URL + '/?order=' + o.id };
-    try { ev.next_move = nextMove(ev, rows, { untracked: untracked, obsolete: isObs }); } catch (eNM) { ev.next_move = null; } // Max 10 Dec — where it is, where it goes next, what that needs (never blocks the list: the row falls back to Outstanding)
+    try { ev.next_move = nextMove(ev, rows, { untracked: untracked, obsolete: isObs }); } catch (eNM) { ev.next_move = null; }
+    // Max 11 Dec (order-stages notes 6 + 7) — what is still open, stage by stage, for the Work Feed's urgent order items: the warehouse's own
+    // list (o.open_items) when this copy sends it, else the Hub's mirror; Canada domestic applied. Never blocks the list.
+    try { ev.open_by_stage = openByStage(o, { rows: rows, items: ev.items, untracked: untracked, obsolete: isObs, stage_fields: stageFields }); } catch (eOI) { ev.open_by_stage = null; } // Max 10 Dec — where it is, where it goes next, what that needs (never blocks the list: the row falls back to Outstanding)
     ev.bills = rk ? (billsByRel[rk] || []) : []; ev.overrides = ovs; ev.deposit_links = links[o.id] || [];
     ev.invoice_release_linked = releasesOf(o.release_number).some(function (key) {
       return (invByRel[key] || []).some(activeInvoice);

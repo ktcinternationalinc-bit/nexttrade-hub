@@ -198,9 +198,13 @@ test('order management sees checklist and stage gaps, with unknown physical scan
   const paperwork = byRelease(result, '1002-9100', 'order_paperwork');
   assert(paperwork);
   assert.doesNotMatch(paperwork.steps.join(' '), /KTC Invoice Created/);
-  const preload = byRelease(result, '1002-9104', 'order_preload');
-  assert.match(preload.steps.join(' '), /Booking Number/);
-  assert.match(byRelease(result, '1002-9104', 'order_load_stage').issue, /missed the Shipping In Process deadline/);
+  // Max 11 Dec (order-stages 6a + note 7): the load date has passed with Pre-load / Shipping In Process open → one urgent load-date item naming
+  // the fields; the separate Pre-load item is not listed again for the same order
+  assert(!byRelease(result, '1002-9104', 'order_preload'));
+  const load = byRelease(result, '1002-9104', 'order_load_stage');
+  assert.match(load.issue, /^Release 1002-9104 — load date \d+ \w{3} \d{4}, 12:00 PM has passed, and Pre-Load Ready and Shipping In Process are not completed: Pre-Load Ready — Deposit Received; Shipping In Process — .*Booking Number/);
+  assert.equal(load.stuck, true);
+  assert.match(load.steps.join(' '), /The load date has come: bring the order status up to date in Nextrade now\./);
   assert(byRelease(result, '1002-9105', 'order_scan_stage'));
   assert(!byRelease(result, '1002-9106', 'order_scan_stage'));
 });
@@ -288,14 +292,14 @@ test('manager activity uses the actual recorded actor, skips restricted rows, an
 test('each order item names the exact Nextrade section to fix it in (or opens the one draft / in-approval invoice); the report row says Now → Next', async () => {
   const page = 'https://qa.nextrade-staging.com/admin/orders/edit-order/';
   const staff = await (await orderList('fixture-1', { feed_for: orderStaff })).json();
+  // Max 11 Dec (6b): a shipped order lists what is open in every stage from Shipping In Process through End Stage; Fix opens the earliest
   assert.deepEqual(byRelease(staff, '1002-9100', 'order_paperwork').fix,
-    { kind: 'nextrade', href: page + '100#post_loading_documentation_status_submission', section: 'post_loading_documentation', label: 'Post Load Documentation' });
-  assert.match(byRelease(staff, '1002-9100', 'order_paperwork').steps[0], /^Press “Fix in Nextrade → Post Load Documentation ↗”/);
-  assert.match(byRelease(staff, '1002-9100', 'order_paperwork').steps[1], /^In Post Load Documentation, fill in: .*KTC Report Sent.*Then press Submit\.$/);
-  const preload = byRelease(staff, '1002-9104', 'order_preload');
-  assert.equal(preload.fix.href, page + '104#preload_status_submission', 'the earliest section with something missing');
-  assert.match(preload.steps[1], /in Pre-Load Ready — Deposit; in Shipping In Process — .*Booking Number/);
-  assert.equal(byRelease(staff, '1002-9104', 'order_load_stage').fix.href, page + '104#shipping_in_process_status_submission');
+    { kind: 'nextrade', href: page + '100#shipping_in_process_status_submission', section: 'shipping_in_process', label: 'Shipping In Process' });
+  assert.match(byRelease(staff, '1002-9100', 'order_paperwork').issue, /^Release 1002-9100 shipped on \d+ \w{3} \d{4} — still open: Shipping In Process — .*Booking Number.*; Shipped — Items Shipped and Scanned Out; Post Load Documentation — .*KTC Report Sent.*; End Stage — .*Final Payment\.$/);
+  assert.doesNotMatch(byRelease(staff, '1002-9100', 'order_paperwork').issue, /Customer Email and all paperwork completed/, 'done items are not listed');
+  assert.match(byRelease(staff, '1002-9100', 'order_paperwork').steps[0], /^Press “Fix in Nextrade → Shipping In Process ↗”/);
+  assert.match(byRelease(staff, '1002-9100', 'order_paperwork').steps[1], /^Fill in, section by section: .*KTC Report Sent.*Press Submit after each section\.$/);
+  assert.equal(byRelease(staff, '1002-9104', 'order_load_stage').fix.href, page + '104#preload_status_submission', 'the earliest section with something missing');
   assert.equal(byRelease(staff, '1002-9105', 'order_scan_stage').fix.href, page + '105#shipped_status_submission');
   assert(staff.tasks.every(item => item.fix && item.fix.kind === 'nextrade' && item.fix.href.startsWith(page + item.target.id + '#')));
   const invoices = await (await orderList('fixture-1', { feed_for: invoiceStaff })).json();

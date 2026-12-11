@@ -54,6 +54,7 @@ export function NextMove(p) {
   return <div data-next-move={m.next.stage} style={{ color: INK }}>
     <div style={{ fontWeight: 800, fontSize: 12 }}>{'Now: ' + m.now.label}<span style={{ color: SUB }}>{' → '}</span>{'Next: ' + m.next.label}</div>
     <div style={{ color: SUB }}>{m.counts.done + ' of ' + (m.counts.done + m.counts.open) + ' done · entered in Nextrade → '}<SecLink link={link} section={own} /></div>
+    {m.canada_domestic && <div data-next-canada="1" style={{ fontWeight: 800, color: INK }}>Canada domestic order — only the Shipped step, “Customer Email and all paperwork completed” (Post Load) and “Final Payment” (End Stage) are needed; the rest shows as N/A.</div>}
     <ul style={{ margin: '2px 0 0', padding: 0 }}>{listed.map(function (it) { return line(it, own); })}</ul>
     {notSent.length > 0 && <div data-next-not-sent={notSent.length} style={{ display: 'flex', alignItems: 'flex-start', margin: '2px 0' }}><Mark s="not_sent" /><span>{notSent.length + ' order-detail field' + (notSent.length === 1 ? '' : 's') + ' — ' + NOT_SENT_WORDS + ' ('}<SecLink link={link} section="order_details" />{'): ' + notSent.map(function (it) { return it.label; }).join(' · ')}</span></div>}
     {m.blocks_later.map(function (b) { return <div key={b.stage} data-next-blocks={b.stage}><div style={head}>{'Will block ' + b.label + ':'}</div><ul style={{ margin: 0, padding: 0 }}>{b.items.map(function (it) { return line(it, null); })}</ul></div>; })}
