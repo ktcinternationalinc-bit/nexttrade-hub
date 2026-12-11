@@ -119,7 +119,7 @@ var REL = '1002-9148';
   var ff = find('freight', 'b-ff1');
   check('08: one paid freight bill, exactly in the agreed shape (money as strings with 2 decimals, New York dates, the bank, the check number)', JSON.stringify(ff) === JSON.stringify({
     bill_id: 'b-ff1', vendor_name: 'Example Forwarding', bill_number: 'FF-100', bill_date: '2026-05-20', currency: 'USD', total: '1000.00', invoiced_total: '1200.00', amount_for_release: '1000.00', other_releases: [],
-    validated: true, status: 'paid', paid_total: '1000.00', open_total: '0.00', hub_link: 'https://hub.example.test/?bill=b-ff1',
+    validated: true, status: 'paid', paid_total: '1000.00', open_total: '0.00', hub_link: 'https://hub.example.test/?bill=b-ff1', credited_total: '0.00', credits: [],
     payments: [{ payment_id: 'p1', paid_on: '2026-05-25', amount: '1000.00', bank: 'PNC', reference: '5521' }] }), ff);
   check('09: total = what is owed after the vendor-agreed reduction; invoiced_total = what the vendor invoiced', ff && ff.total === '1000.00' && ff.invoiced_total === '1200.00' && find('trucking', 'b-tr1').invoiced_total === '450.00');
   var t1 = find('trucking', 'b-tr1');
@@ -136,8 +136,18 @@ var REL = '1002-9148';
   check('15: a wire paid through RTM Capital carries its confirmed vendor wire date (as on the Bills screen); no bank line → bank Other', co && co.payments[0].paid_on === '2026-05-23' && co.payments[0].bank === 'Other');
   var br = find('unsorted', 'b-broker');
   check('16: a vendor credit that covers the bill makes it paid with nothing paid in cash (paid 0.00, open 0.00)', br && br.status === 'paid' && br.paid_total === '0.00' && br.open_total === '0.00', br);
+  check('16b: the credit is shown: credited_total 200.00 and the application (credit, date, amount), so paid + credited + open = total can be read (Codex 10 Dec)',
+    br && br.credited_total === '200.00' && JSON.stringify(br.credits) === JSON.stringify([{ credit_id: 'vc1', applied_on: '2026-05-30', amount: '200.00' }]), br);
+  check('16c: on every bill paid + credited + open = total (no bill here is overpaid)', ['freight', 'trucking', 'unsorted'].every(function (k) { return j[k].every(function (x) { return Math.abs(Number(x.paid_total) + Number(x.credited_total) + Number(x.open_total) - Number(x.total)) < 0.005; }); }), j);
+  check('16d: the answer says it matches on the release number only (order_id and the source are logged, never used to match)', j.matched_by === 'release_number');
+  var L = require(path.join(root, 'src/lib/release-costs-feed.js'));
+  var hb = { id: 'h1', record_status: 'active', shipment_direction: 'outbound', bill_type: 'shipping', release_number: '1002-9148', total_amount: 100, currency: 'USD', wave_business_id: US, validation_status: 'validated', bill_date: '2026-06-01' };
+  var hr = L.buildReleaseCosts({ release: '1002-9148', bills: [hb], payments: [{ id: 'hp', bill_id: 'h1', amount: 80, paid_date: '2026-06-02', voided: false }], credits: { h1: 20 },
+    creditApps: [{ id: 'ha', credit_id: 'hc', kind: 'bill', bill_id: 'h1', amount: 20, applied_date: '2026-06-03', voided: false }, { id: 'hv', credit_id: 'hc2', kind: 'bill', bill_id: 'h1', amount: 99, applied_date: '2026-06-04', voided: true }, { id: 'hr', credit_id: 'hc', kind: 'refund', bill_id: 'h1', amount: 5, applied_date: '2026-06-05', voided: false }], warehouseRows: [], bankLines: {}, privateAccounts: {}, hubUrl: '' }).freight[0];
+  check('16e: bill 100, paid 80, credit 20 = paid; paid 80.00, credited 20.00, open 0.00; a void credit and a refund are not listed (same rule as the total)',
+    hr && hr.status === 'paid' && hr.paid_total === '80.00' && hr.credited_total === '20.00' && hr.open_total === '0.00' && hr.credits.length === 1 && hr.credits[0].credit_id === 'hc', hr);
   check('17: no other bill data: each bill has exactly the agreed fields (no notes, attachments, categories, bank text)',
-    ['freight', 'trucking', 'unsorted'].every(function (k) { return j[k].every(function (x) { return Object.keys(x).join() === 'bill_id,vendor_name,bill_number,bill_date,currency,total,invoiced_total,amount_for_release,other_releases,validated,status,paid_total,open_total,hub_link,payments'; }); })
+    ['freight', 'trucking', 'unsorted'].every(function (k) { return j[k].every(function (x) { return Object.keys(x).join() === 'bill_id,vendor_name,bill_number,bill_date,currency,total,invoiced_total,amount_for_release,other_releases,validated,status,paid_total,open_total,hub_link,credited_total,credits,payments'; }); })
     && !/SECRET TEXT|acc-pnc|acc-private/.test(a.text));
   check('18: payments and bank lines are read only for the bills on this release (the other release’s payment is not in the answer)', !/"p9"/.test(a.text));
   check('19: nothing is written anywhere', DB.writes.length === 0);
@@ -167,9 +177,40 @@ var REL = '1002-9148';
     !/assertPermission|verifiedCaller|requireUser/.test(SRC) && /timingSafeEqual/.test(SRC) && !/=>|`/.test(SRC) && !/\.(insert|upsert|delete)\(/.test(SRC) && (SRC.match(/\.update\(/g) || []).length === 1 && /createHash\('sha256'\)\.update\(/.test(SRC));
   var TAX = fs.readFileSync(path.join(root, '__tests__/test-v55-83-tax-pack-access.js'), 'utf8');
   check('26: the route-walk test lists it as machine-only (only a secret gets in)', TAX.indexOf("'/api/hub-feed/release-costs'") > 0);
-  var PAGE = fs.readFileSync(path.join(root, 'src/app/page.jsx'), 'utf8');
-  check('27: the hub_link works: <hub>/?bill=<id> opens that bill in Accounting → Bills once the person is signed in (the Bills screen decides what they may see)',
-    /\[\?&\]bill=\(\[0-9a-f\]\{8\}/.test(PAGE) && PAGE.indexOf("setAcctDeepLink({ sub: 'bills', bill: { id: m0[1].toLowerCase()") > 0 && /if \(billLinkDone\.current \|\| !userProfile\?\.id\) return;/.test(PAGE));
+  var PAGE = fs.readFileSync(path.join(root, 'src/app/page.jsx'), 'utf8').split('\r\n').join('\n');
+  check('27a: <hub>/?bill=<id> asks Accounting for that bill as a link from outside (fromLink), once the person is signed in',
+    /\[\?&\]bill=\(\[0-9a-f\]\{8\}/.test(PAGE) && PAGE.indexOf("setAcctDeepLink({ sub: 'bills', bill: { id: m0[1].toLowerCase(), bill_number: '', title: '', section: '', fromLink: true } });") > 0
+    && /if \(billLinkDone\.current \|\| !userProfile\?\.id\) return;/.test(PAGE));
+  // 27b-d (Codex 10 Dec FAIL): the REAL AccountingTab, server-rendered, with every screen it holds replaced by an empty stand-in and Bills
+  // replaced by one that records what it was asked to open. Proves the bill target reaches Bills from a link, and that the old paths are unchanged.
+  var React = require(path.join(root, 'node_modules/react'));
+  var RDS = require(path.join(root, 'node_modules/react-dom/server'));
+  global.React = React; // the screens are written for the Next.js JSX runtime; the test transform needs React in scope
+  var seen = [];
+  var origLoad = Module._load;
+  Module._load = function (request, parent) {
+    if (parent && /AccountingTab\.jsx$/.test(String(parent.filename || '')) && /^\.\/[A-Za-z]/.test(request)) {
+      if (request === './BillsTab') { return { __esModule: true, default: function BillsStandIn(p) { seen.push({ target: p.openBillTarget || null, label: p.openedFromLabel, back: p.onBackFromBill || null }); return null; } }; }
+      return { __esModule: true, default: function StandIn() { return null; }, fetchHistory: function () { return Promise.resolve({}); } };
+    }
+    return origLoad.apply(this, arguments);
+  };
+  var ACC;
+  try { ACC = require(path.join(root, 'src/components/AccountingTab.jsx')).default; } finally { Module._load = origLoad; }
+  function renderAcc(extra) {
+    seen = [];
+    var props = Object.assign({ toast: {}, user: { id: 'u1' }, userProfile: { id: 'u1', role: 'super_admin' }, isSuperAdmin: true, modulePerms: {}, onReload: function () {}, onReturn: null, returnLabel: '', returnNote: '' }, extra);
+    try { RDS.renderToStaticMarkup(React.createElement(ACC, props)); } catch (eR) { return { error: String(eR && eR.message) }; }
+    return seen[seen.length - 1] || null;
+  }
+  var viaLink = renderAcc({ deepLink: { sub: 'bills', bill: { id: 'b-ff1', bill_number: '', title: '', section: '', fromLink: true } } });
+  check('27b: a link from the warehouse: Accounting hands Bills that exact bill, says where it came from, and shows no Back button',
+    !!viaLink && !viaLink.error && viaLink.target && viaLink.target.id === 'b-ff1' && viaLink.label === 'a link from the warehouse' && viaLink.back === null, viaLink);
+  var noFlag = renderAcc({ deepLink: { sub: 'bills', bill: { id: 'b-ff1', bill_number: '', title: '', section: '' } } });
+  check('27c: the same bill without the link mark and without a work-feed Back still opens nothing by itself (old behaviour kept)', !!noFlag && !noFlag.error && noFlag.target === null, noFlag);
+  var back0 = function () {};
+  var viaFeed = renderAcc({ deepLink: { sub: 'bills', bill: { id: 'b-tr1', bill_number: '', title: '', section: '' } }, onReturn: back0, returnLabel: 'your work feed' });
+  check('27d: from the work feed it still opens the bill with its Back to the feed (unchanged)', !!viaFeed && !viaFeed.error && viaFeed.target && viaFeed.target.id === 'b-tr1' && viaFeed.label === '📋 My work feed' && viaFeed.back === back0, viaFeed);
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

@@ -94,13 +94,13 @@ export async function GET(request) {
     var mine = billsOnRelease(release, bills, whRows);
     var ids = mine.map(function (b) { return b.id; });
 
-    var pays = []; var credits = {}; var bankLines = {}; var priv = {};
+    var pays = []; var credits = {}; var creditApps = []; var bankLines = {}; var priv = {};
     if (ids.length) {
       // 3. their payments (void ones are dropped by the rules) and vendor credits (a failed credit read stops: never a wrong paid / open)
       pays = await readIn(db, 'vendor_bill_payments', 'id, bill_id, amount, paid_date, bank_transaction_id, method, voided', 'bill_id', ids);
       var cr = await loadBillCredits(db, ids);
       if (cr.error) { throw new Error(cr.error); }
-      credits = cr.byBill || {};
+      credits = cr.byBill || {}; creditApps = cr.apps || [];
       // 4. a wire paid through RTM Capital: its confirmed vendor wire date, as on the Bills screen (if that cannot be read, the Hub date stays)
       if (pays.some(function (p) { return p.method === 'rtm' && p.voided !== true; })) {
         try {
@@ -121,7 +121,7 @@ export async function GET(request) {
         else { (pq.data || []).forEach(function (a) { if (a.plaid_account_id) { priv[a.plaid_account_id] = true; } }); }
       }
     }
-    var out = buildReleaseCosts({ release: release, bills: mine, payments: pays, credits: credits, warehouseRows: whRows, bankLines: bankLines, privateAccounts: priv, hubUrl: HUB_URL });
+    var out = buildReleaseCosts({ release: release, bills: mine, payments: pays, credits: credits, creditApps: creditApps, warehouseRows: whRows, bankLines: bankLines, privateAccounts: priv, hubUrl: HUB_URL });
     console.log('[release-costs] source=' + source + ' release=' + release + (orderId ? ' order_id=' + orderId : '') + ' freight=' + out.freight.length + ' trucking=' + out.trucking.length + ' unsorted=' + out.unsorted.length);
     return feedJson(out, 200);
   } catch (e) {

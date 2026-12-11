@@ -85,17 +85,20 @@ export function billsOnRelease(release, bills, warehouseRows) {
   });
 }
 
-// opts: { release, bills, payments, credits: {billId: credited}, warehouseRows, bankLines: {id: {bank_source, check_number, account_id}},
+// opts: { release, bills, payments, credits: {billId: credited}, creditApps: [vendor_credit_applications rows] (the detail), warehouseRows, bankLines: {id: {bank_source, check_number, account_id}},
 //         privateAccounts: {plaid_account_id: true} | null (null = could not be read: every bank reference is withheld),
 //         hubUrl, now }
 export function buildReleaseCosts(opts) {
   var release = cleanRelease(opts.release);
   var want = relKey(release);
   var index = indexWarehouseShippingReferences(opts.warehouseRows || []);
-  var out = { ok: true, release_number: release, generated_at: new Date(opts.now || Date.now()).toISOString(), freight: [], trucking: [], unsorted: [] };
+  // matched_by (Codex 10 Dec): bills are matched on the release number ONLY. order_id and X-Release-Source are logged, never used to
+  // match, so a release number used in two warehouse sections (main and obsolete) gets the same bills in both.
+  var out = { ok: true, release_number: release, matched_by: 'release_number', generated_at: new Date(opts.now || Date.now()).toISOString(), freight: [], trucking: [], unsorted: [] };
   if (!want) { return out; }
   var pays = (opts.payments || []).filter(function (p) { return p && p.voided !== true; });
   var credits = opts.credits || {};
+  var creditApps = (opts.creditApps || []).filter(function (a) { return a && a.voided !== true && (a.kind || 'bill') === 'bill' && a.bill_id; }); // the same live bill credits the total counts (creditsByBill)
   var banks = opts.bankLines || {};
   var priv = opts.privateAccounts;
   var hub = String(opts.hubUrl || '').replace(/\/+$/, '');
@@ -136,6 +139,12 @@ export function buildReleaseCosts(opts) {
       paid_total: money(bal.paid),
       open_total: money(Math.max(0, bal.open)),
       hub_link: hub ? hub + '/?bill=' + encodeURIComponent(b.id) : null,
+      // v55.83-AGB (Codex 10 Dec) — vendor credits applied to this bill, so paid_total + credited_total + open_total = total can be read
+      // (bill 100, paid 80, credit 20 = paid, open 0). credits: each live application, oldest first.
+      credited_total: money(cr),
+      credits: creditApps.filter(function (a) { return a.bill_id === b.id; })
+        .sort(function (x, y) { return String(x.applied_date || '').localeCompare(String(y.applied_date || '')) || String(x.id).localeCompare(String(y.id)); })
+        .map(function (a) { return { credit_id: a.credit_id || null, applied_on: nyDate(a.applied_date), amount: money(a.amount) }; }),
       payments: payments
     });
   });

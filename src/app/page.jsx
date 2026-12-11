@@ -601,7 +601,7 @@ function HubApp() {
     billLinkDone.current = true;
     try { var u0 = new URL(window.location.href); u0.searchParams.delete('bill'); window.history.replaceState(window.history.state, '', u0.pathname + u0.search + u0.hash); } catch (e1) {}
     setAcctReturn(null);
-    setAcctDeepLink({ sub: 'bills', bill: { id: m0[1].toLowerCase(), bill_number: '', title: '', section: '' } });
+    setAcctDeepLink({ sub: 'bills', bill: { id: m0[1].toLowerCase(), bill_number: '', title: '', section: '', fromLink: true } }); // fromLink: Accounting opens it without a work-feed Back (Codex 10 Dec)
     setTab('accounting');
   }, [userProfile?.id]);
   const [modulePerms, setModulePerms] = useState({});
