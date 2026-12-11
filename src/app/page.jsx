@@ -43,6 +43,7 @@ import PersonalDashboard from '../components/PersonalDashboard';
 // that renders on the dashboard without a tab switch.
 import DashboardPrioritySections from '../components/DashboardPrioritySections';
 import WorkFeed from '../components/WorkFeed';
+import DashboardToolbarTotals from '../components/DashboardToolbarTotals';
 import NewHome from '../components/NewHome'; // New Home: Ask the Hub + the black layout (Max 8 Dec) — only with the New menu switch ON
 import MyDaySuperTab from '../components/MyDaySuperTab'; // My day try-out (5 Dec 2026): super admin "out of the ordinary"
 import { fetchAllPagesStrict } from '../lib/paged-fetch'; // v55.83-AAA rev4 — the invoice list stops with an error on any failed page // v55.83-AAA — 📋 My work feed, first on the home screen
@@ -6003,7 +6004,12 @@ function HubApp() {
             Renders only on dashboard to keep other tabs distraction-free. */}
         {tab === 'dashboard' && seeEgyptDash && (
           <div className="hidden md:block px-4 py-1.5 border-t border-zinc-900 overflow-hidden" data-egypt-strip="1" style={{ background: '#0a0a0a' }}>
-            <div className="flex items-center gap-6 text-[10px] font-mono whitespace-nowrap overflow-x-auto" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
+            <div className="flex items-center gap-4 text-[10px] font-mono whitespace-nowrap" style={{ fontFamily: '"JetBrains Mono", monospace' }}>
+              <DashboardToolbarTotals key={user?.id} userId={user?.id} activity={<>
+                <span><span className="text-zinc-500">USERS</span> <span className="text-zinc-200 tabular-nums">{teamUsers.length}</span></span>
+                <span><span className="text-zinc-500">INV</span> <span className="text-zinc-200 tabular-nums">{invoices.length}</span></span>
+                <span><span className="text-zinc-500">TXN</span> <span className="text-zinc-200 tabular-nums">{treasury.length}</span></span>
+              </>}>
               {(() => {
                 const todayN = todayET();
                 const monthStart = todayN.substring(0, 7) + '-01';
@@ -6022,13 +6028,10 @@ function HubApp() {
                     <span><span className="text-zinc-500">OVERDUE</span> <span className={'tabular-nums ' + (overdue > 0 ? 'text-orange-400' : 'text-zinc-200')}>{fE(overdue)}</span></span>
                     <span className="text-zinc-700">│</span>
                     <span><span className="text-zinc-500">CHECKS PEND</span> <span className="text-zinc-200 tabular-nums">{fE(pendCk)}</span></span>
-                    <span className="text-zinc-700">│</span>
-                    <span><span className="text-zinc-500">USERS</span> <span className="text-zinc-200 tabular-nums">{teamUsers.length}</span></span>
-                    <span><span className="text-zinc-500">INV</span> <span className="text-zinc-200 tabular-nums">{invoices.length}</span></span>
-                    <span><span className="text-zinc-500">TXN</span> <span className="text-zinc-200 tabular-nums">{treasury.length}</span></span>
                   </>
                 );
               })()}
+              </DashboardToolbarTotals>
             </div>
           </div>
         )}
