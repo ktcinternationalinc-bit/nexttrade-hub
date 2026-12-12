@@ -36,6 +36,8 @@ import { contentType } from '../../../../lib/ktc-wave-archive';
 // Tax portal → Income & expenses (v55.83-AGW): the category table, its lines and where a line can move (portal-income-expenses.js)
 import { IE_BOOKS, ieRowsFromWave, ieRowsFromCash, ieRowsFromClickbooks, ieRowsFromBank, mergeIncomeExpenses, ieLinesFromWave, ieLinesFromCash, ieLinesFromBank, ieLinesOf, ieLinesResult, ieTargetsFromWave, ieTargetsFromCash } from '../../../../lib/portal-income-expenses';
 import { NEXTRADE_WAVE_LAST_DAY } from '../../../../lib/tax-pack-reports';
+// KTC Internal view (Max 12 Dec 2026): the Tax view / Internal view switch on the Profit & Loss and Income & expenses (tax-pack-reports)
+import { internalViewAllowed, INTERNAL_REFUSED, ktcRtmFromWave, ktcRtmFromClickbooks, internalParts, internalSummary, internalSegment, rtmOutNotCategorised } from '../../../../lib/tax-pack-reports';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -104,6 +106,12 @@ export async function POST(req) {
   if (!TP_REPORTS[report] && !TP_PORTAL_ACTIONS[report]) { return fail('Unknown report.'); }
   var from = String(body.from || ''); var to = String(body.to || '');
   if (!validDate(from) || !validDate(to) || from > to) { return fail('Choose a valid period.'); }
+  // KTC Internal view (Max 12 Dec 2026): asked for with body.internal === true, on the Profit & Loss and Income & expenses only. Anyone
+  // internalViewAllowed says no to (not KTC; not the super admin or switched on; an accountant) is refused here, before anything is read.
+  if (body.internal === true) {
+    if (report !== 'profit_loss' && report !== 'ie_categories') { return fail('The Internal view is on the Profit & Loss and Income & expenses only.'); }
+    if (!internalViewAllowed(company, who)) { return fail(INTERNAL_REFUSED, 403); }
+  }
   // Visibility window for reports (accountant-access.js): OFF today (GM 5 Dec, until Max decides). When switched on, anyone but the
   // super admin gets report periods that start no earlier than the window, and a period wholly before it is refused.
   if (REPORTS_USE_VISIBILITY_WINDOW === true && !who.superAdmin) {
@@ -115,7 +123,7 @@ export async function POST(req) {
   var db = who.db; var out = { ok: true, company: company, report: report, from: from, to: to, basis: basisWords(company, basis), basis_key: basis, notes: [], sources: SOURCES, companies: who.companies };
   try {
     if (TP_PORTAL_ACTIONS[report]) { var pr = await buildPortal(db, who, company, report, from, to, out, body); if (pr && pr.fail) { return fail(pr.fail, pr.status || 503); } return NextResponse.json(out, { headers: HEADERS }); }
-    var r = await build(db, who, company, report, from, to, out);
+    var r = await build(db, who, company, report, from, to, out, body.internal === true);
     if (r && r.fail) { return fail(r.fail, r.status || 503); }
     return NextResponse.json(out, { headers: HEADERS });
   } catch (e) {
@@ -123,7 +131,7 @@ export async function POST(req) {
   }
 }
 
-async function build(db, who, company, report, from, to, out) {
+async function build(db, who, company, report, from, to, out, internal) {
   var segs = segmentsFor(company, from, to); out.segments = segs;
   var i, s, x;
 
@@ -153,6 +161,9 @@ async function build(db, who, company, report, from, to, out) {
       var late = await waveTotals(db, from > KTC_WAVE_LAST_DAY ? from : KTC_HUB_FIRST_DAY, to);
       if (!late.error && late.rows.length) { var lr0 = pnlRowsFromWave(late.rows); if (out.basis_key === 'cash') { lr0 = lr0.concat(cashAdjustFromWave(late.rows)); } var lp = mergePnl([{ source: 'wave_ktc', rows: lr0 }]); out.after_cutover_wave_net_minor = lp.net_minor; }
     }
+    // KTC Internal view: the switch is offered only to whom it is allowed; the internal rows only when asked (the POST refused anyone else)
+    if (internalViewAllowed(company, who)) { out.internal_allowed = true; }
+    if (internal === true && internalViewAllowed(company, who) && out.data) { var iv = await internalView(db, who, from, to, segs, parts, false); if (iv.fail) { return iv; } out.internal = iv.internal; }
     return null;
   }
 
@@ -401,11 +412,54 @@ async function portalIeParts(db, who, company, from, to, basis, out) {
   if (!who.payroll && parts.some(function (p) { return payrollIn(p.rows); })) { return { fail: PAYROLL_REFUSED, status: 403 }; }
   return { parts: parts, segs: segs };
 }
-async function portalIeCategories(db, who, company, from, to, out) {
+async function portalIeCategories(db, who, company, from, to, out, body) {
   var pp = await portalIeParts(db, who, company, from, to, out.basis_key, out); if (pp.fail) { return pp; }
   out.segments = pp.segs; out.data = mergeIncomeExpenses(pp.parts);
   if (company === 'ktc') { addNote(out, KTC_BASIS_NOTE[out.basis_key]); }
+  // KTC Internal view (internalView below): the switch only for whom it is allowed; the internal rows only when asked
+  if (internalViewAllowed(company, who)) { out.internal_allowed = true; }
+  if (body && body.internal === true && internalViewAllowed(company, who)) { var iv = await internalView(db, who, from, to, pp.segs, pp.parts, true); if (iv.fail) { return iv; } out.internal = iv.internal; }
   return null;
+}
+// ---------- KTC Internal view (Max 12 Dec 2026: "there still has to be that button that we can show with the internal P&L, which shows me the
+// breakdown. Like, so I'll see the breakdown from RTM"; tax-pack-reports internalParts). Asked for only with body.internal === true, and the
+// POST refuses anyone internalViewAllowed says no to BEFORE anything is read. Read-only. The sends: KTC's Wave lines (to 31 Oct 2026) and the
+// Hub books' ledger (from 1 Nov 2026) of KTC's own period. RTM's spending: RTM's categorised Hub bank lines of the SAME dates (not RTM's
+// Nov–Oct tax year), private accounts left out as everywhere here.
+async function ktcRtmMoved(db, segs, parts) {
+  var moved = {}; var i, s, x;
+  for (i = 0; i < segs.length; i++) {
+    s = segs[i];
+    if (s.source === 'wave_ktc') {
+      x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive (KTC’s sends to RTM)', x.error); }
+      if (!x.complete) { return { fail: 'This period holds too many KTC Wave lines for the Internal view — choose a shorter period.', status: 422 }; }
+      moved.wave_ktc = ktcRtmFromWave(x.rows);
+    } else if (s.source === 'clickbooks') {
+      x = await clickbooks(db, 'general_ledger', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); }
+      var cb = (parts || []).filter(function (p) { return p.source === 'clickbooks'; })[0];
+      moved.clickbooks = ktcRtmFromClickbooks(x.data, cb ? cb.rows : []);
+    }
+  }
+  return { moved: moved };
+}
+async function rtmSpending(db, from, to, who) {
+  var lr = await bankLines(db, 'rtm', from, to); if (lr.error) { return lr.capped ? { fail: 'This period holds too many RTM bank lines for the Internal view — choose a shorter period.', status: 422 } : readError('RTM’s bank lines', lr.error); }
+  var ac = await bankAccounts(db, 'rtm'); if (ac.error) { return readError('RTM’s bank accounts', ac.error); }
+  var cr = await bankCategories(db, 'rtm'); if (cr.error) { return readError('RTM’s categories', cr.error); }
+  var cov = await rtmHubCoverage(db); if (cov.error) { return readError('The RTM bank accounts', cov.error); }
+  var rows = lr.rows; var left = 0;
+  if (!who.privateAll) { rows = rows.filter(function (l) { if (l.account_id && ac.private[l.account_id]) { left++; return false; } return true; }); }
+  return { rows: rows, cats: cr.rows, privateLeftOut: left, firstByMask: cov.firstByMask };
+}
+// parts: the Tax view parts of the period; ie: Income & expenses rows (lines, debits, credits) instead of P&L rows → { internal } | { fail }
+async function internalView(db, who, from, to, segs, parts, ie) {
+  var mv = await ktcRtmMoved(db, segs, parts); if (mv.fail) { return mv; }
+  var rt = await rtmSpending(db, from, to, who); if (rt.fail) { return rt; }
+  var rtmRows = ie ? ieRowsFromBank(rt.rows, rt.cats).rows : pnlFromBank(rt.rows, rt.cats).rows;
+  if (!who.payroll && payrollIn(rtmRows)) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+  var ip = internalParts(parts, mv.moved, rtmRows);
+  var sm = internalSummary(mv.moved, ip, { review: rtmOutNotCategorised(rt.rows, rt.cats), private_left_out: rt.privateLeftOut, first_by_mask: rt.firstByMask });
+  return { internal: { data: ie ? mergeIncomeExpenses(ip.parts) : mergePnl(ip.parts), summary: sm.summary, notes: sm.notes, segment: internalSegment(from, to) } };
 }
 // the lines of ONE category (body.account = its name; body.source = one book, optional) — or body.review: the bank lines with no category
 async function portalIeLines(db, who, company, from, to, out, body) {
@@ -486,7 +540,7 @@ async function buildPortal(db, who, company, report, from, to, out, body) {
     return null;
   }
   if (report === 'cash_flow') { return portalCashFlow(db, who, company, from, to, out); }
-  if (report === 'ie_categories') { return portalIeCategories(db, who, company, from, to, out); }
+  if (report === 'ie_categories') { return portalIeCategories(db, who, company, from, to, out, body || {}); }
   if (report === 'ie_lines') { return portalIeLines(db, who, company, from, to, out, body || {}); }
   if (report === 'ie_targets') { return portalIeTargets(db, who, company, out, body || {}); }
   if (report === 'drill') { return portalDrill(db, who, company, from, to, out, body || {}); }

@@ -21,10 +21,13 @@ import { hubFetch } from '../../lib/hub-fetch';
 import { fetchPdf } from '../BankStatementsPortal';
 import RulesBox, { RuleForm } from './PortalRules';
 import { IE_RULES_SENTENCE, ieRuleDraft } from '../../lib/portal-line-rules';
+// KTC Internal view (Max 12 Dec 2026): the same Tax view / Internal view switch as the Profit & Loss
+import { ViewSwitch, InternalSummary } from './PortalReports';
+import { SOURCES, INTERNAL_SOURCE, INTERNAL_NOTE } from '../../lib/tax-pack-reports';
 
 var C = THEME; var GOLD = C.gold || '#c9a640';
 var SHORT = { ktc: 'KTC', nextrade: 'Nextrade', rtm: 'RTM' };
-var BOOK_TAG = { wave_ktc: 'Wave', wave_cash: 'Wave', hub_bank: 'Bank', clickbooks: 'Hub books' };
+var BOOK_TAG = { wave_ktc: 'Wave', wave_cash: 'Wave', hub_bank: 'Bank', clickbooks: 'Hub books', rtm_spent: 'RTM bank' };
 var SHOW = [['all', 'All'], ['in', 'Income'], ['out', 'Costs']];
 var IN_GROUPS = { income: 1, other_income: 1 };
 var PAGE = 300;
@@ -54,7 +57,7 @@ function InvoiceView(props) {
       <tbody>{items.map(function (x, xi) { return <tr key={xi}><td style={cell}>{x.description}</td><td style={num}>{x.quantity}</td><td style={num}>{amt(x.amount)}</td></tr>; })}</tbody></table>}
   </div>;
 }
-function tag(source) { return <span key={source} title={IE_BOOKS[source] || source} style={{ display: 'inline-block', background: SRC_COLOR[source] || '#3f3f46', color: '#fff', fontSize: 11, fontWeight: 700, padding: '1px 6px', marginRight: 4 }}>{BOOK_TAG[source] || source}</span>; }
+function tag(source) { return <span key={source} title={IE_BOOKS[source] || SOURCES[source] || source} style={{ display: 'inline-block', background: SRC_COLOR[source] || '#3f3f46', color: '#fff', fontSize: 11, fontWeight: 700, padding: '1px 6px', marginRight: 4 }}>{BOOK_TAG[source] || source}</span>; }
 function Kpi(props) {
   return <div style={{ background: C.panel, border: '1px solid ' + (props.accent || C.line), borderTop: '3px solid ' + (props.accent || C.line), padding: '10px 14px', minWidth: 150, flex: '1 1 150px', cursor: props.onClick ? 'pointer' : 'default' }}
     onClick={props.onClick} role={props.onClick ? 'button' : undefined} tabIndex={props.onClick ? 0 : undefined} onKeyDown={props.onClick ? function (e) { if (e.key === 'Enter') { props.onClick(); } } : undefined}>
@@ -82,17 +85,21 @@ export default function PortalIncomeExpenses(props) {
   var [docs, setDocs] = useState({}); var [docsErr, setDocsErr] = useState(''); var [docNotes, setDocNotes] = useState([]); var [docRow, setDocRow] = useState(null); var [docMsg, setDocMsg] = useState(null); var [docsTry, setDocsTry] = useState(0);
   var [ruleRow, setRuleRow] = useState(null); var [rulesOpen, setRulesOpen] = useState(false);
   var docsAsked = useRef({});
+  // KTC Internal view (Max 12 Dec 2026): offered only when the server says so (internal_allowed); its table is read from the server when chosen
+  var [view, setView] = useState('tax'); var [inner, setInner] = useState(null); var [innerErr, setInnerErr] = useState(''); var [innerBusy, setInnerBusy] = useState(false);
+  var innerNo = useRef(0);
   function resetDocs() { docsAsked.current = {}; setDocs({}); setDocsErr(''); setDocNotes([]); setDocRow(null); setDocMsg(null); setRuleRow(null); }
 
   function load(force) {
     if (!period) { return; }
+    if (force) { innerNo.current++; setInner(null); setInnerBusy(false); setInnerErr(''); } // the Internal view is read again too
     var n = ++readNo.current; setBusy(true); setErr('');
     ask('ie_categories', {}, period, force).then(function (j) {
       if (n !== readNo.current) { return; }
       setBusy(false); if (j && j.ok) { setRes(j); } else { setRes(null); setErr((j && j.error) || 'Could not load.'); }
     });
   }
-  useEffect(function () { viewNo.current++; linesNo.current++; setRes(null); setOpen(null); setLines(null); setEdit(null); setToast(''); setWarn(''); resetDocs(); setRulesOpen(false); load(false); }, [company, period ? period.from : '', period ? period.to : '', props.basis]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { viewNo.current++; linesNo.current++; setRes(null); setOpen(null); setLines(null); setEdit(null); setToast(''); setWarn(''); resetDocs(); setRulesOpen(false); innerNo.current++; setView('tax'); setInner(null); setInnerErr(''); setInnerBusy(false); load(false); }, [company, period ? period.from : '', period ? period.to : '', props.basis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function openCat(o) {
     var n = ++linesNo.current; setOpen(o); setEdit(null); setLines(null); setLinesErr(''); setLinesBusy(true); setLimit(PAGE); setLineFind(''); resetDocs();
@@ -102,6 +109,15 @@ export default function PortalIncomeExpenses(props) {
     });
   }
   function close() { linesNo.current++; setOpen(null); setLines(null); setEdit(null); resetDocs(); }
+  function loadInternal() {
+    if (!period) { return; }
+    var n = ++innerNo.current; setInnerBusy(true); setInnerErr('');
+    ask('ie_categories', { internal: true }, period, true).then(function (j) {
+      if (n !== innerNo.current) { return; }
+      setInnerBusy(false);
+      if (j && j.ok && j.company === company && j.internal && j.internal.data) { setInner(j); } else { setInnerErr((j && j.error) || 'The Internal view could not be read.'); }
+    });
+  }
   useEffect(function () {
     if (!open) { return undefined; }
     function onKey(e) { if (e.key === 'Escape') { close(); } }
@@ -150,7 +166,11 @@ export default function PortalIncomeExpenses(props) {
     });
   }
 
-  var d = res && res.ok && res.company === company ? res.data : null;
+  var mayInternal = !!(res && res.ok && res.company === company && company === 'ktc' && res.internal_allowed === true);
+  var internalOn = mayInternal && view === 'internal';
+  var d = internalOn ? (inner && inner.company === company ? inner.internal.data : null) : (res && res.ok && res.company === company ? res.data : null);
+  // the Internal view chosen and not read yet (first click, after Refresh or a rule): read it
+  useEffect(function () { if (internalOn && !inner && !innerBusy && !innerErr) { loadInternal(); } }, [internalOn, inner, innerBusy, innerErr]); // eslint-disable-line react-hooks/exhaustive-deps
   var sections = useMemo(function () {
     if (!d) { return []; }
     var f = find.trim().toLowerCase();
@@ -165,19 +185,20 @@ export default function PortalIncomeExpenses(props) {
   function excelCategories() {
     if (!d) { return; }
     import('xlsx').then(function (XLSX) {
-      var aoa = [[SHORT[company] + ' — Income & expenses'], ['Period: ' + period.from + ' to ' + period.to + (res.basis ? ' · ' + res.basis : '')], ['Books: ' + (res.segments || []).map(function (s) { return IE_BOOKS[s.source] + ' ' + s.from + ' to ' + s.to; }).join('; ')], [],
+      var aoa = [[SHORT[company] + ' — Income & expenses' + (internalOn ? ' — INTERNAL VIEW (not for the tax return)' : '')], ['Period: ' + period.from + ' to ' + period.to + (res.basis ? ' · ' + res.basis : '')], ['Books: ' + (res.segments || []).map(function (s) { return IE_BOOKS[s.source] + ' ' + s.from + ' to ' + s.to; }).join('; ')], [],
         ['Category', 'Books', 'Lines', 'Debits', 'Credits', 'Amount']];
       d.sections.forEach(function (s) {
         if (!s.rows.length) { return; }
         aoa.push([s.label.toUpperCase()]);
-        s.rows.forEach(function (r) { aoa.push([r.account, r.sources.map(function (x) { return IE_BOOKS[x]; }).join(', '), r.lines_known ? r.lines : '', r.amounts_known ? r.debit_minor / 100 : '', r.amounts_known ? r.credit_minor / 100 : '', r.amount_minor / 100]); });
+        s.rows.forEach(function (r) { aoa.push([r.account, r.sources.map(function (x) { return IE_BOOKS[x] || SOURCES[x]; }).join(', '), r.lines_known ? r.lines : '', r.amounts_known ? r.debit_minor / 100 : '', r.amounts_known ? r.credit_minor / 100 : '', r.amount_minor / 100]); });
         aoa.push(['Total ' + s.label, '', s.lines, s.debit_minor / 100, s.credit_minor / 100, s.total_minor / 100]);
       });
       aoa.push([]); aoa.push(['Gross profit', '', '', '', '', d.gross_profit_minor / 100]); aoa.push(['Net profit', '', '', '', '', d.net_minor / 100]);
       if (d.review && d.review.count) { aoa.push(['Bank lines not categorised yet (not in the totals)', '', d.review.count, d.review.money_out_minor / 100, d.review.money_in_minor / 100, '']); }
+      if (internalOn && inner) { aoa.push([]); [INTERNAL_NOTE].concat(inner.internal.notes || []).forEach(function (t) { aoa.push([t]); }); }
       var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 50 }, { wch: 34 }, { wch: 8 }, { wch: 15 }, { wch: 15 }, { wch: 15 }];
       var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Income & expenses');
-      XLSX.writeFile(wb, SHORT[company] + '-Income-and-expenses-' + period.from + '-to-' + period.to + '.xlsx');
+      XLSX.writeFile(wb, SHORT[company] + '-Income-and-expenses-' + (internalOn ? 'INTERNAL-' : '') + period.from + '-to-' + period.to + '.xlsx');
     }).catch(function () { setErr('The Excel file could not be made.'); });
   }
   function excelLines() {
@@ -292,9 +313,14 @@ export default function PortalIncomeExpenses(props) {
       <span style={{ display: 'inline-flex', gap: 6 }}>
         {mayRules && <button type="button" style={Object.assign({}, ctl, rulesOpen ? on : {})} aria-pressed={rulesOpen} onClick={function () { setRulesOpen(!rulesOpen); }} title={IE_RULES_SENTENCE}>Rules</button>}
         <button type="button" style={ctl} onClick={excelCategories} disabled={!d}>Excel</button>
-        <button type="button" style={ctl} onClick={function () { load(true); }} disabled={busy}>Refresh</button>
+        <button type="button" style={ctl} onClick={function () { load(true); }} disabled={busy || innerBusy}>Refresh</button>
       </span>
     </div>
+    {mayInternal && <ViewSwitch view={view} onPick={function (v) { if (v === 'internal') { close(); } setView(v); }} busy={innerBusy} />}
+    {internalOn && innerBusy && !inner && <div role="status" style={{ color: C.dim, padding: '10px 0' }}>Reading the Internal view…</div>}
+    {internalOn && innerErr && !inner && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{innerErr} <button type="button" style={Object.assign({}, small, { marginLeft: 8 })} onClick={function () { setInnerErr(''); }}>Try again</button></div>}
+    {internalOn && inner && <InternalSummary s={inner.internal.summary} />}
+    {internalOn && inner && <div style={{ color: C.dim, fontSize: 13, marginBottom: 10 }}>In the Internal view the categories do not open their lines and nothing can be moved — switch to Tax view for that.</div>}
     {rulesOpen && !open && <RulesBox key={company} company={company} mayEdit={mayRuleEdit} onClose={function () { setRulesOpen(false); }} onChanged={rulesChanged} />}
     {err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{err}</div>}
     {toast && <div role="status" style={{ background: C.ok, color: '#000', padding: '8px 12px', marginBottom: 12, fontWeight: 700 }}>{toast}</div>}
@@ -307,11 +333,11 @@ export default function PortalIncomeExpenses(props) {
         <Kpi label="Expenses" value={money(d.expense_minor + d.other_expense_minor)} sub={d.other_expense_minor ? 'incl. other expenses ' + money(d.other_expense_minor) : null} />
         <Kpi label="Net profit" value={money(d.net_minor)} accent={GOLD} color={d.net_minor < 0 ? '#f87171' : GOLD} />
         <Kpi label="Lines" value={count(d.lines)} sub={d.sections.reduce(function (s, x) { return s + x.rows.length; }, 0) + ' categories'} />
-        {d.review && d.review.count > 0 && <Kpi label="Not categorised yet" value={count(d.review.count)} accent={C.gap} color="#f87171" sub={'Click to sort them · out ' + money(d.review.money_out_minor) + ' / in ' + money(d.review.money_in_minor)} onClick={function () { openCat({ review: true }); }} />}
+        {d.review && d.review.count > 0 && <Kpi label="Not categorised yet" value={count(d.review.count)} accent={C.gap} color="#f87171" sub={'Click to sort them · out ' + money(d.review.money_out_minor) + ' / in ' + money(d.review.money_in_minor)} onClick={internalOn ? undefined : function () { openCat({ review: true }); }} />}
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10, color: C.dim, fontSize: 12 }}>
         <span style={{ fontWeight: 800, letterSpacing: 0.5, textTransform: 'uppercase' }}>Books</span>
-        {(res.segments || []).map(function (s) { return <span key={s.source + s.from} style={{ border: '1px solid ' + C.line, padding: '3px 8px' }}>{tag(s.source)}{IE_BOOKS[s.source]} · {s.from} → {s.to}</span>; })}
+        {(res.segments || []).concat(internalOn && inner && inner.internal.segment ? [inner.internal.segment] : []).map(function (s) { return <span key={s.source + s.from} style={{ border: '1px solid ' + C.line, padding: '3px 8px' }}>{tag(s.source)}{IE_BOOKS[s.source] || SOURCES[s.source]} · {s.from} → {s.to}</span>; })}
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 }}>
         <input type="search" value={find} onChange={function (e) { setFind(e.target.value); }} placeholder="Find a category…" aria-label="Find a category" style={Object.assign({}, ctl, { cursor: 'text', minWidth: 240 })} />
@@ -327,7 +353,7 @@ export default function PortalIncomeExpenses(props) {
               return [<tr key={'h' + s.group}><td colSpan={6} style={Object.assign({}, cell, { color: GOLD, fontWeight: 800, fontSize: 12, letterSpacing: 0.8, textTransform: 'uppercase', background: '#0a0a0a', paddingTop: 12 })}>{s.label}</td></tr>]
                 .concat(s.shown.map(function (r) {
                   var isOpen = open && !open.review && open.account === r.account;
-                  var canOpen = !r.adjustment;
+                  var canOpen = !r.adjustment && !internalOn; // the Internal view's rows are not one book's lines
                   return <tr key={s.group + '|' + r.account} className={isOpen ? 'tp-open' : undefined} onClick={canOpen ? function () { openCat({ account: r.account }); } : undefined} style={{ cursor: canOpen ? 'pointer' : 'default' }} tabIndex={canOpen ? 0 : undefined} onKeyDown={canOpen ? function (e) { if (e.key === 'Enter') { openCat({ account: r.account }); } } : undefined}>
                     <td style={Object.assign({}, cell, { borderLeft: '3px solid ' + (isOpen ? GOLD : 'transparent') })}>
                       <span style={{ fontWeight: 600 }}>{r.account}</span>
@@ -336,6 +362,7 @@ export default function PortalIncomeExpenses(props) {
                       {r.guessed && <span title="Sorted by its name — the accountant confirms it" style={{ background: '#3f3f46', color: '#fff', fontSize: 11, fontWeight: 700, padding: '1px 6px', marginLeft: 6 }}>Sorted by name</span>}
                       {r.moved_lines > 0 && <span style={{ color: GOLD, fontSize: 12 }}> · {r.moved_lines} moved here</span>}
                       {r.payroll && <span style={{ color: C.dim, fontSize: 12 }}> · payroll</span>}
+                      {r.sources.indexOf(INTERNAL_SOURCE) >= 0 && <span style={{ background: GOLD, color: '#000', fontSize: 11, fontWeight: 800, padding: '1px 6px', marginLeft: 6 }}>{r.lines_known ? 'RTM spent' : 'sent − spent'}</span>}
                     </td>
                     <td style={cell}>{r.sources.map(tag)}</td>
                     <td style={num}>{r.lines_known ? count(r.lines) : '—'}</td>
@@ -350,7 +377,7 @@ export default function PortalIncomeExpenses(props) {
           </tbody>
         </table>
       </div>
-      {(res.notes || []).length > 0 && <div style={{ marginTop: 10 }}>{res.notes.map(function (n) { return <div key={n} style={{ color: C.dim, fontSize: 12, marginTop: 3 }}>· {n}</div>; })}</div>}
+      {(internalOn && inner ? (inner.internal.notes || []).concat(res.notes || []) : (res.notes || [])).length > 0 && <div style={{ marginTop: 10 }}>{(internalOn && inner ? (inner.internal.notes || []).concat(res.notes || []) : res.notes).map(function (n) { return <div key={n} style={{ color: internalOn ? '#fcd34d' : C.dim, fontSize: 12, marginTop: 3 }}>· {n}</div>; })}</div>}
     </>}
 
     {open && <div onClick={close} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', zIndex: 40 }} aria-hidden="true" />}

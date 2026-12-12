@@ -5,7 +5,7 @@
 export var THEME = { bg: '#000', panel: '#0b0b0b', line: '#262626', text: '#f5f5f5', dim: '#a3a3a3', gap: '#dc2626', check: '#ca8a04', ok: '#16a34a', blue: '#2563eb', gold: '#c9a640' };
 var C = THEME;
 // a colour per book (the SOURCES tags)
-export var SRC_COLOR = { wave_ktc: '#7c3aed', clickbooks: '#2563eb', wave_cash: '#9333ea', hub_bank: '#0891b2', hub_invoices: '#2563eb', hub_bills: '#2563eb', ktc_wave_to_rtm: '#b45309' };
+export var SRC_COLOR = { wave_ktc: '#7c3aed', clickbooks: '#2563eb', wave_cash: '#9333ea', hub_bank: '#0891b2', hub_invoices: '#2563eb', hub_bills: '#2563eb', ktc_wave_to_rtm: '#b45309', rtm_spent: '#92400e' }; // rtm_spent: KTC Internal view only
 export var FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
 export var cell = { padding: '6px 10px', borderBottom: '1px solid ' + C.line, verticalAlign: 'top', fontSize: 14 };
 export var num = Object.assign({}, cell, { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' });

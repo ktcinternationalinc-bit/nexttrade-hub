@@ -23,7 +23,8 @@ export function reportName(res) {
 }
 export function titleRows(res) {
   var co = TP_COMPANIES[res.company];
-  var rows = [[co.label + ' — ' + reportName(res)], ['Period: ' + res.from + ' to ' + res.to + (res.as_of ? ' (as of ' + res.as_of + ')' : '')], ['Basis: ' + res.basis]];
+  // KTC Internal view (Max 12 Dec 2026): every download of it says so in its first line and its file name
+  var rows = [[co.label + ' — ' + reportName(res) + (res.internal_view === true ? ' — INTERNAL VIEW (not for the tax return)' : '')], ['Period: ' + res.from + ' to ' + res.to + (res.as_of ? ' (as of ' + res.as_of + ')' : '')], ['Basis: ' + res.basis]];
   if (res.prior) { rows.push(['Compared with: ' + res.prior.from + ' to ' + res.prior.to]); }
   if (res.selected_payees) { rows.push(['Selected payees: ' + res.selected_payees + ' of ' + res.available_payees]); }
   (res.segments || []).forEach(function (s) {
@@ -35,7 +36,7 @@ export function titleRows(res) {
   return rows;
 }
 export function basisTag(res) { return res && TP_COMPANIES[res.company] && TP_COMPANIES[res.company].both_bases && res.basis_key ? '-' + res.basis_key : ''; }
-export function fileName(res, ext) { return TP_COMPANIES[res.company].short + '-' + reportName(res).replace(/[^A-Za-z0-9]+/g, '-').replace(/-+$/, '') + basisTag(res) + '-' + res.from + '-to-' + res.to + '.' + ext; }
+export function fileName(res, ext) { return TP_COMPANIES[res.company].short + '-' + reportName(res).replace(/[^A-Za-z0-9]+/g, '-').replace(/-+$/, '') + basisTag(res) + (res.internal_view === true ? '-INTERNAL' : '') + '-' + res.from + '-to-' + res.to + '.' + ext; }
 export function rowsOf(res) { return res && res.ok !== false && res.data ? portalExportRows(res.report, res.data) : [['Not available: ' + ((res && res.error) || 'see the notes above')]]; }
 
 // list: answers of the Tax pack route (one sheet each) → one .xlsx file

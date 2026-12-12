@@ -59,6 +59,8 @@ SENSITIVE_PERMS['company.rtm.wires'] = 1; // v55.83-AEH (Max 7 Dec) — the RTM-
 SENSITIVE_PERMS['tax_pack.view'] = 1; SENSITIVE_PERMS['tax_pack.payroll'] = 1; // Tax pack (5 Dec 2026): only the super admin switches these on
 // Tax pack per company (Max 5 Dec: "specific to specific companies, for the tax purposes") — only the super admin switches these on
 SENSITIVE_PERMS['tax_pack.company.ktc'] = 1; SENSITIVE_PERMS['tax_pack.company.nextrade'] = 1; SENSITIVE_PERMS['tax_pack.company.rtm'] = 1;
+// KTC Internal view of the P&L (Max 12 Dec 2026: RTM's breakdown instead of Professional fees) — only the super admin switches it on; never from a role
+SENSITIVE_PERMS['tax_pack.internal_view'] = 1;
 // Accountant access (Max 5 Dec: bank transactions, categories, change categories — per person, per company): super admin only
 ACCOUNTANT_PERMS.forEach(function (p) { SENSITIVE_PERMS[p] = 1; });
 export function isSensitivePerm(perm) { return SENSITIVE_PERMS[perm] === 1; }
