@@ -428,7 +428,7 @@ async function portalIeLines(db, who, company, from, to, out, body) {
       x = await clickbooks(db, 'general_ledger', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); }
       glFromClickbooks(x.data).forEach(function (r) {
         if (r.account !== account) { return; } if (!who.payroll && PAYROLL_RE.test(r.account || '')) { leftOut++; return; }
-        rows.push(Object.assign({}, r, { move: null, no_move: 'KTC’s Hub books (from 1 Nov 2026): change this line’s category in Banking → Bank transactions.' }));
+        rows.push(Object.assign({}, r, { move: null, no_move: 'KTC’s Hub books (from 1 Nov 2026): change this line’s category in Banking → Bank transactions.', doc: null, no_doc: 'KTC’s Hub books (from 1 Nov 2026): open this line’s bill or invoice in Purchases or Sales.', rule: null }));
       });
       if (out.basis_key === 'cash') { addNote(out, 'The Hub books list each line as it was posted; on the cash basis an invoice or bill counts when it is paid, so these lines can differ from the cash amount.'); }
     } else if (s.source === 'wave_cash') {
@@ -440,7 +440,7 @@ async function portalIeLines(db, who, company, from, to, out, body) {
       var bk = await loadBank(db, company, s.from, s.to, who); if (bk.fail) { return bk; } fillNote(out, bk.fill); out.private_left_out = (out.private_left_out || 0) + bk.privateLeftOut;
       var payCats = {}; (bk.cats || []).forEach(function (c) { if (c.is_payroll) { payCats[c.label] = true; } });
       if (!who.payroll && account && payCats[account]) { return { fail: PAYROLL_REFUSED, status: 403 }; }
-      rows = rows.concat(ieLinesOf(ieLinesFromBank(bk.rows, bk.cats, bk.accounts.labels), account, review).filter(function (l) { if (!who.payroll && payCats[l.account]) { leftOut++; return false; } return true; }));
+      rows = rows.concat(ieLinesOf(ieLinesFromBank(bk.rows, bk.cats, bk.accounts.labels, bk.accounts.private), account, review).filter(function (l) { if (!who.payroll && payCats[l.account]) { leftOut++; return false; } return true; }));
     }
   }
   out.segments = segs;

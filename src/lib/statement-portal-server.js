@@ -11,6 +11,8 @@
 //   set_closing · set_opening · approve_opening · tick · reconcile · reopen · void · add_account
 //   open_start / open_part   the real PDF, streamed through this route in parts (each part checked again), every open logged FIRST,
 //                  Cache-Control no-store. Never a public or long-lived link; the file is never copied anywhere.
+//   line_statements  (v55.83-AGZ, the Tax portal's Income & expenses) the saved statement PDFs that cover each Hub bank line asked for (the
+//                  line's account and date). Read only; the PDF itself still opens through open_start / open_part with their checks.
 // Account numbers: last 4 only, everywhere. Descriptions lose any run of 5+ digits (kept: the last 4).
 // Rules for who may do what: statement-portal-rules.js (payroll: STATEMENT_PAYROLL_RULE).
 // SWC-safe: var + string concatenation.
@@ -453,6 +455,54 @@ async function openPart(who, body) {
     'Content-Disposition': 'attachment', 'X-Statement-Part': String(part), 'X-Statement-Parts': String(parts) }, HEADERS) });
 }
 
+// v55.83-AGZ — Tax portal → Income & expenses: for each Hub bank line on screen, the saved statement PDFs of its account whose dates hold
+// the line's date (void statements and statements before the person's history window left out; private accounts only with the private
+// switch — acct_stmt_account_list decides, as for the grid). Only what the grid already shows this person; can_open = the PDF right.
+var LINE_LOOKUP_MAX = 300;
+async function lineStatements(who, body) {
+  var co = String(body.company || '');
+  if (STATEMENT_COMPANIES.indexOf(co) < 0 || !who.rights[co] || !who.rights[co].view) { return fail('This company is outside your access.', 403); }
+  var asked = Array.isArray(body.line_ids) ? body.line_ids : [];
+  if (asked.length > LINE_LOOKUP_MAX) { return fail('Ask for at most ' + LINE_LOOKUP_MAX + ' lines at a time.', 413); }
+  var seen = {}; var ids = [];
+  asked.forEach(function (x) { var s = String(x || ''); if (UUID.test(s) && !seen[s]) { seen[s] = true; ids.push(s); } });
+  var rights = who.rights[co]; var out = {};
+  var base = { ok: true, company: co, can_open_pdf: rights.payroll === true, pdf_note: rights.payroll === true ? null : NO_PAYROLL_PDF };
+  if (!ids.length) { return json(Object.assign(base, { statements: out })); }
+  var cid = COMPANY_IDS[co];
+  var lr = await who.db.from('bank_transactions').select('id, date, account_id, wave_business_id').in('id', ids).eq('wave_business_id', cid);
+  if (lr.error) { return fail('The bank lines could not be read. Nothing was shown.', 503); }
+  var al = await rpc(who.db, 'acct_stmt_account_list', { p_companies: [cid], p_private: who.privateAll });
+  if (al.fail) { return al.fail; }
+  var keyOf = {}; var acct = {};
+  (al.data || []).forEach(function (a) { if (!a || a.company_id !== cid) { return; } acct[a.account_key] = a; (a.feed_ids || []).forEach(function (f) { keyOf[f] = a.account_key; }); });
+  var lines = (lr.data || []).filter(function (l) { return l && l.wave_business_id === cid && l.account_id && keyOf[l.account_id] && realDate(String(l.date || '').substring(0, 10)); });
+  ids.forEach(function (id) { out[id] = []; });
+  if (!lines.length) { return json(Object.assign(base, { statements: out })); }
+  var keys = []; var lo = null; var hi = null;
+  lines.forEach(function (l) { var k = keyOf[l.account_id]; var d = String(l.date).substring(0, 10); if (keys.indexOf(k) < 0) { keys.push(k); } if (!lo || d < lo) { lo = d; } if (!hi || d > hi) { hi = d; } });
+  var sr = await who.db.from('acct_stmt_statements').select('id, company_id, account_key, period_from, period_to, status').eq('company_id', cid).in('account_key', keys).lte('period_from', hi).gte('period_to', lo).neq('status', 'void');
+  if (sr.error) { return tableMissing(sr.error) ? fail(NOT_INSTALLED, 503, { code: 'not_installed' }) : fail('The statements could not be read. Nothing was shown.', 503); }
+  var sts = (sr.data || []).filter(function (s) { return s && s.company_id === cid && s.status !== 'void' && keys.indexOf(s.account_key) >= 0 && !(who.floor && s.period_from < who.floor); });
+  var filesBy = {};
+  if (sts.length) {
+    var fr = await who.db.from('acct_stmt_files').select('id, statement_id, company_id, account_key, uploaded_at').in('statement_id', sts.map(function (s) { return s.id; })).eq('company_id', cid);
+    if (fr.error) { return fail('The statement files could not be read. Nothing was shown.', 503); }
+    (fr.data || []).forEach(function (f) { if (f && f.company_id === cid) { (filesBy[f.statement_id] = filesBy[f.statement_id] || []).push(f); } });
+  }
+  lines.forEach(function (l) {
+    var k = keyOf[l.account_id]; var a = acct[k]; var d = String(l.date).substring(0, 10);
+    sts.forEach(function (s) {
+      if (s.account_key !== k || s.period_from > d || s.period_to < d) { return; }
+      (filesBy[s.id] || []).forEach(function (f) {
+        out[l.id].push({ kind: 'statement', file_id: f.id, statement_id: s.id, period_from: s.period_from, period_to: s.period_to, account_kind: a.kind, last_four: a.last_four,
+          label: (a.kind === 'card' ? 'Card statement' : 'Bank statement') + ' ••' + a.last_four + ' · ' + s.period_from + ' to ' + s.period_to, open: rights.payroll === true, why: rights.payroll === true ? null : NO_PAYROLL_PDF });
+      });
+    });
+  });
+  return json(Object.assign(base, { statements: out }));
+}
+
 // ── the one entry point ─────────────────────────────────────────────────────────────────────────────────────────────────────
 export async function statementsRequest(req, access) {
   var who = await statementIdentity(access);
@@ -472,6 +522,7 @@ export async function statementsRequest(req, access) {
     if (action === 'add_account') { return await addAccount(who, body); }
     if (action === 'open_start') { return await openStart(who, body); }
     if (action === 'open_part') { return await openPart(who, body); }
+    if (action === 'line_statements') { return await lineStatements(who, body); }
     if (['set_closing', 'set_opening', 'approve_opening', 'tick', 'reconcile', 'reopen', 'void'].indexOf(action) >= 0) { return await writeAction(who, body, action); }
   } catch (e) {
     return fail('Something went wrong on the server. Nothing was changed.', 500);

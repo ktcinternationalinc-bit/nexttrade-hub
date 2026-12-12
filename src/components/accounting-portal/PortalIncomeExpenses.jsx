@@ -7,10 +7,20 @@
 // for the company can move ONE line to another category right there — KTC's and Nextrade's archived Wave lines (the move is kept in the Hub,
 // Wave is never touched) and the Hub's own bank lines. Every check is on the server (/api/accounting/tax-pack reads, /api/accounting/accountant
 // moves); this screen only shows what they answer. SWC-safe: var + string concatenation.
+// v55.83-AGZ (Max 12 Dec 2026: "it should be facilitated where they integrated with the documents"; "how we can create the rules in the tax
+// portal"): every line shows the documents the Hub already holds for it (a Hub bank line: its KTC bill / invoice, a file attached to it, the
+// bank statement PDF that covers it; a KTC Wave line: the Hub bill / invoice with the same number) — each opened through the route that
+// already checks who may see it (/api/accounting/accountant document_open / sales_invoice / line_file_open, /api/accounting/statements).
+// "Make a rule" on a Hub bank line and "Rules" (the company's rules) save through the Hub's own rules routes with their own checks
+// (PortalRules.jsx). Rules apply to Hub bank lines only, never to the Wave history.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { portalCall } from '../AccountingPortalKit';
-import { IE_BOOKS, IE_TARGET_GROUP_LABELS, IE_MOVE_UNKNOWN, IE_SET_UNKNOWN, ieTargetsFromCategories } from '../../lib/portal-income-expenses';
+import { IE_BOOKS, IE_TARGET_GROUP_LABELS, IE_MOVE_UNKNOWN, IE_SET_UNKNOWN, ieTargetsFromCategories, IE_NO_DOC, ieDocKey, ieDocRefs, ieDocsMerge } from '../../lib/portal-income-expenses';
 import { THEME, SRC_COLOR, money, cell, num, head, headNum, ctl, on } from './portal-theme';
+import { hubFetch } from '../../lib/hub-fetch';
+import { fetchPdf } from '../BankStatementsPortal';
+import RulesBox, { RuleForm } from './PortalRules';
+import { IE_RULES_SENTENCE, ieRuleDraft } from '../../lib/portal-line-rules';
 
 var C = THEME; var GOLD = C.gold || '#c9a640';
 var SHORT = { ktc: 'KTC', nextrade: 'Nextrade', rtm: 'RTM' };
@@ -20,6 +30,30 @@ var IN_GROUPS = { income: 1, other_income: 1 };
 var PAGE = 300;
 
 function count(n) { return Number(n || 0).toLocaleString('en-US'); }
+// v55.83-AGZ — the documents of a line, in plain words
+var DOC_KIND = { bill: 'Bill file', bill_nofile: 'Bill', invoice: 'Invoice', line_file: 'Attached file', statement: 'Statement PDF' };
+var small = Object.assign({}, ctl, { padding: '3px 10px', fontSize: 12 });
+// the bank statements route (its own rights: the statements a person may see; the PDF itself only with the payroll right)
+function statementsCall(body) {
+  return hubFetch('/api/accounting/statements', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(function (r) { return r.json().then(function (j) { if (!j || typeof j !== 'object') { return { ok: false, http_status: r.status }; } j.http_status = r.status; return j; }, function () { return { ok: false, http_status: r.status, error: 'The answer was not readable (' + r.status + ').' }; }); })
+    .catch(function (e) { return { ok: false, error: 'Could not reach the Hub: ' + ((e && e.message) || 'network') }; });
+}
+// a KTC invoice as the Hub shows it (an invoice has no stored file)
+function InvoiceView(props) {
+  var j = props.data || {}; var inv = j.invoice || {}; var items = j.items || [];
+  var cur = inv.currency && inv.currency !== 'USD' ? inv.currency + ' ' : '$';
+  function amt(v) { return cur + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  return <div style={{ border: '1px solid ' + C.line, background: C.panel, padding: '8px 10px', marginTop: 6 }} aria-label={'Invoice ' + (inv.number || '')}>
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <div style={{ fontWeight: 800 }}>Invoice {inv.number || ''} · {inv.date || ''} · {(j.customer && j.customer.name) || inv.customer || ''}</div>
+      <button type="button" style={small} onClick={props.onClose}>Close</button>
+    </div>
+    <div style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>Total {amt(inv.total)} · paid {amt(inv.paid)} · balance {amt(inv.balance)}{inv.status ? ' · ' + inv.status : ''}{inv.due ? ' · due ' + inv.due : ''}</div>
+    {items.length > 0 && <table style={{ borderCollapse: 'collapse', width: '100%', marginTop: 6 }}><thead><tr><th style={head}>Item</th><th style={headNum}>Qty</th><th style={headNum}>Amount</th></tr></thead>
+      <tbody>{items.map(function (x, xi) { return <tr key={xi}><td style={cell}>{x.description}</td><td style={num}>{x.quantity}</td><td style={num}>{amt(x.amount)}</td></tr>; })}</tbody></table>}
+  </div>;
+}
 function tag(source) { return <span key={source} title={IE_BOOKS[source] || source} style={{ display: 'inline-block', background: SRC_COLOR[source] || '#3f3f46', color: '#fff', fontSize: 11, fontWeight: 700, padding: '1px 6px', marginRight: 4 }}>{BOOK_TAG[source] || source}</span>; }
 function Kpi(props) {
   return <div style={{ background: C.panel, border: '1px solid ' + (props.accent || C.line), borderTop: '3px solid ' + (props.accent || C.line), padding: '10px 14px', minWidth: 150, flex: '1 1 150px', cursor: props.onClick ? 'pointer' : 'default' }}
@@ -42,6 +76,13 @@ export default function PortalIncomeExpenses(props) {
   // viewNo: bumped whenever the company, period or basis changes, so an answer that arrives later (a read or a save) never shows old-period
   // numbers under the new label and never reopens an old edit (Codex 12 Dec 14:42 UTC)
   var readNo = useRef(0); var linesNo = useRef(0); var viewNo = useRef(0);
+  // v55.83-AGZ — each line's documents (asked once per line on screen) and the rules (the accountant route's scope says who may: rules)
+  var rf = (props.acct && props.acct.rules && props.acct.rules[company]) || {};
+  var mayRules = rf.view === true; var mayRuleEdit = rf.edit === true;
+  var [docs, setDocs] = useState({}); var [docsErr, setDocsErr] = useState(''); var [docNotes, setDocNotes] = useState([]); var [docRow, setDocRow] = useState(null); var [docMsg, setDocMsg] = useState(null); var [docsTry, setDocsTry] = useState(0);
+  var [ruleRow, setRuleRow] = useState(null); var [rulesOpen, setRulesOpen] = useState(false);
+  var docsAsked = useRef({});
+  function resetDocs() { docsAsked.current = {}; setDocs({}); setDocsErr(''); setDocNotes([]); setDocRow(null); setDocMsg(null); setRuleRow(null); }
 
   function load(force) {
     if (!period) { return; }
@@ -51,16 +92,16 @@ export default function PortalIncomeExpenses(props) {
       setBusy(false); if (j && j.ok) { setRes(j); } else { setRes(null); setErr((j && j.error) || 'Could not load.'); }
     });
   }
-  useEffect(function () { viewNo.current++; linesNo.current++; setRes(null); setOpen(null); setLines(null); setEdit(null); setToast(''); setWarn(''); load(false); }, [company, period ? period.from : '', period ? period.to : '', props.basis]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { viewNo.current++; linesNo.current++; setRes(null); setOpen(null); setLines(null); setEdit(null); setToast(''); setWarn(''); resetDocs(); setRulesOpen(false); load(false); }, [company, period ? period.from : '', period ? period.to : '', props.basis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function openCat(o) {
-    var n = ++linesNo.current; setOpen(o); setEdit(null); setLines(null); setLinesErr(''); setLinesBusy(true); setLimit(PAGE); setLineFind('');
+    var n = ++linesNo.current; setOpen(o); setEdit(null); setLines(null); setLinesErr(''); setLinesBusy(true); setLimit(PAGE); setLineFind(''); resetDocs();
     ask('ie_lines', o.review ? { review: true } : { account: o.account }, period, true).then(function (j) {
       if (n !== linesNo.current) { return; }
       setLinesBusy(false); if (j && j.ok) { setLines(j); } else { setLinesErr((j && j.error) || 'Could not load the lines.'); }
     });
   }
-  function close() { linesNo.current++; setOpen(null); setLines(null); setEdit(null); }
+  function close() { linesNo.current++; setOpen(null); setLines(null); setEdit(null); resetDocs(); }
   useEffect(function () {
     if (!open) { return undefined; }
     function onKey(e) { if (e.key === 'Escape') { close(); } }
@@ -157,18 +198,104 @@ export default function PortalIncomeExpenses(props) {
     return lines.data.rows.map(function (l, i) { return { l: l, i: i }; }).filter(function (x) { return !f || [x.l.description, x.l.party, x.l.ref, x.l.bank, x.l.date].join(' ').toLowerCase().indexOf(f) >= 0; });
   }, [lines, lineFind]);
 
+  // ── v55.83-AGZ — documents: ask the server what the Hub holds for the lines on screen (each line once; at most a page per question) ──
+  useEffect(function () {
+    if (!lines || !lines.data) { return; }
+    var qs = ieDocRefs(shownLines.slice(0, limit).map(function (x) { return x.l; }), docsAsked.current);
+    if (!qs.length) { return; }
+    var n = linesNo.current;
+    qs.forEach(function (q) { q.keys.forEach(function (k) { docsAsked.current[k] = true; }); });
+    qs.reduce(function (p, q) { return p.then(function () { return askDocs(q, n); }); }, Promise.resolve());
+  }, [shownLines, limit, docsTry]); // eslint-disable-line react-hooks/exhaustive-deps
+  function askDocs(q, n) {
+    var asks = [portalCall({ action: 'line_documents', company: company, bank: q.bank, wave: q.wave }), q.bank.length ? statementsCall({ action: 'line_statements', company: company, line_ids: q.bank }) : Promise.resolve(null)];
+    return Promise.all(asks).then(function (rs) {
+      if (n !== linesNo.current) { return; } // another category (or period) is on screen now
+      var a = rs[0]; var st = rs[1];
+      if (!a || !a.ok) { q.keys.forEach(function (k) { delete docsAsked.current[k]; }); setDocsErr((a && a.error) || 'The documents could not be read.'); return; }
+      setDocs(function (cur) { return Object.assign({}, cur, ieDocsMerge(q, a, st && st.ok ? st.statements : null)); });
+      // statements: a person the statements route does not open (403) simply gets none; anything else is said
+      var more = [].concat(a.notes || []).concat(st && !st.ok && st.http_status !== 403 ? ['Bank statements could not be checked right now' + (st.error ? ' (' + st.error + ')' : '') + '.'] : []);
+      if (more.length) { setDocNotes(function (cur) { var x = cur.slice(); more.forEach(function (m) { if (x.indexOf(m) < 0) { x.push(m); } }); return x; }); }
+    });
+  }
+  // open one document of line i: a bill's file or a file attached to the bank line (a 60-second link), a statement PDF (through the statements
+  // route in parts), an invoice (the Hub's own view of it, right here)
+  function openDoc(d, i, di) {
+    var n = linesNo.current;
+    function still() { return n === linesNo.current; }
+    setDocMsg({ row: i, busy: di });
+    if (d.kind === 'statement') {
+      var win = null;
+      try { win = window.open('', '_blank'); if (win) { win.document.write('<p style="font-family:Arial">Opening the statement…</p>'); } } catch (eW) { win = null; }
+      fetchPdf(d.file_id).then(function (buf) {
+        var url = URL.createObjectURL(new Blob([buf], { type: 'application/pdf' }));
+        if (win) { win.location.href = url; }
+        setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+        if (still()) { setDocMsg(win ? { row: i, text: 'The statement opened in a new tab.' } : { row: i, text: 'The browser blocked the new tab.', link: url, linkWords: 'open the statement here (for 2 minutes)' }); }
+      }).catch(function (e) { if (win) { win.close(); } if (still()) { setDocMsg({ row: i, bad: true, text: (e && e.message) || 'The PDF could not be opened.' }); } });
+      return;
+    }
+    if (d.kind === 'invoice') {
+      portalCall({ action: 'sales_invoice', company: 'ktc', id: d.id }).then(function (j) {
+        if (!still()) { return; }
+        if (j && j.ok) { setDocMsg({ row: i, invoice: j }); } else { setDocMsg({ row: i, bad: true, text: (j && j.error) || 'The invoice could not be read.' }); }
+      });
+      return;
+    }
+    var body = d.kind === 'line_file' ? { action: 'line_file_open', company: company, id: d.id } : { action: 'document_open', company: 'ktc', kind: 'bill', id: d.id, which: d.which };
+    portalCall(body).then(function (j) {
+      if (!still()) { return; }
+      if (!j || !j.ok || !j.url) { setDocMsg({ row: i, bad: true, text: (j && j.error) || 'The file could not be opened.' }); return; }
+      try { window.open(j.url, '_blank', 'noopener'); } catch (eO) { /* the link below still works */ }
+      setDocMsg({ row: i, text: 'Opened “' + (j.name || d.name || 'the file') + '” in a new tab.', link: j.url, linkWords: 'open it here (the link works for 60 seconds)' });
+    });
+  }
+  function docCell(l, i) {
+    var k = ieDocKey(l); var list = k ? docs[k] : [];
+    if (k && !list) { return docsErr ? <span title={docsErr} style={{ color: '#f87171', fontSize: 12 }}>?</span> : <span title="Looking for this line’s documents" style={{ color: C.dim, fontSize: 12 }}>…</span>; }
+    var isOpen = docRow === i; var nDocs = list.length;
+    return <button type="button" aria-expanded={isOpen} onClick={function () { setDocRow(isOpen ? null : i); setDocMsg(null); }} title={nDocs ? 'Show this line’s documents' : (l.no_doc || IE_NO_DOC)}
+      style={Object.assign({}, small, nDocs ? { borderColor: GOLD, color: GOLD } : { color: C.dim }, isOpen ? { background: '#1a1405' } : {})}>{nDocs ? 'Documents (' + nDocs + ')' : 'None'}</button>;
+  }
+  function docRowEl(l, i) {
+    var k = ieDocKey(l); var list = (k && docs[k]) || [];
+    var m = docMsg && docMsg.row === i ? docMsg : null;
+    return <tr key={'d' + i} style={{ background: '#0d0d0d' }}><td colSpan={9} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })} aria-label="This line’s documents">
+      {list.length === 0 && <div><span style={{ fontWeight: 800 }}>{IE_NO_DOC}</span> for this line. <span style={{ color: C.dim, fontSize: 13 }}>{l.no_doc || 'Nothing in the Hub is tied to it: no bill, invoice, bank statement or attached file.'}</span></div>}
+      {list.map(function (d, di) {
+        var busyHere = !!(m && m.busy === di);
+        return <div key={di} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '3px 0' }}>
+          <span style={{ background: '#3f3f46', color: '#fff', fontSize: 11, fontWeight: 700, padding: '1px 6px' }}>{DOC_KIND[d.kind] || 'Document'}</span>
+          <span style={{ fontWeight: 600 }}>{d.label}</span>
+          {d.name && <span style={{ color: C.dim, fontSize: 13 }}>{d.name}</span>}
+          {d.date && <span style={{ color: C.dim, fontSize: 13 }}>{d.date}</span>}
+          {d.open && <button type="button" disabled={busyHere} onClick={function () { openDoc(d, i, di); }} style={Object.assign({}, small, { borderColor: GOLD, color: GOLD })}>{busyHere ? 'Opening…' : (d.kind === 'invoice' ? 'View' : 'Open')}</button>}
+          {d.why && <span style={{ color: C.dim, fontSize: 12 }}>{d.why}</span>}
+        </div>;
+      })}
+      {m && m.text && <div role={m.bad ? 'alert' : 'status'} style={{ color: m.bad ? '#f87171' : C.text, fontSize: 13, marginTop: 4 }}>{m.text}{m.link && <> If nothing opened, <a href={m.link} target="_blank" rel="noopener noreferrer" style={{ color: GOLD }}>{m.linkWords || 'open it here'}</a>.</>}</div>}
+      {m && m.invoice && <InvoiceView data={m.invoice} onClose={function () { setDocMsg(null); }} />}
+    </td></tr>;
+  }
+  // a KTC rule fills KTC's lines at once: every report reads the books again
+  function rulesChanged() { if (props.onChanged) { props.onChanged(); } load(true); }
+  function ruleSaved(words, j) { setRuleRow(null); setWarn(''); setToast(words); if (company === 'ktc' && j && j.applied_now && j.applied_now.applied > 0) { rulesChanged(); } }
+
   var th = Object.assign({}, head, { cursor: 'pointer' });
   return <div data-portal="income-expenses">
     <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
       <div>
         <h2 style={{ fontSize: 22, fontWeight: 800, margin: 0, letterSpacing: 0.2 }}>Income &amp; expenses</h2>
-        <div style={{ color: C.dim, fontSize: 13, marginTop: 3 }}>Every income and expense category of {SHORT[company]} for {period ? period.from + ' to ' + period.to : 'the period'}{res && res.basis ? ' · ' + res.basis : ''}. Click a category for its lines{mayMove ? '; change a line’s category right there' : ''}.</div>
+        <div style={{ color: C.dim, fontSize: 13, marginTop: 3 }}>Every income and expense category of {SHORT[company]} for {period ? period.from + ' to ' + period.to : 'the period'}{res && res.basis ? ' · ' + res.basis : ''}. Click a category for its lines and the documents the Hub holds for each{mayMove ? '; change a line’s category right there' : ''}.</div>
       </div>
       <span style={{ display: 'inline-flex', gap: 6 }}>
+        {mayRules && <button type="button" style={Object.assign({}, ctl, rulesOpen ? on : {})} aria-pressed={rulesOpen} onClick={function () { setRulesOpen(!rulesOpen); }} title={IE_RULES_SENTENCE}>Rules</button>}
         <button type="button" style={ctl} onClick={excelCategories} disabled={!d}>Excel</button>
         <button type="button" style={ctl} onClick={function () { load(true); }} disabled={busy}>Refresh</button>
       </span>
     </div>
+    {rulesOpen && !open && <RulesBox key={company} company={company} mayEdit={mayRuleEdit} onClose={function () { setRulesOpen(false); }} onChanged={rulesChanged} />}
     {err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{err}</div>}
     {toast && <div role="status" style={{ background: C.ok, color: '#000', padding: '8px 12px', marginBottom: 12, fontWeight: 700 }}>{toast}</div>}
     {warn && <div role="alert" style={{ background: C.check, color: '#000', padding: '8px 12px', marginBottom: 12, fontWeight: 700 }}>{warn}</div>}
@@ -235,6 +362,7 @@ export default function PortalIncomeExpenses(props) {
           {lines && lines.data && <div style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>{count(lines.data.count)} lines · debits {money(lines.data.debit_minor)} · credits {money(lines.data.credit_minor)}{lines.data.payroll_left_out ? ' · ' + lines.data.payroll_left_out + ' payroll lines not shown to you' : ''}</div>}
         </div>
         <span style={{ display: 'inline-flex', gap: 6 }}>
+          {mayRules && <button type="button" style={Object.assign({}, ctl, rulesOpen ? on : {})} aria-pressed={rulesOpen} onClick={function () { setRulesOpen(!rulesOpen); }} title={IE_RULES_SENTENCE}>Rules</button>}
           <button type="button" style={ctl} onClick={excelLines} disabled={!lines}>Excel</button>
           <button type="button" style={Object.assign({}, ctl, on)} onClick={close}>Close ✕</button>
         </span>
@@ -242,6 +370,10 @@ export default function PortalIncomeExpenses(props) {
       {toast && <div role="status" style={{ background: C.ok, color: '#000', padding: '7px 12px', marginBottom: 10, fontWeight: 700 }}>{toast}</div>}
       {warn && <div role="alert" style={{ background: C.check, color: '#000', padding: '7px 12px', marginBottom: 10, fontWeight: 700 }}>{warn}</div>}
       {!mayMove && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>Changing a line’s category is switched on per person by the super admin (“Change categories”).</div>}
+      {rulesOpen && open && <RulesBox key={company} company={company} mayEdit={mayRuleEdit} onClose={function () { setRulesOpen(false); }} onChanged={rulesChanged} />}
+      {mayRuleEdit && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>{IE_RULES_SENTENCE} “Make a rule” on a Hub bank line starts a rule from its words; “Rules” lists them all.</div>}
+      {docsErr && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '7px 12px', marginBottom: 10, fontWeight: 600 }}>{docsErr} <button type="button" style={Object.assign({}, small, { marginLeft: 8 })} onClick={function () { setDocsErr(''); setDocsTry(docsTry + 1); }}>Try again</button></div>}
+      {docNotes.map(function (t) { return <div key={t} style={{ color: C.dim, fontSize: 12, marginBottom: 4 }}>· {t}</div>; })}
       {linesBusy && <div style={{ color: C.dim }}>Reading the lines…</div>}
       {linesErr && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 10, fontWeight: 600 }}>{linesErr}</div>}
       {lines && lines.data && <>
@@ -249,7 +381,7 @@ export default function PortalIncomeExpenses(props) {
         {!lines.data.complete && <div style={{ color: C.check, fontSize: 12, marginBottom: 6 }}>The first {count(lines.data.rows.length)} of {count(lines.data.count)} lines are shown — choose a shorter period for the rest.</div>}
         <div style={{ overflowX: 'auto', border: '1px solid ' + C.line }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 820 }}>
-            <thead><tr><th style={head}>Date</th><th style={head}>Description</th><th style={head}>Customer / vendor</th><th style={head}>Ref · bank</th><th style={head}>Book</th><th style={headNum}>Debit</th><th style={headNum}>Credit</th><th style={head}>{mayMove ? 'Category' : ''}</th></tr></thead>
+            <thead><tr><th style={head}>Date</th><th style={head}>Description</th><th style={head}>Customer / vendor</th><th style={head}>Ref · bank</th><th style={head}>Book</th><th style={headNum}>Debit</th><th style={headNum}>Credit</th><th style={head}>Documents</th><th style={head}>{mayMove ? 'Category' : (mayRuleEdit ? 'Rule' : '')}</th></tr></thead>
             <tbody>
               {shownLines.slice(0, limit).map(function (x) {
                 var l = x.l; var i = x.i; var editing = edit && edit.idx === i;
@@ -264,11 +396,13 @@ export default function PortalIncomeExpenses(props) {
                   <td style={cell}>{tag(l.source)}</td>
                   <td style={num}>{l.debit_minor ? money(l.debit_minor) : ''}</td>
                   <td style={num}>{l.credit_minor ? money(l.credit_minor) : ''}</td>
+                  <td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>{docCell(l, i)}</td>
                   <td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>
                     {mayMove && l.move && !editing && <button type="button" style={Object.assign({}, ctl, { padding: '3px 10px', fontSize: 12, borderColor: GOLD, color: GOLD })} onClick={function () { startEdit(i, l); }}>Change</button>}
                     {mayMove && !l.move && <span title={l.no_move || ''} style={{ color: C.dim, fontSize: 12, cursor: 'help' }}>Fixed here ⓘ</span>}
+                    {mayRuleEdit && l.rule && ruleRow !== i && <button type="button" style={Object.assign({}, small, { marginLeft: 6 })} onClick={function () { setRuleRow(i); setToast(''); }} title={IE_RULES_SENTENCE}>Make a rule</button>}
                   </td>
-                </tr>].concat(editing ? [<tr key={'e' + i} style={{ background: '#14110a' }}><td colSpan={8} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })}>
+                </tr>].concat(editing ? [<tr key={'e' + i} style={{ background: '#14110a' }}><td colSpan={9} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })}>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                     <span style={{ fontWeight: 700 }}>Move this line from <span style={{ color: GOLD }}>{l.account}</span> to</span>
                     <select value={edit.pick} onChange={function (e) { setEdit(Object.assign({}, edit, { pick: e.target.value, msg: '' })); }} style={Object.assign({}, ctl, { minWidth: 280 })} aria-label="New category" disabled={edit.saving}>
@@ -293,7 +427,10 @@ export default function PortalIncomeExpenses(props) {
                         <td style={num}>{g.debit_minor ? money(g.debit_minor) : ''}</td><td style={num}>{g.credit_minor ? money(g.credit_minor) : ''}</td></tr>;
                     })}</tbody></table>
                   </div>}
-                </td></tr>] : []);
+                </td></tr>] : []).concat(docRow === i ? [docRowEl(l, i)] : [])
+                  .concat(ruleRow === i && l.rule ? [<tr key={'r' + i}><td colSpan={9} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })}>
+                    <RuleForm company={company} form={ieRuleDraft(l.rule, company)} title="Make a rule from this line" onCancel={function () { setRuleRow(null); }} onSaved={ruleSaved} />
+                  </td></tr>] : []);
               })}
             </tbody>
           </table>

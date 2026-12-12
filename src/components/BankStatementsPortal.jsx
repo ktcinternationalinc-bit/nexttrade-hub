@@ -55,8 +55,9 @@ function sha256Hex(buf) {
 function readPages(buf) {
   return import('../lib/pdf-statement-browser').then(function (m) { return m.readPdfPagesInBrowser(buf.slice(0), false); });
 }
-// the whole PDF, through the server in parts (each part checked there; the open is written down first)
-function fetchPdf(fileId) {
+// the whole PDF, through the server in parts (each part checked there; the open is written down first). Also used by the Tax portal's
+// Income & expenses to open the statement that covers a line (v55.83-AGZ).
+export function fetchPdf(fileId) {
   return api({ action: 'open_start', file_id: fileId }).then(function (st) {
     if (!st || !st.ok) { throw new Error((st && st.error) || 'The PDF could not be opened.'); }
     var parts = []; var i = 0;

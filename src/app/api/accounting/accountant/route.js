@@ -30,6 +30,10 @@
 //   audit_trail      { company, from, to, q }     → the company's history lines (Month-end and audit trail)
 //   documents        { company, from, to }        → bill attachments, archived books' files, shared vault folders (Documents)
 //   document_open    { company, kind, id, ... }   → one file, checked again, a history line, then a 60-second link (Documents)
+// The Tax portal's Income & expenses (v55.83-AGZ; Max 12 Dec 2026: "it should be facilitated where they integrated with the documents"):
+//   line_documents   { company, bank: [line id], wave: [{ bill, invoice, party }] } → what the Hub holds for each line on screen (Reports;
+//                    a KTC bill's file opens with KTC Purchases / Documents, a KTC invoice with KTC Sales — portal-line-docs-server.js)
+//   line_file_open   { company, id }              → a file attached to a bank line, checked again, a history line, a 60-second link (Reports + Documents)
 // EVERY company check is made HERE, on the server, before anything is read. KTC / Nextrade / RTM only (US companies) — Egypt never.
 // Who: the verified super admin (all) or a person the super admin switched these on for. The accountant fence lets role 'accountant'
 // into this route and the Tax pack only. Private bank accounts are left out (unless "Bank: view private accounts"); payroll is shown to the
@@ -55,6 +59,7 @@ import { NEXTRADE_WAVE_LAST_DAY } from '../../../../lib/tax-pack-reports';
 import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access';
 import { sales, salesInvoice, salesStatement, purchases, purchaseBill, vendorStatement, journalList, journalWrite, journalCheck, journalDecide, journalCancel, closeStatus, auditTrail,
   documents, documentOpen } from '../../../../lib/accounting-portal-server';
+import { lineDocuments, lineFileOpen } from '../../../../lib/portal-line-docs-server'; // v55.83-AGZ
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -85,7 +90,7 @@ async function whoIsAsking(req) {
   if (!access || !access.db || !access.profileId) { return { error: 'Your sign-in could not be verified.', status: 401 }; }
   if (access.isVerifiedSuperAdmin === true) {
     return { db: access.db, profileId: access.profileId, authUserId: access.authUserId || null, superAdmin: true, ctx: { isSuperAdmin: true }, scope: accountantScope(true, null, true), payroll: true, privateAll: true,
-      canBalances: true, canApproveJournals: true };
+      canBalances: true, canApproveJournals: true, rules: rulesFlags(null) };
   }
   var ctx = await loadUserPermissions(access.db, access.profileId);
   if (ctx.readError) { return { error: 'Permissions could not be read right now — nothing was shown. Try again.', status: 503 }; }
@@ -93,7 +98,17 @@ async function whoIsAsking(req) {
   var scope = accountantScope(false, has, has('tax_pack.view'));
   // journals.approve: the existing journal right (an accountant never holds it: role 'accountant' counts only tax_pack.* / accountant.* switches)
   return { db: access.db, profileId: access.profileId, authUserId: access.authUserId || null, superAdmin: false, ctx: ctx, scope: scope, payroll: seesPayroll(ctx.role, has('tax_pack.payroll')), privateAll: has('bank.view_private'),
-    canBalances: access.canViewBankBalances === true, canApproveJournals: has('journals.approve') };
+    canBalances: access.canViewBankBalances === true, canApproveJournals: has('journals.approve'), rules: rulesFlags(has) };
+}
+
+// v55.83-AGZ — may this person see / change a company's category rules? The SAME permissions the Hub's rules screens check (KTC: Accounting
+// Access + bank.classify; Nextrade / RTM: the company's View / Manage). Only for showing the buttons: the rules screens' own routes decide on
+// every read and save. A role 'accountant' counts none of these (server-permissions.js), so the Tax portal never offers rules to an accountant.
+function rulesFlags(has) {
+  if (typeof has !== 'function') { return { ktc: { view: true, edit: true }, nextrade: { view: true, edit: true }, rtm: { view: true, edit: true } }; }
+  var k = has('accounting.view') === true && has('bank.classify') === true;
+  function co(c) { var m = has('company.' + c + '.manage') === true; return { view: m || has('company.' + c + '.view') === true, edit: m }; }
+  return { ktc: { view: k, edit: k }, nextrade: co('nextrade'), rtm: co('rtm') };
 }
 
 // The database connection for this person: payroll rows left out unless they may see payroll (the Hub's own payroll filter), and the
@@ -172,7 +187,7 @@ export async function POST(req) {
   try {
     if (action === 'scope') {
       var fl = who.superAdmin ? { floor: null } : await windowFloorFor(who.db, who.ctx);
-      return ok({ action: 'scope', companies: who.scope, payroll: who.payroll === true, super_admin: who.superAdmin === true, window_from: fl.error ? null : fl.floor, window_error: fl.error || undefined });
+      return ok({ action: 'scope', companies: who.scope, payroll: who.payroll === true, super_admin: who.superAdmin === true, window_from: fl.error ? null : fl.floor, window_error: fl.error || undefined, rules: who.rules });
     }
     var company = String((body && body.company) || '');
     if (ACCOUNTANT_COMPANIES.indexOf(company) < 0) { return fail('Choose KTC, Nextrade or RTM.'); }
@@ -409,6 +424,24 @@ export async function POST(req) {
         bills: (billRows.data || []).filter(function (b) { return b.wave_business_id === US_WAVE_BUSINESS_ID && !b.deleted_at; }).map(function (b) { return { id: b.id, number: b.bill_number || '', date: b.bill_date, vendor: b.vendor_name || '', total: Number(b.total_amount) || 0, paid: Math.round((paidB[b.id] || 0) * 100) / 100 }; }),
         history: hRows.map(function (h) { var d = h.details || {}; return { at: h.at, who: h.actor_id ? (names3[h.actor_id] || 'Someone') : 'The Hub (automatic)', what: String(h.action || '').replace(/_/g, ' '), category: d.classification || d.category_key || null, before: d.before_classification || d.before_category || null }; }),
         can_open_sales: mine.sales === true, can_open_purchases: mine.purchases === true });
+    }
+
+    // v55.83-AGZ — Income & expenses: each line's documents (portal-line-docs-server.js). The lines are the Tax pack's, so this company's
+    // Reports opens the list; every file keeps its own switch (KTC bill file: KTC Purchases or Documents; KTC invoice: KTC Sales; a file
+    // attached to the bank line: this company's Documents). The window, the payroll view and the private / hidden accounts as line_detail.
+    if (action === 'line_documents' || action === 'line_file_open') {
+      if (!mine.reports) { return fail(refusedWords('reports', company), 403); }
+      if (action === 'line_file_open' && !mine.documents) { return fail(refusedWords('documents', company), 403); }
+      var fl5 = null;
+      if (!who.superAdmin) { var w5 = await windowFloorFor(who.db, who.ctx); if (w5.error) { return fail(w5.error, 503); } fl5 = w5.floor; }
+      var pv5 = await payrollView(who); if (pv5.error) { return fail(pv5.error, pv5.status); }
+      var ac5 = await accountsOf(pv5.db, company); if (ac5.error) { return fail('The bank accounts could not be read — nothing was shown.', 503); }
+      var ktc5 = who.scope.ktc || {};
+      var lw = { company: company, companyId: COMPANY_IDS[company], db: pv5.db, raw: who.db, floor: fl5, payroll: who.payroll === true, privateAll: who.privateAll === true,
+        isPayrollLine: pv5.isPayrollLine, accounts: ac5, ktcBills: ktc5.purchases === true || ktc5.documents === true, ktcInvoices: ktc5.sales === true, lineFiles: mine.documents === true,
+        audit: function (act, ent, eid, det) { return audit(who.db, who.profileId, act, ent, eid, det); } };
+      var lres = action === 'line_documents' ? await lineDocuments(lw, body || {}) : await lineFileOpen(lw, body || {});
+      return NextResponse.json(lres.body, { status: lres.status || 200, headers: HEADERS });
     }
 
     // ── the portal's sections (accounting-portal-server.js): the area switch for THIS company first, then the window and the payroll view

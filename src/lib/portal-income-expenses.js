@@ -114,35 +114,83 @@ export function mergeIncomeExpenses(parts) {
 }
 
 // ---------- the lines behind one category ----------
-// each line: { date, source, account, description, party, ref, bank, debit_minor, credit_minor, move: null | { book, ... }, moved_from }
+// each line: { date, source, account, description, party, ref, bank, debit_minor, credit_minor, move: null | { book, ... }, moved_from,
+//   doc: null | { kind: 'wave', bill, invoice, party } | { kind: 'bank', id }, no_doc, rule: null | { ... } }
 // move = what the server needs to move THIS line (null = it cannot be moved here, with why in no_move).
+// doc  = what the server needs to find THIS line's documents (v55.83-AGZ; null = the Hub holds none for it, with why in no_doc).
+// rule = what a "Make a rule" form starts from (Hub bank lines only — rules never touch the Wave history).
 export function ieLinesFromWave(lines) {
   return (lines || []).map(function (l) {
     var hasTxn = !!(l.wave_transaction_id && String(l.wave_transaction_id) !== '');
+    var billNo = cleanNo(l.bill_number); var invNo = cleanNo(l.invoice_number);
     return { date: l.posted_date, source: 'wave_ktc', account: l.account_name, description: [l.description, l.line_description].filter(Boolean).join(' — '),
       party: l.customer || l.vendor || '', ref: l.invoice_number ? 'Invoice ' + l.invoice_number : l.bill_number ? 'Bill ' + l.bill_number : (l.transaction_ref || ''), bank: '',
       debit_minor: n(l.debit_minor), credit_minor: n(l.credit_minor), wave_transaction_id: l.wave_transaction_id || null,
-      move: hasTxn ? { book: 'wave_ktc', month: l.month_start, row: l.source_row } : null, no_move: hasTxn ? null : 'This Wave line has no transaction number.' };
+      move: hasTxn ? { book: 'wave_ktc', month: l.month_start, row: l.source_row } : null, no_move: hasTxn ? null : 'This Wave line has no transaction number.',
+      doc: billNo || invNo ? { kind: 'wave', bill: billNo, invoice: invNo, party: String(l.vendor || l.customer || '').substring(0, 120) } : null,
+      no_doc: billNo || invNo ? null : 'This Wave line carries no bill or invoice number, so there is nothing to look up in the Hub.', rule: null };
   });
 }
 export function ieLinesFromCash(lines) {
   return (lines || []).map(function (l) {
     return { date: l.posted_date, source: 'wave_cash', account: l.account_name, description: l.description || '', party: '', ref: 'Wave row ' + l.source_row, bank: '',
       debit_minor: n(l.debit_minor), credit_minor: n(l.credit_minor), moved_from: l.moved_from || null, moved_from_key: l.moved_from_key || null,
-      move: { book: 'wave_cash', import_id: l.import_id, row: l.source_row }, no_move: null };
+      move: { book: 'wave_cash', import_id: l.import_id, row: l.source_row }, no_move: null,
+      doc: null, no_doc: 'Nextrade’s Wave history lines carry no bill or invoice number, so there is nothing to look up in the Hub.', rule: null };
   });
 }
 // one Hub bank line (as the Tax pack reads it) → a line; account = its category's label (or "Not categorised yet")
-export function ieLinesFromBank(lines, cats, accountLabels) {
+// privateAccounts (optional): { account_id: true } for private accounts — a rule is never made from a private account's line (the Hub's rule)
+export function ieLinesFromBank(lines, cats, accountLabels, privateAccounts) {
   var byKey = {}; (cats || []).forEach(function (c) { byKey[c.key] = c; });
   return (lines || []).filter(function (l) { return l && l.pending !== true && !l.transfer_group_id; }).map(function (l) {
     var amt = Math.round(n(l.amount_abs) * 100); var c = byKey[l.company_category];
     var split = l.split_category === true; var real = UUID_RE.test(String(l.id || ''));
     var why = split ? 'This bank line is split across categories on its bill — change it in Purchases.' : !real ? 'This line comes from KTC’s Wave (a send to RTM), not from a Hub bank line.' : null;
+    // the bank line itself (a split part points at its line)
+    var lineId = split ? String(l.source_transaction_id || '') : String(l.id || '');
+    var isLine = UUID_RE.test(lineId);
+    var priv = !!(privateAccounts && l.account_id && privateAccounts[l.account_id]);
     return { date: l.posted_date || l.date, source: 'hub_bank', account: c ? c.label : IE_NOT_CATEGORISED, description: l.name || l.merchant_name || '', party: l.merchant_name || '', ref: '',
       bank: (accountLabels && accountLabels[l.account_id]) || '', debit_minor: l.direction === 'in' ? 0 : amt, credit_minor: l.direction === 'in' ? amt : 0,
-      category_key: l.company_category || null, move: why ? null : { book: 'hub_bank', id: l.id, category_key: l.company_category || null }, no_move: why };
+      category_key: l.company_category || null, move: why ? null : { book: 'hub_bank', id: l.id, category_key: l.company_category || null }, no_move: why,
+      doc: isLine ? { kind: 'bank', id: lineId } : null, no_doc: isLine ? null : 'This line comes from KTC’s Wave (a send to RTM): it is not a Hub bank line, so the Hub holds no document for it here.',
+      rule: isLine && !priv ? { line_id: lineId, name: String(l.name || '').substring(0, 200), merchant_name: String(l.merchant_name || '').substring(0, 200), direction: l.direction === 'in' ? 'in' : 'out',
+        category_key: l.company_category || null, blank: !l.company_category && !split } : null };
   });
+}
+function cleanNo(v) { var s = String(v === null || v === undefined ? '' : v).trim(); return s && s.length <= 60 ? s : null; }
+
+// ---------- documents on a line (v55.83-AGZ; Max 12 Dec 2026: "it should be facilitated where they integrated with the documents") ----------
+export var IE_NO_DOC = 'No document in the Hub';
+export var IE_DOC_MAX = 300; // lines per question (the server refuses more)
+// one key per line's documents: the same bank line, or the same numbers + party of a Wave line, are asked once
+export function ieDocKey(l) {
+  var d = l && l.doc; if (!d) { return null; }
+  if (d.kind === 'bank') { return 'b:' + d.id; }
+  if (d.kind === 'wave') { return 'w:' + [d.bill || '', d.invoice || '', d.party || ''].join('|'); }
+  return null;
+}
+// the lines' documents still to ask for (asked = { key: true }) → questions of at most `max` lines: [{ keys, bank: [id], wave: [{ bill, invoice, party }] }]
+export function ieDocRefs(lines, asked, max) {
+  var size = max > 0 ? max : IE_DOC_MAX; var seen = {}; var out = []; var cur = null;
+  (lines || []).forEach(function (l) {
+    var k = ieDocKey(l); if (!k || seen[k] || (asked && asked[k])) { return; }
+    seen[k] = true;
+    if (!cur || cur.keys.length >= size) { cur = { keys: [], bank: [], wave: [], waveKeys: [] }; out.push(cur); }
+    cur.keys.push(k);
+    if (l.doc.kind === 'bank') { cur.bank.push(l.doc.id); } else { cur.wave.push({ bill: l.doc.bill || null, invoice: l.doc.invoice || null, party: l.doc.party || '' }); cur.waveKeys.push(k); }
+  });
+  return out;
+}
+// the server's answers for one question → { key: [document, …] } (statements: { bank line id: [statement PDF, …] }, from the statements route)
+export function ieDocsMerge(q, answer, statements) {
+  var out = {};
+  q.keys.forEach(function (k) { out[k] = []; });
+  var bd = (answer && answer.bank_docs) || {}; var wd = (answer && answer.wave_docs) || [];
+  q.bank.forEach(function (id) { out['b:' + id] = [].concat(bd[id] || []).concat((statements && statements[id]) || []); });
+  q.waveKeys.forEach(function (k, i) { out[k] = [].concat(wd[i] || []); });
+  return out;
 }
 // the lines of ONE category (by its label) — or, with review, the bank lines with no category yet
 export function ieLinesOf(lines, account, review) {
