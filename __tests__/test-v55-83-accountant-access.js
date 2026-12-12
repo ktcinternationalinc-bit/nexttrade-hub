@@ -70,6 +70,7 @@ function line(id, biz, acc, date, dir, amt, name, extra) {
 }
 
 var S; // the database state of one call
+var FAULT = {}; // v55.83-AGX — a lost or refused database answer, injected for one call: { update: { error, commit }, categorize: { error, commit } }
 var rpcCalls = [];
 var currentAuth = null;
 function val(r, c) { return r[c] === undefined ? null : r[c]; }
@@ -98,7 +99,9 @@ function builder(table) {
     return got.map(function (r) { return Object.assign({}, r); });
   }
   var proxy = new Proxy({}, { get: function (t, k) {
-    if (k === 'then') { return function (res, rej) { return Promise.resolve({ data: rows(), error: null }).then(res, rej); }; }
+    if (k === 'then') { return function (res, rej) {
+      if (st.mode === 'update' && table === 'bank_transactions' && FAULT.update) { if (FAULT.update.commit) { rows(); } return Promise.resolve({ data: null, error: FAULT.update.error }).then(res, rej); }
+      return Promise.resolve({ data: rows(), error: null }).then(res, rej); }; }
     if (k === 'maybeSingle' || k === 'single') { return function () { var r = rows(); return Promise.resolve({ data: r[0] || null, error: null }); }; }
     return function () { if (api[k]) { api[k].apply(null, arguments); } return proxy; };
   } });
@@ -111,6 +114,7 @@ var fakeDb = {
     if (name === 'bank_visibility_profile_for_identity') { return Promise.resolve({ data: [{ profile_id: args.p_auth_user_id === AUTH_S ? SUPER : PROF }], error: null }); }
     if (name === 'hub_company_books_installed') { return Promise.resolve({ data: true, error: null }); }
     if (name === 'hub_company_categorize' || name === 'hub_company_categorize_with_mapping') {
+      if (FAULT.categorize) { if (FAULT.categorize.commit) { S.bank_transactions.forEach(function (r) { if (r.id === args.p.line_id) { r.company_category = args.p.category_key; } }); } return Promise.resolve({ data: null, error: FAULT.categorize.error }); }
       var p = args.p; S.bank_transactions.forEach(function (r) { if (r.id === p.line_id) { r.company_category = p.category_key; } });
       return Promise.resolve({ data: { action: 'none' }, error: null });
     }
@@ -257,6 +261,31 @@ function linesBody(co) { return { action: 'bank_lines', company: co, from: '2020
     check('a switched-off category → refused', inact.status === 400);
     var other = await call(TOKEN_A, { action: 'set_category', company: 'rtm', id: L.r1, category_key: 'freight', expected_category: null }, ['accountant.bank.rtm', 'accountant.categories_edit.rtm']);
     check('another company’s category → refused', other.status === 400);
+
+    // v55.83-AGX (Codex 12 Dec 15:32) — a lost answer is never “Nothing was changed”
+    var IEX = require('../src/lib/portal-income-expenses.js');
+    FAULT = { update: { commit: false, error: { code: '23505', message: 'duplicate key value' } } };
+    var kRef = await call(TOKEN_A, setBody('ktc'), EDIT_K); FAULT = {};
+    check('KTC: a KNOWN refusal (23505) → 500 “Nothing was changed”, line untouched, no audit row', kRef.status === 500 && !kRef.j.uncertain && /Nothing was changed\./.test(kRef.j.error) && kRef.S.bank_transactions.filter(function (l) { return l.id === L.k1; })[0].classification === 'office' && !kRef.S.hub_audit_log.length, kRef.j);
+    FAULT = { update: { commit: false, error: { code: '08007', message: 'transaction resolution unknown' } } };
+    var kLost = await call(TOKEN_A, setBody('ktc'), EDIT_K); FAULT = {};
+    check('KTC: a lost answer (08007) and the line still shows the old category → 502 “not confirmed”, never “Nothing was changed”; audit says unconfirmed', kLost.status === 502 && kLost.j.uncertain === true && kLost.j.error === IEX.IE_SET_UNKNOWN && !/Nothing was changed/.test(kLost.j.error) && kLost.S.hub_audit_log.length === 1 && kLost.S.hub_audit_log[0].action === 'bank_classify_unconfirmed', kLost.j);
+    FAULT = { update: { commit: true, error: { message: 'TypeError: fetch failed' } } };
+    var kSaved = await call(TOKEN_A, setBody('ktc'), EDIT_K); FAULT = {};
+    check('KTC: a lost answer (no code) after the save went in → read back, it is saved: 200 + the normal audit row', kSaved.status === 200 && kSaved.j.category_key === 'travel' && kSaved.S.bank_transactions.filter(function (l) { return l.id === L.k1; })[0].classification === 'travel' && kSaved.S.hub_audit_log.length === 1 && kSaved.S.hub_audit_log[0].action === 'bank_classify' && kSaved.S.hub_audit_log[0].details.confirmed_by_reading_back === true, kSaved.j);
+    var NX = ['accountant.bank.nextrade', 'accountant.categories_edit.nextrade'];
+    FAULT = { categorize: { commit: true, error: { code: '40003', message: 'statement completion unknown' } } };
+    var nLost = await call(TOKEN_A, setBody('nextrade'), NX); FAULT = {};
+    check('Nextrade: a lost answer from the categorize step (40003) → 502 “not confirmed”; audit says unconfirmed', nLost.status === 502 && nLost.j.uncertain === true && nLost.j.error === IEX.IE_SET_UNKNOWN && nLost.S.hub_audit_log.some(function (a) { return a.action === 'company_category_set_unconfirmed'; }), nLost.j);
+    FAULT = { categorize: { commit: false, error: { code: 'P0001', message: 'HUB_GUARD: This line is paired as a transfer.' } } };
+    var nGuard = await call(TOKEN_A, setBody('nextrade'), NX); FAULT = {};
+    check('Nextrade: the step’s own refusal (P0001 HUB_GUARD) → 409 “Nothing was changed”', nGuard.status === 409 && !nGuard.j.uncertain && /Nothing was changed\./.test(nGuard.j.error), nGuard.j);
+    FAULT = { categorize: { commit: false, error: { code: '42501', message: 'permission denied' } } };
+    var nRef = await call(TOKEN_A, setBody('nextrade'), NX); FAULT = {};
+    check('Nextrade: a KNOWN database refusal (42501) → 409 “Nothing was changed”', nRef.status === 409 && !nRef.j.uncertain && /Nothing was changed\./.test(nRef.j.error), nRef.j);
+    var ptx = read('src/components/accounting-portal/PortalTransactions.jsx');
+    check('Bank transactions screen: a lost answer says “Not confirmed” and reads the line again (never the plain error)', /\} else if \(j && j\.uncertain\) \{\s*\/\/[^\n]*\n\s*setSaveErr\('Not confirmed\. ' \+ IE_SET_UNKNOWN\);\s*if \(dr === detReq\.current\) \{ loadDetail\(row\.id, true\); \}/.test(ptx));
+    check('Income & expenses screen: a bank line’s lost answer uses the category words', /m\.book === 'hub_bank' \? IE_SET_UNKNOWN : IE_MOVE_UNKNOWN/.test(read('src/components/accounting-portal/PortalIncomeExpenses.jsx')));
     var editNoBank = await call(TOKEN_A, setBody('ktc'), ['accountant.categories_edit.ktc', 'accountant.categories.ktc']);
     check('"Change categories" without "Bank transactions" → 403', editNoBank.status === 403);
 

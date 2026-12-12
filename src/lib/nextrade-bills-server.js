@@ -149,7 +149,8 @@ export async function categorizeLine(db, line, cat, ctx) {
     var m = String(r.error.message || '');
     if (/HUB_GUARD:/.test(m)) { return { ok: false, error: m.replace(/^[\s\S]*HUB_GUARD:\s*/, '') + ' Nothing was changed.' }; }
     if (r.error.code === '23505') { return { ok: false, error: 'Someone else changed this line or its bill at the same moment — refresh and try again. Nothing was changed.' }; }
-    return { ok: false, error: 'Not saved (' + (m || 'database error') + '). Nothing was changed.' };
+    // v55.83-AGX — db_error + code: the caller decides whether this is a KNOWN refusal or a lost answer (the step may have run); the words stay
+    return { ok: false, error: 'Not saved (' + (m || 'database error') + '). Nothing was changed.', db_error: true, code: r.error.code || null };
   }
   var d = r.data || {};
   // v55.83-AAD — a NEW KTC bill made from a Nextrade payroll line (Warehouse staff) is validated by the system

@@ -9,7 +9,7 @@
 // moves); this screen only shows what they answer. SWC-safe: var + string concatenation.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { portalCall } from '../AccountingPortalKit';
-import { IE_BOOKS, IE_TARGET_GROUP_LABELS, IE_MOVE_UNKNOWN, ieTargetsFromCategories } from '../../lib/portal-income-expenses';
+import { IE_BOOKS, IE_TARGET_GROUP_LABELS, IE_MOVE_UNKNOWN, IE_SET_UNKNOWN, ieTargetsFromCategories } from '../../lib/portal-income-expenses';
 import { THEME, SRC_COLOR, money, cell, num, head, headNum, ctl, on } from './portal-theme';
 
 var C = THEME; var GOLD = C.gold || '#c9a640';
@@ -98,7 +98,7 @@ export default function PortalIncomeExpenses(props) {
         load(true); if (cat) { openCat(cat); }
       } else if (j && j.uncertain) {
         // the answer was lost: it may have moved. Never "Nothing was changed" — read everything again so the person sees where it is now
-        setEdit(function (cur) { return mine(cur) ? null : cur; }); setWarn('Not confirmed. ' + IE_MOVE_UNKNOWN);
+        setEdit(function (cur) { return mine(cur) ? null : cur; }); setWarn('Not confirmed. ' + (m.book === 'hub_bank' ? IE_SET_UNKNOWN : IE_MOVE_UNKNOWN));
         if (props.onChanged) { props.onChanged(); }
         load(true); if (cat) { openCat(cat); }
       } else if (j && j.code === 'group' && Array.isArray(j.group_lines)) {

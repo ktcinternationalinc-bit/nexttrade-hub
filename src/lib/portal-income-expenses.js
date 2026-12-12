@@ -220,4 +220,6 @@ export function ieGroupWords(n, account) {
 // anything commits — 22 (bad data), 23 (constraint), 42 (unknown name / no permission), P0 (raised by the function). Everything else
 // (no code, 08 connection, 40 transaction rollback / outcome unknown, 53, 57, XX …) may have come AFTER the move was saved: "not confirmed".
 export var IE_MOVE_UNKNOWN = 'The answer did not come back, so it is not confirmed whether the line moved. The lines are read again: check where it is now before trying again (saving again with the old category is refused if it already moved).';
+// The same for a bank line's category (v55.83-AGX, Codex 12 Dec 15:32: "apply the same truthful unknown-outcome/readback handling to KTC bank-category updates").
+export var IE_SET_UNKNOWN = 'The answer did not come back, so it is not confirmed whether the category changed. The line is read again: check its category now before trying again (saving again with the old category is refused if it already changed).';
 export function ieDbRefused(err) { var c = err && err.code ? String(err.code) : ''; return /^PGRST/.test(c) || /^(22|23|42|P0)[0-9A-Z]{3}$/.test(c); }

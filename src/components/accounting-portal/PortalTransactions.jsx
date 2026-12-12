@@ -6,6 +6,7 @@
 // /api/accounting/accountant — this screen only shows what it answered. Props: company, from, to, scope, theme.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { portalCall, styles, Status, Notice, DataTable, DownloadButtons, runDownload, DetailPanel, Facts, textMatch, sumOf, docFor, money, PORTAL_SHORT } from '../AccountingPortalKit';
+import { IE_SET_UNKNOWN } from '../../lib/portal-income-expenses'; // v55.83-AGX
 
 var NOT_CAT = 'Not categorised';
 var NONE_KEY = '__none__';
@@ -228,6 +229,10 @@ export default function PortalTransactions(props) {
         setSaved(j.unchanged ? 'This line already had ' + j.category + '. Nothing was changed.'
           : 'Saved: ' + row.date + ' ' + money(row.amount) + ' → ' + j.category + '. Only this line changed; no rule was learned.' + billNote(j.ktc_bill));
         if (dr === detReq.current) { loadDetail(row.id, true); } // the same line is still open: read its fresh history
+      } else if (j && j.uncertain) {
+        // v55.83-AGX (Codex 12 Dec 15:32) — the answer was lost: it may have changed. Never "Nothing was changed"; read the line again
+        setSaveErr('Not confirmed. ' + IE_SET_UNKNOWN);
+        if (dr === detReq.current) { loadDetail(row.id, true); }
       } else { setSaveErr((j && j.error) || 'Not saved. Nothing was changed.'); }
     });
   }

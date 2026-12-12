@@ -49,7 +49,7 @@ import { US_WAVE_BUSINESS_ID, businessOfInvoice } from '../../../../lib/business
 import { PAYROLL_RE } from '../../../../lib/tax-pack-reports';
 import { audit } from '../../../../lib/audit-server';
 // v55.83-AGW — Tax portal → Income & expenses: moving one archived Wave line (sql/v55-83-AGW-portal-line-moves.sql)
-import { IE_MOVE_WORDS, IE_MOVE_STATUS, IE_MOVE_UNKNOWN, ieGroupWords, ieDbRefused, iePnlKeysFromCash } from '../../../../lib/portal-income-expenses';
+import { IE_MOVE_WORDS, IE_MOVE_STATUS, IE_MOVE_UNKNOWN, IE_SET_UNKNOWN, ieGroupWords, ieDbRefused, iePnlKeysFromCash } from '../../../../lib/portal-income-expenses';
 import { cashTotals, isMissing } from '../../../../lib/tax-pack-server';
 import { NEXTRADE_WAVE_LAST_DAY } from '../../../../lib/tax-pack-reports';
 import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access';
@@ -265,9 +265,20 @@ export async function POST(req) {
           .eq('id', id).eq('wave_business_id', US_WAVE_BUSINESS_ID);
         upd = before === null ? upd.is('classification', null) : upd.eq('classification', before); // under the same check: nobody changed it meanwhile
         var ur = await upd.select('id, classification');
-        if (ur.error) { return fail('Not saved (' + (ur.error.message || 'database error') + '). Nothing was changed.', 500); }
+        // v55.83-AGX (Codex 12 Dec 15:32) — only a KNOWN refusal says "Nothing was changed". A lost answer (no code, a connection or
+        // transaction-outcome code) may have come after the save: the line is read back once; the new category there = saved; else "not confirmed".
+        var readBack = false;
+        if (ur.error) {
+          if (ieDbRefused(ur.error)) { return fail('Not saved (' + (ur.error.message || 'database error') + '). Nothing was changed.', 500); }
+          var rb = await db.from('bank_transactions').select('id, classification').eq('id', id).maybeSingle();
+          if (rb.error || !rb.data || rb.data.classification !== key) {
+            await audit(who.db, who.profileId, 'bank_classify_unconfirmed', 'bank_transaction', id, { classification: key, before_classification: before, company: 'ktc', via: 'accountant', error_code: ur.error.code || null });
+            return NextResponse.json({ ok: false, uncertain: true, error: IE_SET_UNKNOWN }, { status: 502, headers: HEADERS });
+          }
+          ur = { data: [rb.data], error: null }; readBack = true;
+        }
         if (!ur.data || !ur.data.length) { return fail('The category changed a moment ago. Refresh before saving. Nothing was changed.', 409); }
-        await audit(who.db, who.profileId, 'bank_classify', 'bank_transaction', id, { classification: key, before_classification: before, company: 'ktc', via: 'accountant', one_line_only: true });
+        await audit(who.db, who.profileId, 'bank_classify', 'bank_transaction', id, { classification: key, before_classification: before, company: 'ktc', via: 'accountant', one_line_only: true, confirmed_by_reading_back: readBack || undefined });
         return ok({ id: id, category_key: key, category: cat.label });
       }
 
@@ -281,7 +292,14 @@ export async function POST(req) {
         accLabel = line.account_id ? (ac2.labels[line.account_id] || null) : null;
       }
       var res = await categorizeLine(db, line, cat, { actorId: who.profileId, source: 'manual', ktcCategory: ktcCategory, party: party, accountLabel: accLabel, guarded: false, allowPayroll: false });
-      if (!res.ok) { return fail(res.error || 'Not saved. Nothing was changed.', 409); }
+      if (!res.ok) {
+        // v55.83-AGX — the categorize step's database error without a KNOWN refusal code may have come after it ran: "not confirmed"
+        if (res.db_error && !ieDbRefused({ code: res.code })) {
+          await audit(who.db, who.profileId, 'company_category_set_unconfirmed', 'bank_transaction', id, { company: company, category_key: key, before_category: before, via: 'accountant', error_code: res.code || null });
+          return NextResponse.json({ ok: false, uncertain: true, error: IE_SET_UNKNOWN }, { status: 502, headers: HEADERS });
+        }
+        return fail(res.error || 'Not saved. Nothing was changed.', 409);
+      }
       await audit(who.db, who.profileId, 'company_category_set', 'bank_transaction', id, { company: company, category_key: key, before_category: before, via: 'accountant', one_line_only: true, ktc_bill: res.action || 'none' });
       return ok({ id: id, category_key: key, category: cat.label, ktc_bill: company === 'nextrade' ? { action: res.action || 'none', bill_number: res.bill_number || null } : undefined });
     }
