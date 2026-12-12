@@ -1,0 +1,379 @@
+// Accounting portal Build 1 — the REAL route /api/accounting/statements (sign-in service, database and private file store are
+// in-memory stand-ins; no network, no live data; every name, number and amount is made up).
+// PROVES:
+//   1. sign-in: none → 401, cross-site → 403; the person comes from the verified token only (a user id in the body is ignored);
+//   2. who may do what, per company: super admin all; an accountant switched on for a company's statements views, uploads, ticks,
+//      reconciles, opens the PDF and sees payroll there only; a Tax pack Reports person views only (payroll hidden, PDF refused);
+//      Tax pack payroll opens the PDF; nobody else sees anything; Egypt is never asked for; private accounts need the private switch;
+//   3. payroll lines are "Payroll (hidden)" with no amount for people without the payroll right, while the server's totals and
+//      difference still include them; long numbers in descriptions keep only their last 4 digits;
+//   4. upload: a signed, short-lived ticket tied to the person, file, account and period; the server reads the file back, checks
+//      it is a PDF, works out size + SHA-256 itself; a changed file / another person's ticket is refused and nothing is recorded;
+//   5. open: refused without the payroll right; the open is written down BEFORE any byte is sent; parts come through the route with
+//      Cache-Control no-store; every part is checked again; another person's open ticket is refused;
+//   6. reopen: the super admin always, the accountant only when the statement shows Recheck; void and manual accounts: super admin;
+//   7. before the SQL is run: "Database step not installed yet" and nothing written; the route never deletes anything.
+var fs = require('fs');
+var path = require('path');
+var crypto = require('crypto');
+var Module = require('module');
+require('../node_modules/sucrase/register');
+
+var ROOT = path.join(__dirname, '..');
+var pass = 0, failN = 0;
+function check(name, ok, info) { if (ok) { pass++; console.log('  ✓ ' + name); } else { failN++; console.log('  ✗ ' + name + (info !== undefined ? '  → ' + JSON.stringify(info).slice(0, 900) : '')); } }
+function read(p) { return fs.readFileSync(path.join(ROOT, p), 'utf8'); }
+
+var KTC = 'QnVzaW5lc3M6NWRkNzI3MDctOTExNC00NjQwLTg4MGQtMjYzNmI3YzM4YTdk', NT = 'NEXTRADE_BOOKS', RTM = 'RTM_BOOKS';
+function U(n) { return '30000000-0000-4000-8000-' + ('000000000000' + n).slice(-12); }
+var P = { super: U(1), acct: U(2), viewer: U(3), payview: U(4), nobody: U(5), priv: U(6) };
+var A = { super: U(11), acct: U(12), viewer: U(13), payview: U(14), nobody: U(15), priv: U(16) };
+var TOK = {}; var AUTH_OF = {}; var PROFILE_OF = {};
+Object.keys(P).forEach(function (k) { TOK[k] = 'eyJhbGciOiJIUzI1NiJ9.' + k + '.sig'; AUTH_OF[TOK[k]] = A[k]; PROFILE_OF[A[k]] = P[k]; });
+process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://db.test';
+process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-test';
+process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-test-key';
+process.env.HUB_SUPER_ADMIN_AUTH_USER_IDS = A.super;
+
+var S, OBJECTS, CALLS, STATE;
+function reset() {
+  S = {
+    users: [{ id: P.super, role: 'super_admin', name: 'Owner' }, { id: P.acct, role: 'accountant', name: 'Outside Accountant' }, { id: P.viewer, role: 'staff', name: 'Report Reader' },
+      { id: P.payview, role: 'staff', name: 'Payroll Reader' }, { id: P.nobody, role: 'staff', name: 'Nobody' }, { id: P.priv, role: 'staff', name: 'Private Reader' }],
+    module_permissions: [].concat(
+      [{ user_id: P.acct, module_name: 'accountant.statements.ktc', has_access: true }],
+      ['tax_pack.view', 'tax_pack.company.ktc', 'tax_pack.company.nextrade'].map(function (m) { return { user_id: P.viewer, module_name: m, has_access: true }; }),
+      ['tax_pack.view', 'tax_pack.company.ktc', 'tax_pack.payroll'].map(function (m) { return { user_id: P.payview, module_name: m, has_access: true }; }),
+      ['tax_pack.view', 'tax_pack.company.ktc', 'bank.view_private'].map(function (m) { return { user_id: P.priv, module_name: m, has_access: true }; })),
+    financial_visibility_permissions: [], app_settings: [], company_categories: [{ key: 'staff_pay', is_payroll: true }], expense_categories: [],
+    acct_stmt_statements: [
+      { id: U(101), company_id: KTC, account_key: 'bank:0101:firsttestbank', period_from: '2025-01-01', period_to: '2025-01-31', status: 'open', revision: 4 },
+      { id: U(102), company_id: NT, account_key: 'bank:0202:secondtestbank', period_from: '2025-01-01', period_to: '2025-01-31', status: 'open', revision: 1 },
+      { id: U(103), company_id: KTC, account_key: 'bank:0303:firsttestbank', period_from: '2025-01-01', period_to: '2025-01-31', status: 'open', revision: 1 },
+      { id: U(104), company_id: KTC, account_key: 'bank:0101:firsttestbank', period_from: '2024-12-01', period_to: '2024-12-31', status: 'reconciled', revision: 7 },
+    ],
+    acct_stmt_files: [],
+  };
+  OBJECTS = {}; CALLS = { rpc: [], deletes: 0, opens: [], uploadPlaces: [], downloads: 0 };
+  STATE = { missing: false, effective: { }, readError: false };
+  STATE.effective[U(101)] = 'open'; STATE.effective[U(104)] = 'reconciled';
+}
+var ACCOUNTS = [
+  { company_id: KTC, account_key: 'bank:0101:firsttestbank', kind: 'bank', last_four: '0101', bank_name: 'First Test Bank', currency: 'USD', is_private: false, payroll_account: false, source: 'feed', feed_ids: ['f1'] },
+  { company_id: KTC, account_key: 'bank:0303:firsttestbank', kind: 'bank', last_four: '0303', bank_name: 'First Test Bank', currency: 'USD', is_private: true, payroll_account: false, source: 'feed', feed_ids: ['f3'] },
+  { company_id: KTC, account_key: 'card:0404:cardtestbank', kind: 'card', last_four: '0404', bank_name: 'Card Test Bank', currency: 'USD', is_private: false, payroll_account: false, source: 'feed', feed_ids: ['f4'] },
+  { company_id: NT, account_key: 'bank:0202:secondtestbank', kind: 'bank', last_four: '0202', bank_name: 'Second Test Bank 987654321', currency: 'USD', is_private: false, payroll_account: false, source: 'feed', feed_ids: ['f2'] },
+];
+function visibleAccounts(companies, priv) { return ACCOUNTS.filter(function (a) { return companies.indexOf(a.company_id) >= 0 && (priv || !a.is_private); }); }
+function detailOf(id, priv, floor) {
+  var s = S.acct_stmt_statements.filter(function (x) { return x.id === id; })[0]; if (!s) { return null; }
+  if (floor && s.period_from < floor) { return null; }
+  var acc = visibleAccounts([s.company_id], priv).filter(function (a) { return a.account_key === s.account_key; })[0]; if (!acc) { return null; }
+  return {
+    statement: { id: s.id, company_id: s.company_id, account_key: s.account_key, period_from: s.period_from, period_to: s.period_to, status: s.status, effective: STATE.effective[s.id] || 'open',
+      opening_minor: null, opening_by: null, closing_minor: 52000, closing_source: 'read', closing_by_name: 'Outside Accountant', revision: s.revision, changed_lines: 0 },
+    account: acc, prior: { id: U(104), period_from: '2024-12-01', period_to: '2024-12-31', closing_minor: 10000, status: 'reconciled', effective: 'reconciled' },
+    window: { from: '2024-11-28', to: '2025-02-03' },
+    files: [{ id: U(201), bytes: 2048, sha256: 'a'.repeat(64), uploaded_at: '2025-02-02T10:00:00Z', uploaded_by_name: 'Outside Accountant' }],
+    line_count: 5,
+    lines: [
+      { id: U(301), date: '2025-01-03', amount: 100000, pending: false, duplicate: false, name: 'Customer deposit ref 123456789012', merchant_name: null, cleared: 'auto', cleared_amount: 100000, cleared_date: '2025-01-03' },
+      { id: U(302), date: '2025-01-15', amount: -58000, pending: false, duplicate: false, name: 'ADP PAYROLL 5550001111', merchant_name: 'ADP', cleared: 'manual', cleared_amount: -58000, cleared_date: '2025-01-15' },
+      { id: U(303), date: '2025-01-20', amount: -2500, pending: false, duplicate: false, name: 'Wire out', company_category: 'staff_pay', cleared: null },
+      { id: U(304), date: '2025-01-21', amount: -700, pending: true, duplicate: false, name: 'Pending card', cleared: null },
+      { id: U(305), date: '2025-01-22', amount: -4000, pending: false, duplicate: true, name: 'Supplier payment', cleared: null },
+    ],
+    missing_lines: [],
+    events: [{ id: 9, action: 'tick', at: '2025-02-02T10:05:00Z', actor_name: 'Outside Accountant', before: { cleared_count: 0, cleared_sum_minor: 0 }, after: { added: [U(301), U(302)], removed: [], source: 'auto', cleared_count: 2, cleared_sum_minor: 42000 } }],
+  };
+}
+var RPC = {
+  bank_visibility_profile_for_identity: function (a) { var p = PROFILE_OF[a.p_auth_user_id]; return { data: p ? [{ profile_id: p }] : [] }; },
+  acct_stmt_grid: function (a) {
+    return { data: { accounts: visibleAccounts(a.p_companies, a.p_private), statements: S.acct_stmt_statements.filter(function (s) { return a.p_companies.indexOf(s.company_id) >= 0 && s.period_to >= a.p_from && (!a.p_floor || s.period_from >= a.p_floor); })
+      .map(function (s) { return { id: s.id, company_id: s.company_id, account_key: s.account_key, period_from: s.period_from, period_to: s.period_to, effective: STATE.effective[s.id] || 'open', files: 1, has_closing: true }; }),
+      archive: a.p_companies.indexOf(KTC) >= 0 ? [{ account_mask: '0101', month: '2025-03-01', status: 'reconciled', matched_count: 4, difference_cents: 0 }] : [] } };
+  },
+  acct_stmt_detail: function (a) { return { data: detailOf(a.p_statement, a.p_private, a.p_floor) }; },
+  acct_stmt_account_list: function (a) { return { data: visibleAccounts(a.p_companies, a.p_private) }; },
+  acct_stmt_file_add: function (a) { S.acct_stmt_files.push({ id: a.p_file, statement_id: U(101), company_id: a.p_company, account_key: a.p_account_key, sha256: a.p_sha256, period_from: a.p_from, period_to: a.p_to }); return { data: { ok: true, statement_id: U(101), file_id: a.p_file, created: false } }; },
+  acct_stmt_file_for_open: function (a) {
+    var f = S.acct_stmt_files.filter(function (x) { return x.id === a.p_file; })[0]; if (!f) { return { data: null }; }
+    if (!visibleAccounts([f.company_id], a.p_private).some(function (x) { return x.account_key === f.account_key; })) { return { data: null }; }
+    return { data: { file_id: f.id, statement_id: f.statement_id, company_id: f.company_id, account_key: f.account_key, storage_path: f.storage_path, bytes: f.bytes, sha256: f.sha256, period_from: f.period_from, period_to: f.period_to } };
+  },
+  acct_stmt_log_open: function (a) { CALLS.opens.push({ file: a.p_file, actor: a.p_actor, downloadsBefore: CALLS.downloads }); return { data: true }; },
+};
+['acct_stmt_set_balance', 'acct_stmt_approve_opening', 'acct_stmt_tick', 'acct_stmt_reconcile', 'acct_stmt_reopen', 'acct_stmt_void'].forEach(function (n) { RPC[n] = function (a) { return { data: { ok: true, revision: a.p_revision + 1, added: (a.p_add || []).length, removed: (a.p_remove || []).length } }; }; });
+RPC.acct_stmt_add_manual_account = function (a) { return { data: { ok: true, account_key: 'manual:' + a.p_id } }; };
+
+function val(r, c) { return r[c] === undefined ? null : r[c]; }
+function builder(table) {
+  var st = { filters: [], mode: 'select', limit: null };
+  var api = {
+    eq: function (c, v) { st.filters.push(function (r) { return val(r, c) === v; }); },
+    neq: function (c, v) { st.filters.push(function (r) { return val(r, c) !== v; }); },
+    lte: function (c, v) { st.filters.push(function (r) { return val(r, c) <= v; }); },
+    gte: function (c, v) { st.filters.push(function (r) { return val(r, c) >= v; }); },
+    in: function (c, a) { st.filters.push(function (r) { return (a || []).indexOf(val(r, c)) >= 0; }); },
+    limit: function (n) { st.limit = n; },
+    update: function () { st.mode = 'write'; }, insert: function () { st.mode = 'write'; }, upsert: function () { st.mode = 'write'; },
+    delete: function () { st.mode = 'write'; CALLS.deletes++; },
+  };
+  function result() {
+    if (STATE.missing && /^acct_stmt_/.test(table)) { return { data: null, error: { code: '42P01', message: 'relation does not exist' } }; }
+    if (STATE.readError && table === 'module_permissions') { return { data: null, error: { message: 'down' } }; }
+    if (st.mode === 'write') { CALLS.writes = (CALLS.writes || 0) + 1; return { data: null, error: { message: 'writes are not allowed in this test' } }; }
+    var got = (S[table] || []).filter(function (r) { return st.filters.every(function (f) { return f(r); }); });
+    if (st.limit) { got = got.slice(0, st.limit); }
+    return { data: got.map(function (r) { return Object.assign({}, r); }), error: null };
+  }
+  var proxy = new Proxy({}, { get: function (t, k) {
+    if (k === 'then') { return function (res, rej) { return Promise.resolve(result()).then(res, rej); }; }
+    if (k === 'maybeSingle' || k === 'single') { return function () { var r = result(); return Promise.resolve(r.error ? r : { data: r.data[0] || null, error: null }); }; }
+    if (k === 'range') { return function () { return Promise.resolve(result()); }; }
+    return function () { if (api[k]) { api[k].apply(null, arguments); } return proxy; };
+  } });
+  return proxy;
+}
+var fakeDb = {
+  auth: { getUser: function (t) { var id = AUTH_OF[t] || null; return Promise.resolve(id ? { data: { user: { id: id } }, error: null } : { data: { user: null }, error: { message: 'bad' } }); } },
+  rpc: function (name, args) {
+    CALLS.rpc.push({ name: name, args: args });
+    if (STATE.missing && /^acct_stmt_/.test(name)) { return Promise.resolve({ data: null, error: { code: 'PGRST202', message: 'no such function' } }); }
+    var f = RPC[name]; var r = f ? f(args || {}) : { data: null, error: { code: 'PGRST202', message: 'no such function' } };
+    return Promise.resolve({ data: r.data === undefined ? null : r.data, error: r.error || null });
+  },
+  from: function (t) { return builder(t); },
+  storage: { from: function (bucket) {
+    return {
+      createSignedUploadUrl: function (p) { CALLS.uploadPlaces.push({ bucket: bucket, path: p }); return Promise.resolve(STATE.missing ? { data: null, error: { message: 'Bucket not found' } } : { data: { signedUrl: 'https://db.test/up', token: 'up-token', path: p }, error: null }); },
+      download: function (p) { CALLS.downloads++; var b = OBJECTS[bucket + '|' + p]; return Promise.resolve(b ? { data: new Blob([b]), error: null } : { data: null, error: { message: 'Object not found' } }); },
+      remove: function () { CALLS.deletes++; return Promise.resolve({ data: null, error: null }); },
+      createSignedUrl: function () { CALLS.signedUrls = (CALLS.signedUrls || 0) + 1; return Promise.resolve({ data: { signedUrl: 'x' }, error: null }); },
+    };
+  } },
+};
+var stubPath = path.join(__dirname, '.statements-supabase-stub.js');
+fs.writeFileSync(stubPath, 'module.exports = { createClient: function () { return global.__STATEMENTS_FAKE_DB; } };\n');
+global.__STATEMENTS_FAKE_DB = fakeDb;
+var origResolve = Module._resolveFilename;
+Module._resolveFilename = function (request) { if (request === '@supabase/supabase-js') { return stubPath; } return origResolve.apply(this, arguments); };
+
+var route = require('../src/app/api/accounting/statements/route.js');
+var SRV = require('../src/lib/statement-portal-server.js');
+var RULES = require('../src/lib/statement-portal-rules.js');
+var fence = require('../src/lib/accountant-fence.js');
+
+async function raw(who, body, headers) {
+  var h = { origin: 'https://hub.test', 'content-type': 'application/json' };
+  if (who) { h.authorization = 'Bearer ' + TOK[who]; }
+  Object.assign(h, headers || {});
+  return route.POST(new Request('https://hub.test/api/accounting/statements', { method: 'POST', body: JSON.stringify(body), headers: h }));
+}
+async function call(who, body, headers) { var r = await raw(who, body, headers); var j = await r.json(); return { status: r.status, j: j, cache: r.headers.get('cache-control') }; }
+function rpcs(name) { return CALLS.rpc.filter(function (c) { return c.name === name; }); }
+function pdfBytes(n) { var head = Buffer.from('%PDF-1.4\n% made-up test statement\n'); var b = Buffer.alloc(Math.max(n, head.length), 0x20); head.copy(b); return b; }
+function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
+
+(async function () {
+  try {
+    reset();
+    console.log('1. sign-in');
+    var r = await call(null, { action: 'grid' });
+    check('no sign-in → 401', r.status === 401 && r.j.ok === false);
+    r = await call('viewer', { action: 'grid' }, { origin: 'https://evil.test' });
+    check('another site → 403', r.status === 403);
+    r = await call('nobody', { action: 'grid' });
+    check('a person with no statements and no Tax pack company → 403, nothing read', r.status === 403 && rpcs('acct_stmt_grid').length === 0);
+    r = await call('nobody', { action: 'scope' });
+    check('scope tells the screen: nothing open', r.status === 200 && r.j.companies.length === 0);
+    check('every answer is no-store', /no-store/.test(r.cache));
+
+    console.log('2. the grid: one database call, per-company, no Egypt, private hidden');
+    reset();
+    r = await call('super', { action: 'grid' });
+    var g = rpcs('acct_stmt_grid');
+    check('super admin: ONE grid call with KTC, Nextrade and RTM (never Egypt), private on, no window', r.status === 200 && g.length === 1 && g[0].args.p_companies.join() === [KTC, NT, RTM].join() && g[0].args.p_private === true && g[0].args.p_floor === null && g[0].args.p_from === '2025-01-01' && g[0].args.p_to === '2026-12-31');
+    check('super admin sees the KTC 2025 archive month', r.j.archive.length === 1 && r.j.archive[0].last_four === '0101' && r.j.archive[0].month === '2025-03');
+    check('bank names lose long numbers', r.j.accounts.filter(function (a) { return a.company === 'nextrade'; })[0].bank_name === 'Second Test Bank ••4321');
+    reset();
+    r = await call('acct', { action: 'grid' });
+    g = rpcs('acct_stmt_grid');
+    check('accountant switched on for KTC statements: only KTC is asked, private off', g[0].args.p_companies.join() === KTC && g[0].args.p_private === false && r.j.companies.length === 1 && r.j.companies[0].key === 'ktc');
+    check('their rights: upload, reconcile, payroll; not manage', r.j.companies[0].rights.upload && r.j.companies[0].rights.reconcile && r.j.companies[0].rights.payroll && !r.j.companies[0].rights.manage);
+    check('the private account is not listed for them', !r.j.accounts.some(function (a) { return a.last_four === '0303'; }));
+    reset();
+    r = await call('viewer', { action: 'grid' });
+    check('Tax pack Reports person: KTC + Nextrade, view only', rpcs('acct_stmt_grid')[0].args.p_companies.join() === [KTC, NT].join() && r.j.companies.every(function (c) { return c.rights.view && !c.rights.upload && !c.rights.reconcile && !c.rights.payroll; }));
+    reset();
+    S.app_settings = [{ key: 'accounting_visibility_window', value: { window: 'custom', customFrom: '2025-06-01' } }];
+    r = await call('viewer', { action: 'grid' });
+    check('the history window goes to the database for non-super-admins', rpcs('acct_stmt_grid')[0].args.p_floor === '2025-06-01' && r.j.floor === '2025-06-01');
+    reset(); STATE.readError = true;
+    r = await call('viewer', { action: 'grid' });
+    check('permissions unreadable → 503, nothing read', r.status === 503 && rpcs('acct_stmt_grid').length === 0);
+
+    console.log('3. one statement: payroll hidden for view-only people, totals still complete; long numbers masked');
+    reset();
+    var dv = await call('viewer', { action: 'detail', statement_id: U(101) });
+    var pay = dv.j.lines.filter(function (l) { return l.id === U(302); })[0];
+    var cat = dv.j.lines.filter(function (l) { return l.id === U(303); })[0];
+    check('the payroll line (by its words) shows "Payroll (hidden)" with no amount', dv.status === 200 && pay.payroll_hidden === true && pay.amount === null && pay.cleared_amount === null && pay.text === 'Payroll (hidden)');
+    check('a line in a payroll company category is hidden too', cat.payroll_hidden === true && cat.amount === null);
+    check('the totals still count it: opening 100.00 + 1,000.00 − 580.00 = 520.00, difference 0.00', dv.j.sum.opening === 10000 && dv.j.sum.cleared_in === 100000 && dv.j.sum.cleared_out === 58000 && dv.j.sum.book === 52000 && dv.j.sum.difference === 0);
+    check('outstanding at the end counts the hidden line too (not pending, not duplicate)', dv.j.outstanding.count === 1 && dv.j.outstanding.out === 2500 && dv.j.report.adjusted_book === 49500);
+    check('a reference number keeps only its last 4', dv.j.lines[0].text === 'Customer deposit ref ••9012');
+    check('no PDF for them; the history does not carry sums', dv.j.can_open_pdf === false && dv.j.events[0].after.added === 2 && dv.j.events[0].after.cleared_sum_minor === undefined);
+    check('no 9+ digit number anywhere in the answer', !/\d{9,}/.test(JSON.stringify(dv.j).replace(/"[0-9a-f-]{36}"/g, '""')));
+    reset();
+    var da = await call('acct', { action: 'detail', statement_id: U(101) });
+    check('the accountant of that company sees the payroll amounts (Max: payroll for accountants always)', da.status === 200 && da.j.lines.filter(function (l) { return l.id === U(302); })[0].amount === -58000 && da.j.payroll_hidden_count === 0 && da.j.can_open_pdf === true);
+    var dn = await call('acct', { action: 'detail', statement_id: U(102) });
+    check('…but not another company’s statement (404, nothing said about it)', dn.status === 404);
+    var dp = await call('viewer', { action: 'detail', statement_id: U(103) });
+    var dp2 = await call('priv', { action: 'detail', statement_id: U(103) });
+    check('a private account’s statement: 404 without the private switch, shown with it', dp.status === 404 && dp2.status === 200);
+    S.app_settings = [{ key: 'accounting_visibility_window', value: { window: 'custom', customFrom: '2025-06-01' } }];
+    var dw = await call('viewer', { action: 'detail', statement_id: U(101) });
+    check('a statement before the history window: 404', dw.status === 404);
+
+    console.log('4. upload: ticket, read-back, size + SHA-256 on the server');
+    reset();
+    var pdf = pdfBytes(5000); var h = sha(pdf);
+    var base = { company: 'ktc', account_key: 'bank:0101:firsttestbank', period_from: '2025-02-01', period_to: '2025-02-28', sha256: h, bytes: pdf.length };
+    r = await call('viewer', Object.assign({ action: 'upload_start' }, base));
+    check('a view-only person cannot add a statement', r.status === 403 && CALLS.uploadPlaces.length === 0);
+    r = await call('acct', Object.assign({ action: 'upload_start' }, base, { company: 'egypt' }));
+    check('Egypt (or any other company) is refused', r.status === 403);
+    r = await call('acct', Object.assign({ action: 'upload_start' }, base, { account_key: 'bank:0303:firsttestbank' }));
+    check('a private account is refused for an accountant without the private switch', r.status === 403 && CALLS.uploadPlaces.length === 0);
+    var st = await call('acct', Object.assign({ action: 'upload_start', user_id: P.super }, base));
+    check('the accountant gets a private upload place named by the server', st.status === 200 && st.j.bucket === 'bank-statements' && /^ktc\/[0-9a-f-]{36}\.pdf$/.test(st.j.path) && st.j.path === 'ktc/' + st.j.file_id + '.pdf' && CALLS.uploadPlaces[0].path === st.j.path && /^[0-9a-f]{64}$/.test(st.j.ticket));
+    var done = Object.assign({ action: 'upload_done', file_id: st.j.file_id, ticket: st.j.ticket, expires_at: st.j.expires_at, closing_minor: 52000, closing_source: 'read' }, base);
+    r = await call('acct', done);
+    check('nothing arrived yet → refused, nothing recorded', r.status === 409 && rpcs('acct_stmt_file_add').length === 0);
+    OBJECTS['bank-statements|' + st.j.path] = pdf;
+    r = await call('super', done);
+    check('another person cannot finish this upload with the ticket', r.status === 403 && rpcs('acct_stmt_file_add').length === 0);
+    r = await call('acct', Object.assign({}, done, { period_to: '2025-03-31' }));
+    check('a changed period breaks the ticket', r.status === 403 && rpcs('acct_stmt_file_add').length === 0);
+    r = await call('acct', Object.assign({}, done, { sha256: 'b'.repeat(64) }));
+    check('a different fingerprint breaks the ticket', r.status === 403);
+    OBJECTS['bank-statements|' + st.j.path] = Buffer.concat([pdf.subarray(0, pdf.length - 1), Buffer.from('X')]);
+    r = await call('acct', done);
+    check('the file that arrived differs from the one chosen → refused', r.status === 409 && rpcs('acct_stmt_file_add').length === 0);
+    var notPdf = Buffer.alloc(pdf.length, 0x41); OBJECTS['bank-statements|' + st.j.path] = notPdf;
+    var st2 = await call('acct', Object.assign({ action: 'upload_start' }, base, { sha256: sha(notPdf) }));
+    OBJECTS['bank-statements|' + st2.j.path] = notPdf;
+    r = await call('acct', Object.assign({}, done, { file_id: st2.j.file_id, ticket: st2.j.ticket, expires_at: st2.j.expires_at, sha256: sha(notPdf) }));
+    check('a file that is not a PDF → refused', r.status === 400 && rpcs('acct_stmt_file_add').length === 0);
+    OBJECTS['bank-statements|' + st.j.path] = pdf;
+    r = await call('acct', Object.assign({}, done, { user_id: P.super, p_actor: P.super }));
+    var fa = rpcs('acct_stmt_file_add')[0];
+    check('the real PDF is recorded once: server path, server SHA-256 and size, the SIGNED-IN person (body ids ignored), private off', r.status === 200 && fa && fa.args.p_path === st.j.path && fa.args.p_sha256 === h && fa.args.p_bytes === pdf.length && fa.args.p_actor === P.acct && fa.args.p_private === false && fa.args.p_company === KTC && fa.args.p_closing === 52000 && fa.args.p_closing_source === 'read');
+    S.acct_stmt_files[0].storage_path = st.j.path; S.acct_stmt_files[0].bytes = pdf.length;
+    S.acct_stmt_statements.push({ id: U(101), company_id: KTC, account_key: 'bank:0101:firsttestbank', period_from: '2025-01-01', period_to: '2025-01-31', status: 'open', revision: 4 });
+    r = await call('acct', Object.assign({ action: 'upload_start' }, base));
+    check('the same PDF again is refused before any upload place is made', r.status === 409 && r.j.code === 'duplicate' && CALLS.uploadPlaces.length === 2);
+    r = await call('acct', Object.assign({ action: 'upload_start' }, base, { sha256: 'c'.repeat(64), period_from: '2025-01-15', period_to: '2025-02-14' }));
+    check('dates that overlap another statement are refused before upload', r.status === 409 && r.j.code === 'overlap');
+
+    console.log('5. opening the PDF: payroll right, logged first, streamed in parts, no-store');
+    var fileId = S.acct_stmt_files[0].id;
+    r = await call('viewer', { action: 'open_start', file_id: fileId });
+    check('a view-only person cannot open the PDF (it shows payroll) and nothing is logged', r.status === 403 && r.j.code === 'payroll' && CALLS.opens.length === 0 && CALLS.downloads === 4);
+    var o = await call('payview', { action: 'open_start', file_id: fileId });
+    check('Tax pack payroll may open it; the open is written down before any byte is read', o.status === 200 && CALLS.opens.length === 1 && CALLS.opens[0].actor === P.payview && CALLS.opens[0].downloadsBefore === 4 && o.j.parts === 1 && o.j.sha256 === h);
+    var part = await raw('payview', { action: 'open_part', file_id: fileId, part: 0, ticket: o.j.ticket, expires_at: o.j.expires_at });
+    var got = Buffer.from(await part.arrayBuffer());
+    check('the part comes through the route, exact bytes, octet-stream, no-store', part.status === 200 && got.equals(pdf) && /octet-stream/.test(part.headers.get('content-type')) && /no-store/.test(part.headers.get('cache-control')));
+    r = await call('acct', { action: 'open_part', file_id: fileId, part: 0, ticket: o.j.ticket, expires_at: o.j.expires_at });
+    check('another person cannot use that open ticket', r.status === 403);
+    S.module_permissions = S.module_permissions.filter(function (m) { return !(m.user_id === P.payview && m.module_name === 'tax_pack.payroll'); });
+    r = await call('payview', { action: 'open_part', file_id: fileId, part: 0, ticket: o.j.ticket, expires_at: o.j.expires_at });
+    check('the right is checked again on every part (switched off → refused)', r.status === 403);
+    var big = pdfBytes(7 * 1024 * 1024); OBJECTS['bank-statements|ktc/' + U(202) + '.pdf'] = big;
+    S.acct_stmt_files.push({ id: U(202), statement_id: U(101), company_id: KTC, account_key: 'bank:0101:firsttestbank', storage_path: 'ktc/' + U(202) + '.pdf', bytes: big.length, sha256: sha(big), period_from: '2025-01-01', period_to: '2025-01-31' });
+    var ob = await call('acct', { action: 'open_start', file_id: U(202) });
+    var chunks = [];
+    for (var i = 0; i < ob.j.parts; i++) { var pr = await raw('acct', { action: 'open_part', file_id: U(202), part: i, ticket: ob.j.ticket, expires_at: ob.j.expires_at }); chunks.push(Buffer.from(await pr.arrayBuffer())); }
+    check('a 7 MB statement comes in 3 parts of at most 3 MB that join to the exact file', ob.j.parts === 3 && chunks.every(function (c) { return c.length <= 3 * 1024 * 1024; }) && Buffer.concat(chunks).equals(big));
+    r = await call('acct', { action: 'open_part', file_id: U(202), part: 3, ticket: ob.j.ticket, expires_at: ob.j.expires_at });
+    check('no part past the end', r.status === 400);
+
+    console.log('6. writes: who may tick, reconcile, reopen, void, add accounts');
+    reset();
+    r = await call('viewer', { action: 'tick', statement_id: U(101), revision: 4, add: [U(303)] });
+    check('a view-only person cannot tick', r.status === 403 && rpcs('acct_stmt_tick').length === 0);
+    r = await call('acct', { action: 'tick', statement_id: U(101), revision: 4, add: [U(303)], remove: [U(302)], source: 'auto', user_id: P.super });
+    var tk = rpcs('acct_stmt_tick')[0];
+    check('the accountant ticks: the signed-in person, private off, the statement’s own revision', r.status === 200 && tk.args.p_actor === P.acct && tk.args.p_private === false && tk.args.p_revision === 4 && tk.args.p_add[0] === U(303) && tk.args.p_remove[0] === U(302) && tk.args.p_source === 'auto');
+    r = await call('acct', { action: 'tick', statement_id: U(101), revision: 4, add: ['not-a-line'] });
+    check('a bad line id is refused before the database', r.status === 400 && rpcs('acct_stmt_tick').length === 1);
+    r = await call('acct', { action: 'tick', statement_id: U(102), revision: 1, add: [U(303)] });
+    check('another company’s statement: 404', r.status === 404);
+    r = await call('acct', { action: 'reconcile', statement_id: U(101), revision: 5 });
+    check('the accountant reconciles', r.status === 200 && rpcs('acct_stmt_reconcile')[0].args.p_actor === P.acct);
+    r = await call('acct', { action: 'approve_opening', statement_id: U(101), revision: 5 });
+    check('an accountant’s approval is never the super admin’s', rpcs('acct_stmt_approve_opening')[0].args.p_super === false);
+    r = await call('super', { action: 'approve_opening', statement_id: U(101), revision: 5 });
+    check('the super admin’s approval is marked as such', rpcs('acct_stmt_approve_opening')[1].args.p_super === true);
+    r = await call('acct', { action: 'reopen', statement_id: U(104), revision: 7, reason: 'closing typed wrong' });
+    check('the accountant cannot reopen a statement that is still Reconciled', r.status === 403 && rpcs('acct_stmt_reopen').length === 0);
+    STATE.effective[U(104)] = 'recheck';
+    r = await call('acct', { action: 'reopen', statement_id: U(104), revision: 7, reason: 'a ticked line changed' });
+    check('…but may reopen one that shows Recheck', r.status === 200 && rpcs('acct_stmt_reopen').length === 1);
+    r = await call('acct', { action: 'void', statement_id: U(101), revision: 5, reason: 'wrong account' });
+    check('only the super admin voids', r.status === 403 && rpcs('acct_stmt_void').length === 0);
+    r = await call('super', { action: 'void', statement_id: U(101), revision: 5, reason: 'wrong account' });
+    check('the super admin voids (with a reason)', r.status === 200 && rpcs('acct_stmt_void')[0].args.p_reason === 'wrong account');
+    r = await call('acct', { action: 'add_account', company: 'ktc', kind: 'bank', last_four: '0505', bank_name: 'Old Test Bank' });
+    check('only the super admin adds an account that is not in the feed', r.status === 403);
+    r = await call('super', { action: 'add_account', company: 'rtm', kind: 'card', last_four: '0505', bank_name: 'Card 1234567890' });
+    check('a long number in the bank name is refused', r.status === 400 && rpcs('acct_stmt_add_manual_account').length === 0);
+    r = await call('super', { action: 'add_account', company: 'rtm', kind: 'card', last_four: '0505', bank_name: 'Old Test Card' });
+    check('the super admin adds one (last 4 only)', r.status === 200 && rpcs('acct_stmt_add_manual_account')[0].args.p_company === RTM && rpcs('acct_stmt_add_manual_account')[0].args.p_last_four === '0505');
+    r = await call('acct', { action: 'set_closing', statement_id: U(101), revision: 5, minor: 12.5 });
+    check('a closing that is not whole cents is refused', r.status === 400);
+
+    console.log('7. before the SQL is run');
+    reset(); STATE.missing = true;
+    r = await call('super', { action: 'grid' });
+    check('grid → "Database step not installed yet", 503', r.status === 503 && /Database step not installed yet/.test(r.j.error) && /accounting-portal-statements\.sql/.test(r.j.error));
+    r = await call('acct', Object.assign({ action: 'upload_start' }, base));
+    check('upload → not installed, no upload place made', r.status === 503 && /not installed/.test(r.j.error) && CALLS.uploadPlaces.length === 0);
+    r = await call('acct', { action: 'tick', statement_id: U(101), revision: 4, add: [U(303)] });
+    check('tick → not installed', r.status === 503 && /not installed/.test(r.j.error));
+    check('the route never deletes, never writes a table directly, never makes a signed download link', CALLS.deletes === 0 && !CALLS.writes && !CALLS.signedUrls);
+
+    console.log('8. the rules, the fence, the code');
+    var none = function () { return false; };
+    check('rules: super admin everything', JSON.stringify(RULES.statementRights(true, none, 'rtm')) === JSON.stringify({ view: true, upload: true, reconcile: true, approve: true, payroll: true, manage: true }));
+    check('rules: Egypt and unknown companies get nothing, even for the super admin', !RULES.statementRights(true, none, 'egypt').view && RULES.STATEMENT_COMPANIES.join() === 'ktc,nextrade,rtm');
+    check('rules: payroll is ONE named rule (super admin, the company’s statements accountant, Tax pack payroll)', RULES.STATEMENT_PAYROLL_RULE.superAdmin === true && RULES.STATEMENT_PAYROLL_RULE.statementsAccountant === true && RULES.STATEMENT_PAYROLL_RULE.taxPackPayroll === true);
+    check('rules: Tax pack payroll without a company opens nothing', !RULES.statementRights(false, function (p) { return p === 'tax_pack.payroll' || p === 'tax_pack.view'; }, 'ktc').view);
+    check('rules: the history window is one switch, on', RULES.STATEMENTS_USE_VISIBILITY_WINDOW === true);
+    check('rules: the old Tax-pack-payroll requirement for viewing is one named switch, off', RULES.STATEMENTS_REQUIRE_TAX_PACK_PAYROLL === false && RULES.statementRights(false, function (p) { return p === 'tax_pack.view' || p === 'tax_pack.company.ktc'; }, 'ktc').view === true);
+    check('fence: an accountant sign-in may use this route', fence.accountantMayUse(new Request('https://hub.test/api/accounting/statements')) && !fence.accountantMayUse(new Request('https://hub.test/api/accounting/statements-x')));
+    var routeSrc = read('src/app/api/accounting/statements/route.js'); var srv = read('src/lib/statement-portal-server.js'); var rules = read('src/lib/statement-portal-rules.js');
+    check('route + server + rules: var and string concatenation, no template literals', [routeSrc, srv, rules, read('src/lib/statement-reconcile.js'), read('src/lib/statement-reader.js'), read('src/lib/statement-report.js')].every(function (s) { return s.indexOf('`') < 0; }) && /var access;/.test(routeSrc));
+    check('route: the sign-in check runs first', routeSrc.indexOf('authorizeBankVisibility(req, createClient, process.env)') > 0 && routeSrc.indexOf('authorizeBankVisibility(req') < routeSrc.indexOf('statementsRequest(req, access)'));
+    check('server: no delete / remove / public URL anywhere', !/\.remove\(|\.delete\(|getPublicUrl|createSignedUrl\(/.test(srv));
+    var ui = read('src/components/BankStatementsPortal.jsx');
+    check('screen: calls only this route (hubFetch) and the signed upload place; reads PDFs in the browser', /hubFetch\(ENDPOINT/.test(ui) && /uploadToSignedUrl\(/.test(ui) && /readPdfPagesInBrowser\(buf\.slice\(0\), false\)/.test(ui) && !/supabase\.from\(/.test(ui) && !/getPublicUrl|createSignedUrl/.test(ui));
+    check('screen: no masked copy, CSV template or passphrase wording', !/masked cop|csv template|passphrase/i.test(ui));
+    check('screen: black panels, square edges, solid status blocks', /bg: '#000'/.test(ui) && /borderRadius: 0/.test(ui) && !/borderRadius: [1-9]/.test(ui));
+    var page = read('src/app/tax-pack/page.jsx');
+    check('Tax pack page: the tab is "Bank statements & reconciliation" and renders the new screen; the old masked screen is not rendered', /\['statements', 'Bank statements & reconciliation'\]/.test(page) && /<BankStatementsPortal \/>/.test(page) && !/<MonthlyBankStatements/.test(page) && /companiesFor\(acct, 'statements'\)/.test(page));
+    var settings = read('src/components/SettingsTab.jsx');
+    check('Settings: the switch reads "Bank statements & reconciliation", no masked / passphrase words', /area: 'statements', label: 'Bank statements & reconciliation'/.test(settings) && !/masked statements/.test(settings));
+    var AA = require('../src/lib/accountant-access.js');
+    check('accountant scope carries statements per company', AA.accountantScope(false, function (p) { return p === 'accountant.statements.rtm'; }, true).rtm.statements === true && AA.ACCOUNTANT_AREA_LABELS.statements === 'Bank statements & reconciliation');
+    var tpRoute = read('src/app/api/accounting/tax-pack/route.js');
+    check('the Tax pack report route is untouched by this build (payroll gating there stays as it is)', /monthlyStatementRequest/.test(tpRoute));
+  } catch (e) { failN++; console.log('  ✗ FAIL: threw ' + (e && e.stack)); }
+  try { fs.unlinkSync(stubPath); } catch (e) {}
+  console.log('\n' + pass + ' passed, ' + failN + ' failed');
+  process.exit(failN ? 1 : 0);
+})();
