@@ -84,7 +84,9 @@ function cbReports() { return calls.filter(function (c) { return c[0] === 'click
   } catch (e) { failN++; console.log('  ✗ FAIL: threw ' + (e && e.stack)); }
 
   // ---------- the page ----------
-  var page = fs.readFileSync(path.join(root, 'src/app/tax-pack/page.jsx'), 'utf8');
+  // CHANGED ON PURPOSE (accounting portal shell, 12 Dec 2026): /tax-pack is now a thin page that mounts the portal in
+  // src/components/accounting-portal/, so "the page" here is the page plus the portal shell files (__tests__/helpers/accounting-portal-source.js).
+  var page = require('./helpers/accounting-portal-source').portalSource(root);
   check('page: the switch starts on Cash', /useState\('cash'\)/.test(page));
   check('page: the switch is shown only for a company with both bases (KTC)', /both_bases === true/.test(page) && /\{bothBases && <span role="group" aria-label="Basis"/.test(page));
   check('page: single-report and whole-year requests send the selected basis alongside their report dates', /basis: basis === 'accrual' \? 'accrual' : 'cash'/.test(page) && /fetchReport\(company, r, dates, useBasis\)/.test(page) && /fetchReport\(company, k, dates, basis\)/.test(page));

@@ -242,3 +242,16 @@ export async function unlinkedWavePayments(db, from, to) {
   var s = 0; (r.data || []).forEach(function (x) { s += Math.round(Number(x.amount || 0) * 100); });
   return { count: (r.data || []).length, amount_minor: s };
 }
+
+// Accounting portal (12 Dec 2026) — the saved history files of one archived book (Taxes → Payroll lists the payroll reports and tax
+// forms among them) and the bytes of one file. Read-only; the route checks the company, the book and the payroll switch first.
+export async function historyFiles(db, book) {
+  var r = await db.rpc('wave_history_files', { p_business: book });
+  return rowsResponse(r);
+}
+export async function historyFileBytes(db, book, sha256) {
+  var r = await db.rpc('wave_history_file_bytes', { p_business: book, p_sha256: sha256 });
+  if (r.error) { return { error: r.error }; }
+  var row = Array.isArray(r.data) ? r.data[0] : r.data;
+  return { row: row || null };
+}

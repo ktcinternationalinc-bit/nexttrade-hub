@@ -268,8 +268,11 @@ function linesBody(co) { return { action: 'bank_lines', company: co, from: '2020
     var st = read('src/components/SettingsTab.jsx');
     check('Settings: a grid of Bank transactions / Categories / Change categories × KTC / Nextrade / RTM on the Accountant row', /ACCOUNTANT_GRID_ROWS\.map/.test(st) && /accountantPerm\(row\.area, c\[0\]\)/.test(st) && /togglePermission\(u\.id, key, has\)/.test(st) && /'bank'[\s\S]{0,200}'categories'[\s\S]{0,300}'categories_edit'/.test(st));
     check('Settings: the 9 switches marked super admin only, company report boxes say "Reports"', /ACCOUNTANT_PERMS\.forEach\(p => \{ SENSITIVE_PERMS_UI\[p\] = true; \}\)/.test(st) && /label: 'Reports: KTC'/.test(st));
-    var page = read('src/app/tax-pack/page.jsx');
-    check('/tax-pack: tabs Reports / Bank transactions / Categories, each only when a company is switched on', /\['bank', 'Bank transactions'\]/.test(page) && /companiesFor\(acct, t\[0\]\)\.length > 0/.test(page) && /<AccountantBank companies=\{companiesFor\(acct, 'bank'\)\}/.test(page));
+    // CHANGED ON PURPOSE (accounting portal shell, 12 Dec 2026): /tax-pack is now a thin page that mounts the portal in
+    // src/components/accounting-portal/, so "the page" here is the page plus the portal shell files (__tests__/helpers/accounting-portal-source.js).
+    // The tabs became left-menu items (Banking → Bank transactions / Categories); each still shows only when a company is switched on.
+    var page = require('./helpers/accounting-portal-source').portalSource(ROOT);
+    check('/tax-pack: menu items Bank transactions / Categories, each only when a company is switched on', /\['bank', 'Bank transactions'[,\]]/.test(page) && /if \(key === 'bank' \|\| key === 'categories'\) \{ return companiesFor\(c\.acct, key\)\.length > 0; \}/.test(page) && /<AccountantBank companies=\{companiesFor\(acct, 'bank'\)\}/.test(page) && /<AccountantCategories companies=\{companiesFor\(acct, 'categories'\)\}/.test(page));
     var panels = read('src/components/AccountantPanels.jsx');
     check('screen: changes send the category the screen showed (expected_category) and say "only this line"', /expected_category: line\.category_key/.test(panels) && /Only this line changed/.test(panels));
   } catch (e) {

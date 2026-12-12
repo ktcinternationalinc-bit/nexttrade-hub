@@ -68,7 +68,9 @@ check('route: the new helpers are imported', /rtmLinesFromKtcWave, ktcWaveAccoun
 var server = read('src/lib/tax-pack-server.js');
 var cov = server.substring(server.indexOf('export async function rtmHubCoverage'), server.indexOf('// Daily-feed status'));
 check('coverage read is read-only and RTM only', cov.length > 100 && !/\.(insert|update|upsert|delete)\(/.test(cov) && /eq\('wave_business_id', RTM_COMPANY_ID\)/.test(cov));
-var page = read('src/app/tax-pack/page.jsx');
+// CHANGED ON PURPOSE (accounting portal shell, 12 Dec 2026): /tax-pack is now a thin page that mounts the portal in
+// src/components/accounting-portal/, so "the page" here is the page plus the portal shell files (__tests__/helpers/accounting-portal-source.js).
+var page = require('./helpers/accounting-portal-source').portalSource(root);
 check('page: the ledger names the source "KTC Wave"', /r\.source === 'ktc_wave_to_rtm' \? 'KTC Wave'/.test(page) && /ktc_wave_to_rtm: '#b45309'/.test(page));
 
 console.log('\n' + pass + ' passed, ' + failN + ' failed');

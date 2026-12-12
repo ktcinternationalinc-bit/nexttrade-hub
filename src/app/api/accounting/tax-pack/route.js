@@ -27,6 +27,12 @@ import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access
 import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-server';
 import { monthlyStatementRequest } from '../../../../lib/monthly-bank-statement-server';
 import { MAX_STATEMENT_BYTES } from '../../../../lib/monthly-bank-statement';
+// Accounting portal (Max 11-12 Dec 2026: one portal for the accountant — P&L by month and vs last year, Cash Flow, the lines behind every
+// number, payroll files, the Home summary). Read-only like the rest of this route.
+import { TP_PORTAL_ACTIONS, monthColumns, MAX_PNL_MONTHS, pnlColumns, pnlCompare, shiftYear, prevDay, cashFlowClassWave, cashFlowClassByName, cashFlowFromTotals, cashFlowFromBalances, cashOfTotals, bankCashOf, mergeCashFlow, cashFlowUnavailable } from '../../../../lib/tax-pack-reports';
+import { DRILL_GROUPS, waveLineMatches, groupAccounts, drillResult, PAYROLL_FILE_KINDS, PAYROLL_BOOKS, PAYROLL_FILER, PAYROLL_GROUP_ORDER, payrollFormGroup, salesByParty, payeeOf, waveGroup } from '../../../../lib/tax-pack-reports';
+import { historyFiles, historyFileBytes } from '../../../../lib/tax-pack-server';
+import { contentType } from '../../../../lib/ktc-wave-archive';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -81,7 +87,7 @@ export async function POST(req) {
   if (Number(req.headers?.get('content-length')) > MAX_STATEMENT_BYTES + 8192) { return fail('This Tax pack request is too large.', 413); }
   var body; try { body = await req.json(); } catch (e) { return fail('Valid JSON is required.'); }
   var company = String((body && body.company) || ''); var report = String((body && body.report) || '');
-  if (report === 'scope') { return NextResponse.json({ ok: true, report: 'scope', companies: who.companies, payroll: who.payroll === true, super_admin: who.superAdmin === true }, { headers: HEADERS }); }
+  if (report === 'scope') { var me = await personName(who); return NextResponse.json({ ok: true, report: 'scope', companies: who.companies, payroll: who.payroll === true, super_admin: who.superAdmin === true, insight: who.insight === true, name: me.name, accountant: me.accountant }, { headers: HEADERS }); }
   if (!TP_COMPANIES[company]) { return fail('Choose KTC, Nextrade or RTM.'); }
   if (who.companies.indexOf(company) < 0) { return fail('You are not switched on for ' + TP_COMPANIES[company].short + ' in the Tax pack — the super admin switches each company on ("Tax pack: ' + TP_COMPANIES[company].short + '", ' + TP_COMPANY_PERMS[company] + '). Nothing was shown.', 403); }
   if (report === 'monthly_statements') {
@@ -92,7 +98,7 @@ export async function POST(req) {
       return fail('The monthly statement request could not be completed. Reload before retrying.', 503);
     }
   }
-  if (!TP_REPORTS[report]) { return fail('Unknown report.'); }
+  if (!TP_REPORTS[report] && !TP_PORTAL_ACTIONS[report]) { return fail('Unknown report.'); }
   var from = String(body.from || ''); var to = String(body.to || '');
   if (!validDate(from) || !validDate(to) || from > to) { return fail('Choose a valid period.'); }
   // Visibility window for reports (accountant-access.js): OFF today (GM 5 Dec, until Max decides). When switched on, anyone but the
@@ -105,6 +111,7 @@ export async function POST(req) {
   var basis = basisFor(company, body.basis);
   var db = who.db; var out = { ok: true, company: company, report: report, from: from, to: to, basis: basisWords(company, basis), basis_key: basis, notes: [], sources: SOURCES, companies: who.companies };
   try {
+    if (TP_PORTAL_ACTIONS[report]) { var pr = await buildPortal(db, who, company, report, from, to, out, body); if (pr && pr.fail) { return fail(pr.fail, pr.status || 503); } return NextResponse.json(out, { headers: HEADERS }); }
     var r = await build(db, who, company, report, from, to, out);
     if (r && r.fail) { return fail(r.fail, r.status || 503); }
     return NextResponse.json(out, { headers: HEADERS });
@@ -304,4 +311,303 @@ async function build(db, who, company, report, from, to, out) {
     return null;
   }
   return { fail: 'Unknown report.', status: 400 };
+}
+
+// =====================================================================================================================================
+// ACCOUNTING PORTAL (Max 11-12 Dec 2026: "one fantastic, phenomenal, sharp, professional portal ... comparable or better than QuickBooks
+// and Wave Financials"). The portal's own reports and requests. Every one runs AFTER the checks in POST: the verified sign-in, the
+// company switch (403 for a company not switched on), the period and the visibility window. Payroll follows the Tax pack rule (super
+// admin, accountants, "Tax pack: payroll"); private bank accounts stay out as everywhere here. Read-only: nothing is written.
+// =====================================================================================================================================
+var MAX_FILE_BYTES = 3200000; // a reply must stay under Vercel's 4.5 MB limit once base64-encoded
+var KTC_BASIS_NOTE = { cash: 'Cash basis: a sale counts when the customer pays. Wave kept the ledger on accrual, so the Wave months carry one line for the change in what customers owe (and in customer prepayments). From 1 Nov 2026 the Hub books count invoice income when paid and bills when paid.',
+  accrual: 'Accrual basis, for comparison: sales when invoiced, as Wave kept the ledger. KTC files on the cash basis — switch to Cash for the tax numbers.' };
+function addNote(out, t) { if (t && out.notes.indexOf(t) < 0) { out.notes.push(t); } }
+
+// the name shown in the portal's top bar, and whether this sign-in is an accountant (no "Back to the Hub" for an accountant)
+async function personName(who) {
+  var res = { name: '', accountant: !!(who.ctx && who.ctx.role === 'accountant') };
+  if (!who.profileId) { return res; }
+  try {
+    var r = await who.db.from('users').select('name, email').eq('id', who.profileId).limit(1);
+    var u = r && !r.error && Array.isArray(r.data) ? r.data[0] : null;
+    if (u) { res.name = String(u.name || u.email || '').substring(0, 120); }
+  } catch (e) { /* the name is only a label — the portal opens without it */ }
+  return res;
+}
+
+// The Hub bank lines of the whole range, read once (bank = { from, to }; the first read is kept on it)
+async function portalBank(db, who, company, bank, out) {
+  if (!bank.loaded) {
+    var b = await loadBank(db, company, bank.from, bank.to, who); if (b.fail) { return b; }
+    bank.loaded = b; fillNote(out, b.fill); out.private_left_out = (out.private_left_out || 0) + b.privateLeftOut;
+  }
+  return bank.loaded;
+}
+function inPeriod(l, from, to) { var d = String(l.posted_date || l.date || ''); return d >= from && d <= to; }
+
+// The P&L parts of a period, read the way the Profit & Loss report reads them (each source for its own dates, no day twice)
+async function portalPnlParts(db, who, company, from, to, basis, out, bank) {
+  var segs = segmentsFor(company, from, to); var parts = []; var i, s, x, rows;
+  for (i = 0; i < segs.length; i++) {
+    s = segs[i];
+    if (s.source === 'wave_ktc') {
+      x = await waveTotals(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
+      rows = pnlRowsFromWave(x.rows); if (basis === 'cash') { rows = rows.concat(cashAdjustFromWave(x.rows)); }
+      parts.push({ source: s.source, rows: rows });
+    } else if (s.source === 'clickbooks') {
+      x = await clickbooks(db, basis === 'cash' ? 'profit_loss_cash' : 'profit_loss', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); }
+      parts.push({ source: s.source, rows: pnlRowsFromClickbooks(x.data) });
+    } else if (s.source === 'wave_cash') {
+      x = await cashTotals(db, s.from, s.to);
+      if (x.error) { if (isMissing(x.error)) { addNote(out, NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', x.error); }
+      parts.push({ source: s.source, rows: pnlRowsFromCash(x.rows) });
+    } else if (s.source === 'hub_bank') {
+      var b = await portalBank(db, who, company, bank, out); if (b.fail) { return b; }
+      var pb = pnlFromBank(b.rows.filter(function (l) { return inPeriod(l, s.from, s.to); }), b.cats); parts.push({ source: s.source, rows: pb.rows, review: pb.review });
+    }
+  }
+  if (!who.payroll && parts.some(function (p) { return payrollIn(p.rows); })) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+  return { parts: parts, segs: segs };
+}
+
+async function buildPortal(db, who, company, report, from, to, out, body) {
+  var i, s, x;
+  if (report === 'pnl_months') {
+    var cols = monthColumns(from, to);
+    if (cols.length > MAX_PNL_MONTHS) { return { fail: 'Choose ' + MAX_PNL_MONTHS + ' months or fewer for the by-month view.', status: 422 }; }
+    var bank = { from: from, to: to };
+    for (i = 0; i < cols.length; i++) { var pm = await portalPnlParts(db, who, company, cols[i].from, cols[i].to, out.basis_key, out, bank); if (pm.fail) { return pm; } cols[i].pnl = mergePnl(pm.parts); }
+    out.segments = segmentsFor(company, from, to);
+    out.data = pnlColumns(cols);
+    if (company === 'ktc') { addNote(out, KTC_BASIS_NOTE[out.basis_key]); }
+    return null;
+  }
+  if (report === 'pnl_compare') {
+    var pf = shiftYear(from, -1); var pt = shiftYear(to, -1);
+    if (who.historyFloor) { if (pt < who.historyFloor) { return { fail: 'The same period last year is before the history you may see (from ' + who.historyFloor + '). Nothing was shown.', status: 403 }; } pf = clampFrom(pf, who.historyFloor); }
+    var cur = await portalPnlParts(db, who, company, from, to, out.basis_key, out, { from: from, to: to }); if (cur.fail) { return cur; }
+    var prv = await portalPnlParts(db, who, company, pf, pt, out.basis_key, out, { from: pf, to: pt }); if (prv.fail) { return prv; }
+    out.segments = cur.segs; out.prior = { from: pf, to: pt, segments: prv.segs };
+    out.data = pnlCompare({ key: 'current', label: from + ' to ' + to, from: from, to: to, pnl: mergePnl(cur.parts) }, { key: 'prior', label: pf + ' to ' + pt, from: pf, to: pt, pnl: mergePnl(prv.parts) });
+    if (company === 'ktc') { addNote(out, KTC_BASIS_NOTE[out.basis_key]); }
+    if (company === 'rtm') { addNote(out, 'RTM’s bank lines in the Hub start in late 2024 and RTM’s own Wave books end 29 Dec 2023, so last year’s column can be incomplete for RTM. Check it against RTM’s bank statements.'); }
+    if (company === 'nextrade' && pt >= '2026-06-01') { addNote(out, 'Nextrade’s books change at 1 Jun 2026 (Wave history before, Hub bank lines after), so the two columns can come from different books. Each column says where its numbers come from.'); }
+    return null;
+  }
+  if (report === 'cash_flow') { return portalCashFlow(db, who, company, from, to, out); }
+  if (report === 'drill') { return portalDrill(db, who, company, from, to, out, body || {}); }
+  if (report === 'home') { return portalHome(db, who, company, from, to, out); }
+  if (report === 'sales_by_customer') { return portalSales(db, who, company, from, to, out); }
+  if (report === 'payroll' || report === 'payroll_file') { return portalPayroll(db, who, company, report, out, body || {}); }
+  return { fail: 'Unknown report.', status: 400 };
+}
+
+// Cash Flow Statement: the change in every balance-sheet account (indirect method). KTC: Wave to 31 Oct 2026 (its per-account totals
+// of the period ARE the changes), the Hub books from 1 Nov 2026 (two balance sheets). Nextrade: Wave history to 31 May 2026. The Hub
+// bank lines (Nextrade from 1 Jun 2026, RTM) have no balance sheet: said plainly, never guessed.
+async function portalCashFlow(db, who, company, from, to, out) {
+  var segs = segmentsFor(company, from, to); out.segments = segs; var parts = []; var i, s, t, b;
+  var bankSegs = segs.filter(function (x) { return x.source === 'hub_bank'; });
+  if (bankSegs.length) { out.cash_flow_unavailable = { from: bankSegs[0].from, to: bankSegs[bankSegs.length - 1].to }; addNote(out, cashFlowUnavailable(company, bankSegs[0].from, bankSegs[bankSegs.length - 1].to)); }
+  for (i = 0; i < segs.length; i++) {
+    s = segs[i];
+    if (s.source === 'wave_ktc') {
+      t = await waveTotals(db, s.from, s.to); if (t.error) { return readError('The KTC Wave archive', t.error); }
+      b = await waveTotals(db, FIRST_DAY, prevDay(s.from)); if (b.error) { return readError('The KTC Wave archive', b.error); }
+      if (!who.payroll && payrollIn(t.rows.map(function (a) { return { account: a.account_name, payroll: a.account_type === 'Payroll Expense' || a.account_type === 'Due For Payroll' }; }))) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+      var fw = cashFlowFromTotals(t.rows, cashFlowClassWave); var bw = cashOfTotals(b.rows, cashFlowClassWave);
+      parts.push({ source: s.source, from: s.from, to: s.to, flow: fw, begin_cash_minor: bw, end_cash_minor: bw + fw.cash_change_minor });
+    } else if (s.source === 'wave_cash') {
+      t = await cashTotals(db, s.from, s.to);
+      if (t.error) { if (isMissing(t.error)) { addNote(out, NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', t.error); }
+      b = await cashTotals(db, FIRST_DAY, prevDay(s.from)); if (b.error) { return readError('The Nextrade Wave history', b.error); }
+      var shape = cashToWaveShape(t.rows); var shape0 = cashToWaveShape(b.rows);
+      if (!who.payroll && payrollIn(shape.map(function (a) { return { account: a.account_name }; }))) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+      var byName = function (a) { return cashFlowClassByName(a.account_name, a.account_group); };
+      var fc = cashFlowFromTotals(shape, byName); var bc = cashOfTotals(shape0, byName);
+      parts.push({ source: s.source, from: s.from, to: s.to, flow: fc, begin_cash_minor: bc, end_cash_minor: bc + fc.cash_change_minor });
+    } else if (s.source === 'clickbooks') {
+      var day0 = prevDay(s.from);
+      var b0 = await clickbooks(db, 'balance_sheet', day0, day0); if (b0.error) { return readError('The Hub books (ClickBooks)', b0.error); }
+      var b1 = await clickbooks(db, 'balance_sheet', s.from, s.to); if (b1.error) { return readError('The Hub books (ClickBooks)', b1.error); }
+      var pl = await clickbooks(db, 'profit_loss', s.from, s.to); if (pl.error) { return readError('The Hub books (ClickBooks)', pl.error); }
+      var plRows = pnlRowsFromClickbooks(pl.data);
+      if (!who.payroll && (payrollIn(plRows) || payrollIn((b1.data && b1.data.rows) || [], 'name'))) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+      var fk = cashFlowFromBalances(b0.data, b1.data, mergePnl([{ source: 'clickbooks', rows: plRows }]).net_minor);
+      parts.push({ source: s.source, from: s.from, to: s.to, flow: fk, begin_cash_minor: bankCashOf(b0.data), end_cash_minor: bankCashOf(b1.data) });
+    }
+  }
+  out.data = parts.length ? mergeCashFlow(parts) : null;
+  if (!out.data) { return null; }
+  if (bankSegs.length) { addNote(out, 'Partial statement: it covers ' + parts[0].from + ' to ' + parts[parts.length - 1].to + ' only.'); }
+  addNote(out, 'Starts from net income as the books were kept (accrual); the change in what customers and vendors owe turns it into cash. The Cash / Accrual switch does not change this statement.');
+  if (out.data.guessed) { addNote(out, 'Nextrade Wave history has no account types, so its balance-sheet accounts are placed by their name (marked).'); }
+  if (out.data.difference_minor) { addNote(out, 'The cash this statement ends with differs by ' + (out.data.difference_minor / 100).toFixed(2) + ' from the cash accounts in the books: the opening balances at the hand-over between books need checking.'); }
+  if (out.data.unbalanced.length) { addNote(out, 'One source did not add up to its own change in cash — tell the developer.'); }
+  return null;
+}
+
+// The lines behind a number. body: { account } (one account or category, as the report shows it) or { group } (income, cogs, expense,
+// other_income, other_expense, pnl — a P&L total); { source } keeps one book; { kind: 'balance' } adds the opening balance and reads
+// the book that holds the balance on the last day. The same company / payroll / private-account rules as the reports.
+async function portalDrill(db, who, company, from, to, out, body) {
+  var account = typeof body.account === 'string' ? body.account.substring(0, 300) : ''; var group = String(body.group || ''); var only = String(body.source || ''); var balance = body.kind === 'balance';
+  if (!account && !DRILL_GROUPS[group]) { return { fail: 'Choose an amount to open.', status: 400 }; }
+  if (only && !SOURCES[only]) { return { fail: 'Unknown source.', status: 400 }; }
+  if (!who.payroll && account && PAYROLL_RE.test(account)) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+  var segs = segmentsFor(company, from, to);
+  if (balance) { var src = asOfSource(company, to); if (!src) { return { fail: 'This company has no balance sheet for this date — see the Balance Sheet notes.', status: 422 }; } segs = segs.filter(function (x) { return x.source === src; }); }
+  if (only) { segs = segs.filter(function (x) { return x.source === only; }); }
+  var names = null;
+  if (group) { var pp = await portalPnlParts(db, who, company, from, to, out.basis_key, out, { from: from, to: to }); if (pp.fail) { return pp; } names = groupAccounts(pp.parts, group); }
+  var rows = []; var leftOut = 0; var opening; var i, s, x;
+  for (i = 0; i < segs.length; i++) {
+    s = segs[i]; var accounts = names ? (names[s.source] || {}) : null;
+    if (s.source === 'wave_ktc') {
+      x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
+      if (!x.complete) { return { fail: 'This period holds too many lines — choose a shorter period.', status: 422 }; }
+      var kept = x.rows.filter(function (l) {
+        if (!waveLineMatches(l, account, accounts)) { return false; }
+        if (!who.payroll && (l.account_type === 'Payroll Expense' || PAYROLL_RE.test(String(l.account_name || '') + ' ' + String(l.other_accounts || '')))) { leftOut++; return false; }
+        return true;
+      });
+      rows = rows.concat(glFromWave(kept));
+      if (balance) { x = await waveTotals(db, FIRST_DAY, prevDay(s.from)); if (x.error) { return readError('The KTC Wave archive', x.error); } opening = openingOf(x.rows, account); }
+    } else if (s.source === 'clickbooks') {
+      x = await clickbooks(db, 'general_ledger', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); }
+      var cbRows = glFromClickbooks(x.data).filter(function (r) { return account ? r.account === account : !!accounts[r.account]; });
+      if (!who.payroll) { cbRows = cbRows.filter(function (r) { if (PAYROLL_RE.test(r.account || '')) { leftOut++; return false; } return true; }); }
+      rows = rows.concat(cbRows);
+      if (!balance && out.basis_key === 'cash') { addNote(out, 'The Hub books list each line as it was posted. On the cash basis the Profit & Loss counts an invoice or a bill when it is paid, so these lines can differ from the cash amount clicked; switch to Accrual to see them match.'); }
+      if (balance) { var d0 = prevDay(s.from); x = await clickbooks(db, 'balance_sheet', d0, d0); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); }
+        opening = 0; ((x.data && x.data.rows) || []).forEach(function (r) { if (r.name === account) { opening += Number(r.amountCents || 0); } }); }
+    } else if (s.source === 'wave_cash') {
+      x = await cashLines(db, s.from, s.to);
+      if (x.error) { if (isMissing(x.error)) { addNote(out, NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', x.error); }
+      if (!x.complete) { return { fail: 'This period holds too many lines — choose a shorter period.', status: 422 }; }
+      var cRows = glFromCash(x.rows).filter(function (r) { return account ? r.account === account : !!accounts[r.account]; });
+      if (!who.payroll) { cRows = cRows.filter(function (r) { if (PAYROLL_RE.test(r.account || '')) { leftOut++; return false; } return true; }); }
+      rows = rows.concat(cRows);
+      if (balance) { x = await cashTotals(db, FIRST_DAY, prevDay(s.from)); if (x.error) { return readError('The Nextrade Wave history', x.error); } opening = openingOf(cashToWaveShape(x.rows), account); }
+    } else if (s.source === 'hub_bank') {
+      var bk = await loadBank(db, company, s.from, s.to, who); if (bk.fail) { return bk; } fillNote(out, bk.fill); out.private_left_out = (out.private_left_out || 0) + bk.privateLeftOut;
+      var payCats = {}; (bk.cats || []).forEach(function (c) { if (c.is_payroll) { payCats[c.label] = true; } });
+      if (!who.payroll && account && payCats[account]) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+      var bRows = glFromBank(bk.rows, bk.cats, bk.accounts.labels).filter(function (r) { return account ? r.account === account : !!accounts[r.account]; });
+      if (!who.payroll) { bRows = bRows.filter(function (r) { if (payCats[r.account]) { leftOut++; return false; } return true; }); }
+      rows = rows.concat(bRows);
+    }
+  }
+  out.segments = segs;
+  out.data = drillResult(rows, balance ? (opening || 0) : undefined);
+  out.data.account = account || null; out.data.group = group || null; out.data.source = only || null; out.data.kind = balance ? 'balance' : 'period';
+  out.data.side = balance ? (body.side === 'credit' ? 'credit' : 'debit') : null;
+  out.data.payroll_left_out = leftOut;
+  return null;
+}
+// opening balance of one account (natural sign: assets and expenses debit-normal, the rest credit-normal) from per-account totals
+function openingOf(totals, account) {
+  var v = 0;
+  (totals || []).forEach(function (a) { if (a.account_name !== account) { return; } var d = Number(a.debit_minor || 0) - Number(a.credit_minor || 0); v += a.account_group === 'Asset' || a.account_group === 'Expense' ? d : -d; });
+  return v;
+}
+
+// Home: the headline of the period (income, expenses, net), what is not categorised yet, and what customers and vendors owe at the
+// period's last day (KTC; Nextrade and RTM are kept on cash, with no customer / vendor balances). The readiness check is its own report.
+async function portalHome(db, who, company, from, to, out) {
+  var today = new Date().toISOString().substring(0, 10); var at = to < today ? to : today;
+  var d = { as_of: at, pnl: null, pnl_restricted: null, uncategorised: { accounts: 0, amount_minor: 0, bank_lines: 0, bank_amount_minor: 0 }, ar_minor: null, ap_minor: null, prepay_minor: null, ar_restricted: who.insight !== true, balances: company === 'ktc' };
+  var pp = await portalPnlParts(db, who, company, from, to, out.basis_key, out, { from: from, to: to });
+  if (pp.fail && pp.status === 403) { d.pnl_restricted = pp.fail; out.segments = segmentsFor(company, from, to); }
+  else if (pp.fail) { return pp; }
+  else {
+    out.segments = pp.segs; var m = mergePnl(pp.parts);
+    d.pnl = { income_minor: m.income_minor, cogs_minor: m.cogs_minor, gross_profit_minor: m.gross_profit_minor, expense_minor: m.expense_minor, other_income_minor: m.other_income_minor, other_expense_minor: m.other_expense_minor, net_minor: m.net_minor };
+    m.sections.forEach(function (sec) { sec.rows.forEach(function (r) { if (r.uncategorized) { d.uncategorised.accounts++; d.uncategorised.amount_minor += Math.abs(r.total_minor); } }); });
+    d.uncategorised.bank_lines = m.review.count; d.uncategorised.bank_amount_minor = m.review.money_in_minor + m.review.money_out_minor;
+  }
+  if (company === 'ktc') {
+    if (at <= KTC_WAVE_LAST_DAY) {
+      var t = await waveTotals(db, FIRST_DAY, at); if (t.error) { return readError('The KTC Wave archive', t.error); }
+      var ar = 0, ap = 0, pre = 0;
+      t.rows.forEach(function (a) { var dc = Number(a.debit_minor || 0) - Number(a.credit_minor || 0); var ty = String(a.account_type || '');
+        if (ty === 'System Receivable Invoice') { ar += dc; } else if (ty === 'System Payable Bill' || ty === 'Payable') { ap -= dc; } else if (ty === 'Customer Prepayments and Customer Credits') { pre -= dc; } });
+      d.ar_minor = who.insight === true ? ar : null; d.ap_minor = ap; d.prepay_minor = who.insight === true ? pre : null; d.balance_source = 'wave_ktc';
+    } else {
+      var hb = await hubBills(db, at); if (hb.error) { return readError('The Hub bills', hb.error); }
+      d.ap_minor = agingFromDocs('ap', 'hub_bills', hb.docs, hb.pays, at).summary.total_minor;
+      if (who.insight === true) { var hi = await hubInvoices(db, at); if (hi.error) { return readError('The Hub invoices', hi.error); } d.ar_minor = agingFromDocs('ar', 'hub_invoices', hi.docs, hi.pays, at).summary.total_minor; }
+      d.balance_source = 'hub_invoices';
+    }
+  }
+  out.data = d;
+  return null;
+}
+
+// Sales by customer. KTC: the Wave income lines by customer (as invoiced, the way Wave kept the ledger) and, from 1 Nov 2026, the
+// Hub's approved invoices. Nextrade / RTM: the money received on income categories, by the payer the bank names. What each customer
+// bought needs the Managerial accounting insight permission (as what customers owe does).
+async function portalSales(db, who, company, from, to, out) {
+  var segs = segmentsFor(company, from, to); out.segments = segs;
+  if (who.insight !== true) { out.data = null; out.restricted = true; addNote(out, 'Sales by customer is restricted — it needs the Managerial accounting insight permission. The super admin grants it in Settings → Banking & Accounting Access.'); return null; }
+  var rows = []; var i, s, x;
+  for (i = 0; i < segs.length; i++) {
+    s = segs[i];
+    if (s.source === 'wave_ktc') {
+      x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
+      if (!x.complete) { return { fail: 'This period holds too many lines — choose a shorter period.', status: 422 }; }
+      x.rows.forEach(function (l) { if (waveGroup(l) !== 'income') { return; } rows.push({ party: l.customer || '', amount_minor: Number(l.credit_minor || 0) - Number(l.debit_minor || 0), source: 'wave_ktc' }); });
+    } else if (s.source === 'clickbooks') {
+      x = await hubInvoices(db, s.to); if (x.error) { return readError('The Hub invoices', x.error); }
+      x.docs.forEach(function (doc) { if (doc.date >= s.from && doc.date <= s.to) { rows.push({ party: doc.party, amount_minor: Math.round(Number(doc.total || 0) * 100), source: 'hub_invoices' }); } });
+    } else if (s.source === 'wave_cash') {
+      x = await cashLines(db, s.from, s.to);
+      if (x.error) { if (isMissing(x.error)) { addNote(out, NOT_INSTALLED_CASH); continue; } return readError('The Nextrade Wave history', x.error); }
+      x.rows.forEach(function (l) { var c = cashAccountClass(l.account_name, l.mapped_kind); if (c.group !== 'income') { return; } rows.push({ party: payeeOf(l.description), amount_minor: Number(l.credit_minor || 0) - Number(l.debit_minor || 0), source: 'wave_cash' }); });
+    } else if (s.source === 'hub_bank') {
+      var sb = await loadBank(db, company, s.from, s.to, who); if (sb.fail) { return sb; } fillNote(out, sb.fill); out.private_left_out = (out.private_left_out || 0) + sb.privateLeftOut;
+      var cats = {}; (sb.cats || []).forEach(function (c) { cats[c.key] = c; });
+      sb.rows.forEach(function (l) { var c = cats[l.company_category]; if (!c || c.kind !== 'income' || l.direction !== 'in' || l.transfer_group_id) { return; } rows.push({ party: l.merchant_name || payeeOf(l.name), amount_minor: Math.round(Number(l.amount_abs || 0) * 100), source: l.source || 'hub_bank' }); });
+    }
+  }
+  out.data = salesByParty(rows);
+  if (company === 'ktc') { addNote(out, 'KTC sales are shown as invoiced (Wave’s ledger, and the Hub’s approved invoices from 1 Nov 2026).'); }
+  else { addNote(out, 'Money received on income categories, by the payer the bank names — check the payer names against the invoices.'); }
+  return null;
+}
+
+// Taxes → Payroll: the saved payroll reports and tax forms (941, 940, W-2 / W-3, Texas copies) of the company's archived books, and one
+// file. Only for the people who see payroll (super admin, accountants, "Tax pack: payroll"); the files are not dated, so they are not
+// shown while a history window applies.
+async function portalPayroll(db, who, company, report, out, body) {
+  if (!who.payroll) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+  if (who.historyFloor) { return { fail: 'The saved payroll files are not dated, so they are not shown while the history window applies to you. Nothing was shown.', status: 403 }; }
+  var books = PAYROLL_BOOKS[company] || [];
+  if (report === 'payroll_file') {
+    var book = String(body.book || ''); var sha = String(body.sha256 || '');
+    if (books.indexOf(book) < 0) { return { fail: 'This file is not one of ' + TP_COMPANIES[company].short + '’s books. Nothing was sent.', status: 403 }; }
+    if (!/^[a-f0-9]{64}$/.test(sha)) { return { fail: 'Choose a file.', status: 400 }; }
+    var fb = await historyFileBytes(db, book, sha); if (fb.error) { return readError('The saved file', fb.error); }
+    var row = fb.row; if (!row) { return { fail: 'File not found.', status: 404 }; }
+    if (!PAYROLL_FILE_KINDS[row.file_kind]) { return { fail: 'Only payroll reports and tax forms open here.', status: 403 }; }
+    var raw = typeof row.bytes === 'string' ? row.bytes : '';
+    var buf = raw.indexOf('\\x') === 0 ? Buffer.from(raw.substring(2), 'hex') : Buffer.from(raw, 'base64');
+    if (!buf.length) { return { fail: 'File not found.', status: 404 }; }
+    if (buf.length > MAX_FILE_BYTES) { return { fail: 'This file is too large to open here (' + Math.round(buf.length / 1048576) + ' MB).', status: 413 }; }
+    if (row.byte_size !== undefined && row.byte_size !== null && buf.length !== Number(row.byte_size)) { return { fail: 'The saved file is not complete — nothing was sent.', status: 500 }; }
+    out.data = { file_name: row.file_name, content_type: contentType(row.file_name), base64: buf.toString('base64') };
+    return null;
+  }
+  var files = []; var i;
+  for (i = 0; i < books.length; i++) {
+    var r = await historyFiles(db, books[i]);
+    if (r.error) { if (isMissing(r.error)) { addNote(out, 'The saved history files are not installed yet (database update pending).'); continue; } return readError('The saved history files', r.error); }
+    r.rows.forEach(function (f) { if (!f || !PAYROLL_FILE_KINDS[f.file_kind] || !/^[a-f0-9]{64}$/.test(String(f.sha256 || ''))) { return; }
+      files.push({ book: books[i], file_name: f.file_name, folder: f.folder || '', sha256: f.sha256, byte_size: Number(f.byte_size || 0), kind: f.file_kind, form: payrollFormGroup(String(f.file_name || '') + ' ' + String(f.folder || ''), f.file_kind) }); });
+  }
+  files.sort(function (a, b) { return PAYROLL_GROUP_ORDER.indexOf(a.form) - PAYROLL_GROUP_ORDER.indexOf(b.form) || (a.file_name < b.file_name ? -1 : a.file_name > b.file_name ? 1 : 0); });
+  out.data = { files: files, filer: PAYROLL_FILER, groups: PAYROLL_GROUP_ORDER };
+  if (!files.length) { addNote(out, 'No payroll reports or tax forms are saved in the Hub for ' + TP_COMPANIES[company].short + ' yet. Ask the payroll provider (Intuit QuickBooks Payroll) for the 941, 940, W-2 / W-3 and state copies.'); }
+  return null;
 }

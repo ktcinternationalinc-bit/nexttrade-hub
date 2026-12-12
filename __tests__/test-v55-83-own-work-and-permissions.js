@@ -379,7 +379,9 @@ var BOTH = { 'accounting.clickbooks.access': true, 'bills.manage': true, 'bills.
   var cbL = src('src/lib/clickbooks-us-reports.js'), cbS = src('src/components/ClickBooksUSReports.jsx');
   check('8g: the ClickBooks Profit & Loss (Financial Reports) needs it too — server refusal and the screen', cbL.indexOf("if(!userHasPermission({...ctx,isSuperAdmin:false},'accounting.managerial_insight'))fail('Profit & Loss needs the Managerial accounting insight permission.") > 0
     && cbS.indexOf("perms['pnl.view_revenue']!==false&&perms['accounting.managerial_insight']===true") > 0);
-  var tpR = src('src/app/api/accounting/tax-pack/route.js'), tpP = src('src/app/tax-pack/page.jsx');
+  // CHANGED ON PURPOSE (accounting portal shell, 12 Dec 2026): /tax-pack is now a thin page that mounts the portal in
+  // src/components/accounting-portal/, so "the page" here is the page plus the portal shell files (__tests__/helpers/accounting-portal-source.js).
+  var tpR = src('src/app/api/accounting/tax-pack/route.js'), tpP = require('./helpers/accounting-portal-source').portalSource(root);
   var identitySource = src('src/lib/tax-pack-identity.js');
   var TPR = require(path.join(root, 'src/lib/tax-pack-reports.js'));
   var apAging = TPR.agingFromDocs('ap', 'hub_bills', [], [], '2026-12-01');

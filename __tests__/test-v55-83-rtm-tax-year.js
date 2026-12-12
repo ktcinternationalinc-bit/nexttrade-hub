@@ -79,7 +79,9 @@ var fsFn = server.substring(server.indexOf('export async function feedStatus'), 
 check('feed status never reads the access token', fsFn.length > 100 && !/access_token/.test(fsFn) && /select\('id, last_sync_status'\)/.test(fsFn));
 check('feed status leaves private accounts out unless allowed', /privateAll === true \|\| a\.is_private !== true/.test(fsFn));
 check('feed status is read-only', !/\.(insert|update|upsert|delete)\(/.test(fsFn));
-var page = read('src/app/tax-pack/page.jsx');
+// CHANGED ON PURPOSE (accounting portal shell, 12 Dec 2026): /tax-pack is now a thin page that mounts the portal in
+// src/components/accounting-portal/, so "the page" here is the page plus the portal shell files (__tests__/helpers/accounting-portal-source.js).
+var page = require('./helpers/accounting-portal-source').portalSource(root);
 check('page: years, months and whole-year Excel follow the company', /yearsFor\(company\)\.map/.test(page) && /monthNames\(company\)\.map/.test(page) && /periodOf\(year, 'year', null, null, null, company\)/.test(page) && /yearName\(company, year\) \+ '\.xlsx'/.test(page));
 check('page: the import line carries every new helper', /import \{[^}]*yearsFor, yearPeriod, yearName, monthNames, fiscalEnd \} from '\.\.\/\.\.\/lib\/tax-pack-reports'/.test(page));
 var arch = read('src/app/api/accounting/ktc-wave-archive/route.js');
