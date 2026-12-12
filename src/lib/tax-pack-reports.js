@@ -671,3 +671,320 @@ export function exportRows(report, data) {
   }
   return rows;
 }
+
+// =====================================================================================================================================
+// ACCOUNTING PORTAL (Max 11-12 Dec 2026: "one fantastic, phenomenal, sharp, professional portal that has all this ... comparable or
+// better than QuickBooks and Wave"). The reports the portal adds to the Tax pack, PURE helpers (no database): Profit & Loss by month,
+// Profit & Loss against the same period last year, the Cash Flow Statement (built from the change in the balance-sheet accounts),
+// the lines behind a number (drill-down), the saved payroll files grouped by form, and the export rows for each. SWC-safe.
+// =====================================================================================================================================
+export var TP_PORTAL_REPORTS = Object.assign({}, TP_REPORTS, {
+  pnl_months: 'Profit & Loss by month', pnl_compare: 'Profit & Loss vs last year', cash_flow: 'Cash Flow Statement', sales_by_customer: 'Sales by customer',
+});
+// Requests the route answers for the portal beside the reports above (never in the whole-year workbook)
+export var TP_PORTAL_ACTIONS = { pnl_months: 1, pnl_compare: 1, cash_flow: 1, sales_by_customer: 1, drill: 1, home: 1, payroll: 1, payroll_file: 1 };
+// "Whole year → one Excel": every report, in the order an accountant reads them
+export var TP_WORKBOOK = ['readiness', 'profit_loss', 'pnl_months', 'pnl_compare', 'balance_sheet', 'trial_balance', 'general_ledger', 'aging', 'cash_flow', 'sales_by_customer', 'list_1099'];
+// One short line under each report: where its numbers come from (the SOURCES tags say which book, by date)
+export var REPORT_WORDS = {
+  profit_loss: 'Income and expenses for the period, a column for each book the numbers come from.',
+  pnl_months: 'The same Profit & Loss, one column per month.',
+  pnl_compare: 'This period beside the same dates one year earlier, with the change.',
+  balance_sheet: 'What the company owns and owes on the last day of the period.',
+  trial_balance: 'Every account’s debit or credit balance on the last day of the period.',
+  general_ledger: 'Every line posted in the period, in date order.',
+  aging: 'Open customer invoices (AR) and vendor bills (AP) on the last day of the period, by age.',
+  cash_flow: 'Where the cash came from and went: net income adjusted by the change in each balance-sheet account.',
+  sales_by_customer: 'Sales for the period, by customer.',
+  list_1099: 'Payees paid enough in the calendar year to need a 1099 review.',
+  readiness: 'Every gap to close before filing.',
+};
+
+function pad2p(v) { return (v < 10 ? '0' : '') + v; }
+// the same day one year earlier / later (29 Feb → 28 Feb)
+export function shiftYear(d, years) {
+  var y = Number(String(d).substring(0, 4)) + Number(years || 0); var m = Number(String(d).substring(5, 7)); var day = Number(String(d).substring(8, 10));
+  var last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return y + '-' + pad2p(m) + '-' + pad2p(day > last ? last : day);
+}
+export function prevDay(d) { return new Date(Date.parse(d + 'T00:00:00Z') - 86400000).toISOString().substring(0, 10); }
+export function nextDay(d) { return new Date(Date.parse(d + 'T00:00:00Z') + 86400000).toISOString().substring(0, 10); }
+var MONTH_WORD = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+// the months of a period, each cut to the period → [{ key: 'YYYY-MM', label: 'Jan 2025', from, to }]
+export function monthColumns(from, to) {
+  return monthsOf(from, to).map(function (ym) {
+    var y = Number(ym.substring(0, 4)); var m = Number(ym.substring(5, 7)); var f = ym + '-01'; var t = lastDay(y, m);
+    return { key: ym, label: MONTH_WORD[m - 1] + ' ' + y, from: f < from ? from : f, to: t > to ? to : t };
+  });
+}
+export var MAX_PNL_MONTHS = 24;
+
+// P&L with one column per period (months, or this year / last year). cols: [{ key, label, from, to, pnl: mergePnl(...) }]
+// → { columns, sections: [{ group, label, rows: [{ account, amounts: { key: minor }, total_minor, flags }], totals, total_minor }],
+//     net: { key }, net_minor, income_minor, ..., review: { key: { count, money_in_minor, money_out_minor } } }
+export function pnlColumns(cols) {
+  var columns = (cols || []).map(function (c) { return { key: c.key, label: c.label, from: c.from, to: c.to }; });
+  var byKey = {};
+  (cols || []).forEach(function (c) {
+    ((c.pnl && c.pnl.sections) || []).forEach(function (sec) {
+      sec.rows.forEach(function (r) {
+        var k = sec.group + '|' + r.account;
+        var row = byKey[k] || (byKey[k] = { group: sec.group, account: r.account, amounts: {}, total_minor: 0, guessed: false, uncategorized: false, cash_adjustment: false });
+        row.amounts[c.key] = n(row.amounts[c.key]) + n(r.total_minor); row.total_minor += n(r.total_minor);
+        if (r.guessed) { row.guessed = true; } if (r.uncategorized) { row.uncategorized = true; } if (r.cash_adjustment) { row.cash_adjustment = true; }
+      });
+    });
+  });
+  var sections = GROUP_ORDER.map(function (g) {
+    var rows = Object.keys(byKey).map(function (k) { return byKey[k]; }).filter(function (r) { return r.group === g && Object.keys(r.amounts).some(function (c) { return r.amounts[c] !== 0; }); })
+      .sort(function (a, b) { return a.account < b.account ? -1 : a.account > b.account ? 1 : 0; });
+    var tot = {}; var total = 0;
+    rows.forEach(function (r) { total += r.total_minor; columns.forEach(function (c) { tot[c.key] = n(tot[c.key]) + n(r.amounts[c.key]); }); });
+    return { group: g, label: GROUPS[g], rows: rows, totals: tot, total_minor: total };
+  });
+  function sec(g) { return sections.filter(function (x) { return x.group === g; })[0]; }
+  var net = {}; var review = {};
+  columns.forEach(function (c) {
+    var v = 0; sections.forEach(function (s) { var a = n(s.totals[c.key]); v += s.group === 'income' || s.group === 'other_income' ? a : -a; }); net[c.key] = v;
+  });
+  (cols || []).forEach(function (c) { if (c.pnl && c.pnl.review && c.pnl.review.count) { review[c.key] = { count: c.pnl.review.count, money_in_minor: c.pnl.review.money_in_minor, money_out_minor: c.pnl.review.money_out_minor }; } });
+  var inc = sec('income').total_minor, cogs = sec('cogs').total_minor, exp = sec('expense').total_minor, oi = sec('other_income').total_minor, oe = sec('other_expense').total_minor;
+  return { columns: columns, sections: sections, net: net, net_minor: inc - cogs - exp + oi - oe, income_minor: inc, cogs_minor: cogs, gross_profit_minor: inc - cogs, expense_minor: exp, other_income_minor: oi, other_expense_minor: oe, review: review };
+}
+// This period beside last year: pnlColumns([current, prior]) + the change for each row, section and the net (prior 0 → no %)
+export function pnlCompare(current, prior) {
+  var t = pnlColumns([current, prior]);
+  function change(a, b) { var d = n(a) - n(b); return { change_minor: d, change_pct: n(b) !== 0 ? Math.round((d / Math.abs(n(b))) * 1000) / 10 : null }; }
+  t.sections.forEach(function (s) {
+    s.rows.forEach(function (r) { Object.assign(r, change(r.amounts.current, r.amounts.prior)); });
+    Object.assign(s, { change: change(s.totals.current, s.totals.prior) });
+  });
+  t.net_change = change(t.net.current, t.net.prior);
+  return t;
+}
+
+// ---------- Cash Flow Statement ----------
+// Indirect method, the way QuickBooks and Wave draw it: net income, then the change in every balance-sheet account that is not cash,
+// as operating, investing or financing. A balance that grew uses cash (an asset) or brings cash (a liability or equity). The change
+// in cash it adds up to is checked against the cash accounts themselves.
+export var CASH_FLOW_SECTIONS = [['operating', 'Operating activities'], ['investing', 'Investing activities'], ['financing', 'Financing activities']];
+// Wave account types (KTC's Wave ledger): cash, and the section each other balance-sheet type belongs to
+export var CASH_FLOW_WAVE_TYPES = {
+  'Cash and Bank': 'cash', 'Money in Transit': 'cash', 'Transfers': 'cash',
+  'System Receivable Invoice': 'operating', 'Other Short-Term Asset': 'operating', 'Inventory': 'operating', 'Depreciation and Amortization': 'operating',
+  'Credit Card': 'operating', 'Customer Prepayments and Customer Credits': 'operating', 'Due For Payroll': 'operating', 'Other Short-Term Liability': 'operating',
+  'Payable': 'operating', 'System Payable Bill': 'operating', 'Sales Taxes': 'operating', 'Sales Tax': 'operating',
+  'Property, Plant, Equipment': 'investing', 'Other Long-Term Asset': 'investing',
+  'Loan and Line of Credit': 'financing', 'Other Long-Term Liability': 'financing', 'Business Owner Contribution and Drawing': 'financing', 'Retained Earnings: Profit': 'financing',
+};
+var CF_CASH_NAME = /\b(checking|savings|mmkt|money market|cash on hand|petty cash|cash|bank)\b/i;
+var CF_NOT_CASH = /\b(receivable|clearing|payable|loan|deposit|prepaid|inventory|card)\b/i;
+var CF_NONCASH_OP = /\b(accumulated|depreciation|amortization)\b/i;
+var CF_INVEST = /\b(equipment|vehicles?|furniture|machinery|building|land|leasehold|computers?|investments?|fixed assets?)\b/i;
+var CF_FINANCE = /\b(loans?|line of credit|notes? payable|mortgage|due to|due from|loan to|shareholder|members?|owner|capital|equity|drawings?|distributions?|contributions?|retained|opening balance)\b/i;
+// a balance-sheet account by its name (Nextrade Wave history, Hub books): 'cash' | 'operating' | 'investing' | 'financing'
+export function cashFlowClassByName(name, group, isBank) {
+  var s = String(name || '');
+  if (group === 'Asset' && (isBank === true || (isBank !== false && CF_CASH_NAME.test(s) && !CF_NOT_CASH.test(s)))) { return 'cash'; }
+  if (CF_NONCASH_OP.test(s)) { return 'operating'; }
+  if (group === 'Asset' && CF_INVEST.test(s)) { return 'investing'; }
+  if (group === 'Equity' || CF_FINANCE.test(s)) { return 'financing'; }
+  return 'operating';
+}
+export function cashFlowClassWave(a) {
+  var t = CASH_FLOW_WAVE_TYPES[String(a.account_type || '')];
+  return t || cashFlowClassByName(a.account_name, a.account_group);
+}
+// totals: Wave-shaped per-account totals OF THE PERIOD (account_name, account_group, account_type, debit_minor, credit_minor).
+// classify(a) → 'cash' | 'operating' | 'investing' | 'financing'.
+export function cashFlowFromTotals(totals, classify) {
+  var ni = 0; var cash = 0; var lines = { operating: [], investing: [], financing: [] }; var guessed = false;
+  (totals || []).forEach(function (a) {
+    var g = a.account_group; var dc = n(a.debit_minor) - n(a.credit_minor);
+    if (g === 'Income' || g === 'Expense') { ni -= dc; return; }
+    if (g !== 'Asset' && g !== 'Liability' && g !== 'Equity') { return; }
+    var c = classify(a);
+    if (c === 'cash') { cash += dc; return; }
+    if (dc === 0) { return; }
+    if (a.guessed) { guessed = true; }
+    (lines[c] || lines.operating).push({ account: a.account_name, group: g, type: a.account_type || '', amount_minor: -dc, guessed: !!a.guessed });
+  });
+  function sum(list) { var s = 0; list.forEach(function (l) { s += l.amount_minor; }); return s; }
+  Object.keys(lines).forEach(function (k) { lines[k].sort(function (x, y) { return x.account < y.account ? -1 : x.account > y.account ? 1 : 0; }); });
+  var op = ni + sum(lines.operating); var inv = sum(lines.investing); var fin = sum(lines.financing);
+  return { net_income_minor: ni, operating: lines.operating, investing: lines.investing, financing: lines.financing, operating_minor: op, investing_minor: inv, financing_minor: fin,
+    net_change_minor: op + inv + fin, cash_change_minor: cash, balanced: op + inv + fin === cash, guessed: guessed };
+}
+// Hub books (ClickBooks): two balance sheets (the day before the period, the last day) + the period's net income → the same shape.
+// A bank account (bankSensitive asset) is cash.
+export function cashFlowFromBalances(startData, endData, netIncomeMinor) {
+  var acc = {};
+  function take(data, sign) {
+    ((data && data.rows) || []).forEach(function (r) {
+      var t = String(r.type || '').toLowerCase(); var g = t === 'asset' ? 'Asset' : t === 'liability' ? 'Liability' : t === 'equity' ? 'Equity' : null; if (!g) { return; }
+      var k = String(r.id || r.name); var a = acc[k] || (acc[k] = { account_name: r.name, account_group: g, account_type: r.bankSensitive === true ? 'bank' : '', bank: r.bankSensitive === true, delta: 0 });
+      a.delta += sign * n(r.amountCents);
+    });
+  }
+  take(startData, -1); take(endData, 1);
+  var totals = Object.keys(acc).map(function (k) { var a = acc[k]; var dc = a.account_group === 'Asset' ? a.delta : -a.delta;
+    return { account_name: a.account_name, account_group: a.account_group, account_type: a.account_type, bank: a.bank, debit_minor: dc > 0 ? dc : 0, credit_minor: dc < 0 ? -dc : 0 }; });
+  var ni = n(netIncomeMinor);
+  totals.push({ account_name: 'Net income', account_group: 'Income', account_type: 'calculated', debit_minor: ni < 0 ? -ni : 0, credit_minor: ni > 0 ? ni : 0 });
+  return cashFlowFromTotals(totals, function (a) { return cashFlowClassByName(a.account_name, a.account_group, a.bank === true); });
+}
+export function bankCashOf(data) { var s = 0; ((data && data.rows) || []).forEach(function (r) { if (String(r.type || '').toLowerCase() === 'asset' && r.bankSensitive === true) { s += n(r.amountCents); } }); return s; }
+export function cashOfTotals(totals, classify) { var s = 0; (totals || []).forEach(function (a) { if (a.account_group === 'Asset' && classify(a) === 'cash') { s += n(a.debit_minor) - n(a.credit_minor); } }); return s; }
+// parts: [{ source, from, to, flow, begin_cash_minor, end_cash_minor }] in date order → one statement, a column per source.
+// difference_minor ≠ 0 means the books disagree at a hand-over (the next book's opening cash is not the last book's closing cash).
+export function mergeCashFlow(parts) {
+  var sources = []; var rows = {}; var ni = {}; var totalNi = 0; var guessed = false; var unbalanced = [];
+  (parts || []).forEach(function (p) {
+    if (sources.indexOf(p.source) < 0) { sources.push(p.source); }
+    var f = p.flow; ni[p.source] = n(ni[p.source]) + n(f.net_income_minor); totalNi += n(f.net_income_minor); if (f.guessed) { guessed = true; }
+    if (!f.balanced) { unbalanced.push(p.source); }
+    CASH_FLOW_SECTIONS.forEach(function (sec) {
+      (f[sec[0]] || []).forEach(function (l) {
+        var k = sec[0] + '|' + l.account; var r = rows[k] || (rows[k] = { section: sec[0], account: l.account, group: l.group, amounts: {}, total_minor: 0, guessed: false });
+        r.amounts[p.source] = n(r.amounts[p.source]) + l.amount_minor; r.total_minor += l.amount_minor; if (l.guessed) { r.guessed = true; }
+      });
+    });
+  });
+  var sections = CASH_FLOW_SECTIONS.map(function (sec) {
+    var list = Object.keys(rows).map(function (k) { return rows[k]; }).filter(function (r) { return r.section === sec[0] && r.total_minor !== 0; })
+      .sort(function (a, b) { return a.account < b.account ? -1 : a.account > b.account ? 1 : 0; });
+    var tot = {}; var total = 0;
+    list.forEach(function (r) { total += r.total_minor; sources.forEach(function (s) { tot[s] = n(tot[s]) + n(r.amounts[s]); }); });
+    if (sec[0] === 'operating') { total += totalNi; sources.forEach(function (s) { tot[s] = n(tot[s]) + n(ni[s]); }); }
+    return { key: sec[0], label: sec[1], rows: list, totals: tot, total_minor: total };
+  });
+  var net = 0; sections.forEach(function (s) { net += s.total_minor; });
+  var first = (parts || [])[0]; var last = (parts || [])[(parts || []).length - 1];
+  var begin = first ? n(first.begin_cash_minor) : 0; var end = begin + net; var bookEnd = last ? n(last.end_cash_minor) : end;
+  return { sources: sources, net_income_by_source: ni, net_income_minor: totalNi, sections: sections, net_change_minor: net, begin_cash_minor: begin, end_cash_minor: end,
+    book_end_cash_minor: bookEnd, difference_minor: bookEnd - end, guessed: guessed, unbalanced: unbalanced,
+    periods: (parts || []).map(function (p) { return { source: p.source, from: p.from, to: p.to }; }) };
+}
+// Cash flow is drawn from a ledger with balances. Where the Hub keeps bank lines only, it is not available yet — the plain reason.
+export function cashFlowUnavailable(company, from, to) {
+  var co = TP_COMPANIES[company] ? TP_COMPANIES[company].short : company;
+  if (company === 'nextrade') { return 'Not available yet for Nextrade after 31 May 2026 (' + (from > NEXTRADE_HUB_FIRST_DAY ? from : NEXTRADE_HUB_FIRST_DAY) + ' to ' + to + '): from 1 Jun 2026 the Hub keeps Nextrade’s bank lines, not a full ledger, so there is no balance sheet to measure the change in each account. It becomes available once Nextrade’s opening balances are entered in the Hub. The Profit & Loss (cash basis) shows the money in and out meanwhile.'; }
+  return 'Not available yet for ' + co + ': the Hub keeps ' + co + '’s bank lines, not a full ledger with opening balances, so there is no balance sheet to measure the change in each account. It becomes available once ' + co + '’s opening balances are entered in the Hub. The Profit & Loss (cash basis) shows the money in and out meanwhile.';
+}
+
+// ---------- the lines behind a number (drill-down) ----------
+export var MAX_DRILL_ROWS = 3000;
+export var DRILL_GROUPS = { income: 1, cogs: 1, expense: 1, other_income: 1, other_expense: 1, pnl: 1 };
+// The KTC cash-basis lines are not ledger accounts: each opens the lines of the balance it is the change of
+export var CASH_ADJ_TYPES = {};
+CASH_ADJ_TYPES[CASH_ADJ.ar] = ['System Receivable Invoice'];
+CASH_ADJ_TYPES[CASH_ADJ.ap] = ['System Payable Bill'];
+CASH_ADJ_TYPES[CASH_ADJ.prepay] = ['Customer Prepayments and Customer Credits'];
+// accounts: { name: true } (or null = any); → does this KTC Wave line belong to the number clicked?
+export function waveLineMatches(l, account, accounts) {
+  if (!l) { return false; }
+  if (account) { var types = CASH_ADJ_TYPES[account]; return types ? types.indexOf(l.account_type) >= 0 : l.account_name === account; }
+  if (accounts) { if (accounts[l.account_name]) { return true; } var keys = Object.keys(CASH_ADJ_TYPES); for (var i = 0; i < keys.length; i++) { if (accounts[keys[i]] && CASH_ADJ_TYPES[keys[i]].indexOf(l.account_type) >= 0) { return true; } } }
+  return false;
+}
+// the account names of a P&L group per source (from the parts the P&L is made of) → { source: { account: true } }
+export function groupAccounts(parts, group) {
+  var out = {};
+  (parts || []).forEach(function (p) {
+    var m = out[p.source] || (out[p.source] = {});
+    (p.rows || []).forEach(function (r) { if (GROUPS[r.group] && (group === 'pnl' || r.group === group)) { m[r.account] = true; } });
+  });
+  return out;
+}
+// GL-shaped lines → the drill answer (sorted, capped, totals over every line)
+export function drillResult(rows, opening) {
+  var all = sortGl(rows); var dr = 0, cr = 0;
+  all.forEach(function (r) { dr += n(r.debit_minor); cr += n(r.credit_minor); });
+  return { rows: all.slice(0, MAX_DRILL_ROWS), count: all.length, complete: all.length <= MAX_DRILL_ROWS, debit_minor: dr, credit_minor: cr, net_debit_minor: dr - cr,
+    opening_minor: opening === undefined ? null : opening };
+}
+
+// ---------- payroll (Taxes → Payroll) ----------
+// The saved payroll reports and tax forms, grouped by form. Intuit QuickBooks Payroll files the 941s (Max 11 Dec 2026).
+export var PAYROLL_FILE_KINDS = { payroll_report: 1, tax_form: 1 };
+export var PAYROLL_BOOKS = { ktc: ['ktc'], nextrade: ['nextrade', 'nextrade_qbo'], rtm: ['rtm'] };
+export var PAYROLL_FILER = 'Intuit QuickBooks Payroll files the federal 941 returns (and the 940 and W-2s) for the payroll it runs. The copies kept in the Hub are for the accountant’s records — nothing here is filed from the Hub.';
+export function payrollFormGroup(name, kind) {
+  var s = String(name || '');
+  if (/\b941\b|941[-_ ]?x?\b/i.test(s)) { return 'Form 941 (quarterly federal payroll)'; }
+  if (/\b940\b/.test(s)) { return 'Form 940 (annual federal unemployment)'; }
+  if (/\bW[-_ ]?[23]\b/i.test(s)) { return 'W-2 / W-3 (employee wage statements)'; }
+  if (/\b(texas|twc|c[-_ ]?3|tx)\b/i.test(s)) { return 'Texas copies (TWC / C-3)'; }
+  if (/\b(nj|new jersey)\b/i.test(s)) { return 'New Jersey copies'; }
+  return kind === 'tax_form' ? 'Other tax forms' : 'Payroll reports';
+}
+export var PAYROLL_GROUP_ORDER = ['Form 941 (quarterly federal payroll)', 'Form 940 (annual federal unemployment)', 'W-2 / W-3 (employee wage statements)', 'Texas copies (TWC / C-3)', 'New Jersey copies', 'Other tax forms', 'Payroll reports'];
+
+// ---------- sales by customer ----------
+// rows: [{ party, amount_minor, source }] → [{ customer, total_minor, count, sources }] largest first
+export function salesByParty(rows) {
+  var by = {};
+  (rows || []).forEach(function (r) {
+    if (!r || !n(r.amount_minor)) { return; }
+    var name = String(r.party || '').trim() || 'No customer named'; var k = name.toLowerCase();
+    var x = by[k] || (by[k] = { customer: name, total_minor: 0, count: 0, sources: {} });
+    x.total_minor += n(r.amount_minor); x.count++; x.sources[r.source] = true;
+  });
+  var list = Object.keys(by).map(function (k) { var x = by[k]; return { customer: x.customer, total_minor: x.total_minor, count: x.count, sources: Object.keys(x.sources) }; })
+    .filter(function (x) { return x.total_minor !== 0; }).sort(function (a, b) { return b.total_minor - a.total_minor; });
+  var total = 0; list.forEach(function (x) { total += x.total_minor; });
+  return { rows: list, total_minor: total };
+}
+
+// ---------- export rows for the portal reports (Excel and PDF use the same rows) ----------
+export function portalExportRows(report, data) {
+  var rows = [];
+  if (!data) { return rows; }
+  if (report === 'pnl_months' || report === 'pnl_compare') {
+    var cols = data.columns || []; var cmp = report === 'pnl_compare';
+    rows.push(['Account'].concat(cols.map(function (c) { return c.label; })).concat(cmp ? ['Change', 'Change %'] : ['Total']));
+    var tail = function (o, total) { return cmp ? [d2(o.change_minor), o.change_pct === null || o.change_pct === undefined ? '' : o.change_pct] : [d2(total)]; };
+    (data.sections || []).forEach(function (sec) {
+      if (!sec.rows.length) { return; }
+      rows.push([sec.label]);
+      sec.rows.forEach(function (r) { rows.push([r.account + (r.guessed ? ' (grouped by name)' : '')].concat(cols.map(function (c) { return d2(r.amounts[c.key]); })).concat(tail(r, r.total_minor))); });
+      rows.push(['Total ' + sec.label.toLowerCase()].concat(cols.map(function (c) { return d2(sec.totals[c.key]); })).concat(cmp ? tail(sec.change, 0) : [d2(sec.total_minor)]));
+    });
+    rows.push(['Net profit'].concat(cols.map(function (c) { return d2(data.net[c.key]); })).concat(cmp ? tail(data.net_change, 0) : [d2(data.net_minor)]));
+    return rows;
+  }
+  if (report === 'cash_flow') {
+    var src = data.sources || []; var many = src.length > 1;
+    rows.push(['Line'].concat(many ? src.map(function (s) { return SOURCES[s]; }) : []).concat(['Amount']));
+    var line = function (label, amounts, total) { rows.push([label].concat(many ? src.map(function (s) { return d2(amounts[s]); }) : []).concat([d2(total)])); };
+    (data.sections || []).forEach(function (sec) {
+      rows.push([sec.label]);
+      if (sec.key === 'operating') { line('Net income', data.net_income_by_source || {}, data.net_income_minor); }
+      sec.rows.forEach(function (r) { line((sec.key === 'operating' ? 'Change in ' : '') + r.account + (r.guessed ? ' (grouped by name)' : ''), r.amounts, r.total_minor); });
+      line('Net cash from ' + sec.label.toLowerCase(), sec.totals, sec.total_minor);
+    });
+    rows.push(['Net change in cash', d2(data.net_change_minor)]);
+    rows.push(['Cash at the beginning of the period', d2(data.begin_cash_minor)]);
+    rows.push(['Cash at the end of the period', d2(data.end_cash_minor)]);
+    if (data.difference_minor) { rows.push(['Difference to the cash accounts in the books (check the hand-over between books)', d2(data.difference_minor)]); }
+    return rows;
+  }
+  if (report === 'drill') {
+    rows.push(GL_COLUMNS);
+    var hasOpening = data.opening_minor !== null && data.opening_minor !== undefined; var credit = data.side === 'credit';
+    // a balance in its own column: a debit-side account (asset) under Debit, a credit-side one (liability, equity) under Credit
+    var bal = function (label, v) { rows.push(['', '', data.account || '', label, credit ? '' : d2(v), credit ? d2(v) : '']); };
+    if (hasOpening) { bal('Opening balance', data.opening_minor); }
+    (data.rows || []).forEach(function (r) { rows.push([r.date, SOURCES[r.source] || r.source, r.account, r.description, r.debit_minor ? d2(r.debit_minor) : '', r.credit_minor ? d2(r.credit_minor) : '', r.party, r.ref, r.bank]); });
+    rows.push(['Total', '', '', data.count + ' lines' + (data.complete === false ? ' (first ' + MAX_DRILL_ROWS + ' listed)' : ''), d2(data.debit_minor), d2(data.credit_minor)]);
+    if (hasOpening) { bal('Closing balance', n(data.opening_minor) + (credit ? -1 : 1) * n(data.net_debit_minor)); }
+    return rows;
+  }
+  if (report === 'sales_by_customer') {
+    rows.push(['Customer', 'Sales (USD)', 'Lines', 'Source']);
+    (data.rows || []).forEach(function (r) { rows.push([r.customer, d2(r.total_minor), r.count, (r.sources || []).map(function (s) { return SOURCES[s] || s; }).join('; ')]); });
+    rows.push(['Total', d2(data.total_minor)]);
+    return rows;
+  }
+  return exportRows(report, data);
+}

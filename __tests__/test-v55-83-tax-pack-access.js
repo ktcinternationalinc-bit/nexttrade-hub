@@ -211,7 +211,9 @@ var OPEN_NO_SIGN_IN = [];
     var route = read('src/app/api/accounting/tax-pack/route.js');
     check('route: the company is refused (403) before any report is read', route.indexOf("who.companies.indexOf(company) < 0") > 0 && route.indexOf("who.companies.indexOf(company) < 0") < route.indexOf('var r = await build('));
     check('route: shared tax identity refuses a viewer with no company before reading any report', /await taxPackIdentity\(req\)/.test(route) && /if \(!companies\.length\) \{ return \{ error: NO_COMPANY, status: 403 \}; \}/.test(read('src/lib/tax-pack-identity.js')));
-    var page = read('src/app/tax-pack/page.jsx');
+    // CHANGED ON PURPOSE (accounting portal shell, 12 Dec 2026): /tax-pack is now a thin page that mounts the portal in
+    // src/components/accounting-portal/, so "the page" here is the page plus the portal shell files (__tests__/helpers/accounting-portal-source.js).
+    var page = require('./helpers/accounting-portal-source').portalSource(ROOT);
     check('page: company buttons come from the server (scope), not the full list', /\(allowed \|\| \[\]\)\.map\(/.test(page) && page.indexOf('Object.keys(TP_COMPANIES).map(') < 0 && /fetchReport\('', 'scope'/.test(page));
     check('page: reports + whole-year Excel are off until the chosen company is allowed', (page.match(/disabled=\{!!busy \|\| !mayOpen\}/g) || []).length === 2);
 

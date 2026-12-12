@@ -402,14 +402,13 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     check('users: accountant is a known role and only the super admin sets it', /accountant: 1/.test(ua) && /Only the super admin can add an accountant/.test(ua) && /Only the super admin can make someone an accountant/.test(ua));
     var page = fs.readFileSync(path.join(root, 'src/app/page.jsx'), 'utf8');
     check('Hub page: role accountant goes straight to /tax-pack', /profile\.role === 'accountant'[^\n]*window\.location\.replace\('\/tax-pack'\)/.test(page));
-    var tp = fs.readFileSync(path.join(root, 'src/app/tax-pack/page.jsx'), 'utf8');
-    var screen = new Module('tax-pack-screen-fixture');
-    screen.require = function (name) {
-      if (name === '../../lib/tax-pack-reports') { return L; }
-      if (['../../lib/supabase', '../../lib/hub-fetch', '../../components/AccountantPanels', '../../components/KtcWaveArchivePanel', '../../components/MonthlyBankStatements'].includes(name)) { return {}; }
-      return require(name);
-    };
-    screen._compile(require('sucrase').transform(tp + '\nexport { Sources, titleRows, Readiness };', { transforms: ['jsx', 'imports'], jsxRuntime: 'automatic' }).code, 'tax-pack-page.jsx');
+    // CHANGED ON PURPOSE (accounting portal shell, 12 Dec 2026): /tax-pack is now a thin page that mounts the portal in
+    // src/components/accounting-portal/, so "the page" here is the page plus the portal shell files (__tests__/helpers/accounting-portal-source.js).
+    // Sources and Readiness now live in PortalReports.jsx, titleRows in portal-export.js; they are loaded from there.
+    var PH = require('./helpers/accounting-portal-source');
+    var tp = PH.portalSource(root);
+    var pstubs = PH.browserStubs({ '../../lib/tax-pack-reports': L });
+    var screen = { exports: Object.assign({}, PH.loadPortal(root, 'PortalReports.jsx', pstubs), PH.loadPortal(root, 'portal-export.js', pstubs)) };
     var sourceReport = (await call({ company: 'nextrade', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' })).j;
     var headerText = screen.exports.titleRows(sourceReport).flat().join('\n');
     var sourceHtml = require('react-dom/server').renderToStaticMarkup(require('react').createElement(screen.exports.Sources, { res: sourceReport }));

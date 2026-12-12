@@ -158,8 +158,11 @@ function call(body) { global.__KWA_WHO = who; return route.POST(new Request('htt
     check('window: the route uses the same history-window switch and clamp as the Tax pack', src.indexOf('REPORTS_USE_VISIBILITY_WINDOW === true && !who.superAdmin') >= 0 && src.indexOf('clampFrom(from, floor)') >= 0);
     var fence = require(path.join(root, 'src/lib/accountant-fence.js'));
     check('fence: an accountant sign-in may use this route (its own switches decide the rest)', fence.ACCOUNTANT_ALLOWED_API.indexOf('/api/accounting/ktc-wave-archive') >= 0);
-    var tp = fs.readFileSync(path.join(root, 'src/app/tax-pack/page.jsx'), 'utf8');
-    check('screen: the Tax pack shows a Transaction history tab only when the server opens a book, with only those books', tp.indexOf("t[0] === 'history' ? !!(histBooks && histBooks.length)") >= 0 && tp.indexOf('<KtcWaveArchivePanel picker books={histBooks} />') >= 0);
+    // CHANGED ON PURPOSE (accounting portal shell, 12 Dec 2026): /tax-pack is now a thin page that mounts the portal in
+    // src/components/accounting-portal/, so "the page" here is the page plus the portal shell files (__tests__/helpers/accounting-portal-source.js).
+    // The History tab became the portal's History menu item (same rule: shown only when the server opens a book, with only those books).
+    var tp = require('./helpers/accounting-portal-source').portalSource(root);
+    check('screen: the portal shows History only when the server opens a book, with only those books', tp.indexOf("if (key === 'history') { return !!(c.histBooks && c.histBooks.length); }") >= 0 && tp.indexOf("section === 'history' && histBooks && histBooks.length > 0 && <PortalHistory books={histBooks} />") >= 0 && tp.indexOf('<KtcWaveArchivePanel picker books={histBooks} />') >= 0);
     var sql = fs.readFileSync(path.join(root, 'sql/ktc-wave-archive.sql'), 'utf8');
     check('SQL: add-only (no drop / truncate / delete / alter of existing tables / update)', !/\b(drop|truncate|delete\s+from|update\s+wave_history|rename)\b/i.test(sql) && !/alter table wave_history\.(imports|entries)/i.test(sql));
     check('SQL: new tables RLS on, signed-in users and anon get nothing', (sql.match(/enable row level security/g) || []).length === 4 && /revoke all on wave_history\.source_files[^;]*from public, anon, authenticated/.test(sql) && /revoke all on function public\.wave_history_ledger_totals[^;]*from public, anon, authenticated/.test(sql));

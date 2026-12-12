@@ -43,7 +43,9 @@ var li = login.indexOf("isAccountantToken(data.session.access_token)");
 check('after sign-in the token is checked BEFORE the profile look-up and the session row', li > 0 && li < login.indexOf(".from('users')") && li < login.indexOf(".from('user_sessions')") && /window\.location\.replace\('\/tax-pack'\); return; \}/.test(login.slice(li, li + 120)));
 
 console.log('4. the accountant pages never read a table from the browser');
-['src/app/tax-pack/page.jsx', 'src/components/AccountantPanels.jsx'].forEach(function (f) {
+// CHANGED ON PURPOSE (accounting portal shell, 12 Dec 2026): /tax-pack is now a thin page that mounts the portal in
+// src/components/accounting-portal/, so "the page" here is the page plus the portal shell files (__tests__/helpers/accounting-portal-source.js).
+['src/app/tax-pack/page.jsx', 'src/components/AccountantPanels.jsx'].concat(fs.readdirSync(path.join(ROOT, 'src/components/accounting-portal')).map(function (f) { return 'src/components/accounting-portal/' + f; })).forEach(function (f) {
   var s = read(f); check(f + ': no supabase.from / .rpc (only the sign-in session and the Hub server)', !/supabase\s*\.\s*(from|rpc|storage|channel)\s*\(/.test(s));
 });
 check('hub-fetch only adds the sign-in token (no table read)', !/\.from\(|\.rpc\(/.test(read('src/lib/hub-fetch.js')));
