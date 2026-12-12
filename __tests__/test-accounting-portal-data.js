@@ -832,7 +832,22 @@ var PORTAL = ['sales', 'purchases', 'journal', 'close', 'documents'];
       S.__mj.filter(function (e) { return e.description === 'Lost on the way back'; }).length === 1, [lsC.j, ls2.j]);
     // GM 12 Dec (helper finding): the lost connection answers 502 so the screen checks, and the replay writes the one history line the first call could not
     check('… the lost connection answers 502 (so the screen checks), not a 400 refusal', ls1.status === 502 && /may already be saved/.test(ls1.j.error || ls1.j.message || ''), [ls1.status, ls1.j]);
-    check('… the replay writes the one missing history line for that entry', ls2.newAudit.length === 1 && ls2.newAudit[0].action === 'journal_entry_written' && String(ls2.newAudit[0].entity_id) === String(lsId) && auditFor(lsId).length === 1, ls2.newAudit);
+    // CHANGED ON PURPOSE (Codex 07:03Z): the CHECK already writes the missing history line (the screen's normal path is check-only), so the replay after it writes none
+    check('… the check writes the one missing history line for that entry (marked recovered, found by the check)', lsC.newAudit.length === 1 && lsC.newAudit[0].action === 'journal_entry_written' && String(lsC.newAudit[0].entity_id) === String(lsId) && lsC.newAudit[0].details && lsC.newAudit[0].details.recovered === true && ls2.newAudit.length === 0 && auditFor(lsId).length === 1, [lsC.newAudit, ls2.newAudit]);
+    // check-only recovery (no replay at all): the database saved, the answer was lost, the screen only checks — the entry gets its one history line
+    S.__loseAnswer = { hub_portal_journal_create: 1 };
+    var LOST2 = rq(); var lost2Body = jWrite('ktc', { request_id: LOST2, description: 'Lost then only checked' });
+    var lq1 = await call(P.acct, lost2Body); var lq2Id = (S.__subs[LOST2] || {}).entry_id;
+    var lqC1 = await call(P.acct, b('journal_check', 'ktc', { request_id: LOST2 }));
+    var lqC2 = await call(P.acct, b('journal_check', 'ktc', { request_id: LOST2 }));
+    check('check-only recovery: lost answer → 502, the first check finds it and writes its one history line, a second check writes none', lq1.status === 502 && lqC1.j.saved === true && lqC1.j.id === lq2Id && lqC1.newAudit.length === 1 && lqC2.j.saved === true && lqC2.newAudit.length === 0 && auditFor(lq2Id).length === 1, [lq1.status, lqC1.newAudit, lqC2.newAudit]);
+    // replay-only recovery (Save pressed again, no check first): the replay writes the one missing history line
+    S.__loseAnswer = { hub_portal_journal_create: 1 };
+    var LOST3 = rq(); var lost3Body = jWrite('ktc', { request_id: LOST3, description: 'Lost then saved again' });
+    var lr1 = await call(P.acct, lost3Body); var lr2 = await call(P.acct, copy(lost3Body)); var lr3Id = (S.__subs[LOST3] || {}).entry_id;
+    check('replay-only recovery: the replay writes the one missing history line', lr1.status === 502 && lr2.j.replayed === true && lr2.j.id === lr3Id && lr2.newAudit.length === 1 && auditFor(lr3Id).length === 1, [lr1.status, lr2.newAudit]);
+    var lqO = await call(P.staff, b('journal_check', 'ktc', { request_id: rq() }));
+    check('… a check that finds nothing writes no history line', lqO.j.saved === false && lqO.newAudit.length === 0, lqO.newAudit);
     var ls3 = await call(P.acct, copy(lostBody));
     check('… a further replay writes no second history line', ls3.status === 200 && ls3.j.replayed === true && ls3.newAudit.length === 0 && auditFor(lsId).length === 1, ls3.newAudit);
 

@@ -647,13 +647,21 @@ export async function journalWrite(w, body) {
   // the history line only when the entry was made now (a replay made nothing). Payroll-flagged lines stay out of other people's audit trail.
   var auditNow = !replayed;
   // a replay after the first answer was lost on the way back from the database: that first call wrote no history line, so write it once now
-  if (replayed) { var ex = await w.raw.from('hub_audit_log').select('id').eq('action', 'journal_entry_written').eq('entity_id', String(rid)).limit(1); auditNow = !ex.error && !(ex.data && ex.data.length); }
-  if (auditNow) { await w.audit('journal_entry_written', 'journal_entry_request', rid, { company: w.company, date: date, total: dr / 100, via: 'accounting portal', status: 'waiting approval', request_id: requestId, payroll: touchesPayroll || undefined, recovered: replayed || undefined }); }
+  var jdet = { company: w.company, date: date, total: dr / 100, via: 'accounting portal', status: 'waiting approval', request_id: requestId, payroll: touchesPayroll || undefined, recovered: replayed || undefined };
+  if (auditNow) { await w.audit('journal_entry_written', 'journal_entry_request', rid, jdet); } else { await auditJournalOnce(w, rid, jdet); }
   return ok({ id: rid, status: 'waiting', total: r2(dr / 100), replayed: replayed, request_id: requestId,
     message: replayed ? 'Already saved — this is the same entry; no second entry was made. It waits for a different person’s approval.' : 'Saved. It waits for a different person’s approval (the super admin or a person with “Journals: approve”) before it is in the books.' });
 }
 
 // "was submission N saved?" — read only; only the writer's own submission is answered, for this company
+// The history line for an entry made through the portal, written once: when the database saved the entry but its answer was lost before
+// the server could write the line, the next replay OR the next "was it saved?" check writes it (marked recovered). Never a second line.
+async function auditJournalOnce(w, rid, det) {
+  var ex = await w.raw.from('hub_audit_log').select('id').eq('action', 'journal_entry_written').eq('entity_id', String(rid)).limit(1);
+  if (ex.error || (ex.data && ex.data.length)) { return false; }
+  await w.audit('journal_entry_written', 'journal_entry_request', rid, det); return true;
+}
+
 export async function journalCheck(w, body) {
   var requestId = String(body.request_id || '');
   if (!isUuid(requestId)) { return no('Which submission?'); }
@@ -663,7 +671,11 @@ export async function journalCheck(w, body) {
   if (d.found !== true || d.company !== w.company || !d.entry_id) { return ok({ request_id: requestId, saved: false, message: 'This entry was not saved. You can save it now — it is still the same submission, so it cannot be saved twice.' }); }
   var entry = null;
   var jr = await journalRead(w);
-  if (!jr.error && jr.installed) { var e = jr.entries.filter(function (x) { return x.id === d.entry_id; })[0]; if (e && (w.payroll === true || !entryTouchesPayroll(e))) { entry = entryOut(w, e); } }
+  var raw = null;
+  if (!jr.error && jr.installed) { raw = jr.entries.filter(function (x) { return x.id === d.entry_id; })[0] || null; if (raw && (w.payroll === true || !entryTouchesPayroll(raw))) { entry = entryOut(w, raw); } }
+  // the save's answer was lost before its history line was written and the screen only checked: write that line now, once
+  await auditJournalOnce(w, d.entry_id, { company: w.company, date: raw ? d10(raw.date) : undefined, total: raw ? r2(raw.total) : undefined, via: 'accounting portal', status: 'waiting approval', request_id: requestId,
+    payroll: raw && entryTouchesPayroll(raw) ? true : undefined, recovered: true, found_by: 'check' });
   return ok({ request_id: requestId, saved: true, id: d.entry_id, entry: entry, message: 'It was saved' + (entry ? ' as ' + entry.label : '') + '. No second entry is needed.' });
 }
 
