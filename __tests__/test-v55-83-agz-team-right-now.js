@@ -48,8 +48,8 @@ check('someone who really closed the Hub and sent nothing since still shows LEFT
 console.log('3. the route');
 var rt = rd('src/app/api/presence/route.js');
 check('signed-in person only (verified token); a user_id in the body must be that person', /var who = await requireSignedIn\(req\);\n  if \(who\.error\) \{ return guardFail\(who\); \}/.test(rt) && /if \(!sameCaller\(who, body\.user_id\)\) \{ return answer\(/.test(rt));
-check('reads and writes ONLY that person’s own lines for today', /\.from\('user_sessions'\)\.select\('id, date, login_at'\)\.eq\('user_id', who\.userId\)\.eq\('date', today\)/.test(rt) && /\.update\(w\.update\)\.eq\('id', w\.id\)\.eq\('user_id', who\.userId\)/.test(rt));
-check('never a logout, never a delete', !/logout_at|\.delete\(/.test(rt));
+check('reads and writes ONLY that person’s own lines for today', /\.from\('user_sessions'\)\.select\(COLS\)\.eq\('user_id', who\.userId\)\.eq\('date', today\)/.test(rt) && /\.update\(w\.update\)\.eq\('id', w\.id\)\.eq\('user_id', who\.userId\)/.test(rt));
+check('never a delete; the only logout written is closing a twin first line (AHA)', !/\.delete\(/.test(rt) && (rt.match(/logout_at:/g) || []).length === 1 && /logout_at: w\.insert\.login_at, logout_reason: DUPLICATE_REASON/.test(rt));
 check('a read or save problem says so (503), nothing half-written', (rt.match(/, 503\);/g) || []).length === 2);
 check('SWC-safe: no template literals in the route', rt.indexOf('`') < 0);
 

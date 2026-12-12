@@ -1515,12 +1515,9 @@ function HubApp() {
         if (!s || !s.user) return;
         var today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
         var uid = profileIdRef.current || s.user.id;
-        await supabase.from('user_sessions')
-          .update({ last_seen: new Date().toISOString() })
-          .eq('user_id', uid)
-          .eq('date', today)
-          .order('login_at', { ascending: false })
-          .limit(1);
+        // v55.83-AHA: today's line (user_sessions) is kept by PresencePing → /api/presence (newest line only, only while the page is in
+        // front). This used to update EVERY line of the day, even with the tab hidden.
+        void today;
         // Also pulse login_events so admin portal "is_online" stays accurate.
         // keepalive: true ensures the heartbeat isn't cancelled if the user navigates away.
         try {
@@ -1583,14 +1580,8 @@ function HubApp() {
         var uid = profileIdRef.current || user?.id;
         if (!uid) return;
         var today = todayET();
-        // Best-effort — don't block UI on this. Throttle = 1 write per 30s.
-        supabase.from('user_sessions')
-          .update({ last_active: new Date().toISOString(), last_seen: new Date().toISOString() })
-          .eq('user_id', uid)
-          .eq('date', today)
-          .order('login_at', { ascending: false })
-          .limit(1)
-          .then(function () {});
+        // v55.83-AHA: real use is sent by PresencePing (→ /api/presence, newest line only). The old write here changed every line of the day.
+        void today;
       } catch (e) { /* swallow — don't crash on activity ping */ }
     };
     const resetIdle = () => {
@@ -5803,7 +5794,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AGZ</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AHA</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"

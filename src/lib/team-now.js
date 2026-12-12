@@ -18,16 +18,20 @@ export function teamNow(people, sessions, nowIso) {
   (Array.isArray(sessions) ? sessions : []).forEach(function (s) {
     if (!s || !s.user_id) { return; }
     var k = low(s.user_id);
-    var lastAct = Math.max(ms(s.last_active) || 0, ms(s.last_seen) || 0, ms(s.login_at) || 0);
+    // v55.83-AHA (Codex AGZ review): IN NOW / IDLE count REAL use only (mouse / keys / touch / scroll, or signing in) — a page left open
+    // in the background still says "seen" and that only keeps the person from showing LEFT; it is not work.
+    var actAt = Math.max(ms(s.last_active) || 0, ms(s.login_at) || 0);
+    var presentAt = Math.max(actAt, ms(s.last_seen) || 0);
     var cur = byUser[k];
-    if (!cur || lastAct > cur.lastAct) { byUser[k] = { lastAct: lastAct, loggedOut: ms(s.logout_at), loginAt: ms(s.login_at) }; }
+    if (!cur || presentAt > cur.presentAt) { byUser[k] = { presentAt: presentAt, actAt: Math.max(actAt, cur ? cur.actAt : 0), loggedOut: ms(s.logout_at) }; }
+    else { cur.actAt = Math.max(cur.actAt, actAt); }
   });
   var rows = (Array.isArray(people) ? people : []).map(function (p) {
     var s = byUser[low(p.id)];
     var row = { id: String(p.id), name: String(p.name || '').trim(), status: 'not_today', label: 'NOT TODAY', minutes: null, rank: 3 };
-    if (!s || !s.lastAct) { return row; }
-    var idleMin = Math.max(0, Math.round((now - s.lastAct) / 60000));
-    if (s.loggedOut && s.loggedOut >= s.lastAct - 1000) {
+    if (!s || !s.presentAt) { return row; }
+    var idleMin = Math.max(0, Math.round((now - s.actAt) / 60000));
+    if (s.loggedOut && s.loggedOut >= s.presentAt - 1000) {
       row.status = 'left'; row.label = 'LEFT ' + nyClock(s.loggedOut); row.minutes = idleMin; row.rank = 2;
     } else if (idleMin <= IN_NOW_MINUTES) {
       row.status = 'in'; row.label = 'IN NOW'; row.minutes = idleMin; row.rank = 0;
