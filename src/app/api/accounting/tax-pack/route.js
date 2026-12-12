@@ -34,7 +34,7 @@ var HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' };
 var FIRST_DAY = '2000-01-01';
 var MAX_GL_ROWS = 25000;
 var NOT_INSTALLED_CASH = 'Nextrade Wave history needs one database update first (sql/tax-pack-read.sql — the super admin runs it). Until then the Nextrade months before 1 Jun 2026 are not shown.';
-var PAYROLL_REFUSED = 'This report holds payroll amounts. Payroll is shown to the super admin only — ask the super admin to also switch on "Tax pack: payroll" for you. Nothing was shown.';
+var PAYROLL_REFUSED = 'This report holds payroll amounts. Payroll is shown to the super admin and the accountants only — ask the super admin to also switch on "Tax pack: payroll" for you. Nothing was shown.';
 
 function fail(msg, st) { return NextResponse.json({ ok: false, error: msg }, { status: st || 400, headers: HEADERS }); }
 function readError(what, e) { return { fail: isMissing(e) ? what + ' is not installed yet (database update pending).' : what + ' could not be read.', status: 503 }; }

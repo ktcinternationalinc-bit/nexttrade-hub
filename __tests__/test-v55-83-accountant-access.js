@@ -193,15 +193,21 @@ function linesBody(co) { return { action: 'bank_lines', company: co, from: '2020
     var ids = (kb.j.lines || []).map(function (l) { return l.id; });
     check('KTC lines only: never Egypt, Nextrade or RTM', kb.status === 200 && ids.indexOf(L.e1) < 0 && ids.indexOf(L.n1) < 0 && ids.indexOf(L.r1) < 0 && ids.indexOf(L.k1) >= 0, ids);
     check('private account left out (counted)', ids.indexOf(L.k2) < 0 && kb.j.private_left_out === 1, kb.j.private_left_out);
-    check('payroll line left out without "Tax pack: payroll" (counted)', ids.indexOf(L.k3) < 0 && kb.j.payroll_left_out >= 1, kb.j.payroll_left_out);
+    // CHANGED ON PURPOSE (Max 11 Dec 2026: "Payroll for accountant's always and super admin."): the accountant role always sees payroll;
+    // staff (any other role) still need "Tax pack: payroll".
+    check('the accountant sees the payroll line without the payroll switch (accountants always)', ids.indexOf(L.k3) >= 0 && kb.j.payroll_left_out === 0, kb.j.payroll_left_out);
+    var kbs = await call(TOKEN_A, linesBody('ktc'), ['accountant.bank.ktc'], 'admin'); var kbsIds = (kbs.j.lines || []).map(function (l) { return l.id; });
+    check('staff (not an accountant): payroll line left out without "Tax pack: payroll" (counted)', kbs.status === 200 && kbsIds.indexOf(L.k3) < 0 && kbs.j.payroll_left_out >= 1, kbs.j);
     check('duplicates never shown', ids.indexOf(L.kd) < 0);
     check('the visibility window applies: start moved to 2022-03-01, the 2021 line is not there', kb.j.from === '2022-03-01' && kb.j.window_from === '2022-03-01' && ids.indexOf(L.k0) < 0, [kb.j.from, kb.j.window_from]);
     var k1 = (kb.j.lines || []).filter(function (l) { return l.id === L.k1; })[0] || {};
     check('a line carries its category name and account label', k1.category === 'Office' && k1.account === 'Chase ••3774' && k1.amount === 120, k1);
     var kbp = await call(TOKEN_A, linesBody('ktc'), ['accountant.bank.ktc', 'tax_pack.payroll']);
     check('with "Tax pack: payroll" the payroll line is shown', kbp.j.lines.some(function (l) { return l.id === L.k3; }) && kbp.j.payroll_left_out === 0);
-    var nb = await call(TOKEN_A, linesBody('nextrade'), ['accountant.bank.nextrade']);
-    check('Nextrade: the payroll-category line is left out', nb.status === 200 && !nb.j.lines.some(function (l) { return l.id === L.n2; }) && nb.j.lines.some(function (l) { return l.id === L.n1; }), nb.j);
+    var nba = await call(TOKEN_A, linesBody('nextrade'), ['accountant.bank.nextrade']);
+    check('Nextrade: the accountant sees the payroll-category line', nba.status === 200 && nba.j.lines.some(function (l) { return l.id === L.n2; }), nba.j);
+    var nb = await call(TOKEN_A, linesBody('nextrade'), ['accountant.bank.nextrade'], 'admin');
+    check('Nextrade: staff without the payroll switch — the payroll-category line is left out', nb.status === 200 && !nb.j.lines.some(function (l) { return l.id === L.n2; }) && nb.j.lines.some(function (l) { return l.id === L.n1; }), nb.j);
     var sa = await call(TOKEN_S, linesBody('ktc'), []);
     var saIds = (sa.j.lines || []).map(function (l) { return l.id; });
     check('the super admin: every company open, no window, private + payroll shown, still never Egypt', sa.status === 200 && saIds.indexOf(L.k0) >= 0 && saIds.indexOf(L.k2) >= 0 && saIds.indexOf(L.k3) >= 0 && saIds.indexOf(L.e1) < 0 && sa.j.window_from === null, saIds);

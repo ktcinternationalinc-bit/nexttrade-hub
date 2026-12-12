@@ -233,12 +233,17 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     calls = []; r = await call({ company: 'ktc', report: 'readiness', from: '2025-01-01', to: '2025-12-31' });
     check('route: company denial also applies to the archive reconciliation register', r.status === 403 && dataCalls().length === 0, [r, calls]);
     r = await call({ report: 'scope' });
-    check('route: scope → only the companies switched on (Nextrade), payroll off', r.status === 200 && r.j.companies.join() === 'nextrade' && r.j.payroll === false && r.j.super_admin === false, r);
+    // CHANGED ON PURPOSE (Max 11 Dec 2026: "Payroll for accountant's always and super admin."): the accountant role always sees payroll.
+    check('route: scope → only the companies switched on (Nextrade); the accountant always sees payroll', r.status === 200 && r.j.companies.join() === 'nextrade' && r.j.payroll === true && r.j.super_admin === false, r);
+    tables.users = [{ id: 'p1', role: 'admin' }]; r = await call({ report: 'scope' });
+    check('route: scope → staff (not an accountant) with Tax pack: view and no payroll switch → payroll off', r.status === 200 && r.j.companies.join() === 'nextrade' && r.j.payroll === false, r);
     tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.company.ktc', has_access: true }];
     var payrollWave = wave.concat([{ account_name: 'Payroll – Salary', account_group: 'Expense', account_type: 'Payroll Expense', debit_minor: 9000, credit_minor: 0 }]);
     var saveWave = wave; wave = payrollWave;
     r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
-    check('route: accountant with Tax pack: view but not payroll → a report holding payroll is refused', r.status === 403 && /payroll/i.test(r.j.error), r);
+    check('route: staff with Tax pack: view but not payroll → a report holding payroll is refused', r.status === 403 && /payroll/i.test(r.j.error), r);
+    tables.users = [{ id: 'p1', role: 'accountant' }]; r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
+    check('route: the accountant with no payroll switch still sees the report holding payroll (accountants always)', r.status === 200 && !!r.j.data, r);
     tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.payroll', has_access: true }, { module_name: 'tax_pack.company.ktc', has_access: true }];
     r = await call({ company: 'ktc', report: 'profit_loss', from: '2025-01-01', to: '2025-12-31' });
     check('route: accountant with View + Payroll + KTC → 200, and the answer lists the companies open to them', r.status === 200 && r.j.ok && r.j.data.expense_minor === 39000 && r.j.companies.join() === 'ktc', r);
@@ -358,7 +363,7 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     check('a successful empty response identifies no visible rows in the source', r.status === 200 && r.j.segments[0].status === 'empty' && /no visible rows/.test(r.j.segments[0].evidence));
     cashAll = restoredCash;
     who = { isVerifiedSuperAdmin: false, profileId: 'p1' };
-    tables.users = [{ id: 'p1', role: 'accountant' }];
+    tables.users = [{ id: 'p1', role: 'admin' }]; // staff without the payroll switch (an accountant now always sees payroll)
     tables.module_permissions = [{ module_name: 'tax_pack.view', has_access: true }, { module_name: 'tax_pack.company.nextrade', has_access: true }];
     tables.plaid_accounts = [{ plaid_account_id: 'private-test', name: 'Restricted cash account', is_private: true }];
     tables.bank_transactions = [{ account_id: 'private-test', direction: 'in', amount_abs: 98765, company_category: 'sales', date: '2026-07-10' }];

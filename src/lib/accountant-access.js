@@ -27,6 +27,9 @@ export var ACCOUNTANT_PERMS = (function () {
   ACCOUNTANT_AREAS.forEach(function (a) { ACCOUNTANT_COMPANIES.forEach(function (c) { out.push(accountantPerm(a, c)); }); });
   return out;
 })();
+// Payroll (Max, 11 Dec 2026: "Payroll for accountant's always and super admin."): a person whose Hub role is 'accountant' always
+// sees payroll amounts in the companies switched on for them; anyone else needs the super admin or the "Tax pack: payroll" switch.
+export function seesPayroll(role, hasPayrollSwitch) { return hasPayrollSwitch === true || String(role || '') === 'accountant'; }
 export function isAccountantPerm(perm) { return ACCOUNTANT_PERMS.indexOf(String(perm || '')) >= 0; }
 
 // isSuperAdmin: the verified super admin (everything). has(perm) → boolean. → { ktc: { reports, bank, categories, categories_edit }, ... }

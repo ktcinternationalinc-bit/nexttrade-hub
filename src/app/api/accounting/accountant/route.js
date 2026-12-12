@@ -18,7 +18,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { authorizeBankVisibility } from '../../../../lib/bank-visibility';
 import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
-import { accountantScope, ACCOUNTANT_COMPANIES, ACCOUNTANT_COMPANY_SHORT, ACCOUNTANT_AREA_LABELS } from '../../../../lib/accountant-access';
+import { accountantScope, ACCOUNTANT_COMPANIES, ACCOUNTANT_COMPANY_SHORT, ACCOUNTANT_AREA_LABELS, seesPayroll } from '../../../../lib/accountant-access';
 import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-server';
 import { payrollBillScope, payrollFilteredDb, bankLineReasons } from '../../../../lib/payroll-bills';
 import { categorizeLine, partyName } from '../../../../lib/nextrade-bills-server';
@@ -54,7 +54,7 @@ async function whoIsAsking(req) {
   if (ctx.readError) { return { error: 'Permissions could not be read right now — nothing was shown. Try again.', status: 503 }; }
   function has(p) { return userHasPermission(ctx, p); }
   var scope = accountantScope(false, has, has('tax_pack.view'));
-  return { db: access.db, profileId: access.profileId, superAdmin: false, ctx: ctx, scope: scope, payroll: has('tax_pack.payroll'), privateAll: has('bank.view_private') };
+  return { db: access.db, profileId: access.profileId, superAdmin: false, ctx: ctx, scope: scope, payroll: seesPayroll(ctx.role, has('tax_pack.payroll')), privateAll: has('bank.view_private') };
 }
 
 // The database connection for this person: payroll rows left out unless they may see payroll (the Hub's own payroll filter), and the

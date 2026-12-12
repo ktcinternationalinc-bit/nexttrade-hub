@@ -16,7 +16,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { authorizeBankVisibility } from '../../../../lib/bank-visibility';
 import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
-import { REPORTS_USE_VISIBILITY_WINDOW, REPORTS_PERMS } from '../../../../lib/accountant-access';
+import { REPORTS_USE_VISIBILITY_WINDOW, REPORTS_PERMS, seesPayroll } from '../../../../lib/accountant-access';
 import { windowFloorFor, clampFrom } from '../../../../lib/visibility-window-server';
 import { PAYROLL_RE } from '../../../../lib/tax-pack-reports';
 import { WAVE_BUSINESS, FIRST_DAY, REPORTS, BOOKS, BOOK_COMPANY, OPEN_FILE_KINDS, bookOf, validDate, clampPeriod, trialBalance, profitLoss, balanceSheet, glCsv, normalizeTotals, normalizeGroup, categoryTable, contentType } from '../../../../lib/ktc-wave-archive';
@@ -63,7 +63,7 @@ async function whoIsAsking(req) {
   if (!userHasPermission(ctx, 'tax_pack.view')) { return { error: 'The archived books are for the super admin and the people the super admin switches on in the Tax pack.', status: 403 }; }
   var books = Object.keys(BOOKS).filter(function (b) { return userHasPermission(ctx, REPORTS_PERMS[BOOK_COMPANY[b]]) === true; });
   if (!books.length) { return { error: 'No company is switched on for you in the Tax pack yet — the super admin switches on KTC, Nextrade or RTM for each person. Nothing was shown.', status: 403 }; }
-  return { db: access.db, ctx: ctx, superAdmin: false, payroll: userHasPermission(ctx, 'tax_pack.payroll') === true, books: books };
+  return { db: access.db, ctx: ctx, superAdmin: false, payroll: seesPayroll(ctx.role, userHasPermission(ctx, 'tax_pack.payroll') === true), books: books };
 }
 
 function bytesFrom(v) {

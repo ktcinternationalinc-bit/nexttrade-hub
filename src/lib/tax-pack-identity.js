@@ -3,6 +3,7 @@ import { authorizeBankVisibility } from './bank-visibility';
 import { loadUserPermissions, userHasPermission } from './server-permissions';
 import { effectiveSwitch } from './permission-aliases';
 import { companiesAllowed } from './tax-pack-reports';
+import { seesPayroll } from './accountant-access';
 
 var TAX_PACK_VIEW = 'tax_pack.view';
 var TAX_PACK_PAYROLL = 'tax_pack.payroll';
@@ -19,5 +20,5 @@ export async function taxPackIdentity(req) {
   if (!userHasPermission(ctx, TAX_PACK_VIEW)) { return { error: 'The Tax pack is for the super admin and the accountants the super admin names.', status: 403 }; }
   var companies = companiesAllowed(false, function (p) { return userHasPermission(ctx, p); });
   if (!companies.length) { return { error: NO_COMPANY, status: 403 }; }
-  return { db: access.db, profileId: access.profileId, ctx: ctx, superAdmin: false, insight: !ctx.readError && effectiveSwitch(ctx.mp, ctx.deny, 'accounting.managerial_insight') === true, payroll: userHasPermission(ctx, TAX_PACK_PAYROLL), privateAll: userHasPermission(ctx, 'bank.view_private'), companies: companies };
+  return { db: access.db, profileId: access.profileId, ctx: ctx, superAdmin: false, insight: !ctx.readError && effectiveSwitch(ctx.mp, ctx.deny, 'accounting.managerial_insight') === true, payroll: seesPayroll(ctx.role, userHasPermission(ctx, TAX_PACK_PAYROLL)), privateAll: userHasPermission(ctx, 'bank.view_private'), companies: companies };
 }
