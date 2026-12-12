@@ -438,6 +438,7 @@ export function list1099(payments, year, today) {
     if (p.purpose === 'freight_storage') { r.freight_minor += amount; }
     if (p.purpose === 'service') { r.service_minor += amount; }
     if (p.purpose === 'review_cogs') { r.unclear_minor += amount; }
+    if (p.purpose === 'mixed') { r.mixed_minor = (r.mixed_minor || 0) + amount; }
     if (p.method_unknown) { r.unverified_method_minor += amount; }
   });
   var rows = Object.keys(by).map(function (k) { var r = by[k]; var e = entityType(r.payee); var flags = [];
@@ -446,6 +447,7 @@ export function list1099(payments, year, today) {
     if (r.freight_minor > 0) { flags.push('$' + (r.freight_minor / 100).toFixed(2) + ' in a freight or storage account. Check the invoice for separate services.'); }
     if (r.service_minor > 0) { flags.push('$' + (r.service_minor / 100).toFixed(2) + ' in a service account within cost of goods sold. Review the invoice and vendor documentation.'); }
     if (r.unclear_minor > 0) { flags.push('$' + (r.unclear_minor / 100).toFixed(2) + ' in cost of goods sold has an unclear purchase purpose. Review the billed goods and services.'); }
+    if (r.mixed_minor > 0) { flags.push('$' + (r.mixed_minor / 100).toFixed(2) + ' paid on bills that mix goods and services. Check which bills each payment paid.'); }
     if (r.unverified_method_minor > 0) { flags.push('Payment method unverified for $' + (r.unverified_method_minor / 100).toFixed(2) + ' in the cash import. Check payment records.'); }
     if (r.card_minor > 0) { flags.push('Card payments of ' + (r.card_minor / 100).toFixed(2) + ' left out — the card company reports those'); }
     if (/\b(chk|sav|checking|savings)\b/i.test(r.payee) || /^transfer\b/i.test(r.payee)) { flags.push('Looks like a bank transfer — check whether this is a vendor or one of our own accounts'); }
@@ -460,33 +462,42 @@ export function list1099(payments, year, today) {
     purpose_review_count: rows.filter(function (r) { return r.freight_minor + r.service_minor + r.unclear_minor > 0 || (r.goods_minor > 0 && r.goods_minor < r.total_minor); }).length,
     likely: rows.filter(function (r) { return r.entity !== 'corporation' && !NOT_A_1099.test(r.payee) && r.total_minor - r.goods_minor - r.freight_minor - r.service_minor - r.unclear_minor >= (r.entity === 'lawyer' ? LIMIT_1099_ATTORNEY_MINOR : limit); }).length };
 }
-// KTC Wave lines → payments. An expense counts on its posting date when money left (bank or card on the other side). An expense
-// booked against a Payable account is a BILL, not a payment (Codex QA 11 Dec): it is left out, and the bill's payment — the Payable
-// account debited with the bank on the other side — counts instead, on the day it was paid, with the bill's purpose. An expense
-// credit (a refund back from the vendor) lowers that payee's total. Payroll is never a 1099 payment.
+// KTC Wave lines → payments. Money must be seen leaving (Codex QA 12 Dec): an expense counts as a payment when the other side is a
+// bank account (Cash and Bank) or a card; an expense booked against a Payable account is a BILL (left out), and the bill's payment —
+// the Payable account debited with a bank or card on the other side — counts on the day it was paid. An expense whose other side is
+// neither (owner equity, a journal, nothing named) stays on the list but is marked "payment method unverified"; a Payable debit
+// against anything but a bank or card (a vendor credit applied, a journal) is not a payment at all. A refund back from the vendor into
+// a bank or card lowers that payee's total. The bill's purpose carries to its payment only when all that vendor's bills share one
+// purpose; a vendor whose bills mix purposes is marked for review. Payroll is never a 1099 payment.
 export function paymentsFromWave(lines) {
-  var cards = {}; var payables = {};
+  var cards = {}; var banks = {}; var payables = {};
   (lines || []).forEach(function (l) {
     if (l.account_type === 'Credit Card') { cards[l.account_name] = true; }
+    if (l.account_type === 'Cash and Bank') { banks[l.account_name] = true; }
     if (isPayableAccount(l)) { payables[l.account_name] = true; }
   });
   function touches(map, other) { return Object.keys(map).some(function (c) { return other.indexOf(c) >= 0; }) || (map === payables && /\bpayable\b/i.test(other)); }
-  var out = []; var billPurpose = {};
+  var out = []; var billPurposes = {};
   (lines || []).forEach(function (l) {
     if (l.account_group !== 'Expense' || l.account_type === 'Payroll Expense' || PAYROLL_RE.test(l.account_name || '')) { return; }
     var other = String(l.other_accounts || ''); var payee = l.vendor || payeeOf(l.description); var net = n(l.debit_minor) - n(l.credit_minor);
     var purpose = purchasePurpose(l.account_name, l.account_type === 'Cost of Goods Sold');
-    if (touches(payables, other)) { var k = payeeKey(payee); if (!billPurpose[k]) { billPurpose[k] = { purpose: purpose, account: l.account_name }; } return; }
+    if (touches(payables, other)) { var k = payeeKey(payee); var bp = billPurposes[k] || (billPurposes[k] = { purposes: {}, account: l.account_name }); bp.purposes[String(purpose)] = true; return; }
     if (net === 0) { return; }
-    var p = { date: l.posted_date, payee: payee, amount_minor: net, account: l.account_name, by_card: touches(cards, other), source: 'wave_ktc', purpose: purpose };
+    var byCard = touches(cards, other); var byBank = touches(banks, other);
+    if (net < 0 && !byCard && !byBank) { return; } // a credit that did not come back as money is not a refund
+    var p = { date: l.posted_date, payee: payee, amount_minor: net, account: l.account_name, by_card: byCard, source: 'wave_ktc', purpose: purpose };
     if (net < 0) { p.refund = true; }
+    if (!byCard && !byBank) { p.method_unknown = true; }
     out.push(p);
   });
   (lines || []).forEach(function (l) {
     if (!isPayableAccount(l) || !(n(l.debit_minor) > n(l.credit_minor))) { return; }
-    var other = String(l.other_accounts || ''); if (touches(payables, other)) { return; }
-    var payee = l.vendor || payeeOf(l.description); var bill = billPurpose[payeeKey(payee)] || {};
-    out.push({ date: l.posted_date, payee: payee, amount_minor: n(l.debit_minor) - n(l.credit_minor), account: bill.account || l.account_name, by_card: touches(cards, other), source: 'wave_ktc', purpose: bill.purpose || null, bill_payment: true });
+    var other = String(l.other_accounts || ''); var byCard = touches(cards, other);
+    if (!byCard && !touches(banks, other)) { return; } // a vendor credit or a journal against the bill is not money paid
+    var payee = l.vendor || payeeOf(l.description); var bill = billPurposes[payeeKey(payee)];
+    var kinds = bill ? Object.keys(bill.purposes) : []; var purpose = kinds.length === 1 ? (kinds[0] === 'null' ? null : kinds[0]) : (kinds.length > 1 ? 'mixed' : null);
+    out.push({ date: l.posted_date, payee: payee, amount_minor: n(l.debit_minor) - n(l.credit_minor), account: bill ? bill.account : l.account_name, by_card: byCard, source: 'wave_ktc', purpose: purpose, bill_payment: true });
   });
   return out;
 }
