@@ -16,7 +16,7 @@ import { hubFetch } from '../lib/hub-fetch';
 import { readStatement, accountForLastFour } from '../lib/statement-reader';
 import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, STATUS_LABELS } from '../lib/statement-reconcile';
 import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText } from '../lib/statement-report';
-import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiState, multiSort, multiCounts, multiSkipped } from '../lib/statement-multi'; // v55.83-AGY
+import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiStates, multiSort, multiCounts, multiSkipped } from '../lib/statement-multi'; // v55.83-AGY
 
 var ENDPOINT = '/api/accounting/statements';
 var MAX_BYTES = 52428800;
@@ -393,7 +393,8 @@ function MultiUpload(props) {
   }
   function saveAll() {
     if (running) { return; }
-    var queue = itemsRef.current.filter(function (it, i) { return multiState(itemsRef.current, i) === 'ready'; }).map(function (it) { return it.id; });
+    var st0 = multiStates(itemsRef.current);
+    var queue = itemsRef.current.filter(function (it, i) { return st0[i] === 'ready'; }).map(function (it) { return it.id; });
     if (!queue.length) { return; }
     setRunning(true);
     var n = 0; var total = queue.length; var saved = 0;
@@ -401,12 +402,12 @@ function MultiUpload(props) {
       if (!queue.length) {
         setRunning(false);
         var c = multiCounts(itemsRef.current);
-        setMsg(saved + ' of ' + total + ' saved, each in its own month.' + (c.failed ? ' ' + c.failed + ' not saved — the reason is on its line.' : ''));
+        setMsg(saved + ' of ' + total + ' saved, each in its own month.' + (c.failed ? ' ' + c.failed + ' not saved — the reason is on its line.' : '') + (c.unconfirmed ? ' ' + c.unconfirmed + ' not confirmed — the answer was lost; press Refresh to see if they were saved (do not add them again until you have looked).' : ''));
         props.onDone(); return;
       }
       var id = queue.shift(); n += 1;
       var idx = -1; itemsRef.current.forEach(function (x, i) { if (x.id === id) { idx = i; } });
-      if (idx < 0 || multiState(itemsRef.current, idx) !== 'ready') { next(); return; }
+      if (idx < 0 || multiStates(itemsRef.current)[idx] !== 'ready') { next(); return; }
       var it = itemsRef.current[idx];
       patch(id, { state: 'saving' }); setMsg('Saving ' + n + ' of ' + total + '…');
       saveOne(it).then(function (sid) {
@@ -416,7 +417,7 @@ function MultiUpload(props) {
     }
     next();
   }
-  var counts = multiCounts(items);
+  var counts = multiCounts(items); var states = multiStates(items);
   var stColor = { ready: C.green, saved: C.green, failed: C.red, reading: C.grey, saving: C.blue };
   return <div style={panel}>
     <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
@@ -435,12 +436,12 @@ function MultiUpload(props) {
     </div>
     {!account && <div style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>Choose the account first; then choose its PDFs (several at once: hold Ctrl or Shift, or select them all).</div>}
     {items.length > 0 && <div style={{ marginTop: 10, overflowX: 'auto' }}>
-      <div style={{ fontSize: 13, marginBottom: 6 }}>{counts.total} PDF{counts.total === 1 ? '' : 's'}: {counts.ready} ready{counts.waiting ? ' · ' + counts.waiting + ' need you' : ''}{counts.skipped ? ' · ' + counts.skipped + ' not added' : ''}{counts.reading ? ' · ' + counts.reading + ' reading' : ''}{counts.saved ? ' · ' + counts.saved + ' saved' : ''}{counts.failed ? ' · ' + counts.failed + ' not saved' : ''}</div>
+      <div style={{ fontSize: 13, marginBottom: 6 }}>{counts.total} PDF{counts.total === 1 ? '' : 's'}: {counts.ready} ready{counts.waiting ? ' · ' + counts.waiting + ' need you' : ''}{counts.skipped ? ' · ' + counts.skipped + ' not added' : ''}{counts.reading ? ' · ' + counts.reading + ' reading' : ''}{counts.saved ? ' · ' + counts.saved + ' saved' : ''}{counts.failed ? ' · ' + counts.failed + ' not saved' : ''}{counts.unconfirmed ? ' · ' + counts.unconfirmed + ' not confirmed' : ''}</div>
       <table style={{ borderCollapse: 'collapse', width: '100%' }}><thead><tr>
         {['#', 'PDF', 'Account (last 4)', 'Statement dates', 'Closing', 'Status'].map(function (h) { return <th key={h} style={head}>{h}</th>; })}
       </tr></thead><tbody>
         {items.map(function (it, i) {
-          var s = multiState(items, i); var skipped = multiSkipped(s);
+          var s = states[i]; var skipped = multiSkipped(s);
           var typeDates = !running && (s === 'no_dates' || s === 'bad_dates' || (s === 'confirm' && (!it.from || !it.to)));
           return <tr key={it.id} style={skipped ? { opacity: 0.55 } : null}>
             <td style={cell}>{i + 1}</td>
@@ -464,7 +465,7 @@ function MultiUpload(props) {
     </div>}
     <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
       <button type="button" style={Object.assign({}, btn, counts.ready && !running && !counts.reading ? on : { opacity: 0.5 })} disabled={!counts.ready || running || counts.reading > 0} onClick={saveAll}>Save all ready ({counts.ready})</button>
-      {msg && <span style={{ color: /not saved|At most|bigger|could not/i.test(msg) ? '#fca5a5' : C.dim, fontSize: 13 }}>{msg}</span>}
+      {msg && <span style={{ color: /not saved|not confirmed|At most|bigger|could not/i.test(msg) ? '#fca5a5' : C.dim, fontSize: 13 }}>{msg}</span>}
     </div>
   </div>;
 }

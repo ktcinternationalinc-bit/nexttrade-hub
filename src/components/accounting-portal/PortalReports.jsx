@@ -248,13 +248,13 @@ export function Readiness(props) {
     {(d.archive_reconciliations || []).length > 0 && <div style={{ overflowX: 'auto', marginBottom: 12, maxHeight: props.compact ? 260 : 'none', overflowY: props.compact ? 'auto' : 'visible' }}>
       <table style={{ borderCollapse: 'collapse', width: '100%' }}>
         <caption style={{ textAlign: 'left', fontWeight: 800, padding: '6px 0' }}>{ARCHIVE_RECONCILIATION_AREA}</caption>
-        <thead><tr>{ARCHIVE_RECONCILIATION_COLUMNS.map(function (h) { return <th key={h} scope="col" style={head}>{h}</th>; })}</tr></thead>
+        <thead><tr>{ARCHIVE_RECONCILIATION_COLUMNS.map(function (h, i) { return <th key={h} scope="col" style={i >= 3 ? Object.assign({}, head, { textAlign: 'center' }) : head}>{h}</th>; })}</tr></thead>
         <tbody>{d.archive_reconciliations.map(function (r) {
           var completed = r.status === 'reconciled';
           return <tr key={r.account_mask + '-' + r.month}>
             <th scope="row" style={Object.assign({}, cell, { textAlign: 'left' })}>••{r.account_mask}</th><td style={cell}>{r.month}</td>
             <td style={cell}><span style={block(completed ? C.ok : C.check)}>{completed && <span aria-hidden="true">✓ </span>}{ARCHIVE_RECONCILIATION_STATUS[r.status]}</span></td>
-            <td style={num}>{r.matched_count === null ? '—' : r.matched_count}</td><td style={num}>{r.difference_cents === null ? '—' : money(r.difference_cents)}</td>
+            <td style={Object.assign({}, num, { textAlign: 'center' })}>{r.matched_count === null ? '—' : r.matched_count}</td><td style={Object.assign({}, num, { textAlign: 'center' })}>{r.difference_cents === null ? '—' : money(r.difference_cents)}</td>
           </tr>;
         })}</tbody>
       </table>

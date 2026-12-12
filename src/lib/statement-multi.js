@@ -61,8 +61,19 @@ export function multiFromRead(read, lastFour) {
   };
 }
 
-// The state of one item in the list (items in their shown order; an earlier item wins over a later one for "same file" / "overlap").
-export function multiState(items, i) {
+// The states of the whole list in ONE pass (items in their shown order; an earlier item wins over a later one for "same file" /
+// "overlap"). Codex 16:05: the first version asked every earlier row again for each row, which grew exponentially with the list —
+// each state is now worked out once and the later rows read the earlier results. At most n²/2 comparisons (60 PDFs: 1,770).
+export function multiStates(items) {
+  var out = [];
+  for (var i = 0; i < items.length; i++) { out.push(stateAt(items, i, out)); }
+  return out;
+}
+
+// One item’s state (kept for callers that ask about one row; it only depends on the rows before it).
+export function multiState(items, i) { return multiStates(items.slice(0, i + 1))[i]; }
+
+function stateAt(items, i, done) {
   var it = items[i];
   if (it.state === 'reading' || it.state === 'saving' || it.state === 'saved' || it.state === 'failed') { return it.state; }
   if (it.not_pdf) { return 'not_pdf'; }
@@ -75,10 +86,10 @@ export function multiState(items, i) {
   if (to < MULTI_FROM || to > MULTI_TO) { return 'out_of_range'; }
   for (var j = 0; j < i; j++) {
     var o = items[j];
-    if (o.sha && it.sha && o.sha === it.sha && !SKIPPED[multiState(items, j)]) { return 'same_file'; }
+    if (o.sha && it.sha && o.sha === it.sha && !SKIPPED[done[j]]) { return 'same_file'; }
   }
   for (var k = 0; k < i; k++) {
-    var p = items[k]; var ps = multiState(items, k);
+    var p = items[k]; var ps = done[k];
     if ((ps === 'ready' || ps === 'saving' || ps === 'saved') && p.from <= to && p.to >= from) { return 'overlap'; }
   }
   return 'ready';
@@ -97,10 +108,12 @@ export function multiSort(items) {
 
 // Counts for the summary line and the Save button.
 export function multiCounts(items) {
-  var c = { total: items.length, ready: 0, saved: 0, failed: 0, waiting: 0, skipped: 0, reading: 0 };
+  // failed = refused (known not saved); unconfirmed = the last answer was lost (it may be saved: Refresh shows it). Codex 16:05.
+  var c = { total: items.length, ready: 0, saved: 0, failed: 0, unconfirmed: 0, waiting: 0, skipped: 0, reading: 0 };
+  var states = multiStates(items);
   items.forEach(function (it, i) {
-    var s = multiState(items, i);
-    if (s === 'ready') { c.ready++; } else if (s === 'saved') { c.saved++; } else if (s === 'failed') { c.failed++; }
+    var s = states[i];
+    if (s === 'ready') { c.ready++; } else if (s === 'saved') { c.saved++; } else if (s === 'failed') { if (it.unconfirmed) { c.unconfirmed++; } else { c.failed++; } }
     else if (s === 'reading' || s === 'saving') { c.reading++; } else if (SKIPPED[s]) { c.skipped++; } else { c.waiting++; }
   });
   return c;
