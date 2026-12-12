@@ -16,9 +16,11 @@ import { hubFetch } from '../lib/hub-fetch';
 import { readStatement, accountForLastFour } from '../lib/statement-reader';
 import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, STATUS_LABELS } from '../lib/statement-reconcile';
 import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText } from '../lib/statement-report';
+import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiState, multiSort, multiCounts, multiSkipped } from '../lib/statement-multi'; // v55.83-AGY
 
 var ENDPOINT = '/api/accounting/statements';
 var MAX_BYTES = 52428800;
+var MULTI_NOT_CONFIRMED = 'Not confirmed: the answer was lost on the way. Press Refresh — if it was saved, its month shows it (the same PDF again is refused).'; // v55.83-AGY
 var C = { bg: '#000', panel: '#0b0b0b', line: '#262626', text: '#f5f5f5', dim: '#a3a3a3', red: '#dc2626', amber: '#ca8a04', green: '#16a34a', grey: '#3f3f46', blue: '#2563eb' };
 var ctl = { background: '#111', color: C.text, border: '1px solid ' + C.line, padding: '6px 8px', fontSize: 13, borderRadius: 0 };
 var btn = Object.assign({}, ctl, { cursor: 'pointer' });
@@ -38,8 +40,8 @@ function money(m) { return m === null || m === undefined ? '—' : centsText(m);
 
 function api(body) {
   return hubFetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
-    return r.json().catch(function () { return { ok: false, error: 'The server answered in a way this screen cannot read (' + r.status + ').' }; });
-  }, function () { return { ok: false, error: 'The Hub could not be reached. Check the connection and try again.' }; });
+    return r.json().catch(function () { return { ok: false, lost: true, error: 'The server answered in a way this screen cannot read (' + r.status + ').' }; });
+  }, function () { return { ok: false, lost: true, error: 'The Hub could not be reached. Check the connection and try again.' }; });
 }
 function apiBytes(body) {
   return hubFetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
@@ -78,6 +80,7 @@ export default function BankStatementsPortal() {
   var [busy, setBusy] = useState('');
   var [openId, setOpenId] = useState(null);
   var [upload, setUpload] = useState(null);     // { company, account_key, from, to, statement_id } when the add form is open
+  var [multi, setMulti] = useState(false);       // v55.83-AGY — "+ Add many PDFs" open
   var [addAcct, setAddAcct] = useState(false);
   var readCache = useRef({});                    // statement id → what the PDF reader found (kept in this browser only)
 
@@ -94,7 +97,8 @@ export default function BankStatementsPortal() {
         <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>Bank statements &amp; reconciliation</h2>
         <span style={{ color: C.dim, fontSize: 13 }}>The real statement PDFs from the banks and card companies, and each statement reconciled against the Hub&apos;s bank lines.</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
-          {canUpload && <button type="button" style={btn} onClick={function () { setUpload({}); setOpenId(null); }}>+ Add a statement PDF</button>}
+          {canUpload && <button type="button" style={btn} onClick={function () { setUpload({}); setMulti(false); setOpenId(null); }}>+ Add a statement PDF</button>}
+          {canUpload && <button type="button" style={btn} onClick={function () { setMulti(true); setUpload(null); setOpenId(null); }}>+ Add many PDFs</button>}
           {grid && grid.super_admin && <button type="button" style={btn} onClick={function () { setAddAcct(!addAcct); }}>+ Account not in the bank feed</button>}
           <button type="button" style={btn} onClick={loadGrid}>Refresh</button>
         </span>
@@ -103,6 +107,8 @@ export default function BankStatementsPortal() {
       {err && <div style={{ color: '#fca5a5', marginTop: 8 }}>{err}</div>}
       {busy && <div style={{ color: C.dim, marginTop: 8 }}>{busy}</div>}
       {addAcct && grid && <AddAccount grid={grid} onDone={function () { setAddAcct(false); loadGrid(); }} />}
+      {multi && grid && <MultiUpload grid={grid} onClose={function () { setMulti(false); }} onDone={loadGrid}
+        onSaved={function (sid, read) { if (read) { readCache.current[sid] = read; } }} onOpen={function (sid) { setUpload(null); setOpenId(sid); }} />}
       {upload && grid && <UploadForm grid={grid} preset={upload} onCancel={function () { setUpload(null); }}
         onSaved={function (sid, read) { if (read) { readCache.current[sid] = read; } setUpload(null); loadGrid(); setOpenId(sid); }} />}
       {grid && <Grid grid={grid} openId={openId} onOpen={function (id) { setUpload(null); setOpenId(id); }}
@@ -311,6 +317,154 @@ function UploadForm(props) {
     <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center' }}>
       <button type="button" style={Object.assign({}, btn, ready ? on : { opacity: 0.5 })} disabled={!ready} onClick={save}>Save the statement</button>
       {msg && <span style={{ color: /could not|not |bigger|Choose|did not/.test(msg) && !/Reading|Making|Sending|Checking/.test(msg) ? '#fca5a5' : C.dim, fontSize: 13 }}>{msg}</span>}
+    </div>
+  </div>;
+}
+
+// "+ Add many PDFs" (v55.83-AGY; Max 12 Dec 2026: "I just put them all in one. You verify that they're all the same account. Again, you
+// only look at the last 4 digits ... and then it puts it in the correct order"). One account; every PDF read HERE in the browser with the
+// same reader as the single upload; only a PDF whose last 4 digits are this account's is offered (one with no number readable needs a
+// person's tick); sorted by statement end date; only statements ending in 2025–2026 ("let's focus on 25 and 26"). Saved one at a time
+// through the same upload_start / upload_done steps as one PDF — the server keeps every check of its own (same PDF twice, overlapping
+// dates, who may upload). Each PDF becomes its own statement in its month.
+function MultiUpload(props) {
+  var g = props.grid;
+  var uploadable = g.companies.filter(function (c) { return c.rights.upload; });
+  var [company, setCompany] = useState(uploadable[0] ? uploadable[0].key : '');
+  var [key, setKey] = useState('');
+  var [items, setItems] = useState([]);
+  var [msg, setMsg] = useState('');
+  var [running, setRunning] = useState(false);
+  var itemsRef = useRef([]); var seq = useRef(0);
+  var accounts = g.accounts.filter(function (a) { return a.company === company; });
+  var account = accounts.filter(function (a) { return a.account_key === key; })[0] || null;
+  function put(list) { itemsRef.current = multiSort(list); setItems(itemsRef.current); }
+  function patch(id, fields) { put(itemsRef.current.map(function (it) { return it.id === id ? Object.assign({}, it, fields) : it; })); }
+
+  function pick(e) {
+    var files = Array.prototype.slice.call((e.target && e.target.files) || []); e.target.value = '';
+    if (!files.length || !account) { return; }
+    if (itemsRef.current.length + files.length > MULTI_MAX_FILES) { setMsg('At most ' + MULTI_MAX_FILES + ' PDFs at a time. Save these first, or choose fewer.'); return; }
+    var total = 0; itemsRef.current.concat(files).forEach(function (f) { total += f.size || 0; });
+    if (total > MULTI_MAX_TOTAL_BYTES) { setMsg('Together these are bigger than ' + Math.round(MULTI_MAX_TOTAL_BYTES / 1048576) + ' MB. Choose fewer PDFs at a time.'); return; }
+    setMsg('');
+    var fresh = files.map(function (f) {
+      seq.current += 1;
+      var notPdf = !/\.pdf$/i.test(f.name) && f.type !== 'application/pdf'; var big = f.size > MAX_BYTES;
+      return { id: 'm' + seq.current, name: f.name, size: f.size, file: f, state: notPdf || big ? '' : 'reading', not_pdf: notPdf, too_big: !notPdf && big };
+    });
+    put(itemsRef.current.concat(fresh));
+    var four = account.last_four;
+    var queue = fresh.filter(function (it) { return it.state === 'reading'; });
+    function next() {
+      if (!queue.length) { return null; }
+      var it = queue.shift();
+      return it.file.arrayBuffer().then(function (buf) {
+        return sha256Hex(buf).then(function (sha) {
+          return readPages(buf).then(function (pages) { return readStatement(pages); }, function () { return null; }).then(function (read) {
+            var r = multiFromRead(read, four);
+            patch(it.id, Object.assign({}, r, { state: '', sha: sha, buf: r.match || r.needs_confirm ? buf : null, file: null }));
+          });
+        });
+      }).catch(function () { patch(it.id, { state: 'failed', error: 'This file could not be read in this browser.', file: null }); }).then(next);
+    }
+    next();
+  }
+  function saveOne(it) {
+    var closingMinor = it.closing === null || it.closing === undefined ? null : it.closing;
+    var common = { company: company, account_key: key, sha256: it.sha, bytes: it.size, statement_id: null };
+    var stage = 'start';
+    return api(Object.assign({ action: 'upload_start', period_from: it.from, period_to: it.to }, common)).then(function (st) {
+      if (!st || !st.ok) { throw new Error((st && st.error) || 'The upload could not start.'); }
+      stage = 'send';
+      var blob = new Blob([it.buf], { type: 'application/pdf' });
+      return supabase.storage.from(st.bucket).uploadToSignedUrl(st.path, st.token, blob, { contentType: 'application/pdf' }).then(function (u) {
+        if (u && u.error) { throw new Error('The upload did not go through: ' + (u.error.message || 'try again') + '.'); }
+        stage = 'done';
+        return api(Object.assign({ action: 'upload_done', file_id: st.file_id, ticket: st.ticket, expires_at: st.expires_at, period_from: st.period_from, period_to: st.period_to,
+          closing_minor: closingMinor, closing_source: closingMinor === null ? 'typed' : 'read' }, common));
+      });
+    }).then(function (d) {
+      // the last answer was lost: it may have been saved. Never "Not saved" — Refresh shows it; the same PDF again is refused by the server
+      if (d && d.lost) { var e = new Error(MULTI_NOT_CONFIRMED); e.unconfirmed = true; throw e; }
+      if (!d || !d.ok) { throw new Error((d && d.error) || 'Not saved.'); }
+      return d.statement_id;
+    });
+  }
+  function saveAll() {
+    if (running) { return; }
+    var queue = itemsRef.current.filter(function (it, i) { return multiState(itemsRef.current, i) === 'ready'; }).map(function (it) { return it.id; });
+    if (!queue.length) { return; }
+    setRunning(true);
+    var n = 0; var total = queue.length; var saved = 0;
+    function next() {
+      if (!queue.length) {
+        setRunning(false);
+        var c = multiCounts(itemsRef.current);
+        setMsg(saved + ' of ' + total + ' saved, each in its own month.' + (c.failed ? ' ' + c.failed + ' not saved — the reason is on its line.' : ''));
+        props.onDone(); return;
+      }
+      var id = queue.shift(); n += 1;
+      var idx = -1; itemsRef.current.forEach(function (x, i) { if (x.id === id) { idx = i; } });
+      if (idx < 0 || multiState(itemsRef.current, idx) !== 'ready') { next(); return; }
+      var it = itemsRef.current[idx];
+      patch(id, { state: 'saving' }); setMsg('Saving ' + n + ' of ' + total + '…');
+      saveOne(it).then(function (sid) {
+        saved += 1; patch(id, { state: 'saved', statement_id: sid, buf: null });
+        if (it.seg && props.onSaved) { props.onSaved(sid, it.seg); }
+      }, function (e) { patch(id, { state: 'failed', error: (e && e.message) || 'Not saved.', unconfirmed: !!(e && e.unconfirmed) }); }).then(next);
+    }
+    next();
+  }
+  var counts = multiCounts(items);
+  var stColor = { ready: C.green, saved: C.green, failed: C.red, reading: C.grey, saving: C.blue };
+  return <div style={panel}>
+    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+      <b>Add many statement PDFs</b>
+      <span style={{ color: C.dim, fontSize: 12 }}>One account, all its statements at once (up to {MULTI_MAX_FILES} PDFs, 50 MB each). Each PDF is read here in your browser: only the last 4 digits of the account, the statement dates and the closing balance are used. A PDF for another account is never added. They go in date order; only statements ending in 2025 or 2026.</span>
+      <button type="button" style={Object.assign({}, btn, { marginLeft: 'auto' })} disabled={running} onClick={props.onClose}>Close</button>
+    </div>
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
+      <select style={ctl} value={company} disabled={running || items.length > 0} onChange={function (e) { setCompany(e.target.value); setKey(''); }} aria-label="Company">{uploadable.map(function (c) { return <option key={c.key} value={c.key}>{c.name}</option>; })}</select>
+      <select style={ctl} value={key} disabled={running || items.length > 0} onChange={function (e) { setKey(e.target.value); }} aria-label="Account">
+        <option value="">— choose the account —</option>
+        {accounts.map(function (a) { return <option key={a.account_key} value={a.account_key}>{(a.bank_name || (a.kind === 'card' ? 'Card' : 'Bank')) + ' ' + lastFourLabel(a.last_four) + (a.kind === 'card' ? ' (card)' : '')}</option>; })}
+      </select>
+      <input type="file" multiple accept="application/pdf,.pdf" onChange={pick} disabled={!account || running} aria-label="Statement PDFs" style={{ color: C.text }} />
+      {items.length > 0 && !running && <button type="button" style={btn} onClick={function () { put([]); setMsg(''); }}>Clear the list</button>}
+    </div>
+    {!account && <div style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>Choose the account first; then choose its PDFs (several at once: hold Ctrl or Shift, or select them all).</div>}
+    {items.length > 0 && <div style={{ marginTop: 10, overflowX: 'auto' }}>
+      <div style={{ fontSize: 13, marginBottom: 6 }}>{counts.total} PDF{counts.total === 1 ? '' : 's'}: {counts.ready} ready{counts.waiting ? ' · ' + counts.waiting + ' need you' : ''}{counts.skipped ? ' · ' + counts.skipped + ' not added' : ''}{counts.reading ? ' · ' + counts.reading + ' reading' : ''}{counts.saved ? ' · ' + counts.saved + ' saved' : ''}{counts.failed ? ' · ' + counts.failed + ' not saved' : ''}</div>
+      <table style={{ borderCollapse: 'collapse', width: '100%' }}><thead><tr>
+        {['#', 'PDF', 'Account (last 4)', 'Statement dates', 'Closing', 'Status'].map(function (h) { return <th key={h} style={head}>{h}</th>; })}
+      </tr></thead><tbody>
+        {items.map(function (it, i) {
+          var s = multiState(items, i); var skipped = multiSkipped(s);
+          var typeDates = !running && (s === 'no_dates' || s === 'bad_dates' || (s === 'confirm' && (!it.from || !it.to)));
+          return <tr key={it.id} style={skipped ? { opacity: 0.55 } : null}>
+            <td style={cell}>{i + 1}</td>
+            <td style={Object.assign({}, cell, { wordBreak: 'break-all' })}>{it.name}<div style={{ color: C.dim, fontSize: 11 }}>{(it.size / 1048576).toFixed(2)} MB</div></td>
+            <td style={cell}>{it.match ? <span style={{ color: C.green, fontWeight: 700 }}>{lastFourLabel(account.last_four)} ✓</span>
+              : it.other ? <span style={{ color: '#fca5a5' }}>ends in {it.fours.join(', ')}</span>
+              : it.needs_confirm && it.state !== 'reading' && !it.not_pdf && !it.too_big ? <label style={{ fontSize: 12 }}><input type="checkbox" disabled={running || s === 'saved' || s === 'saving'} checked={!!it.confirmed} onChange={function (e) { patch(it.id, { confirmed: e.target.checked }); }} /> This PDF is for {lastFourLabel(account.last_four)}</label>
+              : <span style={{ color: C.dim }}>—</span>}</td>
+            <td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>{typeDates ? <span>
+              <input type="date" style={ctl} value={it.from || ''} onChange={function (e) { patch(it.id, { from: e.target.value }); }} aria-label="Statement start" /> to <input type="date" style={ctl} value={it.to || ''} onChange={function (e) { patch(it.id, { to: e.target.value }); }} aria-label="Statement end" />
+            </span> : (it.from || it.to ? (it.from || '?') + ' to ' + (it.to || '?') : <span style={{ color: C.dim }}>—</span>)}</td>
+            <td style={num}>{it.closing === null || it.closing === undefined ? <span style={{ color: C.dim }}>{s === 'ready' ? 'type later' : '—'}</span> : money(it.closing)}</td>
+            <td style={cell}>
+              <span style={block(stColor[s] || (skipped ? C.grey : C.amber))}>{MULTI_WORDS[s] && s !== 'confirm' && s !== 'no_dates' && s !== 'bad_dates' ? (s === 'saved' ? 'SAVED' : s === 'ready' ? 'READY' : s === 'failed' ? (it.unconfirmed ? 'NOT CONFIRMED' : 'NOT SAVED') : s === 'saving' ? 'SAVING' : s === 'reading' ? 'READING' : 'NOT ADDED') : 'NEEDS YOU'}</span>
+              <span style={{ fontSize: 12, color: C.dim }}>{s === 'failed' ? it.error : s === 'ready' && !it.checked && it.closing !== null && it.closing !== undefined ? 'Read; check the totals when you reconcile.' : s === 'ready' || s === 'saved' || s === 'saving' || s === 'reading' ? '' : MULTI_WORDS[s]}</span>
+              {s === 'saved' && it.statement_id && <button type="button" style={Object.assign({}, btn, { padding: '1px 8px', marginLeft: 6 })} onClick={function () { props.onOpen(it.statement_id); }}>Open</button>}
+            </td>
+          </tr>;
+        })}
+      </tbody></table>
+    </div>}
+    <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+      <button type="button" style={Object.assign({}, btn, counts.ready && !running && !counts.reading ? on : { opacity: 0.5 })} disabled={!counts.ready || running || counts.reading > 0} onClick={saveAll}>Save all ready ({counts.ready})</button>
+      {msg && <span style={{ color: /not saved|At most|bigger|could not/i.test(msg) ? '#fca5a5' : C.dim, fontSize: 13 }}>{msg}</span>}
     </div>
   </div>;
 }
