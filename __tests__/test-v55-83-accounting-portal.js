@@ -275,10 +275,15 @@ function perms(list) { return list.map(function (k) { return { module_name: k, h
     check('one server call only (the Tax pack route, with the sign-in token); read only', (src.match(/hubFetch\(/g) || []).length === 1 && !/method: '(PUT|PATCH|DELETE)'/.test(src) && !/supabase\s*\.\s*(from|rpc|storage)\(/.test(src));
     check('look: the theme colours, square edges, 14px', /bg: '#000'/.test(src) && /gap: '#dc2626'/.test(src) && /check: '#ca8a04'/.test(src) && /ok: '#16a34a'/.test(src) && /blue: '#2563eb'/.test(src) && /borderRadius: 0/.test(src) && /fontSize: 14/.test(src));
     check('iPad: the menu folds into a button under 900px', /@media \(max-width: ?900px\)/.test(src) && /tp-menu-toggle/.test(shell));
-    check('the Data placeholders: default export, the agreed props, "Loading this section"', PH.DATA_FILES.every(function (f) { var s = fs.readFileSync(path.join(PH.portalDir(root), f), 'utf8'); return /export default function Portal/.test(s) && /props\.company/.test(s) && /props\.theme/.test(s) && /Loading this section/.test(s); }));
+    // CHANGED ON PURPOSE (merge with the data build, 12 Dec): the six placeholders are now the real sections — default export, the agreed
+    // props, and the plain words when a company is not switched on
+    check('the six Data sections: default export, the agreed props, "Not switched on for this company"', PH.DATA_FILES.every(function (f) { var s = fs.readFileSync(path.join(PH.portalDir(root), f), 'utf8'); return /export default function Portal/.test(s) && /props\.company|\{ ?company/.test(s) && /Not switched on for this company/.test(s); }));
 
     // ---------- 10. the screens render ----------
     console.log('10. the screens render');
+    // the real Data sections (merged 12 Dec) load the shared kit → the browser sign-in client: made-up settings, no network used
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL) { process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://localhost.test'; }
+    if (!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) { process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'test-anon-key'; }
     var withL = PH.browserStubs({ '../../lib/tax-pack-reports': L });
     var R = PH.loadPortal(root, 'PortalReports.jsx', withL);
     var ctx = { ask: function () { return new Promise(function () {}); }, onExcel: function () {}, onPdf: function () {}, onOpen: function () {}, canOpen: function () { return true; } };
@@ -300,8 +305,12 @@ function perms(list) { return list.map(function (k) { return { module_name: k, h
     var AP = PH.loadPortal(root, 'AccountingPortal.jsx', withL);
     var hShell = RDS.renderToStaticMarkup(React.createElement(AP.default));
     check('the shell renders (menu, top bar, sign-out) before the scopes are read', /Accounting portal menu/.test(hShell) && /Sign out/.test(hShell) && /Checking what is open to you/.test(hShell));
-    PH.DATA_FILES.forEach(function (f) { var D = PH.loadPortal(root, f, withL); var h = RDS.renderToStaticMarkup(React.createElement(D.default, { company: 'ktc', from: '2025-01-01', to: '2025-12-31', scope: {}, theme: {} })); if (!/Loading this section/.test(h)) { failN++; console.log('  ✗ FAIL: ' + f + ' does not render'); } });
-    check('the six placeholders render', true);
+    // CHANGED ON PURPOSE (merge with the data build): the real sections load the shared kit, which loads the browser sign-in client — give it
+    // made-up settings (no network is used: with nothing switched on the sections make no server call)
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL) { process.env.NEXT_PUBLIC_SUPABASE_URL = 'http://localhost.test'; }
+    if (!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) { process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'test-anon-key'; }
+    PH.DATA_FILES.forEach(function (f) { var D = PH.loadPortal(root, f, withL); var h = RDS.renderToStaticMarkup(React.createElement(D.default, { company: 'ktc', from: '2025-01-01', to: '2025-12-31', scope: { companies: {} }, theme: {} })); if (!/Not switched on for this company/.test(h)) { failN++; console.log('  ✗ FAIL: ' + f + ' does not render the not-switched-on words: ' + h.substring(0, 200)); } });
+    check('the six Data sections render (nothing switched on → the plain words, no server call)', true);
   } catch (e) { failN++; console.log('  ✗ FAIL: threw ' + (e && e.stack)); }
   try { fs.unlinkSync(stubPath); } catch (e) {}
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
