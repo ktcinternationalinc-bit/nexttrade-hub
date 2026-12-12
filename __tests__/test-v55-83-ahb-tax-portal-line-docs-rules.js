@@ -110,7 +110,8 @@ function qb(table) {
   api.maybeSingle = function () { single = true; return api; };
   api.then = function (res, rej) {
     var out;
-    if (row) { (T[table] = T[table] || []).push(row); out = { data: null, error: null }; }
+    if (row && table === 'hub_audit_log' && global.__AUDIT_FAIL) { out = { data: null, error: { message: 'audit store down' } }; }
+    else if (row) { (T[table] = T[table] || []).push(row); out = { data: null, error: null }; }
     else { var rows = (T[table] || []).filter(function (r) { return f.every(function (fn) { return fn(r); }); }); out = single ? { data: rows[0] || null, error: null } : { data: rows, error: null }; }
     return Promise.resolve(out).then(res, rej);
   };
@@ -181,6 +182,22 @@ function kinds(list) { return (list || []).map(function (d) { return d.kind + ':
 
 (async function () {
   try {
+    console.log('2b. a save whose answer was lost (AHB fix 4)');
+    var draftK = { id: null, match_text: 'Acme  Freight', match_mode: 'phrase', category_key: 'office' };
+    var listed = { ok: true, rules: [{ id: 'r9', match_text: 'acme freight', match_mode: 'phrase', classification: 'office', active: true }] };
+    var calls = [];
+    function fakeCall(ans) { return function (req) { calls.push(req); return Promise.resolve(ans); }; }
+    var rb = await RL.ieRuleLostReadback('ktc', draftK, fakeCall(listed));
+    check('saved on the server, answer lost → read the rules once, it is there → “saved”, and KTC reports refresh (it may have filled lines)', rb.state === 'saved' && rb.answer.possibly_applied === true && rb.answer.rule.id === 'r9' && calls.length === 1 && calls[0].body.action === 'list', rb);
+    calls = []; rb = await RL.ieRuleLostReadback('ktc', draftK, fakeCall({ ok: true, rules: [{ id: 'r8', match_text: 'acme freight', match_mode: 'phrase', classification: 'travel', active: true }] }));
+    check('not saved, answer lost → the rule is not in the list → “not saved” (Save unlocks); nothing is saved again by itself', rb.state === 'not_saved' && calls.length === 1 && calls.every(function (c) { return c.body.action === 'list'; }), rb);
+    rb = await RL.ieRuleLostReadback('nextrade', { id: null, match_text: 'acme', match_mode: 'all_keywords', category_key: 'freight', direction: 'out' }, fakeCall({ ok: false, lost: true }));
+    check('the re-read fails too → “still not confirmed” (Save stays locked)', rb.state === 'unknown', rb);
+    rb = await RL.ieRuleLostReadback('nextrade', { id: 'r5', match_text: 'acme', match_mode: 'all_keywords', category_key: 'freight', direction: 'out' }, fakeCall({ ok: true, rules: [{ id: 'r5', match_text: 'acme', match_mode: 'all_keywords', category_key: 'fuel', direction: 'out' }] }));
+    check('a change to a rule: that rule still has its old category → “not saved”', rb.state === 'not_saved', rb);
+    var PR = rd('src/components/accounting-portal/PortalRules.jsx'); var PIE = rd('src/components/accounting-portal/PortalIncomeExpenses.jsx');
+    check('the form (inline on a line and in Rules) locks Save while the outcome is unknown and only reads back — no second save', /disabled=\{!!problem \|\| saving \|\| unsure\}/.test(PR) && /if \(problem \|\| saving \|\| unsure\) \{ return; \}/.test(PR) && /ieRuleLostReadback\(company, f, rulesCall\)/.test(PR) && (PR.match(/ieRuleSaveRequest\(company, f\)/g) || []).length === 1);
+    check('a read-back “saved” for KTC refreshes the reports (inline form and Rules list)', /j\.possibly_applied\)\) \{ rulesChanged\(\); \}/.test(PIE) && /j\.possibly_applied\) && props\.onChanged/.test(PR));
     console.log('3. the accountant route: line_documents and line_file_open');
     fixture();
     var ask = { action: 'line_documents', company: 'nextrade', bank: [U(1), U(2), U(4), U(5), U(6), 'not-a-line'], wave: [] };
@@ -218,15 +235,22 @@ function kinds(list) { return (list || []).map(function (d) { return d.kind + ':
     fixture(); acc = person('accountant', ['tax_pack.view', 'tax_pack.company.nextrade', 'accountant.purchases.ktc']);
     T.app_settings = [{ key: 'accounting_visibility_window', value: { window: 'custom', customFrom: '2026-01-01' } }];
     r = await post({ action: 'line_documents', company: 'nextrade', bank: [U(6)] }, acc);
-    check('a bill dated before the person’s history window is not listed, and the screen says why', r.status === 200 && r.j.bank_docs[U(6)].length === 0 && r.j.notes.some(function (n) { return /before 2026-01-01/.test(n); }), r.j);
+    check('a bill dated before the person’s history window is not listed, and the screen says why', r.status === 200 && !(U(6) in r.j.bank_docs) && r.j.notes.some(function (n) { return /before 2026-01-01/.test(n); }), r.j);
+    // Codex 12 Dec: an OLD line with a NEW bill must not be enumerated either (the window is on the line itself)
+    T.vendor_bill_payments.push({ bank_transaction_id: U(6), bill_id: U(201), voided: false }); T.bank_transactions.push({ id: U(66), account_id: 'acc1', name: 'NO DATE', wave_business_id: NT, review_status: null });
+    r = await post({ action: 'line_documents', company: 'nextrade', bank: [U(6), U(66)] }, acc);
+    check('AHB fix 1: a line dated before the window gets NO documents even when its bill is newer; a line with no date fails closed', r.status === 200 && !(U(6) in r.j.bank_docs) && !(U(66) in r.j.bank_docs) && !/NT-1/.test(JSON.stringify(r.j)), r.j);
 
     // KTC Wave lines
     fixture();
-    var wave = [{ bill: 'B-100', party: 'Sample Trucking' }, { bill: 'B-100' }, { invoice: '9001', party: 'Sample Buyer' }, { invoice: '9002' }, { invoice: '9003' }, { bill: 'B-200' }, { bill: 'NONE' }];
+    var wave = [{ bill: 'B-100', party: 'Sample Trucking' }, { bill: 'B-100' }, { invoice: '9001', party: 'Sample Buyer' }, { invoice: '9002' }, { invoice: '9003' }, { bill: 'B-200' }, { bill: 'NONE' }, { bill: 'B-100', party: 'Expected Vendor' }, { invoice: '9001', party: 'Someone Else' }];
     r = await post({ action: 'line_documents', company: 'ktc', bank: [], wave: wave }, SUPER);
     var wd = r.j.wave_docs || [];
     check('KTC Wave: the Hub bill with the same number and the vendor on the line', r.status === 200 && wd[0].length === 1 && wd[0][0].id === U(211) && wd[0][0].kind === 'bill', wd[0]);
-    check('… no vendor on the line: every KTC bill with that number', wd[1].length === 2);
+    check('AHB fix 2: no vendor on the line → every KTC bill with that number, but only as a POSSIBLE match that does not open', wd[1].length === 2 && wd[1].every(function (x) { return x.possible === true && x.open === false && x.why === LD.WORDS.possibleNoName && /^Possible match — /.test(x.label); }), wd[1]);
+    check('AHB fix 2: a vendor on the line that is on NO bill with that number → never another vendor’s bill as this line’s document (possible match only, does not open)', wd[7].length === 2 && wd[7].every(function (x) { return x.possible === true && x.open === false && x.why === LD.WORDS.possibleOther; }), wd[7]);
+    check('… the same for an invoice of another customer', wd[8].length === 1 && wd[8][0].possible === true && wd[8][0].open === false && wd[8][0].kind === 'invoice', wd[8]);
+    check('… the confirmed match (same number AND the name on the line) opens as before', wd[0][0].possible !== true && wd[0][0].open === true && wd[2][0].possible !== true);
     check('… the Hub invoice with the same number (US, dollars)', wd[2].length === 1 && wd[2][0].kind === 'invoice' && wd[2][0].id === U(302));
     check('… an invoice in Egyptian pounds or of another business is never shown (Egypt never)', wd[3].length === 0 && wd[4].length === 0);
     check('… a deleted bill and an unknown number → nothing', wd[5].length === 0 && wd[6].length === 0);
@@ -239,6 +263,10 @@ function kinds(list) { return (list || []).map(function (d) { return d.kind + ':
     check('line_file_open: a 60-second link from the attachments store, for the path under THIS line only', r.status === 200 && /^https:\/\/files\.test\/signed/.test(r.j.url) && SIGNED.length === 1 && SIGNED[0].bucket === 'attachments' && SIGNED[0].path === 'bank_transaction/' + U(1) + '/1700000000-receipt.pdf' && SIGNED[0].secs === 60 && r.j.expires_in === 60, [r.j, SIGNED]);
     check('… the history line is written first (document_opened, the file, the line)', T.hub_audit_log.length === 1 && T.hub_audit_log[0].action === 'document_opened' && T.hub_audit_log[0].entity === 'bank_transaction_file' && T.hub_audit_log[0].details.line === U(1), T.hub_audit_log);
     check('… the answer carries no storage path', !/bank_transaction\//.test(JSON.stringify(r.j)));
+    fixture(); global.__AUDIT_FAIL = true;
+    r = await post({ action: 'line_file_open', company: 'nextrade', id: U(501) }, SUPER);
+    global.__AUDIT_FAIL = false;
+    check('AHB fix 3: the history line cannot be written → refused (503), NO link signed', r.status === 503 && SIGNED.length === 0 && T.hub_audit_log.length === 0 && r.j.error === LD.WORDS.auditFailed, r.j);
     fixture();
     r = await post({ action: 'line_file_open', company: 'nextrade', id: U(503) }, SUPER);
     check('… a file whose path is not under its own line’s folder is refused (409) and nothing is signed', r.status === 409 && SIGNED.length === 0, r.j);

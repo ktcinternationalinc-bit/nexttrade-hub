@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { hubFetch } from '../../lib/hub-fetch';
 import { IE_RULES_SENTENCE, IE_RULE_WHEN, IE_DIRECTION_WORDS, ieRuleModes, ieModeHint, ieRuleProblem, ieRulesListRequest, ieRuleCatsRequest, ieRuleSaveRequest, ieRuleOnOffRequest,
-  ieRuleCats, ieRulesOf, ieRuleCatChoices, ieRuleWords, ieRuleSavedWords, ieRuleEdit, ieRuleNew } from '../../lib/portal-line-rules';
+  ieRuleCats, ieRulesOf, ieRuleCatChoices, ieRuleWords, ieRuleSavedWords, ieRuleEdit, ieRuleNew, ieRuleLostReadback, IE_RULE_LOST } from '../../lib/portal-line-rules';
 import { THEME, cell, num, head, headNum, ctl, on } from './portal-theme';
 
 var C = THEME; var GOLD = C.gold || '#c9a640';
@@ -31,6 +31,7 @@ var gold = Object.assign({}, ctl, { background: GOLD, color: '#000', borderColor
 export function RuleForm(props) {
   var company = props.company;
   var [f, setF] = useState(props.form); var [cats, setCats] = useState(props.cats || null); var [msg, setMsg] = useState(''); var [saving, setSaving] = useState(false);
+  var [unsure, setUnsure] = useState(false); // a save whose answer was lost: locked until the rules are read again (never saved twice by itself)
   useEffect(function () {
     if (props.cats) { setCats(props.cats); return undefined; }
     var live = true;
@@ -47,12 +48,20 @@ export function RuleForm(props) {
     setF(x); setMsg('');
   }
   function save() {
-    if (problem || saving) { return; }
+    if (problem || saving || unsure) { return; }
     setSaving(true); setMsg('');
     rulesCall(ieRuleSaveRequest(company, f)).then(function (j) {
       setSaving(false);
       if (j && j.ok) { if (props.onSaved) { props.onSaved(ieRuleSavedWords(company, j, !!f.from_line), j); } return; }
-      if (j && j.lost) { setMsg(LOST); if (props.onLost) { props.onLost(); } return; }
+      if (j && j.lost) {
+        setUnsure(true); setMsg(IE_RULE_LOST.checking); if (props.onLost) { props.onLost(); }
+        ieRuleLostReadback(company, f, rulesCall).then(function (rb) {
+          if (rb.state === 'saved') { setUnsure(false); if (props.onSaved) { props.onSaved(IE_RULE_LOST.saved, rb.answer); } return; }
+          if (rb.state === 'not_saved') { setUnsure(false); setMsg(IE_RULE_LOST.notSaved); return; }
+          setMsg(IE_RULE_LOST.unknown); // stays locked: only Cancel
+        });
+        return;
+      }
       setMsg((j && j.error) || 'Not saved. Nothing was changed.');
     });
   }
@@ -72,7 +81,7 @@ export function RuleForm(props) {
         {choices.map(function (c) { return <option key={c.key} value={c.key}>{c.label}</option>; })}
         {f.category_key && !choices.some(function (c) { return c.key === f.category_key; }) && <option value={f.category_key}>{f.category_key} (switched off or another direction)</option>}
       </select>
-      <button type="button" onClick={save} disabled={!!problem || saving} style={gold} title={problem || ''}>{saving ? 'Saving…' : 'Save rule'}</button>
+      <button type="button" onClick={save} disabled={!!problem || saving || unsure} style={gold} title={problem || ''}>{saving ? 'Saving…' : unsure ? 'Not confirmed' : 'Save rule'}</button>
       <button type="button" onClick={props.onCancel} disabled={saving} style={ctl}>Cancel</button>
     </div>
     <div style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>{ieModeHint(f.match_mode)}{problem ? ' · ' + problem : ''}</div>
@@ -132,7 +141,7 @@ export default function RulesBox(props) {
     {note && <div role="status" style={{ background: note === LOST ? C.check : C.ok, color: '#000', padding: '7px 12px', marginTop: 8, fontWeight: 700 }}>{note}</div>}
     {form && <div style={{ marginTop: 10 }}><RuleForm company={company} form={form} cats={cats || undefined} title={form.id ? 'Change this rule' : 'New rule'}
       onCancel={function () { setForm(null); }} onLost={load}
-      onSaved={function (words, j) { setForm(null); setNote(words); if (company === 'ktc' && j && j.applied_now && j.applied_now.applied > 0 && props.onChanged) { props.onChanged(); } load(); }} /></div>}
+      onSaved={function (words, j) { setForm(null); setNote(words); if (company === 'ktc' && j && ((j.applied_now && j.applied_now.applied > 0) || j.possibly_applied) && props.onChanged) { props.onChanged(); } load(); }} /></div>}
     {rules === null && !err && <div style={{ color: C.dim, marginTop: 10 }}>Reading the rules…</div>}
     {rules && <>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', margin: '10px 0 8px' }}>

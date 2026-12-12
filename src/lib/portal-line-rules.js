@@ -114,6 +114,32 @@ export function ieRuleWords(rule, catLabel) {
   var what = isKeywordMatch(r.match_mode) ? ruleMatchLabel(r) : 'Description contains ' + ruleMatchLabel(r);
   return what + (r.direction && r.direction !== 'any' ? ' (' + IE_DIRECTION_WORDS[r.direction].toLowerCase() + ')' : '') + ' → ' + to;
 }
+// v55.83-AHB (Codex 12 Dec): after a LOST answer to a save, is the rule in the list now? Same company; an edit → that rule with the draft’s
+// words, way, direction and category; a new rule → a switched-on rule with them. Never a guess by anything else.
+function normWords(s) { return String(s || '').trim().toLowerCase().replace(/\s+/g, ' '); }
+export function ieRuleFindSaved(company, rules, form) {
+  var f = form || {};
+  var mode = company === 'rtm' ? PHRASE_MATCH : (f.match_mode || (company === 'nextrade' ? ALL_KEYWORDS_MATCH : PHRASE_MATCH));
+  var dir = company === 'ktc' ? 'any' : (f.direction === 'in' || f.direction === 'out' ? f.direction : 'any');
+  return (rules || []).filter(function (r) {
+    return r && (f.id ? r.id === f.id : r.active !== false) && normWords(r.match_text) === normWords(f.match_text) && (r.match_mode || PHRASE_MATCH) === mode
+      && (r.category_key || '') === (f.category_key || '') && (company === 'ktc' || (r.direction || 'any') === dir);
+  })[0] || null;
+}
+export var IE_RULE_LOST = {
+  checking: 'Not confirmed: the answer did not come back. Reading the rules again to see if it was saved — Save is locked until then.',
+  saved: 'It was saved: the rule is in the list now (read again after the answer was lost).',
+  notSaved: 'It was not saved: the rule is not in the list. You can save it again.',
+  unknown: 'Still not confirmed: the rules could not be read again. Close this and look at the Rules list before saving again.',
+};
+// read the rules once after a lost answer (call = rulesCall). → { state: 'saved' | 'not_saved' | 'unknown', answer } — never saves again by itself
+export function ieRuleLostReadback(company, form, call) {
+  return Promise.resolve(call(ieRulesListRequest(company))).then(function (j) {
+    if (!j || j.ok !== true) { return { state: 'unknown' }; }
+    var hit = ieRuleFindSaved(company, ieRulesOf(company, j), form);
+    return hit ? { state: 'saved', answer: { ok: true, readback: true, rule: hit, possibly_applied: company === 'ktc' } } : { state: 'not_saved' };
+  }, function () { return { state: 'unknown' }; });
+}
 // the plain answer after a save
 export function ieRuleSavedWords(company, answer, fromLine) {
   if (company === 'ktc') {

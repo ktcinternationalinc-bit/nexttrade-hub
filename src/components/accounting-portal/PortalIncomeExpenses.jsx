@@ -280,7 +280,7 @@ export default function PortalIncomeExpenses(props) {
   }
   // a KTC rule fills KTC's lines at once: every report reads the books again
   function rulesChanged() { if (props.onChanged) { props.onChanged(); } load(true); }
-  function ruleSaved(words, j) { setRuleRow(null); setWarn(''); setToast(words); if (company === 'ktc' && j && j.applied_now && j.applied_now.applied > 0) { rulesChanged(); } }
+  function ruleSaved(words, j) { setRuleRow(null); setWarn(''); setToast(words); if (company === 'ktc' && j && ((j.applied_now && j.applied_now.applied > 0) || j.possibly_applied)) { rulesChanged(); } }
 
   var th = Object.assign({}, head, { cursor: 'pointer' });
   return <div data-portal="income-expenses">

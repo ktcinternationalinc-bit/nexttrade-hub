@@ -32,7 +32,12 @@ export var WORDS = {
   invoiceNoRight: 'This is a KTC invoice: it opens for people with “Sales” switched on for KTC.',
   invoiceView: 'An invoice has no stored file: it opens here as the Hub shows it.',
   lineFileElsewhere: 'This file is kept outside this line’s own folder, so it cannot be opened from here.',
+  possibleOther: 'Same number, but the name on it is not the name on this line — a possible match only, not confirmed as this line’s document.',
+  possibleNoName: 'Same number, but this line names no vendor or customer to confirm it — a possible match only, not confirmed as this line’s document.',
+  auditFailed: 'The file was not opened: its history line could not be written. Nothing was shown — try again.',
 };
+// a document found by number only: listed as a POSSIBLE match, never opened from here, never presented as the line’s own (Codex 12 Dec)
+function possibleOf(items, why) { return items.map(function (x) { return Object.assign({}, x, { possible: true, open: false, why: why, label: 'Possible match — ' + x.label }); }); }
 
 function isUuid(s) { return typeof s === 'string' && UUID_RE.test(s); }
 function d10(x) { return x ? String(x).substring(0, 10) : null; }
@@ -62,6 +67,8 @@ async function readIn(db, table, cols, col, values, more) {
 // not payroll unless they may see payroll (the Bank transactions detail's own test)
 export function lineVisible(w, l) {
   if (!l || l.wave_business_id !== w.companyId || l.review_status === 'duplicate') { return false; }
+  // the line itself must be inside the person’s history window (a missing or bad date fails closed) — a newer document never opens an old line
+  if (w.floor) { var ld = d10(l.date); if (!ld || !/^\d{4}-\d{2}-\d{2}$/.test(ld) || ld < w.floor) { return false; } }
   var acc = w.accounts || {};
   if (l.account_id && ((acc.hidden && acc.hidden[l.account_id]) || (w.privateAll !== true && acc.private && acc.private[l.account_id]))) { return false; }
   if (w.payroll !== true && typeof w.isPayrollLine === 'function' && w.isPayrollLine(l)) { return false; }
@@ -110,7 +117,9 @@ export async function lineDocuments(w, body) {
     var lr = await readIn(w.db, 'bank_transactions', LINE_COLS, 'id', bankIds,
       function (q) { return q.eq('wave_business_id', w.companyId); });
     if (lr.error) { return readFail('The bank lines'); }
+    var oldLines = (lr.rows || []).filter(function (l) { return l && w.floor && !(d10(l.date) >= w.floor); }).length;
     var lines = (lr.rows || []).filter(function (l) { return lineVisible(w, l); });
+    if (oldLines) { notes.push('Lines dated before ' + w.floor + ' (the history you may see) show no documents.'); }
     var ids = lines.map(function (l) { return l.id; });
     var billsFor = {}; var invFor = {};
     lines.forEach(function (l) {
@@ -177,12 +186,14 @@ export async function lineDocuments(w, body) {
         var bills = byBillNo[r.bill];
         // the same number used by more than one vendor: the one whose name is on the Wave line, when there is one
         var same = r.party ? bills.filter(function (b) { return nkey(b.vendor_name) === r.party; }) : [];
-        (same.length ? same : bills).forEach(function (b) { out = out.concat(billItems(w, b)); });
+        if (same.length) { same.forEach(function (b) { out = out.concat(billItems(w, b)); }); }
+        else { bills.forEach(function (b) { out = out.concat(possibleOf(billItems(w, b), r.party ? WORDS.possibleOther : WORDS.possibleNoName)); }); }
       }
       if (r.invoice && byInvNo[r.invoice]) {
         var invs = byInvNo[r.invoice];
         var sameI = r.party ? invs.filter(function (x) { return nkey(wCust[x.accounting_customer_id]) === r.party; }) : [];
-        (sameI.length ? sameI : invs).forEach(function (x) { out.push(invoiceItem(w, x, wCust)); });
+        if (sameI.length) { sameI.forEach(function (x) { out.push(invoiceItem(w, x, wCust)); }); }
+        else { invs.forEach(function (x) { out = out.concat(possibleOf([invoiceItem(w, x, wCust)], r.party ? WORDS.possibleOther : WORDS.possibleNoName)); }); }
       }
       waveDocs[i] = out;
     });
@@ -210,7 +221,9 @@ export async function lineFileOpen(w, body) {
   if (!lr.data || !lineVisible(w, lr.data) || (w.floor && d10(lr.data.date) < w.floor)) { return no('That file is not a ' + SHORT[w.company] + ' file you can see.', 404); }
   var path = String(f.storage_path || '');
   if (!lineFilePathOk(f)) { return no(WORDS.lineFileElsewhere, 409); }
-  await w.audit('document_opened', 'bank_transaction_file', id, { company: w.company, line: f.parent_id, file: String(f.file_name || '').substring(0, 200), via: 'tax portal' });
+  // the history line FIRST, checked: no history line → no link (the fail-soft audit is not proof it was written)
+  var logged = typeof w.auditStrict === 'function' ? await w.auditStrict('document_opened', 'bank_transaction_file', id, { company: w.company, line: f.parent_id, file: String(f.file_name || '').substring(0, 200), via: 'tax portal' }) : false;
+  if (logged !== true) { return no(WORDS.auditFailed, 503); }
   var sg = await w.raw.storage.from(LINE_FILE_BUCKET).createSignedUrl(path, SIGNED_LINK_SECONDS);
   if (!sg || sg.error || !sg.data || !sg.data.signedUrl) { return no('The file could not be opened right now. It may have been removed from storage.', 503); }
   return ok({ url: sg.data.signedUrl, name: f.file_name || 'file', expires_in: SIGNED_LINK_SECONDS });

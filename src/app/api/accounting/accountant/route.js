@@ -51,7 +51,7 @@ import { categorizeLine, partyName } from '../../../../lib/nextrade-bills-server
 import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from '../../../../lib/companies';
 import { US_WAVE_BUSINESS_ID, businessOfInvoice } from '../../../../lib/business-of';
 import { PAYROLL_RE } from '../../../../lib/tax-pack-reports';
-import { audit } from '../../../../lib/audit-server';
+import { audit, auditStrict } from '../../../../lib/audit-server';
 // v55.83-AGW — Tax portal → Income & expenses: moving one archived Wave line (sql/v55-83-AGW-portal-line-moves.sql)
 import { IE_MOVE_WORDS, IE_MOVE_STATUS, IE_MOVE_UNKNOWN, IE_SET_UNKNOWN, ieGroupWords, ieDbRefused, iePnlKeysFromCash } from '../../../../lib/portal-income-expenses';
 import { cashTotals, isMissing } from '../../../../lib/tax-pack-server';
@@ -439,7 +439,8 @@ export async function POST(req) {
       var ktc5 = who.scope.ktc || {};
       var lw = { company: company, companyId: COMPANY_IDS[company], db: pv5.db, raw: who.db, floor: fl5, payroll: who.payroll === true, privateAll: who.privateAll === true,
         isPayrollLine: pv5.isPayrollLine, accounts: ac5, ktcBills: ktc5.purchases === true || ktc5.documents === true, ktcInvoices: ktc5.sales === true, lineFiles: mine.documents === true,
-        audit: function (act, ent, eid, det) { return audit(who.db, who.profileId, act, ent, eid, det); } };
+        audit: function (act, ent, eid, det) { return audit(who.db, who.profileId, act, ent, eid, det); },
+        auditStrict: function (act, ent, eid, det) { return auditStrict(who.db, who.profileId, act, ent, eid, det); } }; // v55.83-AHB: opening a file needs its history line written first
       var lres = action === 'line_documents' ? await lineDocuments(lw, body || {}) : await lineFileOpen(lw, body || {});
       return NextResponse.json(lres.body, { status: lres.status || 200, headers: HEADERS });
     }
