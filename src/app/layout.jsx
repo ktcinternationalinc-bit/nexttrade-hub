@@ -4,6 +4,8 @@ import './profitability-black.css'; // Profitability merge redo (5 Dec 2026): th
 
 import ActionRecorder from '../components/ActionRecorder'; // audit coverage (Max 9 Dec): every download / export / print is recorded (who, when, screen, file)
 
+import PresencePing from '../components/PresencePing'; // v55.83-AGZ Team right now: every Hub page says the signed-in person is here (Max 12 Dec)
+
 export const metadata = {
   title: 'KTC NextTrade Hub',
   description: 'KTC Trading Operations — Finance, CRM, Shipping, Admin',
@@ -34,6 +36,7 @@ export default function RootLayout({ children }) {
       <body className="notranslate" style={{ background: '#0a0e1a', minHeight: '100vh' }}>
         {children}
         <ActionRecorder />
+        <PresencePing />
       </body>
     </html>
   );

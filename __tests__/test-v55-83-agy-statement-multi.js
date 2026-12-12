@@ -84,7 +84,7 @@ check('the screen works out the list once per draw (no per-row recount)', /var c
 var pr = rd('src/components/accounting-portal/PortalReports.jsx');
 check('Readiness: Matched transactions and Difference (USD) centered under their headings (Codex’s 2-line change; account, month and status unchanged)', /ARCHIVE_RECONCILIATION_COLUMNS\.map\(function \(h, i\) \{ return <th key=\{h\} scope="col" style=\{i >= 3 \? Object\.assign\(\{\}, head, \{ textAlign: 'center' \}\) : head\}>/.test(pr) && (pr.match(/<td style=\{Object\.assign\(\{\}, num, \{ textAlign: 'center' \}\)\}>/g) || []).length === 2);
 check('What’s New has AGY with Max’s words', /version: 'v55\.83-AGY'/.test(whats) && /I just put them all in one/.test(whats));
-check('the badge says AGY', /v55\.83-AGY/.test(rd('src/app/page.jsx')));
+check('the badge is AGY or a later build', /v55\.83-A(G[Y-Z]|[H-Z][A-Z])/.test(rd('src/app/page.jsx')));
 
 console.log('\n' + pass + ' passed, ' + failN + ' failed');
 process.exit(failN ? 1 : 0);
