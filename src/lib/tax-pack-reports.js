@@ -428,7 +428,7 @@ export function list1099(payments, year, today) {
     // a refund (p.refund, negative amount) lowers what was paid to that payee; anything else must be a positive payment
     if (!p || String(p.date || '').substring(0, 4) !== y || !(p.refund === true ? n(p.amount_minor) < 0 : n(p.amount_minor) > 0)) { return; }
     var payee = p.payee || 'Unknown payee'; var k = payeeKey(payee);
-    var r = by[k] || (by[k] = { payee: payee, key: k, total_minor: 0, card_minor: 0, goods_minor: 0, freight_minor: 0, service_minor: 0, unclear_minor: 0, unverified_method_minor: 0, count: 0, accounts: {}, sources: {}, first: p.date, last: p.date });
+    var r = by[k] || (by[k] = { payee: payee, key: k, total_minor: 0, card_minor: 0, goods_minor: 0, freight_minor: 0, service_minor: 0, unclear_minor: 0, mixed_minor: 0, unconfirmed_minor: 0, unverified_method_minor: 0, count: 0, accounts: {}, sources: {}, first: p.date, last: p.date });
     if (p.refund !== true) { r.count++; } r.accounts[p.account || ''] = true; r.sources[p.source] = true;
     if (p.date < r.first) { r.first = p.date; } if (p.date > r.last) { r.last = p.date; }
     var amount = n(p.amount_minor);
@@ -438,8 +438,8 @@ export function list1099(payments, year, today) {
     if (p.purpose === 'freight_storage') { r.freight_minor += amount; }
     if (p.purpose === 'service') { r.service_minor += amount; }
     if (p.purpose === 'review_cogs') { r.unclear_minor += amount; }
-    if (p.purpose === 'mixed') { r.mixed_minor = (r.mixed_minor || 0) + amount; }
-    if (p.method_unknown) { r.unverified_method_minor += amount; }
+    if (p.purpose === 'mixed') { r.mixed_minor += amount; }
+    if (p.no_money_seen) { r.unconfirmed_minor += amount; } else if (p.method_unknown) { r.unverified_method_minor += amount; }
   });
   var rows = Object.keys(by).map(function (k) { var r = by[k]; var e = entityType(r.payee); var flags = [];
     if (NOT_A_1099.test(r.payee)) { flags.push('Government, bank or large company — usually not a 1099 payee'); }
@@ -448,10 +448,11 @@ export function list1099(payments, year, today) {
     if (r.service_minor > 0) { flags.push('$' + (r.service_minor / 100).toFixed(2) + ' in a service account within cost of goods sold. Review the invoice and vendor documentation.'); }
     if (r.unclear_minor > 0) { flags.push('$' + (r.unclear_minor / 100).toFixed(2) + ' in cost of goods sold has an unclear purchase purpose. Review the billed goods and services.'); }
     if (r.mixed_minor > 0) { flags.push('$' + (r.mixed_minor / 100).toFixed(2) + ' paid on bills that mix goods and services. Check which bills each payment paid.'); }
+    if (r.unconfirmed_minor > 0) { flags.push('No bank or card payment found for $' + (r.unconfirmed_minor / 100).toFixed(2) + ' (booked against owner equity or a journal). Check whether this payee was actually paid before counting it.'); }
     if (r.unverified_method_minor > 0) { flags.push('Payment method unverified for $' + (r.unverified_method_minor / 100).toFixed(2) + ' in the cash import. Check payment records.'); }
     if (r.card_minor > 0) { flags.push('Card payments of ' + (r.card_minor / 100).toFixed(2) + ' left out — the card company reports those'); }
     if (/\b(chk|sav|checking|savings)\b/i.test(r.payee) || /^transfer\b/i.test(r.payee)) { flags.push('Looks like a bank transfer — check whether this is a vendor or one of our own accounts'); }
-    return { payee: r.payee, total_minor: r.total_minor, card_minor: r.card_minor, goods_minor: r.goods_minor, freight_minor: r.freight_minor, service_minor: r.service_minor, unclear_minor: r.unclear_minor, unverified_method_minor: r.unverified_method_minor, count: r.count, first: r.first, last: r.last,
+    return { payee: r.payee, total_minor: r.total_minor, card_minor: r.card_minor, goods_minor: r.goods_minor, freight_minor: r.freight_minor, service_minor: r.service_minor, unclear_minor: r.unclear_minor, mixed_minor: r.mixed_minor, unconfirmed_minor: r.unconfirmed_minor, unverified_method_minor: r.unverified_method_minor, count: r.count, first: r.first, last: r.last,
       accounts: Object.keys(r.accounts).filter(Boolean).sort(), sources: Object.keys(r.sources), entity: e.type, entity_words: e.words, flags: flags };
   }).filter(function (r) { return r.total_minor >= limit || (r.entity === 'lawyer' && r.total_minor >= LIMIT_1099_ATTORNEY_MINOR); }).map(function (r) {
     if (r.total_minor < limit) { r.flags.push('Below the $' + (limit / 100).toFixed(0) + ' floor for ' + y + ', listed because an attorney’s gross proceeds still need a 1099 from $600. Check what the payment was for.'); }
@@ -459,8 +460,9 @@ export function list1099(payments, year, today) {
   }).sort(function (a, b) { return b.total_minor - a.total_minor; });
   var day = String(today || '').substring(0, 10);
   return { year: y, limit_minor: limit, due: due, late: !!day && day > due, rows: rows,
-    purpose_review_count: rows.filter(function (r) { return r.freight_minor + r.service_minor + r.unclear_minor > 0 || (r.goods_minor > 0 && r.goods_minor < r.total_minor); }).length,
-    likely: rows.filter(function (r) { return r.entity !== 'corporation' && !NOT_A_1099.test(r.payee) && r.total_minor - r.goods_minor - r.freight_minor - r.service_minor - r.unclear_minor >= (r.entity === 'lawyer' ? LIMIT_1099_ATTORNEY_MINOR : limit); }).length };
+    purpose_review_count: rows.filter(function (r) { return r.freight_minor + r.service_minor + r.unclear_minor + r.mixed_minor > 0 || (r.goods_minor > 0 && r.goods_minor < r.total_minor); }).length,
+    payment_review_count: rows.filter(function (r) { return r.unconfirmed_minor > 0; }).length,
+    likely: rows.filter(function (r) { return r.entity !== 'corporation' && !NOT_A_1099.test(r.payee) && r.total_minor - r.goods_minor - r.freight_minor - r.service_minor - r.unclear_minor - r.mixed_minor - r.unconfirmed_minor >= (r.entity === 'lawyer' ? LIMIT_1099_ATTORNEY_MINOR : limit); }).length };
 }
 // KTC Wave lines → payments. Money must be seen leaving (Codex QA 12 Dec): an expense counts as a payment when the other side is a
 // bank account (Cash and Bank) or a card; an expense booked against a Payable account is a BILL (left out), and the bill's payment —
@@ -488,7 +490,7 @@ export function paymentsFromWave(lines) {
     if (net < 0 && !byCard && !byBank) { return; } // a credit that did not come back as money is not a refund
     var p = { date: l.posted_date, payee: payee, amount_minor: net, account: l.account_name, by_card: byCard, source: 'wave_ktc', purpose: purpose };
     if (net < 0) { p.refund = true; }
-    if (!byCard && !byBank) { p.method_unknown = true; }
+    if (!byCard && !byBank) { p.method_unknown = true; p.no_money_seen = true; }
     out.push(p);
   });
   (lines || []).forEach(function (l) {
