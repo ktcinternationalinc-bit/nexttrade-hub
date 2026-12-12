@@ -13,6 +13,10 @@ import { useBankVisibility } from '../lib/use-bank-visibility';
 import { fetchHistory } from './WaveHistoryTab';
 
 var GOLD = '#f5b800'; var LINE = '#303a46'; var INK2 = '#c9d2dc'; var INK3 = '#8b97a6'; var PANEL = '#0b0d10';
+// v55.83-AGV (Max 12 Dec 2026: "put a little bit of Arabic on under it ... in a smaller font and in a lighter font under the English"):
+// every group and line of the menu carries its Arabic name (hub-nav-registry.json "ar"), drawn under the English, smaller and lighter.
+var AR_GOLD = '#c9a640'; var AR_ON_GOLD = '#3d2f00';
+var AR_FONT = 'Tahoma, "Segoe UI", "Noto Naskh Arabic", "Noto Sans Arabic", Arial, sans-serif';
 var MONO = '"JetBrains Mono", ui-monospace, Consolas, monospace';
 
 // The menu for the signed-in person. opts = { enabled, visibleTabs, user, userProfile, modulePerms, isSuperAdmin }
@@ -65,14 +69,20 @@ export default function HubFrameNav(props) {
     <nav aria-label="New menu" data-hub-frame="rail" style={{ padding: '4px 8px 8px' }}>
       {menu.map(function (g) {
         return <div key={g.id} style={{ marginTop: 14 }}>
-          <div style={{ padding: '0 8px 4px', marginBottom: 4, fontSize: 10.5, fontWeight: 700, letterSpacing: '.16em', textTransform: 'uppercase', color: GOLD, borderBottom: '1px solid ' + LINE }}>{g.label}</div>
+          <div style={{ padding: '0 8px 4px', marginBottom: 4, borderBottom: '1px solid ' + LINE }}>
+            <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.16em', textTransform: 'uppercase', color: GOLD }}>{g.label}</div>
+            {g.ar ? <div dir="rtl" lang="ar" data-hub-frame="ar" style={{ fontFamily: AR_FONT, fontSize: 11, fontWeight: 400, lineHeight: 1.35, color: AR_GOLD }}>{g.ar}</div> : null}
+          </div>
           {g.screens.map(function (sc) {
             var isHere = !!here && here.screen.id === sc.id;
             return <button key={sc.id} type="button" onClick={function () { open(sc); }} aria-current={isHere ? 'page' : undefined}
               className={isHere ? '' : 'hover:bg-zinc-900'}
               style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, width: '100%', textAlign: 'left', border: 0, borderRadius: 2, padding: '6px 8px', fontSize: 13,
                 background: isHere ? GOLD : 'transparent', color: isHere ? '#000000' : INK2, fontWeight: isHere ? 700 : 500 }}>
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sc.label}</span>
+              <span style={{ flex: '1 1 auto', minWidth: 0 }}>
+                <span style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sc.label}</span>
+                {sc.ar ? <span dir="rtl" lang="ar" data-hub-frame="ar" style={{ display: 'block', fontFamily: AR_FONT, fontSize: 11, fontWeight: 400, lineHeight: 1.35, color: isHere ? AR_ON_GOLD : INK3, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{sc.ar}</span> : null}
+              </span>
               {sc.tabs.length > 1 && <span style={{ fontFamily: MONO, fontSize: 10, fontWeight: 700, borderRadius: 2, padding: '0 5px', background: isHere ? '#000000' : '#14181d', color: isHere ? GOLD : INK3 }}>{sc.tabs.length}</span>}
             </button>;
           })}
@@ -90,7 +100,7 @@ export function HubFrameTabs(props) {
   return (
     <div data-hub-frame="tabs" style={{ marginBottom: 12, borderBottom: '1px solid ' + LINE, background: '#000000', color: '#ffffff', padding: '10px 12px 0', borderRadius: 2 }}>
       <div style={{ fontSize: 10.5, fontWeight: 700, letterSpacing: '.14em', textTransform: 'uppercase', color: GOLD }}>{here.group.label}</div>
-      <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.15, margin: '2px 0 8px' }}>{sc.label}</div>
+      <div style={{ fontSize: 22, fontWeight: 700, lineHeight: 1.15, margin: '2px 0 8px' }}>{sc.label}{sc.ar ? <span dir="rtl" lang="ar" data-hub-frame="ar" style={{ fontFamily: AR_FONT, fontSize: 15, fontWeight: 400, color: INK3, marginLeft: 12 }}>{sc.ar}</span> : null}</div>
       {sc.tabs.length > 1 && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, paddingBottom: 10 }}>
         {sc.tabs.map(function (tb) {
           var on = destKey(tb) === props.current;

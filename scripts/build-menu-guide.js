@@ -125,12 +125,13 @@ function buildGuide(root) {
   var destKey = function (tb) { return tb.s ? 'accounting:' + tb.s : tb.t; };
   var homes = {};
   REG.groups.forEach(function (g) { g.screens.forEach(function (sc) { sc.tabs.forEach(function (tb) {
-    var k = destKey(tb); (homes[k] = homes[k] || []).push({ g: g.label, gid: g.id, line: sc.label, tab: tb.label, many: sc.tabs.length > 1 });
+    var k = destKey(tb); (homes[k] = homes[k] || []).push({ g: g.label, gid: g.id, line: sc.label, tab: tb.label, many: sc.tabs.length > 1, gAr: g.ar || '', lineAr: sc.ar || '' });
   }); }); });
   dests.forEach(function (d) {
     var h = homes[d.key] || [];
     if (h.length !== 1) { problems.push('the screen "' + d.key + '" has ' + h.length + ' places in the new menu (one expected)'); }
     d.nw = h[0] ? (h[0].many ? [h[0].g, h[0].line, h[0].tab] : [h[0].g, h[0].line]) : null;
+    d.nwAr = h[0] && h[0].gAr && h[0].lineAr ? [h[0].gAr, h[0].lineAr] : null; // the Arabic names of its new menu place (v55.83-AGV)
     d.newGroup = h[0] ? h[0].g : 'Not in the new menu';
     d.name = h[0] ? h[0].tab : d.oldName;
     d.flag = !d.old ? 'new-only' : !d.nw ? 'old-only' : '';
@@ -151,7 +152,7 @@ function buildGuide(root) {
     rulesPrint: rulesPrint,
     oldSidebar: SIDEBAR.map(function (g) { return { group: plainGroup(g.group), items: g.items }; }),
     acctRows: TAB_GROUPS.map(function (g) { return { row: plainGroup(g[0]), items: g[1] }; }),
-    newMenu: REG.groups.map(function (g) { return { id: g.id, label: g.label, lines: g.screens.map(function (sc) { return { label: sc.label, tabs: sc.tabs.map(function (tb) { return { key: destKey(tb), label: tb.label }; }) }; }) }; }),
+    newMenu: REG.groups.map(function (g) { return { id: g.id, label: g.label, ar: g.ar || '', lines: g.screens.map(function (sc) { return { label: sc.label, tabs: sc.tabs.map(function (tb) { return { key: destKey(tb), label: tb.label }; }) }; }) }; }),
     dests: dests, inside: inside, problems: problems,
   };
 }

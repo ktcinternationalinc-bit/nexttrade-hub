@@ -63,7 +63,8 @@ import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
 import MenuGuideButton from '../components/MenuGuideButton'; // Help · New menu guide (Max 11 Dec 2026): top-bar button for everyone, old and new menu
-import { currentDestKey, readFrameChoice, writeFrameChoice, frameLookFor } from '../lib/hub-nav';
+import { currentDestKey, readFrameChoice, writeFrameChoice, frameLookFor, MENU_TIP_KEY } from '../lib/hub-nav';
+import { mayOpenTaxPortal, TAX_PORTAL_HREF } from '../lib/tax-portal-door'; // v55.83-AGV — the Tax portal item in the left menu (Max 12 Dec 2026)
 import { readWideView, pageIsWide, WIDE_VIEW_EVENT } from '../lib/wide-view'; // Max 8 Dec 2026: Profitability uses the whole window
 import QuotesTab from '../components/QuotesTab';
 import EgyptBankTab from '../components/EgyptBankTab';
@@ -2206,12 +2207,16 @@ function HubApp() {
     });
   }, [userProfile, modulePerms, vaultAccess]);
 
+  // v55.83-AGV — ON FOR EVERYONE (Max 12 Dec 2026: "Turn on the new GUI for everyone, and with the option to turn back the old ... default
+  // to the new with a button on top to bring back the old GUI"). Every signed-in person starts on the new menu; the "Back to the old menu"
+  // button on the top bar brings the old menu back, remembered on that computer (hub-nav FRAME_STORAGE_KEY). Outside accountants never
+  // reach this page (they go straight to /tax-pack). What follows is the ABG history of the switch:
   // v55.83-ABG — Hub rebuild step 1 (Max, 2 Dec: "build the new menu so I can see what it looks like" / "turn it on for myself and no
   // one else"). The NEW menu is a second way to reach the SAME screens. Only the super admin sees its switch; the choice is kept in that
   // person's own browser; everyone else keeps the old menu with nothing changed. What the new menu lists is decided by visibleTabs
   // (above) and by the same rules as the Accounting strip (src/lib/accounting-nav-visibility.js): it gives nobody a screen.
-  const mayUseNewFrame = userProfile?.role === 'super_admin';
-  const [hubFrame, setHubFrame] = useState('old'); // 'old' | 'new'
+  const mayUseNewFrame = !!userProfile && userProfile.role !== 'accountant';
+  const [hubFrame, setHubFrame] = useState('new'); // 'old' | 'new'
   const [oldHomeOpen, setOldHomeOpen] = useState(false); // New Home: the old Home folded under it until opened
   const [nhFeedCounts, setNhFeedCounts] = useState(null); // New Home step 2: the work feed's own counts for the number strip
   const [acctSub, setAcctSub] = useState('dashboard'); // the Accounting screen showing now (told by AccountingTab)
@@ -2226,6 +2231,13 @@ function HubApp() {
   const frameStorage = () => { try { return typeof window !== 'undefined' ? window.localStorage : null; } catch (e) { return null; } };
   useEffect(() => { setHubFrame(mayUseNewFrame ? readFrameChoice(frameStorage(), true) : 'old'); }, [mayUseNewFrame]); // eslint-disable-line react-hooks/exhaustive-deps
   const newFrameOn = mayUseNewFrame && hubFrame === 'new';
+  // the one-time gold strip about the new menu (closed once = gone on this computer; blocked storage = not shown, so it never nags)
+  const [menuTipOpen, setMenuTipOpen] = useState(false);
+  useEffect(() => {
+    if (!newFrameOn) { setMenuTipOpen(false); return; }
+    try { const st = frameStorage(); setMenuTipOpen(!!st && st.getItem(MENU_TIP_KEY) !== 'seen'); } catch (e) { setMenuTipOpen(false); }
+  }, [newFrameOn]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeMenuTip = () => { setMenuTipOpen(false); try { const st = frameStorage(); if (st) st.setItem(MENU_TIP_KEY, 'seen'); } catch (e) { /* nothing kept */ } };
   const frameMenu = useHubFrameMenu({ enabled: newFrameOn, visibleTabs, user, userProfile, modulePerms, isSuperAdmin });
   const frameCurrent = currentDestKey(tab, acctSub);
   // v55.83-ABP — the new look: only with the new menu ON, and only on a screen whose area has been rolled out (hub-nav HUB_LOOK_AREAS).
@@ -5791,7 +5803,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AGU</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AGV</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -5861,8 +5873,25 @@ function HubApp() {
               </div>
             )}
 
-            {/* Help · New menu guide (Max 11 Dec 2026): where every screen is, old menu → new menu; view it or download it */}
+            {/* Help · New menu guide (Max 11 Dec 2026): where every screen is, old menu → new menu; view it or download it.
+                v55.83-AGV: the gold "Where is my screen?" button; it opens on the search (Max 12 Dec: "if they click on it, it becomes a pop up ...
+                they could do a search for a certain screen, and it'll show you where it is now"). */}
             <MenuGuideButton visibleTabs={visibleTabs} user={user} userProfile={userProfile} modulePerms={modulePerms} isSuperAdmin={isSuperAdmin} />
+
+            {/* v55.83-AGV — the menu switch, for everyone, on the top bar (Max 12 Dec 2026: "default to the new with a button on top to bring
+                back the old GUI"). It changes only the menu and the Home on this computer; the screens, the data and who may open what stay the same. */}
+            {mayUseNewFrame && (
+              <button type="button" onClick={toggleHubFrame} data-hub-frame="switch" aria-pressed={!newFrameOn}
+                title={newFrameOn ? 'Go back to the old menu and the old Home. Remembered on this computer. One click brings the new menu back.' : 'Use the new menu again. Remembered on this computer.'}
+                className="px-2.5 py-1 text-[11px] font-extrabold rounded-sm flex flex-col items-start leading-tight shrink-0"
+                style={{ background: newFrameOn ? '#0a0a0a' : '#f5b800', color: newFrameOn ? '#ffffff' : '#000000', border: '1px solid ' + (newFrameOn ? '#ffffff' : '#f5b800') }}>
+                <span>
+                  <span className="sm:hidden">{newFrameOn ? '↺ Old menu' : '★ New menu'}</span>
+                  <span className="hidden sm:inline">{newFrameOn ? '↺ Back to the old menu' : '★ Use the new menu'}</span>
+                </span>
+                <span dir="rtl" lang="ar" className="hidden sm:block text-[10px] font-normal" style={{ opacity: 0.85 }}>{newFrameOn ? 'العودة إلى القائمة القديمة' : 'استخدم القائمة الجديدة'}</span>
+              </button>
+            )}
 
             {/* Global search — terminal command convention */}
             <button onClick={() => setShowGlobalSearch(true)}
@@ -6177,16 +6206,19 @@ function HubApp() {
           style={{ width: 220, height: 'calc(100vh - 56px)', background: '#0a0a0a', paddingTop: 'env(safe-area-inset-top, 0px)', fontFamily: '"Inter Tight", "Inter", system-ui, sans-serif' }}>
           <div className="h-6 lg:h-0"></div>
           <div className="py-2">
-            {/* v55.83-ABG — the switch only the super admin sees: the new menu ON / OFF, kept on this device. OFF = the menu below, unchanged. */}
-            {mayUseNewFrame && (
+            {/* v55.83-AGV — the menu switch moved to the top bar, for everyone ("Back to the old menu" / "Use the new menu"). */}
+            {/* v55.83-AGV — TAX PORTAL, its own item at the top of the left menu, in the old menu and the new one (Max 12 Dec 2026: "a specific
+                item on the left-hand menu ... tax portal ... That has everything in there. One-stop shop"). Opens the Accounting portal. */}
+            {mayOpenTaxPortal(isSuperAdmin, modulePerms) && (
               <div className="px-3 pb-2">
-                <button type="button" onClick={toggleHubFrame} data-hub-frame="switch" aria-pressed={newFrameOn}
-                  title="Only you (super admin) see this switch. It changes the menu on this device only. Nobody else is affected."
-                  className="w-full text-left px-2 py-1.5 text-[11px] font-extrabold uppercase tracking-wider"
-                  style={{ borderRadius: 2, border: '1px solid #f5b800', background: newFrameOn ? '#f5b800' : 'transparent', color: newFrameOn ? '#000000' : '#f5b800' }}>
-                  {newFrameOn ? 'New menu: ON · tap for the old one' : 'New menu: OFF · tap to try it'}
-                </button>
-                <div className="text-[10px] mt-1" style={{ color: '#c9d2dc' }}>Only you see this. Same screens, same data.</div>
+                <a href={TAX_PORTAL_HREF} data-hub-frame="tax-portal"
+                  title="Tax portal: taxes, reports, payroll, history, bank statements, sales, purchases, journal entries, month close and documents in one place"
+                  className="block w-full text-left px-2.5 py-2"
+                  style={{ borderRadius: 2, border: '1px solid #f5b800', background: '#f5b800', color: '#000000' }}>
+                  <span className="block text-[13px] font-extrabold uppercase tracking-wider">🧾 Tax portal</span>
+                  <span className="block text-[10.5px] font-semibold">Taxes, reports, books: all in one</span>
+                  <span dir="rtl" lang="ar" className="block text-[11px] font-normal" style={{ fontFamily: 'Tahoma, "Segoe UI", Arial, sans-serif' }}>بوابة الضرائب والمحاسبة</span>
+                </a>
               </div>
             )}
             {newFrameOn && <HubFrameNav menu={frameMenu} current={frameCurrent} lastTab={frameLastTab} onOpen={openFrameTab} />}
@@ -6291,6 +6323,17 @@ function HubApp() {
 
           {/* v55.83-ABG — new menu ON: where you are (group › screen) and the tabs of that screen. The screen below is untouched. */}
           {newFrameOn && <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" />}
+          {/* v55.83-AGV — once per computer: where to find a screen and how to get the old menu back (English + Arabic) */}
+          {newFrameOn && menuTipOpen && (
+            <div data-hub-frame="tip" role="note" style={{ background: '#f5b800', color: '#000000', borderRadius: 2, padding: '10px 14px', marginBottom: 12, display: 'flex', gap: 12, alignItems: 'flex-start', flexWrap: 'wrap' }}>
+              <div style={{ flex: '1 1 320px', minWidth: 0 }}>
+                <div style={{ fontWeight: 800, fontSize: 14 }}>The Hub has a new menu.</div>
+                <div style={{ fontSize: 13 }}>Can&apos;t find a screen? Click <b>Where is my screen?</b> at the top. Want the old menu? Click <b>Back to the old menu</b> at the top. Same screens, same data.</div>
+                <div dir="rtl" lang="ar" style={{ fontSize: 13, marginTop: 4 }}>الـ Hub له قائمة جديدة. لا تجد شاشة؟ اضغط «أين شاشتي؟» في الأعلى. تريد القائمة القديمة؟ اضغط «العودة إلى القائمة القديمة» في الأعلى. نفس الشاشات ونفس البيانات.</div>
+              </div>
+              <button type="button" onClick={closeMenuTip} style={{ background: '#000000', color: '#ffffff', border: 0, borderRadius: 2, padding: '6px 12px', fontWeight: 800, fontSize: 12 }}>Got it · فهمت</button>
+            </div>
+          )}
           {newFrameOn && <HubFrameTabs menu={frameMenu} current={frameCurrent} onOpen={openFrameTab} />}
           {/* Breadcrumb */}
           {tab !== 'dashboard' && tab !== 'ntwarehouse' && tab !== 'ntwarehouse-staging' && (

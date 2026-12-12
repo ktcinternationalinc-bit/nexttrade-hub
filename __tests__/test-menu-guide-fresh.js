@@ -105,7 +105,9 @@ var lineAt = page.indexOf('<MenuGuideButton visibleTabs={visibleTabs} user={user
 check('page.jsx shows the button once, with the menu\'s own rules passed in', lineAt > 0 && page.split('<MenuGuideButton').length === 2);
 var rowAt = page.indexOf('{/* PRIMARY ROW — brand, treasury net, user, controls */}');
 var searchAt = page.indexOf('{/* Global search — terminal command convention */}');
-check('it is in the top bar, just before Search', rowAt > 0 && rowAt < lineAt && lineAt < searchAt && searchAt - lineAt < 200);
+// CHANGED ON PURPOSE v55.83-AGV: the old/new menu switch sits between the guide button and Search (Max 12 Dec 2026: "a button on top")
+var between = page.slice(lineAt, searchAt);
+check('it is in the top bar, just before the menu switch and Search', rowAt > 0 && rowAt < lineAt && lineAt < searchAt && between.length < 2600 && between.indexOf('data-hub-frame="switch"') > 0 && between.split('<button').length === 2);
 var headerStart = page.lastIndexOf('<header', rowAt) >= 0 ? page.lastIndexOf('<header', rowAt) : rowAt;
 check('it is there with the old menu and with the new one (no menu switch around it)', page.slice(headerStart, lineAt).indexOf('newFrameOn') < 0 && page.slice(headerStart, lineAt).indexOf('mayUseNewFrame') < 0);
 var comp = rd('src/components/MenuGuideButton.jsx');
@@ -128,10 +130,11 @@ try {
   var React = require('react'); var server = require('react-dom/server');
   var C = require(path.join(ROOT, 'src', 'components', 'MenuGuideButton.jsx'));
   var b = server.renderToStaticMarkup(React.createElement(C.default, { visibleTabs: [], user: { id: 'u' }, userProfile: { role: 'team' }, modulePerms: {} }));
-  check('the button reads "? HELP · MENU GUIDE" and is gold on black', /HELP/.test(b) && /MENU GUIDE/.test(b) && /color:#f5b800/.test(b.replace(/\s/g, '')) && /background:#0a0a0a/.test(b.replace(/\s/g, '')), b);
+  // CHANGED ON PURPOSE v55.83-AGV (Max 12 Dec 2026: "in a place that people can see right away"): solid gold "Where is my screen?", Arabic under it
+  check('the button reads "Where is my screen?" (and أين شاشتي؟), black on solid gold', /Where is my screen\?/.test(b) && /أين شاشتي؟/.test(b) && /background:#f5b800/.test(b.replace(/\s/g, '')) && /color:#000000/.test(b.replace(/\s/g, '')), b);
   check('closed, nothing else is drawn', b.indexOf('iframe') < 0 && b.indexOf('dialog') < 0);
   var w = server.renderToStaticMarkup(React.createElement(C.GuideWindow, { visibleTabs: [], user: { id: 'u' }, userProfile: { role: 'team' }, modulePerms: {}, onClose: function () {} }));
-  check('open: the guide window, its title, Download and Close', /role="dialog"/.test(w) && /HELP · NEW MENU GUIDE/.test(w) && /DOWNLOAD/.test(w) && /CLOSE/.test(w) && /Loading the guide/.test(w));
+  check('open: the guide window, its title, Download and Close', /role="dialog"/.test(w) && /WHERE IS MY SCREEN\?/.test(w) && /DOWNLOAD/.test(w) && /CLOSE/.test(w) && /Loading the guide/.test(w));
   check('a person\'s menu is worked out with the menu\'s own rules', menuSeen && menuSeen.enabled === true);
   check('a person is told about the ✓', /A ✓ marks the screens you can open/.test(w));
   server.renderToStaticMarkup(React.createElement(C.GuideWindow, { visibleTabs: [], user: { id: 'u' }, userProfile: { role: 'super_admin' }, isSuperAdmin: true, modulePerms: {}, onClose: function () {} }));

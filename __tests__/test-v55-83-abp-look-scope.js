@@ -66,7 +66,8 @@ ok(/^import '\.\/globals\.css';\nimport '\.\/hub-look\.css';/.test(layout), 'the
 ok(globals.indexOf('data-hub-look') < 0 && globals.indexOf('hub-look') < 0, 'the old skin (globals.css) does not know about the new look');
 ok((page.match(/data-hub-look/g) || []).length === 1 && /<main role="main" aria-label="Content area" data-hub-look=\{hubLook \|\| undefined\} className=/.test(page), 'the mark is put on the content area, once, and is absent when there is no look');
 ok(/const hubLook = frameLookFor\(frameMenu, frameCurrent, newFrameOn\);/.test(page), 'the look is decided by frameLookFor, from the new menu and whether it is ON');
-ok(/const newFrameOn = mayUseNewFrame && hubFrame === 'new';/.test(page) && /const mayUseNewFrame = userProfile\?\.role === 'super_admin';/.test(page), 'the switch is still super admin only');
+// CHANGED ON PURPOSE v55.83-AGV (Max 12 Dec 2026: "Turn on the new GUI for everyone"): the switch is for every signed-in person, new menu by default
+ok(/const newFrameOn = mayUseNewFrame && hubFrame === 'new';/.test(page) && /const mayUseNewFrame = !!userProfile && userProfile\.role !== 'accountant';/.test(page), 'the switch is for everyone signed in (not outside accountants)');
 ok(/\{newFrameOn && <link rel="stylesheet" href="https:\/\/fonts\.googleapis\.com\/css2\?family=Inter[^"]*Space\+Grotesk[^"]*" \/>\}/.test(page), 'the two extra fonts are fetched only when the new menu is ON');
 // nothing else in the app sets the mark
 (function () {

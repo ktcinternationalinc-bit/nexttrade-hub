@@ -7,6 +7,9 @@
 // out of date. It is drawn in a closed-off frame (scripts only: no access to the Hub page, the sign-in or the data).
 // The super admin sees the whole map. Anyone else sees the whole map too, with the screens they can open marked ✓.
 // It reads nothing and writes nothing: the marks come from the same rules as the menu itself.
+// v55.83-AGV (Max 12 Dec 2026: "the helping screen ... in a place that people can see right away, and if they click on it, it becomes a pop
+// up ... they could do a search for a certain screen, and it'll show you where it is now"): the button is the gold "Where is my screen?"
+// (with Arabic), and the pop-up opens on the search box. Arabic menu names are searchable too.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useHubFrameMenu } from './HubFrameNav';
 import { GUIDE_FILE_NAME, guideHtml, mineKeys } from '../lib/menu-guide';
@@ -55,6 +58,12 @@ export function GuideWindow(props) {
     var f = frameRef.current;
     if (!isSuper && f && f.contentWindow) { f.contentWindow.postMessage({ type: 'hub-guide-mine', keys: mineRef.current }, '*'); }
   }
+  // when the guide has loaded: put the typing straight into its search box (the frame is focused first, then asked to focus the box)
+  function onFrameLoad() {
+    sendMine();
+    var f = frameRef.current;
+    if (f && f.contentWindow) { try { f.focus(); } catch (e) { /* no focus */ } f.contentWindow.postMessage({ type: 'hub-guide-find' }, '*'); }
+  }
   useEffect(function () { sendMine(); }, [mineText]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Esc closes; the page behind does not scroll while the guide is open (set once per opening).
@@ -86,13 +95,13 @@ export function GuideWindow(props) {
 
   var btn = { fontFamily: MONO, fontSize: 12, fontWeight: 800, letterSpacing: '0.06em', padding: '8px 14px', borderRadius: 0, cursor: 'pointer' };
   return (
-    <div role="dialog" aria-modal="true" aria-label="Help · New menu guide"
+    <div role="dialog" aria-modal="true" aria-label="Where is my screen? · Hub menu guide"
       style={{ position: 'fixed', inset: 0, zIndex: 400, background: '#000', display: 'flex', flexDirection: 'column' }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', padding: '10px 16px', background: '#000', borderBottom: '2px solid ' + GOLD }}>
         <div style={{ flex: '1 1 260px', minWidth: 0 }}>
-          <div style={{ fontFamily: MONO, fontSize: 14, fontWeight: 800, color: GOLD, letterSpacing: '0.08em' }}>? HELP · NEW MENU GUIDE</div>
+          <div style={{ fontFamily: MONO, fontSize: 14, fontWeight: 800, color: GOLD, letterSpacing: '0.08em' }}>? WHERE IS MY SCREEN? <span dir="rtl" lang="ar" style={{ fontFamily: 'Tahoma, "Segoe UI", Arial, sans-serif', fontWeight: 400, letterSpacing: 0, marginLeft: 8 }}>أين شاشتي؟</span></div>
           <div style={{ fontSize: 12, color: INK2, marginTop: 2 }}>
-            Where every screen is, in the old menu and the new one.{isSuper ? '' : ' A ✓ marks the screens you can open.'}
+            Type a screen&apos;s name, old or new, English or Arabic: it shows where the screen is now, in the old menu and the new one.{isSuper ? '' : ' A ✓ marks the screens you can open.'}
           </div>
         </div>
         <button type="button" onClick={download} disabled={!guide}
@@ -107,7 +116,7 @@ export function GuideWindow(props) {
       </div>
       <div style={{ flex: 1, minHeight: 0, background: '#000', position: 'relative' }}>
         {html ? (
-          <iframe ref={frameRef} title="Hub menu guide" srcDoc={html} sandbox="allow-scripts" onLoad={sendMine}
+          <iframe ref={frameRef} title="Hub menu guide" srcDoc={html} sandbox="allow-scripts" onLoad={onFrameLoad}
             style={{ border: 0, width: '100%', height: '100%', display: 'block', background: '#000' }} />
         ) : (
           <div style={{ padding: 24, fontFamily: MONO, fontSize: 13, color: failed ? '#fca5a5' : INK2 }}>
@@ -131,13 +140,15 @@ export default function MenuGuideButton(props) {
   return (
     <>
       <button type="button" onClick={function () { setOpen(true); }}
-        title="Help · New menu guide: where every screen is, in the old menu and the new one"
-        aria-label="Help · New menu guide"
-        className="px-2.5 py-1.5 text-[11px] font-mono font-extrabold rounded-sm flex items-center gap-1.5"
-        style={{ background: '#0a0a0a', color: GOLD, border: '1px solid ' + GOLD, fontFamily: MONO }}>
-        <span>?</span>
-        <span className="hidden sm:inline">HELP</span>
-        <span className="hidden xl:inline">· MENU GUIDE</span>
+        title="Where is my screen? Search any screen by its old or new name and see where it is now, in the old menu and the new one"
+        aria-label="Where is my screen? Hub menu guide" data-hub-guide="button"
+        className="px-2.5 py-1 text-[11px] font-extrabold rounded-sm flex items-center gap-1.5 shrink-0"
+        style={{ background: GOLD, color: '#000000', border: '1px solid ' + GOLD }}>
+        <span style={{ fontSize: 14, fontWeight: 900 }}>?</span>
+        <span className="hidden sm:flex flex-col items-start leading-tight">
+          <span>Where is my screen?</span>
+          <span dir="rtl" lang="ar" className="text-[10px] font-normal">أين شاشتي؟</span>
+        </span>
       </button>
       {open && <GuideWindow {...props} onClose={function () { setOpen(false); }} />}
     </>

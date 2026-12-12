@@ -5,10 +5,12 @@
     {
       "id": "myday",
       "label": "My day",
+      "ar": "يومي",
       "screens": [
         {
           "id": "mywork",
           "label": "My work",
+          "ar": "عملي",
           "tabs": [
             { "id": "feed", "label": "Work feed & home", "t": "dashboard" },
             { "id": "waiting", "label": "Waiting for me (bills & wires)", "t": "accounting", "s": "waiting" },
@@ -18,6 +20,7 @@
         {
           "id": "calendar",
           "label": "Calendar",
+          "ar": "التقويم",
           "tabs": [
             { "id": "calendar", "label": "Calendar", "t": "calendar" }
           ]
@@ -27,10 +30,12 @@
     {
       "id": "usa_in",
       "label": "USA · Money in",
+      "ar": "أمريكا · الأموال الواردة",
       "screens": [
         {
           "id": "invoices",
           "label": "Invoices",
+          "ar": "الفواتير",
           "tabs": [
             { "id": "invoices", "label": "Invoices", "t": "accounting", "s": "invoices" },
             { "id": "all_invoices", "label": "All invoices", "t": "accounting", "s": "all_invoices" },
@@ -41,6 +46,7 @@
         {
           "id": "customers_usa",
           "label": "Customers & balances",
+          "ar": "العملاء والأرصدة",
           "tabs": [
             { "id": "customers", "label": "Customers", "t": "accounting", "s": "customers" },
             { "id": "customers_overview", "label": "Overview (invoiced · paid · owed)", "t": "accounting", "s": "customers_overview" },
@@ -52,6 +58,7 @@
         {
           "id": "arrivals",
           "label": "Arrivals & payments",
+          "ar": "الوصول والمدفوعات",
           "tabs": [
             { "id": "arrival_reminders", "label": "Arrival & final-payment reminders", "t": "accounting", "s": "arrival_reminders" }
           ]
@@ -61,10 +68,12 @@
     {
       "id": "usa_out",
       "label": "USA · Money out",
+      "ar": "أمريكا · الأموال الصادرة",
       "screens": [
         {
           "id": "bills",
           "label": "Bills",
+          "ar": "فواتير الموردين",
           "tabs": [
             { "id": "bills", "label": "Bills", "t": "accounting", "s": "bills" },
             { "id": "purchaseorders", "label": "Purchase orders", "t": "accounting", "s": "purchaseorders" }
@@ -73,6 +82,7 @@
         {
           "id": "wires",
           "label": "Wires",
+          "ar": "التحويلات البنكية",
           "tabs": [
             { "id": "wires", "label": "Wires", "t": "accounting", "s": "wires" }
           ]
@@ -80,6 +90,7 @@
         {
           "id": "bank_rtm_wires",
           "label": "RTM Wires",
+          "ar": "تحويلات RTM",
           "tabs": [
             { "id": "rtm_wires", "label": "RTM Wires", "t": "accounting", "s": "rtm_wires" }
           ]
@@ -87,6 +98,7 @@
         {
           "id": "cash",
           "label": "Cash on hand",
+          "ar": "النقدية بالصندوق",
           "tabs": [
             { "id": "cash", "label": "Cash on hand", "t": "accounting", "s": "cash" }
           ]
@@ -96,10 +108,12 @@
     {
       "id": "bank",
       "label": "Bank",
+      "ar": "البنك",
       "screens": [
         {
           "id": "bank_ktc_txns",
           "label": "KTC transactions",
+          "ar": "معاملات KTC",
           "tabs": [
             { "id": "all_txns", "label": "KTC transactions", "t": "accounting", "s": "all_txns" }
           ]
@@ -107,6 +121,7 @@
         {
           "id": "bank_rtm_txns",
           "label": "RTM transactions",
+          "ar": "معاملات RTM",
           "tabs": [
             { "id": "rtm", "label": "RTM transactions", "t": "accounting", "s": "rtm" }
           ]
@@ -114,6 +129,7 @@
         {
           "id": "bank_nt_txns",
           "label": "Nextrade transactions",
+          "ar": "معاملات Nextrade",
           "tabs": [
             { "id": "nextrade", "label": "Nextrade transactions", "t": "accounting", "s": "nextrade" }
           ]
@@ -121,6 +137,7 @@
         {
           "id": "bank_accounts",
           "label": "Bank accounts",
+          "ar": "الحسابات البنكية",
           "tabs": [
             { "id": "bank", "label": "Bank accounts", "t": "bank" }
           ]
@@ -128,6 +145,7 @@
         {
           "id": "bank_review",
           "label": "Bank review & matching",
+          "ar": "مراجعة ومطابقة البنك",
           "tabs": [
             { "id": "review", "label": "Bank review & matching", "t": "accounting", "s": "review" }
           ]
@@ -135,6 +153,7 @@
         {
           "id": "bank_books",
           "label": "Books (today's money)",
+          "ar": "الدفاتر (أموال اليوم)",
           "tabs": [
             { "id": "books_home", "label": "Books (today's money)", "t": "accounting", "s": "books_home" }
           ]
@@ -142,6 +161,7 @@
         {
           "id": "bank_categories",
           "label": "Categories & rules",
+          "ar": "التصنيفات والقواعد",
           "tabs": [
             { "id": "categories", "label": "Categories & rules", "t": "accounting", "s": "categories" }
           ]
@@ -149,6 +169,7 @@
         {
           "id": "bank_wave_cleanup",
           "label": "Wave clean-up",
+          "ar": "تنظيف Wave",
           "tabs": [
             { "id": "wave_cleanup", "label": "Wave clean-up", "t": "accounting", "s": "wave_cleanup" }
           ]
@@ -158,10 +179,12 @@
     {
       "id": "usa_orders",
       "label": "USA · Orders & warehouse",
+      "ar": "أمريكا · الطلبات والمخزن",
       "screens": [
         {
           "id": "orders",
           "label": "Orders",
+          "ar": "الطلبات",
           "tabs": [
             { "id": "orders", "label": "Orders: stage & what is missing", "t": "accounting", "s": "orders" },
             { "id": "recon", "label": "Order reconciliation", "t": "accounting", "s": "recon" }
@@ -170,6 +193,7 @@
         {
           "id": "ntwarehouse",
           "label": "NT Warehouse",
+          "ar": "مخزن NT",
           "tabs": [
             { "id": "ntwarehouse", "label": "Live warehouse", "t": "ntwarehouse" },
             { "id": "ntwarehouse-staging", "label": "Test copy (staging)", "t": "ntwarehouse-staging" }
@@ -178,6 +202,7 @@
         {
           "id": "customs",
           "label": "Customs",
+          "ar": "الجمارك",
           "tabs": [
             { "id": "customs", "label": "Customs", "t": "customs" }
           ]
@@ -185,6 +210,7 @@
         {
           "id": "shipping",
           "label": "Shipping rates",
+          "ar": "أسعار الشحن",
           "tabs": [
             { "id": "shipping", "label": "Shipping rates", "t": "shipping" }
           ]
@@ -194,10 +220,12 @@
     {
       "id": "usa_reports",
       "label": "USA · Reports",
+      "ar": "أمريكا · التقارير",
       "screens": [
         {
           "id": "acct_overview",
           "label": "Overview",
+          "ar": "نظرة عامة",
           "tabs": [
             { "id": "dashboard", "label": "Accounting dashboard", "t": "accounting", "s": "dashboard" }
           ]
@@ -205,6 +233,7 @@
         {
           "id": "pnl_cash",
           "label": "P&L & cash",
+          "ar": "الأرباح والخسائر والنقدية",
           "tabs": [
             { "id": "pnl", "label": "P&L (typed costs)", "t": "accounting", "s": "pnl" },
             { "id": "profitability_cash_flow", "label": "Profitability & cash flow", "t": "accounting", "s": "profitability_cash_flow" },
@@ -215,6 +244,7 @@
         {
           "id": "profitability",
           "label": "Profitability",
+          "ar": "الربحية",
           "tabs": [
             { "id": "profitability", "label": "Profitability (product · customer · invoice)", "t": "accounting", "s": "profitability" },
             { "id": "profitability_merged", "label": "Profitability (new · try-out)", "t": "accounting", "s": "profitability_merged" }
@@ -223,6 +253,7 @@
         {
           "id": "sales_report",
           "label": "Sales report",
+          "ar": "تقرير المبيعات",
           "tabs": [
             { "id": "sales_report", "label": "Sales report", "t": "accounting", "s": "sales_report" }
           ]
@@ -230,6 +261,7 @@
         {
           "id": "books_close",
           "label": "Books & month-end",
+          "ar": "الدفاتر وإقفال الشهر",
           "tabs": [
             { "id": "clickbooks_reports", "label": "Financial reports", "t": "accounting", "s": "clickbooks_reports" },
             { "id": "journals", "label": "Journal entries", "t": "accounting", "s": "journals" },
@@ -239,6 +271,7 @@
         {
           "id": "history",
           "label": "History",
+          "ar": "الأرشيف",
           "tabs": [
             { "id": "canadahistory", "label": "Canada history", "t": "canadahistory" },
             { "id": "archived_books", "label": "Transaction history (Wave + QuickBooks)", "t": "accounting", "s": "archived_books" },
@@ -250,10 +283,12 @@
     {
       "id": "both",
       "label": "USA + Egypt",
+      "ar": "أمريكا + مصر",
       "screens": [
         {
           "id": "openaccounts",
           "label": "Open accounts",
+          "ar": "الحسابات المفتوحة",
           "tabs": [
             { "id": "openaccounts", "label": "Open accounts", "t": "openaccounts" }
           ]
@@ -263,10 +298,12 @@
     {
       "id": "egypt",
       "label": "Egypt",
+      "ar": "مصر",
       "screens": [
         {
           "id": "eg_sales",
           "label": "Sales & quotes",
+          "ar": "المبيعات وعروض الأسعار",
           "tabs": [
             { "id": "sales", "label": "Sales", "t": "sales" },
             { "id": "quotes", "label": "Quotes", "t": "quotes" }
@@ -275,6 +312,7 @@
         {
           "id": "eg_customers",
           "label": "Customers",
+          "ar": "العملاء",
           "tabs": [
             { "id": "customers", "label": "Customers", "t": "customers" }
           ]
@@ -282,6 +320,7 @@
         {
           "id": "eg_treasury",
           "label": "Treasury & bank",
+          "ar": "الخزنة والبنوك",
           "tabs": [
             { "id": "treasury", "label": "Treasury", "t": "treasury" },
             { "id": "egyptbank", "label": "Egypt bank", "t": "egyptbank" }
@@ -290,6 +329,7 @@
         {
           "id": "eg_checks",
           "label": "Checks & debts",
+          "ar": "الشيكات والمديونية",
           "tabs": [
             { "id": "checks", "label": "Checks", "t": "checks" },
             { "id": "debts", "label": "Debts", "t": "debts" }
@@ -298,6 +338,7 @@
         {
           "id": "eg_reports",
           "label": "Reports",
+          "ar": "التقارير",
           "tabs": [
             { "id": "reports", "label": "Reports", "t": "reports" }
           ]
@@ -305,6 +346,7 @@
         {
           "id": "eg_stock",
           "label": "Warehouse & inventory",
+          "ar": "المخزن والمخزون",
           "tabs": [
             { "id": "warehouse", "label": "Warehouse", "t": "warehouse" },
             { "id": "inventory", "label": "Inventory", "t": "inventory" }
@@ -315,10 +357,12 @@
     {
       "id": "team",
       "label": "Team",
+      "ar": "الفريق",
       "screens": [
         {
           "id": "tickets",
           "label": "Tickets",
+          "ar": "التذاكر",
           "tabs": [
             { "id": "tickets", "label": "Tickets", "t": "tickets" },
             { "id": "ticketsmerged", "label": "Tickets + Hub problems (new · try-out)", "t": "ticketsmerged" }
@@ -327,6 +371,7 @@
         {
           "id": "comms",
           "label": "Messages",
+          "ar": "الرسائل",
           "tabs": [
             { "id": "comms", "label": "Messages", "t": "comms" }
           ]
@@ -334,6 +379,7 @@
         {
           "id": "dailylog",
           "label": "Daily log",
+          "ar": "السجل اليومي",
           "tabs": [
             { "id": "dailylog", "label": "Daily log", "t": "dailylog" }
           ]
@@ -341,6 +387,7 @@
         {
           "id": "crm",
           "label": "CRM",
+          "ar": "إدارة العملاء",
           "tabs": [
             { "id": "crm", "label": "CRM", "t": "crm" }
           ]
@@ -348,6 +395,7 @@
         {
           "id": "sourcing",
           "label": "Sourcing desk",
+          "ar": "مكتب التوريد",
           "tabs": [
             { "id": "sourcing", "label": "Sourcing desk", "t": "sourcing" }
           ]
@@ -355,6 +403,7 @@
         {
           "id": "vault",
           "label": "Vault (private documents)",
+          "ar": "الخزينة (مستندات خاصة)",
           "tabs": [
             { "id": "vault", "label": "Vault", "t": "vault" }
           ]
@@ -362,6 +411,7 @@
         {
           "id": "training",
           "label": "Training library",
+          "ar": "مكتبة التدريب",
           "tabs": [
             { "id": "training", "label": "Training library", "t": "training" }
           ]
@@ -371,10 +421,12 @@
     {
       "id": "setup",
       "label": "Set-up",
+      "ar": "الإعداد",
       "screens": [
         {
           "id": "settings",
           "label": "Settings & access",
+          "ar": "الإعدادات والصلاحيات",
           "tabs": [
             { "id": "settings", "label": "Settings & access", "t": "settings" }
           ]
@@ -382,6 +434,7 @@
         {
           "id": "admin",
           "label": "Admin & HR",
+          "ar": "الإدارة وشؤون الموظفين",
           "tabs": [
             { "id": "admin", "label": "Admin & HR", "t": "admin" }
           ]
@@ -389,6 +442,7 @@
         {
           "id": "import",
           "label": "Import",
+          "ar": "استيراد",
           "tabs": [
             { "id": "import", "label": "Import", "t": "import" }
           ]
@@ -396,6 +450,7 @@
         {
           "id": "acct_setup",
           "label": "Accounting set-up",
+          "ar": "إعداد المحاسبة",
           "tabs": [
             { "id": "company", "label": "Company profile", "t": "accounting", "s": "company" },
             { "id": "wavehub", "label": "Wave", "t": "accounting", "s": "wavehub" },
@@ -405,6 +460,7 @@
         {
           "id": "audit",
           "label": "Audit trail",
+          "ar": "سجل المراجعة",
           "tabs": [
             { "id": "audit", "label": "Audit trail", "t": "accounting", "s": "audit" }
           ]
@@ -412,6 +468,7 @@
         {
           "id": "releases",
           "label": "Change schedule",
+          "ar": "جدول التغييرات",
           "tabs": [
             { "id": "releases", "label": "Change schedule", "t": "releases" }
           ]
@@ -419,6 +476,7 @@
         {
           "id": "systemtickets",
           "label": "System tickets",
+          "ar": "تذاكر النظام",
           "tabs": [
             { "id": "systemtickets", "label": "System tickets", "t": "systemtickets" }
           ]
@@ -426,6 +484,7 @@
         {
           "id": "tools",
           "label": "Tools",
+          "ar": "أدوات",
           "tabs": [
             { "id": "ai", "label": "AI assistant", "t": "ai" },
             { "id": "social", "label": "Social studio", "t": "social", "only": "super_admin" },

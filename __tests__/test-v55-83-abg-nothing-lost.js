@@ -100,10 +100,15 @@ Object.keys(codeDest).forEach(function (k) { ok(!!regScreens[k], 'the screen "' 
 // every function line hangs under a screen the register lists
 rows.filter(function (r) { return r.l === 2; }).forEach(function (r) { ok(!!regScreens[r.d], 'register line #' + r.n + ' hangs under an unknown screen "' + r.d + '"'); });
 
-// ── the switch: super admin only, the old menu intact, the screens untouched ──
-ok(/const mayUseNewFrame = userProfile\?\.role === 'super_admin';/.test(page), 'only the super admin may use the new-menu switch');
-ok(/const newFrameOn = mayUseNewFrame && hubFrame === 'new';/.test(page), 'the new menu is on only for a person who may use the switch AND turned it on');
-ok(/\{mayUseNewFrame && \(\s*<div className="px-3 pb-2">\s*<button type="button" onClick=\{toggleHubFrame\}/.test(page), 'the switch is drawn only for a person who may use it');
+// ── the switch, the old menu intact, the screens untouched ──
+// CHANGED ON PURPOSE v55.83-AGV (Max 12 Dec 2026: "Turn on the new GUI for everyone ... default to the new with a button on top to bring back
+// the old GUI"): every signed-in person (outside accountants never reach the page) may use the switch, it sits on the top bar, and the
+// new menu is the default. Was: super admin only, in the left menu, old menu by default.
+ok(/const mayUseNewFrame = !!userProfile && userProfile\.role !== 'accountant';/.test(page), 'every signed-in person may use the new-menu switch');
+ok(/const newFrameOn = mayUseNewFrame && hubFrame === 'new';/.test(page), 'the new menu is on only for a person who may use the switch AND has not turned it off');
+ok(/\{mayUseNewFrame && \(\s*<button type="button" onClick=\{toggleHubFrame\} data-hub-frame="switch"/.test(page) && (page.match(/data-hub-frame="switch"/g) || []).length === 1, 'the switch is drawn once, for a person who may use it');
+ok(page.indexOf('data-hub-frame="switch"') > page.indexOf('{/* PRIMARY ROW — brand, treasury net, user, controls */}') && page.indexOf('data-hub-frame="switch"') < page.indexOf('<aside role="navigation"'), 'the switch is on the top bar, not in the left menu');
+ok(/newFrameOn \? '↺ Back to the old menu' : '★ Use the new menu'/.test(page) && /'العودة إلى القائمة القديمة'/.test(page), 'it says "Back to the old menu" (in Arabic too), and "Use the new menu" when the old one is on');
 ok(/\{newFrameOn && <HubFrameNav /.test(page) && /\{newFrameOn && <HubFrameTabs /.test(page), 'the new menu and its tab strip are drawn only when the new menu is on');
 ok(/\{!newFrameOn && \[\s*\{ group: 'OVERVIEW', items: \['dashboard'\] \},\s*\{ group: '🇺🇸 USA FINANCE', items: \['bank', 'accounting'\] \},/.test(page), 'the old menu groups are still there, shown whenever the new menu is off');
 ok(/\{ group: 'SYSTEM', items: \['admin', 'ai', 'settings', 'import', 'systemtickets', 'releases'\] \},/.test(page), 'the old menu still lists its SYSTEM group');
@@ -122,7 +127,9 @@ var H = (function () { var names = []; var src = p('src/lib/hub-nav.js').replace
   var mod = { exports: {} }; new Function('module', src + '\n;module.exports = {' + names.map(function (n) { return n + ': ' + n; }).join(',') + '};')(mod); return mod.exports; })(); // eslint-disable-line no-new-func
 var fakeStore = { v: 'new', getItem: function () { return this.v; }, setItem: function (k, v) { this.v = v; } };
 ok(H.readFrameChoice(fakeStore, false) === 'old', 'a person who may not use the switch always gets the old menu, whatever their browser remembers');
-ok(H.readFrameChoice(fakeStore, true) === 'new' && H.readFrameChoice(null, true) === 'old' && H.readFrameChoice({ getItem: function () { throw new Error('blocked'); } }, true) === 'old', 'the choice is read from the browser; none or blocked = the old menu');
+// CHANGED ON PURPOSE v55.83-AGV: nothing remembered (or blocked storage) = the new menu, the default for everyone; a new key so every computer starts new
+ok(H.readFrameChoice(fakeStore, true) === 'new' && H.readFrameChoice(null, true) === 'new' && H.readFrameChoice({ getItem: function () { throw new Error('blocked'); } }, true) === 'new' && H.readFrameChoice({ getItem: function () { return null; } }, true) === 'new', 'the choice is read from the browser; none or blocked = the new menu');
+ok(H.FRAME_STORAGE_KEY === 'hub_frame_v2', 'a new key: the old try-out choice is not carried over');
 H.writeFrameChoice(fakeStore, 'old'); ok(H.readFrameChoice(fakeStore, true) === 'old', 'turning the switch off is remembered');
 var all = H.buildFrameMenu(reg, function () { return true; }); var none = H.buildFrameMenu(reg, function () { return false; });
 ok(all.length === reg.groups.length && none.length === 0, 'a person with every screen sees every group; a person with none sees no group');

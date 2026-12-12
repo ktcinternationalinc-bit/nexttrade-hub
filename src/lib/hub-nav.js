@@ -13,9 +13,9 @@ export function buildFrameMenu(registry, canSee) {
     var screens = [];
     (g.screens || []).forEach(function (sc) {
       var tabs = (sc.tabs || []).filter(function (tb) { return canSee(tb) === true; });
-      if (tabs.length) { screens.push({ id: sc.id, label: sc.label, tabs: tabs }); }
+      if (tabs.length) { screens.push({ id: sc.id, label: sc.label, ar: sc.ar || '', tabs: tabs }); }
     });
-    if (screens.length) { out.push({ id: g.id, label: g.label, screens: screens }); }
+    if (screens.length) { out.push({ id: g.id, label: g.label, ar: g.ar || '', screens: screens }); }
   });
   return out;
 }
@@ -47,9 +47,14 @@ export function frameLookFor(menu, key, on) {
   return h && h.group && HUB_LOOK_AREAS.indexOf(h.group.id) >= 0 ? 'black' : null;
 }
 
-export var FRAME_STORAGE_KEY = 'hub_frame_v1';
+// v55.83-AGV (Max 12 Dec 2026: "Turn on the new GUI for everyone ... default to the new with a button on top to bring back the old"):
+// the new menu is the default for everyone; a person who pressed "Back to the old menu" keeps the old one on that computer.
+// A new key, so every computer starts on the new menu once (the old key only ever held the super admin's try-out choice).
+export var FRAME_STORAGE_KEY = 'hub_frame_v2';
 export function readFrameChoice(storage, mayUse) {
   if (!mayUse) { return 'old'; }
-  try { return storage && storage.getItem(FRAME_STORAGE_KEY) === 'new' ? 'new' : 'old'; } catch (e) { return 'old'; }
+  try { return storage && storage.getItem(FRAME_STORAGE_KEY) === 'old' ? 'old' : 'new'; } catch (e) { return 'new'; }
 }
+// the one-time gold strip that tells people about the new menu and the two top-bar buttons; closed once = never again on that computer
+export var MENU_TIP_KEY = 'hub_newmenu_tip_v1';
 export function writeFrameChoice(storage, v) { try { if (storage) { storage.setItem(FRAME_STORAGE_KEY, v === 'new' ? 'new' : 'old'); } } catch (e) {} }

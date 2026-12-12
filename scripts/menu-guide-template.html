@@ -53,6 +53,8 @@ section[id]{scroll-margin-top:56px}
 .moved .to{background:var(--gold);color:#000;font-weight:700;padding:3px 8px;border-radius:2px}
 .find{display:grid;gap:12px}
 label.big{font-weight:700;font-size:15px}
+.ar{font-family:Tahoma,"Segoe UI","Noto Naskh Arabic",Arial,sans-serif;font-weight:400;opacity:.85}
+.ar.blockar{display:block;font-size:13px;margin-top:2px}
 #q{width:100%;font:16px Inter,system-ui,sans-serif;padding:13px 14px;background:#000;color:#fff;border:2px solid var(--gold);border-radius:2px}
 #q:focus{outline:3px solid #fff;outline-offset:1px}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
@@ -120,13 +122,25 @@ footer{color:var(--ink3);font-size:14px;border-top:1px solid var(--line)}
 </style>
 </head>
 <body>
-<nav class="nav" aria-label="Sections"><a href="#map">Old → new</a><a href="#find">Find a screen</a><a href="#new">New menu</a><a href="#old">Old menu</a><a href="#doors">Other doors</a><a href="#changed">What changed</a></nav>
+<nav class="nav" aria-label="Sections"><a href="#find">Find a screen</a><a href="#map">Old → new</a><a href="#new">New menu</a><a href="#old">Old menu</a><a href="#doors">Other doors</a><a href="#changed">What changed</a></nav>
 
 <section class="band"><div class="wrap">
  <h1>Where everything lives in the Hub</h1>
  <p class="lede">Every screen of the Hub, where it sits in the old left-hand menu, where it sits in the new one, and who can open it. Search by screen name or by the job you want to do.</p>
  <div class="notice" role="note" id="notice"></div>
  <div class="figs" id="figs"></div>
+</div></section>
+
+<section class="band" id="find"><div class="wrap find">
+ <h2>Find a screen</h2>
+ <label class="big" for="q">Type a screen name (old or new, English or Arabic), or a job like "wire", "vendor statement", "reminder", "payroll" <span class="ar" dir="rtl" lang="ar">اكتب اسم الشاشة بالعربي أو بالإنجليزي</span></label>
+ <input id="q" type="search" autocomplete="off" placeholder="Search every screen and what is inside it">
+ <div class="tryit">Try: <button type="button" data-q="wire">wire</button><button type="button" data-q="vendor statement">vendor statement</button><button type="button" data-q="reminder">reminder</button><button type="button" data-q="warehouse">warehouse</button><button type="button" data-q="proforma">proforma</button><button type="button" data-q="treasury">treasury</button></div>
+ <div class="chips" id="filters" role="group" aria-label="Show"></div>
+ <div class="legend"><span><i class="blk g">Everyone</i> unless turned off</span><span><i class="blk b">Needs a switch</i> given in Settings</span><span><i class="blk r">Super admin only</i></span><span><i class="blk w">Only in new menu</i></span></div>
+ <div><span id="count"></span></div>
+ <div class="scroll"><table class="stack"><thead><tr><th>Screen</th><th>Old menu: how to get there</th><th>New menu: how to get there</th><th>Who sees it</th></tr></thead><tbody id="rows"></tbody></table></div>
+ <div id="every"></div>
 </div></section>
 
 <section class="band" id="map" style="padding-top:8px"><div class="wrap">
@@ -136,17 +150,6 @@ footer{color:var(--ink3);font-size:14px;border-top:1px solid var(--line)}
  <div class="moved" id="moved" aria-live="polite"></div>
 </div></section>
 
-<section class="band" id="find"><div class="wrap find">
- <h2>Find a screen</h2>
- <label class="big" for="q">Type a screen name, or a job like "wire", "vendor statement", "reminder", "payroll"</label>
- <input id="q" type="search" autocomplete="off" placeholder="Search every screen and what is inside it">
- <div class="tryit">Try: <button type="button" data-q="wire">wire</button><button type="button" data-q="vendor statement">vendor statement</button><button type="button" data-q="reminder">reminder</button><button type="button" data-q="warehouse">warehouse</button><button type="button" data-q="proforma">proforma</button><button type="button" data-q="treasury">treasury</button></div>
- <div class="chips" id="filters" role="group" aria-label="Show"></div>
- <div class="legend"><span><i class="blk g">Everyone</i> unless turned off</span><span><i class="blk b">Needs a switch</i> given in Settings</span><span><i class="blk r">Super admin only</i></span><span><i class="blk w">Only in new menu</i></span></div>
- <div><span id="count"></span></div>
- <div class="scroll"><table class="stack"><thead><tr><th>Screen</th><th>Old menu: how to get there</th><th>New menu: how to get there</th><th>Who sees it</th></tr></thead><tbody id="rows"></tbody></table></div>
- <div id="every"></div>
-</div></section>
 
 <section class="band" id="new"><div class="wrap">
  <h2>The new menu</h2>
@@ -164,7 +167,8 @@ footer{color:var(--ink3);font-size:14px;border-top:1px solid var(--line)}
  <h2>Not a menu line, but still there</h2>
  <p class="cap">Some things live inside a screen or in their own page. This is how to reach them.</p>
  <div class="doors">
-  <div class="door"><h3>This guide</h3><p>The Help button at the top of every screen, in both menus. "Download" saves a copy you can open without the Hub.</p></div>
+  <div class="door"><h3>This guide</h3><p>The gold "Where is my screen?" button at the top of every screen, in both menus. "Download" saves a copy you can open without the Hub.</p></div>
+  <div class="door"><h3>Old menu / new menu</h3><p>The "Back to the old menu" button on the top bar, for everyone. It is remembered on that computer; "Use the new menu" brings the new one back.</p></div>
   <div class="door"><h3>Top bar, on every screen</h3><p>Search, the notification bell, the phone, quick-add, keyboard shortcuts, the language switch and the version badge. Same in both menus.</p></div>
   <div class="door"><h3>Back bar on every USA accounting screen</h3><p>Takes you back to where you came from, with your filters kept. Same in both menus.</p></div>
   <div class="door"><h3>Sign out</h3><p>Bottom of the left menu, in both menus.</p></div>
@@ -172,7 +176,7 @@ footer{color:var(--ink3);font-size:14px;border-top:1px solid var(--line)}
   <div class="door"><h3>Who owns each task</h3><p>On the work feed: the "Pick owners" button. Admins and the super admin only.</p></div>
   <div class="door"><h3>Team activity</h3><p>Old: SYSTEM › Admin › Team Activity. New: Set-up › Admin & HR › Team Activity. Super admin, and people who have others reporting to them.</p></div>
   <div class="door"><h3>In & out (stock bought, scanned, sold, left)</h3><p>Inside Profitability: the "In & out (stock)" view. Old: USA FINANCE › Accounting › REPORTS · SALES & CUSTOMERS › Profitability. New: USA · Reports › Profitability.</p></div>
-  <div class="door"><h3>Tax pack</h3><p>Its own page: hub.ktcus.com/tax-pack. Outside accountants land there right after signing in and see nothing else. The super admin also finds an "Open the Tax pack" link inside Transaction history and Wave clean-up.</p></div>
+  <div class="door"><h3>Tax portal (Tax pack)</h3><p>The gold "Tax portal" item at the top of the left menu, in both menus, for the people it is switched on for. Its own page: hub.ktcus.com/tax-pack. Outside accountants land there right after signing in and see nothing else. The super admin also finds an "Open the Tax pack" link inside Transaction history and Wave clean-up.</p></div>
   <div class="door"><h3>Watch page</h3><p>hub.ktcus.com/watch. Linked as "Full watch page" from My day › My work › Out of the ordinary. Super admin only.</p></div>
   <div class="door"><h3>Warehouse in its own window</h3><p>Live warehouse and Test copy both have an "open in its own window" button. The warehouse keeps its own sign-in.</p></div>
  </div>
@@ -197,7 +201,7 @@ document.getElementById('notice').innerHTML = D.newMenuSuperOnly
  ? '<b>Today only the super admin can turn the new menu on.</b><p>It sits behind a switch nobody else sees. Everyone else still has the old menu. Both menus open the same screens, with the same data and the same permissions.</p>' +
    (D.viewer === 'super' ? '<p>To try it: at the top of the left menu tap the gold button "New menu: OFF · tap to try it". Tap it again to go back. It only changes the menu on that one computer or phone.</p>'
     : '<p>Until it is switched on for everyone, use the "Old menu" column. When it is, use the "New menu" column: the screens and what you may open stay the same.</p>')
- : '<b>The new menu is on.</b><p>Both columns are kept so you can find a screen you knew from the old menu. The screens and what you may open are the same.</p>';
+ : '<b>The new menu is on for everyone.</b><p>Can\'t find a screen you knew? Type its old name below: it shows where it is now. Want the old menu back? Press "Back to the old menu" on the top bar of the Hub (one click brings the new one back). The screens and what you may open are the same.</p><p class="ar" dir="rtl" lang="ar">القائمة الجديدة مفعّلة للجميع. لا تجد شاشة؟ اكتب اسمها القديم في البحث. تريد القائمة القديمة؟ اضغط «العودة إلى القائمة القديمة» في أعلى الـ Hub.</p>';
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const byKey = {}; D.dests.forEach(d => { byKey[d.key] = d; });
 const WHO = { all: ['Everyone', 'g'], sw: ['Needs a switch', 'b'], sa: ['Super admin only', 'r'] };
@@ -277,7 +281,8 @@ const fbox = document.getElementById('filters');
 function renderFilters() { fbox.innerHTML = FILTERS.filter(f => f[0] !== 'mine' || MINE).map(f => '<button type="button" class="chip" data-f="' + f[0] + '" aria-pressed="' + (f[0] === filt) + '">' + esc(f[1]) + ' (' + D.dests.filter(f[2]).length + ')</button>').join(''); }
 renderFilters();
 fbox.addEventListener('click', e => { const b = e.target.closest('[data-f]'); if (!b) return; filt = b.dataset.f; fbox.querySelectorAll('.chip').forEach(c => c.setAttribute('aria-pressed', c.dataset.f === filt)); render(); });
-const hay = d => [d.name, d.oldName, (oldRoute(d) || []).join(' '), (d.nw || []).join(' '), d.who, d.oldGroup, d.newGroup].join(' ').toLowerCase();
+const hay = d => [d.name, d.oldName, (oldRoute(d) || []).join(' '), (d.nw || []).join(' '), (d.nwAr || []).join(' '), d.who, d.oldGroup, d.newGroup].join(' ').toLowerCase();
+const arRoute = d => d.nwAr && d.nwAr.length ? '<span class="ar blockar" dir="rtl" lang="ar">' + d.nwAr.map(esc).join(' › ') + '</span>' : '';
 const qEl = document.getElementById('q');
 let flashKey = '';
 function render() {
@@ -286,7 +291,7 @@ function render() {
  const rows = sorted.filter(d => test(d) && (!words.length || words.every(w => hay(d).indexOf(w) >= 0) || ins[d.key]));
  document.getElementById('count').textContent = rows.length + (rows.length === 1 ? ' screen' : ' screens') + (q ? ' match "' + qEl.value.trim() + '"' : '');
  const mark = t => { const i = t.toLowerCase().indexOf(q); return i < 0 ? esc(t) : esc(t.slice(0, i)) + '<em>' + esc(t.slice(i, i + q.length)) + '</em>' + esc(t.slice(i + q.length)); };
- document.getElementById('rows').innerHTML = rows.map(d => '<tr id="r-' + esc(d.key.replace(/[^a-z0-9]/gi, '-')) + '"' + (d.key === flashKey ? ' class="flash"' : '') + '><td data-l="Screen"><span class="nm">' + esc(d.name) + '</span>' + (d.renamed ? '<span class="was">old name: ' + esc(d.oldName) + '</span>' : '') + (ins[d.key] ? '<span class="inside">Inside: ' + ins[d.key].slice(0, 4).map(mark).join(' · ') + (ins[d.key].length > 4 ? ' · and ' + (ins[d.key].length - 4) + ' more' : '') + '</span>' : '') + '</td><td data-l="Old menu">' + route(oldRoute(d), 'od') + '</td><td data-l="New menu">' + route(d.nw, 'nw') + (d.flag === 'new-only' ? ' <i class="blk w">Only in new menu</i>' : '') + '</td><td data-l="Who sees it">' + whoHtml(d) + (isMine(d.key) ? '<i class="mine">You can open it</i>' : '') + '</td></tr>').join('') || '<tr><td colspan="4">Nothing found. Try a shorter word, or "All screens".</td></tr>';
+ document.getElementById('rows').innerHTML = rows.map(d => '<tr id="r-' + esc(d.key.replace(/[^a-z0-9]/gi, '-')) + '"' + (d.key === flashKey ? ' class="flash"' : '') + '><td data-l="Screen"><span class="nm">' + esc(d.name) + '</span>' + (d.renamed ? '<span class="was">old name: ' + esc(d.oldName) + '</span>' : '') + (ins[d.key] ? '<span class="inside">Inside: ' + ins[d.key].slice(0, 4).map(mark).join(' · ') + (ins[d.key].length > 4 ? ' · and ' + (ins[d.key].length - 4) + ' more' : '') + '</span>' : '') + '</td><td data-l="Old menu">' + route(oldRoute(d), 'od') + '</td><td data-l="New menu">' + route(d.nw, 'nw') + arRoute(d) + (d.flag === 'new-only' ? ' <i class="blk w">Only in new menu</i>' : '') + '</td><td data-l="Who sees it">' + whoHtml(d) + (isMine(d.key) ? '<i class="mine">You can open it</i>' : '') + '</td></tr>').join('') || '<tr><td colspan="4">Nothing found. Try a shorter word, or "All screens".</td></tr>';
  const ev = []; ['header', 'accounting_shell'].forEach(k => { if (ins[k]) ev.push((k === 'header' ? 'Top bar, every screen: ' : 'Every USA accounting screen: ') + ins[k].map(mark).join(' · ')); });
  document.getElementById('every').innerHTML = ev.map(t => '<p class="inside">' + t + '</p>').join('');
 }
@@ -300,7 +305,7 @@ const itemBtn = (d, label, sub) => '<li><button type="button" class="item" data-
 function renderCards() {
 document.getElementById('newcards').innerHTML = D.newMenu.map(g => {
  const n = g.lines.reduce((a, l) => a + l.tabs.length, 0);
- return '<article class="card"><header><span>' + esc(g.label) + '</span><small>' + n + (n === 1 ? ' screen' : ' screens') + '</small></header><ul>' + g.lines.map(l => {
+ return '<article class="card"><header><span>' + esc(g.label) + (g.ar ? ' <span class="ar" dir="rtl" lang="ar">' + esc(g.ar) + '</span>' : '') + '</span><small>' + n + (n === 1 ? ' screen' : ' screens') + '</small></header><ul>' + g.lines.map(l => {
   const one = l.tabs.length === 1 && l.tabs[0].label === l.label;
   const sub = d => d.flag === 'new-only' ? '<i>new</i> · no button in the old menu' : 'was: ' + esc((d.top ? oldRoute(d).slice(-2) : oldRoute(d).slice(1)).join(' › '));
   if (one) { const d = byKey[l.tabs[0].key]; return itemBtn(d, l.label, sub(d)); }
@@ -346,6 +351,12 @@ document.addEventListener('click', e => {
  const t = document.getElementById(a.getAttribute('href').slice(1));
  e.preventDefault();
  if (t) t.scrollIntoView({ block: 'start' });
+});
+
+// the Hub asks for the search box when the guide opens ("Where is my screen?"): the typing goes straight into it
+window.addEventListener('message', e => {
+ if (e.source !== window.parent || !e.data || e.data.type !== 'hub-guide-find') return;
+ document.getElementById('find').scrollIntoView({ block: 'start' }); qEl.focus();
 });
 
 // Esc: in the search box with words in it, clear the words; anywhere else, ask the Hub to close the guide. Keys typed in here never
