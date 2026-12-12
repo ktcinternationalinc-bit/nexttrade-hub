@@ -23,7 +23,7 @@ import RulesBox, { RuleForm } from './PortalRules';
 import { IE_RULES_SENTENCE, ieRuleDraft } from '../../lib/portal-line-rules';
 // KTC Internal view (Max 12 Dec 2026): the same Tax view / Internal view switch as the Profit & Loss
 import { ViewSwitch, InternalSummary } from './PortalReports';
-import { SOURCES, INTERNAL_SOURCE, INTERNAL_NOTE } from '../../lib/tax-pack-reports';
+import { SOURCES, INTERNAL_SOURCE, INTERNAL_NOTE, INTERNAL_KEPT, INTERNAL_NO_MOVES } from '../../lib/tax-pack-reports';
 
 var C = THEME; var GOLD = C.gold || '#c9a640';
 var SHORT = { ktc: 'KTC', nextrade: 'Nextrade', rtm: 'RTM' };
@@ -103,7 +103,8 @@ export default function PortalIncomeExpenses(props) {
 
   function openCat(o) {
     var n = ++linesNo.current; setOpen(o); setEdit(null); setLines(null); setLinesErr(''); setLinesBusy(true); setLimit(PAGE); setLineFind(''); resetDocs();
-    ask('ie_lines', o.review ? { review: true } : { account: o.account }, period, true).then(function (j) {
+    // o.internal: a row of the Internal view — its lines are read with internal: true (Codex QA 12 Dec 2026: every row opens its records)
+    ask('ie_lines', o.review ? { review: true } : o.internal ? { account: o.account, internal: true } : { account: o.account }, period, true).then(function (j) {
       if (n !== linesNo.current) { return; }
       setLinesBusy(false); if (j && j.ok) { setLines(j); } else { setLinesErr((j && j.error) || 'Could not load the lines.'); }
     });
@@ -222,19 +223,25 @@ export default function PortalIncomeExpenses(props) {
   // ── v55.83-AGZ — documents: ask the server what the Hub holds for the lines on screen (each line once; at most a page per question) ──
   useEffect(function () {
     if (!lines || !lines.data) { return; }
-    var qs = ieDocRefs(shownLines.slice(0, limit).map(function (x) { return x.l; }), docsAsked.current);
+    // KTC's Internal view: RTM's own bank lines (company 'rtm') are asked under RTM — the accountant route checks RTM's rights
+    var vis = shownLines.slice(0, limit).map(function (x) { return x.l; });
+    var qs = ieDocRefs(vis.filter(function (l) { return !l.company || l.company === company; }), docsAsked.current)
+      .concat(company === 'rtm' ? [] : ieDocRefs(vis.filter(function (l) { return l.company === 'rtm'; }), docsAsked.current).map(function (q) { return Object.assign(q, { company: 'rtm' }); }));
     if (!qs.length) { return; }
     var n = linesNo.current;
     qs.forEach(function (q) { q.keys.forEach(function (k) { docsAsked.current[k] = true; }); });
     qs.reduce(function (p, q) { return p.then(function () { return askDocs(q, n); }); }, Promise.resolve());
   }, [shownLines, limit, docsTry]); // eslint-disable-line react-hooks/exhaustive-deps
   function askDocs(q, n) {
+    var company = q.company || props.company; // the lines' own company (RTM's lines in KTC's Internal view)
     var asks = [portalCall({ action: 'line_documents', company: company, bank: q.bank, wave: q.wave }), q.bank.length ? statementsCall({ action: 'line_statements', company: company, line_ids: q.bank }) : Promise.resolve(null)];
     return Promise.all(asks).then(function (rs) {
       if (n !== linesNo.current) { return; } // another category (or period) is on screen now
       var a = rs[0]; var st = rs[1];
       if (!a || !a.ok) { q.keys.forEach(function (k) { delete docsAsked.current[k]; }); setDocsErr((a && a.error) || 'The documents could not be read.'); return; }
-      setDocs(function (cur) { return Object.assign({}, cur, ieDocsMerge(q, a, st && st.ok ? st.statements : null)); });
+      var got = ieDocsMerge(q, a, st && st.ok ? st.statements : null);
+      if (q.company) { Object.keys(got).forEach(function (k) { got[k] = got[k].map(function (d) { return Object.assign({}, d, { company: q.company }); }); }); }
+      setDocs(function (cur) { return Object.assign({}, cur, got); });
       // statements: a person the statements route does not open (403) simply gets none; anything else is said
       var more = [].concat(a.notes || []).concat(st && !st.ok && st.http_status !== 403 ? ['Bank statements could not be checked right now' + (st.error ? ' (' + st.error + ')' : '') + '.'] : []);
       if (more.length) { setDocNotes(function (cur) { var x = cur.slice(); more.forEach(function (m) { if (x.indexOf(m) < 0) { x.push(m); } }); return x; }); }
@@ -243,6 +250,7 @@ export default function PortalIncomeExpenses(props) {
   // open one document of line i: a bill's file or a file attached to the bank line (a 60-second link), a statement PDF (through the statements
   // route in parts), an invoice (the Hub's own view of it, right here)
   function openDoc(d, i, di) {
+    var company = d.company || props.company; // a file on one of RTM's lines (KTC's Internal view) opens under RTM's rights
     var n = linesNo.current;
     function still() { return n === linesNo.current; }
     setDocMsg({ row: i, busy: di });
@@ -316,11 +324,11 @@ export default function PortalIncomeExpenses(props) {
         <button type="button" style={ctl} onClick={function () { load(true); }} disabled={busy || innerBusy}>Refresh</button>
       </span>
     </div>
-    {mayInternal && <ViewSwitch view={view} onPick={function (v) { if (v === 'internal') { close(); } setView(v); }} busy={innerBusy} />}
+    {mayInternal && <ViewSwitch view={view} onPick={function (v) { if (v !== view) { close(); } setView(v); }} busy={innerBusy} />}
     {internalOn && innerBusy && !inner && <div role="status" style={{ color: C.dim, padding: '10px 0' }}>Reading the Internal view…</div>}
     {internalOn && innerErr && !inner && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{innerErr} <button type="button" style={Object.assign({}, small, { marginLeft: 8 })} onClick={function () { setInnerErr(''); }}>Try again</button></div>}
     {internalOn && inner && <InternalSummary s={inner.internal.summary} />}
-    {internalOn && inner && <div style={{ color: C.dim, fontSize: 13, marginBottom: 10 }}>In the Internal view the categories do not open their lines and nothing can be moved — switch to Tax view for that.</div>}
+    {internalOn && inner && <div style={{ color: C.dim, fontSize: 13, marginBottom: 10 }}>Every category opens its lines: an “RTM: …” category opens RTM’s bank lines, “{INTERNAL_KEPT}” opens KTC’s sends. {INTERNAL_NO_MOVES}</div>}
     {rulesOpen && !open && <RulesBox key={company} company={company} mayEdit={mayRuleEdit} onClose={function () { setRulesOpen(false); }} onChanged={rulesChanged} />}
     {err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{err}</div>}
     {toast && <div role="status" style={{ background: C.ok, color: '#000', padding: '8px 12px', marginBottom: 12, fontWeight: 700 }}>{toast}</div>}
@@ -353,8 +361,8 @@ export default function PortalIncomeExpenses(props) {
               return [<tr key={'h' + s.group}><td colSpan={6} style={Object.assign({}, cell, { color: GOLD, fontWeight: 800, fontSize: 12, letterSpacing: 0.8, textTransform: 'uppercase', background: '#0a0a0a', paddingTop: 12 })}>{s.label}</td></tr>]
                 .concat(s.shown.map(function (r) {
                   var isOpen = open && !open.review && open.account === r.account;
-                  var canOpen = !r.adjustment && !internalOn; // the Internal view's rows are not one book's lines
-                  return <tr key={s.group + '|' + r.account} className={isOpen ? 'tp-open' : undefined} onClick={canOpen ? function () { openCat({ account: r.account }); } : undefined} style={{ cursor: canOpen ? 'pointer' : 'default' }} tabIndex={canOpen ? 0 : undefined} onKeyDown={canOpen ? function (e) { if (e.key === 'Enter') { openCat({ account: r.account }); } } : undefined}>
+                  var canOpen = !r.adjustment;
+                  return <tr key={s.group + '|' + r.account} className={isOpen ? 'tp-open' : undefined} onClick={canOpen ? function () { openCat({ account: r.account, internal: internalOn }); } : undefined} style={{ cursor: canOpen ? 'pointer' : 'default' }} tabIndex={canOpen ? 0 : undefined} onKeyDown={canOpen ? function (e) { if (e.key === 'Enter') { openCat({ account: r.account, internal: internalOn }); } } : undefined}>
                     <td style={Object.assign({}, cell, { borderLeft: '3px solid ' + (isOpen ? GOLD : 'transparent') })}>
                       <span style={{ fontWeight: 600 }}>{r.account}</span>
                       {r.adjustment && <span style={{ color: C.dim, fontSize: 12 }}> · cash-basis line, no lines of its own</span>}
@@ -362,7 +370,7 @@ export default function PortalIncomeExpenses(props) {
                       {r.guessed && <span title="Sorted by its name — the accountant confirms it" style={{ background: '#3f3f46', color: '#fff', fontSize: 11, fontWeight: 700, padding: '1px 6px', marginLeft: 6 }}>Sorted by name</span>}
                       {r.moved_lines > 0 && <span style={{ color: GOLD, fontSize: 12 }}> · {r.moved_lines} moved here</span>}
                       {r.payroll && <span style={{ color: C.dim, fontSize: 12 }}> · payroll</span>}
-                      {r.sources.indexOf(INTERNAL_SOURCE) >= 0 && <span style={{ background: GOLD, color: '#000', fontSize: 11, fontWeight: 800, padding: '1px 6px', marginLeft: 6 }}>{r.lines_known ? 'RTM spent' : 'sent − spent'}</span>}
+                      {r.sources.indexOf(INTERNAL_SOURCE) >= 0 && <span style={{ background: GOLD, color: '#000', fontSize: 11, fontWeight: 800, padding: '1px 6px', marginLeft: 6 }}>{r.lines_known ? 'RTM spending' : 'sent − categorised'}</span>}
                     </td>
                     <td style={cell}>{r.sources.map(tag)}</td>
                     <td style={num}>{r.lines_known ? count(r.lines) : '—'}</td>
@@ -396,7 +404,8 @@ export default function PortalIncomeExpenses(props) {
       </div>
       {toast && <div role="status" style={{ background: C.ok, color: '#000', padding: '7px 12px', marginBottom: 10, fontWeight: 700 }}>{toast}</div>}
       {warn && <div role="alert" style={{ background: C.check, color: '#000', padding: '7px 12px', marginBottom: 10, fontWeight: 700 }}>{warn}</div>}
-      {!mayMove && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>Changing a line’s category is switched on per person by the super admin (“Change categories”).</div>}
+      {open.internal && <div style={{ background: C.gold, color: '#000', fontWeight: 700, fontSize: 13, padding: '5px 10px', marginBottom: 8 }}>{INTERNAL_NO_MOVES}</div>}
+      {!mayMove && !open.internal && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>Changing a line’s category is switched on per person by the super admin (“Change categories”).</div>}
       {rulesOpen && open && <RulesBox key={company} company={company} mayEdit={mayRuleEdit} onClose={function () { setRulesOpen(false); }} onChanged={rulesChanged} />}
       {mayRuleEdit && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>{IE_RULES_SENTENCE} “Make a rule” on a Hub bank line starts a rule from its words; “Rules” lists them all.</div>}
       {docsErr && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '7px 12px', marginBottom: 10, fontWeight: 600 }}>{docsErr} <button type="button" style={Object.assign({}, small, { marginLeft: 8 })} onClick={function () { setDocsErr(''); setDocsTry(docsTry + 1); }}>Try again</button></div>}
@@ -426,7 +435,7 @@ export default function PortalIncomeExpenses(props) {
                   <td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>{docCell(l, i)}</td>
                   <td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>
                     {mayMove && l.move && !editing && <button type="button" style={Object.assign({}, ctl, { padding: '3px 10px', fontSize: 12, borderColor: GOLD, color: GOLD })} onClick={function () { startEdit(i, l); }}>Change</button>}
-                    {mayMove && !l.move && <span title={l.no_move || ''} style={{ color: C.dim, fontSize: 12, cursor: 'help' }}>Fixed here ⓘ</span>}
+                    {mayMove && !l.move && !open.internal && <span title={l.no_move || ''} style={{ color: C.dim, fontSize: 12, cursor: 'help' }}>Fixed here ⓘ</span>}
                     {mayRuleEdit && l.rule && ruleRow !== i && <button type="button" style={Object.assign({}, small, { marginLeft: 6 })} onClick={function () { setRuleRow(i); setToast(''); }} title={IE_RULES_SENTENCE}>Make a rule</button>}
                   </td>
                 </tr>].concat(editing ? [<tr key={'e' + i} style={{ background: '#14110a' }}><td colSpan={9} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })}>
