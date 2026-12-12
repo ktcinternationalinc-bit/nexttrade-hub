@@ -57,8 +57,7 @@ export function RuleForm(props) {
         setUnsure(true); setMsg(IE_RULE_LOST.checking); if (props.onLost) { props.onLost(); }
         ieRuleLostReadback(company, f, rulesCall).then(function (rb) {
           if (rb.state === 'saved') { setUnsure(false); if (props.onSaved) { props.onSaved(IE_RULE_LOST.saved, rb.answer); } return; }
-          if (rb.state === 'not_saved') { setUnsure(false); setMsg(IE_RULE_LOST.notSaved); return; }
-          setMsg(IE_RULE_LOST.unknown); // stays locked: only Cancel
+          setMsg(rb.absent ? IE_RULE_LOST.absent : IE_RULE_LOST.unknown); // stays locked (fields and Save): only Cancel
         });
         return;
       }
@@ -69,14 +68,14 @@ export function RuleForm(props) {
   return <div style={{ border: '1px solid ' + GOLD, background: '#14110a', padding: '8px 10px' }} aria-label={props.title || 'Make a rule'}>
     <div style={{ fontWeight: 800, color: GOLD, marginBottom: 6 }}>{props.title || 'Make a rule'} · {NAME[company]}</div>
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-      {modes.length > 1 && <select value={f.match_mode} onChange={function (e) { set('match_mode', e.target.value); }} style={ctl} aria-label="How the rule matches" disabled={saving}>
+      {modes.length > 1 && <select value={f.match_mode} onChange={function (e) { set('match_mode', e.target.value); }} style={ctl} aria-label="How the rule matches" disabled={saving || unsure}>
         {modes.map(function (m) { return <option key={m[0]} value={m[0]}>{m[1]}</option>; })}</select>}
       {modes.length === 1 && <span style={{ color: C.dim, fontSize: 13 }}>{modes[0][1]}</span>}
       <input type="text" value={f.match_text} maxLength={120} onChange={function (e) { set('match_text', e.target.value); }} aria-label={keyword ? 'The words' : 'The description contains'}
-        placeholder={keyword ? 'e.g. acme, freight' : 'e.g. acme freight'} style={Object.assign({}, ctl, { cursor: 'text', minWidth: 220 })} disabled={saving} />
-      {company !== 'ktc' && <select value={f.direction} onChange={function (e) { set('direction', e.target.value); }} style={ctl} aria-label="Money direction" disabled={saving}>
+        placeholder={keyword ? 'e.g. acme, freight' : 'e.g. acme freight'} style={Object.assign({}, ctl, { cursor: 'text', minWidth: 220 })} disabled={saving || unsure} />
+      {company !== 'ktc' && <select value={f.direction} onChange={function (e) { set('direction', e.target.value); }} style={ctl} aria-label="Money direction" disabled={saving || unsure}>
         {['any', 'out', 'in'].map(function (d) { return <option key={d} value={d}>{IE_DIRECTION_WORDS[d]}</option>; })}</select>}
-      <select value={f.category_key} onChange={function (e) { set('category_key', e.target.value); }} style={Object.assign({}, ctl, { minWidth: 220 })} aria-label="Category" disabled={saving || cats === null}>
+      <select value={f.category_key} onChange={function (e) { set('category_key', e.target.value); }} style={Object.assign({}, ctl, { minWidth: 220 })} aria-label="Category" disabled={saving || unsure || cats === null}>
         <option value="">{cats === null ? 'Reading the categories…' : 'Pick the category…'}</option>
         {choices.map(function (c) { return <option key={c.key} value={c.key}>{c.label}</option>; })}
         {f.category_key && !choices.some(function (c) { return c.key === f.category_key; }) && <option value={f.category_key}>{f.category_key} (switched off or another direction)</option>}

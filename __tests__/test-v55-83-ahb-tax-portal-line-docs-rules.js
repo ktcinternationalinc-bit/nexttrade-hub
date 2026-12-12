@@ -190,13 +190,16 @@ function kinds(list) { return (list || []).map(function (d) { return d.kind + ':
     var rb = await RL.ieRuleLostReadback('ktc', draftK, fakeCall(listed));
     check('saved on the server, answer lost → read the rules once, it is there → “saved”, and KTC reports refresh (it may have filled lines)', rb.state === 'saved' && rb.answer.possibly_applied === true && rb.answer.rule.id === 'r9' && calls.length === 1 && calls[0].body.action === 'list', rb);
     calls = []; rb = await RL.ieRuleLostReadback('ktc', draftK, fakeCall({ ok: true, rules: [{ id: 'r8', match_text: 'acme freight', match_mode: 'phrase', classification: 'travel', active: true }] }));
-    check('not saved, answer lost → the rule is not in the list → “not saved” (Save unlocks); nothing is saved again by itself', rb.state === 'not_saved' && calls.length === 1 && calls.every(function (c) { return c.body.action === 'list'; }), rb);
+    check('answer lost and the rule is not in the list → still UNKNOWN (the save may still finish): Save stays locked; nothing is saved again by itself', rb.state === 'unknown' && rb.absent === true && calls.length === 1 && calls.every(function (c) { return c.body.action === 'list'; }), rb);
     rb = await RL.ieRuleLostReadback('nextrade', { id: null, match_text: 'acme', match_mode: 'all_keywords', category_key: 'freight', direction: 'out' }, fakeCall({ ok: false, lost: true }));
     check('the re-read fails too → “still not confirmed” (Save stays locked)', rb.state === 'unknown', rb);
     rb = await RL.ieRuleLostReadback('nextrade', { id: 'r5', match_text: 'acme', match_mode: 'all_keywords', category_key: 'freight', direction: 'out' }, fakeCall({ ok: true, rules: [{ id: 'r5', match_text: 'acme', match_mode: 'all_keywords', category_key: 'fuel', direction: 'out' }] }));
-    check('a change to a rule: that rule still has its old category → “not saved”', rb.state === 'not_saved', rb);
-    var PR = rd('src/components/accounting-portal/PortalRules.jsx'); var PIE = rd('src/components/accounting-portal/PortalIncomeExpenses.jsx');
+    check('a change to a rule: that rule still has its old category → still unknown (locked), never “not saved”', rb.state === 'unknown' && rb.absent === true, rb);
+    check('no “not saved” answer exists after a lost save (only saved / unknown)', !/not_saved/.test(rd('src/lib/portal-line-rules.js')) && !/not_saved/.test(PR0()));
+    function PR0() { return rd('src/components/accounting-portal/PortalRules.jsx'); }
+    var PR = PR0(); var PIE = rd('src/components/accounting-portal/PortalIncomeExpenses.jsx');
     check('the form (inline on a line and in Rules) locks Save while the outcome is unknown and only reads back — no second save', /disabled=\{!!problem \|\| saving \|\| unsure\}/.test(PR) && /if \(problem \|\| saving \|\| unsure\) \{ return; \}/.test(PR) && /ieRuleLostReadback\(company, f, rulesCall\)/.test(PR) && (PR.match(/ieRuleSaveRequest\(company, f\)/g) || []).length === 1);
+    check('while unknown, the rule’s fields are locked too (no stale draft confirmed); only a read-back “saved” unlocks; Cancel stays open', (PR.match(/disabled=\{saving \|\| unsure\}/g) || []).length === 3 && /onClick=\{props\.onCancel\} disabled=\{saving\}/.test(PR) && /disabled=\{saving \|\| unsure \|\| cats === null\}/.test(PR) && (PR.match(/setUnsure\(false\)/g) || []).length === 1);
     check('a read-back “saved” for KTC refreshes the reports (inline form and Rules list)', /j\.possibly_applied\)\) \{ rulesChanged\(\); \}/.test(PIE) && /j\.possibly_applied\) && props\.onChanged/.test(PR));
     console.log('3. the accountant route: line_documents and line_file_open');
     fixture();

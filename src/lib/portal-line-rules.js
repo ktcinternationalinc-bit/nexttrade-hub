@@ -129,15 +129,16 @@ export function ieRuleFindSaved(company, rules, form) {
 export var IE_RULE_LOST = {
   checking: 'Not confirmed: the answer did not come back. Reading the rules again to see if it was saved — Save is locked until then.',
   saved: 'It was saved: the rule is in the list now (read again after the answer was lost).',
-  notSaved: 'It was not saved: the rule is not in the list. You can save it again.',
+  absent: 'Still not confirmed: the rule is not in the list yet, but the save may still be finishing. Close this and look at the Rules list in a minute — save again only if it is still not there.',
   unknown: 'Still not confirmed: the rules could not be read again. Close this and look at the Rules list before saving again.',
 };
-// read the rules once after a lost answer (call = rulesCall). → { state: 'saved' | 'not_saved' | 'unknown', answer } — never saves again by itself
+// read the rules once after a lost answer (call = rulesCall). → { state: 'saved' | 'unknown', absent, answer } — never saves again by itself.
+// Codex 12 Dec: the rule NOT being in the list is not proof it was never saved (the lost save may still finish) → still unknown, Save stays locked.
 export function ieRuleLostReadback(company, form, call) {
   return Promise.resolve(call(ieRulesListRequest(company))).then(function (j) {
     if (!j || j.ok !== true) { return { state: 'unknown' }; }
     var hit = ieRuleFindSaved(company, ieRulesOf(company, j), form);
-    return hit ? { state: 'saved', answer: { ok: true, readback: true, rule: hit, possibly_applied: company === 'ktc' } } : { state: 'not_saved' };
+    return hit ? { state: 'saved', answer: { ok: true, readback: true, rule: hit, possibly_applied: company === 'ktc' } } : { state: 'unknown', absent: true };
   }, function () { return { state: 'unknown' }; });
 }
 // the plain answer after a save
