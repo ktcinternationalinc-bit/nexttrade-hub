@@ -428,7 +428,7 @@ export function list1099(payments, year, today) {
     // a refund (p.refund, negative amount) lowers what was paid to that payee; anything else must be a positive payment
     if (!p || String(p.date || '').substring(0, 4) !== y || !(p.refund === true ? n(p.amount_minor) < 0 : n(p.amount_minor) > 0)) { return; }
     var payee = p.payee || 'Unknown payee'; var k = payeeKey(payee);
-    var r = by[k] || (by[k] = { payee: payee, key: k, total_minor: 0, card_minor: 0, goods_minor: 0, freight_minor: 0, service_minor: 0, unclear_minor: 0, mixed_minor: 0, unconfirmed_minor: 0, unverified_method_minor: 0, count: 0, accounts: {}, sources: {}, first: p.date, last: p.date });
+    var r = by[k] || (by[k] = { payee: payee, key: k, total_minor: 0, card_minor: 0, goods_minor: 0, freight_minor: 0, service_minor: 0, unclear_minor: 0, mixed_minor: 0, unconfirmed_minor: 0, unconfirmed_count: 0, unverified_method_minor: 0, count: 0, accounts: {}, sources: {}, first: p.date, last: p.date });
     if (p.refund !== true) { r.count++; } r.accounts[p.account || ''] = true; r.sources[p.source] = true;
     if (p.date < r.first) { r.first = p.date; } if (p.date > r.last) { r.last = p.date; }
     var amount = n(p.amount_minor);
@@ -439,7 +439,7 @@ export function list1099(payments, year, today) {
     if (p.purpose === 'service') { r.service_minor += amount; }
     if (p.purpose === 'review_cogs') { r.unclear_minor += amount; }
     if (p.purpose === 'mixed') { r.mixed_minor += amount; }
-    if (p.no_money_seen) { r.unconfirmed_minor += amount; } else if (p.method_unknown) { r.unverified_method_minor += amount; }
+    if (p.no_money_seen) { r.unconfirmed_minor += amount; if (p.refund !== true) { r.unconfirmed_count++; } } else if (p.method_unknown) { r.unverified_method_minor += amount; }
   });
   var rows = Object.keys(by).map(function (k) { var r = by[k]; var e = entityType(r.payee); var flags = [];
     if (NOT_A_1099.test(r.payee)) { flags.push('Government, bank or large company — usually not a 1099 payee'); }
@@ -452,7 +452,7 @@ export function list1099(payments, year, today) {
     if (r.unverified_method_minor > 0) { flags.push('Payment method unverified for $' + (r.unverified_method_minor / 100).toFixed(2) + ' in the cash import. Check payment records.'); }
     if (r.card_minor > 0) { flags.push('Card payments of ' + (r.card_minor / 100).toFixed(2) + ' left out — the card company reports those'); }
     if (/\b(chk|sav|checking|savings)\b/i.test(r.payee) || /^transfer\b/i.test(r.payee)) { flags.push('Looks like a bank transfer — check whether this is a vendor or one of our own accounts'); }
-    return { payee: r.payee, total_minor: r.total_minor, card_minor: r.card_minor, goods_minor: r.goods_minor, freight_minor: r.freight_minor, service_minor: r.service_minor, unclear_minor: r.unclear_minor, mixed_minor: r.mixed_minor, unconfirmed_minor: r.unconfirmed_minor, unverified_method_minor: r.unverified_method_minor, count: r.count, first: r.first, last: r.last,
+    return { payee: r.payee, total_minor: r.total_minor, card_minor: r.card_minor, goods_minor: r.goods_minor, freight_minor: r.freight_minor, service_minor: r.service_minor, unclear_minor: r.unclear_minor, mixed_minor: r.mixed_minor, unconfirmed_minor: r.unconfirmed_minor, unconfirmed_count: r.unconfirmed_count, confirmed_count: r.count - r.unconfirmed_count, unverified_method_minor: r.unverified_method_minor, count: r.count, first: r.first, last: r.last,
       accounts: Object.keys(r.accounts).filter(Boolean).sort(), sources: Object.keys(r.sources), entity: e.type, entity_words: e.words, flags: flags };
   }).filter(function (r) { return r.total_minor >= limit || (r.entity === 'lawyer' && r.total_minor >= LIMIT_1099_ATTORNEY_MINOR); }).map(function (r) {
     if (r.total_minor < limit) { r.flags.push('Below the $' + (limit / 100).toFixed(0) + ' floor for ' + y + ', listed because an attorney’s gross proceeds still need a 1099 from $600. Check what the payment was for.'); }
@@ -670,8 +670,8 @@ export function exportRows(report, data) {
       if (a.summary.overpaid_minor) { rows.push(['', 'Overpaid / credits (not in the total)', '', '', '', d2(a.summary.overpaid_minor)]); }
     });
   } else if (report === 'list_1099') {
-    rows.push(['Payee', 'Paid in ' + data.year + ' (USD, known card payments excluded)', 'Booked, no bank or card payment found (USD)', 'Payments', 'First', 'Last', 'Looks like', 'Accounts', 'Check', 'Sources']);
-    (data.rows || []).forEach(function (r) { rows.push([r.payee, d2(r.total_minor - n(r.unconfirmed_minor)), d2(n(r.unconfirmed_minor)), r.count, r.first, r.last, r.entity_words, r.accounts.join('; '), r.flags.join(' · '), (r.sources || []).map(function (s) { return SOURCES[s] || s; }).join('; ')]); });
+    rows.push(['Payee', 'Paid in ' + data.year + ' (USD, known card payments excluded)', 'Booked, no bank or card payment found (USD)', 'Confirmed payments', 'First', 'Last', 'Looks like', 'Accounts', 'Check', 'Sources']);
+    (data.rows || []).forEach(function (r) { rows.push([r.payee, d2(r.total_minor - n(r.unconfirmed_minor)), d2(n(r.unconfirmed_minor)), r.count - n(r.unconfirmed_count), r.first, r.last, r.entity_words, r.accounts.join('; '), r.flags.join(' · '), (r.sources || []).map(function (s) { return SOURCES[s] || s; }).join('; ')]); });
   } else if (report === 'readiness') {
     rows.push(['Status', 'Area', 'What']);
     (data.items || []).forEach(function (r) { rows.push([r.level === 'gap' ? 'GAP' : r.level === 'check' ? 'CHECK' : 'OK', r.area, r.text]); });
