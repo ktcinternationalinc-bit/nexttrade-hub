@@ -695,7 +695,8 @@ export var TP_PORTAL_REPORTS = Object.assign({}, TP_REPORTS, {
   pnl_months: 'Profit & Loss by month', pnl_compare: 'Profit & Loss vs last year', cash_flow: 'Cash Flow Statement', sales_by_customer: 'Sales by customer',
 });
 // Requests the route answers for the portal beside the reports above (never in the whole-year workbook)
-export var TP_PORTAL_ACTIONS = { pnl_months: 1, pnl_compare: 1, cash_flow: 1, sales_by_customer: 1, drill: 1, home: 1, payroll: 1, payroll_file: 1 };
+export var TP_PORTAL_ACTIONS = { pnl_months: 1, pnl_compare: 1, cash_flow: 1, sales_by_customer: 1, drill: 1, home: 1, payroll: 1, payroll_file: 1,
+  ie_categories: 1, ie_lines: 1, ie_targets: 1 }; // AGW: Tax portal → Income & expenses (portal-income-expenses.js)
 // "Whole year → one Excel": every report, in the order an accountant reads them
 export var TP_WORKBOOK = ['readiness', 'profit_loss', 'pnl_months', 'pnl_compare', 'balance_sheet', 'trial_balance', 'general_ledger', 'aging', 'cash_flow', 'sales_by_customer', 'list_1099'];
 // One short line under each report: where its numbers come from (the SOURCES tags say which book, by date)

@@ -21,6 +21,7 @@ import { ReportView } from './PortalReports';
 import PortalHome from './PortalHome';
 import { Tax1099, Payroll } from './PortalTax';
 import PortalHistory from './PortalHistory';
+import PortalIncomeExpenses from './PortalIncomeExpenses'; // v55.83-AGW: Income & expenses — by category, the lines, change a line’s category
 // The Data build's sections (each takes { company, from, to, scope, theme }); default or named export, whichever the file has
 import * as TransactionsPart from './PortalTransactions';
 import * as SalesPart from './PortalSales';
@@ -77,6 +78,7 @@ export default function AccountingPortal() {
   var [navOpen, setNavOpen] = useState(false);
   var readNumber = useRef(0);
   var cache = useRef({}); // answers already read this visit (reports are read-only; "Refresh" reads again)
+  function forgetAnswers() { cache.current = {}; } // a line moved (Income & expenses): every report reads the books again
 
   useEffect(function () { supabase.auth.getSession().then(function (s) { var ses = s && s.data && s.data.session; setSignedIn(!!ses); setEmail((ses && ses.user && ses.user.email) || ''); }); }, []);
   useEffect(function () {
@@ -176,7 +178,7 @@ export default function AccountingPortal() {
         <div className="tp-shell">
           <nav className={'tp-nav' + (navOpen ? ' tp-nav-open' : '')} aria-label="Accounting portal menu">
             <div style={{ padding: '16px 14px 10px', borderBottom: '1px solid ' + C.line }}>
-              <div style={{ fontSize: 17, fontWeight: 800, letterSpacing: 0.2 }}>Accounting</div>
+              <div className="tp-brand"><span className="tp-mark">KTC</span><span style={{ fontSize: 17, fontWeight: 800, letterSpacing: 0.2 }}>Tax portal</span></div>
               <div style={{ color: C.dim, fontSize: 12, marginTop: 2 }}>{TP_COMPANIES[company] ? TP_COMPANIES[company].label : ''}</div>
             </div>
             {!ready && <div style={{ color: C.dim, fontSize: 13, padding: 14 }}>Checking what is open to you…</div>}
@@ -228,6 +230,7 @@ export default function AccountingPortal() {
               {Part && <Part key={section + company} company={company} from={period ? period.from : ''} to={period ? period.to : ''} scope={acct} theme={THEME} />}
               {section === 'payroll' && mayOpen && canOpen('payroll') && <Payroll key={company} company={company} period={period || yearPeriod(company, year)} ask={ask} theme={THEME} />}
               {section === 'history' && histBooks && histBooks.length > 0 && <PortalHistory books={histBooks} />}
+              {section === 'income_expenses' && mayOpen && <PortalIncomeExpenses key={company} company={company} period={period} basis={basis} ask={ask} acct={acct} superAdmin={!!(tpScope && tpScope.super_admin === true)} onChanged={forgetAnswers} />}
               {reportKey && <div>
                 {section === 'profit_loss' && <div role="tablist" aria-label="Profit & Loss view" style={{ display: 'flex', gap: 0, marginBottom: 12 }}>
                   {PNL_VIEWS.map(function (v) { return <button key={v[0]} type="button" role="tab" aria-selected={pnlView === v[0]} onClick={function () { setPnlView(v[0]); }} style={Object.assign({}, ctl, { marginRight: -1 }, pnlView === v[0] ? on : {})}>{v[1]}</button>; })}

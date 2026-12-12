@@ -247,7 +247,8 @@ function perms(list) { return list.map(function (k) { return { module_name: k, h
     var M = PH.loadPortal(root, 'portal-menu.js', stubs);
     var keys = []; M.PORTAL_GROUPS.forEach(function (g) { g.items.forEach(function (t) { keys.push(t[0]); }); });
     check('menu: every spot the brief names', ['home', 'statements', 'transactions', 'bank', 'categories', 'sales', 'purchases', 'profit_loss', 'balance_sheet', 'trial_balance', 'general_ledger', 'aging', 'cash_flow', 'sales_by_customer', 'journal', 'list_1099', 'payroll', 'readiness', 'close', 'history', 'documents'].every(function (k) { return keys.indexOf(k) >= 0; }), keys);
-    check('menu: groups in QuickBooks order', M.PORTAL_GROUPS.map(function (g) { return g.label; }).join('|') === 'Home|Banking|Sales|Purchases|Reports|Journal entries|Taxes|Close the books|History|Documents');
+    // CHANGED ON PURPOSE v55.83-AGW (Max 12 Dec: "We have all of the breakdowns of the income, the expenses. We can change it right in there"): Income & expenses sits right under Home
+    check('menu: groups in QuickBooks order', M.PORTAL_GROUPS.map(function (g) { return g.label; }).join('|') === 'Home|Income & expenses|Banking|Sales|Purchases|Reports|Journal entries|Taxes|Close the books|History|Documents');
     var acctAll = { companies: { ktc: { reports: true, bank: true, categories: true }, nextrade: { reports: true } } };
     var staffCtx = { allowed: ['ktc'], acct: { companies: {} }, histBooks: [], payroll: false };
     check('menu: Payroll hidden for staff without the payroll switch', !M.itemVisible('payroll', staffCtx) && M.portalMenu(staffCtx).every(function (g) { return g.items.every(function (t) { return t[0] !== 'payroll'; }); }));

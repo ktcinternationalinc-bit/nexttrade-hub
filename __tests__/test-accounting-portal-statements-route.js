@@ -367,7 +367,8 @@ function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
     // CHANGED ON PURPOSE (merge with the portal shell, 12 Dec): /tax-pack is a thin page; the menu and the statements mount live in
     // src/components/accounting-portal/ (portal-menu.js has the label, AccountingPortal.jsx renders the screen).
     var page = read('src/app/tax-pack/page.jsx') + read('src/components/accounting-portal/portal-menu.js') + read('src/components/accounting-portal/AccountingPortal.jsx');
-    check('Tax pack page: the tab is "Bank statements & reconciliation" and renders the new screen; the old masked screen is not rendered', /\['statements', 'Bank statements & reconciliation'[,\]]/.test(page) && /<BankStatementsPortal \/>/.test(page) && !/<MonthlyBankStatements/.test(page) && /companiesFor\(acct, 'statements'\)/.test(page));
+    // CHANGED ON PURPOSE v55.83-AGW (Max 12 Dec: "There is no bank reconciliation ... it's got to be full"): the menu item leads with Bank reconciliation
+    check('Tax pack page: the tab is "Bank reconciliation & statements" and renders the new screen; the old masked screen is not rendered', /\['statements', 'Bank reconciliation & statements'[,\]]/.test(page) && /<BankStatementsPortal \/>/.test(page) && !/<MonthlyBankStatements/.test(page) && /companiesFor\(acct, 'statements'\)/.test(page));
     var settings = read('src/components/SettingsTab.jsx');
     check('Settings: the switch reads "Bank statements & reconciliation", no masked / passphrase words', /area: 'statements', label: 'Bank statements & reconciliation'/.test(settings) && !/masked statements/.test(settings));
     var AA = require('../src/lib/accountant-access.js');

@@ -6,8 +6,11 @@
 // [key, label, one line under the heading]
 export var PORTAL_GROUPS = [
   { key: 'home', label: 'Home', items: [['home', 'Home', 'The company and year at a glance: what is ready, what is open and what still needs work.']] },
+  // v55.83-AGW (Max 12 Dec 2026: "We have all of the breakdowns of the income, the expenses. We can change it right in there.")
+  { key: 'income', label: 'Income & expenses', items: [['income_expenses', 'Income & expenses', 'Every income and expense category with its lines, debits, credits and amount — click a category for its transactions, change a line’s category right there.']] },
   { key: 'banking', label: 'Banking', items: [
-    ['statements', 'Bank statements & reconciliation', 'Each bank and card account’s monthly statement, matched to the Hub’s lines.'],
+    // v55.83-AGW (Max 12 Dec: "There is no bank reconciliation ... it's got to be full"): named for what it does, first in Banking
+    ['statements', 'Bank reconciliation & statements', 'Every bank and card account, month by month: drop in the real statement PDF, the Hub matches it to its lines and the month is reconciled.'],
     ['transactions', 'Transactions', 'Every money movement of the company, as the books hold it.'],
     ['bank', 'Bank transactions', 'The company’s bank lines, with their categories (one line changed at a time, where switched on).'],
     ['categories', 'Categories', 'The company’s category list.'],

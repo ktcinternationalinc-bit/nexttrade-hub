@@ -1,0 +1,210 @@
+// Tax portal → Income & expenses (Max 12 Dec 2026, with the Transaction history screenshot: "This is the type of functionality that
+// needs to be integrated in this tax portal. We have all of the breakdowns of the income, the expenses. We can change it right in there.
+// I need to see also the transactions themselves if I need to.").
+// One company, one period: every income and expense category with its lines, debits, credits and amount, read from the SAME books, for the
+// SAME dates, as the Profit & Loss (tax-pack-reports segmentsFor: KTC Wave to 31 Oct 2026 then the Hub books; Nextrade Wave cash history to
+// 31 May 2026 then Hub bank lines; RTM Hub bank lines) — so the totals here are the P&L's totals. Click a category for its lines; a line of
+// KTC's or Nextrade's archived Wave books, or a Hub bank line, can be moved to another category right there.
+// Plain JS, no JSX: used by the Tax pack route (server) and by the screen. SWC-safe: var + string concatenation.
+import { PAYROLL_RE, waveGroup, cashAccountClass, categoryGroup, cashAdjustFromWave } from './tax-pack-reports';
+
+export var IE_GROUP_ORDER = ['income', 'cogs', 'expense', 'other_income', 'other_expense'];
+export var IE_GROUP_LABELS = { income: 'Income', cogs: 'Cost of goods sold', expense: 'Expenses', other_income: 'Other income', other_expense: 'Other expenses' };
+// the books a line can come from, in the words the screen uses
+export var IE_BOOKS = { wave_ktc: 'KTC Wave books (kept in the Hub)', wave_cash: 'Nextrade Wave history (kept in the Hub)', hub_bank: 'Hub bank lines', clickbooks: 'Hub books (ClickBooks)' };
+// where a line's category can be changed on this screen (KTC's Hub books from 1 Nov 2026 are changed in Banking → Bank transactions)
+export var IE_MOVABLE = { wave_ktc: true, wave_cash: true, hub_bank: true };
+export var IE_NOT_CATEGORISED = 'Not categorised yet';
+export var IE_MAX_LINES = 5000;
+var UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function n(v) { return Number(v || 0); }
+function natural(group, debit, credit) { return group === 'income' || group === 'other_income' ? credit - debit : debit - credit; }
+function isPayrollName(s) { return PAYROLL_RE.test(String(s || '')); }
+
+// ---------- the category table ----------
+// KTC Wave per-account totals (wave_history_ledger_totals) → rows. On the cash basis the P&L adds the visible cash-basis lines
+// (change in customer / vendor balances): they are here too, marked, with no lines of their own.
+export function ieRowsFromWave(totals, basis) {
+  var rows = (totals || []).map(function (a) {
+    var g = waveGroup(a); if (!g) { return null; }
+    return { source: 'wave_ktc', group: g, account: a.account_name, key: a.account_key || null, lines: n(a.lines), debit_minor: n(a.debit_minor), credit_minor: n(a.credit_minor),
+      amount_minor: natural(g, n(a.debit_minor), n(a.credit_minor)), uncategorized: /^Uncategorized/i.test(a.account_type || ''),
+      payroll: isPayrollName(a.account_name) || a.account_type === 'Payroll Expense' };
+  }).filter(Boolean);
+  if (basis === 'cash') {
+    cashAdjustFromWave(totals).forEach(function (r) {
+      rows.push({ source: 'wave_ktc', group: r.group, account: r.account, key: null, lines: null, debit_minor: null, credit_minor: null, amount_minor: n(r.amount_minor), adjustment: true });
+    });
+  }
+  return rows;
+}
+// Nextrade Wave cash per-account totals (tax_pack_cash_totals) → rows (balance-sheet accounts left out, as the P&L does)
+export function ieRowsFromCash(totals) {
+  return (totals || []).map(function (a) {
+    var c = cashAccountClass(a.account_name, a.mapped_kind); if (!c.group) { return null; }
+    return { source: 'wave_cash', group: c.group, account: a.account_name, key: a.account_key || null, lines: n(a.lines), debit_minor: n(a.debit_minor), credit_minor: n(a.credit_minor),
+      amount_minor: natural(c.group, n(a.debit_minor), n(a.credit_minor)), guessed: !!c.guessed, uncategorized: !!c.uncategorized, payroll: isPayrollName(a.account_name),
+      moved_lines: n(a.moved_lines) };
+  }).filter(Boolean);
+}
+// ClickBooks (KTC's Hub books from 1 Nov 2026) P&L rows: amounts only — the Hub books' report does not count lines
+export function ieRowsFromClickbooks(data) {
+  return ((data && data.rows) || []).map(function (r) {
+    var t = String(r.type || '').toLowerCase();
+    var g = t === 'income' || t === 'revenue' ? 'income' : t === 'other_income' ? 'other_income' : t === 'cogs' || t === 'cost_of_goods_sold' ? 'cogs' : t === 'other_expense' ? 'other_expense' : t === 'expense' ? 'expense' : null;
+    return g ? { source: 'clickbooks', group: g, account: r.name, key: null, lines: null, debit_minor: null, credit_minor: null, amount_minor: n(r.amountCents), payroll: isPayrollName(r.name) } : null;
+  }).filter(Boolean);
+}
+// Hub bank lines + the company's categories → rows, counted exactly as the P&L counts them (tax-pack-reports pnlFromBank): pending lines
+// and transfers between own accounts left out; a line with no category goes to "review" (not in the totals); a category that is not
+// profit & loss (e.g. a loan) is left out.
+export function ieRowsFromBank(lines, cats) {
+  var byKey = {}; (cats || []).forEach(function (c) { byKey[c.key] = c; });
+  var acc = {}; var review = { count: 0, money_in_minor: 0, money_out_minor: 0 };
+  (lines || []).forEach(function (l) {
+    if (!l || l.pending === true || l.transfer_group_id) { return; }
+    var amt = Math.round(n(l.amount_abs) * 100); var isIn = l.direction === 'in';
+    var c = byKey[l.company_category]; var g = c ? categoryGroup(c.kind) : null;
+    if (!c) { review.count++; if (isIn) { review.money_in_minor += amt; } else { review.money_out_minor += amt; } return; }
+    if (!g) { return; }
+    var k = g + '|' + c.label;
+    var r = acc[k] || (acc[k] = { source: 'hub_bank', group: g, account: c.label, key: c.key, lines: 0, debit_minor: 0, credit_minor: 0, amount_minor: 0, payroll: c.is_payroll === true });
+    r.lines++; if (isIn) { r.credit_minor += amt; } else { r.debit_minor += amt; }
+    r.amount_minor += natural(g, isIn ? 0 : amt, isIn ? amt : 0);
+  });
+  return { rows: Object.keys(acc).map(function (k) { return acc[k]; }), review: review };
+}
+
+// parts [{ source, rows, review? }] → the table: sections in P&L order, each category with its books, lines, debits, credits and
+// amount; the P&L totals (the same sums as tax-pack-reports mergePnl); the lines still to categorise.
+export function mergeIncomeExpenses(parts) {
+  var sources = []; var byKey = {}; var review = { count: 0, money_in_minor: 0, money_out_minor: 0, by_source: {} };
+  (parts || []).forEach(function (p) {
+    if (sources.indexOf(p.source) < 0) { sources.push(p.source); }
+    (p.rows || []).forEach(function (r) {
+      if (!IE_GROUP_LABELS[r.group]) { return; }
+      var k = r.group + '|' + r.account;
+      var row = byKey[k] || (byKey[k] = { group: r.group, account: r.account, keys: {}, sources: [], amounts: {}, lines: 0, lines_known: true, debit_minor: 0, credit_minor: 0,
+        amounts_known: true, amount_minor: 0, payroll: false, adjustment: false, uncategorized: false, guessed: false, moved_lines: 0 });
+      if (row.sources.indexOf(r.source) < 0) { row.sources.push(r.source); }
+      if (r.key) { row.keys[r.source] = r.key; }
+      row.amounts[r.source] = n(row.amounts[r.source]) + n(r.amount_minor);
+      if (r.lines === null || r.lines === undefined) { row.lines_known = false; } else { row.lines += n(r.lines); }
+      if (r.debit_minor === null || r.debit_minor === undefined) { row.amounts_known = false; } else { row.debit_minor += n(r.debit_minor); row.credit_minor += n(r.credit_minor); }
+      row.amount_minor += n(r.amount_minor);
+      if (r.payroll) { row.payroll = true; } if (r.adjustment) { row.adjustment = true; } if (r.uncategorized) { row.uncategorized = true; } if (r.guessed) { row.guessed = true; }
+      row.moved_lines += n(r.moved_lines);
+    });
+    if (p.review) { review.count += n(p.review.count); review.money_in_minor += n(p.review.money_in_minor); review.money_out_minor += n(p.review.money_out_minor); review.by_source[p.source] = p.review; }
+  });
+  var sections = IE_GROUP_ORDER.map(function (g) {
+    var rows = Object.keys(byKey).map(function (k) { return byKey[k]; }).filter(function (r) { return r.group === g && (r.amount_minor !== 0 || r.lines > 0); })
+      .sort(function (a, b) { return a.account < b.account ? -1 : a.account > b.account ? 1 : 0; });
+    var t = { lines: 0, debit_minor: 0, credit_minor: 0, total_minor: 0 };
+    rows.forEach(function (r) { t.lines += r.lines; t.debit_minor += r.amounts_known ? r.debit_minor : 0; t.credit_minor += r.amounts_known ? r.credit_minor : 0; t.total_minor += r.amount_minor; });
+    return { group: g, label: IE_GROUP_LABELS[g], rows: rows, lines: t.lines, debit_minor: t.debit_minor, credit_minor: t.credit_minor, total_minor: t.total_minor };
+  });
+  function tot(g) { var s = sections.filter(function (x) { return x.group === g; })[0]; return s ? s.total_minor : 0; }
+  var lines = 0; sections.forEach(function (s) { lines += s.lines; });
+  return { sources: sources, sections: sections, lines: lines,
+    income_minor: tot('income'), cogs_minor: tot('cogs'), gross_profit_minor: tot('income') - tot('cogs'), expense_minor: tot('expense'),
+    other_income_minor: tot('other_income'), other_expense_minor: tot('other_expense'),
+    net_minor: tot('income') - tot('cogs') - tot('expense') + tot('other_income') - tot('other_expense'), review: review };
+}
+
+// ---------- the lines behind one category ----------
+// each line: { date, source, account, description, party, ref, bank, debit_minor, credit_minor, move: null | { book, ... }, moved_from }
+// move = what the server needs to move THIS line (null = it cannot be moved here, with why in no_move).
+export function ieLinesFromWave(lines) {
+  return (lines || []).map(function (l) {
+    var hasTxn = !!(l.wave_transaction_id && String(l.wave_transaction_id) !== '');
+    return { date: l.posted_date, source: 'wave_ktc', account: l.account_name, description: [l.description, l.line_description].filter(Boolean).join(' — '),
+      party: l.customer || l.vendor || '', ref: l.invoice_number ? 'Invoice ' + l.invoice_number : l.bill_number ? 'Bill ' + l.bill_number : (l.transaction_ref || ''), bank: '',
+      debit_minor: n(l.debit_minor), credit_minor: n(l.credit_minor), wave_transaction_id: l.wave_transaction_id || null,
+      move: hasTxn ? { book: 'wave_ktc', month: l.month_start, row: l.source_row } : null, no_move: hasTxn ? null : 'This Wave line has no transaction number.' };
+  });
+}
+export function ieLinesFromCash(lines) {
+  return (lines || []).map(function (l) {
+    return { date: l.posted_date, source: 'wave_cash', account: l.account_name, description: l.description || '', party: '', ref: 'Wave row ' + l.source_row, bank: '',
+      debit_minor: n(l.debit_minor), credit_minor: n(l.credit_minor), moved_from: l.moved_from || null, moved_from_key: l.moved_from_key || null,
+      move: { book: 'wave_cash', import_id: l.import_id, row: l.source_row }, no_move: null };
+  });
+}
+// one Hub bank line (as the Tax pack reads it) → a line; account = its category's label (or "Not categorised yet")
+export function ieLinesFromBank(lines, cats, accountLabels) {
+  var byKey = {}; (cats || []).forEach(function (c) { byKey[c.key] = c; });
+  return (lines || []).filter(function (l) { return l && l.pending !== true && !l.transfer_group_id; }).map(function (l) {
+    var amt = Math.round(n(l.amount_abs) * 100); var c = byKey[l.company_category];
+    var split = l.split_category === true; var real = UUID_RE.test(String(l.id || ''));
+    var why = split ? 'This bank line is split across categories on its bill — change it in Purchases.' : !real ? 'This line comes from KTC’s Wave (a send to RTM), not from a Hub bank line.' : null;
+    return { date: l.posted_date || l.date, source: 'hub_bank', account: c ? c.label : IE_NOT_CATEGORISED, description: l.name || l.merchant_name || '', party: l.merchant_name || '', ref: '',
+      bank: (accountLabels && accountLabels[l.account_id]) || '', debit_minor: l.direction === 'in' ? 0 : amt, credit_minor: l.direction === 'in' ? amt : 0,
+      category_key: l.company_category || null, move: why ? null : { book: 'hub_bank', id: l.id, category_key: l.company_category || null }, no_move: why };
+  });
+}
+// the lines of ONE category (by its label) — or, with review, the bank lines with no category yet
+export function ieLinesOf(lines, account, review) {
+  return (lines || []).filter(function (l) { return review ? l.account === IE_NOT_CATEGORISED && l.source === 'hub_bank' : l.account === account; });
+}
+export function ieSortLines(lines) {
+  return (lines || []).slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+}
+export function ieLinesResult(lines) {
+  var all = ieSortLines(lines); var dr = 0, cr = 0;
+  all.forEach(function (l) { dr += n(l.debit_minor); cr += n(l.credit_minor); });
+  return { rows: all.slice(0, IE_MAX_LINES), count: all.length, complete: all.length <= IE_MAX_LINES, debit_minor: dr, credit_minor: cr };
+}
+
+// ---------- where a line can move to ----------
+// KTC Wave: every income / expense account of KTC's books; Nextrade Wave cash: every account the P&L counts; Hub bank: the company's
+// categories. Payroll accounts only for a person who may move payroll (the super admin).
+export function ieTargetsFromWave(totals, mayPayroll) {
+  var seen = {}; var out = [];
+  (totals || []).forEach(function (a) {
+    var g = waveGroup(a); if (!g || !a.account_key || seen[a.account_key]) { return; }
+    var pay = isPayrollName(a.account_name) || a.account_type === 'Payroll Expense'; if (pay && !mayPayroll) { return; }
+    seen[a.account_key] = true; out.push({ key: a.account_key, label: a.account_name, group: g, payroll: pay });
+  });
+  return sortTargets(out);
+}
+export function ieTargetsFromCash(totals, mayPayroll) {
+  var seen = {}; var out = [];
+  (totals || []).forEach(function (a) {
+    var c = cashAccountClass(a.account_name, a.mapped_kind); if (!c.group || !a.account_key || seen[a.account_key]) { return; }
+    var pay = isPayrollName(a.account_name); if (pay && !mayPayroll) { return; }
+    seen[a.account_key] = true; out.push({ key: a.account_key, label: a.account_name, group: c.group, payroll: pay });
+  });
+  return sortTargets(out);
+}
+// the keys the Nextrade move may use (every P&L account of the cash history, payroll or not — the payroll rule is checked on its own)
+export function iePnlKeysFromCash(totals) {
+  return (totals || []).filter(function (a) { return a.account_key && cashAccountClass(a.account_name, a.mapped_kind).group; }).map(function (a) { return a.account_key; });
+}
+export function ieTargetsFromCategories(cats, mayPayroll) {
+  return sortTargets((cats || []).filter(function (c) { return c && c.key && c.active !== false && (mayPayroll || c.is_payroll !== true); })
+    .map(function (c) { return { key: c.key, label: c.label, group: categoryGroup(c.kind) || 'not_pnl', payroll: c.is_payroll === true }; }));
+}
+var TARGET_ORDER = { income: 1, cogs: 2, expense: 3, other_income: 4, other_expense: 5, not_pnl: 6 };
+function sortTargets(list) {
+  return list.sort(function (a, b) { var d = (TARGET_ORDER[a.group] || 9) - (TARGET_ORDER[b.group] || 9); if (d) { return d; } return a.label < b.label ? -1 : a.label > b.label ? 1 : 0; });
+}
+export var IE_TARGET_GROUP_LABELS = { income: 'Income', cogs: 'Cost of goods sold', expense: 'Expenses', other_income: 'Other income', other_expense: 'Other expenses', not_pnl: 'Not profit & loss (transfers, loans, owner)' };
+
+// ---------- the server's answers to a move, in plain words ----------
+export var IE_MOVE_WORDS = {
+  who: 'Your sign-in could not be read. Nothing was changed.',
+  reason: 'Say why in one line. Nothing was changed.',
+  not_found: 'That line is no longer in the archived books — refresh. Nothing was changed.',
+  no_transaction: 'This Wave line has no transaction number, so it cannot be moved on its own. Nothing was changed.',
+  excluded: 'This Wave transaction is left out of the books (a duplicate). Nothing was changed.',
+  before_window: 'This line is before the history you may see. Nothing was changed.',
+  changed: 'This line was changed a moment ago by someone else. Refresh before saving. Nothing was changed.',
+  not_income_expense: 'Only income and expense lines move here — bank, card, loan and owner lines stay as Wave filed them. Nothing was changed.',
+  target_not_found: 'That account is not in these books. Pick one from the list. Nothing was changed.',
+  target_not_income_expense: 'Pick an income or expense account. Nothing was changed.',
+  payroll: 'Payroll lines are moved by the super admin only. Nothing was changed.',
+};
+export var IE_MOVE_STATUS = { who: 401, reason: 400, not_found: 404, no_transaction: 409, excluded: 409, before_window: 403, changed: 409, not_income_expense: 409,
+  target_not_found: 400, target_not_income_expense: 400, payroll: 403 };

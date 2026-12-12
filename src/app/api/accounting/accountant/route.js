@@ -5,6 +5,8 @@
 //   scope        → per company: reports / bank / categories / categories_edit for the caller, + the visibility window's first day
 //   bank_lines   { company, from, to } → the company's bank lines (needs "Bank transactions: <company>")
 //   categories   { company }           → the company's category list (needs "Categories: <company>" or "Change categories")
+//   archive_move { company, book: wave_ktc | wave_cash, month | import_id, row, to_account_key, expected_account, reason? } → moves ONE archived
+//                Wave line to another income / expense account (KTC / Nextrade; needs Reports + "Change categories"; v55.83-AGW)
 //   set_category { company, id, category_key, expected_category } → changes ONE line's category (needs "Change categories: <company>"
 //                and "Bank transactions: <company>"). Only that line: no rule is learned, no look-alike line changes, no Wave link.
 //                Nextrade / RTM go through categorizeLine (the same step the company books use — a Nextrade expense line makes or
@@ -46,6 +48,11 @@ import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from '../../../../lib/companies';
 import { US_WAVE_BUSINESS_ID, businessOfInvoice } from '../../../../lib/business-of';
 import { PAYROLL_RE } from '../../../../lib/tax-pack-reports';
 import { audit } from '../../../../lib/audit-server';
+// v55.83-AGW — Tax portal → Income & expenses: moving one archived Wave line (sql/v55-83-AGW-portal-line-moves.sql)
+import { IE_MOVE_WORDS, IE_MOVE_STATUS, iePnlKeysFromCash } from '../../../../lib/portal-income-expenses';
+import { cashTotals, isMissing } from '../../../../lib/tax-pack-server';
+import { NEXTRADE_WAVE_LAST_DAY } from '../../../../lib/tax-pack-reports';
+import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access';
 import { sales, salesInvoice, salesStatement, purchases, purchaseBill, vendorStatement, journalList, journalWrite, journalCheck, journalDecide, journalCancel, closeStatus, auditTrail,
   documents, documentOpen } from '../../../../lib/accounting-portal-server';
 
@@ -63,6 +70,7 @@ var PORTAL_ACTIONS = { sales: ['sales', sales], sales_invoice: ['sales', salesIn
   close_status: ['close', closeStatus], audit_trail: ['close', auditTrail], documents: ['documents', documents], document_open: ['documents', documentOpen] };
 var UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 var SQL_MISSING = 'Nextrade and RTM books need one database update first (sql/v55-83-TW-company-books.sql). Nothing was changed.';
+var MOVE_SQL_MISSING = 'Moving archived Wave lines needs one database update first (sql/v55-83-AGW-portal-line-moves.sql — the super admin runs it). Nothing was changed.';
 
 function fail(msg, st) { return NextResponse.json({ ok: false, error: msg }, { status: st || 400, headers: HEADERS }); }
 function ok(body) { return NextResponse.json(Object.assign({ ok: true }, body), { headers: HEADERS }); }
@@ -276,6 +284,48 @@ export async function POST(req) {
       if (!res.ok) { return fail(res.error || 'Not saved. Nothing was changed.', 409); }
       await audit(who.db, who.profileId, 'company_category_set', 'bank_transaction', id, { company: company, category_key: key, before_category: before, via: 'accountant', one_line_only: true, ktc_bill: res.action || 'none' });
       return ok({ id: id, category_key: key, category: cat.label, ktc_bill: company === 'nextrade' ? { action: res.action || 'none', bill_number: res.bill_number || null } : undefined });
+    }
+
+    // ── Tax portal → Income & expenses (v55.83-AGW; Max 12 Dec 2026: "We can change it right in there."): move ONE line of KTC's or
+    // Nextrade's ARCHIVED Wave books to another income / expense account. Same switches as a bank line's category ("Change categories:
+    // <company>") plus the company's reports (the archived lines are seen there). Wave and the archived line are never changed: the move is
+    // a row the books read on top, every move is kept in a history (sql/v55-83-AGW-portal-line-moves.sql). Payroll: the super admin only.
+    if (action === 'archive_move') {
+      if (!mine.reports) { return fail(refusedWords('reports', company), 403); }
+      if (!mine.categories_edit) { return fail(refusedWords('categories_edit', company), 403); }
+      var book = String(body.book || '');
+      if (!(company === 'ktc' && book === 'wave_ktc') && !(company === 'nextrade' && book === 'wave_cash')) { return fail('Only KTC’s and Nextrade’s archived Wave lines are moved here. Nothing was changed.'); }
+      var toKey = typeof body.to_account_key === 'string' ? body.to_account_key.substring(0, 300) : '';
+      var expAcc = typeof body.expected_account === 'string' ? body.expected_account.substring(0, 300) : '';
+      var why = typeof body.reason === 'string' ? body.reason.trim().substring(0, 500) : '';
+      if (!toKey) { return fail('Pick the account the line belongs in. Nothing was changed.'); }
+      if (!expAcc) { return fail('Refresh the list first — the account the screen showed is needed. Nothing was changed.'); }
+      if (!why) { why = 'Moved in the Tax portal (Income & expenses)'; }
+      var mvFloor = null;
+      if (REPORTS_USE_VISIBILITY_WINDOW === true && !who.superAdmin) { var mw = await windowFloorFor(who.db, who.ctx); if (mw.error) { return fail(mw.error, 503); } mvFloor = mw.floor || null; }
+      var rowNo = Number(body.row); if (!(rowNo >= 0) || Math.floor(rowNo) !== rowNo) { return fail('Pick one line. Nothing was changed.'); }
+      var mv; var lineRef;
+      if (book === 'wave_ktc') {
+        var mvMonth = String(body.month || ''); if (!isDate(mvMonth)) { return fail('Pick one line. Nothing was changed.'); }
+        lineRef = mvMonth + '#' + rowNo;
+        mv = await who.db.rpc('wave_history_move_line', { p_month: mvMonth, p_row: rowNo, p_to_account_key: toKey, p_expected_account: expAcc, p_reason: why, p_by: who.profileId,
+          p_allow_payroll: who.superAdmin === true, p_not_before: mvFloor });
+      } else {
+        var imp = Number(body.import_id); if (!(imp > 0) || Math.floor(imp) !== imp) { return fail('Pick one line. Nothing was changed.'); }
+        lineRef = imp + '#' + rowNo;
+        var ct = await cashTotals(who.db, '2000-01-01', NEXTRADE_WAVE_LAST_DAY);
+        if (ct.error) { return fail('The Nextrade Wave history could not be read — nothing was changed.', 503); }
+        mv = await who.db.rpc('tax_pack_cash_move_line', { p_import: imp, p_row: rowNo, p_to_account_key: toKey, p_expected_account: expAcc, p_pnl_keys: iePnlKeysFromCash(ct.rows),
+          p_reason: why, p_by: who.profileId, p_allow_payroll: who.superAdmin === true, p_not_before: mvFloor });
+      }
+      if (mv.error) { return isMissing(mv.error) ? fail(MOVE_SQL_MISSING, 409) : fail('Not saved (' + (mv.error.message || 'database error') + '). Nothing was changed.', 500); }
+      var mr = mv.data || {};
+      if (mr.ok !== true) { return fail(IE_MOVE_WORDS[mr.code] || 'Not saved. Nothing was changed.', IE_MOVE_STATUS[mr.code] || 409); }
+      if (mr.unchanged !== true) {
+        await audit(who.db, who.profileId, 'archive_line_move', 'wave_archive_line', book + ':' + lineRef, { company: company, book: book, before_account: mr.before || null, account: mr.account || null,
+          lines_moved: mr.lines_moved || 1, reason: why, via: 'tax_portal_income_expenses' });
+      }
+      return ok({ moved: mr.unchanged !== true, account: mr.account || null, account_key: mr.account_key || null, before: mr.before || null, lines_moved: mr.lines_moved || 0 });
     }
 
     // ── one bank line in full: its category, the invoice / bill payments matched to it, and who changed it (Bank transactions)

@@ -7,6 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { TP_COMPANIES, SOURCES } from '../../lib/tax-pack-reports';
 import { THEME, ctl, panel, block, money } from './portal-theme';
 import { Readiness } from './PortalReports';
+import PortalReconBoard from './PortalReconBoard'; // v55.83-AGW: the bank reconciliation board, first thing under the numbers
 
 var C = THEME;
 
@@ -59,8 +60,8 @@ export default function PortalHome(props) {
       {!home && !err && <div style={{ color: C.dim, margin: '12px 0' }}>Reading the summary…</div>}
       {d && <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 10, margin: '12px 0 18px' }}>
         {p ? <>
-          <Tile label="Income" value={money(p.income_minor + p.other_income_minor)} sub={p.other_income_minor ? 'incl. other income ' + money(p.other_income_minor) : 'for the period'} onClick={go('profit_loss')} />
-          <Tile label="Expenses" value={money(p.cogs_minor + p.expense_minor + p.other_expense_minor)} sub={'cost of goods ' + money(p.cogs_minor)} onClick={go('profit_loss')} />
+          <Tile label="Income" value={money(p.income_minor + p.other_income_minor)} sub={p.other_income_minor ? 'incl. other income ' + money(p.other_income_minor) : 'by category →'} onClick={go('income_expenses') || go('profit_loss')} />
+          <Tile label="Expenses" value={money(p.cogs_minor + p.expense_minor + p.other_expense_minor)} sub={'cost of goods ' + money(p.cogs_minor) + ' · by category →'} onClick={go('income_expenses') || go('profit_loss')} />
           <Tile label="Net profit" value={money(p.net_minor)} tone={p.net_minor < 0 ? C.gap : C.ok} sub="Profit & Loss" onClick={go('profit_loss')} />
         </> : <Tile label="Profit & Loss" value="Restricted" sub={d.pnl_restricted} />}
         <Tile label="Not categorised" value={uncCount ? String(uncCount) : 'None'} tone={uncCount ? C.gap : C.ok}
@@ -74,6 +75,7 @@ export default function PortalHome(props) {
           sub={rec ? 'account-months recorded (Wave archive)' : (recItems[0] ? recItems[0].text.substring(0, 90) + (recItems[0].text.length > 90 ? '…' : '') : 'Bank statements & reconciliation')} onClick={go('statements')} />
         <Tile label={'Readiness ' + (rd ? rd.year : '')} value={rd ? (rd.gaps ? rd.gaps + ' gaps' : 'No gaps') : '…'} tone={rd ? (rd.gaps ? C.gap : C.ok) : null} sub={rd ? rd.items.filter(function (i) { return i.level === 'check'; }).length + ' checks to confirm' : 'reading…'} onClick={go('readiness')} />
       </div>}
+      {can('statements') && <PortalReconBoard key={company} company={company} yearPeriod={yp} onOpen={open} />}
       <div style={Object.assign({}, panel, { padding: '12px 14px' })}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
           <h3 style={{ margin: 0, fontSize: 16 }}>Readiness for {yp ? yp.from + ' to ' + yp.to : ''}</h3>
