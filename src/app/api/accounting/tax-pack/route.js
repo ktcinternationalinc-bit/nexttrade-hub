@@ -37,9 +37,10 @@ import { contentType } from '../../../../lib/ktc-wave-archive';
 import { IE_BOOKS, ieRowsFromWave, ieRowsFromCash, ieRowsFromClickbooks, ieRowsFromBank, mergeIncomeExpenses, ieLinesFromWave, ieLinesFromCash, ieLinesFromBank, ieLinesOf, ieLinesResult, ieTargetsFromWave, ieTargetsFromCash } from '../../../../lib/portal-income-expenses';
 import { NEXTRADE_WAVE_LAST_DAY } from '../../../../lib/tax-pack-reports';
 // KTC Internal view (Max 12 Dec 2026): the Tax view / Internal view switch on the Profit & Loss and Income & expenses (tax-pack-reports)
-import { internalViewAllowed, INTERNAL_REFUSED, ktcRtmFromWave, ktcRtmFromClickbooks, internalParts, internalSummary, internalSegment, rtmOutNotCategorised } from '../../../../lib/tax-pack-reports';
-// KTC Internal view, Codex QA 12 Dec 2026: the lines behind every amount, the not-broken-down bridge, the link that does not exist yet
-import { rtmSpendLines, rtmSplitLinked, internalBridgeAccount, internalRtmCategory, internalBridgeWords, internalUsd, INTERNAL_SOURCE, INTERNAL_RTM_PREFIX, INTERNAL_KEPT, INTERNAL_OVERSPENT, INTERNAL_NO_MOVES, INTERNAL_NOT_LINKED, INTERNAL_LINKED_LABEL } from '../../../../lib/tax-pack-reports';
+import { internalViewAllowed, INTERNAL_REFUSED, ktcRtmFromWave, ktcRtmFromClickbooks, internalParts, internalSummary, internalSegment, internalBlock } from '../../../../lib/tax-pack-reports';
+// KTC Internal view: the lines behind every amount (Codex QA 12 Dec 2026), on Period Stats' rule — KTC's bills paid via RTM (Max 12 Dec 2026)
+import { internalPick, internalBillLines, internalIeLines, internalBridgeWords, internalUsd, INTERNAL_SOURCE, INTERNAL_NO_MOVES, INTERNAL_NO_BILLS } from '../../../../lib/tax-pack-reports';
+import { ktcBillsViaRtm } from '../../../../lib/tax-pack-server';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -424,10 +425,11 @@ async function portalIeCategories(db, who, company, from, to, out, body) {
   return null;
 }
 // ---------- KTC Internal view (Max 12 Dec 2026: "there still has to be that button that we can show with the internal P&L, which shows me the
-// breakdown. Like, so I'll see the breakdown from RTM"; tax-pack-reports internalParts). Asked for only with body.internal === true, and the
-// POST refuses anyone internalViewAllowed says no to BEFORE anything is read. Read-only. The sends: KTC's Wave lines (to 31 Oct 2026) and the
-// Hub books' ledger (from 1 Nov 2026) of KTC's own period. RTM's spending: RTM's categorised Hub bank lines of the SAME dates (not RTM's
-// Nov–Oct tax year), private accounts left out as everywhere here.
+// breakdown"; and the rule: "keep the same logic that we had before" — the breakdown of what RTM paid for KTC is subtracted from the
+// professional fees KTC sent RTM, anything in excess stays professional fees). Asked for only with body.internal === true, and the POST refuses
+// anyone internalViewAllowed says no to BEFORE anything is read. Read-only. The sends: KTC's Wave lines (to 31 Oct 2026) and the Hub books'
+// ledger (from 1 Nov 2026) of KTC's own period. The breakdown: KTC's bills marked "Paid via RTM" (tax-pack-server ktcBillsViaRtm), through
+// Period Stats' own calculation (paid-through-blocks, via tax-pack-reports internalBlock). RTM's own bank lines are never read for it.
 async function ktcRtmMoved(db, segs, parts) {
   var moved = {}; var raw = {}; var i, s, x;
   for (i = 0; i < segs.length; i++) {
@@ -444,69 +446,47 @@ async function ktcRtmMoved(db, segs, parts) {
   }
   return { moved: moved, raw: raw };
 }
-async function rtmSpending(db, from, to, who) {
-  var lr = await bankLines(db, 'rtm', from, to); if (lr.error) { return lr.capped ? { fail: 'This period holds too many RTM bank lines for the Internal view — choose a shorter period.', status: 422 } : readError('RTM’s bank lines', lr.error); }
-  var ac = await bankAccounts(db, 'rtm'); if (ac.error) { return readError('RTM’s bank accounts', ac.error); }
-  var cr = await bankCategories(db, 'rtm'); if (cr.error) { return readError('RTM’s categories', cr.error); }
-  var cov = await rtmHubCoverage(db); if (cov.error) { return readError('The RTM bank accounts', cov.error); }
-  var rows = lr.rows; var left = 0;
-  if (!who.privateAll) { rows = rows.filter(function (l) { if (l.account_id && ac.private[l.account_id]) { left++; return false; } return true; }); }
-  // spend: the lines that can be RTM spending — a line linked to a KTC bill (none today) is already in KTC's costs and is counted apart
-  var sp = rtmSplitLinked(rows);
-  return { rows: rows, spend: sp.lines, linked: sp.linked, cats: cr.rows, labels: ac.labels, privateAcc: ac.private, privateLeftOut: left, firstByMask: cov.firstByMask };
+// the sends that moved + KTC's bills paid via RTM → Period Stats' block and the Internal view parts. Never shown if it does not add up.
+async function internalBreakdown(db, from, to, segs, parts) {
+  var mv = await ktcRtmMoved(db, segs, parts); if (mv.fail) { return mv; }
+  var vb = await ktcBillsViaRtm(db, from, to); if (vb.error) { return readError(vb.what || 'KTC’s bills paid via RTM', vb.error); }
+  var block = internalBlock({ moved: mv.moved, parties: vb.parties, pays: vb.pays, billById: vb.billById, historicalPayerByPayment: vb.historicalPayerByPayment, cats: vb.cats, from: from, to: to });
+  var ip = internalParts(parts, mv.moved, block);
+  if (ip.sent_minor !== ip.covered_minor + ip.remainder_minor) { return { fail: 'The Internal view did not add up for these dates, so it is not shown. Nothing was changed.', status: 500 }; }
+  return { mv: mv, vb: vb, block: block, ip: ip };
 }
+function viaRows(ip) { var p = ip.parts.filter(function (x) { return x.source === INTERNAL_SOURCE; })[0]; return p ? p.rows : []; }
 // parts: the Tax view parts of the period; ie: Income & expenses rows (lines, debits, credits) instead of P&L rows → { internal } | { fail }
 async function internalView(db, who, from, to, segs, parts, ie) {
-  var mv = await ktcRtmMoved(db, segs, parts); if (mv.fail) { return mv; }
-  var rt = await rtmSpending(db, from, to, who); if (rt.fail) { return rt; }
-  var rtmRows = ie ? ieRowsFromBank(rt.spend, rt.cats).rows : pnlFromBank(rt.spend, rt.cats).rows;
-  if (!who.payroll && payrollIn(rtmRows)) { return { fail: PAYROLL_REFUSED, status: 403 }; }
-  var ip = internalParts(parts, mv.moved, rtmRows);
-  var sm = internalSummary(mv.moved, ip, { review: rtmOutNotCategorised(rt.rows, rt.cats), private_left_out: rt.privateLeftOut, first_by_mask: rt.firstByMask, linked: rt.linked });
-  return { internal: { data: ie ? mergeIncomeExpenses(ip.parts) : mergePnl(ip.parts), summary: sm.summary, notes: sm.notes, segment: internalSegment(from, to) } };
+  var br = await internalBreakdown(db, from, to, segs, parts); if (br.fail) { return br; }
+  if (!who.payroll && payrollIn(viaRows(br.ip))) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+  var sm = internalSummary(br.mv.moved, br.ip); if (br.vb.note) { sm.notes.push(br.vb.note); }
+  var data = ie ? mergeIncomeExpenses(br.ip.parts) : mergePnl(br.ip.parts);
+  data.remainder_accounts = br.ip.remainder.map(function (r) { return r.account; }); // the RTM Professional Fees line(s): the screens tag them
+  return { internal: { data: data, summary: sm.summary, notes: sm.notes, segment: internalSegment(from, to) } };
 }
 // ---------- KTC Internal view: the lines behind every amount (Codex QA 12 Dec 2026; Max: every grouping clicks through to its records) ----------
 // Asked with body.internal === true on drill (Profit & Loss) or ie_lines (Income & expenses); the POST already refused anyone
-// internalViewAllowed says no to. A KTC account opens its lines less the sends to RTM that moved out of it; "RTM: <category>" opens RTM's
-// bank lines of that category (RTM's rights: RTM in the Tax pack is required for the Internal view; private RTM accounts only with
-// view-private); "Sent to RTM — not broken down yet" opens KTC's sends to RTM; a total opens all of them. Read-only: nothing moves here.
+// internalViewAllowed says no to. A KTC account opens its lines less the sends to RTM that moved out of it; a bill category opens KTC's bills
+// paid via RTM (date, vendor, bill number, amount; on Income & expenses their documents); RTM's Professional Fees line opens KTC's sends with
+// the bills taken off (so its lines add up to it); a total opens all of them. Read-only: nothing moves here.
 function wavePayrollLine(l) { return l.account_type === 'Payroll Expense' || PAYROLL_RE.test(String(l.account_name || '') + ' ' + String(l.other_accounts || '')); }
 async function internalLines(db, who, company, from, to, out, ie) {
   var pp = ie ? await portalIeParts(db, who, company, from, to, out.basis_key, out) : await portalPnlParts(db, who, company, from, to, out.basis_key, out, { from: from, to: to });
   if (pp.fail) { return pp; }
-  var mv = await ktcRtmMoved(db, pp.segs, pp.parts); if (mv.fail) { return mv; }
-  var rt = await rtmSpending(db, from, to, who); if (rt.fail) { return rt; }
-  var ip = internalParts(pp.parts, mv.moved, pnlFromBank(rt.spend, rt.cats).rows);
-  return { segs: pp.segs, parts: pp.parts, mv: mv, rt: rt, sums: { sent_minor: ip.sent_minor, spent_minor: ip.spent_minor, kept_minor: ip.kept_minor } };
+  var br = await internalBreakdown(db, from, to, pp.segs, pp.parts); if (br.fail) { return br; }
+  return { segs: pp.segs, parts: pp.parts, mv: br.mv, vb: br.vb, block: br.block, ip: br.ip };
 }
-// which lines a clicked amount stands for: { ktc: KTC's own lines (less the moved sends), sends: KTC's sends to RTM, rtm: RTM's spending lines }
-function internalPick(account, group, only) {
-  var bridge = internalBridgeAccount(account); var cat = internalRtmCategory(account);
-  return { bridge: bridge, cat: cat,
-    ktc: !bridge && cat === null && only !== INTERNAL_SOURCE,
-    sends: bridge && (!only || only === INTERNAL_SOURCE),
-    rtm: (cat !== null || group === 'expense' || group === 'pnl') && (!only || only === INTERNAL_SOURCE) };
-}
+// a send to RTM listed under RTM's Professional Fees line (where it is in the Internal view), saying where KTC booked it
+function asSend(r, label) { return Object.assign({}, r, { account: label, description: (r.description ? r.description + ' — ' : '') + 'booked in KTC’s ' + r.account }); }
 // the plain notes of an Internal view lines answer
-function internalLinesNotes(out, b, pick, group, movedN, movedMinor) {
-  if (movedN) { addNote(out, movedN + ' line' + (movedN === 1 ? '' : 's') + ' KTC booked here for money sent to RTM (' + internalUsd(movedMinor) + ') ' + (movedN === 1 ? 'is' : 'are') + ' not listed: in the Internal view ' + (movedN === 1 ? 'it is' : 'they are') + ' shown as RTM’s categories and “' + INTERNAL_KEPT + '”.'); }
-  if (pick.sends) { addNote(out, 'These are KTC’s sends to RTM in these dates (the lines that left Professional fees). ' + internalBridgeWords(b.sums)); }
-  if (!pick.bridge && pick.cat === null && pick.rtm && b.sums.kept_minor !== 0) { addNote(out, 'The line “' + (b.sums.kept_minor > 0 ? INTERNAL_KEPT : INTERNAL_OVERSPENT) + '” (' + internalUsd(b.sums.kept_minor) + ') has no lines of its own — open it to see KTC’s sends. ' + internalBridgeWords(b.sums)); }
-  if (pick.rtm) {
-    addNote(out, 'RTM’s lines are RTM’s categorised Hub bank lines of the same dates, as the Hub shows them.');
-    if (b.rt.privateLeftOut) { addNote(out, b.rt.privateLeftOut + ' line' + (b.rt.privateLeftOut === 1 ? '' : 's') + ' on RTM’s private bank accounts ' + (b.rt.privateLeftOut === 1 ? 'is' : 'are') + ' left out for you.'); }
-    if (b.rt.linked.count) { addNote(out, '“' + INTERNAL_LINKED_LABEL + '”: ' + b.rt.linked.count + ' RTM payment' + (b.rt.linked.count === 1 ? '' : 's') + ' (' + internalUsd(b.rt.linked.amount_minor) + ') paid KTC bills and ' + (b.rt.linked.count === 1 ? 'is' : 'are') + ' not listed here.'); }
-    addNote(out, INTERNAL_NOT_LINKED);
-  }
-}
-// RTM's spending lines (bank-line shape), only the category clicked (cat) or all; payroll categories left out for a person without payroll
-function internalRtmLines(who, b, cat) {
-  var pay = {}; (b.rt.cats || []).forEach(function (c) { if (c.is_payroll) { pay[c.label] = true; } });
-  if (!who.payroll && cat !== null && pay[cat]) { return { fail: PAYROLL_REFUSED, status: 403 }; }
-  var spend = rtmSpendLines(b.rt.spend, b.rt.cats); var byKey = {}; (b.rt.cats || []).forEach(function (c) { byKey[c.key] = c; });
-  var left = 0;
-  var lines = spend.filter(function (l) { var c = byKey[l.company_category]; if (cat !== null && c.label !== cat) { return false; } if (!who.payroll && pay[c.label]) { left++; return false; } return true; });
-  return { lines: lines, leftOut: left };
+function internalLinesNotes(out, b, pick, movedN, movedMinor, billRows) {
+  if (movedN) { addNote(out, movedN + ' line' + (movedN === 1 ? '' : 's') + ' KTC booked here for money sent to RTM (' + internalUsd(movedMinor) + ') ' + (movedN === 1 ? 'is' : 'are') + ' not listed: in the Internal view ' + (movedN === 1 ? 'it is' : 'they are') + ' KTC’s bills paid via RTM and RTM’s Professional Fees line.'); }
+  if (billRows) { addNote(out, 'Bills paid via RTM: KTC bills marked “Paid via RTM”, each on the day RTM paid it.'); }
+  if (pick.remainder) { addNote(out, '“' + pick.label + '” lists KTC’s sends to RTM in these dates with each bill paid via RTM taken off as a minus line. ' + internalBridgeWords(internalSummary(b.mv.moved, b.ip).summary)); }
+  if (pick.remainder && !b.ip.bills) { addNote(out, INTERNAL_NO_BILLS); }
+  if ((billRows || pick.remainder) && b.ip.truncated) { addNote(out, 'Only the first 300 bill payments via RTM are listed; the amounts count all of them.'); }
+  if ((billRows || pick.remainder) && b.vb.note) { addNote(out, b.vb.note); }
 }
 async function portalDrillInternal(db, who, company, from, to, out, body) {
   var account = typeof body.account === 'string' ? body.account.substring(0, 300) : ''; var group = String(body.group || ''); var only = String(body.source || '');
@@ -515,7 +495,8 @@ async function portalDrillInternal(db, who, company, from, to, out, body) {
   if (body.kind === 'balance') { return { fail: 'The Internal view has no balances — open them in the Tax view.', status: 400 }; }
   if (!who.payroll && account && PAYROLL_RE.test(account)) { return { fail: PAYROLL_REFUSED, status: 403 }; }
   var b = await internalLines(db, who, company, from, to, out, false); if (b.fail) { return b; }
-  var pick = internalPick(account, group, only); var names = group ? groupAccounts(b.parts, group) : null;
+  if (!who.payroll && payrollIn(viaRows(b.ip))) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+  var pick = internalPick(account, group, only, b.ip); var names = group ? groupAccounts(b.parts, group) : null;
   var rows = []; var leftOut = 0; var movedN = 0; var movedMinor = 0; var i, s, mvLines, accs;
   for (i = 0; i < b.segs.length; i++) {
     s = b.segs[i]; mvLines = (b.mv.moved[s.source] && b.mv.moved[s.source].lines) || []; accs = names ? (names[s.source] || {}) : null;
@@ -529,7 +510,7 @@ async function portalDrillInternal(db, who, company, from, to, out, body) {
           return true;
         })));
       }
-      if (pick.sends) { rows = rows.concat(glFromWave(mvLines)); }
+      if (pick.remainder) { glFromWave(mvLines).forEach(function (r) { rows.push(asSend(r, pick.label)); }); }
     } else if (s.source === 'clickbooks') {
       if (mine) {
         rows = rows.concat(glFromClickbooks({ rows: (((b.mv.raw.clickbooks || {}).rows) || []).filter(function (r) {
@@ -540,16 +521,13 @@ async function portalDrillInternal(db, who, company, from, to, out, body) {
         }) }));
         if (out.basis_key === 'cash') { addNote(out, 'The Hub books list each line as it was posted; on the cash basis an invoice or bill counts when it is paid, so these lines can differ from the cash amount.'); }
       }
-      if (pick.sends) { rows = rows.concat(glFromClickbooks({ rows: mvLines })); }
+      if (pick.remainder) { glFromClickbooks({ rows: mvLines }).forEach(function (r) { rows.push(asSend(r, pick.label)); }); }
     }
   }
-  if (pick.rtm) {
-    var rl = internalRtmLines(who, b, pick.cat); if (rl.fail) { return rl; } leftOut += rl.leftOut;
-    glFromBank(rl.lines, b.rt.cats, b.rt.labels).forEach(function (r) { rows.push(Object.assign({}, r, { source: INTERNAL_SOURCE, account: INTERNAL_RTM_PREFIX + r.account })); });
-    out.private_left_out = (out.private_left_out || 0) + b.rt.privateLeftOut;
-  }
-  internalLinesNotes(out, b, pick, group, movedN, movedMinor);
-  out.segments = b.segs.concat(pick.rtm ? [internalSegment(from, to)] : []);
+  var bills = pick.bills ? internalBillLines(b.block, b.ip, pick.keys) : [];
+  rows = rows.concat(bills).concat(pick.remainder ? internalBillLines(b.block, b.ip, true, pick.label) : []);
+  internalLinesNotes(out, b, pick, movedN, movedMinor, bills.length);
+  out.segments = b.segs.concat(pick.bills || pick.remainder ? [internalSegment(from, to)] : []);
   out.data = drillResult(rows);
   out.data.account = account || null; out.data.group = group || null; out.data.source = only || null; out.data.kind = 'period'; out.data.side = null;
   out.data.payroll_left_out = leftOut; out.data.show_account = true; out.data.internal = true;
@@ -560,7 +538,8 @@ async function portalIeLinesInternal(db, who, company, from, to, out, body) {
   if (!account) { return { fail: 'Choose a category to open.', status: 400 }; }
   if (!who.payroll && PAYROLL_RE.test(account)) { return { fail: PAYROLL_REFUSED, status: 403 }; }
   var b = await internalLines(db, who, company, from, to, out, true); if (b.fail) { return b; }
-  var pick = internalPick(account, '', '');
+  if (!who.payroll && payrollIn(viaRows(b.ip))) { return { fail: PAYROLL_REFUSED, status: 403 }; }
+  var pick = internalPick(account, '', '', b.ip);
   var rows = []; var leftOut = 0; var movedN = 0; var movedMinor = 0; var i, s, mvLines;
   function cbLine(r) { return Object.assign({}, r, { doc: null, no_doc: 'KTC’s Hub books (from 1 Nov 2026): open this line’s bill or invoice in Purchases or Sales.' }); }
   for (i = 0; i < b.segs.length; i++) {
@@ -574,7 +553,7 @@ async function portalIeLinesInternal(db, who, company, from, to, out, body) {
           return true;
         })));
       }
-      if (pick.sends) { rows = rows.concat(ieLinesFromWave(mvLines)); }
+      if (pick.remainder) { ieLinesFromWave(mvLines).forEach(function (l) { rows.push(asSend(l, pick.label)); }); }
     } else if (s.source === 'clickbooks') {
       if (pick.ktc) {
         glFromClickbooks({ rows: (((b.mv.raw.clickbooks || {}).rows) || []).filter(function (r) {
@@ -584,19 +563,16 @@ async function portalIeLinesInternal(db, who, company, from, to, out, body) {
           return true;
         }) }).forEach(function (r) { rows.push(cbLine(r)); });
       }
-      if (pick.sends) { glFromClickbooks({ rows: mvLines }).forEach(function (r) { rows.push(cbLine(r)); }); }
+      if (pick.remainder) { glFromClickbooks({ rows: mvLines }).forEach(function (r) { rows.push(cbLine(asSend(r, pick.label))); }); }
     }
   }
-  if (pick.rtm) {
-    var rl = internalRtmLines(who, b, pick.cat); if (rl.fail) { return rl; } leftOut += rl.leftOut;
-    // RTM's own lines: their documents are asked under RTM (the accountant route checks RTM's rights); never a move or a rule here
-    ieLinesFromBank(rl.lines, b.rt.cats, b.rt.labels, b.rt.privateAcc).forEach(function (l) { rows.push(Object.assign({}, l, { source: INTERNAL_SOURCE, account: INTERNAL_RTM_PREFIX + l.account, company: 'rtm' })); });
-    out.private_left_out = (out.private_left_out || 0) + b.rt.privateLeftOut;
-  }
-  rows = rows.map(function (l) { return Object.assign({}, l, { move: null, no_move: INTERNAL_NO_MOVES, rule: null }); });
-  internalLinesNotes(out, b, pick, '', movedN, movedMinor);
+  var bills = pick.bills ? internalBillLines(b.block, b.ip, pick.keys) : [];
+  // the bills: their documents are looked up by bill number and vendor (as AHB's KTC Wave lines are); never a move or a rule
+  rows = rows.map(function (l) { return Object.assign({}, l, { move: null, no_move: INTERNAL_NO_MOVES, rule: null }); })
+    .concat(internalIeLines(bills)).concat(internalIeLines(pick.remainder ? internalBillLines(b.block, b.ip, true, pick.label) : []));
+  internalLinesNotes(out, b, pick, movedN, movedMinor, bills.length);
   addNote(out, INTERNAL_NO_MOVES);
-  out.segments = b.segs.concat(pick.rtm ? [internalSegment(from, to)] : []);
+  out.segments = b.segs.concat(pick.bills || pick.remainder ? [internalSegment(from, to)] : []);
   out.data = ieLinesResult(rows); out.data.account = account; out.data.review = false; out.data.source = null; out.data.payroll_left_out = leftOut; out.data.internal = true;
   return null;
 }

@@ -23,11 +23,11 @@ import RulesBox, { RuleForm } from './PortalRules';
 import { IE_RULES_SENTENCE, ieRuleDraft } from '../../lib/portal-line-rules';
 // KTC Internal view (Max 12 Dec 2026): the same Tax view / Internal view switch as the Profit & Loss
 import { ViewSwitch, InternalSummary } from './PortalReports';
-import { SOURCES, INTERNAL_SOURCE, INTERNAL_NOTE, INTERNAL_KEPT, INTERNAL_NO_MOVES } from '../../lib/tax-pack-reports';
+import { SOURCES, INTERNAL_SOURCE, INTERNAL_NOTE, INTERNAL_OPENS, INTERNAL_NO_MOVES } from '../../lib/tax-pack-reports';
 
 var C = THEME; var GOLD = C.gold || '#c9a640';
 var SHORT = { ktc: 'KTC', nextrade: 'Nextrade', rtm: 'RTM' };
-var BOOK_TAG = { wave_ktc: 'Wave', wave_cash: 'Wave', hub_bank: 'Bank', clickbooks: 'Hub books', rtm_spent: 'RTM bank' };
+var BOOK_TAG = { wave_ktc: 'Wave', wave_cash: 'Wave', hub_bank: 'Bank', clickbooks: 'Hub books', via_rtm: 'Paid via RTM' };
 var SHOW = [['all', 'All'], ['in', 'Income'], ['out', 'Costs']];
 var IN_GROUPS = { income: 1, other_income: 1 };
 var PAGE = 300;
@@ -223,25 +223,20 @@ export default function PortalIncomeExpenses(props) {
   // ── v55.83-AGZ — documents: ask the server what the Hub holds for the lines on screen (each line once; at most a page per question) ──
   useEffect(function () {
     if (!lines || !lines.data) { return; }
-    // KTC's Internal view: RTM's own bank lines (company 'rtm') are asked under RTM — the accountant route checks RTM's rights
-    var vis = shownLines.slice(0, limit).map(function (x) { return x.l; });
-    var qs = ieDocRefs(vis.filter(function (l) { return !l.company || l.company === company; }), docsAsked.current)
-      .concat(company === 'rtm' ? [] : ieDocRefs(vis.filter(function (l) { return l.company === 'rtm'; }), docsAsked.current).map(function (q) { return Object.assign(q, { company: 'rtm' }); }));
+    // KTC's Internal view: a bill paid via RTM is a KTC bill — its documents are asked by number and vendor under KTC, as a Wave line's are
+    var qs = ieDocRefs(shownLines.slice(0, limit).map(function (x) { return x.l; }), docsAsked.current);
     if (!qs.length) { return; }
     var n = linesNo.current;
     qs.forEach(function (q) { q.keys.forEach(function (k) { docsAsked.current[k] = true; }); });
     qs.reduce(function (p, q) { return p.then(function () { return askDocs(q, n); }); }, Promise.resolve());
   }, [shownLines, limit, docsTry]); // eslint-disable-line react-hooks/exhaustive-deps
   function askDocs(q, n) {
-    var company = q.company || props.company; // the lines' own company (RTM's lines in KTC's Internal view)
     var asks = [portalCall({ action: 'line_documents', company: company, bank: q.bank, wave: q.wave }), q.bank.length ? statementsCall({ action: 'line_statements', company: company, line_ids: q.bank }) : Promise.resolve(null)];
     return Promise.all(asks).then(function (rs) {
       if (n !== linesNo.current) { return; } // another category (or period) is on screen now
       var a = rs[0]; var st = rs[1];
       if (!a || !a.ok) { q.keys.forEach(function (k) { delete docsAsked.current[k]; }); setDocsErr((a && a.error) || 'The documents could not be read.'); return; }
-      var got = ieDocsMerge(q, a, st && st.ok ? st.statements : null);
-      if (q.company) { Object.keys(got).forEach(function (k) { got[k] = got[k].map(function (d) { return Object.assign({}, d, { company: q.company }); }); }); }
-      setDocs(function (cur) { return Object.assign({}, cur, got); });
+      setDocs(function (cur) { return Object.assign({}, cur, ieDocsMerge(q, a, st && st.ok ? st.statements : null)); });
       // statements: a person the statements route does not open (403) simply gets none; anything else is said
       var more = [].concat(a.notes || []).concat(st && !st.ok && st.http_status !== 403 ? ['Bank statements could not be checked right now' + (st.error ? ' (' + st.error + ')' : '') + '.'] : []);
       if (more.length) { setDocNotes(function (cur) { var x = cur.slice(); more.forEach(function (m) { if (x.indexOf(m) < 0) { x.push(m); } }); return x; }); }
@@ -250,7 +245,6 @@ export default function PortalIncomeExpenses(props) {
   // open one document of line i: a bill's file or a file attached to the bank line (a 60-second link), a statement PDF (through the statements
   // route in parts), an invoice (the Hub's own view of it, right here)
   function openDoc(d, i, di) {
-    var company = d.company || props.company; // a file on one of RTM's lines (KTC's Internal view) opens under RTM's rights
     var n = linesNo.current;
     function still() { return n === linesNo.current; }
     setDocMsg({ row: i, busy: di });
@@ -328,7 +322,8 @@ export default function PortalIncomeExpenses(props) {
     {internalOn && innerBusy && !inner && <div role="status" style={{ color: C.dim, padding: '10px 0' }}>Reading the Internal view…</div>}
     {internalOn && innerErr && !inner && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{innerErr} <button type="button" style={Object.assign({}, small, { marginLeft: 8 })} onClick={function () { setInnerErr(''); }}>Try again</button></div>}
     {internalOn && inner && <InternalSummary s={inner.internal.summary} />}
-    {internalOn && inner && <div style={{ color: C.dim, fontSize: 13, marginBottom: 10 }}>Every category opens its lines: an “RTM: …” category opens RTM’s bank lines, “{INTERNAL_KEPT}” opens KTC’s sends. {INTERNAL_NO_MOVES}</div>}
+    {internalOn && inner && <div style={{ color: C.dim, fontSize: 13, marginBottom: 10 }}>{INTERNAL_OPENS} {INTERNAL_NO_MOVES}</div>}
+    {internalOn && inner && (inner.internal.notes || []).length > 0 && <div data-testid="tp-internal-notes" style={{ marginBottom: 12 }}>{inner.internal.notes.map(function (t) { return <div key={t} style={{ color: '#fcd34d', fontSize: 13, marginTop: 3 }}>• {t}</div>; })}</div>}
     {rulesOpen && !open && <RulesBox key={company} company={company} mayEdit={mayRuleEdit} onClose={function () { setRulesOpen(false); }} onChanged={rulesChanged} />}
     {err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{err}</div>}
     {toast && <div role="status" style={{ background: C.ok, color: '#000', padding: '8px 12px', marginBottom: 12, fontWeight: 700 }}>{toast}</div>}
@@ -370,7 +365,7 @@ export default function PortalIncomeExpenses(props) {
                       {r.guessed && <span title="Sorted by its name — the accountant confirms it" style={{ background: '#3f3f46', color: '#fff', fontSize: 11, fontWeight: 700, padding: '1px 6px', marginLeft: 6 }}>Sorted by name</span>}
                       {r.moved_lines > 0 && <span style={{ color: GOLD, fontSize: 12 }}> · {r.moved_lines} moved here</span>}
                       {r.payroll && <span style={{ color: C.dim, fontSize: 12 }}> · payroll</span>}
-                      {r.sources.indexOf(INTERNAL_SOURCE) >= 0 && <span style={{ background: GOLD, color: '#000', fontSize: 11, fontWeight: 800, padding: '1px 6px', marginLeft: 6 }}>{r.lines_known ? 'RTM spending' : 'sent − categorised'}</span>}
+                      {r.sources.indexOf(INTERNAL_SOURCE) >= 0 && <span style={{ background: GOLD, color: '#000', fontSize: 11, fontWeight: 800, padding: '1px 6px', marginLeft: 6 }}>{(d.remainder_accounts || []).indexOf(r.account) >= 0 ? 'sent − bills' : 'paid via RTM'}</span>}
                     </td>
                     <td style={cell}>{r.sources.map(tag)}</td>
                     <td style={num}>{r.lines_known ? count(r.lines) : '—'}</td>
@@ -385,7 +380,7 @@ export default function PortalIncomeExpenses(props) {
           </tbody>
         </table>
       </div>
-      {(internalOn && inner ? (inner.internal.notes || []).concat(res.notes || []) : (res.notes || [])).length > 0 && <div style={{ marginTop: 10 }}>{(internalOn && inner ? (inner.internal.notes || []).concat(res.notes || []) : res.notes).map(function (n) { return <div key={n} style={{ color: internalOn ? '#fcd34d' : C.dim, fontSize: 12, marginTop: 3 }}>· {n}</div>; })}</div>}
+      {(res.notes || []).length > 0 && <div style={{ marginTop: 10 }}>{res.notes.map(function (n) { return <div key={n} style={{ color: C.dim, fontSize: 12, marginTop: 3 }}>· {n}</div>; })}</div>}
     </>}
 
     {open && <div onClick={close} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.55)', zIndex: 40 }} aria-hidden="true" />}

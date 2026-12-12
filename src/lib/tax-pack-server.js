@@ -4,6 +4,7 @@ import { US_WAVE_BUSINESS_ID } from './business-of';
 import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
 import { activeSplit, expandNextradeSplit, NEXTRADE_BILL_SPLITS } from './nextrade-bill-splits';
 import { PAYROLL_RE } from './tax-pack-reports';
+import { applyVendorWirePaymentDates } from './vendor-wire-payment-dates'; // KTC Internal view: RTM's proof-of-payment dates, as Period Stats applies them
 
 var PAGE = 1000;
 var MAX_PAGES = 60;
@@ -241,6 +242,65 @@ export async function unlinkedWavePayments(db, from, to) {
   if (r.error) { return { error: r.error }; }
   var s = 0; (r.data || []).forEach(function (x) { s += Math.round(Number(x.amount || 0) * 100); });
   return { count: (r.data || []).length, amount_minor: s };
+}
+
+// KTC Internal view (Max 12 Dec 2026: "keep the same logic that we had before") — KTC's bills paid via RTM, read the way Period Stats reads
+// them (src/app/api/accounting/bills/route.js, period_stats): RTM Capital's paid-through company record, the bill payments RTM made ("Paid via
+// RTM": method 'rtm'; older ones matched to an RTM transfer: 'historical_reconciliation'), the date on RTM's attached proof of payment when
+// there is one, the bills (KTC US, not deleted) and KTC's category names. Read-only. RTM's own bank lines are never read here.
+async function viaRtmPays(db, cols) {
+  var out = [];
+  for (var pg = 0; pg < MAX_PAGES; pg++) {
+    var r = await db.from('vendor_bill_payments').select(cols).in('method', ['rtm', 'historical_reconciliation']).order('id').range(pg * PAGE, pg * PAGE + PAGE - 1);
+    if (r.error) { return { error: r.error }; }
+    out = out.concat(r.data || []); if (!r.data || r.data.length < PAGE) { return { rows: out }; }
+  }
+  return { error: { message: 'Too many bill payments via RTM' } };
+}
+function chunks(list) { var out = []; for (var i = 0; i < list.length; i += 200) { out.push(list.slice(i, i + 200)); } return out; }
+function uniqIds(list) { var seen = {}; var out = []; list.forEach(function (x) { if (x && !seen[x]) { seen[x] = true; out.push(x); } }); return out; }
+export async function ktcBillsViaRtm(db, from, to) {
+  var pr = await db.from('paid_through_parties').select('name, kind, remainder_label, active').eq('active', true);
+  var parties = pr.error ? [] : (pr.data || []); // before that table exists: the built-in RTM Capital (tax-pack-reports internalParty)
+  var pa = await viaRtmPays(db, 'id, bill_id, amount, paid_date, bank_transaction_id, method, voided, party_opening_id');
+  if (pa.error) { pa = await viaRtmPays(db, 'id, bill_id, amount, paid_date, bank_transaction_id, method, voided'); } // before the starting-balance column
+  if (pa.error) { return { error: pa.error, what: 'KTC’s bill payments via RTM' }; }
+  var pays = pa.rows.filter(function (p) { return p && p.voided !== true; }); var note = null; var i, r;
+  // RTM's proof of payment: a confirmed proof on an attached vendor-wire package gives the day RTM really paid (as Period Stats counts it)
+  var rtmIds = pays.filter(function (p) { return p.method === 'rtm'; }).map(function (p) { return p.id; });
+  if (rtmIds.length) {
+    var proof = []; var proofFail = false; var parts = chunks(rtmIds);
+    for (i = 0; i < parts.length && !proofFail; i++) {
+      r = await db.from('wire_package_lines').select('id, package_id, bill_id, payment_id, is_open, rtm_paid_date, rtm_file_id, rtm_confirmed_at').in('payment_id', parts[i]).not('rtm_file_id', 'is', null);
+      if (r.error) { proofFail = true; } else { proof = proof.concat(r.data || []); }
+    }
+    var pkgIds = uniqIds(proof.map(function (l) { return l.package_id; })); var attached = {}; var pkgParts = chunks(pkgIds);
+    for (i = 0; i < pkgParts.length && !proofFail; i++) {
+      r = await db.from('wire_packages').select('id, status').in('id', pkgParts[i]);
+      if (r.error) { proofFail = true; } else { (r.data || []).forEach(function (w) { if (w.status === 'attached') { attached[w.id] = true; } }); }
+    }
+    if (proofFail) { note = 'RTM’s proofs of payment could not be read, so each bill paid via RTM counts on its recorded payment date.'; }
+    else { pays = applyVendorWirePaymentDates(pays, proof.filter(function (l) { return attached[l.package_id]; })); }
+  }
+  var billById = {}; var billParts = chunks(uniqIds(pays.map(function (p) { return p.bill_id; })));
+  for (i = 0; i < billParts.length; i++) {
+    r = await db.from('vendor_bills').select('id, vendor_name, bill_number, bill_date, category, paid_via, release_number, total_amount, record_status, wave_business_id, deleted_at').in('id', billParts[i]);
+    if (r.error) { return { error: r.error, what: 'KTC’s bills paid via RTM' }; }
+    (r.data || []).forEach(function (b) { if (b && b.wave_business_id === US_WAVE_BUSINESS_ID && b.record_status !== 'deleted' && !b.deleted_at) { billById[b.id] = b; } });
+  }
+  // older payments matched to an RTM transfer: which company that transfer went to (party_reconciliations), as Period Stats reads it
+  var payerByPayment = {}; var fundOf = {};
+  var hist = pays.filter(function (p) { return p.method === 'historical_reconciliation' && p.bank_transaction_id && p.paid_date >= from && p.paid_date <= to; });
+  hist.forEach(function (p) { fundOf[p.id] = p.bank_transaction_id; });
+  var histParts = chunks(uniqIds(hist.map(function (p) { return p.bank_transaction_id; })));
+  for (i = 0; i < histParts.length; i++) {
+    r = await db.from('party_reconciliations').select('party, bank_transaction_id, payment_ids').in('bank_transaction_id', histParts[i]);
+    if (r.error) { return { error: r.error, what: 'The older bill payments matched to RTM transfers' }; }
+    (r.data || []).forEach(function (row) { (row.payment_ids || []).forEach(function (id) { if (fundOf[id] === row.bank_transaction_id) { payerByPayment[id] = row.party; } }); });
+  }
+  var cr = await db.from('expense_categories').select('key, label, kind');
+  if (cr.error) { return { error: cr.error, what: 'KTC’s bill categories' }; }
+  return { parties: parties, pays: pays, billById: billById, historicalPayerByPayment: payerByPayment, cats: cr.data || [], note: note };
 }
 
 // Accounting portal (12 Dec 2026) — the saved history files of one archived book (Taxes → Payroll lists the payroll reports and tax

@@ -11,6 +11,8 @@
 //   RTM       the Hub's categorised bank lines. RTM's Wave books end 29 Dec 2023 (Transaction history, book 'rtm'). RTM's TAX YEAR
 //             runs 1 Nov – 31 Oct (Max 8 Dec 2026): tax year 2025 = 1 Nov 2024 – 31 Oct 2025; years, quarters and months follow it.
 import { trialBalance as waveTrialBalance, profitLoss as waveProfitLoss, balanceSheet as waveBalanceSheet } from './ktc-wave-archive';
+// KTC Internal view (Max 12 Dec 2026: "keep the same logic that we had before") — Period Stats' breakdown of money sent to RTM, imported
+import { buildPaidThroughBlocks, remainderRows, partyKeyOf } from './paid-through-blocks';
 
 export var TP_COMPANIES = {
   ktc: { key: 'ktc', label: 'KTC International Enterprises LLC', short: 'KTC', basis: 'Cash — money in and money out (KTC files on the cash basis)', both_bases: true },
@@ -88,7 +90,7 @@ export var SOURCES = {
   hub_invoices: 'Hub invoices and payments',
   hub_bills: 'Hub bills and bill payments',
   ktc_wave_to_rtm: 'KTC’s Wave — money KTC sent to RTM (RTM accounts / days the Hub has no RTM bank line for)',
-  rtm_spent: 'RTM’s bank lines — what RTM spent (Internal view only)', // KTC Internal view (Max 12 Dec 2026) — never in the Tax view
+  via_rtm: 'Paid via RTM — KTC’s bills RTM paid, the rest stays Professional fees (Internal view only)', // KTC Internal view (Max 12 Dec 2026) — never in the Tax view
 };
 export var GROUPS = { income: 'Income', cogs: 'Cost of goods sold', expense: 'Expenses', other_income: 'Other income', other_expense: 'Other expenses' };
 var GROUP_ORDER = ['income', 'cogs', 'expense', 'other_income', 'other_expense'];
@@ -349,26 +351,25 @@ export function rtmLinesFromKtcWave(waveRows, hubFirstByMask, hubRows, maskById)
   return out;
 }
 
-// ---------- KTC Internal view (Max 12 Dec 2026: "there still has to be that button that we can show with the internal P&L, which shows me the
-// breakdown ... instead of professional fees, it'll show me as RTM, the breakdown of the actual breakdown of the expenses and income"; for tax
-// purposes "it'll put everything under like professional fees"). Two views of KTC's Profit & Loss and Income & expenses:
+// ---------- KTC Internal view (Max 12 Dec 2026). Two views of KTC's Profit & Loss and Income & expenses, on the rule Max named ("How did it
+// work before? We're going to keep the same logic that we had before" — "KTC pays professional fees to RTM. RTM pays and manages these bills
+// ... the breakdown ... gets subtracted from the professional fees that were actually submitted to RTM ... And anything in excess is left as
+// professional fees. This is like a rule we've had forever."):
 //   Tax view (the default — the numbers the return uses): every send from KTC to RTM stays where KTC booked it (Professional fees).
-//   Internal view (KTC only; the super admin, or "Tax pack: Internal view" with KTC and RTM switched on; never an accountant): what KTC booked
-//   to Expenses for money it sent to an RTM account leaves that line, and RTM's own spending categories for the SAME dates (RTM's categorised
-//   Hub bank lines — not RTM's Nov–Oct tax year) take its place, plus one line "Kept at RTM (not spent yet)" = sent − spent. Every group total
-//   (expenses included) and the net profit are the same in both views. Only real sends to RTM accounts move (rtmMaskOf): a consulting firm KTC
-//   pays straight from its own bank, and KTC's transfers to its own accounts, stay under Professional fees.
+//   Internal view (KTC only; the super admin, or "Tax pack: Internal view" with KTC and RTM switched on; never an accountant): the same sends
+//   leave the line KTC booked them to; KTC's bills marked "Paid via RTM" (paid by RTM in these dates) go into their own categories; the rest
+//   stays Professional fees, in Period Stats' own words (its remainder row's name). The breakdown IS Period Stats' breakdown:
+//   buildPaidThroughBlocks + remainderRows from src/lib/paid-through-blocks.js, imported, never copied. RTM's own bank lines are not used.
+//   Net profit is the same in both views. Only real sends to RTM accounts move (rtmMaskOf): a consulting firm KTC pays straight from its own
+//   bank, and KTC's transfers to its own accounts (••4221), stay under Professional fees.
 export var INTERNAL_VIEW_PERM = 'tax_pack.internal_view';
-export var INTERNAL_SOURCE = 'rtm_spent';
-export var INTERNAL_RTM_PREFIX = 'RTM: ';
-// Codex QA 12 Dec 2026: the remainder never claims the money is unspent — it is only not broken down yet
-export var INTERNAL_KEPT = 'Sent to RTM — not broken down yet';
-export var INTERNAL_OVERSPENT = 'RTM spending above what KTC sent in these dates';
-export var INTERNAL_KEPT_NOTE = 'KTC money sent to RTM that has no categorised RTM spending in these dates — RTM lines not categorised yet, RTM accounts the Hub has no lines for, private lines, or money still at RTM.';
-// Codex QA 12 Dec 2026 (double counting): RTM's payments are not linked to KTC's bills, so a cost both books hold shows twice — said plainly
-export var INTERNAL_NOT_LINKED = 'RTM’s payments are not linked to KTC’s bills yet. If KTC’s books also hold a cost that RTM paid, it shows twice here.';
+export var INTERNAL_SOURCE = 'via_rtm';
+export var INTERNAL_RTM_PARTY = 'RTM Capital';
+export var INTERNAL_VIA_SUFFIX = ' (paid via RTM)';
+export var INTERNAL_NO_BILLS = 'No bills are marked “paid via RTM” in these dates, so all of it stays Professional fees. Mark a bill “Paid via RTM” in Bills to break it down.';
 export var INTERNAL_NO_MOVES = 'No line moves in the Internal view — change a line’s category in the Tax view.';
-export var INTERNAL_NOTE = 'Internal only — not for the tax return. Money KTC sent to RTM is shown as what RTM spent it on.';
+export var INTERNAL_NOTE = 'Internal only — not for the tax return. Money KTC sent to RTM is broken down into KTC’s bills that RTM paid (“Paid via RTM”); the rest stays Professional fees.';
+export var INTERNAL_OPENS = 'Every amount opens its lines: bills paid via RTM list the bills, and RTM’s Professional Fees line lists KTC’s sends to RTM less those bills.';
 export var INTERNAL_REFUSED = 'The Internal view is for KTC, for the super admin or a person the super admin switched on for “Tax pack: Internal view” (with KTC and RTM). An accountant never gets it. Nothing was shown.';
 var SPEND_GROUPS = { cogs: 1, expense: 1, other_expense: 1 };
 // who: the Tax pack identity ({ superAdmin, internalView, accountant, companies }) → may this person see KTC's Internal view
@@ -380,7 +381,7 @@ export function internalViewAllowed(company, who) {
 }
 // a KTC bank text that is a transfer / wire to or from an RTM account → that account's last four ('wire' when only RTM CAPITAL is named)
 export function rtmSendMask(desc) { var d = String(desc || ''); return /(transfer|wire)/i.test(d) ? rtmMaskOf(d) : null; }
-// lines: the KTC lines that moved (the Internal view's "Sent to RTM" opens them; a KTC account's lines leave them out)
+// lines: the KTC lines that moved (the RTM Professional Fees line opens them; a KTC account's lines leave them out)
 function moveResult() { return { accounts: {}, sends: 0, sent_minor: 0, backs: 0, back_minor: 0, list: [], lines: [], not_expense: { count: 0, amount_minor: 0 }, unpaired: { count: 0, amount_minor: 0 } }; }
 // lines === null: the book gives no line counts (the Hub books) — the moved amount carries none either
 function moveAdd(res, account, debit, credit, lines) {
@@ -431,13 +432,49 @@ export function ktcRtmFromClickbooks(glData, cbRows) {
   });
   return res;
 }
-// parts: the Tax view parts (P&L rows, or Income & expenses rows); moved: { source: ktcRtmFromWave / ktcRtmFromClickbooks }; rtmRows: RTM's
-// rows for the same dates (pnlFromBank, or ieRowsFromBank) → the Internal view parts: the moved amounts out of KTC's lines (in their own book's
-// column), RTM's spending categories and the kept line in a column of their own, all under Expenses. Works for mergePnl and for
-// mergeIncomeExpenses (each reads the fields it knows).
-export function internalParts(parts, moved, rtmRows) {
+// RTM Capital's paid-through company record (paid_through_parties rows; the built-in one before that table exists). RTM is the service
+// provider here, always: its provider_from split (bills / service fee / waiting, line by line) needs the BANK line each RTM bill payment came
+// from, and KTC's books here are Wave and the Hub books — so the rule is the one Max named: sends − bills paid via RTM, the rest stays fees.
+export function internalParty(rows) {
+  var hit = (rows || []).filter(function (p) { return p && p.active !== false && partyKeyOf(p.name) === partyKeyOf(INTERNAL_RTM_PARTY); })[0];
+  return { name: hit ? String(hit.name) : INTERNAL_RTM_PARTY, kind: 'service_provider', remainder_label: (hit && hit.remainder_label) || 'RTM service fee (payments − covered bills)' };
+}
+// KTC's bill categories (expense_categories rows) → the names and kinds, and the Professional fees key — the same setup Period Stats makes
+export function internalCats(rows) {
+  var labels = {}; var kinds = {}; var prof = null;
+  (rows || []).forEach(function (c) { if (c && c.key) { labels[c.key] = c.label; kinds[c.key] = c.kind || 'expense'; } });
+  Object.keys(labels).forEach(function (k) { if (!prof && /professional/i.test(String(labels[k] || k))) { prof = k; } });
+  return { catLabels: labels, kindOf: function (k) { return kinds[k] || 'expense'; }, profKey: prof || '__professional_fees_pt' };
+}
+// the sends that moved (ktcRtmFromWave / ktcRtmFromClickbooks .list) → Period Stats' payment lines (dollars): one per send or payment back
+export function internalPayments(moved, payer, profKey) {
+  var out = [];
+  Object.keys(moved || {}).forEach(function (src) {
+    ((moved[src] && moved[src].list) || []).forEach(function (x, i) {
+      out.push({ id: src + ':' + i, date: x.date, amount: n(x.amount_minor) / 100, classification: profKey || 'professional_fees', payer: payer || INTERNAL_RTM_PARTY, marked: true,
+        who: x.mask === 'wire' ? 'RTM (wire)' : 'RTM ••' + x.mask });
+    });
+  });
+  return out;
+}
+// o: { moved, parties, pays, billById, historicalPayerByPayment, cats, from, to } → Period Stats' block for RTM Capital (buildPaidThroughBlocks),
+// or null when there is nothing in these dates. Only bills RTM paid itself count ("Paid via RTM": method 'rtm', or an older payment matched to
+// an RTM transfer): a bill paid from an advance or a starting balance has no send in these dates in KTC's books to come out of.
+export function internalBlock(o) {
+  var x = o || {}; var party = internalParty(x.parties); var c = internalCats(x.cats);
+  var pays = (x.pays || []).filter(function (p) { return p && !p.party_opening_id && (p.method === 'rtm' || p.method === 'historical_reconciliation'); });
+  var blocks = buildPaidThroughBlocks({ parties: [party], lines: internalPayments(x.moved, party.name, c.profKey), pays: pays, billById: x.billById || {},
+    historicalPayerByPayment: x.historicalPayerByPayment || {}, requests: [], catLabels: c.catLabels, kindOf: c.kindOf, from: x.from, to: x.to, splits: {}, refunds: {}, profKey: c.profKey });
+  return blocks.filter(function (b) { return partyKeyOf(b.payer) === partyKeyOf(party.name); })[0] || null;
+}
+// parts: the Tax view parts of the period (P&L rows, or Income & expenses rows); moved: { source: ktcRtmFromWave / ktcRtmFromClickbooks };
+// block: internalBlock → the Internal view parts: the sends out of KTC's lines (in their own book's column) and, in a column of their own
+// ("Paid via RTM"), each bill category — into the KTC account of exactly that name, else its own line "<category> (paid via RTM)" — and
+// Period Stats' remainder rows (remainderRows: sends − bills). Works for mergePnl and for mergeIncomeExpenses (each reads the fields it knows).
+export function internalParts(parts, moved, block) {
   var out = (parts || []).map(function (p) { return Object.assign({}, p, { rows: (p.rows || []).slice() }); });
-  var sent = 0; var list = [];
+  var sent = 0; var list = []; var names = {};
+  (parts || []).forEach(function (p) { (p.rows || []).forEach(function (r) { if (r && SPEND_GROUPS[r.group] && !names[r.account]) { names[r.account] = r.group; } }); });
   Object.keys(moved || {}).forEach(function (src) {
     var m = moved[src]; var part = out.filter(function (p) { return p.source === src; })[0];
     if (!m || !m.accounts || !part) { return; }
@@ -448,95 +485,96 @@ export function internalParts(parts, moved, rtmRows) {
       sent += n(a.amount_minor); list.push({ source: src, account: acc, amount_minor: n(a.amount_minor) });
     });
   });
-  var spent = 0; var rows = [];
-  (rtmRows || []).forEach(function (r) {
-    if (!r || !SPEND_GROUPS[r.group] || !n(r.amount_minor)) { return; }
-    var known = r.lines !== null && r.lines !== undefined;
-    rows.push({ source: INTERNAL_SOURCE, account: INTERNAL_RTM_PREFIX + r.account, group: 'expense', key: null, lines: known ? r.lines : null, debit_minor: known ? n(r.debit_minor) : null, credit_minor: known ? n(r.credit_minor) : null, amount_minor: n(r.amount_minor), payroll: r.payroll === true });
-    spent += n(r.amount_minor);
+  var rows = []; var covered = 0; var rem = 0; var cats = []; var remainder = []; var bills = 0;
+  ((block && block.allocations_by_cat) || []).forEach(function (c) {
+    var amt = Math.round(n(c.total) * 100); if (!amt) { return; }
+    var label = String(c.label || c.key || 'Uncategorized'); var g = names[label]; var kg = categoryGroup(c.kind);
+    var group = g || (SPEND_GROUPS[kg] ? kg : 'expense'); var account = g ? label : label + INTERNAL_VIA_SUFFIX;
+    rows.push({ source: INTERNAL_SOURCE, account: account, group: group, key: null, lines: n(c.count), debit_minor: amt > 0 ? amt : 0, credit_minor: amt < 0 ? -amt : 0, amount_minor: amt, payroll: PAYROLL_RE.test(label) });
+    covered += amt; bills += n(c.count);
+    cats.push({ key: c.key, label: label, account: account, group: group, merged: !!g, count: n(c.count), amount_minor: amt });
   });
-  var kept = sent - spent;
-  if (kept !== 0) { rows.push({ source: INTERNAL_SOURCE, account: kept > 0 ? INTERNAL_KEPT : INTERNAL_OVERSPENT, group: 'expense', key: null, lines: null, debit_minor: null, credit_minor: null, amount_minor: kept }); }
-  out.push({ source: INTERNAL_SOURCE, rows: rows });
-  return { parts: out, sent_minor: sent, spent_minor: spent, kept_minor: kept, moved: list };
-}
-// RTM's bank lines with money out and no category yet: not in RTM's categorised spending
-export function rtmOutNotCategorised(lines, cats) {
-  var byKey = {}; (cats || []).forEach(function (c) { byKey[c.key] = c; }); var r = { count: 0, amount_minor: 0 };
-  (lines || []).forEach(function (l) { if (!l || l.pending === true || l.transfer_group_id || l.direction === 'in' || byKey[l.company_category]) { return; } r.count++; r.amount_minor += Math.round(n(l.amount_abs) * 100); });
-  return r;
-}
-// RTM's bank lines that are RTM spending (a cost category; not pending, not a transfer between own accounts) — the lines behind the
-// "RTM: <category>" rows of the Internal view
-export function rtmSpendLines(lines, cats) {
-  var byKey = {}; (cats || []).forEach(function (c) { byKey[c.key] = c; });
-  return (lines || []).filter(function (l) { if (!l || l.pending === true || l.transfer_group_id) { return false; } var c = byKey[l.company_category]; return !!(c && SPEND_GROUPS[categoryGroup(c.kind)]); });
-}
-// Ready for a link that does not exist yet (Codex QA 12 Dec 2026: no RTM bank line is linked to a KTC bill today, and links are never
-// guessed from a month, a category or an amount). When the Hub one day marks an RTM bank line as paying a KTC bill (this field on the line),
-// that line is already in KTC's costs: it is kept out of RTM's spending and shown only as the information line "Already in KTC's costs".
-export var RTM_KTC_LINK_FIELD = 'ktc_bill_id';
-export var INTERNAL_LINKED_LABEL = 'Already in KTC’s costs';
-export function rtmSplitLinked(lines) {
-  var keep = []; var linked = { count: 0, amount_minor: 0 };
-  (lines || []).forEach(function (l) {
-    if (l && l[RTM_KTC_LINK_FIELD]) { linked.count++; linked.amount_minor += Math.round(n(l.amount_abs) * 100) * (l.direction === 'in' ? -1 : 1); return; }
-    keep.push(l);
+  (block ? remainderRows(block) : []).forEach(function (r) {
+    var amt = Math.round(n(r.total) * 100); if (!amt) { return; }
+    rows.push({ source: INTERNAL_SOURCE, account: r.label, group: 'expense', key: null, lines: null, debit_minor: null, credit_minor: null, amount_minor: amt });
+    rem += amt; remainder.push({ account: r.label, amount_minor: amt });
   });
-  return { lines: keep, linked: linked };
+  if (rows.length) { out.push({ source: INTERNAL_SOURCE, rows: rows }); }
+  return { parts: out, sent_minor: sent, covered_minor: covered, remainder_minor: rem, bills: bills, moved: list, cats: cats, remainder: remainder,
+    truncated: !!(block && (block.rows || []).length < bills) };
 }
-// the Internal view's lines behind an amount: which row was clicked
-export function internalBridgeAccount(account) { return account === INTERNAL_KEPT || account === INTERNAL_OVERSPENT; }
-export function internalRtmCategory(account) { var a = String(account || ''); return a.indexOf(INTERNAL_RTM_PREFIX) === 0 && a.length > INTERNAL_RTM_PREFIX.length ? a.substring(INTERNAL_RTM_PREFIX.length) : null; }
+// which lines a clicked Internal view amount stands for (ip: internalParts) → { ktc: KTC's own lines (less the sends), keys: the bill
+// categories whose bills are listed, remainder: KTC's sends with the bills taken off (label: the RTM Professional Fees line) }
+export function internalPick(account, group, only, ip) {
+  var x = ip || {}; var via = !only || only === INTERNAL_SOURCE;
+  var rem = (x.remainder || []).map(function (r) { return r.account; }); var isRem = !!account && rem.indexOf(account) >= 0;
+  var keys = {}; var any = false;
+  if (via && !isRem) { (x.cats || []).forEach(function (c) { if (account ? c.account === account : (group === 'pnl' || c.group === group)) { keys[c.key] = true; any = true; } }); }
+  return { ktc: !isRem && only !== INTERNAL_SOURCE, keys: keys, bills: any, label: rem[0] || null,
+    remainder: via && rem.length > 0 && (isRem || (!account && (group === 'pnl' || group === 'expense'))) };
+}
+// Period Stats' bill rows (block.rows) → the lines behind the bill amounts (general-ledger shape): keys = { category: true } (true: all of them).
+// takenOff (the RTM Professional Fees line's name): each bill as a minus line under it — the sends less these lines add up to that line.
+export function internalBillLines(block, ip, keys, takenOff) {
+  var acc = {}; var lab = {}; ((ip && ip.cats) || []).forEach(function (c) { acc[c.key] = c.account; lab[c.key] = c.label; });
+  return ((block && block.rows) || []).filter(function (r) { return r && acc[r.category] && (keys === true || !!(keys && keys[r.category])); }).map(function (r) {
+    var amt = Math.round(n(r.amount) * 100); var v = takenOff ? -amt : amt; var no = r.ref && r.ref !== '—' ? String(r.ref) : '';
+    return { date: r.date, source: INTERNAL_SOURCE, account: takenOff || acc[r.category],
+      description: takenOff ? 'Bill paid via RTM (' + lab[r.category] + ') — taken off the sends' : 'Paid via RTM' + (r.release ? ' · release ' + r.release : ''),
+      debit_minor: v > 0 ? v : 0, credit_minor: v < 0 ? -v : 0, party: r.who || '', ref: no ? 'Bill ' + no : 'Bill (no number)', bank: '', bill_id: r.bill_id || null, bill_number: no || null };
+  });
+}
+// those lines on the Income & expenses lines panel: the bill's documents are looked up by its number and vendor (as a KTC Wave line's are);
+// never a move or a rule in the Internal view
+export function internalIeLines(rows) {
+  return (rows || []).map(function (r) {
+    return Object.assign({}, r, { move: null, no_move: INTERNAL_NO_MOVES, rule: null,
+      doc: r.bill_number ? { kind: 'wave', bill: r.bill_number, invoice: null, party: String(r.party || '').substring(0, 120) } : null,
+      no_doc: r.bill_number ? null : 'This bill has no bill number, so its file cannot be looked up here — open it in Purchases → Bills.' });
+  });
+}
 function usd(m) { var v = n(m); var s = (Math.abs(v) / 100).toFixed(2).split('.'); return (v < 0 ? '-$' : '$') + s[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + '.' + s[1]; }
 export function internalUsd(m) { return usd(m); }
 function plural(k, one, many) { return k + ' ' + (k === 1 ? one : many); }
-// the RTM column's source line on the screen and in the downloads
-export function internalSegment(from, to) { return { source: INTERNAL_SOURCE, label: SOURCES[INTERNAL_SOURCE], from: from, to: to, evidence: 'RTM’s categorised Hub bank lines for the same dates as KTC’s period (not RTM’s Nov–Oct tax year). Internal view only.' }; }
-// the bridge in one plain sentence: sent − categorised spending = not broken down yet (or the spending above what was sent)
+// the "Paid via RTM" column's source line on the screen and in the downloads
+export function internalSegment(from, to) { return { source: INTERNAL_SOURCE, label: SOURCES[INTERNAL_SOURCE], from: from, to: to, evidence: 'KTC’s bills marked “Paid via RTM”, on the day RTM paid them, and the rest of KTC’s sends to RTM in these dates (the rule Period Stats uses). RTM’s own bank lines are not used. Internal view only.' }; }
+// the bridge in one plain sentence: sent − bills paid via RTM = what stays Professional fees
 export function internalBridgeWords(s) {
-  var k = n(s && s.kept_minor);
-  return 'Sent to RTM ' + usd(s && s.sent_minor) + ' − RTM spending categorised ' + usd(s && s.spent_minor) + ' = ' +
-    (k >= 0 ? 'not broken down yet ' + usd(k) : 'RTM spending above what KTC sent ' + usd(-k) + ' (one minus line, so the totals stay the same)') + '.';
+  var r = n(s && s.remainder_minor); var lab = s && s.remainder && s.remainder[0] ? s.remainder[0].account : '';
+  return 'Sent to RTM ' + usd(s && s.sent_minor) + ' − bills paid via RTM ' + usd(s && s.covered_minor) + ' = ' + usd(r) +
+    (r > 0 ? ' stays Professional fees' + (lab ? ' (“' + lab + '”)' : '') + '.' : r < 0 ? ': the bills paid via RTM are more than what KTC sent in these dates' + (lab ? ' (“' + lab + '”, one minus line, so the totals stay the same)' : '') + '.' : ' — all of it is broken down into bills.');
 }
-// moved + internalParts' sums + RTM's side ({ review: rtmOutNotCategorised, private_left_out, first_by_mask: { last four: first Hub line day },
-// linked: rtmSplitLinked's count }) → { summary, notes } — what moved, what RTM's categorised spending is, the bridge, and plainly what cannot
-// be broken down. Never says the remainder is unspent: it is only "not broken down yet".
-export function internalSummary(moved, ip, rtm) {
-  var r = rtm || {}; var gaps = {};
-  var s = { sent_minor: n(ip && ip.sent_minor), spent_minor: n(ip && ip.spent_minor), kept_minor: n(ip && ip.kept_minor), sends: 0, gross_minor: 0, backs: 0, back_minor: 0, accounts: {},
-    not_expense: { count: 0, amount_minor: 0 }, unpaired: { count: 0, amount_minor: 0 }, no_lines: [], wire_minor: 0, review: r.review || { count: 0, amount_minor: 0 }, private_left_out: n(r.private_left_out),
-    linked: r.linked || { count: 0, amount_minor: 0 } };
+// moved + internalParts' answer → { summary, notes }: what moved, the bills paid via RTM, the bridge, and which category went where
+export function internalSummary(moved, ip) {
+  var x = ip || {};
+  var s = { sent_minor: n(x.sent_minor), covered_minor: n(x.covered_minor), remainder_minor: n(x.remainder_minor), bills: n(x.bills), sends: 0, gross_minor: 0, backs: 0, back_minor: 0, accounts: {},
+    not_expense: { count: 0, amount_minor: 0 }, unpaired: { count: 0, amount_minor: 0 }, cats: x.cats || [], remainder: x.remainder || [] };
   Object.keys(moved || {}).forEach(function (src) {
     var m = moved[src]; if (!m) { return; }
     s.sends += n(m.sends); s.gross_minor += n(m.sent_minor); s.backs += n(m.backs); s.back_minor += n(m.back_minor);
     s.not_expense.count += n(m.not_expense && m.not_expense.count); s.not_expense.amount_minor += n(m.not_expense && m.not_expense.amount_minor);
     s.unpaired.count += n(m.unpaired && m.unpaired.count); s.unpaired.amount_minor += n(m.unpaired && m.unpaired.amount_minor);
-    (m.list || []).forEach(function (x) {
-      if (x.mask === 'wire') { s.wire_minor += n(x.amount_minor); return; }
-      var first = r.first_by_mask && r.first_by_mask[x.mask];
-      if (!first || String(x.date) < first) { gaps[x.mask] = n(gaps[x.mask]) + n(x.amount_minor); }
-    });
   });
-  ((ip && ip.moved) || []).forEach(function (x) { s.accounts[x.account] = n(s.accounts[x.account]) + n(x.amount_minor); });
-  s.no_lines = Object.keys(gaps).sort().filter(function (k) { return gaps[k] !== 0; }).map(function (k) { return { mask: k, amount_minor: gaps[k] }; });
+  (x.moved || []).forEach(function (y) { s.accounts[y.account] = n(s.accounts[y.account]) + n(y.amount_minor); });
   var notes = []; var accs = Object.keys(s.accounts).sort();
   if (s.sends || s.backs) {
     notes.push('KTC sent RTM ' + usd(s.gross_minor) + ' in ' + plural(s.sends, 'send', 'sends') + (s.backs ? ' and RTM sent ' + usd(s.back_minor) + ' back in ' + plural(s.backs, 'payment', 'payments') : '') +
       ' in these dates. ' + usd(s.sent_minor) + ' is taken out of ' + (accs.length ? accs.join(', ') : 'KTC’s expenses') + '.');
   } else { notes.push('KTC’s books count no money sent to RTM as an expense in these dates.'); }
   notes.push(internalBridgeWords(s));
-  if (s.kept_minor > 0) { notes.push('“' + INTERNAL_KEPT + '”: ' + INTERNAL_KEPT_NOTE); }
-  if (s.kept_minor < 0) { notes.push('“' + INTERNAL_OVERSPENT + '”: RTM’s categorised spending in these dates is ' + usd(-s.kept_minor) + ' more than what KTC sent in these dates. It shows as one minus line, so the totals stay the same.'); }
-  notes.push(s.linked.count ? 'Only RTM payments linked to a KTC bill are kept out of RTM’s spending. If KTC’s books also hold another cost that RTM paid, it shows twice here.' : INTERNAL_NOT_LINKED);
-  if (s.linked.count) { notes.push('“' + INTERNAL_LINKED_LABEL + '” (information only, not counted again): ' + plural(s.linked.count, 'RTM payment', 'RTM payments') + ' (' + usd(s.linked.amount_minor) + ') paid KTC bills.'); }
-  if (s.no_lines.length) { notes.push('The Hub has no RTM bank lines for ' + s.no_lines.map(function (g) { return 'RTM ••' + g.mask + ' (' + usd(g.amount_minor) + ' sent)'; }).join(', ') + ' in these dates, so what RTM did with that money cannot be broken down — it is part of “' + INTERNAL_KEPT + '”.'); }
-  if (s.wire_minor) { notes.push(usd(s.wire_minor) + ' went to RTM by wire with no RTM account named in KTC’s bank text, so the Hub cannot tell which RTM account received it.'); }
-  if (s.review.count) { notes.push(plural(s.review.count, 'RTM bank line', 'RTM bank lines') + ' with money out (' + usd(s.review.amount_minor) + ') ' + (s.review.count === 1 ? 'is' : 'are') + ' not categorised yet, so ' + (s.review.count === 1 ? 'it is' : 'they are') + ' not in RTM’s categorised spending.'); }
-  if (s.private_left_out) { notes.push(plural(s.private_left_out, 'line', 'lines') + ' on RTM’s private bank accounts ' + (s.private_left_out === 1 ? 'is' : 'are') + ' left out for you, so ' + (s.private_left_out === 1 ? 'it is' : 'they are') + ' not in RTM’s categorised spending.'); }
+  if (!s.bills) { notes.push(INTERNAL_NO_BILLS); }
+  else {
+    notes.push(plural(s.bills, 'payment', 'payments') + ' on KTC bills marked “Paid via RTM” (' + usd(s.covered_minor) + ') ' + (s.bills === 1 ? 'is' : 'are') + ' in these dates, each counted on the day RTM paid it.');
+    var into = s.cats.filter(function (c) { return c.merged; }).map(function (c) { return c.label; });
+    var own = s.cats.filter(function (c) { return !c.merged; }).map(function (c) { return '“' + c.account + '”'; });
+    if (into.length) { notes.push('Added to the KTC account with the same name as the bill’s category: ' + into.join(', ') + '.'); }
+    if (own.length) { notes.push('No KTC account has the name of ' + (own.length === 1 ? 'this category' : 'these categories') + ', so ' + (own.length === 1 ? 'it has its own line' : 'each has its own line') + ': ' + own.join(', ') + '.'); }
+    if (s.cats.some(function (c) { return c.group !== 'expense'; })) { notes.push('A bill in a cost-of-goods or other-expense category takes its amount out of Expenses into that group; net profit stays the same.'); }
+    if (x.truncated) { notes.push('Only the first 300 bill payments via RTM are listed when an amount is opened; the amounts count all of them.'); }
+  }
   if (s.not_expense.count) { notes.push(plural(s.not_expense.count, 'send', 'sends') + ' to RTM (' + usd(s.not_expense.amount_minor) + ') ' + (s.not_expense.count === 1 ? 'was' : 'were') + ' not booked as an expense in KTC’s books (for example a loan or a transfer), so ' + (s.not_expense.count === 1 ? 'it stays' : 'they stay') + ' where KTC booked ' + (s.not_expense.count === 1 ? 'it' : 'them') + '.'); }
   if (s.unpaired.count) { notes.push(plural(s.unpaired.count, 'send', 'sends') + ' to RTM (' + usd(s.unpaired.amount_minor) + ') ' + (s.unpaired.count === 1 ? 'has' : 'have') + ' no Wave transaction number, so the line ' + (s.unpaired.count === 1 ? 'it was' : 'they were') + ' booked to cannot be found — ' + (s.unpaired.count === 1 ? 'it stays' : 'they stay') + ' where KTC booked ' + (s.unpaired.count === 1 ? 'it' : 'them') + '.'); }
-  notes.push('Only money sent to RTM accounts moves. Other consulting fees KTC paid straight from its own bank, and KTC’s transfers to its own accounts, stay under Professional fees. Total expenses and net profit are the same in both views.');
+  notes.push('Only money sent to RTM accounts moves. Other consulting fees KTC paid straight from its own bank, and KTC’s transfers to its own accounts, stay under Professional fees. Net profit is the same in both views.');
   return { summary: s, notes: notes };
 }
 

@@ -6,8 +6,8 @@
 // behind it, right under the row clicked (the History panel's category → lines, for every year and every book).
 import React, { useEffect, useRef, useState } from 'react';
 import { TP_COMPANIES, TP_BASES, SOURCES, AGING_BUCKETS, REPORT_WORDS, ARCHIVE_RECONCILIATION_AREA, ARCHIVE_RECONCILIATION_COLUMNS, ARCHIVE_RECONCILIATION_STATUS } from '../../lib/tax-pack-reports';
-import { INTERNAL_NOTE, INTERNAL_SOURCE, INTERNAL_KEPT, INTERNAL_OVERSPENT } from '../../lib/tax-pack-reports'; // KTC Internal view (Max 12 Dec 2026)
-import { INTERNAL_KEPT_NOTE, INTERNAL_NOT_LINKED, INTERNAL_LINKED_LABEL, internalBridgeWords } from '../../lib/tax-pack-reports'; // Codex QA 12 Dec 2026
+import { INTERNAL_NOTE, INTERNAL_SOURCE, INTERNAL_OPENS } from '../../lib/tax-pack-reports'; // KTC Internal view (Max 12 Dec 2026)
+import { internalBridgeWords } from '../../lib/tax-pack-reports'; // the bridge in one line (Period Stats' rule, Max 12 Dec 2026)
 import { THEME, SRC_COLOR, cell, num, head, headNum, ctl, on, panel, block, money, pct, amountLink } from './portal-theme';
 import { reportName } from './portal-export';
 import { AREA_SECTION } from './portal-menu';
@@ -15,7 +15,7 @@ import { AREA_SECTION } from './portal-menu';
 var C = THEME;
 var GL_SHOWN = 500;
 var CALCULATED = /^(Retained earnings \(profit of earlier years\)|Profit this year \(to the date\)|Profit this period \(to the date\))$/;
-function srcWord(s) { return s === 'wave_ktc' || s === 'wave_cash' ? 'Wave' : s === 'clickbooks' ? 'Hub books' : s === 'ktc_wave_to_rtm' ? 'KTC Wave' : s === 'rtm_spent' ? 'RTM bank' : s === 'hub_invoices' ? 'Hub invoices' : 'Hub bank'; }
+function srcWord(s) { return s === 'wave_ktc' || s === 'wave_cash' ? 'Wave' : s === 'clickbooks' ? 'Hub books' : s === 'ktc_wave_to_rtm' ? 'KTC Wave' : s === 'via_rtm' ? 'Paid via RTM' : s === 'hub_invoices' ? 'Hub invoices' : 'Hub bank'; }
 
 // one amount; with onOpen it is a button that opens the lines behind it
 export function Amt(props) {
@@ -102,14 +102,14 @@ function Pnl(props) {
   var d = props.d; var res = props.res; var ctx = props.ctx; var src = d.sources; var per = { from: res.from, to: res.to };
   var [open, toggle, close] = useDrill(); var span = src.length + 2;
   // props.internal (the Internal view, Codex QA 12 Dec 2026): every amount opens its lines too, read with internal: true — a KTC account
-  // less the sends that moved, an "RTM: …" row RTM's bank lines, "Sent to RTM — not broken down yet" KTC's sends
+  // less the sends that moved, a bill category KTC's bills paid via RTM, RTM's Professional Fees line KTC's sends less those bills
   function a(key, label, params, v) { var p = props.internal === true ? Object.assign({}, params, { internal: true }) : params; return <Amt v={v} open={!!open && open.key === key} onOpen={function () { toggle(key, label, p, per); }} />; }
   return (
     <table style={{ borderCollapse: 'collapse', width: '100%' }}><thead><tr><th style={head}>Account</th>{src.map(function (s) { return <th key={s} style={headNum}><span style={block(SRC_COLOR[s])}>{' '}</span>{SOURCES[s]}</th>; })}<th style={headNum}>Total</th></tr></thead>
       <tbody>
         {d.sections.filter(function (sec) { return sec.rows.length; }).map(function (sec) { return [
           <tr key={sec.group}><td colSpan={span} style={Object.assign({}, cell, { fontWeight: 800, paddingTop: 14 })}>{sec.label}</td></tr>,
-        ].concat(sec.rows.map(function (r) { var k = sec.group + '|' + r.account; return <React.Fragment key={k}><tr className={open && open.key.indexOf(k + '§') === 0 ? 'tp-open' : ''}><td style={cell}>{r.account}{r.guessed && <span style={Object.assign(block(C.check), { marginLeft: 6 })}>grouped by name</span>}{r.uncategorized && <span style={Object.assign(block(C.gap), { marginLeft: 6 })}>uncategorised</span>}{r.cash_adjustment && <span style={Object.assign(block(C.blue), { marginLeft: 6 })}>cash adjustment</span>}{r.amounts[INTERNAL_SOURCE] !== undefined && <span style={GOLD_TAG}>{r.account === INTERNAL_KEPT || r.account === INTERNAL_OVERSPENT ? 'sent − categorised' : 'RTM spending'}</span>}</td>
+        ].concat(sec.rows.map(function (r) { var k = sec.group + '|' + r.account; return <React.Fragment key={k}><tr className={open && open.key.indexOf(k + '§') === 0 ? 'tp-open' : ''}><td style={cell}>{r.account}{r.guessed && <span style={Object.assign(block(C.check), { marginLeft: 6 })}>grouped by name</span>}{r.uncategorized && <span style={Object.assign(block(C.gap), { marginLeft: 6 })}>uncategorised</span>}{r.cash_adjustment && <span style={Object.assign(block(C.blue), { marginLeft: 6 })}>cash adjustment</span>}{r.amounts[INTERNAL_SOURCE] !== undefined && <span style={GOLD_TAG}>{(d.remainder_accounts || []).indexOf(r.account) >= 0 ? 'sent − bills' : 'paid via RTM'}</span>}</td>
           {src.map(function (s) { return <td key={s} style={num}>{r.amounts[s] ? a(k + '§' + s, r.account, { account: r.account, source: s }, r.amounts[s]) : ''}</td>; })}<td style={num}>{a(k + '§all', r.account, { account: r.account }, r.total_minor)}</td></tr>{drillRow(open, k, span, ctx, close)}</React.Fragment>; }))
           .concat([<React.Fragment key={sec.group + 't'}><tr><td style={tot(cell)}>Total {sec.label.toLowerCase()}</td>{src.map(function (s) { return <td key={s} style={tot(num)}>{a('§' + sec.group + '§' + s, 'total ' + sec.label.toLowerCase(), { group: sec.group, source: s }, sec.totals[s])}</td>; })}<td style={tot(num)}>{a('§' + sec.group + '§all', 'total ' + sec.label.toLowerCase(), { group: sec.group }, sec.total_minor)}</td></tr>{drillRow(open, '§' + sec.group, span, ctx, close)}</React.Fragment>]); })}
         <tr><td style={Object.assign({}, cell, { fontWeight: 800, fontSize: 15 })}>Net profit</td>{src.map(function (s) { return <td key={s} style={Object.assign({}, num, { fontWeight: 800 })}>{a('§pnl§' + s, 'net profit', { group: 'pnl', source: s }, d.net_by_source[s])}</td>; })}<td style={Object.assign({}, num, { fontWeight: 800, fontSize: 15 })}>{a('§pnl§all', 'net profit', { group: 'pnl' }, d.net_minor)}</td></tr>
@@ -277,28 +277,25 @@ export function ViewSwitch(props) {
       {[['tax', 'Tax view'], ['internal', 'Internal view']].map(function (b) { return <button key={b[0]} type="button" aria-pressed={v === b[0]} disabled={props.busy === true} onClick={function () { props.onPick(b[0]); }} style={Object.assign({}, ctl, { marginRight: -1, fontWeight: 700 }, v === b[0] ? on : {})}>{b[1]}</button>; })}
     </span>
     {v === 'tax' && <span style={{ color: C.dim, fontSize: 13, marginLeft: 10 }}>As filed: money KTC sent to RTM stays one Professional fees line.</span>}
-    {v === 'internal' && <div style={{ background: C.gold, color: '#000', fontWeight: 800, padding: '6px 10px', marginTop: 8 }}>{INTERNAL_NOTE}<div style={{ fontWeight: 700, marginTop: 3 }}>{INTERNAL_NOT_LINKED}</div></div>}
+    {v === 'internal' && <div style={{ background: C.gold, color: '#000', fontWeight: 800, padding: '6px 10px', marginTop: 8 }}>{INTERNAL_NOTE}</div>}
   </div>;
 }
-// the Internal view in three numbers: sent to RTM, what RTM spent (its categories), what is kept at RTM (the notes list the rest)
+// the Internal view in three numbers (Max 12 Dec 2026, Period Stats' rule): sent to RTM, KTC's bills RTM paid, what stays Professional fees
 export function InternalSummary(props) {
-  var s = props.s || {}; var accs = Object.keys(s.accounts || {}).sort(); var linked = s.linked || { count: 0, amount_minor: 0 };
+  var s = props.s || {}; var accs = Object.keys(s.accounts || {}).sort(); var r = s.remainder_minor || 0;
   function tile(label, v, sub) {
     return <div style={{ background: C.panel, border: '1px solid ' + C.line, borderTop: '3px solid ' + C.gold, padding: '8px 12px', minWidth: 180, flex: '1 1 180px' }}>
       <div style={{ color: C.dim, fontSize: 11, fontWeight: 800, letterSpacing: 0.6, textTransform: 'uppercase' }}>{label}</div>
       <div style={{ fontSize: 20, fontWeight: 800, marginTop: 3, fontVariantNumeric: 'tabular-nums', color: v < 0 ? '#f87171' : C.text }}>{money(v)}</div>
       {sub && <div style={{ color: C.dim, fontSize: 12, marginTop: 2 }}>{sub}</div>}</div>;
   }
-  // Codex QA 12 Dec 2026: the remainder is "not broken down yet", never "not spent"; the bridge is said in one line under the tiles
   return <div data-testid="tp-internal-summary" style={{ margin: '8px 0 12px' }}>
     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
       {tile('Sent to RTM', s.sent_minor, accs.length ? 'taken out of ' + accs.join(', ') : 'nothing in these dates')}
-      {tile('RTM spending categorised', s.spent_minor, 'RTM’s own categories, same dates')}
-      {tile(s.kept_minor < 0 ? 'RTM spending above what KTC sent' : 'Not broken down yet', s.kept_minor, s.kept_minor < 0 ? 'in these dates' : 'sent − categorised spending')}
-      {linked.count > 0 && tile(INTERNAL_LINKED_LABEL, linked.amount_minor, 'information only — not counted again')}
+      {tile('Bills paid via RTM', s.covered_minor, s.bills ? s.bills + (s.bills === 1 ? ' payment' : ' payments') + ' on KTC bills, in their own categories' : 'none marked in these dates')}
+      {tile(r < 0 ? 'Professional Fees adjustment' : 'Stays Professional fees', r, 'sent − bills paid via RTM')}
     </div>
     <div data-testid="tp-internal-bridge" style={{ fontSize: 14, fontWeight: 700, marginTop: 8 }}>{internalBridgeWords(s)}</div>
-    {s.kept_minor > 0 && <div style={{ color: C.dim, fontSize: 13, marginTop: 3 }}>“{INTERNAL_KEPT}”: {INTERNAL_KEPT_NOTE}</div>}
   </div>;
 }
 // an answer with its internal rows → what the screen and the downloads show in the Internal view (marked on every page and file)
@@ -342,7 +339,7 @@ export function ReportView(props) {
         {props.extraButtons}
       </span>
     </div>
-    {REPORT_WORDS[key] && <div style={{ color: C.dim, fontSize: 14, marginTop: 4 }}>{REPORT_WORDS[key]}{res.data && /^(profit_loss|pnl_months|pnl_compare|balance_sheet|trial_balance|cash_flow)$/.test(res.report) ? (internalOn ? ' Click any amount to see the lines behind it: an “RTM: …” row opens RTM’s bank lines, “' + INTERNAL_KEPT + '” opens KTC’s sends. Nothing moves in the Internal view.' : ' Click any amount to see the lines behind it.') : ''}</div>}
+    {REPORT_WORDS[key] && <div style={{ color: C.dim, fontSize: 14, marginTop: 4 }}>{REPORT_WORDS[key]}{res.data && /^(profit_loss|pnl_months|pnl_compare|balance_sheet|trial_balance|cash_flow)$/.test(res.report) ? (internalOn ? ' ' + INTERNAL_OPENS + ' Nothing moves in the Internal view.' : ' Click any amount to see the lines behind it.') : ''}</div>}
     {mayInternal && <ViewSwitch view={view} onPick={pick} busy={innerBusy} />}
     {waiting && innerBusy && <div role="status" style={{ color: C.dim, margin: '8px 0' }}>Reading the Internal view…</div>}
     {waiting && innerErr && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', margin: '8px 0', fontWeight: 600 }}>{innerErr}</div>}
