@@ -253,6 +253,27 @@ function perms(list) { return list.map(function (k) { return { module_name: k, h
     check('menu: Payroll hidden for staff without the payroll switch', !M.itemVisible('payroll', staffCtx) && M.portalMenu(staffCtx).every(function (g) { return g.items.every(function (t) { return t[0] !== 'payroll'; }); }));
     check('menu: Payroll shown for the super admin / accountants / the payroll switch (scope.payroll)', M.itemVisible('payroll', Object.assign({}, staffCtx, { payroll: true })));
     check('menu: Bank transactions / Categories only with a company switched on for them; History only with a book', !M.itemVisible('bank', staffCtx) && !M.itemVisible('categories', staffCtx) && !M.itemVisible('history', staffCtx) && M.itemVisible('bank', { allowed: ['ktc'], acct: acctAll }) && M.itemVisible('history', { histBooks: ['ktc'] }));
+    // Codex QA 12 Dec 07:12Z: each Data spot opens with its OWN switch, for exactly the companies switched on for it — never by Reports alone
+    function spots(ctx) { var out = []; M.portalMenu(ctx).forEach(function (g) { g.items.forEach(function (t) { out.push(t[0]); }); }); return out.join(','); }
+    var ntSales = { allowed: [], acct: { companies: { nextrade: { sales: true } } }, histBooks: [] };
+    check('scoped: Nextrade Sales only (no Reports) → the menu is Sales alone, and the company buttons are Nextrade alone', spots(ntSales) === 'sales' && M.firstItem(ntSales) === 'sales' && JSON.stringify(M.sectionCompanies('sales', ntSales)) === JSON.stringify(['nextrade']), spots(ntSales));
+    var jOnly = { allowed: [], acct: { companies: { rtm: { journal: true, journal_view: true } } }, histBooks: [] };
+    check('scoped: Journal only (RTM) → Journal entries alone, for RTM alone', spots(jOnly) === 'journal' && JSON.stringify(M.sectionCompanies('journal', jOnly)) === JSON.stringify(['rtm']), spots(jOnly));
+    var mix = { allowed: ['ktc'], acct: { companies: { ktc: { reports: true, journal_view: true }, nextrade: { sales: true } } }, histBooks: [] };
+    check('scoped: KTC Reports + Nextrade Sales → reports for KTC only, Sales for Nextrade only, Journal (view) for KTC only', M.itemVisible('profit_loss', mix) && M.itemVisible('sales', mix) && !M.itemVisible('purchases', mix) &&
+      JSON.stringify(M.sectionCompanies('profit_loss', mix)) === JSON.stringify(['ktc']) && JSON.stringify(M.sectionCompanies('sales', mix)) === JSON.stringify(['nextrade']) && JSON.stringify(M.sectionCompanies('journal', mix)) === JSON.stringify(['ktc']), spots(mix));
+    var reportsOnly = { allowed: ['ktc'], acct: { companies: { ktc: { reports: true } } }, histBooks: [] };
+    check('scoped: Reports alone does NOT open Sales / Purchases / Close / Documents / Transactions', ['sales', 'purchases', 'close', 'documents', 'transactions'].every(function (k) { return !M.itemVisible(k, reportsOnly); }), spots(reportsOnly));
+    var revoked = { allowed: [], acct: { companies: { nextrade: { sales: false } } }, histBooks: [] };
+    check('scoped: a switch taken away → that spot and its company are gone (empty menu here)', spots(revoked) === '' && M.sectionCompanies('sales', revoked).length === 0, spots(revoked));
+    var tx = { allowed: [], acct: { companies: { rtm: { bank: true } } }, histBooks: [] };
+    check('scoped: Transactions follows the Bank switch (RTM only)', M.itemVisible('transactions', tx) && JSON.stringify(M.sectionCompanies('transactions', tx)) === JSON.stringify(['rtm']));
+    var stmt = { allowed: ['ktc'], acct: { companies: { rtm: { statements: true } } }, histBooks: [] };
+    check('scoped: Bank statements → Reports companies plus the statements switch', JSON.stringify(M.sectionCompanies('statements', stmt)) === JSON.stringify(['ktc', 'rtm']));
+    var shellSrc = fs.readFileSync(path.join(PH.portalDir(root), 'AccountingPortal.jsx'), 'utf8');
+    check('shell: the company buttons, year and period follow the spot chosen (sectionCompanies), and a company not open there is swapped for one that is',
+      /var secCos = ready \? sectionCompanies\(section, menuCtx\)/.test(shellSrc) && /\{secCos\.map\(function \(k\)/.test(shellSrc) && /\{openHere && <span role="group" aria-label="Year"/.test(shellSrc) &&
+      /if \(ready && secCos\.length && secCos\.indexOf\(company\) < 0\) \{ pickCompany\(secCos\[0\]\); \}/.test(shellSrc) && !/\{\(allowed \|\| \[\]\)\.map\(function \(k\)/.test(shellSrc));
     check('menu: no company open → no reports; nothing at all → empty menu', !M.itemVisible('profit_loss', { allowed: [], acct: { companies: {} } }) && M.portalMenu({ allowed: [], acct: { companies: {} }, histBooks: [] }).length === 0);
     check('menu: companiesFor reads the accountant scope per area', M.companiesFor(acctAll, 'bank').join() === 'ktc' && M.companiesFor(acctAll, 'reports').join() === 'ktc,nextrade' && M.companiesFor(null, 'bank').length === 0);
     check('menu: a readiness item leads to the spot that fixes it', M.AREA_SECTION['Bank reconciliation'] === 'statements' && M.AREA_SECTION.Uncategorised === 'transactions' && M.AREA_SECTION.Payroll === 'payroll');

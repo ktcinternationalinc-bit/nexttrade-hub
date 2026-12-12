@@ -44,16 +44,26 @@ export var PNL_VIEWS = [['profit_loss', 'Total'], ['pnl_months', 'By month'], ['
 
 // the companies an accountant area is switched on for (accountant route scope)
 export function companiesFor(acct, area) { return ['ktc', 'nextrade', 'rtm'].filter(function (k) { return !!(acct && acct.companies && acct.companies[k] && acct.companies[k][area] === true); }); }
+// each Data spot opens with its OWN switch (accountant route areas), never by Reports alone (Codex QA 12 Dec 07:12Z: a person switched on
+// for Nextrade Sales only must see Sales, for Nextrade, with no Reports)
+export var SECTION_AREA = { transactions: 'bank', sales: 'sales', purchases: 'purchases', journal: 'journal_view', close: 'close', documents: 'documents', bank: 'bank', categories: 'categories' };
+// → the companies this spot opens for this person (the company buttons at the top follow the spot chosen)
+export function sectionCompanies(key, ctx) {
+  var c = ctx || {}; var reports = (c.allowed || []).slice();
+  if (SECTION_AREA[key]) { return companiesFor(c.acct, SECTION_AREA[key]); }
+  if (key === 'statements') { var st = companiesFor(c.acct, 'statements'); return ['ktc', 'nextrade', 'rtm'].filter(function (k) { return reports.indexOf(k) >= 0 || st.indexOf(k) >= 0; }); }
+  if (key === 'history') { return []; } // the archived books have their own book picker
+  return reports; // home, the reports, 1099, payroll, readiness: the Tax pack companies
+}
 
 // ctx: { allowed: [Tax pack companies], acct: accountant scope answer, histBooks: [archived books], payroll: true|false }
 export function itemVisible(key, ctx) {
   var c = ctx || {}; var reports = !!(c.allowed && c.allowed.length);
-  var anyArea = ['bank', 'categories', 'statements'].some(function (a) { return companiesFor(c.acct, a).length > 0; });
   if (key === 'bank' || key === 'categories') { return companiesFor(c.acct, key).length > 0; }
   if (key === 'statements') { return reports || companiesFor(c.acct, 'statements').length > 0; } // Build 1: accountants switched on for a company's bank statements
   if (key === 'payroll') { return reports && c.payroll === true; } // super admin, accountants, "Tax pack: payroll" (the server decides)
   if (key === 'history') { return !!(c.histBooks && c.histBooks.length); }
-  if (DATA_SECTIONS[key]) { return reports || anyArea; }
+  if (DATA_SECTIONS[key]) { return companiesFor(c.acct, SECTION_AREA[key]).length > 0; } // its own switch, for at least one company
   return reports; // home, statements, reports, 1099, readiness
 }
 // → the groups with only the items this person may open (empty groups dropped)

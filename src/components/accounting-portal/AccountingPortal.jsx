@@ -15,7 +15,7 @@ import { TP_COMPANIES, TP_BASES, TP_WORKBOOK, TP_PORTAL_REPORTS, periodOf, years
 import { AccountantBank, AccountantCategories, accountantCall } from '../AccountantPanels';
 import { archiveScope } from '../KtcWaveArchivePanel';
 import { THEME, PORTAL_CSS, FONT, ctl, on } from './portal-theme';
-import { REPORT_SECTIONS, DATA_SECTIONS, PNL_VIEWS, companiesFor, itemVisible, portalMenu, firstItem, itemOf } from './portal-menu';
+import { REPORT_SECTIONS, DATA_SECTIONS, PNL_VIEWS, companiesFor, itemVisible, portalMenu, firstItem, itemOf, sectionCompanies } from './portal-menu';
 import { fetchReport, fetchScope, fileName, toExcel, printDoc } from './portal-export';
 import { ReportView } from './PortalReports';
 import PortalHome from './PortalHome';
@@ -101,6 +101,10 @@ export default function AccountingPortal() {
   useEffect(function () { if (ready && !canOpen(section)) { var f = firstItem(menuCtx); if (f) { setSection(f); } } }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
 
   var mayOpen = !!(allowed && allowed.indexOf(company) >= 0);
+  // the companies the chosen spot opens for this person, and whether the company on screen is one of them (year + period follow it)
+  var secCos = ready ? sectionCompanies(section, menuCtx) : (allowed || []);
+  var openHere = secCos.indexOf(company) >= 0;
+  useEffect(function () { if (ready && secCos.length && secCos.indexOf(company) < 0) { pickCompany(secCos[0]); } }, [ready, section]); // eslint-disable-line react-hooks/exhaustive-deps
   var period = periodOf(year, kind, part, cFrom, cTo, company);
   // RTM's tax year is 1 Nov – 31 Oct: the year buttons, quarters and months follow the company chosen
   function clearReport() { readNumber.current++; setRes(null); setErr(''); if (busy === 'Reading…') { setBusy(''); } }
@@ -189,13 +193,13 @@ export default function AccountingPortal() {
               <button type="button" className="tp-menu-toggle" aria-expanded={navOpen} onClick={function () { setNavOpen(!navOpen); }} style={ctl}>☰ Menu</button>
               <span role="group" aria-label="Company" style={{ display: 'inline-flex', gap: 0 }}>
                 {allowed === null && <span style={{ color: C.dim, fontSize: 13 }}>Checking your companies…</span>}
-                {(allowed || []).map(function (k) { return <button key={k} type="button" aria-pressed={company === k} onClick={function () { pickCompany(k); }} style={Object.assign({}, ctl, { marginRight: -1 }, company === k ? on : {})}>{TP_COMPANIES[k].short}</button>; })}
+                {secCos.map(function (k) { return <button key={k} type="button" aria-pressed={company === k} onClick={function () { pickCompany(k); }} style={Object.assign({}, ctl, { marginRight: -1 }, company === k ? on : {})}>{TP_COMPANIES[k].short}</button>; })}
               </span>
-              {mayOpen && <span role="group" aria-label="Year" style={{ display: 'inline-flex', gap: 0, alignItems: 'center' }}>
+              {openHere && <span role="group" aria-label="Year" style={{ display: 'inline-flex', gap: 0, alignItems: 'center' }}>
                 {yearsFor(company).map(function (y) { var yp = yearPeriod(company, y); return <button key={y} type="button" aria-pressed={year === y} title={yp.from + ' → ' + yp.to} onClick={function () { pickYear(company, y); }} style={Object.assign({}, ctl, { marginRight: -1 }, year === y ? on : {})}>{yearName(company, y)}</button>; })}
                 {fiscalEnd(company) < 12 && <span style={{ color: C.dim, fontSize: 12, marginLeft: 8 }}>tax year 1 Nov – 31 Oct</span>}
               </span>}
-              {mayOpen && <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              {openHere && <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                 <select style={ctl} value={kind} onChange={function (e) { setKind(e.target.value); setPart('1'); clearReport(); }} aria-label="Period">
                   <option value="year">Whole year</option><option value="quarter">Quarter</option><option value="month">Month</option><option value="custom">Custom dates</option>
                 </select>
