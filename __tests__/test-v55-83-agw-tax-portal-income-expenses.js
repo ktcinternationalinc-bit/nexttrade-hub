@@ -226,10 +226,14 @@ function accountant(grants) { tables.users = [{ id: 'p-acct', role: 'accountant'
     moveAnswer = function () { return { data: null, error: { message: 'TypeError: fetch failed' } }; };
     r = await post(acctRoute, '/api/accounting/accountant', mv, SUPER);
     check('the answer lost on the way (no database code): 502 “not confirmed”, never “Nothing was changed”', r.status === 502 && r.j.uncertain === true && r.j.error === IE.IE_MOVE_UNKNOWN && !/Nothing was changed/.test(r.j.error), r.j);
-    moveAnswer = function () { return { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }; };
+    moveAnswer = function () { return { data: null, error: { code: '23505', message: 'duplicate key value' } }; };
     r = await post(acctRoute, '/api/accounting/accountant', mv, SUPER);
-    check('a database refusal with a Postgres code (rolled back): “Nothing was changed”', r.status === 500 && !r.j.uncertain && /Nothing was changed\./.test(r.j.error), r.j);
-    check('which errors are the database refusing: Postgres and PostgREST codes yes; no code (timeout, dropped connection) no', IE.ieDbRefused({ code: '23505' }) && IE.ieDbRefused({ code: 'PGRST301' }) && !IE.ieDbRefused({ message: 'fetch failed' }) && !IE.ieDbRefused({ code: '' }) && !IE.ieDbRefused(null));
+    check('a known database refusal (constraint, raised while the function runs): “Nothing was changed”', r.status === 500 && !r.j.uncertain && /Nothing was changed\./.test(r.j.error), r.j);
+    moveAnswer = function () { return { data: null, error: { code: '08007', message: 'transaction resolution unknown' } }; };
+    r = await post(acctRoute, '/api/accounting/accountant', mv, SUPER);
+    check('a coded lost answer (08007 transaction resolution unknown): 502 “not confirmed”, never “Nothing was changed”', r.status === 502 && r.j.uncertain === true && r.j.error === IE.IE_MOVE_UNKNOWN, r.j);
+    check('known refusals only: PGRST, 22, 23, 42, P0 yes; 08007, 40003, 40001, 57014, 53300, XX000, no code no (Codex 14:56)', ['PGRST301', '22P02', '23505', '42883', '42501', 'P0001'].every(function (c) { return IE.ieDbRefused({ code: c }); }) &&
+      ['08007', '40003', '40001', '57014', '53300', 'XX000', '08006', ''].every(function (c) { return !IE.ieDbRefused({ code: c }); }) && !IE.ieDbRefused({ message: 'fetch failed' }) && !IE.ieDbRefused(null));
     moveAnswer = { ok: true, account: 'Travel', account_key: 'travel', before: 'Meals', lines_moved: 2 };
     rpcCalls = [];
     r = await post(acctRoute, '/api/accounting/accountant', Object.assign({}, mv, { row: 4.5 }), SUPER);

@@ -214,8 +214,10 @@ export var IE_MOVE_STATUS = { who: 401, reason: 400, not_found: 404, no_transact
 export function ieGroupWords(n, account) {
   return 'This Wave transaction has ' + n + ' lines in ' + (account || 'this account') + ', and they move together. Check them below and confirm to move all ' + n + '. Nothing was changed yet.';
 }
-// A save whose answer was lost (Codex 12 Dec: "distinguish authoritative SQL refusal from unknown transport outcome"). A database error with a
-// Postgres code (5 characters) or a PostgREST code (PGRST…) means the database refused and rolled back; anything else (no code: a timeout,
-// a dropped connection, a gateway error) may have come AFTER the move was saved, so it is NOT "nothing was changed".
+// A save whose answer was lost (Codex 12 Dec: "distinguish authoritative SQL refusal from unknown transport outcome"; 14:56: a code's shape
+// alone does not prove nothing committed — 08007 / 40003 mean the outcome is unknown). Only KNOWN refusals say "Nothing was changed":
+// PostgREST request errors (PGRST…, refused before the function runs) and the Postgres classes raised while the function runs, before
+// anything commits — 22 (bad data), 23 (constraint), 42 (unknown name / no permission), P0 (raised by the function). Everything else
+// (no code, 08 connection, 40 transaction rollback / outcome unknown, 53, 57, XX …) may have come AFTER the move was saved: "not confirmed".
 export var IE_MOVE_UNKNOWN = 'The answer did not come back, so it is not confirmed whether the line moved. The lines are read again: check where it is now before trying again (saving again with the old category is refused if it already moved).';
-export function ieDbRefused(err) { var c = err && err.code ? String(err.code) : ''; return /^PGRST/.test(c) || /^[0-9A-Z]{5}$/.test(c); }
+export function ieDbRefused(err) { var c = err && err.code ? String(err.code) : ''; return /^PGRST/.test(c) || /^(22|23|42|P0)[0-9A-Z]{3}$/.test(c); }
