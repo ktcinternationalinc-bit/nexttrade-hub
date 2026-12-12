@@ -65,8 +65,21 @@ export var KTC_WAVE_LAST_DAY = '2026-10-31';
 export var KTC_HUB_FIRST_DAY = '2026-11-01';
 export var NEXTRADE_WAVE_LAST_DAY = '2026-05-31';
 export var NEXTRADE_HUB_FIRST_DAY = '2026-06-01';
-export var LIMIT_1099_MINOR = 60000; // $600
-export var DUE_1099 = '2027-01-31';
+export var LIMIT_1099_MINOR = 60000; // $600 — payments made in 2025 and earlier
+// 1099-NEC / 1099-MISC threshold by the year the money was paid (One Big Beautiful Bill Act s.70433): $600 up to 2025, $2,000 for
+// payments made from 1 Jan 2026 (the IRS indexes it for inflation from 2027 — check the IRS figure before filing 2027 forms).
+// An attorney's gross proceeds stay at $600, so a legal payee from $600 is still listed, with a flag.
+export var LIMIT_1099_2026_MINOR = 200000;
+export var LIMIT_1099_ATTORNEY_MINOR = 60000;
+export function limit1099(year) { return Number(year) >= 2026 ? LIMIT_1099_2026_MINOR : LIMIT_1099_MINOR; }
+// Forms for a year are due 31 January of the next year; a Saturday or Sunday moves it to the Monday (2025 forms: 2 Feb 2026;
+// 2026 forms: 1 Feb 2027).
+export function due1099(year) {
+  var y = Number(year) + 1; var d = new Date(Date.UTC(y, 0, 31)); var w = d.getUTCDay();
+  if (w === 6) { d = new Date(Date.UTC(y, 1, 2)); } else if (w === 0) { d = new Date(Date.UTC(y, 1, 1)); }
+  return d.toISOString().substring(0, 10);
+}
+export var DUE_1099 = due1099(2026);
 export var SOURCES = {
   wave_ktc: 'KTC Wave ledger (kept in the Hub)',
   clickbooks: 'Hub books — ClickBooks (KTC)',
@@ -409,13 +422,14 @@ export function entityType(name) {
   if (/\b(llp|lp|pllc|partners|partnership)\b/i.test(s)) { return { type: 'partnership', words: 'Name suggests a partnership. Verify the tax classification on Form W-9.' }; }
   return { type: 'individual', words: 'Entity type unconfirmed. Check Form W-9.' };
 }
-export function list1099(payments, year) {
-  var y = String(year); var by = {};
+export function list1099(payments, year, today) {
+  var y = String(year); var by = {}; var limit = limit1099(y); var due = due1099(y);
   (payments || []).forEach(function (p) {
-    if (!p || String(p.date || '').substring(0, 4) !== y || !(n(p.amount_minor) > 0)) { return; }
+    // a refund (p.refund, negative amount) lowers what was paid to that payee; anything else must be a positive payment
+    if (!p || String(p.date || '').substring(0, 4) !== y || !(p.refund === true ? n(p.amount_minor) < 0 : n(p.amount_minor) > 0)) { return; }
     var payee = p.payee || 'Unknown payee'; var k = payeeKey(payee);
     var r = by[k] || (by[k] = { payee: payee, key: k, total_minor: 0, card_minor: 0, goods_minor: 0, freight_minor: 0, service_minor: 0, unclear_minor: 0, unverified_method_minor: 0, count: 0, accounts: {}, sources: {}, first: p.date, last: p.date });
-    r.count++; r.accounts[p.account || ''] = true; r.sources[p.source] = true;
+    if (p.refund !== true) { r.count++; } r.accounts[p.account || ''] = true; r.sources[p.source] = true;
     if (p.date < r.first) { r.first = p.date; } if (p.date > r.last) { r.last = p.date; }
     var amount = n(p.amount_minor);
     if (p.by_card) { r.card_minor += amount; return; }
@@ -437,18 +451,46 @@ export function list1099(payments, year) {
     if (/\b(chk|sav|checking|savings)\b/i.test(r.payee) || /^transfer\b/i.test(r.payee)) { flags.push('Looks like a bank transfer — check whether this is a vendor or one of our own accounts'); }
     return { payee: r.payee, total_minor: r.total_minor, card_minor: r.card_minor, goods_minor: r.goods_minor, freight_minor: r.freight_minor, service_minor: r.service_minor, unclear_minor: r.unclear_minor, unverified_method_minor: r.unverified_method_minor, count: r.count, first: r.first, last: r.last,
       accounts: Object.keys(r.accounts).filter(Boolean).sort(), sources: Object.keys(r.sources), entity: e.type, entity_words: e.words, flags: flags };
-  }).filter(function (r) { return r.total_minor >= LIMIT_1099_MINOR; }).sort(function (a, b) { return b.total_minor - a.total_minor; });
-  return { year: y, limit_minor: LIMIT_1099_MINOR, due: DUE_1099, rows: rows,
+  }).filter(function (r) { return r.total_minor >= limit || (r.entity === 'lawyer' && r.total_minor >= LIMIT_1099_ATTORNEY_MINOR); }).map(function (r) {
+    if (r.total_minor < limit) { r.flags.push('Below the $' + (limit / 100).toFixed(0) + ' floor for ' + y + ', listed because an attorney’s gross proceeds still need a 1099 from $600. Check what the payment was for.'); }
+    return r;
+  }).sort(function (a, b) { return b.total_minor - a.total_minor; });
+  var day = String(today || '').substring(0, 10);
+  return { year: y, limit_minor: limit, due: due, late: !!day && day > due, rows: rows,
     purpose_review_count: rows.filter(function (r) { return r.freight_minor + r.service_minor + r.unclear_minor > 0 || (r.goods_minor > 0 && r.goods_minor < r.total_minor); }).length,
-    likely: rows.filter(function (r) { return r.entity !== 'corporation' && !NOT_A_1099.test(r.payee) && r.total_minor - r.goods_minor - r.freight_minor - r.service_minor - r.unclear_minor >= LIMIT_1099_MINOR; }).length };
+    likely: rows.filter(function (r) { return r.entity !== 'corporation' && !NOT_A_1099.test(r.payee) && r.total_minor - r.goods_minor - r.freight_minor - r.service_minor - r.unclear_minor >= (r.entity === 'lawyer' ? LIMIT_1099_ATTORNEY_MINOR : limit); }).length };
 }
-// KTC Wave lines → payments: expense lines (not payroll, not card-funded when the other side is a card) count on their posting date.
+// KTC Wave lines → payments. An expense counts on its posting date when money left (bank or card on the other side). An expense
+// booked against a Payable account is a BILL, not a payment (Codex QA 11 Dec): it is left out, and the bill's payment — the Payable
+// account debited with the bank on the other side — counts instead, on the day it was paid, with the bill's purpose. An expense
+// credit (a refund back from the vendor) lowers that payee's total. Payroll is never a 1099 payment.
 export function paymentsFromWave(lines) {
-  var cards = {}; (lines || []).forEach(function (l) { if (l.account_type === 'Credit Card') { cards[l.account_name] = true; } });
-  return (lines || []).filter(function (l) { return l.account_group === 'Expense' && n(l.debit_minor) > n(l.credit_minor) && l.account_type !== 'Payroll Expense' && !PAYROLL_RE.test(l.account_name || ''); })
-    .map(function (l) { var other = String(l.other_accounts || ''); var byCard = Object.keys(cards).some(function (c) { return other.indexOf(c) >= 0; });
-      return { date: l.posted_date, payee: l.vendor || payeeOf(l.description), amount_minor: n(l.debit_minor) - n(l.credit_minor), account: l.account_name, by_card: byCard, source: 'wave_ktc', purpose: purchasePurpose(l.account_name, l.account_type === 'Cost of Goods Sold') }; });
+  var cards = {}; var payables = {};
+  (lines || []).forEach(function (l) {
+    if (l.account_type === 'Credit Card') { cards[l.account_name] = true; }
+    if (isPayableAccount(l)) { payables[l.account_name] = true; }
+  });
+  function touches(map, other) { return Object.keys(map).some(function (c) { return other.indexOf(c) >= 0; }) || (map === payables && /\bpayable\b/i.test(other)); }
+  var out = []; var billPurpose = {};
+  (lines || []).forEach(function (l) {
+    if (l.account_group !== 'Expense' || l.account_type === 'Payroll Expense' || PAYROLL_RE.test(l.account_name || '')) { return; }
+    var other = String(l.other_accounts || ''); var payee = l.vendor || payeeOf(l.description); var net = n(l.debit_minor) - n(l.credit_minor);
+    var purpose = purchasePurpose(l.account_name, l.account_type === 'Cost of Goods Sold');
+    if (touches(payables, other)) { var k = payeeKey(payee); if (!billPurpose[k]) { billPurpose[k] = { purpose: purpose, account: l.account_name }; } return; }
+    if (net === 0) { return; }
+    var p = { date: l.posted_date, payee: payee, amount_minor: net, account: l.account_name, by_card: touches(cards, other), source: 'wave_ktc', purpose: purpose };
+    if (net < 0) { p.refund = true; }
+    out.push(p);
+  });
+  (lines || []).forEach(function (l) {
+    if (!isPayableAccount(l) || !(n(l.debit_minor) > n(l.credit_minor))) { return; }
+    var other = String(l.other_accounts || ''); if (touches(payables, other)) { return; }
+    var payee = l.vendor || payeeOf(l.description); var bill = billPurpose[payeeKey(payee)] || {};
+    out.push({ date: l.posted_date, payee: payee, amount_minor: n(l.debit_minor) - n(l.credit_minor), account: bill.account || l.account_name, by_card: touches(cards, other), source: 'wave_ktc', purpose: bill.purpose || null, bill_payment: true });
+  });
+  return out;
 }
+function isPayableAccount(l) { return !!l && (l.account_type === 'Payable' || l.account_type === 'Accounts Payable' || (l.account_group === 'Liability' && /\bpayable\b/i.test(l.account_name || '') && !/\b(payroll|tax|sales tax|wages?)\b/i.test(l.account_name || ''))); }
 export function paymentsFromCash(lines) {
   return (lines || []).filter(function (l) { var c = cashAccountClass(l.account_name, l.mapped_kind); return (c.group === 'expense' || c.group === 'cogs' || c.group === 'other_expense') && n(l.debit_minor) > n(l.credit_minor) && !PAYROLL_RE.test(l.account_name || ''); })
     .map(function (l) { var c = cashAccountClass(l.account_name, l.mapped_kind); return { date: l.posted_date, payee: payeeOf(l.description), amount_minor: n(l.debit_minor) - n(l.credit_minor), account: l.account_name, by_card: false, method_unknown: true, source: 'wave_cash', purpose: purchasePurpose(l.account_name, c.group === 'cogs') }; });

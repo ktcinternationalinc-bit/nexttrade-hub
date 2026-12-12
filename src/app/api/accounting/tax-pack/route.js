@@ -220,7 +220,7 @@ async function build(db, who, company, report, from, to, out) {
       if (x.complete === false) { return { fail: 'This calendar year exceeds the report reader limit. The complete payee list could not be produced.', status: 422 }; }
       loaded++;
     }
-    out.data = loaded ? list1099(pays, y) : null;
+    out.data = loaded ? list1099(pays, y, new Date().toISOString().substring(0, 10)) : null;
     if (loaded && loaded < ysegs.length) { out.notes.push('Partial payee list. The amounts and review floor use only the available sources.'); }
     out.notes.push('Payee names come from the bank descriptions — check each one against the vendor’s W-9 before filing. Payroll is never on this list (employees get a W-2).');
     return null;

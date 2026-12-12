@@ -155,7 +155,8 @@ function List1099(props) {
       return next;
     });
   }
-  return <div><div style={{ marginBottom: 8, fontSize: 13 }}><strong>{d.rows.length}</strong> payees meet the {money(d.limit_minor)} review floor for {d.year} after known card payments are excluded.
+  return <div><div style={{ marginBottom: 8, fontSize: 13 }}><strong>{d.rows.length}</strong> payees meet the {money(d.limit_minor)} review floor for {d.year} after known card payments are excluded (the floor is $600 for 2025 and $2,000 for payments made from 2026).
+    {' '}Forms for {d.year} are due <strong>{d.due}</strong>.{d.late && <strong style={{ color: C.gap }}> That date has passed: these forms are late. File them with the accountant now.</strong>}
     {' '}<strong>{d.likely}</strong> pass the preliminary payee checks. <strong>{d.purpose_review_count}</strong> need a purchase-purpose review.
     {' '}Confirm the payment method, invoice and vendor tax documentation before deciding which forms to file.</div>
     {d.rows.length > 0 && <div role="group" aria-label="Select payee companies" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, margin: '12px 0' }}>
