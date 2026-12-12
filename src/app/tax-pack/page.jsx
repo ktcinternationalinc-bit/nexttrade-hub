@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import { hubFetch } from '../../lib/hub-fetch';
-import MonthlyBankStatements from '../../components/MonthlyBankStatements';
+import BankStatementsPortal from '../../components/BankStatementsPortal';
 import { TP_COMPANIES, TP_REPORTS, TP_BASES, SOURCES, AGING_BUCKETS, periodOf, exportRows, yearsFor, yearPeriod, yearName, monthNames, fiscalEnd } from '../../lib/tax-pack-reports';
 import { ARCHIVE_RECONCILIATION_AREA, ARCHIVE_RECONCILIATION_COLUMNS, ARCHIVE_RECONCILIATION_STATUS } from '../../lib/tax-pack-reports';
 // KTC: Cash / Accrual switch (Max 9 Dec 2026: "a button that shows us based on accrual and based on cash" — cash is what the taxes are
@@ -18,7 +18,10 @@ import KtcWaveArchivePanel, { archiveScope } from '../../components/KtcWaveArchi
 // switched it on for at least one company (the server refuses the rest, per company)
 // + Transaction history (Max 6 Dec: "also available for permissions and accountant permission"): the old Wave / QuickBooks books, one
 // tab, shown when the server opens at least one book for this person (the same Tax pack company switches; payroll checked there)
-var ACCT_TABS = [['reports', 'Reports'], ['statements', 'Monthly bank statements'], ['bank', 'Bank transactions'], ['categories', 'Categories'], ['history', 'Transaction history (Wave + QuickBooks)']];
+// Bank statements & reconciliation (Accounting portal Build 1, Dec 2026): the real statement PDFs, the grid of every account × month and
+// the reconcile screen — shown to the super admin, people with Tax pack Reports for a company, and the accountants switched on for a
+// company's bank statements (the server decides everything per company)
+var ACCT_TABS = [['reports', 'Reports'], ['statements', 'Bank statements & reconciliation'], ['bank', 'Bank transactions'], ['categories', 'Categories'], ['history', 'Transaction history (Wave + QuickBooks)']];
 function companiesFor(acct, area) { return ['ktc', 'nextrade', 'rtm'].filter(function (k) { return !!(acct && acct.companies && acct.companies[k] && acct.companies[k][area] === true); }); }
 
 var C = { bg: '#000', panel: '#0b0b0b', line: '#262626', text: '#f5f5f5', dim: '#a3a3a3', gap: '#dc2626', check: '#ca8a04', ok: '#16a34a', blue: '#2563eb' };
@@ -269,9 +272,9 @@ export default function TaxPackPage() {
       </div>
 
       <div style={{ display: 'flex', gap: 6, margin: '14px 0 4px', flexWrap: 'wrap' }}>
-        {ACCT_TABS.filter(function (t) { return t[0] === 'reports' ? (allowed === null || allowed.length > 0) : t[0] === 'statements' ? !!allowed?.length : t[0] === 'history' ? !!(histBooks && histBooks.length) : companiesFor(acct, t[0]).length > 0; }).map(function (t) { return <button key={t[0]} type="button" onClick={function () { setTab(t[0]); }} style={Object.assign({}, ctl, { fontSize: 14, padding: '7px 14px' }, tab === t[0] ? on : {})}>{t[1]}</button>; })}
+        {ACCT_TABS.filter(function (t) { return t[0] === 'reports' ? (allowed === null || allowed.length > 0) : t[0] === 'statements' ? (!!allowed?.length || companiesFor(acct, 'statements').length > 0) : t[0] === 'history' ? !!(histBooks && histBooks.length) : companiesFor(acct, t[0]).length > 0; }).map(function (t) { return <button key={t[0]} type="button" onClick={function () { setTab(t[0]); }} style={Object.assign({}, ctl, { fontSize: 14, padding: '7px 14px' }, tab === t[0] ? on : {})}>{t[1]}</button>; })}
       </div>
-      {tab === 'statements' && !!allowed?.length && <MonthlyBankStatements companies={allowed} />}
+      {tab === 'statements' && (!!allowed?.length || companiesFor(acct, 'statements').length > 0) && <BankStatementsPortal />}
       {tab === 'bank' && <AccountantBank companies={companiesFor(acct, 'bank')} scope={acct && acct.companies} windowFrom={acct && acct.window_from} />}
       {tab === 'categories' && <AccountantCategories companies={companiesFor(acct, 'categories')} />}
       {tab === 'history' && histBooks && histBooks.length > 0 && <div style={{ marginTop: 12, color: '#111' }}><KtcWaveArchivePanel picker books={histBooks} /></div>}

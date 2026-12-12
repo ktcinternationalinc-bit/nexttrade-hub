@@ -578,7 +578,7 @@ const TAX_PACK_ACCESS_BOXES = [
 // Accountant access (Max 5 Dec: "look at the bank transactions as well as reports ... And categorizations ... settings for each user
 // who's an accountant") — one row per area, one box per company. The server (/api/accounting/accountant) checks every box itself.
 const ACCOUNTANT_GRID_ROWS = [
-  { area: 'statements', label: 'Reconcile monthly statements', hint: 'May save masked statements, match them to the ledger and record review reasons for this company. Requires Reports and Tax Pack payroll access. No payment posting permission.' },
+  { area: 'statements', label: 'Bank statements & reconciliation', hint: 'May upload this company’s real bank and credit-card statement PDFs, open them, tick the bank lines and reconcile each statement (Tax pack → Bank statements & reconciliation). Payroll lines and the PDF are always shown to them. No payment or posting permission.' },
   { area: 'bank', label: 'Bank transactions', hint: 'May see the company’s bank lines (read only). Private accounts and payroll lines stay hidden.' },
   { area: 'categories', label: 'Categories', hint: 'May see the company’s category list (read only).' },
   { area: 'categories_edit', label: 'Change categories', hint: 'May change the category of one bank line at a time (needs Bank transactions for the same company). No rule is learned; no other line changes. Payroll lines stay with the super admin.' },

@@ -386,7 +386,7 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     var screen = new Module('tax-pack-screen-fixture');
     screen.require = function (name) {
       if (name === '../../lib/tax-pack-reports') { return L; }
-      if (['../../lib/supabase', '../../lib/hub-fetch', '../../components/AccountantPanels', '../../components/KtcWaveArchivePanel', '../../components/MonthlyBankStatements'].includes(name)) { return {}; }
+      if (['../../lib/supabase', '../../lib/hub-fetch', '../../components/AccountantPanels', '../../components/KtcWaveArchivePanel', '../../components/MonthlyBankStatements', '../../components/BankStatementsPortal'].includes(name)) { return {}; }
       return require(name);
     };
     screen._compile(require('sucrase').transform(tp + '\nexport { Sources, titleRows, Readiness };', { transforms: ['jsx', 'imports'], jsxRuntime: 'automatic' }).code, 'tax-pack-page.jsx');

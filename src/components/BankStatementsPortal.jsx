@@ -1,0 +1,567 @@
+'use client';
+// Tax pack → Bank statements & reconciliation (Accounting portal Build 1, Dec 2026): the real statements, reconciled the way
+// QuickBooks does it.
+//   · the GRID: every account (bank and credit card) × every month of 2025–2026 by statement END date. Green = reconciled,
+//     amber = Recheck / archive difference, red = uploaded but not reconciled, grey = no statement. Click a cell to open it.
+//   · ADD A STATEMENT: the real PDF (any bank, credit cards too). It is read HERE, in the browser, for the period, the closing balance
+//     and the lines (only the last 4 digits of the account are kept); then it goes straight into the private store through a
+//     short-lived upload place the server makes. Nothing about the PDF is changed or masked.
+//   · RECONCILE: the Hub's bank lines of the period ±3 days; ticks (auto from the PDF: same amount, date within 3 days, one to one;
+//     or by hand); opening + cleared in − cleared out against the closing; at 0.00 → Reconcile (locked, who / when).
+//   · REPORT: Excel and a paper (print) view.
+// Every check is on the server (/api/accounting/statements). This screen only shows what the server allows.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { supabase } from '../lib/supabase';
+import { hubFetch } from '../lib/hub-fetch';
+import { readStatement, accountForLastFour } from '../lib/statement-reader';
+import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, STATUS_LABELS } from '../lib/statement-reconcile';
+import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText } from '../lib/statement-report';
+
+var ENDPOINT = '/api/accounting/statements';
+var MAX_BYTES = 52428800;
+var C = { bg: '#000', panel: '#0b0b0b', line: '#262626', text: '#f5f5f5', dim: '#a3a3a3', red: '#dc2626', amber: '#ca8a04', green: '#16a34a', grey: '#3f3f46', blue: '#2563eb' };
+var ctl = { background: '#111', color: C.text, border: '1px solid ' + C.line, padding: '6px 8px', fontSize: 13, borderRadius: 0 };
+var btn = Object.assign({}, ctl, { cursor: 'pointer' });
+var on = { background: C.text, color: '#000', fontWeight: 700 };
+var cell = { padding: '5px 8px', borderBottom: '1px solid ' + C.line, verticalAlign: 'top', fontSize: 13 };
+var num = Object.assign({}, cell, { textAlign: 'right', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' });
+var head = Object.assign({}, cell, { color: C.dim, fontWeight: 700, textAlign: 'left', background: C.panel, fontSize: 12 });
+var panel = { background: C.panel, border: '1px solid ' + C.line, padding: 14, marginTop: 12 };
+var STATUS_COLOR = { reconciled: C.green, recheck: C.amber, open: C.red, none: C.grey, archive: C.green, archive_review: C.amber };
+var STATUS_MARK = { reconciled: '✓', recheck: 'R', open: '!', none: '', archive: 'A', archive_review: 'A!' };
+function block(color) { return { display: 'inline-block', background: color, color: '#fff', padding: '1px 6px', fontSize: 11, fontWeight: 700, marginRight: 6 }; }
+function months() { var out = []; [2025, 2026].forEach(function (y) { for (var m = 1; m <= 12; m++) { out.push(y + '-' + (m < 10 ? '0' : '') + m); } }); return out; }
+var MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function monthLabel(ym) { return MONTH_NAMES[Number(ym.substring(5, 7)) - 1] + ' ' + ym.substring(2, 4); }
+function monthEnd(ym) { var y = Number(ym.substring(0, 4)); var m = Number(ym.substring(5, 7)); var d = new Date(Date.UTC(y, m, 0)); return d.toISOString().substring(0, 10); }
+function money(m) { return m === null || m === undefined ? '—' : centsText(m); }
+
+function api(body) {
+  return hubFetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
+    return r.json().catch(function () { return { ok: false, error: 'The server answered in a way this screen cannot read (' + r.status + ').' }; });
+  }, function () { return { ok: false, error: 'The Hub could not be reached. Check the connection and try again.' }; });
+}
+function apiBytes(body) {
+  return hubFetch(ENDPOINT, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
+    if (r.ok && /octet-stream/.test(r.headers.get('content-type') || '')) { return r.arrayBuffer(); }
+    return r.json().catch(function () { return {}; }).then(function (j) { throw new Error((j && j.error) || 'The file could not be read (' + r.status + ').'); });
+  });
+}
+function sha256Hex(buf) {
+  return crypto.subtle.digest('SHA-256', buf).then(function (d) { return Array.prototype.map.call(new Uint8Array(d), function (b) { return ('0' + b.toString(16)).slice(-2); }).join(''); });
+}
+function readPages(buf) {
+  return import('../lib/pdf-statement-browser').then(function (m) { return m.readPdfPagesInBrowser(buf.slice(0), false); });
+}
+// the whole PDF, through the server in parts (each part checked there; the open is written down first)
+function fetchPdf(fileId) {
+  return api({ action: 'open_start', file_id: fileId }).then(function (st) {
+    if (!st || !st.ok) { throw new Error((st && st.error) || 'The PDF could not be opened.'); }
+    var parts = []; var i = 0;
+    function next() {
+      if (i >= st.parts) { return null; }
+      var n = i++;
+      return apiBytes({ action: 'open_part', file_id: fileId, part: n, ticket: st.ticket, expires_at: st.expires_at }).then(function (b) { parts[n] = new Uint8Array(b); return next(); });
+    }
+    return next().then(function () {
+      var all = new Uint8Array(st.bytes); var at = 0;
+      parts.forEach(function (p) { all.set(p, at); at += p.length; });
+      if (at !== st.bytes) { throw new Error('The PDF arrived incomplete. Try again.'); }
+      return sha256Hex(all.buffer).then(function (h) { if (h !== st.sha256) { throw new Error('The PDF that arrived does not match its fingerprint. It was not shown.'); } return all.buffer; });
+    });
+  });
+}
+
+export default function BankStatementsPortal() {
+  var [grid, setGrid] = useState(null);
+  var [err, setErr] = useState('');
+  var [busy, setBusy] = useState('');
+  var [openId, setOpenId] = useState(null);
+  var [upload, setUpload] = useState(null);     // { company, account_key, from, to, statement_id } when the add form is open
+  var [addAcct, setAddAcct] = useState(false);
+  var readCache = useRef({});                    // statement id → what the PDF reader found (kept in this browser only)
+
+  function loadGrid() {
+    setErr(''); setBusy('Reading the statements…');
+    return api({ action: 'grid' }).then(function (j) { setBusy(''); if (j && j.ok) { setGrid(j); } else { setGrid(null); setErr((j && j.error) || 'Could not load.'); } });
+  }
+  useEffect(function () { loadGrid(); }, []);
+
+  var canUpload = !!(grid && grid.companies.some(function (c) { return c.rights.upload; }));
+  return (
+    <div style={{ marginTop: 10 }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+        <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>Bank statements &amp; reconciliation</h2>
+        <span style={{ color: C.dim, fontSize: 13 }}>The real statement PDFs from the banks and card companies, and each statement reconciled against the Hub&apos;s bank lines.</span>
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+          {canUpload && <button type="button" style={btn} onClick={function () { setUpload({}); setOpenId(null); }}>+ Add a statement PDF</button>}
+          {grid && grid.super_admin && <button type="button" style={btn} onClick={function () { setAddAcct(!addAcct); }}>+ Account not in the bank feed</button>}
+          <button type="button" style={btn} onClick={loadGrid}>Refresh</button>
+        </span>
+      </div>
+      <Legend />
+      {err && <div style={{ color: '#fca5a5', marginTop: 8 }}>{err}</div>}
+      {busy && <div style={{ color: C.dim, marginTop: 8 }}>{busy}</div>}
+      {addAcct && grid && <AddAccount grid={grid} onDone={function () { setAddAcct(false); loadGrid(); }} />}
+      {upload && grid && <UploadForm grid={grid} preset={upload} onCancel={function () { setUpload(null); }}
+        onSaved={function (sid, read) { if (read) { readCache.current[sid] = read; } setUpload(null); loadGrid(); setOpenId(sid); }} />}
+      {grid && <Grid grid={grid} openId={openId} onOpen={function (id) { setUpload(null); setOpenId(id); }}
+        onEmpty={function (company, key, ym) { setOpenId(null); setUpload({ company: company, account_key: key, from: ym + '-01', to: monthEnd(ym) }); }} />}
+      {openId && <StatementPanel key={openId} id={openId} readCache={readCache} onClose={function () { setOpenId(null); }} onChanged={loadGrid}
+        onAddFile={function (d) { setUpload({ company: d.company, account_key: d.statement.account_key, from: d.statement.period_from, to: d.statement.period_to, statement_id: d.statement.id }); }} />}
+    </div>
+  );
+}
+
+function Legend() {
+  var items = [['reconciled', 'Reconciled'], ['recheck', 'Recheck / difference'], ['open', 'Uploaded, not reconciled'], ['none', 'No statement'], ['archive', '2025 KTC archive reconciliation']];
+  return <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: '10px 0 4px', fontSize: 12, color: C.dim }}>
+    {items.map(function (i) { return <span key={i[0]}><span style={Object.assign(block(STATUS_COLOR[i[0]]), { minWidth: 14, textAlign: 'center' })}>{STATUS_MARK[i[0]] || ' '}</span>{i[1]}</span>; })}
+    <span>Months are by the statement&apos;s END date.</span>
+  </div>;
+}
+
+function Grid(props) {
+  var g = props.grid; var ms = months();
+  var rows = useMemo(function () {
+    var list = g.accounts.map(function (a) { return { company: a.company, key: a.account_key, kind: a.kind, last_four: a.last_four, bank_name: a.bank_name, source: a.source }; });
+    // 2025 KTC archive months of accounts that are no longer in the feed still get a row
+    g.archive.forEach(function (x) {
+      if (!list.some(function (r) { return r.company === 'ktc' && r.last_four === x.last_four && r.kind === 'bank'; })) {
+        list.push({ company: 'ktc', key: 'archive:' + x.last_four, kind: 'bank', last_four: x.last_four, bank_name: 'Archive only', source: 'archive' });
+      }
+    });
+    var order = { ktc: 0, nextrade: 1, rtm: 2 };
+    return list.sort(function (a, b) { return (order[a.company] - order[b.company]) || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0) || String(a.last_four).localeCompare(String(b.last_four)); });
+  }, [g]);
+  var byCell = useMemo(function () {
+    var m = {};
+    g.statements.forEach(function (s) { var k = s.company + '|' + s.account_key + '|' + s.period_to.substring(0, 7); (m[k] = m[k] || []).push(s); });
+    return m;
+  }, [g]);
+  var arch = useMemo(function () { var m = {}; g.archive.forEach(function (x) { m[x.last_four + '|' + x.month] = x; }); return m; }, [g]);
+  var names = {}; g.companies.forEach(function (c) { names[c.key] = c; });
+  if (!rows.length) { return <div style={Object.assign({}, panel, { color: C.dim })}>No bank or card accounts are open to you yet.</div>; }
+  function cellFor(r, ym) {
+    var list = byCell[r.company + '|' + r.key + '|' + ym] || [];
+    if (list.length) {
+      var worst = list.filter(function (s) { return s.effective === 'recheck'; })[0] || list.filter(function (s) { return s.effective === 'open'; })[0] || list[0];
+      return { status: worst.effective === 'reconciled' ? 'reconciled' : worst.effective === 'recheck' ? 'recheck' : 'open', id: worst.id, count: list.length, title: list.map(function (s) { return s.period_from + ' to ' + s.period_to + ': ' + (STATUS_LABELS[s.effective] || s.effective) + (s.files ? '' : ' (no PDF)'); }).join('\n') };
+    }
+    if (r.company === 'ktc' && r.kind === 'bank' && arch[r.last_four + '|' + ym]) {
+      var a = arch[r.last_four + '|' + ym];
+      return { status: a.status === 'reconciled' ? 'archive' : 'archive_review', title: 'Reconciled in the 2025 KTC archive: ' + a.matched_count + ' lines matched, difference ' + money(a.difference_minor) };
+    }
+    return { status: 'none', title: 'No statement ending in ' + monthLabel(ym) };
+  }
+  return (
+    <div style={{ overflowX: 'auto', border: '1px solid ' + C.line, marginTop: 8 }}>
+      <table style={{ borderCollapse: 'collapse', minWidth: '100%' }}>
+        <thead><tr>
+          <th style={Object.assign({}, head, { position: 'sticky', left: 0, zIndex: 2, minWidth: 230 })}>Account</th>
+          {ms.map(function (ym) { return <th key={ym} style={Object.assign({}, head, { textAlign: 'center', padding: '5px 3px', minWidth: 42 })}>{monthLabel(ym)}</th>; })}
+        </tr></thead>
+        <tbody>
+          {rows.map(function (r) {
+            var rights = names[r.company] ? names[r.company].rights : {};
+            return <tr key={r.company + r.key}>
+              <td style={Object.assign({}, cell, { position: 'sticky', left: 0, background: C.panel, zIndex: 1, whiteSpace: 'nowrap' })}>
+                <b>{names[r.company] ? names[r.company].name : r.company}</b> · {r.bank_name || (r.kind === 'card' ? 'Card' : 'Bank')} {lastFourLabel(r.last_four)}
+                <span style={{ color: C.dim, fontSize: 11 }}>{r.kind === 'card' ? ' card' : ''}{r.source === 'manual' ? ' (added by hand)' : ''}</span>
+              </td>
+              {ms.map(function (ym) {
+                var c = cellFor(r, ym);
+                var click = c.id ? function () { props.onOpen(c.id); } : (c.status === 'none' && rights.upload && r.source !== 'archive' ? function () { props.onEmpty(r.company, r.key, ym); } : null);
+                var sel = c.id && c.id === props.openId;
+                return <td key={ym} title={c.title} onClick={click || undefined} style={{ padding: 2, borderBottom: '1px solid ' + C.line, cursor: click ? 'pointer' : 'default' }}>
+                  <div style={{ background: STATUS_COLOR[c.status], color: '#fff', fontWeight: 700, fontSize: 11, textAlign: 'center', height: 20, lineHeight: '20px', outline: sel ? '2px solid #fff' : 'none' }}>
+                    {STATUS_MARK[c.status]}{c.count > 1 ? '×' + c.count : ''}
+                  </div>
+                </td>;
+              })}
+            </tr>;
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function AddAccount(props) {
+  var [f, setF] = useState({ company: props.grid.companies[0] ? props.grid.companies[0].key : 'ktc', kind: 'bank', last_four: '', bank_name: '', is_private: false });
+  var [msg, setMsg] = useState('');
+  function set(k, v) { var n = Object.assign({}, f); n[k] = v; setF(n); }
+  function save() {
+    setMsg('Saving…');
+    api(Object.assign({ action: 'add_account' }, f)).then(function (j) { if (j && j.ok) { props.onDone(); } else { setMsg((j && j.error) || 'Not saved.'); } });
+  }
+  return <div style={panel}>
+    <b>Add an account that is not in the bank feed</b> <span style={{ color: C.dim, fontSize: 12 }}>(an old or closed account whose statements you have). Last 4 digits only.</span>
+    <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+      <select style={ctl} value={f.company} onChange={function (e) { set('company', e.target.value); }}>{props.grid.companies.map(function (c) { return <option key={c.key} value={c.key}>{c.name}</option>; })}</select>
+      <select style={ctl} value={f.kind} onChange={function (e) { set('kind', e.target.value); }}><option value="bank">Bank account</option><option value="card">Credit card</option></select>
+      <input style={Object.assign({}, ctl, { width: 70 })} placeholder="1234" maxLength={4} value={f.last_four} onChange={function (e) { set('last_four', e.target.value.replace(/\D/g, '').substring(0, 4)); }} />
+      <input style={Object.assign({}, ctl, { width: 200 })} placeholder="Bank name" maxLength={60} value={f.bank_name} onChange={function (e) { set('bank_name', e.target.value); }} />
+      <label style={{ fontSize: 12, color: C.dim }}><input type="checkbox" checked={f.is_private} onChange={function (e) { set('is_private', e.target.checked); }} /> private</label>
+      <button type="button" style={btn} onClick={save}>Add</button>
+      {msg && <span style={{ color: C.dim, fontSize: 12 }}>{msg}</span>}
+    </div>
+  </div>;
+}
+
+function UploadForm(props) {
+  var g = props.grid; var p = props.preset || {};
+  var uploadable = g.companies.filter(function (c) { return c.rights.upload; });
+  var [company, setCompany] = useState(p.company || (uploadable[0] ? uploadable[0].key : ''));
+  var [key, setKey] = useState(p.account_key || '');
+  var [from, setFrom] = useState(p.from || '');
+  var [to, setTo] = useState(p.to || '');
+  var [closing, setClosing] = useState('');
+  var [closingSource, setClosingSource] = useState('typed');
+  var [file, setFile] = useState(null);       // { name, size, buf, sha }
+  var [read, setRead] = useState(null);       // the reader's answer for the chosen account
+  var [found, setFound] = useState(null);     // the whole reader answer
+  var [msg, setMsg] = useState('');
+  var [saving, setSaving] = useState(false);
+  var fixed = !!p.statement_id;
+  var accounts = g.accounts.filter(function (a) { return a.company === company; });
+  var account = accounts.filter(function (a) { return a.account_key === key; })[0] || null;
+
+  function applyRead(r, acc) {
+    var seg = acc ? accountForLastFour(r, acc.last_four) : (r.accounts.length === 1 ? r.accounts[0] : null);
+    setRead(seg || null);
+    if (seg && !fixed) {
+      if (seg.periodFrom) { setFrom(seg.periodFrom); }
+      if (seg.periodTo) { setTo(seg.periodTo); }
+    }
+    if (seg && seg.closing !== null && seg.closing !== undefined) { setClosing(centsText(seg.closing).replace('−', '-')); setClosingSource('read'); }
+  }
+  function pick(e) {
+    var f = e.target.files && e.target.files[0]; if (!f) { return; }
+    setRead(null); setFound(null); setMsg('');
+    if (f.size > MAX_BYTES) { setMsg('This file is bigger than 50 MB.'); return; }
+    if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') { setMsg('Choose the statement PDF.'); return; }
+    setMsg('Reading the PDF here in your browser…');
+    f.arrayBuffer().then(function (buf) {
+      return sha256Hex(buf).then(function (sha) {
+        setFile({ name: f.name, size: f.size, buf: buf, sha: sha });
+        return readPages(buf).then(function (pages) { return readStatement(pages); }, function () { return { accounts: [], warnings: ['This PDF could not be read automatically (it may be protected or a scanned picture). Type the dates and the closing balance; tick the lines by hand.'] }; });
+      });
+    }).then(function (r) {
+      setFound(r);
+      // pick the Hub account by the last 4 the PDF shows (when the person has not picked one yet)
+      var acc = account;
+      if (!acc && !fixed) {
+        var fours = r.accounts.map(function (a) { return a.lastFour; }).filter(Boolean);
+        acc = accounts.filter(function (a) { return fours.indexOf(a.last_four) >= 0; })[0] || null;
+        if (!acc) { acc = g.accounts.filter(function (a) { return fours.indexOf(a.last_four) >= 0 && uploadable.some(function (c) { return c.key === a.company; }); })[0] || null; if (acc) { setCompany(acc.company); } }
+        if (acc) { setKey(acc.account_key); }
+      }
+      applyRead(r, acc);
+      setMsg('');
+    }).catch(function () { setMsg('The file could not be read in this browser.'); });
+  }
+  function chooseAccount(k) { setKey(k); var acc = g.accounts.filter(function (a) { return a.account_key === k && a.company === company; })[0]; if (found) { applyRead(found, acc); } }
+  var closingMinor = closing.trim() === '' ? null : parseCents(closing);
+  var mismatch = read && account && read.lastFour && read.lastFour !== account.last_four;
+  var ready = company && key && file && from && to && from <= to && (closing.trim() === '' || closingMinor !== null) && !saving;
+
+  function save() {
+    if (!ready) { return; }
+    setSaving(true); setMsg('Making a private upload place…');
+    var common = { company: company, account_key: key, sha256: file.sha, bytes: file.size, statement_id: p.statement_id || null };
+    api(Object.assign({ action: 'upload_start', period_from: from, period_to: to }, common)).then(function (st) {
+      if (!st || !st.ok) { throw new Error((st && st.error) || 'The upload could not start.'); }
+      setMsg('Sending the PDF to the private store…');
+      var blob = new Blob([file.buf], { type: 'application/pdf' });
+      return supabase.storage.from(st.bucket).uploadToSignedUrl(st.path, st.token, blob, { contentType: 'application/pdf' }).then(function (u) {
+        if (u && u.error) { throw new Error('The upload did not go through: ' + (u.error.message || 'try again') + '.'); }
+        setMsg('Checking the file on the server…');
+        return api(Object.assign({ action: 'upload_done', file_id: st.file_id, ticket: st.ticket, expires_at: st.expires_at, period_from: st.period_from, period_to: st.period_to,
+          closing_minor: closingMinor, closing_source: closingSource }, common));
+      });
+    }).then(function (d) {
+      if (!d || !d.ok) { throw new Error((d && d.error) || 'Not saved.'); }
+      props.onSaved(d.statement_id, read);
+    }).catch(function (e) { setSaving(false); setMsg((e && e.message) || 'Not saved.'); });
+  }
+  return <div style={panel}>
+    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
+      <b>{fixed ? 'Add another PDF to this statement' : 'Add a statement PDF'}</b>
+      <span style={{ color: C.dim, fontSize: 12 }}>Any bank or credit-card statement, exactly as the bank sent it (up to 50 MB). It is read in your browser; only the last 4 digits of the account are used.</span>
+      <button type="button" style={Object.assign({}, btn, { marginLeft: 'auto' })} onClick={props.onCancel}>Close</button>
+    </div>
+    <div style={{ display: 'grid', gridTemplateColumns: '150px 1fr', gap: '8px 12px', marginTop: 10, alignItems: 'center', maxWidth: 760 }}>
+      <span style={{ color: C.dim }}>PDF</span>
+      <span><input type="file" accept="application/pdf,.pdf" onChange={pick} disabled={saving} style={{ color: C.text }} />{file && <span style={{ color: C.dim, fontSize: 12 }}> {file.name} · {(file.size / 1048576).toFixed(2)} MB</span>}</span>
+      <span style={{ color: C.dim }}>Company</span>
+      <select style={ctl} value={company} disabled={fixed || saving} onChange={function (e) { setCompany(e.target.value); setKey(''); setRead(null); }}>{uploadable.map(function (c) { return <option key={c.key} value={c.key}>{c.name}</option>; })}</select>
+      <span style={{ color: C.dim }}>Account</span>
+      <select style={ctl} value={key} disabled={fixed || saving} onChange={function (e) { chooseAccount(e.target.value); }}>
+        <option value="">— choose —</option>
+        {accounts.map(function (a) { return <option key={a.account_key} value={a.account_key}>{(a.bank_name || (a.kind === 'card' ? 'Card' : 'Bank')) + ' ' + lastFourLabel(a.last_four) + (a.kind === 'card' ? ' (card)' : '')}</option>; })}
+      </select>
+      <span style={{ color: C.dim }}>Statement period</span>
+      <span><input type="date" style={ctl} value={from} disabled={fixed || saving} onChange={function (e) { setFrom(e.target.value); }} /> to <input type="date" style={ctl} value={to} disabled={fixed || saving} onChange={function (e) { setTo(e.target.value); }} /></span>
+      {!fixed && <span style={{ color: C.dim }}>{account && account.kind === 'card' ? 'New balance (owed)' : 'Closing balance'}</span>}
+      {!fixed && <span><input style={Object.assign({}, ctl, { width: 160, textAlign: 'right' })} value={closing} placeholder="as printed" disabled={saving} onChange={function (e) { setClosing(e.target.value); setClosingSource('typed'); }} />
+        <span style={{ color: C.dim, fontSize: 12 }}> {closing.trim() === '' ? 'can be typed later' : closingMinor === null ? 'not a valid amount' : closingSource === 'read' ? 'read from the PDF' : 'typed'}</span></span>}
+    </div>
+    {found && <ReaderNote found={found} read={read} mismatch={mismatch} account={account} />}
+    <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center' }}>
+      <button type="button" style={Object.assign({}, btn, ready ? on : { opacity: 0.5 })} disabled={!ready} onClick={save}>Save the statement</button>
+      {msg && <span style={{ color: /could not|not |bigger|Choose|did not/.test(msg) && !/Reading|Making|Sending|Checking/.test(msg) ? '#fca5a5' : C.dim, fontSize: 13 }}>{msg}</span>}
+    </div>
+  </div>;
+}
+
+function ReaderNote(props) {
+  var r = props.read; var f = props.found;
+  return <div style={{ marginTop: 10, borderLeft: '3px solid ' + (r && r.checked ? C.green : C.amber), paddingLeft: 10, fontSize: 13 }}>
+    {r ? <div>
+      Read from the PDF{f.bankName ? ' (' + f.bankName + ')' : ''}: {r.lastFour ? lastFourLabel(r.lastFour) + ' · ' : ''}{r.periodFrom || '?'} to {r.periodTo || '?'} · opening {money(r.opening)} · closing {money(r.closing)} · {r.lines.length} line{r.lines.length === 1 ? '' : 's'}
+      {r.checked ? <span style={Object.assign(block(C.green), { marginLeft: 8 })}>ADDS UP</span> : <span style={Object.assign(block(C.amber), { marginLeft: 8 })}>CHECK BY HAND</span>}
+    </div> : <div>The PDF was read, but no account in it matches {props.account ? lastFourLabel(props.account.last_four) : 'the account chosen'} by its last 4 digits. Type the dates and the closing balance yourself.</div>}
+    {props.mismatch && <div style={{ color: '#fcd34d' }}>This PDF&apos;s account ends in {r.lastFour}, the account chosen ends in {props.account.last_four}. Check you picked the right one.</div>}
+    {(f.warnings || []).map(function (w, i) { return <div key={i} style={{ color: C.dim }}>{w}</div>; })}
+  </div>;
+}
+
+function StatementPanel(props) {
+  var [d, setD] = useState(null);
+  var [err, setErr] = useState('');
+  var [msg, setMsg] = useState('');
+  var [add, setAdd] = useState({});        // id → true (ticked here, not saved yet)
+  var [rem, setRem] = useState({});        // id → true (unticked here, not saved yet)
+  var [opening, setOpening] = useState('');
+  var [closing, setClosing] = useState('');
+  var [showHistory, setShowHistory] = useState(false);
+  var [working, setWorking] = useState(false);
+
+  function load() {
+    setErr('');
+    return api({ action: 'detail', statement_id: props.id }).then(function (j) {
+      if (j && j.ok) { setD(j); setAdd({}); setRem({}); setOpening(''); setClosing(''); } else { setErr((j && j.error) || 'Could not load.'); }
+    });
+  }
+  useEffect(function () { load(); }, [props.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function act(body, after) {
+    setWorking(true); setMsg('');
+    return api(Object.assign({ statement_id: props.id, revision: d.statement.revision }, body)).then(function (j) {
+      setWorking(false);
+      if (j && j.ok) { if (after) { setMsg(after); } props.onChanged(); return load(); }
+      setMsg((j && j.error) || 'Not done.');
+      if (j && j.code === 'revision') { load(); }
+      return null;
+    });
+  }
+  if (err) { return <div style={panel}><span style={{ color: '#fca5a5' }}>{err}</span> <button type="button" style={btn} onClick={props.onClose}>Close</button></div>; }
+  if (!d) { return <div style={Object.assign({}, panel, { color: C.dim })}>Opening the statement…</div>; }
+
+  var st = d.statement; var rights = d.rights; var card = d.account.kind === 'card';
+  var locked = st.status !== 'open';
+  var canTick = rights.reconcile && !locked && !d.too_many_lines;
+  var pendingCount = Object.keys(add).length + Object.keys(rem).length;
+  // the live figure while ticking (the server's own sum when nothing changed here, or when payroll lines are hidden from this person)
+  var live = d.sum;
+  if (pendingCount && !d.payroll_hidden_count) {
+    var cl = [];
+    d.lines.forEach(function (l) { var was = !!l.cleared; var now = (was && !rem[l.id]) || (!was && add[l.id]); if (now) { cl.push({ amount: was ? l.cleared_amount : l.amount }); } });
+    d.missing_lines.forEach(function (m) { if (!rem[m.id]) { cl.push({ amount: m.amount }); } });
+    live = reconcileSum(card ? 'card' : 'bank', d.sum.opening, d.sum.closing, cl);
+  }
+  function toggle(l) {
+    if (!canTick) { return; }
+    var a = Object.assign({}, add); var r = Object.assign({}, rem);
+    if (l.cleared) { if (r[l.id]) { delete r[l.id]; } else { r[l.id] = true; } } else { if (a[l.id]) { delete a[l.id]; } else { a[l.id] = true; } }
+    setAdd(a); setRem(r);
+  }
+  function tickable(l) { return !l.pending && !l.duplicate && !l.later_statement_to && l.amount !== null; }
+  function autoTick() {
+    var cached = props.readCache.current[props.id];
+    var go = function (read) {
+      if (!read || !read.lines || !read.lines.length) { setMsg('No lines could be read from the PDF. Tick the lines by hand.'); return; }
+      var free = d.lines.filter(function (l) { return !l.cleared && !add[l.id] && tickable(l); }).map(function (l) { return { id: l.id, date: l.date, amount: l.amount }; });
+      var taken = d.lines.filter(function (l) { return l.cleared && !rem[l.id]; }).map(function (l) { return { date: l.date, amount: l.cleared_amount }; });
+      // lines already ticked use up their PDF line first
+      var readLeft = read.lines.slice(); autoMatch(readLeft, taken.map(function (t, i) { return { id: 't' + i, date: t.date, amount: t.amount }; })).map(function (m) { return m.read; }).sort(function (x, y) { return y - x; }).forEach(function (i) { readLeft.splice(i, 1); });
+      var pairs = autoMatch(readLeft, free);
+      var a = Object.assign({}, add); pairs.forEach(function (p) { a[p.id] = true; });
+      setAdd(a);
+      setMsg(pairs.length + ' line' + (pairs.length === 1 ? '' : 's') + ' ticked from the PDF (same amount, date within 3 days). ' + (readLeft.length - pairs.length) + ' PDF line' + (readLeft.length - pairs.length === 1 ? '' : 's') + ' found no Hub line. Check, then Save ticks.');
+    };
+    if (cached) { go(cached); return; }
+    if (!d.files.length) { setMsg('No PDF on this statement yet.'); return; }
+    setMsg('Reading the PDF…');
+    fetchPdf(d.files[d.files.length - 1].id).then(function (buf) { return readPages(buf); }).then(function (pages) {
+      var r = readStatement(pages); var seg = accountForLastFour(r, d.account.last_four) || (r.accounts.length === 1 ? r.accounts[0] : null);
+      if (seg) { props.readCache.current[props.id] = seg; }
+      go(seg);
+    }).catch(function (e) { setMsg((e && e.message) || 'The PDF could not be read. Tick the lines by hand.'); });
+  }
+  function saveTicks() {
+    var a = Object.keys(add); var r = Object.keys(rem);
+    if (!a.length && !r.length) { return; }
+    act({ action: 'tick', add: a, remove: r, source: props.readCache.current[props.id] ? 'auto' : 'manual' }, 'Ticks saved.');
+  }
+  function openPdf(fileId) {
+    var w = window.open('', '_blank');
+    if (w) { w.document.write('<p style="font-family:Arial">Opening the statement…</p>'); }
+    setMsg('Opening the PDF…');
+    fetchPdf(fileId).then(function (buf) {
+      var url = URL.createObjectURL(new Blob([buf], { type: 'application/pdf' }));
+      if (w) { w.location.href = url; } else { window.location.assign(url); }
+      setMsg(''); setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+    }).catch(function (e) { if (w) { w.close(); } setMsg((e && e.message) || 'The PDF could not be opened.'); });
+  }
+  function excel() {
+    var parts = reportLines(d);
+    import('xlsx').then(function (XLSX) {
+      var wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(reportSummaryRows(d)), 'Reconciliation');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(reportLineRows(parts.cleared)), 'Cleared');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(reportLineRows(parts.outstanding)), 'Outstanding');
+      XLSX.writeFile(wb, (d.company_name + '-' + (d.account.last_four || 'acct') + '-reconciliation-' + st.period_to + '.xlsx').replace(/[^A-Za-z0-9._-]/g, '-'));
+    }).catch(function () { setMsg('The Excel file could not be made.'); });
+  }
+  function printView() { var w = window.open('', '_blank'); if (!w) { setMsg('Allow pop-ups for the Hub to print.'); return; } w.document.open(); w.document.write(printHtml(d)); w.document.close(); }
+  function reason(words) { var r = window.prompt(words); return r && r.trim().length >= 5 ? r.trim() : (r === null ? null : ''); }
+
+  var groups = [
+    ['On this statement’s dates', d.lines.filter(function (l) { return l.in_period && !l.pending && !l.duplicate; })],
+    ['Before the period (still outstanding, or ticked here)', d.lines.filter(function (l) { return !l.in_period && l.date < st.period_from && !l.pending && !l.duplicate; })],
+    ['After the period (up to 3 days)', d.lines.filter(function (l) { return !l.in_period && l.date > st.period_to && !l.pending && !l.duplicate; })],
+    ['Pending at the bank (not counted)', d.lines.filter(function (l) { return l.pending; })],
+    ['Marked duplicate (shown beside, never counted)', d.lines.filter(function (l) { return l.duplicate && !l.pending; })],
+  ];
+  var diff = live.difference;
+  var mayReconcile = rights.reconcile && !locked && pendingCount === 0 && diff === 0 && !d.chain_break && st.changed_lines === 0;
+  return (
+    <div style={panel}>
+      <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+        <b style={{ fontSize: 16 }}>{accountTitle(d)}</b>
+        <span>{st.period_from} to {st.period_to}</span>
+        <span style={block(st.status === 'void' ? C.grey : STATUS_COLOR[st.effective] || C.grey)}>{statusText(d).toUpperCase()}</span>
+        {st.reconciled_at && <span style={{ color: C.dim, fontSize: 12 }}>by {st.reconciled_by_name || '?'} · {String(st.reconciled_at).replace('T', ' ').substring(0, 16)} UTC</span>}
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button type="button" style={btn} onClick={excel}>Excel</button>
+          <button type="button" style={btn} onClick={printView}>Print</button>
+          {d.can_reopen && <button type="button" style={btn} disabled={working} onClick={function () { var r = reason('Why reopen this statement? (at least 5 characters)'); if (r) { act({ action: 'reopen', reason: r }, 'Reopened.'); } else if (r === '') { setMsg('Give a reason (at least 5 characters).'); } }}>Reopen</button>}
+          {rights.manage && st.status !== 'void' && <button type="button" style={btn} disabled={working} onClick={function () { var r = reason('Why void this statement? Its PDF and history are kept. (at least 5 characters)'); if (r) { act({ action: 'void', reason: r }, 'Voided.'); } else if (r === '') { setMsg('Give a reason (at least 5 characters).'); } }}>Void</button>}
+          <button type="button" style={btn} onClick={props.onClose}>Close</button>
+        </span>
+      </div>
+      {d.chain_break && <div style={{ background: C.red, color: '#fff', padding: '4px 8px', marginTop: 8, fontWeight: 700 }}>The opening balance ({money(st.opening_minor)}) does not match the previous statement&apos;s closing balance ({money(d.prior && d.prior.closing_minor)}). The chain is broken.</div>}
+      {d.gap && <div style={{ color: '#fcd34d', marginTop: 6 }}>A statement seems to be missing between {d.prior.period_to} and {st.period_from}.</div>}
+      {st.changed_lines > 0 && <div style={{ color: '#fcd34d', marginTop: 6 }}>{st.changed_lines} ticked line{st.changed_lines === 1 ? '' : 's'} changed in the bank feed after the reconcile (amount, date, deleted or marked duplicate). {d.can_reopen ? 'Reopen, untick and tick again.' : ''}</div>}
+      {d.prior && d.prior.effective !== 'reconciled' && <div style={{ color: '#fcd34d', marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is not reconciled yet: it must be reconciled first.</div>}
+      {st.void_reason && <div style={{ color: C.dim, marginTop: 6 }}>Voided: {st.void_reason}</div>}
+
+      <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 12 }}>
+        <table style={{ borderCollapse: 'collapse', minWidth: 420 }}><tbody>
+          <tr><td style={cell}>{card ? 'Previous balance (opening)' : 'Opening balance'}</td><td style={num}>{money(live.opening)}</td>
+            <td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{d.first_statement ? (st.opening_minor === null ? 'first statement: type it once' : 'typed by ' + (st.opening_by_name || '?') + (st.opening_approved_by_name ? ', approved by ' + st.opening_approved_by_name : ', waiting for a second person')) : 'the previous statement’s closing (ending ' + d.prior.period_to + ')'}</td></tr>
+          <tr><td style={cell}>{card ? '+ cleared charges' : '+ cleared money in'}</td><td style={num}>{money(card ? live.cleared_out : live.cleared_in)}</td><td style={cell}></td></tr>
+          <tr><td style={cell}>{card ? '− cleared payments and credits' : '− cleared money out'}</td><td style={num}>{money(card ? live.cleared_in : live.cleared_out)}</td><td style={cell}></td></tr>
+          <tr><td style={Object.assign({}, cell, { fontWeight: 700 })}>= cleared balance</td><td style={Object.assign({}, num, { fontWeight: 700 })}>{money(live.book)}</td><td style={cell}></td></tr>
+          <tr><td style={cell}>{card ? 'Statement new balance' : 'Statement closing balance'}</td><td style={num}>{money(live.closing)}</td><td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{st.closing_source ? (st.closing_source === 'read' ? 'read from the PDF' : 'typed') + (st.closing_by_name ? ' by ' + st.closing_by_name : '') : ''}</td></tr>
+          <tr><td style={Object.assign({}, cell, { fontWeight: 800 })}>Difference</td><td style={Object.assign({}, num, { fontWeight: 800 })}><span style={block(diff === 0 ? C.green : diff === null ? C.grey : C.red)}>{money(diff)}</span></td><td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{pendingCount ? pendingCount + ' tick change' + (pendingCount === 1 ? '' : 's') + ' not saved yet' : ''}</td></tr>
+        </tbody></table>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 280 }}>
+          {rights.reconcile && !locked && d.first_statement && <span>
+            <input style={Object.assign({}, ctl, { width: 130, textAlign: 'right' })} placeholder="opening" value={opening} onChange={function (e) { setOpening(e.target.value); }} />
+            <button type="button" style={btn} disabled={working || parseCents(opening) === null} onClick={function () { act({ action: 'set_opening', minor: parseCents(opening) }, 'Opening saved. A second person must approve it.'); }}>Type the opening</button>
+          </span>}
+          {rights.approve && !locked && d.first_statement && st.opening_minor !== null && !st.opening_approved_by_name && (!st.opening_typed_by_me || (d.rights.manage)) &&
+            <button type="button" style={btn} disabled={working} onClick={function () { act({ action: 'approve_opening' }, 'Opening approved.'); }}>Approve the opening {money(st.opening_minor)}</button>}
+          {rights.reconcile && !locked && <span>
+            <input style={Object.assign({}, ctl, { width: 130, textAlign: 'right' })} placeholder={card ? 'new balance' : 'closing'} value={closing} onChange={function (e) { setClosing(e.target.value); }} />
+            <button type="button" style={btn} disabled={working || parseCents(closing) === null} onClick={function () { act({ action: 'set_closing', minor: parseCents(closing), source: 'typed' }, 'Closing saved.'); }}>{st.closing_minor === null ? 'Type the closing' : 'Change the closing'}</button>
+          </span>}
+          {canTick && <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <button type="button" style={btn} disabled={working} onClick={autoTick}>Auto-tick from the PDF</button>
+            <button type="button" style={Object.assign({}, btn, pendingCount ? on : {})} disabled={working || !pendingCount} onClick={saveTicks}>Save ticks{pendingCount ? ' (' + pendingCount + ')' : ''}</button>
+            {pendingCount > 0 && <button type="button" style={btn} onClick={function () { setAdd({}); setRem({}); }}>Undo</button>}
+          </span>}
+          {rights.reconcile && !locked && <button type="button" style={Object.assign({}, btn, mayReconcile ? { background: C.green, color: '#fff', fontWeight: 700 } : { opacity: 0.5 })} disabled={!mayReconcile || working}
+            onClick={function () { act({ action: 'reconcile' }, 'Reconciled and locked.'); }}>Reconcile</button>}
+          {msg && <span style={{ color: C.dim, fontSize: 13 }}>{msg}</span>}
+        </div>
+      </div>
+
+      <div style={{ marginTop: 10, fontSize: 13 }}>
+        <b>Statement PDF{d.files.length === 1 ? '' : 's'}:</b>{' '}
+        {d.files.length ? d.files.map(function (f, i) {
+          return <span key={f.id} style={{ marginRight: 12 }}>
+            {d.can_open_pdf ? <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} onClick={function () { openPdf(f.id); }}>Open PDF {d.files.length > 1 ? i + 1 : ''}</button> : <span style={{ color: C.dim }}>PDF {i + 1}</span>}
+            <span style={{ color: C.dim, fontSize: 12 }}> {(f.bytes / 1048576).toFixed(2)} MB · {f.uploaded_by_name || '?'} · {String(f.uploaded_at || '').substring(0, 10)}</span>
+          </span>;
+        }) : <span style={{ color: C.dim }}>none</span>}
+        {rights.upload && st.status !== 'void' && <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} onClick={function () { props.onAddFile(d); }}>+ Add a PDF</button>}
+        {!d.can_open_pdf && <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>The PDF shows payroll, so it opens only for the super admin, the accountants switched on for this company&apos;s statements and people with Tax pack payroll.</div>}
+      </div>
+      {d.payroll_hidden_count > 0 && <div style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>{d.payroll_hidden_count} payroll line{d.payroll_hidden_count === 1 ? ' is' : 's are'} shown as &quot;Payroll (hidden)&quot;. Their amounts are counted in every total.</div>}
+      {d.too_many_lines && <div style={{ color: '#fcd34d', marginTop: 6 }}>This account has more than 6,000 bank lines in the period. The list is not shown.</div>}
+
+      {d.missing_lines.length > 0 && <LineGroup title="Ticked, but no longer in the bank feed" lines={d.missing_lines.map(function (m) { return { id: m.id, date: m.date, amount: m.amount, cleared: 'manual', cleared_amount: m.amount, text: 'Deleted from the bank feed', missing: true }; })}
+        add={add} rem={rem} toggle={canTick ? toggle : null} tickable={function () { return true; }} card={card} />}
+      {groups.map(function (g) { return g[1].length ? <LineGroup key={g[0]} title={g[0]} lines={g[1]} add={add} rem={rem} toggle={canTick ? toggle : null} tickable={tickable} card={card} /> : null; })}
+
+      <div style={{ marginTop: 12 }}>
+        <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} onClick={function () { setShowHistory(!showHistory); }}>{showHistory ? 'Hide' : 'Show'} history ({d.events.length})</button>
+        {showHistory && <table style={{ borderCollapse: 'collapse', marginTop: 6, width: '100%' }}><tbody>
+          {d.events.map(function (e) { return <tr key={e.id}><td style={Object.assign({}, cell, { whiteSpace: 'nowrap', color: C.dim })}>{String(e.at || '').replace('T', ' ').substring(0, 16)}</td><td style={cell}>{e.actor_name || '?'}</td><td style={cell}>{eventText(e)}</td></tr>; })}
+        </tbody></table>}
+      </div>
+    </div>
+  );
+}
+
+function eventText(e) {
+  var a = e.after || {}; var b = e.before || {};
+  if (e.action === 'create') { return 'Statement made for ' + a.period_from + ' to ' + a.period_to; }
+  if (e.action === 'file') { return 'PDF added (' + (a.bytes ? (a.bytes / 1048576).toFixed(2) + ' MB' : '') + ')'; }
+  if (e.action === 'open_file') { return 'PDF opened'; }
+  if (e.action === 'closing') { return 'Closing ' + money(b.closing_minor) + ' → ' + money(a.closing_minor) + (a.closing_source ? ' (' + a.closing_source + ')' : ''); }
+  if (e.action === 'opening') { return 'Opening typed: ' + money(a.opening_minor); }
+  if (e.action === 'approve_opening') { return 'Opening approved'; }
+  if (e.action === 'tick') { return (a.added ? a.added + ' ticked' : '') + (a.added && a.removed ? ', ' : '') + (a.removed ? a.removed + ' unticked' : '') + (a.source === 'auto' ? ' (from the PDF)' : ''); }
+  if (e.action === 'reconcile') { return 'Reconciled and locked'; }
+  if (e.action === 'reopen') { return 'Reopened' + (a.reason ? ': ' + a.reason : ''); }
+  if (e.action === 'void') { return 'Voided' + (a.reason ? ': ' + a.reason : ''); }
+  return e.action;
+}
+
+function LineGroup(props) {
+  var card = props.card;
+  return <div style={{ marginTop: 12 }}>
+    <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>{props.title} ({props.lines.length})</div>
+    <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+      <thead><tr>
+        <th style={Object.assign({}, head, { width: 34 })}>✓</th><th style={Object.assign({}, head, { width: 96 })}>Date</th><th style={head}>Description</th>
+        <th style={Object.assign({}, head, { textAlign: 'right', width: 120 })}>{card ? 'Payment / credit' : 'Money in'}</th><th style={Object.assign({}, head, { textAlign: 'right', width: 120 })}>{card ? 'Charge' : 'Money out'}</th><th style={Object.assign({}, head, { width: 210 })}>Note</th>
+      </tr></thead>
+      <tbody>
+        {props.lines.map(function (l) {
+          var was = !!l.cleared; var now = (was && !props.rem[l.id]) || (!was && !!props.add[l.id]);
+          var can = props.toggle && (was || props.tickable(l));
+          var amt = was ? l.cleared_amount : l.amount;
+          var note = l.later_statement_to ? 'cleared on the statement ending ' + l.later_statement_to : l.changed ? 'changed in the bank feed since it was ticked' : l.pending ? 'pending' : l.duplicate ? 'duplicate' : (was ? (l.cleared === 'auto' ? 'ticked from the PDF' : 'ticked') : '');
+          var changedHere = was !== now;
+          return <tr key={l.id} onClick={can ? function () { props.toggle(l); } : undefined} style={{ cursor: can ? 'pointer' : 'default', background: changedHere ? '#1e293b' : 'transparent', opacity: l.duplicate || l.pending ? 0.6 : 1 }}>
+            <td style={cell}>{l.pending || l.duplicate || l.later_statement_to ? '' : <span style={{ display: 'inline-block', width: 14, height: 14, border: '1px solid ' + C.text, background: now ? C.green : 'transparent' }} />}</td>
+            <td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>{l.date}</td>
+            <td style={Object.assign({}, cell, { color: l.payroll_hidden ? C.dim : C.text })}>{l.text}</td>
+            <td style={num}>{l.payroll_hidden ? '—' : amt !== null && amt > 0 ? centsText(amt) : ''}</td>
+            <td style={num}>{l.payroll_hidden ? '—' : amt !== null && amt < 0 ? centsText(-amt) : ''}</td>
+            <td style={Object.assign({}, cell, { color: l.changed ? '#fcd34d' : C.dim, fontSize: 12 })}>{note}</td>
+          </tr>;
+        })}
+      </tbody>
+    </table>
+  </div>;
+}
+
+// for the screen test (rendered with made-up data)
+export { Grid, LineGroup, ReaderNote, Legend };
