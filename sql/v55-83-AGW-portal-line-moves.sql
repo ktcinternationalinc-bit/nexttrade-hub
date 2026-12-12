@@ -1,6 +1,9 @@
 -- v55.83-AGW — Tax portal "Income & expenses": move ONE archived Wave line to another income / expense account
 -- (Max 12 Dec 2026, with the Transaction history screenshot: "We have all of the breakdowns of the income, the expenses. We can change it
 -- right in there."). NOT RUN on live — the super admin runs it after reading it.
+-- KTC: Wave files a re-file by Wave transaction + account, so when one Wave transaction has SEVERAL lines in the same account (545 of
+-- 12,872 KTC income / expense groups on live, 12 Dec: 2 to 13 lines), they move together. The move refuses unless the screen says how many
+-- lines it showed the person (p_expected_lines); a different count answers 'group' with every line of the group, written nowhere.
 -- Nothing in Wave and no archived line is changed or deleted. A move is a row the readers apply on top of the archive; moving the same
 -- line again UPDATES that row, and every move (before -> after, who, when, why, and the row it replaced) is ADDED to a history table that
 -- is never changed or deleted.
@@ -23,6 +26,7 @@ create table if not exists wave_history.line_move_history (
   before_account_key text not null, before_account_name text not null,
   after_account_key text not null, after_account_name text not null,
   replaced_row jsonb,                          -- the move row this one replaced (null = first move of that line)
+  moved_lines jsonb,                           -- every line that moved with it (ktc: [{month, row}]; nextrade_cash: the one line)
   reason text not null, moved_by uuid not null, moved_at timestamptz not null default now());
 create index if not exists line_move_history_ref on wave_history.line_move_history (book, line_ref);
 alter table wave_history.line_move_history enable row level security;
@@ -41,10 +45,10 @@ grant select on wave_history.cash_line_refiles to service_role;
 
 -- 3) KTC: move one Wave line (identified by its import month and row). Answers { ok, code? ... }; never raises for a refusal.
 create or replace function public.wave_history_move_line(p_month date, p_row integer, p_to_account_key text, p_expected_account text,
-  p_reason text, p_by uuid, p_allow_payroll boolean default false, p_not_before date default null)
+  p_reason text, p_by uuid, p_allow_payroll boolean default false, p_not_before date default null, p_expected_lines integer default 1)
 returns jsonb language plpgsql security definer set search_path to '' as $function$
 declare
-  k record; v record; t record; v_old jsonb; v_lines integer;
+  k record; v record; t record; v_old jsonb; v_lines integer; v_first date; v_group jsonb;
   v_pay constant text := '\m(payroll|salar(y|ies)|wages?|gross pay|employer tax(es)?|warehouse staff)\M';
 begin
   if p_by is null then return jsonb_build_object('ok', false, 'code', 'who'); end if;
@@ -86,10 +90,20 @@ begin
   if not coalesce(p_allow_payroll, false) and (v.cur_type = 'Payroll Expense' or v.cur_name ~* v_pay or t.account_type = 'Payroll Expense' or t.account_name ~* v_pay) then
     return jsonb_build_object('ok', false, 'code', 'payroll'); end if;
   if t.account_key = v.cur_key then return jsonb_build_object('ok', true, 'unchanged', true, 'account', v.cur_name, 'account_key', v.cur_key); end if;
-  select count(*) into v_lines
+  -- every line that moves with it (same Wave transaction, same account): each must be inside the person's window, and the count must be
+  -- the one the screen showed them
+  select count(*), min(coalesce(o.counts_on, e.posted_date)),
+         jsonb_agg(jsonb_build_object('month', e.month_start, 'row', e.source_row, 'date', coalesce(o.counts_on, e.posted_date),
+           'description', concat_ws(' — ', nullif(e.description, ''), nullif(d.line_description, '')), 'party', coalesce(nullif(d.vendor, ''), nullif(d.customer, '')),
+           'debit_minor', e.debit_minor, 'credit_minor', e.credit_minor) order by e.month_start, e.source_row)
+    into v_lines, v_first, v_group
     from wave_history.imports i join wave_history.entries e using (business_id, month_start, revision)
     join wave_history.entry_details d using (business_id, month_start, revision, source_row)
+    left join wave_history.date_overrides o on o.business_id = d.business_id and o.wave_transaction_id = d.wave_transaction_id
    where i.business_id = 'ktc' and i.is_current and e.account_key = v.account_key and d.wave_transaction_id = v.wave_transaction_id;
+  if p_not_before is not null and v_first < p_not_before then return jsonb_build_object('ok', false, 'code', 'before_window'); end if;
+  if v_lines <> coalesce(p_expected_lines, 1) then
+    return jsonb_build_object('ok', false, 'code', 'group', 'lines_moved', v_lines, 'account', v.cur_name, 'group_lines', v_group); end if;
   select to_jsonb(r) into v_old from wave_history.account_refiles r
    where r.business_id = 'ktc' and r.from_account_key = v.account_key and r.wave_transaction_id = v.wave_transaction_id;
   insert into wave_history.account_refiles (business_id, from_account_key, wave_transaction_id, to_account_key, to_account_name, to_account_type,
@@ -99,15 +113,16 @@ begin
       to_account_name = excluded.to_account_name, to_account_type = excluded.to_account_type, to_account_group = excluded.to_account_group,
       to_kind = excluded.to_kind, reason = excluded.reason, decided_by = excluded.decided_by, added_at = now();
   insert into wave_history.line_move_history (book, line_ref, wave_transaction_id, original_account_key, before_account_key, before_account_name,
-      after_account_key, after_account_name, replaced_row, reason, moved_by)
+      after_account_key, after_account_name, replaced_row, moved_lines, reason, moved_by)
     values ('ktc', v.month_start::text || '#' || v.source_row::text, v.wave_transaction_id, v.account_key, v.cur_key, v.cur_name,
-      t.account_key, t.account_name, v_old, btrim(p_reason), p_by);
+      t.account_key, t.account_name, v_old, (select jsonb_agg(jsonb_build_object('month', g->>'month', 'row', (g->>'row')::integer)) from jsonb_array_elements(v_group) g),
+      btrim(p_reason), p_by);
   return jsonb_build_object('ok', true, 'account', t.account_name, 'account_key', t.account_key, 'before', v.cur_name, 'lines_moved', v_lines,
     'wave_transaction_id', v.wave_transaction_id);
 end
 $function$;
-revoke all on function public.wave_history_move_line(date, integer, text, text, text, uuid, boolean, date) from public, anon, authenticated;
-grant execute on function public.wave_history_move_line(date, integer, text, text, text, uuid, boolean, date) to service_role;
+revoke all on function public.wave_history_move_line(date, integer, text, text, text, uuid, boolean, date, integer) from public, anon, authenticated;
+grant execute on function public.wave_history_move_line(date, integer, text, text, text, uuid, boolean, date, integer) to service_role;
 
 -- 4) Nextrade: move one Wave cash line (import, row). p_pnl_keys = the income / expense accounts the app counts in the P&L (it sorts
 --    the accounts the same way the Tax pack does, by the Hub's mapping or the account's name).
@@ -154,9 +169,9 @@ begin
     on conflict (import_id, source_row) do update set to_account_key = excluded.to_account_key, to_account_name = excluded.to_account_name,
       reason = excluded.reason, decided_by = excluded.decided_by, added_at = now();
   insert into wave_history.line_move_history (book, line_ref, wave_transaction_id, original_account_key, before_account_key, before_account_name,
-      after_account_key, after_account_name, replaced_row, reason, moved_by)
+      after_account_key, after_account_name, replaced_row, moved_lines, reason, moved_by)
     values ('nextrade_cash', v.import_id::text || '#' || v.source_row::text, null, v.account_key, v.cur_key, v.cur_name,
-      t.account_key, t.account_name, v_old, btrim(p_reason), p_by);
+      t.account_key, t.account_name, v_old, jsonb_build_array(jsonb_build_object('import_id', v.import_id, 'row', v.source_row)), btrim(p_reason), p_by);
   return jsonb_build_object('ok', true, 'account', t.account_name, 'account_key', t.account_key, 'before', v.cur_name, 'lines_moved', 1);
 end
 $function$;

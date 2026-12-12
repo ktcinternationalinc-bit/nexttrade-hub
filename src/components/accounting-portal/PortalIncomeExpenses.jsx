@@ -9,7 +9,7 @@
 // moves); this screen only shows what they answer. SWC-safe: var + string concatenation.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { portalCall } from '../AccountingPortalKit';
-import { IE_BOOKS, IE_TARGET_GROUP_LABELS, ieTargetsFromCategories } from '../../lib/portal-income-expenses';
+import { IE_BOOKS, IE_TARGET_GROUP_LABELS, IE_MOVE_UNKNOWN, ieTargetsFromCategories } from '../../lib/portal-income-expenses';
 import { THEME, SRC_COLOR, money, cell, num, head, headNum, ctl, on } from './portal-theme';
 
 var C = THEME; var GOLD = C.gold || '#c9a640';
@@ -38,8 +38,10 @@ export default function PortalIncomeExpenses(props) {
   var [find, setFind] = useState(''); var [show, setShow] = useState('all'); var [sortBy, setSortBy] = useState('name');
   var [open, setOpen] = useState(null); var [lines, setLines] = useState(null); var [linesErr, setLinesErr] = useState(''); var [linesBusy, setLinesBusy] = useState(false);
   var [limit, setLimit] = useState(PAGE); var [lineFind, setLineFind] = useState('');
-  var [edit, setEdit] = useState(null); var [targets, setTargets] = useState({}); var [toast, setToast] = useState('');
-  var readNo = useRef(0); var linesNo = useRef(0);
+  var [edit, setEdit] = useState(null); var [targets, setTargets] = useState({}); var [toast, setToast] = useState(''); var [warn, setWarn] = useState('');
+  // viewNo: bumped whenever the company, period or basis changes, so an answer that arrives later (a read or a save) never shows old-period
+  // numbers under the new label and never reopens an old edit (Codex 12 Dec 14:42 UTC)
+  var readNo = useRef(0); var linesNo = useRef(0); var viewNo = useRef(0);
 
   function load(force) {
     if (!period) { return; }
@@ -49,7 +51,7 @@ export default function PortalIncomeExpenses(props) {
       setBusy(false); if (j && j.ok) { setRes(j); } else { setRes(null); setErr((j && j.error) || 'Could not load.'); }
     });
   }
-  useEffect(function () { setOpen(null); setLines(null); setEdit(null); setToast(''); load(false); }, [company, period ? period.from : '', period ? period.to : '', props.basis]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { viewNo.current++; linesNo.current++; setRes(null); setOpen(null); setLines(null); setEdit(null); setToast(''); setWarn(''); load(false); }, [company, period ? period.from : '', period ? period.to : '', props.basis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function openCat(o) {
     var n = ++linesNo.current; setOpen(o); setEdit(null); setLines(null); setLinesErr(''); setLinesBusy(true); setLimit(PAGE); setLineFind('');
@@ -73,24 +75,36 @@ export default function PortalIncomeExpenses(props) {
     return p.then(function (r) { if (r.ok) { setTargets(function (t) { var x = Object.assign({}, t); x[book] = r.list; return x; }); } return r; });
   }
   function startEdit(i, l) {
-    setToast(''); setEdit({ idx: i, line: l, pick: '', reason: '', saving: false, msg: 'Reading the list…' });
+    setToast(''); setWarn(''); setEdit({ idx: i, line: l, pick: '', reason: '', saving: false, msg: 'Reading the list…' });
     loadTargets(l.move.book).then(function (r) { setEdit(function (e) { return e && e.idx === i ? Object.assign({}, e, { msg: r.ok ? '' : r.error }) : e; }); });
   }
-  function save() {
+  // confirmN: how many lines of the Wave transaction the person was shown and confirmed (KTC; 1 unless the server listed a group)
+  function save(confirmN) {
     var e = edit; if (!e || !e.pick || e.saving) { return; }
-    var l = e.line; var m = l.move; setEdit(Object.assign({}, e, { saving: true, msg: '' }));
+    var l = e.line; var m = l.move; var v = viewNo.current; var cat = open; var n = typeof confirmN === 'number' && confirmN > 1 ? confirmN : 1;
+    setEdit(Object.assign({}, e, { saving: true, msg: '' }));
+    function mine(cur) { return cur && cur.line === l; }
     var body = m.book === 'hub_bank'
       ? { action: 'set_category', company: company, id: m.id, category_key: e.pick, expected_category: m.category_key || null }
-      : Object.assign({ action: 'archive_move', company: company, book: m.book, row: m.row, to_account_key: e.pick, expected_account: l.account, reason: e.reason || '' }, m.book === 'wave_ktc' ? { month: m.month } : { import_id: m.import_id });
+      : Object.assign({ action: 'archive_move', company: company, book: m.book, row: m.row, to_account_key: e.pick, expected_account: l.account, reason: e.reason || '' }, m.book === 'wave_ktc' ? { month: m.month, expected_lines: n } : { import_id: m.import_id });
     portalCall(body).then(function (j) {
+      // the company, period or basis changed while saving: the screen already reads the new view; never reopen the old edit or category
+      if (v !== viewNo.current) { if (j && (j.ok || j.uncertain) && props.onChanged) { props.onChanged(); } return; }
       if (j && j.ok) {
         var to = j.account || j.category || 'the new category';
-        setEdit(null);
+        setEdit(function (cur) { return mine(cur) ? null : cur; });
         setToast(j.unchanged || j.moved === false ? 'Already in ' + to + ' — nothing changed.' : 'Moved to ' + to + '.' + (j.lines_moved > 1 ? ' ' + j.lines_moved + ' lines of the same Wave transaction moved together.' : '') + ' The totals and the tax reports follow.');
         if (props.onChanged) { props.onChanged(); }
-        load(true); if (open) { openCat(open); }
+        load(true); if (cat) { openCat(cat); }
+      } else if (j && j.uncertain) {
+        // the answer was lost: it may have moved. Never "Nothing was changed" — read everything again so the person sees where it is now
+        setEdit(function (cur) { return mine(cur) ? null : cur; }); setWarn('Not confirmed. ' + IE_MOVE_UNKNOWN);
+        if (props.onChanged) { props.onChanged(); }
+        load(true); if (cat) { openCat(cat); }
+      } else if (j && j.code === 'group' && Array.isArray(j.group_lines)) {
+        setEdit(function (cur) { return mine(cur) ? Object.assign({}, cur, { saving: false, group: j.group_lines, expected: j.lines_moved, msg: j.error }) : cur; });
       } else {
-        setEdit(Object.assign({}, e, { saving: false, msg: (j && j.error) || 'Not saved. Nothing was changed.' }));
+        setEdit(function (cur) { return mine(cur) ? Object.assign({}, cur, { saving: false, msg: (j && j.error) || 'Not saved. Nothing was changed.' }) : cur; });
       }
     });
   }
@@ -157,6 +171,7 @@ export default function PortalIncomeExpenses(props) {
     </div>
     {err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{err}</div>}
     {toast && <div role="status" style={{ background: C.ok, color: '#000', padding: '8px 12px', marginBottom: 12, fontWeight: 700 }}>{toast}</div>}
+    {warn && <div role="alert" style={{ background: C.check, color: '#000', padding: '8px 12px', marginBottom: 12, fontWeight: 700 }}>{warn}</div>}
     {busy && !d && <div style={{ color: C.dim, padding: '18px 0' }}>Reading the books…</div>}
     {d && <>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 12 }}>
@@ -225,6 +240,7 @@ export default function PortalIncomeExpenses(props) {
         </span>
       </div>
       {toast && <div role="status" style={{ background: C.ok, color: '#000', padding: '7px 12px', marginBottom: 10, fontWeight: 700 }}>{toast}</div>}
+      {warn && <div role="alert" style={{ background: C.check, color: '#000', padding: '7px 12px', marginBottom: 10, fontWeight: 700 }}>{warn}</div>}
       {!mayMove && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>Changing a line’s category is switched on per person by the super admin (“Change categories”).</div>}
       {linesBusy && <div style={{ color: C.dim }}>Reading the lines…</div>}
       {linesErr && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 10, fontWeight: 600 }}>{linesErr}</div>}
@@ -260,16 +276,23 @@ export default function PortalIncomeExpenses(props) {
                       {Object.keys(groups).map(function (g) { return <optgroup key={g} label={g === 'back' ? 'Undo' : (IE_TARGET_GROUP_LABELS[g] || g)}>{groups[g].filter(function (t) { return t.label !== l.account; }).map(function (t) { return <option key={t.key} value={t.key}>{t.label}</option>; })}</optgroup>; })}
                     </select>
                     {l.move.book !== 'hub_bank' && <input type="text" value={edit.reason} maxLength={300} onChange={function (e) { setEdit(Object.assign({}, edit, { reason: e.target.value })); }} placeholder="Why (optional)" aria-label="Why" style={Object.assign({}, ctl, { cursor: 'text', minWidth: 220 })} disabled={edit.saving} />}
-                    <button type="button" onClick={save} disabled={!edit.pick || edit.saving} style={Object.assign({}, ctl, { background: GOLD, color: '#000', borderColor: GOLD, fontWeight: 800 })}>{edit.saving ? 'Saving…' : 'Save'}</button>
+                    <button type="button" onClick={function () { save(edit.expected || 1); }} disabled={!edit.pick || edit.saving} style={Object.assign({}, ctl, { background: GOLD, color: '#000', borderColor: GOLD, fontWeight: 800 })}>{edit.saving ? 'Saving…' : (edit.expected > 1 ? 'Move all ' + edit.expected + ' lines' : 'Save')}</button>
                     <button type="button" onClick={function () { setEdit(null); }} disabled={edit.saving} style={ctl}>Cancel</button>
                   </div>
                   <div style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>
-                    {l.move.book === 'wave_ktc' ? 'KTC’s Wave books: the move is kept in the Hub (Wave is not touched). Every line of this Wave transaction that sits in ' + l.account + ' moves with it.' :
+                    {l.move.book === 'wave_ktc' ? 'KTC’s Wave books: the move is kept in the Hub (Wave is not touched). Every line of this Wave transaction that sits in ' + l.account + ' moves with it; when there is more than one, you see them all and confirm first.' :
                       l.move.book === 'wave_cash' ? 'Nextrade’s Wave history: the move is kept in the Hub (Wave is not touched). Only this line moves.' :
                       'This Hub bank line only: no rule is learned and no other line changes.' + (company === 'nextrade' ? ' A Nextrade expense line makes or updates its KTC bill as it does in the Bank screen.' : '')}
                     {' '}Who, when and why is kept in the history.
                   </div>
-                  {edit.msg && <div role="alert" style={{ color: edit.msg === 'Reading the list…' ? C.dim : '#f87171', fontWeight: 600, marginTop: 6 }}>{edit.msg}</div>}
+                  {edit.msg && <div role="alert" style={{ color: edit.msg === 'Reading the list…' ? C.dim : (edit.group ? GOLD : '#f87171'), fontWeight: 600, marginTop: 6 }}>{edit.msg}</div>}
+                  {edit.group && edit.group.length > 0 && <div style={{ marginTop: 6, border: '1px solid ' + GOLD, padding: '6px 8px' }} aria-label="The lines that move together">
+                    <div style={{ fontWeight: 800, color: GOLD, marginBottom: 4 }}>{edit.group.length} lines move together:</div>
+                    <table style={{ borderCollapse: 'collapse', width: '100%' }}><tbody>{edit.group.map(function (g, gi) {
+                      return <tr key={gi}><td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>{g.date}</td><td style={cell}>{g.description || '—'}</td><td style={cell}>{g.party || ''}</td>
+                        <td style={num}>{g.debit_minor ? money(g.debit_minor) : ''}</td><td style={num}>{g.credit_minor ? money(g.credit_minor) : ''}</td></tr>;
+                    })}</tbody></table>
+                  </div>}
                 </td></tr>] : []);
               })}
             </tbody>

@@ -28,7 +28,7 @@ function argNames(fn) {
 }
 const KTC_ARGS = argNames('wave_history_move_line');
 const CASH_ARGS = argNames('tax_pack_cash_move_line');
-check('the route calls wave_history_move_line with the 8 names the SQL takes', JSON.stringify(KTC_ARGS) === JSON.stringify(['p_allow_payroll', 'p_by', 'p_expected_account', 'p_month', 'p_not_before', 'p_reason', 'p_row', 'p_to_account_key']), KTC_ARGS);
+check('the route calls wave_history_move_line with the 9 names the SQL takes (incl. how many lines the person confirmed)', JSON.stringify(KTC_ARGS) === JSON.stringify(['p_allow_payroll', 'p_by', 'p_expected_account', 'p_expected_lines', 'p_month', 'p_not_before', 'p_reason', 'p_row', 'p_to_account_key']), KTC_ARGS);
 check('the route calls tax_pack_cash_move_line with the 9 names the SQL takes', JSON.stringify(CASH_ARGS) === JSON.stringify(['p_allow_payroll', 'p_by', 'p_expected_account', 'p_import', 'p_not_before', 'p_pnl_keys', 'p_reason', 'p_row', 'p_to_account_key']), CASH_ARGS);
 
 const db = new PGlite();
@@ -72,6 +72,8 @@ R.t5travel = line(2, 'T5', 'travel', 2000, 0); R.t5bank = line(2, 'T5', 'bank', 
 R.t6meals = line(2, 'T6', 'meals', 700, 0); R.t6bank = line(2, 'T6', 'bank', 0, 700); // T6 is excluded (a duplicate)
 R.t7meals_a = line(2, 'T7', 'meals', 300, 0); R.t7meals_b = line(2, 'T7', 'meals', 200, 0); R.t7bank = line(2, 'T7', 'bank', 0, 500); // two meals lines, one transaction
 R.t8loan = line(2, 'T8', 'loan', 0, 100); R.t8bank = line(2, 'T8', 'bank', 100, 0);
+// T9: two Meals lines of one transaction on different days (Codex 12 Dec: test a realistic two-line same-account transaction and a restricted window)
+R.t9meals_a = line(2, 'T9', 'meals', 400, 0, '2025-04-15'); R.t9meals_b = line(2, 'T9', 'meals', 100, 0, '2025-03-20'); R.t9bank = line(2, 'T9', 'bank', 0, 500, '2025-04-15');
 R.old = line(1, 'T1', 'travel', 999999, 0); // revision 1 (not current)
 await q(`insert into wave_history.imports values ('ktc','2025-03-01',1,false,'USD','a'),('ktc','2025-03-01',2,true,'USD','b')`);
 for (const [rev, sr, txn, a, d, c, dt] of ktcRows) {
@@ -85,20 +87,32 @@ await db.exec(MAIN).then(() => check('AGW SQL runs', true), (e) => check('AGW SQ
 
 const by = '11111111-1111-4111-8111-111111111111';
 async function ktcMove(month, sr, to, expected, opts) {
-  const o = Object.assign({ reason: 'test', by, payroll: false, notBefore: null }, opts || {});
-  const rows = await asService(`select public.wave_history_move_line(p_month => $1, p_row => $2, p_to_account_key => $3, p_expected_account => $4, p_reason => $5, p_by => $6, p_allow_payroll => $7, p_not_before => $8) as r`,
-    [month, sr, to, expected, o.reason, o.by, o.payroll, o.notBefore]);
+  const o = Object.assign({ reason: 'test', by, payroll: false, notBefore: null, lines: 1 }, opts || {});
+  const rows = await asService(`select public.wave_history_move_line(p_month => $1, p_row => $2, p_to_account_key => $3, p_expected_account => $4, p_reason => $5, p_by => $6, p_allow_payroll => $7, p_not_before => $8, p_expected_lines => $9) as r`,
+    [month, sr, to, expected, o.reason, o.by, o.payroll, o.notBefore, o.lines]);
   return rows[0].r;
 }
 async function totals() { const rows = await asService(`select public.wave_history_ledger_totals('ktc','2025-01-01','2025-12-31') as t`); const m = {}; rows[0].t.forEach((a) => { m[a.account_key] = a; }); return m; }
 async function lineName(sr) { const rows = await asService(`select public.wave_history_ledger_lines('ktc','2025-01-01','2025-12-31',null,null,1000) as l`); const x = rows[0].l.filter((l) => l.source_row === sr)[0]; return x ? x.account_name : null; }
 
 const before = await totals();
-check('before: Meals = 100 + 50 + 3 + 2 + 1 (the excluded duplicate and revision 1 never count)', Number(before.meals.debit_minor) === 15600, before.meals);
+check('before: Meals = 100 + 50 + 3 + 2 + 4 + 1 + 1 (the excluded duplicate and revision 1 never count)', Number(before.meals.debit_minor) === 16100, before.meals);
+// the P&L and balance sheet of the same period around one move (Codex 12 Dec: review a category change against same-period P&L/BS totals)
+const GROUP_OF = {}; Object.values(A).forEach((a) => { GROUP_OF[a[0]] = a[3]; });
+const netOf = (m) => Object.values(m).reduce((s, a) => s + (GROUP_OF[a.account_key] === 'Income' ? Number(a.credit_minor) - Number(a.debit_minor) : GROUP_OF[a.account_key] === 'Expense' ? Number(a.credit_minor) - Number(a.debit_minor) : 0), 0);
+const bsOf = (m) => Object.values(m).filter((a) => GROUP_OF[a.account_key] === 'Asset' || GROUP_OF[a.account_key] === 'Liability').map((a) => a.account_key + ':' + (Number(a.debit_minor) - Number(a.credit_minor))).sort().join('|');
+{
+  const r1 = await ktcMove('2025-03-01', R.t2meals, 'sales', 'Meals');
+  const t1 = await totals();
+  check('P&L/BS: an expense line moved into an income account — Meals down 50, Sales income down 50, net profit the same, every balance-sheet account the same',
+    r1.ok === true && Number(t1.meals.debit_minor) === Number(before.meals.debit_minor) - 5000 && Number(t1.sales.debit_minor) === Number(before.sales.debit_minor) + 5000 && netOf(t1) === netOf(before) && bsOf(t1) === bsOf(before), [r1, netOf(t1), netOf(before)]);
+  const r2 = await ktcMove('2025-03-01', R.t2meals, 'meals', 'Sales');
+  check('P&L/BS: moved back, every total is as before', r2.ok === true && JSON.stringify(await totals()) === JSON.stringify(before), r2);
+}
 let r = await ktcMove('2025-03-01', R.t1meals, 'travel', 'Meals');
 check('KTC: a Meals line moves to Travel', r.ok === true && r.account === 'Travel' && r.before === 'Meals' && r.lines_moved === 1, r);
 let t = await totals();
-check('KTC: Travel now 20 + 100, Meals down by 100 — the move shows in the P&L totals', Number(t.travel.debit_minor) === 12000 && Number(t.meals.debit_minor) === 5600, [t.travel, t.meals]);
+check('KTC: Travel now 20 + 100, Meals down by 100 — the move shows in the P&L totals', Number(t.travel.debit_minor) === 12000 && Number(t.meals.debit_minor) === 6100, [t.travel, t.meals]);
 check('KTC: the bank side of the same transaction is untouched', Number(t.bank.credit_minor) === Number(before.bank.credit_minor) && Number(t.bank.debit_minor) === Number(before.bank.debit_minor));
 check('KTC: the line itself now reads Travel', (await lineName(R.t1meals)) === 'Travel');
 check('KTC: nothing in the archive changed (the entry still says Meals)', (await q(`select account_name from wave_history.entries where revision = 2 and source_row = $1`, [R.t1meals]))[0].account_name === 'Meals');
@@ -132,12 +146,28 @@ r = await ktcMove('2025-03-01', R.t2meals, 'travel', 'Meals', { by: null });
 check('KTC: a move needs who', r.ok === false && r.code === 'who', r);
 r = await ktcMove('2025-03-01', R.t2meals, 'meals', 'Meals');
 check('KTC: moving to where it already is changes nothing', r.ok === true && r.unchanged === true, r);
+const histT7 = Number((await q(`select count(*) n from wave_history.line_move_history`))[0].n);
 r = await ktcMove('2025-03-01', R.t7meals_a, 'travel', 'Meals');
-check('KTC: two Meals lines of ONE Wave transaction move together (and the answer says 2)', r.ok === true && r.lines_moved === 2 && (await lineName(R.t7meals_b)) === 'Travel', r);
+check('KTC: two Meals lines of ONE Wave transaction, the screen confirmed 1 — refused with BOTH lines listed, nothing written', r.ok === false && r.code === 'group' && r.lines_moved === 2 && r.account === 'Meals' &&
+  Array.isArray(r.group_lines) && r.group_lines.length === 2 && r.group_lines.map((g) => g.row).join() === R.t7meals_a + ',' + R.t7meals_b && r.group_lines[1].debit_minor === 200 &&
+  (await lineName(R.t7meals_a)) === 'Meals' && (await lineName(R.t7meals_b)) === 'Meals' && Number((await q(`select count(*) n from wave_history.line_move_history`))[0].n) === histT7, r);
+r = await ktcMove('2025-03-01', R.t7meals_a, 'travel', 'Meals', { lines: 3 });
+check('KTC: a wrong count (3 for 2) is refused too', r.ok === false && r.code === 'group' && r.lines_moved === 2, r);
+r = await ktcMove('2025-03-01', R.t7meals_a, 'travel', 'Meals', { lines: 2 });
+check('KTC: confirmed for 2 — both lines move together (and the answer says 2)', r.ok === true && r.lines_moved === 2 && (await lineName(R.t7meals_b)) === 'Travel', r);
+const h7 = (await q(`select moved_lines from wave_history.line_move_history where wave_transaction_id = 'T7' order by id desc limit 1`))[0];
+check('KTC: the history names every line that moved', h7 && Array.isArray(h7.moved_lines) && h7.moved_lines.length === 2 && h7.moved_lines.map((x) => x.row).join() === R.t7meals_a + ',' + R.t7meals_b, h7);
+r = await ktcMove('2025-03-01', R.t9meals_a, 'travel', 'Meals', { lines: 2, notBefore: '2025-04-01' });
+check('KTC: the picked line is inside the person’s window but its partner line is not — refused, nothing written', r.ok === false && r.code === 'before_window' && (await lineName(R.t9meals_a)) === 'Meals' && (await lineName(R.t9meals_b)) === 'Meals', r);
+r = await ktcMove('2025-03-01', R.t9meals_a, 'travel', 'Meals', { lines: 2, notBefore: '2025-03-01' });
+check('KTC: with both lines inside the window it moves (2 lines)', r.ok === true && r.lines_moved === 2, r);
+r = await ktcMove('2025-03-01', R.t9meals_a, 'meals', 'Travel', { lines: 2 });
+check('KTC: and back', r.ok === true && (await lineName(R.t9meals_b)) === 'Meals', r);
 r = await ktcMove('2025-03-01', R.t1meals, 'meals', 'Travel');
 check('KTC: moving it back works', r.ok === true && r.account === 'Meals' && (await lineName(R.t1meals)) === 'Meals', r);
 const hist = await q(`select * from wave_history.line_move_history where book = 'ktc' and line_ref = $1 order by id`, ['2025-03-01#' + R.t1meals]);
-check('KTC: both moves are in the history, the second keeps the row it replaced', hist.length === 2 && hist[0].replaced_row === null && hist[1].replaced_row && hist[1].replaced_row.to_account_key === 'travel' && hist[1].before_account_name === 'Travel', hist);
+check('KTC: both moves are in the history, the second keeps the row it replaced; each names its one line', hist.length === 2 && hist[0].replaced_row === null && hist[1].replaced_row && hist[1].replaced_row.to_account_key === 'travel' && hist[1].before_account_name === 'Travel' &&
+  hist.every((h) => Array.isArray(h.moved_lines) && h.moved_lines.length === 1 && h.moved_lines[0].row === R.t1meals), hist);
 check('KTC: the move row is updated, never deleted (one row for T1 / Meals)', Number((await q(`select count(*) n from wave_history.account_refiles where from_account_key = 'meals' and wave_transaction_id = 'T1'`))[0].n) === 1);
 t = await totals();
 const sum = (m, k) => Object.values(m).reduce((s, a) => s + Number(a[k]), 0);

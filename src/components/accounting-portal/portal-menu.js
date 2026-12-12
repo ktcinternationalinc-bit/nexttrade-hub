@@ -10,7 +10,7 @@ export var PORTAL_GROUPS = [
   { key: 'income', label: 'Income & expenses', items: [['income_expenses', 'Income & expenses', 'Every income and expense category with its lines, debits, credits and amount — click a category for its transactions, change a line’s category right there.']] },
   { key: 'banking', label: 'Banking', items: [
     // v55.83-AGW (Max 12 Dec: "There is no bank reconciliation ... it's got to be full"): named for what it does, first in Banking
-    ['statements', 'Bank reconciliation & statements', 'Every bank and card account, month by month: drop in the real statement PDF, the Hub matches it to its lines and the month is reconciled.'],
+    ['statements', 'Bank reconciliation & statements', 'Every bank and card account, month by month: drop in the real statement PDF, review the Hub’s matches with the bank feed, then Reconcile the month when the difference is zero.'],
     ['transactions', 'Transactions', 'Every money movement of the company, as the books hold it.'],
     ['bank', 'Bank transactions', 'The company’s bank lines, with their categories (one line changed at a time, where switched on).'],
     ['categories', 'Categories', 'The company’s category list.'],

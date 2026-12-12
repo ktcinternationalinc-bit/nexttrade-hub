@@ -205,6 +205,17 @@ export var IE_MOVE_WORDS = {
   target_not_found: 'That account is not in these books. Pick one from the list. Nothing was changed.',
   target_not_income_expense: 'Pick an income or expense account. Nothing was changed.',
   payroll: 'Payroll lines are moved by the super admin only. Nothing was changed.',
+  group: 'The lines of this Wave transaction in this account move together. Check every one and confirm. Nothing was changed yet.',
 };
 export var IE_MOVE_STATUS = { who: 401, reason: 400, not_found: 404, no_transaction: 409, excluded: 409, before_window: 403, changed: 409, not_income_expense: 409,
-  target_not_found: 400, target_not_income_expense: 400, payroll: 403 };
+  target_not_found: 400, target_not_income_expense: 400, payroll: 403, group: 409 };
+// KTC: one Wave transaction can have several lines in the same account; Wave's re-file moves them together (Codex 12 Dec 14:42 UTC:
+// "show every affected row and require explicit group confirmation before writing"). The words for the confirm step.
+export function ieGroupWords(n, account) {
+  return 'This Wave transaction has ' + n + ' lines in ' + (account || 'this account') + ', and they move together. Check them below and confirm to move all ' + n + '. Nothing was changed yet.';
+}
+// A save whose answer was lost (Codex 12 Dec: "distinguish authoritative SQL refusal from unknown transport outcome"). A database error with a
+// Postgres code (5 characters) or a PostgREST code (PGRST…) means the database refused and rolled back; anything else (no code: a timeout,
+// a dropped connection, a gateway error) may have come AFTER the move was saved, so it is NOT "nothing was changed".
+export var IE_MOVE_UNKNOWN = 'The answer did not come back, so it is not confirmed whether the line moved. The lines are read again: check where it is now before trying again (saving again with the old category is refused if it already moved).';
+export function ieDbRefused(err) { var c = err && err.code ? String(err.code) : ''; return /^PGRST/.test(c) || /^[0-9A-Z]{5}$/.test(c); }

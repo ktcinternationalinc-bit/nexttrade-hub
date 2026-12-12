@@ -1,11 +1,17 @@
 -- UNDO for sql/v55-83-AGW-portal-line-moves.sql — run only if the super admin decides to take the line moves out.
 -- Puts the two Nextrade readers back EXACTLY as they are on live before AGW (read from live 12 Dec 2026), and removes the two move
 -- functions so nothing new can be moved. Every table and every row is KEPT (wave_history.line_move_history, wave_history.cash_line_refiles,
--- and the KTC rows in wave_history.account_refiles): nothing is deleted. Note: KTC moves already made stay in effect (that table was live
--- before AGW and every reader uses it); Nextrade moves stop counting once the readers below are back.
+-- and the KTC rows in wave_history.account_refiles): nothing is deleted.
+-- THE UNDO IS NOT THE SAME FOR THE TWO COMPANIES (say this before anyone runs it):
+--   KTC: lines already moved STAY MOVED in every report (the Tax pack, Transaction history, the P&L): their rows are in
+--        wave_history.account_refiles, which was live before AGW and which every KTC reader uses. To put a KTC line back, move it back in
+--        the portal BEFORE running this undo (afterwards nothing can move it).
+--   Nextrade: lines already moved go BACK to where Wave filed them in every report as soon as this runs (the two readers below stop
+--        reading wave_history.cash_line_refiles). The rows stay, so running sql/v55-83-AGW-portal-line-moves.sql again brings them back.
+--   Both: the history of every move stays in wave_history.line_move_history.
 begin;
 
-drop function if exists public.wave_history_move_line(date, integer, text, text, text, uuid, boolean, date);
+drop function if exists public.wave_history_move_line(date, integer, text, text, text, uuid, boolean, date, integer);
 drop function if exists public.tax_pack_cash_move_line(bigint, integer, text, text, text[], text, uuid, boolean, date);
 
 create or replace function public.tax_pack_cash_totals(p_from date, p_to date)

@@ -190,7 +190,12 @@ function accountant(grants) { tables.users = [{ id: 'p-acct', role: 'accountant'
     r = await post(acctRoute, '/api/accounting/accountant', mv, SUPER);
     var call = rpcCalls.filter(function (c) { return c[0] === 'wave_history_move_line'; })[0];
     check('super admin: the move goes to the database with the line, the account it moves to, the account the screen showed, who and why', r.status === 200 && r.j.moved === true && r.j.account === 'Travel' && call && call[1].p_month === '2025-03-01' && call[1].p_row === 4 &&
-      call[1].p_to_account_key === 'travel' && call[1].p_expected_account === 'Meals' && call[1].p_by === 'p-super' && /Tax portal/.test(call[1].p_reason) && call[1].p_allow_payroll === true && call[1].p_not_before === null, [r.j, call]);
+      call[1].p_to_account_key === 'travel' && call[1].p_expected_account === 'Meals' && call[1].p_by === 'p-super' && /Tax portal/.test(call[1].p_reason) && call[1].p_allow_payroll === true && call[1].p_not_before === null && call[1].p_expected_lines === 1, [r.j, call]);
+    rpcCalls = []; await post(acctRoute, '/api/accounting/accountant', Object.assign({}, mv, { expected_lines: 2 }), SUPER);
+    var c2 = rpcCalls.filter(function (c) { return c[0] === 'wave_history_move_line'; })[0];
+    rpcCalls = []; await post(acctRoute, '/api/accounting/accountant', Object.assign({}, mv, { expected_lines: 'x' }), SUPER);
+    var c3 = rpcCalls.filter(function (c) { return c[0] === 'wave_history_move_line'; })[0];
+    check('the count of lines the person confirmed goes to the database (2); anything else counts as 1', c2 && c2[1].p_expected_lines === 2 && c3 && c3[1].p_expected_lines === 1, [c2 && c2[1], c3 && c3[1]]);
     rpcCalls = []; var acc = accountant(['tax_pack.view', 'tax_pack.company.ktc', 'accountant.bank.ktc']);
     r = await post(acctRoute, '/api/accounting/accountant', mv, acc);
     check('an accountant without "Change categories" is refused and the database is not asked', r.status === 403 && !rpcCalls.some(function (c) { return /move_line/.test(c[0]); }), r.j);
@@ -214,6 +219,17 @@ function accountant(grants) { tables.users = [{ id: 'p-acct', role: 'accountant'
     moveAnswer = function () { return { data: null, error: { code: 'PGRST202', message: 'no function' } }; };
     r = await post(acctRoute, '/api/accounting/accountant', mv, SUPER);
     check('before the database update is run: "needs one database update first", nothing changed', r.status === 409 && /sql\/v55-83-AGW-portal-line-moves\.sql/.test(r.j.error), r.j);
+    // a Wave transaction with 2 lines in Meals: the database lists them and writes nothing; the person sees every line (Codex 12 Dec)
+    moveAnswer = { ok: false, code: 'group', lines_moved: 2, account: 'Meals', group_lines: [{ month: '2025-03-01', row: 4, date: '2025-03-10', description: 'Lunch', debit_minor: 300, credit_minor: 0 }, { month: '2025-03-01', row: 5, date: '2025-03-10', description: 'Dinner', debit_minor: 200, credit_minor: 0 }] };
+    r = await post(acctRoute, '/api/accounting/accountant', mv, SUPER);
+    check('a group: 409 with both lines and the words “2 lines in Meals … confirm to move all 2. Nothing was changed yet.”', r.status === 409 && r.j.code === 'group' && r.j.lines_moved === 2 && r.j.group_lines.length === 2 && r.j.error === IE.ieGroupWords(2, 'Meals') && /Nothing was changed yet\./.test(r.j.error), r.j);
+    moveAnswer = function () { return { data: null, error: { message: 'TypeError: fetch failed' } }; };
+    r = await post(acctRoute, '/api/accounting/accountant', mv, SUPER);
+    check('the answer lost on the way (no database code): 502 “not confirmed”, never “Nothing was changed”', r.status === 502 && r.j.uncertain === true && r.j.error === IE.IE_MOVE_UNKNOWN && !/Nothing was changed/.test(r.j.error), r.j);
+    moveAnswer = function () { return { data: null, error: { code: '57014', message: 'canceling statement due to statement timeout' } }; };
+    r = await post(acctRoute, '/api/accounting/accountant', mv, SUPER);
+    check('a database refusal with a Postgres code (rolled back): “Nothing was changed”', r.status === 500 && !r.j.uncertain && /Nothing was changed\./.test(r.j.error), r.j);
+    check('which errors are the database refusing: Postgres and PostgREST codes yes; no code (timeout, dropped connection) no', IE.ieDbRefused({ code: '23505' }) && IE.ieDbRefused({ code: 'PGRST301' }) && !IE.ieDbRefused({ message: 'fetch failed' }) && !IE.ieDbRefused({ code: '' }) && !IE.ieDbRefused(null));
     moveAnswer = { ok: true, account: 'Travel', account_key: 'travel', before: 'Meals', lines_moved: 2 };
     rpcCalls = [];
     r = await post(acctRoute, '/api/accounting/accountant', Object.assign({}, mv, { row: 4.5 }), SUPER);
@@ -241,8 +257,19 @@ function accountant(grants) { tables.users = [{ id: 'p-acct', role: 'accountant'
   check('screen: "Change" only with "Change categories" and only on a line that can move', /\{mayMove && l\.move && !editing && <button/.test(ie) && /var mayMove = flags\.categories_edit === true;/.test(ie));
   check('screen: an archived line is moved with the account the screen showed (a change meanwhile is refused)', /action: 'archive_move', company: company, book: m\.book, row: m\.row, to_account_key: e\.pick, expected_account: l\.account/.test(ie));
   check('screen: a bank line goes through the same one-line category change as Bank transactions', /action: 'set_category', company: company, id: m\.id, category_key: e\.pick, expected_category: m\.category_key \|\| null/.test(ie));
-  check('screen: after a move the table and the lines are read again, and every report forgets its old answer', /if \(props\.onChanged\) \{ props\.onChanged\(\); \}\s*load\(true\); if \(open\) \{ openCat\(open\); \}/.test(ie));
+  check('screen: after a move the table and the lines are read again, and every report forgets its old answer', /if \(props\.onChanged\) \{ props\.onChanged\(\); \}\s*load\(true\); if \(cat\) \{ openCat\(cat\); \}/.test(ie));
   check('screen: a Nextrade line can go back to where Wave filed it', /Back to ' \+ l\.moved_from \+ ' \(where Wave filed it\)'/.test(ie));
+  // Codex 12 Dec 14:42 UTC findings
+  check('screen: a group answer shows every line that moves and the button becomes “Move all N lines”, which sends N', /j\.code === 'group' && Array\.isArray\(j\.group_lines\)/.test(ie) && /group: j\.group_lines, expected: j\.lines_moved/.test(ie) &&
+    /edit\.group\.map\(function \(g, gi\)/.test(ie) && /'Move all ' \+ edit\.expected \+ ' lines'/.test(ie) && /onClick=\{function \(\) \{ save\(edit\.expected \|\| 1\); \}\}/.test(ie) && /\{ month: m\.month, expected_lines: n \}/.test(ie));
+  check('screen: a lost answer says “Not confirmed”, closes the edit and reads the lines again (no blind re-save)', /else if \(j && j\.uncertain\) \{/.test(ie) && /setWarn\('Not confirmed\. ' \+ IE_MOVE_UNKNOWN\)/.test(ie));
+  check('screen: a company / period / basis change bumps the view number, clears the old numbers and drops line reads still on the way', /useEffect\(function \(\) \{ viewNo\.current\+\+; linesNo\.current\+\+; setRes\(null\); setOpen\(null\);/.test(ie));
+  check('screen: a save answer that arrives after the view changed never reopens the old edit or category', /if \(v !== viewNo\.current\) \{ if \(j && \(j\.ok \|\| j\.uncertain\) && props\.onChanged\) \{ props\.onChanged\(\); \} return; \}/.test(ie) && /var cat = open;/.test(ie) && !/if \(open\) \{ openCat\(open\); \}/.test(ie));
+  check('screen: an answer for one line never overwrites the edit of another line', (ie.match(/setEdit\(function \(cur\) \{ return mine\(cur\)/g) || []).length === 4);
+  var rbSrc = rd('src/components/accounting-portal/PortalReconBoard.jsx'); var mnSrc = rd('src/components/accounting-portal/portal-menu.js');
+  check('wording: a month is reconciled after review and the Reconcile click, never by the upload alone', !/reconciled and locked/.test(rbSrc) && /clicks Reconcile/.test(rbSrc) && /then Reconcile the month when the difference is zero/.test(mnSrc) && !/the Hub matches it to its lines and the month is reconciled/.test(mnSrc));
+  var rbk = rd('sql/v55-83-AGW-portal-line-moves-ROLLBACK.sql');
+  check('undo: the file says plainly that KTC moves stay and Nextrade moves go back', /THE UNDO IS NOT THE SAME FOR THE TWO COMPANIES/.test(rbk) && /KTC: lines already moved STAY MOVED/.test(rbk) && /Nextrade: lines already moved go BACK/.test(rbk));
   check('screen: Excel of the table and of the lines; Esc closes the side panel', /function excelCategories\(\)/.test(ie) && /function excelLines\(\)/.test(ie) && /e\.key === 'Escape'/.test(ie));
   // renders (no network in tests: the first paint)
   var IEC = PH.loadPortal(root, 'PortalIncomeExpenses.jsx', stubs);

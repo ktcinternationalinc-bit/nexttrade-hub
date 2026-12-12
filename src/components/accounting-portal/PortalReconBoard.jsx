@@ -45,7 +45,7 @@ export default function PortalReconBoard(props) {
     {err && <div role="alert" style={{ color: '#fca5a5', marginTop: 8 }}>{err}</div>}
     {t && t.due > 0 && <div style={{ display: 'flex', height: 8, background: '#1c1c1c', margin: '12px 0 10px' }} aria-hidden="true">{bar(t.reconciled, C.ok)}{bar(t.waiting, C.check)}{bar(t.missing, C.gap)}</div>}
     {b && b.loaded === 0 && <div style={{ background: '#1a1405', border: '1px solid ' + GOLD, color: C.text, padding: '9px 12px', margin: '8px 0 10px', fontSize: 14 }}>
-      <b style={{ color: GOLD }}>No bank statement is loaded for this company yet.</b> Reconciliation starts when each month’s real statement PDF is dropped in: open Bank reconciliation and click any month marked “·”. The Hub reads the PDF, matches its lines to the bank feed and the month is reconciled and locked.
+      <b style={{ color: GOLD }}>No bank statement is loaded for this company yet.</b> Reconciliation starts when each month’s real statement PDF is dropped in: open Bank reconciliation and click any month marked “·”. The Hub reads the PDF and offers matches with the bank feed; you review them, and the month is reconciled only when the difference is zero and someone allowed to reconcile clicks Reconcile (as in Bank reconciliation today).
       {company === 'ktc' ? ' The KTC months marked “A” were reconciled in the Wave books before the Hub.' : ''}
     </div>}
     {b && b.rows.length > 0 && <div style={{ overflowX: 'auto' }}>

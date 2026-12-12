@@ -49,7 +49,7 @@ import { US_WAVE_BUSINESS_ID, businessOfInvoice } from '../../../../lib/business
 import { PAYROLL_RE } from '../../../../lib/tax-pack-reports';
 import { audit } from '../../../../lib/audit-server';
 // v55.83-AGW — Tax portal → Income & expenses: moving one archived Wave line (sql/v55-83-AGW-portal-line-moves.sql)
-import { IE_MOVE_WORDS, IE_MOVE_STATUS, iePnlKeysFromCash } from '../../../../lib/portal-income-expenses';
+import { IE_MOVE_WORDS, IE_MOVE_STATUS, IE_MOVE_UNKNOWN, ieGroupWords, ieDbRefused, iePnlKeysFromCash } from '../../../../lib/portal-income-expenses';
 import { cashTotals, isMissing } from '../../../../lib/tax-pack-server';
 import { NEXTRADE_WAVE_LAST_DAY } from '../../../../lib/tax-pack-reports';
 import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access';
@@ -308,8 +308,10 @@ export async function POST(req) {
       if (book === 'wave_ktc') {
         var mvMonth = String(body.month || ''); if (!isDate(mvMonth)) { return fail('Pick one line. Nothing was changed.'); }
         lineRef = mvMonth + '#' + rowNo;
+        // how many lines of this Wave transaction + account the person was shown and confirmed (1 unless they confirmed a group)
+        var expLines = Number(body.expected_lines); if (!(expLines >= 1 && expLines <= 1000 && Math.floor(expLines) === expLines)) { expLines = 1; }
         mv = await who.db.rpc('wave_history_move_line', { p_month: mvMonth, p_row: rowNo, p_to_account_key: toKey, p_expected_account: expAcc, p_reason: why, p_by: who.profileId,
-          p_allow_payroll: who.superAdmin === true, p_not_before: mvFloor });
+          p_allow_payroll: who.superAdmin === true, p_not_before: mvFloor, p_expected_lines: expLines });
       } else {
         var imp = Number(body.import_id); if (!(imp > 0) || Math.floor(imp) !== imp) { return fail('Pick one line. Nothing was changed.'); }
         lineRef = imp + '#' + rowNo;
@@ -318,8 +320,17 @@ export async function POST(req) {
         mv = await who.db.rpc('tax_pack_cash_move_line', { p_import: imp, p_row: rowNo, p_to_account_key: toKey, p_expected_account: expAcc, p_pnl_keys: iePnlKeysFromCash(ct.rows),
           p_reason: why, p_by: who.profileId, p_allow_payroll: who.superAdmin === true, p_not_before: mvFloor });
       }
-      if (mv.error) { return isMissing(mv.error) ? fail(MOVE_SQL_MISSING, 409) : fail('Not saved (' + (mv.error.message || 'database error') + '). Nothing was changed.', 500); }
+      if (mv.error) {
+        if (isMissing(mv.error)) { return fail(MOVE_SQL_MISSING, 409); }
+        if (ieDbRefused(mv.error)) { return fail('Not saved (' + (mv.error.message || 'database error') + '). Nothing was changed.', 500); }
+        // no database code: the answer was lost on the way and the move may have been saved — never "Nothing was changed" here
+        return NextResponse.json({ ok: false, uncertain: true, error: IE_MOVE_UNKNOWN }, { status: 502, headers: HEADERS });
+      }
       var mr = mv.data || {};
+      if (mr.ok !== true && mr.code === 'group') {
+        return NextResponse.json({ ok: false, code: 'group', error: ieGroupWords(mr.lines_moved, mr.account), lines_moved: mr.lines_moved || 0, group_lines: Array.isArray(mr.group_lines) ? mr.group_lines : [] },
+          { status: IE_MOVE_STATUS.group, headers: HEADERS });
+      }
       if (mr.ok !== true) { return fail(IE_MOVE_WORDS[mr.code] || 'Not saved. Nothing was changed.', IE_MOVE_STATUS[mr.code] || 409); }
       if (mr.unchanged !== true) {
         await audit(who.db, who.profileId, 'archive_line_move', 'wave_archive_line', book + ':' + lineRef, { company: company, book: book, before_account: mr.before || null, account: mr.account || null,
