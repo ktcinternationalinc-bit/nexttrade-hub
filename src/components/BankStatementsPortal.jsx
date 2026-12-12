@@ -14,8 +14,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch';
 import { readStatement, accountForLastFour } from '../lib/statement-reader';
-import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, STATUS_LABELS } from '../lib/statement-reconcile';
-import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText } from '../lib/statement-report';
+import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, monthCellStatus, autoReconcilePlan, archiveNote, archiveAgreeText } from '../lib/statement-reconcile';
+import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText, shownStatus } from '../lib/statement-report';
 import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiStates, multiSort, multiCounts, multiSkipped } from '../lib/statement-multi'; // v55.83-AGY
 
 var ENDPOINT = '/api/accounting/statements';
@@ -75,11 +75,88 @@ export function fetchPdf(fileId) {
   });
 }
 
+// v55.83-AHD — what happens right after a statement PDF is saved (the server has already recorded it; nothing here can undo that).
+// Max 12 Dec 2026: "If something was previously reconciled and I upload the statements, just leave them as previously reconciled. There's
+// no need to re-reconcile them again." Reconcile uploaded statements by themselves; anything that does not agree is "Recheck" with the
+// concrete difference — never a made-up match, a plug entry, a category change, or "reconciled" only because the upload worked.
+//   · a month the 2025 KTC archive shows as reconciled for this account: when the closing and the dates agree, it is accepted from the
+//     archive (the database checks everything again, the chain included); when they do not, "Recheck" with the difference and the
+//     archive status stays. Before the SQL step is installed the month simply stays "Reconciled (2025 archive)";
+//   · any other open statement: reconciled by itself ONLY when the PDF adds up, its opening is the previous closing, every PDF line pairs
+//     with exactly one Hub bank line and the difference is 0.00 (autoReconcilePlan). Otherwise nothing is ticked and the reasons show;
+//   · a PDF added to a statement already reconciled: it stays reconciled; another closing on the new PDF is shown as a note.
+// d: the upload_done answer; read: the reader's answer for this account; rights: the company's rights; call: the route (tests pass one).
+// → Promise of { kind: 'archive' | 'reconciled' | 'recheck' | 'kept' | 'none', text }
+export function afterUploadSteps(d, read, rights, call) {
+  var ask = call || api;
+  var tail = d && d.closing_note ? ' ' + d.closing_note.text : '';
+  function done(kind, text) { return { kind: tail && kind === 'kept' && d.closing_note.difference_minor ? 'recheck' : kind, text: (String(text || '') + tail).trim() }; }
+  if (!d || !d.ok) { return Promise.resolve({ kind: 'none', text: '' }); }
+  if (d.status && d.status !== 'open') {
+    return Promise.resolve(done('kept', d.status === 'reconciled' ? 'The statement stays ' + (d.reconciled_basis === 'archive' ? 'Reconciled (2025 archive)' : 'Reconciled') + ': adding a PDF never changes that.' : ''));
+  }
+  var a = d.archive;
+  if (a && a.reconciled === true) {
+    var c = a.check || {};
+    if (c.state === 'agrees' && rights && rights.reconcile && Number.isSafeInteger(d.revision)) {
+      return ask({ action: 'archive_accept', statement_id: d.statement_id, revision: d.revision }).then(function (j) {
+        if (j && j.ok) { return done('archive', 'Accepted as reconciled from the 2025 archive. ' + archiveAgreeText(c) + ' No need to reconcile it again.'); }
+        if (j && j.code === 'archive_not_installed') { return done('archive', 'Kept as Reconciled (2025 archive). ' + archiveAgreeText(c) + ' (The step that also records it in the new reconciliation is not installed yet — nothing breaks.)'); }
+        return done('recheck', 'Shown as Reconciled (2025 archive), but not accepted into the new reconciliation: ' + ((j && j.error) || 'no answer from the Hub'));
+      });
+    }
+    if (c.state === 'agrees' || c.state === 'unavailable') { return Promise.resolve(done('archive', 'Kept as Reconciled (2025 archive). ' + archiveAgreeText(c))); }
+    return Promise.resolve(done('recheck', 'Kept as Reconciled (2025 archive). ' + (archiveNote(c) || '')));
+  }
+  if (!rights || !rights.reconcile) { return Promise.resolve(done('none', '')); }
+  return autoReconcileSteps(d.statement_id, read, ask).then(function (r) { return done(r.kind, r.text); });
+}
+export function autoReconcileSteps(sid, read, call) {
+  var ask = call || api;
+  return ask({ action: 'detail', statement_id: sid }).then(function (det) {
+    if (!det || !det.ok) { return { kind: 'recheck', text: 'Not reconciled automatically: the statement could not be read back (' + ((det && det.error) || 'no answer') + '). Open it and reconcile it by hand.' }; }
+    var plan = autoReconcilePlan(read, det);
+    if (!plan.ok) { return { kind: 'recheck', text: 'Not reconciled automatically — nothing was ticked. Recheck: ' + plan.reasons.join('; ') + '.' }; }
+    var rev = det.statement.revision;
+    var tick = plan.add.length ? ask({ action: 'tick', statement_id: sid, revision: rev, add: plan.add, source: 'auto' }) : Promise.resolve({ ok: true, revision: rev });
+    return tick.then(function (t) {
+      if (!t || !t.ok) { return { kind: 'recheck', text: 'Not reconciled automatically: the database refused the ticks (' + ((t && t.error) || 'no answer') + '). Nothing was ticked.' }; }
+      return ask({ action: 'reconcile', statement_id: sid, revision: t.revision }).then(function (r) {
+        if (r && r.ok) {
+          return { kind: 'reconciled', text: 'Reconciled automatically: ' + plan.count + ' PDF line' + (plan.count === 1 ? '' : 's') + ' matched ' + plan.count + ' Hub bank line' + (plan.count === 1 ? '' : 's') +
+            ' one to one, the opening is the previous closing and the difference is 0.00. Locked, with who and when.' };
+        }
+        if (!plan.add.length) { return { kind: 'recheck', text: 'Not reconciled: the database refused (' + ((r && r.error) || 'no answer') + ').' }; }
+        // the database said no: take the ticks back, so nothing stays ticked
+        return ask({ action: 'tick', statement_id: sid, revision: t.revision, remove: plan.add, source: 'auto' }).then(function (b) {
+          return { kind: 'recheck', text: 'Not reconciled: the database refused (' + ((r && r.error) || 'no answer') + '). ' + (b && b.ok ? 'The ticks were taken back.' : 'The ticks could not be taken back: open the statement and untick them.') };
+        });
+      });
+    });
+  });
+}
+// the open KTC statements the server compared with a reconciled 2025 archive month of the same account and found equal (closing to the
+// cent, dates lined up), oldest first — the chain is built month by month
+export function acceptableArchive(grid) {
+  return ((grid && grid.statements) || []).filter(function (s) {
+    return s && s.company === 'ktc' && s.effective === 'open' && s.archive_check && s.archive_check.state === 'agrees' && Number.isSafeInteger(s.revision);
+  }).sort(function (a, b) { return a.period_to < b.period_to ? -1 : a.period_to > b.period_to ? 1 : 0; });
+}
+var KIND_COLOR = { archive: '#16a34a', reconciled: '#16a34a', recheck: '#ca8a04', kept: '#a3a3a3', none: '#a3a3a3' };
+function Notice(props) {
+  var n = props.notice; if (!n || !n.text) { return null; }
+  return <div role="status" style={{ borderLeft: '4px solid ' + (KIND_COLOR[n.kind] || C.dim), background: '#111', padding: '6px 10px', marginTop: 8, fontSize: 13 }}>
+    <b style={{ color: KIND_COLOR[n.kind] || C.dim }}>{n.kind === 'recheck' ? 'RECHECK' : n.kind === 'reconciled' ? 'RECONCILED' : n.kind === 'archive' ? 'RECONCILED (2025 ARCHIVE)' : 'SAVED'}</b> {n.text}
+  </div>;
+}
+
 export default function BankStatementsPortal() {
   var [grid, setGrid] = useState(null);
   var [err, setErr] = useState('');
   var [busy, setBusy] = useState('');
   var [openId, setOpenId] = useState(null);
+  var [notice, setNotice] = useState(null);      // v55.83-AHD — what happened right after the last save { id, kind, text }
+  var [accepting, setAccepting] = useState('');
   var [upload, setUpload] = useState(null);     // { company, account_key, from, to, statement_id } when the add form is open
   var [multi, setMulti] = useState(false);       // v55.83-AGY — "+ Add many PDFs" open
   var [addAcct, setAddAcct] = useState(false);
@@ -92,6 +169,29 @@ export default function BankStatementsPortal() {
   useEffect(function () { loadGrid(); }, []);
 
   var canUpload = !!(grid && grid.companies.some(function (c) { return c.rights.upload; }));
+  // v55.83-AHD — statements already uploaded for 2025 archive months whose closing and dates agree: accept them all, oldest first
+  // (each one is checked again by the database, the chain included; one that is refused stops nothing else and says why)
+  var ktcRights = grid ? ((grid.companies.filter(function (c) { return c.key === 'ktc'; })[0] || {}).rights || {}) : {};
+  var acceptable = grid && ktcRights.reconcile ? acceptableArchive(grid) : [];
+  function acceptAll() {
+    if (accepting || !acceptable.length) { return; }
+    var queue = acceptable.slice(); var ok = 0; var refused = [];
+    setAccepting('Accepting ' + queue.length + ' month' + (queue.length === 1 ? '' : 's') + ' from the 2025 archive…');
+    function next() {
+      if (!queue.length) {
+        setAccepting('');
+        setNotice({ id: null, kind: refused.length ? 'recheck' : 'archive', text: ok + ' month' + (ok === 1 ? '' : 's') + ' accepted as reconciled from the 2025 archive.' + (refused.length ? ' Not accepted: ' + refused.join(' · ') : '') });
+        loadGrid(); return;
+      }
+      var s = queue.shift();
+      api({ action: 'archive_accept', statement_id: s.id, revision: s.revision }).then(function (j) {
+        if (j && j.ok) { ok++; next(); return; }
+        if (j && j.code === 'archive_not_installed') { setAccepting(''); setNotice({ id: null, kind: 'archive', text: j.error }); return; }
+        refused.push(s.period_from + ' to ' + s.period_to + ': ' + ((j && j.error) || 'no answer')); next();
+      });
+    }
+    next();
+  }
   return (
     <div style={{ marginTop: 10 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
@@ -105,16 +205,22 @@ export default function BankStatementsPortal() {
         </span>
       </div>
       <Legend />
+      {acceptable.length > 0 && <div style={{ marginTop: 6, fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <button type="button" style={Object.assign({}, btn, { background: C.green, color: '#fff', fontWeight: 700 })} disabled={!!accepting} onClick={acceptAll}>Accept the 2025 archive months that agree ({acceptable.length})</button>
+        <span style={{ color: C.dim }}>Their PDF closing equals the archive closing to the cent and the dates line up. Each is checked again by the database, oldest first.</span>
+        {accepting && <span style={{ color: C.dim }}>{accepting}</span>}
+      </div>}
+      {notice && !notice.id && <Notice notice={notice} />}
       {err && <div style={{ color: '#fca5a5', marginTop: 8 }}>{err}</div>}
       {busy && <div style={{ color: C.dim, marginTop: 8 }}>{busy}</div>}
       {addAcct && grid && <AddAccount grid={grid} onDone={function () { setAddAcct(false); loadGrid(); }} />}
       {multi && grid && <MultiUpload grid={grid} onClose={function () { setMulti(false); }} onDone={loadGrid}
         onSaved={function (sid, read) { if (read) { readCache.current[sid] = read; } }} onOpen={function (sid) { setUpload(null); setOpenId(sid); }} />}
       {upload && grid && <UploadForm grid={grid} preset={upload} onCancel={function () { setUpload(null); }}
-        onSaved={function (sid, read) { if (read) { readCache.current[sid] = read; } setUpload(null); loadGrid(); setOpenId(sid); }} />}
+        onSaved={function (sid, read, result) { if (read) { readCache.current[sid] = read; } setNotice(result && result.text ? { id: sid, kind: result.kind, text: result.text } : null); setUpload(null); loadGrid(); setOpenId(sid); }} />}
       {grid && <Grid grid={grid} openId={openId} onOpen={function (id) { setUpload(null); setOpenId(id); }}
         onEmpty={function (company, key, ym) { setOpenId(null); setUpload({ company: company, account_key: key, from: ym + '-01', to: monthEnd(ym) }); }} />}
-      {openId && <StatementPanel key={openId} id={openId} readCache={readCache} onClose={function () { setOpenId(null); }} onChanged={loadGrid}
+      {openId && <StatementPanel key={openId} id={openId} readCache={readCache} notice={notice && notice.id === openId ? notice : null} onClose={function () { setOpenId(null); }} onChanged={loadGrid}
         onAddFile={function (d) { setUpload({ company: d.company, account_key: d.statement.account_key, from: d.statement.period_from, to: d.statement.period_to, statement_id: d.statement.id }); }} />}
     </div>
   );
@@ -124,6 +230,7 @@ function Legend() {
   var items = [['reconciled', 'Reconciled'], ['recheck', 'Recheck / difference'], ['open', 'Uploaded, not reconciled'], ['none', 'No statement'], ['archive', '2025 KTC archive reconciliation']];
   return <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: '10px 0 4px', fontSize: 12, color: C.dim }}>
     {items.map(function (i) { return <span key={i[0]}><span style={Object.assign(block(STATUS_COLOR[i[0]]), { minWidth: 14, textAlign: 'center' })}>{STATUS_MARK[i[0]] || ' '}</span>{i[1]}</span>; })}
+    <span><span style={Object.assign(block(C.amber), { color: '#000', fontSize: 9 })}>RECHECK</span>under a month: the new PDF does not agree with the 2025 archive (the archive stays reconciled; hover for the difference)</span>
     <span>Months are by the statement&apos;s END date.</span>
   </div>;
 }
@@ -149,17 +256,14 @@ function Grid(props) {
   var arch = useMemo(function () { var m = {}; g.archive.forEach(function (x) { m[x.last_four + '|' + x.month] = x; }); return m; }, [g]);
   var names = {}; g.companies.forEach(function (c) { names[c.key] = c; });
   if (!rows.length) { return <div style={Object.assign({}, panel, { color: C.dim })}>No bank or card accounts are open to you yet.</div>; }
+  // v55.83-AHD: one shared rule (monthCellStatus, also used by the Home board and the report): a month the 2025 archive shows as
+  // reconciled stays "Reconciled (2025 archive)" after its PDF is uploaded; when the PDF does not agree, a separate amber Recheck note
   function cellFor(r, ym) {
     var list = byCell[r.company + '|' + r.key + '|' + ym] || [];
-    if (list.length) {
-      var worst = list.filter(function (s) { return s.effective === 'recheck'; })[0] || list.filter(function (s) { return s.effective === 'open'; })[0] || list[0];
-      return { status: worst.effective === 'reconciled' ? 'reconciled' : worst.effective === 'recheck' ? 'recheck' : 'open', id: worst.id, count: list.length, title: list.map(function (s) { return s.period_from + ' to ' + s.period_to + ': ' + (STATUS_LABELS[s.effective] || s.effective) + (s.files ? '' : ' (no PDF)'); }).join('\n') };
-    }
-    if (r.company === 'ktc' && r.kind === 'bank' && arch[r.last_four + '|' + ym]) {
-      var a = arch[r.last_four + '|' + ym];
-      return { status: a.status === 'reconciled' ? 'archive' : 'archive_review', title: 'Reconciled in the 2025 KTC archive: ' + a.matched_count + ' lines matched, difference ' + money(a.difference_minor) };
-    }
-    return { status: 'none', title: 'No statement ending in ' + monthLabel(ym) };
+    var archRow = r.company === 'ktc' && r.kind === 'bank' ? arch[r.last_four + '|' + ym] || null : null;
+    var c = monthCellStatus(list, archRow);
+    if (c.status === 'none') { c.title = 'No statement ending in ' + monthLabel(ym); }
+    return c;
   }
   return (
     <div style={{ overflowX: 'auto', border: '1px solid ' + C.line, marginTop: 8 }}>
@@ -182,8 +286,9 @@ function Grid(props) {
                 var sel = c.id && c.id === props.openId;
                 return <td key={ym} title={c.title} onClick={click || undefined} style={{ padding: 2, borderBottom: '1px solid ' + C.line, cursor: click ? 'pointer' : 'default' }}>
                   <div style={{ background: STATUS_COLOR[c.status], color: '#fff', fontWeight: 700, fontSize: 11, textAlign: 'center', height: 20, lineHeight: '20px', outline: sel ? '2px solid #fff' : 'none' }}>
-                    {STATUS_MARK[c.status]}{c.count > 1 ? '×' + c.count : ''}
+                    {c.status === 'reconciled' && c.basis === 'archive' ? 'A✓' : STATUS_MARK[c.status]}{c.count > 1 ? '×' + c.count : ''}
                   </div>
+                  {c.note && <div data-recheck="1" style={{ background: C.amber, color: '#000', fontWeight: 800, fontSize: 9, textAlign: 'center', height: 11, lineHeight: '11px' }}>RECHECK</div>}
                 </td>;
               })}
             </tr>;
@@ -289,7 +394,10 @@ function UploadForm(props) {
       });
     }).then(function (d) {
       if (!d || !d.ok) { throw new Error((d && d.error) || 'Not saved.'); }
-      props.onSaved(d.statement_id, read);
+      // v55.83-AHD — saved. Now: the 2025 archive (accept when it agrees), or reconcile by itself only when nothing is left to judge
+      setMsg('Saved. Checking it against the 2025 archive / the Hub bank lines…');
+      var rights = (uploadable.filter(function (c) { return c.key === company; })[0] || {}).rights || {};
+      return afterUploadSteps(d, read, rights).then(function (res) { props.onSaved(d.statement_id, read, res); }, function () { props.onSaved(d.statement_id, read, { kind: 'none', text: 'Saved. The automatic check did not finish: open the statement to reconcile it.' }); });
     }).catch(function (e) { setSaving(false); setMsg((e && e.message) || 'Not saved.'); });
   }
   return <div style={panel}>
@@ -389,9 +497,10 @@ function MultiUpload(props) {
       // the last answer was lost: it may have been saved. Never "Not saved" — Refresh shows it; the same PDF again is refused by the server
       if (d && d.lost) { var e = new Error(MULTI_NOT_CONFIRMED); e.unconfirmed = true; throw e; }
       if (!d || !d.ok) { throw new Error((d && d.error) || 'Not saved.'); }
-      return d.statement_id;
+      return d;
     });
   }
+  var companyRights = (uploadable.filter(function (c) { return c.key === company; })[0] || {}).rights || {};
   function saveAll() {
     if (running) { return; }
     var st0 = multiStates(itemsRef.current);
@@ -411,9 +520,12 @@ function MultiUpload(props) {
       if (idx < 0 || multiStates(itemsRef.current)[idx] !== 'ready') { next(); return; }
       var it = itemsRef.current[idx];
       patch(id, { state: 'saving' }); setMsg('Saving ' + n + ' of ' + total + '…');
-      saveOne(it).then(function (sid) {
+      saveOne(it).then(function (d) {
+        var sid = d.statement_id;
         saved += 1; patch(id, { state: 'saved', statement_id: sid, buf: null });
         if (it.seg && props.onSaved) { props.onSaved(sid, it.seg); }
+        // v55.83-AHD — in date order, one at a time, so each month can build on the one before (archive accept / reconcile by itself)
+        return afterUploadSteps(d, it.seg || null, companyRights).then(function (res) { patch(id, { after: res }); }, function () { patch(id, { after: { kind: 'none', text: 'The automatic check did not finish: open the statement.' } }); });
       }, function (e) { patch(id, { state: 'failed', error: (e && e.message) || 'Not saved.', unconfirmed: !!(e && e.unconfirmed) }); }).then(next);
     }
     next();
@@ -459,6 +571,7 @@ function MultiUpload(props) {
               <span style={block(stColor[s] || (skipped ? C.grey : C.amber))}>{MULTI_WORDS[s] && s !== 'confirm' && s !== 'no_dates' && s !== 'bad_dates' ? (s === 'saved' ? 'SAVED' : s === 'ready' ? 'READY' : s === 'failed' ? (it.unconfirmed ? 'NOT CONFIRMED' : 'NOT SAVED') : s === 'saving' ? 'SAVING' : s === 'reading' ? 'READING' : 'NOT ADDED') : 'NEEDS YOU'}</span>
               <span style={{ fontSize: 12, color: C.dim }}>{s === 'failed' ? it.error : s === 'ready' && !it.checked && it.closing !== null && it.closing !== undefined ? 'Read; check the totals when you reconcile.' : s === 'ready' || s === 'saved' || s === 'saving' || s === 'reading' ? '' : MULTI_WORDS[s]}</span>
               {s === 'saved' && it.statement_id && <button type="button" style={Object.assign({}, btn, { padding: '1px 8px', marginLeft: 6 })} onClick={function () { props.onOpen(it.statement_id); }}>Open</button>}
+              {s === 'saved' && it.after && it.after.text && <div style={{ fontSize: 12, marginTop: 3, color: KIND_COLOR[it.after.kind] || C.dim }}>{it.after.text}</div>}
             </td>
           </tr>;
         })}
@@ -598,8 +711,8 @@ function StatementPanel(props) {
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
         <b style={{ fontSize: 16 }}>{accountTitle(d)}</b>
         <span>{st.period_from} to {st.period_to}</span>
-        <span style={block(st.status === 'void' ? C.grey : STATUS_COLOR[st.effective] || C.grey)}>{statusText(d).toUpperCase()}</span>
-        {st.reconciled_at && <span style={{ color: C.dim, fontSize: 12 }}>by {st.reconciled_by_name || '?'} · {String(st.reconciled_at).replace('T', ' ').substring(0, 16)} UTC</span>}
+        <span style={block(st.status === 'void' ? C.grey : STATUS_COLOR[shownStatus(d).key] || C.grey)}>{statusText(d).toUpperCase()}</span>
+        {st.reconciled_at && <span style={{ color: C.dim, fontSize: 12 }}>by {st.reconciled_by_name || '?'} · {String(st.reconciled_at).replace('T', ' ').substring(0, 16)} UTC{st.reconciled_basis === 'archive' ? ' · accepted from the 2025 archive' : ''}</span>}
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button type="button" style={btn} onClick={excel}>Excel</button>
           <button type="button" style={btn} onClick={printView}>Print</button>
@@ -608,16 +721,20 @@ function StatementPanel(props) {
           <button type="button" style={btn} onClick={props.onClose}>Close</button>
         </span>
       </div>
+      <Notice notice={props.notice} />
+      <ArchiveBanner d={d} working={working} onAccept={function () { act({ action: 'archive_accept' }, 'Accepted as reconciled from the 2025 archive.'); }} />
       {d.chain_break && <div style={{ background: C.red, color: '#fff', padding: '4px 8px', marginTop: 8, fontWeight: 700 }}>The opening balance ({money(st.opening_minor)}) does not match the previous statement&apos;s closing balance ({money(d.prior && d.prior.closing_minor)}). The chain is broken.</div>}
       {d.gap && <div style={{ color: '#fcd34d', marginTop: 6 }}>A statement seems to be missing between {d.prior.period_to} and {st.period_from}.</div>}
       {st.changed_lines > 0 && <div style={{ color: '#fcd34d', marginTop: 6 }}>{st.changed_lines} ticked line{st.changed_lines === 1 ? '' : 's'} changed in the bank feed after the reconcile (amount, date, deleted or marked duplicate). {d.can_reopen ? 'Reopen, untick and tick again.' : ''}</div>}
-      {d.prior && d.prior.effective !== 'reconciled' && <div style={{ color: '#fcd34d', marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is not reconciled yet: it must be reconciled first.</div>}
+      {d.prior && d.prior.effective !== 'reconciled' && (d.prior_archive && d.prior_archive.reconciled === true
+        ? <div style={{ color: C.dim, marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is kept as Reconciled (2025 archive){archiveNote(d.prior_archive.check) ? <span style={{ color: '#fcd34d' }}> — {archiveNote(d.prior_archive.check)}</span> : null}. To reconcile this one on top of it, that month is accepted from the archive first (open it: “Accept from the 2025 archive”).</div>
+        : <div style={{ color: '#fcd34d', marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is not reconciled yet: it must be reconciled first.</div>)}
       {st.void_reason && <div style={{ color: C.dim, marginTop: 6 }}>Voided: {st.void_reason}</div>}
 
       <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 12 }}>
         <table style={{ borderCollapse: 'collapse', minWidth: 420 }}><tbody>
           <tr><td style={cell}>{card ? 'Previous balance (opening)' : 'Opening balance'}</td><td style={num}>{money(live.opening)}</td>
-            <td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{d.first_statement ? (st.opening_minor === null ? 'first statement: type it once' : 'typed by ' + (st.opening_by_name || '?') + (st.opening_approved_by_name ? ', approved by ' + st.opening_approved_by_name : ', waiting for a second person')) : 'the previous statement’s closing (ending ' + d.prior.period_to + ')'}</td></tr>
+            <td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{st.opening_source === 'archive' ? 'the 2025 archive’s opening for this month' : d.first_statement ? (st.opening_minor === null ? 'first statement: type it once' : 'typed by ' + (st.opening_by_name || '?') + (st.opening_approved_by_name ? ', approved by ' + st.opening_approved_by_name : ', waiting for a second person')) : 'the previous statement’s closing (ending ' + d.prior.period_to + ')'}</td></tr>
           <tr><td style={cell}>{card ? '+ cleared charges' : '+ cleared money in'}</td><td style={num}>{money(card ? live.cleared_out : live.cleared_in)}</td><td style={cell}></td></tr>
           <tr><td style={cell}>{card ? '− cleared payments and credits' : '− cleared money out'}</td><td style={num}>{money(card ? live.cleared_in : live.cleared_out)}</td><td style={cell}></td></tr>
           <tr><td style={Object.assign({}, cell, { fontWeight: 700 })}>= cleared balance</td><td style={Object.assign({}, num, { fontWeight: 700 })}>{money(live.book)}</td><td style={cell}></td></tr>
@@ -674,6 +791,23 @@ function StatementPanel(props) {
   );
 }
 
+// v55.83-AHD — the 2025 KTC archive month this statement ends in (same account only; the server decides). The archive keeps the month
+// reconciled; a PDF that does not agree gets a separate amber Recheck line with the difference; nothing is changed by looking.
+function ArchiveBanner(props) {
+  var d = props.d; var a = d && d.archive; if (!a) { return null; }
+  var st = d.statement || {};
+  if (a.unavailable) { return <div style={{ color: C.dim, marginTop: 8, fontSize: 13 }}>The 2025 KTC archive could not be read right now, so this statement was not compared with it.</div>; }
+  if (a.reconciled !== true) {
+    return <div style={{ color: '#fcd34d', marginTop: 8, fontSize: 13 }}>The 2025 KTC archive month {a.month} needs review{a.difference_minor ? ' (difference ' + money(a.difference_minor) + ')' : ''}. This statement is reconciled on its own lines.</div>;
+  }
+  var note = archiveNote(a.check);
+  return <div data-archive-banner="1" style={{ borderLeft: '4px solid ' + C.green, background: '#0f1f14', padding: '6px 10px', marginTop: 8, fontSize: 13 }}>
+    <div><b style={{ color: C.green }}>Reconciled in the 2025 KTC archive</b> ({Number(a.matched_count) || 0} lines matched, difference 0.00{a.closing_minor === null || a.closing_minor === undefined ? '' : '; archive closing ' + money(a.closing_minor)}). {st.reconciled_basis === 'archive' ? 'Accepted here from the archive: no need to reconcile it again.' : 'This PDF is kept as the bank’s evidence: no need to reconcile it again.'}</div>
+    {note ? <div style={{ background: C.amber, color: '#000', padding: '3px 8px', marginTop: 5, fontWeight: 700 }}>{note}</div> : <div style={{ color: C.dim, marginTop: 3 }}>{archiveAgreeText(a.check)}</div>}
+    {a.can_accept && <button type="button" style={Object.assign({}, btn, { marginTop: 6, background: C.green, color: '#fff', fontWeight: 700 })} disabled={props.working} onClick={props.onAccept}>Accept from the 2025 archive</button>}
+  </div>;
+}
+
 function eventText(e) {
   var a = e.after || {}; var b = e.before || {};
   if (e.action === 'create') { return 'Statement made for ' + a.period_from + ' to ' + a.period_to; }
@@ -684,7 +818,8 @@ function eventText(e) {
   if (e.action === 'approve_opening') { return 'Opening approved'; }
   if (e.action === 'tick') { return (a.added ? a.added + ' ticked' : '') + (a.added && a.removed ? ', ' : '') + (a.removed ? a.removed + ' unticked' : '') + (a.source === 'auto' ? ' (from the PDF)' : ''); }
   if (e.action === 'reconcile') { return 'Reconciled and locked'; }
-  if (e.action === 'reopen') { return 'Reopened' + (a.reason ? ': ' + a.reason : ''); }
+  if (e.action === 'archive_accept') { return 'Accepted as reconciled from the 2025 archive' + (a.month ? ' (' + String(a.month).substring(0, 7) + ')' : '') + ': closing ' + money(a.closing_minor) + ' equals the archive closing to the cent; locked'; }
+  if (e.action === 'reopen') { return 'Reopened' + (b.basis === 'archive' ? ' (it was accepted from the 2025 archive)' : '') + (a.reason ? ': ' + a.reason : ''); }
   if (e.action === 'void') { return 'Voided' + (a.reason ? ': ' + a.reason : ''); }
   return e.action;
 }
@@ -720,4 +855,4 @@ function LineGroup(props) {
 }
 
 // for the screen test (rendered with made-up data)
-export { Grid, LineGroup, ReaderNote, Legend };
+export { Grid, LineGroup, ReaderNote, Legend, ArchiveBanner, Notice, eventText };

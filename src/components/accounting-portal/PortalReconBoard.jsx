@@ -35,7 +35,7 @@ export default function PortalReconBoard(props) {
       <div>
         <div style={{ color: GOLD, fontSize: 11, fontWeight: 800, letterSpacing: 0.8, textTransform: 'uppercase' }}>Bank reconciliation</div>
         <div style={{ fontSize: 20, fontWeight: 800, marginTop: 2 }}>{t ? (t.due ? pctDone + '% of the year reconciled' : 'No month to reconcile yet') : (err ? 'Not available' : 'Reading…')}</div>
-        {t && <div style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>{t.reconciled} of {t.due} account-months reconciled · {t.waiting} waiting · <span style={{ color: t.missing ? '#fca5a5' : C.dim, fontWeight: t.missing ? 700 : 400 }}>{t.missing} statements missing</span> · {b.rows.length} accounts</div>}
+        {t && <div style={{ color: C.dim, fontSize: 13, marginTop: 2 }}>{t.reconciled} of {t.due} account-months reconciled · {t.waiting} waiting · {t.notes ? <span style={{ color: C.check, fontWeight: 700 }}>{t.notes} archive month{t.notes === 1 ? '' : 's'} to recheck · </span> : null}<span style={{ color: t.missing ? '#fca5a5' : C.dim, fontWeight: t.missing ? 700 : 400 }}>{t.missing} statements missing</span> · {b.rows.length} accounts</div>}
       </div>
       {canOpen && <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 8 }}>
         <button type="button" onClick={open} style={Object.assign({}, ctl, { background: GOLD, color: '#000', borderColor: GOLD, fontWeight: 800 })}>Open Bank reconciliation →</button>
@@ -59,14 +59,16 @@ export default function PortalReconBoard(props) {
             <td style={{ fontSize: 13, padding: '2px 10px 2px 0', whiteSpace: 'nowrap' }}>{r.label}<span style={{ color: C.dim, fontSize: 11 }}>{r.kind === 'card' ? ' card' : ''}{r.source === 'archive' ? ' (Wave archive)' : ''}</span></td>
             {r.cells.map(function (c) {
               var s = CELL[c.status] || CELL.missing;
-              return <td key={c.ym} style={{ padding: 1 }}><div title={reconMonthLabel(c.ym) + ': ' + RECON_WORDS[c.status]} onClick={canOpen && c.status !== 'not_over' ? open : undefined}
-                style={{ background: s[0], color: s[1], height: 20, lineHeight: '20px', textAlign: 'center', fontSize: 11, fontWeight: 800, cursor: canOpen && c.status !== 'not_over' ? 'pointer' : 'default', border: c.status === 'missing' ? '1px solid #7f1d1d' : '1px solid transparent' }}>{s[2]}</div></td>;
+              // v55.83-AHD: a kept archive month whose new PDF does not agree keeps its green "A" and gets a separate amber Recheck bar
+              return <td key={c.ym} style={{ padding: 1 }}><div title={reconMonthLabel(c.ym) + ': ' + (c.basis === 'archive' ? RECON_WORDS.archive : RECON_WORDS[c.status]) + (c.note ? '\n' + c.note : '')} onClick={canOpen && c.status !== 'not_over' ? open : undefined}
+                style={{ background: s[0], color: s[1], height: 20, lineHeight: '20px', textAlign: 'center', fontSize: 11, fontWeight: 800, cursor: canOpen && c.status !== 'not_over' ? 'pointer' : 'default', border: c.status === 'missing' ? '1px solid #7f1d1d' : '1px solid transparent', borderBottom: c.note ? '4px solid ' + C.check : undefined }}>{s[2]}</div></td>;
             })}
           </tr>;
         })}</tbody>
       </table>
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 8, fontSize: 12, color: C.dim }}>
         {['reconciled', 'archive', 'open', 'recheck', 'missing', 'not_over'].map(function (k) { var s = CELL[k]; return <span key={k}><span style={{ display: 'inline-block', minWidth: 16, textAlign: 'center', background: s[0], color: s[1], fontWeight: 800, marginRight: 5, border: k === 'missing' ? '1px solid #7f1d1d' : 0 }}>{s[2] || ' '}</span>{RECON_WORDS[k]}</span>; })}
+        <span><span style={{ display: 'inline-block', minWidth: 16, textAlign: 'center', background: C.ok, color: '#000', fontWeight: 800, marginRight: 5, borderBottom: '4px solid ' + C.check }}>A</span>Archive kept; the new PDF differs (Recheck)</span>
       </div>
     </div>}
     {b && b.rows.length === 0 && <div style={{ color: C.dim, marginTop: 8 }}>No bank or card account of this company is open to you here.</div>}

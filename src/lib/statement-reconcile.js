@@ -85,6 +85,172 @@ export function parseCents(text) {
 
 export var STATUS_LABELS = { reconciled: 'Reconciled', recheck: 'Recheck', open: 'Not reconciled', none: 'No statement', archive: 'Reconciled (2025 archive)', archive_review: 'Archive: needs review' };
 
+// ── v55.83-AHD: the 2025 KTC archive and the statements uploaded for its months ─────────────────────────────────────────────────
+// Max 12 Dec 2026: "If something was previously reconciled and I upload the statements, just leave them as previously reconciled.
+// There's no need to re-reconcile them again." Anything that does not agree shows "Recheck" with the concrete difference; nothing is
+// made up (no plug entry, no line re-categorised, never "reconciled" only because an upload worked).
+// The archive keeps ONE row per bank account (last 4) per CALENDAR month, so the archive month's own period is its 1st to its last day.
+// A bank statement has its own dates (e.g. 1–30 May, then 31 May – 30 Jun; 1–29 Aug, then 30 Aug – 30 Sep; 1–28 Nov, then 29 Nov –
+// 31 Dec). A statement is compared with the archive month it ENDS in, and only when its own dates line up with that month: it ends at
+// most ARCHIVE_DATE_DAYS days before the month's last day and starts within ARCHIVE_DATE_DAYS days of the month's first day (either
+// side). Nothing else is assumed: no statement is moved to another month, no date is changed.
+export var ARCHIVE_DATE_DAYS = 3;
+// 'YYYY-MM' → { from: 'YYYY-MM-01', to: the month's last day } (null for anything else)
+export function archiveMonthDates(ym) {
+  var m = /^(\d{4})-(\d{2})$/.exec(String(ym || '')); if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) { return null; }
+  var last = new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).toISOString().substring(0, 10);
+  return { from: m[1] + '-' + m[2] + '-01', to: last };
+}
+// do the statement's own dates line up with the archive month ym?
+export function archiveDatesMatch(periodFrom, periodTo, ym) {
+  var am = archiveMonthDates(ym); var f = dayNumber(periodFrom); var t = dayNumber(periodTo);
+  if (!am || f === null || t === null || String(periodTo).substring(0, 7) !== ym) { return false; }
+  var af = dayNumber(am.from); var at = dayNumber(am.to);
+  return t <= at && at - t <= ARCHIVE_DATE_DAYS && Math.abs(f - af) <= ARCHIVE_DATE_DAYS;
+}
+// One statement against the archive month it ends in. st: { period_from, period_to, closing_minor }; arch: the archive month's own
+// numbers { opening_minor, closing_minor } (only for a month the archive shows as reconciled), or null when they could not be read.
+// → { state: 'agrees' | 'differs' | 'no_closing' | 'dates' | 'unavailable', month, archive_from, archive_to, period_from, period_to,
+//     statement_closing_minor, archive_opening_minor, archive_closing_minor, difference_minor (statement − archive) }
+export function archiveCheck(st, arch, ym) {
+  var s = st || {}; var month = ym || String(s.period_to || '').substring(0, 7); var am = archiveMonthDates(month) || { from: null, to: null };
+  var out = { state: 'unavailable', month: month, archive_from: am.from, archive_to: am.to, period_from: s.period_from || null, period_to: s.period_to || null,
+    statement_closing_minor: isCents(s.closing_minor) ? s.closing_minor : null, archive_opening_minor: null, archive_closing_minor: null, difference_minor: null };
+  if (arch && isCents(arch.opening_minor)) { out.archive_opening_minor = arch.opening_minor; }
+  if (arch && isCents(arch.closing_minor)) { out.archive_closing_minor = arch.closing_minor; }
+  if (!archiveDatesMatch(s.period_from, s.period_to, month)) { out.state = 'dates'; return out; }
+  if (out.archive_closing_minor === null) { out.state = 'unavailable'; return out; }
+  if (out.statement_closing_minor === null) { out.state = 'no_closing'; return out; }
+  out.difference_minor = out.statement_closing_minor - out.archive_closing_minor;
+  out.state = out.difference_minor === 0 ? 'agrees' : 'differs';
+  return out;
+}
+// the amber "Recheck" note of a check (null when there is nothing to recheck: it agrees, or the archive numbers could not be read)
+export function archiveNote(check) {
+  var c = check || {};
+  if (c.state === 'differs') {
+    return 'Recheck: the closing on this statement (' + centsText(c.statement_closing_minor) + ') is not the 2025 archive closing (' + centsText(c.archive_closing_minor) +
+      ') — difference ' + centsText(c.difference_minor) + '. The archive month stays reconciled; check the closing typed or the PDF.';
+  }
+  if (c.state === 'dates') {
+    return 'Recheck: this statement runs ' + (c.period_from || '?') + ' to ' + (c.period_to || '?') + '; the 2025 archive month runs ' + (c.archive_from || '?') + ' to ' + (c.archive_to || '?') +
+      '. The dates do not line up (more than ' + ARCHIVE_DATE_DAYS + ' days apart), so the closings were not compared.';
+  }
+  if (c.state === 'no_closing') {
+    return 'Recheck: this statement has no closing balance yet, so it was not compared with the 2025 archive closing' + (c.archive_closing_minor === null ? '' : ' (' + centsText(c.archive_closing_minor) + ')') + '. Type the closing printed on the statement.';
+  }
+  return null;
+}
+export function archiveAgreeText(check) {
+  var c = check || {};
+  if (c.state === 'agrees') { return 'The closing on this statement equals the 2025 archive closing (' + centsText(c.archive_closing_minor) + ') to the cent, and its dates line up with the archive month.'; }
+  if (c.state === 'unavailable') { return 'The 2025 archive closing could not be read right now, so this statement was not compared with it. The archive month stays reconciled.'; }
+  return archiveNote(c) || '';
+}
+// What a screen shows for ONE statement. st: { status, effective, reconciled_basis }; check: its archive check when it ends in a month
+// the 2025 archive shows as reconciled for the SAME account (the server decides that), else null.
+// → { key: 'void' | 'recheck' | 'reconciled' | 'archive' | 'open', label, note (amber Recheck words or null), basis }
+export function statementShownStatus(st, check) {
+  var s = st || {}; var note = check ? archiveNote(check) : null;
+  if (s.status === 'void' || s.effective === 'void') { return { key: 'void', label: 'Void', note: null, basis: null }; }
+  if (s.effective === 'recheck') { return { key: 'recheck', label: STATUS_LABELS.recheck, note: note, basis: s.reconciled_basis === 'archive' ? 'archive' : 'lines' }; }
+  if (s.effective === 'reconciled') {
+    var arch = s.reconciled_basis === 'archive';
+    return { key: 'reconciled', label: arch ? STATUS_LABELS.archive : STATUS_LABELS.reconciled, note: note, basis: arch ? 'archive' : 'lines' };
+  }
+  if (check) { return { key: 'archive', label: STATUS_LABELS.archive, note: note, basis: null }; }
+  return { key: 'open', label: STATUS_LABELS.open, note: null, basis: null };
+}
+// One cell of the grid (and of the Home board): the statements of ONE account that END in this month, and that account's 2025 archive
+// month (or null). The archive's reconciled status is never dropped because a PDF was uploaded: an open statement in a reconciled
+// archive month shows "Reconciled (2025 archive)"; when its numbers or dates do not agree, a separate amber note says what differs.
+// → { status: 'recheck' | 'open' | 'archive' | 'reconciled' | 'archive_review' | 'none', id, count, note, basis, title }
+export function monthCellStatus(list, archiveRow) {
+  var l = (list || []).filter(function (s) { return s && s.effective !== 'void'; });
+  var archOk = !!(archiveRow && archiveRow.status === 'reconciled');
+  var archWords = archiveRow ? (archOk ? 'Reconciled in the 2025 KTC archive: ' + (Number(archiveRow.matched_count) || 0) + ' lines matched, difference ' + centsText(Number(archiveRow.difference_minor) || 0)
+    : 'The 2025 KTC archive month needs review' + (isCents(archiveRow.difference_minor) && archiveRow.difference_minor ? ' (difference ' + centsText(archiveRow.difference_minor) + ')' : '')) : '';
+  if (!l.length) {
+    if (archiveRow) { return { status: archOk ? 'archive' : 'archive_review', id: null, count: 0, note: null, basis: null, title: archWords }; }
+    return { status: 'none', id: null, count: 0, note: null, basis: null, title: '' };
+  }
+  var shown = l.map(function (s) { return { s: s, v: statementShownStatus(s, archOk && s.archive_check ? s.archive_check : null) }; });
+  function first(k) { return shown.filter(function (x) { return x.v.key === k; })[0] || null; }
+  var worst = first('recheck') || first('open') || first('archive') || first('reconciled') || shown[0];
+  var notes = shown.map(function (x) { return x.v.note; }).filter(Boolean);
+  var title = (archWords ? archWords + '\n' : '') + shown.map(function (x) {
+    return x.s.period_from + ' to ' + x.s.period_to + ': ' + x.v.label + (x.s.files === 0 ? ' (no PDF)' : '') + (x.v.note ? ' — ' + x.v.note : '');
+  }).join('\n');
+  return { status: worst.v.key, id: worst.s.id, count: l.length, note: notes[0] || null, basis: worst.v.basis, title: title };
+}
+
+// ── v55.83-AHD Part 3: reconcile a just-uploaded statement by itself, ONLY when nothing is left to a person's judgement ────────────
+// All of these must hold, or nothing is ticked and the reasons are listed in plain words:
+//   · the PDF adds up (the reader's check: opening + in − out = closing on the PDF itself) and its closing is the statement's closing;
+//   · its opening equals the previous statement's closing (the previous statement is reconciled; a first statement needs its typed
+//     opening approved by a second person, as always);
+//   · every PDF line pairs with exactly one Hub bank line (same amount, date within MATCH_DAYS days, one to one) and no other Hub line
+//     could have been picked instead;
+//   · after those ticks the difference is exactly 0.00.
+// The database checks everything again when the ticks are saved and when it reconciles. Nothing here moves or re-categorises a line.
+// read: the reader's answer for this account; d: the server's detail answer of the statement.
+// → { ok: true, add: [Hub line ids], count, difference: 0 } | { ok: false, reasons: ['…'] }
+function lineWords(l) { return String(l.date || '?') + ' ' + centsText(l.amount); }
+export function autoReconcilePlan(read, d) {
+  if (!d || !d.statement) { return { ok: false, reasons: ['The statement could not be read back.'] }; }
+  var st = d.statement; var reasons = [];
+  if (st.status !== 'open') { return { ok: false, reasons: ['The statement is ' + (st.status === 'reconciled' ? 'already reconciled' : st.status) + '.'] }; }
+  if (!read) { return { ok: false, reasons: ['The PDF could not be read here, so its lines are not known. Tick the lines by hand.'] }; }
+  var card = d.account && d.account.kind === 'card';
+  if (!read.checked) { reasons.push('the lines read from the PDF do not add up to its closing balance (opening ' + (card ? '+ charges − payments' : '+ in − out') + ' ≠ closing), so they are only suggestions'); }
+  if (!isCents(st.closing_minor)) { reasons.push('the statement has no closing balance'); }
+  else if (isCents(read.closing) && read.closing !== st.closing_minor) { reasons.push('closing on the PDF ' + centsText(read.closing) + ' vs the closing saved ' + centsText(st.closing_minor)); }
+  var opening = d.sum && isCents(d.sum.opening) ? d.sum.opening : null;
+  if (d.first_statement) {
+    if (opening === null || st.opening_source !== 'typed' || !st.opening_approved_by_name) { reasons.push('this is the first statement of the account: its opening balance must be typed once and approved by a second person'); }
+  } else if (d.prior && d.prior.effective !== 'reconciled') {
+    reasons.push('the previous statement (ending ' + d.prior.period_to + ') is not reconciled yet');
+  }
+  if (!isCents(read.opening)) { reasons.push('no opening balance could be read from the PDF'); }
+  else if (opening !== null && read.opening !== opening) { reasons.push('opening on the PDF ' + centsText(read.opening) + ' vs the previous closing ' + centsText(opening) + ' (difference ' + centsText(read.opening - opening) + ')'); }
+  if (d.chain_break) { reasons.push('the opening balance does not match the previous statement’s closing balance'); }
+  if (d.too_many_lines) { reasons.push('this account has too many bank lines in the period to match them here'); }
+  if (d.payroll_hidden_count) { reasons.push('some lines are hidden from you (payroll), so they cannot be matched by amount here'); }
+  var lines = d.lines || [];
+  if (lines.some(function (l) { return l.cleared; }) || (d.missing_lines || []).length) { reasons.push('some lines are already ticked on this statement: finish it by hand'); }
+  var hub = lines.filter(function (l) { return !l.cleared && !l.pending && !l.duplicate && !l.later_statement_to && isCents(l.amount); });
+  var inPeriod = lines.filter(function (l) { return l.in_period && !l.pending && !l.duplicate; });
+  var pdf = (read.lines || []).filter(function (l) { return l && isCents(l.amount) && dayNumber(l.date) !== null; });
+  var pairs = [];
+  if (!pdf.length) {
+    if (inPeriod.length) { reasons.push('the PDF shows no activity, but the Hub has ' + inPeriod.length + ' bank line' + (inPeriod.length === 1 ? '' : 's') + ' between ' + st.period_from + ' and ' + st.period_to); }
+  } else if (!inPeriod.length && !hub.length) {
+    reasons.push('the Hub has no bank lines for this account between ' + st.period_from + ' and ' + st.period_to + ', so nothing can be matched');
+  } else {
+    var cand = pdf.map(function (r) {
+      var rd = dayNumber(r.date);
+      return hub.filter(function (h) { var hd = dayNumber(h.date); return h.amount === r.amount && hd !== null && Math.abs(hd - rd) <= MATCH_DAYS; });
+    });
+    var none = pdf.filter(function (r, i) { return !cand[i].length; });
+    if (none.length) { reasons.push(none.length + ' PDF line' + (none.length === 1 ? '' : 's') + ' with no Hub line (same amount, within ' + MATCH_DAYS + ' days): ' + none.slice(0, 5).map(lineWords).join(', ') + (none.length > 5 ? ' …' : '')); }
+    pairs = autoMatch(pdf, hub);
+    var used = {}; var gotRead = {};
+    pairs.forEach(function (p) { used[p.id] = true; gotRead[p.read] = true; });
+    var short = pdf.filter(function (r, i) { return cand[i].length && !gotRead[i]; });
+    if (short.length) { reasons.push(short.length + ' PDF line' + (short.length === 1 ? '' : 's') + ' could not each get their own Hub line: ' + short.slice(0, 5).map(lineWords).join(', ') + (short.length > 5 ? ' …' : '')); }
+    var spare = {};
+    cand.forEach(function (c) { c.forEach(function (h) { if (!used[h.id]) { spare[h.amount] = (spare[h.amount] || 0) + 1; } }); });
+    Object.keys(spare).forEach(function (amt) {
+      reasons.push('more than one Hub line of ' + centsText(Number(amt)) + ' within ' + MATCH_DAYS + ' days of the same PDF line (' + spare[amt] + ' more could have been picked) — tick by hand');
+    });
+  }
+  if (reasons.length) { return { ok: false, reasons: reasons }; }
+  var byId = {}; hub.forEach(function (h) { byId[h.id] = h; });
+  var sum = reconcileSum(card ? 'card' : 'bank', opening, st.closing_minor, pairs.map(function (p) { return { amount: byId[p.id].amount }; }));
+  if (sum.difference !== 0) { return { ok: false, reasons: ['after ticking the matched lines the difference would be ' + centsText(sum.difference) + ', not 0.00'] }; }
+  return { ok: true, add: pairs.map(function (p) { return p.id; }), count: pairs.length, difference: 0 };
+}
+
 // The reconciliation report's figures. sum = reconcileSum(...); outstanding = { in, out } (whole cents; Hub lines up to the statement's
 // end that are not on it). Bank: adjusted book = cleared balance + outstanding in − outstanding out. Card: + outstanding charges −
 // outstanding payments. → { statement_closing, opening, cleared_in, cleared_out, cleared_balance, difference, outstanding_in,

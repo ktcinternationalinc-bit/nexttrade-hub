@@ -5,6 +5,8 @@
 // not reconciled yet, or a difference to recheck), or missing (no statement yet). Months by the statement's END date, like the grid.
 // Plain JS: used by the Home screen and by node tests.
 
+import { monthCellStatus } from './statement-reconcile';
+
 export var RECON_WORDS = { reconciled: 'Reconciled', archive: 'Reconciled (KTC Wave archive)', recheck: 'Difference to recheck', open: 'Uploaded, not reconciled yet',
   missing: 'No statement yet', not_over: 'Month not over yet' };
 var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -30,21 +32,18 @@ export function reconBoard(grid, company, from, to, today) {
   accounts.sort(function (a, b) { return (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0) || String(a.last_four).localeCompare(String(b.last_four)); });
   var stm = {}; (g.statements || []).forEach(function (s) { if (s.company !== company || !s.period_to) { return; } var k = s.account_key + '|' + s.period_to.substring(0, 7); (stm[k] = stm[k] || []).push(s); });
   var arch = {}; if (company === 'ktc') { (g.archive || []).forEach(function (x) { arch[x.last_four + '|' + x.month] = x; }); }
-  var totals = { due: 0, reconciled: 0, waiting: 0, missing: 0 };
+  // v55.83-AHD: one shared rule with the statements grid (monthCellStatus): a month the 2025 archive shows as reconciled stays reconciled
+  // after its PDF is uploaded; when the PDF's closing or dates do not agree, the cell keeps a separate Recheck note (counted in notes).
+  var totals = { due: 0, reconciled: 0, waiting: 0, missing: 0, notes: 0 };
   var rows = accounts.map(function (a) {
     var cells = months.map(function (ym) {
       var list = stm[a.key + '|' + ym] || [];
-      var st;
-      if (list.length) {
-        var eff = list.map(function (s) { return s.effective; });
-        st = eff.indexOf('recheck') >= 0 ? 'recheck' : eff.indexOf('open') >= 0 ? 'open' : 'reconciled';
-      } else if (a.kind === 'bank' && arch[a.last_four + '|' + ym]) {
-        st = arch[a.last_four + '|' + ym].status === 'reconciled' ? 'archive' : 'recheck';
-      } else {
-        st = thisMonth && ym >= thisMonth ? 'not_over' : 'missing';
-      }
+      var archRow = a.kind === 'bank' ? arch[a.last_four + '|' + ym] || null : null;
+      var c = monthCellStatus(list, archRow);
+      var st = c.status === 'archive_review' ? 'recheck' : c.status === 'none' ? (thisMonth && ym >= thisMonth ? 'not_over' : 'missing') : c.status;
       if (st !== 'not_over') { totals.due++; if (st === 'reconciled' || st === 'archive') { totals.reconciled++; } else if (st === 'missing') { totals.missing++; } else { totals.waiting++; } }
-      return { ym: ym, status: st, id: list.length ? list[0].id : null };
+      if (c.note) { totals.notes++; }
+      return { ym: ym, status: st, id: c.id || null, note: c.note || null, basis: c.basis || null, title: c.title || '' };
     });
     return { key: a.key, kind: a.kind, label: (a.bank_name || (a.kind === 'card' ? 'Card' : 'Bank')) + ' ••' + (a.last_four || '????'), source: a.source, cells: cells };
   });

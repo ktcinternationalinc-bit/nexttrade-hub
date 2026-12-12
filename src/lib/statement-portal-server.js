@@ -13,6 +13,9 @@
 //                  Cache-Control no-store. Never a public or long-lived link; the file is never copied anywhere.
 //   line_statements  (v55.83-AGZ, the Tax portal's Income & expenses) the saved statement PDFs that cover each Hub bank line asked for (the
 //                  line's account and date). Read only; the PDF itself still opens through open_start / open_part with their checks.
+//   archive_accept (v55.83-AHD) a statement of a month the 2025 KTC archive shows as reconciled is accepted as reconciled from the archive
+//                  (acct_stmt_accept_archive checks everything itself: same account, dates, closing to the cent, the chain). Rights: as
+//                  reconcile. grid / detail / upload_done also say, read only, how each such statement compares with its archive month.
 // Account numbers: last 4 only, everywhere. Descriptions lose any run of 5+ digits (kept: the last 4).
 // Rules for who may do what: statement-portal-rules.js (payroll: STATEMENT_PAYROLL_RULE).
 // SWC-safe: var + string concatenation.
@@ -24,7 +27,7 @@ import { US_WAVE_BUSINESS_ID } from './business-of';
 import { PAYROLL_RE } from './tax-pack-reports';
 import { loadPayrollBills, loadPayrollBankLines, bankLineReasons } from './payroll-bills';
 import { STATEMENT_COMPANIES, STATEMENT_COMPANY_NAMES, PRIVATE_ACCOUNTS_PERM, STATEMENTS_USE_VISIBILITY_WINDOW, statementRights, mayReopen } from './statement-portal-rules';
-import { reconcileSum, reportFigures, maskDigits, centsText } from './statement-reconcile';
+import { reconcileSum, reportFigures, maskDigits, centsText, archiveCheck, archiveMonthDates, ARCHIVE_DATE_DAYS } from './statement-reconcile';
 
 export var STATEMENT_BUCKET = 'bank-statements';
 export var MAX_PDF_BYTES = 52428800;               // 50 MB — the bucket's own limit too
@@ -79,6 +82,15 @@ var WORDS = {
   not_reconciled: ['This statement is not reconciled.', 409],
   reason: ['Give a reason (at least 5 characters).', 400],
   exists: ['That account is already in the list.', 409],
+  // v55.83-AHD — accepting a month from the 2025 KTC archive (acct_stmt_accept_archive)
+  no_archive: ['This statement is not in a month that the 2025 KTC archive shows as reconciled for this account, so it cannot be accepted from the archive. Reconcile it by ticking its lines. Nothing was changed.', 409],
+  archive_account: ['The 2025 archive is kept by the last 4 digits of a KTC bank account. This account is a card, or not the only KTC bank account with those last 4 digits, so the archive cannot be matched to it for sure. Nothing was changed.', 409],
+  archive_dates: ['The statement’s dates do not line up with the 2025 archive month. Nothing was changed.', 409],
+  archive_not_reconciled: ['That month is not reconciled in the 2025 archive (or its difference is not 0.00), so the statement cannot be accepted from it. Nothing was changed.', 409],
+  archive_difference: ['The closing does not equal the 2025 archive closing. Nothing was changed.', 409],
+  archive_opening: ['The opening typed on this statement is not the 2025 archive opening. Nothing was changed.', 409],
+  archive_chain: ['The chain does not hold: the previous month’s closing is not this month’s archive opening. Nothing was changed.', 409],
+  has_ticks: ['Lines are ticked on this statement. A month is reconciled either by its lines or from the archive, never both: untick them first, or reconcile it by its lines. Nothing was changed.', 409],
 };
 function dbAnswer(r) {
   if (r && r.ok === true) { return null; }
@@ -88,6 +100,20 @@ function dbAnswer(r) {
   if (code === 'difference' && r && r.difference !== undefined) { text = 'The difference is ' + centsText(Number(r.difference)) + '. It must be 0.00 to reconcile.'; }
   if ((code === 'prior_open' || code === 'prior_recheck') && r && r.prior_to) { text = text.replace('the previous statement', 'the previous statement (ending ' + r.prior_to + ')').replace('The previous statement', 'The previous statement (ending ' + r.prior_to + ')'); }
   if (code === 'duplicate' && r && r.period_to) { text = 'This very PDF is already saved for this account (statement ' + r.period_from + ' to ' + r.period_to + ').'; }
+  if (code === 'archive_difference' && r && r.difference !== undefined) {
+    text = 'Recheck: the closing on this statement (' + centsText(Number(r.closing)) + ') is not the 2025 archive closing (' + centsText(Number(r.archive_closing)) + ') — difference ' + centsText(Number(r.difference)) + '. Nothing was changed; the month still shows Reconciled (2025 archive) with this note.';
+  }
+  if (code === 'archive_dates' && r && r.period_to) {
+    text = 'Recheck: this statement runs ' + r.period_from + ' to ' + r.period_to + '; the 2025 archive month runs ' + r.archive_from + ' to ' + r.archive_to + '. The dates do not line up (more than ' + ARCHIVE_DATE_DAYS + ' days apart). Nothing was changed.';
+  }
+  if (code === 'archive_opening' && r && r.archive_opening !== undefined) {
+    text = 'Recheck: the opening typed on this statement (' + centsText(Number(r.opening)) + ') is not the 2025 archive opening (' + centsText(Number(r.archive_opening)) + '). Nothing was changed.';
+  }
+  if (code === 'archive_chain' && r && r.archive_opening !== undefined) {
+    var priorWords = r.prior_to ? 'the previous statement (ending ' + r.prior_to + ')' : 'the previous archive month' + (r.archive_prior_month ? ' (' + String(r.archive_prior_month).substring(0, 7) + ')' : '');
+    text = 'Recheck: ' + priorWords + (r.prior_closing === null || r.prior_closing === undefined ? ' is not reconciled' : ' closes at ' + centsText(Number(r.prior_closing))) + ', but this month’s 2025 archive opening is ' + centsText(Number(r.archive_opening)) +
+      (r.prior_closing === null || r.prior_closing === undefined ? '' : ' — difference ' + centsText(Number(r.archive_opening) - Number(r.prior_closing))) + '. The chain does not hold, so nothing was changed.';
+  }
   return fail(text, w[1], { code: code });
 }
 
@@ -171,6 +197,91 @@ async function statementRow(who, id) {
   return { s: s, company: co, rights: who.rights[co] };
 }
 
+// ── v55.83-AHD: the 2025 KTC archive beside the uploaded statements (read only) ──────────────────────────────────────────────────
+// Max 12 Dec 2026: "If something was previously reconciled and I upload the statements, just leave them as previously reconciled.
+// There's no need to re-reconcile them again." The archive month's status comes from tax_pack_archive_reconciliations (the grid reads
+// the same rows through acct_stmt_grid) and its own opening / closing from monthly_bank_ktc_archive_statement, which gives numbers only
+// for a month that is verified reconciled. Both are live and service-role only (the browser roles may not run them). A statement is
+// matched to the archive month it ENDS in, for the SAME account only: KTC, a bank account, and the only KTC bank account with those
+// last 4 digits (never another company, never a card). Nothing is written here; a read that fails leaves the archive status as it is
+// and the comparison 'unavailable', so the screen never breaks.
+export var ARCHIVE_ACCEPT_SQL = 'sql/v55-83-AHD-statement-accept-archive.sql';
+export var ARCHIVE_STEP_MISSING = 'Kept as Reconciled (2025 archive). The step that also records it in the new reconciliation is not installed yet (the super admin runs ' + ARCHIVE_ACCEPT_SQL + ' once). Nothing was changed and nothing breaks.';
+function cents(v) { if (v === null || v === undefined || v === '') { return null; } var n = Number(v); return isCents(n) ? n : null; }
+async function archiveNumbers(db, ym, four) {
+  var r;
+  try { r = await db.rpc('monthly_bank_ktc_archive_statement', { p_month: ym + '-01', p_last_four: four }); } catch (e) { return null; }
+  if (!r || r.error || !r.data || typeof r.data !== 'object' || Array.isArray(r.data)) { return null; }
+  var o = cents(r.data.opening); var c = cents(r.data.closing);
+  return o === null || c === null ? null : { opening_minor: o, closing_minor: c, count: Number(r.data.count) || 0 };
+}
+// the archive row of one account and month → { status, matched_count, difference_minor } · null (no archive month) · { error: true }
+async function archiveMonthRow(db, ym, four) {
+  var md = archiveMonthDates(ym); if (!md) { return null; }
+  var r;
+  try { r = await db.rpc('tax_pack_archive_reconciliations', { p_from: md.from, p_to: md.to }); } catch (e) { return { error: true }; }
+  if (!r || r.error || !Array.isArray(r.data)) { return { error: true }; }
+  var hit = r.data.filter(function (x) { return x && x.account_mask === four && String(x.month || '').substring(0, 7) === ym; })[0];
+  if (!hit) { return null; }
+  return { status: hit.status === 'reconciled' && cents(hit.difference_cents) === 0 ? 'reconciled' : 'needs_review', matched_count: Number(hit.matched_count) || 0, difference_minor: cents(hit.difference_cents) };
+}
+// the ONE KTC bank account with these last 4 digits (null: none, more than one, or only a card)
+function onlyKtcBankKey(accounts, four) {
+  var hits = (accounts || []).filter(function (a) { return a && (a.company === 'ktc' || a.company_id === COMPANY_IDS.ktc) && a.kind === 'bank' && a.last_four === four; });
+  return hits.length === 1 ? hits[0].account_key : null;
+}
+// grid: archive_check on every statement of the matched account that ends in a reconciled archive month (one read of those statements'
+// closings, one archive read per month that has a statement — at most 24)
+async function attachArchiveChecks(who, accounts, statements, archive) {
+  var want = [];
+  archive.forEach(function (a) {
+    if (a.status !== 'reconciled') { return; }
+    var key = onlyKtcBankKey(accounts, a.last_four); if (!key) { return; }
+    statements.forEach(function (s) { if (s.company === 'ktc' && s.account_key === key && String(s.period_to || '').substring(0, 7) === a.month) { want.push({ s: s, ym: a.month, four: a.last_four }); } });
+  });
+  if (!want.length) { return; }
+  var rows = {};
+  try {
+    var rr = await who.db.from('acct_stmt_statements').select('*').in('id', want.map(function (w) { return w.s.id; }));
+    if (rr && !rr.error) { (rr.data || []).forEach(function (x) { if (x && x.id) { rows[x.id] = x; } }); }
+  } catch (e) { rows = {}; }
+  var keys = []; want.forEach(function (w) { var k = w.four + '|' + w.ym; if (keys.indexOf(k) < 0) { keys.push(k); } });
+  var nums = {};
+  await Promise.all(keys.map(function (k) { var p = k.split('|'); return archiveNumbers(who.db, p[1], p[0]).then(function (n) { nums[k] = n; }); }));
+  want.forEach(function (w) {
+    var row = rows[w.s.id] || null;
+    w.s.archive_check = archiveCheck({ period_from: w.s.period_from, period_to: w.s.period_to, closing_minor: row ? cents(row.closing_minor) : null }, row ? nums[w.four + '|' + w.ym] : null, w.ym);
+    if (row && row.reconciled_basis) { w.s.reconciled_basis = row.reconciled_basis === 'archive' ? 'archive' : 'lines'; }
+    if (row && Number.isSafeInteger(Number(row.revision))) { w.s.revision = Number(row.revision); } // for "accept the months that agree"
+  });
+}
+// detail / upload_done: is this account THE KTC bank account of its last 4? → its last 4, or null
+async function archiveAccountFour(who, co, acc, key) {
+  if (co !== 'ktc' || !acc || acc.kind !== 'bank' || !/^\d{4}$/.test(String(acc.last_four || ''))) { return null; }
+  var list = await rpc(who.db, 'acct_stmt_account_list', { p_companies: [COMPANY_IDS.ktc], p_private: who.privateAll });
+  if (list.fail) { return null; }
+  return onlyKtcBankKey(list.data, acc.last_four) === key ? acc.last_four : null;
+}
+// one statement (or its previous one) against the archive month it ends in → null when that month has no archive row for this account
+async function archiveFor(who, four, periodFrom, periodTo, closing) {
+  if (!four || !periodTo) { return null; }
+  var ym = String(periodTo).substring(0, 7);
+  if (who.floor && ym + '-01' < who.floor) { return null; }
+  var row = await archiveMonthRow(who.db, ym, four);
+  if (!row) { return null; }
+  if (row.error) { return { month: ym, reconciled: null, unavailable: true, check: null }; }
+  if (row.status !== 'reconciled') { return { month: ym, reconciled: false, matched_count: row.matched_count, difference_minor: row.difference_minor, check: null }; }
+  var nums = await archiveNumbers(who.db, ym, four);
+  return { month: ym, reconciled: true, matched_count: row.matched_count, difference_minor: 0, opening_minor: nums ? nums.opening_minor : null, closing_minor: nums ? nums.closing_minor : null,
+    check: archiveCheck({ period_from: periodFrom, period_to: periodTo, closing_minor: cents(closing) }, nums, ym) };
+}
+async function statementBasis(who, id) {
+  try {
+    var r = await who.db.from('acct_stmt_statements').select('*').eq('id', id).maybeSingle();
+    return r && !r.error && r.data ? r.data : null;
+  } catch (e) { return null; }
+}
+
 // ── actions ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 async function gridAction(who) {
   var ids = who.companies.map(function (c) { return COMPANY_IDS[c]; });
@@ -190,6 +301,7 @@ async function gridAction(who) {
     return { company: 'ktc', last_four: /^\d{4}$/.test(String(a.account_mask || '')) ? a.account_mask : null, month: String(a.month || '').substring(0, 7),
       status: a.status === 'reconciled' ? 'reconciled' : 'needs_review', matched_count: Number(a.matched_count) || 0, difference_minor: Number(a.difference_cents) || 0 };
   }).filter(function (a) { return a.last_four && /^\d{4}-\d{2}$/.test(a.month); }) : [];
+  await attachArchiveChecks(who, accounts, statements, archive); // v55.83-AHD
   return json({ ok: true, from: GRID_FROM, to: GRID_TO, floor: who.floor, super_admin: who.superAdmin,
     companies: who.companies.map(function (c) { return { key: c, name: STATEMENT_COMPANY_NAMES[c], rights: who.rights[c] }; }),
     accounts: accounts, statements: statements, archive: archive });
@@ -203,7 +315,7 @@ function sanitizeEvent(e, payroll) {
   } else if (e.action === 'file') { after = { bytes: a.bytes }; }
   else if (e.action === 'open_file') { after = null; }
   else {
-    var keep = ['period_from', 'period_to', 'closing_minor', 'closing_source', 'opening_minor', 'opening_source', 'status', 'reason', 'difference_minor', 'released'];
+    var keep = ['period_from', 'period_to', 'closing_minor', 'closing_source', 'opening_minor', 'opening_source', 'status', 'reason', 'difference_minor', 'released', 'basis', 'month'];
     after = {}; before = {};
     keep.forEach(function (k) { if (a[k] !== undefined) { after[k] = typeof a[k] === 'string' ? maskDigits(a[k]) : a[k]; } if (b[k] !== undefined) { before[k] = typeof b[k] === 'string' ? maskDigits(b[k]) : b[k]; } });
   }
@@ -251,8 +363,20 @@ async function detailAction(who, body) {
   var chainBreak = !!(prior && st.opening_minor !== null && st.opening_minor !== undefined && prior.closing_minor !== null && Number(st.opening_minor) !== Number(prior.closing_minor));
   var gap = !!(prior && prior.period_to && addDays(prior.period_to, 1) !== st.period_from);
   var files = (d.files || []).map(function (f) { return { id: f.id, bytes: Number(f.bytes) || 0, sha256: f.sha256, uploaded_at: f.uploaded_at, uploaded_by_name: f.uploaded_by_name || null }; });
+  // v55.83-AHD — the 2025 KTC archive month this statement ends in (same account only), and the previous statement's, so a previous
+  // month the archive keeps as reconciled is not called "not reconciled"
+  var four = await archiveAccountFour(who, co, acc, st.account_key);
+  var archive = four ? await archiveFor(who, four, st.period_from, st.period_to, st.closing_minor) : null;
+  var priorArchive = four && prior && prior.status !== 'reconciled' ? await archiveFor(who, four, prior.period_from, prior.period_to, prior.closing_minor) : null;
+  var basisRow = st.status === 'reconciled' ? await statementBasis(who, st.id) : null;
+  var basis = basisRow && basisRow.reconciled_basis ? (basisRow.reconciled_basis === 'archive' ? 'archive' : 'lines') : (st.status === 'reconciled' ? 'lines' : null);
+  if (archive) {
+    archive.accepted = basis === 'archive';
+    archive.can_accept = !!(rights.reconcile && st.status === 'open' && archive.reconciled === true && archive.check && archive.check.state === 'agrees');
+  }
   return json({ ok: true, company: co, company_name: STATEMENT_COMPANY_NAMES[co], rights: rights, can_reopen: mayReopen(rights, st.effective) && st.status === 'reconciled', can_open_pdf: rights.payroll === true,
-    statement: { id: st.id, account_key: st.account_key, period_from: st.period_from, period_to: st.period_to, status: st.status, effective: st.effective,
+    archive: archive, prior_archive: priorArchive,
+    statement: { id: st.id, account_key: st.account_key, period_from: st.period_from, period_to: st.period_to, status: st.status, effective: st.effective, reconciled_basis: basis,
       opening_minor: st.opening_minor === null || st.opening_minor === undefined ? null : Number(st.opening_minor), opening_source: st.opening_source || null, opening_by_name: st.opening_by_name || null, opening_at: st.opening_at || null,
       opening_approved_by_name: st.opening_approved_by_name || null, opening_approved_at: st.opening_approved_at || null, opening_typed_by_me: !!(st.opening_by && st.opening_by === who.profileId),
       closing_minor: st.closing_minor === null || st.closing_minor === undefined ? null : Number(st.closing_minor), closing_source: st.closing_source || null, closing_by_name: st.closing_by_name || null, closing_at: st.closing_at || null,
@@ -358,7 +482,61 @@ async function uploadDone(who, body) {
     p_from: body.period_from, p_to: body.period_to, p_closing: closing, p_closing_source: source, p_file: fileId, p_path: path, p_sha256: got, p_bytes: obj.buf.length, p_actor: who.profileId });
   if (r.fail) { return r.fail; }
   var no = dbAnswer(r.data); if (no) { return no; }
-  return json({ ok: true, statement_id: r.data.statement_id, file_id: fileId, created: r.data.created === true });
+  var after = await afterUpload(who, co, key, r.data.statement_id, r.data.created === true, closing);
+  return json(Object.assign({ ok: true, statement_id: r.data.statement_id, file_id: fileId, created: r.data.created === true }, after));
+}
+
+// v55.83-AHD — after a PDF is saved (read only; the upload itself is already done and is never undone here):
+//   · status / revision of the statement as it is now. A PDF added to a statement that is already reconciled leaves it reconciled
+//     (acct_stmt_file_add never touches the status);
+//   · closing_note when the PDF added to an existing statement shows another closing than the one saved (the saved closing is kept;
+//     nothing is changed — the note says what differs);
+//   · archive: how the statement compares with the 2025 KTC archive month it ends in (same account only), so the screen can accept it
+//     from the archive when the numbers agree, or show "Recheck" with the difference when they do not.
+async function afterUpload(who, co, key, sid, created, sentClosing) {
+  var out = { status: null, revision: null, reconciled_basis: null, closing_note: null, archive: null };
+  try {
+    var row = await statementBasis(who, sid);
+    if (!row) { return out; }
+    out.status = row.status || null; out.revision = Number.isSafeInteger(Number(row.revision)) ? Number(row.revision) : null;
+    out.reconciled_basis = row.status === 'reconciled' ? (row.reconciled_basis === 'archive' ? 'archive' : 'lines') : null;
+    var saved = cents(row.closing_minor);
+    if (!created && sentClosing !== null) {
+      if (saved === null) {
+        out.closing_note = { saved_minor: null, pdf_minor: sentClosing, difference_minor: null, text: 'This statement has no closing balance saved; the PDF just added shows ' + centsText(sentClosing) + '. Nothing was changed: type it on the statement if it is right.' };
+      } else if (saved !== sentClosing) {
+        out.closing_note = { saved_minor: saved, pdf_minor: sentClosing, difference_minor: sentClosing - saved,
+          text: 'Recheck: the PDF just added shows a closing of ' + centsText(sentClosing) + '; the statement’s saved closing is ' + centsText(saved) + ' (difference ' + centsText(sentClosing - saved) + '). Nothing was changed: the statement keeps its closing' + (row.status === 'reconciled' ? ' and stays Reconciled.' : '.') };
+      }
+    }
+    if (co === 'ktc') {
+      var av = await rpc(who.db, 'acct_stmt_account_list', { p_companies: [COMPANY_IDS.ktc], p_private: who.privateAll });
+      var acc = av.fail ? null : (av.data || []).filter(function (a) { return a && a.account_key === key; })[0] || null;
+      var four = acc && acc.kind === 'bank' && /^\d{4}$/.test(String(acc.last_four || '')) && onlyKtcBankKey(av.data, acc.last_four) === key ? acc.last_four : null;
+      out.archive = four ? await archiveFor(who, four, row.period_from, row.period_to, row.closing_minor) : null;
+    }
+  } catch (e) { /* the PDF is saved; this extra read never turns a save into an error */ }
+  return out;
+}
+
+// v55.83-AHD — accept a statement as reconciled from the 2025 KTC archive. The database (acct_stmt_accept_archive) checks every
+// condition itself; the Hub server only checks the sign-in, the company and the right to reconcile, and turns its answer into words.
+async function acceptArchive(who, body) {
+  var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
+  if (!sr.rights.reconcile) { return fail('Accepting a month from the 2025 archive is for the people who may reconcile: the super admin and the accountants switched on for this company’s bank statements.', 403); }
+  var rev = body.revision;
+  if (!Number.isSafeInteger(rev) || rev < 0) { return fail('Reload the statement and try again.', 400); }
+  if (sr.company !== 'ktc') { return dbAnswer({ error: 'no_archive' }); }
+  var r;
+  try { r = await who.db.rpc('acct_stmt_accept_archive', { p_statement: sr.s.id, p_revision: rev, p_actor: who.profileId, p_private: who.privateAll }); }
+  catch (e) { return fail('The database could not be reached. Nothing was changed.', 503); }
+  if (r && r.error) {
+    var c = r.error.code;
+    if (c === 'PGRST202' || c === '42883' || c === '42703' || c === 'PGRST204') { return fail(ARCHIVE_STEP_MISSING, 503, { code: 'archive_not_installed' }); }
+    return fail('The database could not do this right now. Nothing was changed.', 503);
+  }
+  var no = dbAnswer(r ? r.data : null); if (no) { return no; }
+  return json({ ok: true, revision: r.data.revision, basis: 'archive' });
 }
 
 async function writeAction(who, body, action) {
@@ -523,6 +701,7 @@ export async function statementsRequest(req, access) {
     if (action === 'open_start') { return await openStart(who, body); }
     if (action === 'open_part') { return await openPart(who, body); }
     if (action === 'line_statements') { return await lineStatements(who, body); }
+    if (action === 'archive_accept') { return await acceptArchive(who, body); }
     if (['set_closing', 'set_opening', 'approve_opening', 'tick', 'reconcile', 'reopen', 'void'].indexOf(action) >= 0) { return await writeAction(who, body, action); }
   } catch (e) {
     return fail('Something went wrong on the server. Nothing was changed.', 500);

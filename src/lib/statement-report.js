@@ -2,7 +2,7 @@
 // detail answer only (figures worked out on the server, account shown by its last 4, payroll lines hidden for people who may not see
 // payroll). Pure functions; the screen turns the rows into an .xlsx (the xlsx package already in the Hub) or opens the print view.
 // SWC-safe: var + string concatenation.
-import { centsText, lastFourLabel, STATUS_LABELS } from './statement-reconcile';
+import { centsText, lastFourLabel, statementShownStatus, archiveAgreeText } from './statement-reconcile';
 
 function esc(s) { return String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
 function money(m) { return m === null || m === undefined ? '' : centsText(m); }
@@ -12,10 +12,26 @@ export function accountTitle(d) {
   var a = (d && d.account) || {};
   return (d && d.company_name ? d.company_name + ' · ' : '') + (a.bank_name || (a.kind === 'card' ? 'Card' : 'Bank')) + ' ' + lastFourLabel(a.last_four) + (a.kind === 'card' ? ' (credit card)' : '');
 }
+// v55.83-AHD — the status shown for this statement, the 2025 KTC archive included (one shared rule: statementShownStatus). d.archive is
+// the server's answer about the archive month this statement ends in (only for the SAME account; reconciled = the archive month is).
+export function shownStatus(d) {
+  var s = (d && d.statement) || {}; var a = d && d.archive;
+  return statementShownStatus(s, a && a.reconciled === true && a.check ? a.check : null);
+}
 export function statusText(d) {
   var s = (d && d.statement) || {};
   if (s.status === 'void') { return 'Void'; }
-  return STATUS_LABELS[s.effective] || s.effective || '';
+  return shownStatus(d).label || s.effective || '';
+}
+// the words about the 2025 archive for the report (empty when this statement is not in an archive month of its account)
+export function archiveReportText(d) {
+  var a = d && d.archive;
+  if (!a) { return ''; }
+  if (a.reconciled !== true) { return 'The 2025 KTC archive month ' + (a.month || '') + ' needs review; this statement is reconciled on its own lines.'; }
+  var head = 'Reconciled in the 2025 KTC archive (' + (Number(a.matched_count) || 0) + ' lines matched, difference 0.00). ';
+  var s = (d && d.statement) || {};
+  if (s.reconciled_basis === 'archive') { return head + 'Accepted from the archive: ' + archiveAgreeText(a.check); }
+  return head + archiveAgreeText(a.check);
 }
 
 // lines on this statement / outstanding at its end. Hidden payroll lines keep their place with no amount.
@@ -41,7 +57,7 @@ export function reportSummaryRows(d) {
     ['Account', accountTitle(d)],
     ['Statement period', st.period_from + ' to ' + st.period_to],
     ['Status', statusText(d)],
-    ['Reconciled by', st.reconciled_by_name ? st.reconciled_by_name + ', ' + when(st.reconciled_at) : ''],
+    ['Reconciled by', st.reconciled_by_name ? st.reconciled_by_name + ', ' + when(st.reconciled_at) + (st.reconciled_basis === 'archive' ? ' (accepted from the 2025 archive)' : '') : ''],
     [],
     [card ? 'Statement new balance (owed)' : 'Statement closing balance', money(f.statement_closing)],
     [card ? 'Previous balance (opening)' : 'Opening balance', money(f.opening), st.opening_source === 'typed' ? 'typed by ' + (st.opening_by_name || '?') + (st.opening_approved_by_name ? ', approved by ' + st.opening_approved_by_name : ', NOT approved yet') : 'the previous statement’s closing balance'],
@@ -55,6 +71,8 @@ export function reportSummaryRows(d) {
     ['Adjusted book balance', money(f.adjusted_book)],
   ];
   if (d && d.payroll_hidden_count) { rows.push([], ['Payroll lines hidden from this report: ' + d.payroll_hidden_count + ' (their amounts are included in every total above)']); }
+  var at = archiveReportText(d);
+  if (at) { rows.splice(5, 0, ['2025 archive', at]); }
   return rows;
 }
 export function reportLineRows(list) {
