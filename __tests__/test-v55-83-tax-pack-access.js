@@ -217,7 +217,9 @@ var OPEN_NO_SIGN_IN = [];
     // CHANGED ON PURPOSE (accounting portal shell, 12 Dec 2026): /tax-pack is now a thin page that mounts the portal in
     // src/components/accounting-portal/, so "the page" here is the page plus the portal shell files (__tests__/helpers/accounting-portal-source.js).
     var page = require('./helpers/accounting-portal-source').portalSource(ROOT);
-    check('page: company buttons come from the server (scope), not the full list', /\(allowed \|\| \[\]\)\.map\(/.test(page) && page.indexOf('Object.keys(TP_COMPANIES).map(') < 0 && /fetchReport\('', 'scope'/.test(page));
+    // CHANGED ON PURPOSE (Codex 07:12Z scoped navigation): the buttons are the companies the chosen spot opens (sectionCompanies: the server's
+    // Tax pack scope for reports, the accountant scope per area for the Data spots) — still never the full list
+    check('page: company buttons come from the server (scope), not the full list', /\{secCos\.map\(function \(k\)/.test(page) && /var secCos = ready \? sectionCompanies\(section, menuCtx\) : \(allowed \|\| \[\]\)/.test(page) && page.indexOf('Object.keys(TP_COMPANIES).map(') < 0 && /fetchReport\('', 'scope'/.test(page));
     check('page: reports + whole-year Excel are off until the chosen company is allowed', (page.match(/disabled=\{!!busy \|\| !mayOpen\}/g) || []).length === 2);
 
     console.log('7. Settings + guard SQL');
