@@ -142,6 +142,8 @@ var opRow = cxList.rows.filter(function (r) { return r.payee === 'OWNER PAID'; }
 check('owner-equity amount is kept apart as unconfirmed, flagged, counted for payment review, and not likely', opRow && opRow.unconfirmed_minor === 90000 && opRow.unverified_method_minor === 0 && cxList.payment_review_count >= 1 && /No bank or card payment found/.test(opRow.flags.join(' ')), opRow);
 check('mixed goods/services amount is counted in purpose review and not likely', mxRow && mxRow.mixed_minor === 100000 && cxList.purpose_review_count >= 1, mxRow);
 check('neither the unconfirmed nor the mixed payee counts as likely; ordinary bank-paid repair still does', cxList.likely === L.list1099(L.paymentsFromWave(apLines), '2025').likely, cxList);
+var cxExport = L.exportRows('list_1099', cxList); var cxOwner = cxExport.find(function (row) { return row[0] === 'OWNER PAID'; });
+check('export: confirmed paid and booked-with-no-payment are separate columns', /no bank or card payment found/.test(cxExport[0][2]) && cxOwner && cxOwner[1] === 0 && cxOwner[2] === 900, cxOwner);
 check('a vendor refund lowers the payee total ($700 - $200 = $500, under $600, not listed)', apPays.some(function (p) { return p.refund === true && p.amount_minor === -20000; }) && !apList.rows.some(function (r) { return r.payee === 'BOB'; }) && apList.rows.some(function (r) { return r.payee === 'ACE REPAIR' && r.total_minor === 80000 && r.count === 1; }), apList);
 check('Wave payments: payroll never a 1099 payment; a card-funded expense is marked by card', wp.length === 2 && wp.some(function (p) { return p.payee === 'FIX IT' && p.by_card; }) && wp.some(function (p) { return p.payee === 'BOB' && !p.by_card; }), wp);
 var purposeLines = ['Freight & Shipping Costs', 'Purchases – Resale Items', 'Contract labor', 'Cost of goods sold'].map(function (account, i) {
@@ -314,7 +316,7 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     check('route: 1099 always covers the whole calendar year, says so', r.status === 200 && r.j.year === '2025' && r.j.segments[0].from === '2025-01-01' && /whole calendar year/.test(r.j.notes.join(' ')) && r.j.data.rows.some(function (x) { return x.payee === 'BOB' && x.total_minor === 70000; }), r.j);
     var exported1099 = L.exportRows('list_1099', r.j.data);
     var exportedBob = exported1099.find(function (row) { return row[0] === 'BOB'; });
-    check('1099 workbook source, amount and currency use actual year and payment records', r.j.from === '2025-01-01' && r.j.to === '2025-12-31' && r.j.basis === 'Payments in USD' && exported1099[0][1].includes('USD') && exportedBob[1] === 700 && exportedBob[8] === L.SOURCES.wave_cash);
+    check('1099 workbook source, amount and currency use actual year and payment records', r.j.from === '2025-01-01' && r.j.to === '2025-12-31' && r.j.basis === 'Payments in USD' && exported1099[0][1].includes('USD') && exportedBob[1] === 700 && exportedBob[2] === 0 && exportedBob[9] === L.SOURCES.wave_cash); // CHANGED ON PURPOSE (Codex 06:05Z): new column 3 = booked with no bank or card payment found
     missingRpc.tax_pack_cash_lines = true;
     r = await call({ company: 'nextrade', report: 'list_1099', from: '2025-01-01', to: '2025-12-31' });
     check('unavailable annual payee source is distinguishable from zero eligible companies', r.status === 200 && r.j.data === null && r.j.segments[0].status === 'unavailable');

@@ -670,8 +670,8 @@ export function exportRows(report, data) {
       if (a.summary.overpaid_minor) { rows.push(['', 'Overpaid / credits (not in the total)', '', '', '', d2(a.summary.overpaid_minor)]); }
     });
   } else if (report === 'list_1099') {
-    rows.push(['Payee', 'Paid in ' + data.year + ' (USD, known card payments excluded)', 'Payments', 'First', 'Last', 'Looks like', 'Accounts', 'Check', 'Sources']);
-    (data.rows || []).forEach(function (r) { rows.push([r.payee, d2(r.total_minor), r.count, r.first, r.last, r.entity_words, r.accounts.join('; '), r.flags.join(' · '), (r.sources || []).map(function (s) { return SOURCES[s] || s; }).join('; ')]); });
+    rows.push(['Payee', 'Paid in ' + data.year + ' (USD, known card payments excluded)', 'Booked, no bank or card payment found (USD)', 'Payments', 'First', 'Last', 'Looks like', 'Accounts', 'Check', 'Sources']);
+    (data.rows || []).forEach(function (r) { rows.push([r.payee, d2(r.total_minor - n(r.unconfirmed_minor)), d2(n(r.unconfirmed_minor)), r.count, r.first, r.last, r.entity_words, r.accounts.join('; '), r.flags.join(' · '), (r.sources || []).map(function (s) { return SOURCES[s] || s; }).join('; ')]); });
   } else if (report === 'readiness') {
     rows.push(['Status', 'Area', 'What']);
     (data.items || []).forEach(function (r) { rows.push([r.level === 'gap' ? 'GAP' : r.level === 'check' ? 'CHECK' : 'OK', r.area, r.text]); });
