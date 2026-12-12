@@ -13,7 +13,7 @@ export var ACCOUNTANT_ROLE = 'accountant';
 // the only server routes an accountant sign-in opens (exact paths)
 // + the archived books (Wave / QuickBooks transaction history, Max 6 Dec: "also available for ... accountant permission") — that route
 // opens only the books whose Tax pack company switch is on, payroll only with "Tax pack: payroll".
-export var ACCOUNTANT_ALLOWED_API = ['/api/accounting/tax-pack', '/api/accounting/accountant', '/api/accounting/ktc-wave-archive', '/api/accounting/monthly-statement-original'];
+export var ACCOUNTANT_ALLOWED_API = ['/api/accounting/tax-pack', '/api/accounting/accountant', '/api/accounting/ktc-wave-archive', '/api/accounting/monthly-statement-original', '/api/accounting/statements'];
 export var ACCOUNTANT_REFUSED = 'This sign-in opens the accountant pages only (Tax pack, bank lines, categories, transaction history) — nothing else in the Hub is shown to it.';
 
 export function requestPath(request) {

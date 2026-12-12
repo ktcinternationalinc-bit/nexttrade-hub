@@ -50,6 +50,7 @@ export function itemVisible(key, ctx) {
   var c = ctx || {}; var reports = !!(c.allowed && c.allowed.length);
   var anyArea = ['bank', 'categories', 'statements'].some(function (a) { return companiesFor(c.acct, a).length > 0; });
   if (key === 'bank' || key === 'categories') { return companiesFor(c.acct, key).length > 0; }
+  if (key === 'statements') { return reports || companiesFor(c.acct, 'statements').length > 0; } // Build 1: accountants switched on for a company's bank statements
   if (key === 'payroll') { return reports && c.payroll === true; } // super admin, accountants, "Tax pack: payroll" (the server decides)
   if (key === 'history') { return !!(c.histBooks && c.histBooks.length); }
   if (DATA_SECTIONS[key]) { return reports || anyArea; }

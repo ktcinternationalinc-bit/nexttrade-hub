@@ -13,7 +13,7 @@ export var ACCOUNTANT_COMPANY_SHORT = { ktc: 'KTC', nextrade: 'Nextrade', rtm: '
 // the same names the Tax pack uses (tax-pack-reports.js TP_COMPANY_PERMS) — Reports per company
 export var REPORTS_PERMS = { ktc: 'tax_pack.company.ktc', nextrade: 'tax_pack.company.nextrade', rtm: 'tax_pack.company.rtm' };
 export var ACCOUNTANT_AREAS = ['bank', 'categories', 'categories_edit', 'statements'];
-export var ACCOUNTANT_AREA_LABELS = { reports: 'Reports (P&L, balance sheet, Tax pack)', bank: 'Bank transactions', categories: 'Categories', categories_edit: 'Change categories' };
+export var ACCOUNTANT_AREA_LABELS = { reports: 'Reports (P&L, balance sheet, Tax pack)', bank: 'Bank transactions', categories: 'Categories', categories_edit: 'Change categories', statements: 'Bank statements & reconciliation' };
 export var ACCOUNTANT_PERM_PREFIX = 'accountant.';
 
 export function accountantPerm(area, company) {
@@ -32,7 +32,8 @@ export var ACCOUNTANT_PERMS = (function () {
 export function seesPayroll(role, hasPayrollSwitch) { return hasPayrollSwitch === true || String(role || '') === 'accountant'; }
 export function isAccountantPerm(perm) { return ACCOUNTANT_PERMS.indexOf(String(perm || '')) >= 0; }
 
-// isSuperAdmin: the verified super admin (everything). has(perm) → boolean. → { ktc: { reports, bank, categories, categories_edit }, ... }
+// isSuperAdmin: the verified super admin (everything). has(perm) → boolean. → { ktc: { reports, bank, categories, categories_edit, statements }, ... }
+// statements = "Bank statements & reconciliation" (the Accounting portal; who may do what there: statement-portal-rules.js)
 // Change categories counts only together with Bank transactions (nobody changes a line they cannot see); Categories (the list) is
 // open to a person who may change categories.
 export function accountantScope(isSuperAdmin, has, reportsOpen) {
@@ -41,7 +42,7 @@ export function accountantScope(isSuperAdmin, has, reportsOpen) {
     function on(area) { return isSuperAdmin === true || (typeof has === 'function' && has(accountantPerm(area, c)) === true); }
     var bank = on('bank');
     var edit = bank && on('categories_edit');
-    out[c] = { reports: on('reports') && reportsOpen !== false, bank: bank, categories: on('categories') || edit, categories_edit: edit };
+    out[c] = { reports: on('reports') && reportsOpen !== false, bank: bank, categories: on('categories') || edit, categories_edit: edit, statements: on('statements') };
   });
   return out;
 }

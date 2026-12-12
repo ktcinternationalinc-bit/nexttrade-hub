@@ -87,7 +87,9 @@ var ACCOUNTANT_API = '/api/accounting/accountant';
 // switch per book and payroll itself (test-v55-83-ktc-wave-archive.js).
 var ARCHIVE_API = '/api/accounting/ktc-wave-archive';
 var ORIGINAL_API = '/api/accounting/monthly-statement-original';
-var OPEN_TO_ACCOUNTANT = [TAX_PACK_API, ACCOUNTANT_API, ARCHIVE_API, ORIGINAL_API];
+// 12 Dec (Accounting portal Build 1): bank statements & reconciliation — its own per-company switches decide the rest
+var STATEMENTS_API = '/api/accounting/statements';
+var OPEN_TO_ACCOUNTANT = [TAX_PACK_API, ACCOUNTANT_API, ARCHIVE_API, ORIGINAL_API, STATEMENTS_API];
 
 // ---- route classification (step 2 of the GM job: list every route that lets someone in without the shared sign-in check)
 var FENCED_RE = /assertPermission|authorizeBank[A-Za-z]*|taxPackIdentity|authorizeMonthlyStatementAccount|verifiedCaller|waveCaller|notifySender|authorizeLedgerly|authorizePlaidOperation|createPlaidAuthorizer|requireUser|fenceSignIn|createBackupHandlers|createLedgerlyDataHandler|createBankVisibilityHandlers|authorizeWaveHistory|createUserAdminHandlers|requireSignedIn|requirePermission|from '\.\.\/_auth'|from '\.\.\/\.\.\/_auth'/;
@@ -117,18 +119,19 @@ var OPEN_NO_SIGN_IN = [];
 
     console.log('2. the shared sign-in check, walked over every Hub API route (' + PATHS.length + ' routes)');
     state.role = 'accountant';
-    var leaks = [], wrongMsg = [], taxPackOk = false, acctRouteOk = false, archiveOk = false, originalOk = false;
+    var leaks = [], wrongMsg = [], taxPackOk = false, acctRouteOk = false, archiveOk = false, originalOk = false, statementsOk = false;
     for (var i = 0; i < PATHS.length; i++) {
       var p = PATHS[i];
       try {
         var who = await BV.authorizeBankIdentity(req(p), createClient, ENV);
-        if (p === TAX_PACK_API) { taxPackOk = who && who.profileId === PROF; } else if (p === ACCOUNTANT_API) { acctRouteOk = who && who.profileId === PROF; } else if (p === ARCHIVE_API) { archiveOk = who && who.profileId === PROF; } else if (p === ORIGINAL_API) { originalOk = who && who.profileId === PROF; } else { leaks.push(p); }
+        if (p === TAX_PACK_API) { taxPackOk = who && who.profileId === PROF; } else if (p === ACCOUNTANT_API) { acctRouteOk = who && who.profileId === PROF; } else if (p === ARCHIVE_API) { archiveOk = who && who.profileId === PROF; } else if (p === ORIGINAL_API) { originalOk = who && who.profileId === PROF; } else if (p === STATEMENTS_API) { statementsOk = who && who.profileId === PROF; } else { leaks.push(p); }
       } catch (e) {
         if (OPEN_TO_ACCOUNTANT.indexOf(p) >= 0) { leaks.push('REFUSED ' + p + ': ' + e.message); }
         else if (!(e.status === 403 && e.message === fence.ACCOUNTANT_REFUSED)) { wrongMsg.push(p + ' ' + e.status + ' ' + e.message); }
       }
     }
-    check('every route outside the four explicitly permitted accountant routes refuses accountant sign-in (403)', leaks.length === 0 && wrongMsg.length === 0, { leaks: leaks, wrongMsg: wrongMsg });
+    check('the statements portal route lets the accountant in (its own per-company switches decide the rest)', statementsOk);
+    check('every route outside the five explicitly permitted accountant routes refuses accountant sign-in (403)', leaks.length === 0 && wrongMsg.length === 0, { leaks: leaks, wrongMsg: wrongMsg });
     check('only the exact statement-original endpoint is allowed into its scoped authorization checks', originalOk && !fence.accountantMayUse(req(ORIGINAL_API + '-other')));
     check('the Tax pack route still lets the accountant in', taxPackOk);
     check('the accountant route lets the accountant in (its own switches decide the rest)', acctRouteOk);

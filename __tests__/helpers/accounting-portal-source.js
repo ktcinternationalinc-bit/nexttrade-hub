@@ -39,7 +39,8 @@ function browserStubs(extra) {
   return Object.assign({ '../../lib/supabase': { supabase: {} }, '../../lib/hub-fetch': { hubFetch: function () { return Promise.reject(new Error('no network in tests')); } },
     '../AccountantPanels': { AccountantBank: function () { return null; }, AccountantCategories: function () { return null; }, accountantCall: function () { return Promise.resolve({ ok: false }); } },
     '../KtcWaveArchivePanel': { __esModule: true, default: function () { return null; }, archiveScope: function () { return Promise.resolve([]); } },
-    '../MonthlyBankStatements': { __esModule: true, default: function () { return null; } } }, extra || {});
+    '../MonthlyBankStatements': { __esModule: true, default: function () { return null; } },
+    '../BankStatementsPortal': { __esModule: true, default: function () { return null; } } }, extra || {});
 }
 
 module.exports = { SHELL_FILES: SHELL_FILES, DATA_FILES: DATA_FILES, portalDir: portalDir, portalSource: portalSource, loadPortal: loadPortal, browserStubs: browserStubs };

@@ -8,7 +8,7 @@
 // every request per company on the server — this screen only shows what they answered. READ-ONLY apart from what those routes allow.
 import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
-import MonthlyBankStatements from '../MonthlyBankStatements';
+import BankStatementsPortal from '../BankStatementsPortal'; // Accounting portal Build 1: real statement PDFs + reconcile (the server decides per company)
 import { TP_COMPANIES, TP_BASES, TP_WORKBOOK, TP_PORTAL_REPORTS, periodOf, yearsFor, yearPeriod, yearName, monthNames, fiscalEnd } from '../../lib/tax-pack-reports';
 // KTC: Cash / Accrual switch (Max 9 Dec 2026: "a button that shows us based on accrual and based on cash" — cash is what the taxes are
 // filed on, so it is the default). Nextrade and RTM are cash only, so the switch is not shown for them.
@@ -218,7 +218,7 @@ export default function AccountingPortal() {
             <main className="tp-body">
               {busy && busy !== 'Reading…' && <div role="status" style={{ background: '#111', border: '1px solid ' + C.line, padding: '6px 10px', marginBottom: 10, color: C.dim }}>{busy}</div>}
               {section === 'home' && mayOpen && <PortalHome company={company} period={period} yearPeriod={yearPeriod(company, year)} basis={basis} ask={ask} onOpen={go} canOpen={canOpen} mayOpen={mayOpen} theme={THEME} />}
-              {section === 'statements' && allowed && allowed.length > 0 && <div><h2 style={{ fontSize: 20, margin: '0 0 4px' }}>{here.item[1]}</h2><div style={{ color: C.dim, fontSize: 14, marginBottom: 6 }}>{here.item[2]}</div><MonthlyBankStatements companies={allowed} /></div>}
+              {section === 'statements' && ((allowed && allowed.length > 0) || companiesFor(acct, 'statements').length > 0) && <div><h2 style={{ fontSize: 20, margin: '0 0 4px' }}>{here.item[1]}</h2><div style={{ color: C.dim, fontSize: 14, marginBottom: 6 }}>{here.item[2]}</div><BankStatementsPortal /></div>}
               {section === 'bank' && <AccountantBank companies={companiesFor(acct, 'bank')} scope={acct && acct.companies} windowFrom={acct && acct.window_from} />}
               {section === 'categories' && <AccountantCategories companies={companiesFor(acct, 'categories')} />}
               {Part && <Part key={section + company} company={company} from={period ? period.from : ''} to={period ? period.to : ''} scope={acct} theme={THEME} />}
