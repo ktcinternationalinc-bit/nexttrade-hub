@@ -582,6 +582,12 @@ const ACCOUNTANT_GRID_ROWS = [
   { area: 'bank', label: 'Bank transactions', hint: 'May see the company’s bank lines (read only). Private accounts and payroll lines stay hidden.' },
   { area: 'categories', label: 'Categories', hint: 'May see the company’s category list (read only).' },
   { area: 'categories_edit', label: 'Change categories', hint: 'May change the category of one bank line at a time (needs Bank transactions for the same company). No rule is learned; no other line changes. Payroll lines stay with the super admin.' },
+  // the Accounting portal (Max 11-12 Dec 2026: "put it into one big portal"; "Journal entries need to be in the accounting area")
+  { area: 'sales', label: 'Sales', hint: 'May see the company’s invoices, customers and their balances, customer statements, open balances and write-offs (read only). Egypt is never shown.' },
+  { area: 'purchases', label: 'Purchases', hint: 'May see the company’s bills, vendors and their balances, vendor statements, vendor credits and what was paid from which account (read only).' },
+  { area: 'journal', label: 'Write journal entries', hint: 'May write a journal entry for this company. It waits until a DIFFERENT person (the super admin or someone with “Journals: approve”) approves it. The list of journal entries also opens with Reports.' },
+  { area: 'close', label: 'Month-end and audit trail', hint: 'May see which months are closed (by whom and when) and the company’s audit trail (read only).' },
+  { area: 'documents', label: 'Documents', hint: 'May open and download the company’s bill attachments and the saved files of its archived books, and the vault folders shared with this person. Payroll files follow the payroll rule.' },
 ];
 const ACCOUNTANT_GRID_COMPANIES = [['ktc', 'KTC'], ['nextrade', 'Nextrade'], ['rtm', 'RTM']];
 const TAX_PACK_COMPANY_KEYS = ['tax_pack.company.ktc', 'tax_pack.company.nextrade', 'tax_pack.company.rtm'];
@@ -1555,7 +1561,7 @@ export default function SettingsTab({ toast, user, users, onReload, isAdmin, use
                             {mine['tax_pack.view'] !== true && <div className="text-[10px] text-amber-800 mt-1">The Tax pack stays closed until “Can open the Tax pack” is ticked.</div>}
                             {mine['tax_pack.view'] === true && !TAX_PACK_COMPANY_KEYS.some(k => mine[k] === true) && <div className="text-[10px] text-amber-800 mt-1">Tick at least one company — with none ticked the Tax pack shows nothing.</div>}
                             <table className="mt-2 text-[11px] text-slate-800" data-testid={'accountant-access-' + u.id}>
-                              <thead><tr><th className="text-left pr-3 font-semibold">Bank and categories</th>{ACCOUNTANT_GRID_COMPANIES.map(c => <th key={c[0]} className="px-2 font-semibold">{c[1]}</th>)}</tr></thead>
+                              <thead><tr><th className="text-left pr-3 font-semibold">Accountant pages</th>{ACCOUNTANT_GRID_COMPANIES.map(c => <th key={c[0]} className="px-2 font-semibold">{c[1]}</th>)}</tr></thead>
                               <tbody>{ACCOUNTANT_GRID_ROWS.map(row => (
                                 <tr key={row.area} title={row.hint}><td className="pr-3">{row.label}</td>{ACCOUNTANT_GRID_COMPANIES.map(c => {
                                   const key = accountantPerm(row.area, c[0]); const has = mine[key] === true;

@@ -110,6 +110,21 @@ export function currentSettlements(history) {
   return Object.keys(last).map(function (k) { return last[k]; }).filter(function (h) { return h.action === 'settle'; });
 }
 
+// The settlement that stands now for each of these invoices, read from the one settle table — for SHOWING to the super admin only
+// (the Accounting portal's Sales section). It never feeds a balance, the books, the tax pack, P&L or profitability. → { error, byInvoice }
+export async function settleDetailsFor(db, invoiceIds) {
+  var ids = []; var seen = {};
+  (invoiceIds || []).forEach(function (x) { if (x && !seen[x]) { seen[x] = 1; ids.push(x); } });
+  var rows = [];
+  for (var i = 0; i < ids.length; i += 200) {
+    var r = await db.from('accounting_invoice_settlements').select('invoice_id, action, note, amount, balance_at_time, actor_name, created_at').in('invoice_id', ids.slice(i, i + 200));
+    if (r.error) { return { error: r.error, byInvoice: {} }; }
+    rows = rows.concat(r.data || []);
+  }
+  var by = {}; currentSettlements(rows).forEach(function (h) { by[h.invoice_id] = h; });
+  return { error: null, byInvoice: by };
+}
+
 // The Settle bucket card: the settle amounts of every invoice settled now. invoicesById: { id: invoice row } — an invoice that is
 // not settled any more on its row (or is missing) is left out, so the card always matches what the screens show.
 export function settleBucket(history, invoicesById) {
