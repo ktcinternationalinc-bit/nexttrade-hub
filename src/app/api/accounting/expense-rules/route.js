@@ -627,6 +627,10 @@ export async function POST(req) {
       // date window; fail-soft: on any error the chips fall back to the
       // simple matched flag.
       var appliedBy = {}; var legsBy = {}; var billLegsBy = {}; // v55.83-RM — bill payments per bank line
+      // v55.83-AHR (Max 13 Dec: "partially categorized should still show up under uncategorized ... so money doesn't get lost")
+      // — the parked (uncategorized) part and the customer credit kept from a deposit are counted apart, so the screen can say
+      // where every dollar went: invoices / bills / credit held for a customer / parked as uncategorized / not placed.
+      var parkedBy = {}; var creditBy = {}; var creditWhoBy = {};
       try {
         var pageAny = async function (mk) { // v55.83-RC — past the 1,000-row cap
           var accP = [];
@@ -665,8 +669,30 @@ export async function POST(req) {
           if (!u7.bank_transaction_id) { return; }
           appliedBy[u7.bank_transaction_id] = Math.round(((appliedBy[u7.bank_transaction_id] || 0) + (Number(u7.amount) || 0)) * 100) / 100;
           legsBy[u7.bank_transaction_id] = (legsBy[u7.bank_transaction_id] || 0) + 1;
+          parkedBy[u7.bank_transaction_id] = Math.round(((parkedBy[u7.bank_transaction_id] || 0) + (Number(u7.amount) || 0)) * 100) / 100; // AHR
         });
-      } catch (eApW) { appliedBy = {}; legsBy = {}; }
+        // v55.83-AHR — an OPEN customer credit kept from a deposit (the extra a customer paid) is placed money too: it is held for
+        // that customer, not lost and not uncategorized. (A credit later put on an invoice becomes an invoice payment on the SAME
+        // deposit and its row is no longer open, so it is never counted twice.)
+        var crWinA = await pageAny(function () { return db.from('customer_credits').select('id, source_transaction_id, amount, status, accounting_customer_id').eq('status', 'open'); });
+        var crCustIds = [];
+        ((crWinA && crWinA.data) || []).forEach(function (c7) {
+          if (!c7.source_transaction_id || String(c7.status || 'open') !== 'open') { return; }
+          var k7 = c7.source_transaction_id;
+          appliedBy[k7] = Math.round(((appliedBy[k7] || 0) + (Number(c7.amount) || 0)) * 100) / 100;
+          creditBy[k7] = Math.round(((creditBy[k7] || 0) + (Number(c7.amount) || 0)) * 100) / 100;
+          legsBy[k7] = (legsBy[k7] || 0) + 1;
+          if (c7.accounting_customer_id) { (creditWhoBy[k7] = creditWhoBy[k7] || []).push(c7.accounting_customer_id); if (crCustIds.indexOf(c7.accounting_customer_id) < 0) { crCustIds.push(c7.accounting_customer_id); } }
+        });
+        if (crCustIds.length) {
+          var crNames = {};
+          for (var ci7 = 0; ci7 < crCustIds.length; ci7 += 200) {
+            var crN = await db.from('accounting_customers').select('id, company_name, contact_name').in('id', crCustIds.slice(ci7, ci7 + 200));
+            ((crN && crN.data) || []).forEach(function (n7) { crNames[n7.id] = n7.company_name || n7.contact_name || ''; });
+          }
+          Object.keys(creditWhoBy).forEach(function (k8) { var nm8 = []; creditWhoBy[k8].forEach(function (id8) { var w8 = crNames[id8] || 'a customer'; if (nm8.indexOf(w8) < 0) { nm8.push(w8); } }); creditWhoBy[k8] = nm8.join(', '); });
+        }
+      } catch (eApW) { appliedBy = {}; legsBy = {}; parkedBy = {}; creditBy = {}; creditWhoBy = {}; }
       // v55.83-RM (Max, Nov 9 12:49: "We should always click on the wire transactions ... and see the bills associated to it and
       // history") — which bank lines ARE a prepared wire (WP-…), and which paid bills as a wire without one
       var wireBy = {}; var wiresBy = {}; // v55.83-SU — one bank line can carry several requests: keep them all
@@ -715,6 +741,7 @@ export async function POST(req) {
           matched: !!t7.matched_invoice_id, transfer: !!t7.transfer_group_id, pending: t7.pending === true, review_status: t7.review_status,
           third_party: t7.third_party_payer || null, advance: t7.advance_flag === true,
           applied: appliedBy[t7.id] || 0, applied_legs: legsBy[t7.id] || 0,
+          parked: parkedBy[t7.id] || 0, credit_held: creditBy[t7.id] || 0, credit_for: (typeof creditWhoBy[t7.id] === 'string' ? creditWhoBy[t7.id] : null), // v55.83-AHR
           // v55.83-RM — the wire this line is (or: a money-out that paid bills like a wire, with no approved wire)
           wires: wiresBy[t7.id] || null,
           wire: wireBy[t7.id] || ((t7.direction === 'out' && billLegsBy[t7.id] > 0 && /\bWIRE\b|\bWT\b|FEDWIRE|SWIFT|WIRE TRANSFER/i.test(wfull.join(' '))) ? { kind: 'bank', id: t7.id } : null) };

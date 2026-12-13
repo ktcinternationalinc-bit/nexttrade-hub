@@ -24,7 +24,7 @@ export function BalanceCell(props) {
 
 // 4 Dec 2026 (Max: "we need to place overpayments on invoices and keep track of the over or under payments by customers") —
 // put one open credit on one of the same customer's unpaid invoices. The server (bank-write apply_credit) checks everything again.
-function ApplyCredit(props) {
+export function ApplyCredit(props) { // v55.83-AHR — also used by Customers & balances ("Use credit")
   var h = props.h; var owed = props.owed || [];
   var first = owed.length ? owed[0].invoice_id : '';
   var si = React.useState(first); var pick = si[0]; var setInv = si[1];

@@ -1978,6 +1978,17 @@ export async function POST(req) {
         // parked (UNCATEGORIZED/unapplied) money counts as placed too
         var apUn = await db.from('unapplied_deposits').select('amount, status').eq('bank_transaction_id', txDm.data.id).eq('status', 'open');
         ((apUn && apUn.data) || []).forEach(function (u0) { apDm = r2(apDm + (Number(u0.amount) || 0)); apDetail.push({ kind: 'unapplied', amount: r2(u0.amount) }); });
+        // v55.83-AHR (Max 13 Dec) — the extra a customer paid, kept as an OPEN customer credit from this deposit, is placed money
+        // (held for that customer). Before this it was missed, so the popup showed it as "remaining" and offered to park it as
+        // UNCATEGORIZED — which would have counted the same dollars twice.
+        var apCr = await db.from('customer_credits').select('amount, status, notes, accounting_customer_id').eq('source_transaction_id', txDm.data.id).eq('status', 'open');
+        var apCrRows = (apCr && apCr.data) || [];
+        if (apCrRows.length) {
+          var apCrIds = []; apCrRows.forEach(function (c0) { if (c0.accounting_customer_id && apCrIds.indexOf(c0.accounting_customer_id) < 0) { apCrIds.push(c0.accounting_customer_id); } });
+          var apCrBy = {};
+          if (apCrIds.length) { var apCrN = await db.from('accounting_customers').select('id, company_name, contact_name').in('id', apCrIds); ((apCrN && apCrN.data) || []).forEach(function (n0) { apCrBy[n0.id] = n0.company_name || n0.contact_name || null; }); }
+          apCrRows.forEach(function (c1) { apDm = r2(apDm + (Number(c1.amount) || 0)); apDetail.push({ kind: 'credit', amount: r2(c1.amount), party: apCrBy[c1.accounting_customer_id] || null, note: c1.notes || null }); });
+        }
       } catch (eAp) { apDm = 0; }
       var toksDm = String((txDm.data.merchant_name || '') + ' ' + (txDm.data.name || '')).toLowerCase().split(/[^a-z0-9&]+/).filter(function (t0) { return t0.length >= 3; });
       var scored = openDm.map(function (v) {
@@ -1995,7 +2006,7 @@ export async function POST(req) {
         return { invoice: fullBy[x.v.id] || null, id: x.v.id, ref: x.v.invoice_number, rel: x.v.release_number || null,
           customer: x.v.customer, open: x.v.open_balance, total: x.v.total, due: x.v.due_date, score: x.sc, exact: Math.abs(x.v.open_balance - amtDm) <= 0.01 };
       }).filter(function (c9) { return c9.invoice; });
-      var txOutDm = Object.assign({}, txDm.data, { applied: apDm, remaining: Math.max(0, r2(amtDm - apDm)), applied_detail: apDetail });
+      var txOutDm = Object.assign({}, txDm.data, { applied: apDm, remaining: Math.max(0, r2(amtDm - apDm)), applied_detail: apDetail, over_by: Math.max(0, r2(apDm - amtDm)) }); // AHR: over_by
       return NextResponse.json({ ok: true, txn: txOutDm, candidates: candsDm, api_build_marker: API_BUILD_MARKER });
     }
 

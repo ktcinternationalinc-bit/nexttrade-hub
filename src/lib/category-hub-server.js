@@ -320,6 +320,15 @@ export async function matchKtcLines(db, lines, acc) {
   return { byHub: byHub, asked: want.length };
 }
 
+// v55.83-AHR — every KTC Hub bank line ↔ its tax-record line in one period (the same one-to-one tie as everywhere: same account by its
+// last digits, same amount, within 3 days), for hub-follow-server (the Tax portal follows KTC transactions). → { pairs, byTxn } | { error }
+export async function ktcFollowPairs(db, from, to) {
+  var acc = await ktcWaveAccounts(db); if (acc.error) { return { error: acc.error }; }
+  var ids = Object.keys(acc.byAccount).filter(function (id) { return acc.byAccount[id].names.length > 0; });
+  if (!ids.length) { return { pairs: [], byTxn: {} }; }
+  var pp = await pairPeriod(db, acc, ids, from, to); if (pp.error) { return { error: pp.error }; }
+  return { pairs: pp.pairs, byTxn: pp.byTxn };
+}
 
 // ── move a Wave transaction's income / expense side to another tax account (a Hub move; Wave itself is never changed) ─────────────────
 // side: waveSideOf(...) of kind 'one' · to: { account_key, account_name }. The database moves one transaction + ORIGINAL account at a

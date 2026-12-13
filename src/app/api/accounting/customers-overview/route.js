@@ -13,7 +13,7 @@ import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { buildCustomersOverview, maskOverviewTotals, maskOverviewInsight } from '../../../../lib/customers-overview';
 import { isSettleSqlMissing } from '../../../../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 
-var API_BUILD_MARKER = 'v55.83-VN-customers-overview';
+var API_BUILD_MARKER = 'v55.83-AHR-customers-overview';
 var PAGE = 1000; var MAX_ROWS = 60000;
 function admin() { return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY); }
 function bad(msg, status) { return NextResponse.json({ error: msg }, { status: status || 400 }); }
@@ -56,6 +56,8 @@ export async function POST(req) {
     }
     var customers = await fetchAll(function () { return db.from('accounting_customers').select('id, company_name, contact_name, business_tag').order('id', { ascending: true }); });
     var payments = await fetchAll(function () { return db.from('accounting_invoice_payments').select('id, accounting_invoice_id, amount, payment_date, voided, sync_status').order('id', { ascending: true }); });
+    // v55.83-AHR (Max 13 Dec 2026) — the credits we hold for customers (open only: the extra a customer paid, not yet on an invoice)
+    var credits = await fetchAll(function () { return db.from('customer_credits').select('id, accounting_customer_id, amount, status, notes, created_at, wave_business_id').eq('status', 'open').order('id', { ascending: true }); });
 
     // arrival dates: the Nextrade warehouse feed the Hub is set to read (staging until production is switched). When that
     // feed cannot be read the report still comes back, without arrival dates, and says so.
@@ -71,13 +73,15 @@ export async function POST(req) {
     } catch (eW) { warehouse = []; whNote = 'The warehouse arrival dates could not be read just now, so none are shown.'; }
 
     var report = buildCustomersOverview({
-      invoices: invoices, customers: customers, payments: payments, warehouse: warehouse,
+      invoices: invoices, customers: customers, payments: payments, warehouse: warehouse, credits: credits,
       from: body.date_from || '', to: body.date_to || '', floor: vwin.floor || null,
       today: new Date().toISOString().substring(0, 10), business: body.business === 'EG' ? 'EG' : 'US'
     });
     report = maskOverviewTotals(report, canTotals);
     var ins = await assertPermission(db, userId, 'accounting.managerial_insight', req); // Max 9 Dec — invoice totals need Managerial accounting insight
     report = maskOverviewInsight(report, !!(ins && ins.ok === true));
+    // "Use credit" puts a credit on an open invoice through bank-write apply_credit, which needs Payments: Match (checked there again)
+    var pm = await assertPermission(db, userId, 'payments.match', req); report.can_use_credit = !!(pm && pm.ok === true);
     report.ok = true;
     report.warehouse_source = whSource; report.warehouse_is_staging = whSource !== 'nextrade-live'; report.warehouse_note = whNote;
     report.api_build_marker = API_BUILD_MARKER;

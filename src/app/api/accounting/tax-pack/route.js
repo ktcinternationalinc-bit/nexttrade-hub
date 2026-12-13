@@ -20,7 +20,7 @@ import {
 } from '../../../../lib/tax-pack-reports';
 import { basisFor, basisWords, cashAdjustFromWave, pnlSourceEvidence } from '../../../../lib/tax-pack-reports';
 import {
-  isMissing, waveTotals, waveLines, clickbooks, cashTotals, cashLines, reconciledMonths, archiveReconciliations, bankLines, bankCategories, bankAccounts,
+  isMissing, clickbooks, cashTotals, cashLines, reconciledMonths, archiveReconciliations, bankLines, bankCategories, bankAccounts,
   hubInvoices, hubBills, hubPaidInvoiceNumbers, unlinkedWavePayments, feedStatus, rtmHubCoverage,
 } from '../../../../lib/tax-pack-server';
 import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access';
@@ -41,6 +41,9 @@ import { rtmLeftWords, internalViewAllowed, INTERNAL_REFUSED, ktcRtmFromWave, kt
 // KTC Internal view: the lines behind every amount (Codex QA 12 Dec 2026), on Period Stats' rule — KTC's bills paid via RTM (Max 12 Dec 2026)
 import { internalPick, internalBillLines, internalIeLines, internalBridgeWords, internalUsd, INTERNAL_SOURCE, INTERNAL_NO_MOVES, INTERNAL_NO_BILLS } from '../../../../lib/tax-pack-reports';
 import { ktcBillsViaRtm, rtmProviderPayInputs } from '../../../../lib/tax-pack-server';
+// v55.83-AHR (Max 13 Dec 2026: "whatever is on the KTC transactions ... as priority 1") — every KTC Wave read of the Tax pack / Tax portal
+// is the tax record with each customer deposit split the way KTC transactions holds it (hub-follow-server; nothing stored, Wave untouched).
+import { waveTotalsFollow as waveTotals, waveLinesFollow as waveLines, followNote } from '../../../../lib/hub-follow-server';
 import { RTM_PROVIDER_PAYS_UNTIL } from '../../../../lib/rtm-provider-pays'; // v55.83-AHP
 
 export const dynamic = 'force-dynamic';
@@ -126,9 +129,10 @@ export async function POST(req) {
   var basis = basisFor(company, body.basis);
   var db = who.db; var out = { ok: true, company: company, report: report, from: from, to: to, basis: basisWords(company, basis), basis_key: basis, notes: [], sources: SOURCES, companies: who.companies };
   try {
-    if (TP_PORTAL_ACTIONS[report]) { var pr = await buildPortal(db, who, company, report, from, to, out, body); if (pr && pr.fail) { return fail(pr.fail, pr.status || 503); } return NextResponse.json(out, { headers: HEADERS }); }
+    if (TP_PORTAL_ACTIONS[report]) { var pr = await buildPortal(db, who, company, report, from, to, out, body); if (pr && pr.fail) { return fail(pr.fail, pr.status || 503); } if (company === 'ktc') { addNote(out, await followNote(db, from, to)); } return NextResponse.json(out, { headers: HEADERS }); }
     var r = await build(db, who, company, report, from, to, out, body.internal === true);
     if (r && r.fail) { return fail(r.fail, r.status || 503); }
+    if (company === 'ktc') { addNote(out, await followNote(db, from, to)); } // v55.83-AHR
     return NextResponse.json(out, { headers: HEADERS });
   } catch (e) {
     return fail('The Tax pack could not be read.', 500);

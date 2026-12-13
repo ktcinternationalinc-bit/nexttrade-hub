@@ -58,6 +58,8 @@ import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from '../../../../lib/companies';
 import { US_WAVE_BUSINESS_ID, businessOfInvoice } from '../../../../lib/business-of';
 import { PAYROLL_RE } from '../../../../lib/tax-pack-reports';
 import { audit, auditStrict } from '../../../../lib/audit-server';
+import { followByHub } from '../../../../lib/hub-follow-server'; // v55.83-AHR — the tax record follows KTC transactions
+import { followSummary } from '../../../../lib/hub-follow';
 // v55.83-AGW — Tax portal → Income & expenses: moving one archived Wave line (sql/v55-83-AGW-portal-line-moves.sql)
 import { IE_MOVE_WORDS, IE_MOVE_STATUS, IE_MOVE_UNKNOWN, IE_SET_UNKNOWN, ieGroupWords, ieDbRefused, iePnlKeysFromCash } from '../../../../lib/portal-income-expenses';
 import { cashTotals, isMissing } from '../../../../lib/tax-pack-server';
@@ -265,6 +267,10 @@ export async function POST(req) {
           return Object.assign(w, { category_key: ckW, category: ckW ? (label[ckW] || ckW) : null, account: w.account_id ? (ac.labels[w.account_id] || w.wave_account) : w.wave_account,
             pending: w.hub_pending, transfer: w.hub_transfer, matched: !!(w.hub_id && hubMatched[w.hub_id]), category_by: null });
         });
+        // v55.83-AHR — a customer deposit's tax-record account follows KTC transactions: the split, in words (the saved account stays in
+        // tax_account, which a category change checks against)
+        var fbh = await followByHub(pv.db, useFrom, wTo);
+        if (fbh && !fbh.error) { waveRows.forEach(function (w) { var fp = w.hub_id ? fbh[w.hub_id] : null; if (fp) { w.tax_follow = followSummary(fp); } }); }
         lines = waveRows.concat(lines.filter(function (l) { return !wm.pairedHub[l.id]; }).map(function (l) { if (String(l.posted_date || l.date) <= CATEGORY_SYNC_LAST_DAY) { l.not_in_wave = true; } return l; }));
         lines.sort(function (a, b) { var da = String(a.posted_date || a.date); var dbb = String(b.posted_date || b.date); return da < dbb ? 1 : da > dbb ? -1 : 0; });
         var hsW = await readHubSettings(who.db);
@@ -575,6 +581,20 @@ export async function POST(req) {
       var custName = {}; ((cn && cn.data) || []).forEach(function (c) { custName[c.id] = c.company_name; });
       var applied = {}; (ip.data || []).forEach(function (p) { if (p.voided !== true) { applied[p.accounting_invoice_id] = (applied[p.accounting_invoice_id] || 0) + (Number(p.amount) || 0); } });
       var paidB = {}; (bp.data || []).forEach(function (p) { if (p.voided !== true) { paidB[p.bill_id] = (paidB[p.bill_id] || 0) + (Number(p.amount) || 0); } });
+      // v55.83-AHR (Max 13 Dec 2026) — the rest of where this line's money went: the open customer credit kept from it (the extra a customer
+      // paid) and the money parked as uncategorized — so the pieces add up to the whole line
+      var cc3 = await pv3.db.from('customer_credits').select('id, amount, status, notes, accounting_customer_id, created_at').eq('source_transaction_id', lid).eq('status', 'open');
+      var ud3 = await pv3.db.from('unapplied_deposits').select('id, amount, status, notes, created_at').eq('bank_transaction_id', lid).eq('status', 'open');
+      if (cc3.error || ud3.error) { return fail('The credits and parked money of this line could not be read — nothing was shown.', 503); }
+      var ccIds = []; (cc3.data || []).forEach(function (c) { if (c.accounting_customer_id && !custName[c.accounting_customer_id] && ccIds.indexOf(c.accounting_customer_id) < 0) { ccIds.push(c.accounting_customer_id); } });
+      if (ccIds.length) { var cn4 = await pv3.db.from('accounting_customers').select('id, company_name').in('id', ccIds); ((cn4 && cn4.data) || []).forEach(function (c) { custName[c.id] = c.company_name; }); }
+      var r2 = function (v) { return Math.round((Number(v) || 0) * 100) / 100; };
+      var credits3 = (cc3.data || []).filter(function (c) { return c.status === 'open'; }).map(function (c) { return { id: c.id, customer: custName[c.accounting_customer_id] || '', amount: r2(c.amount), note: c.notes || '', date: String(c.created_at || '').substring(0, 10) }; });
+      var parked3 = (ud3.data || []).filter(function (u) { return u.status === 'open'; }).map(function (u) { return { id: u.id, amount: r2(u.amount), note: u.notes || '', date: String(u.created_at || '').substring(0, 10) }; });
+      var sInv = 0; Object.keys(applied).forEach(function (k) { sInv += applied[k]; }); var sBill = 0; Object.keys(paidB).forEach(function (k) { sBill += paidB[k]; });
+      var sCr = 0; credits3.forEach(function (c) { sCr += c.amount; }); var sPk = 0; parked3.forEach(function (u) { sPk += u.amount; });
+      var amt3 = r2(ln.amount_abs); var all3 = r2(sInv + sBill + sCr + sPk);
+      var placed3 = { amount: amt3, invoices: r2(sInv), bills: r2(sBill), credits: r2(sCr), parked: r2(sPk), left: all3 > 0 && amt3 - all3 > 0.005 ? r2(amt3 - all3) : 0, over: all3 - amt3 > 0.005 ? r2(all3 - amt3) : 0 };
       var hist = await pv3.db.from('hub_audit_log').select('at, actor_id, action, details').eq('entity_id', lid).order('at', { ascending: false }).limit(50);
       var hRows = (hist && !hist.error && hist.data) || [];
       var actorIds = hRows.map(function (h) { return h.actor_id; }).filter(Boolean);
@@ -585,6 +605,7 @@ export async function POST(req) {
           category_key: ck3, category: ck3 ? (cl3 || ck3) : null, category_by: (company === 'ktc' ? ln.category_source : ln.company_category_source) || null, review_status: ln.review_status || null },
         invoices: usInv.map(function (i) { return { id: i.id, number: i.invoice_number || '', date: i.invoice_date, customer: custName[i.accounting_customer_id] || '', total: Number(i.total_amount) || 0, currency: i.currency || 'USD', applied: Math.round((applied[i.id] || 0) * 100) / 100 }; }),
         bills: (billRows.data || []).filter(function (b) { return b.wave_business_id === US_WAVE_BUSINESS_ID && !b.deleted_at; }).map(function (b) { return { id: b.id, number: b.bill_number || '', date: b.bill_date, vendor: b.vendor_name || '', total: Number(b.total_amount) || 0, paid: Math.round((paidB[b.id] || 0) * 100) / 100 }; }),
+        credits: credits3, parked: parked3, placed: placed3, // v55.83-AHR
         history: hRows.map(function (h) { return historyRow(h, names3); }), // v55.83-AHI — the same words everywhere (+ which screen)
         can_open_sales: mine.sales === true, can_open_purchases: mine.purchases === true });
     }

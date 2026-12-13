@@ -41,7 +41,7 @@ function billNote(kb) {
   if (!kb || !kb.action || kb.action === 'none') { return ''; }
   return ' ' + (BILL_WORDS[kb.action] || ('KTC bill: ' + String(kb.action).replace(/_/g, ' '))) + (kb.bill_number ? ' (bill ' + kb.bill_number + ')' : '') + '.';
 }
-function taxText(l) { return l.tax_account || (l.tax_accounts && l.tax_accounts.length ? l.tax_accounts.join(' + ') : '') || (l.tax_transfer ? 'Transfer — ' + (l.tax_transfer_account || 'own accounts') : ''); }
+function taxText(l) { return l.tax_follow || l.tax_account || (l.tax_accounts && l.tax_accounts.length ? l.tax_accounts.join(' + ') : '') || (l.tax_transfer ? 'Transfer — ' + (l.tax_transfer_account || 'own accounts') : ''); }
 function transferWords(l) { return 'KTC’s tax record books this as a transfer between KTC’s own accounts (' + (l.tax_transfer_account || 'own accounts') + '): never income, never spending.'; }
 // v55.83-AHM — a whole date the boxes may switch the period to (each typed digit changes a date box: 0002-…, 0020-… are not dates yet)
 export function fullDate(v) { return /^\d{4}-\d{2}-\d{2}$/.test(v || '') && v.substring(0, 4) >= '2000' && v.substring(0, 4) <= '2100'; }
@@ -404,6 +404,28 @@ export default function PortalTransactions(props) {
     { key: 'total', label: 'Total', type: 'money' },
     { key: 'paid', label: 'Paid from this line', type: 'money' },
   ];
+  // v55.83-AHR — the rest of where the money went: the credit held for the customer, the money parked as uncategorized
+  var credCols = [
+    { key: 'customer', label: 'Customer' },
+    { key: 'note', label: 'Why' },
+    { key: 'amount', label: 'Credit held', type: 'money' },
+  ];
+  var parkCols = [
+    { key: 'date', label: 'Parked on', type: 'date' },
+    { key: 'note', label: 'Note' },
+    { key: 'amount', label: 'Parked', type: 'money' },
+  ];
+  function placedLine(p) {
+    if (!p) { return null; }
+    var bits = [];
+    if (p.invoices > 0) { bits.push(money(p.invoices) + ' on invoices'); }
+    if (p.bills > 0) { bits.push(money(p.bills) + ' on bills'); }
+    if (p.credits > 0) { bits.push(money(p.credits) + ' credit held for the customer'); }
+    if (p.parked > 0) { bits.push(money(p.parked) + ' parked as uncategorized'); }
+    if (p.left > 0) { bits.push(money(p.left) + ' not placed'); }
+    if (!bits.length) { return null; }
+    return 'Where the money went: ' + money(p.amount) + ' = ' + bits.join(' + ') + (p.over > 0 ? ' — over by ' + money(p.over) + ': more payments and credits than the money; fix it in KTC transactions' : '') + '.';
+  }
   function catName(k) { return k ? (catLabel[k] || String(k).replace(/_/g, ' ')) : ''; }
   var histCols = [
     { key: 'when_text', label: 'When', type: 'date', sortValue: function (r) { return String(r.at || ''); } },
@@ -423,6 +445,8 @@ export default function PortalTransactions(props) {
     var sections = [{ heading: 'Bank line', columns: [{ key: 'field', label: 'Field' }, { key: 'value', label: 'Value' }], rows: facts },
       { heading: 'Matched invoices', columns: invCols.map(function (c) { return { key: c.key, label: c.label, type: c.type }; }), rows: d.invoices || [] },
       { heading: 'Matched bills', columns: billCols, rows: d.bills || [] },
+      { heading: 'Credit held from this line (the extra the customer paid)', columns: credCols, rows: d.credits || [] },
+      { heading: 'Parked as uncategorized', columns: parkCols, rows: d.parked || [] },
       { heading: 'History', columns: histCols, rows: histRows(d) }];
     runDownload(kind, docFor(company, 'Bank line ' + row.date, periodFrom, periodTo, sections), setFileErr);
   }
@@ -431,6 +455,7 @@ export default function PortalTransactions(props) {
     var d = detail && detail.line && detail.line.id === hubIdOf(row) ? detail : null;
     var title = row.date + ' · ' + money(row.amount) + (row.direction === 'in' ? ' in' : ' out') + ' · ' + (row.description || row.merchant || 'Bank line');
     var invs = (d && d.invoices) || []; var bills = (d && d.bills) || []; var hist = histRows(d);
+    var creds = (d && d.credits) || []; var parks = (d && d.parked) || []; var pl = d ? placedLine(d.placed) : null;
     return <DetailPanel theme={T} title={title} onClose={closeLine}
       actions={d ? <DownloadButtons theme={T} onExcel={function () { downloadLine('excel', row); }} onPdf={function () { downloadLine('pdf', row); }} /> : null}>
       {saved && <Notice theme={T} kind="ok">{saved}</Notice>}
@@ -442,7 +467,8 @@ export default function PortalTransactions(props) {
       {row.source === 'wave' && !row.hub_id && <div style={{ fontSize: 13, marginBottom: 10 }}>This tax-record line has no Hub bank line (none with the same account, amount and a date within 3 days).</div>}
       {detailBusy && !d && <div style={S.dim}>Loading…</div>}
       {d && <div>
-        {!invs.length && !bills.length && <div style={{ fontSize: 13, marginBottom: 10 }}>No invoice or bill is matched to this line.</div>}
+        {pl && <div style={{ fontSize: 13, fontWeight: 700, marginBottom: 10 }}>{pl}</div>}
+        {!invs.length && !bills.length && !creds.length && !parks.length && <div style={{ fontSize: 13, marginBottom: 10 }}>No invoice or bill is matched to this line.</div>}
         {invs.length > 0 && <div style={{ marginBottom: 10 }}>
           <div style={Object.assign({}, S.dim, { fontWeight: 700, marginBottom: 4 })}>Matched invoices</div>
           <DataTable theme={T} columns={invCols} rows={invs} maxHeight="30vh" totals={{ applied: sumOf(invs, 'applied') }} />
@@ -450,6 +476,14 @@ export default function PortalTransactions(props) {
         {bills.length > 0 && <div style={{ marginBottom: 10 }}>
           <div style={Object.assign({}, S.dim, { fontWeight: 700, marginBottom: 4 })}>Matched bills</div>
           <DataTable theme={T} columns={billCols} rows={bills} maxHeight="30vh" totals={{ paid: sumOf(bills, 'paid') }} />
+        </div>}
+        {creds.length > 0 && <div style={{ marginBottom: 10 }}>
+          <div style={Object.assign({}, S.dim, { fontWeight: 700, marginBottom: 4 })}>Credit held from this line (the extra the customer paid — use it on an open invoice from Customers & balances)</div>
+          <DataTable theme={T} columns={credCols} rows={creds} maxHeight="20vh" totals={{ amount: sumOf(creds, 'amount') }} />
+        </div>}
+        {parks.length > 0 && <div style={{ marginBottom: 10 }}>
+          <div style={Object.assign({}, S.dim, { fontWeight: 700, marginBottom: 4 })}>Parked as uncategorized (still needs a home — it shows under KTC transactions → Uncategorized)</div>
+          <DataTable theme={T} columns={parkCols} rows={parks} maxHeight="20vh" totals={{ amount: sumOf(parks, 'amount') }} />
         </div>}
         <div style={Object.assign({}, S.dim, { fontWeight: 700, marginBottom: 4 })}>History</div>
         <DataTable theme={T} columns={histCols} rows={hist} maxHeight="30vh" rowKey={function (r) { return r.key; }} empty="No history for this line." />

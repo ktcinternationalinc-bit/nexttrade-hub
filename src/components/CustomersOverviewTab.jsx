@@ -7,8 +7,10 @@ import { supabase } from '../lib/supabase';
 import InvoicePeek from './InvoicePeek';
 import { presetRange, owesOrUnknown, invoiceTone, customerTone, SMALL_OPEN_USD } from '../lib/customers-overview';
 import { SETTLED_COLOURS, SETTLED_BALANCE_TEXT } from '../lib/invoice-settled';
+import { ApplyCredit } from './CustomerBalances'; // v55.83-AHR — "Use credit": the same control and server step (bank-write apply_credit)
+import { bankSessionHeaders } from '../lib/bank-visibility-client';
 
-var INK = '#0f172a'; var SUB = '#475569'; var LINE = '#cbd5e1';
+var INK = '#0f172a'; var SUB = '#475569'; var LINE = '#cbd5e1'; var CREDIT = '#0f766e'; // v55.83-AHR — credit we hold (teal ink, readable on white)
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 var PRESETS = [['month', 'Last 30 days'], ['quarter', 'Last 3 months'], ['year', 'This year'], ['june', 'Since 1 June 2026'], ['all', 'All'], ['custom', 'Custom dates']];
 var TONE = {
@@ -29,7 +31,21 @@ export function CustomersOverviewView(p) {
   function part(v, r) { return v === null || v === undefined ? (insOff ? 'Restricted' : 'not shown') : sym + fmt(v) + (r.balance_incomplete ? ' (known part)' : ''); }
   function amt(v) { return v === null || v === undefined ? 'Restricted' : sym + fmt(v); }
   function overdueInk(amount) { return rep.currency === 'USD' && amount > 0 && amount <= SMALL_OPEN_USD ? '#991b1b' : '#b45309'; }
-  var head = [['Customer', 'left'], ['Invoices', 'right'], ['Invoiced in the period', 'right'], ['Paid on those invoices (to date)', 'right'], ['Received in the period', 'right'], ['Still owed on those invoices (today)', 'right'], ['Overdue (today)', 'right']];
+  var head = [['Customer', 'left'], ['Invoices', 'right'], ['Invoiced in the period', 'right'], ['Paid on those invoices (to date)', 'right'], ['Received in the period', 'right'], ['Still owed on those invoices (today)', 'right'], ['Credit we hold (today)', 'right'], ['Overdue (today)', 'right']];
+  // v55.83-AHR (Max 13 Dec 2026) — the credit we hold for a customer: what it is, which invoice it came from, and "Use credit"
+  function creditBox(r) {
+    if (!r.credits || !r.credits.length) { return null; }
+    var tot = 0; r.credits.forEach(function (c) { tot += c.cents; });
+    return <div className="mb-2 rounded p-2 text-[11px]" style={{ background: '#ffffff', border: '2px solid ' + CREDIT, color: INK }}>
+      <div className="font-extrabold mb-1" style={{ color: CREDIT }}>{'💳 Credit we hold for ' + r.name + ': ' + sym + fmt(tot / 100) + ' — money they paid beyond their invoices, kept for them (it is their money until it goes on an invoice or is sent back)'}</div>
+      {r.credits.map(function (c) {
+        return <div key={c.id} className="flex items-center flex-wrap gap-1 py-0.5" style={{ borderTop: '1px solid #e2e8f0' }}>
+          <b className="tabular-nums">{sym + fmt(c.amount)}</b>
+          <span style={{ color: SUB }}>{(c.from_invoice ? 'extra paid on invoice ' + c.from_invoice : (c.note || 'credit')) + (c.date ? ' · kept on ' + c.date : '')}</span>
+          {p.canUseCredit && p.onUseCredit ? <ApplyCredit h={{ id: c.id, cents: c.cents }} owed={r.open_invoices || []} onApply={p.onUseCredit} /> : <span style={{ color: SUB }}>{p.canUseCredit ? '' : ' — putting it on an invoice needs Payments: Match'}</span>}
+        </div>; })}
+    </div>;
+  }
   function invoiceTable(r) {
     return <table className="w-full text-[11px]" style={{ background: '#ffffff', border: '1px solid ' + LINE }}>
       <thead><tr style={{ background: '#f1f5f9', color: '#334155' }}>{['Invoice', 'Invoice date', 'Release', 'NT Warehouse arrival date', 'Status', 'Total', 'Paid', 'Left to pay'].map(function (h, i) { return <th key={h} className={'px-2 py-1 font-bold ' + (i >= 5 ? 'text-right' : 'text-left')}>{h}</th>; })}</tr></thead>
@@ -46,12 +62,14 @@ export function CustomersOverviewView(p) {
               v.status === 'partial' && <span className="font-bold" style={{ color: '#14532d' }}>{s[0]}</span>
             ) : <span className="px-1.5 py-0.5 rounded font-extrabold" style={{ color: s[1], background: s[2] }}>{s[0]}</span>}
             {v.overpaid > 0 && <span style={{ color: SUB }}>{' · overpaid ' + sym + fmt(v.overpaid)}</span>}
+            {v.credit_kept > 0 && (v.status === 'paid' ? <div className="font-bold" style={{ color: CREDIT, fontSize: 10 }}>{'Paid ' + sym + fmt(v.total) + ' + ' + sym + fmt(v.credit_kept) + ' extra kept as credit'}</div>
+              : <div className="font-bold" style={{ color: '#991b1b', fontSize: 10 }}>{'⚠ A ' + sym + fmt(v.credit_kept) + ' credit says it is extra paid on this invoice, but this invoice is not fully paid — check the deposit in KTC transactions'}</div>)}
           </td>
           <td className="px-2 py-1 text-right tabular-nums">{sym + fmt(v.total)}</td>
           <td className="px-2 py-1 text-right tabular-nums">{v.paid === null ? 'not shown' : sym + fmt(v.paid)}{v.paid_in_wave_undated > 0 && <div style={{ color: SUB, fontSize: 9 }}>{sym + fmt(v.paid_in_wave_undated) + ' paid in Wave, date not recorded'}</div>}</td>
           <td className="px-2 py-1 text-right tabular-nums font-extrabold" style={{ color: v.balance > 0 ? '#991b1b' : (v.balance === null ? SUB : '#065f46') }}>{v.balance === null ? 'not shown' : (v.balance > 0 ? sym + fmt(v.balance) : (v.status === 'settled' ? <span style={{ color: SETTLED_COLOURS.text }} title={SETTLED_BALANCE_TEXT}>{sym}0.00 · as per settlement</span> : '—'))}</td>
         </tr>; })}
-        {r.invoices.length === 0 && <tr><td colSpan={8} className="px-2 py-2" style={{ color: SUB }}>No invoice dated in this period — the amount received was on other invoices (older ones, or ones dated after the period).</td></tr>}</tbody>
+        {r.invoices.length === 0 && <tr><td colSpan={8} className="px-2 py-2" style={{ color: SUB }}>{r.credits && r.credits.length && !r.received ? 'No invoice dated in this period.' : 'No invoice dated in this period — the amount received was on other invoices (older ones, or ones dated after the period).'}</td></tr>}</tbody>
     </table>;
   }
   return <div>
@@ -67,25 +85,28 @@ export function CustomersOverviewView(p) {
             <td className="px-2 py-1.5 text-right tabular-nums">{amt(r.invoiced)}</td>
             <td className="px-2 py-1.5 text-right tabular-nums">{part(r.paid_on_those, r)}{r.paid_in_wave_undated > 0 && <div style={{ color: SUB, fontSize: 9 }}>{sym + fmt(r.paid_in_wave_undated) + ' of it paid in Wave, date not recorded'}</div>}</td>
             <td className="px-2 py-1.5 text-right tabular-nums">{amt(r.received)}{r.received_on_older > 0 && <div style={{ color: SUB, fontSize: 9 }}>{sym + fmt(r.received_on_older) + ' of it on older invoices'}</div>}{r.received_on_other > 0 && <div style={{ color: SUB, fontSize: 9 }}>{sym + fmt(r.received_on_other) + ' of it on invoices dated after the period, or with no date'}</div>}</td>
-            <td className="px-2 py-1.5 text-right tabular-nums font-extrabold" style={{ color: r.owed > 0 ? '#991b1b' : (r.balance_incomplete ? '#92400e' : '#065f46') }}>{part(r.owed, r)}</td>
+            <td className="px-2 py-1.5 text-right tabular-nums font-extrabold" style={{ color: r.owed > 0 ? '#991b1b' : (r.balance_incomplete ? '#92400e' : '#065f46') }}>{part(r.owed, r)}{r.credit_held > 0 && r.owed > 0 && r.owed_after_credit !== null && <div style={{ color: CREDIT, fontSize: 9 }}>{sym + fmt(r.owed_after_credit) + ' after the credit we hold'}</div>}</td>
+            <td className="px-2 py-1.5 text-right tabular-nums font-extrabold" style={{ color: r.credit_held > 0 ? CREDIT : SUB }}>{r.credit_held === null ? (insOff ? 'Restricted' : 'not shown') : (r.credit_held > 0 ? '💳 ' + sym + fmt(r.credit_held) : '—')}</td>
             <td className="px-2 py-1.5 text-right tabular-nums" style={{ color: r.overdue > 0 ? overdueInk(r.overdue) : SUB, fontWeight: r.overdue > 0 ? 800 : 400 }}>{r.overdue === null ? (insOff ? 'Restricted' : 'not shown') : (r.overdue > 0 ? sym + fmt(r.overdue) + ' (' + r.overdue_count + ')' + (r.balance_incomplete ? ' (known part)' : '') : (r.balance_incomplete ? 'not known' : '—'))}</td>
           </tr>];
-          if (isOpen) { out.push(<tr key={key + ':open'}><td colSpan={7} className="px-3 py-2" style={{ background: '#f0f9ff', borderTop: '1px solid #7dd3fc' }}>{invoiceTable(r)}</td></tr>); }
+          if (isOpen) { out.push(<tr key={key + ':open'}><td colSpan={8} className="px-3 py-2" style={{ background: '#f0f9ff', borderTop: '1px solid #7dd3fc' }}>{creditBox(r)}{invoiceTable(r)}</td></tr>); }
           return out; })}
-          {rows.length === 0 && <tr><td colSpan={7} className="px-3 py-4 text-center" style={{ color: SUB }}>No customers for these dates.</td></tr>}
+          {rows.length === 0 && <tr><td colSpan={8} className="px-3 py-4 text-center" style={{ color: SUB }}>No customers for these dates.</td></tr>}
           {rep.totals && <tr style={{ background: '#e2e8f0', color: INK, fontWeight: 800, borderTop: '2px solid #64748b' }}>
             <td className="px-2 py-2">{'All ' + rep.totals.customers + ' customers'}</td>
             <td className="px-2 py-2 text-right tabular-nums">{rep.totals.invoice_count}{rep.totals.limited_count > 0 && <div style={{ color: '#92400e', fontSize: 9 }}>{rep.totals.limited_count + ' not in paid / owed'}</div>}</td>
             <td className="px-2 py-2 text-right tabular-nums">{sym + fmt(rep.totals.invoiced)}</td>
             <td className="px-2 py-2 text-right tabular-nums">{part(rep.totals.paid_on_those, rep.totals)}</td>
             <td className="px-2 py-2 text-right tabular-nums">{sym + fmt(rep.totals.received)}</td>
-            <td className="px-2 py-2 text-right tabular-nums" style={{ color: '#991b1b' }}>{part(rep.totals.owed, rep.totals)}</td>
+            <td className="px-2 py-2 text-right tabular-nums" style={{ color: '#991b1b' }}>{part(rep.totals.owed, rep.totals)}{rep.totals.credit_held > 0 && rep.totals.owed_after_credit !== null && <div style={{ color: CREDIT, fontSize: 9 }}>{sym + fmt(rep.totals.owed_after_credit) + ' after the credits we hold'}</div>}</td>
+            <td className="px-2 py-2 text-right tabular-nums" style={{ color: CREDIT }}>{rep.totals.credit_held > 0 ? '💳 ' + sym + fmt(rep.totals.credit_held) : '—'}</td>
             <td className="px-2 py-2 text-right tabular-nums" style={{ color: overdueInk(rep.totals.overdue) }}>{part(rep.totals.overdue, rep.totals)}</td>
           </tr>}
         </tbody>
       </table>
     </div>
     {(rep.rows || []).some(function (r) { return r.limited_count > 0; }) && <div className="text-[11px] mt-1 font-bold rounded p-1.5" style={{ color: '#92400e', background: '#fef3c7', border: '1px solid #fcd34d' }}>Some invoices have payments from before the history you can see. Their paid and left-to-pay are not shown, and they are NOT counted in paid, owed or overdue — so those figures are a known part only, not the full amount. These customers stay in the list when “only customers who still owe” is ticked.</div>}
+    {rep.credit_hidden_count > 0 && <div className="text-[11px] mt-1 font-bold" style={{ color: '#92400e' }}>{rep.credit_hidden_count + ' customer credit(s) were kept before the history you can see, so they are not in Credit we hold.'}</div>}
     {insOff && <div data-testid="overview-insight-note" className="text-[11px] mt-1 font-bold rounded p-1.5" style={{ color: '#334155', background: '#f1f5f9', border: '1px solid #cbd5e1' }}>🔒 Invoiced, paid, received, still owed and overdue totals are restricted — needs Managerial accounting insight. Open a customer to see its invoices.</div>}
     {rep.totals_masked && !insOff && <div className="text-[11px] mt-1" style={{ color: SUB }}>The grand total row is shown only to people with the “see totals” switch.{rep.other_currencies_exist ? ' Some invoices in another currency are not in this list.' : ''}</div>}
     {(rep.other_currencies || []).length > 0 && <div className="text-[11px] mt-1 font-bold" style={{ color: '#92400e' }}>{'Not in these figures (other currency, never added in): ' + rep.other_currencies.map(function (c) { return c.count + ' invoice(s) in ' + c.currency + ' = ' + fmt(c.invoiced); }).join(' · ')}</div>}
@@ -122,6 +143,20 @@ export default function CustomersOverviewTab(props) {
   useEffect(function () { load(preset, from, to, biz); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   function pick(pr) { setPreset(pr); if (pr !== 'custom') { load(pr, from, to, biz); } }
+  // v55.83-AHR — "Use credit": the same server step as Profitability → By customer (bank-write apply_credit, Payments: Match). The
+  // server checks the customer, the invoice balance and the deposit again. The list reloads after, keeping the customer open.
+  function applyCreditNow(x) {
+    return bankSessionHeaders(supabase, true)
+      .then(function (headers) { return fetch('/api/accounting/bank-write', { method: 'POST', headers: headers, body: JSON.stringify(Object.assign({ action: 'apply_credit' }, x || {})) }); })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j && j.ok) {
+          if (toast && toast.success) { toast.success('Put ' + Number(j.applied || 0).toFixed(2) + ' of the credit on invoice ' + (j.invoice_number || '') + (j.credit_left ? ' · ' + Number(j.credit_left).toFixed(2) + ' of the credit is still held' : '') + '.', { duration: 9000 }); }
+          var keep = open; load(preset, from, to, biz).then(function () { setOpen(keep); });
+        } else if (toast && toast.error) { toast.error((j && j.error) || 'Not saved.', { duration: 12000 }); }
+        return j;
+      }, function (e) { return { ok: false, error: (e && e.message) || 'Not saved.' }; });
+  }
   var hd = { background: '#f1f5f9', color: '#334155', border: '1px solid ' + LINE };
   var on = { background: '#0f172a', color: '#ffffff', border: '1px solid #0f172a' };
   return <div className="p-3 rounded-lg" style={{ color: INK, background: '#f8fafc' }}>
@@ -158,7 +193,7 @@ export default function CustomersOverviewTab(props) {
     {err && <div className="text-[12px] font-bold rounded-lg p-2 mb-2" style={{ color: '#991b1b', background: '#fee2e2', border: '1px solid #fca5a5' }}>{err}</div>}
     {report && report.warehouse_is_staging && !report.warehouse_note && <div className="text-[11px] font-bold rounded-lg p-2 mb-2" style={{ color: '#92400e', background: '#fef3c7', border: '1px solid #fcd34d' }}>Arrival dates come from the STAGING copy of the Nextrade warehouse, not the live one yet. Treat them as a guide until the live feed is switched on.</div>}
     {report && report.warehouse_note && <div className="text-[11px] font-bold mb-2" style={{ color: '#92400e' }}>{report.warehouse_note}</div>}
-    {report && <CustomersOverviewView report={report} open={open} onOpen={setOpen} search={search} onlyOwing={onlyOwing} onOpenInvoice={setPeekId} />}
+    {report && <CustomersOverviewView report={report} open={open} onOpen={setOpen} search={search} onlyOwing={onlyOwing} onOpenInvoice={setPeekId} canUseCredit={report.can_use_credit === true} onUseCredit={applyCreditNow} />}
     {report && <div className="text-[10px] mt-2" style={{ color: SUB }}>Invoiced, paid and owed are for invoices DATED in the period; paid and owed are as of TODAY, not as of the end of the period. Received is money dated in the period, on any invoice. Money recorded in Wave before the Hub has no date, so it counts as paid but cannot be placed in a period.</div>}
     {peekId && <InvoicePeek invoiceId={peekId} onClose={function () { setPeekId(null); }} onEdit={function (id2) { try { window.__ntOpenInvoiceEdit = id2; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: id2 })); } catch (e4) {} setPeekId(null); if (onGo) { onGo('invoices'); } }} />}
   </div>;

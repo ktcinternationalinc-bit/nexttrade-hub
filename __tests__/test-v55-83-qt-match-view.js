@@ -18,7 +18,10 @@ ok('1: the popup shows the FULL bank description (merchant + bank text, de-dupli
   /📝 \{\[mPanel\.txn\.merchant_name, mPanel\.txn\.name\]\.filter/.test(at) &&
   /whiteSpace: 'pre-wrap', wordBreak: 'break-word'/.test(at));
 ok('2: 🔗 matched / split full / ◐ partial chips are BUTTONS that open the popup on its "where this money went" ledger',
-  (at.match(/<button onClick=\{function \(\) \{ openMatch\(t\); \}\} className="px-1 py-0\.5 rounded font-extrabold mr-1 underline decoration-dotted"/g) || []).length === 3);
+  // v55.83-AHR — the chips share one class (cls) and there are more of them now (💳 credit held, ⚠ parked, ⚠ over): every one is a button
+  /var cls = 'px-1 py-0\.5 rounded font-extrabold mr-1 underline decoration-dotted';/.test(at) &&
+  (at.match(/<button (key="[a-z]" )?onClick=\{function \(\) \{ openMatch\(t\); \}\} className=\{cls\}/g) || []).length >= 6 &&
+  /◐ \{legs > 1 \? 'split partial' : 'partial'\}/.test(at) && /🔗 \{legs > 1 \? 'split full \(' \+ legs \+ '\)' : 'matched'\}/.test(at));
 ok('3: a fully placed transaction shows "✅ Fully placed" instead of a list of $0 apply rows, pointing at unmatch to change it',
   /✅ Fully placed — every dollar of this transaction is accounted for/.test(at));
 console.log('');

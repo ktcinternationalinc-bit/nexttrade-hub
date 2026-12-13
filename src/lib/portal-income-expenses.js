@@ -7,6 +7,7 @@
 // KTC's or Nextrade's archived Wave books, or a Hub bank line, can be moved to another category right there.
 // Plain JS, no JSX: used by the Tax pack route (server) and by the screen. SWC-safe: var + string concatenation.
 import { PAYROLL_RE, waveGroup, cashAccountClass, categoryGroup, cashAdjustFromWave } from './tax-pack-reports';
+import { followWords } from './hub-follow'; // v55.83-AHR — a customer deposit split the way KTC transactions holds it
 
 export var IE_GROUP_ORDER = ['income', 'cogs', 'expense', 'other_income', 'other_expense'];
 export var IE_GROUP_LABELS = { income: 'Income', cogs: 'Cost of goods sold', expense: 'Expenses', other_income: 'Other income', other_expense: 'Other expenses' };
@@ -139,11 +140,15 @@ export function ieLinesFromWave(lines, banks) {
     var hasTxn = !!(l.wave_transaction_id && String(l.wave_transaction_id) !== '');
     var own = hasTxn && banks ? (banks[String(l.wave_transaction_id)] || []) : [];
     var billNo = cleanNo(l.bill_number); var invNo = cleanNo(l.invoice_number);
-    return { date: l.posted_date, source: 'wave_ktc', account: l.account_name, description: [l.description, l.line_description].filter(Boolean).join(' — '),
-      party: l.customer || l.vendor || '', ref: l.invoice_number ? 'Invoice ' + l.invoice_number : l.bill_number ? 'Bill ' + l.bill_number : (l.transaction_ref || ''), bank: own.join(' + '),
+    // v55.83-AHR — a piece of a customer deposit that follows KTC transactions: it says so, and it is changed there (never moved here)
+    var hf = l.hub_follow || null; var hfInv = hf && (hf.kind === 'sales_hub' || hf.kind === 'ar') && hf.refs && hf.refs.length ? hf.refs.join('; ') : null;
+    if (hf) { hasTxn = false; }
+    return { date: l.posted_date, source: 'wave_ktc', account: l.account_name, description: (hf ? followWords(hf) + ' — ' : '') + [l.description, l.line_description].filter(Boolean).join(' — '),
+      party: l.customer || l.vendor || (hf && hf.kind === 'credit' && hf.refs ? hf.refs.join(', ') : ''), ref: l.invoice_number ? 'Invoice ' + l.invoice_number : l.bill_number ? 'Bill ' + l.bill_number : hfInv ? 'Invoice ' + hfInv : (l.transaction_ref || ''), bank: own.join(' + '),
+      hub_follow: hf,
       other_side: own.length ? '' : String(l.other_accounts || '').substring(0, 200),
       debit_minor: n(l.debit_minor), credit_minor: n(l.credit_minor), wave_transaction_id: l.wave_transaction_id || null,
-      move: hasTxn ? { book: 'wave_ktc', month: l.month_start, row: l.source_row } : null, no_move: hasTxn ? null : 'This Wave line has no transaction number.',
+      move: hasTxn ? { book: 'wave_ktc', month: l.month_start, row: l.source_row } : null, no_move: hf ? 'This part follows KTC transactions — change it there (match or unmatch the deposit, or use the credit).' : hasTxn ? null : 'This Wave line has no transaction number.',
       doc: billNo || invNo ? { kind: 'wave', bill: billNo, invoice: invNo, party: String(l.vendor || l.customer || '').substring(0, 120) } : null,
       no_doc: billNo || invNo ? null : 'This Wave line carries no bill or invoice number, so there is nothing to look up in the Hub.', rule: null };
   });

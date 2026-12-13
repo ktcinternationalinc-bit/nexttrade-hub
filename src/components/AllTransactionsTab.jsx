@@ -26,6 +26,7 @@ import CategoryDecisions, { hubDecisionsApi } from './CategoryDecisions'; // v55
 import TransferCheckPanel from './TransferCheckPanel'; // v55.83-AHL — the check of every transfer (both sides, never counted twice)
 function pairedBy(j, id) { return !!(j && j.auto_paired && (j.auto_paired.paired || []).some(function (p) { return p.id === id; })); } // v55.83-AHL
 import { changeWords } from '../lib/category-hub';
+import { placedState, needsPlacing, unplacedAmount, placedWords, CENT } from '../lib/bank-line-placed'; // v55.83-AHR — one answer per bank line
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
@@ -139,7 +140,7 @@ export default function AllTransactionsTab(props) {
   var rows = txns.filter(function (t) {
     if (fAcct !== 'all' && t.account !== fAcct) { return false; }
     if (fDir !== 'all' && t.direction !== fDir) { return false; }
-    if (fCat === 'uncategorized' && (t.classification || t.transfer || t.matched)) { return false; }
+    if (fCat === 'uncategorized' && !needsPlacing(t)) { return false; } // v55.83-AHR — also money parked as uncategorized / only partly placed
     if (fCat === 'categorized' && !t.classification) { return false; }
     if (fCat === 'transfers' && !(t.transfer || t.classification === 'transfer')) { return false; }
     if (fCat === 'matched' && !t.matched) { return false; }
@@ -548,6 +549,10 @@ export default function AllTransactionsTab(props) {
         </label>
         <span className="text-[10px] font-bold" style={{ color: '#64748b' }}>{rows.length} of {txns.length} shown{rows.length > 1000 ? ' (first 1,000 on screen — search or filter to narrow)' : ''}{data && data.capped ? ' · ⚠ 30,000-line cap — narrow the dates' : ''}</span>
       </div>
+      {/* v55.83-AHR — what the Uncategorized list holds, in one line */}
+      {fCat === 'uncategorized' && <div className="mb-2 rounded-lg p-2 text-[10px] font-bold" style={{ background: '#fff7ed', border: '1px solid #fdba74', color: '#7c2d12' }}>
+        {rows.length} line(s) · ${fmt(rows.reduce(function (s9, t9) { return s9 + (t9.pending ? 0 : unplacedAmount(t9)); }, 0))} still needs a home: lines with no category yet, money parked as uncategorized, and lines only partly placed. A credit held for a customer is placed money, so it is not listed here (it shows as 💳 on its line).
+      </div>}
       {data && data.bank_sync_warning && <div role="status" className="mb-2 p-2 border rounded-lg text-xs" style={{ background: '#fffbeb', borderColor: '#fcd34d', color: '#92400e' }}>{data.bank_sync_warning}</div>}
       {isSuperAdmin && <div className="mb-2"><PendingBankRepair onChanged={quietReload} /></div>}
       {/* v55.83-RC — lines that exist but sit outside the dates shown (e.g. a money-market statement import) */}
@@ -606,16 +611,19 @@ export default function AllTransactionsTab(props) {
                 {t.pending && <span className="mr-1 font-bold" title="A pending line never counts in any total, report, match or rule. It is replaced automatically when the final line arrives." style={{ color: isStalePending(t) ? '#b45309' : '#64748b' }}>{pendingLabel(t)}</span>}
                 {/* v55.83-QF (Max 12:08): "signified as partial matched or split full or split partial or unmatched" */}
                 {(function () {
-                  var ap = Number(t.applied) || 0; var legs = Number(t.applied_legs) || 0;
-                  var full = ap >= t.amount - 0.005;
-                  if (ap > 0.005 && !full) {
-                    return <button onClick={function () { openMatch(t); }} className="px-1 py-0.5 rounded font-extrabold mr-1 underline decoration-dotted" title={'Click to see where the $' + fmt(ap) + ' went and place the rest — ' + legs + ' match(es) so far'} style={{ background: '#fef3c7', color: '#92400e' }}>◐ {legs > 1 ? 'split partial' : 'partial'} · ${fmt(t.amount - ap)} left</button>;
-                  }
-                  if (ap > 0.005 && full) {
-                    return <button onClick={function () { openMatch(t); }} className="px-1 py-0.5 rounded font-extrabold mr-1 underline decoration-dotted" title={'Click to see WHERE it is matched — $' + fmt(ap) + ' fully applied across ' + legs + ' match(es)'} style={{ background: '#d1fae5', color: '#065f46' }}>🔗 {legs > 1 ? 'split full (' + legs + ')' : 'matched'}</button>;
-                  }
-                  if (t.matched) { return <button onClick={function () { openMatch(t); }} className="px-1 py-0.5 rounded font-extrabold mr-1 underline decoration-dotted" title="Click to see WHERE it is matched (invoice, amount, date) — unmatch from there if needed" style={{ background: '#d1fae5', color: '#065f46' }}>🔗 matched</button>; }
-                  return null;
+                  // v55.83-AHR (Max 13 Dec) — one answer per line (src/lib/bank-line-placed.js): invoices / bills, the credit held for a
+                  // customer, money parked as uncategorized, what is not placed. A credit is placed money, never "left".
+                  var ps = placedState(t); var legs = Number(t.applied_legs) || 0; var tip = placedWords(t);
+                  var cls = 'px-1 py-0.5 rounded font-extrabold mr-1 underline decoration-dotted';
+                  if (ps.state === 'over') { return <button onClick={function () { openMatch(t); }} className={cls} title={tip + ' — open it to see where; fix the extra in Bank Review'} style={{ background: '#fee2e2', color: '#991b1b' }}>⚠ over by ${fmt(ps.over)}</button>; }
+                  var chips = [];
+                  if (ps.state === 'partial') { chips.push(<button key="p" onClick={function () { openMatch(t); }} className={cls} title={tip + ' — click to see where it went and place the rest'} style={{ background: '#fef3c7', color: '#92400e' }}>◐ {legs > 1 ? 'split partial' : 'partial'} · ${fmt(ps.left)} not placed</button>); }
+                  else if (ps.state === 'full' && ps.placed - ps.credit > CENT) { chips.push(<button key="f" onClick={function () { openMatch(t); }} className={cls} title={'Fully placed: ' + tip + ' — click to see where'} style={{ background: '#d1fae5', color: '#065f46' }}>🔗 {legs > 1 ? 'split full (' + legs + ')' : 'matched'}</button>); }
+                  if (ps.credit > CENT) { chips.push(<button key="c" onClick={function () { openMatch(t); }} className={cls} title={'The extra the customer paid is kept as an open credit for ' + (t.credit_for || 'the customer') + ' — it is placed money. Use it on an open invoice from Customers & balances.'} style={{ background: '#ccfbf1', color: '#115e59' }}>💳 ${fmt(ps.credit)} credit held{t.credit_for ? ' · ' + t.credit_for : ''}</button>); }
+                  if (ps.parked > CENT) { chips.push(<button key="u" onClick={function () { openMatch(t); }} className={cls} title={'$' + fmt(ps.parked) + ' of this line is parked as UNCATEGORIZED — it still needs a home (it shows under ⚠ Uncategorized). Click to place it.'} style={{ background: '#ffedd5', color: '#9a3412' }}>⚠ ${fmt(ps.parked)} parked as uncategorized</button>); }
+                  if (!chips.length && t.matched) { chips.push(<button key="m" onClick={function () { openMatch(t); }} className={cls} title="Click to see WHERE it is matched (invoice, amount, date) — unmatch from there if needed" style={{ background: '#d1fae5', color: '#065f46' }}>🔗 matched</button>); }
+                  if (!chips.length && t.direction === 'in' && t.classification === 'customer_payment' && !t.pending && !t.transfer) { chips.push(<span key="n" className="px-1 py-0.5 rounded font-extrabold mr-1" title="Categorized as a customer payment but not matched to any invoice yet — click 🔗 match to put it on the invoice(s) it pays" style={{ background: '#f1f5f9', color: '#475569' }}>no invoice yet</span>); }
+                  return chips.length ? chips : null;
                 })()}
                 {t.transfer && <span className="px-1 py-0.5 rounded font-extrabold mr-1" style={{ background: '#dbeafe', color: '#1e40af' }}>↔ transfer</span>}
                 {t.advance && <span className="px-1 py-0.5 rounded font-extrabold mr-1" title="Advance — money sent before the bills exist. Click 🔗 to attach the real bills when they arrive." style={{ background: '#fef3c7', color: '#92400e' }}>⏳ advance</span>}
@@ -681,7 +689,7 @@ export default function AllTransactionsTab(props) {
               <div className="flex gap-2 text-[10px]">
                 <span className="font-extrabold tabular-nums">${fmt(d5.amount)}</span>
                 <span>→</span>
-                <span className="font-bold">{d5.kind === 'unapplied' ? '📥 UNCATEGORIZED (parked — place later from Bank Review)' : (d5.kind === 'rtm_bill' ? '🏢 RTM-covered bill: ' : '') + (d5.ref || d5.invoice_id || d5.bill_id)}{d5.rel ? ' · Release ' + d5.rel : ''}{d5.kind === 'invoice' && d5.party ? ' · ' + d5.party : ''}</span>
+                <span className="font-bold">{d5.kind === 'credit' ? '💳 CREDIT held for ' + (d5.party || 'the customer') + (d5.note ? ' — ' + d5.note : '') + ' (placed: use it on an open invoice from Customers & balances)' : d5.kind === 'unapplied' ? '📥 UNCATEGORIZED (parked — place later from Bank Review)' : (d5.kind === 'rtm_bill' ? '🏢 RTM-covered bill: ' : '') + (d5.ref || d5.invoice_id || d5.bill_id)}{d5.rel ? ' · Release ' + d5.rel : ''}{d5.kind === 'invoice' && d5.party ? ' · ' + d5.party : ''}</span>
                 <div className="flex-1" />
                 <span style={{ color: '#047857' }}>{d5.date || ''}</span>
               </div>
@@ -694,6 +702,7 @@ export default function AllTransactionsTab(props) {
           <span className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: (mPanel.txn.applied || 0) > 0.005 ? '#fef3c7' : '#ffffff', border: '1px solid #c7d2fe', color: '#312e81' }}>
             applied ${fmt(mPanel.txn.applied || 0)} · remaining ${fmt(mPanel.txn.remaining != null ? mPanel.txn.remaining : mPanel.txn.amount_abs)}</span>
           <span className="text-[9px]" style={{ color: '#312e81' }}>apply to several — leave the rest and it shows as ◐ PARTIAL to come back to later.</span>
+          {(Number(mPanel.txn.over_by) || 0) > CENT && <span className="px-2 py-0.5 rounded text-[10px] font-extrabold" style={{ background: '#fee2e2', border: '1px solid #fecaca', color: '#991b1b' }}>⚠ over by ${fmt(mPanel.txn.over_by)} — more payments and credits than this money; fix it in Bank Review</span>}
           <div className="flex-1" />
           <input value={mQ} onChange={function (e) { setMQ(e.target.value); }}
             onKeyDown={function (e) { if (e.key === 'Enter') { openMatch(mPanel.src, mQ, true); } }}

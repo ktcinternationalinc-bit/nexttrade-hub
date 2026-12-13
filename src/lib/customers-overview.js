@@ -7,7 +7,7 @@
 import { isInvoiceSettled } from './invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 import { isArEligible, arCurrencyOf } from './ar-eligibility';
 import { isPaymentVoid } from './payment-matching';
-import { businessOfInvoice } from './business-of';
+import { businessOfInvoice, US_WAVE_BUSINESS_ID } from './business-of';
 import { splitReleases, isWarehouseTestRow } from './warehouse-shipping';
 
 function cents(x) { return Math.round((Number(x) || 0) * 100); }
@@ -87,6 +87,7 @@ export function buildCustomersOverview(o) {
     var r = by[key];
     if (!r) {
       r = by[key] = { customer_id: inv.accounting_customer_id || null, name: nameById[inv.accounting_customer_id] || String(inv.customer_name || '').trim() || '(no customer)',
+        credit_held: 0, credits: [], open_invoices: [],
         invoice_count: 0, open_count: 0, limited_count: 0, settled_count: 0, invoiced: 0, paid_on_those: 0, paid_in_wave_undated: 0, received: 0, received_on_older: 0, received_on_other: 0, owed: 0, overdue: 0, overdue_count: 0, arrived_unpaid: 0, invoices: [] };
       order.push(key);
     }
@@ -130,7 +131,36 @@ export function buildCustomersOverview(o) {
       received_in_period: rec / 100, paid_in_wave_undated: wave / 100,
       arrival_date: arr.date, arrival_partial: arr.date ? !arr.all : false, arrived: arrived, arrival_red: arrived && open && !small, small_open: small });
   });
-  var F = ['invoiced', 'paid_on_those', 'paid_in_wave_undated', 'received', 'received_on_older', 'received_on_other', 'owed', 'overdue'];
+  // v55.83-AHR (Max 13 Dec 2026: "it doesn't say anything about a credit ... It just says it's been paid") — CREDIT WE HOLD: the open
+  // customer credits (the extra a customer paid, kept for them — bank-write keeps it when a deposit pays more than an invoice). Like
+  // "still owed" it is as of TODAY. Only this side's credits (a KTC credit is never on the Egypt side). Someone limited to a history
+  // window does not get a credit made before it (counted apart). Each credit says which invoice it came from (its note), and that
+  // invoice says it was paid with the extra kept as credit. A customer with a credit and no invoice in the period is still listed.
+  var credBiz = biz === 'US' ? US_WAVE_BUSINESS_ID : null; var creditHidden = 0;
+  (o.credits || []).forEach(function (c) {
+    if (!c || String(c.status || '') !== 'open' || !credBiz || c.wave_business_id !== credBiz || !c.accounting_customer_id) { return; }
+    var a = cents(c.amount); if (!(a > 0)) { return; }
+    var cd = day(c.created_at); if (floor && (!cd || cd < floor)) { creditHidden += 1; return; }
+    var key = c.accounting_customer_id; var r = by[key];
+    if (!r) { r = row({ accounting_customer_id: key, customer_name: nameById[key] || '' }); }
+    var m = /overpayment on invoice\s+(.+)$/i.exec(String(c.notes || '').trim());
+    r.credit_held += a;
+    r.credits.push({ id: c.id, amount: a / 100, cents: a, date: cd || null, note: String(c.notes || ''), from_invoice: m ? m[1].trim() : null });
+  });
+  // the extra kept as credit, on the invoice it came from; and every open invoice of a customer we hold credit for (any date: the
+  // credit can go on any of them — bank-write apply_credit checks it all again)
+  Object.keys(by).forEach(function (k) {
+    var r = by[k]; if (!r.credits.length) { return; }
+    var fromNo = {}; r.credits.forEach(function (c) { if (c.from_invoice) { var n0 = c.from_invoice.toLowerCase(); fromNo[n0] = (fromNo[n0] || 0) + c.cents; } });
+    r.invoices.forEach(function (v) { var x = fromNo[String(v.number || '').trim().toLowerCase()]; if (x) { v.credit_kept = x / 100; } });
+    Object.keys(invById).forEach(function (id) {
+      var inv = invById[id]; if ((inv.accounting_customer_id || null) !== r.customer_id || hiddenPay[id] || isInvoiceSettled(inv)) { return; }
+      var b2 = cents(inv.total_amount) - cents(inv.wave_imported_paid) - (paidDated[id] || 0); if (!(b2 > 0)) { return; }
+      r.open_invoices.push({ invoice_id: inv.id, number: inv.invoice_number || '', date: day(inv.invoice_date), balance_cents: b2 });
+    });
+    r.open_invoices.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+  });
+  var F = ['invoiced', 'paid_on_those', 'paid_in_wave_undated', 'received', 'received_on_older', 'received_on_other', 'owed', 'overdue', 'credit_held'];
   var totals = { customers: 0, invoice_count: 0, open_count: 0, limited_count: 0, overdue_count: 0, arrived_unpaid: 0 }; F.forEach(function (f) { totals[f] = 0; });
   var rows = order.map(function (k) {
     var r = by[k];
@@ -141,13 +171,16 @@ export function buildCustomersOverview(o) {
     // owed and overdue are null (not 0), so nothing downstream can read them as "owes nothing".
     r.balance_incomplete = r.limited_count > 0; r.balance_unknown = r.limited_count > 0 && r.limited_count === r.invoice_count;
     if (r.balance_unknown) { r.paid_on_those = null; r.owed = null; r.overdue = null; r.paid_in_wave_undated = null; }
+    // owed after the credit we hold (null when what is owed is not known)
+    r.owed_after_credit = r.owed === null ? null : Math.max(0, Math.round((r.owed - r.credit_held) * 100) / 100);
     r.invoices.sort(function (a, b) { return a.invoice_date < b.invoice_date ? 1 : (a.invoice_date > b.invoice_date ? -1 : (String(a.number) < String(b.number) ? 1 : -1)); });
     return r;
   }).sort(function (a, b) { return ((b.owed || 0) - (a.owed || 0)) || ((b.limited_count > 0 ? 1 : 0) - (a.limited_count > 0 ? 1 : 0)) || (b.invoiced - a.invoiced) || (a.name < b.name ? -1 : 1); });
   F.forEach(function (f) { totals[f] = totals[f] / 100; });
   totals.balance_incomplete = totals.limited_count > 0; totals.balance_unknown = totals.limited_count > 0 && totals.limited_count === totals.invoice_count;
   if (totals.balance_unknown) { totals.paid_on_those = null; totals.owed = null; totals.overdue = null; totals.paid_in_wave_undated = null; }
-  return { business: biz, currency: cur, from: from || null, to: to || null, today: today || null, window_floor: floor || null,
+  totals.owed_after_credit = totals.owed === null ? null : Math.max(0, Math.round((totals.owed - totals.credit_held) * 100) / 100);
+  return { business: biz, currency: cur, from: from || null, to: to || null, today: today || null, window_floor: floor || null, credit_hidden_count: creditHidden,
     rows: rows, totals: totals,
     other_currencies: Object.keys(other).sort().map(function (k) { return { currency: k, count: other[k].count, invoiced: other[k].invoiced / 100 }; }) };
 }
@@ -162,7 +195,7 @@ export function maskOverviewTotals(report, canSeeTotals) {
 
 // Max 9 Dec — Managerial accounting insight: without the switch the answer carries NO totals — not the grand total row and not the
 // per-customer invoiced / paid / received / owed / overdue. The customers and their invoices (the rows) stay.
-var INSIGHT_ROW_KEYS = ['invoiced', 'paid_on_those', 'paid_in_wave_undated', 'received', 'received_on_older', 'received_on_other', 'owed', 'overdue'];
+var INSIGHT_ROW_KEYS = ['invoiced', 'paid_on_those', 'paid_in_wave_undated', 'received', 'received_on_older', 'received_on_other', 'owed', 'overdue', 'credit_held', 'owed_after_credit'];
 export function maskOverviewInsight(report, allowed) {
   if (!report || allowed === true) { return report; }
   var o = Object.assign({}, report, { totals: null, totals_masked: true, other_currencies: [], other_currencies_exist: (report.other_currencies || []).length > 0 || report.other_currencies_exist === true, insight_restricted: true });

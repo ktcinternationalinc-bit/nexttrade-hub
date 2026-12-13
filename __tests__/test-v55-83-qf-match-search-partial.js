@@ -37,7 +37,7 @@ ok('1d: status chips — ◐ partial / ◐ split partial / 🔗 split full (N) /
   /applied: appliedBy\[t7\.id\] \|\| 0, applied_legs: legsBy\[t7\.id\] \|\| 0/.test(er));
 ok('1e: the 🔗 button SURVIVES a partial match (first apply used to hide it — second invoice was impossible); applied sums come from BOTH payment ledgers, fail-soft',
   /\(Number\(t\.applied\) \|\| 0\) > 0\.005 && \(Number\(t\.applied\) \|\| 0\) < t\.amount - 0\.005\)\) &&/.test(at) &&
-  /catch \(eApW\) \{ appliedBy = \{\}; legsBy = \{\}; \}/.test(er));
+  /catch \(eApW\) \{ appliedBy = \{\}; legsBy = \{\};( parkedBy = \{\}; creditBy = \{\}; creditWhoBy = \{\};)? \}/.test(er)); // v55.83-AHR also resets parked + credits
 
 var css = R('src/app/globals.css');
 ok('2: the INVISIBLE CATEGORY fix — .nt-light beats the dark-skin !important on white panels (dark text, white options, light color-scheme), applied across the work surfaces',
