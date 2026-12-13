@@ -27,7 +27,7 @@ import { SOURCES, INTERNAL_SOURCE, INTERNAL_NOTE, INTERNAL_OPENS, INTERNAL_NO_MO
 
 var C = THEME; var GOLD = C.gold || '#c9a640';
 var SHORT = { ktc: 'KTC', nextrade: 'Nextrade', rtm: 'RTM' };
-var BOOK_TAG = { wave_ktc: 'Wave', wave_cash: 'Wave', hub_bank: 'Bank', clickbooks: 'Hub books', via_rtm: 'Paid via RTM' };
+var BOOK_TAG = { wave_ktc: 'Hub imported history', wave_cash: 'Hub imported history', hub_bank: 'Bank', clickbooks: 'Hub books', via_rtm: 'Paid via RTM' };
 var SHOW = [['all', 'All'], ['in', 'Income'], ['out', 'Costs']];
 var IN_GROUPS = { income: 1, other_income: 1 };
 var PAGE = 300;
@@ -73,6 +73,7 @@ export default function PortalIncomeExpenses(props) {
   var mayMove = flags.categories_edit === true;
   var [res, setRes] = useState(null); var [err, setErr] = useState(''); var [busy, setBusy] = useState(false);
   var [find, setFind] = useState(''); var [show, setShow] = useState('all'); var [sortBy, setSortBy] = useState('name');
+  useEffect(function () { setFind(props.initialFocus || ''); }, [props.initialFocus, company]);
   var [open, setOpen] = useState(null); var [lines, setLines] = useState(null); var [linesErr, setLinesErr] = useState(''); var [linesBusy, setLinesBusy] = useState(false);
   var [limit, setLimit] = useState(PAGE); var [lineFind, setLineFind] = useState('');
   var [edit, setEdit] = useState(null); var [targets, setTargets] = useState({}); var [toast, setToast] = useState(''); var [warn, setWarn] = useState('');

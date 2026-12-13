@@ -166,7 +166,7 @@ function detail(over) {
     lines: [{ id: 'h1', date: '2026-01-06', amount: 10000, in_period: true, cleared: null }, { id: 'h2', date: '2026-01-21', amount: -4000, in_period: true, cleared: null }] };
   return Object.assign(d, over || {});
 }
-var READ = { checked: true, opening: 100000, closing: 106000, lines: [{ date: '2026-01-05', amount: 10000 }, { date: '2026-01-20', amount: -4000 }] };
+var READ = { lastFour: '0101', kind: 'bank', periodFrom: '2026-01-01', periodTo: '2026-01-31', checked: true, opening: 100000, closing: 106000, lines: [{ date: '2026-01-05', amount: 10000 }, { date: '2026-01-20', amount: -4000 }] };
 function readWith(over) { return Object.assign({}, READ, over || {}); }
 
 (async function () {
@@ -174,6 +174,14 @@ function readWith(over) { return Object.assign({}, READ, over || {}); }
     var p = R.autoReconcilePlan(READ, detail());
     check('YES: the PDF adds up, opening = previous closing, every PDF line has exactly one Hub line (±3 days), difference 0 → tick both', p.ok === true && p.add.join() === 'h1,h2' && p.count === 2 && p.difference === 0, p);
     function no(name, rd, d, re) { var x = R.autoReconcilePlan(rd, d); check('NO: ' + name, x.ok === false && x.reasons.some(function (r) { return re.test(r); }), x); }
+    no('wrong PDF account', readWith({lastFour:'9999'}), detail(), /account number/);
+    no('missing PDF account', readWith({lastFour:null}), detail(), /account number/);
+    no('different PDF period', readWith({periodFrom:'2025-12-31'}), detail(), /PDF dates/);
+    no('different account type', readWith({kind:'card'}), detail(), /account type/);
+    no('unread PDF lines', readWith({unread:1}), detail(), /read completely/);
+    no('missing closing', readWith({closing:null}), detail(), /no closing balance/);
+    no('gap after prior statement', READ, detail({gap:true}), /gap or overlap/);
+    no('ambiguous even when all candidate lines used', readWith({closing:120000,lines:[{date:'2026-01-05',amount:10000},{date:'2026-01-06',amount:10000}]}), detail({statement:Object.assign(detail().statement,{closing_minor:120000}),lines:[{id:'a',date:'2026-01-05',amount:10000,in_period:true},{id:'b',date:'2026-01-06',amount:10000,in_period:true}]}), /multiple possible/);
     no('the PDF does not add up (reader not checked)', readWith({ checked: false }), detail(), /do not add up to its closing balance/);
     no('the PDF opening is not the previous closing (the difference is named)', readWith({ opening: 100500 }), detail(), /opening on the PDF 1,005\.00 vs the previous closing 1,000\.00 \(difference 5\.00\)/);
     no('the PDF closing is not the saved closing', readWith({ closing: 106100 }), detail(), /closing on the PDF 1,061\.00 vs the closing saved 1,060\.00/);
@@ -208,15 +216,19 @@ function readWith(over) { return Object.assign({}, READ, over || {}); }
     check('a PDF added to a statement already reconciled → it stays Reconciled, nothing called', r4.kind === 'kept' && /stays Reconciled: adding a PDF never changes that/.test(r4.text) && c4.calls.length === 0, r4);
     var r5 = await UI.afterUploadSteps({ ok: true, statement_id: 'st1', created: false, status: 'reconciled', reconciled_basis: 'archive', revision: 9, closing_note: { saved_minor: 1012345, pdf_minor: 1012400, difference_minor: 55, text: 'Recheck: the PDF just added shows a closing of 10,124.00 …' } }, READ, RIGHTS, fakeCall({}));
     check('…and when that PDF shows another closing: still Reconciled (2025 archive), the note shown as Recheck', r5.kind === 'recheck' && /stays Reconciled \(2025 archive\)/.test(r5.text) && /Recheck: the PDF just added shows a closing of 10,124\.00/.test(r5.text), r5);
-    var c6 = fakeCall({ detail: detail(), tick: function (b) { return { ok: true, revision: b.revision + 1 }; }, reconcile: function (b) { return { ok: true, revision: b.revision + 1 }; } });
+    var c6 = fakeCall({ detail: detail(), auto_reconcile: function (b) { return { ok: true, revision: b.revision + 2 }; } });
     var r6 = await UI.afterUploadSteps({ ok: true, statement_id: 'st1', status: 'open', revision: 3, archive: null }, READ, RIGHTS, c6);
-    check('no archive month, everything agrees → ticks (source auto) then reconciles with the new revision', r6.kind === 'reconciled' && c6.calls.map(function (x) { return x.action; }).join() === 'detail,tick,reconcile' && c6.calls[1].add.join() === 'h1,h2' && c6.calls[1].source === 'auto' && c6.calls[1].revision === 3 && c6.calls[2].revision === 4 && /2 PDF lines matched 2 Hub bank lines one to one/.test(r6.text), [r6, c6.calls]);
+    check('everything agrees: one atomic write, never separate tick/reconcile requests', r6.kind === 'reconciled' && c6.calls.map(function (x) { return x.action; }).join() === 'detail,auto_reconcile' && c6.calls[1].read === READ && c6.calls[1].revision === 3 && /2 PDF lines matched/.test(r6.text), [r6, c6.calls]);
     var c7 = fakeCall({ detail: detail() });
     var r7 = await UI.afterUploadSteps({ ok: true, statement_id: 'st1', status: 'open', revision: 3 }, readWith({ opening: 99000 }), RIGHTS, c7);
     check('…a doubt → nothing ticked, "Recheck:" with the reasons', r7.kind === 'recheck' && /^Not reconciled automatically — nothing was ticked\. Recheck: opening on the PDF 990\.00 vs the previous closing 1,000\.00/.test(r7.text) && c7.calls.length === 1, r7);
-    var c8 = fakeCall({ detail: detail(), tick: function (b) { return { ok: true, revision: b.revision + 1 }; }, reconcile: { ok: false, error: 'The difference is 0.01.' } });
+    var c8 = fakeCall({ detail: detail(), auto_reconcile: { ok: false, error: 'The difference is 0.01.' } });
     var r8 = await UI.afterUploadSteps({ ok: true, statement_id: 'st1', status: 'open', revision: 3 }, READ, RIGHTS, c8);
-    check('…the database says no → the ticks are taken back (remove the same lines), Recheck', r8.kind === 'recheck' && c8.calls.map(function (x) { return x.action; }).join() === 'detail,tick,reconcile,tick' && c8.calls[3].remove.join() === 'h1,h2' && /The ticks were taken back/.test(r8.text), [r8, c8.calls]);
+    check('database refusal: read back, no compensating untick request', r8.kind === 'recheck' && c8.calls.map(function (x) { return x.action; }).join() === 'detail,auto_reconcile,detail' && /0.01/.test(r8.text), [r8, c8.calls]);
+    var reads = 0;
+    var lost = fakeCall({detail:function () { reads++; return reads===1 ? detail() : detail({statement:{effective:'reconciled'}}); },auto_reconcile:{ok:false,lost:true}});
+    var lostResult = await UI.autoReconcileSteps('st1',READ,lost);
+    check('lost committed response: verified by readback, never reversed', lostResult.kind==='reconciled' && lost.calls.map(function(x){return x.action;}).join()==='detail,auto_reconcile,detail');
     var c9 = fakeCall({});
     var r9 = await UI.afterUploadSteps({ ok: true, statement_id: 'st1', status: 'open', revision: 3 }, READ, { view: true, upload: true }, c9);
     check('…no right to reconcile → nothing is ticked or called', r9.kind === 'none' && c9.calls.length === 0);
@@ -452,6 +464,30 @@ async function routeTests() {
       check('refusal "' + refusals[i][0].error + '" → 409 in plain words, nothing changed', rr.status === 409 && rr.j.ok === false && rr.j.code === refusals[i][0].error && refusals[i][1].test(rr.j.error) && (refusals[i][0].error === 'locked' || refusals[i][0].error === 'prior_open' || /Nothing was changed|nothing was changed/.test(rr.j.error)), rr.j);
     }
     MISSING.answer = null;
+    reset();
+    var autoDenied = await call('viewer', {action:'auto_reconcile',statement_id:U(107),revision:6,read:READ});
+    check('automatic endpoint refuses view-only access',autoDenied.status===403 && rpcs('acct_stmt_auto_reconcile').length===0);
+    var oldDetail = RPC.acct_stmt_detail;
+    var target = stmt(U(107)); Object.assign(target,{status:'open',period_from:'2026-01-01',period_to:'2026-01-31',closing_minor:106000,opening_minor:null});
+    RPC.acct_stmt_detail = function(a) {
+      var r=oldDetail(a); if(a.p_statement!==U(107))return r;
+      r.data.prior={id:U(108),period_from:'2025-12-01',period_to:'2025-12-31',closing_minor:100000,status:'reconciled',effective:'reconciled'};
+      r.data.lines=[{id:U(201),date:'2026-01-06',amount:10000},{id:U(202),date:'2026-01-21',amount:-4000}];
+      r.data.files=[{id:U(301),bytes:100,sha256:'a'.repeat(64)}];
+      return r;
+    };
+    RPC.acct_stmt_auto_reconcile=function(a){ return {data:{ok:true,revision:a.p_revision+2,count:2}}; };
+    var autoStale = await call('acct',{action:'auto_reconcile',statement_id:U(107),revision:5,read:READ});
+    check('automatic endpoint rejects a stale revision',autoStale.status===409 && rpcs('acct_stmt_auto_reconcile').length===0);
+    var wrongPdf = await call('acct',{action:'auto_reconcile',statement_id:U(107),revision:6,read:readWith({lastFour:'9999'})});
+    check('automatic endpoint independently rejects wrong-account PDF',wrongPdf.status===409 && wrongPdf.j.code==='auto_recheck' && rpcs('acct_stmt_auto_reconcile').length===0,wrongPdf.j);
+    var autoOk = await call('acct',{action:'auto_reconcile',statement_id:U(107),revision:6,read:READ,user_id:P.super});
+    var autoArgs=rpcs('acct_stmt_auto_reconcile')[0];
+    check('automatic endpoint recomputes plan and uses verified actor, source snapshot and one RPC',autoOk.j.ok && autoArgs.args.p_actor===P.acct && autoArgs.args.p_lines.length===2 && autoArgs.args.p_lines[0].amount===10000 && autoArgs.args.p_opening===100000,[autoOk.j,autoArgs]);
+    RPC.acct_stmt_auto_reconcile=function(){return {error:{message:'connection lost'}};};
+    var autoLost=await call('acct',{action:'auto_reconcile',statement_id:U(107),revision:6,read:READ});
+    check('automatic endpoint reports uncertain write honestly',autoLost.status===503 && autoLost.j.lost===true && !/Nothing was changed/.test(autoLost.j.error),autoLost.j);
+    RPC.acct_stmt_detail=oldDetail;
     check('the route never writes a table itself', !CALLS.writes);
     var srvSrc = read('src/lib/statement-portal-server.js');
     check('server lib: var + string concatenation (no template literals); the action is dispatched', srvSrc.indexOf(String.fromCharCode(96)) < 0 && /if \(action === 'archive_accept'\) \{ return await acceptArchive\(who, body\); \}/.test(srvSrc));
@@ -521,6 +557,9 @@ async function sqlTests() {
     await db.exec(install);
     await db.exec(ahd);
     await db.exec(ahd);
+    await db.exec(read('sql/statement-auto-atomic.sql'));
+    await db.exec(read('sql/statement-auto-atomic.sql'));
+    check('SQL atomic reconcile is server-only', await val("select has_function_privilege('service_role','public.acct_stmt_auto_reconcile(uuid,integer,uuid,boolean,jsonb,bigint,bigint)','execute') and not has_function_privilege('authenticated','public.acct_stmt_auto_reconcile(uuid,integer,uuid,boolean,jsonb,bigint,bigint)','execute') and not has_function_privilege('anon','public.acct_stmt_auto_reconcile(uuid,integer,uuid,boolean,jsonb,bigint,bigint)','execute')") === true);
     check('SQL: the base install, then the AHD file twice — no error (re-runnable)', true);
     var cons = {}; (await rows("select conname, pg_get_constraintdef(oid) d from pg_constraint where conname in ('acct_stmt_statements_opening_source_check','acct_stmt_events_action_check','acct_stmt_statements_reconciled_basis_check')")).forEach(function (x) { cons[x.conname] = x.d; });
     check('SQL: the named checks (as on live) now allow the archive opening, the archive_accept history row and the basis (only when reconciled)', /'archive'/.test(cons.acct_stmt_statements_opening_source_check || '') && /'archive_accept'/.test(cons.acct_stmt_events_action_check || '') && /'reconcile'/.test(cons.acct_stmt_events_action_check || '') && /status = 'reconciled'/.test(cons.acct_stmt_statements_reconciled_basis_check || ''), cons);
@@ -619,8 +658,19 @@ async function sqlTests() {
     var JAN26 = await addStmt(A, '2026-01-01', '2026-01-31', A01[11].closing + 6000);
     r = await accept(JAN26);
     check('SQL refuses: January 2026 is not in the archive → no_archive', r.error === 'no_archive', r);
-    var t26 = await fnc("acct_stmt_tick($1,$2,$3,false,$4::uuid[],null,'auto')", [JAN26, await rev(JAN26), ALICE, [U(32), U(33)]]);
-    var rc26 = await fnc('acct_stmt_reconcile($1,$2,$3,false)', [JAN26, await rev(JAN26), ALICE]);
+    var ar = await rev(JAN26);
+    var eventsBefore = await val('select count(*)::int from public.acct_stmt_events where statement_id=$1',[JAN26]);
+    var snap = [{id:U(32),date:'2026-01-05',amount:10000},{id:U(33),date:'2026-01-20',amount:-4000}];
+    async function atomic(lines, revision) { return fnc('acct_stmt_auto_reconcile($1,$2,$3,false,$4::jsonb,$5,$6)',[JAN26,revision,ALICE,JSON.stringify(lines),A01[11].closing,A01[11].closing+6000]); }
+    var rejected = await atomic(snap.slice(0,1),ar);
+    check('SQL final sum refusal rolls back ticks, revision and events atomically', rejected.error==='difference' && await rev(JAN26)===ar && await val('select count(*)::int from public.acct_stmt_cleared where statement_id=$1',[JAN26])===0 && await val('select count(*)::int from public.acct_stmt_events where statement_id=$1',[JAN26])===eventsBefore,rejected);
+    var changed = await atomic([Object.assign({},snap[0],{amount:10001}),snap[1]],ar);
+    check('SQL changed source snapshot refuses without ticks',changed.error==='changed' && await rev(JAN26)===ar,changed);
+    var dup = await atomic([snap[0],snap[0]],ar);
+    check('SQL duplicate source IDs refused',dup.error==='invalid',dup);
+    var t26 = {ok:true};
+    var rc26 = await atomic(snap,ar);
+    check('SQL stale retry cannot add ticks or reconcile twice',(await atomic(snap,ar)).error==='revision');
     var j26 = await one('select opening_minor, opening_source, reconciled_basis from public.acct_stmt_statements where id = $1', [JAN26]);
     check('SQL: January 2026 reconciles by its lines on top of December accepted from the archive (opening = December’s closing)', t26.ok && rc26.ok === true && Number(j26.opening_minor) === A01[11].closing && j26.opening_source === 'carried' && j26.reconciled_basis === null && await eff(JAN26) === 'reconciled', [t26, rc26, j26]);
 

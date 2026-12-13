@@ -273,7 +273,7 @@ async function build(db, who, company, report, from, to, out, internal) {
         x.rows.forEach(function (l) { var ym = l.posted_date.substring(0, 7); count('wave_ktc', ym);
           if (/^Uncategorized/i.test(l.account_type || '')) { uc++; ua += Math.abs(Number(l.debit_minor || 0) - Number(l.credit_minor || 0)); }
           if (l.account_type === 'Payroll Expense' || (l.account_group === 'Expense' && PAYROLL_RE.test(l.account_name || ''))) { input.payrollMonths[ym] = true; } });
-        input.uncategorized.push({ source: 'wave_ktc', count: uc, amount_minor: ua, words: uc + ' Wave lines (' + (ua / 100).toFixed(2) + ') sit in Uncategorized Income / Expense between ' + s.from + ' and ' + s.to + '.' });
+        input.uncategorized.push({ source: 'wave_ktc', count: uc, amount_minor: ua, words: uc + ' Hub imported-history lines (' + (ua / 100).toFixed(2) + ') remain in Uncategorized Income / Expense between ' + s.from + ' and ' + s.to + '. Review Hub categories to correct these same reporting records. No update in Wave is required.' });
       } else if (s.source === 'clickbooks') {
         x = await clickbooks(db, 'general_ledger', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); }
         ((x.data && x.data.rows) || []).forEach(function (r) { var ym = String(r.date || '').substring(0, 7); if (ym) { count('clickbooks', ym); if (PAYROLL_RE.test(r.accountName || '')) { input.payrollMonths[ym] = true; } } });
@@ -289,7 +289,7 @@ async function build(db, who, company, report, from, to, out, internal) {
           if (c.uncategorized) { cu++; ca += Math.abs(Number(l.debit_minor || 0) - Number(l.credit_minor || 0)); }
           if (c.guessed) { guessed[l.account_name] = true; }
           if (c.group && PAYROLL_RE.test(l.account_name || '')) { input.payrollMonths[ym] = true; } });
-        input.uncategorized.push({ source: 'wave_cash', count: cu, amount_minor: ca, words: cu + ' Nextrade Wave lines (' + (ca / 100).toFixed(2) + ') sit in Uncategorized Income / Expense between ' + s.from + ' and ' + s.to + '.' });
+        input.uncategorized.push({ source: 'wave_cash', count: cu, amount_minor: ca, words: cu + ' Nextrade Hub imported-history lines (' + (ca / 100).toFixed(2) + ') remain in Uncategorized Income / Expense between ' + s.from + ' and ' + s.to + '. Correct the categories in the Hub, not in Wave.' });
         input.guessedAccounts = Object.keys(guessed).sort();
       } else if (s.source === 'hub_bank') {
         x = await loadBank(db, company, s.from, s.to, who); if (x.fail) { return x; } if (x.fill) { input.ktcFill = x.fill; }

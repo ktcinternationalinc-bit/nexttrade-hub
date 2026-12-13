@@ -80,5 +80,5 @@ export function itemOf(key) {
   return null;
 }
 // where a readiness item leads (its area → the menu spot that fixes it)
-export var AREA_SECTION = { 'Uncategorised': 'transactions', 'Bank reconciliation': 'statements', 'Wave archive reconciliation': 'statements', 'Statement coverage': 'statements', 'Daily feed': 'statements',
-  'Invoices': 'sales', 'Payroll': 'payroll', 'Months with no data': 'general_ledger', 'Accountant decisions': 'journal', 'Cash source': 'profit_loss' };
+export var AREA_SECTION = { 'Uncategorised': 'income_expenses', 'Bank reconciliation': 'statements', 'Wave archive reconciliation': 'statements', 'Statement coverage': 'statements', 'Daily feed': 'statements',
+  'Invoices': 'sales', 'Payroll': 'income_expenses', 'Months with no data': 'general_ledger', 'Accountant decisions': 'journal', 'Cash source': 'profit_loss' };

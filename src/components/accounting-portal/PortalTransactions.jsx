@@ -219,6 +219,7 @@ export default function PortalTransactions(props) {
     var lr = listReq.current; var dr = detReq.current;
     setSaving(true); setSaveErr(''); setSaved('');
     portalCall({ action: 'set_category', company: company, id: row.id, category_key: pick, expected_category: row.category_key || null }).then(function (j) {
+      if (j && (j.ok || j.uncertain) && props.onChanged) { props.onChanged(); }
       if (lr !== listReq.current) { return; } // the company or the period changed meanwhile
       setSaving(false);
       if (j && j.ok) {
@@ -354,6 +355,7 @@ export default function PortalTransactions(props) {
   var left = leftOutWords(res);
 
   return <div style={S.wrap}>
+    {props.onCategorize && <div style={S.bar}><button type="button" style={S.ctl} onClick={props.onCategorize}>Review Hub income & expense categories</button></div>}
     <div style={S.bar}>
       <input style={Object.assign({}, S.ctl, { minWidth: 220 })} value={find} onChange={function (e) { setFind(e.target.value); }} placeholder="Search description, merchant, category, account" aria-label="Search the bank lines" />
       <select style={S.ctl} value={acct} onChange={function (e) { setAcct(e.target.value); }} aria-label="Account">

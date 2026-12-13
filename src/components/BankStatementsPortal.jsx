@@ -117,20 +117,14 @@ export function autoReconcileSteps(sid, read, call) {
     if (!det || !det.ok) { return { kind: 'recheck', text: 'Not reconciled automatically: the statement could not be read back (' + ((det && det.error) || 'no answer') + '). Open it and reconcile it by hand.' }; }
     var plan = autoReconcilePlan(read, det);
     if (!plan.ok) { return { kind: 'recheck', text: 'Not reconciled automatically — nothing was ticked. Recheck: ' + plan.reasons.join('; ') + '.' }; }
-    var rev = det.statement.revision;
-    var tick = plan.add.length ? ask({ action: 'tick', statement_id: sid, revision: rev, add: plan.add, source: 'auto' }) : Promise.resolve({ ok: true, revision: rev });
-    return tick.then(function (t) {
-      if (!t || !t.ok) { return { kind: 'recheck', text: 'Not reconciled automatically: the database refused the ticks (' + ((t && t.error) || 'no answer') + '). Nothing was ticked.' }; }
-      return ask({ action: 'reconcile', statement_id: sid, revision: t.revision }).then(function (r) {
-        if (r && r.ok) {
-          return { kind: 'reconciled', text: 'Reconciled automatically: ' + plan.count + ' PDF line' + (plan.count === 1 ? '' : 's') + ' matched ' + plan.count + ' Hub bank line' + (plan.count === 1 ? '' : 's') +
-            ' one to one, the opening is the previous closing and the difference is 0.00. Locked, with who and when.' };
+    return ask({ action: 'auto_reconcile', statement_id: sid, revision: det.statement.revision, read: read }).then(function (r) {
+      if (r && r.ok) { return { kind: 'reconciled', text: 'Reconciled automatically: ' + plan.count + ' PDF lines matched, difference 0.00. Locked, with who and when.' }; }
+      // An unknown response is not a rejection. Never untick a potentially committed reconciliation.
+      return ask({ action: 'detail', statement_id: sid }).then(function (latest) {
+        if (latest && latest.ok && latest.statement.effective === 'reconciled') {
+          return { kind: 'reconciled', text: 'Verified from the saved statement: reconciled and locked.' };
         }
-        if (!plan.add.length) { return { kind: 'recheck', text: 'Not reconciled: the database refused (' + ((r && r.error) || 'no answer') + ').' }; }
-        // the database said no: take the ticks back, so nothing stays ticked
-        return ask({ action: 'tick', statement_id: sid, revision: t.revision, remove: plan.add, source: 'auto' }).then(function (b) {
-          return { kind: 'recheck', text: 'Not reconciled: the database refused (' + ((r && r.error) || 'no answer') + '). ' + (b && b.ok ? 'The ticks were taken back.' : 'The ticks could not be taken back: open the statement and untick them.') };
-        });
+        return { kind: 'recheck', text: r && r.lost ? 'Not confirmed. Refresh the statement to check the saved result before retrying.' : 'Recheck: ' + ((r && r.error) || 'The reconciliation result could not be confirmed.') };
       });
     });
   });
@@ -674,6 +668,19 @@ function StatementPanel(props) {
     if (!a.length && !r.length) { return; }
     act({ action: 'tick', add: a, remove: r, source: props.readCache.current[props.id] ? 'auto' : 'manual' }, 'Ticks saved.');
   }
+  function reconcileAutomatically() {
+    if (working || pendingCount) { return; }
+    setWorking(true); setMsg('Reading and matching the saved PDF...');
+    var files = d.files.slice().sort(function (a, b) { return String(b.uploaded_at).localeCompare(String(a.uploaded_at)); });
+    if (!files.length) { setWorking(false); setMsg('Recheck: add a statement PDF first.'); return; }
+    fetchPdf(files[0].id).then(readPages).then(function (pages) {
+      var read = readStatement(pages);
+      var seg = accountForLastFour(read, d.account.last_four);
+      return afterUploadSteps({ ok: true, statement_id: props.id, status: st.status, revision: st.revision, archive: d.archive }, seg, rights);
+    }).then(function (result) { setMsg(result.text); props.onChanged(); return load(); })
+      .catch(function (e) { setMsg('Recheck: ' + ((e && e.message) || 'The saved PDF could not be read.')); })
+      .finally(function () { setWorking(false); });
+  }
   function openPdf(fileId) {
     var w = window.open('', '_blank');
     if (w) { w.document.write('<p style="font-family:Arial">Opening the statement…</p>'); }
@@ -732,7 +739,7 @@ function StatementPanel(props) {
       {st.void_reason && <div style={{ color: C.dim, marginTop: 6 }}>Voided: {st.void_reason}</div>}
 
       <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 12 }}>
-        <table style={{ borderCollapse: 'collapse', minWidth: 420 }}><tbody>
+        <table style={{ borderCollapse: 'collapse', minWidth: 'min(420px, 100%)', maxWidth: '100%' }}><tbody>
           <tr><td style={cell}>{card ? 'Previous balance (opening)' : 'Opening balance'}</td><td style={num}>{money(live.opening)}</td>
             <td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{st.opening_source === 'archive' ? 'the 2025 archive’s opening for this month' : d.first_statement ? (st.opening_minor === null ? 'first statement: type it once' : 'typed by ' + (st.opening_by_name || '?') + (st.opening_approved_by_name ? ', approved by ' + st.opening_approved_by_name : ', waiting for a second person')) : 'the previous statement’s closing (ending ' + d.prior.period_to + ')'}</td></tr>
           <tr><td style={cell}>{card ? '+ cleared charges' : '+ cleared money in'}</td><td style={num}>{money(card ? live.cleared_out : live.cleared_in)}</td><td style={cell}></td></tr>
@@ -741,7 +748,7 @@ function StatementPanel(props) {
           <tr><td style={cell}>{card ? 'Statement new balance' : 'Statement closing balance'}</td><td style={num}>{money(live.closing)}</td><td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{st.closing_source ? (st.closing_source === 'read' ? 'read from the PDF' : 'typed') + (st.closing_by_name ? ' by ' + st.closing_by_name : '') : ''}</td></tr>
           <tr><td style={Object.assign({}, cell, { fontWeight: 800 })}>Difference</td><td style={Object.assign({}, num, { fontWeight: 800 })}><span style={block(diff === 0 ? C.green : diff === null ? C.grey : C.red)}>{money(diff)}</span></td><td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{pendingCount ? pendingCount + ' tick change' + (pendingCount === 1 ? '' : 's') + ' not saved yet' : ''}</td></tr>
         </tbody></table>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 280 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 'min(280px, 100%)', maxWidth: '100%' }}>
           {rights.reconcile && !locked && d.first_statement && <span>
             <input style={Object.assign({}, ctl, { width: 130, textAlign: 'right' })} placeholder="opening" value={opening} onChange={function (e) { setOpening(e.target.value); }} />
             <button type="button" style={btn} disabled={working || parseCents(opening) === null} onClick={function () { act({ action: 'set_opening', minor: parseCents(opening) }, 'Opening saved. A second person must approve it.'); }}>Type the opening</button>
@@ -754,6 +761,7 @@ function StatementPanel(props) {
           </span>}
           {canTick && <span style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button type="button" style={btn} disabled={working} onClick={autoTick}>Auto-tick from the PDF</button>
+            {d.can_open_pdf && <button type="button" style={btn} disabled={working || pendingCount > 0 || !d.files.length} onClick={reconcileAutomatically}>Reconcile automatically</button>}
             <button type="button" style={Object.assign({}, btn, pendingCount ? on : {})} disabled={working || !pendingCount} onClick={saveTicks}>Save ticks{pendingCount ? ' (' + pendingCount + ')' : ''}</button>
             {pendingCount > 0 && <button type="button" style={btn} onClick={function () { setAdd({}); setRem({}); }}>Undo</button>}
           </span>}

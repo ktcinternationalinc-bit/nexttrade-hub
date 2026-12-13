@@ -182,7 +182,7 @@ var rd = L.readiness({ company: 'ktc', year: '2025', today: '2026-12-05', segmen
 var txt = rd.items.map(function (i) { return i.level + ':' + i.text; }).join('\n');
 check('readiness: the month with no lines is named (2025-03)', /gap:No lines at all for: 2025-03/.test(txt), txt);
 check('readiness: uncategorised lines, missing payroll months, not-reconciled months, Hub-paid-Wave-open invoices, unlinked payments are gaps',
-  /gap:4 Wave lines uncategorised/.test(txt) && /gap:Payroll found in some months but not in: 2025-02/.test(txt) && /gap:No account-month reconciliations are recorded/.test(txt) && /gap:1 invoices are paid in the Hub but still open in Wave/.test(txt) && /gap:2 customer payments in Wave are not linked/.test(txt), txt);
+  /gap:4 Wave lines uncategorised/.test(txt) && /check:No transactions categorized as payroll in the Hub for: 2025-02/.test(txt) && /not proof of nonpayment/.test(txt) && /gap:No account-month reconciliations are recorded/.test(txt) && /gap:1 invoices are paid in the Hub but still open in Wave/.test(txt) && /gap:2 customer payments in Wave are not linked/.test(txt), txt);
 check('readiness: gaps listed first, then checks, then OKs', rd.items[0].level === 'gap' && rd.items[rd.items.length - 1].level !== 'gap' && rd.gaps >= 5);
 var oneArchiveRow = Object.assign({}, archiveSample[0], { month: '2025-01' });
 var ro = L.readiness({ company: 'ktc', year: '2025', today: '2026-12-05', segments: L.segmentsFor('ktc', '2025-01-01', '2025-12-31'),

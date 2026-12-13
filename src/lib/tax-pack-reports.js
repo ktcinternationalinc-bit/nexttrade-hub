@@ -839,8 +839,8 @@ export function readiness(input) {
   // payroll
   var payM = i.payrollMonths || {}; var payCount = Object.keys(payM).length;
   if (unknownMonths) { add('check', 'Payroll', 'Payroll coverage is unverified for the source months that could not be read.'); }
-  else if (!payCount) { add('gap', 'Payroll', 'No payroll found in ' + y + '. Confirm employee coverage against the payroll records for this period.'); }
-  else { var missing = months.filter(function (ym) { return !payM[ym]; }); if (missing.length) { add('gap', 'Payroll', 'Payroll found in some months but not in: ' + missing.join(', ') + '.'); } else { add('ok', 'Payroll', 'Payroll found in every month.'); } }
+  else if (!payCount) { add('check', 'Payroll', 'No transactions are categorized as payroll in the Hub for ' + y + '. Review Hub categories and payroll records; this does not prove payroll was unpaid or missing.'); }
+  else { var missing = months.filter(function (ym) { return !payM[ym]; }); if (missing.length) { add('check', 'Payroll', 'No transactions categorized as payroll in the Hub for: ' + missing.join(', ') + '. Review uncategorized and other expense transactions against payroll records; this is not proof of nonpayment.'); } else { add('ok', 'Payroll', 'Payroll found in every month.'); } }
   if (i.company === 'nextrade') {
     var historical = (i.segments || []).find(function (segment) { return segment.source === 'wave_cash'; });
     if (historical) {
@@ -860,7 +860,7 @@ export function readiness(input) {
   if (n(i.privateLeftOut) > 0) { add('check', 'Data', i.privateLeftOut + ' lines on private bank accounts are left out for you — the super admin sees them.'); }
   var order = { gap: 0, check: 1, ok: 2 };
   items.sort(function (a, b) { return order[a.level] - order[b.level]; });
-  var out = { company: i.company, year: y, items: items, gaps: items.filter(function (x) { return x.level === 'gap'; }).length };
+  var out = { company: i.company, year: y, year_from: yf, year_to: yt, items: items, gaps: items.filter(function (x) { return x.level === 'gap'; }).length };
   if (i.company === 'ktc' && archive !== undefined) { out.archive_reconciliations = archive; }
   return out;
 }

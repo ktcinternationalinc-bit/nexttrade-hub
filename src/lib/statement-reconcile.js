@@ -202,6 +202,12 @@ export function autoReconcilePlan(read, d) {
   if (st.status !== 'open') { return { ok: false, reasons: ['The statement is ' + (st.status === 'reconciled' ? 'already reconciled' : st.status) + '.'] }; }
   if (!read) { return { ok: false, reasons: ['The PDF could not be read here, so its lines are not known. Tick the lines by hand.'] }; }
   var card = d.account && d.account.kind === 'card';
+  if (!read.lastFour || !d.account || read.lastFour !== d.account.last_four) { reasons.push('the PDF account number does not match this Hub account'); }
+  if (read.kind !== (card ? 'card' : 'bank')) { reasons.push('the PDF account type does not match this Hub account'); }
+  if (read.periodFrom !== st.period_from || read.periodTo !== st.period_to) { reasons.push('the PDF dates do not match the saved statement period'); }
+  if (read.unread) { reasons.push('some PDF lines could not be read completely'); }
+  if (!isCents(read.closing)) { reasons.push('no closing balance could be read from the PDF'); }
+  if (d.gap) { reasons.push('there is a gap or overlap after the previous statement period'); }
   if (!read.checked) { reasons.push('the lines read from the PDF do not add up to its closing balance (opening ' + (card ? '+ charges − payments' : '+ in − out') + ' ≠ closing), so they are only suggestions'); }
   if (!isCents(st.closing_minor)) { reasons.push('the statement has no closing balance'); }
   else if (isCents(read.closing) && read.closing !== st.closing_minor) { reasons.push('closing on the PDF ' + centsText(read.closing) + ' vs the closing saved ' + centsText(st.closing_minor)); }
@@ -221,6 +227,7 @@ export function autoReconcilePlan(read, d) {
   var hub = lines.filter(function (l) { return !l.cleared && !l.pending && !l.duplicate && !l.later_statement_to && isCents(l.amount); });
   var inPeriod = lines.filter(function (l) { return l.in_period && !l.pending && !l.duplicate; });
   var pdf = (read.lines || []).filter(function (l) { return l && isCents(l.amount) && dayNumber(l.date) !== null; });
+  if (pdf.length !== (read.lines || []).length) { reasons.push('the PDF contains an invalid date or amount'); }
   var pairs = [];
   if (!pdf.length) {
     if (inPeriod.length) { reasons.push('the PDF shows no activity, but the Hub has ' + inPeriod.length + ' bank line' + (inPeriod.length === 1 ? '' : 's') + ' between ' + st.period_from + ' and ' + st.period_to); }
@@ -232,6 +239,7 @@ export function autoReconcilePlan(read, d) {
       return hub.filter(function (h) { var hd = dayNumber(h.date); return h.amount === r.amount && hd !== null && Math.abs(hd - rd) <= MATCH_DAYS; });
     });
     var none = pdf.filter(function (r, i) { return !cand[i].length; });
+    if (cand.some(function (c) { return c.length > 1; })) { reasons.push('a PDF line has multiple possible Hub matches; review those matches before reconciling'); }
     if (none.length) { reasons.push(none.length + ' PDF line' + (none.length === 1 ? '' : 's') + ' with no Hub line (same amount, within ' + MATCH_DAYS + ' days): ' + none.slice(0, 5).map(lineWords).join(', ') + (none.length > 5 ? ' …' : '')); }
     pairs = autoMatch(pdf, hub);
     var used = {}; var gotRead = {};

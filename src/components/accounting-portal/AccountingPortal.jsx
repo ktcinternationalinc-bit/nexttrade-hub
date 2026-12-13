@@ -65,6 +65,7 @@ export default function AccountingPortal() {
   var [cFrom, setCFrom] = useState('2025-01-01');
   var [cTo, setCTo] = useState('2025-12-31');
   var [section, setSection] = useState('home');
+  var [categoryFocus, setCategoryFocus] = useState('');
   var [pnlView, setPnlView] = useState('profit_loss');
   var [res, setRes] = useState(null);
   var [err, setErr] = useState('');
@@ -114,7 +115,11 @@ export default function AccountingPortal() {
   function pickCompany(k) { setCompany(k); var ys = yearsFor(k); pickYear(k, ys.indexOf(year) >= 0 ? year : ys[0]); }
   var bothBases = TP_COMPANIES[company] && TP_COMPANIES[company].both_bases === true;
   function pickBasis(b) { setBasis(b); if (res && res.company === company) { show(res.report, b); } }
-  function go(key) { setSection(key); setNavOpen(false); if (key !== section) { clearReport(); } if (typeof window !== 'undefined' && window.scrollTo) { window.scrollTo(0, 0); } }
+  function go(key, options) {
+    setCategoryFocus(options && options.categoryFocus || '');
+    if (options && options.period) { setKind('custom'); setCFrom(options.period.from); setCTo(options.period.to); clearReport(); }
+    setSection(key); setNavOpen(false); if (key !== section) { clearReport(); } if (typeof window !== 'undefined' && window.scrollTo) { window.scrollTo(0, 0); }
+  }
 
   var reportKey = section === 'profit_loss' ? pnlView : (REPORT_SECTIONS[section] ? section : null);
   function show(rep, b, force) {
@@ -227,10 +232,10 @@ export default function AccountingPortal() {
               {section === 'statements' && ((allowed && allowed.length > 0) || companiesFor(acct, 'statements').length > 0) && <div><h2 style={{ fontSize: 20, margin: '0 0 4px' }}>{here.item[1]}</h2><div style={{ color: C.dim, fontSize: 14, marginBottom: 6 }}>{here.item[2]}</div><BankStatementsPortal /></div>}
               {section === 'bank' && <AccountantBank companies={companiesFor(acct, 'bank')} scope={acct && acct.companies} windowFrom={acct && acct.window_from} />}
               {section === 'categories' && <AccountantCategories companies={companiesFor(acct, 'categories')} />}
-              {Part && <Part key={section + company} company={company} from={period ? period.from : ''} to={period ? period.to : ''} scope={acct} theme={THEME} />}
+              {Part && <Part key={section + company} company={company} from={period ? period.from : ''} to={period ? period.to : ''} scope={acct} theme={THEME} onChanged={forgetAnswers} onCategorize={mayOpen ? function () { go('income_expenses'); } : null} />}
               {section === 'payroll' && mayOpen && canOpen('payroll') && <Payroll key={company} company={company} period={period || yearPeriod(company, year)} ask={ask} theme={THEME} />}
               {section === 'history' && histBooks && histBooks.length > 0 && <PortalHistory books={histBooks} />}
-              {section === 'income_expenses' && mayOpen && <PortalIncomeExpenses key={company} company={company} period={period} basis={basis} ask={ask} acct={acct} superAdmin={!!(tpScope && tpScope.super_admin === true)} onChanged={forgetAnswers} />}
+              {section === 'income_expenses' && mayOpen && <PortalIncomeExpenses key={company} company={company} period={period} basis={basis} ask={ask} acct={acct} initialFocus={categoryFocus} superAdmin={!!(tpScope && tpScope.super_admin === true)} onChanged={forgetAnswers} />}
               {reportKey && <div>
                 {section === 'profit_loss' && <div role="tablist" aria-label="Profit & Loss view" style={{ display: 'flex', gap: 0, marginBottom: 12 }}>
                   {PNL_VIEWS.map(function (v) { return <button key={v[0]} type="button" role="tab" aria-selected={pnlView === v[0]} onClick={function () { setPnlView(v[0]); }} style={Object.assign({}, ctl, { marginRight: -1 }, pnlView === v[0] ? on : {})}>{v[1]}</button>; })}

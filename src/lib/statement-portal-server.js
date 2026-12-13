@@ -27,7 +27,7 @@ import { US_WAVE_BUSINESS_ID } from './business-of';
 import { PAYROLL_RE } from './tax-pack-reports';
 import { loadPayrollBills, loadPayrollBankLines, bankLineReasons } from './payroll-bills';
 import { STATEMENT_COMPANIES, STATEMENT_COMPANY_NAMES, PRIVATE_ACCOUNTS_PERM, STATEMENTS_USE_VISIBILITY_WINDOW, statementRights, mayReopen } from './statement-portal-rules';
-import { reconcileSum, reportFigures, maskDigits, centsText, archiveCheck, archiveMonthDates, ARCHIVE_DATE_DAYS } from './statement-reconcile';
+import { reconcileSum, reportFigures, maskDigits, centsText, archiveCheck, archiveMonthDates, ARCHIVE_DATE_DAYS, autoReconcilePlan } from './statement-reconcile';
 
 export var STATEMENT_BUCKET = 'bank-statements';
 export var MAX_PDF_BYTES = 52428800;               // 50 MB — the bucket's own limit too
@@ -539,6 +539,28 @@ async function acceptArchive(who, body) {
   return json({ ok: true, revision: r.data.revision, basis: 'archive' });
 }
 
+async function autoReconcileAction(who, body) {
+  var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
+  if (!sr.rights.reconcile || !sr.rights.payroll) { return fail('Automatic reconciliation requires permission to reconcile and read all statement lines for this company.', 403); }
+  var response = await detailAction(who, body);
+  if (!response.ok) { return response; }
+  var d = await response.json();
+  if (d.statement.revision !== body.revision) { return dbAnswer({ error: 'revision' }); }
+  if (!d.files.length) { return fail('Save the statement PDF first.', 409); }
+  if (d.archive && d.archive.reconciled) { return fail('This month remains reconciled from the archive. Use Accept from the archive when its figures agree.', 409); }
+  var plan = autoReconcilePlan(body.read, d);
+  if (!plan.ok) { return fail('Recheck: ' + plan.reasons.join('; '), 409, { code: 'auto_recheck', reasons: plan.reasons }); }
+  var selected = new Set(plan.add);
+  var result = await who.db.rpc('acct_stmt_auto_reconcile', {
+    p_statement: sr.s.id, p_revision: body.revision, p_actor: who.profileId, p_private: who.privateAll,
+    p_lines: d.lines.filter(function (l) { return selected.has(l.id); }).map(function (l) { return { id: l.id, date: l.date, amount: l.amount }; }),
+    p_opening: body.read.opening, p_closing: body.read.closing
+  });
+  if (result.error) { return fail('Automatic reconciliation was not confirmed. Refresh the statement to check its saved status before retrying.', 503, { lost: true }); }
+  var no = dbAnswer(result.data); if (no) { return no; }
+  return json({ ok: true, revision: result.data.revision, count: result.data.count });
+}
+
 async function writeAction(who, body, action) {
   var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
   var rights = sr.rights;
@@ -702,9 +724,10 @@ export async function statementsRequest(req, access) {
     if (action === 'open_part') { return await openPart(who, body); }
     if (action === 'line_statements') { return await lineStatements(who, body); }
     if (action === 'archive_accept') { return await acceptArchive(who, body); }
+    if (action === 'auto_reconcile') { return await autoReconcileAction(who, body); }
     if (['set_closing', 'set_opening', 'approve_opening', 'tick', 'reconcile', 'reopen', 'void'].indexOf(action) >= 0) { return await writeAction(who, body, action); }
   } catch (e) {
-    return fail('Something went wrong on the server. Nothing was changed.', 500);
+    return fail('The server could not confirm the result. Refresh to check the saved status before retrying.', 500, { lost: true });
   }
   return fail('Unknown action.', 400);
 }

@@ -264,7 +264,7 @@ export function Readiness(props) {
       </table>
     </div>}
     {d.items.map(function (it, i) { var to = AREA_SECTION[it.area]; return <div key={i} style={{ display: 'flex', gap: 10, padding: '7px 0', borderBottom: '1px solid ' + C.line, fontSize: 14, alignItems: 'baseline' }}><span style={Object.assign(block(color[it.level]), { minWidth: 56, textAlign: 'center' })}>{word[it.level]}</span><span style={{ color: C.dim, minWidth: 160 }}>{it.area}</span><span style={{ flex: 1 }}>{it.text}</span>
-      {to && canOpen(to) && <button type="button" style={Object.assign({}, ctl, { padding: '3px 8px', fontSize: 12 })} onClick={function () { props.onOpen(to); }}>Open →</button>}</div>; })}</div>;
+      {to && canOpen(to) && <button type="button" style={Object.assign({}, ctl, { padding: '3px 8px', fontSize: 12 })} onClick={function () { props.onOpen(to, to === 'income_expenses' ? { categoryFocus: it.area === 'Uncategorised' ? 'uncategor' : '', period: d.year_from && d.year_to ? { from: d.year_from, to: d.year_to } : null } : null); }}>{to === 'income_expenses' ? 'Review Hub categories' : 'Open'} →</button>}</div>; })}</div>;
 }
 
 // ---------- KTC Internal view (Max 12 Dec 2026: "there still has to be that button that we can show with the internal P&L, which shows me the
