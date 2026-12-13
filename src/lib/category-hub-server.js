@@ -21,7 +21,7 @@ import { PAYROLL_RE } from './tax-pack-reports';
 import { ieTargetsFromWave } from './portal-income-expenses';
 import { categorizeLine, partyName } from './nextrade-bills-server';
 import { CATEGORY_SETTINGS_KEY, CATEGORY_SYNC_LAST_DAY, CATEGORY_CHANGE_ACTIONS, CATEGORY_MATCH_DAYS, addDays, lineDate, hubCents, waveCents,
-  waveId, pairOneToOne, waveSideOf, isBankSide, categoriesForAccount, decisionRows, isLoneTransfer, isPnlKind, tieSuggestions, screenOf,
+  waveId, pairOneToOne, waveSideOf, waveTransferOf, isBankSide, categoriesForAccount, decisionRows, isLoneTransfer, isPnlKind, tieSuggestions, screenOf,
   categoryField } from './category-hub';
 
 export var CATEGORY_UNDO_HOURS = 24;
@@ -659,10 +659,12 @@ export async function ktcWaveMonth(db, o) {
     if (hub && o.visibleLine && !o.visibleLine(hub)) { hub = null; }
     if (hub) { pairedHub[hub.id] = waveId(r); }
     var cents = waveCents(r);
+    var wt = side.kind === 'none' && r.wave_transaction_id ? waveTransferOf(txn, r) : null; // v55.83-AHM — a transfer in the tax record
     out.push({ id: waveId(r), source: 'wave', date: d, wave_date: r.wave_posted_date ? String(r.wave_posted_date).substring(0, 10) : null, amount: Math.abs(cents) / 100, direction: cents >= 0 ? 'in' : 'out',
       description: r.description || r.line_description || '', merchant: r.vendor || r.customer || '', wave_account: r.account_name, account_id: accIds.length === 1 ? accIds[0] : (hub ? hub.account_id : null),
       hub_id: hub ? hub.id : null, hub_category_key: hub ? (hub.classification || null) : null, hub_transfer: !!(hub && hub.transfer_group_id), hub_pending: !!(hub && hub.pending === true),
       tax_kind: side.kind, tax_account: side.account || null, tax_accounts: side.accounts || null, others: side.others || [],
+      tax_transfer: !!wt, tax_transfer_account: wt ? wt.account : null,
       move: side.kind === 'one' ? { month: String(side.lines[0].month_start).substring(0, 10), row: Number(side.lines[0].source_row), lines: side.lines.length, account: side.account } : null });
   });
   out.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });

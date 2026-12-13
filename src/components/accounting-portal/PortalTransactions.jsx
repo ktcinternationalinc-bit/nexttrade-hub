@@ -8,6 +8,9 @@
 // selected" (one history row per line, Undo for the whole change), the list reloads by itself when a category changes anywhere (30 s).
 // KTC up to 31 Oct 2026: the month as KTC's book holds it — the tax record's (Wave record's) bank and card lines, each with its Hub line;
 // every line says where it comes from ("KTC Wave record" / "Hub bank feed"). Changing such a line changes the Hub line and the tax record together.
+// v55.83-AHM (Max 13 Dec 2026): a tax-record line that is one half of a Wave transfer (its other side Transfer Clearing / Transfers between
+// KTC accounts, or another own bank / card account) says "Transfer", never "Not categorised". A date typed outside the loaded period
+// switches the period at the top to Custom dates and reloads (props.onPeriod), so the dates work across years.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { portalCall, styles, Status, Notice, DataTable, DownloadButtons, runDownload, DetailPanel, Facts, textMatch, sumOf, docFor, money, PORTAL_SHORT } from '../AccountingPortalKit';
 import { IE_SET_UNKNOWN } from '../../lib/portal-income-expenses'; // v55.83-AGX
@@ -18,6 +21,8 @@ import TransferCheckPanel, { TransferSidePicker } from '../TransferCheckPanel'; 
 
 var NOT_CAT = 'Not categorised';
 var NONE_KEY = '__none__';
+var TAX_TRANSFER_KEY = '__tax_transfer__'; // v55.83-AHM — a transfer in the tax record (no Hub category)
+var TRANSFER_TEXT = 'Transfer';
 var SOURCE_WORDS = { manual: 'By hand', classification: 'Picked in the Hub', rule: 'A saved rule', wave: 'Brought in from Wave', wave_csv: 'Brought in from Wave (file)', cleared: 'Cleared' };
 var SOURCE_LABEL = { wave: 'KTC Wave record', feed: 'Hub bank feed' }; // v55.83-AHI — every line says where it comes from
 var BILL_WORDS = { created: 'A KTC bill was made for this line', attached: 'The line was attached to its KTC bill', updated: 'Its KTC bill was updated', voided: 'Its KTC bill was voided', detached: 'Its KTC bill was set apart from this line' };
@@ -36,7 +41,19 @@ function billNote(kb) {
   if (!kb || !kb.action || kb.action === 'none') { return ''; }
   return ' ' + (BILL_WORDS[kb.action] || ('KTC bill: ' + String(kb.action).replace(/_/g, ' '))) + (kb.bill_number ? ' (bill ' + kb.bill_number + ')' : '') + '.';
 }
-function taxText(l) { return l.tax_account || (l.tax_accounts && l.tax_accounts.length ? l.tax_accounts.join(' + ') : ''); }
+function taxText(l) { return l.tax_account || (l.tax_accounts && l.tax_accounts.length ? l.tax_accounts.join(' + ') : '') || (l.tax_transfer ? 'Transfer — ' + (l.tax_transfer_account || 'own accounts') : ''); }
+function transferWords(l) { return 'KTC’s tax record books this as a transfer between KTC’s own accounts (' + (l.tax_transfer_account || 'own accounts') + '): never income, never spending.'; }
+// v55.83-AHM — a whole date the boxes may switch the period to (each typed digit changes a date box: 0002-…, 0020-… are not dates yet)
+export function fullDate(v) { return /^\d{4}-\d{2}-\d{2}$/.test(v || '') && v.substring(0, 4) >= '2000' && v.substring(0, 4) <= '2100'; }
+// The period a date typed outside the period at the top asks for. which: 'from' | 'to'; v: the date typed; other: the other box (may be
+// empty); from / to: the period at the top. The other end stays (the other box, else the period's end); a From after the end runs to that
+// year's 31 Dec, a To before the start begins on that year's 1 Jan. → { from, to }, or null when nothing changes.
+export function widenedPeriod(which, v, other, from, to) {
+  var f = which === 'from' ? v : (fullDate(other) ? other : from);
+  var t = which === 'to' ? v : (fullDate(other) ? other : to);
+  if (f > t) { if (which === 'from') { t = f.substring(0, 4) + '-12-31'; } else { f = t.substring(0, 4) + '-01-01'; } }
+  return f === from && t === to ? null : { from: f, to: t };
+}
 function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
 
 export default function PortalTransactions(props) {
@@ -83,6 +100,11 @@ export default function PortalTransactions(props) {
   var catApi = portalCategoryApi(portalCall, company);
   var bookAsk = company === 'ktc' && String(from || '') <= CATEGORY_SYNC_LAST_DAY;
   var listReq = useRef(0); var catReq = useRef(0); var detReq = useRef(0);
+  // v55.83-AHM — a date outside the period switches the period at the top (the boxes keep what was typed)
+  var canWiden = typeof props.onPeriod === 'function';
+  var keepDates = useRef(null); var widenTimer = useRef(null); var widenAsk = useRef(null);
+  var [widened, setWidened] = useState('');
+  useEffect(function () { return function () { if (widenTimer.current) { clearTimeout(widenTimer.current); } }; }, []);
 
   function viewAsk() { return bookAsk && bookView ? 'book' : 'feed'; }
   function quietReload() {
@@ -106,7 +128,10 @@ export default function PortalTransactions(props) {
     });
   }
   useEffect(function () {
-    setDFrom(''); setDTo(''); setAcct(''); setCat('');
+    widenAsk.current = null; if (widenTimer.current) { clearTimeout(widenTimer.current); widenTimer.current = null; } // a new period: no switch waits
+    var kd = keepDates.current; keepDates.current = null;
+    if (kd && kd.from === from && kd.to === to) { setDFrom(kd.dFrom || ''); setDTo(kd.dTo || ''); } else { setDFrom(''); setDTo(''); setWidened(''); }
+    setAcct(''); setCat('');
     if (!on) { listReq.current += 1; detReq.current += 1; setRes(null); setLoading(false); return; }
     loadLines();
   }, [company, from, to, on, bookView]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -125,7 +150,7 @@ export default function PortalTransactions(props) {
   var rows = useMemo(function () {
     return ((res && res.lines) || []).map(function (l) {
       var isIn = l.direction === 'in';
-      return Object.assign({}, l, { money_in: isIn ? l.amount : null, money_out: isIn ? null : l.amount, category_text: l.category || NOT_CAT,
+      return Object.assign({}, l, { money_in: isIn ? l.amount : null, money_out: isIn ? null : l.amount, category_text: l.category || (l.tax_transfer ? TRANSFER_TEXT : NOT_CAT),
         matched_text: l.matched ? 'Yes' : 'No', pending_text: l.pending ? 'Yes' : 'No',
         source_text: (SOURCE_LABEL[l.source] || '') + (l.not_in_wave ? ' (not in the tax record)' : ''), tax_text: taxText(l) });
     });
@@ -136,9 +161,10 @@ export default function PortalTransactions(props) {
     return Object.keys(seen).sort(function (a, b) { return a.localeCompare(b, 'en'); });
   }, [rows]);
   var catOptions = useMemo(function () {
-    var seen = {}; var none = false;
-    rows.forEach(function (r) { if (r.category_key) { seen[r.category_key] = r.category || r.category_key; } else { none = true; } });
+    var seen = {}; var none = false; var taxTr = false;
+    rows.forEach(function (r) { if (r.category_key) { seen[r.category_key] = r.category || r.category_key; } else if (r.tax_transfer) { taxTr = true; } else { none = true; } });
     var list = Object.keys(seen).map(function (k) { return [k, seen[k]]; }).sort(function (a, b) { return String(a[1]).localeCompare(String(b[1]), 'en'); });
+    if (taxTr) { list.unshift([TAX_TRANSFER_KEY, TRANSFER_TEXT + ' (tax record)']); }
     if (none) { list.unshift([NONE_KEY, NOT_CAT]); }
     return list;
   }, [rows]);
@@ -147,8 +173,8 @@ export default function PortalTransactions(props) {
   var shown = useMemo(function () {
     return rows.filter(function (r) {
       if (acct && r.account !== acct) { return false; }
-      if (cat && (r.category_key || NONE_KEY) !== cat) { return false; }
-      if (uncat && r.category_key) { return false; }
+      if (cat && (r.category_key || (r.tax_transfer ? TAX_TRANSFER_KEY : NONE_KEY)) !== cat) { return false; }
+      if (uncat && (r.category_key || r.tax_transfer)) { return false; }
       if (dir === 'in' && r.money_in === null) { return false; }
       if (dir === 'out' && r.money_out === null) { return false; }
       if (state === 'pending' && !r.pending) { return false; }
@@ -170,6 +196,24 @@ export default function PortalTransactions(props) {
   var pickList = (cats || []).filter(function (c) { return c.active && !c.is_payroll; });
   var payrollKey = {}; (cats || []).forEach(function (c) { if (c.is_payroll) { payrollKey[c.key] = true; } });
   var periodFrom = (res && res.from) || from; var periodTo = (res && res.to) || to;
+  function outside(v) { return fullDate(v) && (v < from || v > to); } // the period chosen at the top (the server may start it later: the visibility window)
+  function widenNow() {
+    if (widenTimer.current) { clearTimeout(widenTimer.current); widenTimer.current = null; }
+    var w = widenAsk.current; widenAsk.current = null; if (!w || !canWiden) { return; }
+    var np = widenedPeriod(w.which, w.v, w.other, from, to); if (!np) { return; }
+    var f = np.from; var t = np.to;
+    keepDates.current = { from: f, to: t, dFrom: w.which === 'from' ? w.v : w.other, dTo: w.which === 'to' ? w.v : w.other };
+    setWidened(f + ' to ' + t);
+    props.onPeriod({ from: f, to: t });
+  }
+  function typeDate(which, v) {
+    if (which === 'from') { setDFrom(v); } else { setDTo(v); }
+    if (widenTimer.current) { clearTimeout(widenTimer.current); widenTimer.current = null; }
+    widenAsk.current = null;
+    if (!canWiden || !outside(v)) { return; }
+    widenAsk.current = { which: which, v: v, other: which === 'from' ? dTo : dFrom };
+    widenTimer.current = setTimeout(widenNow, 900); // once the date is typed in full (each typed digit changes the box)
+  }
   var filtered = !!(find.trim() || acct || cat || uncat || dir !== 'all' || state !== 'all' || dFrom || dTo);
 
   function leftOutWords(r) {
@@ -186,14 +230,14 @@ export default function PortalTransactions(props) {
     var f = [];
     if (find.trim()) { f.push('search "' + find.trim() + '"'); }
     if (acct) { f.push('account ' + acct); }
-    if (cat) { f.push('category ' + (cat === NONE_KEY ? NOT_CAT : ((catOptions.filter(function (c) { return c[0] === cat; })[0] || [cat, cat])[1]))); }
+    if (cat) { f.push('category ' + (cat === NONE_KEY ? NOT_CAT : cat === TAX_TRANSFER_KEY ? TRANSFER_TEXT + ' (tax record)' : ((catOptions.filter(function (c) { return c[0] === cat; })[0] || [cat, cat])[1]))); }
     if (uncat) { f.push('not categorised only'); }
     if (dir !== 'all') { f.push(dir === 'in' ? 'money in only' : 'money out only'); }
     if (state !== 'all') { f.push({ pending: 'pending only', posted: 'posted only', matched: 'matched only', unmatched: 'not matched only' }[state]); }
     if (dFrom || dTo) { f.push('dates ' + (dFrom || periodFrom) + ' to ' + (dTo || periodTo)); }
     return f.length ? ['Filtered: ' + f.join('; ') + '.'] : [];
   }
-  function clearFilters() { setFind(''); setAcct(''); setCat(''); setUncat(false); setDir('all'); setState('all'); setDFrom(''); setDTo(''); }
+  function clearFilters() { widenAsk.current = null; if (widenTimer.current) { clearTimeout(widenTimer.current); widenTimer.current = null; } setFind(''); setAcct(''); setCat(''); setUncat(false); setDir('all'); setState('all'); setDFrom(''); setDTo(''); }
 
   var fileCols = [
     { key: 'date', label: 'Date', type: 'date' },
@@ -231,6 +275,7 @@ export default function PortalTransactions(props) {
     { key: 'money_in', label: 'Money in', type: 'money', sortValue: function (r) { return r.money_in === null ? -1 : r.money_in; } },
     { key: 'money_out', label: 'Money out', type: 'money', sortValue: function (r) { return r.money_out === null ? -1 : r.money_out; } },
     { key: 'category_text', label: 'Category', render: function (r) {
+      if (!r.category && r.tax_transfer) { return <span title={transferWords(r)}><Status theme={T} value="credit" label={TRANSFER_TEXT} /></span>; } // v55.83-AHM
       return <span>{r.category ? r.category : <Status theme={T} value="not_reconciled" label={NOT_CAT} />}{r.transfer ? <span style={{ marginLeft: 6 }}><Status theme={T} value="credit" label="Transfer" /></span> : null}</span>;
     } },
     { key: 'matched', label: 'Matched', render: function (r) { return r.matched ? <Status theme={T} value="reconciled" label="Matched" /> : <span style={S.dim}>No</span>; } },
@@ -312,6 +357,7 @@ export default function PortalTransactions(props) {
     var stale = detail && detail.line && detail.line.id === hubIdOf(row) && (detail.line.category_key || null) !== (row.category_key || null);
     return <div style={{ marginBottom: 10 }}>
       {head}
+      {row.tax_transfer && !row.category_key && <div style={{ fontSize: 13, marginBottom: 6 }}>{transferWords(row)} It needs no category. A category picked here changes the Hub line only, not the tax record.</div>}
       {stale && <Notice theme={T} kind="check">This line’s category changed since the list was loaded (now: {detail.line.category || NOT_CAT}). Press Refresh before changing it.</Notice>}
       <div style={S.bar}>
         <CategorySelect cats={pickList} value={pick} currentLabel={(row.category || row.category_key || '') + ' (now)'} disabled={saving} placeholder="Pick a category…" big={true} maxWidth={280}
@@ -337,7 +383,7 @@ export default function PortalTransactions(props) {
       ['Notes', ln ? ln.notes : null],
       ['From', company === 'ktc' ? (SOURCE_LABEL[row.source] || null) : null],
       ['Tax record account', row.source === 'wave' ? (taxText(row) || null) : null],
-      ['Category', row.category || NOT_CAT],
+      ['Category', row.category || (row.tax_transfer ? TRANSFER_TEXT + ' (tax record)' : NOT_CAT)],
       ['Picked by', sourceWords(row.category_by)],
       ['At the bank', row.pending ? 'Pending' : 'Posted'],
       ['Transfer', row.transfer ? 'Paired as a transfer between own accounts' : null],
@@ -390,7 +436,7 @@ export default function PortalTransactions(props) {
       {saved && <Notice theme={T} kind="ok">{saved}</Notice>}
       {detailErr && <Notice theme={T} kind="gap">{detailErr}</Notice>}
       <Facts theme={T} rows={lineFacts(row, d && d.line).map(function (f) {
-        return f[0] === 'Category' && !row.category ? [f[0], <Status theme={T} value="not_reconciled" label={NOT_CAT} />] : f;
+        return f[0] === 'Category' && !row.category && !row.tax_transfer ? [f[0], <Status theme={T} value="not_reconciled" label={NOT_CAT} />] : f;
       })} />
       {changeBox(row)}
       {row.source === 'wave' && !row.hub_id && <div style={{ fontSize: 13, marginBottom: 10 }}>This tax-record line has no Hub bank line (none with the same account, amount and a date within 3 days).</div>}
@@ -482,9 +528,13 @@ export default function PortalTransactions(props) {
     </div>
     <div style={S.bar}>
       <span style={S.dim}>Dates</span>
-      <input type="date" style={S.ctl} value={dFrom} min={periodFrom} max={dTo || periodTo} onChange={function (e) { setDFrom(e.target.value); }} aria-label="From date inside the period" />
+      <input type="date" style={S.ctl} value={dFrom} min={canWiden ? undefined : periodFrom} max={canWiden ? undefined : (dTo || periodTo)} onChange={function (e) { typeDate('from', e.target.value); }}
+        onBlur={widenNow} onKeyDown={function (e) { if (e.key === 'Enter') { widenNow(); } }} aria-label={canWiden ? 'From date' : 'From date inside the period'} />
       <span style={S.dim}>to</span>
-      <input type="date" style={S.ctl} value={dTo} min={dFrom || periodFrom} max={periodTo} onChange={function (e) { setDTo(e.target.value); }} aria-label="To date inside the period" />
+      <input type="date" style={S.ctl} value={dTo} min={canWiden ? undefined : (dFrom || periodFrom)} max={canWiden ? undefined : periodTo} onChange={function (e) { typeDate('to', e.target.value); }}
+        onBlur={widenNow} onKeyDown={function (e) { if (e.key === 'Enter') { widenNow(); } }} aria-label={canWiden ? 'To date' : 'To date inside the period'} />
+      {canWiden && (outside(dFrom) || outside(dTo)) && <span style={S.dim}>Outside the period: the period at the top changes to Custom dates…</span>}
+      {canWiden && widened && !(outside(dFrom) || outside(dTo)) && <span style={S.dim}>{'Period at the top: Custom dates ' + widened + '.'}</span>}
       {bookAsk && <select style={S.ctl} value={bookView ? 'book' : 'feed'} onChange={function (e) { setBookView(e.target.value === 'book'); }} aria-label="Which lines">
         <option value="book">KTC’s book: tax record lines up to 31 Oct 2026</option>
         <option value="feed">Hub bank feed only</option>

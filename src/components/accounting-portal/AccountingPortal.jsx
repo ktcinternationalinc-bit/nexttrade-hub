@@ -232,7 +232,8 @@ export default function AccountingPortal() {
               {section === 'statements' && ((allowed && allowed.length > 0) || companiesFor(acct, 'statements').length > 0) && <div><h2 style={{ fontSize: 20, margin: '0 0 4px' }}>{here.item[1]}</h2><div style={{ color: C.dim, fontSize: 14, marginBottom: 6 }}>{here.item[2]}</div><BankStatementsPortal /></div>}
               {section === 'bank' && <AccountantBank companies={companiesFor(acct, 'bank')} scope={acct && acct.companies} windowFrom={acct && acct.window_from} />}
               {section === 'categories' && <AccountantCategories companies={companiesFor(acct, 'categories')} />}
-              {Part && <Part key={section + company} company={company} from={period ? period.from : ''} to={period ? period.to : ''} scope={acct} theme={THEME} onChanged={forgetAnswers} onCategorize={mayOpen ? function () { go('income_expenses'); } : null} />}
+              {Part && <Part key={section + company} company={company} from={period ? period.from : ''} to={period ? period.to : ''} scope={acct} theme={THEME} onChanged={forgetAnswers} onCategorize={mayOpen ? function () { go('income_expenses'); } : null}
+                onPeriod={function (p) { setKind('custom'); setCFrom(p.from); setCTo(p.to); clearReport(); }} />}
               {section === 'payroll' && mayOpen && canOpen('payroll') && <Payroll key={company} company={company} period={period || yearPeriod(company, year)} ask={ask} theme={THEME} />}
               {section === 'history' && histBooks && histBooks.length > 0 && <PortalHistory books={histBooks} />}
               {section === 'income_expenses' && mayOpen && <PortalIncomeExpenses key={company} company={company} period={period} basis={basis} ask={ask} acct={acct} initialFocus={categoryFocus} superAdmin={!!(tpScope && tpScope.super_admin === true)} onChanged={forgetAnswers} />}

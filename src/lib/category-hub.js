@@ -96,6 +96,21 @@ export function waveSideOf(txnLines) {
   return { kind: 'one', account: accts[0], group: ie[0].account_group, type: ie[0].account_type, lines: ie, others: unique(others) };
 }
 function unique(a) { var o = []; (a || []).forEach(function (x) { if (x && o.indexOf(x) < 0) { o.push(x); } }); return o; }
+// v55.83-AHM (Max 13 Dec 2026: the two halves of a Wave transfer said "Not categorised" in Tax portal → Transactions; they say Transfer)
+// A Wave transaction is a transfer between KTC's own accounts when it has no income / expense line and either one of its lines is in a
+// Wave "Transfers" account (Transfer Clearing, Transfers between KTC accounts) or all its lines are KTC's own bank / card accounts.
+// txnLines: every line of ONE Wave transaction; line: the bank / card line on screen. → null, or { account } (the other side, in words)
+export var WAVE_TRANSFER_TYPE = 'Transfers';
+export function waveTransferOf(txnLines, line) {
+  var all = txnLines || []; if (!all.length || all.some(isIncomeExpense)) { return null; }
+  var tr = unique(all.filter(function (l) { return l.account_type === WAVE_TRANSFER_TYPE; }).map(function (l) { return l.account_name; }));
+  if (tr.length) { return { account: tr.join(' + ') }; }
+  var banks = all.filter(isBankSide);
+  if (banks.length < 2 || banks.length !== all.length) { return null; }
+  var mine = line ? line.account_name : null;
+  var other = unique(banks.map(function (l) { return l.account_name; }).filter(function (n) { return n !== mine; }));
+  return { account: other.length ? other.join(' + ') : (mine || 'own accounts') };
+}
 
 // ── Hub category ↔ tax (Wave) account ──────────────────────────────────────────────────────────────────────────────────────────────
 export var PNL_KINDS = { income: 1, cogs: 1, expense: 1, other_income: 1, other_expense: 1 };
