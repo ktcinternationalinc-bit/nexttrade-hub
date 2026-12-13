@@ -1,10 +1,11 @@
 {
- "note": "Fallback only. The Change Schedule reads each warehouse copy live from GET /api/hub-feed/versions; this file is shown (and labelled a snapshot) only when a copy cannot be read. Taken from each copy build-info.php. foldedInto: staging builds whose work went live inside a live build that neither note names (add a line only after checking the files on both copies).",
+ "note": "Fallback only. The Change Schedule reads each warehouse copy live from GET /api/hub-feed/versions; this file is shown (and labelled a snapshot) only when a copy cannot be read. Taken from each copy build-info.php. foldedInto: staging builds whose work went live inside a live build that neither note names (add a line only after checking the files on both copies). hub-versions-b is the staging password-box line for this feed: staging only by design (live has no password box), so it counts as carried by hub-versions-a.",
  "takenAt": "2026-12-13T10:40:05.764Z",
  "compareFrom": "2026-12-01",
  "foldedInto": {
   "2026.12.13-cbp-as-of-c": "2026.12.13-cbp-as-of-b",
-  "2026.12.13-cbp-as-of-d": "2026.12.13-cbp-as-of-b"
+  "2026.12.13-cbp-as-of-d": "2026.12.13-cbp-as-of-b",
+  "2026.12.13-hub-versions-b": "2026.12.13-hub-versions-a"
  },
  "live": {
   "copy": "PRODUCTION",
