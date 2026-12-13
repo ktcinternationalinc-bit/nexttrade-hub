@@ -184,7 +184,8 @@ ok('11b: bulk_classify — explicit ids only (max 500), whitelisted category, NE
   /learnedB2 < 50/.test(erT));
 ok('11c: 📑 tab — column-click sorting, account/direction/state/text/date filters, select-all-filtered, Σ of selection, CSV, match → Bank Review handoff',
   /function th\(key, label, right\)/.test(attT) && /toggleAll/.test(attT) &&
-  /Apply to \{selIds\.length \|\| '…'\} selected/.test(attT) && /🔗 match/.test(attT) && // (matching moved INLINE same build)
+  // v55.83-AHI (changed on purpose — Max 13 Dec, plan A: ONE picker on every screen): the dropdown / bar now come from CategoryPicker.jsx
+  /<CategoryBulkBar count=\{selIds\.length\}/.test(attT) && /Apply to \{n \|\| '…'\} selected/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src/components/CategoryPicker.jsx'), 'utf8')) && /🔗 match/.test(attT) && // (matching moved INLINE same build)
   /onGo\('review'\)/.test(attT) && /all-transactions-/.test(attT));
 ok('11d: wired under Accounting behind bank.classify',
   atW.indexOf("['all_txns', '📑 All Transactions']") >= 0 &&

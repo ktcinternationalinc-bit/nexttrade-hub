@@ -21,6 +21,9 @@ import { matchesTransaction, searchFragments } from '../lib/transaction-search';
 import PendingBankRepair from './PendingBankRepair';
 import { isStalePending, pendingLabel } from '../lib/pending-age'; // v55.83-XT
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
+import { CategorySelect, CategoryBulkBar, CategoryChangeBar, CategoryHistory, useCategoryPulse, hubCategoryApi } from './CategoryPicker'; // v55.83-AHI — the one picker
+import CategoryDecisions, { hubDecisionsApi } from './CategoryDecisions'; // v55.83-AHI — Hub ↔ tax record (super admin)
+import { changeWords } from '../lib/category-hub';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
@@ -105,6 +108,18 @@ export default function AllTransactionsTab(props) {
       if (rs[1] && rs[1].ok) { setCats((rs[1].categories || []).filter(function (c) { return c.active !== false; })); }
     }).finally(function () { setBusy(false); });
   }
+  // v55.83-AHI — the one picker: what the last change did (with Undo), and a quiet reload when a category changes anywhere (every 30 s)
+  var sChg = useState(null); var lastChange = sChg[0]; var setLastChange = sChg[1];
+  var [decideOpen, setDecideOpen] = useState(false); // v55.83-AHI — the Hub ↔ tax record panel
+  var catHub = hubCategoryApi('ktc');
+  function pulseReload() { quietReload(); api('list').then(function (jl) { if (jl && jl.ok) { setCats((jl.categories || []).filter(function (c) { return c.active !== false; })); } }); }
+  useCategoryPulse(catHub.pulse, pulseReload, canUse);
+  function undoChange(changeId) {
+    return catHub.undo(changeId).then(function (j) {
+      if (j && j.ok) { toast.success(j.message || 'Undone.', { duration: 9000 }); setLastChange(null); notifyKtcExpensesChanged(); quietReload(); }
+      else { toast.error((j && j.error) || 'Not undone.', { duration: 12000 }); }
+    });
+  }
   useEffect(function () { if (canUse) { load(); } }, []); // eslint-disable-line
 
   if (!canUse) {
@@ -150,12 +165,14 @@ export default function AllTransactionsTab(props) {
     if (!every) { pickable.forEach(function (t) { all[t.id] = true; }); }
     setSel(all);
   }
-  function applyBulk() {
+  function applyBulk(pickKey) {
+    var bulkCat = pickKey || ''; setBulkCat(bulkCat);
     if (!bulkCat || selIds.length === 0) { return; }
     setBusy(true);
     api('bulk_classify', { ids: selIds, classification: bulkCat }).then(function (j) {
       if (j && j.ok) {
         if (j.updated > 0) { notifyKtcExpensesChanged(); }
+        setLastChange({ change_id: j.change_id || null, message: changeWords({ updated: j.updated, learned: j.rules_learned, look_alikes: j.look_alikes_updated, wave: j.wave }) }); // v55.83-AHI
         if (bulkCat === 'transfer') { toast.success('Marked ' + j.updated + ' as TRANSFERS — they never count as income or spending in any report; click ↔ on a row to pair its other leg.'); }
         else { toast.success('Category applied to ' + j.updated + ' transaction(s); ' + (j.rules_learned || 0) + ' rule(s) learned' + (j.look_alikes_updated ? '; ' + j.look_alikes_updated + ' similar transaction(s) updated too' : '') + (j.wave_updated ? '; Wave category set on ' + j.wave_updated + ' (queued to sync)' : '; no compatible Wave account — Wave left empty') + '.'); }
         if (j.look_alikes_error) { toast.error('Look-alike lines NOT updated: ' + j.look_alikes_error, { duration: 9000 }); } // v55.83-TZ (Codex 19:55): a refused spread is said on every screen
@@ -283,6 +300,7 @@ export default function AllTransactionsTab(props) {
       if (j && j.ok && !(j.updated > 0)) { j = { ok: false, error: 'Nothing was saved — this transaction was not found (it may have been merged or removed). Reload the page.' }; }
       if (j && j.ok) {
         setUndoPt(j.undo_id ? { id: j.undo_id, who: t.merchant_name || t.name, label: key, hours: j.undo_hours, ready: j.undo_ready !== false } : null);
+        if (j.wave && j.wave.moved) { toast.success('The tax record (KTC’s Wave record) moved with it.'); } // v55.83-AHI
         patchRow(t.id, { classification: key, _saving: false, _saved: true });
         notifyKtcExpensesChanged(t.posted_date || t.date);
         if (key === 'transfer') { toast.success('Marked as a TRANSFER — never income, never spending in any report.'); openTransfer(t); }
@@ -534,19 +552,15 @@ export default function AllTransactionsTab(props) {
 
       {/* bulk bar */}
       {leftPanel()}
-      <div className="flex gap-1.5 items-center flex-wrap mb-2 rounded-lg p-2" style={{ background: selIds.length ? '#eef2ff' : '#f8fafc', border: '1px solid #e2e8f0' }}>
-        <span className="text-[11px] font-extrabold" style={{ color: '#312e81' }}>{selIds.length} selected{selIds.length ? ' · Σ ' + (sumSel < 0 ? '−$' : '+$') + fmt(Math.abs(sumSel)) : ''}</span>
-        <select value={bulkCat} onChange={function (e) { setBulkCat(e.target.value); }} className="px-1.5 py-1 rounded-lg border border-slate-300 text-[10px] nt-light" style={{ color: '#0f172a', background: '#ffffff' }}>
-          <option value="">apply category…</option>
-          {cats.map(function (c) { return <option key={c.key} value={c.key}>{c.label}</option>; })}
-        </select>
-        <button onClick={applyBulk} disabled={busy || !bulkCat || selIds.length === 0} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#047857', color: '#ffffff', opacity: (busy || !bulkCat || selIds.length === 0) ? 0.5 : 1 }}>
-          Apply to {selIds.length || '…'} selected</button>
-        {/* v55.83-XU (Max 22 Nov) — take the category off the selected lines */}
-        <button onClick={removeCategory} disabled={busy || selIds.length === 0} title="Put the selected lines back to Uncategorized. Lines in the ClickBooks ledger, sent to Wave, in a closed month, matched, paired or verified are left as they are and named." className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#fef3c7', color: '#78350f', border: '1px solid #f59e0b', opacity: (busy || selIds.length === 0) ? 0.5 : 1 }}>
-          ✕ Remove category</button>
-        <span className="text-[9px]" style={{ color: '#64748b' }}>Bulk never touches verified stamps or invoice matches; rules learn from your picks. 🔗 on any deposit matches it to an invoice right here — splits/unapplied live in Bank Review.</span>
-      </div>
+      {/* v55.83-AHI — KTC up to 31 Oct 2026: the Hub's categories next to KTC's tax record; ties, the list to decide, the two-way link (super admin) */}
+      {isSuperAdmin && <div className="mb-2"><button type="button" onClick={function () { setDecideOpen(!decideOpen); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold"
+        style={{ background: decideOpen ? '#0f172a' : '#ffffff', color: decideOpen ? '#ffffff' : '#0f172a', border: '1px solid #0f172a' }}>⚖ Hub ↔ tax record (KTC up to 31 Oct 2026)</button></div>}
+      {isSuperAdmin && decideOpen && <CategoryDecisions api={hubDecisionsApi(catHub.call)} canChange={true} onClose={function () { setDecideOpen(false); }} />}
+      {/* v55.83-AHI — the one picker's bar (the same on every screen): tick lines → one category → Apply to selected; ✕ Remove category (v55.83-XU) */}
+      <CategoryChangeBar change={lastChange} onUndo={undoChange} onClose={function () { setLastChange(null); }} />
+      <CategoryBulkBar count={selIds.length} cats={cats} busy={busy} onApply={applyBulk} onRemove={removeCategory} onClear={function () { setSel({}); }}
+        sum={selIds.length ? 'Σ ' + (sumSel < 0 ? '−$' : '+$') + fmt(Math.abs(sumSel)) : ''}
+        note="Bulk never touches verified stamps or invoice matches; rules learn from your picks. 🔗 on any deposit matches it to an invoice right here — splits/unapplied live in Bank Review." />
 
       <div className="overflow-x-auto" style={{ maxHeight: 520, overflowY: 'auto' }}><table className="w-full text-[11px]">
         <thead><tr style={{ borderBottom: '1px solid #cbd5e1', color: '#475569', position: 'sticky', top: 0, background: '#ffffff' }}>
@@ -574,13 +588,10 @@ export default function AllTransactionsTab(props) {
               <td className="py-1 pr-2 text-right font-extrabold tabular-nums" style={{ color: t.direction === 'out' ? '#7f1d1d' : '#065f46' }}>{(t.direction === 'out' ? '−$' : '+$') + fmt(t.amount)}</td>
               <td className="py-1 pr-2">
                 {t.transfer ? <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#dbeafe', color: '#1e40af' }}>↔ transfer</span>
-                  : <span>{/* v55.83-RN */}<select value={t.classification || ''} disabled={!!rowBusy[t.id] || t.pending} title={t.pending ? 'Pending at the bank — categorize it once it settles' : 'Pick a category right here — it learns a rule and updates Wave too'}
-                      onChange={function (e) { setCatOne(t, e.target.value); }}
-                      className="px-1 py-0.5 rounded border border-slate-300 text-[9px] font-bold nt-light" style={{ color: t.classification ? '#334155' : '#9a3412', background: '#ffffff', maxWidth: 150 }}>
-                      <option value="">— pick…</option>
-                      {cats.map(function (c) { return <option key={c.key} value={c.key}>{c.label}</option>; })}
-                      <option value="__new__">➕ new category…</option>
-                    </select>{t._saving ? <span className="ml-1 text-[9px] font-bold" style={{ color: '#64748b' }}>saving…</span> : t._saved ? <span className="ml-1 text-[9px] font-extrabold" style={{ color: '#065f46' }}>✓ saved</span> : null}
+                  : <span>{/* v55.83-RN · v55.83-AHI: the one picker */}<CategorySelect cats={cats} value={t.classification || ''} disabled={!!rowBusy[t.id] || t.pending} maxWidth={150}
+                      title={t.pending ? 'Pending at the bank — categorize it once it settles' : 'Pick a category right here — it learns a rule (and, up to 31 Oct 2026 with the two-way switch on, the tax record follows)'}
+                      onPick={function (k) { setCatOne(t, k); }} allowNew={true} onNew={function () { setCatOne(t, '__new__'); }} />
+                    <CategoryHistory load={function () { return catHub.history(t.id); }} labelOf={function (k) { return labelOf[k]; }} />{t._saving ? <span className="ml-1 text-[9px] font-bold" style={{ color: '#64748b' }}>saving…</span> : t._saved ? <span className="ml-1 text-[9px] font-extrabold" style={{ color: '#065f46' }}>✓ saved</span> : null}
                     {t.pending ? <div className="text-[8px]" style={{ color: '#64748b' }}>pending — pick after it settles</div> : null}</span>}</td>
               <td className="py-1 text-[9px]">
                 {t.pending && <span className="mr-1 font-bold" title="A pending line never counts in any total, report, match or rule. It is replaced automatically when the final line arrives." style={{ color: isStalePending(t) ? '#b45309' : '#64748b' }}>{pendingLabel(t)}</span>}

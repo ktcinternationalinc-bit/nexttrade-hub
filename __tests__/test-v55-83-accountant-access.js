@@ -92,7 +92,7 @@ function builder(table) {
   function rows() {
     var all = S[table] || [];
     var got = all.filter(function (r) { return st.filters.every(function (f) { return f(r); }); });
-    if (st.mode === 'insert') { (S[table] = S[table] || []).push(Object.assign({}, st.patch)); return [st.patch]; }
+    if (st.mode === 'insert') { [].concat(st.patch).forEach(function (r0) { (S[table] = S[table] || []).push(Object.assign({}, r0)); }); return [].concat(st.patch); } // v55.83-AHI: a list of rows is many rows (as the database does)
     if (st.mode === 'update') { got.forEach(function (r) { Object.assign(r, st.patch); }); return got.map(function (r) { return Object.assign({}, r); }); }
     if (st.range) { got = got.slice(st.range[0], st.range[1] + 1); }
     if (st.limit) { got = got.slice(0, st.limit); }
@@ -228,7 +228,9 @@ function linesBody(co) { return { action: 'bank_lines', company: co, from: '2020
     var row = ok1.S.bank_transactions.filter(function (l) { return l.id === L.k1; })[0];
     check('KTC: the line gets the new classification, saved as a person’s pick', ok1.status === 200 && row.classification === 'travel' && row.category_source === 'classification' && row.updated_by === PROF, [ok1.j, row]);
     check('KTC: no other line changed (no look-alike apply)', ok1.S.bank_transactions.filter(function (l) { return l.id !== L.k1; }).every(function (l, i) { var f = fixture().bank_transactions.filter(function (x) { return x.id === l.id; })[0]; return JSON.stringify(f) === JSON.stringify(l); }));
-    check('KTC: no rule learned, no Wave account set; one audit row "bank_classify" with the before value', !(ok1.S.us_expense_rules || []).length && !row.wave_account_id && ok1.S.hub_audit_log.length === 1 && ok1.S.hub_audit_log[0].action === 'bank_classify' && ok1.S.hub_audit_log[0].details.before_classification === 'office' && ok1.S.hub_audit_log[0].details.via === 'accountant', ok1.S.hub_audit_log);
+    check('KTC: no rule learned, no Wave account set; one audit row "bank_classify" with the before value', !(ok1.S.us_expense_rules || []).length && !row.wave_account_id && ok1.S.hub_audit_log.filter(function (a) { return a.action === 'bank_classify'; }).length === 1 && ok1.S.hub_audit_log[0].action === 'bank_classify' && ok1.S.hub_audit_log[0].details.before_classification === 'office' && ok1.S.hub_audit_log[0].details.via === 'accountant', ok1.S.hub_audit_log);
+    // v55.83-AHI (changed on purpose — Max 13 Dec, plan A: every change is audited with who, when, before, after and which screen): + the line's history row and the change's row (its Undo)
+    check('AHI: + one history row for the line (before office → after travel, screen Tax portal → Transactions) and one row for the whole change', ok1.S.hub_audit_log.length === 3 && ok1.S.hub_audit_log[1].action === 'category_change' && ok1.S.hub_audit_log[1].details.before === 'office' && ok1.S.hub_audit_log[1].details.after === 'travel' && ok1.S.hub_audit_log[1].details.screen === 'portal_transactions' && ok1.S.hub_audit_log[2].action === 'category_change_set' && ok1.S.hub_audit_log[2].entity_id === ok1.S.hub_audit_log[1].details.change_id, ok1.S.hub_audit_log);
     var nx = await call(TOKEN_A, setBody('nextrade'), ['accountant.bank.nextrade', 'accountant.categories_edit.nextrade']);
     var cz = nx.rpc.filter(function (x) { return /^hub_company_categorize/.test(x.name); });
     check('Nextrade: saved through the company books’ categorize step (line, category, the accountant as actor)', nx.status === 200 && cz.length >= 1 && cz[cz.length - 1].args.p.line_id === L.n1 && cz[cz.length - 1].args.p.category_key === 'freight' && cz[cz.length - 1].args.p.actor === PROF, [nx.j, cz]);
@@ -255,6 +257,22 @@ function linesBody(co) { return { action: 'bank_lines', company: co, from: '2020
     check('a payroll line (even with "Tax pack: payroll") → super admin only', pay1.status === 403 && pay1.S.bank_transactions.filter(function (l) { return l.id === L.k3; })[0].classification === null);
     var pay2 = await call(TOKEN_A, { action: 'set_category', company: 'ktc', id: L.k1, category_key: 'payroll_tax', expected_category: 'office' }, EDIT_K);
     check('moving a line INTO a payroll category → super admin only', pay2.status === 403);
+    // v55.83-AHI (Max 13 Dec: "Or I could just select multiple items and give the same category") — Apply to selected: each line checked against what the screen showed
+    function expOf(m) { var e = {}; Object.keys(m).forEach(function (k) { e[k] = m[k]; }); return e; }
+    var expAll = {}; expAll[L.k1] = 'office'; [L.kp, L.kt, L.kd, L.k2, L.k0, L.n1].forEach(function (k) { expAll[k] = null; });
+    var many = await call(TOKEN_A, { action: 'set_category', company: 'ktc', ids: [L.k1, L.kp, L.kt, L.kd, L.k2, L.k0, L.n1], expected: expOf(expAll), category_key: 'travel' }, EDIT_K);
+    var whyM = {}; ((many.j && many.j.refused) || []).forEach(function (r) { whyM[r.id] = r.why; });
+    check('AHI Apply to selected: the one good line changes; pending / paired / duplicate / private / before the window / another company are each refused and named; one change id for Undo',
+      many.status === 200 && many.j.updated === 1 && many.S.bank_transactions.filter(function (l) { return l.id === L.k1; })[0].classification === 'travel' && whyM[L.kp] === 'pending' && whyM[L.kt] === 'paired' &&
+      whyM[L.kd] === 'duplicate' && whyM[L.k2] === 'not_found' && whyM[L.k0] === 'window' && whyM[L.n1] === 'not_found' && !!many.j.change_id &&
+      many.S.hub_audit_log.filter(function (x) { return x.action === 'category_change' && x.details.screen === 'portal_transactions'; }).length === 1, many.j);
+    var expStale = {}; expStale[L.k1] = null;
+    var manyStale = await call(TOKEN_A, { action: 'set_category', company: 'ktc', ids: [L.k1], expected: expStale, category_key: 'travel' }, EDIT_K);
+    check('AHI Apply to selected: a line whose category changed since the screen read it is refused "changed" and left as it is', manyStale.status === 200 && manyStale.j.updated === 0 && ((manyStale.j.refused || [])[0] || {}).why === 'changed' && manyStale.S.bank_transactions.filter(function (l) { return l.id === L.k1; })[0].classification === 'office', manyStale.j);
+    var manyNoExp = await call(TOKEN_A, { action: 'set_category', company: 'ktc', ids: [L.k1], category_key: 'travel' }, EDIT_K);
+    check('AHI Apply to selected without what the screen showed → refused, nothing changed', manyNoExp.status === 400 && manyNoExp.S.bank_transactions.filter(function (l) { return l.id === L.k1; })[0].classification === 'office', manyNoExp.j);
+    var manyRo = await call(TOKEN_A, { action: 'set_category', company: 'ktc', ids: [L.k1], expected: expOf(expAll), category_key: 'travel' }, ['accountant.bank.ktc']);
+    check('AHI Apply to selected without "Change categories" → refused', manyRo.status === 403, manyRo.j);
     var pay3 = await call(TOKEN_A, { action: 'set_category', company: 'nextrade', id: L.n1, category_key: 'staff', expected_category: null }, ['accountant.bank.nextrade', 'accountant.categories_edit.nextrade']);
     check('Nextrade: into the payroll category → refused, the categorize step never called', pay3.status === 403 && !pay3.rpc.some(function (x) { return /^hub_company_categorize/.test(x.name); }));
     var inact = await call(TOKEN_A, { action: 'set_category', company: 'rtm', id: L.r1, category_key: 'old', expected_category: null }, ['accountant.bank.rtm', 'accountant.categories_edit.rtm']);
@@ -272,7 +290,7 @@ function linesBody(co) { return { action: 'bank_lines', company: co, from: '2020
     check('KTC: a lost answer (08007) and the line still shows the old category → 502 “not confirmed”, never “Nothing was changed”; audit says unconfirmed', kLost.status === 502 && kLost.j.uncertain === true && kLost.j.error === IEX.IE_SET_UNKNOWN && !/Nothing was changed/.test(kLost.j.error) && kLost.S.hub_audit_log.length === 1 && kLost.S.hub_audit_log[0].action === 'bank_classify_unconfirmed', kLost.j);
     FAULT = { update: { commit: true, error: { message: 'TypeError: fetch failed' } } };
     var kSaved = await call(TOKEN_A, setBody('ktc'), EDIT_K); FAULT = {};
-    check('KTC: a lost answer (no code) after the save went in → read back, it is saved: 200 + the normal audit row', kSaved.status === 200 && kSaved.j.category_key === 'travel' && kSaved.S.bank_transactions.filter(function (l) { return l.id === L.k1; })[0].classification === 'travel' && kSaved.S.hub_audit_log.length === 1 && kSaved.S.hub_audit_log[0].action === 'bank_classify' && kSaved.S.hub_audit_log[0].details.confirmed_by_reading_back === true, kSaved.j);
+    check('KTC: a lost answer (no code) after the save went in → read back, it is saved: 200 + the normal audit row', kSaved.status === 200 && kSaved.j.category_key === 'travel' && kSaved.S.bank_transactions.filter(function (l) { return l.id === L.k1; })[0].classification === 'travel' && kSaved.S.hub_audit_log.filter(function (a) { return a.action === 'bank_classify'; }).length === 1 && kSaved.S.hub_audit_log[0].action === 'bank_classify' && kSaved.S.hub_audit_log[0].details.confirmed_by_reading_back === true && kSaved.S.hub_audit_log.filter(function (a) { return a.action === 'category_change'; }).length === 1, kSaved.j); // v55.83-AHI: + the line's history row
     var NX = ['accountant.bank.nextrade', 'accountant.categories_edit.nextrade'];
     FAULT = { categorize: { commit: true, error: { code: '40003', message: 'statement completion unknown' } } };
     var nLost = await call(TOKEN_A, setBody('nextrade'), NX); FAULT = {};

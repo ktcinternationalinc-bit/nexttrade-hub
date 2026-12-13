@@ -1,0 +1,174 @@
+// /api/accounting/categories — v55.83-AHI: ONE category, everywhere, both ways (Max 13 Dec 2026, plan A approved: "There's just crazy
+// inconsistencies on how we are categorizing, in different areas … They should be consistent"; "They should refresh any time there's a
+// change"; "Whatever the latest change was, it should update together").
+// The Hub screens pick a category through the same picker (CategoryPicker.jsx); the save itself stays where it always was (KTC:
+// expense-rules bulk_classify / clear_category; Nextrade / RTM: company-books set_category) and now writes one history row per line.
+// This route is what the picker needs around the save. Actions (POST { action, company, ... }):
+//   list      { company }                → the company's ONE category list (KTC: expense_categories; Nextrade / RTM: company_categories)
+//   pulse     {}                         → when the newest category change anywhere was made (every open screen asks every 30 seconds)
+//   history   { company, id }            → one line's category history: who, when, before, after, which screen
+//   changed   { company, since }         → the lines whose category changed since then (a screen with many lines re-reads only those) | too_many
+//   undo      { company, change_id }     → puts back a whole change (only the lines nobody changed since; 24 hours; the person or the super admin)
+//   ties      {}                         → KTC: each income / expense category and the tax (Wave record) account it goes with   (super admin)
+//   save_tie  { category_key, account_key | null }                                                                   (super admin)
+//   set_sync  { on }                     → the two-way switch Hub ↔ tax record for KTC up to 31 Oct 2026 (ships OFF)    (super admin)
+//   decisions { from, to }               → read only: where the Hub and the tax record disagree; transfers with no other side (super admin)
+//   decide    { hub_id, wave_ref, use: 'hub' | 'wave', category_key? } → one decision by a person                       (super admin)
+// The accountant decides the same list in the Tax portal (/api/accounting/accountant). Who: KTC = bank.classify (the permission that
+// categorizes a KTC bank line — Bank review and KTC transactions); Nextrade / RTM = the company's View (read) / Manage (undo). Payroll and private accounts
+// and the visibility window as everywhere. SWC-safe: var + string concatenation.
+import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { verifiedCaller } from '../../../../lib/verified-caller';
+import { assertPermission, loadUserPermissions } from '../../../../lib/server-permissions';
+import { payrollBillScope, payrollFilteredDb, requestNamesPayroll } from '../../../../lib/payroll-bills';
+import { payrollKeys } from '../../../../lib/payroll-visibility';
+import { privateScope, isPrivateRow } from '../../../../lib/private-accounts-server';
+import { windowFloorFor } from '../../../../lib/visibility-window-server';
+import { companyByKey } from '../../../../lib/companies';
+import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
+import { CATEGORY_SYNC_LAST_DAY } from '../../../../lib/category-hub';
+import { CATEGORY_COMPANY_IDS, readHubSettings, categoryPulse, changedLines, lineHistory, undoChange, UNDO_SKIP_WORDS, tieTable, saveTie, setSync, categoryDecisions,
+  decideCategory } from '../../../../lib/category-hub-server';
+
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+var HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' };
+var API_BUILD_MARKER = 'v55.83-AHI-categories';
+var COMPANIES = { ktc: 1, nextrade: 1, rtm: 1 };
+var SUPER_ONLY = { ties: 1, save_tie: 1, set_sync: 1, decisions: 1, decide: 1 };
+
+function admin() { return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } }); }
+function fail(msg, st, extra) { return NextResponse.json(Object.assign({ ok: false, error: msg, api_build_marker: API_BUILD_MARKER }, extra || {}), { status: st || 400, headers: HEADERS }); }
+function ok(body) { return NextResponse.json(Object.assign({ ok: true, api_build_marker: API_BUILD_MARKER }, body), { headers: HEADERS }); }
+function isDate(s) { return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s + 'T00:00:00Z')); }
+function undoWords(r) {
+  var w = r.restored + ' line' + (r.restored === 1 ? '' : 's') + ' put back.';
+  if (r.skipped && r.skipped.length) {
+    var why = {}; r.skipped.forEach(function (s) { why[s.why] = (why[s.why] || 0) + 1; });
+    w += ' Not put back: ' + Object.keys(why).map(function (k) { return why[k] + ' ' + (UNDO_SKIP_WORDS[k] || k); }).join(', ') + '.';
+  }
+  if (r.wave && r.wave.moved) { w += ' ' + r.wave.moved + ' tax-record line' + (r.wave.moved === 1 ? '' : 's') + ' moved back with ' + (r.wave.moved === 1 ? 'it' : 'them') + '.'; }
+  return w;
+}
+
+export async function POST(req) {
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) { return fail('Server key missing.', 500); }
+  var db = admin();
+  try {
+    var body; try { body = await req.json(); } catch (eJ) { return fail('Valid JSON is required.'); }
+    var action = String((body && body.action) || '');
+    var who = await verifiedCaller(req, body, createClient);
+    if (who.error) { return fail(who.error, who.status || 401); }
+    var userId = who.userId;
+
+    // the pulse names no line and no amount: any signed-in Hub person may ask it
+    if (action === 'pulse') {
+      var pl = await categoryPulse(db);
+      if (pl.error) { return fail('Could not check for changes.', 503); }
+      return ok({ at: pl.at });
+    }
+
+    var payZD = await payrollBillScope(db, userId); if (payZD.error) { return fail(payZD.error, payZD.status || 503); }
+    if (requestNamesPayroll(payZD, body)) { return fail('Not found.', 404); }
+    db = payrollFilteredDb(db, payZD);
+    var ctx = await loadUserPermissions(db, userId);
+    if (ctx.readError) { return fail('Permissions could not be read right now — nothing was shown or changed. Try again.', 503); }
+    var superAdmin = ctx.isSuperAdmin === true;
+
+    if (SUPER_ONLY[action] && !superAdmin) { return fail('This is the super admin’s (the accountant decides the same list in the Tax portal).', 403); }
+    var company = SUPER_ONLY[action] ? 'ktc' : String((body && body.company) || '');
+    if (!COMPANIES[company]) { return fail('Choose KTC, Nextrade or RTM.'); }
+    var write = action === 'undo';
+    if (company === 'ktc') {
+      // (KTC transactions also needs Accounting Access to open; Bank review does not — the permission that categorizes a KTC line is the gate here)
+      var g2 = await assertPermission(db, userId, 'bank.classify', req);
+      if (!g2.ok) { return fail('This needs the permission to categorize bank lines (Bank review).', g2.status || 403); }
+    } else {
+      var comp = companyByKey(company);
+      var gc = await assertPermission(db, userId, write ? comp.managePerm : comp.viewPerm, req);
+      if ((!gc || gc.ok !== true) && !write) { gc = await assertPermission(db, userId, comp.managePerm, req); }
+      if (!gc || gc.ok !== true) { return fail('This needs the "' + comp.label + (write ? ': Manage' : ': View') + '" permission.', 403); }
+    }
+    var scope = await privateScope(db, userId);
+    if (scope.error) { return fail(scope.error + ' — nothing shown or changed.', 503); }
+    function visible(l) { return !isPrivateRow(l, scope); }
+    var floor = null;
+    if (!superAdmin) { var wf = await windowFloorFor(db, ctx); if (wf.error) { return fail(wf.error, 503); } floor = wf.floor || null; }
+
+    if (action === 'list') {
+      var settings = company === 'ktc' ? await readHubSettings(db) : null;
+      if (company === 'ktc') {
+        var k = await db.from('expense_categories').select('key, label, kind, active, sort').order('sort').order('label');
+        if (k.error) { return fail('The categories could not be read.', 503); }
+        return ok({ company: company, categories: (k.data || []).map(function (c) { return { key: c.key, label: c.label, kind: c.kind || 'expense', active: c.active !== false, tied: !!(settings && !settings.error && settings.ties[c.key]) }; }),
+          sync: settings && !settings.error ? settings.sync : null, wave_last_day: CATEGORY_SYNC_LAST_DAY, super_admin: superAdmin });
+      }
+      var cr = await db.from('company_categories').select('key, label, kind, is_payroll, active, direction, sort').eq('company_id', CATEGORY_COMPANY_IDS[company]).order('sort').order('label');
+      if (cr.error && /direction/.test(String(cr.error.message || ''))) { cr = await db.from('company_categories').select('key, label, kind, is_payroll, active, sort').eq('company_id', CATEGORY_COMPANY_IDS[company]).order('sort').order('label'); }
+      if (cr.error) { return fail('The categories could not be read.', 503); }
+      return ok({ company: company, categories: (cr.data || []).map(function (c) { return { key: c.key, label: c.label, kind: c.kind || null, active: c.active !== false, is_payroll: c.is_payroll === true, direction: c.direction || 'any' }; }), super_admin: superAdmin });
+    }
+
+    if (action === 'changed') {
+      var chg = await changedLines(db, { since: body.since, companyId: CATEGORY_COMPANY_IDS[company], visible: visible, floor: floor });
+      if (chg.error) { return fail('Could not check which lines changed.', 503); }
+      if (chg.too_many) { return ok({ too_many: true }); }
+      return ok({ lines: chg.lines, at: chg.at });
+    }
+
+    if (action === 'history') {
+      var id = String(body.id || '');
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) { return fail('Pick one line.'); }
+      var lr = await db.from('bank_transactions').select('id, wave_business_id, account_id, date, posted_date').eq('id', id).maybeSingle();
+      if (lr.error) { return fail('The line could not be read.', 503); }
+      var ln = lr.data;
+      if (!ln || ln.wave_business_id !== CATEGORY_COMPANY_IDS[company] || !visible(ln) || (floor && String(ln.posted_date || ln.date || '') < floor)) { return fail('That line was not found.', 404); }
+      var h = await lineHistory(db, id);
+      if (h.error) { return fail('The history could not be read.', 503); }
+      return ok({ id: id, history: h.rows });
+    }
+
+    if (action === 'undo') {
+      var payKeysU = {};
+      if (company !== 'ktc') { var pc = await db.from('company_categories').select('key, is_payroll').eq('company_id', CATEGORY_COMPANY_IDS[company]); if (pc.error) { return fail('The categories could not be read. Nothing was changed.', 503); } payKeysU = payrollKeys(pc.data || []); }
+      var u = await undoChange(db, { change_id: String(body.change_id || ''), by: userId, superAdmin: superAdmin, company: company, visible: visible, floor: floor,
+        allowPayroll: payZD.isSuper === true, payKeys: payKeysU });
+      if (u.error) { return fail(u.error, u.status || 409); }
+      return ok({ restored: u.restored, skipped: u.skipped.length, change_ids: u.change_ids, wave: u.wave, message: undoWords(u) });
+    }
+
+    // ── KTC only, super admin (the accountant: the same list in the Tax portal) ──
+    if (action === 'ties') {
+      var t = await tieTable(db, payZD.isSuper === true);
+      if (t.error) { return fail('The categories or the tax record could not be read.', 503); }
+      return ok({ rows: t.rows, targets: t.targets, sync: t.sync, wave_last_day: CATEGORY_SYNC_LAST_DAY });
+    }
+    if (action === 'save_tie') {
+      var st = await saveTie(db, userId, String(body.category_key || ''), body.account_key ? String(body.account_key) : null, payZD.isSuper === true);
+      if (st.error) { return fail(st.error, st.status); }
+      return ok({ key: st.key, tie: st.tie });
+    }
+    if (action === 'set_sync') {
+      var ss = await setSync(db, userId, body.on === true);
+      if (ss.error) { return fail(ss.error, ss.status); }
+      return ok({ sync: ss.sync });
+    }
+    if (action === 'decisions') {
+      var from = isDate(body.from) ? body.from : '2024-12-01'; var to = isDate(body.to) ? body.to : CATEGORY_SYNC_LAST_DAY;
+      if (from > to) { return fail('Choose a valid period.'); }
+      var dz = await categoryDecisions(db, { from: from, to: to, visible: visible, mayPayroll: payZD.isSuper === true });
+      if (dz.error) { return fail('The Hub lines or the tax record could not be read in full — nothing was shown.', 503); }
+      return ok(dz);
+    }
+    if (action === 'decide') {
+      var dc = await decideCategory(db, { by: userId, hub_id: body.hub_id, wave_ref: body.wave_ref, use: body.use, category_key: body.category_key || null, visible: visible, floor: floor,
+        allowPayroll: payZD.isSuper === true, superAdmin: superAdmin });
+      if (dc.error) { return fail(dc.error, dc.status); }
+      return ok(dc);
+    }
+    return fail('Unknown action.');
+  } catch (e) {
+    return fail('Something went wrong (' + ((e && e.message) || 'error') + '). Nothing was changed.', 500);
+  }
+}

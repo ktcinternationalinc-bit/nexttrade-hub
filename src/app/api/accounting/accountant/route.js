@@ -7,6 +7,12 @@
 //   categories   { company }           → the company's category list (needs "Categories: <company>" or "Change categories")
 //   archive_move { company, book: wave_ktc | wave_cash, month | import_id, row, to_account_key, expected_account, reason? } → moves ONE archived
 //                Wave line to another income / expense account (KTC / Nextrade; needs Reports + "Change categories"; v55.83-AGW)
+//   v55.83-AHI (one category, everywhere — Max 13 Dec 2026): set_category also takes { ids: [...], expected: { id: category shown } } (Apply to
+//                selected, up to 500 lines); every change writes one history row per line (who, when, before, after, which screen) and can be
+//                undone as a whole (category_undo, 24 hours); KTC up to 31 Oct 2026: the tax record follows when the two-way switch is on.
+//                bank_lines { view: 'book' } for KTC up to 31 Oct 2026 shows the month as KTC's book holds it (the Wave record's lines, each with its Hub line);
+//                set_wave_category changes such a line (the Hub line + the tax record together); category_pulse / category_ties /
+//                category_save_tie / category_decisions / category_decide: the picker's refresh and the list the accountant decides.
 //   set_category { company, id, category_key, expected_category } → changes ONE line's category (needs "Change categories: <company>"
 //                and "Bank transactions: <company>"). Only that line: no rule is learned, no look-alike line changes, no Wave link.
 //                Nextrade / RTM go through categorizeLine (the same step the company books use — a Nextrade expense line makes or
@@ -60,6 +66,9 @@ import { REPORTS_USE_VISIBILITY_WINDOW } from '../../../../lib/accountant-access
 import { sales, salesInvoice, salesStatement, purchases, purchaseBill, vendorStatement, journalList, journalWrite, journalCheck, journalDecide, journalCancel, closeStatus, auditTrail,
   documents, documentOpen } from '../../../../lib/accounting-portal-server';
 import { lineDocuments, lineFileOpen } from '../../../../lib/portal-line-docs-server'; // v55.83-AGZ
+import { CATEGORY_SYNC_LAST_DAY, CATEGORY_MAX_LINES } from '../../../../lib/category-hub'; // v55.83-AHI — one category, everywhere
+import { readHubSettings, recordCategoryChange, followKtcToWave, followWaveToHub, setKtcLine, setCompanyLine, historyRow, categoryPulse, undoChange, UNDO_SKIP_WORDS, tieTable, saveTie,
+  categoryDecisions, decideCategory, ktcWaveMonth, setWaveRowCategory } from '../../../../lib/category-hub-server';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -233,12 +242,37 @@ export async function POST(req) {
       // (Nextrade). A read that fails leaves the flag as it was — the line's own detail shows the full answer.
       var mset = await matchedByPayments(pv.db, company, lines.filter(function (l) { return !l.matched; }).map(function (l) { return l.id; }));
       lines.forEach(function (l) { if (mset[l.id]) { l.matched = true; } });
+      // v55.83-AHI (A4) — KTC up to 31 Oct 2026: KTC's Wave record IS the book, so the month shows its bank / card lines (with every date fix and
+      // move made in the Hub), each tied to its Hub bank line where there is one (same account by its last digits, same amount, within 3 days,
+      // one to one) — that Hub line is shown once, as the tax-record line. A Hub line up to 31 Oct with no tax-record line stays, marked so.
+      // From 1 Nov 2026: the Hub bank feed. Every line says where it comes from.
+      var waveNote = null;
+      lines.forEach(function (l) { l.source = 'feed'; });
+      if (company === 'ktc' && useFrom <= CATEGORY_SYNC_LAST_DAY && body.view === 'book') { // the screen asks for the book view (view: 'feed' = the bank feed only)
+        var wTo = to < CATEGORY_SYNC_LAST_DAY ? to : CATEGORY_SYNC_LAST_DAY;
+        var wm = await ktcWaveMonth(pv.db, { from: useFrom, to: wTo, payroll: who.payroll === true,
+          visibleAccount: function (aid) { return !ac.hidden[aid] && (who.privateAll || !ac.private[aid]); },
+          visibleLine: function (hl) { return !(hl.account_id && (ac.hidden[hl.account_id] || (!who.privateAll && ac.private[hl.account_id]))) && (who.payroll === true || !pv.isPayrollLine(hl)); } });
+        if (wm.error) { return fail('KTC’s tax record (the Wave record, up to 31 Oct 2026) could not be read — nothing was shown.', 503); }
+        privLeft += wm.left_private; payLeft += wm.left_payroll;
+        var hubMatched = {}; lines.forEach(function (l) { if (l.matched) { hubMatched[l.id] = true; } });
+        var waveRows = wm.rows.map(function (w) {
+          var ckW = w.hub_category_key;
+          return Object.assign(w, { category_key: ckW, category: ckW ? (label[ckW] || ckW) : null, account: w.account_id ? (ac.labels[w.account_id] || w.wave_account) : w.wave_account,
+            pending: w.hub_pending, transfer: w.hub_transfer, matched: !!(w.hub_id && hubMatched[w.hub_id]), category_by: null });
+        });
+        lines = waveRows.concat(lines.filter(function (l) { return !wm.pairedHub[l.id]; }).map(function (l) { if (String(l.posted_date || l.date) <= CATEGORY_SYNC_LAST_DAY) { l.not_in_wave = true; } return l; }));
+        lines.sort(function (a, b) { var da = String(a.posted_date || a.date); var dbb = String(b.posted_date || b.date); return da < dbb ? 1 : da > dbb ? -1 : 0; });
+        var hsW = await readHubSettings(who.db);
+        waveNote = { last_day: CATEGORY_SYNC_LAST_DAY, wave_lines: waveRows.length, tied: Object.keys(wm.pairedHub).length, sync_on: !hsW.error && hsW.sync.on === true };
+      }
       // the lines marked as duplicates in the period (never shown, only counted — the same private / hidden accounts left out)
       var dupLeft = 0;
       var dr = await pv.db.from('bank_transactions').select('id, account_id, wave_business_id, review_status').eq('wave_business_id', COMPANY_IDS[company]).eq('review_status', 'duplicate')
         .gte('date', useFrom).lte('date', to).range(0, MAX_LINES - 1);
       if (!dr.error) { (dr.data || []).forEach(function (l) { if (l.wave_business_id === COMPANY_IDS[company] && l.review_status === 'duplicate' && !(l.account_id && (ac.hidden[l.account_id] || (!who.privateAll && ac.private[l.account_id])))) { dupLeft++; } }); }
-      return ok({ company: company, from: useFrom, to: to, asked_from: from, window_from: floor, lines: lines, count: lines.length, private_left_out: privLeft, payroll_left_out: payLeft, duplicates_left_out: dr.error ? null : dupLeft, can_change: mine.categories_edit === true });
+      return ok({ company: company, from: useFrom, to: to, asked_from: from, window_from: floor, lines: lines, count: lines.length, private_left_out: privLeft, payroll_left_out: payLeft, duplicates_left_out: dr.error ? null : dupLeft, can_change: mine.categories_edit === true,
+        wave: waveNote, can_change_tax: mine.categories_edit === true && mine.reports === true });
     }
 
     if (action === 'categories') {
@@ -250,6 +284,58 @@ export async function POST(req) {
     if (action === 'set_category') {
       if (!mine.bank) { return fail(refusedWords('bank', company), 403); }
       if (!mine.categories_edit) { return fail(refusedWords('categories_edit', company), 403); }
+      var screenS = String(body.screen || 'portal_transactions');
+      // v55.83-AHI — Apply to selected: many lines, each checked against the category the screen showed for it; refused lines are listed, the rest change
+      if (Array.isArray(body.ids)) {
+        var idsM = []; body.ids.forEach(function (x) { x = String(x || ''); if (UUID_RE.test(x) && idsM.indexOf(x) < 0) { idsM.push(x); } });
+        if (!idsM.length) { return fail('Pick the bank lines.'); }
+        if (idsM.length > CATEGORY_MAX_LINES) { return fail('At most ' + CATEGORY_MAX_LINES + ' lines at a time. Nothing was changed.'); }
+        var keyM = String(body.category_key || ''); if (!keyM) { return fail('Pick a category.'); }
+        var expM = body.expected && typeof body.expected === 'object' && !Array.isArray(body.expected) ? body.expected : null;
+        if (!expM) { return fail('Refresh the list first — the category the screen showed is needed. Nothing was changed.'); }
+        var pvM = await payrollView(who); if (pvM.error) { return fail(pvM.error, pvM.status); }
+        var catsM = await categoriesOf(pvM.db, company); if (catsM.error) { return fail('The categories could not be read — nothing was changed.', 503); }
+        var catM = catsM.rows.filter(function (c) { return c.key === keyM; })[0] || null;
+        if (!catM || !catM.active) { return fail('Pick one of ' + ACCOUNTANT_COMPANY_SHORT[company] + '’s categories.'); }
+        if (company !== 'ktc') { var instM = await who.db.rpc('hub_company_books_installed'); if (instM.error || instM.data !== true) { return fail(SQL_MISSING, 409); } }
+        var floorM = null; if (!who.superAdmin) { var wM = await windowFloorFor(who.db, who.ctx); if (wM.error) { return fail(wM.error, 503); } floorM = wM.floor || null; }
+        var acM = await accountsOf(pvM.db, company); if (acM.error) { return fail('The bank accounts could not be read — nothing was changed.', 503); }
+        var byIdM = {};
+        for (var mi = 0; mi < idsM.length; mi += 200) {
+          var lrM = await pvM.db.from('bank_transactions').select(LINE_COLS).in('id', idsM.slice(mi, mi + 200));
+          if (lrM.error) { return fail('The bank lines could not be read — nothing was changed.', 503); }
+          (lrM.data || []).forEach(function (l) { byIdM[l.id] = l; });
+        }
+        var refusedM = []; var todoM = []; var sameM = 0;
+        idsM.forEach(function (lid) {
+          var l = byIdM[lid];
+          if (!l || l.wave_business_id !== COMPANY_IDS[company] || (l.account_id && (acM.hidden[l.account_id] || (!who.privateAll && acM.private[l.account_id])))) { refusedM.push({ id: lid, why: 'not_found' }); return; }
+          if (l.review_status === 'duplicate') { refusedM.push({ id: lid, why: 'duplicate' }); return; }
+          if (l.pending === true) { refusedM.push({ id: lid, why: 'pending' }); return; }
+          if (l.transfer_group_id) { refusedM.push({ id: lid, why: 'paired' }); return; }
+          if (floorM && String(l.posted_date || l.date || '') < floorM) { refusedM.push({ id: lid, why: 'window' }); return; }
+          if (!Object.prototype.hasOwnProperty.call(expM, lid) || (categoryOfLine(company, l) || null) !== (expM[lid] || null)) { refusedM.push({ id: lid, why: 'changed' }); return; }
+          if (!who.superAdmin && (pvM.isPayrollLine(l) || catM.is_payroll)) { refusedM.push({ id: lid, why: 'payroll' }); return; }
+          if (categoryOfLine(company, l) === keyM) { sameM++; return; }
+          todoM.push(l);
+        });
+        var doneM = [];
+        for (var ti = 0; ti < todoM.length; ti++) {
+          var lt = todoM[ti];
+          var rt = company === 'ktc' ? await setKtcLine(pvM.db, who.profileId, lt, keyM, { expected: lt.classification || null })
+            : await setCompanyLine(pvM.db, who.profileId, company, lt, catM, { expected: lt.company_category || null, allowPayroll: false });
+          if (!rt.ok) { refusedM.push({ id: lt.id, why: rt.code || 'refused', error: rt.error || undefined }); continue; }
+          if (rt.unchanged) { sameM++; continue; }
+          doneM.push({ line: lt, before: rt.before || null });
+        }
+        var rcM = await recordCategoryChange(who.db, who.profileId, { company: company, screen: screenS, after: keyM, lines: doneM.map(function (d) { return { id: d.line.id, before: d.before }; }) });
+        var wvM = null;
+        if (company === 'ktc' && doneM.length) { wvM = await followKtcToWave(who.db, { by: who.profileId, lines: doneM.map(function (d) { return d.line; }), key: keyM, floor: floorM, allowPayroll: who.superAdmin === true, screen: screenS }); }
+        var whyM = {}; refusedM.forEach(function (r) { whyM[r.why] = (whyM[r.why] || 0) + 1; });
+        return ok({ updated: doneM.length, unchanged: sameM, refused: refusedM.slice(0, 100), refused_count: refusedM.length, change_id: rcM.change_id, wave: wvM && wvM.on ? wvM : undefined,
+          category_key: keyM, category: catM.label, message: doneM.length + ' line' + (doneM.length === 1 ? '' : 's') + ' changed' + (sameM ? ' · ' + sameM + ' already had it' : '') +
+            (refusedM.length ? ' · not changed: ' + Object.keys(whyM).map(function (k) { return whyM[k] + ' ' + (UNDO_SKIP_WORDS[k] || k); }).join(', ') : '') + '.' });
+      }
       var id = String(body.id || ''); var key = String(body.category_key || '');
       if (!UUID_RE.test(id)) { return fail('Pick one bank line.'); }
       if (!key) { return fail('Pick a category.'); }
@@ -269,6 +355,9 @@ export async function POST(req) {
       if (line.review_status === 'duplicate') { return fail('That line is marked as a duplicate — it is not categorized. Nothing was changed.', 409); }
       if (line.pending === true) { return fail('This bank line is still pending at the bank — it can be categorized once it is posted. Nothing was changed.', 409); }
       if (line.transfer_group_id) { return fail('This line is paired as a transfer between own accounts — ask the super admin to change it. Nothing was changed.', 409); }
+      // v55.83-AHI — a line before the person's history window is never changed here (the list never showed it)
+      var floorS = null; if (!who.superAdmin) { var wS = await windowFloorFor(who.db, who.ctx); if (wS.error) { return fail(wS.error, 503); } floorS = wS.floor || null; }
+      if (floorS && String(line.posted_date || line.date || '') < floorS) { return fail('That bank line is before the history you may see. Nothing was changed.', 403); }
       var before = categoryOfLine(company, line);
       if ((before || null) !== (body.expected_category || null)) { return fail('The category changed since your list was loaded. Refresh before saving. Nothing was changed.', 409); }
       // payroll stays the super admin's: an accountant never moves a line into or out of payroll
@@ -294,7 +383,10 @@ export async function POST(req) {
         }
         if (!ur.data || !ur.data.length) { return fail('The category changed a moment ago. Refresh before saving. Nothing was changed.', 409); }
         await audit(who.db, who.profileId, 'bank_classify', 'bank_transaction', id, { classification: key, before_classification: before, company: 'ktc', via: 'accountant', one_line_only: true, confirmed_by_reading_back: readBack || undefined });
-        return ok({ id: id, category_key: key, category: cat.label });
+        // v55.83-AHI — the line's history row (with its screen) and, up to 31 Oct 2026 with the two-way switch on, the tax record follows
+        var rcK = await recordCategoryChange(who.db, who.profileId, { company: 'ktc', screen: screenS, after: key, lines: [{ id: id, before: before }] });
+        var wvK = await followKtcToWave(who.db, { by: who.profileId, lines: [line], key: key, floor: floorS, allowPayroll: who.superAdmin === true, screen: screenS });
+        return ok({ id: id, category_key: key, category: cat.label, change_id: rcK.change_id, wave: wvK.on ? wvK : undefined });
       }
 
       var inst = await who.db.rpc('hub_company_books_installed'); if (inst.error || inst.data !== true) { return fail(SQL_MISSING, 409); }
@@ -316,7 +408,69 @@ export async function POST(req) {
         return fail(res.error || 'Not saved. Nothing was changed.', 409);
       }
       await audit(who.db, who.profileId, 'company_category_set', 'bank_transaction', id, { company: company, category_key: key, before_category: before, via: 'accountant', one_line_only: true, ktc_bill: res.action || 'none' });
-      return ok({ id: id, category_key: key, category: cat.label, ktc_bill: company === 'nextrade' ? { action: res.action || 'none', bill_number: res.bill_number || null } : undefined });
+      var rcC = await recordCategoryChange(who.db, who.profileId, { company: company, screen: screenS, after: key, lines: [{ id: id, before: before }] }); // v55.83-AHI
+      return ok({ id: id, category_key: key, category: cat.label, change_id: rcC.change_id, ktc_bill: company === 'nextrade' ? { action: res.action || 'none', bill_number: res.bill_number || null } : undefined });
+    }
+
+    // ── v55.83-AHI — one category, everywhere: the Tax portal's side of the picker (refresh, Undo) and of the Hub ↔ tax record list ──
+    if (action === 'category_pulse') {
+      if (!mine.bank && !mine.reports && !mine.categories) { return fail(refusedWords('bank', company), 403); }
+      var plA = await categoryPulse(who.db); if (plA.error) { return fail('Could not check for changes.', 503); }
+      return ok({ at: plA.at });
+    }
+    if (action === 'category_undo') {
+      if (!mine.bank) { return fail(refusedWords('bank', company), 403); }
+      if (!mine.categories_edit) { return fail(refusedWords('categories_edit', company), 403); }
+      var pvU = await payrollView(who); if (pvU.error) { return fail(pvU.error, pvU.status); }
+      var acU = await accountsOf(pvU.db, company); if (acU.error) { return fail('The bank accounts could not be read — nothing was changed.', 503); }
+      var flU = null; if (!who.superAdmin) { var wU = await windowFloorFor(who.db, who.ctx); if (wU.error) { return fail(wU.error, 503); } flU = wU.floor || null; }
+      var uA = await undoChange(pvU.db, { change_id: String(body.change_id || ''), by: who.profileId, superAdmin: who.superAdmin === true, company: company, floor: flU, allowPayroll: false, payKeys: pvU.payKeys,
+        visible: function (l) { return !(l.account_id && (acU.hidden[l.account_id] || (!who.privateAll && acU.private[l.account_id]))) && (who.payroll === true || !pvU.isPayrollLine(l)); } });
+      if (uA.error) { return fail(uA.error, uA.status || 409); }
+      var whyU = {}; uA.skipped.forEach(function (x) { whyU[x.why] = (whyU[x.why] || 0) + 1; });
+      return ok({ restored: uA.restored, skipped: uA.skipped.length, wave: uA.wave, message: uA.restored + ' line' + (uA.restored === 1 ? '' : 's') + ' put back.' +
+        (uA.skipped.length ? ' Not put back: ' + Object.keys(whyU).map(function (k) { return whyU[k] + ' ' + (UNDO_SKIP_WORDS[k] || k); }).join(', ') + '.' : '') });
+    }
+    if (action === 'category_ties' || action === 'category_save_tie' || action === 'category_decisions' || action === 'category_decide' || action === 'set_wave_category') {
+      if (company !== 'ktc') { return fail('Only KTC’s categories go with a tax-record account (Nextrade and RTM read the Hub line itself).'); }
+      if (action === 'category_ties') {
+        if (!mine.categories) { return fail(refusedWords('categories', company), 403); }
+        var tA = await tieTable(who.db, who.payroll === true); if (tA.error) { return fail('The categories or the tax record could not be read — nothing was shown.', 503); }
+        return ok({ rows: tA.rows, targets: tA.targets, sync: tA.sync, wave_last_day: CATEGORY_SYNC_LAST_DAY, can_change: mine.categories_edit === true && mine.reports === true });
+      }
+      if (!mine.reports) { return fail(refusedWords('reports', company), 403); }
+      if (action === 'category_save_tie') {
+        if (!mine.categories_edit) { return fail(refusedWords('categories_edit', company), 403); }
+        var sA = await saveTie(who.db, who.profileId, String(body.category_key || ''), body.account_key ? String(body.account_key) : null, who.superAdmin === true);
+        if (sA.error) { return fail(sA.error, sA.status); }
+        return ok({ key: sA.key, tie: sA.tie });
+      }
+      if (!mine.bank) { return fail(refusedWords('bank', company), 403); }
+      var pvD = await payrollView(who); if (pvD.error) { return fail(pvD.error, pvD.status); }
+      var acD = await accountsOf(pvD.db, company); if (acD.error) { return fail('The bank accounts could not be read — nothing was shown.', 503); }
+      var flD = null; if (!who.superAdmin) { var wD = await windowFloorFor(who.db, who.ctx); if (wD.error) { return fail(wD.error, 503); } flD = wD.floor || null; }
+      function visD(l) { return !(l.account_id && (acD.hidden[l.account_id] || (!who.privateAll && acD.private[l.account_id]))) && (who.payroll === true || !pvD.isPayrollLine(l)); }
+      if (action === 'category_decisions') {
+        var fromD = isDate(body.from) ? body.from : '2024-12-01'; var toD = isDate(body.to) ? body.to : CATEGORY_SYNC_LAST_DAY;
+        fromD = clampFrom(fromD, flD); if (fromD > toD) { return ok({ rows: [], lone: [], compared: 0, from: fromD, to: toD, note: 'This period is before the history you may see.' }); }
+        var dA = await categoryDecisions(pvD.db, { from: fromD, to: toD, visible: visD, mayPayroll: who.payroll === true });
+        if (dA.error) { return fail('The Hub lines or the tax record could not be read in full — nothing was shown.', 503); }
+        dA.can_change = mine.categories_edit === true;
+        return ok(dA);
+      }
+      if (!mine.categories_edit) { return fail(refusedWords('categories_edit', company), 403); }
+      if (action === 'category_decide') {
+        var cA = await decideCategory(pvD.db, { by: who.profileId, hub_id: body.hub_id, wave_ref: body.wave_ref, use: body.use, category_key: body.category_key || null, visible: visD, floor: flD,
+          allowPayroll: who.superAdmin === true, superAdmin: who.superAdmin === true });
+        if (cA.error) { return fail(cA.error, cA.status); }
+        return ok(cA);
+      }
+      var opts = { by: who.profileId, wave_ref: body.wave_ref, key: body.category_key, visibleLine: visD, floor: flD, allowPayroll: who.superAdmin === true, payroll: who.superAdmin === true };
+      if (Object.prototype.hasOwnProperty.call(body, 'expected_account')) { opts.expected_account = body.expected_account; }
+      if (Object.prototype.hasOwnProperty.call(body, 'expected_category')) { opts.expected_category = body.expected_category; }
+      var wA = await setWaveRowCategory(pvD.db, opts);
+      if (wA.error) { return fail(wA.error, wA.status); }
+      return ok(wA);
     }
 
     // ── Tax portal → Income & expenses (v55.83-AGW; Max 12 Dec 2026: "We can change it right in there."): move ONE line of KTC's or
@@ -369,7 +523,9 @@ export async function POST(req) {
         await audit(who.db, who.profileId, 'archive_line_move', 'wave_archive_line', book + ':' + lineRef, { company: company, book: book, before_account: mr.before || null, account: mr.account || null,
           lines_moved: mr.lines_moved || 1, reason: why, via: 'tax_portal_income_expenses' });
       }
-      return ok({ moved: mr.unchanged !== true, account: mr.account || null, account_key: mr.account_key || null, before: mr.before || null, lines_moved: mr.lines_moved || 0 });
+      var fwA = null; // v55.83-AHI — the Hub line tied to it follows (KTC up to 31 Oct 2026, two-way switch on, exactly one Hub category tied to the account)
+      if (book === 'wave_ktc' && mr.unchanged !== true && mr.account) { fwA = await followWaveToHub(who.db, { by: who.profileId, month: String(body.month || ''), row: rowNo, account: mr.account }); }
+      return ok({ moved: mr.unchanged !== true, account: mr.account || null, account_key: mr.account_key || null, before: mr.before || null, lines_moved: mr.lines_moved || 0, hub_follow: fwA && fwA.on ? fwA : undefined });
     }
 
     // ── one bank line in full: its category, the invoice / bill payments matched to it, and who changed it (Bank transactions)
@@ -422,7 +578,7 @@ export async function POST(req) {
           category_key: ck3, category: ck3 ? (cl3 || ck3) : null, category_by: (company === 'ktc' ? ln.category_source : ln.company_category_source) || null, review_status: ln.review_status || null },
         invoices: usInv.map(function (i) { return { id: i.id, number: i.invoice_number || '', date: i.invoice_date, customer: custName[i.accounting_customer_id] || '', total: Number(i.total_amount) || 0, currency: i.currency || 'USD', applied: Math.round((applied[i.id] || 0) * 100) / 100 }; }),
         bills: (billRows.data || []).filter(function (b) { return b.wave_business_id === US_WAVE_BUSINESS_ID && !b.deleted_at; }).map(function (b) { return { id: b.id, number: b.bill_number || '', date: b.bill_date, vendor: b.vendor_name || '', total: Number(b.total_amount) || 0, paid: Math.round((paidB[b.id] || 0) * 100) / 100 }; }),
-        history: hRows.map(function (h) { var d = h.details || {}; return { at: h.at, who: h.actor_id ? (names3[h.actor_id] || 'Someone') : 'The Hub (automatic)', what: String(h.action || '').replace(/_/g, ' '), category: d.classification || d.category_key || null, before: d.before_classification || d.before_category || null }; }),
+        history: hRows.map(function (h) { return historyRow(h, names3); }), // v55.83-AHI — the same words everywhere (+ which screen)
         can_open_sales: mine.sales === true, can_open_purchases: mine.purchases === true });
     }
 

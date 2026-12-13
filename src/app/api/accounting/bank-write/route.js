@@ -12,6 +12,9 @@ import { createClient } from '@supabase/supabase-js';
 import { learnRule, waveAccountForCategory, applyRuleToAll, applyLookAlikes } from '../../../../lib/expense-rules-server'; // v55.83-PI/PZ — remember picks + Wave ride-along
 import { audit } from '../../../../lib/audit-server'; // v55.83-QI — who did what, when (append-only, fail-soft)
 import { assertPermission } from '../../../../lib/server-permissions';
+import { recordCategoryChange, readHubSettings, followKtcToWave } from '../../../../lib/category-hub-server'; // v55.83-AHI — one category, everywhere (Bank review too)
+import { windowFloorFor } from '../../../../lib/visibility-window-server';
+import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { requestRemainderCredit } from '../../../../lib/bank-remainder-credit-server';
 import { refusePending } from '../../../../lib/pending-guard'; // v55.83-XT
 import { authorizeBankIdentity, bankSuperAdminIds, readBankJson, BankVisibilityError, bankVisibilityErrorResponse } from '../../../../lib/bank-visibility';
@@ -546,7 +549,23 @@ export async function POST(req) {
         }
       }
       await audit(db, by, 'bank_classify', 'bank_transaction', body.bank_transaction_id, Object.assign({ classification: cPatch.classification, wave_account_id: cPatch.wave_account_id || null }, cBefore ? { before_classification: cBefore.classification === undefined ? null : cBefore.classification, before_wave_account_id: cBefore.wave_account_id || null } : {})); // v55.83-QI (YC: + before)
-      return NextResponse.json({ ok: true, row: cRes.data[0], auto_review_stripped: autoReviewStripped, rule_learned: learn, look_alikes: lookAlikes ? { updated: lookAlikes.applied || 0, left_people: lookAlikes.left_people || 0, matches: lookAlikes.matches || 0, error: lookAlikes.error || null } : null, wave_auto_category: waveAuto, api_build_marker: API_BUILD_MARKER });
+      // v55.83-AHI (Max 13 Dec: "whatever I put the categories in the KTC transactions, it should show up wherever in the taxes as well") — a KTC
+      // category picked here gets the same history row as every other screen (who, when, before, after, "Bank review") and, when the super admin
+      // has switched the both-ways link on, KTC's tax record (the Wave record, up to 31 Oct 2026) follows. The save above already stands.
+      var changeAHI = null; var waveAHI = null;
+      var rowAHI = cRes.data[0] || {};
+      if (Object.prototype.hasOwnProperty.call(cPatch, 'classification') && rowAHI.wave_business_id === US_WAVE_BUSINESS_ID && (!cBefore || (cBefore.classification || null) !== (cPatch.classification || null))) {
+        try {
+          var scrAHI = String(body.screen || 'bank_review');
+          changeAHI = (await recordCategoryChange(db, by, { company: 'ktc', screen: scrAHI, after: cPatch.classification || null, lines: [{ id: rowAHI.id, before: cBefore ? (cBefore.classification || null) : null }] })).change_id || null;
+          var hubAHI = await readHubSettings(db);
+          if (cPatch.classification && !hubAHI.error && hubAHI.sync.on === true) {
+            var flAHI = await windowFloorFor(db, verifiedSuper ? { isSuperAdmin: true } : gate.ctx);
+            if (!flAHI.error) { waveAHI = await followKtcToWave(db, { by: by, lines: [rowAHI], key: cPatch.classification, settings: hubAHI, floor: flAHI.floor || null, allowPayroll: payZD.isSuper === true, screen: scrAHI }); }
+          }
+        } catch (eAHI) { /* the save itself already succeeded */ }
+      }
+      return NextResponse.json({ ok: true, change_id: changeAHI, wave: waveAHI, row: cRes.data[0], auto_review_stripped: autoReviewStripped, rule_learned: learn, look_alikes: lookAlikes ? { updated: lookAlikes.applied || 0, left_people: lookAlikes.left_people || 0, matches: lookAlikes.matches || 0, error: lookAlikes.error || null } : null, wave_auto_category: waveAuto, api_build_marker: API_BUILD_MARKER });
     }
 
     // ── match_invoice: link a deposit to an invoice (the core workflow) ──

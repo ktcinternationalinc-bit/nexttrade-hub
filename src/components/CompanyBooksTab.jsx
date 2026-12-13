@@ -21,6 +21,8 @@ import NextradeInvoicesPanel from './NextradeInvoicesPanel';
 import RtmBankReconciliation from './RtmBankReconciliation';
 import RtmWirePlans from './RtmWirePlans'; // Max 6 Dec — RTM wire set up before the bank line
 import WireVendorBalances from './WireVendorBalances';
+import { CategorySelect, CategoryBulkBar, CategoryChangeBar, CategoryHistory, useCategoryPulse, hubCategoryApi } from './CategoryPicker'; // v55.83-AHI — the one picker
+import { changeWords } from '../lib/category-hub';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function iso(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -172,6 +174,17 @@ export default function CompanyBooksTab(props) {
       loadCutoff(); loadLines();
     }).finally(function () { setBusy(false); });
   }
+  // v55.83-AHI — the one picker: what the last change did (with Undo); the lines reload quietly when a category changes anywhere
+  var sChgA = useState(null); var lastChange = sChgA[0]; var setLastChange = sChgA[1];
+  var catHubA = hubCategoryApi(companyKey);
+  function quietLines() { if (busy) { return; } api({ action: 'lines', from: from, to: to }).then(function (j) { if (j && j.ok) { setLines(j.lines || []); setCats(j.categories || cats); } }); }
+  useCategoryPulse(catHubA.pulse, quietLines, view === 'lines');
+  function undoChangeA(changeId) {
+    return catHubA.undo(changeId).then(function (j) {
+      if (j && j.ok) { toast.success(j.message || 'Undone.'); setLastChange(null); if (comp.key === 'nextrade') { notifyKtcExpensesChanged(); } return loadLines(); }
+      toast.error((j && j.error) || 'Not undone.');
+    });
+  }
   if (!comp) { return <div className="p-3 text-[12px]">Unknown company.</div>; }
 
   function setCategory(ids, key, refreshReport) {
@@ -187,6 +200,7 @@ export default function CompanyBooksTab(props) {
       var fresh = learned.filter(function (x) { return x.state === 'created' || x.state === 'updated'; });
       var failedL = learned.filter(function (x) { return x.state === 'failed'; });
       var ruleWords = fresh.length ? ' · 📏 rule ' + (fresh[0].state === 'updated' ? 'updated' : 'learned') + ': “' + fresh[0].match_text + '” → ' + catLabel + (fresh.length > 1 ? ' (+' + (fresh.length - 1) + ' more)' : '') : '';
+      if (j && j.change_id) { setLastChange({ change_id: j.change_id, message: changeWords({ updated: j.saved, learned: fresh.length }) + (j.ok ? '' : ' Some lines were not changed.') }); } // v55.83-AHI
       if (j && j.ok) { toast.success('Saved ' + j.saved + ' line(s)' + (made.length ? ' · KTC bills: ' + made.map(function (r) { return r.ktc.action + (r.ktc.bill_number ? ' ' + r.ktc.bill_number : ''); }).join(', ') : '') + ruleWords); }
       else { toast.error((j && j.error) || 'Not saved.'); }
       if (comp.key === 'nextrade' && j?.saved > 0) { notifyKtcExpensesChanged(); }
@@ -477,11 +491,10 @@ export default function CompanyBooksTab(props) {
         <span className="text-[12px] font-bold">{'📏 ' + ruleWait.would + ' uncategorized transaction(s) in this date range match your rules' + (ruleWait.bills ? ' (' + ruleWait.bills + ' would make a KTC bill)' : '') + '.'}</span>
         <button onClick={applyRulesAsk} disabled={busy} className="px-2.5 py-1 rounded text-[11px] font-extrabold" style={{ background: '#5b21b6', color: '#ffffff' }}>📏 Apply rules…</button>
       </div>}
-      {canManage && selIds.length > 0 && <div className="flex gap-2 items-center mb-2 p-2 rounded" style={{ background: '#f8fafc', border: '1px solid #cbd5e1' }}>
-        <span className="text-[11px] font-bold">{selIds.length} selected →</span>
-        <select className={inp} style={inpS} value={bulkCat} onChange={function (e) { setBulkCat(e.target.value); }}><option value="">pick a category…</option>{activeCats.map(function (c) { return <option key={c.key} value={c.key}>{c.label}</option>; })}<option value="__clear">✕ remove category (back to Uncategorized)</option></select>
-        <button disabled={busy || !bulkCat} onClick={function () { setCategory(selIds, bulkCat === '__clear' ? null : bulkCat); setBulkCat(''); }} className="px-2 py-1 rounded text-[10px] font-extrabold" style={btn('#0f172a', '#ffffff')}>Save</button>
-      </div>}
+      {/* v55.83-AHI — the one picker's bar (the same on every screen): tick lines → one category → Apply to selected; ✕ Remove category */}
+      <CategoryChangeBar change={lastChange} onUndo={canManage ? undoChangeA : null} onClose={function () { setLastChange(null); }} />
+      {canManage && selIds.length > 0 && <CategoryBulkBar count={selIds.length} cats={activeCats} busy={busy} onApply={function (k) { setCategory(selIds, k); }}
+        onRemove={function () { setCategory(selIds, null); }} onClear={function () { setSel({}); }} />}
       <div style={{ overflowX: 'auto' }}>
         <table className="w-full text-[13px]" style={{ color: '#0f172a' }}><thead><tr style={{ background: '#e2e8f0', color: '#1e293b' }}>
           <th className="p-1">{canManage && <input type="checkbox" checked={shown.length > 0 && shown.every(function (l) { return sel[l.id]; })} onChange={function (e) { var n = {}; if (e.target.checked) { shown.forEach(function (l) { n[l.id] = true; }); } setSel(n); }} />}</th>
@@ -502,7 +515,9 @@ export default function CompanyBooksTab(props) {
                         {part.include_ktc === false && <span className="text-[10px]"> · Excluded from KTC P&amp;L</span>}</div>)}
                     </div>
                   : canManage
-                    ? <span className="inline-flex items-center gap-1"><select className={inp} style={inpS} value={l.company_category || ''} disabled={busy || l.pending === true} onChange={function (e) { if (e.target.value === '__new') { setRowPanel({ id: l.id, mode: 'newcat', label: '', direction: l.direction, kind: l.direction === 'in' ? 'income' : 'expense', is_payroll: false }); return; } setCategory([l.id], e.target.value || null); }}><option value="">— not categorized —</option>{catsFor(l).map(function (c) { return <option key={c.key} value={c.key}>{c.label}</option>; })}<option value="__new">➕ New category…</option></select>
+                    ? <span className="inline-flex items-center gap-1"><CategorySelect cats={catsFor(l)} value={l.company_category || ''} currentLabel={(catByKey[l.company_category] || {}).label} disabled={busy || l.pending === true} placeholder="— not categorized —" big={true} maxWidth={210}
+                      onPick={function (k) { setCategory([l.id], k || null); }} allowNew={true} onNew={function () { setRowPanel({ id: l.id, mode: 'newcat', label: '', direction: l.direction, kind: l.direction === 'in' ? 'income' : 'expense', is_payroll: false }); }} />
+                      <CategoryHistory load={function () { return catHubA.history(l.id); }} labelOf={function (k) { return (catByKey[k] || {}).label; }} />
                       <button onClick={function () { openTransfer(l, false, ''); }} disabled={busy} title="This is money moving between two of the company's own accounts (or paying its credit card): find the other side and pair them as ONE transfer — never income or spending" className="px-1.5 py-0.5 rounded text-[11px] font-bold" style={{ background: '#dbeafe', color: '#1e40af' }}>↔</button></span>
                     : ((catByKey[l.company_category] || {}).label || '—')}
                 {l.company_category_source === 'rule' ? <span className="ml-1 text-[9px]" style={{ color: '#6d28d9' }}>📏 rule</span> : null}

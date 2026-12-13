@@ -4,13 +4,21 @@
 // and its history. A person with "Change categories" for this company can fix ONE line's category here: no rule is learned and no other
 // line changes. Who may see what (the company, private accounts, payroll, the visibility window) is decided by the server route
 // /api/accounting/accountant — this screen only shows what it answered. Props: company, from, to, scope, theme.
+// v55.83-AHI (one category, everywhere — Max 13 Dec 2026): the same picker as the Hub (CategoryPicker.jsx): tick lines → "Apply to N
+// selected" (one history row per line, Undo for the whole change), the list reloads by itself when a category changes anywhere (30 s).
+// KTC up to 31 Oct 2026: the month as KTC's book holds it — the tax record's (Wave record's) bank and card lines, each with its Hub line;
+// every line says where it comes from ("KTC Wave record" / "Hub bank feed"). Changing such a line changes the Hub line and the tax record together.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { portalCall, styles, Status, Notice, DataTable, DownloadButtons, runDownload, DetailPanel, Facts, textMatch, sumOf, docFor, money, PORTAL_SHORT } from '../AccountingPortalKit';
 import { IE_SET_UNKNOWN } from '../../lib/portal-income-expenses'; // v55.83-AGX
+import { CategorySelect, CategoryBulkBar, CategoryChangeBar, useCategoryPulse, portalCategoryApi } from '../CategoryPicker'; // v55.83-AHI — the one picker
+import { CATEGORY_SYNC_LAST_DAY } from '../../lib/category-hub';
+import CategoryDecisions, { portalDecisionsApi } from '../CategoryDecisions';
 
 var NOT_CAT = 'Not categorised';
 var NONE_KEY = '__none__';
 var SOURCE_WORDS = { manual: 'By hand', classification: 'Picked in the Hub', rule: 'A saved rule', wave: 'Brought in from Wave', wave_csv: 'Brought in from Wave (file)', cleared: 'Cleared' };
+var SOURCE_LABEL = { wave: 'KTC Wave record', feed: 'Hub bank feed' }; // v55.83-AHI — every line says where it comes from
 var BILL_WORDS = { created: 'A KTC bill was made for this line', attached: 'The line was attached to its KTC bill', updated: 'Its KTC bill was updated', voided: 'Its KTC bill was voided', detached: 'Its KTC bill was set apart from this line' };
 
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
@@ -27,6 +35,7 @@ function billNote(kb) {
   if (!kb || !kb.action || kb.action === 'none') { return ''; }
   return ' ' + (BILL_WORDS[kb.action] || ('KTC bill: ' + String(kb.action).replace(/_/g, ' '))) + (kb.bill_number ? ' (bill ' + kb.bill_number + ')' : '') + '.';
 }
+function taxText(l) { return l.tax_account || (l.tax_accounts && l.tax_accounts.length ? l.tax_accounts.join(' + ') : ''); }
 function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
 
 export default function PortalTransactions(props) {
@@ -60,14 +69,32 @@ export default function PortalTransactions(props) {
   var [saveErr, setSaveErr] = useState('');
   var [saved, setSaved] = useState('');
   var [fileErr, setFileErr] = useState('');
+  // v55.83-AHI — tick lines → Apply to selected; the last change (Undo); KTC up to 31 Oct 2026: the book (tax record) or the bank feed only
+  var [checked, setChecked] = useState({});
+  var [bulkBusy, setBulkBusy] = useState(false);
+  var [lastChange, setLastChange] = useState(null);
+  var [bookView, setBookView] = useState(true);
+  var [decideOpen, setDecideOpen] = useState(false);
+  var catApi = portalCategoryApi(portalCall, company);
+  var bookAsk = company === 'ktc' && String(from || '') <= CATEGORY_SYNC_LAST_DAY;
   var listReq = useRef(0); var catReq = useRef(0); var detReq = useRef(0);
 
+  function viewAsk() { return bookAsk && bookView ? 'book' : 'feed'; }
+  function quietReload() {
+    if (loading || saving || bulkBusy || !res) { return; }
+    var n = listReq.current;
+    portalCall({ action: 'bank_lines', company: company, from: from, to: to, view: viewAsk() }).then(function (j) {
+      if (n !== listReq.current || !j || !j.ok) { return; } // the company or the period changed meanwhile, or the read failed: the list stays
+      setRes(j);
+    });
+  }
+  useCategoryPulse(catApi.pulse, quietReload, on && !!res);
   function loadLines() {
     listReq.current += 1; detReq.current += 1;
     var n = listReq.current;
     setLoading(true); setErr(''); setRes(null); setSelId(null); setDetail(null); setDetailErr(''); setDetailBusy(false);
-    setSaved(''); setSaveErr(''); setSaving(false); setFileErr('');
-    portalCall({ action: 'bank_lines', company: company, from: from, to: to }).then(function (j) {
+    setSaved(''); setSaveErr(''); setSaving(false); setFileErr(''); setChecked({});
+    portalCall({ action: 'bank_lines', company: company, from: from, to: to, view: viewAsk() }).then(function (j) {
       if (n !== listReq.current) { return; } // the company or the period changed meanwhile
       setLoading(false);
       if (j && j.ok) { setRes(j); } else { setErr((j && j.error) || 'The bank lines could not be read.'); }
@@ -77,7 +104,7 @@ export default function PortalTransactions(props) {
     setDFrom(''); setDTo(''); setAcct(''); setCat('');
     if (!on) { listReq.current += 1; detReq.current += 1; setRes(null); setLoading(false); return; }
     loadLines();
-  }, [company, from, to, on]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [company, from, to, on, bookView]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(function () {
     catReq.current += 1;
@@ -94,7 +121,8 @@ export default function PortalTransactions(props) {
     return ((res && res.lines) || []).map(function (l) {
       var isIn = l.direction === 'in';
       return Object.assign({}, l, { money_in: isIn ? l.amount : null, money_out: isIn ? null : l.amount, category_text: l.category || NOT_CAT,
-        matched_text: l.matched ? 'Yes' : 'No', pending_text: l.pending ? 'Yes' : 'No' });
+        matched_text: l.matched ? 'Yes' : 'No', pending_text: l.pending ? 'Yes' : 'No',
+        source_text: (SOURCE_LABEL[l.source] || '') + (l.not_in_wave ? ' (not in the tax record)' : ''), tax_text: taxText(l) });
     });
   }, [res]);
 
@@ -124,7 +152,7 @@ export default function PortalTransactions(props) {
       if (state === 'unmatched' && r.matched) { return false; }
       if (dFrom && String(r.date) < dFrom) { return false; }
       if (dTo && String(r.date) > dTo) { return false; }
-      return textMatch(r, find, ['description', 'merchant', 'category_text', 'account']);
+      return textMatch(r, find, ['description', 'merchant', 'category_text', 'account', 'tax_text']);
     });
   }, [rows, acct, cat, uncat, dir, state, dFrom, dTo, find]);
 
@@ -170,6 +198,8 @@ export default function PortalTransactions(props) {
     { key: 'money_in', label: 'Money in', type: 'money' },
     { key: 'money_out', label: 'Money out', type: 'money' },
     { key: 'category_text', label: 'Category' },
+    { key: 'source_text', label: 'From' },
+    { key: 'tax_text', label: 'Tax record account' },
     { key: 'matched_text', label: 'Matched' },
     { key: 'pending_text', label: 'Pending' },
   ];
@@ -180,6 +210,12 @@ export default function PortalTransactions(props) {
   }
 
   var columns = [
+    { key: 'tick', label: '', sortValue: function () { return 0; }, render: function (r) {
+      if (!canChange) { return null; }
+      var why = tickWhy(r);
+      return <span onClick={function (e) { e.stopPropagation(); }}><input type="checkbox" aria-label="Select this line" disabled={!!why} title={why || 'Select this line'} checked={!why && !!checked[r.id]}
+        onChange={function (e) { var n = Object.assign({}, checked); if (e.target.checked) { n[r.id] = true; } else { delete n[r.id]; } setChecked(n); }} /></span>;
+    } },
     { key: 'date', label: 'Date', type: 'date', render: function (r) {
       return <span>{r.date}{r.pending ? <span style={{ marginLeft: 6 }}><Status theme={T} value="pending" label="Pending" /></span> : null}</span>;
     } },
@@ -194,6 +230,12 @@ export default function PortalTransactions(props) {
     } },
     { key: 'matched', label: 'Matched', render: function (r) { return r.matched ? <Status theme={T} value="reconciled" label="Matched" /> : <span style={S.dim}>No</span>; } },
   ];
+  if (company === 'ktc') {
+    columns.splice(columns.length - 1, 0, { key: 'source_text', label: 'From', render: function (r) {
+      return <span>{SOURCE_LABEL[r.source] || ''}{r.not_in_wave ? <div><Status theme={T} value="not_reconciled" label="Not in the tax record" /></div> : null}</span>;
+    } });
+    if (res && res.wave) { columns.splice(columns.length - 1, 0, { key: 'tax_text', label: 'Tax record account', style: { color: T.dim } }); }
+  }
 
   // ── one line in full
   function loadDetail(id, keepSaved) {
@@ -207,10 +249,11 @@ export default function PortalTransactions(props) {
       if (j && j.ok) { setDetail(j); } else { setDetailErr((j && j.error) || 'This bank line could not be read.'); }
     });
   }
+  function hubIdOf(r) { return r.source === 'wave' ? (r.hub_id || null) : r.id; }
   function openLine(r) {
     if (selId === r.id) { closeLine(); return; }
     setSelId(r.id); setPick(r.category_key || ''); setSaving(false);
-    loadDetail(r.id, false);
+    if (hubIdOf(r)) { loadDetail(hubIdOf(r), false); } else { detReq.current += 1; setDetail(null); setDetailErr(''); setDetailBusy(false); setSaved(''); setSaveErr(''); }
   }
   function closeLine() { detReq.current += 1; setSelId(null); setDetail(null); setDetailErr(''); setDetailBusy(false); setSaved(''); setSaveErr(''); }
 
@@ -218,17 +261,26 @@ export default function PortalTransactions(props) {
     if (!pick || pick === (row.category_key || '')) { return; }
     var lr = listReq.current; var dr = detReq.current;
     setSaving(true); setSaveErr(''); setSaved('');
-    portalCall({ action: 'set_category', company: company, id: row.id, category_key: pick, expected_category: row.category_key || null }).then(function (j) {
+    var isWave = row.source === 'wave';
+    var ask = isWave ? { action: 'set_wave_category', company: company, wave_ref: row.id, category_key: pick, expected_account: row.tax_kind === 'one' ? row.tax_account : undefined, expected_category: row.hub_category_key || null }
+      : { action: 'set_category', company: company, id: row.id, category_key: pick, expected_category: row.category_key || null, screen: 'portal_transactions' };
+    portalCall(ask).then(function (j) {
       if (j && (j.ok || j.uncertain) && props.onChanged) { props.onChanged(); }
       if (lr !== listReq.current) { return; } // the company or the period changed meanwhile
       setSaving(false);
+      if (j && j.ok && j.change_id) { setLastChange({ change_id: j.change_id, message: row.date + ' ' + money(row.amount) + ' → ' + (catLabel[pick] || pick) + '.' }); } // v55.83-AHI — Undo
+      if (j && j.ok && isWave) {
+        setSaved('Saved: ' + row.date + ' ' + money(row.amount) + ' → ' + (catLabel[pick] || pick) + (j.moved ? ' · KTC’s tax record moved to ' + (j.account || 'its account') : '') + '.' + (j.wave_error ? ' ' + j.wave_error : '') + ' No rule was learned.');
+        quietReload(); if (j.hub_id && dr === detReq.current) { loadDetail(j.hub_id, true); }
+        return;
+      }
       if (j && j.ok) {
         var by = j.unchanged ? row.category_by : (company === 'ktc' ? 'classification' : 'manual');
         var upd = function (l) { return Object.assign({}, l, { category_key: j.category_key, category: j.category, category_by: by }); };
         setRes(function (cur) { return cur ? Object.assign({}, cur, { lines: (cur.lines || []).map(function (l) { return l.id === row.id ? upd(l) : l; }) }) : cur; });
         setDetail(function (cur) { return cur && cur.line && cur.line.id === row.id ? Object.assign({}, cur, { line: upd(cur.line) }) : cur; });
         setSaved(j.unchanged ? 'This line already had ' + j.category + '. Nothing was changed.'
-          : 'Saved: ' + row.date + ' ' + money(row.amount) + ' → ' + j.category + '. Only this line changed; no rule was learned.' + billNote(j.ktc_bill));
+          : 'Saved: ' + row.date + ' ' + money(row.amount) + ' → ' + j.category + '. Only this line changed; no rule was learned.' + billNote(j.ktc_bill) + (j.wave && j.wave.moved ? ' KTC’s tax record moved with it.' : ''));
         if (dr === detReq.current) { loadDetail(row.id, true); } // the same line is still open: read its fresh history
       } else if (j && j.uncertain) {
         // v55.83-AGX (Codex 12 Dec 15:32) — the answer was lost: it may have changed. Never "Nothing was changed"; read the line again
@@ -241,27 +293,25 @@ export default function PortalTransactions(props) {
   function changeBox(row) {
     if (!canChange) { return null; }
     var why = null;
-    if (row.pending) { why = 'This line is still pending at the bank. Its category can be changed once it is posted.'; }
+    if (row.source === 'wave' && !(res && res.can_change_tax)) { why = 'Changing a line of KTC’s tax record needs “Tax reports” and “Change categories” for KTC.'; }
+    else if (row.source === 'wave' && row.tax_kind === 'split') { why = 'The tax record splits this line over several accounts. Change it in Income & expenses.'; }
+    else if (row.pending) { why = 'This line is still pending at the bank. Its category can be changed once it is posted.'; }
     else if (row.transfer) { why = 'This line is paired as a transfer between own accounts. Only the super admin changes it.'; }
     else if (row.category_key && payrollKey[row.category_key] && scope.super_admin !== true) { why = 'Payroll lines are changed by the super admin only.'; }
     var head = <div style={Object.assign({}, S.dim, { fontWeight: 700, marginBottom: 6 })}>Change the category</div>;
     if (why) { return <div style={{ marginBottom: 10 }}>{head}<div style={{ fontSize: 13 }}>{why}</div></div>; }
     if (catsErr) { return <div style={{ marginBottom: 10 }}>{head}<Notice theme={T} kind="gap">{catsErr}</Notice></div>; }
     if (!cats) { return <div style={{ marginBottom: 10 }}>{head}<div style={S.dim}>Loading the categories…</div></div>; }
-    var inList = pickList.some(function (c) { return c.key === row.category_key; });
-    var stale = detail && detail.line && detail.line.id === row.id && (detail.line.category_key || null) !== (row.category_key || null);
+    var stale = detail && detail.line && detail.line.id === hubIdOf(row) && (detail.line.category_key || null) !== (row.category_key || null);
     return <div style={{ marginBottom: 10 }}>
       {head}
       {stale && <Notice theme={T} kind="check">This line’s category changed since the list was loaded (now: {detail.line.category || NOT_CAT}). Press Refresh before changing it.</Notice>}
       <div style={S.bar}>
-        <select style={S.ctl} value={pick} disabled={saving} onChange={function (e) { setPick(e.target.value); setSaveErr(''); }} aria-label="New category for this line">
-          {!row.category_key && <option value="">Pick a category…</option>}
-          {row.category_key && !inList && <option value={row.category_key}>{row.category || row.category_key} (now)</option>}
-          {pickList.map(function (c) { return <option key={c.key} value={c.key}>{c.label}{c.key === row.category_key ? ' (now)' : ''}</option>; })}
-        </select>
+        <CategorySelect cats={pickList} value={pick} currentLabel={(row.category || row.category_key || '') + ' (now)'} disabled={saving} placeholder="Pick a category…" big={true} maxWidth={280}
+          ariaLabel="New category for this line" style={{ fontSize: 13, padding: '5px 6px' }} onPick={function (k) { setPick(k || ''); setSaveErr(''); }} />
         <button type="button" disabled={saving || !pick || pick === (row.category_key || '')} onClick={function () { save(row); }}
           style={Object.assign({}, S.btn, (saving || !pick || pick === (row.category_key || '')) ? { opacity: 0.5, cursor: 'default' } : S.btnGo)}>{saving ? 'Saving…' : 'Save category'}</button>
-        <span style={S.dim}>Changes this one line only. No rule is learned.</span>
+        <span style={S.dim}>{row.source === 'wave' ? 'Changes this line in the Hub and in KTC’s tax record together. No rule is learned.' : 'Changes this one line only. No rule is learned.'}</span>
       </div>
       {saveErr && <Notice theme={T} kind="gap">{saveErr}</Notice>}
     </div>;
@@ -278,6 +328,8 @@ export default function PortalTransactions(props) {
       ['Merchant', src.merchant],
       ['Check number', ln ? ln.check_number : null],
       ['Notes', ln ? ln.notes : null],
+      ['From', company === 'ktc' ? (SOURCE_LABEL[row.source] || null) : null],
+      ['Tax record account', row.source === 'wave' ? (taxText(row) || null) : null],
       ['Category', row.category || NOT_CAT],
       ['Picked by', sourceWords(row.category_by)],
       ['At the bank', row.pending ? 'Pending' : 'Posted'],
@@ -323,7 +375,7 @@ export default function PortalTransactions(props) {
   }
 
   function detailView(row) {
-    var d = detail && detail.line && detail.line.id === row.id ? detail : null;
+    var d = detail && detail.line && detail.line.id === hubIdOf(row) ? detail : null;
     var title = row.date + ' · ' + money(row.amount) + (row.direction === 'in' ? ' in' : ' out') + ' · ' + (row.description || row.merchant || 'Bank line');
     var invs = (d && d.invoices) || []; var bills = (d && d.bills) || []; var hist = histRows(d);
     return <DetailPanel theme={T} title={title} onClose={closeLine}
@@ -334,6 +386,7 @@ export default function PortalTransactions(props) {
         return f[0] === 'Category' && !row.category ? [f[0], <Status theme={T} value="not_reconciled" label={NOT_CAT} />] : f;
       })} />
       {changeBox(row)}
+      {row.source === 'wave' && !row.hub_id && <div style={{ fontSize: 13, marginBottom: 10 }}>This tax-record line has no Hub bank line (none with the same account, amount and a date within 3 days).</div>}
       {detailBusy && !d && <div style={S.dim}>Loading…</div>}
       {d && <div>
         {!invs.length && !bills.length && <div style={{ fontSize: 13, marginBottom: 10 }}>No invoice or bill is matched to this line.</div>}
@@ -351,11 +404,45 @@ export default function PortalTransactions(props) {
     </DetailPanel>;
   }
 
+  // v55.83-AHI — Apply to selected: each ticked line with the category the screen showed for it (a tax-record line: its Hub line)
+  function tickWhy(r) {
+    if (r.pending) { return 'Pending at the bank'; }
+    if (r.transfer) { return 'Paired as a transfer'; }
+    if (r.source === 'wave' && !r.hub_id) { return 'No Hub bank line — change it on its own'; }
+    if (r.category_key && payrollKey[r.category_key] && scope.super_admin !== true) { return 'Payroll — the super admin changes it'; }
+    return null;
+  }
+  var rowById = {}; rows.forEach(function (r) { rowById[r.id] = r; });
+  var selIds = Object.keys(checked).filter(function (k) { return checked[k] && rowById[k] && !tickWhy(rowById[k]); });
+  function applyBulk(key) {
+    var ids = []; var expected = {};
+    selIds.forEach(function (k) { var r = rowById[k]; var hid = hubIdOf(r); if (hid && ids.indexOf(hid) < 0) { ids.push(hid); expected[hid] = (r.source === 'wave' ? r.hub_category_key : r.category_key) || null; } });
+    if (!ids.length) { return; }
+    var lr = listReq.current;
+    setBulkBusy(true); setFileErr('');
+    portalCall({ action: 'set_category', company: company, ids: ids, expected: expected, category_key: key, screen: 'portal_transactions' }).then(function (j) {
+      setBulkBusy(false);
+      if (j && j.ok && props.onChanged) { props.onChanged(); }
+      if (lr !== listReq.current) { return; }
+      if (j && j.ok) { setChecked({}); setLastChange({ change_id: j.updated ? j.change_id : null, message: j.message || 'Saved.' }); quietReload(); }
+      else { setLastChange({ change_id: null, message: (j && j.error) || 'Not saved. Nothing was changed.' }); }
+    });
+  }
+  function undoChange(changeId) {
+    return catApi.undo(changeId).then(function (j) {
+      setLastChange({ change_id: null, message: (j && (j.message || j.error)) || 'Not undone.' });
+      if (j && j.ok) { if (props.onChanged) { props.onChanged(); } quietReload(); }
+    });
+  }
   var selRow = selId ? rows.filter(function (r) { return r.id === selId; })[0] || null : null;
   var left = leftOutWords(res);
 
   return <div style={S.wrap}>
-    {props.onCategorize && <div style={S.bar}><button type="button" style={S.ctl} onClick={props.onCategorize}>Review Hub income & expense categories</button></div>}
+    {(props.onCategorize || (company === 'ktc' && mayReadCats)) && <div style={S.bar}>
+      {props.onCategorize && <button type="button" style={S.ctl} onClick={props.onCategorize}>Review Hub income & expense categories</button>}
+      {company === 'ktc' && mayReadCats && <button type="button" style={S.ctl} onClick={function () { setDecideOpen(!decideOpen); }}>{decideOpen ? 'Close: Hub categories and the tax record' : 'Hub categories and the tax record (up to 31 Oct 2026)'}</button>}
+    </div>}
+    {company === 'ktc' && mayReadCats && decideOpen && <CategoryDecisions dark={true} api={portalDecisionsApi(portalCall)} canChange={mayEdit && flags.reports === true} onClose={function () { setDecideOpen(false); }} />}
     <div style={S.bar}>
       <input style={Object.assign({}, S.ctl, { minWidth: 220 })} value={find} onChange={function (e) { setFind(e.target.value); }} placeholder="Search description, merchant, category, account" aria-label="Search the bank lines" />
       <select style={S.ctl} value={acct} onChange={function (e) { setAcct(e.target.value); }} aria-label="Account">
@@ -387,6 +474,10 @@ export default function PortalTransactions(props) {
       <input type="date" style={S.ctl} value={dFrom} min={periodFrom} max={dTo || periodTo} onChange={function (e) { setDFrom(e.target.value); }} aria-label="From date inside the period" />
       <span style={S.dim}>to</span>
       <input type="date" style={S.ctl} value={dTo} min={dFrom || periodFrom} max={periodTo} onChange={function (e) { setDTo(e.target.value); }} aria-label="To date inside the period" />
+      {bookAsk && <select style={S.ctl} value={bookView ? 'book' : 'feed'} onChange={function (e) { setBookView(e.target.value === 'book'); }} aria-label="Which lines">
+        <option value="book">KTC’s book: tax record lines up to 31 Oct 2026</option>
+        <option value="feed">Hub bank feed only</option>
+      </select>}
       {filtered && <button type="button" style={S.btn} onClick={clearFilters}>Clear filters</button>}
       <button type="button" style={S.btn} disabled={loading} onClick={loadLines}>Refresh</button>
       <DownloadButtons theme={T} disabled={!res || loading} onExcel={function () { download('excel'); }} onPdf={function () { download('pdf'); }} />
@@ -400,7 +491,11 @@ export default function PortalTransactions(props) {
         {' · '}Money in <strong>{money(inSum)}</strong> · Money out <strong>{money(outSum)}</strong> · Net <strong style={{ color: net < 0 ? '#fca5a5' : T.text }}>{money(net)}</strong>
       </div>
       {left.map(function (w, i) { return <div key={i} style={Object.assign({}, S.dim, { marginBottom: 2 })}>{w}</div>; })}
-      {canChange && <div style={Object.assign({}, S.dim, { margin: '4px 0 6px' })}>Click a line to see it in full and to change its category. A change touches that one line only.</div>}
+      {res.wave && <div style={Object.assign({}, S.dim, { marginBottom: 2 })}>{'Up to ' + res.wave.last_day + ' KTC’s book is the tax record (Wave record): ' + plural(res.wave.wave_lines, 'line', 'lines') + ', ' + plural(res.wave.tied, 'tied to its Hub bank line', 'tied to their Hub bank lines') + '. A Hub line marked “Not in the tax record” has no tax-record line.'}</div>}
+      <CategoryChangeBar change={lastChange} onUndo={canChange ? undoChange : null} onClose={function () { setLastChange(null); }} />
+      {canChange && selIds.length > 0 && <CategoryBulkBar count={selIds.length} cats={pickList} busy={bulkBusy} onApply={applyBulk} onClear={function () { setChecked({}); }}
+        note={res.wave && !res.wave.sync_on && selIds.some(function (k) { var r = rowById[k]; return r && r.source === 'wave'; }) ? 'Tax-record lines: only the Hub line changes here while the Hub ↔ tax record link is off — change one line at a time to move the tax record too.' : null} />}
+      {canChange && <div style={Object.assign({}, S.dim, { margin: '4px 0 6px' })}>Click a line to see it in full and to change its category. Or tick lines and apply one category to all of them. No rule is learned here.</div>}
       {!canChange && <div style={Object.assign({}, S.dim, { margin: '4px 0 6px' })}>Click a line to see it in full.</div>}
       {selRow && detailView(selRow)}
       <DataTable theme={T} columns={columns} rows={shown} rowKey={function (r) { return r.id; }} selectedKey={selId} onRowClick={openLine}

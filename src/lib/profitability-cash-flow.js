@@ -55,7 +55,8 @@ function apportion(amount, weights, keys) {
 
 function bankCategory(bank) {
   const usable = value => typeof value === 'string' && value.trim() && !/^(uncategorized|unclassified|unknown|expense|income|needs_clarification)$/i.test(value);
-  const hub = [bank.hub_category, bank.classification, bank.company_category, bank.category].find(usable);
+  // v55.83-AHI — a Nextrade / RTM line's own category (company_category) comes before an older KTC classification on the same line; a KTC line has none
+  const hub = [bank.hub_category, bank.company_category, bank.classification, bank.category].find(usable);
   const wave = bank.wave_category_is_uncategorized !== true && [bank.wave_category_name, bank.wave_account_name].find(usable);
   return hub || wave || 'uncategorized';
 }

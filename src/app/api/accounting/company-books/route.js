@@ -26,6 +26,7 @@ import { PENDING_REFUSAL } from '../../../../lib/pending-guard'; // v55.83-XT
 import { payrollScope, payrollKeys, maskPayrollLine, maskPayrollBill, isPayrollVendorName, PAYROLL_NOTE } from '../../../../lib/payroll-visibility'; // v55.83-XE — warehouse salaries only for 'payroll.view'
 import { isKeywordMatch, parseRuleMatch } from '../../../../lib/bank-rule-match';
 import { readRuleModes, writeRuleMode } from '../../../../lib/bank-rule-storage';
+import { recordCategoryChange } from '../../../../lib/category-hub-server'; // v55.83-AHI — one history row per line changed
 import { learnPlan, linesForRule } from '../../../../lib/company-rule-learn'; // v55.83-VK — the books learn a rule from what a person categorizes
 var SQL_MISSING_UD = '"KTC pays this" on a category needs one database update first: run sql/v55-83-UD-pay-nextrade.sql in Supabase (SQL Editor).';
 var SQL_MISSING_VK = 'Rules need one small database update before they can categorize lines: run sql/v55-83-VK-rule-apply-guard.sql in Supabase (SQL Editor). Nothing was changed. You can still categorize lines by hand.';
@@ -689,11 +690,18 @@ export async function POST(req) {
       // XE — a person without the switch never gets a payroll line's KTC-side messages (a duplicate warning names the amount)
       if (!pay.canSee) { results = results.map(function (r) { var ln1 = lr.data.filter(function (x) { return x.id === r.id; })[0]; if (ln1 && (payS[ln1.company_category] || (catS && payS[catS.key]))) { return r.ok ? { id: r.id, ok: true, skipped: r.skipped, payroll_restricted: true } : { id: r.id, ok: false, error: 'Payroll is handled by the super admin only (a payroll line makes a payroll bill) — nothing was saved.' }; } return r; }); }
       var bad = results.filter(function (r) { return !r.ok; });
+      // v55.83-AHI — one history row per line changed (who, when, before, after, which screen); the change can be undone as a whole
+      var changeAHI = null;
+      try {
+        var okAHI = {}; results.forEach(function (r) { if (r.ok && r.skipped !== true) { okAHI[r.id] = true; } });
+        changeAHI = (await recordCategoryChange(db, userId, { company: comp.key, screen: String(body.screen || 'company_books'), after: catS ? catS.key : null,
+          lines: lr.data.filter(function (l) { return okAHI[l.id]; }).map(function (l) { return { id: l.id, before: l.company_category || null }; }) })).change_id;
+      } catch (eAHI) { changeAHI = null; }
       // v55.83-VK (Max 19 Nov: "any categories i enter should be learned … a rule should be created and used and automatically
       // updated") — what the person just did becomes this company's rule. Never from payroll lines (names) or private accounts.
       var learned = [];
       if (catS && body.learn !== false) { learned = await learnFrom(lr.data.filter(function (l) { return results.some(function (r) { return r.ok && r.id === l.id; }); }), catS); }
-      return NextResponse.json({ ok: bad.length === 0, results: results, saved: results.length - bad.length, learned: learned, error: bad.length ? bad.length + ' line(s) not changed: ' + bad.map(function (b) { return b.error; }).join(' · ') : undefined });
+      return NextResponse.json({ ok: bad.length === 0, change_id: changeAHI, results: results, saved: results.length - bad.length, learned: learned, error: bad.length ? bad.length + ' line(s) not changed: ' + bad.map(function (b) { return b.error; }).join(' · ') : undefined });
     }
 
     if (action === 'apply_rules') {

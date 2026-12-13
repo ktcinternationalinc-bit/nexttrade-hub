@@ -32,7 +32,9 @@ ok('2: the failure REASON shows INSIDE the match popup (red banner), and network
   /Could not reach the matching service/.test(at) &&
   /setMErr\(\(j && j\.error\) \|\| 'Match failed — no reason given by the server\.'\)/.test(at));
 ok('3: ➕ new category… lives in the row dropdown — created on the spot (expense kind, retype later in 🏷), then applied to that transaction',
-  /<option value="__new__">➕ new category…<\/option>/.test(at) &&
+  // v55.83-AHI (changed on purpose — Max 13 Dec, plan A: ONE picker on every screen): the dropdown / bar now come from CategoryPicker.jsx
+  /<option value="__new__">➕ new category…<\/option>/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'src/components/CategoryPicker.jsx'), 'utf8')) &&
+  /allowNew=\{true\} onNew=\{function \(\) \{ setCatOne\(t, '__new__'\); \}\}/.test(at) &&
   /key === '__new__'/.test(at) && /api\('save_category', \{ label: nm\.trim\(\), kind: 'expense' \}\)/.test(at));
 ok('4a: 🧹 Find duplicates — groups identical lines (account|date|amount|direction|text), KEEPS the copy carrying work, extras go to bank-write mark_review_duplicates (server re-verifies + refuses protected rows)',
   /function scanDuplicates\(\)/.test(at) &&

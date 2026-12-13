@@ -3,7 +3,7 @@ var crypto = require('crypto');
 function MemDB(seed) { this.t = seed || {}; this.seq = 1; }
 MemDB.prototype.from = function (name) { var db = this; if (!db.t[name]) { db.t[name] = []; } return new Q(db, name); };
 function Q(db, name) { this.db = db; this.name = name; this.filters = []; this.op = 'select'; this.payload = null; this.sgl = 0; this.lim = null; this.rng = null; this.wantRows = false; }
-['eq', 'neq', 'gte', 'lte', 'in', 'is'].forEach(function (k) {
+['eq', 'neq', 'gt', 'lt', 'gte', 'lte', 'in', 'is'].forEach(function (k) {
   Q.prototype[k] = function (col, val) { this.filters.push([k, col, val]); return this; };
 });
 Q.prototype.not = function (col, op, val) { this.filters.push(['not_' + op, col, val]); return this; };
@@ -23,11 +23,13 @@ Q.prototype.insert = function (rows) { this.op = 'insert'; this.payload = rows; 
 Q.prototype.update = function (obj) { this.op = 'update'; this.payload = obj; return this; };
 Q.prototype.delete = function () { this.op = 'delete'; return this; };
 function match(r, f) {
-  var v = r[f[1]];
+  var v = String(f[1]).indexOf('->>') > 0 ? ((r[String(f[1]).split('->>')[0]] || {})[String(f[1]).split('->>')[1]]) : r[f[1]]; // v55.83-AHI: details->>key reads the JSON field (as the database does)
   if (f[0] === 'eq') { return String(v) === String(f[2]); }
   if (f[0] === 'neq') { return String(v) !== String(f[2]); }
   // v55.83-ABK — two NUMBERS compare as numbers (a money column), everything else as text (dates), as before
   if ((f[0] === 'gte' || f[0] === 'lte') && typeof v === 'number' && typeof f[2] === 'number') { return f[0] === 'gte' ? v >= f[2] : v <= f[2]; }
+  if (f[0] === 'gt') { return v != null && String(v) > String(f[2]); } // v55.83-AHI
+  if (f[0] === 'lt') { return v != null && String(v) < String(f[2]); }
   if (f[0] === 'gte') { return v != null && String(v) >= String(f[2]); }
   if (f[0] === 'lte') { return v != null && String(v) <= String(f[2]); }
   if (f[0] === 'in') { return f[2].map(String).indexOf(String(v)) >= 0; }

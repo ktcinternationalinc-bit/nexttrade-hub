@@ -32,6 +32,7 @@ import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { realAccounts, realKeyOf, dupText, dupCents, dupDate } from '../../../../lib/duplicate-detect'; // v55.83-SO — the same REAL account can be in the Hub twice (reconnected bank)
 import { loadBankAccounts } from '../../../../lib/duplicates-server';
 import { refusePending, PENDING_REFUSAL } from '../../../../lib/pending-guard'; // v55.83-XT
+import { categoriesNow, recordCategoryChange, readHubSettings, followKtcToWave } from '../../../../lib/category-hub-server'; // v55.83-AHI — one category, everywhere
 
 var API_BUILD_MARKER = 'v55.83-PI-expense-rules';
 
@@ -476,11 +477,13 @@ export async function POST(req) {
       var pgB = await refusePending(db, idsB);
       if (!pgB.ok) { return NextResponse.json({ ok: false, error: (idsB.length > 1 && pgB.pending_ids ? pgB.pending_ids.length + ' of these lines are still pending at the bank. ' : '') + pgB.error, pending_ids: pgB.pending_ids || [], api_build_marker: API_BUILD_MARKER }, { status: pgB.status }); }
       // WP — one line picked by a person: its exact state and its rule's state BEFORE the pick are read first
+      // v55.83-AHI — the category each line has before (one history row per line changed: who, when, before, after, which screen)
+      var beforeAHI = null; try { var bnAHI = await categoriesNow(db, 'ktc', idsB); if (!bnAHI.error) { beforeAHI = bnAHI.map; } } catch (eBA) { beforeAHI = null; }
       var undoOn = idsB.length === 1 && !!(body.payload && body.payload.single_pick === true);
       var uBefore = undoOn ? await readLine(db, idsB[0]) : null; var uRuleBefore = uBefore && !reportPick ? await readRuleFor(db, uBefore) : null; var uLr = null; var uLook = []; var uWave = null;
       var updateB = db.from('bank_transactions').update({ classification: clsB, category_source: 'classification' }).in('id', idsB);
       if (reportPick) updateB = candidate.classification == null ? updateB.is('classification', null) : updateB.eq('classification', candidate.classification);
-      var updB = await updateB.select('id, direction, merchant_name, name');
+      var updB = await updateB.select('id, direction, merchant_name, name, account_id, date, posted_date, amount_abs, wave_business_id');
       if (updB.error) { return NextResponse.json({ ok: false, error: updB.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       var learnedB2 = 0; var seenKeys = {}; var ruleIdsB = [];
       var rowsB = updB.data || [];
@@ -545,7 +548,17 @@ export async function POST(req) {
       // WS — the undo can only run once the ledger check is installed: the screen is told so instead of offering a button that fails
       var undoReady = false; if (undoId) { undoReady = (await ledgerPosted(db, [idsB[0]])).known === true; }
       await audit(db, by, 'bulk_categorized', 'bank_transactions', String(rowsB.length) + ' rows', Object.assign({ classification: clsB, rules_learned: learnedB2, look_alikes_updated: lookB, wave_updated: waveSet, reviewed: reviewedB.length, lines: rowsB.length, ids: rowsB.slice(0, 20).map(function (xI) { return xI.id; }) }, uBefore ? { before: uBefore.classification === undefined ? null : uBefore.classification } : {})); // v55.83-QI (YC: + which lines, and the category before for one picked line)
-      return NextResponse.json({ ok: true, updated: rowsB.length, rules_learned: learnedB2, look_alikes_updated: lookB, look_alikes_left_people: leftPeopleB, look_alikes_error: lookErrB, wave_updated: waveSet, wave_how: waveHow, reviewed: reviewedB.length, undo_id: undoId, undo_hours: undoId ? UNDO_HOURS : undefined, undo_ready: undoId ? undoReady : undefined, api_build_marker: API_BUILD_MARKER });
+      var changeAHI = null; var waveAHI = null;
+      try {
+        var scrAHI = String((body.payload && body.payload.screen) || (reportPick ? 'reports' : 'all_transactions'));
+        if (beforeAHI) { changeAHI = (await recordCategoryChange(db, by, { company: 'ktc', screen: scrAHI, after: clsB, lines: rowsB.map(function (xA) { return { id: xA.id, before: beforeAHI[xA.id] || null }; }) })).change_id; }
+        var hubAHI = await readHubSettings(db);
+        if (!hubAHI.error && hubAHI.sync.on === true) {
+          var flAHI = await windowFloorFor(db, gate.ctx);
+          waveAHI = await followKtcToWave(db, { by: by, lines: rowsB, key: clsB, settings: hubAHI, floor: (flAHI && flAHI.floor) || null, allowPayroll: payZD.isSuper === true, screen: scrAHI });
+        }
+      } catch (eAHI) { /* the save itself already succeeded */ }
+      return NextResponse.json({ ok: true, change_id: changeAHI, wave: waveAHI, updated: rowsB.length, rules_learned: learnedB2, look_alikes_updated: lookB, look_alikes_left_people: leftPeopleB, look_alikes_error: lookErrB, wave_updated: waveSet, wave_how: waveHow, reviewed: reviewedB.length, undo_id: undoId, undo_hours: undoId ? UNDO_HOURS : undefined, undo_ready: undoId ? undoReady : undefined, api_build_marker: API_BUILD_MARKER });
     }
 
     // ── all_transactions: every account, one table — sort/filter server-side

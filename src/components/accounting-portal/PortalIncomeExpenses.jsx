@@ -18,6 +18,7 @@ import { portalCall } from '../AccountingPortalKit';
 import { IE_BOOKS, IE_TARGET_GROUP_LABELS, IE_MOVE_UNKNOWN, IE_SET_UNKNOWN, ieTargetsFromCategories, IE_NO_DOC, ieDocKey, ieDocRefs, ieDocsMerge } from '../../lib/portal-income-expenses';
 import { THEME, SRC_COLOR, money, cell, num, head, headNum, ctl, on } from './portal-theme';
 import { hubFetch } from '../../lib/hub-fetch';
+import { CategorySelect, useCategoryPulse, portalCategoryApi } from '../CategoryPicker'; // v55.83-AHI — the one picker
 import { fetchPdf } from '../BankStatementsPortal';
 import RulesBox, { RuleForm } from './PortalRules';
 import { IE_RULES_SENTENCE, ieRuleDraft } from '../../lib/portal-line-rules';
@@ -102,6 +103,10 @@ export default function PortalIncomeExpenses(props) {
   }
   useEffect(function () { viewNo.current++; linesNo.current++; setRes(null); setOpen(null); setLines(null); setEdit(null); setToast(''); setWarn(''); resetDocs(); setRulesOpen(false); innerNo.current++; setView('tax'); setInner(null); setInnerErr(''); setInnerBusy(false); load(false); }, [company, period ? period.from : '', period ? period.to : '', props.basis]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // v55.83-AHI (Max 13 Dec: "They should refresh any time there's a change") — a category changed anywhere: the totals (and the open
+  // category's lines) are read again within 30 seconds; never while a person is changing a line or writing a rule here
+  var catApiIE = portalCategoryApi(portalCall, company);
+  useCategoryPulse(catApiIE.pulse, function () { if (edit || busy || ruleRow !== null || !period) { return; } var openNow = open; load(true); if (openNow) { openCat(openNow); } }, !!res); // (this render's own open category: never an old one)
   function openCat(o) {
     var n = ++linesNo.current; setOpen(o); setEdit(null); setLines(null); setLinesErr(''); setLinesBusy(true); setLimit(PAGE); setLineFind(''); resetDocs();
     // o.internal: a row of the Internal view — its lines are read with internal: true (Codex QA 12 Dec 2026: every row opens its records)
@@ -144,7 +149,7 @@ export default function PortalIncomeExpenses(props) {
     setEdit(Object.assign({}, e, { saving: true, msg: '' }));
     function mine(cur) { return cur && cur.line === l; }
     var body = m.book === 'hub_bank'
-      ? { action: 'set_category', company: company, id: m.id, category_key: e.pick, expected_category: m.category_key || null }
+      ? { action: 'set_category', company: company, id: m.id, category_key: e.pick, expected_category: m.category_key || null, screen: 'portal_income_expenses' }
       : Object.assign({ action: 'archive_move', company: company, book: m.book, row: m.row, to_account_key: e.pick, expected_account: l.account, reason: e.reason || '' }, m.book === 'wave_ktc' ? { month: m.month, expected_lines: n } : { import_id: m.import_id });
     portalCall(body).then(function (j) {
       // the company, period or basis changed while saving: the screen already reads the new view; never reopen the old edit or category
@@ -152,7 +157,7 @@ export default function PortalIncomeExpenses(props) {
       if (j && j.ok) {
         var to = j.account || j.category || 'the new category';
         setEdit(function (cur) { return mine(cur) ? null : cur; });
-        setToast(j.unchanged || j.moved === false ? 'Already in ' + to + ' — nothing changed.' : 'Moved to ' + to + '.' + (j.lines_moved > 1 ? ' ' + j.lines_moved + ' lines of the same Wave transaction moved together.' : '') + ' The totals and the tax reports follow.');
+        setToast(j.unchanged || j.moved === false ? 'Already in ' + to + ' — nothing changed.' : 'Moved to ' + to + '.' + (j.lines_moved > 1 ? ' ' + j.lines_moved + ' lines of the same Wave transaction moved together.' : '') + ' The totals and the tax reports follow.' + (j.hub_follow && j.hub_follow.followed ? ' Its Hub bank line now has the same category.' : ''));
         if (props.onChanged) { props.onChanged(); }
         load(true); if (cat) { openCat(cat); }
       } else if (j && j.uncertain) {
@@ -437,10 +442,12 @@ export default function PortalIncomeExpenses(props) {
                 </tr>].concat(editing ? [<tr key={'e' + i} style={{ background: '#14110a' }}><td colSpan={9} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })}>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                     <span style={{ fontWeight: 700 }}>Move this line from <span style={{ color: GOLD }}>{l.account}</span> to</span>
-                    <select value={edit.pick} onChange={function (e) { setEdit(Object.assign({}, edit, { pick: e.target.value, msg: '' })); }} style={Object.assign({}, ctl, { minWidth: 280 })} aria-label="New category" disabled={edit.saving}>
+                    {l.move.book === 'hub_bank' ? <CategorySelect cats={list.filter(function (t) { return t.label !== l.account; }).map(function (t) { return { key: t.key, label: t.label, kind: t.group }; })} value={edit.pick} placeholder="Pick the category…" big={true} maxWidth={320}
+                      ariaLabel="New category" disabled={edit.saving} style={{ fontSize: 13, padding: '5px 6px', minWidth: 280 }} onPick={function (k) { setEdit(Object.assign({}, edit, { pick: k || '', msg: '' })); }} /> /* v55.83-AHI — the one picker for a Hub line */
+                    : <select value={edit.pick} onChange={function (e) { setEdit(Object.assign({}, edit, { pick: e.target.value, msg: '' })); }} style={Object.assign({}, ctl, { minWidth: 280 })} aria-label="New category" disabled={edit.saving}>
                       <option value="">Pick the category…</option>
                       {Object.keys(groups).map(function (g) { return <optgroup key={g} label={g === 'back' ? 'Undo' : (IE_TARGET_GROUP_LABELS[g] || g)}>{groups[g].filter(function (t) { return t.label !== l.account; }).map(function (t) { return <option key={t.key} value={t.key}>{t.label}</option>; })}</optgroup>; })}
-                    </select>
+                    </select>}
                     {l.move.book !== 'hub_bank' && <input type="text" value={edit.reason} maxLength={300} onChange={function (e) { setEdit(Object.assign({}, edit, { reason: e.target.value })); }} placeholder="Why (optional)" aria-label="Why" style={Object.assign({}, ctl, { cursor: 'text', minWidth: 220 })} disabled={edit.saving} />}
                     <button type="button" onClick={function () { save(edit.expected || 1); }} disabled={!edit.pick || edit.saving} style={Object.assign({}, ctl, { background: GOLD, color: '#000', borderColor: GOLD, fontWeight: 800 })}>{edit.saving ? 'Saving…' : (edit.expected > 1 ? 'Move all ' + edit.expected + ' lines' : 'Save')}</button>
                     <button type="button" onClick={function () { setEdit(null); }} disabled={edit.saving} style={ctl}>Cancel</button>

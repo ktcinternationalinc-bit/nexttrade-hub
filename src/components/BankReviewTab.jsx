@@ -19,6 +19,8 @@ import { bankSessionHeaders } from '../lib/bank-visibility-client';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-XU — Remove category (verified sign-in)
 import { singleLineWords } from '../lib/category-clear-words'; // v55.83-XU (Codex 20:34)
 import { isStalePending, pendingLabel } from '../lib/pending-age'; // v55.83-XT
+import { CategorySelect, CategoryHistory, useCategoryPulse, hubCategoryApi } from './CategoryPicker'; // v55.83-AHI — the one picker
+import { US_WAVE_BUSINESS_ID } from '../lib/business-of';
 
 function invoiceTotal(inv) {
   // PINNED v55.83-AA: this app stores the invoice total in total_amount
@@ -100,6 +102,31 @@ export default function BankReviewTab(props) {
   function bizLabel(id) { if (!id) { return 'All businesses'; } var e = registry.find(function (r) { return r.wave_business_id === id; }); return e ? (e.label || id) : id; }
   var [loading, setLoading] = useState(true);
   var [sel, setSel] = useState(null);            // selected transaction
+  // v55.83-AHI (Max 13 Dec: "There's just crazy inconsistencies on how we are categorizing, in different areas … They should be consistent") —
+  // a KTC line is categorized from KTC's ONE category list with the same picker as KTC transactions and the Tax portal (Bank review's own
+  // fixed list is no longer used for KTC). Another company's line keeps its old list: US and Egypt never mix.
+  var catHubB = hubCategoryApi('ktc');
+  var [ktcCats, setKtcCats] = useState(null); // null = still reading
+  var [ktcCatsErr, setKtcCatsErr] = useState('');
+  function loadKtcCats() { return catHubB.list().then(function (j) { if (j && j.ok) { setKtcCats(j.categories || []); setKtcCatsErr(''); } else { setKtcCats([]); setKtcCatsErr((j && j.error) || 'KTC\'s category list could not be read.'); } }); }
+  useEffect(function () { if (mayClassify) { loadKtcCats(); } }, []);
+  function ktcCatLabel(k) { var hit = null; (ktcCats || []).forEach(function (c) { if (c.key === k) { hit = c; } }); return hit ? hit.label : labelize(k); }
+  // every 30 seconds: a category changed anywhere → only the lines that changed are read again (this screen holds up to 6,000 lines)
+  var seenB = useRef(null);
+  function pulseB() { return catHubB.pulse().then(function (j) { if (j && j.ok && seenB.current === null) { seenB.current = j.at || ''; } return j; }); }
+  function onPulseB(at) {
+    var since = seenB.current; seenB.current = at;
+    if (!since) { return; }
+    catHubB.changed(since).then(function (j) {
+      if (!j || !j.ok) { return; }
+      if (j.too_many) { load(); return; }
+      var fresh = {}; (j.lines || []).forEach(function (l) { fresh[l.id] = l; });
+      if (!Object.keys(fresh).length) { return; }
+      setTxns(function (cur) { return (cur || []).map(function (x) { return fresh[x.id] ? Object.assign({}, x, fresh[x.id]) : x; }); });
+      setSel(function (cur) { return cur && fresh[cur.id] ? Object.assign({}, cur, fresh[cur.id]) : cur; });
+    });
+  }
+  useCategoryPulse(pulseB, onPulseB, canViewBank(isSuperAdmin, modulePerms) && mayClassify);
   var deepLinkRef = useRef(false);               // v55.83-IN — one-shot guard for the Bank-tab deep-link
   var [busy, setBusy] = useState(false);
 
@@ -529,10 +556,11 @@ export default function BankReviewTab(props) {
     // v55.83-GS — a classification change is Wave-impacting, so mark the txn pending Wave sync
     // (category_status doubles as the bank-txn Wave-sync flag). This is what makes it appear in
     // the Wave Sync Center (as Hub-only/unsupported for now) instead of silently staying hidden.
-    var clsPatch = { classification: cls, review_status: t.review_status === 'unreviewed' ? 'reviewed' : t.review_status, category_status: 'pending_wave_sync', category_source: t.category_source || 'classification' };
+    // v55.83-AHI — a pick here is a PERSON's pick (category_source 'classification'): a rule never overwrites it
+    var clsPatch = { classification: cls, review_status: t.review_status === 'unreviewed' ? 'reviewed' : t.review_status, category_status: 'pending_wave_sync', category_source: 'classification' };
     // v55.83-IP — service-role endpoint (bypasses RLS) so the categorization persists.
-    bankWrite('classify', { bank_transaction_id: t.id, patch: clsPatch })
-      .then(function () { toast.success('Classified as ' + labelize(cls)); setSel(Object.assign({}, t, clsPatch)); load(); })
+    bankWrite('classify', { bank_transaction_id: t.id, patch: clsPatch, screen: 'bank_review' })
+      .then(function (j) { toast.success('Classified as ' + ktcCatLabel(cls) + (j && j.wave && j.wave.moved ? ' · KTC’s tax record moved with it' : '')); setSel(Object.assign({}, t, clsPatch)); load(); })
       .catch(function (e) { console.error('[save] Failed: ', e); toast.error('Could not classify: ' + ((e && e.message) || 'unknown error') + ' (screenshot for Claude)'); })
       .finally(function () { setBusy(false); });
   }
@@ -1225,10 +1253,16 @@ export default function BankReviewTab(props) {
             {/* Classification */}
             <div className="mb-2">
               <div className="text-[11px] text-slate-400 mb-1">Classification</div>
-              <select value={sel.classification || ''} disabled={!mayClassify || isLocked(sel)} onChange={function (e) { setClassification(sel, e.target.value); }} className="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-slate-100 text-xs disabled:opacity-50">
+              {sel.wave_business_id === US_WAVE_BUSINESS_ID ? <div className="flex items-center gap-1">
+                {/* v55.83-AHI — KTC: the one picker, KTC's one list (the same as KTC transactions and the Tax portal) + the line's history */}
+                <CategorySelect cats={ktcCats || []} value={sel.classification || ''} currentLabel={labelize(sel.classification)} disabled={!mayClassify || isLocked(sel) || busy || ktcCats === null}
+                  placeholder={ktcCats === null ? 'reading the list…' : '— choose —'} big={true} maxWidth="100%" style={{ width: '100%' }} onPick={function (k) { if (k) { setClassification(sel, k); } }} />
+                <CategoryHistory load={function () { return catHubB.history(sel.id); }} labelOf={ktcCatLabel} />
+              </div> : <select value={sel.classification || ''} disabled={!mayClassify || isLocked(sel)} onChange={function (e) { setClassification(sel, e.target.value); }} className="w-full bg-slate-800 border border-slate-600 rounded px-2 py-1 text-slate-100 text-xs disabled:opacity-50">
                 <option value="">— choose —</option>
                 {CLASSIFICATIONS.map(function (c) { return <option key={c} value={c}>{labelize(c)}</option>; })}
-              </select>
+              </select>}
+              {sel.wave_business_id === US_WAVE_BUSINESS_ID && ktcCatsErr && <div className="text-[10px] mt-0.5" style={{ color: '#fcd34d' }}>{ktcCatsErr}</div>}
               {/* v55.83-XU (Max 22 Nov) — take the category off this line, with the same checks as All Transactions */}
               {sel.classification && mayClassify && <button onClick={function () { removeCategory(sel); }} disabled={busy} className="mt-1 px-2 py-1 rounded text-[11px] font-bold disabled:opacity-50" style={{ background: '#fef3c7', color: '#78350f', border: '1px solid #f59e0b' }}>✕ Remove category</button>}
             </div>

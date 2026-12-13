@@ -22,7 +22,8 @@ ok('1a: the Category column is a DROPDOWN on every row — one pick runs the sam
   // single_pick:true so ONE person-picked row is finished like Bank Review and
   // reaches the ClickBooks ledger. Same intent — realigned, not dropped.
   /api\('bulk_classify', \{ ids: \[t\.id\], classification: key, single_pick: true \}\)/.test(at) &&
-  /onChange=\{function \(e\) \{ setCatOne\(t, e\.target\.value\); \}\}/.test(at));
+  // v55.83-AHI (changed on purpose — Max 13 Dec, plan A: ONE picker on every screen): the dropdown / bar now come from CategoryPicker.jsx
+  /onPick=\{function \(k\) \{ setCatOne\(t, k\); \}\}/.test(at) && /<CategorySelect cats=\{cats\} value=\{t\.classification \|\| ''\}/.test(at));
 ok('1b: picking Transfer on a row immediately offers the other leg (openTransfer), and says it never counts as income/spending',
   /if \(key === 'transfer'\) \{ toast\.success\('Marked as a TRANSFER — never income, never spending in any report\.'\); openTransfer\(t\); \}/.test(at));
 ok('1c: a PAIRED transfer row keeps its locked ↔ chip (no dropdown to accidentally break the pair)',
