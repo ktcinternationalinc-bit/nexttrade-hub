@@ -38,17 +38,23 @@ import { companyByKey } from '../../../../lib/companies';
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { CATEGORY_SYNC_LAST_DAY } from '../../../../lib/category-hub';
 import { listRules, saveRule, switchRule, pastLines, applyPast, runRulesFor } from '../../../../lib/category-rules-server'; // v55.83-AHK
+import { transferCheck, transferSides, pairLines, unpairGroup, recategorize, recordOther, TRANSFERS_SQL_MISSING } from '../../../../lib/transfer-check-server'; // v55.83-AHL
+import { transferCounts } from '../../../../lib/transfer-check';
 import { CATEGORY_COMPANY_IDS, readHubSettings, categoryPulse, changedLines, lineHistory, undoChange, UNDO_SKIP_WORDS, tieTable, saveTie, setSync, categoryDecisions,
   decideCategory } from '../../../../lib/category-hub-server';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 var HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' };
-var API_BUILD_MARKER = 'v55.83-AHK-categories';
+var API_BUILD_MARKER = 'v55.83-AHL-categories';
 var COMPANIES = { ktc: 1, nextrade: 1, rtm: 1 };
 var SUPER_ONLY = { ties: 1, save_tie: 1, set_sync: 1, decisions: 1, decide: 1 };
 var RULE_ACTIONS = { rules: 1, rule_save: 1, rule_switch: 1, rule_past: 1, rule_apply_past: 1, rules_run: 1 }; // v55.83-AHK
 var RULE_WRITES = { rule_save: 1, rule_switch: 1, rule_apply_past: 1, rules_run: 1 };
+// v55.83-AHL — transfers the Wave / QuickBooks way: the check of every transfer, the other side, pair, unpair, take Transfer off, an outside account
+var TRANSFER_ACTIONS = { transfers: 1, transfer_sides: 1, transfer_pair: 1, transfer_unpair: 1, transfer_recategorize: 1, transfer_record_other: 1 };
+var TRANSFER_WRITES = { transfer_pair: 1, transfer_unpair: 1, transfer_recategorize: 1, transfer_record_other: 1 };
+var TAX_RECORD_NOTE = 'KTC up to 31 Oct 2026 also has its tax record (the Wave record). A transfer booked twice there is not on this list: it is checked with the bank statements.';
 
 function admin() { return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } }); }
 function fail(msg, st, extra) { return NextResponse.json(Object.assign({ ok: false, error: msg, api_build_marker: API_BUILD_MARKER }, extra || {}), { status: st || 400, headers: HEADERS }); }
@@ -89,10 +95,13 @@ export async function POST(req) {
     var superAdmin = ctx.isSuperAdmin === true;
 
     if (SUPER_ONLY[action] && !superAdmin) { return fail('This is the super admin’s (the accountant decides the same list in the Tax portal).', 403); }
-    var company = SUPER_ONLY[action] ? 'ktc' : String((body && body.company) || '');
+    // v55.83-AHL — the transfers check over all three companies at once is the super admin's
+    var allCos = action === 'transfers' && String((body && body.company) || '') === 'all';
+    if (allCos && !superAdmin) { return fail('All three companies at once is the super admin\u2019s — pick one company.', 403); }
+    var company = SUPER_ONLY[action] || allCos ? 'ktc' : String((body && body.company) || '');
     if (!COMPANIES[company]) { return fail('Choose KTC, Nextrade or RTM.'); }
-    var write = action === 'undo' || !!RULE_WRITES[action];
-    if (company === 'ktc' && RULE_ACTIONS[action]) { // v55.83-AHK — KTC's rules: Accounting Access first, as KTC's own rules screen
+    var write = action === 'undo' || !!RULE_WRITES[action] || !!TRANSFER_WRITES[action];
+    if (company === 'ktc' && (RULE_ACTIONS[action] || TRANSFER_ACTIONS[action])) { // v55.83-AHK / AHL — KTC's rules and transfers: Accounting Access first, as KTC transactions
       var gP1 = await assertPermission(db, userId, 'accounting.view', req);
       if (!gP1.ok) { return fail('This needs "Accounting Access" (P1).', gP1.status || 403); }
     }
@@ -111,6 +120,31 @@ export async function POST(req) {
     function visible(l) { return !isPrivateRow(l, scope); }
     var floor = null;
     if (!superAdmin) { var wf = await windowFloorFor(db, ctx); if (wf.error) { return fail(wf.error, 503); } floor = wf.floor || null; }
+
+    if (TRANSFER_ACTIONS[action]) { // v55.83-AHL
+      var visT = function (l) { return visible(l) && (!floor || String(l.posted_date || l.date || '') >= floor); };
+      var colT = await db.from('bank_transactions').select('transfer_other_account_name').limit(1);
+      var otherReady = !colT.error;
+      var resT; var screenT = String((body && body.screen) || 'transfers');
+      if (action === 'transfers') {
+        var tc = await transferCheck(db, { visible: visT, withOther: otherReady });
+        if (tc.error) { return fail(tc.error + ' Nothing was shown.', 503); }
+        var rowsT = allCos ? tc.rows : tc.rows.filter(function (r) { return r.company === company; });
+        // another company's line: only its company, date, amount and direction for someone who is not the super admin
+        if (!superAdmin) { rowsT = rowsT.map(function (r) { return r.other && r.other.company !== r.company ? Object.assign({}, r, { other: { company: r.other.company, date: r.other.date, amount: r.other.amount, direction: r.other.direction } }) : r; }); }
+        return ok({ rows: rowsT, counts: transferCounts(rowsT), sql_ready: otherReady, tax_record_note: allCos || company === 'ktc' ? TAX_RECORD_NOTE : null });
+      }
+      if (action === 'transfer_sides') { resT = await transferSides(db, { id: body.id, company: company, wide: body.wide === true, q: body.q, visible: visT }); }
+      if (action === 'transfer_pair') { resT = await pairLines(db, { by: userId, a: body.a, b: body.b, company: company, scope: scope, visible: visT, screen: screenT }); if (!resT.error) { resT.message = (resT.category === 'card_payment' ? 'Paired as a card payment' : 'Paired') + ': one transfer, two sides — never income or spending.'; } }
+      if (action === 'transfer_unpair') { resT = await unpairGroup(db, { by: userId, group_id: body.group_id, company: company, scope: scope, visible: visT, screen: screenT }); if (!resT.error) { resT.message = 'Unpaired: both lines have no category now. Pick each line\u2019s category (Undo puts it back).'; } }
+      if (action === 'transfer_recategorize') { resT = await recategorize(db, { by: userId, id: body.id, category_key: body.category_key || null, company: company, visible: visT, allowPayroll: superAdmin, screen: screenT }); if (!resT.error) { resT.message = resT.category_key ? 'Saved: it is not a transfer now.' : 'Saved: Transfer taken off; the line has no category now.'; } }
+      if (action === 'transfer_record_other') {
+        if (!otherReady) { return fail(TRANSFERS_SQL_MISSING, 409, { sql_missing: true }); }
+        resT = await recordOther(db, { by: userId, id: body.id, name: body.name, company: company, visible: visT }); if (!resT.error) { resT.message = 'Saved: the other side is ' + resT.name + ' (not in the Hub).'; }
+      }
+      if (resT.error) { return fail(resT.error, resT.status || 409, resT.sql_missing ? { sql_missing: true } : undefined); }
+      return ok(resT);
+    }
 
     if (action === 'list') {
       var settings = company === 'ktc' ? await readHubSettings(db) : null;

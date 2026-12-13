@@ -14,6 +14,8 @@ import { audit } from '../../../../lib/audit-server'; // v55.83-QI — who did w
 import { assertPermission } from '../../../../lib/server-permissions';
 import { recordCategoryChange, readHubSettings, followKtcToWave } from '../../../../lib/category-hub-server'; // v55.83-AHI — one category, everywhere (Bank review too)
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
+import { privateScope, isPrivateRow } from '../../../../lib/private-accounts-server';
+import { autoPair } from '../../../../lib/transfer-check-server'; // v55.83-AHL
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { requestRemainderCredit } from '../../../../lib/bank-remainder-credit-server';
 import { refusePending } from '../../../../lib/pending-guard'; // v55.83-XT
@@ -565,7 +567,15 @@ export async function POST(req) {
           }
         } catch (eAHI) { /* the save itself already succeeded */ }
       }
-      return NextResponse.json({ ok: true, change_id: changeAHI, wave: waveAHI, row: cRes.data[0], auto_review_stripped: autoReviewStripped, rule_learned: learn, look_alikes: lookAlikes ? { updated: lookAlikes.applied || 0, left_people: lookAlikes.left_people || 0, matches: lookAlikes.matches || 0, error: lookAlikes.error || null } : null, wave_auto_category: waveAuto, api_build_marker: API_BUILD_MARKER });
+      // v55.83-AHL — marked as a transfer: paired with its other side when exactly one line can be it
+      var apC = null;
+      if (cPatch.classification === 'transfer' && cRes.data[0] && !cRes.data[0].transfer_group_id) {
+        try {
+          var prC = await privateScope(db, by); var fwC = await windowFloorFor(db, verifiedSuper ? { isSuperAdmin: true } : gate.ctx); var flC = (fwC && !fwC.error && fwC.floor) || null;
+          if (!prC.error && !(fwC && fwC.error)) { apC = await autoPair(db, { by: by, company: 'ktc', ids: [cRes.data[0].id], scope: prC, visible: function (l) { return !isPrivateRow(l, prC) && (!flC || String(l.posted_date || l.date || '') >= flC); }, screen: 'bank_review' }); }
+        } catch (eAP) { apC = null; }
+      }
+      return NextResponse.json({ ok: true, change_id: changeAHI, wave: waveAHI, auto_paired: apC || undefined, row: cRes.data[0], auto_review_stripped: autoReviewStripped, rule_learned: learn, look_alikes: lookAlikes ? { updated: lookAlikes.applied || 0, left_people: lookAlikes.left_people || 0, matches: lookAlikes.matches || 0, error: lookAlikes.error || null } : null, wave_auto_category: waveAuto, api_build_marker: API_BUILD_MARKER });
     }
 
     // ── match_invoice: link a deposit to an invoice (the core workflow) ──

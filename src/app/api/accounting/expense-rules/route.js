@@ -16,6 +16,7 @@ import { payrollBillScope, payrollFilteredDb, requestNamesPayroll } from '../../
 import { verifiedCaller } from '../../../../lib/verified-caller'; // v55.83-WQ — the route acts only for the verified signed-in person
 import { NextResponse } from 'next/server';
 import { visibleSyncWarning } from '../../../../lib/bank-sync-health';
+import { autoPair } from '../../../../lib/transfer-check-server'; // v55.83-AHL — a line marked Transfer is paired when exactly one line can be its other side
 import { privateScope, dropPrivate, isPrivateRow } from '../../../../lib/private-accounts-server'; // v55.83-TP — private bank accounts
 import { assertPermission } from '../../../../lib/server-permissions';
 import { createClient } from '@supabase/supabase-js';
@@ -563,7 +564,16 @@ export async function POST(req) {
           waveAHI = await followKtcToWave(db, { by: by, lines: rowsB, key: clsB, settings: hubAHI, floor: (flAHI && flAHI.floor) || null, allowPayroll: payZD.isSuper === true, screen: scrAHI });
         }
       } catch (eAHI) { /* the save itself already succeeded */ }
-      return NextResponse.json({ ok: true, change_id: changeAHI, wave: waveAHI, updated: rowsB.length, rules_learned: learnedB2, look_alikes_updated: lookB, look_alikes_left_people: leftPeopleB, look_alikes_error: lookErrB, wave_updated: waveSet, wave_how: waveHow, reviewed: reviewedB.length, undo_id: undoId, undo_hours: undoId ? UNDO_HOURS : undefined, undo_ready: undoId ? undoReady : undefined, api_build_marker: API_BUILD_MARKER });
+      // v55.83-AHL — marked as a transfer: paired with its other side when exactly one line can be it (same amount, the other way,
+      // within 3 days, another own account, no category or a rule's); otherwise the screen asks which account (and the Transfers check lists it)
+      var apB = null;
+      if (clsB === 'transfer' && rowsB.length) {
+        try {
+          var prB = await privateScope(db, by); var fwB = await windowFloorFor(db, gate.ctx); var flB = (fwB && !fwB.error && fwB.floor) || null;
+          if (!prB.error && !(fwB && fwB.error)) { apB = await autoPair(db, { by: by, company: 'ktc', ids: rowsB.map(function (xP) { return xP.id; }), scope: prB, visible: function (l) { return !isPrivateRow(l, prB) && (!flB || String(l.posted_date || l.date || '') >= flB); }, screen: scrAHI || 'all_transactions' }); }
+        } catch (eAP) { apB = null; }
+      }
+      return NextResponse.json({ ok: true, change_id: changeAHI, wave: waveAHI, updated: rowsB.length, auto_paired: apB || undefined, rules_learned: learnedB2, look_alikes_updated: lookB, look_alikes_left_people: leftPeopleB, look_alikes_error: lookErrB, wave_updated: waveSet, wave_how: waveHow, reviewed: reviewedB.length, undo_id: undoId, undo_hours: undoId ? UNDO_HOURS : undefined, undo_ready: undoId ? undoReady : undefined, api_build_marker: API_BUILD_MARKER });
     }
 
     // ── all_transactions: every account, one table — sort/filter server-side
@@ -806,9 +816,12 @@ export async function POST(req) {
     if (action === 'unpair_transfer') {
       var gid2 = body.payload && body.payload.transfer_group_id;
       if (!gid2) { return NextResponse.json({ ok: false, error: 'transfer_group_id required.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
-      var un = await db.from('bank_transactions').update({ transfer_group_id: null, updated_by: by }).eq('transfer_group_id', gid2).select('id');
+      // v55.83-AHL — unpairing takes the category off both lines, like Nextrade / RTM (Max 13 Dec: the same everywhere); the history keeps it
+      var unBefore = await db.from('bank_transactions').select('id, classification').eq('transfer_group_id', gid2);
+      var un = await db.from('bank_transactions').update({ transfer_group_id: null, classification: null, category_source: 'cleared', updated_by: by }).eq('transfer_group_id', gid2).select('id');
       if (un.error) { return NextResponse.json({ ok: false, error: un.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
-      await audit(db, by, 'transfer_unpaired', 'transfer_group', gid2, { legs: (un.data || []).length }); // v55.83-QI
+      await audit(db, by, 'transfer_unpaired', 'transfer_group', gid2, { legs: (un.data || []).length, cleared: true }); // v55.83-QI
+      try { await recordCategoryChange(db, by, { company: 'ktc', screen: 'all_transactions', after: null, lines: ((unBefore && unBefore.data) || []).map(function (xU) { return { id: xU.id, before: xU.classification || null }; }), extra: { unpaired: gid2 } }); } catch (eU) { /* the unpair itself succeeded */ }
       return NextResponse.json({ ok: true, unpaired: (un.data || []).length, api_build_marker: API_BUILD_MARKER });
     }
 

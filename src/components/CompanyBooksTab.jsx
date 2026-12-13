@@ -23,6 +23,7 @@ import RtmWirePlans from './RtmWirePlans'; // Max 6 Dec — RTM wire set up befo
 import WireVendorBalances from './WireVendorBalances';
 import { CategorySelect, CategoryBulkBar, CategoryChangeBar, CategoryHistory, useCategoryPulse, hubCategoryApi } from './CategoryPicker'; // v55.83-AHI — the one picker
 import CategoryRulesPanel from './CategoryRulesPanel'; // v55.83-AHK — the one Rules page
+import TransferCheckPanel from './TransferCheckPanel'; // v55.83-AHL — the check of every transfer
 import { changeWords } from '../lib/category-hub';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -52,6 +53,7 @@ export default function CompanyBooksTab(props) {
   var s3 = useState([]); var cats = s3[0]; var setCats = s3[1];
   var s4 = useState(false); var busy = s4[0]; var setBusy = s4[1];
   var s5 = useState(''); var err = s5[0]; var setErr = s5[1];
+  var sTc = useState(false); var transfersOpen = sTc[0]; var setTransfersOpen = sTc[1]; // v55.83-AHL
   var t0 = new Date(); var f0 = new Date(t0.getFullYear(), t0.getMonth() - 2, 1);
   var s6 = useState(rtmWirePortal ? '2026-06-01' : isRtm ? RTM_HISTORY_START : iso(f0)); var from = s6[0]; var setFrom = s6[1];
   var s7 = useState(iso(t0)); var to = s7[0]; var setTo = s7[1];
@@ -204,6 +206,13 @@ export default function CompanyBooksTab(props) {
       if (j && j.change_id) { setLastChange({ change_id: j.change_id, message: changeWords({ updated: j.saved, learned: fresh.length }) + (j.ok ? '' : ' Some lines were not changed.') }); } // v55.83-AHI
       if (j && j.ok) { toast.success('Saved ' + j.saved + ' line(s)' + (made.length ? ' · KTC bills: ' + made.map(function (r) { return r.ktc.action + (r.ktc.bill_number ? ' ' + r.ktc.bill_number : ''); }).join(', ') : '') + ruleWords); }
       else { toast.error((j && j.error) || 'Not saved.'); }
+      // v55.83-AHL — Transfer between own accounts / Card payment: paired by itself when exactly one line can be the other side; otherwise
+      // (one line picked) the screen asks which account the money went to or came from
+      if (j && j.ok && (key === 'own_transfer' || key === 'card_payment')) {
+        var apL = (j.auto_paired && j.auto_paired.paired) || [];
+        if (apL.length) { toast.success(apL.length + ' line(s) paired with their other side by themselves.'); }
+        else if (ids.length === 1) { var lT = (lines || []).filter(function (x) { return x.id === ids[0]; })[0]; if (lT) { setTimeout(function () { openTransfer(lT, false, ''); }, 0); } }
+      }
       if (comp.key === 'nextrade' && j?.saved > 0) { notifyKtcExpensesChanged(); }
       if (failedL.length) { toast.error('The line is saved, but no rule was learned: ' + (failedL[0].error || 'error')); }
       var withMore = learned.filter(function (x) { return x.rule_id && x.matches > 0; }); var nMore = 0; withMore.forEach(function (x) { nMore += x.matches; });
@@ -492,6 +501,9 @@ export default function CompanyBooksTab(props) {
         <span className="text-[12px] font-bold">{'📏 ' + ruleWait.would + ' uncategorized transaction(s) in this date range match your rules' + (ruleWait.bills ? ' (' + ruleWait.bills + ' would make a KTC bill)' : '') + '.'}</span>
         <button onClick={applyRulesAsk} disabled={busy} className="px-2.5 py-1 rounded text-[11px] font-extrabold" style={{ background: '#5b21b6', color: '#ffffff' }}>📏 Apply rules…</button>
       </div>}
+      <div className="mb-2"><button type="button" onClick={function () { setTransfersOpen(!transfersOpen); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold"
+        style={{ background: transfersOpen ? '#0f172a' : '#ffffff', color: transfersOpen ? '#ffffff' : '#0f172a', border: '1px solid #0f172a' }}>↔ Transfers check — every transfer, both sides</button></div>
+      {transfersOpen && <TransferCheckPanel key={'tc-' + comp.key} companies={[comp.key]} company={comp.key} canChange={!!canManage} onClose={function () { setTransfersOpen(false); }} />}
       {/* v55.83-AHI — the one picker's bar (the same on every screen): tick lines → one category → Apply to selected; ✕ Remove category */}
       <CategoryChangeBar change={lastChange} onUndo={canManage ? undoChangeA : null} onClose={function () { setLastChange(null); }} />
       {canManage && selIds.length > 0 && <CategoryBulkBar count={selIds.length} cats={activeCats} busy={busy} onApply={function (k) { setCategory(selIds, k); }}

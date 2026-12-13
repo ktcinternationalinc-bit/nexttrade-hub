@@ -14,6 +14,7 @@ import { IE_SET_UNKNOWN } from '../../lib/portal-income-expenses'; // v55.83-AGX
 import { CategorySelect, CategoryBulkBar, CategoryChangeBar, useCategoryPulse, portalCategoryApi } from '../CategoryPicker'; // v55.83-AHI — the one picker
 import { CATEGORY_SYNC_LAST_DAY } from '../../lib/category-hub';
 import CategoryDecisions, { portalDecisionsApi } from '../CategoryDecisions';
+import TransferCheckPanel, { TransferSidePicker } from '../TransferCheckPanel'; // v55.83-AHL — transfers the Wave / QuickBooks way
 
 var NOT_CAT = 'Not categorised';
 var NONE_KEY = '__none__';
@@ -75,6 +76,10 @@ export default function PortalTransactions(props) {
   var [lastChange, setLastChange] = useState(null);
   var [bookView, setBookView] = useState(true);
   var [decideOpen, setDecideOpen] = useState(false);
+  // v55.83-AHL — the Transfers check and "which account?" for people who may change this company's rules (the Hub's own permission; an
+  // outside accountant sees the transfers as lines only)
+  var mayTransfers = !!(scope.rules && scope.rules[company] && scope.rules[company].edit === true);
+  var [transfersOpen, setTransfersOpen] = useState(false); var [sidePick, setSidePick] = useState(null);
   var catApi = portalCategoryApi(portalCall, company);
   var bookAsk = company === 'ktc' && String(from || '') <= CATEGORY_SYNC_LAST_DAY;
   var listReq = useRef(0); var catReq = useRef(0); var detReq = useRef(0);
@@ -280,7 +285,9 @@ export default function PortalTransactions(props) {
         setRes(function (cur) { return cur ? Object.assign({}, cur, { lines: (cur.lines || []).map(function (l) { return l.id === row.id ? upd(l) : l; }) }) : cur; });
         setDetail(function (cur) { return cur && cur.line && cur.line.id === row.id ? Object.assign({}, cur, { line: upd(cur.line) }) : cur; });
         setSaved(j.unchanged ? 'This line already had ' + j.category + '. Nothing was changed.'
-          : 'Saved: ' + row.date + ' ' + money(row.amount) + ' → ' + j.category + '. Only this line changed; no rule was learned.' + billNote(j.ktc_bill) + (j.wave && j.wave.moved ? ' KTC’s tax record moved with it.' : ''));
+          : 'Saved: ' + row.date + ' ' + money(row.amount) + ' → ' + j.category + '. Only this line changed' + ((j.learned || []).some(function (x) { return x.state === 'created' || x.state === 'updated'; }) ? '; the pick taught a rule (see Rules).' : '; no rule was learned.') + billNote(j.ktc_bill) + (j.wave && j.wave.moved ? ' KTC’s tax record moved with it.' : ''));
+        // v55.83-AHL — a transfer between own accounts asks which account the money went to or came from
+        if (!j.unchanged && mayTransfers && (company === 'ktc' ? j.category_key === 'transfer' : (j.category_key === 'own_transfer' || j.category_key === 'card_payment'))) { setSidePick(row); }
         if (dr === detReq.current) { loadDetail(row.id, true); } // the same line is still open: read its fresh history
       } else if (j && j.uncertain) {
         // v55.83-AGX (Codex 12 Dec 15:32) — the answer was lost: it may have changed. Never "Nothing was changed"; read the line again
@@ -442,6 +449,10 @@ export default function PortalTransactions(props) {
       {props.onCategorize && <button type="button" style={S.ctl} onClick={props.onCategorize}>Review Hub income & expense categories</button>}
       {company === 'ktc' && mayReadCats && <button type="button" style={S.ctl} onClick={function () { setDecideOpen(!decideOpen); }}>{decideOpen ? 'Close: Hub categories and the tax record' : 'Hub categories and the tax record (up to 31 Oct 2026)'}</button>}
     </div>}
+    {mayTransfers && <div style={S.bar}><button type="button" style={S.ctl} onClick={function () { setTransfersOpen(!transfersOpen); }}>{transfersOpen ? 'Close: Transfers check' : '↔ Transfers check — every transfer, both sides'}</button></div>}
+    {mayTransfers && transfersOpen && <TransferCheckPanel key={'tc-' + company} dark={true} companies={[company]} company={company} onClose={function () { setTransfersOpen(false); }} />}
+    {sidePick && <TransferSidePicker company={company} dark={true} line={{ id: sidePick.id, date: sidePick.date, amount: sidePick.amount, direction: sidePick.direction, account: sidePick.account || null, text: sidePick.description || sidePick.merchant || '' }}
+      onClose={function () { setSidePick(null); }} onDone={function (r) { setSidePick(null); setSaved(r.message || 'Saved.'); quietReload(); }} />}
     {company === 'ktc' && mayReadCats && decideOpen && <CategoryDecisions dark={true} api={portalDecisionsApi(portalCall)} canChange={mayEdit && flags.reports === true} onClose={function () { setDecideOpen(false); }} />}
     <div style={S.bar}>
       <input style={Object.assign({}, S.ctl, { minWidth: 220 })} value={find} onChange={function (e) { setFind(e.target.value); }} placeholder="Search description, merchant, category, account" aria-label="Search the bank lines" />

@@ -19,6 +19,7 @@ import { categorizeLine, partyName, wantsBill, loadBillCutoff, beforeCutoff, NEX
 import { isNextradeKtcExpense, NEXTRADE_KTC_PNL_EXCLUSIONS } from '../../../../lib/nextrade-expenses-server';
 import { MANAGED_REMITTANCE } from '../../../../lib/nextrade-managed-sales';
 import { activeSplit, expandNextradeSplit, NEXTRADE_BILL_SPLITS } from '../../../../lib/nextrade-bill-splits';
+import { autoPair } from '../../../../lib/transfer-check-server'; // v55.83-AHL — Transfer between own accounts / Card payment: paired when exactly one line can be the other side
 import { privateScope, dropPrivate, isPrivateRow } from '../../../../lib/private-accounts-server'; // v55.83-TP private bank accounts — respected here too
 import { realAccounts, realKeyOf } from '../../../../lib/duplicate-detect'; // v55.83-UB — the same REAL account can have two connections
 import { loadBankAccounts } from '../../../../lib/duplicates-server';
@@ -704,7 +705,11 @@ export async function POST(req) {
       // updated") — what the person just did becomes this company's rule. Never from payroll lines (names) or private accounts.
       var learned = [];
       if (catS && body.learn !== false) { learned = await learnFrom(lr.data.filter(function (l) { return results.some(function (r) { return r.ok && r.id === l.id; }); }), catS); }
-      return NextResponse.json({ ok: bad.length === 0, change_id: changeAHI, results: results, saved: results.length - bad.length, learned: learned, error: bad.length ? bad.length + ' line(s) not changed: ' + bad.map(function (b) { return b.error; }).join(' · ') : undefined });
+      var apS = null; // v55.83-AHL
+      if (catS && (catS.key === 'own_transfer' || catS.key === 'card_payment')) {
+        try { apS = await autoPair(db, { by: userId, company: comp.key, ids: results.filter(function (r) { return r.ok && r.skipped !== true; }).map(function (r) { return r.id; }), scope: scope, visible: function (l) { return !isPrivateRow(l, scope); }, screen: String(body.screen || 'company_books') }); } catch (eAP) { apS = null; }
+      }
+      return NextResponse.json({ ok: bad.length === 0, change_id: changeAHI, auto_paired: apS || undefined, results: results, saved: results.length - bad.length, learned: learned, error: bad.length ? bad.length + ' line(s) not changed: ' + bad.map(function (b) { return b.error; }).join(' · ') : undefined });
     }
 
     if (action === 'apply_rules') {

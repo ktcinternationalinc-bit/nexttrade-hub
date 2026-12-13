@@ -27,6 +27,7 @@ export var CATEGORY_SCREENS = {
   reports: 'Reports',
   decisions: 'Hub and tax record — decide',
   rules: 'Rules',
+  transfers: 'Transfers check',
   undo: 'Undo',
   wave_follow: 'Follows the tax record'
 };

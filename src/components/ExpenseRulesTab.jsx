@@ -185,7 +185,9 @@ export default function ExpenseRulesTab(props) {
     }).then(function (r) { return r.json(); }).then(function (j) {
       if (j && (j.ok || j.success)) {
         toast.success('Categorized — rule remembered.'); if (j.look_alikes && j.look_alikes.error) { toast.error('Look-alike lines NOT updated: ' + j.look_alikes.error, { duration: 9000 }); } /* v55.83-TZ */ loadExpenses(filter); loadAll();
-        if (cls === 'transfer' && !t.transfer_group_id) { openPair(t); } // v55.83-PR — picking "transfer" immediately offers the other leg
+        // v55.83-PR — picking "transfer" offers the other leg; v55.83-AHL — unless it was paired by itself (exactly one line could be it)
+        if (cls === 'transfer' && !t.transfer_group_id && j.auto_paired && (j.auto_paired.paired || []).length) { toast.success('Paired with its other side by itself (same amount, the other way, within 3 days, another account).'); }
+        else if (cls === 'transfer' && !t.transfer_group_id) { openPair(t); }
       }
       else { toast.error((j && j.error) || 'Could not categorize.'); }
     }).finally(function () { setBusy(false); });

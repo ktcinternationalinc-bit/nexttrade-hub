@@ -23,6 +23,8 @@ import { isStalePending, pendingLabel } from '../lib/pending-age'; // v55.83-XT
 import { notifyKtcExpensesChanged } from '../lib/expense-report-events';
 import { CategorySelect, CategoryBulkBar, CategoryChangeBar, CategoryHistory, useCategoryPulse, hubCategoryApi } from './CategoryPicker'; // v55.83-AHI — the one picker
 import CategoryDecisions, { hubDecisionsApi } from './CategoryDecisions'; // v55.83-AHI — Hub ↔ tax record (super admin)
+import TransferCheckPanel from './TransferCheckPanel'; // v55.83-AHL — the check of every transfer (both sides, never counted twice)
+function pairedBy(j, id) { return !!(j && j.auto_paired && (j.auto_paired.paired || []).some(function (p) { return p.id === id; })); } // v55.83-AHL
 import { changeWords } from '../lib/category-hub';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -111,6 +113,7 @@ export default function AllTransactionsTab(props) {
   // v55.83-AHI — the one picker: what the last change did (with Undo), and a quiet reload when a category changes anywhere (every 30 s)
   var sChg = useState(null); var lastChange = sChg[0]; var setLastChange = sChg[1];
   var [decideOpen, setDecideOpen] = useState(false); // v55.83-AHI — the Hub ↔ tax record panel
+  var [transfersOpen, setTransfersOpen] = useState(false); // v55.83-AHL — the Transfers check
   var catHub = hubCategoryApi('ktc');
   function pulseReload() { quietReload(); api('list').then(function (jl) { if (jl && jl.ok) { setCats((jl.categories || []).filter(function (c) { return c.active !== false; })); } }); }
   useCategoryPulse(catHub.pulse, pulseReload, canUse);
@@ -173,7 +176,7 @@ export default function AllTransactionsTab(props) {
       if (j && j.ok) {
         if (j.updated > 0) { notifyKtcExpensesChanged(); }
         setLastChange({ change_id: j.change_id || null, message: changeWords({ updated: j.updated, learned: j.rules_learned, look_alikes: j.look_alikes_updated, wave: j.wave }) }); // v55.83-AHI
-        if (bulkCat === 'transfer') { toast.success('Marked ' + j.updated + ' as TRANSFERS — they never count as income or spending in any report; click ↔ on a row to pair its other leg.'); }
+        if (bulkCat === 'transfer') { var apN = (j.auto_paired && j.auto_paired.paired) ? j.auto_paired.paired.length : 0; toast.success('Marked ' + j.updated + ' as TRANSFERS — they never count as income or spending in any report.' + (apN ? ' ' + apN + ' paired with their other side by themselves.' : '') + ' The rest: click ↔ on a row, or open ↔ Transfers check.'); } // v55.83-AHL
         else { toast.success('Category applied to ' + j.updated + ' transaction(s); ' + (j.rules_learned || 0) + ' rule(s) learned' + (j.look_alikes_updated ? '; ' + j.look_alikes_updated + ' similar transaction(s) updated too' : '') + (j.wave_updated ? '; Wave category set on ' + j.wave_updated + ' (queued to sync)' : '; no compatible Wave account — Wave left empty') + '.'); }
         if (j.look_alikes_error) { toast.error('Look-alike lines NOT updated: ' + j.look_alikes_error, { duration: 9000 }); } // v55.83-TZ (Codex 19:55): a refused spread is said on every screen
         load();
@@ -303,7 +306,10 @@ export default function AllTransactionsTab(props) {
         if (j.wave && j.wave.moved) { toast.success('The tax record (KTC’s Wave record) moved with it.'); } // v55.83-AHI
         patchRow(t.id, { classification: key, _saving: false, _saved: true });
         notifyKtcExpensesChanged(t.posted_date || t.date);
-        if (key === 'transfer') { toast.success('Marked as a TRANSFER — never income, never spending in any report.'); openTransfer(t); }
+        if (key === 'transfer') { // v55.83-AHL — paired by itself when exactly one line can be the other side; otherwise: which account?
+          if (pairedBy(j, t.id)) { toast.success('Marked as a TRANSFER and paired with its other side by itself (same amount, the other way, within 3 days, another account).'); }
+          else { toast.success('Marked as a TRANSFER — never income, never spending. Which account did the money ' + (t.direction === 'out' ? 'go to' : 'come from') + '?'); openTransfer(t); }
+        }
         else { toast.success('Category saved' + ((j.rules_learned || 0) > 0 ? ' · rule learned for next time' : '') + (j.look_alikes_updated ? ' · ' + j.look_alikes_updated + ' similar transaction(s) updated too' : '') + (j.look_alikes_left_people ? ' · ' + j.look_alikes_left_people + ' set by hand left as they are' : '') + (j.wave_updated ? ' · Wave category set (queued to sync)' : ' · no compatible Wave account — Wave left empty') + ((j.reviewed || 0) > 0 ? ' · marked reviewed → reaches the ClickBooks ledger within 15 min' : '') + '.'); }
         if (j.look_alikes_error) { toast.error('Look-alike lines NOT updated: ' + j.look_alikes_error, { duration: 9000 }); } // v55.83-TZ (Codex 19:55): a refused spread is said on every screen
         quietReload();
@@ -556,6 +562,9 @@ export default function AllTransactionsTab(props) {
       {isSuperAdmin && <div className="mb-2"><button type="button" onClick={function () { setDecideOpen(!decideOpen); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold"
         style={{ background: decideOpen ? '#0f172a' : '#ffffff', color: decideOpen ? '#ffffff' : '#0f172a', border: '1px solid #0f172a' }}>⚖ Hub ↔ tax record (KTC up to 31 Oct 2026)</button></div>}
       {isSuperAdmin && decideOpen && <CategoryDecisions api={hubDecisionsApi(catHub.call)} canChange={true} onClose={function () { setDecideOpen(false); }} />}
+      <div className="mb-2"><button type="button" onClick={function () { setTransfersOpen(!transfersOpen); }} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold"
+        style={{ background: transfersOpen ? '#0f172a' : '#ffffff', color: transfersOpen ? '#ffffff' : '#0f172a', border: '1px solid #0f172a' }}>↔ Transfers check — every transfer, both sides</button></div>
+      {transfersOpen && <TransferCheckPanel companies={isSuperAdmin ? ['all', 'ktc', 'nextrade', 'rtm'] : ['ktc']} company={isSuperAdmin ? 'all' : 'ktc'} onClose={function () { setTransfersOpen(false); }} />}
       {/* v55.83-AHI — the one picker's bar (the same on every screen): tick lines → one category → Apply to selected; ✕ Remove category (v55.83-XU) */}
       <CategoryChangeBar change={lastChange} onUndo={undoChange} onClose={function () { setLastChange(null); }} />
       <CategoryBulkBar count={selIds.length} cats={cats} busy={busy} onApply={applyBulk} onRemove={removeCategory} onClear={function () { setSel({}); }}

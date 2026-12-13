@@ -25,7 +25,8 @@ ok('1a: the Category column is a DROPDOWN on every row — one pick runs the sam
   // v55.83-AHI (changed on purpose — Max 13 Dec, plan A: ONE picker on every screen): the dropdown / bar now come from CategoryPicker.jsx
   /onPick=\{function \(k\) \{ setCatOne\(t, k\); \}\}/.test(at) && /<CategorySelect cats=\{cats\} value=\{t\.classification \|\| ''\}/.test(at));
 ok('1b: picking Transfer on a row immediately offers the other leg (openTransfer), and says it never counts as income/spending',
-  /if \(key === 'transfer'\) \{ toast\.success\('Marked as a TRANSFER — never income, never spending in any report\.'\); openTransfer\(t\); \}/.test(at));
+  // CHANGED ON PURPOSE (v55.83-AHL, Max 13 Dec — transfers the Wave / QuickBooks way): paired by itself when exactly one line fits, otherwise the other leg is offered at once
+  /if \(pairedBy\(j, t\.id\)\)[\s\S]{0,300}else \{ toast\.success\('Marked as a TRANSFER — never income, never spending\.[\s\S]{0,160}openTransfer\(t\); \}/.test(at));
 ok('1c: a PAIRED transfer row keeps its locked ↔ chip (no dropdown to accidentally break the pair)',
   /\{t\.transfer \? <span className="px-1\.5 py-0\.5 rounded text-\[9px\] font-extrabold" style=\{\{ background: '#dbeafe', color: '#1e40af' \}\}>↔ transfer<\/span>/.test(at));
 
