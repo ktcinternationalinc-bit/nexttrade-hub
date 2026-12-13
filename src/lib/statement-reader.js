@@ -81,6 +81,16 @@ function wordsOf(line) {
 }
 function lineText(words) { return words.map(function (w) { return w.s; }).join(' '); }
 
+// v55.83-AHG — the words of a transaction row between its date and its figures (max 80 characters, long numbers masked)
+function rowWords(w, dIx) {
+  var words = w.slice(dIx + 1).filter(function (x) { return !parseMoney(x.s) && !rowDate(x.s); }).map(function (x) { return x.s; }).join(' ');
+  return words.replace(/\d[\d\-]{3,}\d/g, function (run) { var d = run.replace(/\D/g, ''); return d.length < 5 ? run : '••' + d.slice(-4); }).replace(/\s+/g, ' ').trim().substring(0, 80);
+}
+// v55.83-AHG — a reader answer without the line words, for anything sent to the Hub
+export function lineWordsOff(read) {
+  if (!read || !Array.isArray(read.lines)) { return read; }
+  return Object.assign({}, read, { lines: read.lines.map(function (l) { return { date: l.date, amount: l.amount }; }) });
+}
 // a date token at the start of a row: "01/05", "01/05/25", "1/5/2025", "Jan 5"
 function rowDate(tok) {
   var s = String(tok || '');
@@ -303,7 +313,9 @@ function readSegment(lines, isCard, docPeriod) {
       else if (signedTable) { dir = isCard ? 'out' : 'in'; }
     }
     if (!dir || !p.cents) { unread++; return; }
-    out.push({ date: date, amount: dir === 'in' ? p.cents : -p.cents });
+    // v55.83-AHG — the words of the line, for the comparison screen only (they stay in the browser: lineWordsOff strips them before
+    // anything is sent to the Hub). Long numbers keep only their last 4.
+    out.push({ date: date, amount: dir === 'in' ? p.cents : -p.cents, text: rowWords(w, dIx) });
   });
   return { period: period, opening: opening, closing: closing, lines: out, unread: unread };
 }

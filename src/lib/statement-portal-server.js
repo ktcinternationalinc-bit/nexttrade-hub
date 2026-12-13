@@ -16,6 +16,8 @@
 //   archive_accept (v55.83-AHD) a statement of a month the 2025 KTC archive shows as reconciled is accepted as reconciled from the archive
 //                  (acct_stmt_accept_archive checks everything itself: same account, dates, closing to the cent, the chain). Rights: as
 //                  reconcile. grid / detail / upload_done also say, read only, how each such statement compares with its archive month.
+//   compare_lines  (v55.83-AHG) the Hub's lines for the statement's account and days ±10 — KTC's Wave record up to 31 Oct 2026, the bank
+//                  feed after (and beside it as a cross-check) — for the comparison screen. Read only.
 // Account numbers: last 4 only, everywhere. Descriptions lose any run of 5+ digits (kept: the last 4).
 // Rules for who may do what: statement-portal-rules.js (payroll: STATEMENT_PAYROLL_RULE).
 // SWC-safe: var + string concatenation.
@@ -24,10 +26,12 @@ import { loadUserPermissions, userHasPermission } from './server-permissions';
 import { windowFloorFor } from './visibility-window-server';
 import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
 import { US_WAVE_BUSINESS_ID } from './business-of';
-import { PAYROLL_RE } from './tax-pack-reports';
+import { PAYROLL_RE, KTC_WAVE_LAST_DAY } from './tax-pack-reports';
 import { loadPayrollBills, loadPayrollBankLines, bankLineReasons } from './payroll-bills';
 import { STATEMENT_COMPANIES, STATEMENT_COMPANY_NAMES, PRIVATE_ACCOUNTS_PERM, STATEMENTS_USE_VISIBILITY_WINDOW, statementRights, mayReopen } from './statement-portal-rules';
 import { reconcileSum, reportFigures, maskDigits, centsText, archiveCheck, archiveMonthDates, ARCHIVE_DATE_DAYS, autoReconcilePlan } from './statement-reconcile';
+import { waveAccountsFor, waveLineOf, feedLineOf, sourceDays, WAVE_BANK_TYPE, WAVE_CARD_TYPE } from './statement-compare';
+import { waveLines, waveTotals } from './tax-pack-server';
 
 export var STATEMENT_BUCKET = 'bank-statements';
 export var MAX_PDF_BYTES = 52428800;               // 50 MB — the bucket's own limit too
@@ -711,6 +715,93 @@ async function lineStatements(who, body) {
   return json(Object.assign(base, { statements: out }));
 }
 
+// ── v55.83-AHG: the Hub lines a statement is compared with (read only; nothing is saved) ─────────────────────────────────────────────
+// Max 13 Dec 2026: "it needs to compare the hub with the statement and show possible concerns and differences to look at and to show
+// what is right". The PDF is read in the browser (its words never come here); this gives the Hub's side for the same account and days
+// ±10: KTC up to 31 Oct 2026 → KTC's Wave record kept in the Hub (the account's Wave lines, with every date fix, move and exclusion
+// already made in the Hub), and its balance the day before the statement; from 1 Nov 2026, and for Nextrade / RTM / cards without a
+// Wave account → the Hub bank feed. Beside the Wave record, the bank feed of the same days is sent as a cross-check.
+// Who: the people who may open this company's statement PDFs (it shows payroll), for an account they may see, inside their history window.
+var COMPARE_DAYS = 10;
+var COMPARE_FEED_PAGES = 7;
+async function compareFeed(db, cid, ids, from, to) {
+  var all = [];
+  for (var p = 0; p < COMPARE_FEED_PAGES; p++) {
+    var r = await db.from('bank_transactions').select('id, date, posted_date, amount_abs, direction, name, merchant_name, pending, review_status, classification, company_category, hub_category, wave_category_name')
+      .eq('wave_business_id', cid).in('account_id', ids).gte('date', from).lte('date', to).order('date', { ascending: true }).order('id', { ascending: true }).range(p * 1000, p * 1000 + 999);
+    if (r.error) { return { error: r.error }; }
+    all = all.concat(r.data || []);
+    if ((r.data || []).length < 1000) { return { rows: all }; }
+  }
+  return { error: { message: 'too many lines' } };
+}
+function inDays(d, w) { return !!(w && d && d >= w.from && d <= w.to); }
+async function compareLinesAction(who, body) {
+  var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
+  if (!sr.rights.payroll) { return fail(NO_PAYROLL_PDF, 403); }
+  var s = sr.s; var co = sr.company; var cid = COMPANY_IDS[co];
+  var al = await rpc(who.db, 'acct_stmt_account_list', { p_companies: [cid], p_private: who.privateAll });
+  if (al.fail) { return al.fail; }
+  var acc = (al.data || []).filter(function (a) { return a && a.company_id === cid && a.account_key === s.account_key; })[0];
+  if (!acc) { return fail(WORDS.account[0], 403); }
+  var lo = addDays(s.period_from, -COMPARE_DAYS); var hi = addDays(s.period_to, COMPARE_DAYS);
+  if (who.floor && lo < who.floor) { lo = who.floor; }
+  var days = sourceDays(co, lo, hi, KTC_WAVE_LAST_DAY);
+  var out = { ok: true, statement_id: s.id, company: co, kind: acc.kind, last_four: acc.last_four, period: { from: s.period_from, to: s.period_to },
+    window: { from: lo, to: hi }, wave_last_day: co === 'ktc' ? KTC_WAVE_LAST_DAY : null, source: 'feed', wave_accounts: [], wave_why: null,
+    hub: [], cross: [], cross_from: null, hub_opening: null, hub_opening_words: null };
+  // the bank feed of this account (pending and duplicate lines are never counted)
+  var feed = [];
+  var ids = (acc.feed_ids || []).filter(function (x) { return !!x; });
+  if (ids.length) {
+    var fr = await compareFeed(who.db, cid, ids, addDays(lo, -5), addDays(hi, 5));
+    if (fr.error) { return fail('The bank feed could not be read. Nothing was compared.', 503); }
+    feed = fr.rows.filter(function (t) { return t && t.pending !== true && t.review_status !== 'duplicate'; }).map(function (t) { return feedLineOf(t, maskDigits); })
+      .filter(function (l) { return l.amount !== null && l.date >= lo && l.date <= hi; });
+    var first = await who.db.from('bank_transactions').select('date').eq('wave_business_id', cid).in('account_id', ids).order('date', { ascending: true }).limit(1);
+    if (!first.error && first.data && first.data[0] && first.data[0].date) { out.cross_from = String(first.data[0].date).substring(0, 10); }
+  }
+  var wave = null;
+  if (days.wave) {
+    // every Wave account name up to the end of the window: which of them is this account (last 3 or 4 digits, no doubt allowed)
+    var names = await waveTotals(who.db, '2000-01-01', hi);
+    if (names.error) { return fail('KTC’s Wave record could not be read. Nothing was compared.', 503); }
+    var everyone = await rpc(who.db, 'acct_stmt_account_list', { p_companies: [cid], p_private: true });
+    if (everyone.fail) { return everyone.fail; }
+    var others = (everyone.data || []).filter(function (a) { return a && a.company_id === cid && a.kind === acc.kind && a.account_key !== acc.account_key; }).map(function (a) { return a.last_four; });
+    var pick = waveAccountsFor(names.rows, acc.last_four, acc.kind, others);
+    out.wave_why = pick.why || null;
+    if (pick.names.length) {
+      var type = acc.kind === 'card' ? WAVE_CARD_TYPE : WAVE_BANK_TYPE;
+      var wl = await waveLines(who.db, days.wave.from, days.wave.to);
+      if (wl.error || !wl.complete) { return fail('KTC’s Wave record could not be read in full. Nothing was compared.', 503); }
+      wave = wl.rows.filter(function (r) { return r && r.account_type === type && pick.names.indexOf(r.account_name) >= 0; }).map(function (r) { return waveLineOf(r, maskDigits); })
+        .filter(function (l) { return inDays(l.date, days.wave); });
+      out.wave_accounts = pick.names.map(function (n) { return maskDigits(n); });
+      // the Wave record's balance the day before the statement (only while the Wave record is the book: up to its last day)
+      var before = addDays(s.period_from, -1);
+      if (before <= KTC_WAVE_LAST_DAY) {
+        var ob = await waveTotals(who.db, '2000-01-01', before);
+        if (!ob.error) {
+          var sum = 0;
+          ob.rows.forEach(function (r) { if (r && r.account_type === type && pick.names.indexOf(r.account_name) >= 0) { sum += (Number(r.debit_minor) || 0) - (Number(r.credit_minor) || 0); } });
+          out.hub_opening = acc.kind === 'card' ? -sum : sum;
+          out.hub_opening_words = 'KTC’s Wave record up to ' + before;
+        }
+      }
+    }
+  }
+  if (wave) {
+    out.source = days.feed ? 'wave+feed' : 'wave';
+    out.hub = wave.concat(feed.filter(function (l) { return inDays(l.date, days.feed); }));
+    out.cross = feed.filter(function (l) { return inDays(l.date, days.wave); }).map(function (l) { return { id: l.id, date: l.date, amount: l.amount }; });
+  } else {
+    out.hub = feed;
+  }
+  out.hub.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  return json(out);
+}
+
 // ── the one entry point ─────────────────────────────────────────────────────────────────────────────────────────────────────
 export async function statementsRequest(req, access) {
   var who = await statementIdentity(access);
@@ -733,6 +824,7 @@ export async function statementsRequest(req, access) {
     if (action === 'line_statements') { return await lineStatements(who, body); }
     if (action === 'archive_accept') { return await acceptArchive(who, body); }
     if (action === 'auto_reconcile') { return await autoReconcileAction(who, body); }
+    if (action === 'compare_lines') { return await compareLinesAction(who, body); }
     if (['set_closing', 'set_opening', 'approve_opening', 'tick', 'reconcile', 'reopen', 'void'].indexOf(action) >= 0) { return await writeAction(who, body, action); }
   } catch (e) {
     return fail('The server could not confirm the result. Refresh to check the saved status before retrying.', 500, { lost: true });

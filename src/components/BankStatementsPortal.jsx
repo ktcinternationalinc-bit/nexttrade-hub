@@ -13,7 +13,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch';
-import { readStatement, accountForLastFour } from '../lib/statement-reader';
+import { readStatement, accountForLastFour, lineWordsOff } from '../lib/statement-reader';
+import { compareStatement, compareHeadline, compareSheets, lineKind, GROUP_TITLES, TYPE_WORDS, SOURCE_WORDS } from '../lib/statement-compare'; // v55.83-AHG
 import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, monthCellStatus, autoReconcilePlan, archiveNote, archiveAgreeText } from '../lib/statement-reconcile';
 import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText, shownStatus } from '../lib/statement-report';
 import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiStates, multiSort, multiCounts, multiSkipped } from '../lib/statement-multi'; // v55.83-AGY
@@ -117,7 +118,7 @@ export function autoReconcileSteps(sid, read, call) {
     if (!det || !det.ok) { return { kind: 'recheck', text: 'Not reconciled automatically: the statement could not be read back (' + ((det && det.error) || 'no answer') + '). Open it and reconcile it by hand.' }; }
     var plan = autoReconcilePlan(read, det);
     if (!plan.ok) { return { kind: 'recheck', text: 'Not reconciled automatically — nothing was ticked. Recheck: ' + plan.reasons.join('; ') + '.' }; }
-    return ask({ action: 'auto_reconcile', statement_id: sid, revision: det.statement.revision, read: read }).then(function (r) {
+    return ask({ action: 'auto_reconcile', statement_id: sid, revision: det.statement.revision, read: lineWordsOff(read) }).then(function (r) {
       if (r && r.ok) { return { kind: 'reconciled', text: 'Reconciled automatically: ' + plan.count + ' PDF lines matched, difference 0.00. Locked, with who and when.' }; }
       // An unknown response is not a rejection. Never untick a potentially committed reconciliation.
       return ask({ action: 'detail', statement_id: sid }).then(function (latest) {
@@ -600,6 +601,10 @@ function StatementPanel(props) {
   var [closing, setClosing] = useState('');
   var [showHistory, setShowHistory] = useState(false);
   var [working, setWorking] = useState(false);
+  var [cmp, setCmp] = useState(null);        // v55.83-AHG — { c: the comparison, j: the Hub's side, at }
+  var [cmpMsg, setCmpMsg] = useState('');
+  var [cmpBusy, setCmpBusy] = useState(false);
+  var comparedFor = useRef(null);
 
   function load() {
     setErr('');
@@ -607,7 +612,13 @@ function StatementPanel(props) {
       if (j && j.ok) { setD(j); setAdd({}); setRem({}); setOpening(''); setClosing(''); } else { setErr((j && j.error) || 'Could not load.'); }
     });
   }
-  useEffect(function () { load(); }, [props.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { load(); setCmp(null); setCmpMsg(''); }, [props.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // v55.83-AHG — the comparison runs by itself once for each statement opened (when this person may open the PDF and one is saved)
+  useEffect(function () {
+    if (!d || !d.statement || d.statement.id !== props.id || comparedFor.current === props.id) { return; }
+    comparedFor.current = props.id;
+    if (d.can_open_pdf && d.files && d.files.length) { runCompare(false); }
+  }, [d, props.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function act(body, after) {
     setWorking(true); setMsg('');
@@ -701,6 +712,40 @@ function StatementPanel(props) {
       XLSX.writeFile(wb, (d.company_name + '-' + (d.account.last_four || 'acct') + '-reconciliation-' + st.period_to + '.xlsx').replace(/[^A-Za-z0-9._-]/g, '-'));
     }).catch(function () { setMsg('The Excel file could not be made.'); });
   }
+  // v55.83-AHG — the statement compared with the Hub: the PDF read here (its words stay in this browser), the Hub's lines from the server
+  function runCompare(fresh) {
+    if (!d) { return; }
+    var dd = d; var s0 = dd.statement;
+    if (!dd.can_open_pdf) { setCmpMsg('The comparison reads the statement PDF, which shows payroll: it runs only for the people who may open the PDF.'); return; }
+    if (!dd.files.length) { setCmpMsg('Add the statement PDF to compare it with the Hub.'); return; }
+    setCmpBusy(true); setCmpMsg(fresh ? 'Reading the PDF and the Hub again…' : 'Comparing the statement with the Hub…');
+    var cached = fresh ? null : props.readCache.current[props.id];
+    var newest = dd.files.slice().sort(function (a, b) { return String(b.uploaded_at).localeCompare(String(a.uploaded_at)); })[0];
+    var readP = cached ? Promise.resolve(cached) : fetchPdf(newest.id).then(readPages).then(function (pages) {
+      var r = readStatement(pages); var seg = accountForLastFour(r, dd.account.last_four) || (r.accounts.length === 1 ? r.accounts[0] : null);
+      if (seg) { props.readCache.current[props.id] = seg; }
+      return seg;
+    });
+    Promise.all([readP, api({ action: 'compare_lines', statement_id: props.id })]).then(function (both) {
+      var seg = both[0]; var j = both[1];
+      if (!j || !j.ok) { setCmp(null); setCmpMsg('The comparison could not be made: ' + ((j && j.error) || 'no answer from the Hub') + '.'); return; }
+      var c = compareStatement({ kind: dd.account.kind === 'card' ? 'card' : 'bank', period: { from: s0.period_from, to: s0.period_to },
+        pdf: seg || { lines: [] }, hub: j.hub, cross: j.cross, cross_from: j.cross_from,
+        saved: { opening: s0.opening_minor, closing: s0.closing_minor, prior_closing: dd.prior ? dd.prior.closing_minor : null, prior_to: dd.prior ? dd.prior.period_to : null,
+          hub_opening: j.hub_opening, hub_opening_words: j.hub_opening_words } });
+      setCmp({ c: c, j: j, at: new Date().toISOString() }); setCmpMsg('');
+    }).catch(function (e) { setCmp(null); setCmpMsg('The comparison could not be made: ' + ((e && e.message) || 'the PDF could not be read') + '.'); })
+      .finally(function () { setCmpBusy(false); });
+  }
+  function compareExcel() {
+    if (!cmp) { return; }
+    var sheets = compareSheets(cmp.c, accountTitle(d) + ' · ' + d.statement.period_from + ' to ' + d.statement.period_to);
+    import('xlsx').then(function (XLSX) {
+      var wb = XLSX.utils.book_new();
+      Object.keys(sheets).forEach(function (k) { XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sheets[k]), k); });
+      XLSX.writeFile(wb, (d.company_name + '-' + (d.account.last_four || 'acct') + '-compared-with-hub-' + d.statement.period_to + '.xlsx').replace(/[^A-Za-z0-9._-]/g, '-'));
+    }).catch(function () { setCmpMsg('The Excel file could not be made.'); });
+  }
   function printView() { var w = window.open('', '_blank'); if (!w) { setMsg('Allow pop-ups for the Hub to print.'); return; } w.document.open(); w.document.write(printHtml(d)); w.document.close(); }
   function reason(words) { var r = window.prompt(words); return r && r.trim().length >= 5 ? r.trim() : (r === null ? null : ''); }
 
@@ -737,6 +782,7 @@ function StatementPanel(props) {
         ? <div style={{ color: C.dim, marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is kept as Reconciled (2025 archive){archiveNote(d.prior_archive.check) ? <span style={{ color: '#fcd34d' }}> — {archiveNote(d.prior_archive.check)}</span> : null}. To reconcile this one on top of it, that month is accepted from the archive first (open it: “Accept from the 2025 archive”).</div>
         : <div style={{ color: '#fcd34d', marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is not reconciled yet: it must be reconciled first.</div>)}
       {st.void_reason && <div style={{ color: C.dim, marginTop: 6 }}>Voided: {st.void_reason}</div>}
+      <CompareView cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel} />
 
       <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 12 }}>
         <table style={{ borderCollapse: 'collapse', minWidth: 'min(420px, 100%)', maxWidth: '100%' }}><tbody>
@@ -797,6 +843,110 @@ function StatementPanel(props) {
       </div>
     </div>
   );
+}
+
+// v55.83-AHG — the statement compared with the Hub (Max 13 Dec 2026: "compare the hub with the statement and show possible concerns and
+// differences to look at and to show what is right"). Read only: nothing is ticked, saved or changed by looking. The PDF's line words
+// stay in this browser. On a phone every line is a stacked card (statement above, Hub below); on a wide screen side by side.
+var TYPE_COLOR = { match: '#86efac', missing: '#fca5a5', extra: '#fca5a5', date_off: '#fcd34d', outside: '#fcd34d', split: '#a3a3a3', split_pdf: '#a3a3a3', amount_off: '#fca5a5' };
+var LEVEL_STYLE = { gap: { bg: C.red, text: 'DIFFERENCE' }, check: { bg: C.amber, text: 'CHECK' }, info: { bg: C.grey, text: 'INFO' } };
+function CompareView(props) {
+  var [showMatch, setShowMatch] = useState(false);
+  var cm = props.cmp; var c = cm && cm.c; var j = cm && cm.j; var card = props.card;
+  var again = props.canPdf && props.hasPdf ? <button type="button" style={btn} disabled={props.busy} onClick={props.onAgain}>{props.busy ? 'Checking…' : 'Check again'}</button> : null;
+  var top = <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+    <b style={{ fontSize: 14 }}>Statement compared with the Hub</b>{again}
+    {c ? <button type="button" style={btn} onClick={props.onExcel}>Excel (comparison)</button> : null}
+    {cm && cm.at ? <span style={{ color: C.dim, fontSize: 12 }}>checked {String(cm.at).replace('T', ' ').substring(0, 16)} UTC</span> : null}
+  </div>;
+  if (!c) {
+    return <div data-compare="1" style={{ border: '1px solid ' + C.line, padding: 10, marginTop: 10 }}>{top}
+      <div style={{ color: C.dim, fontSize: 13, marginTop: 4 }}>{props.msg || (!props.canPdf ? 'The comparison reads the statement PDF, which shows payroll: it runs only for the people who may open the PDF.' : !props.hasPdf ? 'Add the statement PDF to compare it with the Hub.' : 'Comparing the statement with the Hub…')}</div>
+    </div>;
+  }
+  var color = c.status === 'agrees' ? C.green : c.status === 'unreadable' ? C.grey : C.red;
+  var src = j.source === 'wave' ? 'KTC’s Wave record kept in the Hub' + (j.wave_accounts.length ? ' (' + j.wave_accounts.join(' / ') + ')' : '')
+    : j.source === 'wave+feed' ? 'KTC’s Wave record kept in the Hub up to ' + j.wave_last_day + ', then the Hub bank feed' : 'the Hub bank feed';
+  var srcNote = j.company === 'ktc' && j.source === 'feed' && j.wave_last_day && c.period.from <= j.wave_last_day
+    ? (j.wave_why === 'ambiguous' ? ' KTC’s Wave record has more than one account that could be this one, so the bank feed is used.' : ' No KTC Wave account ends in these digits, so the bank feed is used.') : '';
+  var crossNote = j.source !== 'feed' ? (j.cross_from ? ' The bank feed of this account starts ' + j.cross_from + '; from then each line also says whether it is in the bank feed.' : ' This account has no bank feed lines.') : '';
+  function rowMoney(v) { return v === null || v === undefined ? '—' : centsText(v); }
+  function diffCell(a, b) {
+    if (a === null || a === undefined || b === null || b === undefined) { return <td style={num}>—</td>; }
+    var dlt = a - b;
+    return <td style={num}><span style={dlt === 0 ? { color: '#86efac' } : block(C.red)}>{centsText(dlt)}</span></td>;
+  }
+  var sumRows = [
+    ['Opening', c.statement.opening, c.hub.opening],
+    [card ? 'Payments and credits' : 'Money in', c.statement.money_in, c.hub.money_in],
+    [card ? 'Charges' : 'Money out', c.statement.money_out, c.hub.money_out],
+    ['Net change', c.statement.net, c.hub.net],
+    ['Closing', c.statement.closing, c.hub.closing]
+  ];
+  var order = ['missing', 'extra', 'close', 'match'];
+  return <div data-compare="1" style={{ border: '1px solid ' + C.line, padding: 10, marginTop: 10 }}>
+    {top}
+    <div style={{ background: color, color: '#fff', fontWeight: 700, padding: '5px 8px', marginTop: 8 }}>{compareHeadline(c)}</div>
+    {c.status === 'agrees' && props.open && props.canReconcile && j.source === 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>Everything matches. To lock the month, press “Reconcile automatically” below: it ticks the matching bank lines and reconciles.</div> : null}
+    {c.status === 'agrees' && props.open && j.source !== 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>Everything matches KTC’s Wave record for this month. Locking a month on the Wave record comes with the next update.</div> : null}
+    <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>Hub side: {src} for {c.period.from} to {c.period.to} (lines up to 10 days either side are used to find dates that differ).{srcNote}{crossNote}{j.hub.length ? '' : ' The Hub has no lines for this account on these days.'}</div>
+    <div style={{ overflowX: 'auto', marginTop: 8 }}>
+      <table style={{ borderCollapse: 'collapse', minWidth: 'min(520px, 100%)' }}><thead><tr>
+        <th style={head}></th><th style={Object.assign({}, head, { textAlign: 'right' })}>Statement</th><th style={Object.assign({}, head, { textAlign: 'right' })}>Hub</th><th style={Object.assign({}, head, { textAlign: 'right' })}>Difference</th>
+      </tr></thead><tbody>
+        {sumRows.map(function (r) { return <tr key={r[0]}><td style={cell}>{r[0]}</td><td style={num}>{rowMoney(r[1])}</td><td style={num}>{rowMoney(r[2])}</td>{diffCell(r[1], r[2])}</tr>; })}
+      </tbody></table>
+      {c.hub.opening === null || c.hub.opening === undefined ? <div style={{ color: C.dim, fontSize: 12 }}>The Hub has no balance of its own for this account here, so its closing is the statement’s opening plus the Hub’s lines.</div> : null}
+    </div>
+    {c.concerns.length > 0 && <div style={{ marginTop: 10 }}>
+      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>To look at ({c.concerns.length}) — biggest first</div>
+      {c.concerns.map(function (x, i) {
+        var ls = LEVEL_STYLE[x.level] || LEVEL_STYLE.info;
+        return <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, padding: '3px 0', borderBottom: '1px solid ' + C.line }}>
+          <span style={Object.assign({}, block(ls.bg), { flex: '0 0 auto', color: ls.bg === C.amber ? '#000' : '#fff' })}>{ls.text}</span><span style={{ minWidth: 0 }}>{x.text}</span>
+        </div>;
+      })}
+    </div>}
+    {order.map(function (g) {
+      var rows = c.groups[g]; if (!rows.length) { return null; }
+      var eff = rows.reduce(function (s, r) { return s + r.effect; }, 0);
+      var open = g !== 'match' || showMatch;
+      return <div key={g} style={{ marginTop: 12 }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontWeight: 700, fontSize: 13 }}>
+          <span style={{ color: g === 'match' ? '#86efac' : g === 'close' ? '#fcd34d' : '#fca5a5' }}>{GROUP_TITLES[g]} ({rows.length})</span>
+          {eff !== 0 ? <span style={{ color: C.dim, fontWeight: 400 }}>effect on the difference {centsText(eff)}</span> : null}
+          {g === 'match' ? <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} onClick={function () { setShowMatch(!showMatch); }}>{showMatch ? 'Hide' : 'Show'}</button> : null}
+        </div>
+        {open && rows.map(function (r, i) { return <CompareRow key={g + i} r={r} card={card} />; })}
+      </div>;
+    })}
+  </div>;
+}
+function CompareRow(props) {
+  var r = props.r; var card = props.card;
+  function side(list, label, isHub) {
+    return <div style={{ flex: '1 1 260px', minWidth: 0 }}>
+      <div style={{ color: C.dim, fontSize: 11, fontWeight: 700 }}>{label}{isHub && list[0] ? ' · ' + (SOURCE_WORDS[list[0].source] || list[0].source) : ''}</div>
+      {list.length ? list.map(function (l, i) {
+        return <div key={i} style={{ fontSize: 13 }}>
+          <span style={{ whiteSpace: 'nowrap' }}>{l.date}</span>{' · '}
+          <b style={{ whiteSpace: 'nowrap' }}>{lineKind(l.amount, card)} {centsText(Math.abs(l.amount))}</b>
+          {l.text ? <span style={{ color: C.dim }}>{' · ' + l.text}</span> : null}
+          {isHub && l.category ? <span style={{ color: C.dim }}>{' · ' + l.category}</span> : null}
+          {isHub && l.ref && l.ref.wave_date && l.ref.wave_date !== l.date ? <span style={{ color: '#fcd34d' }}>{' · its date was changed in the Hub (Wave: ' + l.ref.wave_date + ')'}</span> : null}
+        </div>;
+      }) : <div style={{ color: C.dim, fontSize: 13 }}>—</div>}
+    </div>;
+  }
+  return <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, padding: '6px 0', borderBottom: '1px solid ' + C.line }}>
+    {side(r.pdf, 'STATEMENT', false)}
+    {side(r.hub, 'HUB', true)}
+    <div style={{ flex: '0 1 170px', fontSize: 12 }}>
+      <div style={{ color: TYPE_COLOR[r.type] || C.dim, fontWeight: 700 }}>{TYPE_WORDS[r.type]}</div>
+      {r.effect ? <div>effect {centsText(r.effect)}</div> : null}
+      {r.cross ? <div style={{ color: r.cross === 'not in the bank feed' ? '#fcd34d' : C.dim }}>{r.cross}</div> : null}
+    </div>
+  </div>;
 }
 
 // v55.83-AHD — the 2025 KTC archive month this statement ends in (same account only; the server decides). The archive keeps the month

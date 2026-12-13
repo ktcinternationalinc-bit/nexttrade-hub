@@ -375,6 +375,53 @@ function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
     check('accountant scope carries statements per company', AA.accountantScope(false, function (p) { return p === 'accountant.statements.rtm'; }, true).rtm.statements === true && AA.ACCOUNTANT_AREA_LABELS.statements === 'Bank statements & reconciliation');
     var tpRoute = read('src/app/api/accounting/tax-pack/route.js');
     check('the Tax pack report route is untouched by this build (payroll gating there stays as it is)', /monthlyStatementRequest/.test(tpRoute));
+    console.log('9. v55.83-AHG compare_lines: the Hub side of the comparison (read only)');
+    reset();
+    S.bank_transactions = [
+      { id: 'bt0', date: '2024-11-02', posted_date: null, amount_abs: 5, direction: 'in', account_id: 'f1', wave_business_id: KTC, pending: false, review_status: null, name: 'Oldest feed line' },
+      { id: 'bt1', date: '2025-01-03', posted_date: null, amount_abs: 1000, direction: 'in', account_id: 'f1', wave_business_id: KTC, pending: false, review_status: null, name: 'Customer deposit ref 123456789012' },
+      { id: 'bt2', date: '2025-01-20', posted_date: '2025-01-21', amount_abs: 25, direction: 'out', account_id: 'f1', wave_business_id: KTC, pending: false, review_status: null, merchant_name: 'Fixture Store' },
+      { id: 'bt3', date: '2025-01-22', posted_date: null, amount_abs: 7, direction: 'out', account_id: 'f1', wave_business_id: KTC, pending: true, review_status: null, name: 'Pending card' },
+      { id: 'bt4', date: '2025-01-23', posted_date: null, amount_abs: 40, direction: 'out', account_id: 'f1', wave_business_id: KTC, pending: false, review_status: 'duplicate', name: 'Duplicate' },
+      { id: 'bt5', date: '2025-01-10', posted_date: null, amount_abs: 99, direction: 'out', account_id: 'f2', wave_business_id: NT, pending: false, review_status: null, name: 'Nextrade line' },
+    ];
+    var waveNames = [
+      { account_name: 'FIRST CHECKING (101)', account_type: 'Cash and Bank', debit_minor: 50000, credit_minor: 40000 },
+      { account_name: 'Other Checking (303)', account_type: 'Cash and Bank', debit_minor: 1, credit_minor: 0 },
+      { account_name: 'Sales', account_type: 'Income', debit_minor: 0, credit_minor: 50000 },
+    ];
+    var waveRows = [
+      { month_start: '2025-01-01', source_row: 1, posted_date: '2025-01-04', wave_posted_date: '2025-01-02', account_name: 'FIRST CHECKING (101)', account_type: 'Cash and Bank', debit_minor: 100000, credit_minor: 0, description: 'Deposit 123456789', other_accounts: 'Sales', wave_transaction_id: 'wt1', customer: 'Fixture Customer' },
+      { month_start: '2025-01-01', source_row: 2, posted_date: '2025-01-04', account_name: 'Sales', account_type: 'Income', debit_minor: 0, credit_minor: 100000, description: 'Deposit', other_accounts: 'FIRST CHECKING (101)', wave_transaction_id: 'wt1' },
+      { month_start: '2025-01-01', source_row: 3, posted_date: '2025-01-09', account_name: 'Other Checking (303)', account_type: 'Cash and Bank', debit_minor: 0, credit_minor: 5000, description: 'Other account', wave_transaction_id: 'wt2' },
+      { month_start: '2025-01-01', source_row: 4, posted_date: '2025-01-19', account_name: 'FIRST CHECKING (101)', account_type: 'Cash and Bank', debit_minor: 0, credit_minor: 2500, description: 'Store', other_accounts: 'Supplies', wave_transaction_id: 'wt3', vendor: 'Fixture Store' },
+    ];
+    RPC.wave_history_ledger_totals = function (a) { return { data: a.p_to < '2025-01-01' ? waveNames.map(function (r) { return Object.assign({}, r, { debit_minor: r.debit_minor / 10, credit_minor: r.credit_minor / 10 }); }) : waveNames }; };
+    RPC.wave_history_ledger_lines = function (a) { return { data: waveRows.filter(function (r) { return r.posted_date >= a.p_from && r.posted_date <= a.p_to; }) }; };
+    r = await call('acct', { action: 'compare_lines', statement_id: U(101) });
+    var hubIds = (r.j.hub || []).map(function (l) { return l.id; });
+    check('KTC 2025 → the Hub side is KTC’s Wave record of THIS account only (last 3 digits, the other account and the income side left out)', r.status === 200 && r.j.source === 'wave' && r.j.wave_accounts.join() === 'FIRST CHECKING (101)' && hubIds.join() === 'w:2025-01-01:1,w:2025-01-01:4', r.j);
+    var w1 = (r.j.hub || [])[0] || {};
+    check('a Wave line: + money in, its category (the other side), long numbers cut to the last 4, its Wave date kept for "date changed"', w1.amount === 100000 && w1.category === 'Sales' && /Fixture Customer · Deposit ••6789/.test(w1.text) && w1.ref.wave_date === '2025-01-02' && w1.ref.wave_transaction_id === 'wt1', w1);
+    check('the Hub balance the day before: the Wave record up to 2024-12-31 for that account', r.j.hub_opening === 1000 && /up to 2024-12-31/.test(r.j.hub_opening_words), r.j.hub_opening);
+    check('beside it, the bank feed as a cross-check: pending and duplicate lines left out, and the day the feed starts', (r.j.cross || []).map(function (l) { return l.id + ':' + l.amount + ':' + l.date; }).join() === 'bt1:100000:2025-01-03,bt2:-2500:2025-01-21' && r.j.cross_from === '2024-11-02', r.j.cross);
+    check('the window: the statement ±10 days', r.j.window.from === '2024-12-22' && r.j.window.to === '2025-02-10');
+    check('nothing written, nothing deleted', !CALLS.writes && CALLS.deletes === 0);
+    var before = rpcs('wave_history_ledger_lines').length;
+    r = await call('viewer', { action: 'compare_lines', statement_id: U(101) });
+    check('a Tax pack Reports person (no payroll right: may not open the PDF) → 403, the Wave record is not read', r.status === 403 && rpcs('wave_history_ledger_lines').length === before);
+    r = await call('nobody', { action: 'compare_lines', statement_id: U(101) });
+    check('nobody → 403', r.status === 403);
+    r = await call('acct', { action: 'compare_lines', statement_id: U(103) });
+    check('a private account without the private switch → refused, nothing shown', (r.status === 403 || r.status === 404) && !r.j.hub);
+    r = await call('super', { action: 'compare_lines', statement_id: U(102) });
+    check('Nextrade → the Hub bank feed only (KTC’s Wave record is never read for another company)', r.status === 200 && r.j.source === 'feed' && (r.j.hub || []).map(function (l) { return l.id; }).join() === 'bt5' && r.j.cross.length === 0);
+    waveNames.push({ account_name: 'SECOND SAVINGS (101)', account_type: 'Cash and Bank', debit_minor: 0, credit_minor: 0 });
+    r = await call('acct', { action: 'compare_lines', statement_id: U(101) });
+    check('two different Wave accounts end in the same digits → no guessing: the bank feed is used and the screen says why', r.status === 200 && r.j.source === 'feed' && r.j.wave_why === 'ambiguous' && (r.j.hub || []).map(function (l) { return l.id; }).join() === 'bt1,bt2', r.j);
+    r = await call('acct', { action: 'compare_lines', statement_id: 'not-a-uuid' });
+    check('a bad statement id → 400', r.status === 400);
+
   } catch (e) { failN++; console.log('  ✗ FAIL: threw ' + (e && e.stack)); }
   try { fs.unlinkSync(stubPath); } catch (e) {}
   console.log('\n' + pass + ' passed, ' + failN + ' failed');

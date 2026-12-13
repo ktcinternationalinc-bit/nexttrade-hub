@@ -1,7 +1,7 @@
 // Actual statement panel with synthetic API/PDF boundaries; no live records or external requests.
 const fs = require('node:fs'), path = require('node:path'), http = require('node:http'), assert = require('node:assert/strict'), crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..'), output = path.join(root, '.qa-statement-auto');
-const files = ['src/components/BankStatementsPortal.jsx', 'src/lib/statement-reconcile.js', 'src/lib/statement-report.js', 'src/lib/statement-multi.js'];
+const files = ['src/components/BankStatementsPortal.jsx', 'src/lib/statement-reconcile.js', 'src/lib/statement-report.js', 'src/lib/statement-multi.js', 'src/lib/statement-compare.js'];
 const modules = files.map(file => {
   let source = fs.readFileSync(path.join(root, file), 'utf8');
   if (file.endsWith('.jsx')) source += '\nexport { StatementPanel };';
@@ -14,7 +14,7 @@ function load(file){if(cache[file])return cache[file].exports;const m={exports:{
 if(name==='react')return React;
 if(name.endsWith('/supabase'))return {supabase:{}};
 if(name.endsWith('/hub-fetch'))return {hubFetch:window.apiFetch};
-if(name.endsWith('/statement-reader'))return {readStatement:()=>({accounts:[window.read]}),accountForLastFour:(r,n)=>r.accounts.find(a=>a.lastFour===n)};
+if(name.endsWith('/statement-reader'))return {readStatement:()=>({accounts:[window.read]}),accountForLastFour:(r,n)=>r.accounts.find(a=>a.lastFour===n),lineWordsOff:r=>r&&r.lines?Object.assign({},r,{lines:r.lines.map(l=>({date:l.date,amount:l.amount}))}):r};
 if(name.endsWith('/pdf-statement-browser'))return {readPdfPagesInBrowser:async()=>[]};
 let parts=file.split('/');parts.pop();for(const p of name.split('/')){if(p==='..')parts.pop();else if(p!=='.')parts.push(p);}let target=parts.join('/');if(!/\\.(jsx|js)$/.test(target))target+='.js';return load(target);
 });return m.exports;}
@@ -33,7 +33,8 @@ else if(b.action==='open_part')return new Response(new Uint8Array(${JSON.stringi
 else if(b.action==='auto_reconcile'){
  if(failNext){failNext=false;data={ok:false,error:'Source line changed. Refresh and recheck.'};}
  else {d.statement.status=d.statement.effective='reconciled';d.statement.revision++;data=lostNext?{ok:false,lost:true,error:'Lost response'}:{ok:true,revision:d.statement.revision};}
-} else throw Error('Unexpected action '+b.action);
+} else if(b.action==='compare_lines')data={ok:true,source:'feed',company:'x',wave_accounts:[],hub:d.lines.map(l=>({id:l.id,date:l.date,amount:l.amount,text:l.text,source:'feed'})),cross:[],cross_from:null,hub_opening:null};
+else throw Error('Unexpected action '+b.action);
 return new Response(JSON.stringify(data),{headers:{'content-type':'application/json'}});};
 let reactRoot=ReactDOM.createRoot(document.getElementById('app')),key=0;
 window.mount=()=>reactRoot.render(React.createElement(load('src/components/BankStatementsPortal.jsx').StatementPanel,{key:++key,id:'st1',readCache:{current:{}},onChanged:()=>{},onClose:()=>{}}));mount();`;
@@ -48,7 +49,7 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',r=>new URL(r.request().url()).origin===origin?r.continue():r.abort());await page.goto(origin);
  const auto=page.getByRole('button',{name:'Reconcile automatically',exact:true});await auto.waitFor();
- await check('opening the saved statement only reads; no reconciliation write',async()=>assert.deepEqual(await page.evaluate(()=>calls.map(x=>x.action)),['detail']));
+ await check('opening the saved statement only reads (detail, the comparison, the PDF); no reconciliation write',async()=>{const a=await page.evaluate(()=>calls.map(x=>x.action));assert.equal(a[0],'detail');assert.deepEqual(a.filter(x=>['detail','compare_lines','open_start','open_part'].indexOf(x)<0),[]);});
  await page.evaluate(()=>{read.lastFour='9999';});await auto.click();await page.getByText(/PDF could not be read here/).waitFor();
  await check('wrong account cannot reconcile or tick anything',async()=>assert.equal(await page.evaluate(()=>calls.filter(x=>x.action==='auto_reconcile'||x.action==='tick').length),0));
  await page.evaluate(()=>{read.lastFour='0101';failNext=true;});await auto.click();await page.getByText('Recheck: Source line changed. Refresh and recheck.',{exact:true}).waitFor();

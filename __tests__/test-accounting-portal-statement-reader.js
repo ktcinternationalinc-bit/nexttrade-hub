@@ -9,6 +9,8 @@ const { readUsStatementText } = require('../src/lib/us-bank-statement-pdf');
 
 let checks = 0;
 function ok(cond, label) { assert.ok(cond, label); checks++; console.log('  ✓ ' + label); }
+const READER = require('../src/lib/statement-reader');
+function bare(lines) { return lines.map(function (l) { return { date: l.date, amount: l.amount }; }); }
 
 // lines → one pdf.js page: [[text, x], ...] per line, top to bottom (y goes DOWN the page, as pdf.js reports it)
 function page(lines, top) {
@@ -56,8 +58,12 @@ const chase = readStatement([page([
 let a = one(chase);
 ok(chase.bank === 'chase' && a.lastFour === '2222' && a.periodFrom === '2025-01-01' && a.periodTo === '2025-01-31', 'Chase: bank, last 4, period');
 ok(a.opening === 100000 && a.closing === 120000 && a.lines.length === 3 && a.checked, 'Chase: opening, closing, three lines that add up');
-ok(JSON.stringify(a.lines) === JSON.stringify([{ date: '2025-01-03', amount: 50000 }, { date: '2025-01-09', amount: -20000 }, { date: '2025-01-15', amount: -10000 }]), 'Chase: dates and signs');
+ok(JSON.stringify(bare(a.lines)) === JSON.stringify([{ date: '2025-01-03', amount: 50000 }, { date: '2025-01-09', amount: -20000 }, { date: '2025-01-15', amount: -10000 }]), 'Chase: dates and signs');
 ok(!JSON.stringify(chase).includes('9999111122'), 'the full account number never leaves the reader');
+
+// v55.83-AHG — lines also carry their words (for the comparison screen, kept in the browser); the figures are compared without them
+ok(a.lines[2].text === 'Online payment to vendor', 'AHG: a line keeps its words (date and figures left out)');
+ok(JSON.stringify(READER.lineWordsOff(chase.accounts[0]).lines) === JSON.stringify(bare(a.lines)), 'AHG: lineWordsOff takes the words off before anything is sent to the Hub');
 
 console.log('Wells Fargo (Deposits/Credits and Withdrawals/Debits columns)');
 const wells = readStatement([page([
@@ -78,7 +84,7 @@ const wells = readStatement([page([
 ])]);
 a = one(wells);
 ok(wells.bank === 'wells' && a.lastFour === '0044' && a.periodFrom === '2025-01-01' && a.periodTo === '2025-01-31', 'Wells Fargo: bank, last 4, period from "balance on 1/1 … 1/31"');
-ok(a.opening === 200000 && a.closing === 215000 && a.checked && JSON.stringify(a.lines) === JSON.stringify([{ date: '2025-01-05', amount: 30000 }, { date: '2025-01-12', amount: -15000 }]), 'Wells Fargo: the column decides in or out');
+ok(a.opening === 200000 && a.closing === 215000 && a.checked && JSON.stringify(bare(a.lines)) === JSON.stringify([{ date: '2025-01-05', amount: 30000 }, { date: '2025-01-12', amount: -15000 }]), 'Wells Fargo: the column decides in or out');
 
 console.log('PNC (balance labels on one line, figures on the next)');
 const pnc = readStatement([page([
@@ -179,7 +185,7 @@ const usb = readStatement([page([
 ])]);
 a = one(usb);
 ok(usb.bank === 'usbank' && a.lastFour === '0088' && a.opening === 400000 && a.closing === 435000, 'U.S. Bank: summary with a loose "$"');
-ok(a.checked && JSON.stringify(a.lines) === JSON.stringify([{ date: '2025-01-06', amount: 60000 }, { date: '2025-01-20', amount: -25000 }]), 'U.S. Bank: lines and signs');
+ok(a.checked && JSON.stringify(bare(a.lines)) === JSON.stringify([{ date: '2025-01-06', amount: 60000 }, { date: '2025-01-20', amount: -25000 }]), 'U.S. Bank: lines and signs');
 
 console.log('Credit card (payments are money in, purchases money out; New balance)');
 const card = readStatement([page([
@@ -205,7 +211,7 @@ const card = readStatement([page([
 a = one(card);
 ok(a.kind === 'card' && a.lastFour === '0099' && a.periodFrom === '2025-01-04' && a.periodTo === '2025-02-03', 'card: kind, last 4, period');
 ok(a.opening === 120000 && a.closing === 85050 && a.checked, 'card: previous + charges − payments = new balance');
-ok(JSON.stringify(a.lines) === JSON.stringify([{ date: '2025-01-15', amount: 120000 }, { date: '2025-01-10', amount: -35050 }, { date: '2025-01-20', amount: -50000 }]), 'card: payment in, purchases out');
+ok(JSON.stringify(bare(a.lines)) === JSON.stringify([{ date: '2025-01-15', amount: 120000 }, { date: '2025-01-10', amount: -35050 }, { date: '2025-01-20', amount: -50000 }]), 'card: payment in, purchases out');
 const cardNoSections = readStatement([page([
   'Some Card Services', 'Statement closing date 01/31/2025', 'Billing period 01/01/2025 - 01/31/2025', 'Account ending in 0123',
   [['Previous Balance', 40], R('100.00', 300)], [['New Balance', 40], R('130.00', 300)], [['Minimum Payment Due', 40], R('25.00', 300)],
