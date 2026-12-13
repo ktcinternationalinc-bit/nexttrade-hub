@@ -193,30 +193,31 @@ export function compareStatement(input) {
 
   // the concerns, worst (largest money) first, in plain words
   var concerns = [];
-  function add(level, amount, text) { concerns.push({ level: level, amount: Math.abs(amount || 0), text: text }); }
-  if (!pdfLines.length && !(pdf.lines || []).length) { add('gap', 0, 'No lines could be read from the PDF, so nothing was compared. Open the PDF and check it, or type the lines.'); }
-  if (pdf.unread) { add('gap', 0, pdf.unread + ' line' + (pdf.unread === 1 ? '' : 's') + ' on the PDF could not be read, so they are missing from this comparison.'); }
+  // row: the comparison row the concern is about (null for the whole statement); kind: what it is (v55.83-AHH: diagnose() reads it)
+  function add(level, amount, text, row, kind) { concerns.push({ level: level, amount: Math.abs(amount || 0), text: text, row: row || null, kind: kind || (row ? row.type : null) }); }
+  if (!pdfLines.length && !(pdf.lines || []).length) { add('gap', 0, 'No lines could be read from the PDF, so nothing was compared. Open the PDF and check it, or type the lines.', null, 'no_lines'); }
+  if (pdf.unread) { add('gap', 0, pdf.unread + ' line' + (pdf.unread === 1 ? '' : 's') + ' on the PDF could not be read, so they are missing from this comparison.', null, 'unread'); }
   if (expectedNet !== null && pdfLines.length && expectedNet !== st.net) {
-    add('gap', expectedNet - st.net, 'The lines read from the PDF add up to ' + money(st.net) + ', but the PDF’s closing minus opening is ' + money(expectedNet) + ': ' + money(expectedNet - st.net) + ' of lines were not read. Check the PDF.');
+    add('gap', expectedNet - st.net, 'The lines read from the PDF add up to ' + money(st.net) + ', but the PDF’s closing minus opening is ' + money(expectedNet) + ': ' + money(expectedNet - st.net) + ' of lines were not read. Check the PDF.', null, 'pdf_sum');
   }
   if (isCents(saved.prior_closing) && isCents(st.opening) && saved.prior_closing !== st.opening) {
-    add('gap', st.opening - saved.prior_closing, 'The opening on this statement (' + money(st.opening) + ') is not the previous statement’s closing (' + money(saved.prior_closing) + (saved.prior_to ? ', ending ' + saved.prior_to : '') + '): difference ' + money(st.opening - saved.prior_closing) + '. A statement may be missing, or a closing is wrong.');
+    add('gap', st.opening - saved.prior_closing, 'The opening on this statement (' + money(st.opening) + ') is not the previous statement’s closing (' + money(saved.prior_closing) + (saved.prior_to ? ', ending ' + saved.prior_to : '') + '): difference ' + money(st.opening - saved.prior_closing) + '. A statement may be missing, or a closing is wrong.', null, 'prior_chain');
   }
   if (hubOpening !== null && isCents(st.opening) && hubOpening !== st.opening) {
-    add('gap', st.opening - hubOpening, 'Before this statement the Hub has ' + money(hubOpening) + ' on this account' + (saved.hub_opening_words ? ' (' + saved.hub_opening_words + ')' : '') + ', but the statement opens at ' + money(st.opening) + ': difference ' + money(st.opening - hubOpening) + '. Something before ' + from + ' differs — check the earlier months too.');
+    add('gap', st.opening - hubOpening, 'Before this statement the Hub has ' + money(hubOpening) + ' on this account' + (saved.hub_opening_words ? ' (' + saved.hub_opening_words + ')' : '') + ', but the statement opens at ' + money(st.opening) + ': difference ' + money(st.opening - hubOpening) + '. Something before ' + from + ' differs — check the earlier months too.', null, 'hub_opening');
   }
   if (isCents(saved.closing) && isCents(pdf.closing) && saved.closing !== pdf.closing) {
-    add('check', pdf.closing - saved.closing, 'The closing saved for this statement (' + money(saved.closing) + ') is not the closing on the PDF (' + money(pdf.closing) + ').');
+    add('check', pdf.closing - saved.closing, 'The closing saved for this statement (' + money(saved.closing) + ') is not the closing on the PDF (' + money(pdf.closing) + ').', null, 'saved_closing');
   }
   rows.forEach(function (r) {
     var p = r.pdf[0]; var h = r.hub[0];
-    if (r.type === 'missing') { add('gap', r.effect, 'On the statement, not in the Hub: ' + lineWords(p, card) + '.'); }
-    else if (r.type === 'extra') { add('gap', r.effect, 'In the Hub, not on the statement: ' + lineWords(h, card) + '.'); }
-    else if (r.type === 'date_off') { add('check', r.amount, 'Same amount, ' + gap(p.date, h.date) + ' days apart: ' + money(Math.abs(r.amount)) + ' is ' + p.date + ' on the statement and ' + h.date + ' in the Hub.' + (within(h.date, from, to) ? '' : ' The Hub counts it outside this statement’s days.')); }
-    else if (r.type === 'outside') { add('check', r.amount, 'Counts in another month in the Hub: ' + money(Math.abs(r.amount)) + ' is ' + p.date + ' on the statement but ' + h.date + ' in the Hub.'); }
-    else if (r.type === 'split') { add('info', 0, 'One statement line of ' + money(Math.abs(p.amount)) + ' on ' + p.date + ' is ' + r.hub.length + ' lines in the Hub (' + r.hub.map(function (x) { return money(Math.abs(x.amount)); }).join(' + ') + '). The total agrees.'); }
-    else if (r.type === 'split_pdf') { add('info', 0, 'One Hub line of ' + money(Math.abs(h.amount)) + ' on ' + h.date + ' is ' + r.pdf.length + ' lines on the statement (' + r.pdf.map(function (x) { return money(Math.abs(x.amount)); }).join(' + ') + '). The total agrees.'); }
-    else if (r.type === 'amount_off') { add('gap', r.effect, 'Same day, different amount: ' + money(Math.abs(p.amount)) + ' on the statement, ' + money(Math.abs(h.amount)) + ' in the Hub (' + h.date + ') — difference ' + money(Math.abs(p.amount - h.amount)) + '.'); }
+    if (r.type === 'missing') { add('gap', r.effect, 'On the statement, not in the Hub: ' + lineWords(p, card) + '.', r); }
+    else if (r.type === 'extra') { add('gap', r.effect, 'In the Hub, not on the statement: ' + lineWords(h, card) + '.', r); }
+    else if (r.type === 'date_off') { add('check', r.amount, 'Same amount, ' + gap(p.date, h.date) + ' days apart: ' + money(Math.abs(r.amount)) + ' is ' + p.date + ' on the statement and ' + h.date + ' in the Hub.' + (within(h.date, from, to) ? '' : ' The Hub counts it outside this statement’s days.'), r); }
+    else if (r.type === 'outside') { add('check', r.amount, 'Counts in another month in the Hub: ' + money(Math.abs(r.amount)) + ' is ' + p.date + ' on the statement but ' + h.date + ' in the Hub.', r); }
+    else if (r.type === 'split') { add('info', 0, 'One statement line of ' + money(Math.abs(p.amount)) + ' on ' + p.date + ' is ' + r.hub.length + ' lines in the Hub (' + r.hub.map(function (x) { return money(Math.abs(x.amount)); }).join(' + ') + '). The total agrees.', r); }
+    else if (r.type === 'split_pdf') { add('info', 0, 'One Hub line of ' + money(Math.abs(h.amount)) + ' on ' + h.date + ' is ' + r.pdf.length + ' lines on the statement (' + r.pdf.map(function (x) { return money(Math.abs(x.amount)); }).join(' + ') + '). The total agrees.', r); }
+    else if (r.type === 'amount_off') { add('gap', r.effect, 'Same day, different amount: ' + money(Math.abs(p.amount)) + ' on the statement, ' + money(Math.abs(h.amount)) + ' in the Hub (' + h.date + ') — difference ' + money(Math.abs(p.amount - h.amount)) + '.', r); }
   });
   var rank = { gap: 0, check: 1, info: 2 };
   concerns.sort(function (a, b) { return rank[a.level] - rank[b.level] || b.amount - a.amount; });
@@ -227,7 +228,9 @@ export function compareStatement(input) {
     !concerns.some(function (c) { return c.level === 'gap'; });
   return { status: unreadable ? 'unreadable' : agrees ? 'agrees' : 'differs', card: card, period: { from: from, to: to },
     statement: st, hub: hb, difference: difference, expected_net: expectedNet, rows: rows, groups: groups, concerns: concerns,
-    counts: { match: groups.match.length, missing: groups.missing.length, extra: groups.extra.length, close: groups.close.length } };
+    counts: { match: groups.match.length, missing: groups.missing.length, extra: groups.extra.length, close: groups.close.length },
+    // v55.83-AHH — the Hub lines further away (up to 45 days), only to find a line the Hub dates in another month
+    far: hubAll.filter(function (h) { return !within(h.date, lo, hi); }) };
 }
 
 // The headline in one sentence
@@ -241,6 +244,177 @@ export function compareHeadline(c) {
   if (c.counts.close) { parts.push(c.counts.close + ' close but different'); }
   return c.counts.match + ' line' + (c.counts.match === 1 ? '' : 's') + ' match' + (c.counts.match === 1 ? 'es' : '') + '. To look at: ' + (parts.join('; ') || 'the totals') +
     '. The statement’s net change is ' + money(c.statement.net) + ', the Hub’s is ' + money(c.hub.net) + ' — difference ' + money(c.difference) + '.';
+}
+
+// ── v55.83-AHH: why each difference happens, and the suggested fix ───────────────────────────────────────────────────────────────
+// Max 13 Dec 2026: "you should be able to tell me where the issue is and what your suggestion to do. And I either go with your
+// suggestion and you do it and fix it, or I do it, or I fix it manually on the way I see it. But you have to give me a suggestion on why
+// it's happening". Each item of "To look at" gets: why (in plain words), the suggested fix (one button, or what to do when no button
+// can do it safely), and the other ways. Pure: the screen runs the fix through the server, which checks everything again.
+//   ctx.own_accounts  KTC's bank / card account names in Wave (a line booked to one of them is money moved between own accounts)
+//   ctx.neighbours    [{ position: 'before' | 'after', period_from, period_to, lines: [{ date, amount }] | null }] the statements next to
+//                     this one, read from their PDFs in the browser (null: not read)
+//   ctx.prior         { id, period_to, status } the previous statement, or null
+//   ctx.can_fix       the person may fix KTC Wave lines from this statement; ctx.fix_range { from, to } the days a fix may touch
+//   ctx.source        'wave' | 'wave+feed' | 'feed'
+export var TWIN_DAYS = 5;
+var FAR_FIX_DAYS = 62;
+function monthWords(d) {
+  var m = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var n = Number(String(d).substring(5, 7)); return (m[n - 1] || '') + ' ' + String(d).substring(0, 4);
+}
+export function isTransferLine(h, own) {
+  if (!h) { return false; }
+  var cat = String(h.category || '');
+  if (/^created transfer/i.test(String(h.text || '')) || /transfer/i.test(cat)) { return true; }
+  return (own || []).some(function (n) { return n && cat.indexOf(n) >= 0; });
+}
+export function diagnose(c, ctx) {
+  var x = ctx || {}; if (!c) { return []; }
+  var card = c.card; var own = x.own_accounts || []; var range = x.fix_range || null;
+  function gapDays(a, b) { return Math.abs(dayNumber(a) - dayNumber(b)); }
+  function inRange(d) { return !!range && !!d && d >= range.from && d <= range.to; }
+  function txnOf(h) { return h && h.ref && h.ref.wave_transaction_id ? String(h.ref.wave_transaction_id) : null; }
+  function fixable(h) { return !!(x.can_fix && h && h.source === 'wave' && txnOf(h) && inRange(h.date)); }
+  function amt(v) { return money(Math.abs(v)); }
+  function hubWords(h) { return h.date + ' ' + lineKind(h.amount, card) + ' ' + amt(h.amount) + (h.text ? ' “' + String(h.text).substring(0, 60) + '”' : '') + (h.category ? ' booked to ' + h.category : ''); }
+  function excludeFix(out, keep, label, effect) {
+    return { action: 'exclude', wave_transaction_id: txnOf(out), keep_transaction_id: keep ? txnOf(keep) : null, line: out, label: label, effect: effect,
+      reason: 'Statement ' + c.period.from + ' to ' + c.period.to + ': ' + label };
+  }
+  function dateFix(h, d, label, effect) {
+    return { action: 'date', wave_transaction_id: txnOf(h), counts_on: d, line: h, label: label, effect: effect,
+      reason: 'Statement ' + c.period.from + ' to ' + c.period.to + ': ' + label };
+  }
+  function others(h) {
+    var list = [];
+    if (fixable(h)) {
+      list.push({ action: 'date', wave_transaction_id: txnOf(h), line: h, label: 'Change the Hub date of this line…' });
+      list.push({ action: 'exclude', wave_transaction_id: txnOf(h), line: h, label: 'Take this line out of the Hub…' });
+    }
+    return list;
+  }
+  var noteAlt = { action: 'note', label: 'Reconcile with a note (the difference stays, your note says why)…' };
+  // matched Hub lines (a twin of an extra line is one of these)
+  var matched = [];
+  c.rows.forEach(function (r) { if (r.group === 'match' || r.type === 'outside' || r.type === 'date_off') { r.hub.forEach(function (h) { matched.push({ h: h, p: r.pdf[0] || null }); }); } });
+  var usedTwin = {};
+
+  var items = c.concerns.map(function (con) {
+    var r = con.row; var it = { level: con.level, amount: con.amount, what: con.text, kind: con.kind, why: '', suggest: null, alts: [], row: r };
+    var p = r && r.pdf[0]; var h = r && r.hub[0];
+    if (con.kind === 'extra') {
+      // 1. the same money twice: a matched Hub line of the same amount within 5 days
+      var twins = matched.filter(function (m) { return !usedTwin[m.h.k] && m.h.k !== h.k && m.h.amount === h.amount && gapDays(m.h.date, h.date) <= TWIN_DAYS; })
+        .sort(function (a, b) { return gapDays(a.h.date, h.date) - gapDays(b.h.date, h.date); });
+      var tw = twins[0];
+      if (tw) {
+        usedTwin[tw.h.k] = true;
+        var t = tw.h; var hT = isTransferLine(h, own); var tT = isTransferLine(t, own);
+        var outL = h; var keepL = t;
+        if (hT && !tT) { outL = t; keepL = h; }
+        it.why = 'The Hub has this ' + amt(h.amount) + ' twice: ' + hubWords(h) + ', and ' + hubWords(t) + '. The bank shows it once' + (tw.p ? ', on ' + tw.p.date : '') + '.' +
+          (hT !== tT ? ' The transfer is the right one: it moves the money to the other account, the way QuickBooks and Wave book a card payment or a move between own accounts (never as income or an expense). The copy booked to ' + (outL.category || 'another account') + ' counts the same money a second time.'
+            : ' One of the two is a copy (entered twice, or once by hand and once from the bank download).');
+        var effect = 'This line then agrees with the statement' + (outL.category && !isTransferLine(outL, own) ? ', and ' + outL.category + ' goes down by ' + amt(h.amount) + ' (the tax reports follow)' : '') + '.' + (keepL !== outL ? ' The ' + keepL.date + ' line stays.' : '');
+        if (fixable(outL)) {
+          it.suggest = excludeFix(outL, keepL, 'Take out the ' + outL.date + ' copy' + (outL.category ? ' booked to ' + outL.category : '') + ' (same money as the ' + keepL.date + ' line)', effect);
+        } else {
+          it.suggest = { action: 'none', label: outL.source === 'feed' ? 'Mark the ' + outL.date + ' line as a duplicate in Bank transactions (bank feed lines are fixed there).' : 'Take out the ' + outL.date + ' copy — it cannot be done from here (outside 1 Jan – 31 Oct 2026, or no right to fix).' };
+        }
+        it.alts = others(h).concat(outL !== h ? others(outL).filter(function (a) { return a.action === 'date'; }) : []).concat([noteAlt]);
+        return it;
+      }
+      // 2. on the statement before or after this one
+      var nbHit = null;
+      (x.neighbours || []).forEach(function (nb) {
+        if (!nb || !nb.lines) { return; }
+        nb.lines.forEach(function (q) {
+          if (q && q.amount === h.amount && (!nbHit || gapDays(q.date, h.date) < gapDays(nbHit.line.date, h.date))) { nbHit = { nb: nb, line: q }; }
+        });
+      });
+      if (nbHit) {
+        it.why = 'This ' + amt(h.amount) + ' is not on this statement, but the statement ' + (nbHit.nb.position === 'before' ? 'before' : 'after') + ' this one (' + nbHit.nb.period_from + ' to ' + nbHit.nb.period_to + ') has ' +
+          lineKind(nbHit.line.amount, card) + ' ' + amt(nbHit.line.amount) + ' on ' + nbHit.line.date + '. If that is this line, the Hub dates it ' + h.date + ', so it counts in the wrong month.';
+        if (fixable(h) && inRange(nbHit.line.date) && gapDays(nbHit.line.date, h.date) <= FAR_FIX_DAYS) {
+          it.suggest = dateFix(h, nbHit.line.date, 'Change the Hub date of this ' + amt(h.amount) + ' from ' + h.date + ' to ' + nbHit.line.date + ' (the bank’s date)', 'It then counts in ' + monthWords(nbHit.line.date) + ', where the bank has it.');
+        } else {
+          it.suggest = { action: 'none', label: 'Change its date to ' + nbHit.line.date + ' — it cannot be done from here (outside 1 Jan – 31 Oct 2026, a bank feed line, or no right to fix).' };
+        }
+        it.alts = others(h).concat([noteAlt]);
+        return it;
+      }
+      // 3. nowhere
+      var looked = (x.neighbours || []).filter(function (nb) { return nb && nb.lines; }).map(function (nb) { return nb.period_from + ' to ' + nb.period_to; });
+      it.why = 'This line is not on this statement' + (looked.length ? ', nor on the statement' + (looked.length > 1 ? 's' : '') + ' ' + looked.join(' and ') : '') + ', and the Hub has no second line of the same amount nearby. Usually it is: a payment or cheque that never went through, a line entered by hand that the bank never had, or a line booked to the wrong bank account in Wave.' +
+        (isTransferLine(h, own) ? ' It is a transfer: check the other account’s statement for its other side.' : '');
+      it.suggest = { action: 'none', label: 'Check it first (who entered it, and is it on another account’s statement?). If it never happened, take it out; if the date is wrong, change it.' };
+      it.alts = others(h).concat([noteAlt]);
+      return it;
+    }
+    if (con.kind === 'missing') {
+      // 1. the Hub has the same amount further away (11–45 days): dated in another month
+      var far = (c.far || []).filter(function (f) { return f.amount === p.amount; }).sort(function (a, b) { return gapDays(a.date, p.date) - gapDays(b.date, p.date); })[0];
+      if (far) {
+        it.why = 'The Hub has ' + lineKind(far.amount, card) + ' ' + amt(far.amount) + ' on ' + far.date + ' (' + gapDays(far.date, p.date) + ' days away' + (far.text ? ', “' + String(far.text).substring(0, 60) + '”' : '') + '), so it counts in ' + monthWords(far.date) + ' instead of on ' + p.date + ' where the bank has it.';
+        if (fixable(far) && inRange(p.date) && gapDays(far.date, p.date) <= FAR_FIX_DAYS) {
+          it.suggest = dateFix(far, p.date, 'Change the Hub date of the ' + amt(far.amount) + ' from ' + far.date + ' to ' + p.date + ' (the bank’s date)', 'It then matches this statement line.');
+        } else {
+          it.suggest = { action: 'none', label: 'Change the date of the ' + far.date + ' line to ' + p.date + ' — it cannot be done from here (outside 1 Jan – 31 Oct 2026, a bank feed line, or no right to fix).' };
+        }
+        it.alts = [noteAlt];
+        return it;
+      }
+      // 2. the Hub has it the other way round
+      var flip = c.rows.filter(function (q) { return q.type === 'extra' && q.hub[0] && q.hub[0].amount === -p.amount && gapDays(q.hub[0].date, p.date) <= MATCH_DAYS; })[0];
+      if (flip) {
+        it.why = 'The Hub has the same ' + amt(p.amount) + ' the other way round (' + hubWords(flip.hub[0]) + '): booked as ' + lineKind(-p.amount, card) + ' instead of ' + lineKind(p.amount, card) + '.';
+        it.suggest = { action: 'none', label: 'The Hub line’s direction is wrong. Changing a line’s amount or direction comes with the next update; until then reconcile with a note.' };
+        it.alts = [noteAlt];
+        return it;
+      }
+      it.why = 'The bank has this line; the Hub’s record (' + (x.source === 'feed' ? 'the bank feed' : 'KTC’s Wave record') + ') has no line of the same amount within 45 days. It was not entered' + (x.source === 'feed' ? ' by the bank feed (the bank connection may have missed it)' : ' in Wave') + ', or it was entered on another account or with another amount.';
+      it.suggest = { action: 'none', label: x.source === 'feed' ? 'Refresh the bank connection in Bank transactions, or add the line there.' : 'Adding a missing line from here comes with the next update. Until then: reconcile with a note, or ask for it to be added.' };
+      it.alts = [noteAlt];
+      return it;
+    }
+    if (con.kind === 'date_off' || con.kind === 'outside') {
+      it.why = 'Same money: the bank has it on ' + p.date + ', the Hub on ' + h.date + ' (' + gapDays(p.date, h.date) + ' days apart)' + (con.kind === 'outside' || !within(h.date, c.period.from, c.period.to) ? ', so the Hub counts it in ' + monthWords(h.date) : '') + '. Wave was given another date (the day it was entered or sent, not the day the bank booked it).';
+      if (fixable(h) && inRange(p.date)) {
+        it.suggest = dateFix(h, p.date, 'Change the Hub date of this ' + amt(h.amount) + ' from ' + h.date + ' to ' + p.date + ' (the bank’s date)', 'It then matches the statement line.');
+      } else {
+        it.suggest = { action: 'none', label: 'Change its date to ' + p.date + ' — it cannot be done from here (outside 1 Jan – 31 Oct 2026, a bank feed line, or no right to fix).' };
+      }
+      it.alts = [noteAlt];
+      return it;
+    }
+    if (con.kind === 'amount_off') {
+      it.why = 'Same day, different amount (' + amt(p.amount - h.amount) + '). Usually: typed differently in Wave, or the bank took a fee or paid interest on the same line.';
+      it.suggest = { action: 'none', label: 'Changing a Hub amount comes with the next update. Until then reconcile with a note, or ask for it to be corrected.' };
+      it.alts = others(h).concat([noteAlt]);
+      return it;
+    }
+    if (con.kind === 'split' || con.kind === 'split_pdf') {
+      it.why = 'Same money, booked in parts on one side. Nothing to fix.';
+      return it;
+    }
+    if (con.kind === 'hub_opening') {
+      var pr = x.prior;
+      it.why = 'This difference comes from BEFORE this statement: the Hub’s balance the day before it starts is not the statement’s opening. A line in an earlier month differs.';
+      if (pr && pr.id && pr.status !== 'reconciled') {
+        it.suggest = { action: 'open_prior', statement_id: pr.id, label: 'Fix the statement ending ' + pr.period_to + ' first (open it), then come back: this difference usually goes away with it.' };
+      } else {
+        it.suggest = { action: 'none', label: pr && pr.id ? 'The previous statement (ending ' + pr.period_to + ') is reconciled, so check the Wave lines dated before ' + c.period.from + ' that are not on any statement.' : 'Check the months before this one.' };
+      }
+      it.alts = [noteAlt];
+      return it;
+    }
+    if (con.kind === 'prior_chain') { it.why = 'A statement may be missing between the two, or a closing was typed wrong.'; it.suggest = { action: 'none', label: 'Check the dates of the previous statement and its closing.' }; return it; }
+    if (con.kind === 'saved_closing') { it.why = 'The closing typed on this statement is not the one printed on the PDF.'; it.suggest = { action: 'none', label: 'Change the closing below to the PDF’s.' }; return it; }
+    if (con.kind === 'unread' || con.kind === 'pdf_sum' || con.kind === 'no_lines') { it.why = 'The PDF reader did not get every line (a scanned page, or an unusual layout), so the comparison is missing them.'; it.suggest = { action: 'none', label: 'Open the PDF and check those lines by eye.' }; return it; }
+    return it;
+  });
+  return items;
 }
 
 export var GROUP_TITLES = {

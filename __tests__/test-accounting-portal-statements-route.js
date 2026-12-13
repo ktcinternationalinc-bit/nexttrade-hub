@@ -405,7 +405,7 @@ function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
     check('a Wave line: + money in, its category (the other side), long numbers cut to the last 4, its Wave date kept for "date changed"', w1.amount === 100000 && w1.category === 'Sales' && /Fixture Customer · Deposit ••6789/.test(w1.text) && w1.ref.wave_date === '2025-01-02' && w1.ref.wave_transaction_id === 'wt1', w1);
     check('the Hub balance the day before: the Wave record up to 2024-12-31 for that account', r.j.hub_opening === 1000 && /up to 2024-12-31/.test(r.j.hub_opening_words), r.j.hub_opening);
     check('beside it, the bank feed as a cross-check: pending and duplicate lines left out, and the day the feed starts', (r.j.cross || []).map(function (l) { return l.id + ':' + l.amount + ':' + l.date; }).join() === 'bt1:100000:2025-01-03,bt2:-2500:2025-01-21' && r.j.cross_from === '2024-11-02', r.j.cross);
-    check('the window: the statement ±10 days', r.j.window.from === '2024-12-22' && r.j.window.to === '2025-02-10');
+    check('the window: the statement ±10 days compared line by line (v55.83-AHH: the Hub is read 45 days around, to find a line dated in another month)', r.j.window.from === '2024-12-22' && r.j.window.to === '2025-02-10' && r.j.far.from === '2024-11-17');
     check('nothing written, nothing deleted', !CALLS.writes && CALLS.deletes === 0);
     var before = rpcs('wave_history_ledger_lines').length;
     r = await call('viewer', { action: 'compare_lines', statement_id: U(101) });
@@ -422,6 +422,79 @@ function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
     r = await call('acct', { action: 'compare_lines', statement_id: 'not-a-uuid' });
     check('a bad statement id → 400', r.status === 400);
 
+    console.log('10. v55.83-AHH: fix a Wave line from a statement, reconcile on the Wave record / with a note');
+    function keys(a) { return Object.keys(a || {}).sort().join(); }
+    var nBefore = CALLS.rpc.length;
+    r = await call('viewer', { action: 'fix_date', statement_id: U(101), wave_transaction_id: 'wt1', counts_on: '2025-01-05', reason: 'Fixture reason long enough' });
+    check('a Tax pack Reports person cannot fix (403), nothing sent to the database', r.status === 403 && rpcs('wave_stmt_fix_date').length === 0);
+    r = await call('payview', { action: 'fix_exclude', statement_id: U(101), wave_transaction_id: 'wt1', reason: 'Fixture reason long enough' });
+    check('a payroll reader without the reconcile right cannot fix either', r.status === 403 && rpcs('wave_stmt_fix_exclude').length === 0);
+    r = await call('super', { action: 'fix_date', statement_id: U(102), wave_transaction_id: 'wt1', counts_on: '2025-01-05', reason: 'Fixture reason long enough' });
+    check('Nextrade (not KTC’s Wave record) → refused before the database', r.status === 409 && rpcs('wave_stmt_fix_date').length === 0);
+    r = await call('acct', { action: 'fix_date', statement_id: U(101), wave_transaction_id: 'wt1', counts_on: '2025-01-05', reason: 'short' });
+    check('a reason under 10 characters → 400, nothing sent', r.status === 400 && r.j.code === 'reason' && rpcs('wave_stmt_fix_date').length === 0);
+    r = await call('acct', { action: 'fix_date', statement_id: U(101), wave_transaction_id: 'wt 1; drop', counts_on: '2025-01-05', reason: 'Fixture reason long enough' });
+    check('a bad Wave line id → 400, nothing sent', r.status === 400 && rpcs('wave_stmt_fix_date').length === 0);
+    r = await call('acct', { action: 'fix_date', statement_id: U(101), wave_transaction_id: 'wt1', counts_on: '2025-13-45', reason: 'Fixture reason long enough' });
+    check('a bad date → 400, nothing sent', r.status === 400 && rpcs('wave_stmt_fix_date').length === 0);
+    RPC.wave_stmt_fix_date = function () { return { data: { ok: true, fix_id: 7, from: '2025-01-04', to: '2025-01-05', lines: [{ account: 'FIRST CHECKING (101)', date: '2025-01-04', debit_minor: 100000, credit_minor: 0, description: 'Deposit 123456789' }] } }; };
+    r = await call('acct', { action: 'fix_date', statement_id: U(101), wave_transaction_id: 'wt1', counts_on: '2025-01-05', reason: 'Fixture reason long enough', p_private: true, p_actor: P.super });
+    var fd = rpcs('wave_stmt_fix_date')[0];
+    check('the accountant changes a date: one call, exactly the database’s argument names, the sign-in’s person, private as their switch says',
+      r.status === 200 && r.j.fix_id === 7 && fd && keys(fd.args) === 'p_actor,p_counts_on,p_not_before,p_private,p_reason,p_statement,p_wave_transaction' && fd.args.p_actor === P.acct && fd.args.p_private === false &&
+      fd.args.p_statement === U(101) && fd.args.p_wave_transaction === 'wt1' && fd.args.p_counts_on === '2025-01-05', [r.j, fd]);
+    check('the answer has the line with long numbers cut, and nothing else of the record', r.j.lines.length === 1 && Object.keys(r.j.lines[0]).sort().join() === 'account,credit_minor,date,debit_minor', r.j.lines);
+    RPC.wave_stmt_fix_date = function () { return { data: { ok: false, error: 'month_reconciled', period_from: '2025-02-01', period_to: '2025-02-28', last_four: '9876543210101' } }; };
+    r = await call('acct', { action: 'fix_date', statement_id: U(101), wave_transaction_id: 'wt1', counts_on: '2025-02-02', reason: 'Fixture reason long enough' });
+    check('a date inside a reconciled statement → 409 that names the statement (last 4 only) and says to reopen it first', r.status === 409 && /account ••0101, 2025-02-01 to 2025-02-28\)\. Reopen that statement first\. Nothing was changed\./.test(r.j.error) && !/98765/.test(r.j.error), r.j);
+    RPC.wave_stmt_fix_date = function () { return { data: null, error: { message: 'canceling statement due to statement timeout' } }; };
+    r = await call('acct', { action: 'fix_date', statement_id: U(101), wave_transaction_id: 'wt1', counts_on: '2025-01-05', reason: 'Fixture reason long enough' });
+    check('a lost answer is never "Nothing was changed": it says to Check again first', r.status === 502 && r.j.lost === true && !/Nothing was changed/.test(r.j.error), r.j);
+    delete RPC.wave_stmt_fix_date;
+    r = await call('acct', { action: 'fix_date', statement_id: U(101), wave_transaction_id: 'wt1', counts_on: '2025-01-05', reason: 'Fixture reason long enough' });
+    check('the database step not installed → 503 naming the SQL file', r.status === 503 && r.j.code === 'not_installed' && /v55-83-AHH-statement-fixes\.sql/.test(r.j.error), r.j);
+    r = await call('acct', { action: 'fix_exclude', statement_id: U(101), wave_transaction_id: 'wt1', keep_transaction_id: 'wt1', reason: 'Fixture reason long enough' });
+    check('take out: the line to keep cannot be the same line → 400, nothing sent', r.status === 400 && rpcs('wave_stmt_fix_exclude').length === 0);
+    RPC.wave_stmt_fix_exclude = function () { return { data: { ok: true, fix_id: 8, lines: [] } }; };
+    r = await call('acct', { action: 'fix_exclude', statement_id: U(101), wave_transaction_id: 'wt3', keep_transaction_id: 'wt1', reason: 'Fixture reason long enough' });
+    var fe = rpcs('wave_stmt_fix_exclude')[0];
+    check('take out: exactly the database’s argument names, with the line to keep', r.status === 200 && fe && keys(fe.args) === 'p_actor,p_keep_transaction,p_not_before,p_private,p_reason,p_statement,p_wave_transaction' && fe.args.p_keep_transaction === 'wt1' && fe.args.p_wave_transaction === 'wt3', fe);
+    r = await call('acct', { action: 'fix_undo', statement_id: U(101), fix_id: 'abc', reason: 'Fixture reason long enough' });
+    check('undo: a bad fix id → 400', r.status === 400 && rpcs('wave_stmt_fix_undo').length === 0);
+    RPC.wave_stmt_fix_undo = function () { return { data: { ok: false, error: 'not_newest' } }; };
+    r = await call('acct', { action: 'fix_undo', statement_id: U(101), fix_id: 8, reason: 'Fixture reason long enough' });
+    var fu = rpcs('wave_stmt_fix_undo')[0];
+    check('undo: exactly the database’s argument names; a later fix still in place → 409 "Undo that one first"', r.status === 409 && fu && keys(fu.args) === 'p_actor,p_fix,p_not_before,p_private,p_reason,p_statement' && fu.args.p_fix === 8 && /Undo that one first/.test(r.j.error), [r.j, fu]);
+    r = await call('acct', { action: 'reconcile_wave', statement_id: U(101) });
+    check('reconcile on the Wave record without the revision → 400', r.status === 400 && rpcs('acct_stmt_reconcile_wave').length === 0);
+    waveNames.pop(); // back to one Wave account ending in 101
+    RPC.acct_stmt_reconcile_wave = function () { return { data: { ok: false, error: 'wave_difference', opening: 1000, wave_opening: 1000, closing: 2000, wave_closing: 2500 } }; };
+    r = await call('acct', { action: 'reconcile_wave', statement_id: U(101), revision: 4, names: ['SOMETHING ELSE (101)'] });
+    var rw = rpcs('acct_stmt_reconcile_wave')[0];
+    check('reconcile on the Wave record: the Wave names are found on the server (the browser’s are ignored); argument names exact', rw && keys(rw.args) === 'p_actor,p_names,p_private,p_revision,p_statement' && rw.args.p_names.join() === 'FIRST CHECKING (101)' && rw.args.p_revision === 4, rw);
+    check('…a difference → 409 with both closings and the difference', r.status === 409 && /closing 25\.00/.test(r.j.error) && /closing difference −5\.00/.test(r.j.error) && r.j.closing_difference === -500, r.j);
+    S.acct_stmt_statements.push({ id: U(105), company_id: KTC, account_key: 'card:0404:cardtestbank', period_from: '2025-01-01', period_to: '2025-01-31', status: 'open', revision: 1 });
+    r = await call('acct', { action: 'reconcile_wave', statement_id: U(105), revision: 1 });
+    check('no Wave account for this card → refused before the database', r.status === 409 && r.j.code === 'wave_account' && rpcs('acct_stmt_reconcile_wave').length === 1, r.j);
+    r = await call('acct', { action: 'reconcile_note', statement_id: U(101), revision: 4, note: 'too short' });
+    check('reconcile with a note: under 20 characters → 400, nothing sent', r.status === 400 && rpcs('acct_stmt_reconcile_note').length === 0);
+    RPC.acct_stmt_reconcile_note = function () { return { data: { ok: true, revision: 5 } }; };
+    r = await call('acct', { action: 'reconcile_note', statement_id: U(101), revision: 4, note: 'Fixture: the bank fee is booked next month on purpose', hub_closing: 1234, source: 'wave' });
+    var rn = rpcs('acct_stmt_reconcile_note')[0];
+    check('reconcile with a note: exactly the database’s argument names; the Hub closing and the source sent', r.status === 200 && rn && keys(rn.args) === 'p_actor,p_hub_closing,p_note,p_private,p_revision,p_source,p_statement' && rn.args.p_hub_closing === 1234 && rn.args.p_source === 'wave', rn);
+    r = await call('viewer', { action: 'reconcile_note', statement_id: U(101), revision: 4, note: 'Fixture: the bank fee is booked next month on purpose' });
+    check('…not for a view-only person', r.status === 403 && rpcs('acct_stmt_reconcile_note').length === 1);
+    RPC.wave_stmt_fix_list = function () { return { data: { ok: true, fixes: [{ id: 8, kind: 'exclude', wave_transaction_id: 'wt3', undo_of: null, before: {}, after: {}, reason: 'Duplicate of ref 123456789012', fixed_by_name: 'Outside Accountant', fixed_at: '2026-12-13T08:00:00Z', undone: false, can_undo: true,
+      lines: [{ account: 'FIRST CHECKING (101)', type: 'Cash and Bank', date: '2025-01-19', debit_minor: 0, credit_minor: 2500, description: 'Store 123456789' }] }] } }; };
+    r = await call('acct', { action: 'compare_lines', statement_id: U(101) });
+    check('compare_lines: the fixes made from this statement (long numbers cut), what may be done, the Hub read 45 days around',
+      r.status === 200 && r.j.fixes.length === 1 && /••9012/.test(r.j.fixes[0].reason) && !/123456789012/.test(JSON.stringify(r.j.fixes)) && r.j.fix_sql === true &&
+      r.j.far.from === '2024-11-17' && r.j.far.to === '2025-03-17' && Array.isArray(r.j.own_accounts) && r.j.own_accounts.indexOf('FIRST CHECKING (101)') >= 0, r.j);
+    check('…a 2025 statement: no fix buttons and no Wave reconcile (the 2025 archive is the record there; fixes are for 1 Jan – 31 Oct 2026)', r.j.can_fix === false && r.j.can_reconcile_wave === false && r.j.fix_range.from === '2026-01-01' && r.j.fix_range.to === '2026-10-31');
+    delete RPC.wave_stmt_fix_list;
+    r = await call('acct', { action: 'compare_lines', statement_id: U(101) });
+    check('compare_lines without the database step: no fix buttons (fix_sql false), the comparison still works', r.status === 200 && r.j.fix_sql === false && r.j.can_fix === false && r.j.source === 'wave', r.j);
+    check('section 10 wrote nothing through tables, deleted nothing', !CALLS.writes && CALLS.deletes === 0 && CALLS.rpc.length > nBefore);
   } catch (e) { failN++; console.log('  ✗ FAIL: threw ' + (e && e.stack)); }
   try { fs.unlinkSync(stubPath); } catch (e) {}
   console.log('\n' + pass + ' passed, ' + failN + ' failed');

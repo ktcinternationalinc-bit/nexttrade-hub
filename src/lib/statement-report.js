@@ -57,7 +57,7 @@ export function reportSummaryRows(d) {
     ['Account', accountTitle(d)],
     ['Statement period', st.period_from + ' to ' + st.period_to],
     ['Status', statusText(d)],
-    ['Reconciled by', st.reconciled_by_name ? st.reconciled_by_name + ', ' + when(st.reconciled_at) + (st.reconciled_basis === 'archive' ? ' (accepted from the 2025 archive)' : '') : ''],
+    ['Reconciled by', st.reconciled_by_name ? st.reconciled_by_name + ', ' + when(st.reconciled_at) + (st.reconciled_basis === 'archive' ? ' (accepted from the 2025 archive)' : st.reconciled_basis === 'wave' ? ' (on KTC’s Wave record)' : st.reconciled_basis === 'note' ? ' (with a note: ' + (st.reconciled_note || '') + ')' : '') : ''],
     [],
     [card ? 'Statement new balance (owed)' : 'Statement closing balance', money(f.statement_closing)],
     [card ? 'Previous balance (opening)' : 'Opening balance', money(f.opening), st.opening_source === 'typed' ? 'typed by ' + (st.opening_by_name || '?') + (st.opening_approved_by_name ? ', approved by ' + st.opening_approved_by_name : ', NOT approved yet') : 'the previous statement’s closing balance'],

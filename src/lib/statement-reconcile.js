@@ -83,7 +83,9 @@ export function parseCents(text) {
   return Number.isSafeInteger(c) ? (neg ? -c : c) : null;
 }
 
-export var STATUS_LABELS = { reconciled: 'Reconciled', recheck: 'Recheck', open: 'Not reconciled', none: 'No statement', archive: 'Reconciled (2025 archive)', archive_review: 'Archive: needs review' };
+export var STATUS_LABELS = { reconciled: 'Reconciled', recheck: 'Recheck', open: 'Not reconciled', none: 'No statement', archive: 'Reconciled (2025 archive)', archive_review: 'Archive: needs review',
+  wave: 'Reconciled (Wave record)', note: 'Reconciled with a note' }; // v55.83-AHH: on KTC's Wave record / a difference left with a note
+function basisOf(b) { return b === 'archive' || b === 'wave' || b === 'note' ? b : 'lines'; }
 
 // ── v55.83-AHD: the 2025 KTC archive and the statements uploaded for its months ─────────────────────────────────────────────────
 // Max 12 Dec 2026: "If something was previously reconciled and I upload the statements, just leave them as previously reconciled.
@@ -154,10 +156,10 @@ export var REOPENED_NOTE = 'Reopened by a person after it was reconciled: the 20
 export function statementShownStatus(st, check) {
   var s = st || {}; var note = check ? archiveNote(check) : null;
   if (s.status === 'void' || s.effective === 'void') { return { key: 'void', label: 'Void', note: null, basis: null }; }
-  if (s.effective === 'recheck') { return { key: 'recheck', label: STATUS_LABELS.recheck, note: note, basis: s.reconciled_basis === 'archive' ? 'archive' : 'lines' }; }
+  if (s.effective === 'recheck') { return { key: 'recheck', label: STATUS_LABELS.recheck, note: note, basis: basisOf(s.reconciled_basis) }; }
   if (s.effective === 'reconciled') {
-    var arch = s.reconciled_basis === 'archive';
-    return { key: 'reconciled', label: arch ? STATUS_LABELS.archive : STATUS_LABELS.reconciled, note: note, basis: arch ? 'archive' : 'lines' };
+    var bs = basisOf(s.reconciled_basis);
+    return { key: 'reconciled', label: bs === 'lines' ? STATUS_LABELS.reconciled : STATUS_LABELS[bs], note: note, basis: bs };
   }
   // v55.83-AHF (Codex 12 Dec follow-up): a statement a person deliberately REOPENED after it was reconciled is not kept green by the
   // 2025 archive — it shows as not reconciled, with the reason, until it is reconciled (or accepted from the archive) again.

@@ -14,7 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch';
 import { readStatement, accountForLastFour, lineWordsOff } from '../lib/statement-reader';
-import { compareStatement, compareHeadline, compareSheets, lineKind, GROUP_TITLES, TYPE_WORDS, SOURCE_WORDS } from '../lib/statement-compare'; // v55.83-AHG
+import { compareStatement, compareHeadline, compareSheets, lineKind, diagnose, GROUP_TITLES, TYPE_WORDS, SOURCE_WORDS } from '../lib/statement-compare'; // v55.83-AHG (+ AHH diagnose)
 import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, monthCellStatus, autoReconcilePlan, archiveNote, archiveAgreeText } from '../lib/statement-reconcile';
 import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText, shownStatus } from '../lib/statement-report';
 import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiStates, multiSort, multiCounts, multiSkipped } from '../lib/statement-multi'; // v55.83-AGY
@@ -94,7 +94,7 @@ export function afterUploadSteps(d, read, rights, call) {
   function done(kind, text) { return { kind: tail && kind === 'kept' && d.closing_note.difference_minor ? 'recheck' : kind, text: (String(text || '') + tail).trim() }; }
   if (!d || !d.ok) { return Promise.resolve({ kind: 'none', text: '' }); }
   if (d.status && d.status !== 'open') {
-    return Promise.resolve(done('kept', d.status === 'reconciled' ? 'The statement stays ' + (d.reconciled_basis === 'archive' ? 'Reconciled (2025 archive)' : 'Reconciled') + ': adding a PDF never changes that.' : ''));
+    return Promise.resolve(done('kept', d.status === 'reconciled' ? 'The statement stays ' + (d.reconciled_basis === 'archive' ? 'Reconciled (2025 archive)' : d.reconciled_basis === 'wave' ? 'Reconciled (Wave record)' : d.reconciled_basis === 'note' ? 'Reconciled with a note' : 'Reconciled') + ': adding a PDF never changes that.' : ''));
   }
   var a = d.archive;
   if (a && a.reconciled === true) {
@@ -215,7 +215,7 @@ export default function BankStatementsPortal() {
         onSaved={function (sid, read, result) { if (read) { readCache.current[sid] = read; } setNotice(result && result.text ? { id: sid, kind: result.kind, text: result.text } : null); setUpload(null); loadGrid(); setOpenId(sid); }} />}
       {grid && <Grid grid={grid} openId={openId} onOpen={function (id) { setUpload(null); setOpenId(id); }}
         onEmpty={function (company, key, ym) { setOpenId(null); setUpload({ company: company, account_key: key, from: ym + '-01', to: monthEnd(ym) }); }} />}
-      {openId && <StatementPanel key={openId} id={openId} readCache={readCache} notice={notice && notice.id === openId ? notice : null} onClose={function () { setOpenId(null); }} onChanged={loadGrid}
+      {openId && <StatementPanel key={openId} id={openId} readCache={readCache} notice={notice && notice.id === openId ? notice : null} onClose={function () { setOpenId(null); }} onOpen={function (sid) { setNotice(null); setOpenId(sid); }} onChanged={loadGrid}
         onAddFile={function (d) { setUpload({ company: d.company, account_key: d.statement.account_key, from: d.statement.period_from, to: d.statement.period_to, statement_id: d.statement.id }); }} />}
     </div>
   );
@@ -280,8 +280,8 @@ function Grid(props) {
                 var click = c.id ? function () { props.onOpen(c.id); } : (c.status === 'none' && rights.upload && r.source !== 'archive' ? function () { props.onEmpty(r.company, r.key, ym); } : null);
                 var sel = c.id && c.id === props.openId;
                 return <td key={ym} title={c.title} onClick={click || undefined} style={{ padding: 2, borderBottom: '1px solid ' + C.line, cursor: click ? 'pointer' : 'default' }}>
-                  <div style={{ background: STATUS_COLOR[c.status], color: '#fff', fontWeight: 700, fontSize: 11, textAlign: 'center', height: 20, lineHeight: '20px', outline: sel ? '2px solid #fff' : 'none' }}>
-                    {c.status === 'reconciled' && c.basis === 'archive' ? 'A✓' : STATUS_MARK[c.status]}{c.count > 1 ? '×' + c.count : ''}
+                  <div style={{ background: c.status === 'reconciled' && c.basis === 'note' ? C.amber : STATUS_COLOR[c.status], color: c.status === 'reconciled' && c.basis === 'note' ? '#000' : '#fff', fontWeight: 700, fontSize: 11, textAlign: 'center', height: 20, lineHeight: '20px', outline: sel ? '2px solid #fff' : 'none' }}>
+                    {c.status === 'reconciled' && c.basis === 'archive' ? 'A✓' : c.status === 'reconciled' && c.basis === 'wave' ? 'W✓' : c.status === 'reconciled' && c.basis === 'note' ? 'N✓' : STATUS_MARK[c.status]}{c.count > 1 ? '×' + c.count : ''}
                   </div>
                   {c.note && <div data-recheck="1" style={{ background: C.amber, color: '#000', fontWeight: 800, fontSize: 9, textAlign: 'center', height: 11, lineHeight: '11px' }}>RECHECK</div>}
                 </td>;
@@ -605,6 +605,9 @@ function StatementPanel(props) {
   var [cmpMsg, setCmpMsg] = useState('');
   var [cmpBusy, setCmpBusy] = useState(false);
   var comparedFor = useRef(null);
+  var [neighbourReads, setNeighbourReads] = useState({}); // v55.83-AHH — the statements before / after, read here (their words stay in this browser)
+  var [fixBusy, setFixBusy] = useState(false);
+  var [fixMsg, setFixMsg] = useState('');
 
   function load() {
     setErr('');
@@ -612,7 +615,7 @@ function StatementPanel(props) {
       if (j && j.ok) { setD(j); setAdd({}); setRem({}); setOpening(''); setClosing(''); } else { setErr((j && j.error) || 'Could not load.'); }
     });
   }
-  useEffect(function () { load(); setCmp(null); setCmpMsg(''); }, [props.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { load(); setCmp(null); setCmpMsg(''); setFixMsg(''); setNeighbourReads({}); }, [props.id]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-AHG — the comparison runs by itself once for each statement opened (when this person may open the PDF and one is saved)
   useEffect(function () {
     if (!d || !d.statement || d.statement.id !== props.id || comparedFor.current === props.id) { return; }
@@ -734,6 +737,7 @@ function StatementPanel(props) {
         saved: { opening: s0.opening_minor, closing: s0.closing_minor, prior_closing: dd.prior ? dd.prior.closing_minor : null, prior_to: dd.prior ? dd.prior.period_to : null,
           hub_opening: j.hub_opening, hub_opening_words: j.hub_opening_words } });
       setCmp({ c: c, j: j, at: new Date().toISOString() }); setCmpMsg('');
+      if (c.groups.extra.length && (j.neighbours || []).length) { readNeighbours(j.neighbours, dd.account.last_four); }
     }).catch(function (e) { setCmp(null); setCmpMsg('The comparison could not be made: ' + ((e && e.message) || 'the PDF could not be read') + '.'); })
       .finally(function () { setCmpBusy(false); });
   }
@@ -746,6 +750,85 @@ function StatementPanel(props) {
       XLSX.writeFile(wb, (d.company_name + '-' + (d.account.last_four || 'acct') + '-compared-with-hub-' + d.statement.period_to + '.xlsx').replace(/[^A-Za-z0-9._-]/g, '-'));
     }).catch(function () { setCmpMsg('The Excel file could not be made.'); });
   }
+  // v55.83-AHH — the statements just before and after this one (only when a Hub line is not on this statement): read in this browser,
+  // kept in the same cache as the uploads; a PDF that cannot be read is simply not used
+  function readNeighbours(list, lastFour) {
+    list.forEach(function (nb) {
+      if (!nb || !nb.id || !nb.file_id) { return; }
+      function keep(v) { setNeighbourReads(function (m) { var o = Object.assign({}, m); o[nb.id] = v; return o; }); }
+      var cached = props.readCache.current[nb.id];
+      if (cached) { keep(cached); return; }
+      fetchPdf(nb.file_id).then(readPages).then(function (pages) {
+        var r = readStatement(pages); var seg = accountForLastFour(r, lastFour) || (r.accounts.length === 1 ? r.accounts[0] : null);
+        if (seg) { props.readCache.current[nb.id] = seg; }
+        keep(seg || null);
+      }).catch(function () { keep(null); });
+    });
+  }
+  // v55.83-AHH — one fix through the server (which checks everything again), then the comparison runs again
+  function fixRun(body, done) {
+    setFixBusy(true); setFixMsg('');
+    return api(Object.assign({ statement_id: props.id }, body)).then(function (j) {
+      setFixBusy(false);
+      if (j && j.ok) { setFixMsg(done); props.onChanged(); load(); runCompare(false); return j; }
+      setFixMsg((j && j.error) || 'Not done.');
+      if (j && j.lost) { runCompare(false); }
+      return null;
+    }, function () { setFixBusy(false); setFixMsg('The answer was lost. Press Check again to see whether the fix was saved.'); });
+  }
+  function lineSays(l) { return l ? l.date + ' · ' + lineKind(l.amount, card) + ' ' + centsText(Math.abs(l.amount)) + (l.text ? ' · ' + l.text : '') + (l.category ? ' · ' + l.category : '') : ''; }
+  function askReason(words, start) {
+    var r = window.prompt(words + ' (at least 10 characters; it is kept with the fix)', start || '');
+    if (r === null) { return null; }
+    if (r.trim().length < 10) { setFixMsg('Give a reason of at least 10 characters. Nothing was changed.'); return null; }
+    return r.trim().substring(0, 500);
+  }
+  function doFix(s) {
+    if (!s || fixBusy) { return; }
+    if (s.action === 'open_prior') { if (props.onOpen && s.statement_id) { props.onOpen(s.statement_id); } return; }
+    if (s.action === 'note') { noteReconcile(); return; }
+    var head = 'Statement ' + st.period_from + ' to ' + st.period_to;
+    if (s.action === 'exclude') {
+      var why = s.reason || askReason('Why take this line out of the Hub?', head + ': ');
+      if (!why) { return; }
+      if (!window.confirm('Take this line out of the Hub’s record?\n\n' + lineSays(s.line) + '\n\n' + (s.effect ? s.effect + '\n\n' : '') + 'Wave itself is not changed. The fix is kept in this statement’s history and can be undone.')) { return; }
+      fixRun({ action: 'fix_exclude', wave_transaction_id: s.wave_transaction_id, keep_transaction_id: s.keep_transaction_id || null, reason: why }, 'Done: the line was taken out of the Hub’s record. Compared again below.');
+      return;
+    }
+    if (s.action === 'date') {
+      var day = s.counts_on;
+      if (!day) {
+        day = window.prompt('The new Hub date for this line (YYYY-MM-DD), usually the date on the bank statement:\n\n' + lineSays(s.line), s.line ? s.line.date : '');
+        if (day === null) { return; }
+        day = day.trim();
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { setFixMsg('Type the date as YYYY-MM-DD. Nothing was changed.'); return; }
+      }
+      var why2 = s.reason && s.counts_on ? s.reason : askReason('Why change the date to ' + day + '?', head + ': the bank has it on ' + day);
+      if (!why2) { return; }
+      if (!window.confirm('Change the Hub date of this line from ' + (s.line ? s.line.date : '?') + ' to ' + day + '?\n\n' + lineSays(s.line) + '\n\n' + (s.effect ? s.effect + '\n\n' : '') + 'Wave itself is not changed. The fix is kept in this statement’s history and can be undone.')) { return; }
+      fixRun({ action: 'fix_date', wave_transaction_id: s.wave_transaction_id, counts_on: day, reason: why2 }, 'Done: the Hub date is now ' + day + '. Compared again below.');
+    }
+  }
+  function undoFix(f) {
+    if (!f || fixBusy) { return; }
+    var why = askReason('Why undo this fix?', '');
+    if (!why) { return; }
+    fixRun({ action: 'fix_undo', fix_id: f.id, reason: why }, 'Done: the fix was undone. Compared again below.');
+  }
+  function waveReconcile() {
+    if (working || fixBusy) { return; }
+    if (!window.confirm('Reconcile and lock this statement on KTC’s Wave record?\n\nThe database checks again that the Wave record’s opening and closing for this account equal the statement’s. It can be reopened later with a reason.')) { return; }
+    act({ action: 'reconcile_wave' }, 'Reconciled on KTC’s Wave record and locked.');
+  }
+  function noteReconcile() {
+    if (working || fixBusy || !cmp) { return; }
+    var c0 = cmp.c;
+    var n = window.prompt('Reconcile with a note: the difference (' + centsText(c0.difference || 0) + ') stays, and your note says why. At least 20 characters. The month then shows in amber with your note.', '');
+    if (n === null) { return; }
+    if (n.trim().length < 20) { setFixMsg('Write a note of at least 20 characters. Nothing was changed.'); return; }
+    if (!window.confirm('Reconcile and lock this statement with ' + centsText(c0.difference || 0) + ' left?\n\nNote: ' + n.trim())) { return; }
+    act({ action: 'reconcile_note', note: n.trim().substring(0, 1000), hub_closing: typeof c0.hub.closing === 'number' ? c0.hub.closing : null, source: cmp.j.source }, 'Reconciled with a note and locked.');
+  }
   function printView() { var w = window.open('', '_blank'); if (!w) { setMsg('Allow pop-ups for the Hub to print.'); return; } w.document.open(); w.document.write(printHtml(d)); w.document.close(); }
   function reason(words) { var r = window.prompt(words); return r && r.trim().length >= 5 ? r.trim() : (r === null ? null : ''); }
 
@@ -756,6 +839,9 @@ function StatementPanel(props) {
     ['Pending at the bank (not counted)', d.lines.filter(function (l) { return l.pending; })],
     ['Marked duplicate (shown beside, never counted)', d.lines.filter(function (l) { return l.duplicate && !l.pending; })],
   ];
+  var diag = cmp ? diagnose(cmp.c, { own_accounts: cmp.j.own_accounts || [], source: cmp.j.source, can_fix: !!cmp.j.can_fix, fix_range: cmp.j.fix_range || null,
+    neighbours: (cmp.j.neighbours || []).map(function (nb) { var r = neighbourReads[nb.id]; return { position: nb.position, period_from: nb.period_from, period_to: nb.period_to, lines: r && r.lines ? r.lines : null }; }),
+    prior: d.prior ? { id: d.prior.id, period_to: d.prior.period_to, status: d.prior.effective === 'reconciled' ? 'reconciled' : 'open' } : null }) : [];
   var diff = live.difference;
   var mayReconcile = rights.reconcile && !locked && pendingCount === 0 && diff === 0 && !d.chain_break && st.changed_lines === 0;
   return (
@@ -764,7 +850,7 @@ function StatementPanel(props) {
         <b style={{ fontSize: 16 }}>{accountTitle(d)}</b>
         <span>{st.period_from} to {st.period_to}</span>
         <span style={block(st.status === 'void' ? C.grey : STATUS_COLOR[shownStatus(d).key] || C.grey)}>{statusText(d).toUpperCase()}</span>
-        {st.reconciled_at && <span style={{ color: C.dim, fontSize: 12 }}>by {st.reconciled_by_name || '?'} · {String(st.reconciled_at).replace('T', ' ').substring(0, 16)} UTC{st.reconciled_basis === 'archive' ? ' · accepted from the 2025 archive' : ''}</span>}
+        {st.reconciled_at && <span style={{ color: C.dim, fontSize: 12 }}>by {st.reconciled_by_name || '?'} · {String(st.reconciled_at).replace('T', ' ').substring(0, 16)} UTC{st.reconciled_basis === 'archive' ? ' · accepted from the 2025 archive' : st.reconciled_basis === 'wave' ? ' · on KTC’s Wave record' : st.reconciled_basis === 'note' ? ' · with a note' : ''}</span>}
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button type="button" style={btn} onClick={excel}>Excel</button>
           <button type="button" style={btn} onClick={printView}>Print</button>
@@ -774,6 +860,7 @@ function StatementPanel(props) {
         </span>
       </div>
       <Notice notice={props.notice} />
+      {st.status === 'reconciled' && st.reconciled_basis === 'note' && <div data-note-reconciled="1" style={{ background: C.amber, color: '#000', padding: '4px 8px', marginTop: 8, fontWeight: 700 }}>Reconciled with a note (a difference was left on purpose){st.reconciled_note ? ': ' + st.reconciled_note : ''}</div>}
       <ArchiveBanner d={d} working={working} onAccept={function () { act({ action: 'archive_accept' }, 'Accepted as reconciled from the 2025 archive.'); }} />
       {d.chain_break && <div style={{ background: C.red, color: '#fff', padding: '4px 8px', marginTop: 8, fontWeight: 700 }}>The opening balance ({money(st.opening_minor)}) does not match the previous statement&apos;s closing balance ({money(d.prior && d.prior.closing_minor)}). The chain is broken.</div>}
       {d.gap && <div style={{ color: '#fcd34d', marginTop: 6 }}>A statement seems to be missing between {d.prior.period_to} and {st.period_from}.</div>}
@@ -782,7 +869,8 @@ function StatementPanel(props) {
         ? <div style={{ color: C.dim, marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is kept as Reconciled (2025 archive){archiveNote(d.prior_archive.check) ? <span style={{ color: '#fcd34d' }}> — {archiveNote(d.prior_archive.check)}</span> : null}. To reconcile this one on top of it, that month is accepted from the archive first (open it: “Accept from the 2025 archive”).</div>
         : <div style={{ color: '#fcd34d', marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is not reconciled yet: it must be reconciled first.</div>)}
       {st.void_reason && <div style={{ color: C.dim, marginTop: 6 }}>Voided: {st.void_reason}</div>}
-      <CompareView cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel} />
+      <CompareView cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
+        diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} />
 
       <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 12 }}>
         <table style={{ borderCollapse: 'collapse', minWidth: 'min(420px, 100%)', maxWidth: '100%' }}><tbody>
@@ -888,7 +976,16 @@ function CompareView(props) {
     {top}
     <div style={{ background: color, color: '#fff', fontWeight: 700, padding: '5px 8px', marginTop: 8 }}>{compareHeadline(c)}</div>
     {c.status === 'agrees' && props.open && props.canReconcile && j.source === 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>Everything matches. To lock the month, press “Reconcile automatically” below: it ticks the matching bank lines and reconciles.</div> : null}
-    {c.status === 'agrees' && props.open && j.source !== 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>Everything matches KTC’s Wave record for this month. Locking a month on the Wave record comes with the next update.</div> : null}
+    {props.fixMsg ? <div data-fix-msg="1" style={{ fontSize: 13, marginTop: 6, fontWeight: 700, color: /^Done/.test(props.fixMsg) ? '#86efac' : '#fca5a5' }}>{props.fixMsg}</div> : null}
+    {c.status === 'agrees' && props.open && j.source !== 'feed' && j.can_reconcile_wave ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 6 }}>
+      <span style={{ color: '#86efac' }}>Everything matches KTC’s Wave record for this month.</span>
+      <button type="button" style={GREEN_BTN} disabled={props.fixBusy} onClick={props.onReconcileWave}>Reconcile (Wave record)</button>
+      <span style={{ color: C.dim }}>locks the month; the database checks the Wave opening and closing again</span></div> : null}
+    {c.status === 'agrees' && props.open && j.source !== 'feed' && !j.can_reconcile_wave ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>Everything matches KTC’s Wave record for this month.{j.fix_sql === false ? ' Locking it on the Wave record needs one database step that is not installed yet.' : !props.canReconcile ? ' Reconciling is for the people switched on to reconcile.' : ''}</div> : null}
+    {c.status === 'differs' && props.open && j.can_note ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 6 }}>
+      <span>Fix the items below one by one (each says why and what to do). If a difference is understood and should stay:</span>
+      <button type="button" style={AMBER_BTN} disabled={props.fixBusy} onClick={props.onNote}>Reconcile with a note</button></div> : null}
+    {j.company === 'ktc' && j.source !== 'feed' && j.fix_sql === false ? <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>The fix buttons need one database step that is not installed yet; the reasons and suggestions below still show.</div> : null}
     <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>Hub side: {src} for {c.period.from} to {c.period.to} (lines up to 10 days either side are used to find dates that differ).{srcNote}{crossNote}{j.hub.length ? '' : ' The Hub has no lines for this account on these days.'}</div>
     <div style={{ overflowX: 'auto', marginTop: 8 }}>
       <table style={{ borderCollapse: 'collapse', minWidth: 'min(520px, 100%)' }}><thead><tr>
@@ -898,12 +995,18 @@ function CompareView(props) {
       </tbody></table>
       {c.hub.opening === null || c.hub.opening === undefined ? <div style={{ color: C.dim, fontSize: 12 }}>The Hub has no balance of its own for this account here, so its closing is the statement’s opening plus the Hub’s lines.</div> : null}
     </div>
-    {c.concerns.length > 0 && <div style={{ marginTop: 10 }}>
-      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>To look at ({c.concerns.length}) — biggest first</div>
-      {c.concerns.map(function (x, i) {
-        var ls = LEVEL_STYLE[x.level] || LEVEL_STYLE.info;
-        return <div key={i} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: 13, padding: '3px 0', borderBottom: '1px solid ' + C.line }}>
-          <span style={Object.assign({}, block(ls.bg), { flex: '0 0 auto', color: ls.bg === C.amber ? '#000' : '#fff' })}>{ls.text}</span><span style={{ minWidth: 0 }}>{x.text}</span>
+    {(props.diag || []).length > 0 && <div style={{ marginTop: 10 }}>
+      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>To look at ({props.diag.length}) — biggest first, each with why and the suggested fix</div>
+      {props.diag.map(function (x, i) { return <DiagItem key={i} x={x} canFix={!!j.can_fix} canNote={!!j.can_note} open={props.open} busy={props.fixBusy} onFix={props.onFix} />; })}
+    </div>}
+    {(j.fixes || []).length > 0 && <div data-fixes="1" style={{ marginTop: 10 }}>
+      <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>Fixes made from this statement ({j.fixes.length}) — kept for good; Wave itself is not changed</div>
+      {j.fixes.map(function (f) {
+        return <div key={f.id} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap', fontSize: 13, padding: '3px 0', borderBottom: '1px solid ' + C.line }}>
+          <span style={{ color: C.dim, whiteSpace: 'nowrap' }}>{String(f.fixed_at || '').replace('T', ' ').substring(0, 16)} UTC · {f.fixed_by_name || '?'}</span>
+          <span style={{ minWidth: 0, flex: '1 1 300px', textDecoration: f.undone ? 'line-through' : 'none' }}>{fixWords(f, props.card)}{f.reason ? <span style={{ color: C.dim }}>{' — ' + f.reason}</span> : null}</span>
+          {f.undone ? <span style={{ color: C.dim }}>undone</span> : null}
+          {f.can_undo && j.can_fix && props.open ? <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} disabled={props.fixBusy} onClick={function () { props.onUndo(f); }}>Undo</button> : null}
         </div>;
       })}
     </div>}
@@ -921,6 +1024,38 @@ function CompareView(props) {
       </div>;
     })}
   </div>;
+}
+// v55.83-AHH — one item of "To look at": what differs, why, the suggested fix (a button when it can be done from here), and the other ways
+var GREEN_BTN = Object.assign({}, btn, { background: C.green, color: '#fff', border: '1px solid ' + C.green, fontWeight: 700 });
+var AMBER_BTN = Object.assign({}, btn, { background: C.amber, color: '#000', border: '1px solid ' + C.amber, fontWeight: 700 });
+function DiagItem(props) {
+  var x = props.x; var ls = LEVEL_STYLE[x.level] || LEVEL_STYLE.info; var s = x.suggest;
+  var canDo = !!(s && (s.action === 'exclude' || s.action === 'date') && props.canFix && props.open);
+  var alts = (x.alts || []).filter(function (a) { return a.action === 'note' ? (props.canNote && props.open) : (props.canFix && props.open); });
+  return <div data-diag="1" style={{ fontSize: 13, padding: '5px 0', borderBottom: '1px solid ' + C.line }}>
+    <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+      <span style={Object.assign({}, block(ls.bg), { flex: '0 0 auto', color: ls.bg === C.amber ? '#000' : '#fff' })}>{ls.text}</span><span style={{ minWidth: 0 }}>{x.what}</span>
+    </div>
+    {x.why ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.line }}><b>Why: </b>{x.why}</div> : null}
+    {s ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.green }}><b style={{ color: '#86efac' }}>Suggested fix: </b>{s.label}{s.effect ? <span style={{ color: C.dim }}>{' — ' + s.effect}</span> : null}</div> : null}
+    {(canDo || (s && s.action === 'open_prior') || alts.length > 0) && <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 5, paddingLeft: 10 }}>
+      {canDo ? <button type="button" style={GREEN_BTN} disabled={props.busy} onClick={function () { props.onFix(s); }}>Do the suggested fix</button> : null}
+      {s && s.action === 'open_prior' ? <button type="button" style={btn} onClick={function () { props.onFix(s); }}>Open the previous statement</button> : null}
+      {alts.length ? <select style={Object.assign({}, ctl, { maxWidth: '100%', minWidth: 0 })} value="" disabled={props.busy} onChange={function (e) { var a = alts[Number(e.target.value)]; if (a) { props.onFix(a); } }}>
+        <option value="">Fix it another way…</option>
+        {alts.map(function (a, k) { return <option key={k} value={k}>{a.label}</option>; })}
+      </select> : null}
+    </div>}
+  </div>;
+}
+function fixWords(f, card) {
+  var acct = (f.lines || []).filter(function (l) { return l.type === 'Cash and Bank' || l.type === 'Credit Card'; })[0] || (f.lines || [])[0];
+  var amt = acct ? ' ' + centsText(Math.abs((acct.debit_minor || 0) - (acct.credit_minor || 0))) : '';
+  var what = (f.lines || [])[0] ? ' (' + (f.lines[0].description || 'Wave line') + amt + ')' : '';
+  if (f.kind === 'date') { return 'Hub date changed ' + (f.from || '?') + ' → ' + (f.to || '?') + what; }
+  if (f.kind === 'exclude') { return 'Taken out of the Hub’s record' + what; }
+  if (f.kind === 'undo') { return 'Undo of the fix made earlier' + what; }
+  return f.kind;
 }
 function CompareRow(props) {
   var r = props.r; var card = props.card;
@@ -977,7 +1112,15 @@ function eventText(e) {
   if (e.action === 'tick') { return (a.added ? a.added + ' ticked' : '') + (a.added && a.removed ? ', ' : '') + (a.removed ? a.removed + ' unticked' : '') + (a.source === 'auto' ? ' (from the PDF)' : ''); }
   if (e.action === 'reconcile') { return 'Reconciled and locked'; }
   if (e.action === 'archive_accept') { return 'Accepted as reconciled from the 2025 archive' + (a.month ? ' (' + String(a.month).substring(0, 7) + ')' : '') + ': closing ' + money(a.closing_minor) + ' equals the archive closing to the cent; locked'; }
-  if (e.action === 'reopen') { return 'Reopened' + (b.basis === 'archive' ? ' (it was accepted from the 2025 archive)' : '') + (a.reason ? ': ' + a.reason : ''); }
+  if (e.action === 'reopen') { return 'Reopened' + (b.basis === 'archive' ? ' (it was accepted from the 2025 archive)' : b.basis === 'wave' ? ' (it was reconciled on KTC’s Wave record)' : b.basis === 'note' ? ' (it was reconciled with a note)' : '') + (a.reason ? ': ' + a.reason : ''); }
+  if (e.action === 'line_fix') {
+    if (a.kind === 'date') { return 'Fix: the Hub date of a Wave line changed' + (b.counts_on ? ' from ' + b.counts_on : '') + ' to ' + a.counts_on + (a.reason ? ': ' + a.reason : ''); }
+    if (a.kind === 'exclude') { return 'Fix: a Wave line taken out of the Hub’s record' + (a.reason ? ': ' + a.reason : ''); }
+    if (a.kind === 'undo') { return 'Fix undone' + (a.reason ? ': ' + a.reason : ''); }
+    return 'Fix';
+  }
+  if (e.action === 'wave_reconcile') { return 'Reconciled on KTC’s Wave record and locked (closing ' + money(a.closing_minor) + ')'; }
+  if (e.action === 'note_reconcile') { return 'Reconciled with a note and locked' + (a.difference_minor ? ' (difference ' + money(a.difference_minor) + ' left)' : '') + (a.note ? ': ' + a.note : ''); }
   if (e.action === 'void') { return 'Voided' + (a.reason ? ': ' + a.reason : ''); }
   return e.action;
 }

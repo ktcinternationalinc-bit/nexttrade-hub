@@ -211,6 +211,8 @@ async function statementRow(who, id) {
 // and the comparison 'unavailable', so the screen never breaks.
 export var ARCHIVE_ACCEPT_SQL = 'sql/v55-83-AHD-statement-accept-archive.sql';
 export var ARCHIVE_STEP_MISSING = 'Kept as Reconciled (2025 archive). The step that also records it in the new reconciliation is not installed yet (the super admin runs ' + ARCHIVE_ACCEPT_SQL + ' once). Nothing was changed and nothing breaks.';
+// v55.83-AHH — how a month was reconciled: by its lines, from the 2025 archive, on KTC's Wave record, or with a note (a difference left)
+function basisOf(b) { return b === 'archive' || b === 'wave' || b === 'note' ? b : 'lines'; }
 function cents(v) { if (v === null || v === undefined || v === '') { return null; } var n = Number(v); return isCents(n) ? n : null; }
 async function archiveNumbers(db, ym, four) {
   var r;
@@ -261,7 +263,7 @@ async function attachArchiveChecks(who, accounts, statements, archive) {
   want.forEach(function (w) {
     var row = rows[w.s.id] || null;
     w.s.archive_check = archiveCheck({ period_from: w.s.period_from, period_to: w.s.period_to, closing_minor: row ? cents(row.closing_minor) : null }, row ? nums[w.four + '|' + w.ym] : null, w.ym);
-    if (row && row.reconciled_basis) { w.s.reconciled_basis = row.reconciled_basis === 'archive' ? 'archive' : 'lines'; }
+    if (row && row.reconciled_basis) { w.s.reconciled_basis = basisOf(row.reconciled_basis); }
     if (reopened[w.s.id] && (!row || row.status === 'open')) { w.s.reopened = true; w.s.status = 'open'; }
     if (row && Number.isSafeInteger(Number(row.revision))) { w.s.revision = Number(row.revision); } // for "accept the months that agree"
   });
@@ -326,7 +328,7 @@ function sanitizeEvent(e, payroll) {
   } else if (e.action === 'file') { after = { bytes: a.bytes }; }
   else if (e.action === 'open_file') { after = null; }
   else {
-    var keep = ['period_from', 'period_to', 'closing_minor', 'closing_source', 'opening_minor', 'opening_source', 'status', 'reason', 'difference_minor', 'released', 'basis', 'month'];
+    var keep = ['period_from', 'period_to', 'closing_minor', 'closing_source', 'opening_minor', 'opening_source', 'status', 'reason', 'difference_minor', 'released', 'basis', 'month', 'kind', 'counts_on', 'note', 'fix_id', 'undo_of'];
     after = {}; before = {};
     keep.forEach(function (k) { if (a[k] !== undefined) { after[k] = typeof a[k] === 'string' ? maskDigits(a[k]) : a[k]; } if (b[k] !== undefined) { before[k] = typeof b[k] === 'string' ? maskDigits(b[k]) : b[k]; } });
   }
@@ -380,7 +382,7 @@ async function detailAction(who, body) {
   var archive = four ? await archiveFor(who, four, st.period_from, st.period_to, st.closing_minor) : null;
   var priorArchive = four && prior && prior.status !== 'reconciled' ? await archiveFor(who, four, prior.period_from, prior.period_to, prior.closing_minor) : null;
   var basisRow = st.status === 'reconciled' ? await statementBasis(who, st.id) : null;
-  var basis = basisRow && basisRow.reconciled_basis ? (basisRow.reconciled_basis === 'archive' ? 'archive' : 'lines') : (st.status === 'reconciled' ? 'lines' : null);
+  var basis = basisRow && basisRow.reconciled_basis ? basisOf(basisRow.reconciled_basis) : (st.status === 'reconciled' ? 'lines' : null);
   if (archive) {
     archive.accepted = basis === 'archive';
     archive.can_accept = !!(rights.reconcile && st.status === 'open' && archive.reconciled === true && archive.check && archive.check.state === 'agrees');
@@ -388,6 +390,7 @@ async function detailAction(who, body) {
   return json({ ok: true, company: co, company_name: STATEMENT_COMPANY_NAMES[co], rights: rights, can_reopen: mayReopen(rights, st.effective) && st.status === 'reconciled', can_open_pdf: rights.payroll === true,
     archive: archive, prior_archive: priorArchive,
     statement: { id: st.id, account_key: st.account_key, period_from: st.period_from, period_to: st.period_to, status: st.status, effective: st.effective, reconciled_basis: basis,
+      reconciled_note: basis === 'note' && basisRow && basisRow.reconciled_note ? maskDigits(String(basisRow.reconciled_note)) : null,
       opening_minor: st.opening_minor === null || st.opening_minor === undefined ? null : Number(st.opening_minor), opening_source: st.opening_source || null, opening_by_name: st.opening_by_name || null, opening_at: st.opening_at || null,
       opening_approved_by_name: st.opening_approved_by_name || null, opening_approved_at: st.opening_approved_at || null, opening_typed_by_me: !!(st.opening_by && st.opening_by === who.profileId),
       closing_minor: st.closing_minor === null || st.closing_minor === undefined ? null : Number(st.closing_minor), closing_source: st.closing_source || null, closing_by_name: st.closing_by_name || null, closing_at: st.closing_at || null,
@@ -511,7 +514,7 @@ async function afterUpload(who, co, key, sid, created, sentClosing) {
     var row = await statementBasis(who, sid);
     if (!row) { return out; }
     out.status = row.status || null; out.revision = Number.isSafeInteger(Number(row.revision)) ? Number(row.revision) : null;
-    out.reconciled_basis = row.status === 'reconciled' ? (row.reconciled_basis === 'archive' ? 'archive' : 'lines') : null;
+    out.reconciled_basis = row.status === 'reconciled' ? basisOf(row.reconciled_basis) : null;
     var saved = cents(row.closing_minor);
     if (!created && sentClosing !== null) {
       if (saved === null) {
@@ -724,6 +727,9 @@ async function lineStatements(who, body) {
 // Who: the people who may open this company's statement PDFs (it shows payroll), for an account they may see, inside their history window.
 var COMPARE_DAYS = 10;
 var COMPARE_FEED_PAGES = 7;
+// v55.83-AHH — the comparison also reads the Hub lines this far around the statement, so a line the Hub dates in another month is
+// found ("the Hub has it on 2 Mar"); only the ±10 days are compared line by line (statement-compare.js)
+var FAR_DAYS = 45;
 async function compareFeed(db, cid, ids, from, to) {
   var all = [];
   for (var p = 0; p < COMPARE_FEED_PAGES; p++) {
@@ -736,6 +742,54 @@ async function compareFeed(db, cid, ids, from, to) {
   return { error: { message: 'too many lines' } };
 }
 function inDays(d, w) { return !!(w && d && d >= w.from && d <= w.to); }
+// the Wave account names of this account (last 3 or 4 digits, no doubt allowed) — the comparison and the Wave reconcile use the same
+async function waveNamesFor(who, cid, acc, upTo) {
+  var names = await waveTotals(who.db, '2000-01-01', upTo);
+  if (names.error) { return { error: true }; }
+  var everyone = await rpc(who.db, 'acct_stmt_account_list', { p_companies: [cid], p_private: true });
+  if (everyone.fail) { return { fail: everyone.fail }; }
+  var others = (everyone.data || []).filter(function (a) { return a && a.company_id === cid && a.kind === acc.kind && a.account_key !== acc.account_key; }).map(function (a) { return a.last_four; });
+  var pick = waveAccountsFor(names.rows, acc.last_four, acc.kind, others);
+  var type = acc.kind === 'card' ? WAVE_CARD_TYPE : WAVE_BANK_TYPE;
+  // every KTC bank / card account name in Wave (masked): a line booked to one of them is money moved between own accounts
+  var own = []; (names.rows || []).forEach(function (r) { if (r && (r.account_type === WAVE_BANK_TYPE || r.account_type === WAVE_CARD_TYPE) && own.indexOf(r.account_name) < 0) { own.push(r.account_name); } });
+  return { names: pick.names, why: pick.why || null, type: type, rows: names.rows, own: own };
+}
+// the statements just before and just after this one (same account, not voided, inside the person's window), with their newest PDF
+async function neighbourStatements(who, s) {
+  var out = [];
+  try {
+    var b = await who.db.from('acct_stmt_statements').select('id, period_from, period_to, status').eq('company_id', s.company_id).eq('account_key', s.account_key)
+      .neq('status', 'void').lt('period_to', s.period_from).order('period_to', { ascending: false }).limit(1);
+    var a = await who.db.from('acct_stmt_statements').select('id, period_from, period_to, status').eq('company_id', s.company_id).eq('account_key', s.account_key)
+      .neq('status', 'void').gt('period_from', s.period_to).order('period_from', { ascending: true }).limit(1);
+    var list = [];
+    if (!b.error && b.data && b.data[0] && (!who.floor || b.data[0].period_from >= who.floor)) { list.push(Object.assign({ position: 'before' }, b.data[0])); }
+    if (!a.error && a.data && a.data[0]) { list.push(Object.assign({ position: 'after' }, a.data[0])); }
+    if (!list.length) { return out; }
+    var f = await who.db.from('acct_stmt_files').select('id, statement_id, uploaded_at').in('statement_id', list.map(function (x) { return x.id; }));
+    if (f.error) { return out; }
+    list.forEach(function (x) {
+      var files = (f.data || []).filter(function (y) { return y.statement_id === x.id; }).sort(function (p, q) { return String(q.uploaded_at).localeCompare(String(p.uploaded_at)); });
+      if (files.length) { out.push({ id: x.id, position: x.position, period_from: x.period_from, period_to: x.period_to, status: x.status, file_id: files[0].id }); }
+    });
+  } catch (e) { return []; }
+  return out;
+}
+// the fixes made from this statement (wave_stmt_fix_list) — words masked like every other line on this screen
+async function fixList(who, sid) {
+  var r;
+  try { r = await who.db.rpc('wave_stmt_fix_list', { p_statement: sid, p_private: who.privateAll }); } catch (e) { return { missing: true, fixes: [] }; }
+  if (r.error) { return { missing: true, fixes: [] }; }
+  if (!r.data || r.data.ok !== true) { return { missing: false, fixes: [] }; }
+  return { missing: false, fixes: (r.data.fixes || []).map(function (f) {
+    return { id: Number(f.id), kind: f.kind, wave_transaction_id: f.wave_transaction_id, undo_of: f.undo_of === null ? null : Number(f.undo_of), reason: maskDigits(String(f.reason || '')),
+      fixed_by_name: f.fixed_by_name || null, fixed_at: f.fixed_at, undone: f.undone === true, can_undo: f.can_undo === true,
+      from: f.kind === 'date' ? (f.before && f.before.counts_on ? f.before.counts_on : (f.after ? f.after.wave_date : null)) : null,
+      to: f.kind === 'date' && f.after ? f.after.counts_on : null,
+      lines: (f.lines || []).map(function (l) { return { account: maskDigits(String(l.account || '')), type: l.type || null, date: l.date, debit_minor: Number(l.debit_minor) || 0, credit_minor: Number(l.credit_minor) || 0, description: maskDigits(String(l.description || '')).substring(0, 120) }; }) };
+  }) };
+}
 async function compareLinesAction(who, body) {
   var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
   if (!sr.rights.payroll) { return fail(NO_PAYROLL_PDF, 403); }
@@ -746,33 +800,33 @@ async function compareLinesAction(who, body) {
   if (!acc) { return fail(WORDS.account[0], 403); }
   var lo = addDays(s.period_from, -COMPARE_DAYS); var hi = addDays(s.period_to, COMPARE_DAYS);
   if (who.floor && lo < who.floor) { lo = who.floor; }
-  var days = sourceDays(co, lo, hi, KTC_WAVE_LAST_DAY);
+  var wlo = addDays(s.period_from, -FAR_DAYS); var whi = addDays(s.period_to, FAR_DAYS);
+  if (who.floor && wlo < who.floor) { wlo = who.floor; }
+  var days = sourceDays(co, wlo, whi, KTC_WAVE_LAST_DAY);
   var out = { ok: true, statement_id: s.id, company: co, kind: acc.kind, last_four: acc.last_four, period: { from: s.period_from, to: s.period_to },
-    window: { from: lo, to: hi }, wave_last_day: co === 'ktc' ? KTC_WAVE_LAST_DAY : null, source: 'feed', wave_accounts: [], wave_why: null,
-    hub: [], cross: [], cross_from: null, hub_opening: null, hub_opening_words: null };
+    window: { from: lo, to: hi }, far: { from: wlo, to: whi }, wave_last_day: co === 'ktc' ? KTC_WAVE_LAST_DAY : null, source: 'feed', wave_accounts: [], wave_why: null,
+    hub: [], cross: [], cross_from: null, hub_opening: null, hub_opening_words: null, own_accounts: [], neighbours: [], fixes: [], fix_sql: null,
+    can_fix: false, can_reconcile_wave: false, can_note: !!(sr.rights.reconcile && s.status === 'open'), fix_range: { from: FIX_FIRST_DAY, to: KTC_WAVE_LAST_DAY } };
   // the bank feed of this account (pending and duplicate lines are never counted)
   var feed = [];
   var ids = (acc.feed_ids || []).filter(function (x) { return !!x; });
   if (ids.length) {
-    var fr = await compareFeed(who.db, cid, ids, addDays(lo, -5), addDays(hi, 5));
+    var fr = await compareFeed(who.db, cid, ids, addDays(wlo, -5), addDays(whi, 5));
     if (fr.error) { return fail('The bank feed could not be read. Nothing was compared.', 503); }
     feed = fr.rows.filter(function (t) { return t && t.pending !== true && t.review_status !== 'duplicate'; }).map(function (t) { return feedLineOf(t, maskDigits); })
-      .filter(function (l) { return l.amount !== null && l.date >= lo && l.date <= hi; });
+      .filter(function (l) { return l.amount !== null && l.date >= wlo && l.date <= whi; });
     var first = await who.db.from('bank_transactions').select('date').eq('wave_business_id', cid).in('account_id', ids).order('date', { ascending: true }).limit(1);
     if (!first.error && first.data && first.data[0] && first.data[0].date) { out.cross_from = String(first.data[0].date).substring(0, 10); }
   }
   var wave = null;
   if (days.wave) {
-    // every Wave account name up to the end of the window: which of them is this account (last 3 or 4 digits, no doubt allowed)
-    var names = await waveTotals(who.db, '2000-01-01', hi);
-    if (names.error) { return fail('KTC’s Wave record could not be read. Nothing was compared.', 503); }
-    var everyone = await rpc(who.db, 'acct_stmt_account_list', { p_companies: [cid], p_private: true });
-    if (everyone.fail) { return everyone.fail; }
-    var others = (everyone.data || []).filter(function (a) { return a && a.company_id === cid && a.kind === acc.kind && a.account_key !== acc.account_key; }).map(function (a) { return a.last_four; });
-    var pick = waveAccountsFor(names.rows, acc.last_four, acc.kind, others);
-    out.wave_why = pick.why || null;
+    var pick = await waveNamesFor(who, cid, acc, whi);
+    if (pick.fail) { return pick.fail; }
+    if (pick.error) { return fail('KTC’s Wave record could not be read. Nothing was compared.', 503); }
+    out.wave_why = pick.why;
+    out.own_accounts = pick.own.map(function (n) { return maskDigits(n); });
     if (pick.names.length) {
-      var type = acc.kind === 'card' ? WAVE_CARD_TYPE : WAVE_BANK_TYPE;
+      var type = pick.type;
       var wl = await waveLines(who.db, days.wave.from, days.wave.to);
       if (wl.error || !wl.complete) { return fail('KTC’s Wave record could not be read in full. Nothing was compared.', 503); }
       wave = wl.rows.filter(function (r) { return r && r.account_type === type && pick.names.indexOf(r.account_name) >= 0; }).map(function (r) { return waveLineOf(r, maskDigits); })
@@ -799,9 +853,135 @@ async function compareLinesAction(who, body) {
     out.hub = feed;
   }
   out.hub.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  // v55.83-AHH — what can be fixed from here, the fixes already made, and the statements before / after (their PDFs are read in the browser)
+  out.neighbours = await neighbourStatements(who, s);
+  if (co === 'ktc') {
+    var fl = await fixList(who, s.id);
+    out.fixes = fl.fixes; out.fix_sql = !fl.missing;
+    out.can_fix = !!(wave && !fl.missing && sr.rights.reconcile && s.status === 'open' && s.period_to >= FIX_FIRST_DAY && s.period_from <= KTC_WAVE_LAST_DAY);
+    out.can_reconcile_wave = !!(wave && !fl.missing && sr.rights.reconcile && s.status === 'open' && s.period_to >= FIX_FIRST_DAY && s.period_to <= KTC_WAVE_LAST_DAY && s.period_from >= '2025-12-01');
+  }
   return json(out);
 }
 
+// ── v55.83-AHH: fix what the comparison found, and reconcile on the Wave record / with a note ─────────────────────────────────────
+// Max 13 Dec 2026: "there has to be a way to fix things ... you need to audit it"; "i need to be able to change the date of this charge
+// or update it against the statement"; "you have to give me a suggestion on why it's happening". Every fix is one database step
+// (sql/v55-83-AHH-statement-fixes.sql) that checks everything itself and keeps the fix in wave_history.statement_fixes for good, and a
+// line in the statement's own history. Wave itself is never changed.
+export var FIX_SQL = 'sql/v55-83-AHH-statement-fixes.sql';
+var FIX_FIRST_DAY = '2026-01-01';
+var WAVE_TXN = /^[0-9A-Za-z_:-]{1,80}$/;
+var FIX_NOT_INSTALLED = 'The fix buttons need one database step that is not installed yet (the super admin runs ' + FIX_SQL + ' once). Nothing was changed.';
+function isDay(d) { return /^\d{4}-\d{2}-\d{2}$/.test(String(d || '')) && !isNaN(Date.parse(d + 'T00:00:00Z')); }
+var FIX_WORDS = {
+  other_account: ['This Wave line is not on this statement’s account, so it is not fixed from here. Nothing was changed.', 409],
+  ambiguous: ['Another KTC account ends with the same digits, so this Wave line cannot be tied to this account for sure. Nothing was changed.', 409],
+  no_line: ['That Wave line is not in KTC’s Wave record any more. Press Check again. Nothing was changed.', 409],
+  dates: ['Fixes here are for KTC’s Wave record from 1 Jan 2026 to 31 Oct 2026 (2025 stays on its reconciled archive; from 1 Nov 2026 the bank feed is the record). Nothing was changed.', 409],
+  window: ['That date is before your history window. Nothing was changed.', 403],
+  too_far: ['The new date is more than 62 days from the date the Hub has now. Check the date. Nothing was changed.', 409],
+  already_out: ['That Wave line is already taken out of the Hub’s record. Press Check again. Nothing was changed.', 409],
+  same_date: ['It already counts on that date. Nothing was changed.', 409],
+  set_earlier: ['This line’s date was set by an approved fix earlier (not from a statement), so it is not changed here. Ask the super admin. Nothing was changed.', 409],
+  keep: ['The line to keep is not in KTC’s Wave record (or it was taken out). Press Check again. Nothing was changed.', 409],
+  no_fix: ['That fix is not on this statement. Press Check again. Nothing was changed.', 409],
+  not_newest: ['A later fix of the same Wave line is still in place. Undo that one first. Nothing was changed.', 409],
+  undone: ['That fix was already undone. Nothing was changed.', 409],
+  changed_elsewhere: ['That line was changed in another way since this fix, so the fix is not undone from here. Ask the super admin. Nothing was changed.', 409],
+  no_wave: ['Reconciling on the Wave record is for KTC bank and card statements. Nothing was changed.', 409],
+  wave_dates: ['Reconciling on the Wave record is for statements ending from 1 Jan 2026 to 31 Oct 2026 (2025 months use the archive; from 1 Nov 2026 tick the bank feed lines). Nothing was changed.', 409],
+  wave_account: ['The Wave accounts of this bank account could not be matched for sure (another account ends with the same digits, or a Wave name is missing). Nothing was changed.', 409],
+  note: ['Write a note of at least 20 characters saying why the difference is left. Nothing was changed.', 400],
+  reason: ['Give a reason of at least 10 characters (it is kept with the fix). Nothing was changed.', 400]
+};
+function fixDbAnswer(r) {
+  if (r && r.ok === true) { return null; }
+  var code = r && r.error ? String(r.error) : 'invalid';
+  if (code === 'month_reconciled') {
+    return fail('That date falls in a statement already reconciled (account ••' + String(r.last_four || '').slice(-4) + ', ' + r.period_from + ' to ' + r.period_to + '). Reopen that statement first. Nothing was changed.', 409, { code: code });
+  }
+  if (code === 'wave_difference') {
+    var od = Number(r.opening) - Number(r.wave_opening); var cd = Number(r.closing) - Number(r.wave_closing);
+    return fail('Not reconciled: the Wave record has opening ' + centsText(Number(r.wave_opening)) + ' and closing ' + centsText(Number(r.wave_closing)) + '; the statement has ' + centsText(Number(r.opening)) + ' and ' + centsText(Number(r.closing)) +
+      (od ? ' — opening difference ' + centsText(od) : '') + (cd ? ' — closing difference ' + centsText(cd) : '') + '. Fix the lines listed above, then try again. Nothing was changed.', 409, { code: code, opening_difference: od, closing_difference: cd });
+  }
+  if (FIX_WORDS[code]) { return fail(FIX_WORDS[code][0], FIX_WORDS[code][1], { code: code }); }
+  return dbAnswer(r);
+}
+async function rpcFix(db, name, args) {
+  var r;
+  try { r = await db.rpc(name, args); } catch (e) { return { fail: fail('The database could not be reached. Nothing was changed.', 503) }; }
+  if (r && r.error) {
+    var c = r.error.code;
+    if (c === 'PGRST202' || c === '42883' || c === '42P01' || c === 'PGRST205' || c === '3F000') { return { fail: fail(FIX_NOT_INSTALLED, 503, { code: 'not_installed' }) }; }
+    // no database code: the answer may have been lost on the way after the fix was saved — never "Nothing was changed" here
+    return { fail: fail('The answer from the database was lost. Press Check again to see whether the fix was saved before trying again.', 502, { lost: true }) };
+  }
+  return { data: r ? r.data : null };
+}
+function maskedLines(lines) {
+  return (lines || []).map(function (l) { return { account: maskDigits(String(l.account || '')), date: l.date, debit_minor: Number(l.debit_minor) || 0, credit_minor: Number(l.credit_minor) || 0 }; });
+}
+async function fixAction(who, body, action) {
+  var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
+  if (!sr.rights.reconcile) { return fail('Fixing lines is for the super admin and the accountants switched on for this company’s bank statements.', 403); }
+  if (!sr.rights.payroll) { return fail(NO_PAYROLL_PDF, 403); }
+  if (sr.company !== 'ktc') { return fail('Lines are fixed here on KTC’s Wave record only (up to 31 Oct 2026). Bank feed lines are fixed in Bank transactions. Nothing was changed.', 409); }
+  var why = typeof body.reason === 'string' ? body.reason.trim().substring(0, 500) : '';
+  if (why.length < 10) { return fail(FIX_WORDS.reason[0], 400, { code: 'reason' }); }
+  var notBefore = who.floor || null;
+  var r;
+  if (action === 'fix_date') {
+    var txn = String(body.wave_transaction_id || ''); if (!WAVE_TXN.test(txn)) { return fail('Pick one Wave line. Nothing was changed.', 400); }
+    var d = String(body.counts_on || ''); if (!isDay(d)) { return fail('Pick the date. Nothing was changed.', 400); }
+    r = await rpcFix(who.db, 'wave_stmt_fix_date', { p_statement: sr.s.id, p_wave_transaction: txn, p_counts_on: d, p_reason: why, p_actor: who.profileId, p_private: who.privateAll, p_not_before: notBefore });
+  } else if (action === 'fix_exclude') {
+    var tx = String(body.wave_transaction_id || ''); if (!WAVE_TXN.test(tx)) { return fail('Pick one Wave line. Nothing was changed.', 400); }
+    var keep = body.keep_transaction_id === null || body.keep_transaction_id === undefined || body.keep_transaction_id === '' ? null : String(body.keep_transaction_id);
+    if (keep !== null && (!WAVE_TXN.test(keep) || keep === tx)) { return fail(FIX_WORDS.keep[0], 400, { code: 'keep' }); }
+    r = await rpcFix(who.db, 'wave_stmt_fix_exclude', { p_statement: sr.s.id, p_wave_transaction: tx, p_keep_transaction: keep, p_reason: why, p_actor: who.profileId, p_private: who.privateAll, p_not_before: notBefore });
+  } else {
+    var fid = Number(body.fix_id); if (!Number.isSafeInteger(fid) || fid <= 0) { return fail('Pick one fix. Nothing was changed.', 400); }
+    r = await rpcFix(who.db, 'wave_stmt_fix_undo', { p_statement: sr.s.id, p_fix: fid, p_reason: why, p_actor: who.profileId, p_private: who.privateAll, p_not_before: notBefore });
+  }
+  if (r.fail) { return r.fail; }
+  var no = fixDbAnswer(r.data); if (no) { return no; }
+  return json({ ok: true, fix_id: Number(r.data.fix_id), from: r.data.from || null, to: r.data.to || null, lines: maskedLines(r.data.lines) });
+}
+async function reconcileWaveAction(who, body) {
+  var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
+  if (!sr.rights.reconcile) { return fail('Reconciling is for the super admin and the accountants switched on for this company’s bank statements.', 403); }
+  if (sr.company !== 'ktc') { return fail(FIX_WORDS.no_wave[0], 409, { code: 'no_wave' }); }
+  var rev = body.revision; if (!Number.isSafeInteger(rev) || rev < 0) { return fail('Reload the statement and try again.', 400); }
+  var cid = COMPANY_IDS.ktc;
+  var al = await rpc(who.db, 'acct_stmt_account_list', { p_companies: [cid], p_private: who.privateAll });
+  if (al.fail) { return al.fail; }
+  var acc = (al.data || []).filter(function (a) { return a && a.company_id === cid && a.account_key === sr.s.account_key; })[0];
+  if (!acc) { return fail(WORDS.account[0], 403); }
+  var pick = await waveNamesFor(who, cid, acc, sr.s.period_to);
+  if (pick.fail) { return pick.fail; }
+  if (pick.error) { return fail('KTC’s Wave record could not be read. Nothing was changed.', 503); }
+  if (!pick.names.length) { return fail(FIX_WORDS.wave_account[0], 409, { code: 'wave_account' }); }
+  var r = await rpcFix(who.db, 'acct_stmt_reconcile_wave', { p_statement: sr.s.id, p_revision: rev, p_actor: who.profileId, p_private: who.privateAll, p_names: pick.names });
+  if (r.fail) { return r.fail; }
+  var no = fixDbAnswer(r.data); if (no) { return no; }
+  return json({ ok: true, revision: r.data.revision, basis: 'wave' });
+}
+async function reconcileNoteAction(who, body) {
+  var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
+  if (!sr.rights.reconcile) { return fail('Reconciling is for the super admin and the accountants switched on for this company’s bank statements.', 403); }
+  var rev = body.revision; if (!Number.isSafeInteger(rev) || rev < 0) { return fail('Reload the statement and try again.', 400); }
+  var note = typeof body.note === 'string' ? body.note.trim() : '';
+  if (note.length < 20 || note.length > 1000) { return fail(FIX_WORDS.note[0], 400, { code: 'note' }); }
+  var hubClosing = body.hub_closing === null || body.hub_closing === undefined ? null : body.hub_closing;
+  if (hubClosing !== null && !isCents(hubClosing)) { return fail('Something in the request is not valid. Nothing was changed.', 400); }
+  var src = ['wave', 'feed', 'wave+feed'].indexOf(String(body.source || '')) >= 0 ? String(body.source) : null;
+  var r = await rpcFix(who.db, 'acct_stmt_reconcile_note', { p_statement: sr.s.id, p_revision: rev, p_actor: who.profileId, p_private: who.privateAll, p_note: note, p_hub_closing: hubClosing, p_source: src });
+  if (r.fail) { return r.fail; }
+  var no = fixDbAnswer(r.data); if (no) { return no; }
+  return json({ ok: true, revision: r.data.revision, basis: 'note' });
+}
 // ── the one entry point ─────────────────────────────────────────────────────────────────────────────────────────────────────
 export async function statementsRequest(req, access) {
   var who = await statementIdentity(access);
@@ -825,6 +1005,9 @@ export async function statementsRequest(req, access) {
     if (action === 'archive_accept') { return await acceptArchive(who, body); }
     if (action === 'auto_reconcile') { return await autoReconcileAction(who, body); }
     if (action === 'compare_lines') { return await compareLinesAction(who, body); }
+    if (action === 'fix_date' || action === 'fix_exclude' || action === 'fix_undo') { return await fixAction(who, body, action); }
+    if (action === 'reconcile_wave') { return await reconcileWaveAction(who, body); }
+    if (action === 'reconcile_note') { return await reconcileNoteAction(who, body); }
     if (['set_closing', 'set_opening', 'approve_opening', 'tick', 'reconcile', 'reopen', 'void'].indexOf(action) >= 0) { return await writeAction(who, body, action); }
   } catch (e) {
     return fail('The server could not confirm the result. Refresh to check the saved status before retrying.', 500, { lost: true });
