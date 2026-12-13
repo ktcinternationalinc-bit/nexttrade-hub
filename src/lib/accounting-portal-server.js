@@ -15,7 +15,7 @@
 import { US_WAVE_BUSINESS_ID, businessOfInvoice } from './business-of';
 import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
 import { isArEligible } from './ar-eligibility';
-import { isInvoiceClosed, invoiceClosedTag, wavePaidWithoutClosed } from './invoice-closed';
+import { isInvoiceClosed, invoiceClosedTag, wavePaidWithoutClosed, CLOSED_KIND_WORDS, latestCloseReviews, closedKindOf, closedWhy } from './invoice-closed';
 import { isInvoiceSettled, settleDetailsFor } from './invoice-settled';
 import { isPaymentVoid } from './payment-matching';
 import { PAYROLL_RE } from './tax-pack-reports';
@@ -110,15 +110,20 @@ function windowNote(w, from) { return w.floor && from < w.floor ? 'You can see t
 // ═════════════════════════════════════════════════════ SALES ═════════════════════════════════════════════════════════════════════
 var INV_COLS = 'id, invoice_number, invoice_date, due_date, accounting_customer_id, total_amount, wave_imported_paid, currency, wave_business_id, wave_status, approval_status, record_status, source, wave_invoice_id, closed_reason, closed_amount, closed_at, release_number, po_so_number, terms, settled_at';
 var PAY_COLS = 'id, accounting_invoice_id, amount, payment_date, source, bank_transaction_id, voided, sync_status, memo';
+var CLOSE_REVIEW_COLS = 'id, accounting_invoice_id, kind, fee_shown, note, decided_by, decided_at';
+function reviewOf(data, inv) { return (data.reviews && data.reviews[inv.id]) || null; }
 
-// the status the accountant reads: open / paid / settled / written_off / draft / void (+ overdue on an open invoice)
-export function invoiceStatus(inv, balance, asOf) {
+// the status the accountant reads: open / paid / settled / marked_paid / draft / void (+ overdue on an open invoice)
+// marked_paid (was 'written_off' until 13 Dec 2026): closed in the Hub without the full money — nothing was written off (Max 13 Dec).
+// review = the invoice's newest invoice_close_reviews row (or none): a test invoice reads as void.
+export function invoiceStatus(inv, balance, asOf, review) {
   var rs = String(inv.record_status || 'active');
   if (rs === 'void' || rs === 'cancelled' || rs === 'deleted') { return { status: 'void', overdue: false }; }
   if (rs === 'archived') { return { status: 'archived', overdue: false }; }
   if (inv.wave_status === 'DRAFT') { return { status: 'draft', overdue: false }; }
   if (!isArEligible(inv)) { return { status: 'void', overdue: false }; }
-  if (balance <= 0.005) { return { status: (isInvoiceClosed(inv) && num(inv.closed_amount) > 0.005) ? 'written_off' : 'paid', overdue: false }; }
+  if (closedKindOf(inv, review) === 'test') { return { status: 'void', overdue: false }; }
+  if (balance <= 0.005) { return { status: (isInvoiceClosed(inv) && num(inv.closed_amount) > 0.005) ? 'marked_paid' : 'paid', overdue: false }; }
   if (isInvoiceSettled(inv)) { return { status: 'settled', overdue: false }; }
   var due = d10(inv.due_date) || d10(inv.invoice_date);
   return { status: 'open', overdue: !!(due && asOf && due < asOf) };
@@ -145,10 +150,13 @@ async function loadKtcSales(w, to) {
   if (cr.error) { return { error: cr.error }; }
   var cc = await db.from('customer_credits').select('id, accounting_customer_id, amount, status, applied_to_invoice_id, source_transaction_id, notes, created_at, wave_business_id').eq('wave_business_id', US_WAVE_BUSINESS_ID);
   if (cc.error && !isMissingDb(cc.error)) { return { error: cc.error }; }
+  // why each closed invoice is short (newest review row; table not installed yet = no reviews, the closed reason is shown)
+  var rv = await readIn(db, 'invoice_close_reviews', CLOSE_REVIEW_COLS, 'accounting_invoice_id', invs.filter(isInvoiceClosed).map(function (i) { return i.id; }));
+  if (rv.error && !isMissingDb(rv.error)) { return { error: rv.error }; }
   var custs = {}; (cr.rows || []).forEach(function (c) { custs[c.id] = c; });
   var payBy = {}; (pr.rows || []).forEach(function (p) { (payBy[p.accounting_invoice_id] = payBy[p.accounting_invoice_id] || []).push(p); });
   var credits = ((cc && cc.data) || []).filter(function (c) { return c.wave_business_id === US_WAVE_BUSINESS_ID && (!w.floor || !c.created_at || d10(c.created_at) >= w.floor) && (!c.created_at || d10(c.created_at) <= to); });
-  return { invoices: invs, payBy: payBy, custs: custs, credits: credits };
+  return { invoices: invs, payBy: payBy, custs: custs, credits: credits, reviews: rv.error ? {} : latestCloseReviews(rv.rows) };
 }
 function custName(data, inv) { var c = data.custs[inv.accounting_customer_id]; return (c && c.company_name) || 'Customer not named'; }
 // paid: Wave's paid figure (the closed part counted separately) + the Hub's dated payments (up to asOf when given)
@@ -162,12 +170,16 @@ function invoiceMoney(data, inv, asOf) {
 }
 function invoiceRow(data, inv, today) {
   var m = invoiceMoney(data, inv, null);
-  var st = invoiceStatus(inv, m.balance, today);
+  var review = reviewOf(data, inv);
+  var st = invoiceStatus(inv, m.balance, today, review);
   var tag = invoiceClosedTag(inv);
+  var kind = closedKindOf(inv, review); var isShort = !!kind && m.closed > 0.005;
   return { id: inv.id, number: inv.invoice_number || '', date: d10(inv.invoice_date), due: d10(inv.due_date), customer_id: inv.accounting_customer_id || null, customer: custName(data, inv),
     currency: inv.currency || 'USD', total: m.total, paid: r2(m.wave_paid + m.hub_paid), closed_amount: m.closed, balance: m.balance > 0 ? m.balance : 0, status: st.status, overdue: st.overdue,
     settled_on: isInvoiceSettled(inv) ? d10(inv.settled_at) : null, closed_reason: tag ? tag.label : null, source: inv.wave_invoice_id || inv.source === 'wave_import' ? 'Wave' : 'Hub',
-    release: inv.release_number || null };
+    release: inv.release_number || null,
+    // Not paid: what was never received on a closed invoice, and why (blank on every other invoice). Total = Paid + Not paid + Balance.
+    not_paid: isShort ? m.closed : null, closed_kind: kind || null, closed_words: kind ? CLOSED_KIND_WORDS[kind] : null, why: isShort ? closedWhy(inv, review) : null };
 }
 
 export async function sales(w, body) {
@@ -190,7 +202,7 @@ export async function sales(w, body) {
     var inPeriod = within(inv.invoice_date, useFrom, to);
     if (inPeriod) { invoices.push(row); }
     var m = invoiceMoney(data, inv, to);
-    var st = invoiceStatus(inv, m.balance_as_of, to);
+    var st = invoiceStatus(inv, m.balance_as_of, to, reviewOf(data, inv));
     var ck = (inv.accounting_customer_id || 'none') + '|' + (inv.currency || 'USD');
     var c = byCust[ck] || (byCust[ck] = { customer_id: inv.accounting_customer_id || null, customer: row.customer, currency: inv.currency || 'USD', invoices: 0, invoiced: 0, open_balance: 0, overdue: 0, settled_balance: 0, last_invoice: null, credit_available: 0 });
     if (inPeriod && st.status !== 'draft' && st.status !== 'void' && st.status !== 'archived') { c.invoices += 1; c.invoiced = r2(c.invoiced + m.total); }
@@ -204,14 +216,16 @@ export async function sales(w, body) {
       if (st.status === 'settled') { c.settled_balance = r2(c.settled_balance + m.balance_as_of); }
       if (days > 0 && st.status === 'open') { c.overdue = r2(c.overdue + m.balance_as_of); }
     }
-    // write-offs: closed without a payment, or settled inside the Hub — when the invoice or the write-off falls in the period
+    // Not paid (the tab was "Write-offs"): marked paid without the full money, or settled inside the Hub — when the invoice or the
+    // mark falls in the period. A test invoice is void, never a sale: not listed. Nothing here is booked as a write-off.
     var tag = invoiceClosedTag(inv);
-    if (tag && m.closed > 0.005 && (inPeriod || within(inv.closed_at, useFrom, to))) {
-      writeoffs.push({ id: inv.id, kind: 'closed', number: row.number, date: row.date, customer: row.customer, currency: row.currency, amount: m.closed, on: d10(inv.closed_at), reason: String(inv.closed_reason || '') });
+    if (tag && m.closed > 0.005 && row.closed_kind !== 'test' && (inPeriod || within(inv.closed_at, useFrom, to))) {
+      writeoffs.push({ id: inv.id, kind: 'closed', closed_kind: row.closed_kind, kind_words: row.closed_words, number: row.number, date: row.date, customer: row.customer, currency: row.currency,
+        amount: m.closed, not_paid: m.closed, on: d10(inv.closed_at), reason: row.why || String(inv.closed_reason || '') });
     }
     if (isInvoiceSettled(inv) && m.balance > 0.005 && (inPeriod || within(inv.settled_at, useFrom, to))) {
       writeoffs.push({ id: inv.id, kind: 'settled', number: row.number, date: row.date, customer: row.customer, currency: row.currency, amount: m.balance, on: d10(inv.settled_at),
-        reason: 'Settled inside the Hub — balance 0 as per settlement. It stays open in the tax reports and the books.' });
+        not_paid: m.balance, kind_words: 'Settled in the Hub', reason: 'Settled inside the Hub — balance 0 as per settlement. It stays open in the tax reports and the books.' });
     }
   });
   // customer credits (money a customer paid with no invoice to apply it to)
@@ -234,6 +248,7 @@ export async function sales(w, body) {
   open.sort(function (a, b) { return b.days_past_due - a.days_past_due; });
   notes.push('Invoices of the KTC US business only. Egypt invoices are never shown here.');
   notes.push('Drafts are Wave drafts (never sent). Settled invoices show balance 0 inside the Hub but stay open in the books and the tax reports.');
+  notes.push('Marked paid = closed in the Hub without the full money. Not paid shows what was never received and Why says why (for example a bank fee taken from the wire). Nothing is booked as a write-off.');
   return ok({ company: 'ktc', from: useFrom, to: to, as_of: to, kind: 'ktc', invoices: invoices, customers: customers, open: open, writeoffs: writeoffs, credits: credits, notes: notes, settle_detail: w.superAdmin === true });
 }
 
@@ -280,7 +295,12 @@ export async function salesInvoice(w, body) {
   if (pr.error) { return readFail('The payments'); }
   var cu = inv.accounting_customer_id ? await w.db.from('accounting_customers').select('id, company_name, contact_name, email, phone').eq('id', inv.accounting_customer_id).maybeSingle() : { data: null };
   var cc = await w.db.from('customer_credits').select('id, amount, status, applied_to_invoice_id, notes, created_at, wave_business_id').eq('applied_to_invoice_id', id);
-  var data = { payBy: {}, custs: {} }; data.payBy[id] = pr.data || []; if (cu && cu.data) { data.custs[cu.data.id] = cu.data; }
+  var data = { payBy: {}, custs: {}, reviews: {} }; data.payBy[id] = pr.data || []; if (cu && cu.data) { data.custs[cu.data.id] = cu.data; }
+  if (isInvoiceClosed(inv)) {
+    var rv1 = await readIn(w.db, 'invoice_close_reviews', CLOSE_REVIEW_COLS, 'accounting_invoice_id', [id]);
+    if (rv1.error && !isMissingDb(rv1.error)) { return readFail('Why the invoice is short'); }
+    data.reviews = rv1.error ? {} : latestCloseReviews(rv1.rows);
+  }
   var row = invoiceRow(data, inv, w.today);
   // the bank lines the payments came from (date and account ••last4; a private account stays "Private account")
   var lineIds = (pr.data || []).map(function (p) { return p.bank_transaction_id; }).filter(isUuid);
@@ -341,12 +361,12 @@ export async function salesStatement(w, body) {
   var currencies = []; mine.forEach(function (i) { var c = i.currency || 'USD'; if (currencies.indexOf(c) < 0) { currencies.push(c); } });
   var currency = currencies.indexOf(String(body.currency || '')) >= 0 ? String(body.currency) : (currencies.indexOf('USD') >= 0 ? 'USD' : currencies[0]);
   var events = [];
-  mine.filter(function (i) { return (i.currency || 'USD') === currency && isArEligible(i) && i.wave_status !== 'DRAFT'; }).forEach(function (i) {
+  mine.filter(function (i) { return (i.currency || 'USD') === currency && isArEligible(i) && i.wave_status !== 'DRAFT' && closedKindOf(i, reviewOf(data, i)) !== 'test'; }).forEach(function (i) {
     var m = invoiceMoney(data, i, null); var ref = i.invoice_number || '';
     events.push({ date: d10(i.invoice_date), type: 'Invoice', ref: ref, description: 'Invoice', debit: m.total, credit: 0 });
     if (m.wave_paid > 0.005) { events.push({ date: d10(i.invoice_date), type: 'Payment', ref: ref, description: 'Paid (recorded in Wave)', debit: 0, credit: m.wave_paid }); }
     var tag = invoiceClosedTag(i);
-    if (tag && m.closed > 0.005) { events.push({ date: d10(i.invoice_date), type: 'Closed', ref: ref, description: tag.label + ' (no payment recorded)', debit: 0, credit: m.closed }); }
+    if (tag && m.closed > 0.005) { var ck = closedKindOf(i, reviewOf(data, i)); events.push({ date: d10(i.invoice_date), type: 'Marked paid', ref: ref, description: CLOSED_KIND_WORDS[ck] + '. ' + closedWhy(i, reviewOf(data, i)) + ' (no payment recorded)', debit: 0, credit: m.closed }); }
     (data.payBy[i.id] || []).forEach(function (p) {
       if (isPaymentVoid(p)) { return; }
       var pd = d10(p.payment_date) || d10(i.invoice_date); if (pd > to || (w.floor && pd < w.floor)) { return; }

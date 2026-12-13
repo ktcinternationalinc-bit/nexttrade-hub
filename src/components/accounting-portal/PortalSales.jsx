@@ -1,18 +1,20 @@
 'use client';
 // Accounting portal — Sales (read-only). The customer invoices of ONE company for the period picked in the portal's top bar:
 //   Invoices (click one: its lines, payments, customer credits and settlement, with its own Excel / PDF), Customers (balances),
-//   Statement (one customer, opening to closing balance), Open balances (aging as of the period's end), Write-offs and Credits.
+//   Statement (one customer, opening to closing balance), Open balances (aging as of the period's end), Not paid and Credits.
+// Not paid (13 Dec 2026, Max: "it should actually show the 'not paid balance' of each of those that are assumed written off"): a closed
+// invoice was MARKED PAID, never written off — the Invoices list and the Not paid tab show what was never received and why.
 // Who may see it: the server decides (/api/accounting/accountant, area "sales" for this company). scope.companies[company].sales is
 // only used to show the "not switched on" line instead of calling. Every figure is the server's answer; nothing is written from here.
 // SWC-safe: var + string concatenation, no arrow functions, no template strings.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { portalCall, styles, Status, statusWords, Notice, Tabs, DataTable, DownloadButtons, runDownload, DetailPanel, Facts, textMatch, sumOf, docFor, money, PORTAL_SHORT } from '../AccountingPortalKit';
 
-var KIND_WORDS = { closed: 'Closed without payment', settled: 'Settled in the Hub' };
+var KIND_WORDS = { closed: 'Marked paid', settled: 'Settled in the Hub' };
 var BUCKETS = [['current', 'Current'], ['1_30', '1–30 days'], ['31_60', '31–60 days'], ['61_90', '61–90 days'], ['over_90', 'Over 90 days']];
 var BUCKET_WORDS = {}; BUCKETS.forEach(function (b) { BUCKET_WORDS[b[0]] = b[1]; });
 var NOT_COUNTED = { draft: 1, void: 1, archived: 1 };
-var KTC_TABS = [['invoices', 'Invoices'], ['customers', 'Customers'], ['statement', 'Statement'], ['open', 'Open balances'], ['writeoffs', 'Write-offs'], ['credits', 'Credits']];
+var KTC_TABS = [['invoices', 'Invoices'], ['customers', 'Customers'], ['statement', 'Statement'], ['open', 'Open balances'], ['writeoffs', 'Not paid'], ['credits', 'Credits']];
 var NT_TABS = [['invoices', 'Invoices'], ['customers', 'Customers'], ['statement', 'Statement']];
 
 // ── small local helpers
@@ -101,7 +103,7 @@ function InvoiceDetail(props) {
     facts = [['Customer', (cu && cu.name) || inv.customer], ['Contact', cu ? [cu.contact, cu.email, cu.phone].filter(Boolean).join(' · ') : ''],
       ['Invoice date', inv.date], ['Due date', inv.due], ['Terms', inv.terms], ['PO / SO number', inv.po], ['Release', inv.release], ['Source', inv.source],
       ['Currency', inv.currency], ['Total', money(inv.total)], ['Paid in Wave', money(inv.wave_paid)], ['Paid in the Hub', money(inv.hub_paid)],
-      ['Closed part', money(closedPart) + (closedPart > 0.005 && inv.closed_reason ? ' — ' + inv.closed_reason : '')], ['Closed on', closedPart > 0.005 ? inv.closed_on : ''],
+      ['Not paid', closedPart > 0.005 ? money(closedPart) : ''], ['Why', closedPart > 0.005 ? (inv.why || inv.closed_reason || '') : ''], ['Marked paid on', closedPart > 0.005 ? inv.closed_on : ''],
       ['Balance', money(inv.balance)], ['Notes', inv.notes]];
   }
   facts = facts.filter(function (f) { return filled(f[1]); });
@@ -179,11 +181,16 @@ function InvoicesTab(props) {
   var [cur, setCur] = useState('');
   var [openRow, setOpenRow] = useState(null);
   var all = useMemo(function () {
-    return (props.rows || []).map(function (r) { var st = shownStatus(r); return Object.assign({}, r, { shown_status: st, status_words: statusWords(st), in_books_words: yesNo(r.in_books === true) }); });
+    return (props.rows || []).map(function (r) {
+      var st = shownStatus(r);
+      // a marked-paid invoice (and a test invoice shown as void) says why in its status: Paid — bank fee, Paid — short, Void — test invoice …
+      var words = r.closed_words && (st === 'marked_paid' || r.closed_kind === 'test') ? r.closed_words : statusWords(st);
+      return Object.assign({}, r, { shown_status: st, status_words: words, in_books_words: yesNo(r.in_books === true) });
+    });
   }, [props.rows]);
   var curs = currenciesOf(all);
   var CHIPS = nt ? [['all', 'All'], ['in', 'In the books'], ['out', 'Not in the books']]
-    : [['all', 'All'], ['open', 'Open'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['settled', 'Settled'], ['written_off', 'Written off'], ['draft', 'Drafts'], ['void', 'Void']];
+    : [['all', 'All'], ['open', 'Open'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['settled', 'Settled'], ['marked_paid', 'Marked paid'], ['draft', 'Drafts'], ['void', 'Void']];
   function passes(r, c) {
     if (c === 'all') { return true; }
     if (c === 'in') { return r.in_books === true; }
@@ -195,7 +202,7 @@ function InvoicesTab(props) {
   var shown = base.filter(function (r) { return passes(r, chip); });
   var counted = (chip === 'draft' || chip === 'void') ? shown : shown.filter(function (r) { return !NOT_COUNTED[r.status]; });
   var mixed = currenciesOf(shown).length > 1;
-  var totals = mixed ? null : totalsOf(counted, nt ? ['total'] : ['total', 'paid', 'balance']);
+  var totals = mixed ? null : totalsOf(counted, nt ? ['total'] : ['total', 'paid', 'not_paid', 'balance']);
 
   var cols = [{ key: 'number', label: 'Number' }, { key: 'date', label: 'Date', type: 'date' }];
   if (!nt) { cols.push({ key: 'due', label: 'Due', type: 'date' }); }
@@ -203,8 +210,14 @@ function InvoicesTab(props) {
   if (curs.length > 1) { cols.push({ key: 'currency', label: 'Currency' }); }
   cols.push({ key: 'total', label: 'Total', type: 'money' });
   if (nt) { cols.push({ key: 'in_books_words', label: 'In the books', title: 'Counted in the Hub reports (from 1 Jun 2026)' }); }
-  else { cols.push({ key: 'paid', label: 'Paid', type: 'money' }); cols.push({ key: 'balance', label: 'Balance', type: 'money' }); }
-  cols.push({ key: 'status_words', label: 'Status', render: function (r) { return <Status theme={props.theme} value={r.shown_status} />; } });
+  else {
+    cols.push({ key: 'paid', label: 'Paid', type: 'money' });
+    // Not paid + Why: what a marked-paid invoice never received, and why (blank on the others). Total = Paid + Not paid + Balance.
+    cols.push({ key: 'not_paid', label: 'Not paid', type: 'money', title: 'Marked paid without this money: never received' });
+    cols.push({ key: 'why', label: 'Why' });
+    cols.push({ key: 'balance', label: 'Balance', type: 'money' });
+  }
+  cols.push({ key: 'status_words', label: 'Status', render: function (r) { return <Status theme={props.theme} value={r.shown_status} label={r.status_words} />; } });
   cols.push({ key: 'source', label: 'Source' });
 
   var chipLabel = CHIPS.filter(function (c) { return c[0] === chip; })[0];
@@ -398,28 +411,28 @@ function OpenTab(props) {
   </div>;
 }
 
-// ── Write-offs (closed without payment, settled inside the Hub)
+// ── Not paid (was "Write-offs"): marked paid without the full money, or settled inside the Hub. Nothing here is booked as a write-off.
 function WriteoffsTab(props) {
   var S = styles(props.theme);
   var detail = props.settleDetail === true;
   var [find, setFind] = useState('');
   var [chip, setChip] = useState('all');
   var [openRow, setOpenRow] = useState(null);
-  var all = useMemo(function () { return (props.rows || []).map(function (r) { return Object.assign({}, r, { kind_words: KIND_WORDS[r.kind] || String(r.kind || '') }); }); }, [props.rows]);
+  var all = useMemo(function () { return (props.rows || []).map(function (r) { return Object.assign({}, r, { kind_words: r.kind_words || KIND_WORDS[r.kind] || String(r.kind || '') }); }); }, [props.rows]);
   var base = all.filter(function (r) { return textMatch(r, find, ['number', 'customer', 'reason']); });
   var shown = chip === 'all' ? base : base.filter(function (r) { return r.kind === chip; });
   var mixed = currenciesOf(shown).length > 1;
   var cols = [{ key: 'number', label: 'Number' }, { key: 'date', label: 'Date', type: 'date' }, { key: 'customer', label: 'Customer' },
-    { key: 'kind_words', label: 'Kind', render: function (r) { return <Status theme={props.theme} value={r.kind === 'settled' ? 'settled' : 'written_off'} label={r.kind_words} />; } }];
+    { key: 'kind_words', label: 'Status', render: function (r) { return <Status theme={props.theme} value={r.kind === 'settled' ? 'settled' : 'marked_paid'} label={r.kind_words} />; } }];
   if (currenciesOf(all).length > 1) { cols.push({ key: 'currency', label: 'Currency' }); }
-  cols = cols.concat([{ key: 'amount', label: 'Amount', type: 'money' }, { key: 'on', label: 'On', type: 'date' }, { key: 'reason', label: 'Reason' }]);
+  cols = cols.concat([{ key: 'amount', label: 'Not paid', type: 'money' }, { key: 'reason', label: 'Why' }, { key: 'on', label: 'Marked on', type: 'date' }]);
   if (detail) { cols = cols.concat([{ key: 'settle_amount', label: 'Settle amount', type: 'money' }, { key: 'settle_note', label: 'Note' }, { key: 'settled_by', label: 'By' }]); }
   var totals = mixed ? null : totalsOf(shown, detail ? ['amount', 'settle_amount'] : ['amount']);
-  var CHIPS = [['all', 'All'], ['closed', 'Closed without payment'], ['settled', 'Settled in the Hub']];
-  function down(kind) { save(kind, props, 'Sales — Write-offs', [sectionOf('Write-offs', cols, shown, totals)], props.notes); }
+  var CHIPS = [['all', 'All'], ['closed', 'Marked paid'], ['settled', 'Settled in the Hub']];
+  function down(kind) { save(kind, props, 'Sales — Not paid', [sectionOf('Not paid', cols, shown, totals)], props.notes); }
   return <div>
     <div style={S.bar}>
-      <SearchBox theme={props.theme} value={find} onChange={setFind} placeholder="Search number, customer or reason" />
+      <SearchBox theme={props.theme} value={find} onChange={setFind} placeholder="Search number, customer or why" />
       <Chips theme={props.theme} label="Kind" value={chip} onChange={setChip} options={CHIPS.map(function (c) { return [c[0], c[1], c[0] === 'all' ? base.length : base.filter(function (r) { return r.kind === c[0]; }).length]; })} />
       <Spacer />
       <DownloadButtons theme={props.theme} onExcel={function () { down('excel'); }} onPdf={function () { down('pdf'); }} />
@@ -427,7 +440,7 @@ function WriteoffsTab(props) {
     {openRow && <InvoiceDetail key={openRow.id} theme={props.theme} company={props.company} id={openRow.id} number={openRow.number} onClose={function () { setOpenRow(null); }} />}
     <DataTable theme={props.theme} columns={cols} rows={shown} totals={totals} selectedKey={openRow ? openRow.key : null}
       rowKey={function (r) { return r.kind + ':' + r.id; }} onRowClick={function (r) { setOpenRow({ key: r.kind + ':' + r.id, id: r.id, number: r.number }); }}
-      empty="No write-offs in this period." />
+      empty="Nothing marked paid or settled short in this period." />
     <TotalsHint theme={props.theme} mixed={mixed} />
   </div>;
 }

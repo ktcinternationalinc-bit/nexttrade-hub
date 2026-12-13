@@ -52,7 +52,7 @@ var STATUS = {
   paid: ['ok', 'Paid'], posted: ['ok', 'Posted'], approved: ['ok', 'Posted'], closed: ['ok', 'Closed'], reconciled: ['ok', 'Reconciled'], active: ['ok', 'Active'],
   open: ['check', 'Open'], partial: ['check', 'Part paid'], waiting: ['check', 'Waiting approval'], pending: ['check', 'Waiting approval'], not_over: ['grey', 'Month not over'],
   overdue: ['gap', 'Overdue'], void: ['gap', 'Void'], rejected: ['gap', 'Rejected'], not_reconciled: ['gap', 'Not reconciled'],
-  settled: ['blue', 'Settled'], written_off: ['blue', 'Written off'], credit: ['blue', 'Credit'],
+  settled: ['blue', 'Settled'], marked_paid: ['blue', 'Marked paid'], written_off: ['blue', 'Written off'], credit: ['blue', 'Credit'],
   draft: ['grey', 'Draft'], archived: ['grey', 'Archived'], cancelled: ['grey', 'Cancelled'], not_kept: ['grey', 'Not kept here'], before_books: ['grey', 'Before the Hub books'],
 };
 export function statusWords(v) { var s = STATUS[String(v || '')]; return s ? s[1] : String(v || '').replace(/_/g, ' '); }

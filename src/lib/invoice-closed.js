@@ -38,6 +38,52 @@ export function wavePaidWithoutClosed(row) {
   return x > 0 ? x : 0;
 }
 
+// WHY a closed invoice is short (13 Dec 2026 — Max: "why are we assuming these are all written off"; "it should actually show
+// the 'not paid balance' of each of those"). Nothing was written off: the invoice was MARKED PAID. Its kind says why money is short:
+//   bank_fee    — a bank took its fee out of the customer's wire (the fee is printed on the bank line): the customer paid in full
+//   cents       — a few cents short (rounding)
+//   short       — the customer paid less, or a fee the bank line does not show: a small short payment
+//   before_2025 — marked paid by Max for invoices before 2025
+//   test        — a test invoice, never a sale: shown as Void
+//   unchecked   — marked paid and not yet checked against the bank line
+// The kind and the plain reason come from the newest row of invoice_close_reviews for the invoice (add-only table,
+// sql/v55-83-invoice-close-reviews.sql); with no row, from closed_reason. The closed marker itself is never changed.
+export var CLOSED_KIND_WORDS = { bank_fee: 'Paid — bank fee', cents: 'Paid — cents short', short: 'Paid — short', before_2025: 'Paid — before 2025',
+  test: 'Void — test invoice', unchecked: 'Paid — not checked yet' };
+var REVIEW_KINDS = { bank_fee: 1, cents: 1, short: 1, before_2025: 1, test: 1 };
+function reviewKind(review) { var k = review ? String(review.kind || '') : ''; return REVIEW_KINDS[k] === 1 ? k : ''; }
+
+// rows of invoice_close_reviews → { invoice id: the newest row } (newest decided_at, then the highest id)
+export function latestCloseReviews(rows) {
+  var out = {};
+  (rows || []).forEach(function (r) {
+    if (!r || !r.accounting_invoice_id || !reviewKind(r)) { return; }
+    var cur = out[r.accounting_invoice_id];
+    var newer = !cur || String(r.decided_at || '') > String(cur.decided_at || '') || (String(r.decided_at || '') === String(cur.decided_at || '') && Number(r.id) > Number(cur.id));
+    if (newer) { out[r.accounting_invoice_id] = r; }
+  });
+  return out;
+}
+
+// the kind of a closed invoice (null when the invoice is not closed)
+export function closedKindOf(row, review) {
+  if (!isInvoiceClosed(row)) { return null; }
+  var k = reviewKind(review);
+  if (k) { return k; }
+  if (/^paid before 2025/i.test(String(row.closed_reason).trim())) { return 'before_2025'; }
+  return 'unchecked';
+}
+
+// the plain reason shown beside the Not paid amount ('' when the invoice is not closed)
+export function closedWhy(row, review) {
+  var k = closedKindOf(row, review);
+  if (!k) { return ''; }
+  var note = reviewKind(review) ? String(review.note || '').trim() : '';
+  if (note) { return note; }
+  var why = 'Marked paid: ' + String(row.closed_reason).trim();
+  return k === 'unchecked' ? why + '. Not checked against the bank line yet.' : why;
+}
+
 // Wave import: the money fields a re-import must NOT overwrite on a closed invoice (Wave still shows it open).
 export var CLOSED_KEEP_FIELDS = ['total_amount', 'amount_paid', 'wave_imported_paid', 'balance_due', 'payment_status'];
 export function keepClosedMoney(fields, closed) {
