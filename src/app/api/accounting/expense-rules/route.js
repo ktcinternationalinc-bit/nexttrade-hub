@@ -31,6 +31,8 @@ import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server'; /
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { realAccounts, realKeyOf, dupText, dupCents, dupDate } from '../../../../lib/duplicate-detect'; // v55.83-SO — the same REAL account can be in the Hub twice (reconnected bank)
 import { loadBankAccounts } from '../../../../lib/duplicates-server';
+import { isTransferCategory } from '../../../../lib/category-rules'; // v55.83-AHK — a rule never marks a line as a transfer
+import { readWithOptional } from '../../../../lib/company-rules-auto'; // v55.83-AHK — the rule's in / out, account, amount when the database has them
 import { refusePending, PENDING_REFUSAL } from '../../../../lib/pending-guard'; // v55.83-XT
 import { categoriesNow, recordCategoryChange, readHubSettings, followKtcToWave } from '../../../../lib/category-hub-server'; // v55.83-AHI — one category, everywhere
 
@@ -147,6 +149,7 @@ export async function POST(req) {
         (await loadRuleParties(db)).forEach(function (x) { if (String(x.name).trim().toLowerCase() === payerIn.toLowerCase()) { payerName = x.name; } });
         if (!payerName) { return NextResponse.json({ ok: false, error: 'Unknown company "' + payerIn + '".', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       }
+      if (isTransferCategory('ktc', p.classification)) { return NextResponse.json({ ok: false, error: 'A rule never marks a line as a transfer: a transfer has two sides, so a person pairs it.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); } // v55.83-AHK
       if (!p.classification && !payerName) { return NextResponse.json({ ok: false, error: 'Pick the category this rule applies — or the company (RTM / NextTrade) the money was sent to.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       if (p.classification) {
         var catok = await db.from('expense_categories').select('key').eq('key', p.classification).limit(1);
@@ -192,7 +195,9 @@ export async function POST(req) {
       var pv = body.payload || {};
       var ruleRow = null;
       if (pv.id) {
-        var rq = await readRuleModes(function (mode) { return db.from('us_expense_rules').select('id, match_text, classification, hit_count, active, auto_apply, third_party_payer' + mode).eq('id', pv.id).maybeSingle(); });
+        // v55.83-AHK — with the rule's money in / out, account and amount (when the database has them), so Test and Apply follow them too
+        var rqA = await readWithOptional(function (cols) { return db.from('us_expense_rules').select(cols).eq('id', pv.id).limit(1); }, 'id, match_text, classification, hit_count, active, auto_apply', ['third_party_payer', 'direction', 'account_id', 'amount_min', 'amount_max']);
+        var rq = rqA.error ? { error: rqA.error } : { data: (rqA.data || [])[0] || null };
         if (rq.error && /third_party_payer/.test(rq.error.message || '')) { rq = await readRuleModes(function (mode) { return db.from('us_expense_rules').select('id, match_text, classification, hit_count, active, auto_apply' + mode).eq('id', pv.id).maybeSingle(); }); } // SW SQL not run yet
         if (rq.error || !rq.data) { return NextResponse.json({ ok: false, error: rq.error ? rq.error.message : 'Rule not found.', api_build_marker: API_BUILD_MARKER }, { status: rq.error ? 503 : 404 }); }
         ruleRow = rq.data;
@@ -201,7 +206,7 @@ export async function POST(req) {
       if (condition.error) { return NextResponse.json({ ok: false, error: condition.error, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       var mtxt = condition.match_text;
       if (action === 'rule_preview') {
-        var pr = await previewRule(db, mtxt, (ruleRow && ruleRow.classification) || pv.classification || null, condition.match_mode);
+        var pr = await previewRule(db, mtxt, (ruleRow && ruleRow.classification) || pv.classification || null, condition.match_mode, ruleRow);
         if (pr.error) { return NextResponse.json({ ok: false, error: pr.error, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
         var bk = pr.buckets;
         // v55.83-SW — how many money-out lines this text would mark as sent to the company (blank ones only)
@@ -494,7 +499,7 @@ export async function POST(req) {
         var textB = (tB.merchant_name || '') + ' ' + (tB.name || '');
         if (seenKeys[textB]) { continue; }
         seenKeys[textB] = true;
-        var lr = await learnRule(db, textB, clsB, by);
+        var lr = await learnRule(db, textB, clsB, by, tB); // v55.83-AHK — the line: the learned rule keeps its money in / out
         if (undoOn) { uLr = lr; }
         if (lr && (lr.learned || lr.updated)) { learnedB2++; }
         var lrId = lr && (lr.learned || lr.updated || lr.kept);

@@ -69,6 +69,7 @@ import { lineDocuments, lineFileOpen } from '../../../../lib/portal-line-docs-se
 import { CATEGORY_SYNC_LAST_DAY, CATEGORY_MAX_LINES } from '../../../../lib/category-hub'; // v55.83-AHI — one category, everywhere
 import { readHubSettings, recordCategoryChange, followKtcToWave, followWaveToHub, setKtcLine, setCompanyLine, historyRow, categoryPulse, undoChange, UNDO_SKIP_WORDS, tieTable, saveTie,
   categoryDecisions, decideCategory, ktcWaveMonth, setWaveRowCategory } from '../../../../lib/category-hub-server';
+import { learnFromPick } from '../../../../lib/category-rules-server'; // v55.83-AHK — a pick here teaches a rule, as in the Hub
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -119,6 +120,9 @@ function rulesFlags(has) {
   function co(c) { var m = has('company.' + c + '.manage') === true; return { view: m || has('company.' + c + '.view') === true, edit: m }; }
   return { ktc: { view: k, edit: k }, nextrade: co('nextrade'), rtm: co('rtm') };
 }
+// v55.83-AHK — a pick here teaches a keyword rule, as in the Hub, ONLY for a person who may change that company's rules (Max, staff with the
+// rules switch). An outside accountant's pick changes that line only — never a rule (the ADV design stays).
+function mayTeach(who, company) { return !!(who && who.rules && who.rules[company] && who.rules[company].edit === true); }
 
 // The database connection for this person: payroll rows left out unless they may see payroll (the Hub's own payroll filter), and the
 // payroll test kept for every line here too (Nextrade / RTM payroll categories and payroll words). → { db, payKeys, isPayrollLine } | { error, status }
@@ -332,7 +336,8 @@ export async function POST(req) {
         var wvM = null;
         if (company === 'ktc' && doneM.length) { wvM = await followKtcToWave(who.db, { by: who.profileId, lines: doneM.map(function (d) { return d.line; }), key: keyM, floor: floorM, allowPayroll: who.superAdmin === true, screen: screenS }); }
         var whyM = {}; refusedM.forEach(function (r) { whyM[r.why] = (whyM[r.why] || 0) + 1; });
-        return ok({ updated: doneM.length, unchanged: sameM, refused: refusedM.slice(0, 100), refused_count: refusedM.length, change_id: rcM.change_id, wave: wvM && wvM.on ? wvM : undefined,
+        var lnM = doneM.length && mayTeach(who, company) ? await learnFromPick(pvM.db, company, doneM.map(function (d) { return d.line; }), keyM, who.profileId) : []; // v55.83-AHK
+        return ok({ updated: doneM.length, unchanged: sameM, refused: refusedM.slice(0, 100), refused_count: refusedM.length, change_id: rcM.change_id, wave: wvM && wvM.on ? wvM : undefined, learned: lnM,
           category_key: keyM, category: catM.label, message: doneM.length + ' line' + (doneM.length === 1 ? '' : 's') + ' changed' + (sameM ? ' · ' + sameM + ' already had it' : '') +
             (refusedM.length ? ' · not changed: ' + Object.keys(whyM).map(function (k) { return whyM[k] + ' ' + (UNDO_SKIP_WORDS[k] || k); }).join(', ') : '') + '.' });
       }
@@ -386,7 +391,8 @@ export async function POST(req) {
         // v55.83-AHI — the line's history row (with its screen) and, up to 31 Oct 2026 with the two-way switch on, the tax record follows
         var rcK = await recordCategoryChange(who.db, who.profileId, { company: 'ktc', screen: screenS, after: key, lines: [{ id: id, before: before }] });
         var wvK = await followKtcToWave(who.db, { by: who.profileId, lines: [line], key: key, floor: floorS, allowPayroll: who.superAdmin === true, screen: screenS });
-        return ok({ id: id, category_key: key, category: cat.label, change_id: rcK.change_id, wave: wvK.on ? wvK : undefined });
+        var lnK = mayTeach(who, 'ktc') ? await learnFromPick(who.db, 'ktc', [line], key, who.profileId) : []; // v55.83-AHK — the pick teaches a rule (rules people only)
+        return ok({ id: id, category_key: key, category: cat.label, change_id: rcK.change_id, wave: wvK.on ? wvK : undefined, learned: lnK });
       }
 
       var inst = await who.db.rpc('hub_company_books_installed'); if (inst.error || inst.data !== true) { return fail(SQL_MISSING, 409); }
@@ -409,7 +415,8 @@ export async function POST(req) {
       }
       await audit(who.db, who.profileId, 'company_category_set', 'bank_transaction', id, { company: company, category_key: key, before_category: before, via: 'accountant', one_line_only: true, ktc_bill: res.action || 'none' });
       var rcC = await recordCategoryChange(who.db, who.profileId, { company: company, screen: screenS, after: key, lines: [{ id: id, before: before }] }); // v55.83-AHI
-      return ok({ id: id, category_key: key, category: cat.label, change_id: rcC.change_id, ktc_bill: company === 'nextrade' ? { action: res.action || 'none', bill_number: res.bill_number || null } : undefined });
+      var lnC = mayTeach(who, company) ? await learnFromPick(who.db, company, [line], key, who.profileId) : []; // v55.83-AHK — the pick teaches a rule (rules people only)
+      return ok({ id: id, category_key: key, category: cat.label, change_id: rcC.change_id, learned: lnC, ktc_bill: company === 'nextrade' ? { action: res.action || 'none', bill_number: res.bill_number || null } : undefined });
     }
 
     // ── v55.83-AHI — one category, everywhere: the Tax portal's side of the picker (refresh, Undo) and of the Hub ↔ tax record list ──

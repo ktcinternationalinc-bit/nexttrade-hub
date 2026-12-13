@@ -14,6 +14,15 @@
 //   set_sync  { on }                     → the two-way switch Hub ↔ tax record for KTC up to 31 Oct 2026 (ships OFF)    (super admin)
 //   decisions { from, to }               → read only: where the Hub and the tax record disagree; transfers with no other side (super admin)
 //   decide    { hub_id, wave_ref, use: 'hub' | 'wave', category_key? } → one decision by a person                       (super admin)
+// v55.83-AHK — ONE rules system (Max 13 Dec 2026, plan B: "I should be able to see the rules … I should be able to edit the rules").
+// The Rules page (CategoryRulesPanel.jsx) is the same in the Hub and in the Tax portal:
+//   rules           { company }              → every rule: words, in / out, account, amount, category, learned or written, who, lines filled, on / off
+//   rule_save       { company, rule }        → a new or changed rule; then blank lines are filled right away (never a person's pick)
+//   rule_switch     { company, id, on, deleted } → on / off ("Delete" = off, kept in the history)
+//   rule_past       { company, id }          → "Apply to past lines": the list first
+//   rule_apply_past { company, id, picks }   → only the ticked lines, each only if still as the list showed; one undoable change
+//   rules_run       { company }              → fill blank lines now (what the 15-minute run does)
+// Who: KTC = Accounting Access + bank.classify (as KTC's rules screen); Nextrade / RTM = the company's View to read, Manage to change.
 // The accountant decides the same list in the Tax portal (/api/accounting/accountant). Who: KTC = bank.classify (the permission that
 // categorizes a KTC bank line — Bank review and KTC transactions); Nextrade / RTM = the company's View (read) / Manage (undo). Payroll and private accounts
 // and the visibility window as everywhere. SWC-safe: var + string concatenation.
@@ -28,15 +37,18 @@ import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { companyByKey } from '../../../../lib/companies';
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { CATEGORY_SYNC_LAST_DAY } from '../../../../lib/category-hub';
+import { listRules, saveRule, switchRule, pastLines, applyPast, runRulesFor } from '../../../../lib/category-rules-server'; // v55.83-AHK
 import { CATEGORY_COMPANY_IDS, readHubSettings, categoryPulse, changedLines, lineHistory, undoChange, UNDO_SKIP_WORDS, tieTable, saveTie, setSync, categoryDecisions,
   decideCategory } from '../../../../lib/category-hub-server';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 var HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' };
-var API_BUILD_MARKER = 'v55.83-AHI-categories';
+var API_BUILD_MARKER = 'v55.83-AHK-categories';
 var COMPANIES = { ktc: 1, nextrade: 1, rtm: 1 };
 var SUPER_ONLY = { ties: 1, save_tie: 1, set_sync: 1, decisions: 1, decide: 1 };
+var RULE_ACTIONS = { rules: 1, rule_save: 1, rule_switch: 1, rule_past: 1, rule_apply_past: 1, rules_run: 1 }; // v55.83-AHK
+var RULE_WRITES = { rule_save: 1, rule_switch: 1, rule_apply_past: 1, rules_run: 1 };
 
 function admin() { return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } }); }
 function fail(msg, st, extra) { return NextResponse.json(Object.assign({ ok: false, error: msg, api_build_marker: API_BUILD_MARKER }, extra || {}), { status: st || 400, headers: HEADERS }); }
@@ -79,7 +91,11 @@ export async function POST(req) {
     if (SUPER_ONLY[action] && !superAdmin) { return fail('This is the super admin’s (the accountant decides the same list in the Tax portal).', 403); }
     var company = SUPER_ONLY[action] ? 'ktc' : String((body && body.company) || '');
     if (!COMPANIES[company]) { return fail('Choose KTC, Nextrade or RTM.'); }
-    var write = action === 'undo';
+    var write = action === 'undo' || !!RULE_WRITES[action];
+    if (company === 'ktc' && RULE_ACTIONS[action]) { // v55.83-AHK — KTC's rules: Accounting Access first, as KTC's own rules screen
+      var gP1 = await assertPermission(db, userId, 'accounting.view', req);
+      if (!gP1.ok) { return fail('This needs "Accounting Access" (P1).', gP1.status || 403); }
+    }
     if (company === 'ktc') {
       // (KTC transactions also needs Accounting Access to open; Bank review does not — the permission that categorizes a KTC line is the gate here)
       var g2 = await assertPermission(db, userId, 'bank.classify', req);
@@ -136,6 +152,40 @@ export async function POST(req) {
         allowPayroll: payZD.isSuper === true, payKeys: payKeysU });
       if (u.error) { return fail(u.error, u.status || 409); }
       return ok({ restored: u.restored, skipped: u.skipped.length, change_ids: u.change_ids, wave: u.wave, message: undoWords(u) });
+    }
+
+    // ── v55.83-AHK — ONE rules system ──
+    if (RULE_ACTIONS[action]) {
+      var payKeysR = {};
+      if (company !== 'ktc') { var pcR = await db.from('company_categories').select('key, is_payroll').eq('company_id', CATEGORY_COMPANY_IDS[company]); if (pcR.error) { return fail('The categories could not be read. Nothing was changed.', 503); } payKeysR = payrollKeys(pcR.data || []); }
+      if (action === 'rules') {
+        var lsR = await listRules(db, company, { visible: visible });
+        if (lsR.error) { return fail('The rules could not be read.', 503); }
+        return ok(Object.assign({ company: company, can_change: true }, lsR));
+      }
+      if (action === 'rule_save') {
+        var svR = await saveRule(db, company, { by: userId, rule: body.rule || {}, visible: visible });
+        if (svR.error) { return fail(svR.error, svR.status || 400, svR.sql_missing ? { sql_missing: true } : null); }
+        return ok(svR);
+      }
+      if (action === 'rule_switch') {
+        var swR = await switchRule(db, company, { by: userId, id: body.id, on: body.on === true, deleted: body.deleted === true });
+        if (swR.error) { return fail(swR.error, swR.status || 400); }
+        return ok(swR);
+      }
+      if (action === 'rule_past') {
+        var psR = await pastLines(db, company, { id: body.id, visible: visible, floor: floor, payKeys: payKeysR, allowPayroll: payZD.isSuper === true });
+        if (psR.error) { return fail(psR.error, psR.status || 400); }
+        return ok(psR);
+      }
+      if (action === 'rule_apply_past') {
+        var apR = await applyPast(db, company, { by: userId, id: body.id, picks: body.picks, visible: visible, floor: floor, payKeys: payKeysR, allowPayroll: payZD.isSuper === true, superAdmin: superAdmin });
+        if (apR.error) { return fail(apR.error, apR.status || 400); }
+        return ok(apR);
+      }
+      var rnR = await runRulesFor(db, company, userId);
+      if (rnR.error) { return fail(rnR.error, rnR.status || 400); }
+      return ok(rnR);
     }
 
     // ── KTC only, super admin (the accountant: the same list in the Tax portal) ──

@@ -536,7 +536,7 @@ export async function POST(req) {
       // is never changed (that stays the person's call, from Categories & Rules → "apply to all").
       var learn = null; var lookAlikes = null;
       if (cPatch.classification && cRes.data[0] && (cRes.data[0].direction === 'out' || cRes.data[0].direction === 'in')) {
-        learn = await learnRule(db, (cRes.data[0].merchant_name || '') + ' ' + (cRes.data[0].name || ''), cPatch.classification, by);
+        learn = await learnRule(db, (cRes.data[0].merchant_name || '') + ' ' + (cRes.data[0].name || ''), cPatch.classification, by, cRes.data[0]); // v55.83-AHK — keeps the line's money in / out
         var ruleId = learn && (learn.learned || learn.updated || learn.kept);
         if (ruleId && ruleId !== true && cPatch.classification !== 'transfer') { // a transfer needs its other side paired by a person
           try {

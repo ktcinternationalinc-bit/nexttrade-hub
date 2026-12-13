@@ -12,11 +12,14 @@ var GENERIC = {};
  'incoming outgoing misc service services charge charges in out des indn type ref reference trn trace date entry sec conf confirmation number no and of for ' +
  'usa us inc llc corp ltd visa mastercard amex dda sav savings checking chk account acct').split(' ').forEach(function (w) { GENERIC[w] = true; });
 
+// v55.83-AHK (Max 13 Dec, plan B: "digits, dates and month names removed") — the month names KTC's rules leave out ("may" and "march" are kept: real names)
+var MONTHS = {}; 'jan january feb february mar apr april jun june jul july aug august sep sept september oct october nov november dec december'.split(' ').forEach(function (m) { MONTHS[m] = true; });
 function leadWords(text) {
   var t = normMatch(text); if (!t) { return []; }
   var out = []; var parts = t.split(' ');
   for (var i = 0; i < parts.length && out.length < 6; i++) {
     if (/[0-9]/.test(parts[i])) { if (out.length) { break; } continue; } // a number (date, reference, amount) ends the name; a leading one is skipped
+    if (MONTHS[parts[i]]) { if (out.length) { break; } continue; } // v55.83-AHK — a month name too ("pseg bill nov" → "pseg"), as KTC's rules do
     out.push(parts[i]);
   }
   while (out.length && GENERIC[out[out.length - 1]]) { out.pop(); } // "centerpoint energy payment" → "centerpoint energy"

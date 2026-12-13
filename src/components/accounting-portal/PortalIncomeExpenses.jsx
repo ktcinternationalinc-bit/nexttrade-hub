@@ -20,7 +20,8 @@ import { THEME, SRC_COLOR, money, cell, num, head, headNum, ctl, on } from './po
 import { hubFetch } from '../../lib/hub-fetch';
 import { CategorySelect, useCategoryPulse, portalCategoryApi } from '../CategoryPicker'; // v55.83-AHI — the one picker
 import { fetchPdf } from '../BankStatementsPortal';
-import RulesBox, { RuleForm } from './PortalRules';
+import { RuleForm } from './PortalRules';
+import CategoryRulesPanel from '../CategoryRulesPanel'; // v55.83-AHK — the one Rules page, the same as in the Hub
 import { IE_RULES_SENTENCE, ieRuleDraft } from '../../lib/portal-line-rules';
 // KTC Internal view (Max 12 Dec 2026): the same Tax view / Internal view switch as the Profit & Loss
 import { ViewSwitch, InternalSummary } from './PortalReports';
@@ -330,7 +331,7 @@ export default function PortalIncomeExpenses(props) {
     {internalOn && inner && <InternalSummary s={inner.internal.summary} />}
     {internalOn && inner && <div style={{ color: C.dim, fontSize: 13, marginBottom: 10 }}>{INTERNAL_OPENS} {INTERNAL_NO_MOVES}</div>}
     {internalOn && inner && (inner.internal.notes || []).length > 0 && <div data-testid="tp-internal-notes" style={{ marginBottom: 12 }}>{inner.internal.notes.map(function (t) { return <div key={t} style={{ color: '#fcd34d', fontSize: 13, marginTop: 3 }}>• {t}</div>; })}</div>}
-    {rulesOpen && !open && <RulesBox key={company} company={company} mayEdit={mayRuleEdit} onClose={function () { setRulesOpen(false); }} onChanged={rulesChanged} />}
+    {rulesOpen && !open && <CategoryRulesPanel key={company} dark={true} companies={[company]} company={company} canChange={mayRuleEdit} title={'📋 Rules — ' + ({ ktc: 'KTC', nextrade: 'Nextrade', rtm: 'RTM' }[company] || '') + ' (the same page as in the Hub)'} />}
     {err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{err}</div>}
     {toast && <div role="status" style={{ background: C.ok, color: '#000', padding: '8px 12px', marginBottom: 12, fontWeight: 700 }}>{toast}</div>}
     {warn && <div role="alert" style={{ background: C.check, color: '#000', padding: '8px 12px', marginBottom: 12, fontWeight: 700 }}>{warn}</div>}
@@ -407,7 +408,7 @@ export default function PortalIncomeExpenses(props) {
       {warn && <div role="alert" style={{ background: C.check, color: '#000', padding: '7px 12px', marginBottom: 10, fontWeight: 700 }}>{warn}</div>}
       {open.internal && <div style={{ background: C.gold, color: '#000', fontWeight: 700, fontSize: 13, padding: '5px 10px', marginBottom: 8 }}>{INTERNAL_NO_MOVES}</div>}
       {!mayMove && !open.internal && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>Changing a line’s category is switched on per person by the super admin (“Change categories”).</div>}
-      {rulesOpen && open && <RulesBox key={company} company={company} mayEdit={mayRuleEdit} onClose={function () { setRulesOpen(false); }} onChanged={rulesChanged} />}
+      {rulesOpen && open && <CategoryRulesPanel key={company} dark={true} companies={[company]} company={company} canChange={mayRuleEdit} title={'📋 Rules — ' + ({ ktc: 'KTC', nextrade: 'Nextrade', rtm: 'RTM' }[company] || '') + ' (the same page as in the Hub)'} />}
       {mayRuleEdit && <div style={{ color: C.dim, fontSize: 12, marginBottom: 8 }}>{IE_RULES_SENTENCE} “Make a rule” on a Hub bank line starts a rule from its words; “Rules” lists them all.</div>}
       {docsErr && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '7px 12px', marginBottom: 10, fontWeight: 600 }}>{docsErr} <button type="button" style={Object.assign({}, small, { marginLeft: 8 })} onClick={function () { setDocsErr(''); setDocsTry(docsTry + 1); }}>Try again</button></div>}
       {docNotes.map(function (t) { return <div key={t} style={{ color: C.dim, fontSize: 12, marginBottom: 4 }}>· {t}</div>; })}

@@ -309,7 +309,9 @@ function linesBody(co) { return { action: 'bank_lines', company: co, from: '2020
 
     console.log('5. screens, Settings and the report window switch');
     var src = read('src/app/api/accounting/accountant/route.js');
-    check('route: no rule learning, look-alike apply or Wave account link', !/learnRule|applyLookAlikes|waveAccountForCategory|us_expense_rules|company_rules|learnFrom|wave_account_id/.test(src));
+    // CHANGED ON PURPOSE (v55.83-AHK, Max 13 Dec 2026 — one rules system): a pick in the Tax portal teaches a rule ONLY for a person who may
+    // change that company's rules (mayTeach); an accountant's pick still changes that line only (the KTC check above still holds).
+    check('route: no rule tables, look-alike apply or Wave account link; rule learning only through learnFromPick behind mayTeach', !/learnRule|applyLookAlikes|waveAccountForCategory|us_expense_rules|company_rules|wave_account_id/.test(src) && (src.match(/learnFromPick\(/g) || []).length === 3 && (src.match(/mayTeach\(who, [a-z']+\) \? await learnFromPick\(/g) || []).length === 3);
     check('route: SWC-safe (no arrow functions, no template strings, no const/let)', !/=>|`|\bconst\b|\blet\b/.test(src.replace(/\/\/[^\n]*/g, '').replace(/export const (dynamic|maxDuration)/g, '')));
     check('route: the KTC update is guarded by the category the line had (a change made a moment ago is never overwritten) and runs once', /var upd = db\.from\('bank_transactions'\)\.update\(/.test(src) && /upd = before === null \? upd\.is\('classification', null\) : upd\.eq\('classification', before\)/.test(src));
     check('route exports only route fields', (src.match(/^export /gm) || []).length === 3 && /export async function POST/.test(src));

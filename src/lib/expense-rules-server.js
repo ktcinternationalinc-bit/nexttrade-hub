@@ -16,10 +16,14 @@ import { readExpensePhraseRule, readRuleModes, writeRuleMode } from './bank-rule
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { autoReviewIfComplete } from './bank-allocation-server'; // v55.83-SW — money sent to a related company is finished when marked
 import { audit } from './audit-server';
+import { ruleFits, isTransferCategory } from './category-rules'; // v55.83-AHK — one rules system: money in / out, account, amount; never a transfer
+import { readWithOptional, autoFillCompanies } from './company-rules-auto'; // v55.83-AHK — Nextrade / RTM rules fill blanks by themselves too
 
-export async function learnRule(db, txnText, classification, by) {
+export async function learnRule(db, txnText, classification, by, line) {
   try {
     if (!classification || classification === 'needs_clarification') { return { skipped: 'no_classification' }; }
+    // v55.83-AHK (Max 13 Dec, plan B: "A rule never marks a line as Transfer") — a transfer pick teaches no rule: a transfer has two sides
+    if (isTransferCategory('ktc', classification) || await isTransferKind(db, classification)) { return { skipped: 'transfer' }; }
     var key = merchantKey(txnText);
     if (!key) { return { skipped: 'no_merchant_key' }; }
     var ex = await readExpensePhraseRule(db, 'id, classification, source', key);
@@ -33,9 +37,25 @@ export async function learnRule(db, txnText, classification, by) {
       var up = await db.from('us_expense_rules').update({ classification: classification, updated_by: by || null, updated_at: new Date().toISOString(), active: true }).eq('id', row.id).select('id');
       return up.error ? { skipped: up.error.message } : { updated: row.id };
     }
-    var ins = await writeRuleMode({ match_text: key, match_mode: PHRASE_MATCH, classification: classification, source: 'learned', auto_apply: true, active: true, created_by: by || null, updated_by: by || null }, function (row) { return db.from('us_expense_rules').insert(row).select('id'); });
+    // v55.83-AHK — the learned rule keeps the line's money in / out (after the AHK database update; before it, the rule is for both, as always)
+    var learnDir = line && (line.direction === 'in' || line.direction === 'out') ? line.direction : null;
+    var newRule = { match_text: key, match_mode: PHRASE_MATCH, classification: classification, source: 'learned', auto_apply: true, active: true, created_by: by || null, updated_by: by || null };
+    if (learnDir) { var withDir = await writeRuleMode(Object.assign({}, newRule, { direction: learnDir }), function (row) { return db.from('us_expense_rules').insert(row).select('id'); });
+      if (!withDir.error) { return { learned: (withDir.data && withDir.data[0] && withDir.data[0].id) || true, direction: learnDir }; }
+      if (!/direction/.test(String(withDir.error.message || ''))) { return { skipped: withDir.error.message }; } }
+    var ins = await writeRuleMode(newRule, function (row) { return db.from('us_expense_rules').insert(row).select('id'); });
     return ins.error ? { skipped: ins.error.message } : { learned: (ins.data && ins.data[0] && ins.data[0].id) || true };
   } catch (e) { return { skipped: (e && e.message) || 'learn failed' }; }
+}
+
+// v55.83-AHK — a KTC category whose kind is 'transfer' (besides the 'transfer' key itself). A read problem → not a transfer kind (the key check stands).
+async function isTransferKind(db, key) {
+  try { var r = await db.from('expense_categories').select('kind').eq('key', key).limit(1); return !r.error && !!(r.data && r.data[0] && r.data[0].kind === 'transfer'); } catch (e) { return false; }
+}
+async function transferKeys(db) {
+  var out = { transfer: true };
+  try { var r = await db.from('expense_categories').select('key, kind'); if (!r.error) { (r.data || []).forEach(function (c) { if (c.kind === 'transfer') { out[c.key] = true; } }); } } catch (e) { /* the key check stands */ }
+  return out;
 }
 
 // v55.83-PJ (Max): bills get the SAME memory — "categories for bills should be
@@ -129,11 +149,11 @@ async function batchSet(db, ids, cls, mode, outIds) {
   }
   return n;
 }
-export async function previewRule(db, matchText, ruleCls, matchMode) {
+export async function previewRule(db, matchText, ruleCls, matchMode, fit) {
   var got = await pageBankRows(db, 'id, date, posted_date, amount_abs, direction, name, merchant_name, classification, category_source, category_verified, review_status, account_id, transfer_group_id, pending');
   if (got.error) { return { error: got.error }; }
   var probe = { match_text: matchText, match_mode: matchMode };
-  var hits = got.rows.filter(function (t) { return ruleMatches(probe, rowText(t)); });
+  var hits = got.rows.filter(function (t) { return ruleMatches(probe, rowText(t)) && ruleFits(fit, t); }); // v55.83-AHK — fit: the rule's in / out, account, amount
   var b = { blank: [], rule: [], human: [], verified: [], same: [] };
   hits.forEach(function (t) { b[ruleBucket(t, ruleCls)].push(t); });
   return { scanned: got.rows.length, hits: hits, buckets: b };
@@ -183,7 +203,8 @@ export async function applyRuleToAll(db, rule, opts) {
   var o = opts || {};
   var res = { applied: 0, filled_blank: 0, retargeted: 0, overwrote_people: 0, matches: 0, already_right: 0, left_people: 0, verified_untouched: 0, scanned: 0, flagged: 0 };
   if (rule.classification) {
-    var pv = await previewRule(db, rule.match_text, rule.classification, rule.match_mode);
+    if (isTransferCategory('ktc', rule.classification)) { return Object.assign(res, { skipped: 'transfer' }); } // v55.83-AHK — a rule never marks a line as a transfer
+    var pv = await previewRule(db, rule.match_text, rule.classification, rule.match_mode, rule);
     if (pv.error) { return { error: pv.error }; }
     // v55.83-TR (Codex QA 17 Nov) — when a person's single pick spreads to look-alikes, a line in a PRIVATE account, one side of a
     // paired transfer, a pending line and a duplicate copy are never touched (they stay a person's call)
@@ -236,7 +257,9 @@ export async function privateAccountSet(db) {
 export async function applyLookAlikes(db, ruleId, cls, by) {
   var out = { applied: 0, left_people: 0, matches: 0, wave_set: 0, skipped: null, skipped_protected: 0 };
   if (!ruleId || ruleId === true || !cls || cls === 'transfer') { out.skipped = 'not_applicable'; return out; }
-  var rr = await readRuleModes(function (mode) { return db.from('us_expense_rules').select('id, match_text, classification, hit_count, active, auto_apply' + mode).eq('id', ruleId).maybeSingle(); });
+  // v55.83-AHK — with the rule's money in / out, account and amount (when the database has them)
+  var rrA = await readWithOptional(function (cols) { return db.from('us_expense_rules').select(cols).eq('id', ruleId).limit(1); }, 'id, match_text, classification, hit_count, active, auto_apply', ['direction', 'account_id', 'amount_min', 'amount_max']);
+  var rr = rrA.error ? { error: rrA.error } : { data: (rrA.data || [])[0] || null };
   if (rr.error || !rr.data) { out.skipped = 'rule_not_found'; return out; }
   if (rr.data.active === false) { out.skipped = 'rule_inactive'; return out; }
   if (rr.data.auto_apply === false) { out.skipped = 'auto_apply_off'; return out; }
@@ -265,22 +288,22 @@ export async function applyLookAlikes(db, ruleId, cls, by) {
 
 export async function applyExpenseRules(db, limit) {
   try {
-    var rulesRes = await readRuleModes(function (mode) { return db.from('us_expense_rules').select('id, match_text, classification, auto_apply, active, hit_count, third_party_payer' + mode).eq('active', true).eq('auto_apply', true).limit(1000); });
-    if (rulesRes.error && /third_party_payer/.test(rulesRes.error.message || '')) { // SW SQL not run yet → exactly as before
-      rulesRes = await readRuleModes(function (mode) { return db.from('us_expense_rules').select('id, match_text, classification, auto_apply, active, hit_count' + mode).eq('active', true).eq('auto_apply', true).limit(1000); });
-    }
+    // v55.83-AHK — the SW flag and the AHK fields (money in / out, account, amount) are read when the database has them; before, exactly as before
+    var rulesRes = await readWithOptional(function (cols) { return db.from('us_expense_rules').select(cols).eq('active', true).eq('auto_apply', true).limit(1000); },
+      'id, match_text, classification, auto_apply, active, hit_count', ['third_party_payer', 'direction', 'account_id', 'amount_min', 'amount_max']);
     if (rulesRes.error) { return { error: rulesRes.error.message }; }
     var rules = rulesRes.data || [];
     if (!rules.length) { return { applied: 0, scanned: 0, rules: 0 }; }
-    var catRules = rules.filter(function (r) { return !!r.classification; });
+    var trK = await transferKeys(db);
+    var catRules = rules.filter(function (r) { return !!r.classification && !trK[r.classification]; }); // v55.83-AHK — never a transfer
     // every row with NO category (any review status, money in and out) — blanks only on the automatic run
-    var got = await pageBankRows(db, 'id, name, merchant_name, classification, category_source, category_verified', function (q) { return q.is('classification', null); });
+    var got = await pageBankRows(db, 'id, name, merchant_name, classification, category_source, category_verified, direction, account_id, amount_abs', function (q) { return q.is('classification', null); });
     if (got.error) { return { error: got.error }; }
     var byRule = {};
     got.rows.forEach(function (t) {
       if (t.category_verified === true) { return; }
       if (t.category_source === 'cleared') { return; } // v55.83-XU — a person took this category off: rules never fill it again
-      var r = bestRule(catRules, rowText(t));
+      var r = bestRule(catRules.filter(function (x) { return ruleFits(x, t); }), rowText(t)); // v55.83-AHK — only rules whose in / out, account and amount fit
       if (r) { (byRule[r.id] = byRule[r.id] || []).push(t.id); }
     });
     var applied = 0; var rid;
@@ -314,8 +337,12 @@ export var RULES_LAST_RUN_KEY = 'expense_rules_last_run';
 export async function runRulesAndRecord(db, source) {
   var res = null;
   try { res = await applyExpenseRules(db, 500); } catch (e) { res = { error: (e && e.message) || 'rules failed' }; }
-  var rec = { at: new Date().toISOString(), source: source || 'timer', filled: (res && res.applied) || 0, flagged: (res && res.flagged) || 0,
-    scanned: (res && res.scanned) || 0, error: (res && res.error) || null };
+  // v55.83-AHK (Max 13 Dec: "KTC, RTM and Nextrade behave the same") — Nextrade and RTM rules fill their blank lines in the same run
+  var comp = null;
+  try { comp = await autoFillCompanies(db, source || 'timer'); } catch (eC) { comp = { filled: 0, error: (eC && eC.message) || 'company rules failed' }; }
+  var rec = { at: new Date().toISOString(), source: source || 'timer', filled: ((res && res.applied) || 0) + ((comp && comp.filled) || 0), flagged: (res && res.flagged) || 0,
+    scanned: (res && res.scanned) || 0, error: (res && res.error) || null, ktc_filled: (res && res.applied) || 0,
+    companies: comp ? { nextrade: (comp.nextrade && comp.nextrade.filled) || 0, rtm: (comp.rtm && comp.rtm.filled) || 0, waiting_bill: comp.waiting_bill || 0, error: comp.error || null } : null };
   // same two shapes as the visibility setting: key/value (jsonb) and the older setting_key/setting_value (text)
   try {
     var up = await db.from('app_settings').upsert({ key: RULES_LAST_RUN_KEY, value: rec, setting_key: RULES_LAST_RUN_KEY, setting_value: JSON.stringify(rec), updated_at: rec.at }, { onConflict: 'key' });

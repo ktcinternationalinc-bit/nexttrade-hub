@@ -22,6 +22,7 @@ import RtmBankReconciliation from './RtmBankReconciliation';
 import RtmWirePlans from './RtmWirePlans'; // Max 6 Dec — RTM wire set up before the bank line
 import WireVendorBalances from './WireVendorBalances';
 import { CategorySelect, CategoryBulkBar, CategoryChangeBar, CategoryHistory, useCategoryPulse, hubCategoryApi } from './CategoryPicker'; // v55.83-AHI — the one picker
+import CategoryRulesPanel from './CategoryRulesPanel'; // v55.83-AHK — the one Rules page
 import { changeWords } from '../lib/category-hub';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -610,6 +611,8 @@ export default function CompanyBooksTab(props) {
     </div>}
 
     {view === 'rules' && <div>
+      <CategoryRulesPanel key={companyKey} companies={[companyKey]} company={companyKey} canChange={!!canManage} title={'📋 Rules — ' + comp.label + ' (the same page in KTC’s Categories & rules and in the Tax portal)'} />
+      <details className="mt-2"><summary className="text-[11px] font-bold cursor-pointer" style={{ color: '#334155' }}>The books’ own rule list and form (the same rules)</summary>
       {canManage && (!ruleForm || ruleForm.lineId) && <button onClick={function () { setRuleForm({ match_text: '', match_mode: comp.key === 'nextrade' ? ALL_KEYWORDS_MATCH : PHRASE_MATCH, category_key: '', direction: 'any' }); }} className="px-2 py-1 rounded text-[11px] font-extrabold mb-2" style={btn('#0f172a', '#ffffff')}>➕ New rule</button>}
       {canManage && ruleForm && !ruleForm.lineId && renderRuleForm()}
       {(rules || []).map(function (r) { return <div key={r.id} className="flex items-center gap-2 text-[11px] py-1" style={{ borderTop: '1px solid #e2e8f0', opacity: r.active ? 1 : 0.5 }}>
@@ -618,6 +621,7 @@ export default function CompanyBooksTab(props) {
         {canManage && <button onClick={function () { api({ action: 'rule_active', id: r.id, active: !r.active }).then(function (j) { if (j && j.ok) { loadView('rules'); } else { toast.error((j && j.error) || 'Not saved.'); } }); }} className="px-2 py-0.5 rounded text-[10px] font-bold" style={btn('#f1f5f9', '#334155')}>{r.active ? 'Switch off' : 'Switch on'}</button>}
       </div>; })}
       {rules && !rules.length && <div className="text-[11px]" style={{ color: '#64748b' }}>No rules yet.</div>}
+      </details>
     </div>}
 
     {view === 'accounts' && <div>

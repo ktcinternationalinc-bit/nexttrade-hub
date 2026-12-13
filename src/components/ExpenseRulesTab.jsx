@@ -16,6 +16,7 @@ import DuplicateCheckPanel from './DuplicateCheckPanel'; // v55.83-SO
 import BankRuleMatchFields from './BankRuleMatchFields';
 import { ALL_KEYWORDS_MATCH, ANY_KEYWORD_MATCH, parseRuleMatch, ruleMatchLabel } from '../lib/bank-rule-match';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
+import CategoryRulesPanel from './CategoryRulesPanel'; // v55.83-AHK — the one Rules page (KTC, Nextrade, RTM; the same in the Tax portal)
 
 var KINDS = ['income', 'cogs', 'expense', 'other_income', 'other_expense', 'transfer', 'not_pnl']; // v55.83-PW — QuickBooks-style types
 var KIND_LABELS = { income: 'Income', cogs: 'Cost of goods sold', expense: 'Expense', other_income: 'Other income', other_expense: 'Other expense', transfer: 'Transfer', not_pnl: 'Not P&L (loan/owner)' };
@@ -328,6 +329,10 @@ export default function ExpenseRulesTab(props) {
       </div>
     </div>
 
+    {/* v55.83-AHK (Max 13 Dec 2026: "I should be able to see the rules … I should be able to edit the rules") — the one Rules page for
+        KTC, Nextrade and RTM. KTC's own rule tools stay below, folded (Test a rule, the 'sent to a company' mark, Apply rules now). */}
+    <CategoryRulesPanel companies={['ktc', 'nextrade', 'rtm']} company="ktc" />
+    <details><summary className="text-[12px] font-extrabold cursor-pointer px-1" style={{ color: '#0f172a' }}>KTC’s rule tools — test a rule, mark “sent to a company”, apply rules now (the same KTC rules)</summary>
     {/* ② Rules */}
     <div className="rounded-xl p-3" style={{ background: '#ffffff', border: '1px solid #e2e8f0' }}>
       <div className="flex gap-2 items-center flex-wrap mb-2">
@@ -459,6 +464,7 @@ export default function ExpenseRulesTab(props) {
         </table></div>}
       <div className="text-[10px] mt-1.5" style={{ color: '#64748b' }}>🧠 learned rules are written automatically every time a human categorizes an expense — changing your pick on the same merchant updates the rule. Rules only ever fill in UNCATEGORIZED expenses (they never overwrite a human) and run on their own every 15 minutes. A rule can also mark a money-out line as 🏢 sent to RTM Capital or NextTrade Industries — only lines nobody has marked yet.</div>
     </div>
+    </details>
 
     {/* ②½ Intra-company transfers (v55.83-PR, Max: "read through accounts and
         give suggestions to transfers... link them in the proper accounting

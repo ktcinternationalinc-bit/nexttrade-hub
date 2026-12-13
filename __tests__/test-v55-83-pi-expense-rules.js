@@ -63,7 +63,7 @@ ok('3b: a MANUAL rule is never silently retargeted by the learner; needs_clarifi
 var bw = R('src/app/api/accounting/bank-write/route.js');
 ok('3c (TR, Max Nov 17: money in learns too): bank-write classify LEARNS on every human categorization, fail-soft, in or out',
   /import \{ learnRule, waveAccountForCategory, applyRuleToAll, applyLookAlikes \}/.test(bw) && /* TR realign (Codex QA 17 Nov): look-alikes go through applyLookAlikes */ /cRes\.data\[0\]\.direction === 'out' \|\| cRes\.data\[0\]\.direction === 'in'/.test(bw) && // (PZ widened the import for the Wave ride-along; TR adds applyRuleToAll)
-  /learnRule\(db, \(cRes\.data\[0\]\.merchant_name \|\| ''\) \+ ' ' \+ \(cRes\.data\[0\]\.name \|\| ''\), cPatch\.classification, by\)/.test(bw));
+  /learnRule\(db, \(cRes\.data\[0\]\.merchant_name \|\| ''\) \+ ' ' \+ \(cRes\.data\[0\]\.name \|\| ''\), cPatch\.classification, by, cRes\.data\[0\]\)/.test(bw)); // v55.83-AHK (changed on purpose): the line goes with it, so the learned rule keeps its money in / out
 
 // ── 4. Applying: rules only ever FILL BLANKS ──
 // RC (Max, Nov 8 13:59: "it should automatically apply regardless") superseded 4a/4b/4c's

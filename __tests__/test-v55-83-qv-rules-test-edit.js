@@ -24,7 +24,7 @@ var ui = R('src/components/ExpenseRulesTab.jsx');
 var srvQ = R('src/lib/expense-rules-server.js');
 ok('1 (QV→RC): rule_preview uses the SAME ruleMatches() as the 15-minute job, over every line (duplicates excluded), and sorts every hit into fillable / rule-filled / human / verified',
   /import \{ merchantKey, bestRule, ruleMatches \} from '\.\/expense-rules';/.test(srvQ) &&
-  /var hits = got\.rows\.filter\(function \(t\) \{ return ruleMatches\(probe, rowText\(t\)\); \}\);/.test(srvQ) &&
+  /var hits = got\.rows\.filter\(function \(t\) \{ return ruleMatches\(probe, rowText\(t\)\) && ruleFits\(fit, t\); \}\);/ /* CHANGED ON PURPOSE (v55.83-AHK): + the rule's in/out, account, amount */.test(srvQ) &&
   /fillable: bk\.blank\.length \+ bk\.rule\.length, rule_filled: bk\.rule\.length, human_picked: bk\.human\.length, verified: bk\.verified\.length/.test(er));
 ok('2 (QV→RC): apply_rule_now never touches a VERIFIED row, re-checks at write time, replaces a person\'s pick only when asked, hit count + audit updated',
   /\.not\('category_verified', 'is', true\)/.test(srvQ) &&

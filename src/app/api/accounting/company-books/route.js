@@ -28,6 +28,8 @@ import { isKeywordMatch, parseRuleMatch } from '../../../../lib/bank-rule-match'
 import { readRuleModes, writeRuleMode } from '../../../../lib/bank-rule-storage';
 import { recordCategoryChange } from '../../../../lib/category-hub-server'; // v55.83-AHI — one history row per line changed
 import { learnPlan, linesForRule } from '../../../../lib/company-rule-learn'; // v55.83-VK — the books learn a rule from what a person categorizes
+import { ruleFits, isTransferCategory } from '../../../../lib/category-rules'; // v55.83-AHK — one rules system: in / out, account, amount; never a transfer
+import { readWithOptional, RULE_EXTRAS } from '../../../../lib/company-rules-auto';
 var SQL_MISSING_UD = '"KTC pays this" on a category needs one database update first: run sql/v55-83-UD-pay-nextrade.sql in Supabase (SQL Editor).';
 var SQL_MISSING_VK = 'Rules need one small database update before they can categorize lines: run sql/v55-83-VK-rule-apply-guard.sql in Supabase (SQL Editor). Nothing was changed. You can still categorize lines by hand.';
 var SQL_MISSING_UB = 'Transfers and category directions need one database update first: run sql/v55-83-UB-company-transfers.sql in Supabase (SQL Editor).';
@@ -403,6 +405,7 @@ export async function POST(req) {
       if (catsR.error) { return readFail('the categories', catsR.error); }
       var okCat = (catsR.data || []).filter(function (c) { return c.key === rp.category_key && c.active; })[0];
       if (!okCat) { return fail('Pick one of ' + comp.label + '’s categories.'); }
+      if (isTransferCategory(comp.key, okCat)) { return fail('A rule never marks a line as a transfer: a transfer has two sides, so a person pairs it.'); } // v55.83-AHK
       if (dir !== 'any' && okCat.direction && okCat.direction !== 'any' && okCat.direction !== dir) { return fail('The rule’s direction must match its category.'); }
       var rrow = { match_text: match.match_text, match_mode: match.match_mode, category_key: okCat.key, direction: dir, active: true, updated_by: userId, updated_at: new Date().toISOString() };
       if (rp.id) {
@@ -705,7 +708,9 @@ export async function POST(req) {
     }
 
     if (action === 'apply_rules') {
-      var catsA = await loadCats(db, cid); var rulesA = await readRuleModes(function (mode) { return db.from('company_rules').select('id, match_text, category_key, direction, active, hit_count' + mode).eq('company_id', cid).eq('active', true); });
+      // v55.83-AHK — with each rule's account and amount range (when the database has them); a transfer rule never writes
+      var catsA = await loadCats(db, cid); var rulesA = await readWithOptional(function (cols) { return db.from('company_rules').select(cols).eq('company_id', cid).eq('active', true); }, 'id, match_text, category_key, direction, active, hit_count', RULE_EXTRAS);
+      if (!rulesA.error) { rulesA.data = (rulesA.data || []).filter(function (r) { return !isTransferCategory(comp.key, r.category_key); }); }
       if (catsA.error || rulesA.error) { return readFail('the rules', catsA.error || rulesA.error); }
       var byKeyA = {}; (catsA.data || []).forEach(function (c) { if (c.active) { byKeyA[c.key] = c; } });
       if (!(rulesA.data || []).length) { return NextResponse.json({ ok: true, categorized: 0, bills_made: 0, skipped: 0, would: 0, would_bills: 0, problems: [], more: false }); } // no rules: nothing to do
@@ -729,7 +734,7 @@ export async function POST(req) {
         var ln = todo[j];
         var rules = (rulesA.data || []).filter(function (r) {
           var category = byKeyA[r.category_key];
-          return category && (r.direction === 'any' || r.direction === ln.direction) && (!category.direction || category.direction === 'any' || category.direction === ln.direction);
+          return category && (r.direction === 'any' || r.direction === ln.direction) && (!category.direction || category.direction === 'any' || category.direction === ln.direction) && ruleFits(r, ln);
         });
         var rule = bestCompanyRule(rules, String(ln.merchant_name || '') + ' ' + String(ln.name || ''));
         if (!rule || !byKeyA[rule.category_key]) { continue; }
