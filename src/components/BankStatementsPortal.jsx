@@ -215,7 +215,7 @@ export default function BankStatementsPortal() {
         onSaved={function (sid, read, result) { if (read) { readCache.current[sid] = read; } setNotice(result && result.text ? { id: sid, kind: result.kind, text: result.text } : null); setUpload(null); loadGrid(); setOpenId(sid); }} />}
       {grid && <Grid grid={grid} openId={openId} onOpen={function (id) { setUpload(null); setOpenId(id); }}
         onEmpty={function (company, key, ym) { setOpenId(null); setUpload({ company: company, account_key: key, from: ym + '-01', to: monthEnd(ym) }); }} />}
-      {openId && <StatementPanel key={openId} id={openId} readCache={readCache} notice={notice && notice.id === openId ? notice : null} onClose={function () { setOpenId(null); }} onOpen={function (sid) { setNotice(null); setOpenId(sid); }} onChanged={loadGrid}
+      {openId && <StatementPanel key={openId} id={openId} acceptable={acceptable} readCache={readCache} notice={notice && notice.id === openId ? notice : null} onClose={function () { setOpenId(null); }} onOpen={function (sid) { setNotice(null); setOpenId(sid); }} onChanged={loadGrid}
         onAddFile={function (d) { setUpload({ company: d.company, account_key: d.statement.account_key, from: d.statement.period_from, to: d.statement.period_to, statement_id: d.statement.id }); }} />}
     </div>
   );
@@ -608,6 +608,8 @@ function StatementPanel(props) {
   var [neighbourReads, setNeighbourReads] = useState({}); // v55.83-AHH — the statements before / after, read here (their words stay in this browser)
   var [fixBusy, setFixBusy] = useState(false);
   var [fixMsg, setFixMsg] = useState('');
+  var [fixOpen, setFixOpen] = useState(null); // v55.83-AHN — the statement to open when Reconcile was refused because of it
+  var [msgBad, setMsgBad] = useState(false);  // v55.83-AHN — a refusal shows in red, never grey
 
   function load() {
     setErr('');
@@ -627,8 +629,8 @@ function StatementPanel(props) {
     setWorking(true); setMsg('');
     return api(Object.assign({ statement_id: props.id, revision: d.statement.revision }, body)).then(function (j) {
       setWorking(false);
-      if (j && j.ok) { if (after) { setMsg(after); } props.onChanged(); return load(); }
-      setMsg((j && j.error) || 'Not done.');
+      if (j && j.ok) { setMsgBad(false); if (after) { setMsg(after); } props.onChanged(); return load(); }
+      setMsgBad(true); setMsg((j && j.error) || 'Not done.');
       if (j && j.code === 'revision') { load(); }
       return null;
     });
@@ -815,10 +817,55 @@ function StatementPanel(props) {
     if (!why) { return; }
     fixRun({ action: 'fix_undo', fix_id: f.id, reason: why }, 'Done: the fix was undone. Compared again below.');
   }
+  // v55.83-AHN — Max 13 Dec: "I click on the button and nothing happens". Reconcile is refused while the month before is still open; for
+  // KTC the months before 2026 are the 2025 archive months whose closing agrees to the cent (the page lists them). Reconcile now accepts
+  // those first, oldest first (the database checks each again, as the "Accept the 2025 archive months" button does), then reconciles
+  // this month. Every answer shows right where the button was pressed (and at the bottom), a refusal in red with the statement to open.
+  function archiveFirst() {
+    var s0 = d && d.statement; if (!s0) { return []; }
+    return (props.acceptable || []).filter(function (s) { return s.company === d.company && s.account_key === s0.account_key && s.period_to < s0.period_from; });
+  }
+  function monthOf(day) { return MONTH_NAMES[Number(String(day).substring(5, 7)) - 1] + ' ' + String(day).substring(0, 4); }
+  function monthsText(list) { return list.map(function (s) { return monthOf(s.period_to); }).join(', '); }
+  function chainWords(list) {
+    return list.length ? 'First it accepts ' + (list.length === 1 ? 'the earlier month ' : list.length + ' earlier months ') + monthsText(list) + ' from the 2025 archive (each statement closing equals the archive to the cent; the database checks each again, oldest first).\n\n' : '';
+  }
+  function say(text) { setFixMsg(text); setMsg(text); setMsgBad(!/^(Done|Working)/.test(text)); }
+  function reconcileChain(body, okText) {
+    var list = archiveFirst(); var i = 0;
+    setWorking(true); setFixOpen(null);
+    function acceptNext() {
+      if (i >= list.length) { return finish(); }
+      var s = list[i++];
+      say('Working: accepting ' + monthOf(s.period_to) + ' from the 2025 archive (' + i + ' of ' + list.length + ')…');
+      return api({ action: 'archive_accept', statement_id: s.id, revision: s.revision }).then(function (j) {
+        if (j && j.ok) { return acceptNext(); }
+        setWorking(false); setFixOpen(s.id); props.onChanged();
+        say('Not done: ' + monthOf(s.period_to) + ' could not be accepted from the 2025 archive — ' + ((j && j.error) || 'no answer from the Hub') + (i > 1 ? ' (' + monthsText(list.slice(0, i - 1)) + ' were accepted).' : '.') + ' This month is not reconciled yet. Open ' + monthOf(s.period_to) + ' to see why.');
+        return null;
+      });
+    }
+    function finish() {
+      if (list.length) { say('Working: reconciling this month…'); }
+      return api({ action: 'detail', statement_id: props.id }).then(function (det) {
+        var rev = det && det.ok && det.statement ? det.statement.revision : d.statement.revision;
+        return api(Object.assign({ statement_id: props.id, revision: rev }, body));
+      }).then(function (j) {
+        setWorking(false);
+        if (j && j.ok) { say('Done: ' + okText + (list.length ? ' ' + monthsText(list) + ' accepted from the 2025 archive first.' : '')); props.onChanged(); return load(); }
+        say('Not done: ' + ((j && j.error) || 'no answer from the Hub') + (list.length ? ' (' + monthsText(list) + ' were accepted from the 2025 archive.)' : ''));
+        if (j && (j.code === 'prior_open' || j.code === 'prior_recheck') && d.prior && d.prior.id) { setFixOpen(d.prior.id); }
+        if (list.length) { props.onChanged(); }
+        if (list.length || (j && j.code === 'revision')) { load(); }
+        return null;
+      });
+    }
+    return acceptNext();
+  }
   function waveReconcile() {
     if (working || fixBusy) { return; }
-    if (!window.confirm('Reconcile and lock this statement on KTC’s Wave record?\n\nThe database checks again that the Wave record’s opening and closing for this account equal the statement’s. It can be reopened later with a reason.')) { return; }
-    act({ action: 'reconcile_wave' }, 'Reconciled on KTC’s Wave record and locked.');
+    if (!window.confirm(chainWords(archiveFirst()) + 'Reconcile and lock this statement on KTC’s Wave record?\n\nThe database checks again that the Wave record’s opening and closing for this account equal the statement’s. It can be reopened later with a reason.')) { return; }
+    reconcileChain({ action: 'reconcile_wave' }, 'Reconciled on KTC’s Wave record and locked.');
   }
   function noteReconcile() {
     if (working || fixBusy || !cmp) { return; }
@@ -826,8 +873,8 @@ function StatementPanel(props) {
     var n = window.prompt('Reconcile with a note: the difference (' + centsText(c0.difference || 0) + ') stays, and your note says why. At least 20 characters. The month then shows in amber with your note.', '');
     if (n === null) { return; }
     if (n.trim().length < 20) { setFixMsg('Write a note of at least 20 characters. Nothing was changed.'); return; }
-    if (!window.confirm('Reconcile and lock this statement with ' + centsText(c0.difference || 0) + ' left?\n\nNote: ' + n.trim())) { return; }
-    act({ action: 'reconcile_note', note: n.trim().substring(0, 1000), hub_closing: typeof c0.hub.closing === 'number' ? c0.hub.closing : null, source: cmp.j.source }, 'Reconciled with a note and locked.');
+    if (!window.confirm(chainWords(archiveFirst()) + 'Reconcile and lock this statement with ' + centsText(c0.difference || 0) + ' left?\n\nNote: ' + n.trim())) { return; }
+    reconcileChain({ action: 'reconcile_note', note: n.trim().substring(0, 1000), hub_closing: typeof c0.hub.closing === 'number' ? c0.hub.closing : null, source: cmp.j.source }, 'Reconciled with a note and locked.');
   }
   function printView() { var w = window.open('', '_blank'); if (!w) { setMsg('Allow pop-ups for the Hub to print.'); return; } w.document.open(); w.document.write(printHtml(d)); w.document.close(); }
   function reason(words) { var r = window.prompt(words); return r && r.trim().length >= 5 ? r.trim() : (r === null ? null : ''); }
@@ -866,11 +913,11 @@ function StatementPanel(props) {
       {d.gap && <div style={{ color: '#fcd34d', marginTop: 6 }}>A statement seems to be missing between {d.prior.period_to} and {st.period_from}.</div>}
       {st.changed_lines > 0 && <div style={{ color: '#fcd34d', marginTop: 6 }}>{st.changed_lines} ticked line{st.changed_lines === 1 ? '' : 's'} changed in the bank feed after the reconcile (amount, date, deleted or marked duplicate). {d.can_reopen ? 'Reopen, untick and tick again.' : ''}</div>}
       {d.prior && d.prior.effective !== 'reconciled' && (d.prior_archive && d.prior_archive.reconciled === true
-        ? <div style={{ color: C.dim, marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is kept as Reconciled (2025 archive){archiveNote(d.prior_archive.check) ? <span style={{ color: '#fcd34d' }}> — {archiveNote(d.prior_archive.check)}</span> : null}. To reconcile this one on top of it, that month is accepted from the archive first (open it: “Accept from the 2025 archive”).</div>
+        ? <div style={{ color: C.dim, marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is kept as Reconciled (2025 archive){archiveNote(d.prior_archive.check) ? <span style={{ color: '#fcd34d' }}> — {archiveNote(d.prior_archive.check)}</span> : null}. {archiveFirst().length ? <span data-chain-note="1"> Reconcile does that for you: it first accepts {monthsText(archiveFirst())} from the archive (checked again by the database), then reconciles this month.</span> : ' To reconcile this one on top of it, that month is accepted from the archive first (open it: “Accept from the 2025 archive”).'}</div>
         : <div style={{ color: '#fcd34d', marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is not reconciled yet: it must be reconciled first.</div>)}
       {st.void_reason && <div style={{ color: C.dim, marginTop: 6 }}>Voided: {st.void_reason}</div>}
       <CompareView cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
-        diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} />
+        diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} fixOpen={fixOpen} onOpenStatement={props.onOpen} />
 
       <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 12 }}>
         <table style={{ borderCollapse: 'collapse', minWidth: 'min(420px, 100%)', maxWidth: '100%' }}><tbody>
@@ -900,8 +947,8 @@ function StatementPanel(props) {
             {pendingCount > 0 && <button type="button" style={btn} onClick={function () { setAdd({}); setRem({}); }}>Undo</button>}
           </span>}
           {rights.reconcile && !locked && <button type="button" style={Object.assign({}, btn, mayReconcile ? { background: C.green, color: '#fff', fontWeight: 700 } : { opacity: 0.5 })} disabled={!mayReconcile || working}
-            onClick={function () { act({ action: 'reconcile' }, 'Reconciled and locked.'); }}>Reconcile</button>}
-          {msg && <span style={{ color: C.dim, fontSize: 13 }}>{msg}</span>}
+            onClick={function () { if (archiveFirst().length) { if (window.confirm(chainWords(archiveFirst()) + 'Then reconcile and lock this statement?')) { reconcileChain({ action: 'reconcile' }, 'Reconciled and locked.'); } } else { act({ action: 'reconcile' }, 'Reconciled and locked.'); } }}>Reconcile</button>}
+          {msg && <span data-panel-msg="1" style={{ color: msgBad ? '#fca5a5' : /^Done/.test(msg) ? '#86efac' : C.dim, fontSize: 13, fontWeight: msgBad ? 700 : 400 }}>{msg}</span>}
         </div>
       </div>
 
@@ -976,7 +1023,7 @@ function CompareView(props) {
     {top}
     <div style={{ background: color, color: '#fff', fontWeight: 700, padding: '5px 8px', marginTop: 8 }}>{compareHeadline(c)}</div>
     {c.status === 'agrees' && props.open && props.canReconcile && j.source === 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>Everything matches. To lock the month, press “Reconcile automatically” below: it ticks the matching bank lines and reconciles.</div> : null}
-    {props.fixMsg ? <div data-fix-msg="1" style={{ fontSize: 13, marginTop: 6, fontWeight: 700, color: /^Done/.test(props.fixMsg) ? '#86efac' : '#fca5a5' }}>{props.fixMsg}</div> : null}
+    {props.fixMsg ? <div data-fix-msg="1" style={{ fontSize: 13, marginTop: 6, fontWeight: 700, color: /^Done/.test(props.fixMsg) ? '#86efac' : /^Working/.test(props.fixMsg) ? C.dim : '#fca5a5' }}>{props.fixMsg}{props.fixOpen && props.onOpenStatement && !/^(Done|Working)/.test(props.fixMsg) ? <button type="button" data-open-blocker="1" style={Object.assign({}, btn, { marginLeft: 8 })} onClick={function () { props.onOpenStatement(props.fixOpen); }}>Open that statement</button> : null}</div> : null}
     {c.status === 'agrees' && props.open && j.source !== 'feed' && j.can_reconcile_wave ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 6 }}>
       <span style={{ color: '#86efac' }}>Everything matches KTC’s Wave record for this month.</span>
       <button type="button" style={GREEN_BTN} disabled={props.fixBusy} onClick={props.onReconcileWave}>Reconcile (Wave record)</button>
