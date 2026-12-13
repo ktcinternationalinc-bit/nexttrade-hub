@@ -150,6 +150,7 @@ export function archiveAgreeText(check) {
 // What a screen shows for ONE statement. st: { status, effective, reconciled_basis }; check: its archive check when it ends in a month
 // the 2025 archive shows as reconciled for the SAME account (the server decides that), else null.
 // → { key: 'void' | 'recheck' | 'reconciled' | 'archive' | 'open', label, note (amber Recheck words or null), basis }
+export var REOPENED_NOTE = 'Reopened by a person after it was reconciled: the 2025 archive no longer keeps it green. Reconcile it again, or accept it from the archive again on purpose.';
 export function statementShownStatus(st, check) {
   var s = st || {}; var note = check ? archiveNote(check) : null;
   if (s.status === 'void' || s.effective === 'void') { return { key: 'void', label: 'Void', note: null, basis: null }; }
@@ -158,6 +159,9 @@ export function statementShownStatus(st, check) {
     var arch = s.reconciled_basis === 'archive';
     return { key: 'reconciled', label: arch ? STATUS_LABELS.archive : STATUS_LABELS.reconciled, note: note, basis: arch ? 'archive' : 'lines' };
   }
+  // v55.83-AHF (Codex 12 Dec follow-up): a statement a person deliberately REOPENED after it was reconciled is not kept green by the
+  // 2025 archive — it shows as not reconciled, with the reason, until it is reconciled (or accepted from the archive) again.
+  if (check && s.reopened === true && s.status === 'open') { return { key: 'open', label: STATUS_LABELS.open, note: REOPENED_NOTE, basis: null }; }
   if (check) { return { key: 'archive', label: STATUS_LABELS.archive, note: note, basis: null }; }
   return { key: 'open', label: STATUS_LABELS.open, note: null, basis: null };
 }

@@ -641,10 +641,17 @@ export function payeeKey(name) { return String(name || '').toLowerCase().replace
 // Use the purchase account as evidence of what was paid for. A P&L cost classification alone does not establish the purpose.
 function purchasePurpose(account, isCogs) {
   var label = String(account || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
-  if (/^(?:freight(?: shipping)?(?: costs?)?|shipping costs?|shipping and freight|freight and shipping(?: costs?)?|storage(?: costs?)?)$/.test(label)) { return 'freight_storage'; }
+  var cogsLabel = /^(?:cost of goods sold|cogs)(?: |$)/.test(label) || /^purchases?$/.test(label);
+  label = label.replace(/^(?:cost of goods sold|cogs) +/, '');
+  // A transportation word in an account is a reason to check the invoice. Supplies, insurance and equipment have their own purposes.
+  if (/\b(?:freight|trucking|shipping|hauling|haulage|cartage|drayage|storage|transportation)\b/.test(label) &&
+      !/\b(?:supplies|materials|inventory|merchandise|resale|containers?|boxes|labels?|equipment|insurance)\b/.test(label)) { return 'freight_storage'; }
   if (/^(?:purchases? (?:of )?(?:resale items|merchandise for resale)|merchandise(?: for resale)?|inventory for resale)$/.test(label)) { return 'merchandise'; }
-  if (isCogs && /^(?:contract(?:ed)? labor|subcontract(?:ed)? labor|subcontractor services|consulting(?: fees)?|professional fees)$/.test(label)) { return 'service'; }
-  return isCogs ? 'review_cogs' : null;
+  if ((isCogs || cogsLabel) && /^(?:contract(?:ed)? labor|subcontract(?:ed)? labor|subcontractor services|consulting(?: fees)?|professional fees)$/.test(label)) { return 'service'; }
+  if (isCogs || cogsLabel) { return 'review_cogs'; }
+  // KTC's Hub bank lines from 1 Nov 2026 carry no category: keep them on the review list, never counted as a likely 1099 amount (Codex 11 Dec)
+  if (!label || /^(?:uncategori[sz]ed(?: expense)?|not categori[sz]ed|unassigned)$/.test(label)) { return 'review_uncategorized'; }
+  return null;
 }
 var NOT_A_1099 = /\b(irs|internal revenue|comptroller|franchise tax|department of|dept of|state of|county|city of|treasury|us customs|cbp|amazon|google|microsoft|apple|adobe|fedex|ups|usps|dhl|at ?& ?t|verizon|t-mobile|comcast|spectrum|paypal|stripe|square|intuit|quickbooks|wave|chase|bank of america|pnc|td bank|wells fargo|american express|amex|capital one|citi|insurance|geico|progressive|state farm|uber|lyft|airlines?|hotel|marriott|hilton)\b/i;
 export function entityType(name) {
@@ -661,7 +668,7 @@ export function list1099(payments, year, today) {
     // a refund (p.refund, negative amount) lowers what was paid to that payee; anything else must be a positive payment
     if (!p || String(p.date || '').substring(0, 4) !== y || !(p.refund === true ? n(p.amount_minor) < 0 : n(p.amount_minor) > 0)) { return; }
     var payee = p.payee || 'Unknown payee'; var k = payeeKey(payee);
-    var r = by[k] || (by[k] = { payee: payee, key: k, total_minor: 0, card_minor: 0, goods_minor: 0, freight_minor: 0, service_minor: 0, unclear_minor: 0, mixed_minor: 0, unconfirmed_minor: 0, unconfirmed_count: 0, unverified_method_minor: 0, count: 0, accounts: {}, sources: {}, first: p.date, last: p.date });
+    var r = by[k] || (by[k] = { payee: payee, key: k, total_minor: 0, card_minor: 0, goods_minor: 0, freight_minor: 0, service_minor: 0, unclear_minor: 0, uncategorized_minor: 0, carrier_hint_minor: 0, mixed_minor: 0, unconfirmed_minor: 0, unconfirmed_count: 0, unverified_method_minor: 0, count: 0, accounts: {}, sources: {}, first: p.date, last: p.date });
     if (p.refund !== true) { r.count++; } r.accounts[p.account || ''] = true; r.sources[p.source] = true;
     if (p.date < r.first) { r.first = p.date; } if (p.date > r.last) { r.last = p.date; }
     var amount = n(p.amount_minor);
@@ -671,21 +678,25 @@ export function list1099(payments, year, today) {
     if (p.purpose === 'freight_storage') { r.freight_minor += amount; }
     if (p.purpose === 'service') { r.service_minor += amount; }
     if (p.purpose === 'review_cogs') { r.unclear_minor += amount; }
+    if (p.purpose === 'review_uncategorized') { r.uncategorized_minor += amount; }
+    if ((p.purpose === 'review_cogs' || p.purpose === 'review_uncategorized') && /\b(freight|trucking|hauling|haulage|cartage|drayage|logistics)\b/i.test(payee)) { r.carrier_hint_minor += amount; }
     if (p.purpose === 'mixed') { r.mixed_minor += amount; }
     if (p.no_money_seen) { r.unconfirmed_minor += amount; if (p.refund !== true) { r.unconfirmed_count++; } } else if (p.method_unknown) { r.unverified_method_minor += amount; }
   });
   var rows = Object.keys(by).map(function (k) { var r = by[k]; var e = entityType(r.payee); var flags = [];
     if (NOT_A_1099.test(r.payee)) { flags.push('Government, bank or large company — usually not a 1099 payee'); }
     if (r.goods_minor > 0) { flags.push('$' + (r.goods_minor / 100).toFixed(2) + ' in a merchandise or resale goods account. Confirm the purchase against the invoice.'); }
-    if (r.freight_minor > 0) { flags.push('$' + (r.freight_minor / 100).toFixed(2) + ' in a freight or storage account. Check the invoice for separate services.'); }
+    if (r.freight_minor > 0) { flags.push('$' + (r.freight_minor / 100).toFixed(2) + ' in an account that mentions transportation or storage. Check the invoice for freight, other services or goods.'); }
     if (r.service_minor > 0) { flags.push('$' + (r.service_minor / 100).toFixed(2) + ' in a service account within cost of goods sold. Review the invoice and vendor documentation.'); }
     if (r.unclear_minor > 0) { flags.push('$' + (r.unclear_minor / 100).toFixed(2) + ' in cost of goods sold has an unclear purchase purpose. Review the billed goods and services.'); }
+    if (r.uncategorized_minor > 0) { flags.push('$' + (r.uncategorized_minor / 100).toFixed(2) + ' has no purchase category. Review the invoice or payment details to identify the goods or services.'); }
+    if (r.carrier_hint_minor > 0) { flags.push('The payee name suggests transportation on $' + (r.carrier_hint_minor / 100).toFixed(2) + ' of the amount awaiting review. Confirm the service on the invoice.'); }
     if (r.mixed_minor > 0) { flags.push('$' + (r.mixed_minor / 100).toFixed(2) + ' paid on bills that mix goods and services. Check which bills each payment paid.'); }
     if (r.unconfirmed_minor > 0) { flags.push('No bank or card payment found for $' + (r.unconfirmed_minor / 100).toFixed(2) + ' (booked against owner equity or a journal). Check whether this payee was actually paid before counting it.'); }
     if (r.unverified_method_minor > 0) { flags.push('Payment method unverified for $' + (r.unverified_method_minor / 100).toFixed(2) + ' in the cash import. Check payment records.'); }
     if (r.card_minor > 0) { flags.push('Card payments of ' + (r.card_minor / 100).toFixed(2) + ' left out — the card company reports those'); }
     if (/\b(chk|sav|checking|savings)\b/i.test(r.payee) || /^transfer\b/i.test(r.payee)) { flags.push('Looks like a bank transfer — check whether this is a vendor or one of our own accounts'); }
-    return { payee: r.payee, total_minor: r.total_minor, card_minor: r.card_minor, goods_minor: r.goods_minor, freight_minor: r.freight_minor, service_minor: r.service_minor, unclear_minor: r.unclear_minor, mixed_minor: r.mixed_minor, unconfirmed_minor: r.unconfirmed_minor, unconfirmed_count: r.unconfirmed_count, confirmed_count: r.count - r.unconfirmed_count, unverified_method_minor: r.unverified_method_minor, count: r.count, first: r.first, last: r.last,
+    return { payee: r.payee, total_minor: r.total_minor, card_minor: r.card_minor, goods_minor: r.goods_minor, freight_minor: r.freight_minor, service_minor: r.service_minor, unclear_minor: r.unclear_minor, uncategorized_minor: r.uncategorized_minor, carrier_hint_minor: r.carrier_hint_minor, mixed_minor: r.mixed_minor, unconfirmed_minor: r.unconfirmed_minor, unconfirmed_count: r.unconfirmed_count, confirmed_count: r.count - r.unconfirmed_count, unverified_method_minor: r.unverified_method_minor, count: r.count, first: r.first, last: r.last,
       accounts: Object.keys(r.accounts).filter(Boolean).sort(), sources: Object.keys(r.sources), entity: e.type, entity_words: e.words, flags: flags };
   }).filter(function (r) { return r.total_minor >= limit || (r.entity === 'lawyer' && r.total_minor >= LIMIT_1099_ATTORNEY_MINOR); }).map(function (r) {
     if (r.total_minor < limit) { r.flags.push('Below the $' + (limit / 100).toFixed(0) + ' floor for ' + y + ', listed because an attorney’s gross proceeds still need a 1099 from $600. Check what the payment was for.'); }
@@ -693,9 +704,9 @@ export function list1099(payments, year, today) {
   }).sort(function (a, b) { return b.total_minor - a.total_minor; });
   var day = String(today || '').substring(0, 10);
   return { year: y, limit_minor: limit, due: due, late: !!day && day > due, rows: rows,
-    purpose_review_count: rows.filter(function (r) { return r.freight_minor + r.service_minor + r.unclear_minor + r.mixed_minor > 0 || (r.goods_minor > 0 && r.goods_minor < r.total_minor); }).length,
+    purpose_review_count: rows.filter(function (r) { return r.freight_minor + r.service_minor + r.unclear_minor + r.uncategorized_minor + r.mixed_minor > 0 || (r.goods_minor > 0 && r.goods_minor < r.total_minor); }).length,
     payment_review_count: rows.filter(function (r) { return r.unconfirmed_minor > 0; }).length,
-    likely: rows.filter(function (r) { return r.entity !== 'corporation' && !NOT_A_1099.test(r.payee) && r.total_minor - r.goods_minor - r.freight_minor - r.service_minor - r.unclear_minor - r.mixed_minor - r.unconfirmed_minor >= (r.entity === 'lawyer' ? LIMIT_1099_ATTORNEY_MINOR : limit); }).length };
+    likely: rows.filter(function (r) { return r.entity !== 'corporation' && !NOT_A_1099.test(r.payee) && r.total_minor - r.goods_minor - r.freight_minor - r.service_minor - r.unclear_minor - r.uncategorized_minor - r.mixed_minor - r.unconfirmed_minor >= (r.entity === 'lawyer' ? LIMIT_1099_ATTORNEY_MINOR : limit); }).length };
 }
 // KTC Wave lines → payments. Money must be seen leaving (Codex QA 12 Dec): an expense counts as a payment when the other side is a
 // bank account (Cash and Bank) or a card; an expense booked against a Payable account is a BILL (left out), and the bill's payment —

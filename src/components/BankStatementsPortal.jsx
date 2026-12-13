@@ -133,7 +133,7 @@ export function autoReconcileSteps(sid, read, call) {
 // cent, dates lined up), oldest first — the chain is built month by month
 export function acceptableArchive(grid) {
   return ((grid && grid.statements) || []).filter(function (s) {
-    return s && s.company === 'ktc' && s.effective === 'open' && s.archive_check && s.archive_check.state === 'agrees' && Number.isSafeInteger(s.revision);
+    return s && s.company === 'ktc' && s.effective === 'open' && s.reopened !== true && s.archive_check && s.archive_check.state === 'agrees' && Number.isSafeInteger(s.revision);
   }).sort(function (a, b) { return a.period_to < b.period_to ? -1 : a.period_to > b.period_to ? 1 : 0; });
 }
 var KIND_COLOR = { archive: '#16a34a', reconciled: '#16a34a', recheck: '#ca8a04', kept: '#a3a3a3', none: '#a3a3a3' };

@@ -245,6 +245,12 @@ async function attachArchiveChecks(who, accounts, statements, archive) {
     var rr = await who.db.from('acct_stmt_statements').select('*').in('id', want.map(function (w) { return w.s.id; }));
     if (rr && !rr.error) { (rr.data || []).forEach(function (x) { if (x && x.id) { rows[x.id] = x; } }); }
   } catch (e) { rows = {}; }
+  // v55.83-AHF: statements a person reopened (any reopen event) are not kept green by the archive while they are open
+  var reopened = {};
+  try {
+    var er = await who.db.from('acct_stmt_events').select('statement_id').eq('action', 'reopen').in('statement_id', want.map(function (w) { return w.s.id; }));
+    if (er && !er.error) { (er.data || []).forEach(function (x) { if (x && x.statement_id) { reopened[x.statement_id] = true; } }); }
+  } catch (e) { reopened = {}; }
   var keys = []; want.forEach(function (w) { var k = w.four + '|' + w.ym; if (keys.indexOf(k) < 0) { keys.push(k); } });
   var nums = {};
   await Promise.all(keys.map(function (k) { var p = k.split('|'); return archiveNumbers(who.db, p[1], p[0]).then(function (n) { nums[k] = n; }); }));
@@ -252,6 +258,7 @@ async function attachArchiveChecks(who, accounts, statements, archive) {
     var row = rows[w.s.id] || null;
     w.s.archive_check = archiveCheck({ period_from: w.s.period_from, period_to: w.s.period_to, closing_minor: row ? cents(row.closing_minor) : null }, row ? nums[w.four + '|' + w.ym] : null, w.ym);
     if (row && row.reconciled_basis) { w.s.reconciled_basis = row.reconciled_basis === 'archive' ? 'archive' : 'lines'; }
+    if (reopened[w.s.id] && (!row || row.status === 'open')) { w.s.reopened = true; w.s.status = 'open'; }
     if (row && Number.isSafeInteger(Number(row.revision))) { w.s.revision = Number(row.revision); } // for "accept the months that agree"
   });
 }
@@ -381,7 +388,8 @@ async function detailAction(who, body) {
       opening_approved_by_name: st.opening_approved_by_name || null, opening_approved_at: st.opening_approved_at || null, opening_typed_by_me: !!(st.opening_by && st.opening_by === who.profileId),
       closing_minor: st.closing_minor === null || st.closing_minor === undefined ? null : Number(st.closing_minor), closing_source: st.closing_source || null, closing_by_name: st.closing_by_name || null, closing_at: st.closing_at || null,
       reconciled_at: st.reconciled_at || null, reconciled_by_name: st.reconciled_by_name || null, void_reason: st.void_reason ? maskDigits(st.void_reason) : null,
-      revision: Number(st.revision) || 0, changed_lines: Number(st.changed_lines) || 0 },
+      revision: Number(st.revision) || 0, changed_lines: Number(st.changed_lines) || 0,
+      reopened: st.status === 'open' && (d.events || []).some(function (e) { return e && e.action === 'reopen'; }) },
     account: { company: co, account_key: acc.account_key, kind: acc.kind, last_four: acc.last_four, bank_name: maskDigits(acc.bank_name || ''), currency: acc.currency || null, source: acc.source, payroll_account: acc.payroll_account === true },
     prior: prior ? { id: prior.id, period_from: prior.period_from, period_to: prior.period_to, closing_minor: prior.closing_minor === null ? null : Number(prior.closing_minor), status: prior.status, effective: prior.effective } : null,
     first_statement: !prior, chain_break: chainBreak, gap: gap, window: d.window || null,

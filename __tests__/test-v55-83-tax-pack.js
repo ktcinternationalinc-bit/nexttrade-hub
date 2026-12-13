@@ -168,6 +168,20 @@ var merchandiseReview = L.list1099([purposeWave[1]],'2025');
 check('resale-only purchase retains goods evidence; no expense account changes', merchandiseReview.rows.length === 1 && merchandiseReview.rows[0].goods_minor === 100001 && merchandiseReview.likely === 0 && merchandiseReview.purpose_review_count === 0 && L.pnlRowsFromCash(purposeLines).every(function (p) { return p.group === 'cogs'; }));
 check('a service booked to COGS retains service evidence for review', L.list1099([purposeWave[2]], '2025').rows[0].service_minor === 100002);
 check('card-only freight stays outside the existing payee list', L.list1099([Object.assign({}, purposeWave[0], {by_card:true})], '2025').rows.length === 0);
+// AHF — Codex's 11 Dec fix (e983b0d2), ported: KTC bank lines from 1 Nov 2026 have no category, trucking stays on the review list.
+var transportCategories = ['Shipping & Freight','Trucking services','COGS – Inbound Freight','Drayage','Storage Fees','Shipping supplies','Freight insurance','Cost of goods sold','Purchases',null];
+var ktcLate = L.paymentsFromBank(transportCategories.map(function (label, i) { return { hub_category: label, direction: 'out', date: '2026-11-13', merchant_name: 'Fixture Trucking', amount_abs: 2101 + i }; }), null, {}, 'hub_bank');
+check('AHF: KTC bank with no category list knows transport labels and generic COGS, never calling supplies or insurance freight', JSON.stringify(ktcLate.map(function (p) { return p.purpose; })) === JSON.stringify(['freight_storage','freight_storage','freight_storage','freight_storage','freight_storage',null,null,'review_cogs','review_cogs','review_uncategorized']));
+var uncategorized = L.list1099([ktcLate[9]], '2026');
+check('AHF: uncategorized KTC money out stays listed for review with its exact amount and is not counted as a likely 1099', uncategorized.rows.length === 1 && uncategorized.purpose_review_count === 1 && uncategorized.likely === 0 && uncategorized.rows[0].uncategorized_minor === 211000 && uncategorized.rows[0].goods_minor === 0 && uncategorized.rows[0].freight_minor === 0 && /no purchase category/i.test(uncategorized.rows[0].flags.join(' ')));
+var carrierReview = L.list1099([ktcLate[8]], '2026');
+check('AHF: a carrier in generic COGS gets the transport hint in the screen and the export, with no freight or goods assumed', carrierReview.purpose_review_count === 1 && carrierReview.likely === 0 && carrierReview.rows[0].unclear_minor === 210900 && carrierReview.rows[0].carrier_hint_minor === 210900 && !carrierReview.rows[0].goods_minor && !carrierReview.rows[0].freight_minor && /payee name suggests transportation/i.test(L.exportRows('list_1099', carrierReview)[1].join(' ')));
+var mixedLate = L.list1099([ktcLate[8], ktcLate[9], Object.assign({}, ktcLate[0], { by_card: true })], '2026').rows[0];
+check('AHF: mixed evidence stays one row, the hint is not counted twice, card-paid freight is left out', mixedLate.total_minor === 421900 && mixedLate.carrier_hint_minor === 421900 && mixedLate.unclear_minor === 210900 && mixedLate.uncategorized_minor === 211000 && mixedLate.card_minor === 210100 && mixedLate.freight_minor === 0);
+check('AHF: no carrier hint from the account alone (payee name without a transport word)', L.list1099([Object.assign({}, ktcLate[8], { payee: 'Fixture Owner' })], '2026').rows[0].carrier_hint_minor === 0);
+var uncatCash = L.paymentsFromCash([{ account_group: 'Expense', account_type: 'Operating Expense', account_name: 'Uncategorized Expense', description: 'Test Vendor', posted_date: '2025-03-02', debit_minor: 90000, credit_minor: 0, mapped_kind: 'expense' }]);
+check('AHF: an Uncategorized Expense line in the cash history is a review item, not a likely 1099', uncatCash[0].purpose === 'review_uncategorized' && L.list1099(uncatCash, '2025').likely === 0 && L.list1099(uncatCash, '2025').purpose_review_count === 1);
+check('AHF: ordinary expense categories are unchanged (no review flag)', L.paymentsFromBank([{ hub_category: 'Rent', direction: 'out', date: '2026-11-13', merchant_name: 'Landlord', amount_abs: 3000 }], null, {}, 'hub_bank')[0].purpose === null);
 
 // ---------- readiness ----------
 var archiveSample = [
@@ -326,6 +340,16 @@ function dataCalls() { return calls.filter(function (c) { return c[0] !== 'from'
     delete missingRpc.tax_pack_cash_lines;
     r = await call({ company: 'ktc', report: 'list_1099', from: '2026-01-01', to: '2026-12-31', basis: 'accrual' });
     check('KTC payees use actual bank funding source after cutover and the payment basis', r.status === 200 && r.j.segments[1].source === 'hub_bank' && r.j.segments[1].label === L.SOURCES.hub_bank && r.j.basis_key === 'cash');
+    var previousBank = tables.bank_transactions;
+    tables.bank_transactions = [
+      { id: 'ahf1', amount_abs: 1500, direction: 'out', date: '2026-11-03', name: 'Fixture Haulage', hub_category: 'Trucking' },
+      { id: 'ahf2', amount_abs: 1300, direction: 'out', date: '2026-11-04', name: 'Fixture Haulage', hub_category: null }
+    ];
+    r = await call({ company: 'ktc', report: 'list_1099', from: '2026-01-01', to: '2026-12-31' });
+    var ahfRow = r.j.data && r.j.data.rows.filter(function (x) { return /fixture haulage/i.test(x.payee); })[0];
+    check('AHF route: KTC bank lines after the cutover keep trucking and uncategorized amounts on the review list, in the export too', r.status === 200 && !!ahfRow && ahfRow.total_minor === 280000 && ahfRow.freight_minor === 150000 && ahfRow.uncategorized_minor === 130000 && ahfRow.carrier_hint_minor === 130000 &&
+      L.exportRows('list_1099', r.j.data).some(function (row) { var t = row.join(' '); return /Fixture Haulage/.test(t) && t.includes('1500.00') && t.includes('1300.00'); }), JSON.stringify({ status: r.status, rows: ((r.j.data && r.j.data.rows) || []).map(function (x) { return [x.payee, x.total_minor, x.freight_minor, x.uncategorized_minor, x.carrier_hint_minor]; }) }));
+    tables.bank_transactions = previousBank;
     calls = []; r = await call({ company: 'ktc', report: 'readiness', from: '2025-02-01', to: '2025-02-28' });
     check('route: KTC readiness 2025 answers with gaps first', r.status === 200 && r.j.data.items.length > 3 && r.j.data.items[0].level === 'gap', r.j);
     var reconcileCalls = calls.filter(function (c) { return c[0] === 'tax_pack_archive_reconciliations' || c[0] === 'tax_pack_reconciled_months'; });
