@@ -141,7 +141,7 @@ export function partyFundsRows(cats, funds, blocks) {
       // provisional amount even when this period has no bank transfer.
       var residual = rtmFeeResidual(blocks, f);
       var provisional = (cents(residual) - cents(recorded)) / 100;
-      if (provisional) { out.push({ key: base + '_provisional_fee', label: provisional > 0 ? 'RTM — provisional Professional Fees' : 'RTM — provisional Professional Fees adjustment', kind: 'expense', count: 0, total: provisional }); }
+      if (provisional) { out.push({ key: base + '_provisional_fee', label: provisional > 0 ? 'RTM — provisional Professional Fees' : ((blocks || []).some(function (b) { return String(b.payer || '').trim().toLowerCase() === 'rtm capital' && Number(b.rtm_paid_total) > 0; }) ? 'RTM paid ahead — paid from money KTC sent earlier' : 'RTM — provisional Professional Fees adjustment') /* v55.83-AHP */, kind: 'expense', count: 0, total: provisional }); }
     }
     if (Math.abs(Number(p.closing_held) || 0) > 0.004) { out.push({ key: base + '_held', label: f.party + ' — held with them at the end of these dates', kind: 'not_pnl', count: 0, total: Number(p.closing_held) }); }
     (f.transfers || []).forEach(function (t) { if (t.identity === 'bank_text' && (!p.from || t.date >= p.from) && (!p.to || t.date <= p.to)) { meta.unconfirmed += Math.round((Number(t.sent) || 0) * 100); } });

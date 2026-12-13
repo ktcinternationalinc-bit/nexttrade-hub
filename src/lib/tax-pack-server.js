@@ -3,7 +3,8 @@
 import { US_WAVE_BUSINESS_ID } from './business-of';
 import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from './companies';
 import { activeSplit, expandNextradeSplit, NEXTRADE_BILL_SPLITS } from './nextrade-bill-splits';
-import { PAYROLL_RE } from './tax-pack-reports';
+import { PAYROLL_RE, RTM_KNOWN_MASKS, KTC_OWN_MASKS } from './tax-pack-reports';
+import { rtmProviderPays, endingsOfAccountNames, RTM_PROVIDER_PAYS_UNTIL } from './rtm-provider-pays'; // v55.83-AHP
 import { applyVendorWirePaymentDates } from './vendor-wire-payment-dates'; // KTC Internal view: RTM's proof-of-payment dates, as Period Stats applies them
 
 var PAGE = 1000;
@@ -314,4 +315,21 @@ export async function historyFileBytes(db, book, sha256) {
   if (r.error) { return { error: r.error }; }
   var row = Array.isArray(r.data) ? r.data[0] : r.data;
   return { row: row || null };
+}
+
+// v55.83-AHP — RTM's own payments before 1 June 2026, as KTC's costs (Internal view + Profitability: the same lines, the same rule).
+// Read-only. RTM's bank lines are read exactly as the Tax pack reads RTM (bankLines: no duplicates, no pending, hidden accounts left
+// out). The endings of KTC's and RTM's own accounts come from the Hub's bank accounts, the RTM accounts known from KTC's Wave sends
+// (RTM_KNOWN_MASKS) and KTC's Wave bank / card account names — never typed into the code. names: 'ktc' (KTC's Wave account names,
+// the Internal view) or 'hub' (the Hub's categories, Profitability). → { pays, left } (rtm-provider-pays) | { error, what }
+export async function rtmProviderPayInputs(db, names, catLabels, from, to) {
+  var own = []; function addOwn(m) { m = String(m || ''); if (/^\d{3,4}$/.test(m) && own.indexOf(m) < 0) { own.push(m); } }
+  var pa = await db.from('plaid_accounts').select('mask, wave_business_id').in('wave_business_id', [US_WAVE_BUSINESS_ID, RTM_COMPANY_ID]);
+  if (pa.error) { return { error: pa.error, what: 'KTC’s and RTM’s bank accounts' }; }
+  (pa.data || []).forEach(function (a) { if (/^\d{4}$/.test(String(a.mask || ''))) { addOwn(a.mask); } });
+  Object.keys(RTM_KNOWN_MASKS).forEach(addOwn); Object.keys(KTC_OWN_MASKS).forEach(addOwn);
+  var wt = await waveTotals(db, '2000-01-01', RTM_PROVIDER_PAYS_UNTIL); if (wt.error) { return { error: wt.error, what: 'KTC’s Wave accounts' }; }
+  endingsOfAccountNames(wt.rows).forEach(addOwn);
+  var x = await bankLines(db, 'rtm', '2000-01-01', '2026-05-31'); if (x.error) { return { error: x.error, what: 'RTM’s bank lines' }; }
+  return rtmProviderPays(x.rows, { own: own, names: names, catLabels: catLabels || {}, from: from || null, to: to || null });
 }

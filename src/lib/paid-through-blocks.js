@@ -11,6 +11,7 @@ function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
 // v55.83-VY — WHICH company a bank line is money sent to is decided in ONE place: src/lib/party-funds.js (Codex 13:07).
 export { FUNDING_DESTINATIONS, fundingPayerOfText, fundingIdentity } from './party-funds';
 import { bankRefOf, STARTING_BALANCE_TAX_FROM } from './party-funds'; // v55.83-XO — the one date rule for starting-balance uses
+import { rtmPaysAfterBills, RTM_PROVIDER_PAYS_UNTIL } from './rtm-provider-pays'; // v55.83-AHP — RTM's own payments before 1 June 2026
 export function partyKeyOf(x) { return String(x || '').trim().toLowerCase(); }
 
 // 'advance' = money sent ahead to a related company (not an expense until its bills are linked); 'provider' = one line
@@ -31,6 +32,21 @@ export function buildPaidThroughBlocks(o) {
   var historicalPayerByPayment = o.historicalPayerByPayment || {};
   var from = o.from, to = o.to; var out = [];
   var inP = function (d) { return !!d && d >= from && d <= to; };
+  // v55.83-AHP (Max 13 Dec 2026) — o.providerPays: RTM's own payments before 1 June 2026 (rtm-provider-pays.js, every date, not one
+  // window). Each is a KTC cost in its category, unless a KTC bill paid via RTM stands for it: bills win. The matching runs once over
+  // every date, so a bill and the RTM payment it stands for are never both counted, whichever window each falls in.
+  var provider = null;
+  if ((o.providerPays || []).length) {
+    var billPre = [];
+    (o.pays || []).forEach(function (p) {
+      if (p.party_opening_id || p.voided === true || !p.paid_date || String(p.paid_date) >= RTM_PROVIDER_PAYS_UNTIL) { return; }
+      var b = (o.billById || {})[p.bill_id]; if (!b) { return; }
+      var payer = p.method === 'historical_reconciliation' ? historicalPayerByPayment[p.id] : p.method === 'rtm' ? b.paid_via || 'RTM Capital' : p.method === 'advance' ? b.paid_via : null;
+      if (partyKeyOf(payer) !== 'rtm capital') { return; }
+      billPre.push({ id: p.id, amount: r2(p.amount), date: String(p.paid_date), key: b.category || 'uncategorized' });
+    });
+    provider = rtmPaysAfterBills(billPre, o.providerPays);
+  }
   (o.parties || []).forEach(function (party) {
     var pk = partyKeyOf(party.name);
     ['advance', 'provider'].forEach(function (era) {
@@ -101,6 +117,21 @@ export function buildPaidThroughBlocks(o) {
         var reimbursement = isReimbursement(p, k, am);
         if (rows.length < 300) { rows.push({ date: p.paid_date, who: b.vendor_name || '(bill)', ref: (b.bill_number || '—') + ' · from the starting balance', category: k, amount: am, bill_id: p.bill_id, nextrade_reimbursement: reimbursement || undefined }); }
       });
+      // v55.83-AHP — RTM's own payments in this window (before 1 June 2026), less what bills stand for; into their categories
+      var provPaid = 0, provCount = 0, provMatched = 0, provOffset = 0, provRows = 0;
+      if (provider && pk === 'rtm capital' && era === 'provider') {
+        (o.providerPays || []).forEach(function (q) {
+          if (!inP(q.date)) { return; }
+          if (provider.matched[q.id]) { provMatched++; return; }
+          provOffset = r2(provOffset + r2(provider.offset[q.id]));
+          var am = r2(provider.use[q.id]); if (!(am > 0)) { return; }
+          var k = q.key;
+          if (!allocByCat[k]) { allocByCat[k] = { key: k, label: catLabels[k] || q.label, kind: q.kind || kindOf(k), count: 0, total: 0 }; }
+          allocByCat[k].count++; allocByCat[k].total = r2(allocByCat[k].total + am); allocTotal = r2(allocTotal + am);
+          provPaid = r2(provPaid + am); provCount++;
+          if (provRows < 1000) { provRows++; rows.push({ date: q.date, who: q.who || 'RTM payment', ref: 'RTM payment', category: k, amount: am, rtm_line: q.id, rtm_category: q.rtm_category || null }); }
+        });
+      }
       if (!(payCount > 0 || allocTotal > 0 || advApplied > 0 || sbApplied > 0 || mbRows.length > 0)) { return; }
       // bills / service fee / waiting — line by line, only for lines from provider_from on
       // v55.83-VY (Max, Nov 20: "Only explicit Services rendered designation creates that fee expense") — every fee a person booked
@@ -138,6 +169,7 @@ export function buildPaidThroughBlocks(o) {
         // = payments − covered bills − money back, exactly what payments_by_cat takes out of the tax line.
         money_back: moneyBack, back_same: backSame, money_back_other: r2(moneyBack - backSame), money_back_rows: mbRows,
         advance_held: advanceHeld, advance_applied: advApplied, explicit_fees: explicitFees, // v55.83-TX · VW
+        rtm_paid_total: provPaid, rtm_paid_count: provCount, rtm_paid_matched: provMatched, rtm_paid_offset: provOffset, // v55.83-AHP
         // v55.83-VY — the transfers themselves, and how much of them nobody has marked with the company yet
         lines: mine.filter(function (t) { return t.money_back !== true; }).map(function (t) { return { id: t.id, date: t.date, amount: r2(t.amount), who: t.who || '', marked: t.marked !== false }; }),
         unmarked_total: r2(mine.reduce(function (a, t) { return a + (t.marked === false ? Number(t.amount) || 0 : 0); }, 0)) };
@@ -199,6 +231,8 @@ export function remainderRows(block) {
   if (Math.abs(other) > 0.005) {
     var isRtm = partyKeyOf(b.payer) === 'rtm capital';
     var label = isRtm ? other > 0 ? 'RTM — provisional Professional Fees' : 'RTM — Professional Fees adjustment' : b.remainder_label || 'RTM service fee (payments − covered bills)';
+    // v55.83-AHP — when RTM's own payments in these dates are more than KTC sent, the minus line says why (timing), never a negative fee
+    if (isRtm && other < 0 && b.rtm_paid_total > 0) { label = 'RTM paid ahead — paid from money KTC sent earlier'; }
     rows.push({ key: keyBase, label: label, kind: kind, count: b.payments_count || 0, total: other });
   }
   if (Math.abs(fees) > 0.005) { rows.push({ key: keyBase + '_fee', label: (b.payer || 'RTM') + ' service fee (on requests)', kind: 'expense', count: 0, total: fees }); }

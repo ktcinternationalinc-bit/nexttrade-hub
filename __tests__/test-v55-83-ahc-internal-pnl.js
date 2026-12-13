@@ -99,6 +99,8 @@ function costs(d) { return d.cogs_minor + d.expense_minor + d.other_expense_mino
 function sameNet(a, b) { return a.net_minor === b.net_minor && a.income_minor === b.income_minor && a.other_income_minor === b.other_income_minor && costs(a) === costs(b); }
 var REM = 'RTM — provisional Professional Fees';
 var BRIDGE = 'Sent to RTM $1,900.00 − bills paid via RTM $685.00 = $1,215.00 stays Professional fees (“' + REM + '”).';
+// v55.83-AHP — through the route, RTM’s own payment before 1 June 2026 counts too ($15 after the bills come off it)
+var BRIDGE_AHP = 'Sent to RTM $1,900.00 − paid by RTM (bills and RTM’s own payments) $700.00 = $1,200.00 stays Professional fees (“' + REM + '”).';
 
 // ---------- 1. which bank texts are sends to RTM ----------
 console.log('1. which KTC bank texts are sends to RTM');
@@ -205,7 +207,8 @@ check('Settings: the “Tax pack: KTC Internal view” switch, super admin only,
 check('identity: an accountant never gets internalView', /internalView: !isAccountantRole\(ctx\.role\) && userHasPermission\(ctx, INTERNAL_VIEW_PERM\) === true/.test(rd('src/lib/tax-pack-identity.js')));
 
 // ---------- 5 + 6. the route ----------
-// RTM's own bank lines are in the fake database on purpose: the Internal view must never read them
+// RTM's own bank lines are in the fake database on purpose. v55.83-AHP (Max 13 Dec 2026): before 1 June 2026 RTM's own payments
+// count as KTC's costs (bills win: the 5 bills, $685, come off RTM's $700 payment, so $15 of it is counted) — was: never read
 var rtmBank = [{ id: 'aaaaaaaa-0000-4000-8000-000000000001', wave_business_id: 'RTM_BOOKS', account_id: 'racc1', date: '2025-03-05', posted_date: '2025-03-05', direction: 'out', amount_abs: 700, company_category: 'r_rent', name: 'LANDLORD' }];
 var tables = { users: [{ id: 'p-super', role: 'owner' }], module_permissions: [], bank_transactions: rtmBank, plaid_accounts: [], company_categories: [],
   paid_through_parties: parties, vendor_bill_payments: pays, vendor_bills: bills, wire_package_lines: proofLines, wire_packages: packages, party_reconciliations: reconciliations, expense_categories: cats };
@@ -246,11 +249,11 @@ var BILL_READS = /^from:(vendor_bill_payments|vendor_bills|paid_through_parties|
     r = await post(q({ report: 'profit_loss', internal: true }), SUPER);
     var I = r.j.internal;
     check('Internal view (super admin): read, the same net profit and total costs as the Tax view of the same answer', r.status === 200 && I && I.data && sameNet(I.data, r.j.data) && I.data.net_minor === TAX.net_minor, r.j);
-    check('Internal view: Professional fees 1,000.00; Freight 375.00; Software (paid via RTM) 260.00; Inbound freight (paid via RTM) 100.00; the remainder 1,215.00', I && rowOf(I.data, 'expense', 'Professional Fees').total_minor === 100000 && rowOf(I.data, 'expense', 'Freight').total_minor === 37500 && rowOf(I.data, 'expense', 'Software (paid via RTM)').total_minor === 26000 && rowOf(I.data, 'cogs', 'Inbound freight (paid via RTM)').total_minor === 10000 && rowOf(I.data, 'expense', REM).total_minor === 121500, I && I.summary);
-    check('Internal view: RTM’s proof-of-payment date counts (a payment recorded in Dec 2024, proved paid 1 Feb 2025, is in); a proof on a package not attached does not move one', I && I.summary.covered_minor === 68500 && I.summary.bills === 5);
-    check('Internal view: RTM’s bank lines are never read (no RTM_BOOKS lines, accounts or categories); KTC’s bills paid via RTM are', !rpcCalls.some(function (c) { return RTM_READS.test(c[0]); }) && rpcCalls.some(function (c) { return c[0] === 'from:vendor_bill_payments'; }) && rpcCalls.some(function (c) { return c[0] === 'from:vendor_bills'; }), rpcCalls.map(function (c) { return c[0]; }));
+    check('Internal view: Professional fees 1,000.00; Freight 375.00; Software (paid via RTM) 260.00; Inbound freight (paid via RTM) 100.00; the remainder 1,215.00 − RTM’s own 15.00 (AHP) = 1,200.00', I && rowOf(I.data, 'expense', 'R rent (paid via RTM)').total_minor === 1500 && rowOf(I.data, 'expense', 'Professional Fees').total_minor === 100000 && rowOf(I.data, 'expense', 'Freight').total_minor === 37500 && rowOf(I.data, 'expense', 'Software (paid via RTM)').total_minor === 26000 && rowOf(I.data, 'cogs', 'Inbound freight (paid via RTM)').total_minor === 10000 && rowOf(I.data, 'expense', REM).total_minor === 120000, I && I.summary);
+    check('Internal view: RTM’s proof-of-payment date counts (a payment recorded in Dec 2024, proved paid 1 Feb 2025, is in); a proof on a package not attached does not move one', I && I.summary.covered_minor === 70000 && I.summary.bills === 5 && I.summary.rtm_paid_minor === 1500);
+    check('Internal view (AHP): RTM’s bank lines ARE read now (before 1 Jun 2026 its own payments count); KTC’s bills paid via RTM are read too', rpcCalls.some(function (c) { return c[0] === 'from:bank_transactions'; }) && rpcCalls.some(function (c) { return RTM_READS.test(c[0]); }) && rpcCalls.some(function (c) { return c[0] === 'from:vendor_bill_payments'; }) && rpcCalls.some(function (c) { return c[0] === 'from:vendor_bills'; }), rpcCalls.map(function (c) { return c[0]; }));
     check('Internal view: the Tax view data in the same answer is still the Tax view', rowOf(r.j.data, 'expense', 'Professional Fees').total_minor === 290000 && !rowOf(r.j.data, 'expense', REM));
-    check('Internal view: the “Paid via RTM” column is named for the same dates; the bridge comes back; the remainder line is marked for the screens', I && I.segment.source === 'via_rtm' && I.segment.from === Y0 && I.segment.to === Y1 && /Paid via RTM/.test(I.segment.evidence) && /RTM’s own bank lines are not used/.test(I.segment.evidence) && I.notes.indexOf(BRIDGE) >= 0 && I.data.remainder_accounts.join('|') === REM, I && I.notes);
+    check('Internal view: the “Paid via RTM” column is named for the same dates; the bridge comes back; the remainder line is marked for the screens', I && I.segment.source === 'via_rtm' && I.segment.from === Y0 && I.segment.to === Y1 && /Paid via RTM/.test(I.segment.evidence) && /RTM’s own payments from its bank lines count too/.test(I.segment.evidence) && I.notes.indexOf('Sent to RTM $1,900.00 − paid by RTM (bills and RTM’s own payments) $700.00 = $1,200.00 stays Professional fees (“' + REM + '”).') >= 0 && I.data.remainder_accounts.join('|') === REM, I && I.notes);
     var INTDATA = I.data; var INTSUM = I.summary;
     r = await post(q({ report: 'ie_categories', internal: true }), SUPER);
     check('Income & expenses Internal view (super admin): the same net profit; Professional fees 2 lines; Freight 3 lines', r.status === 200 && r.j.internal && sameNet(r.j.internal.data, r.j.data) && rowOf(r.j.internal.data, 'expense', 'Professional Fees').lines === 2 && rowOf(r.j.internal.data, 'expense', 'Freight').lines === 3 && r.j.internal_allowed === true && r.j.internal.data.remainder_accounts[0] === REM, r.j);
@@ -265,7 +268,7 @@ var BILL_READS = /^from:(vendor_bill_payments|vendor_bills|paid_through_parties|
 
     var staff = person('employee', ['tax_pack.view', 'tax_pack.company.ktc', 'tax_pack.company.rtm', 'tax_pack.internal_view']);
     r = await post(q({ report: 'profit_loss', internal: true }), staff);
-    check('a person the super admin switched on (KTC + RTM): the same Internal view', r.status === 200 && r.j.internal && r.j.internal.summary.remainder_minor === 121500 && sameNet(r.j.internal.data, TAX), r.j);
+    check('a person the super admin switched on (KTC + RTM): the same Internal view', r.status === 200 && r.j.internal && r.j.internal.summary.remainder_minor === 120000 && sameNet(r.j.internal.data, TAX), r.j); // AHP: − RTM’s own 15.00
     var plain = person('employee', ['tax_pack.view', 'tax_pack.company.ktc', 'tax_pack.company.rtm']);
     r = await post(q({ report: 'profit_loss' }), plain);
     check('without the switch: the Tax view only — no switch offered, no internal rows', r.status === 200 && r.j.internal_allowed === undefined && r.j.internal === undefined, r.j);
@@ -312,7 +315,8 @@ var BILL_READS = /^from:(vendor_bill_payments|vendor_bills|paid_through_parties|
     check('a category with bills paid via RTM opens KTC’s line and the bills: date (RTM’s), vendor, bill number, amount (Freight: 3 lines, 375.00)', d.status === 200 && d.j.data.count === 3 && net(d.j.data) === 37500 && fb.length === 2 && fb[0].date === '2025-02-01' && fb[0].party === 'Test Freight Co' && fb[0].ref === 'Bill TF-1' && fb[0].debit_minor === 2500 && fb[1].debit_minor === 30000 && /release R-1/.test(fb[1].description) && fb.every(function (x) { return x.account === 'Freight'; }), d.j.data);
     check('the bills’ lines say what they are', d.j.notes.some(function (t) { return /KTC bills marked “Paid via RTM”, each on the day RTM paid it/.test(t); }) && d.j.segments.some(function (s) { return s.source === 'via_rtm'; }));
     d = await drill({ account: REM, source: 'via_rtm' });
-    check('RTM’s Professional Fees line opens KTC’s sends with each bill taken off as a minus line: 3 sends + 5 bills, 2,000.00 − 100.00 − 685.00 = 1,215.00', d.status === 200 && d.j.data.count === 8 && d.j.data.debit_minor === 200000 && d.j.data.credit_minor === 78500 && net(d.j.data) === 121500 && d.j.data.rows.every(function (x) { return x.account === REM; }) && d.j.notes.some(function (t) { return t.indexOf(BRIDGE) >= 0; }), d.j);
+    // v55.83-AHP — RTM’s own payment (15.00 left after the bills come off it) is taken off too, as its own minus line
+    check('RTM’s Professional Fees line opens KTC’s sends with each bill and RTM payment taken off as a minus line: 3 sends + 5 bills + 1 RTM payment, 2,000.00 − 100.00 − 685.00 − 15.00 = 1,200.00', d.status === 200 && d.j.data.count === 9 && d.j.data.debit_minor === 200000 && d.j.data.credit_minor === 80000 && net(d.j.data) === 120000 && d.j.data.rows.every(function (x) { return x.account === REM; }) && d.j.data.rows.some(function (x) { return x.ref === 'RTM payment' && x.credit_minor === 1500 && /taken off the sends/.test(x.description); }) && d.j.notes.some(function (t) { return t.indexOf('Sent to RTM $1,900.00 − paid by RTM (bills and RTM’s own payments) $700.00 = $1,200.00') >= 0; }), d.j);
     // every row of the Internal view's Expenses and Cost of goods opens lines that add up to it
     var bad = []; var n0 = 0;
     for (var g = 0; g < INTDATA.sections.length; g++) {
@@ -322,7 +326,7 @@ var BILL_READS = /^from:(vendor_bill_payments|vendor_bills|paid_through_parties|
         if (a.status !== 200 || net(a.j.data) !== sec.rows[i].total_minor) { bad.push([sec.rows[i].account, a.status, a.j.data && net(a.j.data), sec.rows[i].total_minor]); }
       }
     }
-    check('every Expenses and Cost of goods row of the Internal view opens lines that add up to it (6 rows)', n0 === 6 && bad.length === 0, bad);
+    check('every Expenses and Cost of goods row of the Internal view opens lines that add up to it (7 rows: AHP adds RTM’s own payment line)', n0 === 7 && bad.length === 0, [n0, bad]);
     d = await drill({ group: 'expense' });
     check('the Expenses total opens lines that add up to it', d.status === 200 && net(d.j.data) === INTDATA.expense_minor, [d.j.data && net(d.j.data), INTDATA.expense_minor]);
     d = await drill({ group: 'cogs' });
@@ -343,7 +347,7 @@ var BILL_READS = /^from:(vendor_bill_payments|vendor_bills|paid_through_parties|
     il = await lines({ account: 'Professional Fees' });
     check('Income & expenses: a KTC category opens its lines less the sends (2 lines, 1,000.00), none movable here', il.status === 200 && il.j.data.count === 2 && il.j.data.debit_minor === 100000 && il.j.data.rows.every(function (x) { return x.move === null; }));
     il = await lines({ account: REM });
-    check('Income & expenses: RTM’s Professional Fees line opens the sends less the bills (8 lines, 1,215.00)', il.status === 200 && il.j.data.count === 8 && net(il.j.data) === 121500);
+    check('Income & expenses: RTM’s Professional Fees line opens the sends less the bills and RTM’s own payment (9 lines, 1,200.00 — AHP)', il.status === 200 && il.j.data.count === 9 && net(il.j.data) === 120000);
     var bad2 = []; var n2 = 0;
     for (var g2 = 0; g2 < IEDATA.sections.length; g2++) {
       var s2 = IEDATA.sections[g2]; if (s2.group !== 'expense' && s2.group !== 'cogs') { continue; }
@@ -352,7 +356,7 @@ var BILL_READS = /^from:(vendor_bill_payments|vendor_bills|paid_through_parties|
         if (b2.status !== 200 || net(b2.j.data) !== s2.rows[k].amount_minor || (s2.rows[k].lines_known && b2.j.data.count !== s2.rows[k].lines)) { bad2.push([s2.rows[k].account, b2.status, b2.j.data && net(b2.j.data), s2.rows[k].amount_minor]); }
       }
     }
-    check('Income & expenses: every Expenses and Cost of goods category of the Internal view opens its records (lines and amounts match, 6 rows)', n2 === 6 && bad2.length === 0, bad2);
+    check('Income & expenses: every Expenses and Cost of goods category of the Internal view opens its records (lines and amounts match, 7 rows: AHP adds RTM’s own payment line)', n2 === 7 && bad2.length === 0, [n2, bad2]);
     il = await post(q({ report: 'ie_lines', account: 'Professional Fees' }), SUPER);
     check('Income & expenses Tax view: Professional fees still opens all 5 lines, movable', il.status === 200 && il.j.data.count === 5 && il.j.data.rows.some(function (x) { return x.move && x.move.book === 'wave_ktc'; }));
     var route = rd('src/app/api/accounting/tax-pack/route.js');
@@ -406,7 +410,7 @@ var BILL_READS = /^from:(vendor_bill_payments|vendor_bills|paid_through_parties|
     preset = { res: IEANS, view: 'internal', inner: IEANS, open: { account: 'Freight', internal: true }, lines: IL_FREIGHT, docs: docMap, docRow: 0 };
     var ieProps = { company: 'ktc', period: { from: Y0, to: Y1 }, basis: 'cash', ask: function () { return new Promise(function () {}); }, acct: { companies: { ktc: { categories_edit: true } } } };
     var hIe = RDS.renderToStaticMarkup(React.createElement(function () { at = 0; return React.createElement(IEC.default, ieProps); }));
-    check('Income & expenses screen (Internal view): the notes under its numbers, the rows tagged, a bill line’s document listed, no move here', /data-testid="tp-internal-notes"/.test(hIe) && hIe.indexOf(BRIDGE) >= 0 && />paid via RTM</.test(hIe) && />sent − bills</.test(hIe) && /tf-1\.pdf/.test(hIe) && hIe.indexOf(L.INTERNAL_NO_MOVES) >= 0 && !/Fixed here/.test(hIe) && hIe.indexOf(L.INTERNAL_OPENS) >= 0, hIe.substring(0, 600));
+    check('Income & expenses screen (Internal view): the notes under its numbers, the rows tagged, a bill line’s document listed, no move here', /data-testid="tp-internal-notes"/.test(hIe) && hIe.indexOf(BRIDGE_AHP) >= 0 && />paid via RTM</.test(hIe) && />sent − bills</.test(hIe) && /tf-1\.pdf/.test(hIe) && hIe.indexOf(L.INTERNAL_NO_MOVES) >= 0 && !/Fixed here/.test(hIe) && hIe.indexOf(L.INTERNAL_OPENS) >= 0, hIe.substring(0, 600));
     check('P&L: the Internal view is read from the server with internal: true (never worked out in the browser)', /ctx\.ask\('profit_loss', \{ internal: true \}, \{ from: res\.from, to: res\.to \}, true\)/.test(rp) && !/from '\.\.\/\.\.\/lib\/tax-pack-server'/.test(rp + ie));
     check('the screens no longer name RTM’s bank lines or the double-count warning', !/INTERNAL_KEPT|INTERNAL_NOT_LINKED|INTERNAL_LINKED_LABEL|RTM bank|rtm_spent/.test(rp + ie + rd('src/components/accounting-portal/portal-theme.js')));
   } catch (e) { failN++; console.log('  ✗ FAIL: threw ' + (e && e.stack)); }

@@ -11,6 +11,8 @@
 // • Permissions: bills.view to read, bills.manage to write (super admin both).
 import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, pnlAccess, payrollBillsNote, payrollLinesNote, payrollReasons, SPENDING_WITHHELD } from '../../../../lib/payroll-bills'; // v55.83-ZD
 import { buildPaidThroughBlocks, uniquePaidThroughBankRows } from '../../../../lib/paid-through-blocks';
+import { rtmProviderPayInputs } from '../../../../lib/tax-pack-server'; // v55.83-AHP — RTM's own payments before 1 June 2026
+import { RTM_PROVIDER_PAYS_UNTIL } from '../../../../lib/rtm-provider-pays';
 import { buildPaidComparison } from '../../../../lib/period-paid-comparison';
 import { loadNextradeExpenses, NEXTRADE_KTC_PNL_FROM } from '../../../../lib/nextrade-expenses-server';
 import { readManagedSalesPeriod, MANAGED_SALES_OPENING_ID } from '../../../../lib/nextrade-managed-sales';
@@ -2159,6 +2161,7 @@ export async function POST(req) {
       // v55.83-ZD (Max 25 Nov) — P&L / tax figures COUNT payroll: the super admin and P&L users work from the full connection
       var pnlPS = payZD.isSuper === true || await pnlAccess(dbFullZD, userId, req);
       if (pnlPS) { db = dbFullZD; }
+      var ptRawDb = db; // v55.83-AHP — RTM's own payments are read with their own checks (rtmProviderPayInputs), not the page-count guard
       periodStatsSafety = createPeriodStatsReadSafety(db);
       db = periodStatsSafety.db;
       var pFrom = /^\d{4}-\d{2}-\d{2}$/.test(String(body.from || '')) ? body.from : '2026-06-01';
@@ -2564,7 +2567,7 @@ export async function POST(req) {
           } catch (expenseError) { nextradeExpenseError = 'NextTrade expenses could not be verified for these dates. Retry the report.'; }
         }
         var nextradeChargeBillIds = new Set(nextradeExpenses.map(function (row) { return row.bill_id; }).filter(Boolean));
-        var rtmBlk = null; var ptBlocks = [];
+        var rtmBlk = null; var ptBlocks = []; var ptRtmPaidNote = null;
         try {
           var partiesP = await loadParties(db);
             // v55.83-SR — the blocks are built by src/lib/paid-through-blocks.js (same sums as before; a company with a
@@ -2591,7 +2594,14 @@ export async function POST(req) {
                 if (!wq.error) { ptReqs = ptReqs.concat(wq.data || []); }
               }
             } catch (eWq) { ptReqs = []; }
-            ptBlocks = buildPaidThroughBlocks({ parties: partiesP, lines: ptLines, pays: xoPays, billById: billNameById, historicalPayerByPayment: historicalPayerByPayment, requests: ptReqs, catLabels: catLabels, kindOf: kindOf, from: pFrom, to: pTo, splits: ptSplits, refunds: ptRefunds, profKey: taxKeyP, nextradeBillIds: nextradeChargeBillIds }); // TX: + extra fees · WF step C: the one tax key
+            // v55.83-AHP (Max 13 Dec 2026) — before 1 June 2026 RTM's own payments count as KTC's costs, by the category on RTM's line;
+            // KTC bills paid via RTM win. The same rule and the same lines as the Tax portal Internal view.
+            var ptProv = { pays: [] };
+            if (pFrom < RTM_PROVIDER_PAYS_UNTIL) {
+              try { ptProv = await rtmProviderPayInputs(ptRawDb, 'hub', catLabels, pFrom, pTo); } catch (eProv) { ptProv = { error: eProv }; }
+              if (ptProv.error) { ptRtmPaidNote = 'RTM’s own payments could not be read, so before 1 Jun 2026 only bills paid via RTM are broken down. Retry the report.'; ptProv = { pays: [] }; }
+            }
+            ptBlocks = buildPaidThroughBlocks({ parties: partiesP, lines: ptLines, pays: xoPays, billById: billNameById, historicalPayerByPayment: historicalPayerByPayment, requests: ptReqs, catLabels: catLabels, kindOf: kindOf, from: pFrom, to: pTo, splits: ptSplits, refunds: ptRefunds, profKey: taxKeyP, nextradeBillIds: nextradeChargeBillIds, providerPays: ptProv.pays }); // TX: + extra fees · WF step C: the one tax key
             ptBlocks.forEach(function (blk) { if (partyKey(blk.payer) === 'rtm capital') { rtmBlk = blk; } });
         } catch (eR9) {
           rtmBlk = null; ptBlocks = [];
@@ -2651,7 +2661,7 @@ export async function POST(req) {
           fundingTax.count += sbTaxCount; fundingTax.total = r2(fundingTax.total + sbTaxTotal);
           Object.keys(sbTaxBy).forEach(function (k9) { fundingTax.by_party[k9] = r2((fundingTax.by_party[k9] || 0) + sbTaxBy[k9]); });
         }
-        spend = { rtm: rtmBlk, paid_through: ptBlocks, party_funds: partyFunds, categories: catRows, transfers: trf, uncategorized: unc, total_out: totOut,
+        spend = { rtm: rtmBlk, paid_through: ptBlocks, party_funds: partyFunds, categories: catRows, transfers: trf, uncategorized: unc, total_out: totOut, rtm_paid_note: ptRtmPaidNote,
           real_spending: r2(totOut - trf.total), rows: spRows,
           returned_checks: contra, // ZO: also carries not_paired (returns naming a deposit that could not be matched) and the auto_paired figures. WO — returns (money out) and the deposits netted against them (money in); categories carry the NET
           deductible_spending: mbUnavailable ? null : deductible, not_pnl_out: notPnlOut,

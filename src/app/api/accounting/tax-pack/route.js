@@ -37,10 +37,11 @@ import { contentType } from '../../../../lib/ktc-wave-archive';
 import { IE_BOOKS, ieRowsFromWave, ieRowsFromCash, ieRowsFromClickbooks, ieRowsFromBank, mergeIncomeExpenses, ieLinesFromWave, waveBanksByTxn, ieLinesFromCash, ieLinesFromBank, ieLinesOf, ieLinesResult, ieTargetsFromWave, ieTargetsFromCash } from '../../../../lib/portal-income-expenses';
 import { NEXTRADE_WAVE_LAST_DAY } from '../../../../lib/tax-pack-reports';
 // KTC Internal view (Max 12 Dec 2026): the Tax view / Internal view switch on the Profit & Loss and Income & expenses (tax-pack-reports)
-import { internalViewAllowed, INTERNAL_REFUSED, ktcRtmFromWave, ktcRtmFromClickbooks, internalParts, internalSummary, internalSegment, internalBlock } from '../../../../lib/tax-pack-reports';
+import { rtmLeftWords, internalViewAllowed, INTERNAL_REFUSED, ktcRtmFromWave, ktcRtmFromClickbooks, internalParts, internalSummary, internalSegment, internalBlock } from '../../../../lib/tax-pack-reports';
 // KTC Internal view: the lines behind every amount (Codex QA 12 Dec 2026), on Period Stats' rule — KTC's bills paid via RTM (Max 12 Dec 2026)
 import { internalPick, internalBillLines, internalIeLines, internalBridgeWords, internalUsd, INTERNAL_SOURCE, INTERNAL_NO_MOVES, INTERNAL_NO_BILLS } from '../../../../lib/tax-pack-reports';
-import { ktcBillsViaRtm } from '../../../../lib/tax-pack-server';
+import { ktcBillsViaRtm, rtmProviderPayInputs } from '../../../../lib/tax-pack-server';
+import { RTM_PROVIDER_PAYS_UNTIL } from '../../../../lib/rtm-provider-pays'; // v55.83-AHP
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -450,10 +451,12 @@ async function ktcRtmMoved(db, segs, parts) {
 async function internalBreakdown(db, from, to, segs, parts) {
   var mv = await ktcRtmMoved(db, segs, parts); if (mv.fail) { return mv; }
   var vb = await ktcBillsViaRtm(db, from, to); if (vb.error) { return readError(vb.what || 'KTC’s bills paid via RTM', vb.error); }
-  var block = internalBlock({ moved: mv.moved, parties: vb.parties, pays: vb.pays, billById: vb.billById, historicalPayerByPayment: vb.historicalPayerByPayment, cats: vb.cats, from: from, to: to });
+  // v55.83-AHP — RTM's own payments before 1 June 2026, in KTC's own account names (Max 13 Dec 2026); bills linked to RTM win
+  var rp = from < RTM_PROVIDER_PAYS_UNTIL ? await rtmProviderPayInputs(db, 'ktc', null, from, to) : { pays: [], left: null }; if (rp.error) { return readError(rp.what || 'RTM’s own payments', rp.error); }
+  var block = internalBlock({ moved: mv.moved, parties: vb.parties, pays: vb.pays, billById: vb.billById, historicalPayerByPayment: vb.historicalPayerByPayment, cats: vb.cats, from: from, to: to, providerPays: rp.pays });
   var ip = internalParts(parts, mv.moved, block);
   if (ip.sent_minor !== ip.covered_minor + ip.remainder_minor) { return { fail: 'The Internal view did not add up for these dates, so it is not shown. Nothing was changed.', status: 500 }; }
-  return { mv: mv, vb: vb, block: block, ip: ip };
+  return { mv: mv, vb: vb, block: block, ip: ip, rp: rp };
 }
 function viaRows(ip) { var p = ip.parts.filter(function (x) { return x.source === INTERNAL_SOURCE; })[0]; return p ? p.rows : []; }
 // parts: the Tax view parts of the period; ie: Income & expenses rows (lines, debits, credits) instead of P&L rows → { internal } | { fail }
@@ -461,6 +464,7 @@ async function internalView(db, who, from, to, segs, parts, ie) {
   var br = await internalBreakdown(db, from, to, segs, parts); if (br.fail) { return br; }
   if (!who.payroll && payrollIn(viaRows(br.ip))) { return { fail: PAYROLL_REFUSED, status: 403 }; }
   var sm = internalSummary(br.mv.moved, br.ip); if (br.vb.note) { sm.notes.push(br.vb.note); }
+  if (br.rp && br.rp.left) { var rpw = rtmLeftWords(br.rp.left); if (rpw) { sm.notes.push(rpw); } } // v55.83-AHP
   var data = ie ? mergeIncomeExpenses(br.ip.parts) : mergePnl(br.ip.parts);
   data.remainder_accounts = br.ip.remainder.map(function (r) { return r.account; }); // the RTM Professional Fees line(s): the screens tag them
   return { internal: { data: data, summary: sm.summary, notes: sm.notes, segment: internalSegment(from, to) } };
