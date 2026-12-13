@@ -121,7 +121,8 @@ function txnOf(id) { return LINES.filter(function (l) { return l.wave_transactio
   var crlf = ['src/components/accounting-portal/PortalTransactions.jsx', 'src/components/accounting-portal/AccountingPortal.jsx', 'src/lib/category-hub.js', 'src/lib/category-hub-server.js'].every(function (f) { var s = rd(f); return s.indexOf('\r\n') >= 0 && s.split('\r\n').join('').indexOf('\n') < 0; });
   check('d14 CRLF kept in every changed file', crlf);
   var badge = rd('src/app/page.jsx'); var wn = rd('src/components/WhatsNewWidget.jsx');
-  check('d15 badge v55.83-AHM and a What’s New entry on top', badge.indexOf('v55.83-AHM') >= 0 && wn.indexOf("'v55.83-AHM'") >= 0 && wn.indexOf("'v55.83-AHM'") < wn.indexOf("'v55.83-AHL'"));
+  // the badge moves on with each later build (v55.83-AHO onwards); the What’s New entry stays
+  check('d15 badge v55.83-AHM or later and a What’s New entry above AHL', /v55\.83-AH[M-Z]/.test(badge) && wn.indexOf("'v55.83-AHM'") >= 0 && wn.indexOf("'v55.83-AHM'") < wn.indexOf("'v55.83-AHL'"));
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed');
   if (failN) { process.exit(1); }

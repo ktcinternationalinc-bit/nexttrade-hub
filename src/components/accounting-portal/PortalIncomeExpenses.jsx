@@ -212,10 +212,10 @@ export default function PortalIncomeExpenses(props) {
   function excelLines() {
     if (!lines || !lines.data) { return; }
     import('xlsx').then(function (XLSX) {
-      var aoa = [[SHORT[company] + ' — ' + (open.review ? 'Bank lines not categorised yet' : open.account)], ['Period: ' + period.from + ' to ' + period.to], [], ['Date', 'Description', 'Customer / vendor', 'Reference', 'Bank account', 'Book', 'Debit', 'Credit']];
-      lines.data.rows.forEach(function (l) { aoa.push([l.date, l.description, l.party, l.ref, l.bank, IE_BOOKS[l.source] || l.source, l.debit_minor / 100, l.credit_minor / 100]); });
+      var aoa = [[SHORT[company] + ' — ' + (open.review ? 'Bank lines not categorised yet' : open.account)], ['Period: ' + period.from + ' to ' + period.to], [], ['Date', 'Description', 'Customer / vendor', 'Reference', 'Bank / card account', 'Book', 'Debit', 'Credit']];
+      lines.data.rows.forEach(function (l) { aoa.push([l.date, l.description, l.party, l.ref, l.bank || (l.other_side ? 'no bank · other side: ' + l.other_side : ''), IE_BOOKS[l.source] || l.source, l.debit_minor / 100, l.credit_minor / 100]); });
       aoa.push(['Total', '', '', '', '', '', lines.data.debit_minor / 100, lines.data.credit_minor / 100]);
-      var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 11 }, { wch: 50 }, { wch: 26 }, { wch: 18 }, { wch: 16 }, { wch: 26 }, { wch: 13 }, { wch: 13 }];
+      var ws = XLSX.utils.aoa_to_sheet(aoa); ws['!cols'] = [{ wch: 11 }, { wch: 50 }, { wch: 26 }, { wch: 18 }, { wch: 34 }, { wch: 26 }, { wch: 13 }, { wch: 13 }];
       var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Lines');
       XLSX.writeFile(wb, SHORT[company] + '-' + String(open.review ? 'not-categorised' : open.account).replace(/[^A-Za-z0-9]+/g, '-').substring(0, 40) + '-' + period.from + '-to-' + period.to + '.xlsx');
     }).catch(function () { setLinesErr('The Excel file could not be made.'); });
@@ -224,7 +224,7 @@ export default function PortalIncomeExpenses(props) {
   var shownLines = useMemo(function () {
     if (!lines || !lines.data) { return []; }
     var f = lineFind.trim().toLowerCase();
-    return lines.data.rows.map(function (l, i) { return { l: l, i: i }; }).filter(function (x) { return !f || [x.l.description, x.l.party, x.l.ref, x.l.bank, x.l.date].join(' ').toLowerCase().indexOf(f) >= 0; });
+    return lines.data.rows.map(function (l, i) { return { l: l, i: i }; }).filter(function (x) { return !f || [x.l.description, x.l.party, x.l.ref, x.l.bank, x.l.other_side, x.l.date].join(' ').toLowerCase().indexOf(f) >= 0; });
   }, [lines, lineFind]);
 
   // ── v55.83-AGZ — documents: ask the server what the Hub holds for the lines on screen (each line once; at most a page per question) ──
@@ -291,7 +291,7 @@ export default function PortalIncomeExpenses(props) {
   function docRowEl(l, i) {
     var k = ieDocKey(l); var list = (k && docs[k]) || [];
     var m = docMsg && docMsg.row === i ? docMsg : null;
-    return <tr key={'d' + i} style={{ background: '#0d0d0d' }}><td colSpan={9} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })} aria-label="This line’s documents">
+    return <tr key={'d' + i} style={{ background: '#0d0d0d' }}><td colSpan={10} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })} aria-label="This line’s documents">
       {list.length === 0 && <div><span style={{ fontWeight: 800 }}>{IE_NO_DOC}</span> for this line. <span style={{ color: C.dim, fontSize: 13 }}>{l.no_doc || 'Nothing in the Hub is tied to it: no bill, invoice, bank statement or attached file.'}</span></div>}
       {list.map(function (d, di) {
         var busyHere = !!(m && m.busy === di);
@@ -415,11 +415,11 @@ export default function PortalIncomeExpenses(props) {
       {linesBusy && <div style={{ color: C.dim }}>Reading the lines…</div>}
       {linesErr && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 10, fontWeight: 600 }}>{linesErr}</div>}
       {lines && lines.data && <>
-        <input type="search" value={lineFind} onChange={function (e) { setLineFind(e.target.value); setLimit(PAGE); }} placeholder="Find a line (description, vendor, date)…" aria-label="Find a line" style={Object.assign({}, ctl, { cursor: 'text', minWidth: 300, marginBottom: 8 })} />
+        <input type="search" value={lineFind} onChange={function (e) { setLineFind(e.target.value); setLimit(PAGE); }} placeholder="Find a line (description, vendor, bank or card, date)…" aria-label="Find a line" style={Object.assign({}, ctl, { cursor: 'text', minWidth: 300, marginBottom: 8 })} />
         {!lines.data.complete && <div style={{ color: C.check, fontSize: 12, marginBottom: 6 }}>The first {count(lines.data.rows.length)} of {count(lines.data.count)} lines are shown — choose a shorter period for the rest.</div>}
         <div style={{ overflowX: 'auto', border: '1px solid ' + C.line }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 820 }}>
-            <thead><tr><th style={head}>Date</th><th style={head}>Description</th><th style={head}>Customer / vendor</th><th style={head}>Ref · bank</th><th style={head}>Book</th><th style={headNum}>Debit</th><th style={headNum}>Credit</th><th style={head}>Documents</th><th style={head}>{mayMove ? 'Category' : (mayRuleEdit ? 'Rule' : '')}</th></tr></thead>
+          <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 960 }}>
+            <thead><tr><th style={head}>Date</th><th style={head}>Description</th><th style={head}>Customer / vendor</th><th style={head}>Bank / card account</th><th style={head}>Ref</th><th style={head}>Book</th><th style={headNum}>Debit</th><th style={headNum}>Credit</th><th style={head}>Documents</th><th style={head}>{mayMove ? 'Category' : (mayRuleEdit ? 'Rule' : '')}</th></tr></thead>
             <tbody>
               {shownLines.slice(0, limit).map(function (x) {
                 var l = x.l; var i = x.i; var editing = edit && edit.idx === i;
@@ -430,7 +430,8 @@ export default function PortalIncomeExpenses(props) {
                   <td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>{l.date}</td>
                   <td style={cell}>{l.description}{l.moved_from && <div style={{ color: GOLD, fontSize: 12 }}>Moved here from {l.moved_from}</div>}</td>
                   <td style={cell}>{l.party}</td>
-                  <td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{[l.ref, l.bank].filter(Boolean).join(' · ')}</td>
+                  <td data-bank-cell="1" style={cell}>{l.bank ? l.bank : l.other_side ? <span style={{ color: C.dim, fontSize: 12 }} title="This Wave line has no bank or card in its transaction; this is what Wave put on the other side.">no bank · other side: {l.other_side}</span> : ''}</td>
+                  <td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{l.ref}</td>
                   <td style={cell}>{tag(l.source)}</td>
                   <td style={num}>{l.debit_minor ? money(l.debit_minor) : ''}</td>
                   <td style={num}>{l.credit_minor ? money(l.credit_minor) : ''}</td>
@@ -440,7 +441,7 @@ export default function PortalIncomeExpenses(props) {
                     {mayMove && !l.move && !open.internal && <span title={l.no_move || ''} style={{ color: C.dim, fontSize: 12, cursor: 'help' }}>Fixed here ⓘ</span>}
                     {mayRuleEdit && l.rule && ruleRow !== i && <button type="button" style={Object.assign({}, small, { marginLeft: 6 })} onClick={function () { setRuleRow(i); setToast(''); }} title={IE_RULES_SENTENCE}>Make a rule</button>}
                   </td>
-                </tr>].concat(editing ? [<tr key={'e' + i} style={{ background: '#14110a' }}><td colSpan={9} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })}>
+                </tr>].concat(editing ? [<tr key={'e' + i} style={{ background: '#14110a' }}><td colSpan={10} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })}>
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                     <span style={{ fontWeight: 700 }}>Move this line from <span style={{ color: GOLD }}>{l.account}</span> to</span>
                     {l.move.book === 'hub_bank' ? <CategorySelect cats={list.filter(function (t) { return t.label !== l.account; }).map(function (t) { return { key: t.key, label: t.label, kind: t.group }; })} value={edit.pick} placeholder="Pick the category…" big={true} maxWidth={320}
@@ -468,7 +469,7 @@ export default function PortalIncomeExpenses(props) {
                     })}</tbody></table>
                   </div>}
                 </td></tr>] : []).concat(docRow === i ? [docRowEl(l, i)] : [])
-                  .concat(ruleRow === i && l.rule ? [<tr key={'r' + i}><td colSpan={9} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })}>
+                  .concat(ruleRow === i && l.rule ? [<tr key={'r' + i}><td colSpan={10} style={Object.assign({}, cell, { borderLeft: '3px solid ' + GOLD })}>
                     <RuleForm company={company} form={ieRuleDraft(l.rule, company)} title="Make a rule from this line" onCancel={function () { setRuleRow(null); }} onSaved={ruleSaved} />
                   </td></tr>] : []);
               })}

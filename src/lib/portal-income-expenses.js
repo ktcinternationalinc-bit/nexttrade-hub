@@ -119,12 +119,29 @@ export function mergeIncomeExpenses(parts) {
 // move = what the server needs to move THIS line (null = it cannot be moved here, with why in no_move).
 // doc  = what the server needs to find THIS line's documents (v55.83-AGZ; null = the Hub holds none for it, with why in no_doc).
 // rule = what a "Make a rule" form starts from (Hub bank lines only — rules never touch the Wave history).
-export function ieLinesFromWave(lines) {
+// v55.83-AHO — Max 13 Dec: "I have to know what account it's from". In Wave the bank or card is only on the other side of the
+// transaction (the Cash and Bank / Credit Card row); the category line carries the category. rows = every KTC Wave line of the period
+// (wave_history_ledger_lines, line moves applied — a move never goes to a bank or card). → { wave transaction id: [bank / card names] }
+var WAVE_BANK_TYPES = { 'Cash and Bank': true, 'Credit Card': true };
+export function waveBanksByTxn(rows) {
+  var out = {};
+  (rows || []).forEach(function (r) {
+    if (!r || !r.wave_transaction_id || !WAVE_BANK_TYPES[r.account_type] || !r.account_name) { return; }
+    var k = String(r.wave_transaction_id); var list = out[k] || (out[k] = []);
+    if (list.indexOf(r.account_name) < 0) { list.push(r.account_name); }
+  });
+  return out;
+}
+// banks (optional) = waveBanksByTxn(every line of the period). A line with no bank or card in its transaction (a journal entry, payroll)
+// shows what Wave says is on the other side instead (other_side).
+export function ieLinesFromWave(lines, banks) {
   return (lines || []).map(function (l) {
     var hasTxn = !!(l.wave_transaction_id && String(l.wave_transaction_id) !== '');
+    var own = hasTxn && banks ? (banks[String(l.wave_transaction_id)] || []) : [];
     var billNo = cleanNo(l.bill_number); var invNo = cleanNo(l.invoice_number);
     return { date: l.posted_date, source: 'wave_ktc', account: l.account_name, description: [l.description, l.line_description].filter(Boolean).join(' — '),
-      party: l.customer || l.vendor || '', ref: l.invoice_number ? 'Invoice ' + l.invoice_number : l.bill_number ? 'Bill ' + l.bill_number : (l.transaction_ref || ''), bank: '',
+      party: l.customer || l.vendor || '', ref: l.invoice_number ? 'Invoice ' + l.invoice_number : l.bill_number ? 'Bill ' + l.bill_number : (l.transaction_ref || ''), bank: own.join(' + '),
+      other_side: own.length ? '' : String(l.other_accounts || '').substring(0, 200),
       debit_minor: n(l.debit_minor), credit_minor: n(l.credit_minor), wave_transaction_id: l.wave_transaction_id || null,
       move: hasTxn ? { book: 'wave_ktc', month: l.month_start, row: l.source_row } : null, no_move: hasTxn ? null : 'This Wave line has no transaction number.',
       doc: billNo || invNo ? { kind: 'wave', bill: billNo, invoice: invNo, party: String(l.vendor || l.customer || '').substring(0, 120) } : null,

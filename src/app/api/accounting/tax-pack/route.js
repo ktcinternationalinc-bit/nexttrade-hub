@@ -34,7 +34,7 @@ import { DRILL_GROUPS, waveLineMatches, groupAccounts, drillResult, PAYROLL_FILE
 import { historyFiles, historyFileBytes } from '../../../../lib/tax-pack-server';
 import { contentType } from '../../../../lib/ktc-wave-archive';
 // Tax portal → Income & expenses (v55.83-AGW): the category table, its lines and where a line can move (portal-income-expenses.js)
-import { IE_BOOKS, ieRowsFromWave, ieRowsFromCash, ieRowsFromClickbooks, ieRowsFromBank, mergeIncomeExpenses, ieLinesFromWave, ieLinesFromCash, ieLinesFromBank, ieLinesOf, ieLinesResult, ieTargetsFromWave, ieTargetsFromCash } from '../../../../lib/portal-income-expenses';
+import { IE_BOOKS, ieRowsFromWave, ieRowsFromCash, ieRowsFromClickbooks, ieRowsFromBank, mergeIncomeExpenses, ieLinesFromWave, waveBanksByTxn, ieLinesFromCash, ieLinesFromBank, ieLinesOf, ieLinesResult, ieTargetsFromWave, ieTargetsFromCash } from '../../../../lib/portal-income-expenses';
 import { NEXTRADE_WAVE_LAST_DAY } from '../../../../lib/tax-pack-reports';
 // KTC Internal view (Max 12 Dec 2026): the Tax view / Internal view switch on the Profit & Loss and Income & expenses (tax-pack-reports)
 import { internalViewAllowed, INTERNAL_REFUSED, ktcRtmFromWave, ktcRtmFromClickbooks, internalParts, internalSummary, internalSegment, internalBlock } from '../../../../lib/tax-pack-reports';
@@ -551,9 +551,9 @@ async function portalIeLinesInternal(db, who, company, from, to, out, body) {
           if (mvLines.indexOf(l) >= 0) { movedN++; movedMinor += n0(l.debit_minor) - n0(l.credit_minor); return false; }
           if (!who.payroll && wavePayrollLine(l)) { leftOut++; return false; }
           return true;
-        })));
+        }), waveBanksByTxn(b.mv.raw.wave_ktc)));
       }
-      if (pick.remainder) { ieLinesFromWave(mvLines).forEach(function (l) { rows.push(asSend(l, pick.label)); }); }
+      if (pick.remainder) { ieLinesFromWave(mvLines, waveBanksByTxn(b.mv.raw.wave_ktc)).forEach(function (l) { rows.push(asSend(l, pick.label)); }); }
     } else if (s.source === 'clickbooks') {
       if (pick.ktc) {
         glFromClickbooks({ rows: (((b.mv.raw.clickbooks || {}).rows) || []).filter(function (r) {
@@ -593,7 +593,7 @@ async function portalIeLines(db, who, company, from, to, out, body) {
     if (s.source === 'wave_ktc') {
       x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
       if (!x.complete) { return { fail: 'This period holds too many lines — choose a shorter period.', status: 422 }; }
-      rows = rows.concat(ieLinesFromWave(x.rows.filter(function (l) { if (l.account_name !== account) { return false; } if (!who.payroll && payrollWave(l)) { leftOut++; return false; } return true; })));
+      rows = rows.concat(ieLinesFromWave(x.rows.filter(function (l) { if (l.account_name !== account) { return false; } if (!who.payroll && payrollWave(l)) { leftOut++; return false; } return true; }), waveBanksByTxn(x.rows)));
     } else if (s.source === 'clickbooks') {
       x = await clickbooks(db, 'general_ledger', s.from, s.to); if (x.error) { return readError('The Hub books (ClickBooks)', x.error); }
       glFromClickbooks(x.data).forEach(function (r) {
