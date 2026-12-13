@@ -492,7 +492,7 @@ var MANIFEST = [
   { f: 'test-v55-83-wire-validate-warehouse-first.js', label: 'new', why: 'v55.83-AFX (Max 10 Dec): wire Validate now runs the Warehouse check first and follows the 4 Bills steps (rendered); vendor chip switches a direct wire (NexPac multi-select); RTM validated green / not validated red' },
   { f: 'test-v55-83-dl-wave-sync.js', label: 'stale-excluded', why: 'asserts pre-implementation "push unsupported" era; superseded by dl-libs+fl+fj+ip — needs rewrite' },
   { f: 'test-v55-83-invoice-not-paid.js', label: 'new', why: 'Closed invoices in plain words (Max 13 Dec: "why are we assuming these are all written off" + "it should actually show the not paid balance"): Tax portal Sales says Marked paid (never Written off), Not paid + Why columns with a total on Invoices, the Not paid tab (was Write-offs), the detail, the statement and the Excel / PDF; why comes from the newest invoice_close_reviews row (add-only table, NOT run) or the closed reason; a test invoice reads Void; table missing = the closed reason, any other read error = 503; Total = Paid + Not paid + Balance on every row' },
-];
+  { f: 'test-warehouse-builds.js', label: 'new', why: 'v55.83-AHQ (Max 13 Dec: the Change Schedule for the NT warehouse was stale — "Yes, build it"): builds read from each warehouse copy (read-only key feed), five on-live rules, a note in brackets never counts as carried, waiting grouped, snapshot fallback labelled, route reads only' },];
 
 var results = [];
 var requiredFail = 0;

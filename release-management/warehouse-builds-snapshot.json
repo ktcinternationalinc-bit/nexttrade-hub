@@ -1,0 +1,703 @@
+{
+ "note": "Fallback only. The Change Schedule reads each warehouse copy live from GET /api/hub-feed/versions; this file is shown (and labelled a snapshot) only when a copy cannot be read. Taken from each copy build-info.php. foldedInto: staging builds whose work went live inside a live build that neither note names (add a line only after checking the files on both copies).",
+ "takenAt": "2026-12-13T10:40:05.764Z",
+ "compareFrom": "2026-12-01",
+ "foldedInto": {
+  "2026.12.13-cbp-as-of-c": "2026.12.13-cbp-as-of-b",
+  "2026.12.13-cbp-as-of-d": "2026.12.13-cbp-as-of-b"
+ },
+ "live": {
+  "copy": "PRODUCTION",
+  "versions": [
+   {
+    "build": "2026.12.13-cbp-as-of-b",
+    "date": "2026-12-13",
+    "title": "CBP Outbound totals: labels short again, later releases open in a pop-up",
+    "commit": "cbp-as-of-b (Claude, on live bytes of 2026.12.13-cbp-as-of-a)"
+   },
+   {
+    "build": "2026.12.13-cbp-as-of-a",
+    "date": "2026-12-13",
+    "title": "CBP Outbound totals say as of when: New available as of the ship date, Shipped since by N later releases, Available as of today",
+    "commit": "cbp-as-of-a + cbp-as-of-b of fix staging (Claude, on live bytes of 2026.12.13-cbp-finalize-b)"
+   },
+   {
+    "build": "2026.12.13-cbp-finalize-b",
+    "date": "2026-12-13",
+    "title": "CBP / BOL Outbound reports open in seconds; Submit shows Working",
+    "commit": "cbp-finalize-b (Claude, on live bytes of 2026.12.13-cbp-finalize-a)"
+   },
+   {
+    "build": "2026.12.13-cbp-finalize-a",
+    "date": "2026-12-13",
+    "title": "CBP Outbound Report: grand total box; 7501 balances count every shipped order, ticked Finalize or not",
+    "commit": "cbp-grand-total + cbp-grand-total-b + cbp-finalize-a (Claude, on live bytes of 2026.12.13-debug-off; InventoryController without the bonded-obsoletes blocks)"
+   },
+   {
+    "build": "2026.12.13-debug-off",
+    "date": "2026-12-13",
+    "title": "Error pages no longer show program details to visitors",
+    "commit": "settings only: .env APP_ENV development -> production, APP_DEBUG true -> false (Claude, Max in the debug-check session); no program file changed"
+   },
+   {
+    "build": "2026.12.12-order-compact-a",
+    "date": "2026-12-12",
+    "title": "Compact orders, photo gallery, document downloads and report corrections",
+    "commit": "Codex narrow patches on verified current live baseline"
+   },
+   {
+    "build": "2026.12.11-receipt-recon-f",
+    "date": "2026-12-11",
+    "title": "Receipt Reconciliation: company credit-card charges, one line each, answered with receipt and closed",
+    "commit": "receipt-recon-f (Claude, on production bytes of 2026.12.11-name-wrap; the same files as fix staging 2026.12.11-receipt-recon-f, routes/web.php = live routes + the receipt lines only)"
+   },
+   {
+    "build": "2026.12.11-name-wrap",
+    "date": "2026-12-11",
+    "title": "Obsolete stock list: long colour, grain and material names wrap instead of widening the table",
+    "commit": "name-wrap (Claude, on production bytes of 2026.12.09-grade-trends-c; same file as fix staging)"
+   },
+   {
+    "build": "2026.12.09-grade-trends-c",
+    "date": "2026-12-11",
+    "title": "Dashboard grade chart: Inbound / Outbound switch, Trends, year charts, and Canada history from June 2021",
+    "commit": "grade-trends-c (Claude, on production bytes of 2026.12.09-light-boxes-b; the same two files as fix staging 2026.12.09-grade-trends-c, which sat on the same base bytes, + the Canada history data file)"
+   },
+   {
+    "build": "2026.12.09-light-boxes-b",
+    "date": "2026-12-10",
+    "title": "Readable light boxes on the black skin: My Audit Feed, message bars, recipients titles, top-bar My Audit Feed button",
+    "commit": "light-boxes-b (Claude, on production bytes of 2026.12.09-batch-toggle; same stylesheet block as fix staging 2026.12.09-light-boxes + -b)"
+   },
+   {
+    "build": "2026.12.09-batch-toggle",
+    "date": "2026-12-09",
+    "title": "Obsolete stock list: Batch Numbers closed by default, opens on click",
+    "commit": "batch-toggle (Claude, on production bytes of 2026.12.07-scanin-delete-fix; same file as fix staging)"
+   },
+   {
+    "build": "2026.12.07-scanin-delete-fix",
+    "date": "2026-12-08",
+    "title": "Scan-in delete never touches orders; refused when pallets are on an order",
+    "commit": "scan-in delete fix (Claude, on staging bytes of 2026.12.07-weight-history)"
+   },
+   {
+    "build": "2026.12.07-obsolete-feed",
+    "date": "2026-12-08",
+    "title": "Hub receipts feed also answers from the OBSOLETE system (Cambridge Obsoletes bills)",
+    "commit": "obsolete-feed (Claude, on production bytes of 2026.12.07-weight-history)"
+   },
+   {
+    "build": "2026.12.07-weight-history",
+    "date": "2026-12-07",
+    "title": "Scan-in weight from the code; Change History (one line per action)",
+    "commit": "weight-from-code + change-history (Claude; same files as fix staging, live bytes matched)"
+   },
+   {
+    "build": "2026.12.04-audit-list-products",
+    "date": "2026-12-04",
+    "title": "Audit Reconciliation list: Product column with drill-down",
+    "commit": "audit-list-products-drilldown"
+   },
+   {
+    "build": "2026.12.04-audit-trends-week",
+    "date": "2026-12-04",
+    "title": "Audit trends: Compared with column, weekly view with drill-down",
+    "commit": "audit-trends-week-drilldown"
+   },
+   {
+    "build": "2026.12.04-audit-expected",
+    "date": "2026-12-04",
+    "title": "Audit Reconciliation: expected pallets always shown, confirmer recount",
+    "commit": "audit-expected-confirmer-counts"
+   },
+   {
+    "build": "2026.12.04-oq-rolls",
+    "date": "2026-12-04",
+    "title": "Order Queue and stock cards: Rolls / Not rolls (boxes, bales)",
+    "commit": "dbd633c+live-20261203"
+   },
+   {
+    "build": "2026.12.03-hub-order-lookup",
+    "date": "2026-12-03",
+    "title": "Read-only shipment receipt lookup",
+    "commit": "b95a551-receipts-only"
+   },
+   {
+    "build": "2026.12.03-scan-in-pagination",
+    "date": "2026-12-03",
+    "title": "Scan In Details database pagination",
+    "commit": "scan-in-logs-database-pagination"
+   },
+   {
+    "build": "2026.12.03-queue-sales-history",
+    "date": "2026-12-03",
+    "title": "Pending Order Queue sales history",
+    "commit": "warehouse-queue-sales-history"
+   },
+   {
+    "build": "2026.12.03-audit-feed",
+    "date": "2026-12-03",
+    "title": "My Audit Feed",
+    "commit": "warehouse-my-audit-feed"
+   },
+   {
+    "build": "2026.12.03-pallet-id",
+    "date": "2026-12-03",
+    "title": "Full Pallet IDs on USA Scan In",
+    "commit": "warehouse-pallet-id-width"
+   },
+   {
+    "build": "2026.12.03-d",
+    "date": "2026-12-03",
+    "title": "Gross Net and weight explanations in Pending Order Scan Out",
+    "commit": "bb7b473df5212dd87fbe891fbbdcc98837dea25d"
+   },
+   {
+    "build": "2026.12.03-c",
+    "date": "2026-12-03",
+    "title": "Bonded scan-in requires a 7501 WHSE Entry ID",
+    "commit": "d8f86ee3a42d90352f079e3c3769373d9bfcc519"
+   },
+   {
+    "build": "2026.12.03-b",
+    "date": "2026-12-03",
+    "title": "Pallet audit trends and system count comparison",
+    "commit": "audit-trends-and-pallet-comparison"
+   },
+   {
+    "build": "2026.12.03-a",
+    "date": "2026-12-03",
+    "title": "Hub feed: the order each pallet left on",
+    "commit": "1449c49e"
+   },
+   {
+    "build": "2026.12.02-a",
+    "date": "2026-12-02",
+    "title": "Orders date sorting and shipping date filters",
+    "commit": "warehouse-orders-date-sort-shipping-from"
+   },
+   {
+    "build": "2026.12.01-a",
+    "date": "2026-12-01",
+    "title": "Audit Reconciliation partial counts",
+    "commit": "audit-reconciliation-partial-counts"
+   },
+   {
+    "build": "2026.11.30-c",
+    "date": "2026-11-30",
+    "title": "Audit Reconciliation for Canada and Texas",
+    "commit": "audit-reconciliation-signed-in-users"
+   },
+   {
+    "build": "2026.11.30-a",
+    "date": "2026-11-30",
+    "title": "NT grade breakdown on CGT stock cards",
+    "commit": "local-production-patch"
+   }
+  ]
+ },
+ "staging": {
+  "copy": "STAGING (fix staging)",
+  "versions": [
+   {
+    "build": "2026.12.13-hub-versions-a",
+    "date": "2026-12-13",
+    "title": "Hub feed: read-only version history of this copy, so the Hub's Change Schedule fills itself",
+    "commit": "hub-versions-a (Claude, on staging bytes of 2026.12.13-cbp-as-of-d)"
+   },
+   {
+    "build": "2026.12.13-cbp-as-of-d",
+    "date": "2026-12-13",
+    "title": "CBP Outbound totals: second line of a label wraps instead of widening; link reads show",
+    "commit": "cbp-as-of-d (Claude, on staging bytes of 2026.12.13-cbp-as-of-c)"
+   },
+   {
+    "build": "2026.12.13-cbp-as-of-c",
+    "date": "2026-12-13",
+    "title": "CBP Outbound totals: labels short again, later releases open in a pop-up",
+    "commit": "cbp-as-of-c (Claude, on staging bytes of 2026.12.13-cbp-as-of-b)"
+   },
+   {
+    "build": "2026.12.13-cbp-as-of-b",
+    "date": "2026-12-13",
+    "title": "CBP Outbound totals: Shipped since row stays plain when releases cannot be added together",
+    "commit": "cbp-as-of-b (Claude, on staging bytes of 2026.12.13-cbp-as-of-a)"
+   },
+   {
+    "build": "2026.12.13-cbp-as-of-a",
+    "date": "2026-12-13",
+    "title": "CBP Outbound totals say as of when: New available as of the ship date, Shipped since by N later releases, Available as of today",
+    "commit": "cbp-as-of-a (Claude, on staging bytes of 2026.12.13-cbp-finalize-b)"
+   },
+   {
+    "build": "2026.12.13-cbp-finalize-b",
+    "date": "2026-12-13",
+    "title": "CBP / BOL Outbound reports open in seconds; Submit shows Working",
+    "commit": "cbp-finalize-b (Claude, on staging bytes of 2026.12.13-cbp-finalize-a; same 3 files as live 2026.12.13-cbp-finalize-b, staging search page)"
+   },
+   {
+    "build": "2026.12.13-cbp-finalize-a",
+    "date": "2026-12-13",
+    "title": "CBP + BOL Outbound reports: 7501 balances count every shipped order, ticked Finalize or not",
+    "commit": "cbp-finalize-a (Claude, on staging bytes of 2026.12.12-order-compact-a)"
+   },
+   {
+    "build": "2026.12.12-order-compact-a",
+    "date": "2026-12-12",
+    "title": "Compact orders, photo gallery, document downloads and report corrections",
+    "commit": "Codex narrow patches on verified current staging baseline"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e11",
+    "date": "2026-12-12",
+    "title": "BOL Outbound Report: obsolete 7501 entry printed once",
+    "commit": "bonded-obsoletes-e11 (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-e10)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e10",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes on the BOL Outbound Report",
+    "commit": "bonded-obsoletes-e10 (Claude, on staging bytes of 2026.12.12-cbp-grand-total-b)"
+   },
+   {
+    "build": "2026.12.12-cbp-grand-total-b",
+    "date": "2026-12-12",
+    "title": "CBP Outbound Report: pallet weight shown in lb and kg (it is the scanned weight in pounds, was labelled Kgs)",
+    "commit": "cbp-grand-total-b (Claude, on staging bytes of 2026.12.12-order-stages-g)"
+   },
+   {
+    "build": "2026.12.12-order-stages-g",
+    "date": "2026-12-12",
+    "title": "Release notes alarm: pending orders loading within 24 hours without release notes flash",
+    "commit": "order-stages-g (Claude, on staging bytes of 2026.12.12-cbp-grand-total)"
+   },
+   {
+    "build": "2026.12.12-cbp-grand-total",
+    "date": "2026-12-12",
+    "title": "CBP Outbound Report: grand total on top + drill-down (7501 line -> pallets -> roll lines)",
+    "commit": "cbp-grand-total (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-e9)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e9",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes: older shipped USA orders count as bonded (retroactive)",
+    "commit": "bonded-obsoletes-e9 (Claude, on staging bytes of 2026.12.12-order-stages-f3)"
+   },
+   {
+    "build": "2026.12.12-order-stages-f3",
+    "date": "2026-12-12",
+    "title": "Order stages: orange \"enter after loading\" boxes, automatic yards + rolls withdrawn, the pallets decide bonded / not bonded",
+    "commit": "order-stages-f3 (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-e8)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e8",
+    "date": "2026-12-12",
+    "title": "Obsolete Active Orders: Warehouse says USA bonded / USA non-bonded (the extra column is gone)",
+    "commit": "bonded-obsoletes-e8 (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-e7)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e7",
+    "date": "2026-12-12",
+    "title": "Obsolete Active Orders: last column Bonded / Non-bonded",
+    "commit": "bonded-obsoletes-e7 (Claude, on staging bytes of 2026.12.12-order-stages-f2)"
+   },
+   {
+    "build": "2026.12.12-order-stages-f2",
+    "date": "2026-12-12",
+    "title": "Order stages: Unknown counts as an answer; N/A counts on name boxes (same as the bonded obsolete side)",
+    "commit": "order-stages-f2 (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-e6)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e6",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes: pallets of a yellow load can be scanned on the picking list too",
+    "commit": "bonded-obsoletes-e6 (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-e5)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e5",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes: darker green done label, same as the regular orders",
+    "commit": "bonded-obsoletes-e5 (Claude, on staging bytes of 2026.12.12-order-stages-f)"
+   },
+   {
+    "build": "2026.12.12-order-stages-f",
+    "date": "2026-12-12",
+    "title": "Order stages: TBA never counts, 7501 T&E in Post Load, Bond closed properly, bonded question, strict moves, load-date alarm, orange / green bonded rows",
+    "commit": "order-stages-f (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-e4)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e4",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes: pallets can be scanned on the picking list; only the final Ship waits for the bond withdrawal",
+    "commit": "bonded-obsoletes-e4 (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-e3)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e3",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes: Active Orders tags shown as plain text",
+    "commit": "bonded-obsoletes-e3 (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-e2)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e2",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes: two fixes to build -e found by its own test",
+    "commit": "bonded-obsoletes-e2 (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-e)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-e",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes: an order with any bonded pallet goes through the bond procedure (Create Order, shipping, Post Load)",
+    "commit": "bonded-obsoletes-e (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-d3)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-d3",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes: Unknown counts as an answer; N/A is fine on a name box",
+    "commit": "bonded-obsoletes-d3 (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-d2)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-d2",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes: every red-star box counts (Inbound Control Number, Warehouse Surety Code, Signed Off At)",
+    "commit": "bonded-obsoletes-d2 (Claude, on staging bytes of 2026.12.12-bonded-obsoletes-d)"
+   },
+   {
+    "build": "2026.12.12-bonded-obsoletes-d",
+    "date": "2026-12-12",
+    "title": "Bonded obsoletes: required boxes green / yellow with the reason, a list of what is missing on Submit, and the colour list fixed",
+    "commit": "bonded-obsoletes-d (Claude, on staging bytes of 2026.12.11-bonded-obsoletes-c)"
+   },
+   {
+    "build": "2026.12.11-bonded-obsoletes-c",
+    "date": "2026-12-11",
+    "title": "Bonded obsoletes: non-bonded on no CBP report, and a \"Bonded / Non-bonded\" column on the obsolete lists",
+    "commit": "bonded-obsoletes-c (Claude, on staging bytes of 2026.12.11-order-stages-e)"
+   },
+   {
+    "build": "2026.12.11-order-stages-e",
+    "date": "2026-12-11",
+    "title": "Order stages: Canada domestic switch, grey Not needed / Locked fields, live countdown, load-date warning",
+    "commit": "order-stages-e (Claude, on staging bytes of 2026.12.11-name-wrap)"
+   },
+   {
+    "build": "2026.12.11-name-wrap",
+    "date": "2026-12-11",
+    "title": "Obsolete stock list: long colour, grain and material names wrap instead of widening the table",
+    "commit": "name-wrap (Claude, on staging bytes of 2026.12.11-order-stages-d2)"
+   },
+   {
+    "build": "2026.12.11-order-stages-d2",
+    "date": "2026-12-11",
+    "title": "Close section Hub lookup matched to the live Hub: vendor credits and possible matches",
+    "commit": "order-stages-d2 (Claude, on staging bytes of 2026.12.11-receipt-recon-f)"
+   },
+   {
+    "build": "2026.12.11-receipt-recon-f",
+    "date": "2026-12-11",
+    "title": "Receipt Reconciliation: Doesn't belong + Investigate list, Max's note back to the holder, Approved wording, Rules page",
+    "commit": "receipt-recon-f (Claude, on staging bytes of 2026.12.10-order-stages-d; routes/web.php keeps the order-stages hub-release-costs route)"
+   },
+   {
+    "build": "2026.12.10-order-stages-d",
+    "date": "2026-12-10",
+    "title": "Close section: look up the release's freight forwarder and trucker bills in the Hub (off until set up)",
+    "commit": "order-stages-d (Claude, on staging bytes of 2026.12.10-order-stages-c)"
+   },
+   {
+    "build": "2026.12.10-order-stages-c",
+    "date": "2026-12-10",
+    "title": "Order stages: the order moves on by itself whatever the Fields are Mandatory switch says",
+    "commit": "order-stages-c (Claude, on staging bytes of 2026.12.10-order-stages-b)"
+   },
+   {
+    "build": "2026.12.10-order-stages-b",
+    "date": "2026-12-10",
+    "title": "Order stages: bonded USA order page opens again",
+    "commit": "order-stages-b (Claude, on staging bytes of 2026.12.10-order-stages-a)"
+   },
+   {
+    "build": "2026.12.10-order-stages-a",
+    "date": "2026-12-10",
+    "title": "Order stages: green / yellow fields, the order moves on by itself, Close needs freight forwarder and/or trucker",
+    "commit": "order-stages-a (Claude, on staging bytes of 2026.12.10-receipt-recon-e)"
+   },
+   {
+    "build": "2026.12.10-receipt-recon-e",
+    "date": "2026-12-10",
+    "title": "Receipt Reconciliation: Not mine / not familiar button; admin rule to exclude charges like this from now on",
+    "commit": "receipt-recon-e (Claude, on staging bytes of 2026.12.10-receipt-recon-d)"
+   },
+   {
+    "build": "2026.12.10-receipt-recon-d",
+    "date": "2026-12-10",
+    "title": "Receipt Reconciliation: new charges come in from the Hub by themselves",
+    "commit": "receipt-recon-d (Claude, on staging bytes of 2026.12.10-receipt-recon-c)"
+   },
+   {
+    "build": "2026.12.10-receipt-recon-c",
+    "date": "2026-12-10",
+    "title": "Receipt Reconciliation: charges list fits the screen",
+    "commit": "receipt-recon-c (Claude, on staging bytes of 2026.12.10-receipt-recon-b)"
+   },
+   {
+    "build": "2026.12.10-receipt-recon-b",
+    "date": "2026-12-10",
+    "title": "Receipt Reconciliation: shorter person column; first deadline 31 Dec 2026",
+    "commit": "receipt-recon-b (Claude, on staging bytes of 2026.12.10-receipt-recon)"
+   },
+   {
+    "build": "2026.12.10-receipt-recon",
+    "date": "2026-12-10",
+    "title": "Receipt Reconciliation: company credit-card charges answered (business / personal / reason / receipt) and closed",
+    "commit": "receipt-recon (Claude, on staging bytes of 2026.12.09-grade-trends-c)"
+   },
+   {
+    "build": "2026.12.09-grade-trends-c",
+    "date": "2026-12-09",
+    "title": "Dashboard grade chart: Canada history (Jun 2021 on) back in every chart, and a trend line that shows the movement",
+    "commit": "grade-trends-c (Claude, on staging bytes of 2026.12.09-grade-trends-b + Canada cards rev 7b b9ebd50)"
+   },
+   {
+    "build": "2026.12.09-grade-trends-b",
+    "date": "2026-12-09",
+    "title": "Dashboard grade chart: inbound and outbound each with their own long-term trend, yearly trend bars, coloured years with the current year highlighted",
+    "commit": "grade-trends-b (Claude, on staging bytes of 2026.12.09-grade-trends)"
+   },
+   {
+    "build": "2026.12.09-batch-toggle",
+    "date": "2026-12-09",
+    "title": "Obsolete stock list: Batch Numbers closed by default, opens on click",
+    "commit": "batch-toggle (Claude, on staging bytes of 2026.12.09-light-boxes-b)"
+   },
+   {
+    "build": "2026.12.09-light-boxes-b",
+    "date": "2026-12-09",
+    "title": "Readable titles on Audit feed recipients; My Audit Feed link in the top bar as a black-and-gold button",
+    "commit": "light-boxes-b (Claude, on staging bytes of 2026.12.09-light-boxes)"
+   },
+   {
+    "build": "2026.12.09-light-boxes",
+    "date": "2026-12-09",
+    "title": "Readable boxes on the black look: My Audit Feed list, message bars, Pending pill, outline buttons",
+    "commit": "light-boxes (Claude, on staging bytes of 2026.12.09-grade-trends)"
+   },
+   {
+    "build": "2026.12.09-grade-trends",
+    "date": "2026-12-09",
+    "title": "Dashboard grade chart: Show Both / Inbound only / Outbound only switch + new Trends tab",
+    "commit": "grade-trends (Claude, on staging bytes of 2026.12.07-obsolete-feed)"
+   },
+   {
+    "build": "2026.12.07-obsolete-feed",
+    "date": "2026-12-07",
+    "title": "Hub receipts feed also answers from the OBSOLETE system (Cambridge Obsoletes bills)",
+    "commit": "obsolete-feed (Claude, on staging bytes of 2026.12.07-bonded-obsoletes-b)"
+   },
+   {
+    "build": "2026.12.07-bonded-obsoletes-b",
+    "date": "2026-12-07",
+    "title": "Bonded obsoletes: the full customs block on the obsolete Scan In and Edit screens (as on the regular bonded screens)",
+    "commit": "bonded-obsoletes-b (Claude, on staging bytes of 2026.12.07-bonded-obsoletes)"
+   },
+   {
+    "build": "2026.12.07-bonded-obsoletes",
+    "date": "2026-12-07",
+    "title": "Bonded obsoletes: Bonded / Non-bonded US obsolete loads, 7501 rules, CBP reports",
+    "commit": "bonded-obsoletes (Claude, on staging bytes of 2026.12.07-scanin-delete-fix)"
+   },
+   {
+    "build": "2026.12.07-scanin-delete-fix",
+    "date": "2026-12-07",
+    "title": "Scan-in delete never touches orders; refused when pallets are on an order",
+    "commit": "scan-in delete fix (Claude, on staging bytes of 2026.12.07-weight-history)"
+   },
+   {
+    "build": "2026.12.07-weight-history",
+    "date": "2026-12-07",
+    "title": "Scan-in weight from the code; Change History (one line per action)",
+    "commit": "weight-from-code + change-history (Claude, on staging bytes of 2026.12.04-audit-list-products)"
+   },
+   {
+    "build": "2026.12.04-audit-list-products",
+    "date": "2026-12-04",
+    "title": "Audit Reconciliation list: Product column with drill-down",
+    "commit": "audit-list-products-drilldown"
+   },
+   {
+    "build": "2026.12.04-audit-trends-week",
+    "date": "2026-12-04",
+    "title": "Audit trends: Compared with column, weekly view with drill-down",
+    "commit": "audit-trends-week-drilldown"
+   },
+   {
+    "build": "2026.12.04-audit-expected",
+    "date": "2026-12-04",
+    "title": "Audit Reconciliation: expected pallets always shown, confirmer recount",
+    "commit": "audit-expected-confirmer-counts"
+   },
+   {
+    "build": "2026.12.03-canada-history-reconcile",
+    "date": "2026-12-03",
+    "title": "Canada goods history reconciliation",
+    "commit": "3f0504f6c7695761"
+   },
+   {
+    "build": "2026.12.03-table-top-scroll",
+    "date": "2026-12-03",
+    "title": "Synchronized horizontal scrollbars on Warehouse tables",
+    "commit": "7ccf77873ca0357326196ca5d1a3df1731027ebb"
+   },
+   {
+    "build": "2026.12.03-hub-order-lookup",
+    "date": "2026-12-03",
+    "title": "Hub feed: receipts looked up by order",
+    "commit": "b95a551"
+   },
+   {
+    "build": "2026.12.03-queue-sales-history",
+    "date": "2026-12-03",
+    "title": "Pending Order Queue sales history",
+    "commit": "warehouse-queue-sales-history"
+   },
+   {
+    "build": "2026.12.03-audit-feed",
+    "date": "2026-12-03",
+    "title": "My Audit Feed",
+    "commit": "warehouse-my-audit-feed"
+   },
+   {
+    "build": "2026.12.03-pallet-id",
+    "date": "2026-12-03",
+    "title": "Full Pallet IDs on USA Scan In",
+    "commit": "warehouse-pallet-id-width"
+   },
+   {
+    "build": "2026.12.03-e",
+    "date": "2026-12-03",
+    "title": "Scan In Details database pagination",
+    "commit": "scan-in-logs-database-pagination"
+   },
+   {
+    "build": "2026.12.03-b",
+    "date": "2026-12-03",
+    "title": "Pallet audit trends and system count comparison",
+    "commit": "audit-trends-and-pallet-comparison"
+   },
+   {
+    "build": "2026.12.03-a",
+    "date": "2026-12-03",
+    "title": "Hub feed: the order each pallet left on",
+    "commit": "1449c49e"
+   },
+   {
+    "build": "2026.12.02-a",
+    "date": "2026-12-02",
+    "title": "Orders date sorting and shipping date filters",
+    "commit": "warehouse-orders-date-sort-shipping-from"
+   },
+   {
+    "build": "2026.12.01-a",
+    "date": "2026-12-01",
+    "title": "Audit Reconciliation partial counts",
+    "commit": "audit-reconciliation-partial-counts"
+   },
+   {
+    "build": "2026.11.30-c",
+    "date": "2026-11-30",
+    "title": "Audit Reconciliation for Canada and Texas",
+    "commit": "audit-reconciliation-signed-in-users"
+   },
+   {
+    "build": "2026.11.30-b",
+    "date": "2026-11-30",
+    "title": "Audit Reconciliation for Canada and Texas",
+    "commit": "local-audit-reconciliation"
+   },
+   {
+    "build": "2026.11.30-a",
+    "date": "2026-11-30",
+    "title": "NT grade breakdown on CGT stock cards",
+    "commit": "local-view-patch"
+   },
+   {
+    "build": "2026.11.27-c",
+    "date": "2026-11-27",
+    "title": "Canada cards: Internal purge (IH) shown on its own, never as outbound; receipt ranges read; matching per goods type",
+    "commit": "b9ebd50"
+   },
+   {
+    "build": "2026.11.27-b",
+    "date": "2026-11-27",
+    "title": "Canada cards: system + archive added every month, each receipt reference and release number counted once",
+    "commit": "e39c596"
+   },
+   {
+    "build": "2026.11.27-a",
+    "date": "2026-11-27",
+    "title": "Canada cards: one combined number (system + archive), archive part in brackets",
+    "commit": "a8ef2ac"
+   },
+   {
+    "build": "2026.11.26-f",
+    "date": "2026-11-26",
+    "title": "CGT card history graph shows the Canada archive (Jun 2021 - Apr 2024)",
+    "commit": "0bb6c5c"
+   },
+   {
+    "build": "2026.11.26-e",
+    "date": "2026-11-26",
+    "title": "Order Queue: older reservations handled exactly",
+    "commit": "2a62061"
+   },
+   {
+    "build": "2026.11.26-d",
+    "date": "2026-11-26",
+    "title": "Every stock card opens to the grades inside it",
+    "commit": "cddde97"
+   },
+   {
+    "build": "2026.11.26-c",
+    "date": "2026-11-26",
+    "title": "Rolls / Not rolls on the Dashboard and the Inventory Summary; version history",
+    "commit": "7b3cf38"
+   },
+   {
+    "build": "2026.11.26-b",
+    "date": "2026-11-26",
+    "title": "Order Queue: safer release, older reservations kept as \"not yet split\"",
+    "commit": "37588bf"
+   },
+   {
+    "build": "2026.11.26-a",
+    "date": "2026-11-26",
+    "title": "Order Queue split into Rolls and Not rolls (boxes, bales)",
+    "commit": "c726dd6"
+   },
+   {
+    "build": "2026.11.25-a",
+    "date": "2026-11-25",
+    "title": "Closed section: split vendor payments (Codex)",
+    "commit": "4e97007"
+   },
+   {
+    "build": "2026.11.24-a",
+    "date": "2026-11-24",
+    "title": "Read-only receipts feed for the Hub",
+    "commit": "xb-receipts"
+   },
+   {
+    "build": "2026.11.22-a",
+    "date": "2026-11-22",
+    "title": "Warehouse look B and inventory flow charts",
+    "commit": "834beb1"
+   },
+   {
+    "build": "baseline",
+    "date": "2026-11-14",
+    "title": "Copy of production taken 14 Nov 2026, plus the fixes made on staging up to 21 Nov",
+    "commit": "copy of production"
+   }
+  ]
+ }
+}

@@ -1,6 +1,6 @@
 {
-  "updated": "2026-11-28",
-  "updatedBy": "Warehouse staging verification",
+  "updated": "2026-12-13",
+  "updatedBy": "Claude: live check of every waiting item (the Warehouse builds box now reads each copy itself)",
   "intro": "Review upcoming Warehouse changes, see which approvals are queued, and check what is on production.",
   "legend": [
     {
@@ -137,6 +137,12 @@
         "kind": "behavioral",
         "result": "PASS",
         "summary": "The exact ten files passed isolated fix-staging chart tests for older February receipts, shipped outbound weight and overlapping grades. The candidate templates compiled. The chart modal identifies the all-warehouse scope."
+      },
+      "liveCheck": {
+        "date": "2026-12-13",
+        "result": "found on live",
+        "detail": "The warehouse look (ktc-skin.css) and the dashboard grade charts (gradeFlow) are on the live warehouse; live builds light-boxes-b and grade-trends-c are built on them.",
+        "by": "Claude, read-only look at the live warehouse files"
       }
     },
     {
@@ -221,6 +227,12 @@
         "kind": "behavioral",
         "result": "PASS",
         "summary": "Staging MariaDB tests passed for the two migrations, USA/Canada availability, picked weight, saved PDF lines, and releasing one reservation or an explicitly selected whole order."
+      },
+      "liveCheck": {
+        "date": "2026-12-13",
+        "result": "found on live",
+        "detail": "The rebuilt Order Queue (release with a reason) is on the live warehouse; live build 2026.12.04-oq-rolls is built on it.",
+        "by": "Claude, read-only look at the live warehouse files"
       }
     },
     {
@@ -435,6 +447,12 @@
         "kind": "behavioral",
         "result": "PASS",
         "summary": "Isolated fix staging passed signed-in reservation release and real permission middleware, legacy splitting and picking data, two concurrent MariaDB requests, three exact migrations, original-record checks, backup restores and refusal to replay."
+      },
+      "liveCheck": {
+        "date": "2026-12-13",
+        "result": "found on live",
+        "detail": "Live build 2026.12.04-oq-rolls, installed 4 Dec; its Rolls / Not rolls database changes show as run on live.",
+        "by": "Claude, read-only look at the live warehouse files"
       }
     },
     {
@@ -483,6 +501,12 @@
         "kind": "behavioral",
         "result": "PASS",
         "summary": "The unchanged correction program passed the November 24 staging MariaDB test with synthetic rows, including same-count drift. The production record count and fingerprint were refreshed in a separate read-only dry run on November 28."
+      },
+      "liveCheck": {
+        "date": "2026-12-13",
+        "result": "not checked",
+        "detail": "A one-time data fix (blank pallet units). Whether it was run on live needs a read-only count on the live database.",
+        "by": "Claude, read-only look at the live warehouse files"
       }
     },
     {
@@ -522,6 +546,12 @@
         "kind": "behavioral",
         "result": "PASS",
         "summary": "Fix staging passed eight PHP unit-resolution cases. All four save paths were reviewed. This approval covers the code that prevents the issue."
+      },
+      "liveCheck": {
+        "date": "2026-12-13",
+        "result": "found on live",
+        "detail": "The scan-in save fills a missing unit from the pallet skew on the live warehouse (ScanInController resolveUnit).",
+        "by": "Claude, read-only look at the live warehouse files"
       }
     },
     {
@@ -590,6 +620,12 @@
         "kind": "behavioral",
         "result": "PASS",
         "summary": "The exact six files passed fix-staging PHP fixtures for valid saves, existing shipped dates, future and malformed input, blank dates and future load-date fallback. Both order edit templates compiled and retain Closed payments."
+      },
+      "liveCheck": {
+        "date": "2026-12-13",
+        "result": "found on live",
+        "detail": "The live scan-out refuses a shipped date in the future (marked BUG-002 in the live code).",
+        "by": "Claude, read-only look at the live warehouse files"
       }
     },
     {
@@ -693,7 +729,13 @@
         "Approve this exact build and the three listed migrations. The worker waits for the request-specific write freeze.",
         "Pause affected Warehouse writers and confirm the maintenance window. The worker verifies code files, takes backups and compares the original database records before and after the migrations.",
         "Confirm the new code and application routes. Complete the production smoke check and resume writes after verification."
-      ]
+      ],
+      "liveCheck": {
+        "date": "2026-12-13",
+        "result": "not on live",
+        "detail": "Still on fix staging only: the order-stage builds order-stages-a to -g; none of their database changes are on live.",
+        "by": "Claude, read-only look at the live warehouse files"
+      }
     },
     {
       "id": "wh-receipt-1325",
@@ -772,6 +814,12 @@
         "kind": "behavioral",
         "result": "PASS",
         "summary": "Deployment owner executed exact candidate files in isolated staging-server Laravel fixture, uncached/cached/after clears: token refusal, receipt 2282 and reference 80221856 with 17 logs, missing id, 101-id rejection, field exclusions, shipping absent and missing-source refusal passed. Evidence: CLAUDE_HANDOFF.md section QA RECEIPT - XB LIVE candidate 905ef4b8, 24 Nov. Codex independently verified three artifact hashes, manifest digest and 23 source/fixture checks; Codex did not execute the PHP/server tests. No production or end-to-end live matching claim."
+      },
+      "liveCheck": {
+        "date": "2026-12-13",
+        "result": "found on live",
+        "detail": "GET /api/hub-feed/receipts answers on the live warehouse; the Hub Warehouse check reads it.",
+        "by": "Claude, read-only look at the live warehouse files"
       }
     },
     {
@@ -831,6 +879,12 @@
             "after": "ee032994ef4117294af2893e3390c5ff7fcec335208e26cbc9f3ac172cc896c0"
           }
         ]
+      },
+      "liveCheck": {
+        "date": "2026-12-13",
+        "result": "found on live",
+        "detail": "GET /api/hub-feed/shipping answers on the live warehouse; the Hub Orders report reads it.",
+        "by": "Claude, read-only look at the live warehouse files"
       }
     }
   ],

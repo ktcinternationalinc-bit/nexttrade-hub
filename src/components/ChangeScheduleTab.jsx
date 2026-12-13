@@ -11,6 +11,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import ReleasePauseBar from './ReleasePauseBar'; // v55.83-YQ — the stop switch for warehouse releases
 import { WindowBar, WindowStart } from './MaintenanceWindowBar'; // maintenance window buttons (Max, 4 Dec 2026)
+import WarehouseBuildsPanel from './WarehouseBuildsPanel'; // 13 Dec 2026 (Max): builds read from each warehouse copy itself
 
 var C = {
   bg: '#0a0e1a', panel: '#111827', card: '#151c2e',
@@ -48,6 +49,8 @@ var btn = function (color, solid) {
   return { font: '700 12px system-ui, sans-serif', padding: '6px 12px', borderRadius: 7, cursor: 'pointer', border: '1px solid ' + color, color: solid ? '#0a0e1a' : color, background: solid ? color : 'transparent' };
 };
 function fmtWhen(v) { if (!v) { return ''; } try { return new Date(v).toLocaleString(); } catch (e) { return String(v); } }
+var MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function liveCheckDay(ymd) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || '')); return m ? Number(m[3]) + ' ' + MONTH_NAMES[Number(m[2]) - 1] : String(ymd || ''); }
 
 // v55.83-YJ — the sign-off / roll-back box under one change. Typing the name of the change is the confirmation.
 function SignBox(props) {
@@ -220,8 +223,11 @@ function Row(props) {
   if (where === 'live') { tags.push({ color: 'prod', label: 'On production' }); }
   else if (where === 'deployed') { tags.push({ color: 'max', label: 'On production — not yet checked' }); }
   else if (where === 'unknown') { tags.push({ color: 'max', label: 'Needs attention — production state unconfirmed' }); }
+  // 13 Dec 2026 (Max: "stale"): a read-only look at the live warehouse found this change there, although the plan never recorded the move
+  var foundLive = where === 'staging' && it.liveCheck && it.liveCheck.result === 'found on live';
+  if (foundLive && !active) { tags.push({ color: 'prod', label: 'Found on live (' + liveCheckDay(it.liveCheck.date) + ')' }); }
   if (where === 'staging' && !active) {
-    tags.push({ color: 'stage', label: 'Not deployed' });
+    if (!foundLive) tags.push({ color: 'stage', label: 'Not deployed' });
     if (props.sign?.canGo && !props.dependencyNote) tags.push({ color: 'prod', label: props.sign.refreshedPlan ? 'Updated plan — ready for new approval' : 'Ready for review' });
     else if (props.sign?.why || props.dependencyNote) tags.push({ color: 'stage', label: 'Blocked' });
   }
@@ -257,6 +263,9 @@ function Row(props) {
         </div>}
         <div style={{ font: '600 11px ' + C.mono, color: C.muted }}>{it.meta || it.date || ''}</div>
         {it.desc && <div style={{ color: C.muted, fontSize: '.86rem', marginTop: 4, maxWidth: '70ch' }}>{it.desc}</div>}
+        {it.liveCheck && <div style={{ marginTop: 6, fontSize: '.8rem', maxWidth: '70ch', color: it.liveCheck.result === 'found on live' ? C.prod : C.max }}>
+          <b>Checked {liveCheckDay(it.liveCheck.date)}: {it.liveCheck.result}.</b> {it.liveCheck.detail}
+        </div>}
         {(it.backup || it.rollback) && (
           <div style={{ marginTop: 6, fontSize: '.78rem', color: C.muted, lineHeight: 1.45 }}>
             {it.backup && <div><span style={{ color: C.gold2 }}>Backup:</span> {it.backup}</div>}
@@ -482,6 +491,7 @@ export default function ChangeScheduleTab() {
             })}
           </div>
         </header>
+        <WarehouseBuildsPanel />
         {statusReadable && version && <section aria-label="Last five verified code versions" style={{ background: C.panel, border: '1px solid ' + C.line, borderRadius: 8, padding: '12px 14px' }}>
           <h2 style={{ fontSize: '1.1rem', margin: '0 0 4px' }}>Last five verified code versions</h2>
           {version.reason && <div style={{ color: C.muted }}>No complete version has been verified yet.</div>}
