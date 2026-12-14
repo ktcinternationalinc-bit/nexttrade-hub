@@ -139,7 +139,9 @@ check('Customers & balances reads the open credits and says if Use credit is all
 check('Use credit is the existing apply_credit step (no new way to write money)', /action: 'apply_credit'/.test(read('src/components/CustomersOverviewTab.jsx')) && /export function ApplyCredit/.test(read('src/components/CustomerBalances.jsx')));
 var NEW = ['src/lib/bank-line-placed.js', 'src/lib/hub-follow.js', 'src/lib/hub-follow-server.js'];
 check('the examples in the new files use made-up names only (the repo is public)', /credit held for FIXTURE CO/.test(read(NEW[0])) && /invoice FIXTURE 101 · FIXTURE CO/.test(read(NEW[1])) && NEW.every(function (f) { return !/\$[0-9]{1,3},[0-9]{3}\.[0-9]{2}/.test(read(f)); }));
-check('the badge says v55.83-AHR and What\'s New has the entry on top', /v55\.83-AHR<\/span>/.test(read('src/app/page.jsx')) && read('src/components/WhatsNewWidget.jsx').indexOf("'v55.83-AHR'") > 0 && read('src/components/WhatsNewWidget.jsx').indexOf("'v55.83-AHR'") < read('src/components/WhatsNewWidget.jsx').indexOf("'v55.83-AHQ'"));
+// v55.83-AHS: a later build may own the badge — it must then sit ABOVE AHR in What's New (AHR stays listed, above AHQ)
+var badgeAHR = (read('src/app/page.jsx').match(/(v55\.83-[A-Z]+)<\/span>/) || [])[1] || '';
+check('the badge says v55.83-AHR (or a later build listed above it) and What\'s New has the AHR entry', badgeAHR !== '' && read('src/components/WhatsNewWidget.jsx').indexOf("'" + badgeAHR + "'") > 0 && read('src/components/WhatsNewWidget.jsx').indexOf("'" + badgeAHR + "'") <= read('src/components/WhatsNewWidget.jsx').indexOf("'v55.83-AHR'") && read('src/components/WhatsNewWidget.jsx').indexOf("'v55.83-AHR'") > 0 && read('src/components/WhatsNewWidget.jsx').indexOf("'v55.83-AHR'") < read('src/components/WhatsNewWidget.jsx').indexOf("'v55.83-AHQ'"));
 
 console.log('6. the real server path on a made-up database (reads → tie Hub line ↔ tax record → split)');
 function fakeDb(tables, rpcs) {

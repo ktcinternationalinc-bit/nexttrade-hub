@@ -223,6 +223,26 @@ async function editUsInvoice(db, by, invoiceId, body) {
   return NextResponse.json(reply);
 }
 
+// v55.83-AHS (Max 14 Dec: "Yes, small fix first") — the shipping terms and the customer-does-trucking / freight switches are
+// part of SAVING an invoice. The invoice screen lets a person with "Invoice: Create" OR "Invoice: Edit" save an invoice
+// (canCreateInvoice — one permission for create + edit), but these two steps asked the server for "Invoice: Edit" only. So a
+// person with Create alone got the invoice saved and its shipping terms refused, every time ("PARTLY SAVED"). Now: Edit as
+// before, or Create while the invoice is NOT approved. An approved invoice still needs Edit (or the U.S. invoice edit path,
+// which saves shipping inside its own database call). Nothing else about who may do what changes.
+async function assertTermsWriter(db, by, req, invoiceId) {
+  var ed = await assertPermission(db, by, 'invoices.edit', req);
+  if (ed.ok) { return ed; }
+  var cr = await assertPermission(db, by, 'invoices.create', req);
+  if (!cr.ok) { return ed; }
+  var st = await db.from('accounting_invoices').select('id, approval_status').eq('id', invoiceId).maybeSingle();
+  if (st.error) { return { ok: false, status: 500, error: 'Could not read the invoice to check who may save its shipping terms: ' + st.error.message }; }
+  if (!st.data) { return { ok: false, status: 404, error: 'Invoice not found.' }; }
+  if (String(st.data.approval_status || 'draft').trim().toLowerCase() === 'approved') {
+    return { ok: false, status: 403, error: 'This invoice is approved. Changing its shipping terms needs the "Invoice: Edit" switch, or reopen the invoice first.' };
+  }
+  return cr;
+}
+
 var ALLOWED_STATUS = { 'draft': 1, 'internal_review': 1, 'approved': 1 };
 
 export async function POST(req) {
@@ -346,7 +366,7 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, ready: true, customer_does_trucking: !!(rcd.data && rcd.data.customer_does_trucking === true), customer_does_freight: !!(rcd.data && rcd.data.customer_does_freight === true), api_build_marker: API_BUILD_MARKER });
     }
     if (action === 'set_customer_does') {
-      var scd = await assertPermission(db, by, 'invoices.edit', req);
+      var scd = await assertTermsWriter(db, by, req, invoiceId); // v55.83-AHS — Edit, or Create on an invoice not yet approved
       if (!scd.ok) { return NextResponse.json({ ok: false, error: scd.error, api_build_marker: API_BUILD_MARKER }, { status: scd.status }); }
       var partCD = body.part === 'trucking' || body.part === 'freight' ? body.part : null;
       if (!partCD || typeof body.value !== 'boolean') { return NextResponse.json({ ok: false, error: 'Say which part (trucking or freight) and on or off.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
@@ -364,7 +384,7 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, saved: upCD.data[0], api_build_marker: API_BUILD_MARKER });
     }
     if (action === 'set_shipping_terms') {
-      var sg = await assertPermission(db, by, 'invoices.edit', req);
+      var sg = await assertTermsWriter(db, by, req, invoiceId); // v55.83-AHS — Edit, or Create on an invoice not yet approved
       if (!sg.ok) { return NextResponse.json({ ok: false, error: sg.error, api_build_marker: API_BUILD_MARKER }, { status: sg.status }); }
       var stt = String(body.shipping_terms || '');
       if (SHIPPING_TERMS.indexOf(stt) < 0) { return NextResponse.json({ ok: false, error: 'Pick the shipping terms: EXW, CNF in the price, or CNF with a separate shipping line.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
