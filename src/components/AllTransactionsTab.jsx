@@ -33,6 +33,55 @@ import { placedState, needsPlacing, unplacedAmount, placedWords, CENT } from '..
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
+const historyDate = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+function historyDay(value) {
+  const stamp = Date.parse(value);
+  return Number.isFinite(stamp) ? <time dateTime={value}>{historyDate.format(stamp)}</time> : '—';
+}
+
+export function OutsideDatesNotice({ accounts, locked, busy, onAllDates }) {
+  const [open, setOpen] = useState(false);
+  if (!accounts?.length) return null;
+  const total = accounts.reduce((n, account) => n + Number(account.lines), 0);
+  const cell = { padding: '8px 10px', verticalAlign: 'top', textAlign: 'left', whiteSpace: 'normal' };
+  const heading = { ...cell, background: '#f1f5f9', position: 'sticky', top: 0, color: '#475569' };
+  return <section aria-label="Transactions outside the selected dates" className="mb-2 rounded-lg text-xs"
+    style={{ color: '#334155', border: '1px solid #dbe4ef', background: '#f8fafc', minWidth: 0 }}>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1" style={{ padding: '6px 10px' }}>
+      <span><strong style={{ color: '#0f172a' }}>{total.toLocaleString('en-US')} {total === 1 ? 'transaction' : 'transactions'}</strong> outside the selected dates</span>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+        className="inline-flex items-center gap-1 font-semibold" style={{ color: '#1d4ed8', minHeight: 32 }}>
+        {open ? 'Hide' : 'Show'} {accounts.length.toLocaleString('en-US')} {accounts.length === 1 ? 'account' : 'accounts'}
+        <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" style={{ transform: open ? 'rotate(180deg)' : undefined }}>
+          <path d="M4 6l4 4 4-4" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </button>
+      {locked ? <span style={{ color: '#475569' }}>Your access is limited to the default dates.</span> :
+        <button type="button" onClick={onAllDates} disabled={busy} className="ml-auto rounded-md px-3 font-semibold"
+          style={{ color: '#1e40af', background: '#fff', border: '1px solid #bfdbfe', minHeight: 32, opacity: busy ? 0.55 : 1 }}>All dates</button>}
+    </div>
+    {open && <div tabIndex={0} role="region" aria-label="Account date ranges"
+      style={{ maxHeight: 300, overflow: 'auto', borderTop: '1px solid #dbe4ef', background: '#fff' }}>
+      <table aria-label="Transactions outside the selected dates by account"
+        style={{ width: '100%', borderCollapse: 'separate', borderSpacing: 0, fontSize: 12, lineHeight: 1.45, fontVariantNumeric: 'tabular-nums' }}>
+        <thead><tr>
+          <th scope="col" style={heading}>Account</th>
+          <th scope="col" style={{ ...heading, textAlign: 'right' }}>Lines</th>
+          <th scope="col" style={heading}>Earliest</th>
+          <th scope="col" style={heading}>Latest</th>
+        </tr></thead>
+        <tbody>{accounts.map((a, index) =>
+          <tr key={a.account} style={{ background: index % 2 ? '#f8fafc' : '#fff' }}>
+            <th scope="row" style={{ ...cell, fontWeight: 600, overflowWrap: 'anywhere', minWidth: 104 }}>{a.account}</th>
+            <td style={{ ...cell, textAlign: 'right' }}>{Number(a.lines).toLocaleString('en-US')}</td>
+            <td style={cell}>{historyDay(a.first)}</td>
+            <td style={cell}>{historyDay(a.last)}</td>
+          </tr>)}</tbody>
+      </table>
+    </div>}
+  </section>;
+}
+
 export default function AllTransactionsTab(props) {
   var userProfile = props.userProfile;
   var isSuperAdmin = props.isSuperAdmin === true || (userProfile && userProfile.role === 'super_admin');
@@ -106,6 +155,13 @@ export default function AllTransactionsTab(props) {
   const [draft,setDraft]=useState(null);
   const seq=React.useRef(0);
   const loadingTable=React.useRef(false);
+  function loadAllDates() {
+    if (busy || loadingTable.current || data?.date_filters_locked) return;
+    const today = new Date().toISOString().substring(0, 10);
+    setFrom('2000-01-01');
+    setTo(today);
+    load('2000-01-01', today);
+  }
   function quietReload() {
     if (loadingTable.current) return;
     const token=++seq.current;
@@ -545,7 +601,7 @@ export default function AllTransactionsTab(props) {
         <span className="text-[10px]" style={{ color: '#64748b' }}>→</span>
         <input type="date" value={to} onChange={function (e) { setTo(e.target.value); }} className="px-2 py-1 rounded-lg border border-slate-300 text-[10px] nt-light" style={{ color: '#0f172a', background: '#ffffff' }} />
         <button onClick={load} disabled={busy} className="px-2.5 py-1 rounded-lg text-[11px] font-extrabold" style={{ background: '#1e293b', color: '#ffffff', opacity: busy ? 0.5 : 1 }}>Load</button>
-        <button onClick={function () { setFrom('2000-01-01'); setTo(new Date().toISOString().substring(0, 10)); load('2000-01-01', new Date().toISOString().substring(0, 10)); }} disabled={busy} title="Every line ever imported or pulled — older statement imports included" className="px-2 py-1 rounded-lg text-[10px] font-extrabold" style={{ background: '#e0e7ff', color: '#312e81', opacity: busy ? 0.5 : 1 }}>All dates</button>
+        {!data?.date_filters_locked && !data?.outside_dates?.length && <button type="button" onClick={loadAllDates} disabled={busy} title="Include older statement imports" className="px-2 py-1 rounded-lg text-[10px] font-extrabold" style={{ background: '#e0e7ff', color: '#312e81', opacity: busy ? 0.5 : 1 }}>All dates</button>}
         <button onClick={scanDuplicates} title="Find identical copies left by a bank reconnect (same account, date, amount, direction, text) — keep the one carrying work, hide the extras from every list and total. Nothing is deleted." className="px-2 py-1 rounded-lg text-[10px] font-extrabold" style={{ background: '#b45309', color: '#ffffff' }}>🧹 Find duplicates</button>
         <button onClick={csv} className="px-2 py-1 rounded-lg text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>⬇ CSV</button>
       </div>
@@ -576,11 +632,8 @@ export default function AllTransactionsTab(props) {
       </div>}
       {data && data.bank_sync_warning && <div role="status" className="mb-2 p-2 border rounded-lg text-xs" style={{ background: '#fffbeb', borderColor: '#fcd34d', color: '#92400e' }}>{data.bank_sync_warning}</div>}
       {isSuperAdmin && <div className="mb-2"><PendingBankRepair onChanged={quietReload} /></div>}
-      {/* v55.83-RC — lines that exist but sit outside the dates shown (e.g. a money-market statement import) */}
-      {data && data.outside_dates && data.outside_dates.length > 0 && <div className="rounded-lg p-2 mb-2 text-[10px] font-bold" style={{ background: '#fef3c7', border: '1px solid #fcd34d', color: '#78350f' }}>
-        Not in these dates: {data.outside_dates.map(function (o) { return o.account + ' — ' + o.lines + ' line(s) ' + o.first + ' → ' + o.last; }).join(' · ')}.
-        {data.date_filters_locked ? ' Your access shows the default dates only.' : ' Press "All dates" (or change From) to see them.'}
-      </div>}
+      <OutsideDatesNotice key={data?.from + '/' + data?.to} accounts={data?.outside_dates}
+        locked={data?.date_filters_locked} busy={busy} onAllDates={loadAllDates} />
 
       {/* bulk bar */}
       {leftPanel()}

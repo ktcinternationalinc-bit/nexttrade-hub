@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AHS.36', date: '2026-12-16', label: 'Account history in All Transactions', items: [
+      'Expand the summary to see how many transactions fall outside the selected dates for each account, along with the earliest and latest dates.',
+      'If you can change the date range, choose All dates to load your available history. The summary and the list use the same checks for duplicate entries.',
+    ] },
   { version: 'v55.83-AHS.35', date: '2026-12-16', label: 'Brokerage activity on newly connected accounts', items: [
       'KTC cash reports flag unclassified brokerage movements on newly linked Wells Fargo accounts, including 2229. You can review the entries in Bank transactions.',
     ] },

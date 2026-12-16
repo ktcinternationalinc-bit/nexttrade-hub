@@ -586,34 +586,30 @@ export async function POST(req) {
       var tA = /^\d{4}-\d{2}-\d{2}$/.test(String((body.payload && body.payload.to) || '')) ? body.payload.to : new Date().toISOString().substring(0, 10);
       // v55.83-QI (Max 12:35): moving the window beyond the default needs
       // accounting.change_dates (super admins always pass).
-      var atLocked = false;
       var visDA = await assertPermission(db, userId, 'accounting.change_dates', req);
-      if (!visDA.ok) {
-        var atTod = new Date().toISOString().substring(0, 10);
-        if (fA < '2026-01-01') { fA = '2026-01-01'; atLocked = true; }
-        if (tA > atTod) { tA = atTod; atLocked = true; }
-      }
-      var selColsA = 'id, date, posted_date, amount_abs, direction, account_id, name, merchant_name, classification, category_source, review_status, category_verified, matched_invoice_id, transfer_group_id, pending, bank_source, wave_business_id, iso_currency, authorized_date, amex_display_owner:raw->>account_owner';
-      // v55.83-RC (Max, Nov 8 13:59: "the search in all transactions is not
-      // working ... the imported files for the money market is not showing up")
-      // — the database hands back at most 1,000 rows per request, so ".limit(5000)"
-      // silently stopped at the newest 1,000: older lines (a money-market
-      // statement import, most of the year) never loaded, so search and the
-      // account list could not find them. Now PAGED (up to 30,000 lines), and
-      // rows with no review status are no longer dropped by the duplicate filter.
+      var atLocked = !visDA.ok;
+      var atTod = new Date().toISOString().substring(0, 10);
+      var windowA = await windowFloorFor(db, gate.ctx);
+      if (windowA.error) return NextResponse.json({ ok: false, error: windowA.error }, { status: 503 });
+      var firstA = atLocked ? '2026-01-01' : '2000-01-01';
+      if (windowA.floor && firstA < windowA.floor) firstA = windowA.floor;
+      if (fA < firstA && (atLocked || windowA.floor)) fA = firstA;
+      if (atLocked && tA > atTod) tA = atTod;
+      var selColsA = 'id, date, posted_date, amount_abs, direction, account_id, name, merchant_name, classification, category_source, review_status, category_verified, matched_invoice_id, linked_id, linked_type, transfer_group_id, pending, bank_source, wave_business_id, iso_currency, authorized_date, amex_display_owner:raw->>account_owner';
+      // Page the permitted history once. Apply the same privacy and duplicate rules to
+      // both sides of the selected dates, including PNC pairs across a day boundary.
       var pageTx = async function (cols) {
         var acc0 = [];
-        for (var pgT = 0; pgT < 30; pgT++) {
+        for (var pgT = 0; ; pgT++) {
           var rT = await db.from('bank_transactions').select(cols)
             .eq('wave_business_id', US_WAVE_BUSINESS_ID)
-            .or('review_status.is.null,review_status.neq.duplicate') /* QM: duplicates never listed */
-            .gte('date', visDA.ok && fA > '2025-06-03' && fA <= '2026-12-01' ? new Date(Date.parse(fA)-86400000).toISOString().slice(0,10) : fA).lte('date', tA)
+            .or('review_status.is.null,review_status.neq.duplicate')
+            .gte('date', fA < firstA ? fA : firstA).lte('date', tA > atTod ? tA : atTod)
             .order('date', { ascending: false }).order('id', { ascending: true }).range(pgT * 1000, pgT * 1000 + 999);
-          if (rT.error) { return { error: rT.error, data: null }; }
-          acc0 = acc0.concat(rT.data || []);
-          if (!rT.data || rT.data.length < 1000) { return { error: null, data: acc0, capped: false }; }
+          if (rT.error || !Array.isArray(rT.data)) return { error: rT.error || { message: 'Could not load transactions.' } };
+          acc0.push(...rT.data);
+          if (rT.data.length < 1000) return { error: null, data: acc0 };
         }
-        return { error: null, data: acc0, capped: true };
       };
       var txA = await pageTx(selColsA + ', third_party_payer, advance_flag'); // v55.83-QB/QF — RTM + advance flags ride along
       if (txA.error && /advance_flag/.test(txA.error.message || '')) { txA = await pageTx(selColsA + ', third_party_payer'); } // QF SQL not run yet
@@ -623,6 +619,66 @@ export async function POST(req) {
       var scopeA = await privateScope(db, userId);
       if (scopeA.error) { return NextResponse.json({ ok: false, error: scopeA.error + ' — nothing is shown rather than a private line.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
       txA.data = dropPrivate(txA.data, scopeA);
+      var accA = await db.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, excluded_wave_business_id, is_private, connection_id').eq('wave_business_id',US_WAVE_BUSINESS_ID);
+      if (accA.error) return NextResponse.json({ ok:false, error:'Could not verify the KTC account list. Please reload.' }, {status:503});
+      var acMap = {};
+      var connectedIds = [...new Set((accA.data || []).map(a=>a.connection_id).filter(Boolean))];
+      var connectionsA = connectedIds.length ? await db.from('bank_connections').select('id, institution_name, status').in('id',connectedIds) : {data:[]};
+      if (connectionsA.error || !Array.isArray(connectionsA.data)) return NextResponse.json({ ok:false, error:'Could not verify the KTC banks. Please reload.' }, {status:503});
+      var institutionA = new Map(connectionsA.data.map(b=>[b.id,b]));
+      var masksA = new Map(), linkedA = new Set(), privateAdditional = false;
+      var groupsA = new Map(), privateAliasesA = new Set();
+      (accA.data || []).forEach(function (a6) {
+        var bank = institutionA.get(a6.connection_id);
+        var issuer = String(bank?.institution_name || '').replace(/^\[CSV\]\s*/i, '').trim();
+        var mask = a6.mask || '';
+        var id = a6.plaid_account_id;
+        masksA.set(id, mask);
+        // A statement account and the live feed may have different display names.
+        var key = issuer && mask ? JSON.stringify([issuer.toLowerCase(),mask]) : id;
+        var group = groupsA.get(key) || { ids: [], label: '', linked: false, issuer: issuer };
+        group.ids.push(id);
+        groupsA.set(key, group);
+        if (isPrivateRow(a6, scopeA, 'plaid_account_id')) {
+          privateAliasesA.add(key);
+          if (issuer === 'American Express' && mask === '2035') privateAdditional = true;
+          return;
+        }
+        var linked = bank?.status === 'active' && !a6.excluded_wave_business_id;
+        if (!group.label || (linked && !group.linked)) {
+          var label = a6.name || 'account';
+          if (issuer === 'M&T Bank') label = 'M&T Bank · ' + label.replace(/^M&T\s+/i,'').replace(/\s*\(\d{4}\)$/, '');
+          group.label = label + (mask ? ' •' + mask : '');
+        }
+        group.linked = group.linked || linked;
+      });
+      var deniedA = new Set(), labelsA = new Map();
+      groupsA.forEach(function (group, key) {
+        if (privateAliasesA.has(key)) { group.ids.forEach(id => deniedA.add(id)); return; }
+        var label = group.label;
+        if (labelsA.has(label) && labelsA.get(label) !== key && group.issuer) label = group.issuer + ' · ' + label;
+        labelsA.set(label,key);
+        group.ids.forEach(id => { acMap[id] = label; });
+        if (group.linked) linkedA.add(label);
+      });
+      txA.data = txA.data.filter(t => !deniedA.has(t.account_id));
+      var mirrorA = ktcAmexDisplayCopies(txA.data, id => masksA.get(id), US_WAVE_BUSINESS_ID, privateAdditional);
+      var outsideBy = Object.create(null);
+      txA.data = txA.data.filter(function (t) {
+        if (mirrorA.has(t)) return false;
+        if (t.date >= fA && t.date <= tA) return true;
+        if (t.date >= firstA && t.date <= atTod) {
+          var lab = acMap[t.account_id] || '(account)';
+          var cur = outsideBy[lab] || { account: lab, lines: 0, first: t.date, last: t.date };
+          cur.lines++;
+          if (t.date < cur.first) cur.first = t.date;
+          if (t.date > cur.last) cur.last = t.date;
+          outsideBy[lab] = cur;
+        }
+        return false;
+      });
+      txA.capped = txA.data.length > 30000;
+      if (txA.capped) txA.data = txA.data.slice(0,30000);
       // v55.83-QF (Max 12:08: "should be signified as partial matched or
       // split full or split partial or unmatched") — how much of each txn is
       // applied, summed from BOTH payment ledgers (invoice payments for
@@ -708,53 +764,6 @@ export async function POST(req) {
         }
       } catch (eWb) { wireBy = {}; wiresBy = {}; }
       Object.keys(wiresBy).forEach(function (kW) { wiresBy[kW].sort(function (a, b) { return a.label < b.label ? -1 : 1; }); wireBy[kW] = wiresBy[kW][0]; });
-      var accA = await db.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, excluded_wave_business_id, is_private, connection_id').eq('wave_business_id',US_WAVE_BUSINESS_ID);
-      if (accA.error) return NextResponse.json({ ok:false, error:'Could not verify the KTC account list. Please reload.' }, {status:503});
-      var acMap = {};
-      var connectedIds = [...new Set((accA.data || []).map(a=>a.connection_id).filter(Boolean))];
-      var connectionsA = connectedIds.length ? await db.from('bank_connections').select('id, institution_name, status').in('id',connectedIds) : {data:[]};
-      var institutionA = new Map((connectionsA.data || []).map(b=>[b.id,b]));
-      var masksA = new Map(), linkedA = new Set(), privateAdditional = false;
-      var privateAliasesA = new Set((accA.data || []).filter(a => a.is_private && isPrivateRow(a,scopeA,'plaid_account_id') &&
-        ['5952','4248','9704'].includes(a.mask)).map(a => a.mask));
-      (accA.data || []).forEach(function (a6) {
-        var linkedBank = institutionA.get(a6.connection_id);
-        var issuer = linkedBank?.institution_name || '';
-        var mask = a6.mask || '';
-        var label = a6.name || 'account';
-        if (issuer === 'M&T Bank') label = 'M&T Bank · ' + label.replace(/^M&T\s+/i,'').replace(/\s*\(\d{4}\)$/, '');
-        acMap[a6.plaid_account_id] = label + (mask ? ' •' + mask : '');
-        masksA.set(a6.plaid_account_id,mask);
-        if (privateAliasesA.has(mask) || isPrivateRow(a6,scopeA,'plaid_account_id')) {
-          if (issuer === 'American Express' && mask === '2035') privateAdditional = true;
-          return;
-        }
-        if (linkedBank?.status === 'active' && !a6.excluded_wave_business_id && a6.wave_business_id===US_WAVE_BUSINESS_ID) linkedA.add(acMap[a6.plaid_account_id]);
-      });
-      var mirrorA = ktcAmexDisplayCopies(txA.data, id => masksA.get(id), US_WAVE_BUSINESS_ID, privateAdditional);
-      txA.data = txA.data.filter(t => t.date >= fA && !mirrorA.has(t) && !privateAliasesA.has(masksA.get(t.account_id)));
-      // v55.83-RC — accounts with lines OUTSIDE the dates shown, so an import
-      // dated earlier (e.g. a money-market statement) is never invisible:
-      // the screen says "N older lines — widen the dates".
-      var outsideBy = {};
-      try {
-        for (var pgO = 0; pgO < 30; pgO++) {
-          var rO = await db.from('bank_transactions').select('id, account_id, date, review_status')
-            .eq('wave_business_id', US_WAVE_BUSINESS_ID)
-            .or('date.lt.' + fA + ',date.gt.' + tA) // one or() per request; duplicates skipped below
-            .order('id', { ascending: true }).range(pgO * 1000, pgO * 1000 + 999);
-          if (rO.error) { break; }
-          (rO.data || []).forEach(function (o7) {
-            if (o7.review_status === 'duplicate') { return; }
-            if (isPrivateRow(o7, scopeA) || privateAliasesA.has(masksA.get(o7.account_id))) { return; } // TP
-            var lab = acMap[o7.account_id] || '(account)';
-            var cur7 = outsideBy[lab] || { account: lab, lines: 0, first: o7.date, last: o7.date };
-            cur7.lines++; if (o7.date < cur7.first) { cur7.first = o7.date; } if (o7.date > cur7.last) { cur7.last = o7.date; }
-            outsideBy[lab] = cur7;
-          });
-          if (!rO.data || rO.data.length < 1000) { break; }
-        }
-      } catch (eO) { outsideBy = {}; }
       var outA = (txA.data || []).map(function (t7) {
         var wfull = [];
         if (t7.merchant_name) { wfull.push(t7.merchant_name); }
