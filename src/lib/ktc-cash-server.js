@@ -27,9 +27,9 @@ async function load(db, who, s) {
   // Transactions for review but out of both income and expense totals here.
   const held = feed.rows.filter(l => l.bank_source === 'PNC' && (accounts.labels[l.account_id] || '').endsWith('1654') &&
     (l.posted_date || l.date) <= '2026-12-02');
-  const brokerage = feed.rows.filter(l => l.bank_source === 'Wells Fargo' && (accounts.labels[l.account_id] || '').endsWith('6376') &&
+  const brokerage = feed.rows.filter(l => l.bank_source === 'Wells Fargo' &&
     !l.classification && /^(Increase|Decrease) from Brokerage activity$/i.test(l.name || ''));
-  const internal = feed.rows.filter(l => l.bank_source === 'Wells Fargo' && (accounts.labels[l.account_id] || '').endsWith('6376') &&
+  const internal = feed.rows.filter(l => l.bank_source === 'Wells Fargo' &&
     !l.classification && /^ONLINE TRANSFER (TO|FROM) KTC INTERNATIONAL ENTERPRISES LLC BUSINESS /i.test(l.name || ''));
   const hold = new Set([...held, ...brokerage, ...internal]);
   const eligible = feed.rows.filter(l => !hold.has(l));

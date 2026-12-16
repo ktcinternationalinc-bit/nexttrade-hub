@@ -32,6 +32,9 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AHS.35', date: '2026-12-16', label: 'Brokerage activity on newly connected accounts', items: [
+      'KTC cash reports flag unclassified brokerage movements on newly linked Wells Fargo accounts, including 2229. You can review the entries in Bank transactions.',
+    ] },
   { version: 'v55.83-AHS.34', date: '2026-12-16', label: 'Cash report review', items: [
       'When the saved splits add up to more or less than a payment, the cash report counts the payment once and flags the split for review.',
       'Uncategorized brokerage movements stay available for review in Bank transactions until you classify them.',

@@ -82,6 +82,8 @@ async function run(y,report,extras={}){
  for(const amount of [1514,29486,1514,29486])splits.push({bank_transaction_id:'receipt',category:'sale',split_amount:amount});
  accounts.push({plaid_account_id:'broker',mask:'6376',wave_business_id:ktc,type:'depository',is_private:false,name:'Cash'});
  add('2026-11-05','unconfirmed',4000,{classification:null,account_id:'broker',bank_source:'Wells Fargo',name:'Decrease from Brokerage activity'});
+ accounts.push({plaid_account_id:'second',mask:'2229',wave_business_id:ktc,type:'depository',is_private:false,name:'Brokerage cash'});
+ add('2026-11-30','unconfirmed2',-1000,{classification:null,account_id:'second',bank_source:'Wells Fargo',name:'Increase from Brokerage activity'});
  for(const k of ['profit_loss','ie_categories','pnl_months']){
    const res=await run(2026,k);
    check(res.status===200&&res.d.net_minor===3099700,k+' counts a receipt with repeated splits once and holds unclassified brokerage movements');
