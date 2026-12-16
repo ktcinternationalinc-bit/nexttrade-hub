@@ -146,6 +146,8 @@ export default function AllTransactionsTab(props) {
   var txns = (data && data.transactions) || [];
   var accounts = [];
   txns.forEach(function (t) { if (accounts.indexOf(t.account) < 0) { accounts.push(t.account); } });
+  var loadedAccounts = new Set(accounts);
+  ((data && data.connected_accounts) || []).forEach(function (a) { if (!loadedAccounts.has(a)) accounts.push(a); });
   accounts.sort();
   var labelOf = {}; cats.forEach(function (c) { labelOf[c.key] = c.label; });
 
@@ -550,7 +552,7 @@ export default function AllTransactionsTab(props) {
       <div className="flex gap-1.5 items-center flex-wrap mb-2">
         <select value={fAcct} onChange={function (e) { setFAcct(e.target.value); }} className="px-1.5 py-1 rounded-lg border border-slate-300 text-[10px] nt-light" style={{ color: '#0f172a', background: '#ffffff' }}>
           <option value="all">All accounts ({accounts.length})</option>
-          {accounts.map(function (a) { return <option key={a} value={a}>{a}</option>; })}
+          {accounts.map(function (a) { return <option key={a} value={a}>{a}{loadedAccounts.has(a) ? '' : ' · No entries in these dates'}</option>; })}
         </select>
         <select value={fDir} onChange={function (e) { setFDir(e.target.value); }} className="px-1.5 py-1 rounded-lg border border-slate-300 text-[10px] nt-light" style={{ color: '#0f172a', background: '#ffffff' }}>
           <option value="all">In + out</option><option value="in">Money in</option><option value="out">Money out</option>

@@ -818,18 +818,23 @@ export function readiness(input) {
   if (empty.length) { add('gap', 'Months with no data', 'No lines at all for: ' + empty.join(', ') + '.'); }
   else if (months.length && !unknownMonths && (i.segments || []).length) { add('ok', 'Months with no data', 'Every month from ' + months[0] + ' to ' + months[months.length - 1] + ' has lines.'); }
   if (yt > today) { add('check', 'Months with no data', (yt === y + '-12-31' ? y : 'Tax year ' + y + ' (' + yf + ' → ' + yt + ')') + ' is not over yet — the pack covers up to ' + today + '.'); }
-  // daily feed (Max 8 Dec 2026: "put a feed in every day … continuously update KTC, Nextrade, RTM"): the bank link pulls every 2 hours;
-  // a linked account with no new line for more than 4 days, a link in error, or an account fed only by uploaded files is listed.
+  // Report sync health even for quiet accounts. A posting date alone cannot confirm when the link ran.
   if (i.feeds) {
     var fed = [];
     i.feeds.forEach(function (f) {
-      var age = f.newest ? Math.round((Date.parse(today + 'T00:00:00Z') - Date.parse(f.newest + 'T00:00:00Z')) / 86400000) : null;
-      if (!f.daily) { add('check', 'Daily feed', f.label + ': no bank link — its lines come only from uploaded statements (newest line ' + (f.newest || 'none') + '). Upload each month, or connect it on Banking.'); }
-      else if (f.status === 'error') { add('gap', 'Daily feed', f.label + ': the bank link reports an error, so no new lines arrive (newest ' + (f.newest || 'none') + '). Reconnect it on Banking.'); }
-      else if (age === null || age > 4) { add('gap', 'Daily feed', f.label + ': no new line since ' + (f.newest || 'ever') + ', though the bank link runs every 2 hours. Check it on Banking.'); }
+      var posted = f.newest ? ' Last posted transaction on ' + f.newest + '.' : ' No posted transactions yet.';
+      if (!f.daily) { add('check', 'Daily feed', f.label + ' uses manual imports. Keep uploaded statements current.' + posted); }
+      else if (f.status === 'error') { add('gap', 'Daily feed', f.label + ' reported a sync error. Check Banking for details. Reconnect only if prompted.' + posted); }
+      else if (f.status === 'partial') { add('check', 'Daily feed', f.label + ' synced with a warning. Review the details in Banking.' + posted); }
+      else if (f.status === 'stale') { add('gap', 'Daily feed', f.label + ' has no successful sync in the last 24 hours. Check Banking.' + posted); }
+      else if (f.status === 'unconfirmed' || f.last_sync === null) { add('check', 'Daily feed', f.label + ' has no confirmed recent sync. Check Banking.' + posted); }
+      else if (f.last_sync === undefined && (!f.newest || Date.parse(today) - Date.parse(f.newest) > 4 * 86400000)) {
+        // Older reports supplied no sync timestamp. Flag the coverage gap without diagnosing a failed connection.
+        add('gap', 'Daily feed', f.label + ' lacks recent feed evidence. Check the sync date in Banking.' + posted);
+      }
       else { fed.push(f.label); }
     });
-    if (fed.length) { add('ok', 'Daily feed', fed.length + ' bank account' + (fed.length === 1 ? '' : 's') + ' feed in every day: ' + fed.join(', ') + '.'); }
+    if (fed.length) { add('ok', 'Daily feed', 'Recent bank feed activity for ' + fed.join(', ') + '.'); }
   }
   // uncategorised
   var unc = (i.uncategorized || []).filter(function (u) { return n(u.count) > 0; });

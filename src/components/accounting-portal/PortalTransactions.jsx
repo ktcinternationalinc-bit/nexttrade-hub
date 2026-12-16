@@ -12,6 +12,7 @@
 // KTC accounts, or another own bank / card account) says "Transfer", never "Not categorised". A date typed outside the loaded period
 // switches the period at the top to Custom dates and reloads (props.onPeriod), so the dates work across years.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePortalRefresh } from './portal-refresh';
 import { portalCall, styles, Status, Notice, DataTable, DownloadButtons, runDownload, DetailPanel, Facts, textMatch, sumOf, docFor, money, PORTAL_SHORT } from '../AccountingPortalKit';
 import { IE_SET_UNKNOWN } from '../../lib/portal-income-expenses'; // v55.83-AGX
 import { CategorySelect, CategoryBulkBar, CategoryChangeBar, useCategoryPulse, portalCategoryApi } from '../CategoryPicker'; // v55.83-AHI — the one picker
@@ -107,15 +108,31 @@ export default function PortalTransactions(props) {
   useEffect(function () { return function () { if (widenTimer.current) { clearTimeout(widenTimer.current); } }; }, []);
 
   function viewAsk() { return bookAsk && bookView ? 'book' : 'feed'; }
-  function quietReload() {
-    if (loading || saving || bulkBusy || !res) { return; }
-    var n = listReq.current;
-    portalCall({ action: 'bank_lines', company: company, from: from, to: to, view: viewAsk() }).then(function (j) {
-      if (n !== listReq.current || !j || !j.ok) { return; } // the company or the period changed meanwhile, or the read failed: the list stays
-      setRes(j);
+  var quietRead = useRef(0);
+  // Keep the selected rows and the expected category stable until the edit ends.
+  var editing = !!(selId || Object.keys(checked).length || sidePick || transfersOpen || decideOpen);
+  var refresh = usePortalRefresh([company, from, to, viewAsk()].join('|'), !!(on && from && to),
+    loading || saving || bulkBusy || editing, quietReload);
+  useCategoryPulse(catApi.pulse, refresh.changed, on && !!res);
+  function quietReload(accept) {
+    if (loading || saving || bulkBusy || !on) return;
+    var n = listReq.current, request = ++quietRead.current, catsRead = catReq.current;
+    return Promise.all([
+      portalCall({ action: 'bank_lines', company: company, from: from, to: to, view: viewAsk() }),
+      accept && mayReadCats ? portalCall({ action: 'categories', company: company }) : null
+    ]).then(function (answers) {
+      if (n !== listReq.current || request !== quietRead.current || (accept && !accept())) return;
+      var j = answers[0], c = answers[1];
+      if (!j || !j.ok) { setErr((j && j.error) || 'Could not refresh the transactions.'); setRes(null); return; }
+      setRes(j); setErr('');
+      if (c && catsRead === catReq.current) {
+        catReq.current++;
+        setCats(c.ok ? c.categories || [] : null);
+        setCatsErr(c.ok ? '' : c.error || 'Could not refresh categories.');
+      }
+      if (props.onChanged) props.onChanged();
     });
   }
-  useCategoryPulse(catApi.pulse, quietReload, on && !!res);
   function loadLines() {
     listReq.current += 1; detReq.current += 1;
     var n = listReq.current;
@@ -309,6 +326,7 @@ export default function PortalTransactions(props) {
 
   function save(row) {
     if (!pick || pick === (row.category_key || '')) { return; }
+    quietRead.current++;
     var lr = listReq.current; var dr = detReq.current;
     setSaving(true); setSaveErr(''); setSaved('');
     var isWave = row.source === 'wave';
@@ -506,7 +524,7 @@ export default function PortalTransactions(props) {
     selIds.forEach(function (k) { var r = rowById[k]; var hid = hubIdOf(r); if (hid && ids.indexOf(hid) < 0) { ids.push(hid); expected[hid] = (r.source === 'wave' ? r.hub_category_key : r.category_key) || null; } });
     if (!ids.length) { return; }
     var lr = listReq.current;
-    setBulkBusy(true); setFileErr('');
+    quietRead.current++; setBulkBusy(true); setFileErr('');
     portalCall({ action: 'set_category', company: company, ids: ids, expected: expected, category_key: key, screen: 'portal_transactions' }).then(function (j) {
       setBulkBusy(false);
       if (j && j.ok && props.onChanged) { props.onChanged(); }
@@ -527,7 +545,7 @@ export default function PortalTransactions(props) {
   return <div style={S.wrap}>
     {(props.onCategorize || (company === 'ktc' && mayReadCats)) && <div style={S.bar}>
       {props.onCategorize && <button type="button" style={S.ctl} onClick={props.onCategorize}>Review Hub income & expense categories</button>}
-      {company === 'ktc' && mayReadCats && <button type="button" style={S.ctl} onClick={function () { setDecideOpen(!decideOpen); }}>{decideOpen ? 'Close: Hub categories and the tax record' : 'Hub categories and the tax record (up to 31 Oct 2026)'}</button>}
+      {company === 'ktc' && mayReadCats && <button type="button" style={S.ctl} onClick={function () { setDecideOpen(!decideOpen); }}>{decideOpen ? 'Close category comparison' : 'Compare Hub and Wave categories'}</button>}
     </div>}
     {mayTransfers && <div style={S.bar}><button type="button" style={S.ctl} onClick={function () { setTransfersOpen(!transfersOpen); }}>{transfersOpen ? 'Close: Transfers check' : '↔ Transfers check — every transfer, both sides'}</button></div>}
     {mayTransfers && transfersOpen && <TransferCheckPanel key={'tc-' + company} dark={true} companies={[company]} company={company} onClose={function () { setTransfersOpen(false); }} />}
@@ -570,11 +588,12 @@ export default function PortalTransactions(props) {
       {canWiden && (outside(dFrom) || outside(dTo)) && <span style={S.dim}>Outside the period: the period at the top changes to Custom dates…</span>}
       {canWiden && widened && !(outside(dFrom) || outside(dTo)) && <span style={S.dim}>{'Period at the top: Custom dates ' + widened + '.'}</span>}
       {bookAsk && <select style={S.ctl} value={bookView ? 'book' : 'feed'} onChange={function (e) { setBookView(e.target.value === 'book'); }} aria-label="Which lines">
-        <option value="book">KTC’s book: tax record lines up to 31 Oct 2026</option>
+        <option value="book">KTC’s book · all selected dates</option>
         <option value="feed">Hub bank feed only</option>
       </select>}
       {filtered && <button type="button" style={S.btn} onClick={clearFilters}>Clear filters</button>}
-      <button type="button" style={S.btn} disabled={loading} onClick={loadLines}>Refresh</button>
+      <button type="button" style={S.btn} disabled={loading || saving || bulkBusy || refresh.refreshing || editing || !from || !to} onClick={refresh.manual}>{refresh.refreshing ? 'Refreshing…' : 'Refresh'}</button>
+      {editing && <span style={S.dim}>Updates resume when you close the detail or finish your selection.</span>}
       <DownloadButtons theme={T} disabled={!res || loading} onExcel={function () { download('excel'); }} onPdf={function () { download('pdf'); }} />
     </div>
     {fileErr && <Notice theme={T} kind="gap">{fileErr}</Notice>}
@@ -586,7 +605,7 @@ export default function PortalTransactions(props) {
         {' · '}Money in <strong>{money(inSum)}</strong> · Money out <strong>{money(outSum)}</strong> · Net <strong style={{ color: net < 0 ? '#fca5a5' : T.text }}>{money(net)}</strong>
       </div>
       {left.map(function (w, i) { return <div key={i} style={Object.assign({}, S.dim, { marginBottom: 2 })}>{w}</div>; })}
-      {res.wave && <div style={Object.assign({}, S.dim, { marginBottom: 2 })}>{'Up to ' + res.wave.last_day + ' KTC’s book is the tax record (Wave record): ' + plural(res.wave.wave_lines, 'line', 'lines') + ', ' + plural(res.wave.tied, 'tied to its Hub bank line', 'tied to their Hub bank lines') + '. A Hub line marked “Not in the tax record” has no tax-record line.'}</div>}
+      {res.wave && <div style={Object.assign({}, S.dim, { marginBottom: 2 })}>{'The list includes all selected dates you can access. Earlier entries come from the Wave ledger and later entries from the Hub. ' + plural(res.wave.wave_lines, 'Wave line', 'Wave lines') + ', ' + plural(res.wave.tied, 'matched to a Hub bank line', 'matched to Hub bank lines') + '. “Not in the tax record” means the Hub line has no matching Wave entry.'}</div>}
       <CategoryChangeBar change={lastChange} onUndo={canChange ? undoChange : null} onClose={function () { setLastChange(null); }} />
       {canChange && selIds.length > 0 && <CategoryBulkBar count={selIds.length} cats={pickList} busy={bulkBusy} onApply={applyBulk} onClear={function () { setChecked({}); }}
         note={res.wave && !res.wave.sync_on && selIds.some(function (k) { var r = rowById[k]; return r && r.source === 'wave'; }) ? 'Tax-record lines: only the Hub line changes here while the Hub ↔ tax record link is off — change one line at a time to move the tax record too.' : null} />}

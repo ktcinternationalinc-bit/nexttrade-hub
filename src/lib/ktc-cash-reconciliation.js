@@ -1,0 +1,99 @@
+// Match only bank sides of saved KTC journals, never an expense leg against a deposit.
+// No provider or ledger rows are changed. Equal-value occurrences get one slot each.
+import { pncStatementCopies } from './ktc-pnc-history';
+const oldMasks = {
+  'Business Checking (248)': '4248',
+  'PLAT BUS CHECKING (338)': '6338', 'PLAT BUS CHECKING (353)': '6353',
+  'M. KANDIL (0718)': '3774', 'M. KANDIL (7416)': '3932',
+  'Business Checking Plus (704)': '9704', 'Premium Business Money Market (952)': '5952',
+  'Business Premium Money Market (952)': '5952',
+  'M&T Tailored Business Checking (8303)': '8303', 'M&T Tailored Business Checking (8311)': '8311',
+  'BUSINESS CHECKING ...3154': '3154', 'BUSINESS CHECKING ...8907': '8907',
+  'BUSINESS PLATINUM SAVINGS ...5604': '5604'
+};
+const day = r => r.posted_date || r.date;
+const txn = r => r.wave_transaction_id || r.transaction_ref;
+const mask = (r, a) => (a.labels[r.account_id] || '').match(/\d{4}$/)?.[0];
+const minor = r => (r.direction === 'in' ? 1 : -1) * Math.round(Number(r.amount_abs) * 100);
+const bankSide = l => ['Cash and Bank', 'Credit Card'].includes(l.account_type);
+const stamp = r => Date.parse(day(r)) / 86400000;
+
+function sameCompanyWires(lines) {
+  const sent = new Map(), paired = new Set();
+  for (const l of lines) {
+    if (l.direction !== 'out' || !/DOMESTIC ASSIST WIRE .*BEN:KTC (?:INTL|INTERNATIONAL)/i.test(l.name)) continue;
+    const ref = l.name.match(/\bYRREF:([A-Z0-9]{8,})\b/i);
+    if (ref) sent.set([day(l), ref[1], -minor(l), l.iso_currency].join('/'), l);
+  }
+  for (const l of lines) {
+    if (l.direction !== 'in' || !/BOOK TRANSFER CREDIT .*KTC (?:INTL|INTERNATIONAL)/i.test(l.name)) continue;
+    const ref = l.name.match(/PNCBANK\/REF\/([A-Z0-9]{8,})\b/i);
+    const key = ref && [day(l), ref[1], minor(l), l.iso_currency].join('/');
+    const from = sent.get(key);
+    if (from && from.account_id !== l.account_id) {
+      paired.add(from); paired.add(l); sent.delete(key);
+    }
+  }
+  return paired;
+}
+
+export function combineKtcSources(archive, lines, accounts, privateAll, cutoff) {
+  const removed = new Set(), skip = new Set(), buckets = new Map();
+  const pairs = new Map(), reserved = new Set();
+  const copies = pncStatementCopies(lines, id => mask({account_id:id}, accounts));
+  lines = lines.filter(l => !copies.has(l));
+  const wires = sameCompanyWires(lines);
+  const privateMasks = new Set(Object.keys(accounts.private || {}).filter(id => accounts.private[id])
+    .map(id => mask({account_id:id}, accounts)).filter(Boolean));
+  const own = new Set(Object.keys(accounts.labels).map(id => mask({account_id:id}, accounts)).filter(Boolean));
+  own.delete('1654'); // RTM account, not a KTC internal transfer destination
+  for (const a of archive) {
+    if (!bankSide(a) || !txn(a)) continue;
+    const m = oldMasks[a.account_name];
+    if (!m) continue;
+    if (!privateAll && privateMasks.has(m)) removed.add(txn(a));
+    const target = (a.description || '').match(/^ONLINE TRANSFER (?:TO|FROM) X{3,}(\d{4})\b/i);
+    if (target && target[1] !== m && own.has(target[1])) removed.add(txn(a));
+    const signed = Number(a.debit_minor || 0) - Number(a.credit_minor || 0);
+    const key = [m, signed].join('/');
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(a);
+  }
+  for (const b of lines) {
+    if (b.pending || b.review_status === 'duplicate') { skip.add(b); continue; }
+    const m = mask(b, accounts);
+    const target = (b.name || '').match(/^ONLINE TRANSFER (?:TO|FROM) X{3,}(\d{4})\b/i);
+    if (target && target[1] !== m && own.has(target[1])) skip.add(b);
+    if (!privateAll && privateMasks.has(m)) skip.add(b);
+    if (wires.has(b) || b.transfer_group_id || ['transfer','intercompany_transfer'].includes(b.classification)) skip.add(b);
+    if (b.bank_source === 'American Express' || !m || (b.iso_currency && b.iso_currency !== 'USD')) continue;
+    const options = buckets.get([m, minor(b)].join('/')) || [];
+    for (const a of options) {
+      const diff = Math.abs(stamp(a) - stamp(b));
+      if (diff > 4 || !Number.isFinite(diff)) continue;
+      if (!pairs.has(diff)) pairs.set(diff, []);
+      pairs.get(diff).push([a,b]);
+    }
+  }
+  const matched = new Set();
+  for (const diff of [0,1,2,3,4]) {
+    const options = pairs.get(diff) || [];
+    for (const [a,b] of options) {
+      if (reserved.has(a) || matched.has(b)) continue;
+      // Do not guess between equal candidates on different days.
+      if (diff && options.some(([x,y]) => (x === a && y !== b && day(y) !== day(b)) ||
+          (y === b && x !== a && day(x) !== day(a)))) continue;
+      reserved.add(a); matched.add(b);
+      // Respect existing journals for history, bank categories after the handoff.
+      // Transfers never become an income or expense via their other representation.
+      if (skip.has(b) || day(b) > cutoff || b.parts || b.category_verified ||
+          b.category_source === 'cleared') removed.add(txn(a));
+      else skip.add(b);
+    }
+  }
+  return {
+    archive: archive.filter(a => !removed.has(txn(a))),
+    bank: lines.filter(b => !skip.has(b)),
+    matched: matched.size, wires: wires.size / 2
+  };
+}

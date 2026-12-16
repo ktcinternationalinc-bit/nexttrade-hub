@@ -36,7 +36,7 @@ export default function PortalHome(props) {
       return ask('readiness', null, yp);
     }).then(function (r) { if (!live || !r) { return; } if (r.ok) { setReady(r); } else { setReadyErr(r.error || 'The readiness check could not be read.'); } });
     return function () { live = false; };
-  }, [key, props.mayOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, props.mayOpen, props.refreshVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   var co = TP_COMPANIES[company]; var d = home && home.data; var p = d && d.pnl;
   var open = props.onOpen; var can = props.canOpen;

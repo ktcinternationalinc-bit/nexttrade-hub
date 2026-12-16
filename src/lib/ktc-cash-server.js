@@ -1,0 +1,93 @@
+import { KTC_WAVE_LAST_DAY } from './tax-pack-reports';
+import { bankAccounts, bankLines } from './tax-pack-server';
+import { waveLinesFollow } from './hub-follow-server';
+import { combineKtcSources } from './ktc-cash-reconciliation';
+import { archiveCash, bankCash, cashSummary } from './ktc-cash';
+
+export const directCash = (company, basis, segment) =>
+  company === 'ktc' && basis === 'cash' && segment.to >= '2025-01-01';
+
+const failed = message => ({ fail: message, status: 503 });
+const money = cents => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+const inRange = (l, s) => (l.posted_date || l.date) >= s.from && (l.posted_date || l.date) <= s.to;
+
+async function load(db, who, s) {
+  // Include neighbours of the requested dates to catch postings at month and year boundaries.
+  const shift = (date, n) => new Date(Date.parse(date) + n * 86400000).toISOString().slice(0,10);
+  const from = shift(s.from, -8), to = shift(s.to, 8);
+  const archive = await waveLinesFollow(db, from, to);
+  if (archive.error || !archive.complete) return failed('The full KTC ledger could not be read.');
+  const [feed, accounts, categories] = await Promise.all([
+    bankLines(db, 'ktc', from, to), bankAccounts(db, 'ktc'),
+    db.from('expense_categories').select('key,label,kind,active')
+  ]);
+  if (feed.error || accounts.error || categories.error || !categories.data)
+    return failed('KTC transactions, accounts, categories could not be read. No partial totals are shown.');
+  // 1654 has an existing RTM feed. Keep the overlapping KTC import visible in
+  // Transactions for review but out of both income and expense totals here.
+  const held = feed.rows.filter(l => l.bank_source === 'PNC' && (accounts.labels[l.account_id] || '').endsWith('1654') &&
+    (l.posted_date || l.date) <= '2026-12-02');
+  const hold = new Set(held);
+  const eligible = feed.rows.filter(l => !hold.has(l));
+  const privateAdditional = Object.keys(accounts.private).some(id => accounts.private[id] && (accounts.labels[id] || '').endsWith('2035'));
+  const allowed = l => who.privateAll || (!accounts.private[l.account_id] &&
+    !(privateAdditional && l.bank_source === 'American Express' && String(l.card_owner || '').endsWith('2035')));
+  const visible = eligible.filter(l => allowed(l) && inRange(l, s)).map(l => ({ ...l }));
+  const byId = new Map(visible.map(l => [l.id, l]));
+  const ids = Array.from(byId.keys());
+  // Limit concurrency while checking every split. Never count both a parent and its parts.
+  for (let i = 0; i < ids.length; i += 500) {
+    const queries = [];
+    for (let j = i; j < Math.min(ids.length, i + 500); j += 100) {
+      queries.push(db.from('bank_transaction_splits').select('bank_transaction_id,category,split_amount')
+        .in('bank_transaction_id', ids.slice(j, j + 100)));
+    }
+    for (const splits of await Promise.all(queries)) {
+      if (splits.error || !Array.isArray(splits.data) || splits.data.length >= 1000) return failed('Could not verify all KTC splits.');
+      for (const sp of splits.data) {
+        const line = byId.get(sp.bank_transaction_id);
+        if (!line) continue;
+        if (!line.parts) line.parts = [];
+        line.parts.push({ category: sp.category, minor: Math.round(Math.abs(Number(sp.split_amount)) * 100) });
+      }
+    }
+  }
+  // The feed holds approved choices. A read must never promote a suggestion to a saved category.
+  const merged = combineKtcSources(archive.rows, eligible.map(l => byId.get(l.id) || l), accounts, who.privateAll, KTC_WAVE_LAST_DAY);
+  return { held, archive: merged.archive, visible: merged.bank.filter(l => allowed(l) && inRange(l,s)), accounts,
+    categories: categories.data, hidden: eligible.filter(l => inRange(l,s)).length - visible.length };
+}
+
+// The cache is local to one authorized request. A monthly report reads each source once.
+export async function cashSegment(db, who, s, out, range) {
+  const whole = range && range.from <= s.from && range.to >= s.to ? range : s;
+  const scope = { from: whole.from, to: whole.to };
+  const cache = range || {};
+  const key = ['ktc-cash', scope.from, scope.to].join('/');
+  if (!cache[key]) {
+    cache[key] = await load(db, who, scope);
+    if (cache[key].hidden) out.private_left_out = (out.private_left_out || 0) + cache[key].hidden;
+  }
+  const data = cache[key];
+  if (data.fail) return data;
+  const held = data.held.filter(l => inRange(l,s)).length;
+  if (held && out.notes) out.notes.push(held + ' PNC 1654 entries also appear in RTM. These entries await ownership review and are excluded from KTC cash totals.');
+  const archive = data.archive.filter(l => inRange(l, s));
+  const a = archiveCash(archive);
+  const b = bankCash(data.visible.filter(l => inRange(l, s)), data.accounts, data.categories);
+  const rows = a.rows.concat(b.rows);
+  const summary = cashSummary(rows, s.source);
+  const t = a.totals;
+  const net = t.collected - t.reversed;
+  const note = s.source === 'wave_ktc' && (t.invoiced || net)
+    ? 'Invoices issued ' + money(t.invoiced) + '. Payments received ' + money(t.collected) +
+      ' less returns and reversals ' + money(t.reversed) + ' = ' + money(net) +
+      ' net received on invoices. Cash less invoiced is ' + money(net - t.invoiced) + ' for comparison only.'
+    : '';
+  const label = 'KTC posted bank and card transactions with saved history';
+  s.label = label;
+  s.status = rows.length ? 'available' : 'empty';
+  s.evidence = label + '. ' + b.copies + ' repeated Amex entries excluded. ' +
+    (t.payments ? money(t.payments) + ' in Amex payments excluded from expenses. ' : '') + note;
+  return { rows, archive, summary, note };
+}

@@ -18,6 +18,7 @@ import { portalCall } from '../AccountingPortalKit';
 import { IE_BOOKS, IE_TARGET_GROUP_LABELS, IE_MOVE_UNKNOWN, IE_SET_UNKNOWN, ieTargetsFromCategories, IE_NO_DOC, ieDocKey, ieDocRefs, ieDocsMerge } from '../../lib/portal-income-expenses';
 import { THEME, SRC_COLOR, money, cell, num, head, headNum, ctl, on } from './portal-theme';
 import { hubFetch } from '../../lib/hub-fetch';
+import { usePortalRefresh } from './portal-refresh';
 import { CategorySelect, useCategoryPulse, portalCategoryApi } from '../CategoryPicker'; // v55.83-AHI — the one picker
 import { fetchPdf } from '../BankStatementsPortal';
 import { RuleForm } from './PortalRules';
@@ -102,16 +103,44 @@ export default function PortalIncomeExpenses(props) {
       setBusy(false); if (j && j.ok) { setRes(j); } else { setRes(null); setErr((j && j.error) || 'Could not load.'); }
     });
   }
-  useEffect(function () { viewNo.current++; linesNo.current++; setRes(null); setOpen(null); setLines(null); setEdit(null); setToast(''); setWarn(''); resetDocs(); setRulesOpen(false); innerNo.current++; setView('tax'); setInner(null); setInnerErr(''); setInnerBusy(false); load(false); }, [company, period ? period.from : '', period ? period.to : '', props.basis]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { viewNo.current++; linesNo.current++; setRes(null); setOpen(null);
+    readNo.current++; setBusy(false); setLinesBusy(false); setLines(null); setEdit(null); setToast(''); setWarn(''); resetDocs(); setRulesOpen(false);
+    innerNo.current++; setView('tax'); setInner(null); setInnerErr(''); setInnerBusy(false); load(true);
+  }, [company, period ? period.from : '', period ? period.to : '', props.basis]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // v55.83-AHI (Max 13 Dec: "They should refresh any time there's a change") — a category changed anywhere: the totals (and the open
   // category's lines) are read again within 30 seconds; never while a person is changing a line or writing a rule here
   var catApiIE = portalCategoryApi(portalCall, company);
-  useCategoryPulse(catApiIE.pulse, function () { if (edit || busy || ruleRow !== null || !period) { return; } var openNow = open; load(true); if (openNow) { openCat(openNow); } }, !!res); // (this render's own open category: never an old one)
+  var refreshPaused = !!(busy || innerBusy || linesBusy || edit || rulesOpen || ruleRow !== null || docRow !== null);
+  var refresh = usePortalRefresh([company, period?.from, period?.to, props.basis, view].join('|'),
+    !!period, refreshPaused, function (accept) {
+      var n = readNo.current, lineRead = linesNo.current;
+      var includeInternal = view === 'internal' && res && res.internal_allowed === true;
+      return Promise.all([
+        ask('ie_categories', includeInternal ? { internal: true } : {}, period, true),
+        open ? ask('ie_lines', lineQuery(open), period, true) : null
+      ]).then(function (answers) {
+        if (!accept() || n !== readNo.current) return;
+        var j = answers[0], detail = answers[1];
+        if (!j || !j.ok || j.company !== company) {
+          setRes(null); setLines(null); setInner(null);
+          setErr((j && j.error) || 'Could not refresh income and expenses.'); return;
+        }
+        setRes(j); setErr(''); setTargets({});
+        setInner(includeInternal && j.internal && j.internal.data ? j : null); setInnerErr('');
+        if (open && lineRead === linesNo.current) {
+          setLines(detail && detail.ok ? detail : null);
+          setLinesErr(detail && detail.ok ? '' : (detail && detail.error) || 'Could not refresh the open category.');
+        }
+        if (props.onChanged) props.onChanged();
+      });
+    });
+  useCategoryPulse(catApiIE.pulse, refresh.changed, !!res);
+  function lineQuery(o) { return o.review ? { review: true } : o.internal ? { account: o.account, internal: true } : { account: o.account }; }
   function openCat(o) {
     var n = ++linesNo.current; setOpen(o); setEdit(null); setLines(null); setLinesErr(''); setLinesBusy(true); setLimit(PAGE); setLineFind(''); resetDocs();
     // o.internal: a row of the Internal view — its lines are read with internal: true (Codex QA 12 Dec 2026: every row opens its records)
-    ask('ie_lines', o.review ? { review: true } : o.internal ? { account: o.account, internal: true } : { account: o.account }, period, true).then(function (j) {
+    ask('ie_lines', lineQuery(o), period, true).then(function (j) {
       if (n !== linesNo.current) { return; }
       setLinesBusy(false); if (j && j.ok) { setLines(j); } else { setLinesErr((j && j.error) || 'Could not load the lines.'); }
     });
@@ -322,7 +351,7 @@ export default function PortalIncomeExpenses(props) {
       <span style={{ display: 'inline-flex', gap: 6 }}>
         {mayRules && <button type="button" style={Object.assign({}, ctl, rulesOpen ? on : {})} aria-pressed={rulesOpen} onClick={function () { setRulesOpen(!rulesOpen); }} title={IE_RULES_SENTENCE}>Rules</button>}
         <button type="button" style={ctl} onClick={excelCategories} disabled={!d}>Excel</button>
-        <button type="button" style={ctl} onClick={function () { load(true); }} disabled={busy || innerBusy}>Refresh</button>
+        <button type="button" style={ctl} onClick={refresh.manual} disabled={!period || refreshPaused || refresh.refreshing}>{refresh.refreshing ? 'Refreshing…' : 'Refresh'}</button>
       </span>
     </div>
     {mayInternal && <ViewSwitch view={view} onPick={function (v) { if (v !== view) { close(); } setView(v); }} busy={innerBusy} />}

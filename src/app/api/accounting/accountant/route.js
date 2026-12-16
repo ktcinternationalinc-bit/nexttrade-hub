@@ -56,6 +56,7 @@ import { payrollBillScope, payrollFilteredDb, bankLineReasons } from '../../../.
 import { categorizeLine, partyName } from '../../../../lib/nextrade-bills-server';
 import { NEXTRADE_COMPANY_ID, RTM_COMPANY_ID } from '../../../../lib/companies';
 import { US_WAVE_BUSINESS_ID, businessOfInvoice } from '../../../../lib/business-of';
+import { ktcAmexDisplayCopies } from '../../../../lib/ktc-amex-display';
 import { PAYROLL_RE } from '../../../../lib/tax-pack-reports';
 import { audit, auditStrict } from '../../../../lib/audit-server';
 import { followByHub } from '../../../../lib/hub-follow-server'; // v55.83-AHR — the tax record follows KTC transactions
@@ -146,14 +147,19 @@ async function accountsOf(db, company) {
   var r = await db.from('plaid_accounts').select('plaid_account_id, name, mask, is_private').eq('wave_business_id', cid);
   if (r.error && /is_private/.test(String(r.error.message || ''))) { r = await db.from('plaid_accounts').select('plaid_account_id, name, mask').eq('wave_business_id', cid); }
   if (r.error) { return { error: r.error }; }
-  var labels = {}; var priv = {}; var hidden = {};
+  var labels = {}; var priv = {}; var hidden = {}; var masks = new Map();
+  (r.data || []).forEach(function (a) { masks.set(a.plaid_account_id, a.mask); });
   (r.data || []).forEach(function (a) { labels[a.plaid_account_id] = (a.name || 'Account') + (a.mask ? ' ••' + a.mask : ''); if (a.is_private === true) { priv[a.plaid_account_id] = true; } });
   if (cid === RTM_COMPANY_ID) {
     var h = await db.from('plaid_accounts').select('plaid_account_id').eq('excluded_wave_business_id', cid).eq('hide_unlinked_transactions', true);
     if (h.error) { return { error: h.error }; }
     (h.data || []).forEach(function (a) { if (a.plaid_account_id) { hidden[a.plaid_account_id] = true; } });
   }
-  return { labels: labels, private: priv, hidden: hidden };
+  if (company === 'ktc') {
+    var privateAliases = new Set((r.data || []).filter(a => a.is_private && ['5952','4248','9704'].includes(a.mask)).map(a => a.mask));
+    masks.forEach((mask,id) => { if (privateAliases.has(mask)) priv[id] = true; });
+  }
+  return { labels: labels, private: priv, hidden: hidden, masks: masks };
 }
 
 // the company's categories: KTC = the Hub's expense categories (bank_transactions.classification); Nextrade / RTM = company_categories
@@ -221,23 +227,34 @@ export async function POST(req) {
       var cats = await categoriesOf(pv.db, company); if (cats.error) { return fail('The categories could not be read — nothing was shown.', 503); }
       var label = {}; cats.rows.forEach(function (c) { label[c.key] = c.label; });
       var out = [];
+      // Project only the owner value needed for pending Amex matching. It stays
+      // on the server and is never included in the bank_lines response.
+      var displayCols = company === 'ktc'
+        ? LINE_COLS + ', bank_source, authorized_date, iso_currency, amex_display_owner:raw->>account_owner'
+        : LINE_COLS;
       for (var pg = 0; pg * PAGE < MAX_LINES; pg++) {
-        var r = await pv.db.from('bank_transactions').select(LINE_COLS).eq('wave_business_id', COMPANY_IDS[company]).or('review_status.is.null,review_status.neq.duplicate')
-          .gte('date', useFrom).lte('date', to).order('date', { ascending: false }).order('id', { ascending: true }).range(pg * PAGE, pg * PAGE + PAGE - 1);
+        var r = await pv.db.from('bank_transactions').select(displayCols).eq('wave_business_id', COMPANY_IDS[company]).or('review_status.is.null,review_status.neq.duplicate')
+          .gte('date', company === 'ktc' && useFrom > '2025-06-03' && useFrom <= '2026-12-01' ? clampFrom(new Date(Date.parse(useFrom)-86400000).toISOString().slice(0,10),floor) : useFrom).lte('date', to).order('date', { ascending: false }).order('id', { ascending: true }).range(pg * PAGE, pg * PAGE + PAGE - 1);
         if (r.error) { return fail('The bank lines could not be read — nothing was shown.', 503); }
         out = out.concat(r.data || []);
         if (!r.data || r.data.length < PAGE) { break; }
         if ((pg + 1) * PAGE >= MAX_LINES) { return fail('This period holds more than ' + MAX_LINES + ' bank lines — choose a shorter period.', 422); }
       }
       var privLeft = 0; var payLeft = 0;
-      var lines = out.filter(function (l) {
+      var visible = out.filter(function (l) {
         if (l.wave_business_id !== COMPANY_IDS[company]) { return false; } // never another company's line, whatever the connection returned
         if (l.review_status === 'duplicate') { return false; }
         if (l.account_id && ac.hidden[l.account_id]) { return false; }
         if (!who.privateAll && l.account_id && ac.private[l.account_id]) { privLeft++; return false; }
         if (who.payroll !== true && pv.isPayrollLine(l)) { payLeft++; return false; }
         return true;
-      }).map(function (l) {
+      });
+      if (company === 'ktc') {
+        var hideAdditional = !who.privateAll && Object.keys(ac.private || {}).some(id => ac.private[id] && ac.masks.get(id)==='2035');
+        var copies = ktcAmexDisplayCopies(visible, function (id) { return ac.masks.get(id); }, US_WAVE_BUSINESS_ID, hideAdditional);
+        visible = visible.filter(function (l) { return !copies.has(l) && l.date >= useFrom; });
+      }
+      var lines = visible.map(function (l) {
         var ck = categoryOfLine(company, l);
         return { id: l.id, date: l.date, posted_date: l.posted_date || null, amount: Number(l.amount_abs) || 0, direction: l.direction, description: l.name || '', merchant: l.merchant_name || '',
           account: l.account_id ? (ac.labels[l.account_id] || 'Account') : '', pending: l.pending === true, transfer: !!l.transfer_group_id,

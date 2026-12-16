@@ -7,6 +7,7 @@
 // Who may see what (the company, the area, private accounts, payroll, the visibility window) is decided by the server route
 // /api/accounting/accountant — this screen only shows what it answered. Props: company, from, to, scope, theme.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePortalListRefresh } from './portal-refresh';
 import { portalCall, styles, Status, statusWords, Notice, Tabs, DataTable, DownloadButtons, runDownload, DetailPanel, textMatch, docFor, PORTAL_SHORT } from '../AccountingPortalKit';
 
 var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -49,7 +50,8 @@ function useTabLoad(active, key, body) {
     if (!active) { req.current += 1; setRes(null); setErr(''); setLoading(false); return; }
     load();
   }, [key, active]); // eslint-disable-line react-hooks/exhaustive-deps
-  return { res: res, err: err, loading: loading, reload: load };
+  var refresh = usePortalListRefresh(body, active, loading, req, portalCall, setRes, setErr);
+  return { res: res, err: err, loading: loading, reload: refresh.manual, refreshing: refresh.refreshing };
 }
 
 // ═════════════════════════════════════════ Month-end close
@@ -133,7 +135,7 @@ function CloseMonths(props) {
         <option value="">All statuses</option>
         {statuses.map(function (s) { return <option key={s} value={s}>{statusWords(s)}</option>; })}
       </select>
-      <button type="button" style={S.btn} disabled={t.loading} onClick={t.reload}>Refresh</button>
+      <button type="button" style={S.btn} disabled={t.loading || t.refreshing} onClick={t.reload}>{t.refreshing ? 'Refreshing…' : 'Refresh'}</button>
       <DownloadButtons theme={T} disabled={!res || t.loading} onExcel={function () { download('excel'); }} onPdf={function () { download('pdf'); }} />
     </div>
     {fileErr && <Notice theme={T} kind="gap">{fileErr}</Notice>}

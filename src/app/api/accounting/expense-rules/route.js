@@ -30,6 +30,7 @@ import { windowFloorFor } from '../../../../lib/visibility-window-server'; // v5
 import { clearCategories, clearWords } from '../../../../lib/category-clear-server'; // v55.83-XU — "Remove category"
 import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server'; // v55.83-QZ2 — review fix
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
+import { ktcAmexDisplayCopies } from '../../../../lib/ktc-amex-display';
 import { realAccounts, realKeyOf, dupText, dupCents, dupDate } from '../../../../lib/duplicate-detect'; // v55.83-SO — the same REAL account can be in the Hub twice (reconnected bank)
 import { loadBankAccounts } from '../../../../lib/duplicates-server';
 import { isTransferCategory } from '../../../../lib/category-rules'; // v55.83-AHK — a rule never marks a line as a transfer
@@ -592,7 +593,7 @@ export async function POST(req) {
         if (fA < '2026-01-01') { fA = '2026-01-01'; atLocked = true; }
         if (tA > atTod) { tA = atTod; atLocked = true; }
       }
-      var selColsA = 'id, date, posted_date, amount_abs, direction, account_id, name, merchant_name, classification, category_source, review_status, category_verified, matched_invoice_id, transfer_group_id, pending';
+      var selColsA = 'id, date, posted_date, amount_abs, direction, account_id, name, merchant_name, classification, category_source, review_status, category_verified, matched_invoice_id, transfer_group_id, pending, bank_source, wave_business_id, iso_currency, authorized_date, amex_display_owner:raw->>account_owner';
       // v55.83-RC (Max, Nov 8 13:59: "the search in all transactions is not
       // working ... the imported files for the money market is not showing up")
       // — the database hands back at most 1,000 rows per request, so ".limit(5000)"
@@ -606,7 +607,7 @@ export async function POST(req) {
           var rT = await db.from('bank_transactions').select(cols)
             .eq('wave_business_id', US_WAVE_BUSINESS_ID)
             .or('review_status.is.null,review_status.neq.duplicate') /* QM: duplicates never listed */
-            .gte('date', fA).lte('date', tA)
+            .gte('date', visDA.ok && fA > '2025-06-03' && fA <= '2026-12-01' ? new Date(Date.parse(fA)-86400000).toISOString().slice(0,10) : fA).lte('date', tA)
             .order('date', { ascending: false }).order('id', { ascending: true }).range(pgT * 1000, pgT * 1000 + 999);
           if (rT.error) { return { error: rT.error, data: null }; }
           acc0 = acc0.concat(rT.data || []);
@@ -707,9 +708,31 @@ export async function POST(req) {
         }
       } catch (eWb) { wireBy = {}; wiresBy = {}; }
       Object.keys(wiresBy).forEach(function (kW) { wiresBy[kW].sort(function (a, b) { return a.label < b.label ? -1 : 1; }); wireBy[kW] = wiresBy[kW][0]; });
-      var accA = await db.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id');
+      var accA = await db.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, excluded_wave_business_id, is_private, connection_id').eq('wave_business_id',US_WAVE_BUSINESS_ID);
+      if (accA.error) return NextResponse.json({ ok:false, error:'Could not verify the KTC account list. Please reload.' }, {status:503});
       var acMap = {};
-      (accA.data || []).forEach(function (a6) { acMap[a6.plaid_account_id] = (a6.name || 'account') + (a6.mask ? ' •' + a6.mask : ''); });
+      var connectedIds = [...new Set((accA.data || []).map(a=>a.connection_id).filter(Boolean))];
+      var connectionsA = connectedIds.length ? await db.from('bank_connections').select('id, institution_name, status').in('id',connectedIds) : {data:[]};
+      var institutionA = new Map((connectionsA.data || []).map(b=>[b.id,b]));
+      var masksA = new Map(), linkedA = new Set(), privateAdditional = false;
+      var privateAliasesA = new Set((accA.data || []).filter(a => a.is_private && isPrivateRow(a,scopeA,'plaid_account_id') &&
+        ['5952','4248','9704'].includes(a.mask)).map(a => a.mask));
+      (accA.data || []).forEach(function (a6) {
+        var linkedBank = institutionA.get(a6.connection_id);
+        var issuer = linkedBank?.institution_name || '';
+        var mask = a6.mask || '';
+        var label = a6.name || 'account';
+        if (issuer === 'M&T Bank') label = 'M&T Bank · ' + label.replace(/^M&T\s+/i,'').replace(/\s*\(\d{4}\)$/, '');
+        acMap[a6.plaid_account_id] = label + (mask ? ' •' + mask : '');
+        masksA.set(a6.plaid_account_id,mask);
+        if (privateAliasesA.has(mask) || isPrivateRow(a6,scopeA,'plaid_account_id')) {
+          if (issuer === 'American Express' && mask === '2035') privateAdditional = true;
+          return;
+        }
+        if (linkedBank?.status === 'active' && !a6.excluded_wave_business_id && a6.wave_business_id===US_WAVE_BUSINESS_ID) linkedA.add(acMap[a6.plaid_account_id]);
+      });
+      var mirrorA = ktcAmexDisplayCopies(txA.data, id => masksA.get(id), US_WAVE_BUSINESS_ID, privateAdditional);
+      txA.data = txA.data.filter(t => t.date >= fA && !mirrorA.has(t) && !privateAliasesA.has(masksA.get(t.account_id)));
       // v55.83-RC — accounts with lines OUTSIDE the dates shown, so an import
       // dated earlier (e.g. a money-market statement) is never invisible:
       // the screen says "N older lines — widen the dates".
@@ -723,7 +746,7 @@ export async function POST(req) {
           if (rO.error) { break; }
           (rO.data || []).forEach(function (o7) {
             if (o7.review_status === 'duplicate') { return; }
-            if (isPrivateRow(o7, scopeA)) { return; } // TP
+            if (isPrivateRow(o7, scopeA) || privateAliasesA.has(masksA.get(o7.account_id))) { return; } // TP
             var lab = acMap[o7.account_id] || '(account)';
             var cur7 = outsideBy[lab] || { account: lab, lines: 0, first: o7.date, last: o7.date };
             cur7.lines++; if (o7.date < cur7.first) { cur7.first = o7.date; } if (o7.date > cur7.last) { cur7.last = o7.date; }
@@ -750,7 +773,7 @@ export async function POST(req) {
       });
       var bankSyncWarning = await visibleSyncWarning(db, txA.data || []);
       return NextResponse.json({ ok: true, from: fA, to: tA, ...(body.payload?.compact ? {packed:packRows(outA)} : {transactions:outA}), count: outA.length, capped: txA.capped === true, date_filters_locked: atLocked, bank_sync_warning: bankSyncWarning,
-        outside_dates: Object.keys(outsideBy).map(function (k8) { return outsideBy[k8]; }), api_build_marker: API_BUILD_MARKER });
+        connected_accounts: Array.from(linkedA), outside_dates: Object.keys(outsideBy).map(function (k8) { return outsideBy[k8]; }), api_build_marker: API_BUILD_MARKER });
     }
 
     // ── transfer_candidates: the other leg of a transfer (incl. credit cards) ──

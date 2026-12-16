@@ -35,7 +35,7 @@ export function Sources(props) {
       {res.as_of_source && <div style={{ fontSize: 13 }}><span style={block(SRC_COLOR[res.as_of_source])}>at {res.as_of}</span>{SOURCES[res.as_of_source]}</div>}
       {(res.notes || []).map(function (t, i) { return <div key={'n' + i} style={{ fontSize: 13, color: '#fcd34d', marginTop: 3 }}>• {t}</div>; })}
       {res.private_left_out > 0 && <div style={{ fontSize: 13, color: '#fcd34d', marginTop: 3 }}>• {res.private_left_out} lines on private bank accounts are left out for you.</div>}
-      {res.after_cutover_wave_net_minor !== undefined && <div style={{ fontSize: 13, color: C.dim, marginTop: 3 }}>For comparison only (never in a total): Wave still holds {money(res.after_cutover_wave_net_minor)} net profit after 31 Oct 2026.</div>}
+      {res.after_cutover_wave_net_minor !== undefined && <div style={{ fontSize: 13, color: C.dim, marginTop: 3 }}>Wave shows {money(res.after_cutover_wave_net_minor)} in net profit for the dates covered by the Hub. This comparison is excluded from the total.</div>}
     </div>
   );
 }
@@ -50,7 +50,7 @@ export function DrillPanel(props) {
     var live = true; setAns(null); setErr('');
     ask('drill', o.params, o.period).then(function (j) { if (!live) { return; } if (j && j.ok) { setAns(j); } else { setErr((j && j.error) || 'The lines could not be read.'); } });
     return function () { live = false; };
-  }, [o.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [o.key, props.snapshot]); // eslint-disable-line react-hooks/exhaustive-deps
   var d = ans && ans.data; var group = !!o.params.group || !!(d && d.show_account); // the Internal view always names each line's account
   var side = (d && d.side ? d.side : o.params.side) === 'credit' ? -1 : 1;
   var startDay = (ans && ans.segments && ans.segments[0] && ans.segments[0].from) || o.period.from;
@@ -93,7 +93,7 @@ function useDrill() {
 }
 function drillRow(open, prefix, span, ctx, close) {
   if (!open || open.key.indexOf(prefix + '§') !== 0) { return null; }
-  return <tr key={prefix + '§drill'}><td colSpan={span} style={{ padding: 0, borderBottom: '1px solid ' + C.line }}><DrillPanel open={open} ask={ctx.ask} onExcel={ctx.onExcel} onPdf={ctx.onPdf} onClose={close} /></td></tr>;
+  return <tr key={prefix + '§drill'}><td colSpan={span} style={{ padding: 0, borderBottom: '1px solid ' + C.line }}><DrillPanel open={open} snapshot={ctx.snapshot} ask={ctx.ask} onExcel={ctx.onExcel} onPdf={ctx.onPdf} onClose={close} /></td></tr>;
 }
 var tot = function (base) { return Object.assign({}, base, { fontWeight: 700 }); };
 
@@ -314,15 +314,26 @@ export function ReportView(props) {
   var [inner, setInner] = useState(props.startInternal || null);
   var [innerErr, setInnerErr] = useState(''); var [innerBusy, setInnerBusy] = useState(false);
   var innerNo = useRef(0); var shownFor = useRef(res);
-  useEffect(function () { if (shownFor.current === res) { return; } shownFor.current = res; innerNo.current++; setView('tax'); setInner(null); setInnerErr(''); setInnerBusy(false); }, [res]);
-  function pick(v) {
+  useEffect(function () {
+    var old = shownFor.current;
+    if (old === res) return;
+    shownFor.current = res;
+    innerNo.current++;
+    if (mayInternal && view === 'internal' && old.company === res.company && old.report === res.report &&
+        old.from === res.from && old.to === res.to && old.basis_key === res.basis_key) {
+      pick('internal', true);
+      return;
+    }
+    setView('tax'); setInner(null); setInnerErr(''); setInnerBusy(false);
+  }, [res]); // eslint-disable-line react-hooks/exhaustive-deps
+  function pick(v, refresh) {
     if (v !== 'internal') { setView('tax'); return; }
-    setView('internal'); if (inner || innerBusy) { return; }
+    setView('internal'); if (!refresh && (inner || innerBusy)) { return; }
     var n = ++innerNo.current; setInnerBusy(true); setInnerErr('');
     ctx.ask('profit_loss', { internal: true }, { from: res.from, to: res.to }, true).then(function (j) {
       if (n !== innerNo.current) { return; }
       setInnerBusy(false);
-      if (j && j.ok && j.company === res.company && j.internal && j.internal.data) { setInner(j); } else { setInnerErr((j && j.error) || 'The Internal view could not be read.'); }
+      if (j && j.ok && j.company === res.company && j.internal && j.internal.data) { setInner(j); } else { setInner(null); setInnerErr((j && j.error) || 'The Internal view could not be read.'); }
     });
   }
   var internalOn = mayInternal && view === 'internal';

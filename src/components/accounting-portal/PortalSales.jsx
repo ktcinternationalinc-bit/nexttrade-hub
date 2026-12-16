@@ -8,6 +8,7 @@
 // only used to show the "not switched on" line instead of calling. Every figure is the server's answer; nothing is written from here.
 // SWC-safe: var + string concatenation, no arrow functions, no template strings.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePortalListRefresh } from './portal-refresh';
 import { portalCall, styles, Status, statusWords, Notice, Tabs, DataTable, DownloadButtons, runDownload, DetailPanel, Facts, textMatch, sumOf, docFor, money, PORTAL_SHORT } from '../AccountingPortalKit';
 
 var KIND_WORDS = { closed: 'Marked paid', settled: 'Settled in the Hub' };
@@ -503,6 +504,8 @@ export default function PortalSales(props) {
     return function () { req.current += 1; };
   }, [company, from, to, allowed]);
   useEffect(function () { setPick(null); }, [company]);
+  var refresh = usePortalListRefresh({ action: 'sales', company, from, to }, allowed,
+    busy, req, portalCall, setRes, setErr);
 
   var short = PORTAL_SHORT[company] || company || 'this company';
   if (!allowed) {
@@ -515,6 +518,7 @@ export default function PortalSales(props) {
   var tp = { theme: props.theme, company: company, from: (res && res.from) || from, to: (res && res.to) || to, kind: kind, asOf: res && res.as_of, notes: notes, onError: setDlErr };
 
   return <div style={S.wrap}>
+    <button type="button" style={S.btn} onClick={refresh.manual} disabled={refresh.disabled}>{refresh.refreshing ? 'Refreshing…' : 'Refresh'}</button>
     {err && <Notice theme={props.theme} kind="gap">{err}</Notice>}
     {(busy || (!res && !err)) && <div style={Object.assign({}, S.dim, { padding: '8px 0' })}>Loading…</div>}
     {res && kind === 'none' && <Notice theme={props.theme}>{notes.length ? notes.map(function (n, i) { return <div key={i}>{n}</div>; }) : 'No customer invoices are kept in the Hub for ' + short + '.'}</Notice>}

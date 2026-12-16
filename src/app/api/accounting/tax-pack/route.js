@@ -48,6 +48,15 @@ import { RTM_PROVIDER_PAYS_UNTIL } from '../../../../lib/rtm-provider-pays'; // 
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
+import { cashSegment, directCash } from '../../../../lib/ktc-cash-server';
+import { cashDetails } from '../../../../lib/ktc-cash';
+
+var cashForPart = new WeakMap();
+function cashPart(s, cash) {
+  var part = { source: s.source, rows: cash.summary };
+  cashForPart.set(part, cash);
+  return part;
+}
 var HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' };
 var FIRST_DAY = '2000-01-01';
 var MAX_GL_ROWS = 25000;
@@ -147,6 +156,12 @@ async function build(db, who, company, report, from, to, out, internal) {
     var parts = [];
     for (i = 0; i < segs.length; i++) {
       s = segs[i];
+      if (directCash(company, out.basis_key, s)) {
+        x = await cashSegment(db, who, s, out); if (x.fail) return x;
+        parts.push(cashPart(s, x));
+        addNote(out, x.note);
+        continue;
+      }
       if (s.source === 'wave_ktc') { x = await waveTotals(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
         var wr = pnlRowsFromWave(x.rows); if (out.basis_key === 'cash') { wr = wr.concat(cashAdjustFromWave(x.rows)); }
         parts.push({ source: s.source, rows: wr }); }
@@ -162,7 +177,7 @@ async function build(db, who, company, report, from, to, out, internal) {
     out.data = parts.length ? mergePnl(parts) : null;
     if (parts.length && parts.length < segs.length) { out.notes.push('Partial P&L. The totals include only the sources that could be read.'); }
     if (company === 'ktc') { out.notes.push(out.basis_key === 'cash'
-      ? 'Cash basis: a sale counts when the customer pays. Wave kept the ledger on accrual, so the Wave months carry one line for the change in what customers owe (and in customer prepayments). From 1 Nov 2026 the Hub books count invoice income when paid and bills when paid.'
+      ? 'Cash reports for 2025 and 2026 count customer payments when received. Card charges and refunds count once. From November 2026 the report uses posted KTC bank and card lines. Review uncategorized items before filing.'
       : 'Accrual basis, for comparison: sales when invoiced, as Wave kept the ledger. KTC files on the cash basis — switch to Cash for the tax numbers.'); }
     if (company === 'ktc' && to > KTC_WAVE_LAST_DAY) {
       // comparison only: what Wave still holds after the cut-over. NEVER added to a total.
@@ -266,6 +281,19 @@ async function build(db, who, company, report, from, to, out, internal) {
     for (i = 0; i < rsegs.length; i++) {
       s = rsegs[i];
       input.monthCounts[s.source] = {};
+      if (directCash(company, 'cash', s)) {
+        var cash = await cashSegment(db, who, s, out); if (cash.fail) return cash;
+        var missing = cash.rows.filter(function (r) { return r.uncategorized && (who.payroll || !r.payroll); });
+        input.uncategorized.push({ source: s.source, count: missing.length, amount_minor: missing.reduce(function (sum, r) { return sum + Math.abs(r.line.debit_minor - r.line.credit_minor); }, 0), words: missing.length + ' uncategorized cash transactions from ' + s.from + ' through ' + s.to + '. Review the categories in Income & expenses and KTC Bank transactions.' });
+        cash.rows.forEach(function (r) { var month = r.line.posted_date.substring(0, 7); count(s.source, month); if (r.payroll) input.payrollMonths[month] = true; });
+        if (s.source === 'wave_ktc') {
+          var checks = await archiveReconciliations(db, s.from, s.to); input.archiveReconciliations = checks.error ? null : checks.rows;
+        } else {
+          var recon = await reconciledMonths(db, s.from, s.to); input.reconciledMonths = recon.error ? null : recon.months;
+          var review = await clickbooks(db, 'readiness', s.from, s.to); if (review.error) input.notInstalled.push('ClickBooks review could not be read.'); else input.clickbooksReadiness = review.data;
+        }
+        continue;
+      }
       if (s.source === 'wave_ktc') {
         var af = clampFrom(s.from, who.historyFloor);
         if (af <= s.to) {
@@ -342,7 +370,7 @@ async function build(db, who, company, report, from, to, out, internal) {
 // admin, accountants, "Tax pack: payroll"); private bank accounts stay out as everywhere here. Read-only: nothing is written.
 // =====================================================================================================================================
 var MAX_FILE_BYTES = 3200000; // a reply must stay under Vercel's 4.5 MB limit once base64-encoded
-var KTC_BASIS_NOTE = { cash: 'Cash basis: a sale counts when the customer pays. Wave kept the ledger on accrual, so the Wave months carry one line for the change in what customers owe (and in customer prepayments). From 1 Nov 2026 the Hub books count invoice income when paid and bills when paid.',
+var KTC_BASIS_NOTE = { cash: 'Cash reports for 2025 and 2026 count customer payments when received. Card charges and refunds count once. From November 2026 the report uses posted KTC bank and card lines. Review uncategorized items before filing.',
   accrual: 'Accrual basis, for comparison: sales when invoiced, as Wave kept the ledger. KTC files on the cash basis — switch to Cash for the tax numbers.' };
 function addNote(out, t) { if (t && out.notes.indexOf(t) < 0) { out.notes.push(t); } }
 
@@ -373,6 +401,12 @@ async function portalPnlParts(db, who, company, from, to, basis, out, bank) {
   var segs = segmentsFor(company, from, to); var parts = []; var i, s, x, rows;
   for (i = 0; i < segs.length; i++) {
     s = segs[i];
+    if (directCash(company, basis, s)) {
+      x = await cashSegment(db, who, s, out, bank); if (x.fail) return x;
+      parts.push(cashPart(s, x));
+      if (from === bank.from && to === bank.to) addNote(out, x.note);
+      continue;
+    }
     if (s.source === 'wave_ktc') {
       x = await waveTotals(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
       rows = pnlRowsFromWave(x.rows); if (basis === 'cash') { rows = rows.concat(cashAdjustFromWave(x.rows)); }
@@ -401,6 +435,12 @@ async function portalIeParts(db, who, company, from, to, basis, out) {
   var segs = segmentsFor(company, from, to); var parts = []; var bank = { from: from, to: to }; var i, s, x;
   for (i = 0; i < segs.length; i++) {
     s = segs[i];
+    if (directCash(company, basis, s)) {
+      x = await cashSegment(db, who, s, out, bank); if (x.fail) return x;
+      parts.push(cashPart(s, x));
+      if (from === bank.from && to === bank.to) addNote(out, x.note);
+      continue;
+    }
     if (s.source === 'wave_ktc') {
       x = await waveTotals(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
       parts.push({ source: s.source, rows: ieRowsFromWave(x.rows, basis) });
@@ -439,6 +479,21 @@ async function ktcRtmMoved(db, segs, parts) {
   var moved = {}; var raw = {}; var i, s, x;
   for (i = 0; i < segs.length; i++) {
     s = segs[i];
+    var part = parts.find(function (p) { return p.source === s.source; });
+    var projected = cashForPart.get(part);
+    if (projected) {
+      if (s.source === 'wave_ktc') {
+        raw.wave_ktc = projected.archive;
+        moved.wave_ktc = ktcRtmFromWave(projected.archive);
+      } else {
+        raw.clickbooks = { rows: projected.rows.map(function (r) {
+          return { date: r.line.posted_date, accountName: r.account, description: r.line.description,
+            debitCents: r.line.debit_minor, creditCents: r.line.credit_minor, cashLine: r.line };
+        }) };
+        moved.clickbooks = ktcRtmFromClickbooks(raw.clickbooks, part.rows);
+      }
+      continue;
+    }
     if (s.source === 'wave_ktc') {
       x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive (KTC’s sends to RTM)', x.error); }
       if (!x.complete) { return { fail: 'This period holds too many KTC Wave lines for the Internal view — choose a shorter period.', status: 422 }; }
@@ -509,6 +564,20 @@ async function portalDrillInternal(db, who, company, from, to, out, body) {
   for (i = 0; i < b.segs.length; i++) {
     s = b.segs[i]; mvLines = (b.mv.moved[s.source] && b.mv.moved[s.source].lines) || []; accs = names ? (names[s.source] || {}) : null;
     var mine = pick.ktc && (!only || only === s.source);
+    var projected = cashForPart.get(b.parts.find(function (p) { return p.source === s.source; }));
+    if (projected) {
+      var moved = new Set(mvLines.map(function (line) { return line.cashLine || line; }));
+      var detail = cashDetails(projected, s.source, function (r) {
+        if (moved.has(r.line)) {
+          if (mine && (account ? r.account === account : !!accs[r.account])) { movedN++; movedMinor += n0(r.line.debit_minor) - n0(r.line.credit_minor); }
+          return pick.remainder;
+        }
+        return mine && (account ? r.account === account : !!accs[r.account]);
+      }, who);
+      leftOut += detail.leftOut;
+      rows = rows.concat(detail.rows.map(function (r) { return pick.remainder ? asSend(r, pick.label) : r; }));
+      continue;
+    }
     if (s.source === 'wave_ktc') {
       if (mine) {
         rows = rows.concat(glFromWave((b.mv.raw.wave_ktc || []).filter(function (l) {
@@ -552,6 +621,20 @@ async function portalIeLinesInternal(db, who, company, from, to, out, body) {
   function cbLine(r) { return Object.assign({}, r, { doc: null, no_doc: 'KTC’s Hub books (from 1 Nov 2026): open this line’s bill or invoice in Purchases or Sales.' }); }
   for (i = 0; i < b.segs.length; i++) {
     s = b.segs[i]; mvLines = (b.mv.moved[s.source] && b.mv.moved[s.source].lines) || [];
+    var projected = cashForPart.get(b.parts.find(function (p) { return p.source === s.source; }));
+    if (projected) {
+      var moved = new Set(mvLines.map(function (line) { return line.cashLine || line; }));
+      var detail = cashDetails(projected, s.source, function (r) {
+        if (moved.has(r.line)) {
+          if (pick.ktc && r.account === account) { movedN++; movedMinor += n0(r.line.debit_minor) - n0(r.line.credit_minor); }
+          return pick.remainder;
+        }
+        return pick.ktc && r.account === account;
+      }, who);
+      leftOut += detail.leftOut;
+      rows = rows.concat(detail.rows.map(function (r) { return pick.remainder ? asSend(r, pick.label) : r; }));
+      continue;
+    }
     if (s.source === 'wave_ktc') {
       if (pick.ktc) {
         rows = rows.concat(ieLinesFromWave((b.mv.raw.wave_ktc || []).filter(function (l) {
@@ -593,11 +676,17 @@ async function portalIeLines(db, who, company, from, to, out, body) {
   if (!who.payroll && account && PAYROLL_RE.test(account)) { return { fail: PAYROLL_REFUSED, status: 403 }; }
   var segs = segmentsFor(company, from, to);
   if (only) { segs = segs.filter(function (x) { return x.source === only; }); }
-  if (review) { segs = segs.filter(function (x) { return x.source === 'hub_bank'; }); }
+  if (review) { segs = segs.filter(function (x) { return x.source === 'hub_bank' || directCash(company, out.basis_key, x); }); }
   var rows = []; var leftOut = 0; var i, s, x;
   function payrollWave(l) { return l.account_type === 'Payroll Expense' || PAYROLL_RE.test(String(l.account_name || '') + ' ' + String(l.other_accounts || '')); }
   for (i = 0; i < segs.length; i++) {
     s = segs[i];
+    if (directCash(company, out.basis_key, s)) {
+      x = await cashSegment(db, who, s, out); if (x.fail) return x;
+      var detail = cashDetails(x, s.source, function (r) { return review ? !!r.uncategorized : r.account === account; }, who);
+      rows = rows.concat(detail.rows); leftOut += detail.leftOut;
+      continue;
+    }
     if (s.source === 'wave_ktc') {
       x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
       if (!x.complete) { return { fail: 'This period holds too many lines — choose a shorter period.', status: 422 }; }
@@ -731,10 +820,17 @@ async function portalDrill(db, who, company, from, to, out, body) {
   if (balance) { var src = asOfSource(company, to); if (!src) { return { fail: 'This company has no balance sheet for this date — see the Balance Sheet notes.', status: 422 }; } segs = segs.filter(function (x) { return x.source === src; }); }
   if (only) { segs = segs.filter(function (x) { return x.source === only; }); }
   var names = null;
-  if (group) { var pp = await portalPnlParts(db, who, company, from, to, out.basis_key, out, { from: from, to: to }); if (pp.fail) { return pp; } names = groupAccounts(pp.parts, group); }
+  var drillRange = { from: from, to: to };
+  if (group) { var pp = await portalPnlParts(db, who, company, from, to, out.basis_key, out, drillRange); if (pp.fail) { return pp; } names = groupAccounts(pp.parts, group); }
   var rows = []; var leftOut = 0; var opening; var i, s, x;
   for (i = 0; i < segs.length; i++) {
     s = segs[i]; var accounts = names ? (names[s.source] || {}) : null;
+    if (!balance && directCash(company, out.basis_key, s)) {
+      x = await cashSegment(db, who, s, out, drillRange); if (x.fail) return x;
+      var detail = cashDetails(x, s.source, function (r) { return account ? r.account === account : !!accounts[r.account]; }, who);
+      rows = rows.concat(detail.rows); leftOut += detail.leftOut;
+      continue;
+    }
     if (s.source === 'wave_ktc') {
       x = await waveLines(db, s.from, s.to); if (x.error) { return readError('The KTC Wave archive', x.error); }
       if (!x.complete) { return { fail: 'This period holds too many lines — choose a shorter period.', status: 422 }; }

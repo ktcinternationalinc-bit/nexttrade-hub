@@ -7,6 +7,7 @@
 // person who may not see payroll. Every figure is the server's answer; nothing is written from here.
 // SWC-safe: var + string concatenation, no arrow functions, no template strings.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePortalListRefresh } from './portal-refresh';
 import { portalCall, styles, Status, statusWords, Notice, Tabs, DataTable, DownloadButtons, runDownload, DetailPanel, Facts, textMatch, sumOf, docFor, money, PORTAL_SHORT } from '../AccountingPortalKit';
 
 var TABS = [['bills', 'Bills'], ['vendors', 'Vendors'], ['statement', 'Vendor statement'], ['credits', 'Vendor credits'], ['payments', 'Payments & wires']];
@@ -474,6 +475,8 @@ export default function PortalPurchases(props) {
     return function () { req.current += 1; };
   }, [company, from, to, allowed]);
   useEffect(function () { setPick(null); }, [company]);
+  var refresh = usePortalListRefresh({ action: 'purchases', company, from, to }, allowed,
+    busy, req, portalCall, setRes, setErr);
 
   var short = PORTAL_SHORT[company] || company || 'this company';
   if (!allowed) {
@@ -485,6 +488,7 @@ export default function PortalPurchases(props) {
   var tp = { theme: props.theme, company: company, from: (res && res.from) || from, to: (res && res.to) || to, asOf: res && res.as_of, notes: notes, onError: setDlErr, canOpenFiles: canOpenFiles };
 
   return <div style={S.wrap}>
+    <button type="button" style={S.btn} onClick={refresh.manual} disabled={refresh.disabled}>{refresh.refreshing ? 'Refreshing…' : 'Refresh'}</button>
     {err && <Notice theme={props.theme} kind="gap">{err}</Notice>}
     {(busy || (!res && !err)) && <div style={Object.assign({}, S.dim, { padding: '8px 0' })}>Loading…</div>}
     {res && kind !== 'ktc' && <Notice theme={props.theme}>{notes.length ? notes.map(function (n, i) { return <div key={i}>{n}</div>; }) : 'No vendor bills are kept in the Hub for ' + short + '.'}</Notice>}

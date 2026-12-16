@@ -75,7 +75,7 @@ export function Payroll(props) {
     var live = true; setRes(null); setErr('');
     props.ask('payroll', null, props.period).then(function (j) { if (!live) { return; } if (j && j.ok) { setRes(j); } else { setErr((j && j.error) || 'The payroll files could not be read.'); } });
     return function () { live = false; };
-  }, [props.company]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [props.company, props.period.from, props.period.to, props.refreshVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   function openFile(f) {
     setBusy(f.sha256); setErr('');
     props.ask('payroll_file', { book: f.book, sha256: f.sha256 }, props.period, true).then(function (j) {

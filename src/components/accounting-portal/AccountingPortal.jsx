@@ -9,7 +9,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase';
 import BankStatementsPortal from '../BankStatementsPortal'; // Accounting portal Build 1: real statement PDFs + reconcile (the server decides per company)
-import { TP_COMPANIES, TP_BASES, TP_WORKBOOK, TP_PORTAL_REPORTS, periodOf, yearsFor, yearPeriod, yearName, monthNames, fiscalEnd } from '../../lib/tax-pack-reports';
+import { TP_COMPANIES, TP_BASES, TP_WORKBOOK, TP_PORTAL_REPORTS, periodOf, yearsFor, yearPeriod, yearName, monthNames, fiscalEnd, fiscalYearOf } from '../../lib/tax-pack-reports';
+import { useCategoryPulse } from '../CategoryPicker';
+import { usePortalRefresh } from './portal-refresh';
 // KTC: Cash / Accrual switch (Max 9 Dec 2026: "a button that shows us based on accrual and based on cash" — cash is what the taxes are
 // filed on, so it is the default). Nextrade and RTM are cash only, so the switch is not shown for them.
 import { AccountantBank, AccountantCategories, accountantCall } from '../AccountantPanels';
@@ -55,15 +57,23 @@ function PrintSheet(props) {
   </div>;
 }
 
+function currentTaxYear(company) {
+  const years = yearsFor(company);
+  const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'America/New_York' });
+  const current = fiscalYearOf(company, today);
+  return years.includes(current) ? current : years[years.length - 1];
+}
+
 export default function AccountingPortal() {
   var [signedIn, setSignedIn] = useState(null);
   var [email, setEmail] = useState('');
   var [company, setCompany] = useState('ktc');
-  var [year, setYear] = useState('2025');
+  var [year, setYear] = useState(() => currentTaxYear('ktc'));
+  var yearPicked = useRef(false);
   var [kind, setKind] = useState('year');
   var [part, setPart] = useState('1');
-  var [cFrom, setCFrom] = useState('2025-01-01');
-  var [cTo, setCTo] = useState('2025-12-31');
+  var [cFrom, setCFrom] = useState(() => yearPeriod('ktc', year).from);
+  var [cTo, setCTo] = useState(() => yearPeriod('ktc', year).to);
   var [section, setSection] = useState('home');
   var [categoryFocus, setCategoryFocus] = useState('');
   var [pnlView, setPnlView] = useState('profit_loss');
@@ -110,11 +120,20 @@ export default function AccountingPortal() {
   useEffect(function () { if (ready && secCos.length && secCos.indexOf(company) < 0) { pickCompany(secCos[0]); } }, [ready, section]); // eslint-disable-line react-hooks/exhaustive-deps
   var period = periodOf(year, kind, part, cFrom, cTo, company);
   // RTM's tax year is 1 Nov – 31 Oct: the year buttons, quarters and months follow the company chosen
-  function clearReport() { readNumber.current++; setRes(null); setErr(''); if (busy === 'Reading…') { setBusy(''); } }
+  function clearReport() { forgetAnswers(); readNumber.current++; setRes(null); setErr(''); if (busy === 'Reading…') { setBusy(''); } }
   function pickYear(c, y) { var p = yearPeriod(c, y); clearReport(); setYear(y); setCFrom(p.from); setCTo(p.to); }
-  function pickCompany(k) { setCompany(k); var ys = yearsFor(k); pickYear(k, ys.indexOf(year) >= 0 ? year : ys[0]); }
+  function pickCompany(k) {
+    if (k === company) return;
+    setCompany(k);
+    if (kind === 'custom') {
+      clearReport();
+      if (!yearsFor(k).includes(year)) setYear(currentTaxYear(k));
+      return;
+    }
+    pickYear(k, yearPicked.current && yearsFor(k).includes(year) ? year : currentTaxYear(k));
+  }
   var bothBases = TP_COMPANIES[company] && TP_COMPANIES[company].both_bases === true;
-  function pickBasis(b) { setBasis(b); if (res && res.company === company) { show(res.report, b); } }
+  function pickBasis(b) { if (b === basis) return; clearReport(); setBasis(b); }
   function go(key, options) {
     setCategoryFocus(options && options.categoryFocus || '');
     if (options && options.period) { setKind('custom'); setCFrom(options.period.from); setCTo(options.period.to); clearReport(); }
@@ -137,16 +156,37 @@ export default function AccountingPortal() {
     });
   }
   // a report opens as soon as its spot is chosen, and follows the company, year and period
-  useEffect(function () { if (reportKey && mayOpen && (period || reportKey === 'list_1099')) { show(reportKey); } }, [reportKey, company, period ? period.from : '', period ? period.to : '', mayOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () { if (reportKey && mayOpen && (period || reportKey === 'list_1099')) { show(reportKey, null, true); } }, [reportKey, company, period ? period.from : '', period ? period.to : '', basis, year, mayOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  var [refreshVersion, setRefreshVersion] = useState(0);
+  var autoRead = !!(ready && mayOpen && openHere && (period || reportKey === 'list_1099') &&
+    (reportKey || section === 'home' || section === 'payroll'));
+  var refresh = usePortalRefresh([section, reportKey, company, year, basis, period?.from, period?.to].join('|'),
+    autoRead, !!busy || !!printing, function (accept) {
+      forgetAnswers();
+      if (!reportKey) { setRefreshVersion(v => v + 1); return; }
+      var n = ++readNumber.current;
+      var dates = reportKey === 'list_1099' ? { from: year + '-01-01', to: year + '-12-31' } : period;
+      var answers = cache.current;
+      return fetchReport(company, reportKey, dates, basis).then(function (j) {
+        if (n !== readNumber.current || answers !== cache.current || !accept()) return;
+        if (!j || !j.ok) { setRes(null); setErr((j && j.error) || 'Could not refresh this report.'); return; }
+        answers[cacheKey(company, reportKey, dates, basis)] = j;
+        setRes(j); setErr('');
+      });
+    });
+  useCategoryPulse(() => accountantCall({ action: 'category_pulse', company: company }), refresh.changed, autoRead);
 
   // the portal's other reads (Home, the lines behind an amount, payroll files), with the company and basis on screen
   function ask(rep, extra, p, noCache) {
     var dates = p || period; if (!dates) { return Promise.resolve({ ok: false, error: 'Choose a valid period.' }); }
     var k = cacheKey(company, rep, dates, basis, extra);
     if (!noCache && cache.current[k]) { return Promise.resolve(cache.current[k]); }
-    return fetchReport(company, rep, dates, basis, extra).then(function (j) { if (j && j.ok && !noCache) { cache.current[k] = j; } return j; });
+    var answers = cache.current;
+    return fetchReport(company, rep, dates, basis, extra).then(function (j) { if (j && j.ok && !noCache && answers === cache.current) { answers[k] = j; } return j; });
   }
   function wholeYear() {
+    forgetAnswers();
     var p = periodOf(year, 'year', null, null, null, company); var list = []; var i = 0;
     setErr(''); setBusy('Building the whole-year workbook…');
     function next() {
@@ -170,7 +210,7 @@ export default function AccountingPortal() {
     var t = setTimeout(function () { window.print(); }, 60);
     return function () { clearTimeout(t); window.removeEventListener('afterprint', done); document.title = old; };
   }, [printing]);
-  var ctx = { ask: ask, onExcel: excel, onPdf: pdf, onOpen: go, canOpen: canOpen };
+  var ctx = { ask: ask, onExcel: excel, onPdf: pdf, onOpen: go, canOpen: canOpen, snapshot: res };
 
   if (signedIn === false) { return <div style={{ background: C.bg, minHeight: '100vh', color: C.text, padding: 24, fontFamily: FONT, fontSize: 15 }}>Sign in first: <a href="/" style={{ color: '#93c5fd' }}>open the Hub sign-in</a>, then come back to /tax-pack.</div>; }
   var here = itemOf(section);
@@ -203,7 +243,7 @@ export default function AccountingPortal() {
                 {secCos.map(function (k) { return <button key={k} type="button" aria-pressed={company === k} onClick={function () { pickCompany(k); }} style={Object.assign({}, ctl, { marginRight: -1 }, company === k ? on : {})}>{TP_COMPANIES[k].short}</button>; })}
               </span>
               {openHere && <span role="group" aria-label="Year" style={{ display: 'inline-flex', gap: 0, alignItems: 'center' }}>
-                {yearsFor(company).map(function (y) { var yp = yearPeriod(company, y); return <button key={y} type="button" aria-pressed={year === y} title={yp.from + ' → ' + yp.to} onClick={function () { pickYear(company, y); }} style={Object.assign({}, ctl, { marginRight: -1 }, year === y ? on : {})}>{yearName(company, y)}</button>; })}
+                {yearsFor(company).map(function (y) { var yp = yearPeriod(company, y); return <button key={y} type="button" aria-pressed={year === y} title={yp.from + ' → ' + yp.to} onClick={function () { yearPicked.current = true; if (y !== year || kind === 'custom') { setKind('year'); pickYear(company, y); } }} style={Object.assign({}, ctl, { marginRight: -1 }, year === y ? on : {})}>{yearName(company, y)}</button>; })}
                 {fiscalEnd(company) < 12 && <span style={{ color: C.dim, fontSize: 12, marginLeft: 8 }}>tax year 1 Nov – 31 Oct</span>}
               </span>}
               {openHere && <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -228,13 +268,17 @@ export default function AccountingPortal() {
             </header>
             <main className="tp-body">
               {busy && busy !== 'Reading…' && <div role="status" style={{ background: '#111', border: '1px solid ' + C.line, padding: '6px 10px', marginBottom: 10, color: C.dim }}>{busy}</div>}
-              {section === 'home' && mayOpen && <PortalHome company={company} period={period} yearPeriod={yearPeriod(company, year)} basis={basis} ask={ask} onOpen={go} canOpen={canOpen} mayOpen={mayOpen} theme={THEME} />}
+              {autoRead && <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+                <button type="button" style={ctl} disabled={!!busy || refresh.refreshing} onClick={refresh.manual}>{refresh.refreshing ? 'Refreshing…' : 'Refresh'}</button>
+                <span style={{ color: C.dim, fontSize: 12 }}>Updates automatically while this tab is visible.</span>
+              </div>}
+              {section === 'home' && mayOpen && <PortalHome company={company} period={period} yearPeriod={yearPeriod(company, year)} basis={basis} ask={ask} onOpen={go} canOpen={canOpen} mayOpen={mayOpen} theme={THEME} refreshVersion={refreshVersion} />}
               {section === 'statements' && ((allowed && allowed.length > 0) || companiesFor(acct, 'statements').length > 0) && <div><h2 style={{ fontSize: 20, margin: '0 0 4px' }}>{here.item[1]}</h2><div style={{ color: C.dim, fontSize: 14, marginBottom: 6 }}>{here.item[2]}</div><BankStatementsPortal /></div>}
               {section === 'bank' && <AccountantBank companies={companiesFor(acct, 'bank')} scope={acct && acct.companies} windowFrom={acct && acct.window_from} />}
               {section === 'categories' && <AccountantCategories companies={companiesFor(acct, 'categories')} />}
               {Part && <Part key={section + company} company={company} from={period ? period.from : ''} to={period ? period.to : ''} scope={acct} theme={THEME} onChanged={forgetAnswers} onCategorize={mayOpen ? function () { go('income_expenses'); } : null}
                 onPeriod={function (p) { setKind('custom'); setCFrom(p.from); setCTo(p.to); clearReport(); }} />}
-              {section === 'payroll' && mayOpen && canOpen('payroll') && <Payroll key={company} company={company} period={period || yearPeriod(company, year)} ask={ask} theme={THEME} />}
+              {section === 'payroll' && mayOpen && canOpen('payroll') && <Payroll key={company} company={company} period={period || yearPeriod(company, year)} ask={ask} theme={THEME} refreshVersion={refreshVersion} />}
               {section === 'history' && histBooks && histBooks.length > 0 && <PortalHistory books={histBooks} />}
               {section === 'income_expenses' && mayOpen && <PortalIncomeExpenses key={company} company={company} period={period} basis={basis} ask={ask} acct={acct} initialFocus={categoryFocus} superAdmin={!!(tpScope && tpScope.super_admin === true)} onChanged={forgetAnswers} />}
               {reportKey && <div>
@@ -246,7 +290,7 @@ export default function AccountingPortal() {
                 {err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', marginBottom: 12, fontWeight: 600 }}>{err}</div>}
                 {res && mayOpen && res.company === company && res.report === reportKey && (res.report === 'list_1099'
                   ? <Tax1099 res={res} ctx={ctx} />
-                  : <ReportView res={res} ctx={ctx} extraButtons={<button type="button" style={ctl} disabled={!!busy || !mayOpen} onClick={function () { show(reportKey, null, true); }} title="Read the report again from the books">Refresh</button>} />)}
+                  : <ReportView res={res} ctx={ctx} />)}
               </div>}
               {!reportKey && err && <div role="alert" style={{ background: C.gap, color: '#fff', padding: '8px 12px', margin: '12px 0', fontWeight: 600 }}>{err}</div>}
               {ready && !menu.length && <div style={{ color: C.dim, fontSize: 15 }}>Nothing in the accounting portal is switched on for you yet. The super admin switches on each company (Settings → Users).</div>}

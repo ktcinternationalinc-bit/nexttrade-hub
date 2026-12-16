@@ -32,6 +32,11 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AHS.33', date: '2026-12-16', label: 'Bank activity and cash reports', items: [
+      'The KTC account list now includes M&T by name, even when a connected account has no entries for the selected dates.',
+      'KTC cash reports show Amex charges and refunds by card. Matching copies and payments toward the card balance stay out of expenses.',
+      'The Tax Portal refreshes while you work. The change in where we get our records no longer looks like an end date for the report.',
+    ] },
   { version: 'v55.83-AHS.32', date: '2026-12-16', label: 'Confirmed invoices and Preload drafts', items: [
       'Existing active invoices are confirmed in the Hub. Invoices → Drafts shows only unconfirmed Preload orders, including those waiting for review.',
       'Confirmation moves a draft to Invoices once. Payment history, accounting balances and separate Wave approval records are preserved.'

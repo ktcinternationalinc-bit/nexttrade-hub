@@ -7,6 +7,8 @@ import { getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered } from 
 import SiloBanner from './SiloBanner';
 import { fetchAllRows } from '../lib/fetch-all-rows';
 import { showOldLinkLines } from '../lib/bank-old-link-lines'; // GM 4 Dec — show (never move) lines still on a removed link
+import { US_WAVE_BUSINESS_ID } from '../lib/business-of';
+import { ktcAmexDisplayCopies, ktcAmexLineLabel } from '../lib/ktc-amex-display';
 import { floorDateFor, labelForWindow } from '../lib/visibility-window';
 import { useBankVisibility } from '../lib/use-bank-visibility';
 import BankCompanyForm from './BankCompanyForm';
@@ -336,11 +338,25 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         let _txq = supabase.from('bank_transactions').select('*').order('posted_date', { ascending: false, nullsFirst: false }).order('id');
         if (_activeBizScope) { _txq = _txq.eq('wave_business_id', _activeBizScope); }
         if (_visFloor) { _txq = _txq.gte('posted_date', _visFloor); }
-        const page = await (_activeBizScope === 'RTM_BOOKS' ? _txq.range(offset, offset + 499) : _txq.limit(500));
+        const allPages = _activeBizScope === 'RTM_BOOKS' || _activeBizScope === US_WAVE_BUSINESS_ID;
+        const page = await (allPages ? _txq.range(offset, offset + 499) : _txq.limit(500));
         if (page.error) throw page.error;
         const rows = page.data || [];
         txns.push(...rows);
-        if (_activeBizScope !== 'RTM_BOOKS' || rows.length < 500) break;
+        if (!allPages || rows.length < 500) break;
+      }
+      // Use the same signed-in Supabase client as the existing list. Restrict
+      // the lookup to named KTC categories already used on these Amex rows.
+      if (_activeBizScope === US_WAVE_BUSINESS_ID) {
+        const amexRows = txns.filter(t => t.wave_business_id === US_WAVE_BUSINESS_ID && t.bank_source === 'American Express' && t.classification);
+        const keys = [...new Set(amexRows.map(t => t.classification))];
+        if (keys.length) {
+          try {
+            const result = await supabase.from('expense_categories').select('key,label').in('key', keys);
+            const names = new Map((result.data || []).map(c => [c.key, c.label]));
+            amexRows.forEach(t => { t._ktcLabel = names.get(t.classification); });
+          } catch { /* A missing label falls back to the saved category key. */ }
+        }
       }
       setTransactions(scopeIfRegistered(txns || [], getActiveWaveBusiness(), bizRegistry, true));
       // v55.83-GG — auto-select this silo's default bank account (only while the filter is still
@@ -777,7 +793,13 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     return Object.assign({}, t, { account_id: canonAcctOf(t.account_id) }); // keep; show under the canonical account
   }).filter(Boolean);
   const reconKeptOld = reconKeptUnique + reconKeptMatched;
+  const amexCopies = ktcAmexDisplayCopies(
+    reconciledTxns.filter(t => !excludedAccountIds.has(t.account_id) &&
+      (t._oldLink || !t.connection_id || activeConnIds[t.connection_id])),
+    id => acctById[id]?.mask, US_WAVE_BUSINESS_ID
+  );
   const scopedTxns = reconciledTxns.filter(t => {
+    if (amexCopies.has(t)) return false;
     if (siloSel === 'RTM_BOOKS') {
       if (t.wave_business_id !== 'RTM_BOOKS') return false;
       if (excludedAccountIds.has(t.account_id) && !keptRtmAccountIds.has(t.account_id)) return false;
@@ -804,7 +826,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const ledgerPage=useTransactionPages([siloSel,view,acctFilter,viewRange])(filtered.length);
   const oldLinkInScope = scopedTxns.filter(t => t._oldLink).length;
 
-  // v55.83-XT — pending lines and marked duplicate copies never count in these totals (they still show in the list, labelled)
+  // Pending lines and marked duplicates never count in these totals.
   const countedTxns = scopedTxns.filter(t => t.pending !== true && t.review_status !== 'duplicate');
   const matchedCount = countedTxns.filter(t => t.matched_invoice_id).length;
   const unmatchedCount = countedTxns.filter(t => !t.matched_invoice_id).length;
@@ -1443,6 +1465,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
               var seen = {}; var opts = []; var paMap = {};
               plaidAccts.forEach(function (a) { if (a && a.plaid_account_id) { paMap[a.plaid_account_id] = a; } });
               reconciledTxns.forEach(function (t) { // v55.83-KL — reconciled set: superseded aliases are re-stamped to canonical
+                if (amexCopies.has(t)) return;
                 if (!t.account_id || seen[t.account_id]) { return; }
                 if (supersededAcctIds[t.account_id]) { return; }
                 if (siloSel === 'RTM_BOOKS' && t.wave_business_id !== siloSel) return;
@@ -1507,13 +1530,14 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                 const isInflow = t.amount < 0; // Plaid: negative = money in
                 const matchedInv = t.matched_invoice_id ? invoices.find(i => i.id === t.matched_invoice_id) : null;
                 const acct = acctById[t.account_id];
+                const categoryLabel = ktcAmexLineLabel(t, acct?.mask, US_WAVE_BUSINESS_ID, t._ktcLabel);
                 const acctConn = acct ? (connById[acct.connection_id] || archivedConnById[acct.connection_id]) : null;
                 const last4 = acct && acct.mask ? acct.mask : (t.account_id ? String(t.account_id).slice(-4) : '');
                 return (
                   <tr key={t.id}>
                     <td style={{ ...BK_TD, whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums', color: BK.ink2 }}>{t.date}</td>
                     <td style={{ ...BK_TD, maxWidth: 380 }}><div title={t.name} style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</div></td>
-                    <td style={{ ...BK_TD, color: t.category ? BK.ink2 : BK.ink3 }}>{t.category || 'Uncategorized'}</td>
+                    <td style={{ ...BK_TD, color: categoryLabel ? BK.ink2 : BK.ink3 }}>{categoryLabel || 'Uncategorized'}</td>
                     <td style={{ ...BK_TD, whiteSpace: 'nowrap', color: BK.ink2 }}>{(acctConn && acctConn.institution_name ? acctConn.institution_name + ' ' : '') + (last4 ? '··' + last4 : '—')}</td>
                     <td style={{ ...BK_TD, textAlign: 'right', whiteSpace: 'nowrap', fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: isInflow ? BK.green : BK.red }}>
                       {isInflow ? '+' : '-'}{fmtMoney(t.amount)}

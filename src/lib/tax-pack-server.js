@@ -101,7 +101,8 @@ export async function bankLines(db, company, from, to) {
   var hiddenFilter = hidden.map(function (id) { return '"' + String(id).replace(/["\\]/g, '\\$&') + '"'; }).join(',');
   var out = [];
   for (var pg = 0; pg < 40; pg++) {
-    var q = db.from('bank_transactions').select(LINE_COLS).eq('wave_business_id', cid).or('review_status.is.null,review_status.neq.duplicate').not('pending', 'is', true)
+    var cols = company === 'ktc' ? LINE_COLS + ', bank_source, classification, category_source, category_verified, authorized_date, iso_currency, card_owner:raw->>account_owner' : LINE_COLS;
+    var q = db.from('bank_transactions').select(cols).eq('wave_business_id', cid).or('review_status.is.null,review_status.neq.duplicate').not('pending', 'is', true)
       .or('and(posted_date.gte.' + from + ',posted_date.lte.' + to + '),and(posted_date.is.null,date.gte.' + from + ',date.lte.' + to + ')');
     if (hiddenFilter) { q = q.or('account_id.is.null,account_id.not.in.(' + hiddenFilter + ')'); }
     var r = await q.order('date', { ascending: true }).order('id', { ascending: true }).range(pg * PAGE, pg * PAGE + PAGE - 1);
@@ -142,27 +143,64 @@ export async function rtmHubCoverage(db) {
   return { firstByMask: firstByMask, maskById: maskById };
 }
 
-// Daily-feed status per bank account of a company (Max 8 Dec 2026). Accounts with the same last four digits (a bank re-link makes a
-// second row) are one account. Never reads the connection's access token. Private accounts are left out unless privateAll.
+// Report bank connection health separately from the latest posted transaction.
+// Match relinked accounts within a bank, company, account type and currency.
 export async function feedStatus(db, company, privateAll, canSeePayroll) {
   var cid = BANK_COMPANY_IDS[company]; if (!cid) { return { rows: [] }; }
-  var r = await db.from('plaid_accounts').select('plaid_account_id, name, mask, connection_id, is_private').eq('wave_business_id', cid);
-  if (r.error) { return { error: r.error }; }
-  var accts = (r.data || []).filter(function (a) { return (privateAll === true || a.is_private !== true) && (canSeePayroll || !PAYROLL_RE.test(a.name || '')); });
-  var conIds = []; accts.forEach(function (a) { if (a.connection_id && conIds.indexOf(a.connection_id) < 0) { conIds.push(a.connection_id); } });
-  var cons = {};
-  if (conIds.length) { var c = await db.from('bank_connections').select('id, last_sync_status').in('id', conIds); if (c.error) { return { error: c.error }; } (c.data || []).forEach(function (x) { cons[x.id] = x; }); }
-  var byMask = {}; var order = [];
-  for (var i = 0; i < accts.length; i++) {
-    var a = accts[i]; var k = a.mask || a.plaid_account_id;
-    var g = byMask[k]; if (!g) { g = byMask[k] = { label: reportBankLabel(a.mask), newest: null, daily: false, okLink: false }; order.push(k); }
-    var t = await db.from('bank_transactions').select('date').eq('account_id', a.plaid_account_id).order('date', { ascending: false }).limit(1);
-    if (t.error) { return { error: t.error }; }
-    var d = t.data && t.data[0] && t.data[0].date; if (d && (!g.newest || d > g.newest)) { g.newest = d; }
-    var con = a.connection_id ? cons[a.connection_id] : null; if (con) { g.daily = true; if (con.last_sync_status !== 'error') { g.okLink = true; } }
+  var ar = rowsResponse(await db.from('plaid_accounts')
+    .select('plaid_account_id, name, mask, connection_id, is_private, type, subtype, iso_currency, excluded_wave_business_id')
+    .eq('wave_business_id', cid));
+  if (ar.error) { return ar; }
+  var accts = ar.rows.filter(function (a) {
+    return a.plaid_account_id && a.connection_id && a.excluded_wave_business_id !== cid &&
+      (a.type === 'depository' || a.type === 'credit') &&
+      (privateAll === true || a.is_private !== true) && (canSeePayroll || !PAYROLL_RE.test(a.name || ''));
+  });
+  if (!accts.length) { return { rows: [] }; }
+  var conIds = Array.from(new Set(accts.map(function (a) { return a.connection_id; })));
+  var cr = rowsResponse(await db.from('bank_connections')
+    .select('id, institution_name, status, last_sync_status, last_sync_error, last_successful_plaid_sync_at')
+    .in('id', conIds).in('status', ['active', 'manual']));
+  if (cr.error) { return cr; }
+  var cons = new Map(cr.rows.map(function (c) { return [c.id, c]; }));
+  var groups = new Map(); var now = Date.now();
+  var rank = { manual: 0, error: 1, unconfirmed: 2, stale: 3, partial: 4, ok: 5 };
+  accts.forEach(function (a) {
+    var con = cons.get(a.connection_id); if (!con) { return; }
+    var bank = String(con.institution_name || '').trim().toLowerCase();
+    var key = bank && a.mask ? JSON.stringify([bank, a.mask, a.type, a.subtype, a.iso_currency]) : a.plaid_account_id;
+    var g = groups.get(key);
+    if (!g) { g = { label: reportBankLabel(a.mask), ids: [], status: 'manual', last_sync: null }; groups.set(key, g); }
+    g.ids.push(a.plaid_account_id);
+    if (con.status !== 'active') { return; }
+    // A relinked account may have a working link and an older broken one.
+    var stamp = Date.parse(con.last_successful_plaid_sync_at);
+    var valid = Number.isFinite(stamp) && stamp <= now;
+    var state = con.last_sync_status === 'error' ? 'error' :
+      !valid || !['ok', 'partial'].includes(con.last_sync_status) ? 'unconfirmed' :
+      now - stamp > 86400000 ? 'stale' :
+      con.last_sync_status === 'partial' || con.last_sync_error ? 'partial' : 'ok';
+    if (rank[state] > rank[g.status] || (state === g.status && valid && (!g.last_sync || stamp > Date.parse(g.last_sync)))) {
+      g.status = state; g.last_sync = valid ? con.last_successful_plaid_sync_at : null;
+    }
+  });
+  var rows = [];
+  for (var g of groups.values()) {
+    // Select the most recent effective date, including older imports without a posted_date.
+    var latest = function () {
+      return db.from('bank_transactions').select('posted_date, date').eq('wave_business_id', cid)
+        .in('account_id', g.ids).not('pending', 'is', true).or('review_status.is.null,review_status.neq.duplicate');
+    };
+    var found = await Promise.all([
+      latest().not('posted_date', 'is', null).order('posted_date', { ascending: false }).limit(1),
+      latest().is('posted_date', null).not('date', 'is', null).order('date', { ascending: false }).limit(1)
+    ]);
+    var newer = rowsResponse(found[0]); var older = rowsResponse(found[1]);
+    if (newer.error || older.error) { return newer.error ? newer : older; }
+    var newest = newer.rows.concat(older.rows).map(function (t) { return t.posted_date || t.date; }).sort().pop() || null;
+    rows.push({ label: g.label, newest: newest, daily: g.status !== 'manual', status: g.status, last_sync: g.last_sync });
   }
-  return { rows: order.map(function (k) { var g = byMask[k]; return { label: g.label, newest: g.newest, daily: g.daily, status: g.daily && !g.okLink ? 'error' : 'ok' }; })
-    .filter(function (g) { return g.newest || g.daily; }) };
+  return { rows: rows };
 }
 
 export async function bankCategories(db, company) {

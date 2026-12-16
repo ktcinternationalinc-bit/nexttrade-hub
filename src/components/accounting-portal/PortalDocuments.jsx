@@ -4,6 +4,7 @@
 // person. Who may see which file is decided by the server (/api/accounting/accountant: documents, document_open), which checks each
 // file again when it is opened and writes a history line; the scope flag only decides whether this section asks at all. No pop-ups.
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePortalListRefresh } from './portal-refresh';
 import { portalCall, styles, Notice, Tabs, DataTable, DownloadButtons, runDownload, textMatch, docFor, PORTAL_SHORT } from '../AccountingPortalKit';
 
 var TAB_KEYS = ['bills', 'archive', 'vault'];
@@ -55,6 +56,8 @@ export default function PortalDocuments(props) {
   var reqRef = useRef(0);
   var keyRef = useRef('');
   var periodKey = company + '|' + from + '|' + to;
+  var refresh = usePortalListRefresh({ action: 'documents', company, from, to }, canView,
+    loading || busy, reqRef, portalCall, setRes, setErr);
 
   useEffect(function () {
     keyRef.current = periodKey;
@@ -144,6 +147,7 @@ export default function PortalDocuments(props) {
     return <div style={S.wrap}><div style={{ color: T.dim, fontSize: 13, padding: '8px 0' }}>{'Not switched on for this company. Documents for ' + short + ' are not switched on for you; the super admin switches them on in Settings.'}</div></div>;
   }
   var head = <div style={{ marginBottom: 8 }}>
+    <button type="button" style={S.btn} onClick={refresh.manual} disabled={refresh.disabled}>{refresh.refreshing ? 'Refreshing…' : 'Refresh'}</button>
     <div style={S.h3}>Documents</div>
     <div style={S.dim}>{'Open or download the files kept with ' + short + '’s books. Every file opened is written in the history.'}</div>
   </div>;

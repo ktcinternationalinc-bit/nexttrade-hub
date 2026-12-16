@@ -116,7 +116,7 @@ export async function waveAccountForCategory(db, clsKey) {
 //     inside the server time limit instead of silently timing out.
 async function pageBankRows(db, cols, extra) {
   var out = [];
-  for (var pg = 0; pg < 40; pg++) {
+  for (var pg = 0; ; pg++) {
     var q = db.from('bank_transactions').select(cols)
       .eq('wave_business_id', US_WAVE_BUSINESS_ID)
       .not('pending', 'is', true)                                  // settled (NULL counts as settled)
@@ -140,6 +140,16 @@ async function batchSet(db, ids, cls, mode, outIds, result) {
   var n = 0;
   for (var i = 0; i < ids.length; i += 200) {
     var chunk = ids.slice(i, i + 200);
+    // The individual allocations, never the parent charge, carry a split's categories.
+    var splits = await db.from('bank_transaction_splits').select('bank_transaction_id').in('bank_transaction_id', chunk);
+    if (splits.error || !Array.isArray(splits.data) || splits.data.length >= 1000) {
+      if (!result) throw Error('Unable to check split transactions.');
+      result.problems = (result.problems || 0) + 1;
+      continue;
+    }
+    var blocked = new Set(splits.data.map(function (s) { return s.bank_transaction_id; }));
+    chunk = chunk.filter(function (id) { return !blocked.has(id); });
+    if (!chunk.length) continue;
     var q = db.from('bank_transactions').update({ classification: cls, category_source: 'rule' }).in('id', chunk)
       .eq('wave_business_id', US_WAVE_BUSINESS_ID).is('transfer_group_id', null)
       .not('pending', 'is', true).or('review_status.is.null,review_status.neq.duplicate')
@@ -147,13 +157,14 @@ async function batchSet(db, ids, cls, mode, outIds, result) {
     if (mode === 'blank') { q = q.is('classification', null).or('category_source.is.null,category_source.neq.cleared'); } // re-check: never race a person (XU: nor a category a person took off)
     else if (mode === 'rule') { q = q.eq('category_source', 'rule'); }
     var r = await q.select('id');
+    if (r.error && !result) throw Error(r.error.message || 'Unable to update matching lines.');
     if (r.error && result) result.problems = (result.problems || 0) + 1;
     if (!r.error && r.data) { n += r.data.length; if (outIds) { r.data.forEach(function (x) { outIds.push(x.id); }); } }
   }
   return n;
 }
 export async function previewRule(db, matchText, ruleCls, matchMode, fit) {
-  var got = await pageBankRows(db, 'id, date, posted_date, amount_abs, direction, name, merchant_name, classification, category_source, category_verified, review_status, account_id, transfer_group_id, pending');
+  var got = await pageBankRows(db, 'id, created_at, date, posted_date, amount_abs, direction, name, merchant_name, classification, category_source, category_verified, review_status, account_id, transfer_group_id, pending');
   if (got.error) { return { error: got.error }; }
   var probe = { match_text: matchText, match_mode: matchMode };
   var hits = got.rows.filter(function (t) { return ruleMatches(probe, rowText(t)) && ruleFits(fit, t); }); // v55.83-AHK — fit: the rule's in / out, account, amount
@@ -219,14 +230,15 @@ export async function applyRuleToAll(db, rule, opts) {
       var priv = await privateAccountSet(db);
       // Codex QA 17 Nov (recheck P1) — privacy unknown → ZERO look-alike changes (fail closed), with a visible reason
       if (!priv) { return { error: 'Could not check which bank accounts are private, so no look-alike lines were changed. (Your own pick was saved.)', private_unknown: true, applied: 0 }; }
-      keep = function (t) { return !t.transfer_group_id && t.pending !== true && t.review_status !== 'duplicate' && !priv[t.account_id]; };
+      var eligible = keep;
+      keep = function (t) { return eligible(t) && t.pending !== true && t.review_status !== 'duplicate' && !priv[t.account_id]; };
       res.skipped_protected = pv.hits.filter(function (t) { return !keep(t); }).length;
     }
     var ids = function (arr) { return arr.filter(keep).map(function (t) { return t.id; }); };
     res.ids = [];
     var a1 = await batchSet(db, ids(pv.buckets.blank), rule.classification, 'blank', res.ids, res);
     var a2 = await batchSet(db, ids(pv.buckets.rule), rule.classification, 'rule', res.ids, res);
-    var a3 = o.overwrite_people === true ? await batchSet(db, ids(pv.buckets.human), rule.classification, 'any') : 0;
+    var a3 = o.overwrite_people === true ? await batchSet(db, ids(pv.buckets.human), rule.classification, 'any', null, res) : 0;
     // v55.83-WP — what each filled line was BEFORE (its own category and where that came from), so an undo can put back exactly that
     var byIdP = {}; pv.hits.forEach(function (t) { byIdP[t.id] = t; });
     res.before = res.ids.map(function (idP) { var tP = byIdP[idP] || {}; return { id: idP, c: tP.classification || null, s: tP.category_source || null }; });
@@ -264,7 +276,7 @@ export async function applyLookAlikes(db, ruleId, cls, by) {
   var out = { applied: 0, left_people: 0, matches: 0, wave_set: 0, skipped: null, skipped_protected: 0 };
   if (!ruleId || ruleId === true || !cls || cls === 'transfer') { out.skipped = 'not_applicable'; return out; }
   // v55.83-AHK — with the rule's money in / out, account and amount (when the database has them)
-  var rrA = await readWithOptional(function (cols) { return db.from('us_expense_rules').select(cols).eq('id', ruleId).limit(1); }, 'id, match_text, classification, hit_count, active, auto_apply', ['direction', 'account_id', 'amount_min', 'amount_max']);
+  var rrA = await readWithOptional(function (cols) { return db.from('us_expense_rules').select(cols).eq('id', ruleId).limit(1); }, 'id, match_text, classification, hit_count, active, auto_apply', ['direction', 'account_id', 'amount_min', 'amount_max', 'auto_from']);
   var rr = rrA.error ? { error: rrA.error } : { data: (rrA.data || [])[0] || null };
   if (rr.error || !rr.data) { out.skipped = 'rule_not_found'; return out; }
   if (rr.data.active === false) { out.skipped = 'rule_inactive'; return out; }
@@ -292,22 +304,34 @@ export async function applyLookAlikes(db, ruleId, cls, by) {
   return out;
 }
 
+export async function readAutoRules(db) {
+  var all = [];
+  for (var page = 0; ; page++) {
+    var r = await readWithOptional(function (cols) {
+      return db.from('us_expense_rules').select(cols).eq('active', true).eq('auto_apply', true)
+        .order('id', { ascending: true }).range(page * 1000, page * 1000 + 999);
+    }, 'id, match_text, classification, auto_apply, active, hit_count', ['third_party_payer', 'direction', 'account_id', 'amount_min', 'amount_max', 'auto_from']);
+    if (r.error) return r;
+    all = all.concat(r.data);
+    if (r.data.length < 1000) return { data: all, missing: r.missing };
+  }
+}
+
 export async function applyExpenseRules(db, limit) {
   try {
     // v55.83-AHK — the SW flag and the AHK fields (money in / out, account, amount) are read when the database has them; before, exactly as before
-    var rulesRes = await readWithOptional(function (cols) { return db.from('us_expense_rules').select(cols).eq('active', true).eq('auto_apply', true).limit(1000); },
-      'id, match_text, classification, auto_apply, active, hit_count', ['third_party_payer', 'direction', 'account_id', 'amount_min', 'amount_max','auto_from']);
+    var rulesRes = await readAutoRules(db);
     if (rulesRes.error) { return { error: rulesRes.error.message }; }
     var rules = rulesRes.data || [];
     if (!rules.length) { return { applied: 0, scanned: 0, rules: 0 }; }
     var trK = await transferKeys(db);
     var catRules = rules.filter(function (r) { return !!r.classification && !trK[r.classification]; }); // v55.83-AHK — never a transfer
     // every row with NO category (any review status, money in and out) — blanks only on the automatic run
-    var got = await pageBankRows(db, 'id, created_at, name, merchant_name, classification, category_source, category_verified, direction, account_id, amount_abs', function (q) { return q.is('classification', null); });
+    var got = await pageBankRows(db, 'id, created_at, name, merchant_name, classification, category_source, category_verified, direction, account_id, amount_abs, transfer_group_id', function (q) { return q.is('classification', null); });
     if (got.error) { return { error: got.error }; }
     var byRule = {};
     got.rows.forEach(function (t) {
-      if (t.category_verified === true) { return; }
+      if (t.category_verified === true || t.transfer_group_id) { return; }
       if (t.category_source === 'cleared') { return; } // v55.83-XU — a person took this category off: rules never fill it again
       var r = bestRule(catRules.filter(function (x) { return ruleFits(x, t); }), rowText(t)); // v55.83-AHK — only rules whose in / out, account and amount fit
       if (r) { (byRule[r.id] = byRule[r.id] || []).push(t.id); }
