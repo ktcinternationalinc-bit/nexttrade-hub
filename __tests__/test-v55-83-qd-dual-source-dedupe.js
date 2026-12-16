@@ -22,9 +22,9 @@ var row = { account_id: 'a', date: '2026-11-20', amount_abs: 100, direction: 'ou
 ok('1a: direction 1 — a Plaid SYNC skips transactions a CSV import already holds: counted match on account+posted date+amount+direction (name deliberately excluded — CSV and Plaid wordings differ)',
   /\.like\('plaid_transaction_id', 'manual-%'\)/.test(tr) &&
   dedupe([row], [Object.assign({}, row, { plaid_transaction_id: 'manual-1' })]).skipped === 1);
-ok('1b: counting keeps legitimate same-day twins (two slots, two survivors) and is stateless — every sync re-derives the same skips; a lookup error just means no dedupe this pass, never a crash',
+ok('1b: counted matches preserve real repeats and a failed lookup stops this import',
   dedupe([row, Object.assign({}, row, { plaid_transaction_id: 'bank-2' })], [row]).rows.length === 1 &&
-  /catch \(eMD\) \{ manualDeduped = 0; \}/.test(tr));
+  /catch \(eMD\) \{\s*return plaidJson\(\{ error: 'Bank import paused/.test(tr));
 ok('1c: FLAGGED, not silent — manual_deduped rides the sync response and the banner says how many were ignored',
   /manual_deduped: manualDeduped/.test(tr) &&
   /* superseded wording (v55.83-SH): also covers the earlier bank link */ /duplicate\(s\) already on the Hub \(CSV import or the earlier bank link\) — ignored, nothing doubled/.test(R('src/components/BankTab.jsx')));

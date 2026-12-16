@@ -184,7 +184,7 @@ export async function POST(req) {
     // payments.match (same as match/unmatch/status), per Codex's launch-safe rule.
     var permKey = (action === 'match_invoice' || action === 'unmatch' || action === 'force_unmatch_wave' || action === 'save_splits' || action === 'create_unapplied' || action === 'update_match' || action === 'remainder_to_credit' || action === 'apply_credit' || action === 'unapply_credit' || action === 'mark_review_duplicates') ? 'payments.match'
       : (action === 'set_status' ? 'payments.match' : 'bank.classify');
-    if (action === 'archive_connection' || action === 'unlink_account_company' || action === 'unlinked_history_visibility') permKey = 'bank.connections';
+    if (action === 'assign_account_silo' || action === 'assign_connection_silo' || action === 'archive_connection' || action === 'unlink_account_company' || action === 'unlinked_history_visibility') permKey = 'bank.connections';
     var verifiedSuper = false;
     try { verifiedSuper = bankSuperAdminIds(process.env).includes(access.authUserId); } catch (_) { /* keep ordinary operational grants independent */ }
     var gate = verifiedSuper ? { ok: true } : await assertPermission(db, by, permKey, req);
@@ -1074,6 +1074,15 @@ export async function POST(req) {
       var pacct = body.plaid_account_id;
       var newBiz = body.wave_business_id || null;
       if (!pacct) { return NextResponse.json({ ok: false, error: 'plaid_account_id is required.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      const target = await db.from('wave_business_registry').select('wave_business_id').eq('wave_business_id',newBiz).maybeSingle();
+      if(!newBiz || target.error || !target.data)return NextResponse.json({ok:false,error:'Select a registered company.'},{status:400});
+      if(body.initial_assignment===true){
+        const owner = await db.from('plaid_accounts').update({wave_business_id:newBiz,assigned_by:by,assigned_at:new Date().toISOString(),assignment_source:'manual'})
+          .eq('plaid_account_id',pacct).eq('connection_id',body.connection_id).is('excluded_wave_business_id',null).is('wave_business_id',null).select('id');
+        if(owner.error||!owner.data?.length)return NextResponse.json({ok:false,error:'Account ownership could not be confirmed. Refresh before trying again.'},{status:409});
+        await audit(db,by,'bank_account_assigned','plaid_account',pacct,{wave_business_id:newBiz,connection_id:body.connection_id});
+        return NextResponse.json({ok:true,restamped:0,assigned:true});
+      }
       var nowIso = new Date().toISOString();
       // 1) set the per-account assignment. v55.83-JX (Max live: "Could not find the 'assigned_at' column
       // of plaid_accounts") — the audit columns (assigned_by/assigned_at/assignment_source) don't exist
@@ -1101,6 +1110,8 @@ export async function POST(req) {
     if (action === 'assign_connection_silo') {
       var cid = body.connection_id; var cBiz = body.wave_business_id || null;
       if (!cid) { return NextResponse.json({ ok: false, error: 'connection_id is required.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      const ownership=await db.from('plaid_accounts').select('id').eq('connection_id',cid).limit(1);
+      if(ownership.error||ownership.data?.length) return NextResponse.json({ok:false,error:'Choose a company for each account. A bank login can serve several companies.'},{status:409});
       var ccRes = await db.from('bank_connections').update({ wave_business_id: cBiz }).eq('id', cid).select('id');
       if (ccRes && ccRes.error) { return NextResponse.json({ ok: false, error: 'Could not assign the connection: ' + ccRes.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       if (!(ccRes && ccRes.data && ccRes.data.length)) { return NextResponse.json({ ok: false, error: 'Connection not found (0 rows).', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
@@ -1128,6 +1139,7 @@ export async function POST(req) {
         db.from('bank_connections').select('id, institution_name, status, wave_business_id').eq('id', id).maybeSingle()
       ]);
       if (accountError || connectionError) throw accountError || connectionError;
+      if (/^bc_/.test(connection?.wave_business_id)) return NextResponse.json({ ok: false, error: 'This link is private.' }, { status: 403 });
       const unlinked = account?.excluded_wave_business_id === companyId;
       if (!account || !connection || (changeHistory ? !unlinked : connection.status === 'archived' ||
           (account.wave_business_id || connection.wave_business_id) !== companyId)) {
@@ -1167,6 +1179,7 @@ export async function POST(req) {
         .select('id, institution_name, status, wave_business_id').eq('id', id).maybeSingle();
       if (connectionError) throw connectionError;
       if (!connection) return NextResponse.json({ ok: false, error: 'Bank link not found.' }, { status: 404 });
+      if (/^bc_/.test(connection.wave_business_id) && !verifiedSuper) return NextResponse.json({ ok: false, error: 'This link is private.' }, { status: 403 });
       if (connection.status === 'archived') return NextResponse.json({ ok: true, connection_id: id });
 
       const { data: accounts, error: accountError } = await db.from('plaid_accounts')

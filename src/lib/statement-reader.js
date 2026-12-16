@@ -276,16 +276,22 @@ function readSegment(lines, isCard, docPeriod) {
       if (rowDate(w[k].s)) { dIx = k; break; }
       if (!/^[\d*^#]+$/.test(w[k].s)) { break; }
     }
+    // Some Checks Paid tables put the description between the check number and
+    // Date Paid. Accept only a trailing date + single amount in that section.
+    var paidAtEnd = section === 'checks' && dIx < 0 && w.length >= 4 &&
+      /^\d+[*^]?$/.test(w[0].s) && rowDate(w[w.length - 2].s) &&
+      figs.length === 1 && figs[0] === w[w.length - 1];
+    if (paidAtEnd) { dIx = w.length - 2; }
     if (dIx < 0) {
       if (figs.length === 0) {
         if (SECTION_SKIP.test(trimmed)) { section = 'skip'; cols = null; signedTable = false; return; }
         if (SECTION_IN.test(trimmed)) { section = 'in'; cols = null; return; }
-        if (SECTION_OUT.test(trimmed)) { section = 'out'; cols = null; return; }
+        if (SECTION_OUT.test(trimmed)) { section = /^checks? paid\b/i.test(trimmed) ? 'checks' : 'out'; cols = null; return; }
         if (SIGNED_TABLE.test(trimmed)) { section = null; cols = null; signedTable = true; return; }
         var hc = headerColumns(w);
         if (hc.in && hc.out) { cols = hc; section = null; return; }
         if (hc.amount && /date/i.test(trimmed) && !SECTION_IN.test(trimmed) && !SECTION_OUT.test(trimmed)) {
-          if (section !== 'in' && section !== 'out') { signedTable = true; }
+          if (section !== 'in' && section !== 'out' && section !== 'checks') { signedTable = true; }
           return;
         }
       }
@@ -309,13 +315,14 @@ function readSegment(lines, isCard, docPeriod) {
     var explicit = p.neg || p.cr || p.dr;
     if (!dir) {
       if (explicit) { dir = isCard ? ((p.neg || p.cr) ? 'in' : 'out') : ((p.neg || p.dr) ? 'out' : 'in'); }
+      else if (section === 'checks') { dir = 'out'; }
       else if (section === 'in' || section === 'out') { dir = section; }
       else if (signedTable) { dir = isCard ? 'out' : 'in'; }
     }
     if (!dir || !p.cents) { unread++; return; }
     // v55.83-AHG — the words of the line, for the comparison screen only (they stay in the browser: lineWordsOff strips them before
     // anything is sent to the Hub). Long numbers keep only their last 4.
-    out.push({ date: date, amount: dir === 'in' ? p.cents : -p.cents, text: rowWords(w, dIx) });
+    out.push({ date: date, amount: dir === 'in' ? p.cents : -p.cents, text: paidAtEnd ? rowWords(w.slice(0, dIx), 0) : rowWords(w, dIx) });
   });
   return { period: period, opening: opening, closing: closing, lines: out, unread: unread };
 }

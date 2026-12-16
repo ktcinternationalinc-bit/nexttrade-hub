@@ -21,6 +21,7 @@ import { isPaymentVoid } from './payment-matching';
 import { PAYROLL_RE } from './tax-pack-reports';
 import { docBucket, docName, docKind } from './bill-doc';
 import { BOOKS, BOOK_COMPANY, OPEN_FILE_KINDS, FILE_KINDS, contentType } from './ktc-wave-archive';
+import { vaultAdminId } from './vault-admin';
 import { VAULT_BUCKET, SIGNED_LINK_SECONDS, indexNodes, grantMap, accessFor, pathLabel, isHiddenByArchive, opensInline } from './vault-access';
 import { describeAudit } from './audit-words';
 import { addAuditSubjects, auditContext } from './audit-subjects-server';
@@ -865,11 +866,12 @@ function booksOf(company) { return Object.keys(BOOKS).filter(function (b) { retu
 // the archived books' files follow the archived-books route: undated, so hidden only while the reports' window switch is on
 function archiveRefused(w) { return REPORTS_USE_VISIBILITY_WINDOW === true && !!w.floor; }
 async function vaultWorld(w) {
-  var n = await readPaged(function () { return w.raw.from('vault_nodes').select('id, parent_id, kind, name, archived_at'); });
+  var admin = !!(w.superAdmin && w.profileId && w.profileId === await vaultAdminId(w.raw));
+  var n = await readPaged(function () { return w.raw.from('vault_nodes').select('id, parent_id, kind, name, created_by, archived_at'); });
   if (n.error) { return { error: n.error }; }
   var g = { rows: [] };
-  if (!w.superAdmin) { g = await readPaged(function () { return w.raw.from('vault_grants').select('id, node_id, user_id, can_upload, revoked_at').eq('user_id', w.profileId).is('revoked_at', null); }); if (g.error) { return { error: g.error }; } }
-  return { nodes: n.rows, byId: indexNodes(n.rows), gm: grantMap(g.rows, w.profileId) };
+  if (!admin) { g = await readPaged(function () { return w.raw.from('vault_grants').select('id, node_id, user_id, can_upload, revoked_at').eq('user_id', w.profileId).is('revoked_at', null); }); if (g.error) { return { error: g.error }; } }
+  return { admin: admin, nodes: n.rows, byId: indexNodes(n.rows), gm: grantMap(g.rows, w.profileId, n.rows) };
 }
 
 export async function documents(w, body) {
@@ -910,7 +912,7 @@ export async function documents(w, body) {
   var vw = await vaultWorld(w);
   if (vw.error) { if (!isMissingDb(vw.error)) { return readFail('The vault'); } }
   else {
-    var visible = vw.nodes.filter(function (n) { return accessFor(vw.byId, vw.gm, n.id, w.superAdmin).view && !isHiddenByArchive(vw.byId, n.id); }).map(function (n) { return n.id; });
+    var visible = vw.nodes.filter(function (n) { return accessFor(vw.byId, vw.gm, n.id, vw.admin).view && !isHiddenByArchive(vw.byId, n.id); }).map(function (n) { return n.id; });
     var fr = await readIn(w.raw, 'vault_files', 'id, node_id, file_name, content_type, size_bytes, status, uploaded_at, archived_at', 'node_id', visible);
     if (fr.error) { return readFail('The vault files'); }
     (fr.rows || []).forEach(function (f) {
@@ -970,7 +972,7 @@ export async function documentOpen(w, body) {
     var vf = fr.data;
     if (!vf || vf.status !== 'active' || vf.archived_at) { return no('That file was not found.', 404); }
     var vw = await vaultWorld(w); if (vw.error) { return readFail('The vault'); }
-    if (!accessFor(vw.byId, vw.gm, vf.node_id, w.superAdmin).view || isHiddenByArchive(vw.byId, vf.node_id)) { return no('You do not have access to this vault folder.', 403); }
+    if (!accessFor(vw.byId, vw.gm, vf.node_id, vw.admin).view || isHiddenByArchive(vw.byId, vf.node_id)) { return no('You do not have access to this vault folder.', 403); }
     var dl = asDownload || !opensInline(vf.content_type);
     var le = await w.raw.from('vault_events').insert({ actor_id: w.profileId, action: dl ? 'download' : 'view', node_id: vf.node_id, file_id: vf.id, target_user_id: null, detail: { file_name: vf.file_name, via: 'accounting portal' } });
     if (le && le.error) { return no('The history line could not be written, so the file was not opened. Try again.', 503); }

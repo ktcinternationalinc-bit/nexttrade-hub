@@ -10,16 +10,26 @@
 //     Now: side panel keeps summary visible while showing one user's detail.
 //   - HR needs accurate stats. Now exposes:
 //       * Workdays active (distinct ET days with login)
-//       * Total active minutes (sum of merged session durations)
-//       * Avg minutes/workday
+//       * Logged-in, active, and idle time, including tracked daily averages
 //       * Longest workday
 //       * Earliest typical login (median first-login-of-day across workdays)
 //       * Auto-timeout rate (% of sessions ended by timeout vs manual logout)
 //   - Bilingual EN + AR throughout per Max's rule.
 //   - Inactive users (0 logins in range) shown at 50% opacity.
 
-import React, { useState, useMemo } from 'react';
-import { fmtET, todayET, yesterdayET } from '../lib/et-time';
+import React, { useEffect, useState, useMemo } from 'react';
+import { fmtET, todayET } from '../lib/et-time';
+import { supabase } from '../lib/supabase';
+import { useTeamPresence } from './TeamPresence';
+import SupervisorTime from './SupervisorTime';
+
+function TeamStatus({ snapshot, id }) {
+  const member = snapshot?.find(person => person.id === id);
+  if (!member) return <span>—</span>;
+  if (member.status === 'active') return <strong className="text-emerald-700">Logged in</strong>;
+  if (member.status === 'idle') return <strong className="text-amber-700">Idle</strong>;
+  return <span>Logged out</span>;
+}
 
 // Merge overlapping or back-to-back sessions for one user on one ET day.
 // Two sessions count as "overlapping" if either of these is true:
@@ -162,6 +172,168 @@ function fmtMin(minutes) {
   return h + 'h ' + m + 'm';
 }
 
+function fmtSeconds(seconds) {
+  if (seconds == null) return '—';
+  if (seconds > 0 && seconds < 60) return '<1m';
+  return fmtMin(Math.round(seconds / 60));
+}
+
+function shiftETDate(date, days) {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
+}
+
+const EMPTY_ACTIVITY_DAYS = [];
+
+function useActivityDays(from, to, today, sessionsOnly) {
+  const [result, setResult] = useState({ range: '', days: EMPTY_ACTIVITY_DAYS, error: false });
+  const range = from && to && from <= to ? `${from}/${to}/${sessionsOnly ? 'sessions' : 'days'}` : '';
+
+  useEffect(() => {
+    if (!range) return;
+    const controller = new AbortController();
+    let loading = false;
+    async function load() {
+      if (loading) return;
+      loading = true;
+      try {
+        const { data } = await supabase.auth.getSession();
+        if (controller.signal.aborted) return;
+        const token = data?.session?.access_token;
+        if (!token) throw new Error('Missing session');
+        const params = new URLSearchParams({ from, to });
+        if (sessionsOnly) params.set('sessions', '1');
+        const response = await fetch(`/api/session-activity?${params}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Request failed');
+        const payload = await response.json();
+        const days = sessionsOnly ? payload.sessions : payload.days;
+        if (!Array.isArray(days)) throw new Error('Missing daily data');
+        if (!controller.signal.aborted) setResult({ range, days, error: false });
+      } catch {
+        if (!controller.signal.aborted) {
+          setResult(previous => ({ range, days: previous.range === range ? previous.days : EMPTY_ACTIVITY_DAYS, error: true }));
+        }
+      } finally {
+        loading = false;
+      }
+    }
+    load();
+    const interval = from <= today && today <= to ? setInterval(load, 60000) : null;
+    return () => {
+      controller.abort();
+      if (interval !== null) clearInterval(interval);
+    };
+  }, [range, from, to, today, sessionsOnly]);
+
+  return result.range === range ? result : { days: EMPTY_ACTIVITY_DAYS, error: false, loading: Boolean(range) };
+}
+
+// The server has already merged overlapping Hub and Warehouse activity.
+// A tracked day replaces the estimate for that day, avoiding double counting.
+export function addActivityStats(legacy, activityDays, from, to) {
+  const daily = {};
+  let endedSessions = 0;
+  let automaticSignOuts = 0;
+  for (const [date, minutes] of Object.entries(legacy.durationsByDay)) {
+    daily[date] = { loggedIn: minutes * 60, active: null, idle: null, lastActivity: null };
+  }
+  for (const day of activityDays) {
+    if (day.date < from || day.date > to) continue;
+    endedSessions += Number(day.signed_out_sessions || 0);
+    automaticSignOuts += Number(day.automatic_sign_outs || 0);
+    daily[day.date] = {
+      loggedIn: Number(day.logged_in_seconds),
+      active: Number(day.active_seconds),
+      idle: Number(day.idle_seconds),
+      automaticSignOuts: Number(day.automatic_sign_outs || 0),
+      lastActivity: day.last_activity_at,
+    };
+  }
+
+  const dates = Object.keys(daily).sort();
+  let trackedDays = 0;
+  let totalLoggedIn = 0;
+  let longestDay = 0;
+  let trackedLoggedIn = 0;
+  let trackedActive = 0;
+  let trackedIdle = 0;
+  for (const day of Object.values(daily)) {
+    totalLoggedIn += day.loggedIn;
+    longestDay = Math.max(longestDay, day.loggedIn);
+    if (day.active !== null) {
+      trackedDays += 1;
+      trackedLoggedIn += day.loggedIn;
+      trackedActive += day.active;
+      trackedIdle += day.idle;
+    }
+  }
+
+  return {
+    ...legacy,
+    daily,
+    dates,
+    workdaysActive: dates.length,
+    trackedDays,
+    totalLoggedIn,
+    longestDay,
+    totalActive: trackedDays ? trackedActive : null,
+    totalIdle: trackedDays ? trackedIdle : null,
+    automaticSignOuts: trackedDays ? automaticSignOuts : null,
+    displayAutoTimeoutRate: trackedDays
+      ? endedSessions ? Math.round((automaticSignOuts / endedSessions) * 100) : null
+      : legacy.mergedSessionCount ? legacy.autoTimeoutRate : null,
+    avgLoggedIn: trackedDays ? trackedLoggedIn / trackedDays : null,
+    avgActive: trackedDays ? trackedActive / trackedDays : null,
+    avgIdle: trackedDays ? trackedIdle / trackedDays : null,
+  };
+}
+
+function LoggedInDuration({ stats }) {
+  if (!stats.workdaysActive) return '—';
+  const estimated = stats.trackedDays < stats.workdaysActive;
+  return estimated
+    ? <span title="Includes older session estimates / يشمل تقديرات الجلسات السابقة">≈{fmtSeconds(stats.totalLoggedIn)}</span>
+    : fmtSeconds(stats.totalLoggedIn);
+}
+
+function TimeBreakdown({ stats, showAverage }) {
+  return (
+    <span className="block text-[10px] leading-4 text-slate-600 whitespace-nowrap">
+      <span className="block">
+        Logged in / دخول <strong className="text-slate-900"><LoggedInDuration stats={stats} /></strong>
+        {showAverage && stats.avgLoggedIn !== null && <span> · {fmtSeconds(stats.avgLoggedIn)}/day</span>}
+        {showAverage && stats.avgLoggedIn === null && stats.workdaysActive > 0 && (
+          <span> · ≈{fmtMin(stats.avgMinutesPerDay)}/day</span>
+        )}
+      </span>
+      <span className="block text-emerald-700">
+        Active / نشط <strong>{fmtSeconds(stats.totalActive)}</strong>
+        {showAverage && stats.avgActive !== null && <span> · {fmtSeconds(stats.avgActive)}/day</span>}
+      </span>
+      <span className="block text-amber-800">
+        Idle / خمول <strong>{fmtSeconds(stats.totalIdle)}</strong>
+        {showAverage && stats.avgIdle !== null && <span> · {fmtSeconds(stats.avgIdle)}/day</span>}
+      </span>
+      {stats.automaticSignOuts != null && <span className="block">Automatic logouts <strong>{stats.automaticSignOuts}</strong></span>}
+      {stats.trackedDays < stats.workdaysActive && (
+        <span className="block">{stats.trackedDays}/{stats.workdaysActive} tracked / مسجل</span>
+      )}
+    </span>
+  );
+}
+
+const QUICK_PERIOD_LABELS = {
+  today: 'Today / اليوم',
+  yesterday: 'Yesterday / أمس',
+  sevenD: 'Last 7 Days / آخر 7 أيام',
+  thirtyD: 'Last 30 Days / آخر 30 يوم',
+};
+
 export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSummary, loginSummaryWarning, dateFrom, dateTo, isSuperAdmin }) {
   // v55.83-A.6.13 (Max May 13 2026) — three view modes:
   //   'quick'   = 4 fixed buckets (today / yesterday / 7d / 30d) for at-a-glance
@@ -170,70 +342,95 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
   // Max requested both a Daily Summary and a Sessions Detail view as
   // separate tabs. 'quick' and 'detail' are both daily summaries (different
   // ranges); 'sessions' is the new forensic per-session view.
-  var [viewMode, setViewMode] = useState('quick'); // 'quick' | 'detail' | 'sessions'
+  var [viewMode, setViewMode] = useState('attendance');
   // Side panel: user selected for drill-down. null = no drill, show summary only.
   var [drillUserId, setDrillUserId] = useState(null);
+  var [drillQuickPeriod, setDrillQuickPeriod] = useState('today');
   // For Detail view: sort by which column
-  var [sortBy, setSortBy] = useState('totalMinutes');
+  var [sortBy, setSortBy] = useState('totalLoggedIn');
   var [sortDir, setSortDir] = useState('desc');
   // For Sessions view: filter to a single user (null = everyone)
   var [sessionsUserFilter, setSessionsUserFilter] = useState('');
+  const { snapshot } = useTeamPresence();
 
   var etToday = todayET();
-  var etYesterday = yesterdayET();
-  // Compute the "7d" and "30d" lower bounds in ET
-  function daysAgoET(n) {
-    var d = new Date();
-    d.setDate(d.getDate() - n);
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(d);
-  }
-  var etSevenDaysAgo = daysAgoET(6);
-  var etThirtyDaysAgo = daysAgoET(29);
+  var etYesterday = shiftETDate(etToday, -1);
+  var etSevenDaysAgo = shiftETDate(etToday, -6);
+  var etThirtyDaysAgo = shiftETDate(etToday, -29);
+  var quickPeriods = useMemo(() => ({
+    today: [etToday, etToday],
+    yesterday: [etYesterday, etYesterday],
+    sevenD: [etSevenDaysAgo, etToday],
+    thirtyD: [etThirtyDaysAgo, etToday],
+  }), [etToday, etYesterday, etSevenDaysAgo, etThirtyDaysAgo]);
+  var activity = useActivityDays(
+    viewMode === 'attendance' ? null : viewMode === 'quick' ? etThirtyDaysAgo : dateFrom,
+    viewMode === 'quick' ? etToday : dateTo,
+    etToday, viewMode === 'sessions',
+  );
+  var activityByUser = useMemo(() => {
+    const grouped = new Map();
+    for (const day of activity.days) {
+      if (!grouped.has(day.user_id)) grouped.set(day.user_id, []);
+      grouped.get(day.user_id).push(day);
+    }
+    return grouped;
+  }, [activity.days]);
 
   // Per-user stats for each bucket (quick view) — uses sessionsWide so the
   // 4 buckets always have 30 days of data regardless of the user's current
   // date filter. Falls back to `sessions` if sessionsWide not provided.
   var quickSrc = sessionsWide && sessionsWide.length > 0 ? sessionsWide : sessions;
   var perUserQuick = useMemo(function () {
+    if (viewMode !== 'quick') return [];
     return (users || []).map(function (u) {
       var uSess = quickSrc.filter(function (s) { return s.user_id === u.id; });
-      var today = computeUserStats(uSess, etToday, etToday);
-      var yesterday = computeUserStats(uSess, etYesterday, etYesterday);
-      var sevenD = computeUserStats(uSess, etSevenDaysAgo, etToday);
-      var thirtyD = computeUserStats(uSess, etThirtyDaysAgo, etToday);
+      var tracked = activityByUser.get(u.id) || EMPTY_ACTIVITY_DAYS;
+      var periods = Object.fromEntries(Object.entries(quickPeriods).map(function ([name, [from, to]]) {
+        return [name, addActivityStats(computeUserStats(uSess, from, to), tracked, from, to)];
+      }));
       var lsRow = (loginSummary || []).find(function (l) { return l.id === u.id; }) || {};
       return {
         user: u,
         isOnline: !!lsRow.is_online,
         lastLoginAt: lsRow.last_login_at || (uSess[0] && uSess[0].login_at) || null,
-        today: today, yesterday: yesterday, sevenD: sevenD, thirtyD: thirtyD,
-        anyLogin: uSess.length > 0,
+        periods,
+        anyLogin: periods.thirtyD.workdaysActive > 0,
       };
     });
-  }, [users, quickSrc, loginSummary, etToday, etYesterday, etSevenDaysAgo, etThirtyDaysAgo]);
+  }, [users, quickSrc, loginSummary, quickPeriods, activityByUser, viewMode]);
 
   // Per-user stats for the custom date range (detail view)
   var perUserDetail = useMemo(function () {
+    if (viewMode !== 'detail') return [];
     return (users || []).map(function (u) {
       var uSess = sessions.filter(function (s) { return s.user_id === u.id; });
-      var stats = computeUserStats(uSess, dateFrom, dateTo);
+      var tracked = activityByUser.get(u.id) || EMPTY_ACTIVITY_DAYS;
+      var stats = addActivityStats(computeUserStats(uSess, dateFrom, dateTo), tracked, dateFrom, dateTo);
       var lsRow = (loginSummary || []).find(function (l) { return l.id === u.id; }) || {};
       return {
         user: u,
         isOnline: !!lsRow.is_online,
         lastLoginAt: lsRow.last_login_at || (uSess[0] && uSess[0].login_at) || null,
         stats: stats,
-        anyLogin: stats.mergedSessionCount > 0,
+        anyLogin: stats.workdaysActive > 0,
       };
     }).sort(function (a, b) {
       var av = (a.stats && a.stats[sortBy]) != null ? a.stats[sortBy] : 0;
       var bv = (b.stats && b.stats[sortBy]) != null ? b.stats[sortBy] : 0;
       return sortDir === 'desc' ? bv - av : av - bv;
     });
-  }, [users, sessions, loginSummary, dateFrom, dateTo, sortBy, sortDir]);
+  }, [users, sessions, loginSummary, dateFrom, dateTo, sortBy, sortDir, activityByUser, viewMode]);
 
   var drillUser = drillUserId ? (users || []).find(function (u) { return u.id === drillUserId; }) : null;
-  var drillStats = drillUser ? computeUserStats(sessions.filter(function (s) { return s.user_id === drillUser.id; }), dateFrom, dateTo) : null;
+  var [drillFrom, drillTo] = viewMode === 'quick' ? quickPeriods[drillQuickPeriod] : [dateFrom, dateTo];
+  var drillRow = (viewMode === 'quick' ? perUserQuick : perUserDetail).find(row => row.user.id === drillUserId);
+  var drillStats = viewMode === 'quick' ? drillRow?.periods[drillQuickPeriod] : drillRow?.stats;
+
+  function openQuickDrill(id, period) {
+    setDrillUserId(drillUserId === id && drillQuickPeriod === period ? null : id);
+    setDrillQuickPeriod(period);
+  }
 
   function HeaderClick(props) {
     return (
@@ -272,7 +469,11 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
       )}
       <div className="flex justify-between items-center mb-3 flex-wrap gap-2">
         <h3 className="text-sm font-bold">👥 Login History / سجل تسجيل الدخول</h3>
-        <div className="inline-flex rounded-lg overflow-hidden border border-slate-300 text-[11px] font-bold">
+        <div className="inline-flex flex-wrap rounded-lg overflow-hidden border border-slate-300 text-[11px] font-bold">
+          <button type="button" onClick={() => { setViewMode('attendance'); setDrillUserId(null); }}
+            className={'px-3 py-1 ' + (viewMode === 'attendance' ? 'bg-slate-900 text-white' : 'bg-white text-slate-700 hover:bg-slate-50')}>
+            Attendance &amp; idle time / الحضور والخمول
+          </button>
           <button onClick={function () { setViewMode('quick'); }}
             className={'px-3 py-1 ' + (viewMode === 'quick' ? 'bg-slate-900 text-white' : 'bg-white text-slate-700 hover:bg-slate-50')}>
             ⚡ Quick view / سريع
@@ -288,12 +489,23 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
         </div>
       </div>
 
+      {viewMode === 'attendance' ? <SupervisorTime snapshot={snapshot} /> : <>
       {viewMode === 'detail' && (
         <div className="bg-slate-50 rounded p-2 mb-2 text-[10px] text-slate-600">
           Range: <span className="font-bold">{dateFrom}</span> → <span className="font-bold">{dateTo}</span>
           {' '}({(new Date(dateTo) - new Date(dateFrom)) / 86400000 + 1} days / يوم)
           {' '}— change the date filter above to update.
         </div>
+      )}
+      {activity.error && (
+        <p role="status" className="mb-2 text-xs text-amber-800">
+          Unable to refresh tracked session times. / تعذّر تحديث أوقات الجلسات المسجلة.
+        </p>
+      )}
+      {activity.loading && (
+        <p role="status" className="mb-2 text-xs text-slate-600">
+          Loading active and idle time. / جارٍ تحميل وقت النشاط والخمول.
+        </p>
       )}
 
       {/* Two-pane layout when a user is drilled: summary on left, detail on right */}
@@ -305,11 +517,10 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
               <thead className="sticky top-0 bg-slate-50">
                 <tr>
                   <th className="px-3 py-2 text-[10px] text-left">Team Member / الموظف</th>
-                  <th className="px-3 py-2 text-[10px] text-center" title="Currently logged in (heartbeat within last 10 minutes)">Status / الحالة</th>
-                  <th className="px-3 py-2 text-[10px] text-center" title="Active time today (Eastern Time)">Today / اليوم</th>
-                  <th className="px-3 py-2 text-[10px] text-center" title="Active time yesterday (ET)">Yesterday / أمس</th>
-                  <th className="px-3 py-2 text-[10px] text-center" title="Workdays in the last 7 ET days · total active time">Last 7d / آخر 7 أيام</th>
-                  <th className="px-3 py-2 text-[10px] text-center" title="Workdays in the last 30 ET days · total active time">Last 30d / آخر 30 يوم</th>
+                  <th className="px-3 py-2 text-[10px] text-center">Team status</th>
+                  {Object.entries(QUICK_PERIOD_LABELS).map(([key, label]) => (
+                    <th key={key} className="px-3 py-2 text-[10px] text-center whitespace-nowrap">{label}</th>
+                  ))}
                   <th className="px-3 py-2 text-[10px] text-left" title="Most recent login">Last Login / آخر دخول</th>
                 </tr>
               </thead>
@@ -321,41 +532,27 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
                   return (
                     <tr key={u.id}
                       className={'border-b border-slate-50 cursor-pointer ' + (faded ? 'opacity-50 ' : '') + (drillUserId === u.id ? 'bg-indigo-50 ' : 'hover:bg-blue-50')}
-                      onClick={function () { setDrillUserId(drillUserId === u.id ? null : u.id); }}>
+                      onClick={function () { openQuickDrill(u.id, 'today'); }}>
                       <td className="px-3 py-2 font-semibold">{u.name || u.email}</td>
                       <td className="px-3 py-2 text-center">
-                        {row.isOnline
-                          ? <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">🟢 Online</span>
-                          : <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-slate-200 text-slate-700 text-[10px]">⚪ Offline</span>}
+                        <TeamStatus snapshot={snapshot} id={u.id} />
                       </td>
-                      <td className="px-3 py-2 text-center">
-                        {row.today.totalMinutes > 0
-                          ? <span className="font-bold text-blue-600">{fmtMin(row.today.totalMinutes)}</span>
-                          : <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="px-3 py-2 text-center">
-                        {row.yesterday.totalMinutes > 0
-                          ? <span className="text-slate-700">{fmtMin(row.yesterday.totalMinutes)}</span>
-                          : <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="px-3 py-2 text-center">
-                        {row.sevenD.workdaysActive > 0 ? (
-                          <span>
-                            <span className="font-bold">{row.sevenD.workdaysActive}</span>
-                            <span className="text-[9px] text-slate-500"> days · </span>
-                            <span className="text-slate-600">{fmtMin(row.sevenD.totalMinutes)}</span>
-                          </span>
-                        ) : <span className="text-slate-300">—</span>}
-                      </td>
-                      <td className="px-3 py-2 text-center">
-                        {row.thirtyD.workdaysActive > 0 ? (
-                          <span>
-                            <span className="font-bold">{row.thirtyD.workdaysActive}</span>
-                            <span className="text-[9px] text-slate-500"> days · </span>
-                            <span className="text-slate-600">{fmtMin(row.thirtyD.totalMinutes)}</span>
-                          </span>
-                        ) : <span className="text-slate-300">—</span>}
-                      </td>
+                      {Object.entries(row.periods).map(([period, stats]) => (
+                        <td key={period} className="px-2 py-1 align-top text-left">
+                          {stats.workdaysActive > 0 ? (
+                            <button
+                              type="button"
+                              className="w-full rounded p-1 text-left hover:bg-indigo-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600"
+                              aria-expanded={drillUserId === u.id && drillQuickPeriod === period}
+                              onClick={event => { event.stopPropagation(); openQuickDrill(u.id, period); }}
+                            >
+                              <span className="sr-only">{u.name || u.email}, {QUICK_PERIOD_LABELS[period]}, daily breakdown / تفصيل يومي</span>
+                              <span className="block font-bold whitespace-nowrap">{stats.workdaysActive} days / أيام</span>
+                              <TimeBreakdown stats={stats} showAverage={period === 'sevenD' || period === 'thirtyD'} />
+                            </button>
+                          ) : <span className="block p-1 text-center text-slate-500">—</span>}
+                        </td>
+                      ))}
                       <td className="px-3 py-2 text-slate-500 text-[10px]">
                         {row.lastLoginAt ? fmtET(row.lastLoginAt, 'datetime') : '—'}
                       </td>
@@ -369,13 +566,15 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
               <thead className="sticky top-0 bg-slate-50">
                 <tr>
                   <th className="px-3 py-2 text-[10px] text-left">Team Member / الموظف</th>
-                  <th className="px-3 py-2 text-[10px] text-center">Status / الحالة</th>
-                  <HeaderClick field="workdaysActive" label="Workdays / أيام عمل" title="Distinct ET days with at least one login in the date range" />
-                  <HeaderClick field="totalMinutes" label="Total / المجموع" title="Sum of active time across all merged sessions" />
-                  <HeaderClick field="avgMinutesPerDay" label="Avg/Day / المتوسط" title="Average active time per workday" />
-                  <HeaderClick field="longestMinutes" label="Longest / أطول" title="Longest single workday in the range" />
+                  <th className="px-3 py-2 text-[10px] text-center">Team status</th>
+                  <HeaderClick field="workdaysActive" label="Login Days / أيام الدخول" title="Eastern Time dates with a login session" />
+                  <HeaderClick field="totalLoggedIn" label="Logged In / دخول" title="Total time signed in, including earlier session estimates where present" />
+                  <HeaderClick field="totalActive" label="Active / نشط" title="Active total and average per tracked day" />
+                  <HeaderClick field="totalIdle" label="Idle / خمول" title="Idle total and average per tracked day" />
+                  <HeaderClick field="avgLoggedIn" label="Avg Login/Day / متوسط الدخول" title="Average time signed in per tracked day" />
+                  <HeaderClick field="longestDay" label="Longest / أطول" title="Longest single login day in the range" />
                   <th className="px-3 py-2 text-[10px] text-center" title="Median first-login hour across active workdays (ET)">Typical Start / بداية</th>
-                  <HeaderClick field="autoTimeoutRate" label="Auto-out % / تلقائي" title="Percentage of sessions ended by auto-timeout (vs manual logout)" />
+                  <HeaderClick field="automaticSignOuts" label="Automatic logouts" title="Count and percentage of sign-outs caused by the last open session timing out" />
                 </tr>
               </thead>
               <tbody>
@@ -387,21 +586,40 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
                     <tr key={u.id}
                       className={'border-b border-slate-50 cursor-pointer ' + (faded ? 'opacity-50 ' : '') + (drillUserId === u.id ? 'bg-indigo-50 ' : 'hover:bg-blue-50')}
                       onClick={function () { setDrillUserId(drillUserId === u.id ? null : u.id); }}>
-                      <td className="px-3 py-2 font-semibold">{u.name || u.email}</td>
-                      <td className="px-3 py-2 text-center">
-                        {row.isOnline
-                          ? <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold">🟢</span>
-                          : <span className="text-slate-300">⚪</span>}
+                      <td className="px-3 py-2 font-semibold">
+                        <button
+                          type="button"
+                          className="rounded text-left underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-indigo-600"
+                          aria-expanded={drillUserId === u.id}
+                          onClick={event => { event.stopPropagation(); setDrillUserId(drillUserId === u.id ? null : u.id); }}
+                        >
+                          {u.name || u.email}
+                        </button>
                       </td>
-                      <td className="px-3 py-2 text-center font-bold">{s.workdaysActive}</td>
-                      <td className="px-3 py-2 text-center font-bold text-blue-600">{fmtMin(s.totalMinutes)}</td>
-                      <td className="px-3 py-2 text-center">{fmtMin(s.avgMinutesPerDay)}</td>
-                      <td className="px-3 py-2 text-center">{fmtMin(s.longestMinutes)}</td>
+                      <td className="px-3 py-2 text-center">
+                        <TeamStatus snapshot={snapshot} id={u.id} />
+                      </td>
+                      <td className="px-3 py-2 text-center font-bold">
+                        {s.workdaysActive}
+                        {s.trackedDays < s.workdaysActive && <div className="text-[10px] font-normal text-slate-600">{s.trackedDays} tracked / مسجل</div>}
+                      </td>
+                      <td className="px-3 py-2 text-center font-bold text-blue-600"><LoggedInDuration stats={s} /></td>
+                      <td className="px-3 py-2 text-center whitespace-nowrap text-emerald-700">
+                        <strong>{fmtSeconds(s.totalActive)}</strong>
+                        {s.avgActive !== null && <div className="text-[10px]">{fmtSeconds(s.avgActive)}/day</div>}
+                      </td>
+                      <td className="px-3 py-2 text-center whitespace-nowrap text-amber-800">
+                        <strong>{fmtSeconds(s.totalIdle)}</strong>
+                        {s.avgIdle !== null && <div className="text-[10px]">{fmtSeconds(s.avgIdle)}/day</div>}
+                      </td>
+                      <td className="px-3 py-2 text-center">{s.avgLoggedIn !== null ? fmtSeconds(s.avgLoggedIn) : s.workdaysActive ? `≈${fmtMin(s.avgMinutesPerDay)}` : '—'}</td>
+                      <td className="px-3 py-2 text-center">{s.workdaysActive > 0 ? fmtSeconds(s.longestDay) : '—'}</td>
                       <td className="px-3 py-2 text-center text-slate-600">{s.earliestTypicalLogin || '—'}</td>
                       <td className="px-3 py-2 text-center">
-                        {s.mergedSessionCount > 0 ? (
-                          <span className={s.autoTimeoutRate >= 80 ? 'text-red-600 font-bold' : s.autoTimeoutRate >= 50 ? 'text-amber-600 font-bold' : 'text-slate-500'}>
-                            {s.autoTimeoutRate}%
+                        {s.automaticSignOuts != null && <strong className="block">{s.automaticSignOuts}</strong>}
+                        {s.displayAutoTimeoutRate != null ? (
+                          <span className={s.displayAutoTimeoutRate >= 80 ? 'text-red-600 font-bold' : s.displayAutoTimeoutRate >= 50 ? 'text-amber-600 font-bold' : 'text-slate-500'}>
+                            {s.displayAutoTimeoutRate}%
                           </span>
                         ) : <span className="text-slate-300">—</span>}
                       </td>
@@ -414,7 +632,7 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
             /* SESSIONS VIEW — raw per-day session log (forensic). */
             <SessionsView
               users={users}
-              sessions={sessions}
+              sessions={sessions} tracked={activity.days}
               dateFrom={dateFrom}
               dateTo={dateTo}
               filterUserId={sessionsUserFilter}
@@ -434,27 +652,25 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
               </button>
             </div>
             <div className="text-[10px] text-slate-500 mb-3">
-              {dateFrom} → {dateTo}
+              {drillFrom} → {drillTo}
             </div>
 
             <div className="grid grid-cols-2 gap-2 mb-3 text-[11px]">
               <div className="bg-white rounded p-2 border border-slate-200">
-                <div className="text-[9px] text-slate-500 uppercase">Workdays / أيام</div>
+                <div className="text-[9px] text-slate-500 uppercase">Login Days / أيام الدخول</div>
                 <div className="text-lg font-extrabold">{drillStats.workdaysActive}</div>
+                {drillStats.trackedDays < drillStats.workdaysActive && (
+                  <div className="text-slate-600">{drillStats.trackedDays} tracked / مسجل</div>
+                )}
               </div>
               <div className="bg-white rounded p-2 border border-slate-200">
-                <div className="text-[9px] text-slate-500 uppercase">Total time / إجمالي</div>
-                <div className="text-lg font-extrabold text-blue-600">{fmtMin(drillStats.totalMinutes)}</div>
+                <TimeBreakdown stats={drillStats} showAverage />
               </div>
               <div className="bg-white rounded p-2 border border-slate-200">
-                <div className="text-[9px] text-slate-500 uppercase">Avg/day / متوسط يومي</div>
-                <div className="text-lg font-extrabold">{fmtMin(drillStats.avgMinutesPerDay)}</div>
+                <div className="text-[9px] text-slate-500 uppercase">Longest login day / أطول يوم</div>
+                <div className="text-lg font-extrabold">{drillStats.workdaysActive > 0 ? fmtSeconds(drillStats.longestDay) : '—'}</div>
               </div>
               <div className="bg-white rounded p-2 border border-slate-200">
-                <div className="text-[9px] text-slate-500 uppercase">Longest / أطول يوم</div>
-                <div className="text-lg font-extrabold">{fmtMin(drillStats.longestMinutes)}</div>
-              </div>
-              <div className="bg-white rounded p-2 border border-slate-200 col-span-2">
                 <div className="text-[9px] text-slate-500 uppercase">Typical start time / موعد الدخول المعتاد</div>
                 <div className="text-base font-bold">{drillStats.earliestTypicalLogin || '—'}</div>
               </div>
@@ -462,36 +678,43 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
 
             <div className="text-[11px] font-bold mb-2">Daily breakdown / تفصيل يومي</div>
             <div className="space-y-1">
-              {Object.keys(drillStats.durationsByDay).sort().reverse().map(function (date) {
-                var min = drillStats.durationsByDay[date];
+              {drillStats.dates.slice().reverse().map(function (date) {
+                var day = drillStats.daily[date];
                 var first = drillStats.firstLoginByDay[date];
                 var last = drillStats.lastActivityByDay[date];
                 return (
-                  <div key={date} className="bg-white rounded p-2 border border-slate-200 text-[10px] flex items-center justify-between">
+                  <div key={date} className="bg-white rounded p-2 border border-slate-200 text-[10px] flex items-center justify-between gap-2 flex-wrap">
                     <div>
-                      <span className="font-bold">{date}</span>
-                      <span className="text-slate-500 ml-2">
-                        {first && fmtET(first, 'time')} → {last && fmtET(last, 'time')}
-                      </span>
+                      <span className="block font-bold">{date}</span>
+                      {day.lastActivity && (
+                        <span className="text-slate-600">Last action / آخر نشاط {fmtET(day.lastActivity, 'time')}</span>
+                      )}
+                      {day.active === null && first && last && (
+                        <span className="text-slate-600">{fmtET(first, 'time')} → {fmtET(last, 'time')}</span>
+                      )}
                     </div>
-                    <span className={'font-bold ' + (min >= 480 ? 'text-emerald-600' : min >= 240 ? 'text-blue-600' : 'text-slate-600')}>
-                      {fmtMin(min)}
-                    </span>
+                    <div className="flex flex-wrap gap-x-3 gap-y-1">
+                      <span className="text-blue-700">Logged in / دخول <strong>{day.active === null && '≈'}{fmtSeconds(day.loggedIn)}</strong></span>
+                      <span className="text-emerald-700">Active / نشط <strong>{fmtSeconds(day.active)}</strong></span>
+                      <span className="text-amber-800">Idle / خمول <strong>{day.idle == null ? '—' : Math.floor(day.idle / 60) + ' min ' + (day.idle % 60) + ' sec'}</strong></span>
+                      <span>Idle logouts <strong>{day.automaticSignOuts ?? '—'}</strong></span>
+                    </div>
                   </div>
                 );
               })}
-              {Object.keys(drillStats.durationsByDay).length === 0 && (
-                <div className="text-[10px] text-slate-400 italic">No login activity in this date range / لا توجد بيانات في هذه الفترة</div>
+              {drillStats.dates.length === 0 && (
+                <div className="text-[10px] text-slate-600 italic">No login activity in this date range / لا توجد بيانات في هذه الفترة</div>
               )}
             </div>
           </div>
         )}
       </div>
 
-      <div className="text-[9px] text-slate-400 mt-2 italic">
-        💡 Overlapping sessions (e.g. multiple tabs, page refreshes) within {MERGE_GAP_MINUTES} min are merged into one workday for accurate stats.
-        {' '}الجلسات المتداخلة (تبويبات متعددة، إعادة تحميل الصفحة) خلال {MERGE_GAP_MINUTES} دقيقة تُدمج في يوم عمل واحد.
+      <div className="text-[10px] text-slate-600 mt-2">
+        Daily averages use tracked login days where available. ≈ marks earlier login estimates. A dash marks unavailable times. /
+        المتوسط لكل يوم دخول مسجل عند توفر البيانات. ≈ تشير إلى تقديرات الدخول السابقة. الشرطة تعني أن الوقت غير متاح.
       </div>
+      </>}
     </div>
   );
 }
@@ -502,11 +725,12 @@ export default function LoginHistoryV2({ users, sessions, sessionsWide, loginSum
 // Groups raw sessions by ET day, lists each as login → logout with badges
 // for AUTO TIMEOUT / MANUAL. Optional per-user filter.
 // =====================
-function SessionsView({ users, sessions, dateFrom, dateTo, filterUserId, setFilterUserId }) {
-  var rangeSessions = (sessions || []).filter(function (s) {
+function SessionsView({ users, sessions, tracked, dateFrom, dateTo, filterUserId, setFilterUserId }) {
+  var covered = new Set(tracked.filter(s => s.source === 'hub').map(s => s.user_id + '/' + s.date));
+  var rangeSessions = tracked.concat((sessions || []).filter(s => !covered.has(s.user_id + '/' + s.date))).filter(function (s) {
     var d = s.date || (s.login_at ? s.login_at.substring(0, 10) : '');
     if (!d) return false;
-    if (dateFrom && d < dateFrom) return false;
+    if (dateFrom && d < dateFrom && !s.source) return false;
     if (dateTo && d > dateTo) return false;
     if (filterUserId && s.user_id !== filterUserId) return false;
     return true;
@@ -568,13 +792,14 @@ function SessionsView({ users, sessions, dateFrom, dateTo, filterUserId, setFilt
                     var start = s.login_at ? fmtET(s.login_at, 'time') : '—';
                     var endStr;
                     if (s.logout_at) endStr = fmtET(s.logout_at, 'time');
-                    else if (s.last_seen) endStr = fmtET(s.last_seen, 'time') + ' (last activity)';
+                    else if (s.last_seen) endStr = fmtET(s.last_seen, 'time') + ' (last seen)';
                     else endStr = 'still on';
                     var duration = (s.login_at && s.logout_at) ? Math.round((new Date(s.logout_at) - new Date(s.login_at)) / 60000) : null;
                     var endIcon = s.logout_reason === 'auto_timeout' ? '⏰' : (s.logout_reason === 'manual' ? '🔴' : '🟢');
                     var endColor = s.logout_reason === 'auto_timeout' ? 'text-red-500' : 'text-slate-600';
                     return (
-                      <div key={s.id} className="flex items-center text-[11px] py-1 px-2 bg-white rounded border border-slate-100 flex-wrap gap-1">
+                      <div key={s.id || s.source + s.user_id + s.login_at} className="flex items-center text-[11px] py-1 px-2 bg-white rounded border border-slate-100 flex-wrap gap-1">
+                        <b>{s.source === 'warehouse' ? 'Warehouse' : s.source === 'hub' ? 'Hub' : 'Earlier log'}</b>
                         <div className="flex-1 font-semibold text-slate-700 min-w-[100px]">{getUserName(s.user_id)}</div>
                         <div className="text-emerald-600 font-mono">🟢 {start}</div>
                         <span className="text-slate-400">→</span>
@@ -587,6 +812,13 @@ function SessionsView({ users, sessions, dateFrom, dateTo, filterUserId, setFilt
                         {s.logout_reason === 'auto_timeout' && (
                           <span className="px-1 py-0.5 rounded bg-red-50 text-red-700 text-[9px] font-bold">AUTO TIMEOUT / تلقائي</span>
                         )}
+                        {(s.idle_periods || []).map((period, i) => (
+                          <div key={i} className="basis-full pl-3 border-l-2 border-amber-400">
+                            <b>This session only · Idle</b> {fmtET(period.idle_at, 'time')} · {fmtSeconds(period.seconds)}
+                            {period.returned_at ? <span> · <b>Returned</b> {fmtET(period.returned_at, 'time')}</span>
+                              : s.logout_at ? <span> · {s.logout_reason === 'auto_timeout' ? 'Automatic logout' : 'Signed out'} {endStr}</span> : ' · Session still idle'}
+                          </div>
+                        ))}
                         {s.logout_reason === 'manual' && (
                           <span className="px-1 py-0.5 rounded bg-blue-50 text-blue-700 text-[9px] font-bold">MANUAL / يدوي</span>
                         )}

@@ -1,0 +1,111 @@
+import { timingSafeEqual } from 'node:crypto';
+import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { verifiedCaller } from '../../../../lib/verified-caller';
+import { loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
+import { windowFloorFor } from '../../../../lib/visibility-window-server';
+import { warehouseFeedConfig } from '../../../../lib/warehouse-feed-config';
+import { readPreloadOrders } from '../../../../lib/preload-warehouse-27';
+import { DraftIssue, draftDetails, validateBilling, visibleDraft } from '../../../../lib/preload-draft-27';
+
+export const dynamic='force-dynamic';
+export const maxDuration=60;
+
+function response(body,status=200) {
+  return NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store'}});
+}
+function failure(error) {
+  return error instanceof DraftIssue ? response({ok:false,error:error.message},error.status) :
+    response({ok:false,error:'Could not verify the draft. Reload Invoices before retrying.'},503);
+}
+function admin() {
+  return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,
+    {auth:{persistSession:false,autoRefreshToken:false}});
+}
+async function access(req,body) {
+  const who=await verifiedCaller(req,body,createClient);
+  if(who.error || !who.userId) throw new DraftIssue(who.error||'Sign in again.',who.status||401);
+  const db=admin();
+  const ctx=await loadUserPermissions(db,who.userId);
+  if(!ctx?.role || (ctx.readError && !ctx.isSuperAdmin)) throw new DraftIssue('Unable to verify invoice access.',503);
+  const has=permission=>userHasPermission(ctx,permission);
+  if(!has('invoices.view')) throw new DraftIssue('Invoice viewing access is required.',403);
+  const win=await windowFloorFor(db,ctx);
+  if(win.error) throw new DraftIssue('Unable to verify the invoice history window.',503);
+  return {db,actor:who.userId,floor:win.floor,canWrite:has('invoices.create')||has('invoices.edit'),canConfirm:has('invoices.approve')};
+}
+async function list(db,floor) {
+  const result=await db.rpc('list_preload_invoices_27');
+  if(result.error || !Array.isArray(result.data)) throw new DraftIssue('Unable to load drafts. Please retry.',503);
+  return result.data.filter(row=>row.status!=='confirmed' && visibleDraft(row,floor));
+}
+async function currentOrder(id) {
+  const orders=await readPreloadOrders().catch(()=>{throw new DraftIssue('Could not reach Warehouse. Please retry.',503);});
+  const order=orders.find(o=>o.order_id===id);
+  if(!order) throw new DraftIssue('Check the Warehouse order, stage and reference before continuing.',409);
+  return order;
+}
+// Only the live Warehouse can request a refresh. Its notification contains
+// a lookup key, never invoice fields, user credentials or a posting action.
+async function reserved(req,id) {
+  const cfg=warehouseFeedConfig(process.env);
+  const received=Buffer.from(req.headers.get('x-hub-feed-token')||'');
+  const secret=Buffer.from(cfg.token||'');
+  if(process.env.VERCEL_ENV!=='production' || cfg.error || cfg.source!=='nextrade-live' ||
+      !secret.length || received.length!==secret.length || !timingSafeEqual(received,secret)) {
+    throw new DraftIssue('Warehouse authentication required.',401);
+  }
+  const seen=new Date().toISOString(), order=await currentOrder(id);
+  const db=admin();
+  const index=await db.rpc('refresh_america_ref_25',{p_id:id,p_release:order.release,
+    p_stage:order.stage,p_ref:order.america_reference,p_seen:seen});
+  if(index.error) throw new DraftIssue('Warehouse index unavailable.',503);
+  const enqueue=await db.rpc('observe_preload_customers_27',{p_orders:[order]});
+  if(enqueue.error) throw new DraftIssue('Draft observation unavailable.',503);
+  return response({ok:true});
+}
+export async function GET(req) {
+  try {
+    const {db,floor,canWrite,canConfirm}=await access(req,{});
+    return response({ok:true,drafts:await list(db,floor),canWrite,canConfirm});
+  } catch(error) { return failure(error); }
+}
+
+export async function POST(req) {
+  try {
+    if(Number(req.headers.get('content-length'))>3000000) throw new DraftIssue('This invoice is too large.',413);
+    const body=await req.json().catch(()=>null);
+    const id=body?.order_id;
+    if(!Number.isSafeInteger(id)||id<=0) throw new DraftIssue('Choose a valid order.');
+    if(body.event==='america_reserved') return await reserved(req,id);
+    const {db,actor,floor,canWrite,canConfirm}=await access(req,body);
+    const {action,revision}=body;
+    if(!['save','review','reopen','confirm'].includes(action) || !Number.isSafeInteger(revision) || revision<1)
+      throw new DraftIssue('Choose a valid draft action.');
+    if(action==='confirm' ? !canConfirm : !canWrite) throw new DraftIssue('You do not have access to this invoice action.',403);
+    const row=(await list(db,floor)).find(d=>Number(d.order_id)===id);
+    if(!row) throw new DraftIssue('The draft is unavailable. Refresh Invoices to check whether it was confirmed.',404);
+    const stored=action==='confirm'||action==='reopen';
+    if(revision!==row.revision || row.status!==(stored?'review':'draft'))
+      throw new DraftIssue('This draft changed. Reload before continuing.',409);
+    if(row.blocked_reason) throw new DraftIssue(row.blocked_reason,409);
+    const complete=action==='review'||action==='confirm';
+    const details=draftDetails(stored?row.header:body.header,stored?row.items:body.items,complete,floor);
+    if(complete) await validateBilling(db,row,details);
+    if(action==='confirm') {
+      const order=await currentOrder(id);
+      if(order.release!==row.release_number || 'AMERICA '+order.america_reference!==row.invoice_number ||
+         order.customer_name.trim().toLowerCase()!==row.warehouse_customer.trim().toLowerCase())
+        throw new DraftIssue('The customer, release or America number changed. Verify the Warehouse order first.',409);
+    }
+    const result=await db.rpc('write_preload_invoice_27',{p_order_id:id,p_revision:revision,p_actor:actor,
+      p_action:action,p_header:stored?null:details.header,p_items:stored?null:details.items});
+    if(result.error || !result.data) {
+      const msg=result.error?.message||'';
+      if(result.error?.code==='P0001' && /^(Select an active KTC US customer|Check the selected KTC US product|This draft changed|Enter a reason|Choose shipping terms|The customer changed|Wait for a current Warehouse|An invoice already uses|Check the order details|Enter a positive shipping cost|Check the shipping cost)/.test(msg))
+        throw new DraftIssue(msg,409);
+      throw new DraftIssue('Unable to save. Refresh Invoices and check the customer, lines and Warehouse reference.',409);
+    }
+    return response({ok:true,draft:result.data});
+  } catch(error) { return failure(error); }
+}

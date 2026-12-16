@@ -15,6 +15,18 @@ function normalize(value) {
 export function parseRuleMatch(text, mode, normalizePhrase = value => String(value ?? '').trim().toLowerCase()) {
   const matchMode = mode ?? PHRASE_MATCH;
   if (isKeywordMatch(matchMode)) {
+    if (String(text).includes('"')) {
+      const terms=normalize(text).split(',').map(s=>s.trim());
+      const canonical=[];
+      for(const term of terms){
+        if(word.test(term)){canonical.push(term);continue;}
+        if(!/^"[^"]+"$/.test(term)) return {error:'Check the quoted names and commas.'};
+        const tokens=term.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)||[];
+        if(!tokens.length) return {error:'Each name needs letters or numbers.'};
+        canonical.push(tokens.length===1?tokens[0]:'"'+tokens.join(' ')+'"');
+      }
+      return {match_mode:matchMode,match_text:[...new Set(canonical)].sort().join(', ')};
+    }
     const keywords = normalize(text).split(/[\s,]+/u).filter(Boolean);
     if (!keywords.length || keywords.some(keyword => !word.test(keyword))) {
       return { error: 'Enter one or more words or codes separated by commas or spaces.' };
@@ -31,11 +43,15 @@ export function transactionWords(text) {
   return new Set(normalize(text).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu) || []);
 }
 
-export function keywordMatchLength(rule, words) {
+export function keywordMatchLength(rule, words, raw) {
   const required = rule.match_mode === ALL_KEYWORDS_MATCH;
   let specificity = 0;
-  for (const keyword of normalize(rule.match_text).split(/[\s,]+/u).filter(Boolean)) {
-    if (!words.has(keyword)) {
+  const terms=normalize(rule.match_text).match(/"[^"]+"|[^,\s]+/gu)||[];
+  for (const term of terms) {
+    const phrase=term.startsWith('"');
+    const keyword=phrase?term.slice(1,-1):term;
+    const found=phrase ? (' '+(normalize(raw).match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)||[]).join(' ')+' ').includes(' '+keyword+' ') : words.has(keyword);
+    if (!found) {
       if (required) { return 0; }
     } else {
       specificity = required ? specificity + keyword.length : Math.max(specificity, keyword.length);

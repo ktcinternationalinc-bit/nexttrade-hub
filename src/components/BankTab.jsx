@@ -9,7 +9,11 @@ import { fetchAllRows } from '../lib/fetch-all-rows';
 import { showOldLinkLines } from '../lib/bank-old-link-lines'; // GM 4 Dec — show (never move) lines still on a removed link
 import { floorDateFor, labelForWindow } from '../lib/visibility-window';
 import { useBankVisibility } from '../lib/use-bank-visibility';
+import BankCompanyForm from './BankCompanyForm';
+import { bankCompanyId } from '../lib/bank-company-directory';
 import { bankSessionHeaders } from '../lib/bank-visibility-client';
+import {useTransactionPages} from './TransactionPages';
+import BankAccountHistory from './BankAccountHistory';
 import StatementImport from './StatementImport'; // v55.83-QC — CSV import when Plaid can't get the history
 import { signInCards, linkStatus, newerLinkHolding, quietOlderLinkText, syncShortLine, isLive, accountLinkTag, linkNewestDate } from '../lib/bank-one-link'; // 5 Dec — one card per bank sign-in
 import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now need the sign-in (Max: "Yes, close them now")
@@ -17,7 +21,7 @@ import { hubFetch } from '../lib/hub-fetch'; // 5 Dec 2026 — these calls now n
 // These operational projections deliberately omit provider tokens and balances.
 const CONNECTION_FIELDS = 'id,institution_id,institution_name,status,last_synced,created_at,wave_business_id,last_sync_status,last_sync_error,initial_backfill_start_date,last_successful_posted_date,last_successful_plaid_sync_at';
 const ACCOUNT_FIELDS = 'id,connection_id,business_id,plaid_account_id,name,official_name,mask,type,subtype,iso_currency,is_read_only,updated_at,wave_business_id';
-const accountCompany = (account, connection) => account?.wave_business_id || connection?.wave_business_id || null;
+const accountCompany = (account, connection) => account?.wave_business_id || (connection?.status==='manual'?connection.wave_business_id:null) || null;
 const accountIsUnlinked = (account, connection) =>
   !!account.excluded_wave_business_id && account.excluded_wave_business_id === accountCompany(account, connection);
 // 5 Dec — the approved "sharp black" Hub look (25 Nov: true black, square edges, solid status blocks, one gold accent) for the bank
@@ -69,9 +73,11 @@ const lastPullWords = (iso) => {
 
 export default function BankTab({ user, supabase, modulePerms, userProfile, onGoToBankReview }) {
   const { canViewBankBalances: seeBankBalances } = useBankVisibility();
-  const [connections, setConnections] = useState([]);
+  const [allConnections, setConnections] = useState([]);
+  const connections = allConnections.filter(c => !bankCompanyId(c.wave_business_id));
   const [archivedConns, setArchivedConns] = useState([]); // GM 4 Dec — removed links, only so their kept lines can be SHOWN (tagged "old link")
-  const [plaidAccts, setPlaidAccts] = useState([]);
+  const [allAccounts, setPlaidAccts] = useState([]);
+  const plaidAccts = allAccounts.filter(a => !bankCompanyId(a.wave_business_id));
   const [transactions, setTransactions] = useState([]);
   const [invoices, setInvoices] = useState([]);
   const [loading, setLoading] = useState(false);
@@ -105,6 +111,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [bizRegistry, setBizRegistry] = useState([]);
+  const [registryLoaded,setRegistryLoaded]=useState(false);
   const [assignSel, setAssignSel] = useState({}); // { connId: wave_business_id }
   const [acctAssignSel, setAcctAssignSel] = useState({}); // v55.83-IV — { plaid_account_id: wave_business_id }
   const [assigning, setAssigning] = useState(false);
@@ -141,8 +148,48 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     putPrivMsg(a.plaid_account_id, { ok: true, text: 'saving…' });
   };
   const canViewAllAccounts = isSuperAdmin || !!(modulePerms && modulePerms['bank.view_all_accounts'] === true); /* v55.83-UG (Max, Nov 18: "the admin should not just have access, i need to give him access") — only the super admin bypasses; admins/owners use their switches */
-  const bizLabel = (id) => { if (!id) return 'Unassigned'; const e = bizRegistry.find(b => b.wave_business_id === id); return e ? (e.label || id) : id; };
+  const [privateLinks, setPrivateLinks] = useState([]);
+  const [privateAccounts, setPrivateAccounts] = useState([]);
+  const [extraCompanies, setExtraCompanies] = useState([]);
+  const bankOnly = bankCompanyId(siloSel);
+  const bankCompanies = bizRegistry.concat(extraCompanies);
+  const extraLinks = bankOnly ? privateLinks.filter(c => c.wave_business_id === siloSel) : [];
+  const companyCall = async (body) => {
+    const res = await fetch('/api/accounting/statements', { method: 'POST', headers: await bankSessionHeaders(supabase, true), body: JSON.stringify(body) });
+    return res.json();
+  };
+  useEffect(() => {
+    let current = true;
+    if (isSuperAdmin && !loading) companyCall({ action: 'private_bank_links' }).then(data => {
+      if (!current) return;
+      if (!data.ok) throw new Error();
+      setPrivateLinks(data.links);
+      setPrivateAccounts(data.accounts);
+      setExtraCompanies(data.companies.filter(c => bankCompanyId(c.key)).map(c => ({ wave_business_id: c.key, label: c.name, is_production: true })));
+    }).catch(() => { if (current) setError('The private bank company list could not be loaded. Refresh before adding a company.'); });
+    else if (!isSuperAdmin) { setExtraCompanies([]); setPrivateLinks([]); setPrivateAccounts([]); }
+    return () => { current = false; };
+  }, [isSuperAdmin, loading]); // eslint-disable-line
+  const bizLabel = (id) => { if (!id) return 'Unassigned'; const e = bankCompanies.find(b => b.wave_business_id === id); return e ? (e.label || id) : id; };
   const canManageLinks = isSuperAdmin || modulePerms?.['bank.connections'] === true;
+  const [cardReport,setCardReport] = useState(null);
+  const [checkingCards,setCheckingCards] = useState(false);
+  const [cardError,setCardError] = useState('');
+  async function checkCards(run) {
+    if (!isSuperAdmin || checkingCards) return;
+    setCheckingCards(true);
+    setCardError('');
+    try {
+      const response = await fetch('/api/plaid/card-history', {
+        method: run ? 'POST' : 'GET', headers: await bankSessionHeaders(supabase,true), cache: 'no-store'
+      });
+      const data = await response.json();
+      if (!response.ok || !Array.isArray(data.cards)) throw new Error(data.error || 'Card history unavailable.');
+      setCardReport(data.cards);
+      if (run) await loadData();
+    } catch (err) { setCardError(err.message || 'Could not check history. Try again.'); }
+    finally { setCheckingCards(false); }
+  }
   // v55.83-JX — connection-level assign via the service-role route (RLS-proof + schema-safe; the old
   // browser write tried assigned_at/assigned_by columns that don't exist on the live table → "Assign failed").
   const assignConnection = async (conn) => {
@@ -213,14 +260,14 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       setAssigning(false);
     }
   };
-  const deleteLinkButton = (conn) => canManageLinks && (
+  const deleteLinkButton = (conn) => canManageLinks && !isSharedLink(conn) && (
     <button type="button" onClick={() => removeBankLink(conn)} disabled={assigning || syncing}
       className="disabled:opacity-50" style={BK_DANGER}>
       Delete bank link
     </button>
   );
   const unlinkAccountButton = (account, conn) => canManageLinks && accountCompany(account, conn) && (
-    <button type="button" onClick={() => accountCompany(account, conn) === 'RTM_BOOKS'
+    accountCompany(account,conn)===activeBiz && <button type="button" onClick={() => accountCompany(account, conn) === 'RTM_BOOKS'
       ? setHistoryChoice({ conn, account }) : removeBankLink(conn, account)} disabled={assigning || syncing}
       aria-label={'Remove ' + (account.mask ? 'account ending in ' + account.mask : account.name || 'account') + ' from ' + bizLabel(accountCompany(account, conn))}
       className="disabled:opacity-50" style={BK_DANGER}>
@@ -234,14 +281,14 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     if (!bizId) { setError('Choose a silo for this account.'); return; }
     setAssigning(true); setError(''); setSyncShort(''); setSyncConn(null);
     try {
-      const res = await fetch('/api/accounting/bank-write', { method: 'POST', headers: await bankSessionHeaders(supabase, true), body: JSON.stringify({ action: 'assign_account_silo', plaid_account_id: a.plaid_account_id, wave_business_id: bizId, user_id: (userProfile && userProfile.id) || null }) });
+      const res = await fetch('/api/accounting/bank-write', { method: 'POST', headers: await bankSessionHeaders(supabase, true), body: JSON.stringify({ action: 'assign_account_silo', connection_id:a.connection_id, initial_assignment:!a.wave_business_id, plaid_account_id: a.plaid_account_id, wave_business_id: bizId, user_id: (userProfile && userProfile.id) || null }) });
       const j = await res.json();
       if (!j || !j.ok) { setError('Account assign failed: ' + ((j && j.error) || 'unknown')); }
-      else { setNotice('Account ··' + (a.mask || a.plaid_account_id) + ' assigned to ' + bizLabel(bizId) + ' — ' + (j.restamped || 0) + ' transaction(s) restamped.'); await loadData(); }
+      else { setNotice('Account ··' + (a.mask || a.plaid_account_id) + ' assigned to ' + bizLabel(bizId) + (j.assigned ? '. The next history check will import available dates.' : ' — ' + (j.restamped || 0) + ' transaction(s) restamped.')); await loadData(); }
     } catch (e) { setError('Account assign failed: ' + ((e && e.message) || e)); }
     setAssigning(false);
   };
-  useEffect(() => { fetchAllRows('wave_business_registry', '*').then((r) => setBizRegistry((r && r.data) || [])).catch(() => {}); }, []);
+  useEffect(() => { fetchAllRows('wave_business_registry', '*').then((r) => setBizRegistry((r && r.data) || [])).catch(() => {}).finally(()=>setRegistryLoaded(true)); }, []);
   // v55.83-BU — know which Plaid environment is live (sandbox vs production) and
   // whether the keys are configured, so the UI tells the truth instead of a
   // hardcoded "Sandbox mode" label.
@@ -326,7 +373,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
 
   // v55.83-GI — re-runs when bizRegistry loads, so the first scope isn't computed against an empty
   // registry (which would briefly show all silos' transactions).
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => { if(registryLoaded) loadData(); }, [loadData,registryLoaded]);
 
   // v55.83-KG (Max — "where is the toggle to go from one silo to the next") — keep the page-level silo
   // switcher in sync with the active accounting silo, and switching it re-scopes the whole Bank page.
@@ -336,6 +383,12 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     if (company === 'RTM_BOOKS') setBackfillWin('all');
   }, []);
   function switchSilo(id) {
+    if (bankCompanyId(id)) {
+      setSiloSel(id);
+      setBackfillWin('all');
+      setShowOtherSilos(false);
+      return;
+    }
     setActiveWaveBusiness(id || '');
     setSiloSel(id || '');
     setBackfillWin(id === 'RTM_BOOKS' ? 'all' : '90');
@@ -401,6 +454,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           });
           const exData = await exRes.json();
           if (exData.error) { setError(exData.error); return; }
+          if (bankCompanyId(chosenBiz) || bankOnly) switchSilo(chosenBiz);
           // v55.83-JT/JY — surface a backfill-date-not-saved OR account-not-assigned problem immediately.
           if (exData.backfill_saved === false && _bfStart) {
             setNotice('Bank connected, but the backfill start date (' + _bfStart + ') could not be saved — run sql/v55-83-JR-plaid-incremental-sync.sql, then use “Re-pull history” to backfill.');
@@ -411,6 +465,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           // Auto-sync after connecting: a first connect should pull the full chosen backfill window.
           // TT — 'continue' sends NO start date, so the server starts from the last date already in the Hub (or, for an account
           // the Hub has never seen, from the window saved at connect). 'period' pulls exactly the requested period.
+          if(exData.awaiting_assignment){setNotice('Bank connected. Confirm a company for each new account below. Existing owners are unchanged.');return;}
           if (exData.connection?.id) await syncTransactions(exData.connection.id, 0, connectFrom === 'period');
           } catch (exchangeError) {
             setError(exchangeError && exchangeError.message || 'The bank connection could not be completed. Sign in and try again.');
@@ -651,7 +706,8 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const hiddenRtmAccountIds = new Set(plaidAccts.filter(a =>
     siloSel === 'RTM_BOOKS' && a.excluded_wave_business_id === siloSel && a.hide_unlinked_transactions
   ).map(a => a.plaid_account_id));
-  const linkedAccounts = plaidAccts.filter(a => !excludedAccountIds.has(a.plaid_account_id));
+  const waitingAccounts=plaidAccts.filter(a=>connById[a.connection_id]?.status==='active' && !a.wave_business_id && !a.excluded_wave_business_id);
+  const linkedAccounts = plaidAccts.filter(a => !excludedAccountIds.has(a.plaid_account_id) && !waitingAccounts.includes(a));
   const canonicalByKey = {}; const supersededAcctIds = {}; const aliasIdsByKey = {};
   // 5 Dec (Max: "one link per bank") — the live copy of each real account is the one that RECEIVES lines (its newest line, or the
   // day its last good pull reached; a failed pull does not count — lib/bank-one-link signInCards), never the latest "last synced"
@@ -745,6 +801,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     if (view === 'oldlink') return !!t._oldLink;
     return true;
   });
+  const ledgerPage=useTransactionPages([siloSel,view,acctFilter,viewRange])(filtered.length);
   const oldLinkInScope = scopedTxns.filter(t => t._oldLink).length;
 
   // v55.83-XT — pending lines and marked duplicate copies never count in these totals (they still show in the list, labelled)
@@ -787,9 +844,9 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   var otherCards = cardsFor(otherSilo);
 
   // the live links "Sync all banks" pulls: the live link of each bank card of this company (never an older, removed or statement-only link)
-  const syncTargets = activeCards.map(function (card) { return card.primary; }).filter(function (c) { return c && isLive(c) && !supersededConnIds[c.id] && (!!c.wave_business_id || acctsByConn(c).length > 0); });
+  const syncTargets = bankOnly ? extraLinks.filter(isLive) : activeCards.map(function (card) { return card.primary; }).filter(function (c) { return c && isLive(c) && !supersededConnIds[c.id] && (!!c.wave_business_id || acctsByConn(c).length > 0); });
   // "Last pull": the newest last_synced across this company's live links
-  let lastPullIso = ''; thisSilo.forEach(function (c) { if (isLive(c) && c.last_synced && String(c.last_synced) > lastPullIso) { lastPullIso = String(c.last_synced); } });
+  let lastPullIso = ''; (bankOnly ? extraLinks : thisSilo).forEach(function (c) { if (isLive(c) && c.last_synced && String(c.last_synced) > lastPullIso) { lastPullIso = String(c.last_synced); } });
   // Housekeeping: everything that is not the banks or the lines sits under one closed heading, one drill-down per topic
   const unassigned = siloSel === 'RTM_BOOKS' ? [] : connections.filter(function (c) { return !c.wave_business_id; });
   const plaidProblem = !!plaidStatus && (plaidEnv !== 'production' || plaidStatus.hasKeys === false); // normal (production, keys set) needs no message
@@ -825,21 +882,77 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         <span style={{ flex: 1 }} />
         <label style={{ fontSize: 11, fontWeight: 700, color: BK.ink3 }}>Company</label>
         <select value={siloSel} onChange={function (e) { switchSilo(e.target.value); }} style={BK_SELECT} title="Switch company. The bank accounts below change to that company's.">
-          {bizRegistry.length === 0 ? <option value="">(loading companies…)</option> : null}
-          {bizRegistry.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' · Test' : '')}</option>; })}
+          {bankCompanies.length === 0 ? <option value="">(loading companies…)</option> : null}
+          {bankCompanies.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' · Test' : '')}</option>; })}
         </select>
+        {isSuperAdmin && <BankCompanyForm submit={companyCall} onCreated={c => {
+          setExtraCompanies(list => list.concat({ wave_business_id: c.key, label: c.name, is_production: true }));
+          switchSilo(c.key);
+        }} />}
         <button type="button" onClick={function () { syncAllBanks(syncTargets); }} disabled={syncing || assigning || syncTargets.length === 0 || !!(syncAll && syncAll.busy)}
           title={syncTargets.length ? 'Pull new lines now for every bank of this company, one after another.' : 'No live bank link for this company yet.'}
           className="disabled:opacity-50" style={{ ...BK_GOLD, padding: '9px 18px', fontSize: 14 }}>
           {syncAll && syncAll.busy ? 'Syncing ' + syncAll.at + ' of ' + syncAll.n + '…' : 'Sync all banks'}
         </button>
-        <button type="button" onClick={function () { setError(''); setConnectBizSel(getActiveWaveBusiness() || ''); setConnectModalOpen(true); }} style={{ ...BK_BTN.plain, padding: '8px 12px', fontSize: 12 }}>
+        <button type="button" onClick={function () { setError(''); setConnectBizSel(siloSel || getActiveWaveBusiness() || ''); setConnectModalOpen(true); }} style={{ ...BK_BTN.plain, padding: '8px 12px', fontSize: 12 }}>
           + Connect bank
         </button>
       </div>
       <div data-testid="bank-sync-line" style={{ marginTop: 8, fontSize: 12, color: BK.ink3 }}>
         The Hub pulls new bank lines by itself every 2 hours. Last pull: <b style={{ color: BK.ink2 }}>{lastPullWords(lastPullIso || null)}</b>. Press Sync all banks to pull now.
       </div>
+      {!bankOnly && canManageLinks && waitingAccounts.length>0 && <section style={{...BK_MSG.amber,marginTop:10}}>
+        <b>Choose a company for each new account ({waitingAccounts.length})</b>
+        <p>New imports wait here until you confirm. Other accounts stay connected. Check each number against your bank.</p>
+        {waitingAccounts.map(a=>{
+          const c=connById[a.connection_id];
+          const picked=acctAssignSel[a.plaid_account_id];
+          const possible=[...new Set(plaidAccts.filter(x=>a.mask && x.mask===a.mask && x.wave_business_id && x.type===a.type && x.subtype===a.subtype &&
+            !x.excluded_wave_business_id && connById[x.connection_id]?.institution_name===c.institution_name).map(x=>bizLabel(x.wave_business_id)))];
+          return <div key={a.plaid_account_id} className="flex gap-2 items-center flex-wrap py-2">
+            <b>{c.institution_name} · {a.name||a.subtype} ··{a.mask||'unknown'}</b>
+            {possible.length>0 && <span>Same ending in {possible.join(' / ')} · verify ownership</span>}
+            <select style={BK_SELECT} aria-label={'Owner of account ending '+a.mask} value={picked||''}
+              onChange={e=>{const value=e.target.value;setAcctAssignSel(prev=>({...prev,[a.plaid_account_id]:value}));}}>
+              <option value="">Select company</option>
+              {bizRegistry.map(b=><option key={b.wave_business_id} value={b.wave_business_id}>{b.label}</option>)}
+            </select>
+            <button type="button" style={BK_BTN.plain} disabled={!picked||assigning||syncing}
+              onClick={()=>{if(window.confirm('Assign only '+c.institution_name+' ··'+a.mask+' to '+bizLabel(picked)+' for future imports?'))assignAccount(a);}}>Confirm owner</button>
+          </div>;
+        })}
+      </section>}
+      {!bankOnly && isSuperAdmin && connections.some(isSharedLink) && <details style={{marginTop:12,color:BK.ink,fontSize:13}}>
+        <summary style={{...BK_SUMMARY,fontWeight:750}}>Shared bank logins · Account owners</summary>
+        <p style={{margin:'7px 0'}}>Each account syncs to its own company. Keep the other accounts selected at the bank.</p>
+        {connections.filter(isSharedLink).map(c=><div key={c.id}>
+          <strong>{c.institution_name}</strong>
+          {acctsByConn(c).map(a=><div key={a.plaid_account_id} style={{padding:5,borderBottom:'1px solid '+BK.line}}>
+            {a.name||a.subtype} ··{a.mask} → <b style={{color:BK.green}}>{bizLabel(a.wave_business_id)}</b>
+          </div>)}
+        </div>)}
+      </details>}
+      {isSuperAdmin && <BankAccountHistory supabase={supabase} companyName={bizLabel} syncing={syncing} onSync={loadData} />}
+      {isSuperAdmin && <details style={{marginTop:10,fontSize:13}} onToggle={e=>{if(e.currentTarget.open && !cardReport) checkCards(false);}}>
+        <summary style={{...BK_SUMMARY,fontWeight:700}}>Credit card history · All available dates</summary>
+        <p style={{margin:'8px 0'}}>History checks run automatically. The dates below cover posted transactions available from each bank. Months count distinct months with activity.</p>
+        <button type="button" disabled={checkingCards || syncing} style={BK_BTN.plain} onClick={()=>checkCards(true)}>
+          {checkingCards?'Checking card history…':'Check all credit cards now'}
+        </button>
+        <span style={{marginLeft:8}}>All companies · skips existing entries</span>
+        {cardError && <div role="alert" style={{color:BK.red}}>{cardError}</div>}
+        {cardReport && <div style={{overflowX:'auto'}}><table style={{width:'100%',textAlign:'left',marginTop:8}}>
+          <thead><tr>{['Card','Company','Posted dates','Months','Posted entries','Already in Hub','Added','Last check (ET)','Plaid history','Hub check'].map(h=><th key={h} style={{padding:6}}>{h}</th>)}</tr></thead>
+          <tbody>{cardReport.map((row,i)=>{
+            const words={scheduled:'Scheduled',checking:'Checking…',preparing:'Bank preparing history · retries automatically',verified:'Available entries verified',available_only:'Shorter history returned · check earlier statements',review:'Review '+row.held+' unmatched entries',reconnect:'Reconnect this card',check_card:'Check card assignment',unconfirmed:'Awaiting bank confirmation'};
+            return <tr key={i} style={{borderTop:'1px solid '+BK.line}}>
+              {[row.bank+' ••'+row.mask,bizLabel(row.company),row.oldest?row.oldest+' – '+row.newest:'—',row.months??'—',row.posted??'—',row.matched??'—',row.added??'—',
+                row.checked?new Date(row.checked).toLocaleString('en-US',{timeZone:'America/New_York',dateStyle:'short',timeStyle:'short'}):'—',
+                row.provider==='HISTORICAL_UPDATE_COMPLETE'?'Ready':row.state==='preparing'?'Preparing':'Unconfirmed',words[row.state]||'Retry scheduled'].map((v,j)=>
+                <td key={j} style={{padding:6,color:j===9?(row.state==='verified'?BK.green:BK.ink2):BK.ink}}>{v}</td>)}
+            </tr>;
+          })}</tbody></table>{cardReport.length===0 && <p>No connected credit cards.</p>}</div>}
+      </details>}
       {syncAll && (syncAll.busy || syncAll.text) && (
         <div role="status" style={{ ...BK_LINE, borderColor: syncAll.busy ? BK.line2 : syncAll.ok ? BK.green : BK.red, color: syncAll.busy ? BK.ink2 : syncAll.ok ? BK.green : BK.red }}>
           <span style={{ flex: 1 }}>{syncAll.text}</span>
@@ -848,7 +961,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       )}
 
       {/* SiloBanner only when something is off: a Test company, an unregistered one, or writes switched off */}
-      {siloWarn && (
+      {!bankOnly && siloWarn && (
         <div style={{ marginTop: 10 }}>
           <SiloBanner
             registered={!!siloReg}
@@ -893,16 +1006,16 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         <div className="fixed inset-0 z-[210] flex items-start justify-center" style={{ padding: 16, background: 'rgba(0,0,0,0.75)' }} onClick={function () { setConnectModalOpen(false); }}>
           <div onClick={function (e) { e.stopPropagation(); }} style={{ maxWidth: 480, width: '100%', background: BK.panel, color: BK.ink, border: '1px solid ' + BK.line2, borderRadius: 2 }}>
             <div className="flex justify-between items-center" style={{ borderBottom: '1px solid ' + BK.line2, padding: '14px 20px' }}>
-              <div className="text-base font-extrabold">Which accounting silo does this bank belong to?</div>
+              <div className="text-base font-extrabold">Which company are you connecting?</div>
               <button onClick={function () { setConnectModalOpen(false); }} className="text-xl font-bold" style={{ width: 32, height: 32, background: 'none', border: 0, color: BK.ink, cursor: 'pointer' }}>✕</button>
             </div>
             <div className="p-4">
-              <p className="text-xs mb-3" style={{ color: BK.ink2 }}>This bank connection — and every transaction it imports — will belong to the silo you pick here. Choose carefully: it keeps Test and Production separate.</p>
-              {bizRegistry.length === 0 ? (
+              <p className="text-xs mb-3" style={{ color: BK.ink2 }}>One sign-in can cover KTC, RTM and Nextrade. Keep existing bank permissions in place. After connecting, confirm the company for each new account in the Hub.</p>
+              {bankCompanies.length === 0 ? (
                 <div className="p-3 text-sm font-semibold" style={{ ...BK_MSG.amber, marginTop: 0 }}>No Wave businesses are registered yet. Register one in Accounting → Wave Import before connecting a bank.</div>
               ) : (
                 <div className="space-y-2">
-                  {bizRegistry.map(function (b) {
+                  {bankCompanies.map(function (b) {
                     var sel = connectBizSel === b.wave_business_id;
                     var isTest = b.is_production === false;
                     return (
@@ -916,6 +1029,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   })}
                 </div>
               )}
+              {bankCompanyId(connectBizSel) && <p style={BK_MSG.amber}>Select only accounts belonging to {bizLabel(connectBizSel)} in Plaid. Use a separate connection for each company.</p>}
               {/* v55.83-JT — explicit BACKFILL window chosen BEFORE opening Plaid Link. */}
               <div className="mt-3 pt-3" style={{ borderTop: '1px solid ' + BK.line }}>
                 <label className="block text-[12px] font-bold mb-1" style={{ color: BK.ink }}>Which transactions to bring in</label>
@@ -951,6 +1065,18 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         </div>
       )}
 
+      {bankOnly ? <section aria-label="Company bank accounts" style={{ marginTop: 16 }}>
+        {syncShort && <div role="status">{syncShort}</div>}
+        <h3 style={{ fontWeight: 700 }}>{bizLabel(siloSel)} · Private bank accounts</h3>
+        <p>Use Bank reconciliation &amp; statements in the Tax portal to open statements and reconcile this company.</p>
+        {!extraLinks.length && <p>No bank connected. Choose + Connect bank and select only this company’s accounts.</p>}
+        {extraLinks.map(c => <div key={c.id} style={{ marginTop: 10, padding: 12, border: '1px solid ' + BK.line }}>
+          <b>{c.institution_name}</b> · {c.status} · Last sync {c.last_synced ? fmtET(c.last_synced, 'date') : 'never'}
+          <button type="button" style={{ ...BK_BTN.plain, marginLeft: 8 }} disabled={syncing || !!syncAll?.busy} onClick={() => syncTransactions(c.id)}>Sync</button>
+          {privateAccounts.filter(a => a.connection_id === c.id && a.wave_business_id === siloSel).map((a, i) =>
+            <div key={i} style={{ marginTop: 6 }}>{a.name || a.type} ··{a.mask} · {a.iso_currency}</div>)}
+        </div>)}
+      </section> : <>
       {/* 2. BANK CARDS — 5 Dec (Max: "This is such a spaghetti mess ... make it user friendly and clean and sharp"). ONE card per bank
           sign-in: links of the same bank whose accounts share a last 4 are one card, and each account is shown once, from the link that
           really receives its lines (lib/bank-one-link signInCards). Card header: bank, one status word, newest line, one Sync button.
@@ -1035,13 +1161,13 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                   <span style={{ fontSize: 12, color: BK.ink3 }}>{cnt + ' line' + (cnt === 1 ? '' : 's') + (newestD ? (' · last line ' + newestD) : ' · no lines yet')}</span>
                   {linkTag && <span data-link-tag={linkTag.tone} style={linkTag.tone === 'red' ? { ...BK_TAG.red, marginLeft: 0 } : BK_TAG.amber} title={linkTag.title}>{linkTag.text}</span>}
                   {oldCnt > 0 && <button type="button" onClick={function () { setAcctFilter(a.plaid_account_id); setView('oldlink'); }} title="These lines still sit on a removed bank link for this account. They already count in the reports. Click to list them." style={BK_TAG.amberBtn}>{oldCnt} on an old link</button>}
-                  {canManageLinks && <details style={{ fontSize: 11 }}>
+                  {canManageLinks && effSilo(a,c)===activeBiz && <details style={{ fontSize: 11 }}>
                     <summary style={BK_SUMMARY}>Manage</summary>
                     <div className="flex items-center gap-1 flex-wrap" style={{ marginTop: 4 }}>
                       {isSuperAdmin && <button type="button" onClick={function () { togglePrivate(a); }} title={privNote || 'Only you (and people you give “Bank: See private accounts”) see a private account’s transactions'} style={privAcc[a.plaid_account_id] ? BK_BTN.red : BK_BTN.plain}>{privAcc[a.plaid_account_id] ? '🔒 Private' : 'Make private'}</button>}
                       <select value={acctAssignSel[a.plaid_account_id] || a.wave_business_id || ''} onChange={function (e) { var v = e.target.value; setAcctAssignSel(function (p) { var n = Object.assign({}, p); n[a.plaid_account_id] = v; return n; }); }} style={BK_SELECT} title="Move this account and its transactions to another company">
                         <option value="">— company —</option>
-                        {bizRegistry.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' (Test)' : '')}</option>; })}
+                        {bankCompanies.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' (Test)' : '')}</option>; })}
                       </select>
                       <button onClick={function () { var bizId = acctAssignSel[a.plaid_account_id] || a.wave_business_id; if (!bizId) { setError('Choose a company for this account.'); return; } if (window.confirm('Move account ··' + (a.mask || a.plaid_account_id) + ' to ' + bizLabel(bizId) + ' and re-tag its ' + cnt + ' transaction(s)?')) { assignAccount(a); } }} disabled={assigning} style={BK_BTN.amber} title="Move this account to the chosen company and re-tag its existing transactions">{assigning ? '…' : 'Move account to this company'}</button>
                       {unlinkAccountButton(a, c)}
@@ -1076,6 +1202,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                     {syncing ? '⏳ Syncing…' : '🔄 Sync new transactions'}
                   </button>
                 </div>
+                {scopes.some(x=>isSharedLink(x.l)) && <div style={{...BK_MSG.amber,marginTop:8}}>Shared login · Each account stays with its assigned company. Keep other companies’ accounts selected at the bank.</div>}
                 {syncAnswer(c)}
                 {!anyCompanyAccounts ? (
                   <div style={{ ...BK_MSG.amber, marginTop: 8 }}>Account details pending — click “Sync new transactions” to pull account names &amp; masks.</div>
@@ -1245,7 +1372,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
                     <div className="flex items-center gap-2">
                       <select value={assignSel[c.id] || ''} onChange={function (e) { var v = e.target.value; setAssignSel(function (p) { var n = Object.assign({}, p); n[c.id] = v; return n; }); }} style={BK_SELECT}>
                         <option value="">— assign to silo —</option>
-                        {bizRegistry.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' (Test)' : ' (Production)')}</option>; })}
+                        {bankCompanies.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' (Test)' : ' (Production)')}</option>; })}
                       </select>
                       <button onClick={function () { assignConnection(c); }} disabled={assigning || !assignSel[c.id]} className="disabled:opacity-50" style={BK_BTN.amber}>{assigning ? 'Assigning…' : 'Assign'}</button>
                       {deleteLinkButton(c)}
@@ -1363,6 +1490,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         <div style={{ textAlign: 'center', padding: '28px 0', color: BK.ink3, fontSize: 13 }}>Loading...</div>
       ) : filtered.length > 0 ? (
         <div style={{ marginTop: 8, overflowX: 'auto', border: '1px solid ' + BK.line, borderRadius: 2 }}>
+          {ledgerPage.controls}
           <table data-testid="bank-ledger" style={{ width: '100%', borderCollapse: 'collapse', background: BK.bg }}>
             <thead>
               <tr>
@@ -1375,7 +1503,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
               </tr>
             </thead>
             <tbody>
-              {filtered.map(t => {
+              {filtered.slice(ledgerPage.start,ledgerPage.end).map(t => {
                 const isInflow = t.amount < 0; // Plaid: negative = money in
                 const matchedInv = t.matched_invoice_id ? invoices.find(i => i.id === t.matched_invoice_id) : null;
                 const acct = acctById[t.account_id];
@@ -1428,6 +1556,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         </div>
       ) : null}
 
+      </>}
       {/* v55.83-GX — The legacy in-tab Match Modal was REMOVED. It posted to the
           accounting-bypassing /api/plaid/match route (now 410 Gone). Matching and
           unmatching live only in Accounting → Bank Review & Matching. The Match /

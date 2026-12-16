@@ -25,6 +25,10 @@ import { readFeedBody } from '../../../../lib/warehouse-feed-read'; // v55.83-YA
 import { fetchAllPagesStrict } from '../../../../lib/paged-fetch';
 import { isInvoiceSettled, isSettleSqlMissing } from '../../../../lib/invoice-settled'; // Max 11 Dec 2026 — a settled invoice lets the order close
 import { orderWorkFeed } from '../../../../lib/order-work-feed';
+import { observeShippingDeadlines } from '../../../../lib/work-shipping-deadline';
+import { referenceBadges } from '../../../../lib/america-reference-25';
+import { deliveryFacts24 } from '../../../../lib/order-delivery-24';
+import { readDeliveryProof, observeOrderTiming } from '../../../../lib/observe-delivery-24';
 import { openByStage } from '../../../../lib/order-open-items';
 import { orderWorkFeedScope } from '../../../../lib/team-work-feed-server';
 import { nextMove } from '../../../../lib/order-next-move'; // Max 10 Dec: Now → Next and the full list the next move needs (the warehouse rule)
@@ -95,7 +99,7 @@ async function loadAll(db, opts) {
   // settled_at (Settled invoices, Max 11 Dec 2026: "it shows as the order is closed"): read when the column is there; before
   // sql/v55-83-invoice-settled.sql is run the invoices read exactly as before.
   var invSettledCol = true;
-  function invoiceQuery() { return db.from('accounting_invoices').select('id, invoice_number, release_number, po_so_number, accounting_customer_id, total_amount, wave_imported_paid, record_status, approval_status, wave_sync_status, invoice_date' + (invSettledCol ? ', settled_at' : '')); }
+  function invoiceQuery() { return db.from('accounting_invoices').select('id, invoice_number, wave_business_id, currency, release_number, po_so_number, source, wave_invoice_id, accounting_customer_id, total_amount, wave_imported_paid, record_status, approval_status, wave_sync_status, invoice_date' + (invSettledCol ? ', settled_at' : '')); }
   function readInvoices() {
     return opts?.workFeed
       ? fetchAllPagesStrict((from, to) => invoiceQuery().order('id').range(from, to))
@@ -131,6 +135,7 @@ async function loadAll(db, opts) {
   var site = String(feed.site || cfg.host || '').replace(/^https?:\/\//, '');
   var untracked = untrackedOf(feed); // UU
   var stageFields = !!(feed && feed.capabilities && feed.capabilities.order_stage_fields === true); // Max 11 Dec — the warehouse worked open_items out this time
+  var proof24 = await readDeliveryProof(db, cfg, feed);
   var out = [];
   (feed.orders || []).forEach(function (o) {
     if (opts && opts.orderId && Number(o.id) !== Number(opts.orderId)) { return; }
@@ -165,8 +170,22 @@ async function loadAll(db, opts) {
     ev.invoice_release_linked = releasesOf(o.release_number).some(function (key) {
       return (invByRel[key] || []).some(activeInvoice);
     });
+    var delivery = deliveryFacts24(o, Object.assign({capabilities:feed.capabilities},rows), histBy[o.id] || [], nowMs, proof24.get(String(o.id)));
+    ev.ship_day = delivery.ship_day;
+    ev.client_docs = delivery.client_docs;
+    ev.ship_at = delivery.ship_at;
+    // The scheduled delivery observer needs this after badge matching. Keep it out of report JSON.
+    const shipping = rows.shipping_in_process;
+    if (shipping) Object.defineProperty(ev, 'reference_row', {
+      enumerable: false,
+      value: { america_reference: shipping.america_reference, updated_at: shipping.updated_at }
+    });
     out.push(ev);
   });
+  const allForReferences = opts?.orderId ? (feed.orders || []).map(order => ({
+    order, reference_row: latestRow(stagesBy[order.id]?.shipping_in_process || [])
+  })) : out;
+  referenceBadges(out,invs,allForReferences);
   return { cfg: cfg, feed: feed, orders: out, tablesReady: tablesReady, untracked: Object.keys(untracked), generated_at: new Date(nowMs).toISOString() };
 }
 // v55.83-UC (Max, Nov 18) — rows marked "Non issue" or "Corrected": the ACTIVE archive entry per order (put back ones are history)
@@ -242,6 +261,8 @@ function archiveOut(row, extra) { return Object.assign({ ok: true, id: row.id, o
 function rowOf(ev, reviews, archives) {
   var o = ev.order;
   return { id: o.id, release_number: o.release_number, customer: o.customer_name, country: o.country, warehouse: o.warehouse_name, stage: ev.stage, stage_label: ev.stage_label,
+    ship_day: ev.ship_day || null, client_docs: ev.client_docs || null,
+    america_match: ev.america_match || null,
     scheduled: ev.deadline.scheduled || null, shipped_date: o.shipped_date || null, deadline: { state: ev.deadline.state, hours_left: ev.deadline.hours_left === undefined ? null : Math.round(ev.deadline.hours_left * 10) / 10, short_notice: !!ev.deadline.short_notice },
     readiness: ev.readiness, ...(reviews ? { invoice_review: reviewFor(reviews, archives, 'main', o.id, o.release_number, ev.invoice_release_linked) } : {}),
     invoice: { state: ev.invoice.state, words: ev.invoice.words, severe: ev.invoice.severe, numbers: ev.invoice.all.map(function (i) { return i.number; }), flags: ev.invoice.flags || [],
@@ -286,6 +307,9 @@ async function runDeadline(db, kind) {
       var cur = byId[a.order_id]; var why = !cur ? 'the order is no longer in the warehouse list' : (cur.deadline.state === 'reached' || cur.deadline.state === 'reached_late' ? 'reached Shipping In Process' : (cur.deadline.state === 'shipped' ? 'shipped' : (cur.order.status === 'cancelled' ? 'cancelled' : 'rescheduled or no longer applies')));
       await db.from('order_alerts').update({ resolved_at: new Date().toISOString(), resolved_why: why }).eq('id', a.id); resolved++;
     }
+    // Supervisor evidence is best effort. A failed observation must never change alert delivery or results.
+    try { await observeShippingDeadlines(db, all); } catch (error) { console.warn('Shipping deadline observation unavailable'); }
+    try { await observeOrderTiming(db, all); } catch (error) { console.warn('Delivery timing unavailable'); }
     var summary = { orders: all.orders.length, alerting: Object.keys(alerting).length, new_alerts: newOnes, emails_sent: sent, email_failures: sendErr, resolved: resolved, alerts_enabled: enabled, source: all.cfg.source };
     await db.from('order_review_runs').update({ finished_at: new Date().toISOString(), ok: sendErr === 0, summary: summary, error: sendErr ? sendErr + ' alert email(s) failed' : null }).eq('id', run.data.id);
     return { ok: true, summary: summary };

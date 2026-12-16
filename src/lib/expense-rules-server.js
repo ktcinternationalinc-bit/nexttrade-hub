@@ -136,15 +136,18 @@ export function ruleBucket(t, ruleCls) {
   if (t.category_source === 'rule') { return t.classification === ruleCls ? 'same' : 'rule'; }
   return t.classification === ruleCls ? 'same' : 'human';
 }
-async function batchSet(db, ids, cls, mode, outIds) {
+async function batchSet(db, ids, cls, mode, outIds, result) {
   var n = 0;
   for (var i = 0; i < ids.length; i += 200) {
     var chunk = ids.slice(i, i + 200);
     var q = db.from('bank_transactions').update({ classification: cls, category_source: 'rule' }).in('id', chunk)
+      .eq('wave_business_id', US_WAVE_BUSINESS_ID).is('transfer_group_id', null)
+      .not('pending', 'is', true).or('review_status.is.null,review_status.neq.duplicate')
       .not('category_verified', 'is', true); // a verified row is never touched
     if (mode === 'blank') { q = q.is('classification', null).or('category_source.is.null,category_source.neq.cleared'); } // re-check: never race a person (XU: nor a category a person took off)
     else if (mode === 'rule') { q = q.eq('category_source', 'rule'); }
     var r = await q.select('id');
+    if (r.error && result) result.problems = (result.problems || 0) + 1;
     if (!r.error && r.data) { n += r.data.length; if (outIds) { r.data.forEach(function (x) { outIds.push(x.id); }); } }
   }
   return n;
@@ -208,7 +211,10 @@ export async function applyRuleToAll(db, rule, opts) {
     if (pv.error) { return { error: pv.error }; }
     // v55.83-TR (Codex QA 17 Nov) — when a person's single pick spreads to look-alikes, a line in a PRIVATE account, one side of a
     // paired transfer, a pending line and a duplicate copy are never touched (they stay a person's call)
-    var keep = function (t) { return true; };
+    var keep = function (t) {
+      return !t.transfer_group_id && !isTransferCategory('ktc',t.classification) &&
+        (!o.visible || o.visible(t)) && (!o.floor || String(t.posted_date || t.date || '') >= o.floor);
+    };
     if (o.lookAlike) {
       var priv = await privateAccountSet(db);
       // Codex QA 17 Nov (recheck P1) — privacy unknown → ZERO look-alike changes (fail closed), with a visible reason
@@ -218,8 +224,8 @@ export async function applyRuleToAll(db, rule, opts) {
     }
     var ids = function (arr) { return arr.filter(keep).map(function (t) { return t.id; }); };
     res.ids = [];
-    var a1 = await batchSet(db, ids(pv.buckets.blank), rule.classification, 'blank', res.ids);
-    var a2 = await batchSet(db, ids(pv.buckets.rule), rule.classification, 'rule', res.ids);
+    var a1 = await batchSet(db, ids(pv.buckets.blank), rule.classification, 'blank', res.ids, res);
+    var a2 = await batchSet(db, ids(pv.buckets.rule), rule.classification, 'rule', res.ids, res);
     var a3 = o.overwrite_people === true ? await batchSet(db, ids(pv.buckets.human), rule.classification, 'any') : 0;
     // v55.83-WP — what each filled line was BEFORE (its own category and where that came from), so an undo can put back exactly that
     var byIdP = {}; pv.hits.forEach(function (t) { byIdP[t.id] = t; });
@@ -290,14 +296,14 @@ export async function applyExpenseRules(db, limit) {
   try {
     // v55.83-AHK — the SW flag and the AHK fields (money in / out, account, amount) are read when the database has them; before, exactly as before
     var rulesRes = await readWithOptional(function (cols) { return db.from('us_expense_rules').select(cols).eq('active', true).eq('auto_apply', true).limit(1000); },
-      'id, match_text, classification, auto_apply, active, hit_count', ['third_party_payer', 'direction', 'account_id', 'amount_min', 'amount_max']);
+      'id, match_text, classification, auto_apply, active, hit_count', ['third_party_payer', 'direction', 'account_id', 'amount_min', 'amount_max','auto_from']);
     if (rulesRes.error) { return { error: rulesRes.error.message }; }
     var rules = rulesRes.data || [];
     if (!rules.length) { return { applied: 0, scanned: 0, rules: 0 }; }
     var trK = await transferKeys(db);
     var catRules = rules.filter(function (r) { return !!r.classification && !trK[r.classification]; }); // v55.83-AHK — never a transfer
     // every row with NO category (any review status, money in and out) — blanks only on the automatic run
-    var got = await pageBankRows(db, 'id, name, merchant_name, classification, category_source, category_verified, direction, account_id, amount_abs', function (q) { return q.is('classification', null); });
+    var got = await pageBankRows(db, 'id, created_at, name, merchant_name, classification, category_source, category_verified, direction, account_id, amount_abs', function (q) { return q.is('classification', null); });
     if (got.error) { return { error: got.error }; }
     var byRule = {};
     got.rows.forEach(function (t) {

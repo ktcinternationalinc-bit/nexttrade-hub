@@ -22,7 +22,7 @@ var fs = require('fs');
 var path = require('path');
 var crypto = require('crypto');
 var Module = require('module');
-require('../node_modules/sucrase/register');
+require('sucrase/register');
 var React = require('react');
 var ReactDOMServer = require('react-dom/server');
 
@@ -133,7 +133,7 @@ var sGrid = {
 var gh = html(React.createElement(UI.Grid, { grid: sGrid, openId: null, onOpen: function () {}, onEmpty: function () {} }));
 var gRow = gh.split('<tr>').slice(2).filter(function (r) { return /First Test Bank/.test(r); })[0] || '';
 var gCells = gRow.split('<td').slice(2);
-function cellText(c) { var mk = c.match(/>([^<]*)<\/div>/); var bg = c.match(/background:(#[0-9a-f]{6})/); return (bg ? bg[1] : '') + '|' + (mk ? mk[1] : ''); }
+function cellText(c) { var mk = c.match(/<(?:button|div)\b[^>]*>([^<]*)</); var bg = c.match(/background:(#[0-9a-f]{6})/); return (bg ? bg[1] : '') + '|' + (mk ? mk[1] : ''); }
 check('Jan: the PDF agrees → green A, no RECHECK strip', cellText(gCells[0]) === '#16a34a|A' && !/RECHECK/.test(gCells[0]), cellText(gCells[0] || ''));
 check('Feb: the PDF differs → still green A, plus the amber RECHECK strip; the hover says the difference', cellText(gCells[1]) === '#16a34a|A' && /data-recheck="1"/.test(gCells[1]) && /RECHECK/.test(gCells[1]) && /difference 1\.00/.test(gCells[1]), (gCells[1] || '').slice(0, 400));
 check('Mar: accepted from the archive → green A✓; Apr (no archive month) → red !', cellText(gCells[2]) === '#16a34a|A✓' && cellText(gCells[3]) === '#dc2626|!', [cellText(gCells[2] || ''), cellText(gCells[3] || '')]);
@@ -153,8 +153,8 @@ check('history words: accepted from the archive; reopened says it was', /^Accept
 check('the statement panel: archive banner + accept through the same route action; the badge uses the shared rule; the previous archive month is not called "not reconciled"', /<ArchiveBanner d=\{d\} working=\{working\} onAccept=\{function \(\) \{ act\(\{ action: 'archive_accept' \}/.test(src) && /STATUS_COLOR\[shownStatus\(d\)\.key\]/.test(src) && /d\.prior_archive && d\.prior_archive\.reconciled === true/.test(src));
 var whats = read('src/components/WhatsNewWidget.jsx');
 check('What’s New: AHD at the top with Max’s words, the SQL file to run once, and a super-admin Technical item', whats.indexOf("version: 'v55.83-AHD'") > 0 && whats.indexOf("version: 'v55.83-AHD'") < whats.indexOf("version: 'v55.83-AHC'") && /just leave them as previously reconciled/.test(whats) && /sql\/v55-83-AHD-statement-accept-archive\.sql/.test(whats) && /superAdminOnly: true, text: 'Technical: shared rule monthCellStatus/.test(whats));
-check('the badge is AHD or a later build', /v55\.83-A(H[D-Z]|[I-Z][A-Z])/.test(read('src/app/page.jsx')));
-check('one upload and many uploads both run the after-upload steps (many: one at a time, in date order)', /return afterUploadSteps\(d, read, rights\)\.then\(function \(res\) \{ props\.onSaved\(d\.statement_id, read, res\); \}/.test(src) && /return afterUploadSteps\(d, it\.seg \|\| null, companyRights\)\.then/.test(src));
+check('the badge is AHD or a later build', /v55\.83-A(H[D-Z]|[I-Z][A-Z])/.test(read('src/components/WhatsNewWidget.jsx')) && read('src/app/page.jsx').includes('BUILD_HISTORY[0].version'));
+check('one upload and many uploads both run the after-upload steps (many: one at a time, in date order)', /return afterUploadSteps\(d, read, rights\)\.then\(function \(res\) \{ props\.onSaved\(d\.statement_id, read, res\); \}/.test(src) && /return afterUploadSteps\(d, it\.seg \|\| null, rightsByCompany\.get\(it\.account\.company\)\)\.then/.test(src));
 
 // ---------- 4. after an upload ----------
 console.log('4. after an upload: accept from the archive, keep, or reconcile by itself only when nothing is left to judge');
@@ -187,19 +187,20 @@ function readWith(over) { return Object.assign({}, READ, over || {}); }
     no('unread PDF lines', readWith({unread:1}), detail(), /read completely/);
     no('missing closing', readWith({closing:null}), detail(), /no closing balance/);
     no('gap after prior statement', READ, detail({gap:true}), /gap or overlap/);
-    no('ambiguous even when all candidate lines used', readWith({closing:120000,lines:[{date:'2026-01-05',amount:10000},{date:'2026-01-06',amount:10000}]}), detail({statement:Object.assign(detail().statement,{closing_minor:120000}),lines:[{id:'a',date:'2026-01-05',amount:10000,in_period:true},{id:'b',date:'2026-01-06',amount:10000,in_period:true}]}), /multiple possible/);
+    no('two same-day entries with only one distinct Hub ID', readWith({closing:120000,lines:[{date:'2026-01-05',amount:10000},{date:'2026-01-05',amount:10000}]}), detail({statement:Object.assign(detail().statement,{closing_minor:120000}),lines:[{id:'a',date:'2026-01-05',amount:10000,in_period:true},{id:'a',date:'2026-01-05',amount:10000,in_period:true}]}), /multiple possible/);
     no('the PDF does not add up (reader not checked)', readWith({ checked: false }), detail(), /do not add up to its closing balance/);
     no('the PDF opening is not the previous closing (the difference is named)', readWith({ opening: 100500 }), detail(), /opening on the PDF 1,005\.00 vs the previous closing 1,000\.00 \(difference 5\.00\)/);
     no('the PDF closing is not the saved closing', readWith({ closing: 106100 }), detail(), /closing on the PDF 1,061\.00 vs the closing saved 1,060\.00/);
     no('a PDF line with no Hub line', readWith({ lines: [{ date: '2026-01-05', amount: 10000 }, { date: '2026-01-20', amount: -4000 }, { date: '2026-01-25', amount: -1234 }] }), detail(), /1 PDF line with no Hub line \(same amount, within 3 days\): 2026-01-25 \u221212\.34/);
     no('a Hub line 4 days away does not count', READ, detail({ lines: [{ id: 'h1', date: '2026-01-09', amount: 10000, in_period: true }, { id: 'h2', date: '2026-01-21', amount: -4000, in_period: true }] }), /PDF line with no Hub line/);
     no('two Hub lines of the same amount near one PDF line (no guessing)', READ, detail({ lines: [{ id: 'h1', date: '2026-01-06', amount: 10000, in_period: true }, { id: 'h1b', date: '2026-01-04', amount: 10000, in_period: true }, { id: 'h2', date: '2026-01-21', amount: -4000, in_period: true }] }), /more than one Hub line of 100\.00 within 3 days/);
-    no('the Hub has no bank lines for the month (said plainly)', READ, detail({ lines: [] }), /the Hub has no bank lines for this account between 2026-01-01 and 2026-01-31, so nothing can be matched/);
+    no('a missing feed is distinct from a missing PDF', READ, detail({ lines: [] }), /PDF present. 2 statement entries, 0 Hub transactions for 2026-01-01 to 2026-01-31. Sync the bank or import/);
     no('the PDF shows nothing but the Hub has lines', readWith({ lines: [], closing: 100000 }), detail({ statement: Object.assign(detail().statement, { closing_minor: 100000 }) }), /the PDF shows no activity, but the Hub has 2 bank lines/);
     no('the previous statement is not reconciled', READ, detail({ prior: { id: 'p1', period_to: '2025-12-31', closing_minor: 100000, status: 'open', effective: 'open' } }), /previous statement \(ending 2025-12-31\) is not reconciled yet/);
     no('a first statement without an approved typed opening', READ, detail({ prior: null, first_statement: true, statement: Object.assign(detail().statement, { opening_source: 'typed', opening_minor: 100000 }) }), /first statement of the account: its opening balance must be typed once and approved by a second person/);
     no('lines already ticked', READ, detail({ lines: [{ id: 'h1', date: '2026-01-06', amount: 10000, in_period: true, cleared: 'manual' }, { id: 'h2', date: '2026-01-21', amount: -4000, in_period: true }] }), /already ticked/);
-    no('every line matched but the sum is still off', readWith({ lines: [{ date: '2026-01-05', amount: 10000 }] }), detail(), /the difference would be \u221240\.00, not 0\.00/);
+    no('an extra unmatched Hub row requires review', readWith({ lines: [{ date: '2026-01-05', amount: 10000 }] }), detail(), /no separate PDF match/);
+    no('every line matched but the sum is still off', readWith({ lines: [{ date: '2026-01-05', amount: 10000 }] }), detail({ lines: [{ id: 'h1', date: '2026-01-05', amount: 10000, in_period: true }] }), /the difference would be \u221240\.00, not 0\.00/);
     no('the statement is already reconciled', READ, detail({ statement: Object.assign(detail().statement, { status: 'reconciled' }) }), /already reconciled/);
     no('the PDF could not be read here', null, detail(), /could not be read here/);
     var okFirst = R.autoReconcilePlan(READ, detail({ prior: null, first_statement: true, statement: Object.assign(detail().statement, { opening_source: 'typed', opening_minor: 100000, opening_approved_by_name: 'Second Person' }) }));

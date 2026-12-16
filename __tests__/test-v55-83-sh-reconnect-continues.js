@@ -8,7 +8,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 var path = require('path'); var fs = require('fs');
 var root = path.join(__dirname, '..');
-require(path.join(root, 'node_modules/sucrase/register'));
+require('sucrase/register');
 var MemDB = require('./helpers/memdb-wires.js');
 var R = function (p) { return fs.readFileSync(path.join(root, p), 'utf8'); };
 var C = require(path.join(root, 'src/lib/bank-continue.js'));
@@ -41,7 +41,7 @@ console.log('SH — a reconnected bank continues from the last transaction on th
   var T = R('src/app/api/plaid/transactions/route.js');
   check('4: the sync uses it only when no start date was asked for and the link has no finished sync — and backs up 7 days for late postings', T.indexOf('if (!effStart && hn.date) { continuedFrom = hn.date; effStart = new Date(new Date(hn.date).getTime() - OVERLAP_DAYS * 86400000)') > 0 &&
     T.indexOf('hubNewestForConnection(supabase, conn)') < T.indexOf('if (!effStart && conn.initial_backfill_start_date)') && T.indexOf('if (!effStart && conn.last_successful_posted_date)') < T.indexOf('hubNewestForConnection(supabase, conn)'));
-  check('5: the overlap days are not doubled — lines already on the Hub from the older link are counted like CSV twins', T.indexOf("var seenRows = ((!manQ.error && manQ.data) || []).concat(oldRows);") > 0 && T.indexOf("otherTwinAccts.filter(function (x) { return !mdAccts[x]; })") > 0);
+  check('5: the overlap days are not doubled — lines already on the Hub from the older link are counted like CSV twins', T.includes('var seenRows = manualRows.concat(oldRows);') && T.includes('lookIds.filter(function (x) { return !mdAccts[x]; })'));
   check('6: the answer says so: "Continued from the last transaction already on the Hub … the full history was NOT pulled again"', T.indexOf('continued_from: continuedFrom') > 0 && R('src/components/BankTab.jsx').indexOf('Continued from the last transaction already on the Hub (') > 0);
   check('7: the full history is still available on purpose — ⏬ Re-pull history sends an explicit start date, which wins', T.indexOf('var effStart = start_date || null;') > 0 && R('src/components/BankTab.jsx').indexOf('⏬ Re-pull history') > 0);
   check('8: the scheduled sync (every 2 hours) now includes the production books — it used to skip them', /"path": "\/api\/plaid\/sync\?includeProduction=true"/.test(R('vercel.json')) && R('src/app/api/plaid/sync/route.js').indexOf("searchParams.get('includeProduction') === 'true'") > 0);

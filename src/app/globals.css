@@ -617,6 +617,23 @@ h3 { letter-spacing: -0.02em; }
    WHITE Accounting panel use .nt-light, declared with !important and higher
    specificity, so the picked value is always dark-on-white and the dropdown
    options are readable. ═══ */
+/* Transaction controls on white surfaces must keep a light native palette in both Hub themes. */
+dialog.tx-rule-editor label { color: #0f172a; font-weight: 700; }
+dialog.tx-rule-editor :is(input, select).nt-light,
+nav.tx-page-controls select.nt-light {
+  font-size: 14px !important;
+  font-weight: 600;
+  border-color: #64748b !important;
+  caret-color: #0f172a;
+}
+dialog.tx-rule-editor :is(input, select).nt-light { display: block; margin-top: 4px; font-size: 16px !important; }
+dialog.tx-rule-editor :is(input, select).nt-light:focus,
+nav.tx-page-controls select.nt-light:focus { outline: 2px solid #1d4ed8; outline-offset: 1px; }
+dialog.tx-rule-editor :disabled { opacity: 1; cursor: not-allowed; }
+dialog.tx-rule-editor :is(input, select).nt-light:disabled { background: #f1f5f9 !important; color: #334155 !important; }
+button.tx-rule-link { color: #163e94 !important; background: #eff6ff !important; padding: 2px 5px; font-size: 13px; }
+button.tx-rule-link:hover { background: #dbeafe !important; }
+nav.tx-page-controls button:disabled { color: #475569 !important; background: #e2e8f0 !important; cursor: not-allowed; }
 input.nt-light, select.nt-light, textarea.nt-light {
   background: #ffffff !important;
   color: #0f172a !important;

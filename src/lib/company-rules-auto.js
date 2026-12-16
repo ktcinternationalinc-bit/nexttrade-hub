@@ -18,9 +18,9 @@ import { ruleFits, isTransferCategory } from './category-rules';
 import { audit } from './audit-server';
 
 export var AUTO_FILL_MAX = 300; // lines per company per run; the rest on the next run (15 minutes)
-var LINE_COLS = 'id, date, posted_date, amount_abs, direction, account_id, name, merchant_name, pending, review_status, wave_business_id, company_category, company_category_source, transfer_group_id';
+var LINE_COLS = 'id, created_at, date, posted_date, amount_abs, direction, account_id, name, merchant_name, pending, review_status, wave_business_id, company_category, company_category_source, transfer_group_id';
 var RULE_BASE = 'id, match_text, category_key, direction, active, hit_count, created_by, updated_by, created_at, updated_at';
-export var RULE_EXTRAS = ['account_id', 'amount_min', 'amount_max'];
+export var RULE_EXTRAS = ['account_id', 'amount_min', 'amount_max', 'auto_from'];
 
 // reads with optional columns: a column the database does not have yet (AHK SQL not run) is left out and named in "missing"
 export async function readWithOptional(read, base, optional) {
@@ -100,7 +100,8 @@ export async function autoFillCompany(db, company, o) {
     var tried = 0; var hits = {}; var done = {};
     for (var i = 0; i < lines.length; i++) {
       var ln = lines[i];
-      if (hid.set[ln.account_id]) { continue; }
+      if (hid.set[ln.account_id] || (opts.visible && !opts.visible(ln)) ||
+          (opts.floor && String(ln.posted_date || ln.date || '') < opts.floor)) { continue; }
       var rule = companyRuleFor(rules, cats.data || [], ln);
       if (!rule) { continue; }
       if (only && only.indexOf(String(rule.id)) < 0) { continue; }
@@ -124,9 +125,9 @@ export async function autoFillCompany(db, company, o) {
     }
     var keys = Object.keys(done);
     for (var k = 0; k < keys.length; k++) {
-      await recordCategoryChange(db, null, { company: company, screen: 'rules', after: keys[k], lines: done[keys[k]], extra: { automatic: true, source: String(opts.source || 'timer') } });
+      await recordCategoryChange(db, opts.by || null, { company: company, screen: 'rules', after: keys[k], lines: done[keys[k]], extra: { automatic: true, source: String(opts.source || 'timer') } });
     }
-    if (out.filled > 0) { await audit(db, null, 'company_rules_applied', 'company', cid, { company: company, categorized: out.filled, automatic: true, source: String(opts.source || 'timer'), only_rules: only, guarded: true }); }
+    if (out.filled > 0) { await audit(db, opts.by || null, 'company_rules_applied', 'company', cid, { company: company, categorized: out.filled, automatic: true, source: String(opts.source || 'timer'), only_rules: only, guarded: true }); }
   } catch (e) { out.error = (e && e.message) || 'The rules could not run.'; }
   return out;
 }

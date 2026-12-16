@@ -27,7 +27,7 @@ const PIPELINE_STAGES = [
   { v: 'lost', l: 'Lost', c: '#ef4444', icon: '❌' },
 ];
 
-export default function AdminTab({ user, userProfile, users, isAdmin, customers, modulePerms }) {
+export default function AdminTab({ user, userProfile, users, isAdmin, customers, modulePerms, openLogins }) {
   var canUseBackups = useBankVisibility().isVerifiedSuperAdmin === true;
   const [logs, setLogs] = useState([]);
   const [tickets, setTickets] = useState([]);
@@ -57,7 +57,8 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
   // v55.81 (Max May 9 2026 #13): rank scorecards by chosen metric.
   // Defaults to overall activity which matches the legacy behavior.
   const [rankBy, setRankBy] = useState('totalActivities');
-  const [section, setSection] = useState('scorecards');
+  const [section, setSection] = useState(openLogins ? 'logins' : 'scorecards');
+  useEffect(() => { if (openLogins) setSection('logins'); }, [openLogins]);
   const [auditFilter, setAuditFilter] = useState('all');
   const [drillStage, setDrillStage] = useState(null);
   const [drillUser, setDrillUser] = useState(null);
@@ -91,6 +92,8 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
 
   const myId = userProfile?.id || user?.id;
   const isSuperAdmin = userProfile?.role === 'super_admin';
+  const canSeeLogins = isSuperAdmin || userProfile?.role === 'admin' ||
+    Boolean(modulePerms?.Admin && myId && (users || []).some(u => u?.active && u.reports_to === myId));
   const canSeeHR = isSuperAdmin || (modulePerms && modulePerms['HR Report'] === true);
   const getUserName = (id) => (users || []).find(u => u.id === id)?.name || '';
 
@@ -188,6 +191,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
         .then(function (r) { setAnnouncements(r.data || []); }).catch(function (e) { console.warn('announcements:', e); }),
       supabase.from('announcement_acks').select('*')
         .then(function (r) { setAnnAcks(r.data || []); }).catch(function (e) { console.warn('annAcks:', e); }),
+      ...(canSeeLogins ? [
       // Sessions — date-bounded, capped at 500
       supabase.from('user_sessions').select('*').gte('date', dateFrom).lte('date', dateTo).order('login_at', { ascending: false }).limit(500)
         .then(function (r) { setSessions(r.data || []); }).catch(function (e) { console.warn('sessions:', e); }),
@@ -215,6 +219,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
         if (d && d.warning) setLoginSummaryWarning(d.warning);
         else setLoginSummaryWarning(null);
       }).catch(function (e) { console.warn('login summary:', e.message); }),
+      ] : []),
     ];
     await Promise.all(queries);
     setLoaded(true);
@@ -257,6 +262,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
   // Poll login_summary every 60s so Team Activity feels realtime.
   // Refreshes only the login-summary slice (not the whole dataset) — cheap call.
   useEffect(() => {
+    if (!canSeeLogins) return;
     const refreshLoginSummary = async () => {
       try {
         const r = await hubFetch('/api/login-event?summary=1');
@@ -268,7 +274,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
     };
     const id = setInterval(refreshLoginSummary, 60 * 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [canSeeLogins]);
 
   const handleDateChange = (field, value) => { if (field === 'from') setDateFrom(value); else setDateTo(value); setDatePreset('custom'); setLoaded(false); };
 
@@ -590,7 +596,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
         // super_admin sees ALL; regular admins see admin-visible requests + non-anonymous complaints only.
         ['hr_inbox','📬 HR Inbox'],
         ['pipeline','🏆 Sales Pipeline'],
-        ['logins','🕐 Logins'],
+        ...(canSeeLogins ? [['logins','🕐 Logins']] : []),
         // Max 6 Dec 2026 — Team activity: shown to the super admin and to anyone with people under them; the server refuses everyone else
         ...((isSuperAdmin || (users || []).some(u => u && u.reports_to === myId)) ? [['team_activity','👥 Team Activity']] : []),
         ['messages','📢 Messages'],
@@ -1516,7 +1522,7 @@ export default function AdminTab({ user, userProfile, users, isAdmin, customers,
     </div>)}
 
     {/* ===== LOGIN HISTORY ===== */}
-    {section === 'logins' && (<div>
+    {canSeeLogins && section === 'logins' && (<div>
       {(() => {
         // Group sessions by date
         const byDate = {};

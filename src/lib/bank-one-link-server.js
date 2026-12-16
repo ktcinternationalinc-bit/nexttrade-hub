@@ -14,7 +14,7 @@ export async function inheritCompaniesForNewLink(db, conn, accRows) {
   cq = conn.institution_id ? cq.eq('institution_id', conn.institution_id) : cq.eq('institution_name', conn.institution_name || '');
   var cr = await cq;
   if (cr.error) { return { count: 0, companies: {} }; }
-  var others = (cr.data || []).filter(function (c) { return c.status !== 'archived' && c.status !== 'manual'; });
+  var others = (cr.data || []).filter(function (c) { return c.status !== 'archived' && c.status !== 'manual' && !/^bc_/.test(c.wave_business_id); });
   if (!others.length) { return { count: 0, companies: {} }; }
   var otherIds = others.map(function (c) { return c.id; });
   var ar = await db.from('plaid_accounts').select('plaid_account_id, connection_id, mask, wave_business_id, excluded_wave_business_id').in('connection_id', otherIds).in('mask', Object.keys(masks));

@@ -212,7 +212,7 @@ export function compareStatement(input) {
   rows.forEach(function (r) {
     var p = r.pdf[0]; var h = r.hub[0];
     if (r.type === 'missing') { add('gap', r.effect, 'On the statement, not in the Hub: ' + lineWords(p, card) + '.', r); }
-    else if (r.type === 'extra') { add('gap', r.effect, 'In the Hub, not on the statement: ' + lineWords(h, card) + '.', r); }
+    else if (r.type === 'extra') { add('gap', r.effect, 'Hub entry without a matching PDF line: ' + lineWords(h, card) + '.', r); }
     else if (r.type === 'date_off') { add('check', r.amount, 'Same amount, ' + gap(p.date, h.date) + ' days apart: ' + money(Math.abs(r.amount)) + ' is ' + p.date + ' on the statement and ' + h.date + ' in the Hub.' + (within(h.date, from, to) ? '' : ' The Hub counts it outside this statement’s days.'), r); }
     else if (r.type === 'outside') { add('check', r.amount, 'Counts in another month in the Hub: ' + money(Math.abs(r.amount)) + ' is ' + p.date + ' on the statement but ' + h.date + ' in the Hub.', r); }
     else if (r.type === 'split') { add('info', 0, 'One statement line of ' + money(Math.abs(p.amount)) + ' on ' + p.date + ' is ' + r.hub.length + ' lines in the Hub (' + r.hub.map(function (x) { return money(Math.abs(x.amount)); }).join(' + ') + '). The total agrees.', r); }
@@ -240,7 +240,7 @@ export function compareHeadline(c) {
   if (c.status === 'agrees') { return 'Agrees: all ' + c.counts.match + ' statement lines match the Hub one to one, and the totals are equal to the cent.'; }
   var parts = [];
   if (c.counts.missing) { parts.push(c.counts.missing + ' on the statement but not in the Hub'); }
-  if (c.counts.extra) { parts.push(c.counts.extra + ' in the Hub but not on the statement'); }
+  if (c.counts.extra) { parts.push(c.counts.extra + (c.concerns.some(function (v) { return v.kind === 'pdf_sum' || v.kind === 'unread'; }) ? ' in the Hub without a matching line in the PDF reading' : ' in the Hub but not on the statement')); }
   if (c.counts.close) { parts.push(c.counts.close + ' close but different'); }
   return c.counts.match + ' line' + (c.counts.match === 1 ? '' : 's') + ' match' + (c.counts.match === 1 ? 'es' : '') + '. To look at: ' + (parts.join('; ') || 'the totals') +
     '. The statement’s net change is ' + money(c.statement.net) + ', the Hub’s is ' + money(c.hub.net) + ' — difference ' + money(c.difference) + '.';
@@ -304,6 +304,19 @@ export function diagnose(c, ctx) {
     var r = con.row; var it = { level: con.level, amount: con.amount, what: con.text, kind: con.kind, why: '', suggest: null, alts: [], row: r };
     var p = r && r.pdf[0]; var h = r && r.hub[0];
     if (con.kind === 'extra') {
+      // A PDF extraction gap can explain an apparent extra line. Check the signed amount before suggesting a removal.
+      if (h.source === 'feed' && isCents(c.expected_net) && c.statement && isCents(c.statement.net) &&
+          c.expected_net - c.statement.net === h.amount && h.amount !== 0 && c.concerns.some(function (v) { return v.kind === 'pdf_sum'; })) {
+        it.why = 'The amount and direction of this transaction match the gap in the PDF totals. The reader may have missed the line.';
+        it.suggest = { action: 'none', label: 'Check the original PDF for ' + amt(h.amount) + ' near ' + h.date +
+          '. If the line is there and matches, keep the bank entry and tick it manually. Only edit it if the bank entry is wrong.' };
+        return it;
+      }
+      if (c.concerns.some(function (v) { return v.kind === 'pdf_sum' || v.kind === 'unread' || v.kind === 'no_lines'; })) {
+        it.why = 'The PDF reading is incomplete. An unmatched line may still be printed on the statement.';
+        it.suggest = { action: 'none', label: 'Open the original PDF and look for ' + amt(h.amount) + ' near ' + h.date + '. Check the description and direction. Keep matching entries, including both sides of any reversal.' };
+        return it;
+      }
       // 1. the same money twice: a matched Hub line of the same amount within 5 days
       var twins = matched.filter(function (m) { return !usedTwin[m.h.k] && m.h.k !== h.k && m.h.amount === h.amount && gapDays(m.h.date, h.date) <= TWIN_DAYS; })
         .sort(function (a, b) { return gapDays(a.h.date, h.date) - gapDays(b.h.date, h.date); });
@@ -320,7 +333,8 @@ export function diagnose(c, ctx) {
         if (fixable(outL)) {
           it.suggest = excludeFix(outL, keepL, 'Take out the ' + outL.date + ' copy' + (outL.category ? ' booked to ' + outL.category : '') + ' (same money as the ' + keepL.date + ' line)', effect);
         } else {
-          it.suggest = { action: 'none', label: outL.source === 'feed' ? 'Mark the ' + outL.date + ' line as a duplicate in Bank transactions (bank feed lines are fixed there).' : 'Take out the ' + outL.date + ' copy — it cannot be done from here (outside 1 Jan – 31 Oct 2026, or no right to fix).' };
+          it.editTarget = outL;
+          it.suggest = { action: 'none', label: outL.source === 'feed' ? 'Compare both entries with the PDF. If the ' + outL.date + ' entry is a duplicate, remove only that copy from reconciliation.' : 'Take out the ' + outL.date + ' copy — it cannot be done from here (outside 1 Jan – 31 Oct 2026, or no right to fix).' };
         }
         it.alts = others(h).concat(outL !== h ? others(outL).filter(function (a) { return a.action === 'date'; }) : []).concat([noteAlt]);
         return it;
@@ -369,7 +383,10 @@ export function diagnose(c, ctx) {
       var flip = c.rows.filter(function (q) { return q.type === 'extra' && q.hub[0] && q.hub[0].amount === -p.amount && gapDays(q.hub[0].date, p.date) <= MATCH_DAYS; })[0];
       if (flip) {
         it.why = 'The Hub has the same ' + amt(p.amount) + ' the other way round (' + hubWords(flip.hub[0]) + '): booked as ' + lineKind(-p.amount, card) + ' instead of ' + lineKind(p.amount, card) + '.';
-        it.suggest = { action: 'none', label: 'The Hub line’s direction is wrong. Changing a line’s amount or direction comes with the next update; until then reconcile with a note.' };
+        it.editTarget = flip.hub[0];
+        it.suggest = { action: 'none', label: flip.hub[0].source === 'feed'
+          ? 'If these are the same transaction, check the PDF and change the direction to ' + lineKind(p.amount, card) + '.'
+          : 'Verify the direction against the PDF and request a correction to the Wave record if needed.' };
         it.alts = [noteAlt];
         return it;
       }
@@ -383,14 +400,24 @@ export function diagnose(c, ctx) {
       if (fixable(h) && inRange(p.date)) {
         it.suggest = dateFix(h, p.date, 'Change the Hub date of this ' + amt(h.amount) + ' from ' + h.date + ' to ' + p.date + ' (the bank’s date)', 'It then matches the statement line.');
       } else {
-        it.suggest = { action: 'none', label: 'Change its date to ' + p.date + ' — it cannot be done from here (outside 1 Jan – 31 Oct 2026, a bank feed line, or no right to fix).' };
+        if (h.source === 'feed') {
+          it.why = 'The amounts match, but the bank lists ' + p.date + ' and the Hub shows ' + h.date + '. Check the posting date.';
+          it.suggest = { action: 'none', label: 'If these are the same transaction, use the bank’s date of ' + p.date + ' for reconciliation.' };
+        } else {
+          it.suggest = { action: 'none', label: 'Change its date to ' + p.date + ' — it cannot be done from here (outside 1 Jan – 31 Oct 2026, or no right to fix).' };
+        }
       }
       it.alts = [noteAlt];
       return it;
     }
     if (con.kind === 'amount_off') {
       it.why = 'Same day, different amount (' + amt(p.amount - h.amount) + '). Usually: typed differently in Wave, or the bank took a fee or paid interest on the same line.';
-      it.suggest = { action: 'none', label: 'Changing a Hub amount comes with the next update. Until then reconcile with a note, or ask for it to be corrected.' };
+      if (h.source === 'feed') {
+        it.why = 'The dates match but the amounts differ by ' + amt(p.amount - h.amount) + '. Check whether the bank included a fee or interest.';
+        it.suggest = { action: 'none', label: 'Check the original PDF. If these are the same transaction, correct the reconciliation amount to ' + amt(p.amount) + ' after verifying the bank amount.' };
+      } else {
+        it.suggest = { action: 'none', label: 'Verify the amount against the original PDF and request a correction to the Wave record if needed.' };
+      }
       it.alts = others(h).concat([noteAlt]);
       return it;
     }
@@ -419,12 +446,12 @@ export function diagnose(c, ctx) {
 
 export var GROUP_TITLES = {
   missing: 'On the statement, not in the Hub',
-  extra: 'In the Hub, not on the statement',
+  extra: 'Hub entries without a matching PDF line',
   close: 'Close but different',
   match: 'Matches — what is right'
 };
 export var TYPE_WORDS = {
-  match: 'matches', missing: 'not in the Hub', extra: 'not on the statement', date_off: 'same amount, dates apart',
+  match: 'matches', missing: 'not in the Hub', extra: 'no PDF match', date_off: 'same amount, dates apart',
   outside: 'Hub dates it in another month', split: '1 statement line = several Hub lines', split_pdf: '1 Hub line = several statement lines',
   amount_off: 'same day, different amount'
 };

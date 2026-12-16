@@ -10,14 +10,16 @@
 //     or by hand); opening + cleared in − cleared out against the closing; at 0.00 → Reconcile (locked, who / when).
 //   · REPORT: Excel and a paper (print) view.
 // Every check is on the server (/api/accounting/statements). This screen only shows what the server allows.
+import BankCompanyForm from './BankCompanyForm';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { hubFetch } from '../lib/hub-fetch';
 import { readStatement, accountForLastFour, lineWordsOff } from '../lib/statement-reader';
 import { compareStatement, compareHeadline, compareSheets, lineKind, diagnose, GROUP_TITLES, TYPE_WORDS, SOURCE_WORDS } from '../lib/statement-compare'; // v55.83-AHG (+ AHH diagnose)
-import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, monthCellStatus, autoReconcilePlan, archiveNote, archiveAgreeText } from '../lib/statement-reconcile';
+import { autoMatch, reconcileSum, centsText, parseCents, lastFourLabel, monthCellStatus, autoReconcilePlan, canVerifyAfterOpen, archiveNote, archiveAgreeText } from '../lib/statement-reconcile';
 import { reportSummaryRows, reportLineRows, reportLines, printHtml, accountTitle, statusText, shownStatus } from '../lib/statement-report';
-import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiStates, multiSort, multiCounts, multiSkipped } from '../lib/statement-multi'; // v55.83-AGY
+import { todayET } from '../lib/et-time';
+import { MULTI_MAX_FILES, MULTI_MAX_TOTAL_BYTES, MULTI_WORDS, multiFromRead, multiStates, multiSort, multiCounts, multiSkipped, assignBatchAccount, isMissingStatementPdf } from '../lib/statement-multi';
 
 var ENDPOINT = '/api/accounting/statements';
 var MAX_BYTES = 52428800;
@@ -110,7 +112,7 @@ export function afterUploadSteps(d, read, rights, call) {
     return Promise.resolve(done('recheck', 'Kept as Reconciled (2025 archive). ' + (archiveNote(c) || '')));
   }
   if (!rights || !rights.reconcile) { return Promise.resolve(done('none', '')); }
-  return autoReconcileSteps(d.statement_id, read, ask).then(function (r) { return done(r.kind, r.text); });
+  return autoReconcileSteps(d.statement_id, read && d.file_id ? Object.assign({}, read, { fileId: d.file_id }) : read, ask).then(function (r) { return done(r.kind, r.text); });
 }
 export function autoReconcileSteps(sid, read, call) {
   var ask = call || api;
@@ -119,7 +121,7 @@ export function autoReconcileSteps(sid, read, call) {
     var plan = autoReconcilePlan(read, det);
     if (!plan.ok) { return { kind: 'recheck', text: 'Not reconciled automatically — nothing was ticked. Recheck: ' + plan.reasons.join('; ') + '.' }; }
     return ask({ action: 'auto_reconcile', statement_id: sid, revision: det.statement.revision, read: lineWordsOff(read) }).then(function (r) {
-      if (r && r.ok) { return { kind: 'reconciled', text: 'Reconciled automatically: ' + plan.count + ' PDF lines matched, difference 0.00. Locked, with who and when.' }; }
+      if (r && r.ok) { return { kind: 'reconciled', text: 'Reconciled automatically: ' + plan.count + ' PDF lines matched, difference 0.00. Locked, with who and when.' + (plan.independent ? ' The previous statement remains open.' : '') }; }
       // An unknown response is not a rejection. Never untick a potentially committed reconciliation.
       return ask({ action: 'detail', statement_id: sid }).then(function (latest) {
         if (latest && latest.ok && latest.statement.effective === 'reconciled') {
@@ -129,6 +131,160 @@ export function autoReconcileSteps(sid, read, call) {
       });
     });
   });
+}
+
+function readSavedStatement(d) {
+  var files = d.files.slice().sort(function (a, b) { return String(b.uploaded_at).localeCompare(String(a.uploaded_at)) || String(b.id).localeCompare(String(a.id)); });
+  return fetchPdf(files[0].id).then(readPages).then(function (pages) {
+    var parsed = readStatement(pages);
+    var matches = (parsed.accounts || []).filter(function (a) { return a.lastFour === d.account.last_four; });
+    if (matches.length > 1) { throw new Error('More than one PDF account matches these digits. Review the PDF before reconciling.'); }
+    var account = accountForLastFour(parsed, d.account.last_four);
+    return account ? Object.assign({}, account, { fileId: files[0].id }) : account;
+  });
+}
+
+function reconcileSavedStatement(d, read, call) {
+  var s = d.statement;
+  return afterUploadSteps({ ok: true, statement_id: s.id, status: s.status, revision: s.revision, archive: d.archive }, read, d.rights, call);
+}
+
+function compareSavedStatement(d, read, ledger) {
+  var s = d.statement;
+  return compareStatement({ kind: d.account.kind, period: { from: s.period_from, to: s.period_to },
+    pdf: read || { lines: [] }, hub: ledger.hub, cross: ledger.cross, cross_from: ledger.source === 'feed' ? null : ledger.cross_from,
+    saved: { opening: s.opening_minor, closing: s.closing_minor, prior_closing: d.prior ? d.prior.closing_minor : null,
+      prior_to: d.prior ? d.prior.period_to : null, hub_opening: ledger.hub_opening, hub_opening_words: ledger.hub_opening_words } });
+}
+
+export function accountReconcileQueue(statements, company, accountKey) {
+  return statements.filter(function (s) {
+    return s.company === company && s.account_key === accountKey && s.files > 0 && (s.effective === 'open' || s.effective === 'recheck');
+  }).sort(function (a, b) { return a.period_to.localeCompare(b.period_to) || a.period_from.localeCompare(b.period_from); });
+}
+
+export async function reconcileAccountStatements(queue, onProgress, call, readPdf) {
+  var ask = call || api;
+  var read = readPdf || readSavedStatement;
+  var results = [];
+  for (var s of queue) {
+    var outcome;
+    try {
+      var d = await ask({ action: 'detail', statement_id: s.id });
+      if (!d || !d.ok) { throw new Error((d && d.error) || 'The statement could not be loaded.'); }
+      if (d.statement.effective === 'reconciled' || d.statement.status === 'void') {
+        outcome = { kind: 'kept', text: 'The statement was already resolved.' };
+      } else if (d.statement.status !== 'open') {
+        outcome = { kind: 'recheck', text: 'Open this statement to review the changed lines and reopen it before reconciling again.' };
+      } else if (!d.rights.reconcile || !d.can_open_pdf || !d.files.length) {
+        outcome = { kind: 'recheck', text: 'Reconciliation needs access to the saved PDF and all statement lines.' };
+      } else if (d.archive && d.archive.reconciled && (!d.archive.can_accept || d.statement.reopened)) {
+        outcome = { kind: 'recheck', text: archiveNote(d.archive.check) || 'Open this month to review the existing archive reconciliation.' };
+      } else {
+        var pdf = await read(d);
+        var started = false;
+        if (needsJanuaryOpening(d) && d.rights.manage && d.rights.approve) {
+          d = await startJanuaryAccount(d, pdf, ask);
+          started = true;
+        }
+        outcome = await reconcileReadyMonth(d, pdf, ask);
+        if (outcome.kind === 'recheck' && !(d.archive && d.archive.reconciled)) {
+          var st = d.statement;
+          if (d.first_statement && !st.opening_approved_by_name) {
+            outcome.next = st.opening_minor === null
+              ? 'Enter the first PDF’s opening balance and have it approved. Then run all months again.'
+              : 'The opening balance needs approval. Then run all months again.';
+          } else if (d.prior && d.prior.effective !== 'reconciled' && !canVerifyAfterOpen(d) && !(d.prior_archive && d.prior_archive.reconciled)) {
+            outcome.next = 'Reconcile the previous statement ending ' + d.prior.period_to + ' first.';
+          }
+        }
+        if (started) { outcome.started = true; }
+      }
+    } catch (e) {
+      outcome = { kind: 'recheck', text: (e && e.message) || 'This statement could not be checked.' };
+    }
+    var result = { id: s.id, period: s.period_to, kind: outcome.kind, text: outcome.text, next: outcome.next, started: outcome.started };
+    results.push(result);
+    onProgress(result, results.length);
+  }
+  return results;
+}
+
+function needsJanuaryOpening(d) {
+  var s = d.statement;
+  return d.first_statement && !d.prior && !s.reopened && s.period_from === '2025-01-01' &&
+    s.opening_minor === null && !s.opening_source && !s.opening_approved_at && !s.opening_approved_by_name &&
+    !(d.archive && d.archive.reconciled);
+}
+
+// This only runs on an explicit account-wide click. The server checks both permissions and the
+// super-admin exception for self-approval. Never approve a value from a different revision.
+async function startJanuaryAccount(d, read, ask) {
+  var s = d.statement;
+  if (!read || !read.checked || read.unread || !/^[0-9]{4}$/.test(read.lastFour) ||
+      read.lastFour !== d.account.last_four || read.kind !== d.account.kind ||
+      read.periodFrom !== s.period_from || read.periodTo !== s.period_to || !Number.isSafeInteger(read.opening) ||
+      !Number.isSafeInteger(read.closing) || read.closing !== s.closing_minor || !Number.isSafeInteger(s.revision)) {
+    throw new Error('January 1 opening unchanged. Check the PDF account, dates, balances and transaction totals.');
+  }
+  var saved = await ask({ action: 'set_opening', statement_id: s.id, revision: s.revision, minor: read.opening });
+  if (!saved || !saved.ok || saved.revision !== s.revision + 1) {
+    throw new Error((saved && saved.error) || 'Could not verify the saved opening. Review the first statement.');
+  }
+  var approved = await ask({ action: 'approve_opening', statement_id: s.id, revision: saved.revision });
+  if (!approved || !approved.ok) {
+    throw new Error((approved && approved.error) || 'Opening saved. Check its approval before continuing.');
+  }
+  var current = await ask({ action: 'detail', statement_id: s.id });
+  var fresh = current && current.statement;
+  if (!current || !current.ok || !fresh || fresh.id !== s.id || fresh.revision !== approved.revision ||
+      fresh.status !== 'open' || fresh.opening_minor !== read.opening || !fresh.opening_approved_by_name ||
+      !current.first_statement || !current.rights.reconcile || !current.can_open_pdf) {
+    throw new Error('Refresh the first statement to verify its opening and approval.');
+  }
+  return current;
+}
+
+async function reconcileReadyMonth(d, read, ask) {
+  var s = d.statement;
+  var validPdf = read && read.checked && !read.unread && read.lastFour === d.account.last_four && read.kind === d.account.kind &&
+    read.periodFrom === s.period_from && read.periodTo === s.period_to && Number.isSafeInteger(read.opening) &&
+    read.opening === d.sum.opening && Number.isSafeInteger(read.closing) && read.closing === s.closing_minor;
+  if (d.archive && d.archive.reconciled && (!read || read.lastFour !== d.account.last_four || read.kind !== d.account.kind ||
+      read.periodFrom !== s.period_from || read.periodTo !== s.period_to || !Number.isSafeInteger(read.closing) || read.closing !== s.closing_minor)) {
+    return { kind: 'recheck', text: 'The latest saved PDF does not confirm the archived account, period and closing balance.' };
+  }
+  if (!canVerifyAfterOpen(d) && !(d.archive && d.archive.reconciled) && validPdf && d.sum.difference === 0 && !d.chain_break && !d.gap && !s.changed_lines &&
+      !d.missing_lines.length && d.lines.some(function (line) { return line.cleared; })) {
+    return finishBulkReconcile(ask, d, 'reconcile', 'Reconciled and locked with the saved ticks.');
+  }
+  var result = await reconcileSavedStatement(d, read, ask);
+  if (result.kind === 'archive') {
+    var latest = await ask({ action: 'detail', statement_id: s.id });
+    if (!latest || !latest.ok || latest.statement.effective !== 'reconciled') {
+      return { kind: 'recheck', text: result.text };
+    }
+  }
+  if (result.kind === 'recheck' && !canVerifyAfterOpen(d) && !(d.archive && d.archive.reconciled) && validPdf && d.company === 'ktc' && !d.chain_break && !d.gap) {
+    var ledger = await ask({ action: 'compare_lines', statement_id: s.id });
+    if (ledger && ledger.ok && ledger.can_reconcile_wave && ledger.hub_opening === read.opening && compareSavedStatement(d, read, ledger).status === 'agrees') {
+      return finishBulkReconcile(ask, d, 'reconcile_wave', 'Reconciled and locked on KTC’s Wave record.');
+    }
+  }
+  return result;
+}
+
+async function finishBulkReconcile(ask, d, action, text) {
+  var s = d.statement;
+  var saved = await ask({ action: action, statement_id: s.id, revision: s.revision });
+  if (saved && saved.ok) { return { kind: 'reconciled', text: text }; }
+  if (saved && (saved.lost || saved.code === 'revision')) {
+    var latest = await ask({ action: 'detail', statement_id: s.id });
+    if (latest && latest.ok && latest.statement.effective === 'reconciled') {
+      return { kind: 'reconciled', text: 'Verified from the saved statement: reconciled and locked.' };
+    }
+  }
+  return { kind: 'recheck', text: (saved && saved.error) || 'The Hub could not confirm the reconciliation.' };
 }
 // the open KTC statements the server compared with a reconciled 2025 archive month of the same account and found equal (closing to the
 // cent, dates lined up), oldest first — the chain is built month by month
@@ -154,7 +310,19 @@ export default function BankStatementsPortal() {
   var [accepting, setAccepting] = useState('');
   var [upload, setUpload] = useState(null);     // { company, account_key, from, to, statement_id } when the add form is open
   var [multi, setMulti] = useState(false);       // v55.83-AGY — "+ Add many PDFs" open
+  var [showArchive, setShowArchive] = useState(false);
   var [addAcct, setAddAcct] = useState(false);
+  var [bulkRun, setBulkRun] = useState(null);
+  var [bulkFailures, setBulkFailures] = useState({});
+  var bulkRunning = useRef(false);
+  var statementRef = useRef(null);
+  function openMonth(id) {
+    setUpload(null);
+    setOpenId(id);
+    requestAnimationFrame(function () {
+      if (statementRef.current) { statementRef.current.scrollIntoView({ block: 'start' }); }
+    });
+  }
   var readCache = useRef({});                    // statement id → what the PDF reader found (kept in this browser only)
 
   function loadGrid() {
@@ -187,21 +355,48 @@ export default function BankStatementsPortal() {
     }
     next();
   }
+  async function reconcileAccount(row, queue) {
+    if (bulkRunning.current || accepting || !queue.length) { return; }
+    bulkRunning.current = true;
+    var run = { company: row.company, accountKey: row.key, total: queue.length, checked: 0 };
+    setBulkRun(run);
+    try {
+      var results = await reconcileAccountStatements(queue, function (result, checked) {
+        setBulkRun({ ...run, checked: checked });
+        setBulkFailures(function (previous) {
+          var next = Object.assign({}, previous);
+          if (result.kind === 'recheck') { next[result.id] = result.text; } else { delete next[result.id]; }
+          return next;
+        });
+      });
+      await loadGrid();
+      setBulkRun({ ...run, checked: queue.length, results: results });
+    } catch (error) {
+      setBulkRun({ ...run, results: [], error: 'Check interrupted. Refresh to verify the saved months before retrying.' });
+    } finally {
+      bulkRunning.current = false;
+    }
+  }
   return (
     <div style={{ marginTop: 10 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
         <h2 style={{ fontSize: 18, fontWeight: 800, margin: 0 }}>Bank statements &amp; reconciliation</h2>
         <span style={{ color: C.dim, fontSize: 13 }}>The real statement PDFs from the banks and card companies, and each statement reconciled against the Hub&apos;s bank lines.</span>
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8 }}>
+          {grid && grid.companies.some(function (c) { return c.rights.payroll; }) &&
+            <button type="button" style={Object.assign({}, btn, on)} aria-expanded={showArchive}
+              onClick={function () { setShowArchive(!showArchive); }}>View or download PDFs</button>}
           {canUpload && <button type="button" style={btn} onClick={function () { setUpload({}); setMulti(false); setOpenId(null); }}>+ Add a statement PDF</button>}
           {canUpload && <button type="button" style={btn} onClick={function () { setMulti(true); setUpload(null); setOpenId(null); }}>+ Add many PDFs</button>}
+          {grid && grid.super_admin && <BankCompanyForm submit={api} onCreated={loadGrid} />}
           {grid && grid.super_admin && <button type="button" style={btn} onClick={function () { setAddAcct(!addAcct); }}>+ Account not in the bank feed</button>}
           <button type="button" style={btn} onClick={loadGrid}>Refresh</button>
         </span>
       </div>
+      {showArchive && grid && <StatementDownloads grid={grid} />}
       <Legend />
       {acceptable.length > 0 && <div style={{ marginTop: 6, fontSize: 13, display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-        <button type="button" style={Object.assign({}, btn, { background: C.green, color: '#fff', fontWeight: 700 })} disabled={!!accepting} onClick={acceptAll}>Accept the 2025 archive months that agree ({acceptable.length})</button>
+        <button type="button" style={Object.assign({}, btn, { background: C.green, color: '#fff', fontWeight: 700 })} disabled={!!accepting || !!(bulkRun && !bulkRun.results)} onClick={acceptAll}>Accept the 2025 archive months that agree ({acceptable.length})</button>
         <span style={{ color: C.dim }}>Their PDF closing equals the archive closing to the cent and the dates line up. Each is checked again by the database, oldest first.</span>
         {accepting && <span style={{ color: C.dim }}>{accepting}</span>}
       </div>}
@@ -213,25 +408,162 @@ export default function BankStatementsPortal() {
         onSaved={function (sid, read) { if (read) { readCache.current[sid] = read; } }} onOpen={function (sid) { setUpload(null); setOpenId(sid); }} />}
       {upload && grid && <UploadForm grid={grid} preset={upload} onCancel={function () { setUpload(null); }}
         onSaved={function (sid, read, result) { if (read) { readCache.current[sid] = read; } setNotice(result && result.text ? { id: sid, kind: result.kind, text: result.text } : null); setUpload(null); loadGrid(); setOpenId(sid); }} />}
-      {grid && <Grid grid={grid} openId={openId} onOpen={function (id) { setUpload(null); setOpenId(id); }}
+      {grid && <Grid grid={grid} openId={openId} bulkRun={bulkRun} bulkFailures={bulkFailures} bulkBusy={!!accepting || !!(bulkRun && !bulkRun.results)} onReconcile={reconcileAccount}
+        onOpen={openMonth}
         onEmpty={function (company, key, ym) { setOpenId(null); setUpload({ company: company, account_key: key, from: ym + '-01', to: monthEnd(ym) }); }} />}
+      <div ref={statementRef} style={{ scrollMarginTop: 70 }}>
       {openId && <StatementPanel key={openId} id={openId} acceptable={acceptable} readCache={readCache} notice={notice && notice.id === openId ? notice : null} onClose={function () { setOpenId(null); }} onOpen={function (sid) { setNotice(null); setOpenId(sid); }} onChanged={loadGrid}
         onAddFile={function (d) { setUpload({ company: d.company, account_key: d.statement.account_key, from: d.statement.period_from, to: d.statement.period_to, statement_id: d.statement.id }); }} />}
+      </div>
     </div>
   );
 }
 
+function BulkReconcileResults({ run, onOpen }) {
+  var failures = run.results ? run.results.filter(function (r) { return r.kind === 'recheck'; }) : [];
+  var reconciled = run.results ? run.results.filter(function (r) { return r.kind === 'reconciled' || r.kind === 'archive'; }).length : 0;
+  var kept = run.total - reconciled - failures.length;
+  function review(r) {
+    return <div key={r.id} style={{ marginTop: 6, color: '#fca5a5' }}>
+      <button type="button" style={btn} onClick={function () { onOpen(r.id); }}>Open {monthLabel(r.period)}</button>
+      <div>{r.next || r.text}</div>
+      {r.next && <details><summary style={{ cursor: 'pointer' }}>Full check</summary>{r.text}</details>}
+    </div>;
+  }
+  return <div style={{ marginTop: 6, width: 260, maxWidth: '75vw', whiteSpace: 'normal', fontSize: 12, lineHeight: 1.5, overflowWrap: 'anywhere' }}>
+    <strong role="status">{run.error || (run.results
+      ? run.checked + ' checked · ' + reconciled + ' reconciled · ' + failures.length + ' to review' + (kept ? ' · ' + kept + ' already resolved' : '')
+      : run.checked < run.total ? 'Checking ' + (run.checked + 1) + ' of ' + run.total + '…' : 'Refreshing balances…')}</strong>
+    {run.results && run.results.some(function (r) { return r.started; }) && <div>January 1, 2025 PDF opening approved.</div>}
+    {failures.length > 0 && review(failures[0])}
+    {failures.length > 1 && <details style={{ marginTop: 6 }}>
+      <summary style={{ cursor: 'pointer' }}>Other months to review ({failures.length - 1})</summary>
+      <div style={{ maxHeight: 230, overflowY: 'auto' }}>{failures.slice(1).map(review)}</div>
+    </details>}
+  </div>;
+}
+
+function StatementDownloads({ grid }) {
+  var companyNames = new Map(grid.companies.filter(function (c) { return c.rights.payroll; }).map(function (c) { return [c.key, c.name]; }));
+  var withFiles = new Set(grid.statements.filter(function (s) { return s.files > 0; }).map(function (s) { return s.company + '|' + s.account_key; }));
+  var accounts = grid.accounts.filter(function (a) { return companyNames.has(a.company) && withFiles.has(a.company + '|' + a.account_key); });
+  var [selected, setSelected] = useState(function () { return accounts.map(function (a) { return a.company + '|' + a.account_key; }); });
+  var [from, setFrom] = useState(grid.from);
+  var [to, setTo] = useState(grid.to);
+  var [files, setFiles] = useState(null);
+  var [working, setWorking] = useState('');
+  var [error, setError] = useState('');
+
+  async function findFiles() {
+    if (!selected.length) { return; }
+    setWorking('Finding PDFs…'); setFiles(null); setError('');
+    try {
+      var result = await api({ action: 'download_manifest', accounts: selected, from: from, to: to });
+      if (!result || !result.ok || !Array.isArray(result.files)) { throw new Error((result && result.error) || 'The PDFs could not be listed.'); }
+      setFiles(result.files.slice().sort(function (a, b) {
+        return a.company.localeCompare(b.company) || a.account_key.localeCompare(b.account_key) ||
+          a.period_to.localeCompare(b.period_to) || a.id.localeCompare(b.id);
+      }));
+    } catch (e) { setError(e.message); } finally { setWorking(''); }
+  }
+  useEffect(function () { findFiles(); }, []);
+
+  function updateSelection(key) {
+    setSelected(function (current) { return current.includes(key) ? current.filter(function (k) { return k !== key; }) : current.concat(key); });
+    setFiles(null); setError('');
+  }
+
+  async function viewFile(file) {
+    var viewer = window.open('', '_blank');
+    if (!viewer) { setError('Allow pop-ups to open this PDF.'); return; }
+    viewer.opener = null;
+    setWorking('Opening PDF…'); setError('');
+    try {
+      var buffer = await fetchPdf(file.id);
+      var href = URL.createObjectURL(new Blob([buffer], { type: 'application/pdf' }));
+      viewer.location.href = href;
+      setTimeout(function () { URL.revokeObjectURL(href); }, 300000);
+    } catch (e) { viewer.close(); setError(e.message); } finally { setWorking(''); }
+  }
+
+  async function downloadFiles() {
+    if (!files || !files.length) { return; }
+    if (files.reduce(function (n, f) { return n + f.bytes; }, 0) > MULTI_MAX_TOTAL_BYTES) {
+      setError('Choose a shorter period or fewer accounts to keep the download under 300 MB.'); return;
+    }
+    setError(''); setWorking('Preparing the ZIP…');
+    try {
+      var mod = await import('xlsx');
+      var cfb = mod.CFB || mod.default.CFB;
+      var zip = cfb.utils.cfb_new();
+      for (var i = 0; i < files.length; i++) {
+        var f = files[i];
+        setWorking('Reading PDF ' + (i + 1) + ' of ' + files.length + '…');
+        var bytes = new Uint8Array(await fetchPdf(f.id));
+        var company = companyNames.get(f.company) || f.company;
+        var accountName = (f.bank || 'Bank') + ' ' + f.last_four + ' (' + f.account_key.replace(/[^a-z0-9-]/gi, '-') + ')';
+        var folder = [company, accountName].map(function (value) { return value.replace(/[^a-z0-9() -]/gi, '_'); }).join('/');
+        cfb.utils.cfb_add(zip, folder + '/' + f.period_to + ' ' + f.id + '.pdf', bytes);
+      }
+      var blob = new Blob([cfb.write(zip, { fileType: 'zip', type: 'array' })], { type: 'application/zip' });
+      var href = URL.createObjectURL(blob);
+      var link = document.createElement('a');
+      link.href = href; link.download = 'Bank statements ' + from + ' to ' + to + '.zip';
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(function () { URL.revokeObjectURL(href); }, 60000);
+    } catch (e) { setError(e.message); } finally { setWorking(''); }
+  }
+
+  return <section style={Object.assign({}, panel, { marginTop: 12 })} aria-label="Archived PDFs">
+    <strong>Archived PDFs</strong>
+    {accounts.length === 0 ? <p style={{ color: C.dim }}>There are no archived PDFs for accounts you can open.</p> : <>
+      <fieldset disabled={!!working} style={{ border: 0, padding: 0, margin: '8px 0' }}>
+        <legend>Accounts</legend>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+          {accounts.map(function (a) {
+            var key = a.company + '|' + a.account_key;
+            return <label key={key}><input type="checkbox" checked={selected.includes(key)} onChange={function () { updateSelection(key); }} /> {companyNames.get(a.company)} · {a.bank_name} {lastFourLabel(a.last_four)}</label>;
+          })}
+        </div>
+      </fieldset>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+        <label>From <input type="date" style={ctl} value={from} min={grid.from} max={to || grid.to} disabled={!!working} onChange={function (e) { setFrom(e.target.value); setFiles(null); }} /></label>
+        <label>Through <input type="date" style={ctl} value={to} min={from || grid.from} max={grid.to} disabled={!!working} onChange={function (e) { setTo(e.target.value); setFiles(null); }} /></label>
+        <button type="button" style={btn} disabled={!!working || !selected.length || !from || !to || from > to} onClick={findFiles}>Show PDFs</button>
+        {files && files.length > 0 && <button type="button" style={Object.assign({}, btn, on)} disabled={!!working} onClick={downloadFiles}>Download {files.length} as ZIP</button>}
+      </div>
+    </>}
+    {working && <p role="status" style={{ color: C.dim }}>{working}</p>}
+    {error && <p role="alert" style={{ color: '#fca5a5' }}>{error}</p>}
+    {files && files.length === 0 && <p style={{ color: C.dim }}>No archived PDFs for those accounts in this period.</p>}
+    {files && files.length > 0 && <div style={{ maxHeight: 340, overflow: 'auto', marginTop: 8 }}>
+      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <thead><tr><th style={head} scope="col">Account</th><th style={head} scope="col">Statement period</th><th style={head} scope="col">PDF</th></tr></thead>
+        <tbody>{files.map(function (f) {
+          return <tr key={f.id}>
+            <td style={cell}>{companyNames.get(f.company)} · {f.bank} {lastFourLabel(f.last_four)}</td>
+            <td style={cell}>{f.period_from} to {f.period_to}</td>
+            <td style={cell}><button type="button" style={btn} disabled={!!working} onClick={function () { viewFile(f); }}>Open PDF</button></td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>}
+  </section>;
+}
+
 function Legend() {
-  var items = [['reconciled', 'Reconciled'], ['recheck', 'Recheck / difference'], ['open', 'Uploaded, not reconciled'], ['none', 'No statement'], ['archive', '2025 KTC archive reconciliation']];
+  var items = [['reconciled', 'Reconciled'], ['recheck', 'Recheck / difference'], ['open', 'PDF present · needs reconciliation'], ['none', 'Outside reporting period or not yet due'], ['archive', '2025 KTC archive reconciliation']];
   return <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', margin: '10px 0 4px', fontSize: 12, color: C.dim }}>
     {items.map(function (i) { return <span key={i[0]}><span style={Object.assign(block(STATUS_COLOR[i[0]]), { minWidth: 14, textAlign: 'center' })}>{STATUS_MARK[i[0]] || ' '}</span>{i[1]}</span>; })}
     <span><span style={Object.assign(block(C.amber), { color: '#000', fontSize: 9 })}>RECHECK</span>under a month: the new PDF does not agree with the 2025 archive (the archive stays reconciled; hover for the difference)</span>
     <span>Months are by the statement&apos;s END date.</span>
+    <span><b style={{ background: '#facc15', color: '#111827', padding: '2px 6px', marginRight: 5 }}>?</b>Missing statement PDF · upload the file for this month</span>
   </div>;
 }
 
 function Grid(props) {
-  var g = props.grid; var ms = months();
+  var g = props.grid; var ms = months(); var today = todayET();
+  var bulkFailures = props.bulkFailures || {};
   var rows = useMemo(function () {
     var list = g.accounts.map(function (a) { return { company: a.company, key: a.account_key, kind: a.kind, last_four: a.last_four, bank_name: a.bank_name, source: a.source }; });
     // 2025 KTC archive months of accounts that are no longer in the feed still get a row
@@ -240,7 +572,7 @@ function Grid(props) {
         list.push({ company: 'ktc', key: 'archive:' + x.last_four, kind: 'bank', last_four: x.last_four, bank_name: 'Archive only', source: 'archive' });
       }
     });
-    var order = { ktc: 0, nextrade: 1, rtm: 2 };
+    var order = {}; g.companies.forEach(function (c, i) { order[c.key] = i; });
     return list.sort(function (a, b) { return (order[a.company] - order[b.company]) || (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : 0) || String(a.last_four).localeCompare(String(b.last_four)); });
   }, [g]);
   var byCell = useMemo(function () {
@@ -257,7 +589,14 @@ function Grid(props) {
     var list = byCell[r.company + '|' + r.key + '|' + ym] || [];
     var archRow = r.company === 'ktc' && r.kind === 'bank' ? arch[r.last_four + '|' + ym] || null : null;
     var c = monthCellStatus(list, archRow);
+    var failed = list.find(function (s) { return s.effective !== 'reconciled' && bulkFailures[s.id]; });
+    if (failed) {
+      c.status = 'open'; c.id = failed.id;
+      c.title += '\nBulk reconciliation needs review: ' + bulkFailures[failed.id];
+    }
     if (c.status === 'none') { c.title = 'No statement ending in ' + monthLabel(ym); }
+    c.missingPdf = isMissingStatementPdf(ym, today, g.floor, list);
+    if (c.missingPdf) { c.title = 'Missing statement PDF for ' + monthLabel(ym) + '. Upload the PDF for this account. ' + c.title; }
     return c;
   }
   return (
@@ -270,19 +609,29 @@ function Grid(props) {
         <tbody>
           {rows.map(function (r) {
             var rights = names[r.company] ? names[r.company].rights : {};
+            var queue = rights.reconcile && rights.payroll ? accountReconcileQueue(g.statements, r.company, r.key) : [];
+            var run = rights.reconcile && rights.payroll && props.bulkRun && props.bulkRun.company === r.company &&
+              props.bulkRun.accountKey === r.key ? props.bulkRun : null;
             return <tr key={r.company + r.key}>
               <td style={Object.assign({}, cell, { position: 'sticky', left: 0, background: C.panel, zIndex: 1, whiteSpace: 'nowrap' })}>
                 <b>{names[r.company] ? names[r.company].name : r.company}</b> · {r.bank_name || (r.kind === 'card' ? 'Card' : 'Bank')} {lastFourLabel(r.last_four)}
                 <span style={{ color: C.dim, fontSize: 11 }}>{r.kind === 'card' ? ' card' : ''}{r.source === 'manual' ? ' (added by hand)' : ''}</span>
+                {queue.length > 0 && <div style={{ marginTop: 4 }}><button type="button" style={Object.assign({}, btn, { padding: '5px 9px', fontSize: 12, fontWeight: 700, background: '#1d4ed8', color: '#fff' })}
+                  disabled={props.bulkBusy} onClick={function () { props.onReconcile(r, queue); }}>{run && !run.results ? 'Reconciling…' : 'Reconcile all months (' + queue.length + ')'}</button></div>}
+                {rights.manage && queue.some(function (s) { return s.period_from === '2025-01-01'; }) &&
+                  <div style={{ maxWidth: 260, whiteSpace: 'normal', color: C.dim, fontSize: 11 }}>For a new account, this also saves and approves a verified Jan 1, 2025 PDF opening.</div>}
+                {run && <BulkReconcileResults run={run} onOpen={props.onOpen} />}
               </td>
               {ms.map(function (ym) {
                 var c = cellFor(r, ym);
                 var click = c.id ? function () { props.onOpen(c.id); } : (c.status === 'none' && rights.upload && r.source !== 'archive' ? function () { props.onEmpty(r.company, r.key, ym); } : null);
                 var sel = c.id && c.id === props.openId;
-                return <td key={ym} title={c.title} onClick={click || undefined} style={{ padding: 2, borderBottom: '1px solid ' + C.line, cursor: click ? 'pointer' : 'default' }}>
-                  <div style={{ background: c.status === 'reconciled' && c.basis === 'note' ? C.amber : STATUS_COLOR[c.status], color: c.status === 'reconciled' && c.basis === 'note' ? '#000' : '#fff', fontWeight: 700, fontSize: 11, textAlign: 'center', height: 20, lineHeight: '20px', outline: sel ? '2px solid #fff' : 'none' }}>
-                    {c.status === 'reconciled' && c.basis === 'archive' ? 'A✓' : c.status === 'reconciled' && c.basis === 'wave' ? 'W✓' : c.status === 'reconciled' && c.basis === 'note' ? 'N✓' : STATUS_MARK[c.status]}{c.count > 1 ? '×' + c.count : ''}
-                  </div>
+                var MonthControl = click ? 'button' : 'div';
+                return <td key={ym} title={c.title} style={{ padding: 2, borderBottom: '1px solid ' + C.line }}>
+                  <MonthControl type={click ? 'button' : undefined} onClick={click || undefined} aria-label={click ? (c.id ? 'View statement' : 'Add statement') + ' for ' + lastFourLabel(r.last_four) + ' in ' + monthLabel(ym) + (c.missingPdf ? ', PDF missing' : '') : undefined} style={{ display: 'block', width: '100%', border: 0, padding: 0, cursor: click ? 'pointer' : 'default', background: c.missingPdf ? '#facc15' : c.status === 'reconciled' && c.basis === 'note' ? C.amber : STATUS_COLOR[c.status], color: c.missingPdf ? '#111827' : c.status === 'reconciled' && c.basis === 'note' ? '#000' : '#fff', fontWeight: 700, fontSize: c.missingPdf ? 14 : 11, textAlign: 'center', height: 20, lineHeight: '20px', outline: sel ? '2px solid #fff' : undefined }}>
+                    {!c.missingPdf && (c.status === 'reconciled' && c.basis === 'archive' ? 'A✓' : c.status === 'reconciled' && c.basis === 'wave' ? 'W✓' : c.status === 'reconciled' && c.basis === 'note' ? 'N✓' : STATUS_MARK[c.status])}{!c.missingPdf && c.count > 1 ? '×' + c.count : ''}
+                    {c.missingPdf && <span aria-label="PDF missing" style={{ color: '#111827', fontWeight: 900, paddingLeft: 2 }}>?</span>}
+                  </MonthControl>
                   {c.note && <div data-recheck="1" style={{ background: C.amber, color: '#000', fontWeight: 800, fontSize: 9, textAlign: 'center', height: 11, lineHeight: '11px' }}>RECHECK</div>}
                 </td>;
               })}
@@ -326,52 +675,69 @@ function UploadForm(props) {
   var [closing, setClosing] = useState('');
   var [closingSource, setClosingSource] = useState('typed');
   var [file, setFile] = useState(null);       // { name, size, buf, sha }
-  var [read, setRead] = useState(null);       // the reader's answer for the chosen account
   var [found, setFound] = useState(null);     // the whole reader answer
+  var [confirmed, setConfirmed] = useState(false);
+  var [reading, setReading] = useState(false);
+  var readRequest = useRef(0);
   var [msg, setMsg] = useState('');
   var [saving, setSaving] = useState(false);
   var fixed = !!p.statement_id;
   var accounts = g.accounts.filter(function (a) { return a.company === company; });
   var account = accounts.filter(function (a) { return a.account_key === key; })[0] || null;
+  var verification = found ? multiFromRead(found, account ? account.last_four : '') : null;
+  var read = account && verification && verification.seg;
 
   function applyRead(r, acc) {
-    var seg = acc ? accountForLastFour(r, acc.last_four) : (r.accounts.length === 1 ? r.accounts[0] : null);
-    setRead(seg || null);
-    if (seg && !fixed) {
-      if (seg.periodFrom) { setFrom(seg.periodFrom); }
-      if (seg.periodTo) { setTo(seg.periodTo); }
+    var seg = acc ? multiFromRead(r, acc.last_four).seg : null;
+    if (!fixed) {
+      setFrom(seg && seg.periodFrom ? seg.periodFrom : p.from || '');
+      setTo(seg && seg.periodTo ? seg.periodTo : p.to || '');
     }
-    if (seg && seg.closing !== null && seg.closing !== undefined) { setClosing(centsText(seg.closing).replace('−', '-')); setClosingSource('read'); }
+    var hasClosing = !!seg && seg.closing !== null && seg.closing !== undefined;
+    setClosing(hasClosing ? centsText(seg.closing).replace('−', '-') : '');
+    setClosingSource(hasClosing ? 'read' : 'typed');
   }
   function pick(e) {
     var f = e.target.files && e.target.files[0]; if (!f) { return; }
-    setRead(null); setFound(null); setMsg('');
+    var request = ++readRequest.current;
+    setFile(null); setFound(null); setConfirmed(false); setReading(false); setMsg('');
+    applyRead(null, null);
     if (f.size > MAX_BYTES) { setMsg('This file is bigger than 50 MB.'); return; }
     if (!/\.pdf$/i.test(f.name) && f.type !== 'application/pdf') { setMsg('Choose the statement PDF.'); return; }
+    setReading(true);
     setMsg('Reading the PDF here in your browser…');
     f.arrayBuffer().then(function (buf) {
       return sha256Hex(buf).then(function (sha) {
-        setFile({ name: f.name, size: f.size, buf: buf, sha: sha });
-        return readPages(buf).then(function (pages) { return readStatement(pages); }, function () { return { accounts: [], warnings: ['This PDF could not be read automatically (it may be protected or a scanned picture). Type the dates and the closing balance; tick the lines by hand.'] }; });
+        return readPages(buf).then(function (pages) { return readStatement(pages); }, function () { return { accounts: [], warnings: ['This PDF could not be read automatically (it may be protected or a scanned picture). Type the dates and the closing balance; tick the lines by hand.'] }; }).then(function (r) {
+          return { file: { name: f.name, size: f.size, buf: buf, sha: sha }, read: r };
+        });
       });
-    }).then(function (r) {
+    }).then(function (result) {
+      if (request !== readRequest.current) { return; }
+      var r = result.read;
+      setFile(result.file);
       setFound(r);
-      // pick the Hub account by the last 4 the PDF shows (when the person has not picked one yet)
+      // Auto-select only when the same last four identify exactly one accessible account.
       var acc = account;
       if (!acc && !fixed) {
-        var fours = r.accounts.map(function (a) { return a.lastFour; }).filter(Boolean);
-        acc = accounts.filter(function (a) { return fours.indexOf(a.last_four) >= 0; })[0] || null;
-        if (!acc) { acc = g.accounts.filter(function (a) { return fours.indexOf(a.last_four) >= 0 && uploadable.some(function (c) { return c.key === a.company; }); })[0] || null; if (acc) { setCompany(acc.company); } }
-        if (acc) { setKey(acc.account_key); }
+        var fours = multiFromRead(r).fours;
+        if (fours.length === 1) {
+          var choices = g.accounts.filter(function (a) { return a.last_four === fours[0] && uploadable.some(function (c) { return c.key === a.company; }); });
+          if (choices.length === 1) { acc = choices[0]; setCompany(acc.company); setKey(acc.account_key); }
+        }
       }
       applyRead(r, acc);
       setMsg('');
-    }).catch(function () { setMsg('The file could not be read in this browser.'); });
+    }).catch(function () {
+      if (request === readRequest.current) { setMsg('The file could not be read in this browser.'); }
+    }).finally(function () {
+      if (request === readRequest.current) { setReading(false); }
+    });
   }
-  function chooseAccount(k) { setKey(k); var acc = g.accounts.filter(function (a) { return a.account_key === k && a.company === company; })[0]; if (found) { applyRead(found, acc); } }
+  function chooseAccount(k) { setKey(k); setConfirmed(false); var acc = accounts.find(function (a) { return a.account_key === k; }); if (found) { applyRead(found, acc); } }
   var closingMinor = closing.trim() === '' ? null : parseCents(closing);
-  var mismatch = read && account && read.lastFour && read.lastFour !== account.last_four;
-  var ready = company && key && file && from && to && from <= to && (closing.trim() === '' || closingMinor !== null) && !saving;
+  var accountVerified = account && verification && (verification.match || (verification.needs_confirm && confirmed));
+  var ready = file && accountVerified && from && to && from <= to && (closing.trim() === '' || closingMinor !== null) && !reading && !saving;
 
   function save() {
     if (!ready) { return; }
@@ -405,9 +771,9 @@ function UploadForm(props) {
       <span style={{ color: C.dim }}>PDF</span>
       <span><input type="file" accept="application/pdf,.pdf" onChange={pick} disabled={saving} style={{ color: C.text }} />{file && <span style={{ color: C.dim, fontSize: 12 }}> {file.name} · {(file.size / 1048576).toFixed(2)} MB</span>}</span>
       <span style={{ color: C.dim }}>Company</span>
-      <select style={ctl} value={company} disabled={fixed || saving} onChange={function (e) { setCompany(e.target.value); setKey(''); setRead(null); }}>{uploadable.map(function (c) { return <option key={c.key} value={c.key}>{c.name}</option>; })}</select>
+      <select style={ctl} value={company} disabled={fixed || reading || saving} onChange={function (e) { setCompany(e.target.value); setKey(''); setConfirmed(false); if (found) { applyRead(found, null); } }}>{uploadable.map(function (c) { return <option key={c.key} value={c.key}>{c.name}</option>; })}</select>
       <span style={{ color: C.dim }}>Account</span>
-      <select style={ctl} value={key} disabled={fixed || saving} onChange={function (e) { chooseAccount(e.target.value); }}>
+      <select style={ctl} value={key} disabled={fixed || reading || saving} onChange={function (e) { chooseAccount(e.target.value); }}>
         <option value="">— choose —</option>
         {accounts.map(function (a) { return <option key={a.account_key} value={a.account_key}>{(a.bank_name || (a.kind === 'card' ? 'Card' : 'Bank')) + ' ' + lastFourLabel(a.last_four) + (a.kind === 'card' ? ' (card)' : '')}</option>; })}
       </select>
@@ -417,7 +783,10 @@ function UploadForm(props) {
       {!fixed && <span><input style={Object.assign({}, ctl, { width: 160, textAlign: 'right' })} value={closing} placeholder="as printed" disabled={saving} onChange={function (e) { setClosing(e.target.value); setClosingSource('typed'); }} />
         <span style={{ color: C.dim, fontSize: 12 }}> {closing.trim() === '' ? 'can be typed later' : closingMinor === null ? 'not a valid amount' : closingSource === 'read' ? 'read from the PDF' : 'typed'}</span></span>}
     </div>
-    {found && <ReaderNote found={found} read={read} mismatch={mismatch} account={account} />}
+    {found && <ReaderNote found={found} read={read} verification={verification} account={account} />}
+    {account && verification && verification.needs_confirm && <label style={{ display: 'block', marginTop: 8, fontSize: 13 }}>
+      <input type="checkbox" checked={confirmed} disabled={saving} onChange={function (e) { setConfirmed(e.target.checked); }} /> This PDF is for {lastFourLabel(account.last_four)}
+    </label>}
     <div style={{ marginTop: 10, display: 'flex', gap: 10, alignItems: 'center' }}>
       <button type="button" style={Object.assign({}, btn, ready ? on : { opacity: 0.5 })} disabled={!ready} onClick={save}>Save the statement</button>
       {msg && <span style={{ color: /could not|not |bigger|Choose|did not/.test(msg) && !/Reading|Making|Sending|Checking/.test(msg) ? '#fca5a5' : C.dim, fontSize: 13 }}>{msg}</span>}
@@ -425,32 +794,29 @@ function UploadForm(props) {
   </div>;
 }
 
-// "+ Add many PDFs" (v55.83-AGY; Max 12 Dec 2026: "I just put them all in one. You verify that they're all the same account. Again, you
-// only look at the last 4 digits ... and then it puts it in the correct order"). One account; every PDF read HERE in the browser with the
-// same reader as the single upload; only a PDF whose last 4 digits are this account's is offered (one with no number readable needs a
-// person's tick); sorted by statement end date; only statements ending in 2025–2026 ("let's focus on 25 and 26"). Saved one at a time
-// through the same upload_start / upload_done steps as one PDF — the server keeps every check of its own (same PDF twice, overlapping
-// dates, who may upload). Each PDF becomes its own statement in its month.
+// Read each PDF before assigning it to an account. A suffix that matches several available accounts needs an explicit choice.
+// Archive the reviewed PDFs in date order using the same upload checks as for a single statement.
 function MultiUpload(props) {
   var g = props.grid;
   var uploadable = g.companies.filter(function (c) { return c.rights.upload; });
-  var [company, setCompany] = useState(uploadable[0] ? uploadable[0].key : '');
+  var [company, setCompany] = useState('');
   var [key, setKey] = useState('');
   var [items, setItems] = useState([]);
   var [msg, setMsg] = useState('');
   var [running, setRunning] = useState(false);
   var itemsRef = useRef([]); var seq = useRef(0);
-  var accounts = g.accounts.filter(function (a) { return a.company === company; });
-  var account = accounts.filter(function (a) { return a.account_key === key; })[0] || null;
+  var rightsByCompany = new Map(uploadable.map(function (c) { return [c.key, c.rights]; }));
+  var accounts = g.accounts.filter(function (a) { return rightsByCompany.has(a.company) && (!company || a.company === company); });
+  function accountRef(a) { return a.company + '|' + a.account_key; }
+  function accountLabel(a) { return (g.companies.find(c => c.key === a.company)?.name || a.company) + ' · ' + (a.bank_name || 'Bank') + ' ' + lastFourLabel(a.last_four); }
+  var account = accounts.find(function (a) { return accountRef(a) === key; }) || null;
   function put(list) { itemsRef.current = multiSort(list); setItems(itemsRef.current); }
   function patch(id, fields) { put(itemsRef.current.map(function (it) { return it.id === id ? Object.assign({}, it, fields) : it; })); }
 
   function pick(e) {
     var files = Array.prototype.slice.call((e.target && e.target.files) || []); e.target.value = '';
-    if (!files.length || !account) { return; }
+    if (!files.length || !accounts.length) { return; }
     if (itemsRef.current.length + files.length > MULTI_MAX_FILES) { setMsg('At most ' + MULTI_MAX_FILES + ' PDFs at a time. Save these first, or choose fewer.'); return; }
-    var total = 0; itemsRef.current.concat(files).forEach(function (f) { total += f.size || 0; });
-    if (total > MULTI_MAX_TOTAL_BYTES) { setMsg('Together these are bigger than ' + Math.round(MULTI_MAX_TOTAL_BYTES / 1048576) + ' MB. Choose fewer PDFs at a time.'); return; }
     setMsg('');
     var fresh = files.map(function (f) {
       seq.current += 1;
@@ -458,7 +824,7 @@ function MultiUpload(props) {
       return { id: 'm' + seq.current, name: f.name, size: f.size, file: f, state: notPdf || big ? '' : 'reading', not_pdf: notPdf, too_big: !notPdf && big };
     });
     put(itemsRef.current.concat(fresh));
-    var four = account.last_four;
+    var candidates = account ? [account] : accounts;
     var queue = fresh.filter(function (it) { return it.state === 'reading'; });
     function next() {
       if (!queue.length) { return null; }
@@ -466,8 +832,9 @@ function MultiUpload(props) {
       return it.file.arrayBuffer().then(function (buf) {
         return sha256Hex(buf).then(function (sha) {
           return readPages(buf).then(function (pages) { return readStatement(pages); }, function () { return null; }).then(function (read) {
-            var r = multiFromRead(read, four);
-            patch(it.id, Object.assign({}, r, { state: '', sha: sha, buf: r.match || r.needs_confirm ? buf : null, file: null }));
+            var r = assignBatchAccount(read, candidates, account);
+            // Keep the original file handle, so only the PDF being read needs a byte buffer.
+            patch(it.id, Object.assign({}, r, { state: '', sha: sha, file: r.match || r.needs_confirm || r.needs_account ? it.file : null }));
           });
         });
       }).catch(function () { patch(it.id, { state: 'failed', error: 'This file could not be read in this browser.', file: null }); }).then(next);
@@ -476,12 +843,12 @@ function MultiUpload(props) {
   }
   function saveOne(it) {
     var closingMinor = it.closing === null || it.closing === undefined ? null : it.closing;
-    var common = { company: company, account_key: key, sha256: it.sha, bytes: it.size, statement_id: null };
+    var common = { company: it.account.company, account_key: it.account.account_key, sha256: it.sha, bytes: it.size, statement_id: null };
     var stage = 'start';
     return api(Object.assign({ action: 'upload_start', period_from: it.from, period_to: it.to }, common)).then(function (st) {
       if (!st || !st.ok) { throw new Error((st && st.error) || 'The upload could not start.'); }
       stage = 'send';
-      var blob = new Blob([it.buf], { type: 'application/pdf' });
+      var blob = it.file.slice(0, it.size, 'application/pdf');
       return supabase.storage.from(st.bucket).uploadToSignedUrl(st.path, st.token, blob, { contentType: 'application/pdf' }).then(function (u) {
         if (u && u.error) { throw new Error('The upload did not go through: ' + (u.error.message || 'try again') + '.'); }
         stage = 'done';
@@ -495,7 +862,6 @@ function MultiUpload(props) {
       return d;
     });
   }
-  var companyRights = (uploadable.filter(function (c) { return c.key === company; })[0] || {}).rights || {};
   function saveAll() {
     if (running) { return; }
     var st0 = multiStates(itemsRef.current);
@@ -517,32 +883,31 @@ function MultiUpload(props) {
       patch(id, { state: 'saving' }); setMsg('Saving ' + n + ' of ' + total + '…');
       saveOne(it).then(function (d) {
         var sid = d.statement_id;
-        saved += 1; patch(id, { state: 'saved', statement_id: sid, buf: null });
+        saved += 1; patch(id, { state: 'saved', statement_id: sid, file: null });
         if (it.seg && props.onSaved) { props.onSaved(sid, it.seg); }
         // v55.83-AHD — in date order, one at a time, so each month can build on the one before (archive accept / reconcile by itself)
-        return afterUploadSteps(d, it.seg || null, companyRights).then(function (res) { patch(id, { after: res }); }, function () { patch(id, { after: { kind: 'none', text: 'The automatic check did not finish: open the statement.' } }); });
+        return afterUploadSteps(d, it.seg || null, rightsByCompany.get(it.account.company)).then(function (res) { patch(id, { after: res }); }, function () { patch(id, { after: { kind: 'none', text: 'The automatic check did not finish: open the statement.' } }); });
       }, function (e) { patch(id, { state: 'failed', error: (e && e.message) || 'Not saved.', unconfirmed: !!(e && e.unconfirmed) }); }).then(next);
     }
     next();
   }
-  var counts = multiCounts(items); var states = multiStates(items);
+  var states = multiStates(items); var counts = multiCounts(items, states);
   var stColor = { ready: C.green, saved: C.green, failed: C.red, reading: C.grey, saving: C.blue };
   return <div style={panel}>
     <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
       <b>Add many statement PDFs</b>
-      <span style={{ color: C.dim, fontSize: 12 }}>One account, all its statements at once (up to {MULTI_MAX_FILES} PDFs, 50 MB each). Each PDF is read here in your browser: only the last 4 digits of the account, the statement dates and the closing balance are used. A PDF for another account is never added. They go in date order; only statements ending in 2025 or 2026.</span>
+      <span style={{ color: C.dim, fontSize: 12 }}>Add PDFs from several accounts at once (up to {MULTI_MAX_FILES} PDFs, 50 MB each). The last four digits identify the account, and the ending date identifies the month. Review any files marked “Needs you” before saving.</span>
       <button type="button" style={Object.assign({}, btn, { marginLeft: 'auto' })} disabled={running} onClick={props.onClose}>Close</button>
     </div>
     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginTop: 10 }}>
-      <select style={ctl} value={company} disabled={running || items.length > 0} onChange={function (e) { setCompany(e.target.value); setKey(''); }} aria-label="Company">{uploadable.map(function (c) { return <option key={c.key} value={c.key}>{c.name}</option>; })}</select>
+      <select style={ctl} value={company} disabled={running || items.length > 0} onChange={function (e) { setCompany(e.target.value); setKey(''); }} aria-label="Company"><option value="">All companies I can upload for</option>{uploadable.map(function (c) { return <option key={c.key} value={c.key}>{c.name}</option>; })}</select>
       <select style={ctl} value={key} disabled={running || items.length > 0} onChange={function (e) { setKey(e.target.value); }} aria-label="Account">
-        <option value="">— choose the account —</option>
-        {accounts.map(function (a) { return <option key={a.account_key} value={a.account_key}>{(a.bank_name || (a.kind === 'card' ? 'Card' : 'Bank')) + ' ' + lastFourLabel(a.last_four) + (a.kind === 'card' ? ' (card)' : '')}</option>; })}
+        <option value="">Match PDFs to accounts automatically</option>
+        {accounts.map(function (a) { return <option key={accountRef(a)} value={accountRef(a)}>{accountLabel(a)}</option>; })}
       </select>
-      <input type="file" multiple accept="application/pdf,.pdf" onChange={pick} disabled={!account || running} aria-label="Statement PDFs" style={{ color: C.text }} />
+      <input type="file" multiple accept="application/pdf,.pdf" onChange={pick} disabled={!accounts.length || running} aria-label="Statement PDFs" style={{ color: C.text }} />
       {items.length > 0 && !running && <button type="button" style={btn} onClick={function () { put([]); setMsg(''); }}>Clear the list</button>}
     </div>
-    {!account && <div style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>Choose the account first; then choose its PDFs (several at once: hold Ctrl or Shift, or select them all).</div>}
     {items.length > 0 && <div style={{ marginTop: 10, overflowX: 'auto' }}>
       <div style={{ fontSize: 13, marginBottom: 6 }}>{counts.total} PDF{counts.total === 1 ? '' : 's'}: {counts.ready} ready{counts.waiting ? ' · ' + counts.waiting + ' need you' : ''}{counts.skipped ? ' · ' + counts.skipped + ' not added' : ''}{counts.reading ? ' · ' + counts.reading + ' reading' : ''}{counts.saved ? ' · ' + counts.saved + ' saved' : ''}{counts.failed ? ' · ' + counts.failed + ' not saved' : ''}{counts.unconfirmed ? ' · ' + counts.unconfirmed + ' not confirmed' : ''}</div>
       <table style={{ borderCollapse: 'collapse', width: '100%' }}><thead><tr>
@@ -554,9 +919,13 @@ function MultiUpload(props) {
           return <tr key={it.id} style={skipped ? { opacity: 0.55 } : null}>
             <td style={cell}>{i + 1}</td>
             <td style={Object.assign({}, cell, { wordBreak: 'break-all' })}>{it.name}<div style={{ color: C.dim, fontSize: 11 }}>{(it.size / 1048576).toFixed(2)} MB</div></td>
-            <td style={cell}>{it.match ? <span style={{ color: C.green, fontWeight: 700 }}>{lastFourLabel(account.last_four)} ✓</span>
-              : it.other ? <span style={{ color: '#fca5a5' }}>ends in {it.fours.join(', ')}</span>
-              : it.needs_confirm && it.state !== 'reading' && !it.not_pdf && !it.too_big ? <label style={{ fontSize: 12 }}><input type="checkbox" disabled={running || s === 'saved' || s === 'saving'} checked={!!it.confirmed} onChange={function (e) { patch(it.id, { confirmed: e.target.checked }); }} /> This PDF is for {lastFourLabel(account.last_four)}</label>
+            <td style={cell}>{it.match ? <span style={{ color: C.green, fontWeight: 700 }}>{accountLabel(it.account)} ✓</span>
+              : it.other || it.mixed_accounts || it.unknown_account ? <span style={{ color: '#fca5a5' }}>ends in {it.fours.join(', ')}</span>
+              : it.needs_account ? <select style={ctl} aria-label={'Account for ' + it.name} value="" disabled={running} onChange={function (e) {
+                var target = it.choices.find(function (a) { return accountRef(a) === e.target.value; });
+                if (target) { patch(it.id, Object.assign(assignBatchAccount(it.read, it.choices, target), { confirmed: false })); }
+              }}><option value="">Choose account</option>{it.choices.map(function (a) { return <option key={accountRef(a)} value={accountRef(a)}>{accountLabel(a)}</option>; })}</select>
+              : it.needs_confirm && it.account ? <label style={{ fontSize: 12 }}><input type="checkbox" disabled={running || s === 'saved' || s === 'saving'} checked={!!it.confirmed} onChange={function (e) { patch(it.id, { confirmed: e.target.checked }); }} /> This PDF is for {accountLabel(it.account)}</label>
               : <span style={{ color: C.dim }}>—</span>}</td>
             <td style={Object.assign({}, cell, { whiteSpace: 'nowrap' })}>{typeDates ? <span>
               <input type="date" style={ctl} value={it.from || ''} onChange={function (e) { patch(it.id, { from: e.target.value }); }} aria-label="Statement start" /> to <input type="date" style={ctl} value={it.to || ''} onChange={function (e) { patch(it.id, { to: e.target.value }); }} aria-label="Statement end" />
@@ -581,12 +950,18 @@ function MultiUpload(props) {
 
 function ReaderNote(props) {
   var r = props.read; var f = props.found;
+  var v = props.verification;
+  if (v && (v.mixed_accounts || (v.other && props.account))) {
+    return <p role="alert" style={{ marginTop: 10, color: '#fca5a5', fontSize: 13 }}>
+      {v.mixed_accounts ? MULTI_WORDS.mixed_accounts : 'This PDF ends in ' + lastFourLabel(v.fours[0]) + '. Choose that account or upload a statement for ' + lastFourLabel(props.account.last_four) + '.'}
+    </p>;
+  }
   return <div style={{ marginTop: 10, borderLeft: '3px solid ' + (r && r.checked ? C.green : C.amber), paddingLeft: 10, fontSize: 13 }}>
     {r ? <div>
       Read from the PDF{f.bankName ? ' (' + f.bankName + ')' : ''}: {r.lastFour ? lastFourLabel(r.lastFour) + ' · ' : ''}{r.periodFrom || '?'} to {r.periodTo || '?'} · opening {money(r.opening)} · closing {money(r.closing)} · {r.lines.length} line{r.lines.length === 1 ? '' : 's'}
       {r.checked ? <span style={Object.assign(block(C.green), { marginLeft: 8 })}>ADDS UP</span> : <span style={Object.assign(block(C.amber), { marginLeft: 8 })}>CHECK BY HAND</span>}
-    </div> : <div>The PDF was read, but no account in it matches {props.account ? lastFourLabel(props.account.last_four) : 'the account chosen'} by its last 4 digits. Type the dates and the closing balance yourself.</div>}
-    {props.mismatch && <div style={{ color: '#fcd34d' }}>This PDF&apos;s account ends in {r.lastFour}, the account chosen ends in {props.account.last_four}. Check you picked the right one.</div>}
+    </div> : !props.account ? <div>Choose the account for this PDF.</div> : null}
+    {props.account && v && v.needs_confirm && <div>{MULTI_WORDS.confirm}</div>}
     {(f.warnings || []).map(function (w, i) { return <div key={i} style={{ color: C.dim }}>{w}</div>; })}
   </div>;
 }
@@ -610,6 +985,7 @@ function StatementPanel(props) {
   var [fixMsg, setFixMsg] = useState('');
   var [fixOpen, setFixOpen] = useState(null); // v55.83-AHN — the statement to open when Reconcile was refused because of it
   var [msgBad, setMsgBad] = useState(false);  // v55.83-AHN — a refusal shows in red, never grey
+  var [editLine, setEditLine] = useState(null);
 
   function load() {
     setErr('');
@@ -629,10 +1005,13 @@ function StatementPanel(props) {
     setWorking(true); setMsg('');
     return api(Object.assign({ statement_id: props.id, revision: d.statement.revision }, body)).then(function (j) {
       setWorking(false);
-      if (j && j.ok) { setMsgBad(false); if (after) { setMsg(after); } props.onChanged(); return load(); }
+      if (j && j.ok) {
+        if (body.action === 'correct_line') { setEditLine(null); comparedFor.current = null; setCmp(null); setShowHistory(true); }
+        setMsgBad(false); if (after) { setMsg(after); } props.onChanged(); return load();
+      }
       setMsgBad(true); setMsg((j && j.error) || 'Not done.');
-      if (j && j.code === 'revision') { load(); }
-      return null;
+      if (j && j.code === 'revision') { setEditLine(null); load(); }
+      return j;
     });
   }
   if (err) { return <div style={panel}><span style={{ color: '#fca5a5' }}>{err}</span> <button type="button" style={btn} onClick={props.onClose}>Close</button></div>; }
@@ -687,12 +1066,9 @@ function StatementPanel(props) {
   function reconcileAutomatically() {
     if (working || pendingCount) { return; }
     setWorking(true); setMsg('Reading and matching the saved PDF...');
-    var files = d.files.slice().sort(function (a, b) { return String(b.uploaded_at).localeCompare(String(a.uploaded_at)); });
-    if (!files.length) { setWorking(false); setMsg('Recheck: add a statement PDF first.'); return; }
-    fetchPdf(files[0].id).then(readPages).then(function (pages) {
-      var read = readStatement(pages);
-      var seg = accountForLastFour(read, d.account.last_four);
-      return afterUploadSteps({ ok: true, statement_id: props.id, status: st.status, revision: st.revision, archive: d.archive }, seg, rights);
+    if (!d.files.length) { setWorking(false); setMsg('Recheck: add a statement PDF first.'); return; }
+    readSavedStatement(d).then(function (seg) {
+      return reconcileSavedStatement(d, seg);
     }).then(function (result) { setMsg(result.text); props.onChanged(); return load(); })
       .catch(function (e) { setMsg('Recheck: ' + ((e && e.message) || 'The saved PDF could not be read.')); })
       .finally(function () { setWorking(false); });
@@ -720,12 +1096,12 @@ function StatementPanel(props) {
   // v55.83-AHG — the statement compared with the Hub: the PDF read here (its words stay in this browser), the Hub's lines from the server
   function runCompare(fresh) {
     if (!d) { return; }
-    var dd = d; var s0 = dd.statement;
+    var dd = d;
     if (!dd.can_open_pdf) { setCmpMsg('The comparison reads the statement PDF, which shows payroll: it runs only for the people who may open the PDF.'); return; }
     if (!dd.files.length) { setCmpMsg('Add the statement PDF to compare it with the Hub.'); return; }
     setCmpBusy(true); setCmpMsg(fresh ? 'Reading the PDF and the Hub again…' : 'Comparing the statement with the Hub…');
     var cached = fresh ? null : props.readCache.current[props.id];
-    var newest = dd.files.slice().sort(function (a, b) { return String(b.uploaded_at).localeCompare(String(a.uploaded_at)); })[0];
+    var newest = dd.files.slice().sort(function (a, b) { return String(b.uploaded_at).localeCompare(String(a.uploaded_at)) || String(b.id).localeCompare(String(a.id)); })[0];
     var readP = cached ? Promise.resolve(cached) : fetchPdf(newest.id).then(readPages).then(function (pages) {
       var r = readStatement(pages); var seg = accountForLastFour(r, dd.account.last_four) || (r.accounts.length === 1 ? r.accounts[0] : null);
       if (seg) { props.readCache.current[props.id] = seg; }
@@ -734,11 +1110,8 @@ function StatementPanel(props) {
     Promise.all([readP, api({ action: 'compare_lines', statement_id: props.id })]).then(function (both) {
       var seg = both[0]; var j = both[1];
       if (!j || !j.ok) { setCmp(null); setCmpMsg('The comparison could not be made: ' + ((j && j.error) || 'no answer from the Hub') + '.'); return; }
-      var c = compareStatement({ kind: dd.account.kind === 'card' ? 'card' : 'bank', period: { from: s0.period_from, to: s0.period_to },
-        pdf: seg || { lines: [] }, hub: j.hub, cross: j.cross, cross_from: j.cross_from,
-        saved: { opening: s0.opening_minor, closing: s0.closing_minor, prior_closing: dd.prior ? dd.prior.closing_minor : null, prior_to: dd.prior ? dd.prior.period_to : null,
-          hub_opening: j.hub_opening, hub_opening_words: j.hub_opening_words } });
-      setCmp({ c: c, j: j, at: new Date().toISOString() }); setCmpMsg('');
+      var c = compareSavedStatement(dd, seg, j);
+      setCmp({ c: c, j: j, read: seg, at: new Date().toISOString() }); setCmpMsg('');
       if (c.groups.extra.length && (j.neighbours || []).length) { readNeighbours(j.neighbours, dd.account.last_four); }
     }).catch(function (e) { setCmp(null); setCmpMsg('The comparison could not be made: ' + ((e && e.message) || 'the PDF could not be read') + '.'); })
       .finally(function () { setCmpBusy(false); });
@@ -884,12 +1257,22 @@ function StatementPanel(props) {
     ['Before the period (still outstanding, or ticked here)', d.lines.filter(function (l) { return !l.in_period && l.date < st.period_from && !l.pending && !l.duplicate; })],
     ['After the period (up to 3 days)', d.lines.filter(function (l) { return !l.in_period && l.date > st.period_to && !l.pending && !l.duplicate; })],
     ['Pending at the bank (not counted)', d.lines.filter(function (l) { return l.pending; })],
-    ['Marked duplicate (shown beside, never counted)', d.lines.filter(function (l) { return l.duplicate && !l.pending; })],
+    ['Marked duplicate (shown beside, never counted)', d.lines.filter(function (l) { return l.duplicate && !l.pending && l.correction !== 'removed'; })],
+    ['Removed from reconciliation', d.lines.filter(function (l) { return l.correction === 'removed'; })],
   ];
   var diag = cmp ? diagnose(cmp.c, { own_accounts: cmp.j.own_accounts || [], source: cmp.j.source, can_fix: !!cmp.j.can_fix, fix_range: cmp.j.fix_range || null,
     neighbours: (cmp.j.neighbours || []).map(function (nb) { var r = neighbourReads[nb.id]; return { position: nb.position, period_from: nb.period_from, period_to: nb.period_to, lines: r && r.lines ? r.lines : null }; }),
-    prior: d.prior ? { id: d.prior.id, period_to: d.prior.period_to, status: d.prior.effective === 'reconciled' ? 'reconciled' : 'open' } : null }) : [];
+    prior: d.prior && !canVerifyAfterOpen(d) && st.status === 'open' ? { id: d.prior.id, period_to: d.prior.period_to, status: d.prior.effective === 'reconciled' ? 'reconciled' : 'open' } : null }) : [];
   var diff = live.difference;
+  var allowEdits = canTick && rights.payroll && !(d.archive && d.archive.reconciled);
+  var editable = new Map();
+  if (allowEdits) {
+    d.lines.forEach(function (l) {
+      if (!l.cleared && !l.pending && !l.duplicate && !l.payroll_hidden && !l.later_statement_to && Number.isSafeInteger(l.amount)) {
+        editable.set(l.id, l);
+      }
+    });
+  }
   var mayReconcile = rights.reconcile && !locked && pendingCount === 0 && diff === 0 && !d.chain_break && st.changed_lines === 0;
   return (
     <div style={panel}>
@@ -914,11 +1297,32 @@ function StatementPanel(props) {
       {st.changed_lines > 0 && <div style={{ color: '#fcd34d', marginTop: 6 }}>{st.changed_lines} ticked line{st.changed_lines === 1 ? '' : 's'} changed in the bank feed after the reconcile (amount, date, deleted or marked duplicate). {d.can_reopen ? 'Reopen, untick and tick again.' : ''}</div>}
       {d.prior && d.prior.effective !== 'reconciled' && (d.prior_archive && d.prior_archive.reconciled === true
         ? <div style={{ color: C.dim, marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is kept as Reconciled (2025 archive){archiveNote(d.prior_archive.check) ? <span style={{ color: '#fcd34d' }}> — {archiveNote(d.prior_archive.check)}</span> : null}. {archiveFirst().length ? <span data-chain-note="1"> Reconcile does that for you: it first accepts {monthsText(archiveFirst())} from the archive (checked again by the database), then reconciles this month.</span> : ' To reconcile this one on top of it, that month is accepted from the archive first (open it: “Accept from the 2025 archive”).'}</div>
-        : <div style={{ color: '#fcd34d', marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is not reconciled yet: it must be reconciled first.</div>)}
+        : canVerifyAfterOpen(d) || st.status === 'reconciled'
+          ? <div style={{ color: C.dim, marginTop: 6 }}>The statement ending {d.prior.period_to} remains open. {st.status === 'reconciled' ? 'This month is locked separately.' : 'Use Reconcile automatically to lock this month separately if both PDF balances agree and every date and amount matches exactly. Manual reconciliation still requires the previous month first.'}</div>
+          : <div style={{ color: '#fcd34d', marginTop: 6 }}>The previous statement (ending {d.prior.period_to}) is not reconciled yet: it must be reconciled first.</div>)}
       {st.void_reason && <div style={{ color: C.dim, marginTop: 6 }}>Voided: {st.void_reason}</div>}
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 10, padding: '8px 12px', borderLeft: '4px solid #fbbf24', background: '#241c0d', fontSize: 13 }}>
+        <b style={{ color: '#fcd34d', fontSize: 15 }}>Statement PDF{d.files.length === 1 ? '' : 's'}:</b>{' '}
+        {d.files.length ? d.files.map(function (f, i) {
+          return <span key={f.id} style={{ marginRight: 12 }}>
+            {d.can_open_pdf ? <button type="button" style={Object.assign({}, btn, { padding: '7px 14px', background: '#fbbf24', color: '#111', border: '1px solid #fde68a', fontWeight: 800 })} onClick={function () { openPdf(f.id); }}>Open PDF {d.files.length > 1 ? i + 1 : ''}</button> : <span style={{ color: C.dim }}>PDF {i + 1}</span>}
+            <span style={{ color: C.dim, fontSize: 12 }}> {(f.bytes / 1048576).toFixed(2)} MB · {f.uploaded_by_name || '?'} · {String(f.uploaded_at || '').substring(0, 10)}</span>
+          </span>;
+        }) : <span style={{ color: C.dim }}>none</span>}
+        {rights.upload && st.status !== 'void' && <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} onClick={function () { props.onAddFile(d); }}>+ Add a PDF</button>}
+        {!d.can_open_pdf && <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>The PDF shows payroll, so it opens only for the super admin, the accountants switched on for this company&apos;s statements and people with Tax pack payroll.</div>}
+      </div>
       <CompareView cmp={cmp} busy={cmpBusy} msg={cmpMsg} card={card} open={st.status === 'open'} canReconcile={!!rights.reconcile} canPdf={d.can_open_pdf} hasPdf={d.files.length > 0} onAgain={function () { runCompare(true); }} onExcel={compareExcel}
+        detail={d} editable={editable} onEdit={setEditLine} editing={editLine} pendingCount={pendingCount}
         diag={diag} fixBusy={fixBusy || working} fixMsg={fixMsg} onFix={doFix} onUndo={undoFix} onReconcileWave={waveReconcile} onNote={noteReconcile} fixOpen={fixOpen} onOpenStatement={props.onOpen} />
 
+      <div style={{ fontSize: 14, marginTop: 16 }}>
+        <b>Cleared balance · {live.cleared_count} {live.cleared_count === 1 ? 'line' : 'lines'} ticked</b>
+        <div style={{ color: C.dim, fontSize: 13, marginTop: 4 }}>
+          Only ticked lines change this balance. Comparing the PDF does not tick transactions.
+          {!locked && !live.cleared_count && diff !== null && diff !== 0 ? ' With no ticks, the amount remaining is the full change from opening to closing.' : ''}
+        </div>
+      </div>
       <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap', marginTop: 12 }}>
         <table style={{ borderCollapse: 'collapse', minWidth: 'min(420px, 100%)', maxWidth: '100%' }}><tbody>
           <tr><td style={cell}>{card ? 'Previous balance (opening)' : 'Opening balance'}</td><td style={num}>{money(live.opening)}</td>
@@ -927,7 +1331,9 @@ function StatementPanel(props) {
           <tr><td style={cell}>{card ? '− cleared payments and credits' : '− cleared money out'}</td><td style={num}>{money(card ? live.cleared_in : live.cleared_out)}</td><td style={cell}></td></tr>
           <tr><td style={Object.assign({}, cell, { fontWeight: 700 })}>= cleared balance</td><td style={Object.assign({}, num, { fontWeight: 700 })}>{money(live.book)}</td><td style={cell}></td></tr>
           <tr><td style={cell}>{card ? 'Statement new balance' : 'Statement closing balance'}</td><td style={num}>{money(live.closing)}</td><td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{st.closing_source ? (st.closing_source === 'read' ? 'read from the PDF' : 'typed') + (st.closing_by_name ? ' by ' + st.closing_by_name : '') : ''}</td></tr>
-          <tr><td style={Object.assign({}, cell, { fontWeight: 800 })}>Difference</td><td style={Object.assign({}, num, { fontWeight: 800 })}><span style={block(diff === 0 ? C.green : diff === null ? C.grey : C.red)}>{money(diff)}</span></td><td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>{pendingCount ? pendingCount + ' tick change' + (pendingCount === 1 ? '' : 's') + ' not saved yet' : ''}</td></tr>
+          <tr><td style={Object.assign({}, cell, { fontWeight: 800 })}>{locked ? 'Cleared difference' : 'Remaining to clear'}</td>
+            <td style={Object.assign({}, num, { fontWeight: 800 })}><span style={block(diff === 0 ? C.green : diff === null || (!locked && !live.cleared_count) ? C.grey : C.red)}>{money(diff)}</span></td>
+            <td style={Object.assign({}, cell, { color: C.dim, fontSize: 12 })}>Statement closing minus cleared balance{pendingCount ? ' · ' + pendingCount + ' tick change' + (pendingCount === 1 ? '' : 's') + ' not saved yet' : ''}</td></tr>
         </tbody></table>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 'min(280px, 100%)', maxWidth: '100%' }}>
           {rights.reconcile && !locked && d.first_statement && <span>
@@ -952,26 +1358,17 @@ function StatementPanel(props) {
         </div>
       </div>
 
-      <div style={{ marginTop: 10, fontSize: 13 }}>
-        <b>Statement PDF{d.files.length === 1 ? '' : 's'}:</b>{' '}
-        {d.files.length ? d.files.map(function (f, i) {
-          return <span key={f.id} style={{ marginRight: 12 }}>
-            {d.can_open_pdf ? <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} onClick={function () { openPdf(f.id); }}>Open PDF {d.files.length > 1 ? i + 1 : ''}</button> : <span style={{ color: C.dim }}>PDF {i + 1}</span>}
-            <span style={{ color: C.dim, fontSize: 12 }}> {(f.bytes / 1048576).toFixed(2)} MB · {f.uploaded_by_name || '?'} · {String(f.uploaded_at || '').substring(0, 10)}</span>
-          </span>;
-        }) : <span style={{ color: C.dim }}>none</span>}
-        {rights.upload && st.status !== 'void' && <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} onClick={function () { props.onAddFile(d); }}>+ Add a PDF</button>}
-        {!d.can_open_pdf && <div style={{ color: C.dim, fontSize: 12, marginTop: 4 }}>The PDF shows payroll, so it opens only for the super admin, the accountants switched on for this company&apos;s statements and people with Tax pack payroll.</div>}
-      </div>
       {d.payroll_hidden_count > 0 && <div style={{ color: C.dim, fontSize: 12, marginTop: 6 }}>{d.payroll_hidden_count} payroll line{d.payroll_hidden_count === 1 ? ' is' : 's are'} shown as &quot;Payroll (hidden)&quot;. Their amounts are counted in every total.</div>}
       {d.too_many_lines && <div style={{ color: '#fcd34d', marginTop: 6 }}>This account has more than 6,000 bank lines in the period. The list is not shown.</div>}
 
       {d.missing_lines.length > 0 && <LineGroup title="Ticked, but no longer in the bank feed" lines={d.missing_lines.map(function (m) { return { id: m.id, date: m.date, amount: m.amount, cleared: 'manual', cleared_amount: m.amount, text: 'Deleted from the bank feed', missing: true }; })}
         add={add} rem={rem} toggle={canTick ? toggle : null} tickable={function () { return true; }} card={card} />}
-      {groups.map(function (g) { return g[1].length ? <LineGroup key={g[0]} title={g[0]} lines={g[1]} add={add} rem={rem} toggle={canTick ? toggle : null} tickable={tickable} card={card} /> : null; })}
+      {groups.map(function (g) { return g[1].length ? <LineGroup key={g[0]} title={g[0]} lines={g[1]} add={add} rem={rem} toggle={canTick && !working && !editLine ? toggle : null} tickable={tickable} card={card}
+        onEdit={allowEdits ? setEditLine : null}
+        editing={editLine} pendingCount={pendingCount} working={working} act={act} statement={st} /> : null; })}
 
       <div style={{ marginTop: 12 }}>
-        <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} onClick={function () { setShowHistory(!showHistory); }}>{showHistory ? 'Hide' : 'Show'} history ({d.events.length})</button>
+        <button type="button" style={Object.assign({}, btn, { padding: '2px 8px' })} onClick={function () { setShowHistory(!showHistory); }}>{showHistory ? 'Hide' : 'Show'} audit history ({d.events.length})</button>
         {showHistory && <table style={{ borderCollapse: 'collapse', marginTop: 6, width: '100%' }}><tbody>
           {d.events.map(function (e) { return <tr key={e.id}><td style={Object.assign({}, cell, { whiteSpace: 'nowrap', color: C.dim })}>{String(e.at || '').replace('T', ' ').substring(0, 16)}</td><td style={cell}>{e.actor_name || '?'}</td><td style={cell}>{eventText(e)}</td></tr>; })}
         </tbody></table>}
@@ -985,6 +1382,16 @@ function StatementPanel(props) {
 // stay in this browser. On a phone every line is a stacked card (statement above, Hub below); on a wide screen side by side.
 var TYPE_COLOR = { match: '#86efac', missing: '#fca5a5', extra: '#fca5a5', date_off: '#fcd34d', outside: '#fcd34d', split: '#a3a3a3', split_pdf: '#a3a3a3', amount_off: '#fca5a5' };
 var LEVEL_STYLE = { gap: { bg: C.red, text: 'DIFFERENCE' }, check: { bg: C.amber, text: 'CHECK' }, info: { bg: C.grey, text: 'INFO' } };
+export function ClearingAdvice({ detail, read, pendingCount }) {
+  if (pendingCount) { return <div>Review the ticked lines, then press Save ticks. Reconcile after you verify every line and the remaining amount is zero.</div>; }
+  var plan = autoReconcilePlan(read, detail);
+  if (plan.ok) { return <div>To lock this month, press Reconcile automatically. The Hub will recheck and tick the matching lines.</div>; }
+  return <div style={{ color: '#fcd34d' }}>
+    <b>Totals match. Review before reconciling.</b>
+    <ul style={{ margin: '4px 0', paddingLeft: 18 }}>{plan.reasons.map(function (reason, i) { return <li key={i}>{reason}</li>; })}</ul>
+  </div>;
+}
+
 function CompareView(props) {
   var [showMatch, setShowMatch] = useState(false);
   var cm = props.cmp; var c = cm && cm.c; var j = cm && cm.j; var card = props.card;
@@ -1022,7 +1429,9 @@ function CompareView(props) {
   return <div data-compare="1" style={{ border: '1px solid ' + C.line, padding: 10, marginTop: 10 }}>
     {top}
     <div style={{ background: color, color: '#fff', fontWeight: 700, padding: '5px 8px', marginTop: 8 }}>{compareHeadline(c)}</div>
-    {c.status === 'agrees' && props.open && props.canReconcile && j.source === 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>Everything matches. To lock the month, press “Reconcile automatically” below: it ticks the matching bank lines and reconciles.</div> : null}
+    {c.status === 'agrees' && props.open && props.canReconcile && j.source === 'feed' ? <div style={{ color: '#86efac', fontSize: 13, marginTop: 4 }}>
+      <ClearingAdvice detail={props.detail} read={cm.read} pendingCount={props.pendingCount} />
+    </div> : null}
     {props.fixMsg ? <div data-fix-msg="1" style={{ fontSize: 13, marginTop: 6, fontWeight: 700, color: /^Done/.test(props.fixMsg) ? '#86efac' : /^Working/.test(props.fixMsg) ? C.dim : '#fca5a5' }}>{props.fixMsg}{props.fixOpen && props.onOpenStatement && !/^(Done|Working)/.test(props.fixMsg) ? <button type="button" data-open-blocker="1" style={Object.assign({}, btn, { marginLeft: 8 })} onClick={function () { props.onOpenStatement(props.fixOpen); }}>Open that statement</button> : null}</div> : null}
     {c.status === 'agrees' && props.open && j.source !== 'feed' && j.can_reconcile_wave ? <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13, marginTop: 6 }}>
       <span style={{ color: '#86efac' }}>Everything matches KTC’s Wave record for this month.</span>
@@ -1040,11 +1449,18 @@ function CompareView(props) {
       </tr></thead><tbody>
         {sumRows.map(function (r) { return <tr key={r[0]}><td style={cell}>{r[0]}</td><td style={num}>{rowMoney(r[1])}</td><td style={num}>{rowMoney(r[2])}</td>{diffCell(r[1], r[2])}</tr>; })}
       </tbody></table>
+      {c.hub.closing != null && <div style={{ margin: '6px 0', fontSize: 13, fontVariantNumeric: 'tabular-nums' }}>
+        <b>Hub calculation</b> · {rowMoney(c.hub.opening == null ? c.statement.opening : c.hub.opening)} opening
+        {' + '}{rowMoney(card ? c.hub.money_out : c.hub.money_in)} {card ? 'charges' : 'in'}
+        {' − '}{rowMoney(card ? c.hub.money_in : c.hub.money_out)} {card ? 'payments and credits' : 'out'}
+        {' = '}<b>{rowMoney(c.hub.closing)}</b> closing
+      </div>}
       {c.hub.opening === null || c.hub.opening === undefined ? <div style={{ color: C.dim, fontSize: 12 }}>The Hub has no balance of its own for this account here, so its closing is the statement’s opening plus the Hub’s lines.</div> : null}
     </div>
     {(props.diag || []).length > 0 && <div style={{ marginTop: 10 }}>
       <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>To look at ({props.diag.length}) — biggest first, each with why and the suggested fix</div>
-      {props.diag.map(function (x, i) { return <DiagItem key={i} x={x} canFix={!!j.can_fix} canNote={!!j.can_note} open={props.open} busy={props.fixBusy} onFix={props.onFix} />; })}
+      {props.diag.map(function (x, i) { return <DiagItem key={i} x={x} canFix={!!j.can_fix} canNote={!!j.can_note} open={props.open} busy={props.fixBusy} onFix={props.onFix}
+        editable={props.editable} onEdit={props.onEdit} editBusy={props.editing || props.pendingCount || props.busy} />; })}
     </div>}
     {(j.fixes || []).length > 0 && <div data-fixes="1" style={{ marginTop: 10 }}>
       <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 4 }}>Fixes made from this statement ({j.fixes.length}) — kept for good; Wave itself is not changed</div>
@@ -1077,6 +1493,9 @@ var GREEN_BTN = Object.assign({}, btn, { background: C.green, color: '#fff', bor
 var AMBER_BTN = Object.assign({}, btn, { background: C.amber, color: '#000', border: '1px solid ' + C.amber, fontWeight: 700 });
 function DiagItem(props) {
   var x = props.x; var ls = LEVEL_STYLE[x.level] || LEVEL_STYLE.info; var s = x.suggest;
+  var candidate = x.editTarget || (x.row && x.row.hub && x.row.hub.length === 1 ? x.row.hub[0] : null);
+  var line = props.open && candidate && candidate.source === 'feed' && props.editable && props.editable.get(candidate.id);
+  var canEdit = line && line.date === candidate.date && line.amount === candidate.amount;
   var canDo = !!(s && (s.action === 'exclude' || s.action === 'date') && props.canFix && props.open);
   var alts = (x.alts || []).filter(function (a) { return a.action === 'note' ? (props.canNote && props.open) : (props.canFix && props.open); });
   return <div data-diag="1" style={{ fontSize: 13, padding: '5px 0', borderBottom: '1px solid ' + C.line }}>
@@ -1085,7 +1504,8 @@ function DiagItem(props) {
     </div>
     {x.why ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.line }}><b>Why: </b>{x.why}</div> : null}
     {s ? <div style={{ marginTop: 3, paddingLeft: 10, borderLeft: '3px solid ' + C.green }}><b style={{ color: '#86efac' }}>Suggested fix: </b>{s.label}{s.effect ? <span style={{ color: C.dim }}>{' — ' + s.effect}</span> : null}</div> : null}
-    {(canDo || (s && s.action === 'open_prior') || alts.length > 0) && <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 5, paddingLeft: 10 }}>
+    {(canEdit || canDo || (s && s.action === 'open_prior') || alts.length > 0) && <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 5, paddingLeft: 10 }}>
+      {canEdit && <button type="button" style={btn} disabled={!!props.editBusy || props.busy} onClick={function () { props.onEdit(line.id); }}>Edit this line</button>}
       {canDo ? <button type="button" style={GREEN_BTN} disabled={props.busy} onClick={function () { props.onFix(s); }}>Do the suggested fix</button> : null}
       {s && s.action === 'open_prior' ? <button type="button" style={btn} onClick={function () { props.onFix(s); }}>Open the previous statement</button> : null}
       {alts.length ? <select style={Object.assign({}, ctl, { maxWidth: '100%', minWidth: 0 })} value="" disabled={props.busy} onChange={function (e) { var a = alts[Number(e.target.value)]; if (a) { props.onFix(a); } }}>
@@ -1161,6 +1581,11 @@ function eventText(e) {
   if (e.action === 'archive_accept') { return 'Accepted as reconciled from the 2025 archive' + (a.month ? ' (' + String(a.month).substring(0, 7) + ')' : '') + ': closing ' + money(a.closing_minor) + ' equals the archive closing to the cent; locked'; }
   if (e.action === 'reopen') { return 'Reopened' + (b.basis === 'archive' ? ' (it was accepted from the 2025 archive)' : b.basis === 'wave' ? ' (it was reconciled on KTC’s Wave record)' : b.basis === 'note' ? ' (it was reconciled with a note)' : '') + (a.reason ? ': ' + a.reason : ''); }
   if (e.action === 'line_fix') {
+    if (/^feed_/.test(a.kind || '')) {
+      var verb = { feed_edit: 'Edited', feed_remove: 'Removed', feed_restore: 'Restored' }[a.kind];
+      return verb + ' bank line ' + String(a.line_id || '').slice(-8) + ' · ' + b.counts_on + ' ' + money(b.amount_minor) +
+        (a.kind === 'feed_remove' ? ' from reconciliation' : ' → ' + a.counts_on + ' ' + money(a.amount_minor)) + ' · ' + a.reason;
+    }
     if (a.kind === 'date') { return 'Fix: the Hub date of a Wave line changed' + (b.counts_on ? ' from ' + b.counts_on : '') + ' to ' + a.counts_on + (a.reason ? ': ' + a.reason : ''); }
     if (a.kind === 'exclude') { return 'Fix: a Wave line taken out of the Hub’s record' + (a.reason ? ': ' + a.reason : ''); }
     if (a.kind === 'undo') { return 'Fix undone' + (a.reason ? ': ' + a.reason : ''); }
@@ -1170,6 +1595,43 @@ function eventText(e) {
   if (e.action === 'note_reconcile') { return 'Reconciled with a note and locked' + (a.difference_minor ? ' (difference ' + money(a.difference_minor) + ' left)' : '') + (a.note ? ': ' + a.note : ''); }
   if (e.action === 'void') { return 'Voided' + (a.reason ? ': ' + a.reason : ''); }
   return e.action;
+}
+
+function LineEditor({ line, statement, onEdit, act, working, card }) {
+  var editor = useRef(null);
+  useEffect(function () { editor.current?.scrollIntoView({ block: 'center', inline: 'nearest' }); }, [line.id]);
+  var [day, setDay] = useState(line.date);
+  var [amount, setAmount] = useState((Math.abs(line.amount) / 100).toFixed(2));
+  var [sign, setSign] = useState(line.amount < 0 ? -1 : 1);
+  var [why, setWhy] = useState('');
+  var [error, setError] = useState('');
+  var removed = line.correction === 'removed';
+  var cents = parseCents(amount);
+  var blocked = working || why.trim().length < 10;
+  function save(mode) {
+    if (mode === 'remove' && !window.confirm('Remove this line from reconciliation? The original bank record will remain available.')) { return; }
+    setError('');
+    act({ action: 'correct_line', mode: mode, line_id: line.id, expected_minor: line.amount, expected_day: line.date,
+      expected_state: line.correction || null, day: day, minor: sign * cents, reason: why.trim() },
+      'Correction saved in audit history.').then(function (r) { if (r && !r.ok) { setError(r.error || 'Check the statement and try again.'); } });
+  }
+  return <div ref={editor} style={{ padding: 8, display: 'grid', gap: 6, minWidth: 215, whiteSpace: 'normal' }}>
+    <b>Reconciliation only</b>
+    {!removed && <>
+      <input aria-label="Transaction date" style={ctl} type="date" min={statement.period_from} max={statement.period_to} value={day} onChange={e => setDay(e.target.value)} />
+      <select aria-label="Direction" style={ctl} value={sign} onChange={e => setSign(Number(e.target.value))}>
+        <option value="1">{card ? 'Payment / credit' : 'Money in'}</option><option value="-1">{card ? 'Charge' : 'Money out'}</option>
+      </select>
+      <input aria-label="Transaction amount" style={ctl} inputMode="decimal" value={amount} onChange={e => setAmount(e.target.value)} />
+    </>}
+    <textarea aria-label="Reason for correction" style={ctl} placeholder="Reason (10 characters minimum)" value={why} maxLength={300} onChange={e => setWhy(e.target.value)} />
+    {!removed && <button type="button" style={btn} disabled={blocked || !(cents > 0) || !day || day < statement.period_from || day > statement.period_to ||
+      (day === line.date && sign * cents === line.amount)} onClick={() => save('edit')}>Save correction</button>}
+    {!removed && <button type="button" disabled={blocked} style={{ ...btn, color: '#fca5a5' }} onClick={() => save('remove')}>Remove from reconciliation</button>}
+    {line.correction && <button type="button" style={btn} disabled={blocked} onClick={() => save('restore')}>Restore original</button>}
+    <button type="button" style={btn} disabled={working} onClick={() => onEdit(null)}>Cancel</button>
+    {error && <span role="alert" style={{ color: '#fca5a5' }}>{error}</span>}
+  </div>;
 }
 
 function LineGroup(props) {
@@ -1194,7 +1656,15 @@ function LineGroup(props) {
             <td style={Object.assign({}, cell, { color: l.payroll_hidden ? C.dim : C.text })}>{l.text}</td>
             <td style={num}>{l.payroll_hidden ? '—' : amt !== null && amt > 0 ? centsText(amt) : ''}</td>
             <td style={num}>{l.payroll_hidden ? '—' : amt !== null && amt < 0 ? centsText(-amt) : ''}</td>
-            <td style={Object.assign({}, cell, { color: l.changed ? '#fcd34d' : C.dim, fontSize: 12 })}>{note}</td>
+            <td style={Object.assign({}, cell, { color: l.changed ? '#fcd34d' : C.dim, fontSize: 12 })}>
+              {l.correction === 'removed' ? 'Removed' : l.correction === 'edited' ? 'Corrected · ' + note : note}
+              {props.onEdit && !l.pending && !l.payroll_hidden && !l.later_statement_to && (!l.duplicate || l.correction === 'removed') &&
+                Number.isSafeInteger(l.amount) && <div onClick={e => e.stopPropagation()}>
+                  {props.editing === l.id ? <LineEditor {...props} line={l} /> : was ? 'Untick and save before editing' :
+                    <button type="button" style={btn} disabled={!!props.pendingCount || props.working || !!props.editing}
+                      onClick={() => props.onEdit(l.id)}>{l.correction === 'removed' ? 'Restore' : 'Edit'}</button>}
+                </div>}
+            </td>
           </tr>;
         })}
       </tbody>
@@ -1203,4 +1673,4 @@ function LineGroup(props) {
 }
 
 // for the screen test (rendered with made-up data)
-export { Grid, LineGroup, ReaderNote, Legend, ArchiveBanner, Notice, eventText };
+export { Grid, LineGroup, DiagItem, ReaderNote, Legend, ArchiveBanner, Notice, eventText };

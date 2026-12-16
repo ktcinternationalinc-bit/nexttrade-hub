@@ -257,7 +257,7 @@ export async function loadPicture(db, company, opts) {
     var extra = {}; (pa.data || []).forEach(function (a) { if (a.connection_id && !have[a.connection_id]) { extra[a.connection_id] = true; } });
     if (Object.keys(extra).length) { conns = conns.concat(await readConns(function (cols) { return db.from('bank_connections').select(cols).in('id', Object.keys(extra)); })); }
   }
-  conns = conns.filter(isPlaidLink);
+  conns = conns.filter(function (c) { return isPlaidLink(c) && !/^bc_/.test(c.wave_business_id); });
   // only banks with more than one link can hold duplicates (the company of each account is sorted out in buildPicture)
   var count = {}; conns.forEach(function (c) { var k = instOf(c); count[k] = (count[k] || 0) + 1; });
   var cand = conns.filter(function (c) { return count[instOf(c)] > 1; });

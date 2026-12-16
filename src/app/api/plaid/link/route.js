@@ -31,7 +31,10 @@ export async function POST(req) {
     if (body.connection_id && !reconnectId) { return plaidJson({ error: 'Pick the bank link to reconnect.', env: env }, { status: 400 }); }
     if (reconnectId && !viaConnections) { return plaidJson({ error: 'Reconnecting a bank link needs the Bank connections permission.', env: env }, { status: 403 }); }
     if (reconnectId) {
-      var cr = await access.db.from('bank_connections').select('id, status, access_token').eq('id', reconnectId).maybeSingle();
+      var cr = await access.db.from('bank_connections').select('id, status, access_token, wave_business_id').eq('id', reconnectId).maybeSingle();
+      if (String(cr.data?.wave_business_id || '').startsWith('bc_') && access.isVerifiedSuperAdmin !== true) {
+        return plaidJson({ error: 'Only a super admin can reconnect this bank.' }, { status: 403 });
+      }
       if (cr.error || !cr.data || !cr.data.access_token || cr.data.status === 'archived' || cr.data.status === 'manual') {
         return plaidJson({ error: 'That bank link could not be found. Use + Connect Bank instead.', env: env }, { status: 404 });
       }

@@ -20,7 +20,10 @@ stub('src/app/api/plaid/_auth.js', {
   configuredPlaidCron: function () { return true; }, isPlaidCron: function () { return true; }
 });
 stub('src/lib/bank-visibility.js', { readBankJson: function (r) { return r.json(); }, projectPlaidAccountMetadata: function (x) { return x; } });
-stub('src/lib/account-twins-server.js', { accountTwins: async function () { return {}; } });
+stub('src/lib/account-twins-server.js', { accountTwins: async function () {
+  if (state.failedLookup) throw new Error('Incomplete bank data');
+  return { acct: ['acct'] };
+} });
 stub('src/lib/bank-continue.js', { hubNewestForConnection: async function () { return { others: [] }; } });
 stub('src/lib/wire-auto-match.js', { autoMatchSentWires: async function () { return { matched: [] }; } });
 stub('src/lib/wire-vendor-auto-close.js', { autoCloseVendorWires: async function () { return { closed: [], needs_person: [] }; } });
@@ -78,6 +81,10 @@ function conn() { return state.db.t.bank_connections[0]; }
   console.log('ABL — bank sync: says what is new, says when the bank last delivered, one refused line no longer blocks a link');
   console.log(' 1 — how many lines are NEW');
   var db = fresh();
+  state.failedLookup = true;
+  var paused = await call();
+  check('Failed duplicate lookup leaves transactions and sync date untouched', paused.__status === 503 && /import paused/.test(paused.error) && !db.t.bank_transactions.length && conn().last_successful_posted_date === '2026-11-17', paused);
+  state.failedLookup = false;
   var r1 = await call();
   check('1a: a first sync of three lines: 3 processed, 3 new', r1.synced === 3 && r1.new_lines === 3 && db.t.bank_transactions.length === 3, r1);
   var r2 = await call();
@@ -143,7 +150,8 @@ function conn() { return state.db.t.bank_connections[0]; }
   var added = RT.split('\n').filter(function (l) { return /ABL/.test(l) || /bankFresh|refused|newLines|haveIds|savedOne|igRes|igT|igE|linkNote|refusedNote|freshNote/.test(l); }).join('\n');
   check('5d: the added route code is var + concat (no let / const / arrow / template / ?.)', !/\blet\b|\bconst\b|=>|`|\?\./.test(added), added.match(/\blet\b|\bconst\b|=>|`|\?\./));
   var WN = fs.readFileSync(path.join(root, 'src/components/WhatsNewWidget.jsx'), 'utf8'); var PG = fs.readFileSync(path.join(root, 'src/app/page.jsx'), 'utf8');
-  check('5e: badge (this build or a later one) and What’s New carry this build', badgeAtOrAfter(PG, 'ABL') && WN.indexOf("version: 'v55.83-ABL'") > 0 && WN.indexOf("version: 'v55.83-ABL'") < WN.indexOf("version: 'v55.83-ABK'"));
+  var badge = PG.includes('{BUILD_HISTORY[0].version}') ? WN.split('export const BUILD_HISTORY = [')[1].match(/version: 'v55\.83-([A-Z]+)/)[1] : null;
+  check('5e: badge (this build or a later one) and What’s New carry this build', (badge ? badge.length > 3 || (badge.length === 3 && badge >= 'ABL') : badgeAtOrAfter(PG, 'ABL')) && WN.indexOf("version: 'v55.83-ABL'") > 0 && WN.indexOf("version: 'v55.83-ABL'") < WN.indexOf("version: 'v55.83-ABK'"));
 
   console.log('\nABL bank sync fixes: ' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

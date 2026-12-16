@@ -1,0 +1,26 @@
+const assert=require('node:assert/strict');
+require('sucrase/register');
+const {routeBankAccounts}=require('../src/lib/bank-account-routing');
+const {pageWindow,packRows,readRows}=require('../src/lib/transaction-display');
+const {cardGroups}=require('../src/lib/card-history');
+const {guardRowsBeforeWrite}=require('../src/lib/bank-sync-write-guard');
+const MemDB=require('./helpers/memdb-wires');
+const accounts=['KTC','RTM',null,'RTM'].map((company,i)=>({id:String(i),plaid_account_id:String(i),type:'depository',connection_id:'c',wave_business_id:company,excluded_wave_business_id:i===3?'RTM':null}));
+const lines=accounts.concat([{plaid_account_id:'4'}]).map(a=>({account_id:a.plaid_account_id}));
+const {owners,allowed,waiting}=routeBankAccounts(accounts,lines,lines,null);
+assert.deepEqual(allowed.map(t=>owners[t.account_id]),['KTC','RTM']);
+assert.deepEqual([...waiting],['2','4']);
+const conn={id:'c',status:'active',wave_business_id:'RTM',institution_name:'Bank'};
+assert.deepEqual(cardGroups(accounts,[conn],'depository').map(x=>x.company),['KTC','RTM']);
+const list=Array.from({length:9848},(_,i)=>({id:i,wire:null,pending:false,amount:100,classification:'fee',name:'Sample merchant name'}));
+const packed=packRows(list);
+assert.deepEqual(readRows({ok:true,packed}).transactions,list);
+assert.deepEqual(pageWindow(9848,99),{page:99,last:99,start:9800,end:9848});
+assert.deepEqual(pageWindow(100,2),{page:1,last:1,start:0,end:100});
+assert.equal(pageWindow(101,2).start,100);
+assert.equal(pageWindow(0,1).end,0);
+const db=new MemDB({bank_connections:[conn],bank_transactions:[{plaid_transaction_id:'t',wave_business_id:'KTC',connection_id:'x'}]});
+guardRowsBeforeWrite(db,'c',[{plaid_transaction_id:'t',wave_business_id:'RTM'}]).then(r=>{
+  assert.ok(r.stop);
+  console.log('PASS two companies on one link, unassigned hold, excluded account, ownership guard, 100-row pages and round trip');
+});

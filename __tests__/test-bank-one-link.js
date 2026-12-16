@@ -180,11 +180,11 @@ console.log('One link per bank (Max 5 Dec): the kept link receives the lines, on
   var exRes = await EX.POST(new Request('http://x/api/plaid/exchange', { method: 'POST', body: JSON.stringify({ public_token: 'pub', metadata: { institution: { institution_id: 'ins_56', name: 'Chase' } }, wave_business_id: RTM }) }));
   var exBody = await exRes.json();
   var acc = function (id) { return ex.t.plaid_accounts.filter(function (a) { return a.plaid_account_id === id; })[0]; };
-  check('4b: the real route: the new link is saved, its 5 KTC accounts keep KTC (not the new link’s RTM), not excluded', exBody.success === true && exBody.accounts_inherited === 5 && KMASKS.every(function (m) { return acc('x' + m).wave_business_id === KTC && !acc('x' + m).excluded_wave_business_id; }), [exBody, KMASKS.map(function (m) { return acc('x' + m); })]);
-  check('4c: an account the Hub has never seen (…9909) takes the new link’s company as before (RTM)', acc('x9909').wave_business_id === RTM, acc('x9909'));
+  check('4b: a fresh provider ID never inherits ownership from a last-four match',exBody.success===true && exBody.awaiting_assignment===6 && KMASKS.every(m=>!acc('x'+m).wave_business_id),exBody);
+  check('4c: new Chase account waits for confirmation',!acc('x9909').wave_business_id);
   check('4d: no line moved or re-stamped; the older link is NOT archived (that stays a human click in the clean-up)', JSON.stringify(ex.t.bank_transactions) === lines0 && JSON.stringify(ex.t.bank_connections.filter(function (c) { return c.id === OLDK; })[0]) === oldConn0 && ex.t.bank_connections.length === 2);
   var exSrc = R('src/app/api/plaid/exchange/route.js');
-  check('4e: the route asks before stamping the chosen company (only accounts with no company are touched by either)', exSrc.indexOf('inheritCompaniesForNewLink(supabase, conn, accRows)') > 0 && exSrc.indexOf('inheritCompaniesForNewLink(supabase, conn, accRows)') < exSrc.indexOf(".update({ wave_business_id }).eq('connection_id', conn.id).is('wave_business_id', null)"));
+  check('4e: the route never stamps the entire profile',!exSrc.includes(".update({ wave_business_id }).eq('connection_id', conn.id)"));
   var sv = new MemDB({ bank_connections: [{ id: 'k', status: 'active', institution_id: 'ins_56', wave_business_id: KTC }, { id: 'n', status: 'active', institution_id: 'ins_56', wave_business_id: RTM }],
     plaid_accounts: [{ connection_id: 'k', plaid_account_id: 'k1', mask: '3774', wave_business_id: KTC }, { connection_id: 'n', plaid_account_id: 'n1', mask: '3774', wave_business_id: 'KANDIL' }, { connection_id: 'n', plaid_account_id: 'n2', mask: '3774', wave_business_id: null, excluded_wave_business_id: RTM }] });
   var svr = await OLS.inheritCompaniesForNewLink(sv, { id: 'n', institution_id: 'ins_56' }, [{ plaid_account_id: 'n1', mask: '3774' }, { plaid_account_id: 'n2', mask: '3774' }]);

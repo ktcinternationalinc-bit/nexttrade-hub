@@ -35,6 +35,64 @@ function SecLink(p) {
   var href = sectionLink(p.link, p.section); var words = sectionLabel(p.section);
   return href ? <a href={href} target="_blank" rel="noreferrer" data-section-link={p.section} style={{ color: '#0f5c8c', fontWeight: 700, textDecoration: 'underline' }} title={'Opens the order in Nextrade at ' + words}>{words + ' ↗'}</a> : <b>{words}</b>;
 }
+// Use the server's timing decision, including uncertainty. Dates without times
+// are local calendar days. Only instants should be converted to New York time.
+var TIMING = {
+  pending: ['wait', 'Pending'], overdue: ['blocked', 'Overdue'], on_time: ['done', 'On time'],
+  late: ['blocked', 'Late'], review: ['wait', 'Check timing'], na: ['na', 'N/A'],
+  unverified: ['na', 'Shipment unverified']
+};
+var DOC_QUEUE = ['overdue', 'pending', 'late'];
+var stampET = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+var shortET = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+function recordedAt(iso, compact) {
+  var ms = iso && Date.parse(iso);
+  return Number.isFinite(ms) ? (compact ? shortET.format(ms) + ' ET' : stampET.format(ms)) : 'Unavailable';
+}
+function docsDue(r) { return !!r.client_docs && DOC_QUEUE.indexOf(r.client_docs.state) >= 0; }
+function AmericaMatch({match}) {
+  if (!match) return null;
+  var label = {matched:'Invoice matched',missing:'No matching invoice',duplicate:'Duplicate reference · check',review:'Check invoice link'}[match.state];
+  return <div style={{fontSize:11,fontWeight:700,color:match.state==='matched'?'#126445':'#92400e',marginTop:4}}>
+    {match.invoice}<br/>{label}
+  </div>;
+}
+function TimingPill(p) {
+  var info = TIMING[p.state] || TIMING.review;
+  return <Pill k={info[0]}>{(p.label ? p.label + ' · ' : '') + info[1]}</Pill>;
+}
+function DocsSummary(p) {
+  var d = p.docs;
+  if (!d) return null;
+  return <div className="grid gap-0.5 justify-items-start mt-1" data-client-docs={d.state}>
+    <TimingPill label="Client docs" state={d.state} />
+    {d.due_at && d.state !== 'na' && <span style={{ color: SUB }}>{'Due ' + recordedAt(d.due_at, true)}</span>}
+  </div>;
+}
+function ShipmentFollowUp(p) {
+  var d = p.row.client_docs, s = p.row.ship_day, link = p.row.links && p.row.links.nextrade;
+  if (!d && !s) return null;
+  var answer = d && ({ yes: 'Yes · marked sent', no: 'No', na: 'N/A' }[d.value] || (d.state === 'review' ? 'Checklist answer unavailable' : 'No answer recorded'));
+  return <div className="grid gap-2 text-[12px]" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 330px), 1fr))' }}>
+    {d && <section className="rounded-lg p-3 grid gap-1.5 content-start" style={{ border: '1px solid ' + LINE }}>
+      <div className="flex flex-wrap gap-2 items-center"><b>Client documents</b><TimingPill state={d.state} /><span style={{ color: SUB }}>{'Owner · ' + (d.owner || 'Unassigned')}</span></div>
+      <div><SecLink link={link} section="post_loading_documentation" /> → Customer Email and all paperwork completed</div>
+      <div><b>{answer}</b>{d.value === 'yes' && ' · The checklist does not verify delivery to the client’s inbox.'}</div>
+      <div>{'Recorded as Shipped · ' + recordedAt(d.shipped_at)}</div>
+      {d.state !== 'na' && <div style={{ fontWeight: 700 }}>{'Due 48 hours after the Shipped update · ' + recordedAt(d.due_at)}</div>}
+      {(d.proven_by || d.marked_at) && <div>{'Confirmed by · ' + recordedAt(d.proven_by || d.marked_at)}</div>}
+      {d.state === 'review' && <div style={{ color: S.wait[0] }}>The timing is uncertain. Review the order history before grading.</div>}
+      {d.state === 'unverified' && <div style={{ color: SUB }}>The Hub cannot verify the shipment time. The 48-hour check is unscored.</div>}
+    </section>}
+    {s && <section className="rounded-lg p-3 grid gap-1.5 content-start" style={{ border: '1px solid ' + LINE }}>
+      <div className="flex flex-wrap gap-2 items-center"><b>Shipped update</b><TimingPill state={s.state} /><span style={{ color: SUB }}>{'Owner · ' + (s.owner || 'Unassigned')}</span></div>
+      <div>Update <SecLink link={link} section="shipped" /> on the day the order is loaded.</div>
+      <div>{s.date ? (s.state === 'pending' ? 'Scheduled load day · ' : 'Recorded load day · ') + nd(s.date) + ', ' + s.date.slice(0, 4) : 'Actual load day unavailable'}</div>
+      <div>{'Recorded as Shipped · ' + recordedAt(s.marked_at)}</div>
+      {s.state === 'review' && <div style={{ color: S.wait[0] }}>Review only. The Hub cannot verify same-day timing.</div>}
+    </section>}
+  </div>;
+}
 function itemTail(it) {
   if (it.state === 'answered') { return ' — answered “' + it.answer + '”' + (it.why ? ' — ' + it.why : ''); }
   return it.why && it.state !== 'done' ? ' — ' + it.why : '';
@@ -251,20 +309,28 @@ export default function OrderMonitorTab(props) {
   var archivedAll = data.archived || []; // v55.83-UC — rows marked Non issue / Corrected (not in `rows`, so not in any count above)
   var invoiceCompleted = rows.concat(archivedAll.map(function (a) { return a.row; }).filter(Boolean)).filter(function (r) { return r.invoice_review && r.invoice_review.completed; });
   var canArchive = !!(data.can_manage && data.archive_ready);
-  var FILTERS = [['all', 'All open'], ['deadline', 'Deadline'], ['invoice', 'Invoice problems'], ['invoice_completed', 'Invoice completed · ' + invoiceCompleted.length], ['deposit', 'Deposit'], ['shipped', 'Shipped — outstanding'], ['close', 'Ready to close'], ['archived', '🗄 Archived · ' + archivedAll.length]];
+  var FILTERS = [['all', 'All open'], ['deadline', 'Deadline'], ['client_docs', 'Client documents due/late · ' + rows.filter(docsDue).length], ['invoice', 'Invoice problems'], ['invoice_completed', 'Invoice completed · ' + invoiceCompleted.length], ['deposit', 'Deposit'], ['shipped', 'Shipped — outstanding'], ['close', 'Ready to close'], ['archived', '🗄 Archived · ' + archivedAll.length]];
   var tq = q.trim().toLowerCase();
   var archShown = archivedAll.filter(function (a) { var x = a.archive; var sn = x.snapshot || {}; return !tq || (String(x.release_number || '') + ' ' + x.order_id + ' ' + (sn.customer || '') + ' ' + (sn.country || '') + ' ' + (x.note || '') + ' ' + x.by_name + ' ' + x.choice_words).toLowerCase().indexOf(tq) >= 0; });
   function inF(r) {
+    if (filter === 'client_docs' && !docsDue(r)) { return false; }
     if (filter === 'deadline' && ['missed', 'overdue_unshipped', 'due_soon', 'short_notice', 'no_schedule'].indexOf(r.deadline.state) < 0) { return false; }
     if (filter === 'invoice' && ((r.invoice_review && r.invoice_review.completed && !r.invoice_review.linked) ||
         !(r.invoice.severe || ['po_so_only', 'cancelled_only', 'missing_overdue', 'draft_only'].indexOf(r.invoice.state) >= 0))) { return false; }
     if (filter === 'deposit' && !(r.deposit.blocked || r.deposit.status === 'unknown')) { return false; }
     if (filter === 'shipped' && !r.shipped_outstanding) { return false; }
     if (filter === 'close' && !r.closable) { return false; }
-    var t = q.trim().toLowerCase(); if (t && (String(r.release_number) + ' ' + r.id + ' ' + (r.customer || '') + ' ' + (r.country || '')).toLowerCase().indexOf(t) < 0) { return false; }
+    var t = q.trim().toLowerCase(); if (t && (String(r.release_number) + ' ' + r.id + ' ' + (r.customer || '') + ' ' + (r.country || '') + ' ' + (r.america_match && r.america_match.invoice || '')).toLowerCase().indexOf(t) < 0) { return false; }
     return true;
   }
-  var shown = (filter === 'invoice_completed' ? invoiceCompleted : rows).filter(inF).sort(function (a, b) { var w = function (r) { return r.readiness.key === 'blocked' ? 0 : (r.invoice.severe ? 1 : (r.readiness.key === 'wait' ? 2 : 3)); }; return w(a) - w(b) || String(a.scheduled || '9').localeCompare(String(b.scheduled || '9')); });
+  var shown = (filter === 'invoice_completed' ? invoiceCompleted : rows).filter(inF).sort(function (a, b) {
+    if (filter === 'client_docs') {
+      return DOC_QUEUE.indexOf(a.client_docs.state) - DOC_QUEUE.indexOf(b.client_docs.state) ||
+        String(a.client_docs.due_at || '9').localeCompare(String(b.client_docs.due_at || '9'));
+    }
+    var w = function (r) { return r.readiness.key === 'blocked' ? 0 : (r.invoice.severe ? 1 : (r.readiness.key === 'wait' ? 2 : 3)); };
+    return w(a) - w(b) || String(a.scheduled || '9').localeCompare(String(b.scheduled || '9'));
+  });
   var k = { dead: rows.filter(function (r) { return ['missed', 'overdue_unshipped', 'due_soon', 'short_notice'].indexOf(r.deadline.state) >= 0; }).length, inv: rows.filter(function (r) { return r.invoice.state === 'missing_overdue'; }).length,
     dep: rows.filter(function (r) { return r.deposit.blocked; }).length, shipped: rows.filter(function (r) { return r.shipped_outstanding; }).length, close: rows.filter(function (r) { return r.closable; }).length };
   var runs = data.runs || {}; var set = data.settings || {};
@@ -318,10 +384,12 @@ export default function OrderMonitorTab(props) {
           <tbody>{shown.map(function (r) {
             var sev = r.readiness.key === 'blocked' || r.invoice.severe;
             return <tr key={r.id} style={{ borderBottom: '1px solid ' + LINE, background: openId === r.id ? '#eef4fb' : '#ffffff', boxShadow: sev ? 'inset 3px 0 0 ' + S.blocked[0] : (r.readiness.key === 'wait' ? 'inset 3px 0 0 ' + S.wait[0] : 'none') }}>
-              <td className="px-2 py-1.5"><b style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}>{r.release_number || '—'}</b><div style={{ color: SUB }}>{'order ' + r.id}</div></td>
+              <td className="px-2 py-1.5"><b style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}>{r.release_number || '—'}</b><div style={{ color: SUB }}>{'order ' + r.id}</div><AmericaMatch match={r.america_match}/></td>
               <td className="px-2 py-1.5">{r.customer || '—'}<div style={{ color: SUB }}>{r.country || 'destination missing'}</div></td>
-              <td className="px-2 py-1.5 whitespace-nowrap">{r.scheduled ? nd(r.scheduled) : '—'}<div style={{ color: ['missed', 'overdue_unshipped'].indexOf(r.deadline.state) >= 0 ? S.blocked[0] : (r.deadline.state === 'due_soon' || r.deadline.state === 'short_notice' ? S.wait[0] : SUB), fontWeight: 600 }}>{r.shipped_date ? 'shipped ' + nd(r.shipped_date) : (DL_WORDS[r.deadline.state] || '') + (r.deadline.state === 'due_soon' && r.deadline.hours_left != null ? ' (' + Math.max(0, Math.round(r.deadline.hours_left)) + ' h)' : '')}</div></td>
-              <td className="px-2 py-1.5"><Pill k={r.stage === 'closed' ? 'done' : 'prog'}>{r.stage_label}</Pill></td>
+              <td className="px-2 py-1.5 whitespace-nowrap">{r.scheduled ? nd(r.scheduled) : '—'}<div style={{ color: ['missed', 'overdue_unshipped'].indexOf(r.deadline.state) >= 0 ? S.blocked[0] : (r.deadline.state === 'due_soon' || r.deadline.state === 'short_notice' ? S.wait[0] : SUB), fontWeight: 600 }}>{r.shipped_date ? 'shipped ' + nd(r.shipped_date) : (DL_WORDS[r.deadline.state] || '') + (r.deadline.state === 'due_soon' && r.deadline.hours_left != null ? ' (' + Math.max(0, Math.round(r.deadline.hours_left)) + ' h)' : '')}</div>
+                {r.ship_day && <div className="mt-1"><TimingPill label="Shipped update" state={r.ship_day.state} /></div>}
+              </td>
+              <td className="px-2 py-1.5"><Pill k={r.stage === 'closed' ? 'done' : 'prog'}>{r.stage_label}</Pill><DocsSummary docs={r.client_docs} /></td>
               <td className="px-2 py-1.5"><Pill k={r.readiness.key}>{r.readiness.words}</Pill></td>
               <td className="px-2 py-1.5"><Pill k={INV_KEY[r.invoice.state] || 'na'}>{INV_WORDS[r.invoice.state] || r.invoice.state}</Pill>{invFix(r.invoice, r.release_number)}
                 <InvoiceReview review={r.invoice_review} canManage={data.can_manage} busy={busy} onSave={function (choice, note) { return saveInvoiceReview(r, 'main', data.source, choice, note); }} />
@@ -411,7 +479,7 @@ function OrderReport(p) {
     <div className="flex flex-wrap items-center gap-2 px-3 py-2" style={{ borderBottom: '1px solid ' + LINE, background: BG }}><b className="text-[13px]">Order report</b><div className="flex-1" /><Btn onClick={p.onClose}>✕ Close</Btn></div>
     <div className="p-4 grid gap-4">
       <div className="flex flex-wrap gap-4 items-start justify-between">
-        <div className="grid gap-1"><span className="text-[11px]" style={{ color: SUB }}>Release</span><span className="text-[22px] font-extrabold" style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}>{r.release_number || '—'}</span><Pill k={r.readiness.key}>{r.readiness.words}</Pill></div>
+        <div className="grid gap-1"><span className="text-[11px]" style={{ color: SUB }}>Release</span><span className="text-[22px] font-extrabold" style={{ fontFamily: 'ui-monospace, Consolas, monospace' }}>{r.release_number || '—'}</span><AmericaMatch match={r.america_match}/><Pill k={r.readiness.key}>{r.readiness.words}</Pill></div>
         <div className="grid gap-x-5 gap-y-1.5 text-[12px]" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', flex: '1 1 420px' }}>
           {[['Customer', r.customer || '—'], ['Destination', r.country || 'missing'], ['Scheduled shipping', r.scheduled ? nd(r.scheduled) + ' (New York)' : 'no load date/time'], ['Order · warehouse', r.id + (r.warehouse ? ' · ' + r.warehouse : '')], ['Stage', r.stage_label], ['Shipped', r.shipped_date ? nd(r.shipped_date) : 'not yet'], ['Invoice', r.invoice.words], ['Deposit', r.deposit.words]].map(function (x) { return <div key={x[0]}><div className="text-[10px] uppercase tracking-wide" style={{ color: SUB }}>{x[0]}</div>{x[1]}</div>; })}
         </div>
@@ -424,6 +492,7 @@ function OrderReport(p) {
             <div style={{ position: 'relative', zIndex: 1, width: 32, height: 32, borderRadius: 99, display: 'grid', placeItems: 'center', fontWeight: 700, fontSize: 13, border: '3px solid ' + (done ? S.done[0] : cur ? S.prog[0] : LINE), background: done ? S.done[0] : '#ffffff', color: done ? '#ffffff' : cur ? S.prog[0] : SUB, boxShadow: cur ? '0 0 0 4px ' + S.prog[1] : 'none' }}>{done ? '✓' : i + 1}</div>
             <div className="text-[11px] font-semibold">{st[1]}</div></div>; })}
       </div></div>
+      <ShipmentFollowUp row={r} />
       <div className="grid gap-2" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))' }}>
         <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '1px solid ' + LINE }}><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Deposit</span><Pill k={DEP_KEY[r.deposit.status] || 'na'}>{DEP_WORDS[r.deposit.status]}</Pill>{bar(r.deposit.required ? Math.min(r.deposit.matched, r.deposit.required) : (r.deposit.status === 'received' || r.deposit.status === 'not_required' ? 1 : 0), r.deposit.required || 1, DEP_KEY[r.deposit.status] || 'na')}<span className="text-[11px]">{r.deposit.words}</span></div>
         <div className="rounded-lg p-3 grid gap-1.5" style={{ border: '1px solid ' + LINE }}><span className="text-[10px] uppercase tracking-wide font-semibold" style={{ color: SUB }}>Invoice</span><Pill k={INV_KEY[r.invoice.state] || 'na'}>{INV_WORDS[r.invoice.state]}</Pill><span className="text-[11px]">{r.invoice.words}</span>{(r.invoice.items || []).map(function (i) { return <button key={i.id} type="button" onClick={function () { p.openInvoice(i.id); }} className="text-[11px] underline font-bold justify-self-start" style={{ color: '#0f5c8c', background: 'none', border: 0, padding: 0 }}>{'✏ Open invoice ' + i.number}</button>; })}{(j.report.invoice_flags || []).map(function (x) { return <span key={x} className="text-[11px]" style={{ color: S.wait[0] }}>{'⚠ ' + x}</span>; })}

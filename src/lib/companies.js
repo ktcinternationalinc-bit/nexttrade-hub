@@ -54,7 +54,7 @@ export function bestCompanyRule(rules, text) {
     var length;
     if (keyword) {
       if (!words) { words = transactionWords(text); }
-      length = keywordMatchLength(r, words);
+      length = keywordMatchLength(r, words, text);
     } else {
       var phrase = normMatch(r.match_text);
       length = phrase.length >= 3 && t.indexOf(phrase) >= 0 ? phrase.length : 0;

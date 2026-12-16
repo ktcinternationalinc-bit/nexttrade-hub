@@ -1,6 +1,7 @@
 import { authorizePlaidOperation, plaidJson, plaidError } from '../_auth';
 import { readBankJson } from '../../../../lib/bank-visibility';
-import { inheritCompaniesForNewLink } from '../../../../lib/bank-one-link-server';
+import { bankCompanyId, registeredBankCompany } from '../../../../lib/bank-company-directory';
+// Keep existing account IDs assigned. A new ID needs its own confirmed owner.
 
 const PLAID_BASE = {
   sandbox: 'https://sandbox.plaid.com',
@@ -18,6 +19,11 @@ export async function POST(req) {
     catch (eQB) { access = await authorizePlaidOperation(req, 'categories.apply', false); }
     const supabase = access.db;
     const { public_token, metadata, wave_business_id, initial_backfill_start_date } = await readBankJson(req);
+    const bankOnly = bankCompanyId(wave_business_id);
+    if (String(wave_business_id || '').startsWith('bc_') &&
+        (!bankOnly || access.isVerifiedSuperAdmin !== true || !(await registeredBankCompany(supabase, wave_business_id)))) {
+      return plaidJson({ error: 'Select an authorized bank company.' }, { status: 403 });
+    }
     const env = process.env.PLAID_ENV || 'sandbox';
     const base = PLAID_BASE[env] || PLAID_BASE.sandbox;
 
@@ -67,6 +73,7 @@ export async function POST(req) {
     var accountsAssigned = !!wave_business_id; // v55.83-JY — did new accounts get stamped to the chosen silo?
     var accountAssignmentError = null;
     var accountsInherited = 0;
+    let awaiting=0;
     try {
       const accRes = await fetch(`${base}/accounts/get`, {
         method: 'POST',
@@ -81,6 +88,7 @@ export async function POST(req) {
       if (accData && Array.isArray(accData.accounts) && conn && conn.id) {
         const accRows = accData.accounts.map((a) => ({
           connection_id: conn.id,
+          ...(bankOnly ? { wave_business_id, is_private: true } : {}),
           business_id: conn.business_id || null,
           plaid_account_id: a.account_id,
           name: a.name || null,
@@ -95,25 +103,14 @@ export async function POST(req) {
           updated_at: new Date().toISOString(),
         }));
         if (accRows.length) {
-          await supabase.from('plaid_accounts').upsert(accRows, { onConflict: 'plaid_account_id' });
-          // 5 Dec (Max: "a new link takes over from the old one") — the same bank sign-in can hold accounts of two companies (one
-          // Chase sign-in: KTC + RTM). When an account of this NEW link is already on the Hub through another live link of the same
-          // bank (same last 4), it keeps THAT account's company and is not taken out of it — it never inherits this link's company.
-          // Only accounts that have no company yet are touched (a deliberate pick stays); no line is moved or re-stamped here, and
-          // nothing is archived (the older link stays until a person finishes the Duplicate bank links clean-up). Fail-soft.
-          try {
-            var inherited = await inheritCompaniesForNewLink(supabase, conn, accRows);
-            accountsInherited = inherited.count;
-          } catch (eInh) { accountsInherited = 0; }
-          // v55.83-JX (Max live: new accounts show "Unassigned" + landed under the wrong silo) — stamp
-          // the connection's chosen silo onto its accounts that have NO assignment yet, so a KANDIL
-          // connect shows its accounts under KANDIL immediately. Only NULL rows are touched, so an
-          // account deliberately reassigned to another silo is preserved.
-          if (wave_business_id) {
-            // v55.83-JY (Codex) — don't hide a stamp failure; surface it so BankTab can warn instead of
-            // the admin discovering "Unassigned" later.
-            var stampRes = await supabase.from('plaid_accounts').update({ wave_business_id }).eq('connection_id', conn.id).is('wave_business_id', null);
-            if (stampRes && stampRes.error) { accountsAssigned = false; accountAssignmentError = stampRes.error.message || 'account stamp failed'; }
+          const storedAccounts = await supabase.from('plaid_accounts').upsert(accRows, { onConflict: 'plaid_account_id' });
+          if (storedAccounts?.error) return plaidJson({ error: 'Account ownership could not be verified. No transactions were requested. Review this link before syncing.' }, { status: 409 });
+          if (!bankOnly) {
+            const lookup = await supabase.from('plaid_accounts').select('plaid_account_id,wave_business_id,excluded_wave_business_id').eq('connection_id',conn.id);
+            if(lookup.error || !lookup.data)throw new Error('Could not confirm account owners.');
+            const owners=new Map(lookup.data.map(a=>[a.plaid_account_id,a]));
+            awaiting=accRows.filter(a=>!owners.get(a.plaid_account_id)?.wave_business_id).length;
+            accountsInherited=accRows.length-awaiting;
           }
         }
       }
@@ -123,7 +120,7 @@ export async function POST(req) {
       // Connection still succeeds even if account pull fails; accounts refresh on next sync.
     }
 
-    return plaidJson({ success: true, connection: { id: conn.id, institution_name: conn.institution_name }, backfill_saved: backfillSaved, requested_backfill_start_date: initial_backfill_start_date || null, accounts_assigned: accountsAssigned, account_assignment_error: accountAssignmentError, accounts_inherited: accountsInherited });
+    return plaidJson({ success: true, connection: { id: conn.id, institution_name: conn.institution_name }, backfill_saved: backfillSaved, requested_backfill_start_date: initial_backfill_start_date || null, accounts_assigned: accountsAssigned, account_assignment_error: accountAssignmentError, accounts_inherited: accountsInherited, awaiting_assignment:awaiting });
   } catch (e) {
     return plaidError(e);
   }

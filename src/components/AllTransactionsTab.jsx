@@ -9,6 +9,9 @@
 // to all of them (learns rules like single picks) · deposits jump straight
 // into Bank Review matching.
 import React, { useState, useEffect } from 'react';
+import {useTransactionPages} from './TransactionPages';
+import {readRows} from '../lib/transaction-display';
+import TransactionRule from './TransactionRule';
 import UndoPickBar from './UndoPickBar'; // v55.83-WP — undo the last category pick
 import { keepUndoBar, undoChangedSomething } from '../lib/undo-bar-state'; // v55.83-WS — the Undo bar stays only when the undo can be finished
 import DuplicateCheckPanel from './DuplicateCheckPanel'; // v55.83-SO
@@ -99,17 +102,26 @@ export default function AllTransactionsTab(props) {
   function patchRow(id, fields) {
     setData(function (d0) { if (!d0 || !d0.transactions) { return d0; } return Object.assign({}, d0, { transactions: d0.transactions.map(function (x) { return x.id === id ? Object.assign({}, x, fields) : x; }) }); });
   }
+  const pageFor=useTransactionPages([from,to,fAcct,fDir,fCat,q,wholeWords,sortBy,sortDesc]);
+  const [draft,setDraft]=useState(null);
+  const seq=React.useRef(0);
+  const loadingTable=React.useRef(false);
   function quietReload() {
-    api('all_transactions', { from: from, to: to }).then(function (j) { if (j && j.ok) { setData(j); } });
+    if (loadingTable.current) return;
+    const token=++seq.current;
+    api('all_transactions', { from:data?.from||from, to:data?.to||to, compact:true }).then(readRows).then(function (j) { if (token===seq.current && j && j.ok) { setData(j); } });
   }
   function load(fOv, tOv) {
     var fUse = typeof fOv === 'string' ? fOv : from; var tUse = typeof tOv === 'string' ? tOv : to; // v55.83-RC — "All dates" passes its own window
     setBusy(true);
-    Promise.all([api('all_transactions', { from: fUse, to: tUse }), api('list')]).then(function (rs) {
+    loadingTable.current=true;
+    const token=++seq.current;
+    Promise.all([api('all_transactions', { from: fUse, to: tUse,compact:true }).then(readRows), api('list')]).then(function (rs) {
+      if(token!==seq.current)return;
       var j = rs[0];
       if (j && j.ok) { setData(j); setSel({}); } else { toast.error((j && j.error) || 'Could not load.'); }
       if (rs[1] && rs[1].ok) { setCats((rs[1].categories || []).filter(function (c) { return c.active !== false; })); }
-    }).finally(function () { setBusy(false); });
+    }).finally(function () { if(token===seq.current){loadingTable.current=false;setBusy(false);} });
   }
   // v55.83-AHI — the one picker: what the last change did (with Undo), and a quiet reload when a category changes anywhere (every 30 s)
   var sChg = useState(null); var lastChange = sChg[0]; var setLastChange = sChg[1];
@@ -155,6 +167,7 @@ export default function AllTransactionsTab(props) {
     if (va > vb) { return sortDesc ? -1 : 1; }
     return 0;
   });
+  const pages=pageFor(rows.length);
   var selIds = Object.keys(sel).filter(function (k) { return sel[k]; });
   var sumSel = 0; rows.forEach(function (t) { if (sel[t.id] && t.pending !== true) { sumSel += t.direction === 'out' ? -t.amount : t.amount; } }); // v55.83-XT
 
@@ -173,9 +186,13 @@ export default function AllTransactionsTab(props) {
     var bulkCat = pickKey || ''; setBulkCat(bulkCat);
     if (!bulkCat || selIds.length === 0) { return; }
     setBusy(true);
-    api('bulk_classify', { ids: selIds, classification: bulkCat }).then(function (j) {
+    api('bulk_classify', { ids: selIds, classification: bulkCat, learn:false }).then(function (j) {
       if (j && j.ok) {
-        if (j.updated > 0) { notifyKtcExpensesChanged(); }
+        if (j.updated > 0) {
+          notifyKtcExpensesChanged();
+          const line=txns.find(t=>t.id===selIds[0]);
+          if(line && selIds.length===1 && bulkCat!=='transfer')setDraft({line,category:bulkCat,saved:true});
+        }
         setLastChange({ change_id: j.change_id || null, message: changeWords({ updated: j.updated, learned: j.rules_learned, look_alikes: j.look_alikes_updated, wave: j.wave }) }); // v55.83-AHI
         if (bulkCat === 'transfer') { var apN = (j.auto_paired && j.auto_paired.paired) ? j.auto_paired.paired.length : 0; toast.success('Marked ' + j.updated + ' as TRANSFERS — they never count as income or spending in any report.' + (apN ? ' ' + apN + ' paired with their other side by themselves.' : '') + ' The rest: click ↔ on a row, or open ↔ Transfers check.'); } // v55.83-AHL
         else { toast.success('Category applied to ' + j.updated + ' transaction(s); ' + (j.rules_learned || 0) + ' rule(s) learned' + (j.look_alikes_updated ? '; ' + j.look_alikes_updated + ' similar transaction(s) updated too' : '') + (j.wave_updated ? '; Wave category set on ' + j.wave_updated + ' (queued to sync)' : '; no compatible Wave account — Wave left empty') + '.'); }
@@ -300,12 +317,13 @@ export default function AllTransactionsTab(props) {
     var before = t.classification || null;
     patchRow(t.id, { classification: key, _saving: true }); // v55.83-RN — show the pick immediately
     setRowBusy(function (m) { var n = Object.assign({}, m); n[t.id] = true; return n; });
-    api('bulk_classify', { ids: [t.id], classification: key, single_pick: true }).then(function (j) { // QZ2: one person-picked row is finished like Bank Review (reviewed when fully accounted for)
+    api('bulk_classify', { ids: [t.id], classification: key, single_pick: true, learn:false }).then(function (j) { // QZ2: one person-picked row is finished like Bank Review (reviewed when fully accounted for)
       if (j && j.ok && !(j.updated > 0)) { j = { ok: false, error: 'Nothing was saved — this transaction was not found (it may have been merged or removed). Reload the page.' }; }
       if (j && j.ok) {
         setUndoPt(j.undo_id ? { id: j.undo_id, who: t.merchant_name || t.name, label: key, hours: j.undo_hours, ready: j.undo_ready !== false } : null);
         if (j.wave && j.wave.moved) { toast.success('The tax record (KTC’s Wave record) moved with it.'); } // v55.83-AHI
         patchRow(t.id, { classification: key, _saving: false, _saved: true });
+        if(key!=='transfer')setDraft({line:t,category:key,saved:true});
         notifyKtcExpensesChanged(t.posted_date || t.date);
         if (key === 'transfer') { // v55.83-AHL — paired by itself when exactly one line can be the other side; otherwise: which account?
           if (pairedBy(j, t.id)) { toast.success('Marked as a TRANSFER and paired with its other side by itself (same amount, the other way, within 3 days, another account).'); }
@@ -520,6 +538,7 @@ export default function AllTransactionsTab(props) {
       <div className="flex gap-2 items-center flex-wrap mb-2">
         <div className="text-sm font-extrabold" style={{ color: '#0f172a' }}>📑 All Transactions — every connected account</div>
         <div className="flex-1" />
+        {data?.from && <strong className="text-xs" style={{color:'#475569'}}>Loaded {data.from==='2000-01-01'?'all history':data.from} through {data.to}</strong>}
         <input type="date" value={from} onChange={function (e) { setFrom(e.target.value); }} className="px-2 py-1 rounded-lg border border-slate-300 text-[10px] nt-light" style={{ color: '#0f172a', background: '#ffffff' }} />
         <span className="text-[10px]" style={{ color: '#64748b' }}>→</span>
         <input type="date" value={to} onChange={function (e) { setTo(e.target.value); }} className="px-2 py-1 rounded-lg border border-slate-300 text-[10px] nt-light" style={{ color: '#0f172a', background: '#ffffff' }} />
@@ -547,7 +566,7 @@ export default function AllTransactionsTab(props) {
         <label className="inline-flex items-center gap-1 text-[10px] whitespace-nowrap" style={{ color: '#334155' }}>
           <input type="checkbox" checked={wholeWords} onChange={function (e) { setWholeWords(e.target.checked); }} /> Whole words
         </label>
-        <span className="text-[10px] font-bold" style={{ color: '#64748b' }}>{rows.length} of {txns.length} shown{rows.length > 1000 ? ' (first 1,000 on screen — search or filter to narrow)' : ''}{data && data.capped ? ' · ⚠ 30,000-line cap — narrow the dates' : ''}</span>
+        <span className="text-[10px] font-bold" style={{ color: '#64748b' }}>{rows.length} matching of {txns.length} loaded{data && data.capped ? ' · ⚠ 30,000-line cap — narrow the dates' : ''}</span>
       </div>
       {/* v55.83-AHR — what the Uncategorized list holds, in one line */}
       {fCat === 'uncategorized' && <div className="mb-2 rounded-lg p-2 text-[10px] font-bold" style={{ background: '#fff7ed', border: '1px solid #fdba74', color: '#7c2d12' }}>
@@ -574,17 +593,19 @@ export default function AllTransactionsTab(props) {
       <CategoryChangeBar change={lastChange} onUndo={undoChange} onClose={function () { setLastChange(null); }} />
       <CategoryBulkBar count={selIds.length} cats={cats} busy={busy} onApply={applyBulk} onRemove={removeCategory} onClear={function () { setSel({}); }}
         sum={selIds.length ? 'Σ ' + (sumSel < 0 ? '−$' : '+$') + fmt(Math.abs(sumSel)) : ''}
-        note="Bulk never touches verified stamps or invoice matches; rules learn from your picks. 🔗 on any deposit matches it to an invoice right here — splits/unapplied live in Bank Review." />
+        note="Bulk updates the selected transactions. Choose Rule on a row to apply a rule to existing and future matches. 🔗 on any deposit matches it to an invoice right here — splits/unapplied live in Bank Review." />
 
-      <div className="overflow-x-auto" style={{ maxHeight: 520, overflowY: 'auto' }}><table className="w-full text-[11px]">
+      {draft && <TransactionRule company="ktc" draft={draft} onApplied={quietReload} close={()=>setDraft(null)} />}
+      {pages.controls}
+      <div ref={pages.box} className="overflow-x-auto" style={{ maxHeight: 520, overflowY: 'auto' }}><table className="w-full text-[11px]">
         <thead><tr style={{ borderBottom: '1px solid #cbd5e1', color: '#475569', position: 'sticky', top: 0, background: '#ffffff' }}>
-          <th className="py-1.5 pr-1"><input type="checkbox" checked={rows.some(function (t) { return t.pending !== true; }) && rows.every(function (t) { return t.pending === true || sel[t.id]; })} onChange={toggleAll} /></th>
+          <th className="py-1.5 pr-1"><input type="checkbox" title="Select posted transactions across all matching pages" checked={rows.some(function (t) { return t.pending !== true; }) && rows.every(function (t) { return t.pending === true || sel[t.id]; })} onChange={toggleAll} /></th>
           {th('date', 'Date')}{th('account', 'Account')}{th('who', 'Description')}
           {th('amount', 'Amount', true)}
           <th className="py-1.5 pr-2 text-left font-semibold">Category</th>
           <th className="py-1.5 text-left font-semibold">Status</th></tr></thead>
         <tbody style={{ color: '#0f172a' }}>
-          {rows.slice(0, 1000).map(function (t) {
+          {rows.slice(pages.start,pages.end).map(function (t) {
             return <tr key={t.id} style={{ borderBottom: '1px solid #f1f5f9', opacity: t.pending ? 0.5 : 1 }}>
               <td className="py-1 pr-1"><input type="checkbox" disabled={t.pending === true} title={t.pending ? 'Pending at the bank. It cannot be categorized until the final line arrives' : undefined} checked={!!sel[t.id] && t.pending !== true} onChange={function () { if (t.pending === true) { return; } var n2 = Object.assign({}, sel); n2[t.id] = !n2[t.id]; setSel(n2); }} /></td>
               <td className="py-1 pr-2 whitespace-nowrap">{t.date}</td>
@@ -603,8 +624,9 @@ export default function AllTransactionsTab(props) {
               <td className="py-1 pr-2">
                 {t.transfer ? <span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={{ background: '#dbeafe', color: '#1e40af' }}>↔ transfer</span>
                   : <span>{/* v55.83-RN · v55.83-AHI: the one picker */}<CategorySelect cats={cats} value={t.classification || ''} disabled={!!rowBusy[t.id] || t.pending} maxWidth={150}
-                      title={t.pending ? 'Pending at the bank — categorize it once it settles' : 'Pick a category right here — it learns a rule (and, up to 31 Oct 2026 with the two-way switch on, the tax record follows)'}
+                      title={t.pending ? 'Pending at the bank — categorize it once it settles' : 'Save a category for this transaction, then optionally save a rule'}
                       onPick={function (k) { setCatOne(t, k); }} allowNew={true} onNew={function () { setCatOne(t, '__new__'); }} />
+                    {!t.pending && <button type="button" disabled={!!rowBusy[t.id]} className="ml-1 font-bold tx-rule-link underline" onClick={()=>setDraft({line:t,category:t.classification||''})}>Rule</button>}
                     <CategoryHistory load={function () { return catHub.history(t.id); }} labelOf={function (k) { return labelOf[k]; }} />{t._saving ? <span className="ml-1 text-[9px] font-bold" style={{ color: '#64748b' }}>saving…</span> : t._saved ? <span className="ml-1 text-[9px] font-extrabold" style={{ color: '#065f46' }}>✓ saved</span> : null}
                     {t.pending ? <div className="text-[8px]" style={{ color: '#64748b' }}>pending — pick after it settles</div> : null}</span>}</td>
               <td className="py-1 text-[9px]">
@@ -643,7 +665,7 @@ export default function AllTransactionsTab(props) {
           })}
         </tbody>
       </table></div>
-      {rows.length > 1000 && <div className="text-[10px] mt-1" style={{ color: '#64748b' }}>Showing the first 1,000 of {rows.length} — tighten the filters; the CSV carries all of them.</div>}
+      {rows.length > 100 && <div className="text-xs mt-1">Search and CSV include all matching pages. The header checkbox selects all matching posted transactions.</div>}
       {mPanel && <div onClick={function () { setMPanel(null); }} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.6)', zIndex: 95, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
       <div onClick={function (e) { e.stopPropagation(); }} className="rounded-lg p-3" style={{ background: '#eef2ff', border: '1px solid #c7d2fe', maxWidth: 760, width: '100%', maxHeight: '80vh', overflowY: 'auto' }}>
         <div className="flex gap-2 items-center mb-1 flex-wrap">

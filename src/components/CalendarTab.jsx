@@ -60,6 +60,17 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   const [notesThread, setNotesThread] = useState([]);
   const [notesThreadLoading, setNotesThreadLoading] = useState(false);
   const [notesPosting, setNotesPosting] = useState(false);
+  const [checkins, setCheckins] = useState({});
+  const [meetingMinutes,setMeetingMinutes]=useState('60');
+  const [meetingEnds,setMeetingEnds]=useState({});
+  const meetingEnd=meetingEnds[notesEvent?.id];
+  useEffect(()=>{
+    if(!meetingEnd) return;
+    const id=notesEvent.id;
+    const timer=setTimeout(()=>setMeetingEnds(prev=>prev[id]===meetingEnd ? {...prev,[id]:null} : prev),
+      Math.max(0,Date.parse(meetingEnd)-Date.now()));
+    return ()=>clearTimeout(timer);
+  },[meetingEnd,notesEvent?.id]);
   const [editingNoteId, setEditingNoteId] = useState(null);
   const [editingNoteDraft, setEditingNoteDraft] = useState('');
   const [newNoteKind, setNewNoteKind] = useState('note'); // 'note' | 'action_item' | 'decision'
@@ -481,17 +492,36 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     else setNotesThread([]);
   }, [notesEvent && notesEvent.id]);
 
-  // Post a new note to the thread. Also stamps check-in state on the FIRST
-  // post for a not-yet-attended event (preserves the old "Check In" semantic).
-  //
-  // v55.31 — Bug 14 fix. Used to stamp `completed: true` for ANY first
-  // poster, including a side-attendee on a multi-person meeting. So
-  // someone other than the owner adding a quick note would mark the
-  // whole event "attended" before the owner even joined. Now the
-  // attendance stamp only fires when the poster is the event owner
-  // (assigned_to) or the creator. Other attendees can still post notes
-  // freely; the parent event just stays scheduled until the owner
-  // marks it complete (which happens automatically when THEY post).
+  // Attendance is per participant. A completed calendar entry can still have
+  // invitees who haven't checked in. The server rechecks eligibility on save.
+  const eligibleMeeting = ev => ev?.event_type === 'meeting' && myId && ev.event_date <= todayStr &&
+    !ev.cancelled_at && ![ev.status,ev.event_status].some(s=>['cancelled','canceled','postponed'].includes(s)) &&
+    !ev.declined_by?.includes(myId) && (ev.assigned_to===myId || ev.created_by===myId || ev.attendees?.includes(myId));
+  const needsCheckIn = ev => eligibleMeeting(ev) && !checkins[ev.id]?.includes(myId) &&
+    !(ev.checked_in_by===myId && ev.checked_in_at);
+  const meetingRequest = async (eventId,action) => {
+    const minutes=action==='checkin' && notesEvent?.event_date===todayStr ? Number(meetingMinutes) : 60;
+    if(!Number.isInteger(minutes)||minutes<1||minutes>480) throw Error('Choose 1 to 480 minutes.');
+    const res=await hubFetch('/api/meeting-checkin',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({eventId,action,minutes})});
+    const result=await res.json();
+    if(!res.ok || !Array.isArray(result.participants)) throw Error(result.error || 'Unable to confirm attendance.');
+    setMeetingEnds(prev=>({...prev,[eventId]:result.meetingUntil||null}));
+    setCheckins(prev=>({...prev,[eventId]:[...new Set([...(prev[eventId]||[]),...result.participants])]}));
+    if(action==='checkin') {
+      setNotesEvent(prev=>prev?.id===eventId ? {...prev,completed:result.completed} : prev);
+      if(result.finished) {
+        try { await cancelEventReminders(eventId); } catch {}
+      }
+      loadEvents();
+    }
+  };
+  useEffect(()=>{
+    setMeetingMinutes('60');
+    if(eligibleMeeting(notesEvent)) meetingRequest(notesEvent.id,'status').catch(()=>{});
+  },[notesEvent?.id,myId]);
+
+  // Only an explicit check-in (with or without a note) records attendance.
   const postNewNote = async () => {
     if (!notesEvent) return;
     const text = meetingNotes.trim();
@@ -500,18 +530,22 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
     setNotesPosting(true);
     try {
       const wasCompleted = !!notesEvent.completed;
+      const meeting = notesEvent.event_type==='meeting';
+      const checkingIn = meeting ? needsCheckIn(notesEvent) : !wasCompleted;
+      if(meeting && checkingIn) await meetingRequest(notesEvent.id,'checkin');
       // Insert the new note row
-      await supabase.from('meeting_notes').insert({
+      const {error:noteError}=await supabase.from('meeting_notes').insert({
         event_id: notesEvent.id,
         author_id: myId,
         note_text: text,
         note_kind: newNoteKind || 'note',
       });
+      if(noteError) throw Error((meeting && checkingIn ? 'Checked in. Note was not saved. ' : '')+noteError.message);
       // First-time post also stamps attendance on the parent event —
       // BUT ONLY when the poster is the owner or creator. Side-attendees
       // posting their own notes shouldn't decide attendance for everyone.
       const isOwnerOrCreator = (notesEvent.assigned_to === myId) || (notesEvent.created_by === myId);
-      if (!wasCompleted && isOwnerOrCreator) {
+      if (!meeting && !wasCompleted && isOwnerOrCreator) {
         await dbUpdate('calendar_events', notesEvent.id, {
           completed: true,
           event_status: 'attended',
@@ -528,13 +562,13 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
         log_category: 'meeting',
         auto_generated: false,
       }, myId);
-      await logActivity(myId, (wasCompleted ? 'Added note: ' : 'Checked in with note: ') + notesEvent.title + ' — ' + text.substring(0, 100), 'calendar');
+      await logActivity(myId, (checkingIn ? 'Checked in with note: ' : 'Added note: ') + notesEvent.title + ' — ' + text.substring(0, 100), 'calendar');
       // Reset local draft, refresh thread + list
       setMeetingNotes('');
       setNewNoteKind('note');
       await loadNotesThread(notesEvent.id);
       // Update the parent event object so its notes_count reflects immediately
-      setNotesEvent(prev => prev ? { ...prev, completed: true, notes_count: (prev.notes_count || 0) + 1 } : prev);
+      setNotesEvent(prev => prev?.id === notesEvent.id ? { ...prev, completed: meeting ? prev.completed : true, notes_count: (prev.notes_count || 0) + 1 } : prev);
       loadEvents();
     } catch (err) {
       alert('Error posting note: ' + (err.message || err));
@@ -635,11 +669,20 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
   };
 
   const checkInWithNotes = async () => {
+    if (!notesEvent || notesPosting) return;
+    if (notesEvent.event_type==='meeting') {
+      setNotesPosting(true);
+      try {
+        await meetingRequest(notesEvent.id,'checkin');
+        if(toast) toast.success('Your meeting check-in is saved.');
+      } catch (err) { alert(err.message); }
+      finally { setNotesPosting(false); }
+      return;
+    }
     // Back-compat shim — if user hits the old button with some text in the textarea,
     // treat it as posting a first note. New flow is postNewNote directly.
     if (meetingNotes.trim()) return postNewNote();
     // No text → just check in without a note
-    if (!notesEvent) return;
     try {
       if (!notesEvent.completed) {
         await dbUpdate('calendar_events', notesEvent.id, {
@@ -1598,13 +1641,14 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                       <span className="px-2 py-1 bg-amber-100 text-amber-900 rounded text-[10px] font-bold border border-amber-300">Postponed</span>
                       <button onClick={() => openEditEvent(ev)} title="Edit / Cancel / Delete" className="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
                     </> : <>
-                      <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-1 bg-emerald-500 text-white rounded text-[10px]">✓ Check In</button>
+                      <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-1 bg-emerald-500 text-white rounded text-[10px]">{ev.event_type!=='meeting' || needsCheckIn(ev) ? '✓ Check In' : 'Notes'}</button>
                       <button onClick={() => markEventStatus(ev, 'postponed')} className="px-2 py-1 bg-amber-500 text-white rounded text-[10px]">⏳ Postpone</button>
                       <button onClick={() => openEditEvent(ev)} title="Edit" className="px-2 py-1 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
                     </>}
                   </div>}
                   {ev.completed && <div className="text-right flex flex-col items-end gap-1">
-                    <span className="px-2 py-1 bg-emerald-100 text-emerald-700 rounded text-[10px] font-bold">✓ Attended</span>
+                    {needsCheckIn(ev) ? <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-1 bg-emerald-600 text-white rounded text-[10px]">✓ Check In</button> :
+                      <span className="px-2 py-1 bg-emerald-100 text-emerald-700 rounded text-[10px] font-bold">✓ {ev.event_type==='meeting' && !eligibleMeeting(ev) ? 'Completed' : 'Attended'}</span>}
                     {(ev.notes_count > 0 || ev.meeting_notes) && (
                       <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }}
                         className="text-[9px] text-slate-500 mt-0.5 max-w-[220px] flex items-center gap-1 hover:text-emerald-600 font-semibold"
@@ -1691,7 +1735,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                   )}
                 </div>
                 {!ev.completed && !ev.event_status && <div className="flex gap-1">
-                  <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-0.5 bg-emerald-500 text-white rounded text-[10px]">✓ Check In</button>
+                  <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-0.5 bg-emerald-500 text-white rounded text-[10px]">{ev.event_type!=='meeting' || needsCheckIn(ev) ? '✓ Check In' : 'Notes'}</button>
                   <button onClick={() => markEventStatus(ev, 'postponed')} className="px-2 py-0.5 bg-amber-500 text-white rounded text-[10px]">⏳</button>
                   <button onClick={() => openEditEvent(ev)} title="Edit" className="px-2 py-0.5 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
                 </div>}
@@ -1704,7 +1748,8 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                   <button onClick={() => openEditEvent(ev)} title="Edit / Cancel / Delete" className="px-2 py-0.5 bg-slate-200 hover:bg-slate-300 rounded text-[10px]">✏️</button>
                 </div>}
                 {ev.completed && <div className="flex items-center gap-1">
-                  <span className="text-[9px] text-emerald-600 font-bold">✓</span>
+                  {needsCheckIn(ev) ? <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }} className="px-2 py-0.5 bg-emerald-600 text-white rounded text-[10px]">✓ Check In</button> :
+                    <span className="text-[9px] text-emerald-600 font-bold">✓</span>}
                   {/* S18.5 — open an empty composer so user can append
                       a new note without accidentally editing old ones. */}
                   <button onClick={() => { setNotesEvent(ev); setMeetingNotes(''); setNewNoteKind('note'); }}
@@ -1727,6 +1772,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
       {/* Meeting Notes Thread Modal — multi-note, multi-author, append-only,
           always open-able even after the meeting is done. Exportable. */}
       {notesEvent && (() => {
+        const canCheckIn = notesEvent.event_type==='meeting' ? needsCheckIn(notesEvent) : !notesEvent.completed;
         const closeModal = () => { setNotesEvent(null); setMeetingNotes(''); setNewNoteKind('note'); setEditingNoteId(null); setEditingNoteDraft(''); };
         const authorName = (uid) => {
           const u = (users || []).find(x => x.id === uid);
@@ -1743,7 +1789,7 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
             <div className="px-5 py-3 border-b border-slate-100 flex items-start justify-between">
               <div className="flex-1 min-w-0">
                 <h3 className="text-base font-bold truncate">
-                  {!notesEvent.completed
+                  {canCheckIn
                     ? '✓ Check In / تسجيل الحضور'
                     : (notesThread.length > 0 || notesEvent.meeting_notes)
                       ? '📝 Meeting Notes / ملاحظات الاجتماع'
@@ -1756,16 +1802,30 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
                     <span className="font-semibold">📋 Agenda: </span>{notesEvent.description}
                   </div>
                 )}
-                {/* v55.82-W (Max May 12 2026 — "we should see who logged
-                    into the meeting and any notes in the meeting"):
-                    Attendance summary derived from (a) the event's own
-                    check-in stamp and (b) the unique author_ids on the
-                    notes thread. Anyone who posted a note necessarily
-                    attended — that's the reliable per-person signal. */}
+                {canCheckIn && notesEvent.event_type==='meeting' && notesEvent.event_date===todayStr &&
+                  <label className="mt-2 block rounded bg-blue-50 p-2 text-xs text-blue-900">
+                    Meeting duration in minutes
+                    <input type="number" min="1" max="480" step="1" value={meetingMinutes} disabled={notesPosting}
+                      onChange={e=>setMeetingMinutes(e.target.value)} className="ml-2 w-20 rounded border p-1" />
+                    <span className="block mt-1">While signed in, meeting time counts as active from check-in. Automatic sign-out still applies after 45 minutes without input.</span>
+                  </label>}
+                {meetingEnd && Date.parse(meetingEnd)>Date.now() &&
+                  <div className="mt-2 rounded bg-emerald-50 p-2 text-xs text-emerald-900">
+                    Meeting time counts as active while signed in until {new Date(meetingEnd).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'2-digit'})} ET.
+                    <button type="button" className="ml-2 rounded bg-emerald-800 px-2 py-1 text-white" disabled={notesPosting}
+                      onClick={async()=>{
+                        setNotesPosting(true);
+                        try { await meetingRequest(notesEvent.id,'leave'); }
+                        catch(err) { alert(err.message); }
+                        finally { setNotesPosting(false); }
+                      }}>Leave meeting</button>
+                  </div>}
+                {/* For meetings, show verified check-ins separately from notes. */}
                 {(function () {
                   var attendeeIds = {};
                   if (notesEvent.checked_in_by) attendeeIds[notesEvent.checked_in_by] = true;
-                  (notesThread || []).forEach(function (n) {
+                  if (notesEvent.event_type==='meeting') (checkins[notesEvent.id]||[]).forEach(uid=>{attendeeIds[uid]=true;});
+                  else (notesThread || []).forEach(function (n) {
                     if (n.author_id) attendeeIds[n.author_id] = true;
                   });
                   var names = Object.keys(attendeeIds).map(function (uid) {
@@ -1881,10 +1941,10 @@ export default function CalendarTab({ customers, user, userProfile, users, ticke
               <div className="flex gap-2">
                 <button onClick={postNewNote} disabled={notesPosting || !meetingNotes.trim()}
                   className="flex-1 px-3 py-2 bg-emerald-500 text-white rounded-lg text-sm font-bold disabled:opacity-40">
-                  {notesPosting ? 'Posting...' : notesEvent.completed ? '+ Add Note' : '✓ Check In & Post Note'}
+                  {notesPosting ? 'Saving...' : canCheckIn ? '✓ Check In & Post Note' : '+ Add Note'}
                 </button>
-                {!notesEvent.completed && (
-                  <button onClick={checkInWithNotes}
+                {canCheckIn && (
+                  <button onClick={checkInWithNotes} disabled={notesPosting}
                     className="px-3 py-2 border-2 border-emerald-500 text-emerald-600 rounded-lg text-sm font-bold"
                     title="Mark attended without adding a note">
                     ✓ Just Check In

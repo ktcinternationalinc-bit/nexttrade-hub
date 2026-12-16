@@ -39,7 +39,7 @@ var API_BUILD_MARKER = 'v55.83-TW-company-books';
 export const maxDuration = 60;
 var SQL_MISSING_XN = 'The button that stops KTC bills from Nextrade lines before 1 June 2026 needs one database update first: run sql/v55-83-XN-nextrade-june-cutoff.sql in Supabase (SQL Editor). Nothing was changed.';
 var SQL_MISSING = 'Nextrade and RTM books need one database update first: run sql/v55-83-TW-company-books.sql in Supabase (SQL Editor).';
-var LINE_COLS = 'id, date, posted_date, amount_abs, direction, account_id, name, merchant_name, pending, review_status, wave_business_id, company_category, company_category_source, company_category_at, transfer_group_id';
+var LINE_COLS = 'id, created_at, date, posted_date, amount_abs, direction, account_id, name, merchant_name, pending, review_status, wave_business_id, company_category, company_category_source, company_category_at, transfer_group_id';
 
 function admin() { return createClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } }); }
 function missingRel(e) { return /does not exist|schema cache|Could not find the table|company_category/i.test(String((e && e.message) || '')); }
@@ -400,7 +400,7 @@ export async function POST(req) {
       }
       var match = parseRuleMatch(rp.match_text, rp.match_mode, normMatch);
       if (match.error) { return fail(match.error); }
-      if (comp.key !== 'nextrade' && isKeywordMatch(match.match_mode)) { return fail('Keyword matching is available for Nextrade rules.'); }
+      if (!['rtm','nextrade'].includes(comp.key) && isKeywordMatch(match.match_mode)) { return fail('Keyword matching is available for Nextrade rules.'); }
       var dir = rp.direction === 'in' || rp.direction === 'out' ? rp.direction : 'any';
       var catsR = await loadCats(db, cid);
       if (catsR.error) { return readFail('the categories', catsR.error); }

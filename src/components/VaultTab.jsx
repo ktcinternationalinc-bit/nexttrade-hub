@@ -3,7 +3,7 @@
 // for tax documents ... separate files within the vault, and I can give specific people access to those different files in the vault").
 // The screen only DRAWS what the server sends; every decision (who sees what, who may upload) is made by /api/vault from the verified
 // sign-in. The super admin creates vaults and folders, uploads, gives / takes access per vault or folder, removes (archives) and
-// brings back, and reads the history. Everyone else sees only the vaults / folders given to them.
+// brings back, and reads the history. Creators share their own vaults and see other documents only by grant.
 // Files go straight to the private bucket through a one-time signed upload place; opening / downloading uses a 60-second signed link.
 // Screen rules: white panels with dark text, inputs carry nt-light, no browser pop-ups (confirmations are inline).
 import React, { useState, useEffect } from 'react';
@@ -32,6 +32,7 @@ export default function VaultTab(props) {
   var toast = props.toast || { success: function () {}, error: function () {} };
   var s1 = useState(null); var tree = s1[0]; var setTree = s1[1];
   var s2 = useState(false); var superAdmin = s2[0]; var setSuperAdmin = s2[1];
+  var creation = useState(false); var canCreate = creation[0]; var setCanCreate = creation[1];
   var s3 = useState(null); var sel = s3[0]; var setSel = s3[1];
   var s4 = useState(null); var files = s4[0]; var setFiles = s4[1];
   var s5 = useState(false); var canUpload = s5[0]; var setCanUpload = s5[1];
@@ -52,6 +53,7 @@ export default function VaultTab(props) {
     setErr('');
     return api({ action: 'tree', include_archived: showArchived }).then(function (j) {
       setTree(j.nodes || []); setSuperAdmin(j.super_admin === true);
+      setCanCreate(j.can_create === true);
       var still = keepSel && (j.nodes || []).some(function (n) { return n.id === keepSel; });
       if (!still) { setSel(null); setFiles(null); setSide(null); }
       return j;
@@ -68,7 +70,13 @@ export default function VaultTab(props) {
   useEffect(function () { loadTree(sel); }, [showArchived]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(function () { if (sel) { loadFiles(sel); if (side === 'access') { loadGrants(sel); } if (side === 'history') { loadHistory(sel); } } }, [sel, showArchived]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  function choose(id) { setSel(id); setAsk(null); setTyped(''); setUpNote(''); var o = Object.assign({}, openNodes); o[id] = true; setOpenNodes(o); }
+  function choose(id) {
+    if (id !== sel) {
+      setSide(null); setGrants(null); setPeople(null); setPick({ user_id: '', can_upload: false });
+      setFiles(null); setCanUpload(false);
+    }
+    setSel(id); setAsk(null); setTyped(''); setUpNote(''); var o = Object.assign({}, openNodes); o[id] = true; setOpenNodes(o);
+  }
   function run(body, okMsg, after) {
     setBusy(true);
     return api(body).then(function (j) { if (okMsg) { toast.success(okMsg); } setAsk(null); setTyped(''); return after ? after(j) : j; },
@@ -118,6 +126,7 @@ export default function VaultTab(props) {
   Object.keys(kids).forEach(function (k) { kids[k].sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); }); });
   roots.sort(function (a, b) { return String(a.path).localeCompare(String(b.path)); });
   var cur = sel ? byId[sel] : null;
+  var canShare = cur && (superAdmin || cur.can_share === true);
 
   function renderRow(n, depth) {
     var ch = kids[n.id] || []; var isOpen = !!openNodes[n.id]; var on = sel === n.id;
@@ -126,6 +135,7 @@ export default function VaultTab(props) {
         <button type="button" onClick={function () { var o = Object.assign({}, openNodes); o[n.id] = !isOpen; setOpenNodes(o); }} className="text-[11px] w-4" style={{ color: MUTED, visibility: ch.length ? 'visible' : 'hidden' }}>{isOpen ? '▾' : '▸'}</button>
         <button type="button" onClick={function () { choose(n.id); }} className="text-left text-[13px] font-bold flex-1" style={{ color: n.archived || n.hidden_by_archive ? MUTED : INK, textDecoration: n.archived ? 'line-through' : 'none' }}>
           {(n.kind === 'vault' ? '🔐 ' : '📁 ') + (depth === 0 && !superAdmin ? n.path : n.name)}
+          {n.creator_name && <span className="block text-[11px] font-normal" style={{ color: SUB }}>{'Created by ' + n.creator_name}</span>}
         </button>
         {superAdmin && n.people > 0 && <span className="text-[10px] font-bold px-1 rounded" style={{ background: '#e0e7ff', color: '#3730a3' }} title="people with access here">{'👤' + n.people}</span>}
       </div>
@@ -136,15 +146,16 @@ export default function VaultTab(props) {
   return <div className="p-3" style={{ color: INK }}>
     <div className="rounded-lg p-3 mb-3 flex flex-wrap items-center gap-2" style={panel}>
       <div className="text-[18px] font-extrabold">🔐 Vault</div>
-      <div className="text-[12px]" style={{ color: SUB }}>{superAdmin ? 'Private documents. Only you and the people you give access to a vault or folder can see it.' : 'Private documents shared with you.'}</div>
+      <div className="text-[12px]" style={{ color: SUB }}>{superAdmin ? 'You can open every vault. Each creator can share their own vaults.' : 'Your vaults and documents shared with you.'}</div>
       <div className="flex-1" />
       {superAdmin && <label className="text-[12px] font-bold flex items-center gap-1" style={{ color: SUB }}><input type="checkbox" checked={showArchived} onChange={function (e) { setShowArchived(e.target.checked); }} /> Show removed (archived)</label>}
-      {superAdmin && <Btn onClick={function () { setAsk({ kind: 'new_vault' }); setTyped(''); }} disabled={busy}>+ New vault</Btn>}
+      {canCreate && <Btn onClick={function () { setAsk({ kind: 'new_vault' }); setTyped(''); }} disabled={busy}>+ New vault</Btn>}
     </div>
 
     {err && <div className="rounded-lg px-3 py-2 mb-3 text-[13px] font-bold" style={{ background: '#fef2f2', color: '#7f1d1d', border: '1px solid #fca5a5' }}>{err}</div>}
 
-    {ask && ask.kind === 'new_vault' && <div className="rounded-lg p-3 mb-3 flex gap-2 flex-wrap items-center" style={panel}>
+    {canCreate && ask && ask.kind === 'new_vault' && <div className="rounded-lg p-3 mb-3 flex gap-2 flex-wrap items-center" style={panel}>
+      <div className="w-full text-[13px]" style={{ color: SUB }}>{superAdmin ? 'Only you can open this vault until you share it.' : 'You and the super admin can open this vault. Use Access to share it with others.'}</div>
       <span className="text-[13px] font-bold">New vault name:</span>
       <input autoFocus value={typed} onChange={function (e) { setTyped(e.target.value); }} placeholder="e.g. Employee documents" className={inp} style={Object.assign({ flex: '1 1 260px' }, inpS)} maxLength={120} />
       <Btn onClick={function () { run({ action: 'create_node', name: typed, parent_id: null }, 'Vault created.', function (j) { return loadTree(j.id).then(function () { choose(j.id); }); }); }} disabled={busy || !typed.trim()}>Create</Btn>
@@ -153,7 +164,7 @@ export default function VaultTab(props) {
 
     <div className="flex gap-3 flex-wrap items-start">
       <div className="rounded-lg p-2" style={Object.assign({ flex: '0 0 300px', minHeight: 200 }, panel)}>
-        {roots.length === 0 && <div className="text-[13px] p-2" style={{ color: MUTED }}>{superAdmin ? 'No vaults yet. Press "+ New vault" to make the first one (for example "Employee documents").' : 'Nothing has been shared with you in the Vault.'}</div>}
+        {roots.length === 0 && <div className="text-[13px] p-2" style={{ color: MUTED }}>{canCreate ? 'Choose “+ New vault” to create your first vault.' : 'Nothing has been shared with you in the Vault.'}</div>}
         {roots.map(function (n) { return renderRow(n, 0); })}
       </div>
 
@@ -170,7 +181,7 @@ export default function VaultTab(props) {
               ⬆ Upload files<input type="file" multiple style={{ display: 'none' }} disabled={busy} onChange={function (e) { upload(e.target.files); e.target.value = ''; }} /></label>}
             {(superAdmin || canUpload) && !cur.archived && !cur.hidden_by_archive && <Btn light onClick={function () { setAsk({ kind: 'new_folder' }); setTyped(''); }} disabled={busy}>+ New folder</Btn>}
             {superAdmin && <Btn light onClick={function () { setAsk({ kind: 'rename' }); setTyped(cur.name); }} disabled={busy}>Rename</Btn>}
-            {superAdmin && <Btn light onClick={function () { var v = side === 'access' ? null : 'access'; setSide(v); if (v) { loadGrants(cur.id); if (!people) { api({ action: 'people' }).then(function (j) { setPeople(j.people || []); }, function (e) { toast.error(e.message); }); } } }}>👤 Access</Btn>}
+            {canShare && <Btn light onClick={function () { var v = side === 'access' ? null : 'access'; setSide(v); if (v) { loadGrants(cur.id); if (!people) { api({ action: 'people', node_id: cur.id }).then(function (j) { setPeople(j.people || []); }, function (e) { toast.error(e.message); }); } } }}>👤 Access</Btn>}
             {superAdmin && <Btn light onClick={function () { var v = side === 'history' ? null : 'history'; setSide(v); if (v) { loadHistory(cur.id); } }}>🕘 History</Btn>}
             {superAdmin && !cur.archived && <Btn color="#7f1d1d" onClick={function () { setAsk({ kind: 'remove_node' }); }} disabled={busy}>Remove</Btn>}
             {superAdmin && cur.archived && <Btn color="#065f46" onClick={function () { run({ action: 'restore_node', node_id: cur.id }, 'Brought back.', function () { return loadTree(cur.id); }); }} disabled={busy}>Bring back</Btn>}
@@ -190,11 +201,11 @@ export default function VaultTab(props) {
           </div>}
           {upNote && <div className="mt-2 text-[12px] font-bold" style={{ color: '#065f46' }}>{upNote}</div>}
 
-          {side === 'access' && superAdmin && <div className="mt-3 rounded-lg p-2" style={{ background: '#f8fafc', border: '1px solid ' + LINE }}>
+          {side === 'access' && canShare && <div className="mt-3 rounded-lg p-2" style={{ background: '#f8fafc', border: '1px solid ' + LINE }}>
             <div className="text-[13px] font-extrabold">{'👤 Who can see "' + cur.name + '"'}</div>
-            <div className="text-[12px]" style={{ color: SUB }}>Access here covers this {cur.kind} and every folder inside it. Nobody else sees it (you always do).</div>
+            <div className="text-[12px]" style={{ color: SUB }}>Sharing covers this {cur.kind} and all its folders. The vault creator and Vault super admin have automatic access.</div>
             {grants === null && <div className="text-[12px] mt-1" style={{ color: MUTED }}>Loading…</div>}
-            {grants && grants.length === 0 && <div className="text-[12px] mt-1" style={{ color: MUTED }}>Nobody yet — only you.</div>}
+            {grants && grants.length === 0 && <div className="text-[12px] mt-1" style={{ color: MUTED }}>No additional people have access here.</div>}
             {grants && grants.map(function (g) {
               return <div key={g.id} className="flex items-center gap-2 flex-wrap mt-1 text-[13px]">
                 <span className="font-bold">{g.name}</span>

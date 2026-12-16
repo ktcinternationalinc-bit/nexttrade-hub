@@ -4,8 +4,8 @@
 //   1. the caller = the VERIFIED sign-in token (authorizeBankVisibility: Supabase checks the token, the server maps it to one active Hub
 //      person; a person id in the body is never used). Accountants limited to the Tax pack are refused by the accountant fence.
 //   2. the super admin may do everything (create vaults / folders, upload anywhere, give / take access, remove, bring back, history).
-//      Everyone else sees ONLY the vaults / folders granted to them (a grant covers that node and everything under it), may open /
-//      download the files there, and may upload only where a grant says "upload".
+//      Explicit vault.create lets a person start separate vaults. Only root ownership confers sharing on that tree.
+//      Other access comes from grants on a node or above it, including upload when allowed.
 //   3. files are never sent through the Hub: upload goes straight to the PRIVATE bucket "vault-private" through a one-time signed upload
 //      place; opening / downloading is a 60-second signed link made only after the check AND after the history line is written.
 //   4. a history line (vault_events) for every create, rename, upload, open, download, access change, remove and bring-back.
@@ -16,7 +16,8 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { randomUUID } from 'node:crypto';
 import { authorizeBankVisibility } from '../../../lib/bank-visibility';
-import { VAULT_BUCKET, MAX_FILE_BYTES, SIGNED_LINK_SECONDS, MAX_DEPTH, indexNodes, grantMap, accessFor, visibleTree, subtreeIds, chainOf, isHiddenByArchive,
+import { vaultAdminId } from '../../../lib/vault-admin';
+import { VAULT_BUCKET, MAX_FILE_BYTES, SIGNED_LINK_SECONDS, MAX_DEPTH, indexNodes, grantMap, ownsVault, accessFor, visibleTree, subtreeIds, chainOf, isHiddenByArchive,
   cleanName, cleanFileName, storagePathFor, isUuid, opensInline } from '../../../lib/vault-access';
 
 export const dynamic = 'force-dynamic';
@@ -36,7 +37,10 @@ async function whoIsAsking(req) {
   try { access = await authorizeBankVisibility(req, createClient, process.env); }
   catch (e) { var st = (e && e.status) || 401; return { error: st === 401 ? 'Sign in again — your sign-in could not be verified.' : ((e && e.message) || 'Your sign-in could not be verified.'), status: st }; }
   if (!access || !access.db || !access.profileId) { return { error: 'Sign in again — your sign-in could not be verified.', status: 401 }; }
-  return { db: access.db, me: String(access.profileId), superAdmin: access.isVerifiedSuperAdmin === true };
+  var adminId = await vaultAdminId(access.db);
+  if (!adminId) { return { error: 'Vault access could not be verified.', status: 503 }; }
+  return { db: access.db, me: String(access.profileId), adminId: adminId,
+    superAdmin: access.isVerifiedSuperAdmin === true && access.profileId === adminId };
 }
 
 async function readAll(db, table, cols, filter) {
@@ -66,7 +70,7 @@ async function loadWorld(db, who) {
     if (g.error) { return { error: g.error }; }
   }
   var byId = indexNodes(n.rows);
-  return { nodes: n.rows, byId: byId, grants: g.rows, gm: grantMap(g.rows, who.me) };
+  return { nodes: n.rows, byId: byId, grants: g.rows, gm: grantMap(g.rows, who.me, n.rows) };
 }
 
 async function logEvent(db, row) {
@@ -98,10 +102,16 @@ export async function POST(req) {
   var action = String(body.action || '');
   var db = who.db;
   var w;
+  var canCreate = who.superAdmin;
+  if (!canCreate && (action === 'me' || action === 'tree' || (action === 'create_node' && body.parent_id == null))) {
+    var perm = await db.from('module_permissions').select('has_access').eq('user_id', who.me).eq('module_name', 'vault.create').maybeSingle();
+    if (perm.error) { return dbFail(perm.error); }
+    canCreate = !!(perm.data && perm.data.has_access === true);
+  }
 
   // ── does this person have anything in the Vault? (the menu shows the Vault only then; the super admin always)
   if (action === 'me') {
-    if (who.superAdmin) { return done({ super_admin: true, any: true }); }
+    if (canCreate) { return done({ super_admin: who.superAdmin, any: true, can_create: true }); }
     w = await loadWorld(db, who); if (w.error) { return missingTable(w.error) ? done({ super_admin: false, any: false, installed: false }) : dbFail(w.error); }
     var any = Object.keys(w.gm).some(function (id) { return accessFor(w.byId, w.gm, id, false).view; });
     return done({ super_admin: false, any: any });
@@ -115,9 +125,14 @@ export async function POST(req) {
       var lg = await readAll(db, 'vault_grants', 'node_id', function (q) { return q.is('revoked_at', null); });
       if (lg.error) { return dbFail(lg.error); }
       var cnt = Object.create(null); lg.rows.forEach(function (g) { cnt[g.node_id] = (cnt[g.node_id] || 0) + 1; });
-      tree.forEach(function (t) { t.people = cnt[t.id] || 0; });
+      var creators = await peopleById(db, w.nodes.filter(function (n) { return !n.parent_id; }).map(function (n) { return n.created_by; }));
+      tree.forEach(function (t) {
+        t.people = cnt[t.id] || 0;
+        var owner = w.byId[t.id].created_by;
+        if (t.kind === 'vault' && owner && owner !== who.me) { t.creator_name = creators[owner] || 'Another creator'; }
+      });
     }
-    return done({ super_admin: who.superAdmin, nodes: tree });
+    return done({ super_admin: who.superAdmin, can_create: canCreate, nodes: tree });
   }
 
   // ── the files in one vault / folder
@@ -202,32 +217,24 @@ export async function POST(req) {
     return done({ file_id: f1.id });
   }
 
-  // ─────────────── everything below: super admin only ───────────────
-  // v55.83-AFT (Max, 9 Dec 2026: "Yes, allow it") — ONE exception: a person with UPLOAD access to a vault / folder may add a folder
-  // inside it. Making a vault, renaming, removing, bringing back, giving access and the history stay with the super admin.
-  if (!who.superAdmin) {
-    var known = { create_node: 1, rename_node: 1, archive_node: 1, restore_node: 1, archive_file: 1, restore_file: 1, people: 1, grants: 1, grant: 1, revoke: 1, history: 1 };
-    if (action !== 'create_node' || !isUuid(body.parent_id)) { return known[action] ? fail(SUPER_ONLY, 403) : fail('Unknown action.'); }
-    w = await loadWorld(db, who); if (w.error) { return dbFail(w.error); }
-    var fAcc = accessFor(w.byId, w.gm, body.parent_id, false);
-    // not theirs, not there or removed: the same refusal as before this build, so nothing about the place leaks
-    if (!fAcc.view) { return fail(SUPER_ONLY, 403); }
-    if (!fAcc.upload) { return fail('You can view this folder, but adding a folder to it needs upload access. Ask the super admin.', 403); }
-  }
-
   if (action === 'create_node') {
+    var parent = body.parent_id == null ? null : body.parent_id;
+    if (parent === null && !canCreate) { return fail('You need permission to create a vault.', 403); }
+    if (parent !== null && !isUuid(parent)) { return fail(NO_ACCESS, 403); }
     var nm = cleanName(body.name); if (!nm) { return fail('Type a name (1 to 120 characters).'); }
-    var parent = body.parent_id || null;
-    if (parent !== null && !isUuid(parent)) { return fail('Pick where the folder goes.'); }
     if (parent) {
       w = await loadWorld(db, who); if (w.error) { return dbFail(w.error); }
+      var fAcc = accessFor(w.byId, w.gm, parent, who.superAdmin);
+      if (!fAcc.view) { return fail(NO_ACCESS, 403); }
+      if (!fAcc.upload) { return fail('Adding a folder here needs upload access.', 403); }
       if (!w.byId[parent]) { return fail('That vault or folder was not found.', 404); }
       if (isHiddenByArchive(w.byId, parent)) { return fail('That vault or folder is removed (archived). Bring it back first.', 409); }
       if (chainOf(w.byId, parent).length >= MAX_DEPTH) { return fail('Folders can go ' + MAX_DEPTH + ' levels deep at most.'); }
       var twin = w.nodes.some(function (x) { return x.parent_id === parent && !x.archived_at && String(x.name).toLowerCase() === nm.toLowerCase(); });
       if (twin) { return fail('A folder named "' + nm + '" is already there.', 409); }
     } else {
-      var vr = await readAll(db, 'vault_nodes', 'id, name, archived_at', function (q) { return q.is('parent_id', null); });
+      // Private names in another person's vault list must not affect creation.
+      var vr = await readAll(db, 'vault_nodes', 'id, name, archived_at', function (q) { return q.is('parent_id', null).eq('created_by', who.me); });
       if (vr.error) { return dbFail(vr.error); }
       if (vr.rows.some(function (x) { return !x.archived_at && String(x.name).toLowerCase() === nm.toLowerCase(); })) { return fail('A vault named "' + nm + '" already exists.', 409); }
     }
@@ -236,6 +243,22 @@ export async function POST(req) {
     if (cr && cr.error) { return dbFail(cr.error); }
     await logEvent(db, { actor_id: who.me, action: parent ? 'create_folder' : 'create_vault', node_id: nid, detail: { name: nm } });
     return done({ id: nid });
+  }
+
+  // Resolve a revoke from the stored grant. A caller-supplied node could belong to a different vault.
+  var rg;
+  if (action === 'revoke') {
+    if (!isUuid(body.grant_id)) { return fail(NO_ACCESS, 403); }
+    rg = await db.from('vault_grants').select(GRANT_COLS).eq('id', body.grant_id).maybeSingle();
+    if (rg.error) { return dbFail(rg.error); }
+    if (!rg.data) { return fail(NO_ACCESS, 403); }
+  }
+  if (!who.superAdmin) {
+    if (['people', 'grants', 'grant', 'revoke'].indexOf(action) < 0) { return fail(SUPER_ONLY, 403); }
+    var targetNode = rg ? rg.data.node_id : body.node_id;
+    if (!isUuid(targetNode)) { return fail(NO_ACCESS, 403); }
+    w = await loadWorld(db, who); if (w.error) { return dbFail(w.error); }
+    if (!ownsVault(w.byId, w.gm, targetNode)) { return fail(NO_ACCESS, 403); }
   }
 
   if (action === 'rename_node') {
@@ -274,18 +297,24 @@ export async function POST(req) {
     return done({});
   }
 
-  // the people Max can give access to: active Hub people; not super admins (they see everything already), not Tax-pack accountants
+  // The designated administrator and the creator already have access.
   if (action === 'people') {
+    var omit = who.me;
+    if (isUuid(body.node_id)) {
+      w = w || await loadWorld(db, who); if (w.error) { return dbFail(w.error); }
+      var path = chainOf(w.byId, body.node_id);
+      if (path.length) { omit = path[path.length - 1].created_by; }
+    }
     var pr = await db.from('users').select('id, name, email, role, active').order('name', { ascending: true });
     if (pr.error) { return dbFail(pr.error); }
-    return done({ people: (pr.data || []).filter(function (u) { return u.active !== false && u.role !== 'super_admin' && u.role !== 'accountant'; })
-      .map(function (u) { return { id: u.id, name: u.name || u.email || 'Someone', email: u.email || '', role: u.role || '' }; }) });
+    return done({ people: (pr.data || []).filter(function (u) { return u.active !== false && u.id !== who.adminId && u.id !== omit && u.role !== 'accountant'; })
+      .map(function (u) { return { id: u.id, name: u.name || u.email || 'Someone', email: who.superAdmin ? u.email || '' : '' }; }) });
   }
 
   // who has access to one vault / folder: given here, and given above (which also covers it)
   if (action === 'grants') {
     if (!isUuid(body.node_id)) { return fail('Pick a vault or folder.'); }
-    w = await loadWorld(db, who); if (w.error) { return dbFail(w.error); }
+    w = w || await loadWorld(db, who); if (w.error) { return dbFail(w.error); }
     if (!w.byId[body.node_id]) { return fail('That vault or folder was not found.', 404); }
     var chainIds = chainOf(w.byId, body.node_id).map(function (n) { return n.id; });
     var gr = await readAll(db, 'vault_grants', GRANT_COLS, function (q) { return q.in('node_id', chainIds).is('revoked_at', null); });
@@ -301,8 +330,11 @@ export async function POST(req) {
   if (action === 'grant') {
     if (!isUuid(body.node_id) || !isUuid(body.user_id)) { return fail('Pick a folder and a person.'); }
     var canUp = body.can_upload === true;
-    w = await loadWorld(db, who); if (w.error) { return dbFail(w.error); }
+    w = w || await loadWorld(db, who); if (w.error) { return dbFail(w.error); }
     if (!w.byId[body.node_id]) { return fail('That vault or folder was not found.', 404); }
+    var ancestors = chainOf(w.byId, body.node_id);
+    if (who.adminId === body.user_id.toLowerCase()) { return fail('The Vault super admin already has access.', 409); }
+    if (ancestors[ancestors.length - 1].created_by === body.user_id.toLowerCase()) { return fail('The vault creator already has access.', 409); }
     var pu = await db.from('users').select('id, name, email, role, active').eq('id', body.user_id).maybeSingle();
     if (pu.error) { return dbFail(pu.error); }
     if (!pu.data || pu.data.active === false) { return fail('That person was not found or is not active.', 404); }
@@ -323,10 +355,6 @@ export async function POST(req) {
   }
 
   if (action === 'revoke') {
-    if (!isUuid(body.grant_id)) { return fail('Pick an access line.'); }
-    var rg = await db.from('vault_grants').select(GRANT_COLS).eq('id', body.grant_id).maybeSingle();
-    if (rg.error) { return dbFail(rg.error); }
-    if (!rg.data) { return fail('That access line was not found.', 404); }
     if (rg.data.revoked_at) { return done({ unchanged: true }); }
     var rk = await db.from('vault_grants').update({ revoked_at: new Date().toISOString(), revoked_by: who.me }).eq('id', rg.data.id).is('revoked_at', null);
     if (rk && rk.error) { return dbFail(rk.error); }

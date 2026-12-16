@@ -25,9 +25,12 @@ export async function guardRowsBeforeWrite(db, connectionId, rows) {
   for (var i = 0; i < list.length; i += CHUNK) {
     var ids = list.slice(i, i + CHUNK).map(function (r) { return r.plaid_transaction_id; }).filter(Boolean);
     if (!ids.length) { continue; }
-    var q = await db.from('bank_transactions').select('plaid_transaction_id, connection_id, account_id').in('plaid_transaction_id', ids);
+    var q = await db.from('bank_transactions').select('plaid_transaction_id, connection_id, account_id, wave_business_id').in('plaid_transaction_id', ids);
     if (q.error) { return { stop: true, status: 500, error: 'Could not check where these bank lines already sit (' + (q.error.message || 'read failed') + '). Nothing was saved; the next sync asks for these lines again.' }; }
     (q.data || []).forEach(function (r) { where[r.plaid_transaction_id] = r; });
+  }
+  if(list.some(function(r){var w=where[r.plaid_transaction_id];return w && w.wave_business_id && w.wave_business_id!==r.wave_business_id;})) {
+    return {stop:true,status:409,error:'A saved line belongs to a different company. Check account ownership before syncing.'};
   }
   var kept = 0;
   var out = list.map(function (r) {

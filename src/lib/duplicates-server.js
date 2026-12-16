@@ -31,7 +31,7 @@ export async function loadBankRows(db, since, max) {
     var r = await q;
     if (r.error) { throw new Error(r.error.message); }
     var got = r.data || [];
-    rows = rows.concat(got);
+    rows = rows.concat(got.filter(t => !/^bc_/.test(t.wave_business_id)));
     if (got.length < page) { break; }
     from += page;
   }

@@ -5,7 +5,7 @@
 //   • ONE "Ask the Hub" box in place of the three photo cards: type, or press TALK (the mic is off until pressed, STOP ends it).
 //     Answers and changes go through /api/ask with the person's own sign-in, so the AEX lock-down decides what they may see and do;
 //     every change comes back as a "Check before I change anything" card and happens only on Yes.
-//   • My work (the existing work feed, unchanged) first; on the side: Team right now (super admin), Money today (only with the full
+//   • My work (the existing work feed, unchanged) first; on the side: Money today (only with the full
 //     dashboard), my open tickets, and "Also here" shortcuts.
 // Step 2 (v55.83-AFE, Max 8 Dec picked "Clickable answers + KPI strip"): tickets / invoices named in an answer become cards that open
 // the record, and a number strip at the top (the work feed's own counts + late tickets).
@@ -395,37 +395,6 @@ export function AskHubBox(props) {
   );
 }
 
-// ---------- Team right now (super admin) ----------
-function TeamNow(props) {
-  var [rows, setRows] = useState(null); var [err, setErr] = useState('');
-  useEffect(function () {
-    var alive = true;
-    hubFetch('/api/admin/team-activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'now' }) })
-      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
-      .then(function (x) { if (!alive) { return; } if (x.ok && x.d && x.d.ok) { setRows(x.d.people || []); } else { setErr((x.d && x.d.error) || 'Could not be read right now.'); } })
-      .catch(function () { if (alive) { setErr('Could not be read right now.'); } });
-    return function () { alive = false; };
-  }, []);
-  var col = { in: C.green, idle: C.amber, left: C.line2, not_today: C.line2 };
-  return (
-    <section>
-      <h2 style={H2}>Team right now {props.onOpen && <button type="button" onClick={props.onOpen} style={{ background: 'transparent', border: 0, color: C.gold, font: '600 11px Inter, sans-serif', letterSpacing: '.06em', cursor: 'pointer', padding: 0 }}>TEAM ACTIVITY →</button>}</h2>
-      <div style={{ border: '1px solid ' + C.line, borderTop: 0 }}>
-        {err && <div style={{ padding: '8px 12px', background: C.panel, color: C.amber, fontSize: 13 }}>{err}</div>}
-        {!err && rows === null && <div style={{ padding: '8px 12px', background: C.panel, color: C.mute, fontSize: 13 }}>Loading…</div>}
-        {!err && rows && rows.length === 0 && <div style={{ padding: '8px 12px', background: C.panel, color: C.mute, fontSize: 13 }}>Nobody to show.</div>}
-        {!err && rows && rows.slice(0, 12).map(function (p) {
-          return (
-            <div key={p.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '7px 12px', background: C.panel, borderBottom: '1px solid ' + C.line, color: C.text, fontSize: 13.5 }}>
-              <span>{p.name}</span><Tag c={col[p.status] || C.line2}>{p.label}</Tag>
-            </div>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
 // ---------- the page ----------
 export default function NewHome(props) {
   var up = props.userProfile || {};
@@ -452,7 +421,6 @@ export default function NewHome(props) {
         <div id="new-home-feed" style={{ flex: '999 1 520px', minWidth: 0, scrollMarginTop: 12 }}>{props.workFeed}</div>
 
         <aside style={{ flex: '1 1 280px', minWidth: 0, display: 'grid', gap: 22 }}>
-          {isSuper && <TeamNow onOpen={props.onOpenTeamActivity} />}
 
           {Array.isArray(props.money) && props.money.length > 0 && (
             <section>

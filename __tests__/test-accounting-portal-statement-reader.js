@@ -33,6 +33,18 @@ ok(parseMoney('2025') === null && parseMoney('1001') === null && parseMoney('123
 ok(JSON.stringify(findPeriod(['Statement period: Jan 01 2025-Jan 31 2025'])) === JSON.stringify({ from: '2025-01-01', to: '2025-01-31' }), 'TD-style period');
 ok(JSON.stringify(findPeriod(['December 15 - January 14, 2026'])) === JSON.stringify({ from: '2025-12-15', to: '2026-01-14' }), 'a period across the new year (by end date)');
 
+const reversedCheck = one(readStatement([page([
+  'JPMorgan Chase Bank', 'January 1, 2025 through January 31, 2025',
+  'Beginning Balance $300.00', 'Ending Balance $300.00',
+  'DEPOSITS AND ADDITIONS', '01/15 Reversal 42.12',
+  'CHECKS PAID', [['CHECK NO.', 32], ['DESCRIPTION', 110], ['DATE PAID', 427], ['AMOUNT', 490]],
+  [['1234', 32], ['Company payment Ref 123456789', 110], ['01/13', 427], ['$42.12', 490]],
+  'Total Checks Paid $42.12', 'FEES', '2345 Unrelated reference 01/13 42.12'
+])]));
+assert.deepEqual(bare(reversedCheck.lines), [{ date: '2025-01-15', amount: 4212 }, { date: '2025-01-13', amount: -4212 }]);
+ok(reversedCheck.checked && !reversedCheck.unread && /Company payment/.test(reversedCheck.lines[1].text) &&
+  !reversedCheck.lines[1].text.includes('123456789'), 'Checks Paid reads a trailing date, preserves masked text and keeps both sides of a reversal');
+
 console.log('Chase checking (sections; the cheque row starts with its number)');
 const chase = readStatement([page([
   [['JPMorgan Chase Bank, N.A.', 40], ['Routing number 000000000', 300]],

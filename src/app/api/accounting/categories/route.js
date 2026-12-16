@@ -198,7 +198,7 @@ export async function POST(req) {
         return ok(Object.assign({ company: company, can_change: true }, lsR));
       }
       if (action === 'rule_save') {
-        var svR = await saveRule(db, company, { by: userId, rule: body.rule || {}, visible: visible });
+        var svR = await saveRule(db, company, { by: userId, rule: body.rule || {}, visible: visible, floor: floor });
         if (svR.error) { return fail(svR.error, svR.status || 400, svR.sql_missing ? { sql_missing: true } : null); }
         return ok(svR);
       }

@@ -1,11 +1,11 @@
 // Document Vault — the access rules, pure (no database, no React). Max, 6 Dec 2026: "create a vault ... employee documents ... tax
 // documents ... separate files within the vault, and I can give specific people access to those different files in the vault."
-// Used by the server route (src/app/api/vault/route.js), which is the only place that decides, and by the Vault screen for drawing.
+// Shared by the Vault API and the accounting portal document list and download checks.
 //   • a vault is a top-level node; folders sit inside a vault or another folder (any depth);
 //   • a grant on a vault / folder covers that node and everything under it; nobody sees a node without a grant on it or above it;
-//   • "upload" comes from any covering grant that allows upload;
+//   • the creator of a top-level vault can upload and share throughout it. Creating a folder never confers ownership.
 //   • an archived node hides itself and everything under it from everyone but the super admin;
-//   • the super admin sees everything, archived included.
+//   • only the designated Vault super admin sees everything, archived included.
 // SWC-safe: var + string concat, no arrows / const / template literals.
 
 export var VAULT_BUCKET = 'vault-private';
@@ -44,8 +44,13 @@ export function pathLabel(byId, id) {
 }
 
 // node id → { view, upload } from this person's LIVE grants (revoked ones never count)
-export function grantMap(grants, userId) {
+export function grantMap(grants, userId, nodes) {
   var m = Object.create(null);
+  (nodes || []).forEach(function (n) {
+    if (userId && n.kind === 'vault' && n.parent_id === null && n.created_by === userId) {
+      m[n.id] = { view: true, upload: true, owner: true };
+    }
+  });
   (grants || []).forEach(function (g) {
     if (!g || g.revoked_at || String(g.user_id) !== String(userId)) { return; }
     var cur = m[g.node_id] || { view: false, upload: false };
@@ -53,6 +58,12 @@ export function grantMap(grants, userId) {
     m[g.node_id] = cur;
   });
   return m;
+}
+
+export function ownsVault(byId, gm, nodeId) {
+  var chain = chainOf(byId, nodeId);
+  var root = chain[chain.length - 1];
+  return !!(root && gm[root.id] && gm[root.id].owner && !isHiddenByArchive(byId, nodeId));
 }
 
 // What one person may do on one node: { view, upload, via } (via = the node id whose grant opens it)
@@ -72,7 +83,7 @@ export function accessFor(byId, gm, nodeId, isSuperAdmin) {
 // root = true on a node whose parent they may NOT view (it is shown at the top, with its path as the label).
 export function visibleTree(nodes, grants, userId, isSuperAdmin, includeArchived) {
   var byId = indexNodes(nodes);
-  var gm = grantMap(grants, userId);
+  var gm = grantMap(grants, userId, nodes);
   var out = [];
   (nodes || []).forEach(function (n) {
     var hidden = isHiddenByArchive(byId, n.id);
@@ -86,7 +97,7 @@ export function visibleTree(nodes, grants, userId, isSuperAdmin, includeArchived
     if (!a.view) { return; }
     var parentSeen = n.parent_id ? accessFor(byId, gm, n.parent_id, false).view : false;
     out.push({ id: n.id, parent_id: parentSeen ? n.parent_id : null, kind: n.kind, name: n.name, archived: false, hidden_by_archive: false,
-      root: !parentSeen, path: pathLabel(byId, n.id), upload: a.upload, created_at: n.created_at || null });
+      root: !parentSeen, path: pathLabel(byId, n.id), upload: a.upload, can_share: ownsVault(byId, gm, n.id), created_at: n.created_at || null });
   });
   out.sort(function (x, y) { return String(x.path).localeCompare(String(y.path)); });
   return out;

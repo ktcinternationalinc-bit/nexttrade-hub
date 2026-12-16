@@ -202,9 +202,17 @@ export function monthCellStatus(list, archiveRow) {
 // read: the reader's answer for this account; d: the server's detail answer of the statement.
 // → { ok: true, add: [Hub line ids], count, difference: 0 } | { ok: false, reasons: ['…'] }
 function lineWords(l) { return String(l.date || '?') + ' ' + centsText(l.amount); }
+export function canVerifyAfterOpen(d) {
+  var st = d && d.statement, p = d && d.prior;
+  return !!(st && st.status === 'open' && p && p.status === 'open' && p.effective === 'open' && p.verified_pdf === true &&
+    !d.first_statement && !d.gap && !d.chain_break && dayNumber(st.period_from) - dayNumber(p.period_to) === 1 &&
+    isCents(p.closing_minor) && st.closing_source === 'read' && st.opening_source !== 'typed' &&
+    !st.changed_lines && d.files && d.files.length && !(d.prior_archive && d.prior_archive.reconciled));
+}
 export function autoReconcilePlan(read, d) {
   if (!d || !d.statement) { return { ok: false, reasons: ['The statement could not be read back.'] }; }
   var st = d.statement; var reasons = [];
+  var independent = canVerifyAfterOpen(d);
   if (st.status !== 'open') { return { ok: false, reasons: ['The statement is ' + (st.status === 'reconciled' ? 'already reconciled' : st.status) + '.'] }; }
   if (!read) { return { ok: false, reasons: ['The PDF could not be read here, so its lines are not known. Tick the lines by hand.'] }; }
   var card = d.account && d.account.kind === 'card';
@@ -220,6 +228,10 @@ export function autoReconcilePlan(read, d) {
   var opening = d.sum && isCents(d.sum.opening) ? d.sum.opening : null;
   if (d.first_statement) {
     if (opening === null || st.opening_source !== 'typed' || !st.opening_approved_by_name) { reasons.push('this is the first statement of the account: its opening balance must be typed once and approved by a second person'); }
+  } else if (independent) {
+    if (read.opening !== d.prior.closing_minor || read.checked !== true || !Array.isArray(read.lines)) {
+      reasons.push('the verified PDF opening must equal the previous PDF closing');
+    }
   } else if (d.prior && d.prior.effective !== 'reconciled') {
     reasons.push('the previous statement (ending ' + d.prior.period_to + ') is not reconciled yet');
   }
@@ -233,23 +245,63 @@ export function autoReconcilePlan(read, d) {
   var hub = lines.filter(function (l) { return !l.cleared && !l.pending && !l.duplicate && !l.later_statement_to && isCents(l.amount); });
   var inPeriod = lines.filter(function (l) { return l.in_period && !l.pending && !l.duplicate; });
   var pdf = (read.lines || []).filter(function (l) { return l && isCents(l.amount) && dayNumber(l.date) !== null; });
+  if (independent) {
+    hub = hub.filter(function (h) { return h.in_period; });
+    if (pdf.length !== inPeriod.length || hub.length !== pdf.length ||
+        lines.some(function (l) { return l.in_period && l.pending && !l.duplicate; }) ||
+        pdf.some(function (l) { return l.date < st.period_from || l.date > st.period_to; })) {
+      reasons.push('with a previous month open, every current entry must have a separate PDF match on the exact date and amount');
+    }
+  }
   if (pdf.length !== (read.lines || []).length) { reasons.push('the PDF contains an invalid date or amount'); }
   var pairs = [];
   if (!pdf.length) {
     if (inPeriod.length) { reasons.push('the PDF shows no activity, but the Hub has ' + inPeriod.length + ' bank line' + (inPeriod.length === 1 ? '' : 's') + ' between ' + st.period_from + ' and ' + st.period_to); }
   } else if (!inPeriod.length && !hub.length) {
-    reasons.push('the Hub has no bank lines for this account between ' + st.period_from + ' and ' + st.period_to + ', so nothing can be matched');
+    reasons.unshift('PDF present. ' + pdf.length + ' statement ' + (pdf.length === 1 ? 'entry' : 'entries') + ', 0 Hub transactions for ' + st.period_from + ' to ' + st.period_to + '. Sync the bank or import the transactions for this account and retry.');
   } else {
     var cand = pdf.map(function (r) {
       var rd = dayNumber(r.date);
-      return hub.filter(function (h) { var hd = dayNumber(h.date); return h.amount === r.amount && hd !== null && Math.abs(hd - rd) <= MATCH_DAYS; });
+      return hub.filter(function (h) { var hd = dayNumber(h.date); return h.amount === r.amount && hd !== null && (independent ? h.date === r.date : Math.abs(hd - rd) <= MATCH_DAYS); });
     });
     var none = pdf.filter(function (r, i) { return !cand[i].length; });
-    if (cand.some(function (c) { return c.length > 1; })) { reasons.push('a PDF line has multiple possible Hub matches; review those matches before reconciling'); }
-    if (none.length) { reasons.push(none.length + ' PDF line' + (none.length === 1 ? '' : 's') + ' with no Hub line (same amount, within ' + MATCH_DAYS + ' days): ' + none.slice(0, 5).map(lineWords).join(', ') + (none.length > 5 ? ' …' : '')); }
-    pairs = autoMatch(pdf, hub);
+    // Nearby equal amounts need a separate, exact signed amount + date on
+    // both sides for every candidate. An unmatched copy must still stop here.
+    var exactIds = new Set();
+    var pdfKeys = new Map();
+    pdf.forEach(function (r) {
+      var k = r.date + '/' + r.amount;
+      pdfKeys.set(k, (pdfKeys.get(k) || 0) + 1);
+    });
+    cand.forEach(function (c, i) {
+      var row = pdf[i];
+      var sameDay = c.filter(function (h) { return h.date === row.date; });
+      // Identical same-day entries represent the whole group. Only clear
+      // them together when the PDF count equals the distinct Hub row count.
+      if (sameDay.length === pdfKeys.get(row.date + '/' + row.amount) &&
+          sameDay.every(function (h) { return !!h.id; }) &&
+          new Set(sameDay.map(function (h) { return h.id; })).size === sameDay.length) {
+        sameDay.forEach(function (h) { exactIds.add(h.id); });
+      }
+    });
+    var ambiguous = cand.find(function (c, i) {
+      return c.length > 1 && (!c.some(function (h) { return h.date === pdf[i].date; }) ||
+        !c.every(function (h) { return exactIds.has(h.id); }));
+    });
+    if (ambiguous) {
+      reasons.push('multiple possible Hub matches for ' + centsText(Math.abs(ambiguous[0].amount)) +
+        (ambiguous[0].amount < 0 ? ' out' : ' in') + ' on ' + ambiguous.slice(0, 4).map(function (h) { return h.date; }).join(', ') +
+        (ambiguous.length > 4 ? ' and more dates' : '') + '. Open the PDF and compare the dates and descriptions. Tick each verified line once, then Save ticks. Reconcile only after the remaining amount is zero');
+    }
+    if (none.length) { reasons.push(none.length + ' PDF line' + (none.length === 1 ? '' : 's') + ' with no Hub line (same amount, ' + (independent ? 'exact date' : 'within ' + MATCH_DAYS + ' days') + '): ' + none.slice(0, 5).map(lineWords).join(', ') + (none.length > 5 ? ' …' : '')); }
+    pairs = autoMatch(pdf, hub, independent ? 0 : MATCH_DAYS);
     var used = {}; var gotRead = {};
     pairs.forEach(function (p) { used[p.id] = true; gotRead[p.read] = true; });
+    var unmatched = inPeriod.filter(function (h) { return !used[h.id]; });
+    if (unmatched.length) {
+      reasons.push(unmatched.length + ' Hub ' + (unmatched.length === 1 ? 'entry has' : 'entries have') +
+        ' no separate PDF match. Compare dates and amounts in Open PDF before clearing these lines.');
+    }
     var short = pdf.filter(function (r, i) { return cand[i].length && !gotRead[i]; });
     if (short.length) { reasons.push(short.length + ' PDF line' + (short.length === 1 ? '' : 's') + ' could not each get their own Hub line: ' + short.slice(0, 5).map(lineWords).join(', ') + (short.length > 5 ? ' …' : '')); }
     var spare = {};
@@ -262,7 +314,7 @@ export function autoReconcilePlan(read, d) {
   var byId = {}; hub.forEach(function (h) { byId[h.id] = h; });
   var sum = reconcileSum(card ? 'card' : 'bank', opening, st.closing_minor, pairs.map(function (p) { return { amount: byId[p.id].amount }; }));
   if (sum.difference !== 0) { return { ok: false, reasons: ['after ticking the matched lines the difference would be ' + centsText(sum.difference) + ', not 0.00'] }; }
-  return { ok: true, add: pairs.map(function (p) { return p.id; }), count: pairs.length, difference: 0 };
+  return { ok: true, ...(independent ? { independent: true } : {}), add: pairs.map(function (p) { return p.id; }), count: pairs.length, difference: 0 };
 }
 
 // The reconciliation report's figures. sum = reconcileSum(...); outstanding = { in, out } (whole cents; Hub lines up to the statement's

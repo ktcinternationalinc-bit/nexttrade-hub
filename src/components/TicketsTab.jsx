@@ -2,7 +2,7 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import { filterActiveUsers } from '../lib/active-users';
 import { supabase, dbInsert, dbUpdate, dbDelete, logActivity } from '../lib/supabase';
-import { notifyTicketAssigned, notifyTicketStatus, notifyTicketComment, notifyTicketReassigned, notifyTicketPriority, notifyTicketDueDate, ticketRecipients } from '../lib/notify';
+import { notifyTicketAssigned, notifyTicketStatus, notifyTicketComment, notifyTicketPriority, notifyTicketDueDate, ticketRecipients } from '../lib/notify';
 import { sanitizeRichText, isHtmlComment, richTextToPlain } from '../lib/utils';
 import { fmtET, todayET } from '../lib/et-time';
 import RichCommentComposer from './RichCommentComposer';
@@ -434,9 +434,7 @@ export default function TicketsTab({ toast, customers, user, userProfile, users,
       const myName = getUserName(myId);
       await dbInsert('ticket_comments', { ticket_id: ticket.id, comment_text: '👤 Reassigned to ' + newName + ' by ' + myName, is_system: true, created_by: myId }, myId);
       await logActivity(myId, 'Reassigned ticket to ' + newName + ': ' + ticket.title, 'ticket');
-      if (newUserId) notifyTicketReassigned([newUserId], ticket.title, myId);
-      if (ticket.assigned_to && ticket.assigned_to !== newUserId && ticket.assigned_to !== myId) notifyTicketReassigned([ticket.assigned_to], ticket.title, myId);
-      if (ticket.created_by && ticket.created_by !== myId && ticket.created_by !== newUserId && ticket.created_by !== ticket.assigned_to) notifyTicketReassigned([ticket.created_by], ticket.title, myId);
+      // The database queues one notice for the new primary owner on a change.
       loadTickets();
       if (sel && sel.id === ticket.id) { setSel({...sel, assigned_to: newUserId}); loadComments(ticket.id); }
     } catch (err) { toast ? toast.error(err.message) : alert(err.message); }
@@ -1012,7 +1010,8 @@ export default function TicketsTab({ toast, customers, user, userProfile, users,
                 const extras = [...current, newId].filter(id => id !== primary);
                 await dbUpdate('tickets', sel.id, { assigned_to: primary, additional_assignees: extras.length ? JSON.stringify(extras) : null, updated_by: myId }, myId);
                 await dbInsert('ticket_comments', { ticket_id: sel.id, comment_text: '👤 ' + getUserName(newId) + ' added as assignee by ' + (getUserName(myId) || ''), is_system: true, created_by: myId }, myId);
-                notifyTicketAssigned([newId], sel.title, myId);
+                // A first owner is queued by the database. Only helpers need a separate notice.
+                if (newId !== primary) notifyTicketAssigned([newId], sel.title, myId);
                 loadTickets(); loadComments(sel.id); setSel({...sel, assigned_to: primary, additional_assignees: extras.length ? JSON.stringify(extras) : null});
               }} className="w-full px-2 py-1 rounded border border-purple-200 text-[10px] bg-white mt-1">
                 <option value="">+ Add assignee...</option>

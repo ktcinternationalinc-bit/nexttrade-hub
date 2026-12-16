@@ -12,6 +12,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { verifiedCaller } from '../../../../lib/verified-caller';
 import { permFamily } from '../../../../lib/permission-aliases';
+import { vaultAdminId } from '../../../../lib/vault-admin';
 import { audit } from '../../../../lib/audit-server';
 import { researcherConflicts, researcherGuardInstalled, isResearcher, isConflictName, isRevenueName, SQL_MISSING_XK } from '../../../../lib/revenue-researcher-gate'; // v55.83-XK
 
@@ -42,6 +43,8 @@ export async function POST(req) {
     var want = body.has_access;
     if (!UUID.test(target)) { return fail('A valid person is required.', 400); }
     if (!name || name.length > 120) { return fail('A valid switch name is required.', 400); }
+    if (name === 'vault.admin') { return fail('The Vault administrator cannot be changed here.', 403); }
+    if (name === 'vault.create' && me !== await vaultAdminId(db)) { return fail('Only the Vault administrator can allow new vaults.', 403); }
     if (want !== true && want !== false) { return fail('Say ON or OFF (has_access true / false).', 400); }
     if (OWN_ROUTE[name]) { return fail('Use Settings → 🏦 Banking & Accounting Access to change bank-balance and full-dashboard access.', 400); }
     if (target.toLowerCase() === String(me).toLowerCase()) { return fail('Nobody can change their own permission switches.', 403); }

@@ -38,7 +38,7 @@ export function normMatchText(x) {
 }
 export function ruleMatches(rule, txnText) {
   if (!rule || !rule.match_text || !txnText) { return false; }
-  if (isKeywordMatch(rule.match_mode)) { return keywordMatchLength(rule, transactionWords(txnText)) > 0; }
+  if (isKeywordMatch(rule.match_mode)) { return keywordMatchLength(rule, transactionWords(txnText), txnText) > 0; }
   var want = normMatchText(rule.match_text);
   if (want.length < 3) { return false; }
   return (' ' + normMatchText(txnText) + ' ').indexOf(want) >= 0;
@@ -51,7 +51,7 @@ export function bestRule(rules, txnText, flagOnly) {
     if (!r || r.active === false || !(flagOnly ? r.third_party_payer : r.classification)) { return; }
     var keyword = isKeywordMatch(r.match_mode);
     if (keyword && !words) { words = transactionWords(txnText); }
-    var length = keyword ? keywordMatchLength(r, words) : ruleMatches(r, txnText) ? String(r.match_text).length : 0;
+    var length = keyword ? keywordMatchLength(r, words, txnText) : ruleMatches(r, txnText) ? String(r.match_text).length : 0;
     if (length > bestLength || (length > 0 && length === bestLength && !keyword && isKeywordMatch(best.match_mode))) {
       best = r; bestLength = length;
     }

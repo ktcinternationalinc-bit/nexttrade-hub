@@ -33,6 +33,8 @@ import { reconcileSum, reportFigures, maskDigits, centsText, archiveCheck, archi
 import { waveAccountsFor, waveLineOf, feedLineOf, sourceDays, WAVE_BANK_TYPE, WAVE_CARD_TYPE } from './statement-compare';
 import { waveLines, waveTotals } from './tax-pack-server';
 
+import { bankCompanyId, bankCompanyLabel } from './bank-company-directory';
+
 export var STATEMENT_BUCKET = 'bank-statements';
 export var MAX_PDF_BYTES = 52428800;               // 50 MB — the bucket's own limit too
 export var OPEN_PART_BYTES = 3 * 1024 * 1024;      // one answer stays well under Vercel's ~4.5 MB limit
@@ -51,7 +53,7 @@ var HEADERS = { 'Cache-Control': 'private, no-store, max-age=0', Pragma: 'no-cac
 var PAYROLL_HIDDEN = 'Payroll (hidden)';
 var NO_PAYROLL_PDF = 'The statement PDF shows payroll, so it opens only for the super admin, the accountants switched on for this company’s bank statements, and people with Tax pack payroll. You can still see the status and the reconciliation.';
 
-function companyOfId(id) { var k = null; STATEMENT_COMPANIES.forEach(function (c) { if (COMPANY_IDS[c] === id) { k = c; } }); return k; }
+function companyOfId(who, id) { if (bankCompanyId(id)) { return who.companies.includes(id) ? id : null; } var k = null; STATEMENT_COMPANIES.forEach(function (c) { if (COMPANY_IDS[c] === id) { k = c; } }); return k; }
 function json(body, status) { return new Response(JSON.stringify(body), { status: status || 200, headers: Object.assign({ 'Content-Type': 'application/json; charset=utf-8' }, HEADERS) }); }
 function fail(error, status, extra) { return json(Object.assign({ ok: false, error: error }, extra || {}), status || 400); }
 function realDate(d) { if (!DATE.test(String(d || ''))) { return false; } var t = new Date(d + 'T00:00:00Z'); return !isNaN(t.getTime()) && t.toISOString().substring(0, 10) === d; }
@@ -76,6 +78,8 @@ var WORDS = {
   opening_not_approved: ['The first statement’s typed opening balance needs a second person’s approval before it can be reconciled.', 409],
   no_opening: ['Type the opening balance of this first statement (once), then ask a second person to approve it.', 409],
   no_closing: ['Type the closing balance printed on the statement first.', 409],
+  independent_source: ['The previous or current saved PDF changed or cannot confirm the balances. Refresh and review both statements.', 409],
+  independent_rows: ['The current bank entries changed or include unmatched lines. Refresh and compare the PDF again.', 409],
   prior_open: ['Reconcile the previous statement first.', 409],
   prior_recheck: ['The previous statement shows Recheck. Fix and reconcile it first.', 409],
   chain_break: ['The opening balance does not match the previous statement’s closing balance.', 409],
@@ -83,6 +87,7 @@ var WORDS = {
   difference: ['The difference is not 0.00 yet.', 409],
   line: ['A line cannot be ticked on this statement (pending, marked duplicate, another account, outside the dates, or already ticked on another statement). Nothing was changed.', 409],
   not_cleared: ['A line to untick is not ticked on this statement. Nothing was changed.', 409],
+  line_locked: ['Open the original month and untick this line before correcting it. Locked months must be reopened first.', 409],
   not_reconciled: ['This statement is not reconciled.', 409],
   reason: ['Give a reason (at least 5 characters).', 400],
   exists: ['That account is already in the list.', 409],
@@ -144,13 +149,29 @@ export async function statementIdentity(access) {
   function has(p) { return userHasPermission(ctx, p); }
   var rights = {}; var companies = [];
   STATEMENT_COMPANIES.forEach(function (c) { rights[c] = statementRights(superAdmin, has, c); if (rights[c].view) { companies.push(c); } });
+  // Per-request map. Only a verified super admin can discover or use the private bank companies.
+  var names = Object.assign({}, STATEMENT_COMPANY_NAMES);
+  var ids = Object.assign({}, COMPANY_IDS);
+  if (superAdmin) {
+    try {
+      var directory = await access.db.from('acct_bank_companies').select('id,label').order('label');
+      if (directory.error) throw new Error('directory');
+      for (var row of directory.data || []) {
+        if (!bankCompanyId(row.id)) continue;
+        companies.push(row.id);
+        names[row.id] = row.label;
+        ids[row.id] = row.id;
+        rights[row.id] = statementRights(true, has, 'ktc');
+      }
+    } catch (_) { return { error: 'Bank companies could not be verified. Refresh before trying again.', status: 503 }; }
+  }
   var floor = null;
   if (!superAdmin && STATEMENTS_USE_VISIBILITY_WINDOW && companies.length) {
     var w = await windowFloorFor(access.db, ctx);
     if (!w || w.error) { return { error: (w && w.error) || 'The history window could not be read. Nothing was shown.', status: 503 }; }
     floor = w.floor || null;
   }
-  return { db: access.db, profileId: access.profileId, superAdmin: superAdmin, rights: rights, companies: companies,
+  return { db: access.db, profileId: access.profileId, superAdmin: superAdmin, rights: rights, companies: companies, names: names, ids: ids,
     privateAll: superAdmin || has(PRIVATE_ACCOUNTS_PERM) === true, floor: floor };
 }
 
@@ -195,7 +216,7 @@ async function statementRow(who, id) {
   var r = await who.db.from('acct_stmt_statements').select('id, company_id, account_key, period_from, period_to, status, revision').eq('id', id).maybeSingle();
   if (r.error) { return { fail: tableMissing(r.error) ? fail(NOT_INSTALLED, 503, { code: 'not_installed' }) : fail('The statement could not be read. Nothing was changed.', 503) }; }
   var s = r.data;
-  var co = s ? companyOfId(s.company_id) : null;
+  var co = s ? companyOfId(who, s.company_id) : null;
   if (!s || !co || !who.rights[co] || !who.rights[co].view) { return { fail: fail(WORDS.statement[0], 404) }; }
   if (who.floor && s.period_from < who.floor) { return { fail: fail(WORDS.statement[0], 404) }; }
   return { s: s, company: co, rights: who.rights[co] };
@@ -296,32 +317,66 @@ async function statementBasis(who, id) {
 }
 
 // ── actions ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-async function gridAction(who) {
-  var ids = who.companies.map(function (c) { return COMPANY_IDS[c]; });
+async function gridAction(who, manifest) {
+  var ids = who.companies.map(function (c) { return who.ids[c]; });
   var g = await rpc(who.db, 'acct_stmt_grid', { p_companies: ids, p_private: who.privateAll, p_from: GRID_FROM, p_to: GRID_TO, p_floor: who.floor });
   if (g.fail) { return g.fail; }
   var d = g.data || {};
   var accounts = (d.accounts || []).map(function (a) {
-    var co = companyOfId(a.company_id);
+    var co = companyOfId(who, a.company_id);
     return { company: co, account_key: a.account_key, kind: a.kind, last_four: a.last_four, bank_name: maskDigits(a.bank_name || ''),
       currency: a.currency || null, source: a.source, payroll_account: a.payroll_account === true };
   }).filter(function (a) { return a.company && who.rights[a.company] && who.rights[a.company].view; });
   var statements = (d.statements || []).map(function (s) {
-    return { id: s.id, company: companyOfId(s.company_id), account_key: s.account_key, period_from: s.period_from, period_to: s.period_to,
+    return { id: s.id, company: companyOfId(who, s.company_id), account_key: s.account_key, period_from: s.period_from, period_to: s.period_to,
       effective: s.effective, files: Number(s.files) || 0, has_closing: s.has_closing === true, reconciled_at: s.reconciled_at || null };
   }).filter(function (s) { return s.company && who.rights[s.company].view; });
+  if (manifest) {
+    var selected = new Set(manifest.accounts);
+    var allowed = new Map(accounts.filter(function (a) {
+      return who.rights[a.company].payroll && selected.has(a.company + '|' + a.account_key);
+    }).map(function (a) { return [a.company + '|' + a.account_key, a]; }));
+    var match = new Map(statements.filter(function (s) {
+      return s.files > 0 && s.period_to >= manifest.from && s.period_to <= manifest.to && allowed.has(s.company + '|' + s.account_key);
+    }).map(function (s) { return [s.id, s]; }));
+    var matches = Array.from(match.keys());
+    var files = [];
+    for (var start = 0; start < matches.length; start += 60) {
+      var targets = matches.slice(start, start + 60);
+      for (var offset = 0; ; offset += 1000) {
+        var result = await who.db.from('acct_stmt_files').select('id, statement_id, bytes')
+          .in('statement_id', targets).order('id').range(offset, offset + 999);
+        if (result.error || !Array.isArray(result.data)) { return fail('The archived PDFs could not be listed.', 503); }
+        result.data.forEach(function (f) {
+          var s = match.get(f.statement_id);
+          if (!s) { return; }
+          var a = allowed.get(s.company + '|' + s.account_key);
+          files.push({ id: f.id, bytes: Number(f.bytes), company: s.company, account_key: s.account_key,
+            bank: a.bank_name, last_four: a.last_four, period_from: s.period_from, period_to: s.period_to });
+        });
+        if (result.data.length < 1000) { break; }
+      }
+    }
+    return json({ ok: true, files: files });
+  }
   var archive = who.rights.ktc && who.rights.ktc.view ? (d.archive || []).map(function (a) {
     return { company: 'ktc', last_four: /^\d{4}$/.test(String(a.account_mask || '')) ? a.account_mask : null, month: String(a.month || '').substring(0, 7),
       status: a.status === 'reconciled' ? 'reconciled' : 'needs_review', matched_count: Number(a.matched_count) || 0, difference_minor: Number(a.difference_cents) || 0 };
   }).filter(function (a) { return a.last_four && /^\d{4}-\d{2}$/.test(a.month); }) : [];
   await attachArchiveChecks(who, accounts, statements, archive); // v55.83-AHD
   return json({ ok: true, from: GRID_FROM, to: GRID_TO, floor: who.floor, super_admin: who.superAdmin,
-    companies: who.companies.map(function (c) { return { key: c, name: STATEMENT_COMPANY_NAMES[c], rights: who.rights[c] }; }),
+    companies: who.companies.map(function (c) { return { key: c, name: who.names[c], rights: who.rights[c] }; }),
     accounts: accounts, statements: statements, archive: archive });
 }
 
 function sanitizeEvent(e, payroll) {
   var a = e.after || {}; var b = e.before || {}; var after = null; var before = null;
+  if (e.action === 'line_fix' && /^feed_/.test(a.kind || '')) {
+    return { id: e.id, action: e.action, at: e.at, actor_name: e.actor_name || null,
+      before: payroll ? { counts_on: b.counts_on, amount_minor: b.amount_minor } : null,
+      after: payroll ? { kind: a.kind, counts_on: a.counts_on, amount_minor: a.amount_minor,
+        reason: maskDigits(a.reason || ''), line_id: a.line_id } : { kind: 'protected' } };
+  }
   if (e.action === 'tick') {
     after = { added: Array.isArray(a.added) ? a.added.length : 0, removed: Array.isArray(a.removed) ? a.removed.length : 0, source: a.source || null, cleared_count: a.cleared_count };
     if (payroll) { after.cleared_sum_minor = a.cleared_sum_minor; before = { cleared_count: b.cleared_count, cleared_sum_minor: b.cleared_sum_minor }; }
@@ -340,7 +395,7 @@ async function detailAction(who, body) {
   var r = await rpc(who.db, 'acct_stmt_detail', { p_statement: body.statement_id, p_private: who.privateAll, p_floor: who.floor });
   if (r.fail) { return r.fail; }
   var d = r.data;
-  var co = d && d.statement ? companyOfId(d.statement.company_id) : null;
+  var co = d && d.statement ? companyOfId(who, d.statement.company_id) : null;
   if (!d || !co || !who.rights[co].view) { return fail(WORDS.statement[0], 404); }
   var rights = who.rights[co];
   var st = d.statement; var acc = d.account || {}; var prior = d.prior || null;
@@ -358,7 +413,7 @@ async function detailAction(who, body) {
     var changed = !!(l.cleared && (ca !== amount || String(l.cleared_date || '') !== String(l.date || '') || l.pending === true || l.duplicate === true));
     return { id: l.id, date: l.date, amount: hidden ? null : amount, payroll_hidden: hidden, text: hidden ? PAYROLL_HIDDEN : maskDigits([l.name, l.merchant_name && l.merchant_name !== l.name ? l.merchant_name : ''].filter(Boolean).join(' · ')).substring(0, 160),
       pending: l.pending === true, duplicate: l.duplicate === true, cleared: l.cleared || null, cleared_amount: hidden ? null : ca, cleared_date: l.cleared_date || null,
-      changed: changed, later_statement_to: l.later_statement_to || null,
+      changed: changed, later_statement_to: l.later_statement_to || null, correction: hidden ? null : l.correction || null,
       in_period: !!(l.date && l.date >= st.period_from && l.date <= st.period_to) };
   });
   // outstanding at the statement's end: in the Hub, dated up to the end, not ticked here, not pending, not a duplicate (worked out here,
@@ -374,6 +429,19 @@ async function detailAction(who, body) {
   var opening = reconciled ? st.opening_minor : (prior ? prior.closing_minor : st.opening_minor);
   var sum = reconcileSum(acc.kind === 'card' ? 'card' : 'bank', opening === null || opening === undefined ? null : Number(opening), st.closing_minor === null || st.closing_minor === undefined ? null : Number(st.closing_minor), cleared);
   var chainBreak = !!(prior && st.opening_minor !== null && st.opening_minor !== undefined && prior.closing_minor !== null && Number(st.opening_minor) !== Number(prior.closing_minor));
+  var priorVerified = false;
+  if (prior && prior.status === 'open' && prior.effective === 'open' && rights.reconcile && rights.payroll && st.status === 'open') {
+    var checks = await Promise.all([
+      who.db.from('acct_stmt_statements').select('closing_source,closing_minor,status').eq('id', prior.id)
+        .eq('company_id', st.company_id).eq('account_key', st.account_key).maybeSingle(),
+      who.db.from('acct_stmt_files').select('id').eq('statement_id', prior.id)
+        .eq('company_id', st.company_id).eq('account_key', st.account_key)
+        .eq('period_from', prior.period_from).eq('period_to', prior.period_to).limit(1)
+    ]);
+    var saved = checks[0].data;
+    priorVerified = !!(!checks[0].error && !checks[1].error && saved && saved.status === 'open' &&
+      saved.closing_source === 'read' && saved.closing_minor === prior.closing_minor && checks[1].data && checks[1].data.length);
+  }
   var gap = !!(prior && prior.period_to && addDays(prior.period_to, 1) !== st.period_from);
   var files = (d.files || []).map(function (f) { return { id: f.id, bytes: Number(f.bytes) || 0, sha256: f.sha256, uploaded_at: f.uploaded_at, uploaded_by_name: f.uploaded_by_name || null }; });
   // v55.83-AHD — the 2025 KTC archive month this statement ends in (same account only), and the previous statement's, so a previous
@@ -387,7 +455,7 @@ async function detailAction(who, body) {
     archive.accepted = basis === 'archive';
     archive.can_accept = !!(rights.reconcile && st.status === 'open' && archive.reconciled === true && archive.check && archive.check.state === 'agrees');
   }
-  return json({ ok: true, company: co, company_name: STATEMENT_COMPANY_NAMES[co], rights: rights, can_reopen: mayReopen(rights, st.effective) && st.status === 'reconciled', can_open_pdf: rights.payroll === true,
+  return json({ ok: true, company: co, company_name: who.names[co], rights: rights, can_reopen: mayReopen(rights, st.effective) && st.status === 'reconciled', can_open_pdf: rights.payroll === true,
     archive: archive, prior_archive: priorArchive,
     statement: { id: st.id, account_key: st.account_key, period_from: st.period_from, period_to: st.period_to, status: st.status, effective: st.effective, reconciled_basis: basis,
       reconciled_note: basis === 'note' && basisRow && basisRow.reconciled_note ? maskDigits(String(basisRow.reconciled_note)) : null,
@@ -398,7 +466,7 @@ async function detailAction(who, body) {
       revision: Number(st.revision) || 0, changed_lines: Number(st.changed_lines) || 0,
       reopened: st.status === 'open' && (d.events || []).some(function (e) { return e && e.action === 'reopen'; }) },
     account: { company: co, account_key: acc.account_key, kind: acc.kind, last_four: acc.last_four, bank_name: maskDigits(acc.bank_name || ''), currency: acc.currency || null, source: acc.source, payroll_account: acc.payroll_account === true },
-    prior: prior ? { id: prior.id, period_from: prior.period_from, period_to: prior.period_to, closing_minor: prior.closing_minor === null ? null : Number(prior.closing_minor), status: prior.status, effective: prior.effective } : null,
+    prior: prior ? { id: prior.id, period_from: prior.period_from, period_to: prior.period_to, closing_minor: prior.closing_minor === null ? null : Number(prior.closing_minor), status: prior.status, effective: prior.effective, verified_pdf: priorVerified } : null,
     first_statement: !prior, chain_break: chainBreak, gap: gap, window: d.window || null,
     sum: sum, outstanding: outstanding, report: reportFigures(acc.kind === 'card' ? 'card' : 'bank', sum, outstanding), payroll_hidden_count: lines.filter(function (l) { return l.payroll_hidden; }).length,
     line_count: Number(d.line_count) || 0, too_many_lines: Number(d.line_count) > MAX_TICK,
@@ -420,12 +488,12 @@ async function accountVisible(who, cid, key) {
 
 async function uploadStart(who, body) {
   var co = String(body.company || '');
-  if (STATEMENT_COMPANIES.indexOf(co) < 0 || !who.rights[co].view) { return fail('This company is outside your access.', 403); }
+  if (who.companies.indexOf(co) < 0 || !who.rights[co].view) { return fail('This company is outside your access.', 403); }
   if (!who.rights[co].upload) { return fail('Adding statements is for the super admin and the accountants switched on for this company’s bank statements.', 403); }
   var key = String(body.account_key || ''); if (!ACCOUNT_KEY.test(key)) { return fail('Choose an account.', 400); }
   var sha = String(body.sha256 || '').toLowerCase(); var bytes = body.bytes;
   if (!/^[0-9a-f]{64}$/.test(sha) || !Number.isSafeInteger(bytes) || bytes < 5 || bytes > MAX_PDF_BYTES) { return fail('Choose a PDF of at most 50 MB.', 400); }
-  var cid = COMPANY_IDS[co];
+  var cid = who.ids[co];
   var sid = body.statement_id ? String(body.statement_id) : null;
   var from = body.period_from; var to = body.period_to;
   if (sid) {
@@ -476,7 +544,7 @@ function looksLikePdf(buf) { var head = buf.subarray(0, Math.min(buf.length, 102
 
 async function uploadDone(who, body) {
   var co = String(body.company || '');
-  if (STATEMENT_COMPANIES.indexOf(co) < 0 || !who.rights[co].upload) { return fail('Adding statements is for the super admin and the accountants switched on for this company’s bank statements.', 403); }
+  if (who.companies.indexOf(co) < 0 || !who.rights[co].upload) { return fail('Adding statements is for the super admin and the accountants switched on for this company’s bank statements.', 403); }
   var fileId = String(body.file_id || ''); var key = String(body.account_key || ''); var sha = String(body.sha256 || '').toLowerCase();
   var bytes = body.bytes; var expires = Number(body.expires_at); var sid = body.statement_id ? String(body.statement_id) : '';
   if (!UUID.test(fileId) || !ACCOUNT_KEY.test(key) || !/^[0-9a-f]{64}$/.test(sha) || !Number.isSafeInteger(bytes)) { return fail('Something in the request is not valid. Nothing was saved.', 400); }
@@ -493,7 +561,7 @@ async function uploadDone(who, body) {
   if (!looksLikePdf(obj.buf)) { return fail('That file is not a PDF. Nothing was saved.', 400); }
   var got = createHash('sha256').update(obj.buf).digest('hex');
   if (got !== sha) { return fail('The file that arrived is not the one chosen (fingerprint differs). Nothing was saved.', 409); }
-  var r = await rpc(who.db, 'acct_stmt_file_add', { p_company: COMPANY_IDS[co], p_account_key: key, p_private: who.privateAll, p_statement: sid || null,
+  var r = await rpc(who.db, 'acct_stmt_file_add', { p_company: who.ids[co], p_account_key: key, p_private: who.privateAll, p_statement: sid || null,
     p_from: body.period_from, p_to: body.period_to, p_closing: closing, p_closing_source: source, p_file: fileId, p_path: path, p_sha256: got, p_bytes: obj.buf.length, p_actor: who.profileId });
   if (r.fail) { return r.fail; }
   var no = dbAnswer(r.data); if (no) { return no; }
@@ -566,7 +634,11 @@ async function autoReconcileAction(who, body) {
   var plan = autoReconcilePlan(body.read, d);
   if (!plan.ok) { return fail('Recheck: ' + plan.reasons.join('; '), 409, { code: 'auto_recheck', reasons: plan.reasons }); }
   var selected = new Set(plan.add);
-  var result = await who.db.rpc('acct_stmt_auto_reconcile', {
+  if (plan.independent && !d.files.some(function (f) { return f.id === body.read.fileId; })) {
+    return dbAnswer({ error: 'independent_source' });
+  }
+  var result = await who.db.rpc(plan.independent ? 'acct_stmt_auto_independent' : 'acct_stmt_auto_reconcile', {
+    ...(plan.independent ? { p_prior: d.prior.id, p_pdf: body.read.fileId } : {}),
     p_statement: sr.s.id, p_revision: body.revision, p_actor: who.profileId, p_private: who.privateAll,
     p_lines: d.lines.filter(function (l) { return selected.has(l.id); }).map(function (l) { return { id: l.id, date: l.date, amount: l.amount }; }),
     p_opening: body.read.opening, p_closing: body.read.closing
@@ -583,7 +655,28 @@ async function writeAction(who, body, action) {
   if (!Number.isSafeInteger(rev) || rev < 0) { return fail('Reload the statement and try again.', 400); }
   var base = { p_statement: sr.s.id, p_revision: rev, p_actor: who.profileId, p_private: who.privateAll };
   var name; var args;
-  if (action === 'set_closing' || action === 'set_opening') {
+  if (action === 'correct_line') {
+    if (!rights.reconcile || !rights.payroll) { return fail('You need permission to reconcile and see all lines on this account.', 403); }
+    var why = typeof body.reason === 'string' ? body.reason.trim() : '';
+    if (!UUID.test(String(body.line_id || '')) || !['edit', 'remove', 'restore'].includes(body.mode) ||
+        ![null, 'edited', 'removed'].includes(body.expected_state) || !realDate(body.expected_day) || !isCents(body.expected_minor) ||
+        why.length < 10 || why.length > 300) { return fail('Select a line and explain the change in 10 to 300 characters.', 400); }
+    if (body.mode === 'edit' && (!isCents(body.minor) || body.minor === 0 || !realDate(body.day) ||
+        body.day < sr.s.period_from || body.day > sr.s.period_to)) { return fail('Use a nonzero amount and a date within this statement.', 400); }
+    var response = await detailAction(who, body);
+    if (!response.ok) { return response; }
+    var detail = await response.json();
+    if (detail.statement.revision !== rev) { return dbAnswer({ error: 'revision' }); }
+    var line = detail.lines.find(function (l) { return l.id === body.line_id; });
+    if (!line || line.payroll_hidden || line.pending || line.cleared || line.later_statement_to ||
+        (line.duplicate && line.correction !== 'removed') || (detail.archive && detail.archive.reconciled)) {
+      return dbAnswer({ error: 'line_locked' });
+    }
+    name = 'acct_stmt_correct_line';
+    args = Object.assign({}, base, { p_line: line.id, p_mode: body.mode, p_day: body.mode === 'edit' ? body.day : null,
+      p_minor: body.mode === 'edit' ? body.minor : null, p_expected_day: body.expected_day, p_expected_minor: body.expected_minor,
+      p_expected_state: body.expected_state, p_reason: why, p_floor: who.floor || null });
+  } else if (action === 'set_closing' || action === 'set_opening') {
     if (!rights.reconcile) { return fail('Balances are typed by the super admin and the accountants switched on for this company’s bank statements.', 403); }
     var minor = body.minor; if (!isCents(minor)) { return fail('Type a valid amount.', 400); }
     name = 'acct_stmt_set_balance';
@@ -620,13 +713,13 @@ async function writeAction(who, body, action) {
 
 async function addAccount(who, body) {
   if (!who.superAdmin) { return fail('Adding an account that is not in the bank feed is for the super admin.', 403); }
-  var co = String(body.company || ''); if (STATEMENT_COMPANIES.indexOf(co) < 0) { return fail('Choose KTC, Nextrade or RTM.', 400); }
+  var co = String(body.company || ''); if (who.companies.indexOf(co) < 0) { return fail('Choose a registered company.', 400); }
   var kind = body.kind === 'card' ? 'card' : (body.kind === 'bank' ? 'bank' : null);
   var four = String(body.last_four || ''); var name = String(body.bank_name || '').trim().replace(/\s+/g, ' ');
   if (!kind || !/^\d{4}$/.test(four)) { return fail('Give the kind (bank or card) and the LAST 4 digits only.', 400); }
   if (!name || name.length > 60 || /\d{5,}/.test(name)) { return fail('Give the bank’s name (no account numbers).', 400); }
   var cur = /^[A-Z]{3}$/.test(String(body.currency || '')) ? body.currency : 'USD';
-  var r = await rpc(who.db, 'acct_stmt_add_manual_account', { p_id: randomUUID(), p_company: COMPANY_IDS[co], p_kind: kind, p_last_four: four, p_bank_name: name, p_currency: cur, p_private: body.is_private === true, p_actor: who.profileId });
+  var r = await rpc(who.db, 'acct_stmt_add_manual_account', { p_id: randomUUID(), p_company: who.ids[co], p_kind: kind, p_last_four: four, p_bank_name: name, p_currency: cur, p_private: bankCompanyId(co) || body.is_private === true, p_actor: who.profileId });
   if (r.fail) { return r.fail; }
   var no = dbAnswer(r.data); if (no) { return no; }
   return json({ ok: true, account_key: r.data.account_key });
@@ -636,10 +729,10 @@ async function fileForOpen(who, fileId) {
   if (!UUID.test(String(fileId || ''))) { return { fail: fail('Choose a file.', 400) }; }
   var r = await rpc(who.db, 'acct_stmt_file_for_open', { p_file: fileId, p_private: who.privateAll, p_floor: who.floor });
   if (r.fail) { return { fail: r.fail }; }
-  var f = r.data; var co = f ? companyOfId(f.company_id) : null;
+  var f = r.data; var co = f ? companyOfId(who, f.company_id) : null;
   if (!f || !co || !who.rights[co].view) { return { fail: fail('That file is not there, or it is outside your access.', 404) }; }
   if (!who.rights[co].payroll) { return { fail: fail(NO_PAYROLL_PDF, 403, { code: 'payroll' }) }; }
-  if (!/^(ktc|nextrade|rtm)\/[0-9a-f-]{36}\.pdf$/.test(String(f.storage_path || '')) || f.storage_path.indexOf(co + '/') !== 0) { return { fail: fail('That file cannot be opened.', 409) }; }
+  if (!/^(ktc|nextrade|rtm|bc_[0-9a-f]{32})\/[0-9a-f-]{36}\.pdf$/.test(String(f.storage_path || '')) || f.storage_path.indexOf(co + '/') !== 0) { return { fail: fail('That file cannot be opened.', 409) }; }
   return { f: f, company: co };
 }
 
@@ -676,7 +769,7 @@ async function openPart(who, body) {
 var LINE_LOOKUP_MAX = 300;
 async function lineStatements(who, body) {
   var co = String(body.company || '');
-  if (STATEMENT_COMPANIES.indexOf(co) < 0 || !who.rights[co] || !who.rights[co].view) { return fail('This company is outside your access.', 403); }
+  if (who.companies.indexOf(co) < 0 || !who.rights[co] || !who.rights[co].view) { return fail('This company is outside your access.', 403); }
   var asked = Array.isArray(body.line_ids) ? body.line_ids : [];
   if (asked.length > LINE_LOOKUP_MAX) { return fail('Ask for at most ' + LINE_LOOKUP_MAX + ' lines at a time.', 413); }
   var seen = {}; var ids = [];
@@ -684,7 +777,7 @@ async function lineStatements(who, body) {
   var rights = who.rights[co]; var out = {};
   var base = { ok: true, company: co, can_open_pdf: rights.payroll === true, pdf_note: rights.payroll === true ? null : NO_PAYROLL_PDF };
   if (!ids.length) { return json(Object.assign(base, { statements: out })); }
-  var cid = COMPANY_IDS[co];
+  var cid = who.ids[co];
   var lr = await who.db.from('bank_transactions').select('id, date, account_id, wave_business_id').in('id', ids).eq('wave_business_id', cid);
   if (lr.error) { return fail('The bank lines could not be read. Nothing was shown.', 503); }
   var al = await rpc(who.db, 'acct_stmt_account_list', { p_companies: [cid], p_private: who.privateAll });
@@ -733,7 +826,7 @@ var FAR_DAYS = 45;
 async function compareFeed(db, cid, ids, from, to) {
   var all = [];
   for (var p = 0; p < COMPARE_FEED_PAGES; p++) {
-    var r = await db.from('bank_transactions').select('id, date, posted_date, amount_abs, direction, name, merchant_name, pending, review_status, classification, company_category, hub_category, wave_category_name')
+    var r = await db.from('acct_stmt_feed').select('id, date, posted_date, amount_abs, direction, name, merchant_name, pending, review_status, classification, company_category, hub_category, wave_category_name')
       .eq('wave_business_id', cid).in('account_id', ids).gte('date', from).lte('date', to).order('date', { ascending: true }).order('id', { ascending: true }).range(p * 1000, p * 1000 + 999);
     if (r.error) { return { error: r.error }; }
     all = all.concat(r.data || []);
@@ -793,7 +886,7 @@ async function fixList(who, sid) {
 async function compareLinesAction(who, body) {
   var sr = await statementRow(who, body.statement_id); if (sr.fail) { return sr.fail; }
   if (!sr.rights.payroll) { return fail(NO_PAYROLL_PDF, 403); }
-  var s = sr.s; var co = sr.company; var cid = COMPANY_IDS[co];
+  var s = sr.s; var co = sr.company; var cid = who.ids[co];
   var al = await rpc(who.db, 'acct_stmt_account_list', { p_companies: [cid], p_private: who.privateAll });
   if (al.fail) { return al.fail; }
   var acc = (al.data || []).filter(function (a) { return a && a.company_id === cid && a.account_key === s.account_key; })[0];
@@ -990,11 +1083,42 @@ export async function statementsRequest(req, access) {
   if (rb.error) { return fail(rb.error, rb.status); }
   var body = rb.body; var action = String(body.action || '');
   if (action === 'scope') {
-    return json({ ok: true, super_admin: who.superAdmin, companies: who.companies.map(function (c) { return { key: c, name: STATEMENT_COMPANY_NAMES[c], rights: who.rights[c] }; }) });
+    return json({ ok: true, super_admin: who.superAdmin, companies: who.companies.map(function (c) { return { key: c, name: who.names[c], rights: who.rights[c] }; }) });
   }
   if (!who.companies.length) { return fail('Bank statements are for the super admin and the people switched on for a company’s bank statements or Tax pack reports. Nothing was shown.', 403); }
   try {
+    if (action === 'private_bank_links') {
+      if (!who.superAdmin) return fail('Private company links require super admin access.', 403);
+      const companyIds = who.companies.filter(bankCompanyId);
+      if (!companyIds.length) return json({ ok: true, companies: [], links: [], accounts: [] });
+      const links = await who.db.from('bank_connections')
+        .select('id,institution_name,status,last_synced,wave_business_id').in('wave_business_id', companyIds).neq('status','archived');
+      const accounts = await who.db.from('plaid_accounts')
+        .select('connection_id,name,mask,type,iso_currency,wave_business_id').in('wave_business_id', companyIds);
+      if (links.error || accounts.error) return fail('Unable to load private bank links.', 503);
+      return json({ ok: true, companies: companyIds.map(key => ({ key, name: who.names[key] })),
+        links: links.data, accounts: accounts.data });
+    }
+    if (action === 'add_company') {
+      if (!who.superAdmin) return fail('Only a super admin can create a bank company.', 403);
+      var label = bankCompanyLabel(body.name);
+      if (!label) return fail('Use a distinct company name of 2 to 100 characters without slashes or a vertical bar.', 400);
+      var saved = await who.db.from('acct_bank_companies').insert({ label: label, created_by: who.profileId }).select('id,label').single();
+      if (saved.error?.code === '23505') return fail('A company with that name already exists. Select it in the company list.', 409);
+      if (saved.error || !bankCompanyId(saved.data?.id)) return fail('The company could not be confirmed. Refresh the list before retrying.', 503);
+      return json({ ok: true, company: { key: saved.data.id, name: saved.data.label } });
+    }
     if (action === 'grid') { return await gridAction(who); }
+    if (action === 'download_manifest') {
+      if (!Array.isArray(body.accounts) || !body.accounts.length || body.accounts.length > 120 ||
+          body.accounts.some(function (value) {
+            if (typeof value !== 'string') { return true; }
+            var parts = value.split('|');
+            return parts.length !== 2 || (!STATEMENT_COMPANIES.includes(parts[0]) && !bankCompanyId(parts[0])) || !ACCOUNT_KEY.test(parts[1]);
+          }) || !realDate(body.from) || !realDate(body.to) || body.from > body.to ||
+          body.from < GRID_FROM || body.to > GRID_TO) { return fail('Choose the accounts and a date range in the statement archive.', 400); }
+      return await gridAction(who, body);
+    }
     if (action === 'detail') { return await detailAction(who, body); }
     if (action === 'upload_start') { return await uploadStart(who, body); }
     if (action === 'upload_done') { return await uploadDone(who, body); }
@@ -1008,7 +1132,7 @@ export async function statementsRequest(req, access) {
     if (action === 'fix_date' || action === 'fix_exclude' || action === 'fix_undo') { return await fixAction(who, body, action); }
     if (action === 'reconcile_wave') { return await reconcileWaveAction(who, body); }
     if (action === 'reconcile_note') { return await reconcileNoteAction(who, body); }
-    if (['set_closing', 'set_opening', 'approve_opening', 'tick', 'reconcile', 'reopen', 'void'].indexOf(action) >= 0) { return await writeAction(who, body, action); }
+    if (['correct_line', 'set_closing', 'set_opening', 'approve_opening', 'tick', 'reconcile', 'reopen', 'void'].indexOf(action) >= 0) { return await writeAction(who, body, action); }
   } catch (e) {
     return fail('The server could not confirm the result. Refresh to check the saved status before retrying.', 500, { lost: true });
   }

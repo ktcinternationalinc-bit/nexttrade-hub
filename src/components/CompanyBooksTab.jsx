@@ -6,7 +6,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
 import { companyByKey } from '../lib/companies';
-import { learnMatchText, lineShown } from '../lib/company-rule-learn';
+import { lineShown } from '../lib/company-rule-learn';
 import StatementImport from './StatementImport';
 import NextradeTaxReport from './NextradeTaxReport';
 import CompanyTotalsReport from './CompanyTotalsReport';
@@ -22,6 +22,8 @@ import RtmBankReconciliation from './RtmBankReconciliation';
 import RtmWirePlans from './RtmWirePlans'; // Max 6 Dec — RTM wire set up before the bank line
 import WireVendorBalances from './WireVendorBalances';
 import { CategorySelect, CategoryBulkBar, CategoryChangeBar, CategoryHistory, useCategoryPulse, hubCategoryApi } from './CategoryPicker'; // v55.83-AHI — the one picker
+import {useTransactionPages} from './TransactionPages';
+import TransactionRule from './TransactionRule';
 import CategoryRulesPanel from './CategoryRulesPanel'; // v55.83-AHK — the one Rules page
 import TransferCheckPanel from './TransferCheckPanel'; // v55.83-AHL — the check of every transfer
 import { changeWords } from '../lib/category-hub';
@@ -188,6 +190,8 @@ export default function CompanyBooksTab(props) {
       toast.error((j && j.error) || 'Not undone.');
     });
   }
+  const [draft,setDraft]=useState(null);
+  const pageFor=useTransactionPages([companyKey,from,to,rtmAccount,show,q]);
   if (!comp) { return <div className="p-3 text-[12px]">Unknown company.</div>; }
 
   function setCategory(ids, key, refreshReport) {
@@ -196,7 +200,7 @@ export default function CompanyBooksTab(props) {
     // existing guarded step; a paid or posted one stops it and is named)
     if (!key && !window.confirm('Take the category off ' + ids.length + ' line(s)?\n\nThey go back to Uncategorized. A KTC bill made from a line is voided (never deleted); a line whose KTC bill is paid or posted is left as it is and named.')) { return; }
     setBusy(true);
-    return api({ action: 'set_category', ids: ids, category_key: key || null }).then(function (j) {
+    return api({ action: 'set_category', ids: ids, category_key: key || null, learn:false }).then(function (j) {
       var made = ((j && j.results) || []).filter(function (r) { return r.ktc && r.ktc.action && r.ktc.action !== 'none'; });
       // v55.83-VK — what was just categorized by hand became (or updated) a rule: say so, and offer the other lines it covers
       var learned = ((j && j.learned) || []); var catLabel = (catByKey[key] || {}).label || key;
@@ -214,6 +218,10 @@ export default function CompanyBooksTab(props) {
         else if (ids.length === 1) { var lT = (lines || []).filter(function (x) { return x.id === ids[0]; })[0]; if (lT) { setTimeout(function () { openTransfer(lT, false, ''); }, 0); } }
       }
       if (comp.key === 'nextrade' && j?.saved > 0) { notifyKtcExpensesChanged(); }
+      if (j?.ok && j.saved===1 && ids.length===1 && key && !['own_transfer','card_payment'].includes(key)) {
+        const line=lines?.find(l=>l.id===ids[0]);
+        if(line && !line.payroll_restricted)setDraft({line,category:key,saved:true});
+      }
       if (failedL.length) { toast.error('The line is saved, but no rule was learned: ' + (failedL[0].error || 'error')); }
       var withMore = learned.filter(function (x) { return x.rule_id && x.matches > 0; }); var nMore = 0; withMore.forEach(function (x) { nMore += x.matches; });
       if (withMore.length && window.confirm(nMore + ' other line(s) not categorized yet have the same description (' + withMore.map(function (x) { return '“' + x.match_text + '”'; }).join(', ') + ').\n\nPut them in “' + catLabel + '” too?' + (comp.key === 'nextrade' ? '\n\n(For a category KTC pays, each line also makes its KTC bill.)' : ''))) {
@@ -293,7 +301,7 @@ export default function CompanyBooksTab(props) {
   }
   function openRule(line) {
     setRowPanel(null);
-    setRuleForm({ lineId: line.id, match_text: learnMatchText(line) || '', match_mode: comp.key === 'nextrade' ? ALL_KEYWORDS_MATCH : PHRASE_MATCH, direction: line.direction, category_key: '' });
+    if (!line.payroll_restricted) setDraft({line, category:line.company_category || ''});
   }
   async function saveRule(event) {
     event.preventDefault();
@@ -402,7 +410,9 @@ export default function CompanyBooksTab(props) {
       && `${description} ${line.account_label || ''} ${fmt(line.amount_abs)} ${line.amount_abs} ${line.id}`.toLowerCase().includes(wireSearch.trim().toLowerCase());
   }) : [];
 
+  const pages=pageFor(shown.length);
   return <div className="rounded-xl p-3" style={panel}>
+    {draft && canManage && <TransactionRule company={companyKey} draft={draft} onApplied={()=>loadLines()} close={()=>setDraft(null)}/>} 
     <div className="flex items-center gap-2 flex-wrap mb-2">
       <h2 className="text-[14px] font-extrabold">{rtmWirePortal ? 'RTM Wires' : `${comp.icon} ${comp.label} — own books`}</h2>
       {comp.key === 'nextrade' && <div className="text-[10px]" style={{ color: '#64748b' }}>Money-out transactions in categories KTC pays can create KTC bills owed to Nextrade.</div>}
@@ -506,19 +516,21 @@ export default function CompanyBooksTab(props) {
       {transfersOpen && <TransferCheckPanel key={'tc-' + comp.key} companies={[comp.key]} company={comp.key} canChange={!!canManage} onClose={function () { setTransfersOpen(false); }} />}
       {/* v55.83-AHI — the one picker's bar (the same on every screen): tick lines → one category → Apply to selected; ✕ Remove category */}
       <CategoryChangeBar change={lastChange} onUndo={canManage ? undoChangeA : null} onClose={function () { setLastChange(null); }} />
-      {canManage && selIds.length > 0 && <CategoryBulkBar count={selIds.length} cats={activeCats} busy={busy} onApply={function (k) { setCategory(selIds, k); }}
+      {canManage && selIds.length > 0 && <CategoryBulkBar note="Bulk updates selected transactions. Use Rule on a row to apply a rule to existing and future matches." count={selIds.length} cats={activeCats} busy={busy} onApply={function (k) { setCategory(selIds, k); }}
         onRemove={function () { setCategory(selIds, null); }} onClear={function () { setSel({}); }} />}
-      <div style={{ overflowX: 'auto' }}>
+      {pages.controls}
+      {shown.length>100 && <p className="text-xs">The header checkbox selects all matching pages.</p>}
+      <div ref={pages.box} style={{ overflowX: 'auto',maxHeight:650 }}>
         <table className="w-full text-[13px]" style={{ color: '#0f172a' }}><thead><tr style={{ background: '#e2e8f0', color: '#1e293b' }}>
           <th className="p-1">{canManage && <input type="checkbox" checked={shown.length > 0 && shown.every(function (l) { return sel[l.id]; })} onChange={function (e) { var n = {}; if (e.target.checked) { shown.forEach(function (l) { n[l.id] = true; }); } setSel(n); }} />}</th>
           <th className="p-1 text-left">Date</th><th className="p-1 text-left">Account</th><th className="p-1 text-left">Description</th><th className="p-1 text-right">Amount</th><th className="p-1 text-left">Category</th>{comp.key === 'nextrade' && <th className="p-1 text-left">KTC bill &amp; P&amp;L</th>}</tr></thead>
-          <tbody>{shown.map(function (l) {
+          <tbody>{shown.slice(pages.start,pages.end).map(function (l) {
             var panel = rowPanel && rowPanel.id === l.id ? rowPanel : null;
             return <React.Fragment key={l.id}><tr style={{ borderTop: '1px solid #e2e8f0', background: l.company_category ? '#f0fdf4' : '#ffffff' }}>
               <td className="p-1">{canManage && <input type="checkbox" disabled={l.pending === true} checked={!!sel[l.id] && l.pending !== true} onChange={function (e) { if (l.pending === true) { return; } var n = Object.assign({}, sel); n[l.id] = e.target.checked; setSel(n); }} />}</td>
               <td className="p-1 whitespace-nowrap">{l.date}{l.pending ? <div className="text-[10px] font-bold" style={{ color: isStalePending(l) ? '#b45309' : '#64748b' }}>{pendingLabel(l)}</div> : ''}</td>
               <td className="p-1 whitespace-nowrap">{l.is_card ? '💳 ' : '🏦 '}{l.account_label}{comp.key === 'nextrade' && NEXTRADE_SOURCE_LABELS[l.source] && <div className="text-[10px]" style={{ color: '#475569' }}>{NEXTRADE_SOURCE_LABELS[l.source]}</div>}</td>
-              <td className="p-1">{l.name}{canManage && !l.company_category && !l.pending && !l.transfer_group_id && <div><button disabled={busy} onClick={function () { openRule(l); }} className="mt-1 text-[10px] font-bold underline" style={{ color: '#5b21b6' }}>Create rule</button></div>}</td>
+              <td className="p-1">{l.name}{canManage && !l.payroll_restricted && !l.company_category && !l.pending && !l.transfer_group_id && <div><button disabled={busy} onClick={function () { openRule(l); }} className="mt-1 text-[10px] font-bold underline" style={{ color: '#5b21b6' }}>Create rule</button></div>}</td>
               <td className="p-1 text-right whitespace-nowrap font-bold" style={{ color: l.direction === 'in' ? '#166534' : '#991b1b' }}>{l.payroll_restricted ? <span title="Payroll amount restricted — needs the Payroll / salaries: view switch" style={{ color: '#64748b' }}>🔒 payroll</span> : <>{l.direction === 'in' ? '+' : '−'}{fmt(l.amount_abs)}</>}</td>
               <td className="p-1">
                 {l.transfer_group_id
@@ -530,6 +542,7 @@ export default function CompanyBooksTab(props) {
                   : canManage
                     ? <span className="inline-flex items-center gap-1"><CategorySelect cats={catsFor(l)} value={l.company_category || ''} currentLabel={(catByKey[l.company_category] || {}).label} disabled={busy || l.pending === true} placeholder="— not categorized —" big={true} maxWidth={210}
                       onPick={function (k) { setCategory([l.id], k || null); }} allowNew={true} onNew={function () { setRowPanel({ id: l.id, mode: 'newcat', label: '', direction: l.direction, kind: l.direction === 'in' ? 'income' : 'expense', is_payroll: false }); }} />
+                      {!l.pending && !l.payroll_restricted && <button type="button" className="text-xs font-bold tx-rule-link underline" onClick={()=>setDraft({line:l,category:l.company_category||''})}>Rule</button>}
                       <CategoryHistory load={function () { return catHubA.history(l.id); }} labelOf={function (k) { return (catByKey[k] || {}).label; }} />
                       <button onClick={function () { openTransfer(l, false, ''); }} disabled={busy} title="This is money moving between two of the company's own accounts (or paying its credit card): find the other side and pair them as ONE transfer — never income or spending" className="px-1.5 py-0.5 rounded text-[11px] font-bold" style={{ background: '#dbeafe', color: '#1e40af' }}>↔</button></span>
                     : ((catByKey[l.company_category] || {}).label || '—')}

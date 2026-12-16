@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { notifyTicketAssignedServer, notifyTicketReassignedServer, notifyEventScheduledServer, notifyReminderServer, notifyTeamMessageServer, notifyShippingRateServer } from '../../../lib/notify-server';
+import { notifyTicketAssignedServer, notifyEventScheduledServer, notifyReminderServer, notifyTeamMessageServer, notifyShippingRateServer } from '../../../lib/notify-server';
 import { loadMemorySettings, loadMemoryForUser, buildMemoryContext, extractMemoryCandidates, persistMemoryCandidates } from '../../../lib/ai-memory';
 import { sanitizeErr } from '../../../lib/sanitize-error';
 import { runDecisionEngine, detectIntent } from '../../../lib/decision-engine';
@@ -291,13 +291,14 @@ async function executeChange(a, userId, ctx, people) {
     if (up.status === 'Closed') { up.closed_at = new Date().toISOString(); up.closed_by = userId; }
     if (Object.keys(up).length > 0) {
       up.updated_at = new Date().toISOString();
+      if (up.assigned_to) up.updated_by = userId;
       var upRes = await supabase.from('tickets').update(up).eq('id', tk.id);
       if (upRes && upRes.error) throw upRes.error;
     }
     var note = a.add_comment || a.comment;
     await supabase.from('ticket_comments').insert({ ticket_id: tk.id, comment_text: '🤖 AI for ' + myName + ': ' + ch.join(', ') + (note ? '\n— ' + String(note) : ''), is_system: true, created_by: userId });
     try { await supabase.from('ai_alerts').update({ acknowledged: true, acknowledged_at: new Date().toISOString() }).eq('related_entity_id', tk.id).or('acknowledged.is.null,acknowledged.eq.false'); } catch (e) {}
-    if (a.assigned_to && a.assigned_to !== tk.assigned_to && a.assigned_to !== userId) notifyTicketReassignedServer([a.assigned_to], tk.title || tk.ticket_number, userId).catch(function () {});
+    // The database queues the new owner's notice for assistant updates too.
     await dailyLog(userId, 'AI updated ' + (tk.ticket_number || tk.title) + ': ' + ch.join(', '), 'ticket');
     return { ok: true, record: tk.ticket_number, answer: '✅ ' + (tk.ticket_number || 'Ticket') + ' updated: ' + ch.join(', ') };
   }

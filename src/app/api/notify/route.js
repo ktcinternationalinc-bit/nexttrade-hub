@@ -81,6 +81,12 @@ export async function POST(req) {
     // Hub person, or an internal server call with CRON_SECRET. The sender is the verified person, never the triggeredBy in the body.
     var sender = await notifySender(req, createClient, process.env);
     if (sender.error) { return Response.json({ sent: 0, error: sender.error }, { status: sender.status }); }
+    // Older tabs also sent this notice to the previous owner and creator. The
+    // database now queues the actual new owner. Leave ticket_assigned alone
+    // because creation and helper notices share that type and carry no ticket ID.
+    if (type === 'ticket_reassigned') {
+      return Response.json({ sent: 0, reason: 'Ticket reassignments are notified automatically.' });
+    }
     var triggeredBy = sender.internal ? (isUuid(triggeredByBody) ? triggeredByBody : null) : sender.userId;
 
     // Legacy support: direct email send (used by announcements)

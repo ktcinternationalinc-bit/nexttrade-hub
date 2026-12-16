@@ -16,6 +16,7 @@ import { readInvoiceFromBase64 } from '../../../../lib/invoice-extract-server'; 
 import { SHIPPING_TERMS, basisOfTerms, checkShippingTerms, markupShortfall, markupOverrideNote, releaseKeysOfText, breakdownIsComplete } from '../../../../lib/shipping-terms'; // v55.83-TG (+ XV override)
 import { isTransportLine } from '../../../../lib/profitability'; // v55.83-XV — the same shipping-line test the invoice screen and the profit report use
 import { audit } from '../../../../lib/audit-server'; // v55.83-TG
+import { lookupAmericaReference } from '../../../../lib/america-reference-25';
 
 // v55.83-QO — AI document reads need more than Vercel's default 10s.
 export const maxDuration = 60;
@@ -255,6 +256,30 @@ export async function POST(req) {
     if (whoWQ.error) { return NextResponse.json({ ok: false, error: whoWQ.error, api_build_marker: API_BUILD_MARKER }, { status: whoWQ.status || 401 }); }
     var by = whoWQ.userId;
     var action = body.action || 'set_approval';
+    if (action === 'america_reference') {
+      var refRelease = String(body.release_number || '').trim();
+      if (!/^\d{3,4}-\d{2,5}$/.test(refRelease)) return editError('Enter one complete order number.',400);
+      var refCtx = await loadUserPermissions(db, by);
+      if (!userHasPermission(refCtx, 'invoices.view')) return editError('Invoice viewing access is required.',403);
+      var refId = body.invoice_id || null;
+      if (refId) {
+        if (!userHasPermission(refCtx, US_INVOICE_EDIT_PERMISSION) && !userHasPermission(refCtx, 'invoice.create')) return editError('Invoice edit access is required.',403);
+        var refWin = await windowFloorFor(db,refCtx);
+        var refRow = await db.from('accounting_invoices').select('id,wave_business_id,currency,record_status,invoice_date').eq('id',refId).maybeSingle();
+        if (refWin.error || refRow.error || !isScopedUsInvoice(refRow.data) ||
+          (refWin.floor && (!refRow.data.invoice_date || refRow.data.invoice_date < refWin.floor))) return editError('Invoice outside your edit access.',403);
+      } else if (!userHasPermission(refCtx,'invoice.create')) return editError('Invoice creation access is required.',403);
+      try {
+        var refResult = await lookupAmericaReference(db,refRelease,refId);
+        if (Number(refResult.reference?.warehouse_reference)>=1884) {
+          var reserved = await db.from('preload_invoice_drafts_27').select('order_id,status')
+            .eq('release_number',refRelease).maybeSingle();
+          if (reserved.error) throw Error('Draft check unavailable');
+          if (reserved.data && reserved.data.status!=='confirmed') return editError('This release already has a draft. Open it in Invoices → Drafts.',409);
+        }
+        return NextResponse.json(refResult,{status:refResult.status || 200,headers:{'Cache-Control':'no-store'}});
+      } catch (refError) { return editError('Warehouse reference unavailable. Please retry the check.',503); }
+    }
     // v55.83-PQ (Max, 05:13): "upload invoices and from invoices it will
     // create the invoice based on data and show on both systems" — the reader
     // PROPOSES a draft (null, never a guess), the human confirms it in the

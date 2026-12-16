@@ -32,6 +32,165 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AHS.32', date: '2026-12-16', label: 'Confirmed invoices and Preload drafts', items: [
+      'Existing active invoices are confirmed in the Hub. Invoices → Drafts shows only unconfirmed Preload orders, including those waiting for review.',
+      'Confirmation moves a draft to Invoices once. Payment history, accounting balances and separate Wave approval records are preserved.'
+  ]},
+  { version: 'v55.83-AHS.31', date: '2026-12-16', label: 'Attendance, meeting time and Tax Portal credit', items: [
+    'In Admin, open Login History and Attendance & idle time. Select a person and date range for one row per day. Expand any day or download the individual report as a CSV.',
+    'Select a grade to see its calculation. Tax Portal and shared accounting work now earns productivity and efficiency points. Expand a date to see the counts and ratings.',
+    'Attendance now gives 10 points for showing up, 10 for the 9 AM to 5 PM Eastern schedule, 20 for eight logged hours and 60 for active time. A confirmed no-show earns zero for the day.',
+    'From December 15, each idle hour costs 5 points. Check in to a meeting and choose how long it lasts. Leave meeting ends your coverage early. Select an attendance number and a day to see the calculation.',
+  ] },
+  { version: 'v55.83-AHS.30', date: '2026-12-16', label: 'Daily login times and work grades', items: [
+    'Under Attendance, open Weekly days off & vacation to select a day off per employee and mark vacation dates. Each week runs Monday through Sunday. Sunday is the default day off.',
+    'First login and final logout use Eastern time. Starting after 9 AM or finishing before 5 PM costs 1 point each, plus 0.5 per half hour. Early arrivals and late finishes earn up to 1 point each. Schedule deductions and total bonuses each have a 5-point daily limit.',
+    'Select Efficiency to see how many points came from the team comparison, the 100-point target for eight hours and personal history.',
+    'Timeliness counts for 10% of the work grade. Quality and accuracy share one 5% grade based on verified checks.'
+  ]},
+  { version: 'v55.83-AHS.29', date: '2026-12-16', label: 'Warehouse checks for Preload drafts', items: [
+      'Older records without a stage no longer block other orders. Confirmation still checks the current order, customer, release and America number.'
+  ]},
+  { version: 'v55.83-AHS.28', date: '2026-12-16', label: 'Create and share your own vaults', items: [
+    'With Create new vaults turned on, choose + New vault in Vault. Use Access to share a vault or just one folder.',
+    'The creator and the designated Vault super admin have access automatically. Creating a vault gives you no extra access to other vaults.'
+  ] },
+  { version: 'v55.83-AHS.27', date: '2026-12-16', label: 'Separate invoice drafts at Preload', items: [
+      'Open Invoices → Drafts to find a numbered order by customer, release or America invoice number.',
+      'Save details as you go. Send a finished draft for review. Confirm moves it into Invoices once and includes it in accounting.',
+      'Drafts stay out of sales, balances and matching. Existing invoices keep their numbers and approval history.'
+  ]},
+  { version: 'v55.83-AHS.26', date: '2026-12-15', label: 'America references after a Warehouse refresh', items: [
+    'Scheduled Warehouse updates now keep America Reference Numbers available for invoice matching. Existing orders, invoices and Release Numbers stay unchanged.',
+  ] },
+  { version: 'v55.83-AHS.25', date: '2026-12-15', label: 'America reference and invoice matching', items: [
+    'The Order report shows the America number and whether a matching invoice exists. You can search for AMERICA and the number.',
+    'In a new U.S. invoice, enter the order’s existing release. A blank invoice number fills with the confirmed America number. If a number is already entered, review it before applying the suggested number.',
+    'Conflicting America numbers are flagged for review. Existing release numbering stays the same.',
+  ] },
+  { version: 'v55.83-AHS.24', date: '2026-12-15', label: 'Load day and client documents', items: [
+    'In the Order report, select Client documents due/late. Open a row to see who is responsible, the Shipped update and the deadline in Eastern time.',
+    'Yasmeen owns the client paperwork selection in Post-loading. Choose Yes after sending the customer email and completing the paperwork. The deadline is 48 hours after the recorded shipment.',
+    'Work grades show Aman’s load-day status and Yasmeen’s client document timing separately. Uncertain dates go to review. Only verifiable shipments after rollout affect these grades.',
+  ] },
+  { version: 'v55.83-AHS.23', date: '2026-12-15', label: 'Email for the new ticket owner', items: [
+    'When a ticket changes hands, its new owner gets a Hub alert and an email according to their notification settings. This includes bulk changes and transfers on the Priority Board.',
+    'Open Tickets and search by the number in the email. For restricted tickets, sign in to see the details.',
+  ] },
+  { version: 'v55.83-AHS.22', date: '2026-12-15', label: 'Ticket owners and update deadlines', items: [
+    'Starting December 16, only the primary assignee is graded on public ticket deadlines and updates. Everyone still earns credit for their own actions.',
+    'Any teammate can close a ticket on time for the owner. A missed deadline counts once, even if the ticket stays open.',
+    'Owners must comment or make a substantive change on each open ticket every two workdays, even without a due date. Workdays run Monday through Saturday, Eastern time.',
+    'Expand a name in Work grades to see deadline and update results separately. Expand a date to see that day’s checks.',
+  ] },
+  { version: 'v55.83-AHS.21', date: '2026-12-15', label: 'Team deadlines, freight rates, PIs and meeting check-ins', items: [
+    'Each attendee can check in once per meeting. Meeting check-ins earn 10 difficulty points regardless of duration. A note by itself is a separate activity.',
+    'Rate the effort for freight rates, imports, quotes and pro forma invoices (PIs), including changes and links to invoices.',
+    'Tickets, tasks and approvals belong to the whole team. The person who creates, updates, closes or approves an item gets credit for that step.',
+    'Each verified public ticket deadline counts once for everyone after the Eastern due day ends. A late ticket counts even while open. Closing it later still earns individual credit.',
+    'Expand a name in Work grades to see personal actions and shared results separately. Work without a verified deadline earns credit without a late mark.',
+  ] },
+  { version: 'v55.83-AHS.20', date: '2026-12-15', label: 'Shared assignments, Egypt and team management', items: [
+    'Super admins can rate 49 activities and record joint responsibilities. The checklist now includes Egypt sales, treasury, checks and bank matches, invoice edits, shipping costs and manual wire links.',
+    'The management grade combines team activity, productivity and timeliness. Expand the manager to see personal results and the adjustment. Flexible weekly schedules are shown in attendance.',
+    'Final wire approvals with a verified, unchanged planned send date can contribute to timeliness.',
+  ] },
+  { version: 'v55.83-AHS.19', date: '2026-12-15', label: 'More activities and primary owners', items: [
+    'Rate 42 work activities, including public tickets, CRM updates, calendar work, recorded meeting participation and confirmed Warehouse matches.',
+    'Super admins can select the primary owner for each activity alongside its difficulty. The person doing the work receives the credit.',
+    'See daily matches and on-time ticket results under each name. Ticket and confirmed shipping deadlines count toward timeliness. Assign the Order stages owner to start tracking future loads.',
+  ] },
+  { version: 'v55.83-AHS.18', date: '2026-12-15', label: 'Work credit and activity difficulty', items: [
+    'Every recorded work step earns credit. Productivity uses 50% completed work, 35% usual workload and 15% similar coworkers. Available parts take the full weight when a comparison is missing.',
+    'Super admins can rate 35 Hub and Warehouse activities from 1 to 10 in Work grades. Unrated activities start at 5. Saved ratings apply from today forward.',
+    'Idle deductions now reflect both the share of time idle (60%) and accumulated minutes (40%). Select a name to see the calculation.',
+  ] },
+  { version: 'v55.83-AHS.17', date: '2026-12-15', label: 'Combined scores from the first available grade', items: [
+    'Supervisors can see a provisional score as soon as any grade is available, even while the other grades are pending.',
+    'Coverage shows how much of the weighting is included. Expand a name to see exactly which grades count. Attendance and efficiency keep their existing formulas.',
+    'See each person’s share of team work. Productivity compares the same tasks on similarly long days, with at least three peers. Team share does not set the grade.',
+  ] },
+  { version: 'v55.83-AHS.16', date: '2026-12-15', label: 'Supervisor work grades across Hub and Warehouse', items: [
+    'Open Login & idle history, then Attendance & idle time. Choose a period and expand a team member to see daily work counts, comparisons and review results.',
+    'Attendance keeps its existing formula. Partial days show points so far without a letter grade. The combined grade shows which measures have enough evidence. Missing measures stay ungraded.',
+  ] },
+  { version: 'v55.83-AHS.15', date: '2026-12-15', label: 'Rules across all dates and supervisor activity grades', items: [
+    'Save a rule from a transaction to apply it to eligible existing matches and future imports in that company. See the updated count immediately.',
+    'Attendance & idle time now shows an overall score, attendance, 8-hour target, active percentage, idle deduction and active overtime bonus for preset periods and custom dates. Access follows the supervisor report.',
+  ] },
+  { version: 'v55.83-AHS.14', date: '2026-12-15', label: 'Clearer transaction rules', items: [
+    'The rule editor now uses dark, larger text on white for keywords, existing rules and categories. Page numbers and Rule links are easier to read too.',
+  ] },
+  { version: 'v55.83-AHS.13', date: '2026-12-15', label: 'Transaction rules and shared bank logins', items: [
+    'Pick a category on a transaction in KTC, RTM or Nextrade. Keep it on that line or save a rule for future imports. Use the Rule button to edit matching rules.',
+    'Use commas to require both words. Use OR or separate quoted names to match either. The preview checks the current description.',
+    'Each page shows 100 transactions. Search and CSV cover all matching pages. Select All dates to see earlier KTC imports.',
+    'See which company owns each account under Shared bank logins. Confirm new account owners in the Hub without removing access at the bank.',
+  ] },
+  { version: 'v55.83-AHS.12', date: '2026-12-15', label: 'One idle history across multiple logins', items: [
+    'Your daily history combines Hub and Warehouse activity across all your logins. A second device sitting unused adds no idle time while you are active elsewhere.',
+    'Supervisors can see the combined idle intervals above the separate sign-in records. An idle logout counts only when the last open session times out.',
+  ] },
+  { version: 'v55.83-AHS.11', date: '2026-12-15', label: 'Live idle totals for supervisors', items: [
+    'Attendance & idle time opens on Today and refreshes every five seconds. Each idle period adds to the daily total, including time still in progress.',
+    'Select a name and a date to see idle periods and returns. Earlier days without idle tracking are labeled separately from a measured zero.',
+  ] },
+  { version: 'v55.83-AHS.10', date: '2026-12-15', label: 'All available bank account history', items: [
+    'Bank accounts now shows the earliest and latest posted transactions for each checking and savings account. Manual imports are listed separately.',
+    'The Hub requests all available dates from Plaid and checks existing entries, earlier links and imported files before adding new transactions. Possible matches to another company are held for review.',
+  ] },
+  { version: 'v55.83-AHS.9', date: '2026-12-15', label: 'All available credit card history', items: [
+    'The Hub requests the maximum history for new cards and checks all available dates on existing cards. It retries while the bank prepares older entries and keeps normal sync running.',
+    'Open Bank accounts and expand Credit card history to see the earliest posted transaction and months with activity. A shorter history is labeled when the bank returns less.',
+    'History imports keep existing transactions and company assignments, check for copies on earlier links and verify saved entries after each pull.',
+  ] },
+  { version: 'v55.83-AHS.8', date: '2026-12-15', label: 'Five-minute idle timer and bank import checks', items: [
+    'Idle time starts after five minutes without movement or input. The daily report adds each idle period once, even when both apps are open. Automatic sign-out stays at 45 minutes.',
+    'Plaid pauses a pull if it cannot check for duplicates across existing imports and linked accounts. Resolve the connection issue and retry.',
+    'A yellow question mark means the statement PDF is missing. A red exclamation mark means the statement needs reconciliation. If the Hub has no transactions, the result explains how to bring them in.',
+  ] },
+  { version: 'v55.83-AHS.7', date: '2026-12-15', label: 'Supervisor attendance and idle time', items: [
+    'Open Login & idle history to compare scheduled days, login hours, idle minutes and automatic logout counts. Select a team member and a day for the session timeline.',
+    'Previous periods use completed Eastern time days. The schedule runs Monday through Saturday. Sunday hours still count.',
+    'A matching statement can lock while a previous month remains open when its opening matches the prior PDF closing and every current entry matches exactly.',
+    'Missing PDFs for past months have a yellow box with a question mark, including gaps between saved statements.',
+  ] },
+  { version: 'v55.83-AHS.6.1', date: '2026-12-15', label: 'Count repeated statement entries', items: [
+    'Repeated entries on the same date can clear together when the PDF and Hub have the same number of entries with the same amount and direction. An extra or missing entry stays open for review.',
+  ] },
+  { version: 'v55.83-AHS.6', date: '2026-12-15', label: 'Add a company for bank connections and reconciliation', items: [
+    'Super admins can add a company from Bank accounts or Bank reconciliation & statements. Select the company before connecting its bank.',
+    'Each new company keeps its accounts, statement PDFs and reconciliations separate. Use a dedicated connection for each company.',
+  ] },
+  { version: 'v55.83-AHS.5.2', date: '2026-12-15', label: 'Live team status and statement matching', items: [
+    'The dashboard verifies your session before showing team status. Older open tabs with a recent heartbeat remain visible during rollout. Login history shows the same status.',
+    'Includes unique date and amount checks for repeated wires in Reconcile all months.',
+  ] },
+  { version: 'v55.83-AHS.5.1', date: '2026-12-15', label: 'Matching equal withdrawals on separate dates', items: [
+    'Reconcile all months now accepts repeated amounts on nearby dates when each has a unique matching date and amount on both sides. Missing copies and ambiguous duplicates still require review.',
+  ] },
+  { version: 'v55.83-AHS.5', date: '2026-12-15', label: 'Team status and login history', items: [
+    'The dashboard shows who is active, idle or signed out. A five-minute reminder appears before idle time starts at ten minutes. Inactive sessions sign out at 45 minutes.',
+    'Admin & HR → Logins shows signed-in, active and idle time, daily averages and automatic logout counts. Sessions shows when each idle period began and when the person returned or signed out. Earlier dates retain their session estimates.',
+  ] },
+  { version: 'v55.83-AHS.4.2', date: '2026-12-15', label: 'Statement checks and reversals', items: [
+    'Checks Paid now recognizes a payment date printed after the description. Both the debit and its reversal appear in the comparison.',
+    'Open PDF is highlighted above the comparison. The Hub shows the closing calculation separately from the amount left to clear using ticked lines.'
+  ] },
+  { version: 'v55.83-AHS.4.1', date: '2026-12-15', label: 'Statement comparisons and suggested fixes', items: [
+    'Opening a statement checks its PDF against the Hub again. Each difference shows why it may have happened and what to check next.',
+    'Edit this line opens the matching bank transaction when you can correct it. Changes still require a reason and appear in audit history.',
+  ] },
+  { version: 'v55.83-AHS.4', date: '2026-12-15', label: 'Audited corrections in reconciliation', items: [
+    'On an open statement, use Edit beside a bank line to change its date or amount, remove it from reconciliation or restore the original.',
+    'Each change requires a reason. The statement audit records who made the correction, when, and the values before and after. The original bank feed and PDF stay intact.',
+  ] },
+  { version: 'v55.83-AHS.3', date: '2026-12-15', label: 'Bank statements and monthly reconciliation', items: [
+    'Add up to 250 PDFs at once. The Hub checks the account digits and flags uncertain matches for review.',
+    'Use View or download PDFs to open statements or download a ZIP across accounts you can access. A yellow question mark marks a missing PDF.',
+    'Reconcile all months shows progress beside the account. Open the first month that needs attention or expand the others to see why they stayed open.',
+    'For a new account starting January 1, 2025, a super admin can use that button to save and approve the verified PDF opening balance. Each month still has to match.',
+  ] },
   { version: 'v55.83-AHS', date: '2026-12-14', title: 'Invoices: the person who makes the invoice can now save who pays shipping and trucking', items: ['Max 14 Dec, after the invoice maker reported that the invoice cannot be saved without the shipping cost, yet the terms never stuck: “Yes, small fix first”.', 'What was wrong: the invoice screen lets a person with the “Invoice: Create” switch save an invoice. After the invoice saves, the screen saves its shipping terms (EXW / CNF in the price / CNF on a separate line, and the cost) as a second step — and that step asked for “Invoice: Edit”. A person with Create but not Edit got the invoice saved and the shipping terms refused, every time (the red “PARTLY SAVED” message). The “customer does the trucking / freight” switches had the same gap.', 'Now: the shipping terms and the two switches save for anyone who may save the invoice — “Invoice: Edit” as before, or “Invoice: Create” while the invoice is not approved yet. An approved invoice still needs Edit (or reopening). Nothing else about who may do what changes.', 'Invoices made before this fix keep no shipping terms: open each one, check the shipping terms and cost, and press Save — the terms now stay. No SQL.', { superAdminOnly: true, text: 'Technical: invoice-write — new assertTermsWriter(db, by, req, invoiceId): invoices.edit, else invoices.create + accounting_invoices.approval_status not approved (read error → 500, missing → 404, approved → 403). Used only by set_shipping_terms and set_customer_does; set_approval / reopen / set_line_product unchanged. Test test-v55-83-ahs-invoice-terms-maker.js (20 checks, runs the real route; 11 of them fail on the old route).' }] },
   { version: 'v55.83-AHR', date: '2026-12-13', title: 'One answer for where a deposit’s money went — KTC transactions, the Tax portal and Customers & balances now agree', items: ['Max 13 Dec: “it should be consistent. I want the KTC transactions to be consistent with what’s there” · “The partially categorized should still show up under uncategorized. So money doesn’t get lost” · “whatever is on the KTC transactions … as priority 1 … If it’s not there, then you use whatever’s on the hub, on the Wave hub” · “Everything explainable” — then “Yes, build AHR”.', 'Why the screens disagreed: when a customer paid more than an invoice, the extra was kept as a customer credit — but the match pop-up, the Uncategorized button, the Tax portal and Customers & balances did not count credits, so one screen said money was left over, another hid it, the Tax portal called the whole deposit “not matched”, and the customer just showed Paid.', 'Now every screen counts the same pieces of a bank line: on invoices + on bills + credit held for the customer + parked as uncategorized + not placed. The pieces always add up to the line.', 'KTC transactions: the line shows each piece (💳 credit held for whom, ⚠ parked, ◐ not placed, ⚠ over). The match pop-up counts a credit as placed (no false “remaining”). The Uncategorized button now also lists lines only partly placed and lines with money parked, with the amount that still needs a home.', 'Tax portal (KTC, up to 31 Oct 2026): each customer deposit follows KTC transactions every time it opens — the invoice part goes to Sales (invoiced in the Hub), or to Accounts Receivable when Wave already has that invoice (the 9 Dec rule); a credit held goes to the new line “Customer credits held (extra paid, not yet on an invoice)”, still counted as income; only money really not placed stays “not matched”. A match or unmatch in KTC transactions shows there the next time it opens. Nothing is stored and Wave is not changed.', 'If a deposit has more payments and credits than its money, it is not split and the Tax portal names it to be fixed. If KTC transactions cannot be read, the Tax portal shows the tax record as saved and says so.', 'Tax portal → Transactions: a line’s detail now lists the credit held and money parked, with one sentence “Where the money went”.', 'Customers & balances: new column Credit we hold (today) and what is owed after it; the invoice a credit came from says “Paid … + … extra kept as credit”; open a customer and Put on invoice uses the credit on any open invoice of theirs (needs Payments: Match; the same step as Profitability → By customer).', 'No database change.'] },
   { version: 'v55.83-AHQ', date: '2026-12-13', title: 'Change Schedule: the warehouse builds now come from the warehouse itself — what is on live, what moved, what still waits on staging', items: ['Max 13 Dec: “the change management on the hub for the NT warehouse system, it’s just stale … What’s the outstanding builds that we have to do, and what’s been moved” — then “Yes, build it”.', 'Why it was stale: the page showed a hand-kept list last touched 28 Nov, and its move history filled only from the office release worker, which was never switched on. Every warehouse install since then was done by hand, so none of them showed.', 'Now (Change Schedule, new box at the top): each warehouse copy keeps its own version history (the list at the bottom of every warehouse page); the Hub reads it from the copy through a read-only, key-protected feed and works out three lists by itself — On live now (current build + full history), Waiting on staging (grouped: bonded obsoletes 17 builds, order stages 10 builds, …) and Moved to live (each fix-staging build with the day live installed it, and why the Hub knows: same build, named in the live note, inside a later live build, or marked by hand). Builds changed on live only are listed too.', 'If a copy cannot be read (feed not installed yet, or not connected), the box shows the 13 Dec snapshot instead and says so in amber — it never passes a snapshot off as live.', 'The 9 old plan items that still said Not deployed were checked against the live warehouse files on 13 Dec: 7 are on live (shown green, Found on live), the order-stage rules are still staging only, and the BUG-001 data fix needs a database count. Their deploy statuses are unchanged.', 'No database change. Read only: the Hub never writes to the warehouse here.'] },

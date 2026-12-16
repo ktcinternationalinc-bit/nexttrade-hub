@@ -12,7 +12,15 @@ export var PRIVATE_PERMISSION = 'bank.view_private';
 export async function privateScope(db, userId) {
   try {
     var ctx = await loadUserPermissions(db, userId);
-    if (ctx.isSuperAdmin === true || userHasPermission(ctx, PRIVATE_PERMISSION)) { return { all: true, hidden: {} }; }
+    // Legacy reports never mix bank-only companies with existing books.
+    // Their private feeds are visible through the dedicated statement and bank-link endpoints.
+    if (ctx.isSuperAdmin === true || userHasPermission(ctx, PRIVATE_PERMISSION)) {
+      var local = await db.from('plaid_accounts').select('plaid_account_id, wave_business_id').eq('is_private', true);
+      if (local.error) return { error: 'The bank company scope could not be verified.' };
+      var bankHidden = {};
+      for (var row of local.data || []) if (/^bc_/.test(row.wave_business_id)) bankHidden[row.plaid_account_id] = true;
+      return { all: Object.keys(bankHidden).length === 0, hidden: bankHidden };
+    }
     var r = await db.from('plaid_accounts').select('plaid_account_id, is_private').eq('is_private', true);
     if (r.error) {
       if (/is_private/.test(String(r.error.message || '')) && /does not exist|schema cache/i.test(String(r.error.message || ''))) { return { all: false, hidden: {} }; } // TP SQL not run yet: nothing is private

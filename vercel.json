@@ -1,6 +1,18 @@
 {
   "crons": [
     {
+      "path": "/api/ticket-notifications",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/plaid/bank-history",
+      "schedule": "2-59/5 * * * *"
+    },
+    {
+      "path": "/api/plaid/card-history",
+      "schedule": "*/5 * * * *"
+    },
+    {
       "path": "/api/accounting/arrival-reminders",
       "schedule": "0 12 * * *"
     },

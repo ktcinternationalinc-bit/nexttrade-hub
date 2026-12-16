@@ -10,7 +10,7 @@
 //   4. a history line for every create, upload, open, download, access change, remove and bring-back — with who;
 //   5. nothing is ever deleted: Remove archives; archived items are hidden from everyone but the super admin, who can bring them back;
 //      a change of access keeps the old line (revoked) and adds a new one; the route never calls delete / remove;
-//   6. only the super admin manages; Tax-pack accountants are refused by the fence; the menu shows the Vault only to people given one.
+//   6. a separate switch allows new vaults. The creator shares only their own tree. The designated administrator retains access.
 var fs = require('fs');
 var path = require('path');
 var Module = require('module');
@@ -37,6 +37,7 @@ var S = {
   users: [{ id: SUPER, name: 'Max', email: 'max@x.test', role: 'super_admin', active: true }, { id: STAFF, name: 'Sara Staff', email: 'sara@x.test', role: 'staff', active: true },
     { id: OTHER, name: 'Omar Other', email: 'omar@x.test', role: 'admin', active: true }, { id: ACCT, name: 'Outside Accountant', email: 'acct@x.test', role: 'accountant', active: true }],
   financial_visibility_permissions: [],
+  module_permissions: [{ user_id: SUPER, module_name: 'vault.admin', has_access: true }],
   vault_nodes: [], vault_files: [], vault_grants: [], vault_events: [],
 };
 var OBJECTS = {}; // storage: bucket + '|' + path → { size, mimetype }
@@ -311,7 +312,7 @@ function evs(action) { return S.vault_events.filter(function (e) { return e.acti
     var sib = await call(TOK.b, { action: 'create_node', name: 'Nope', parent_id: FV });
     check('no access, a place that does not exist, and the vault above their folder: all the same refusal as before (403, nothing leaks)',
       closed.status === 403 && ghost.status === 403 && sib.status === 403 && closed.j.error === ghost.j.error && ghost.j.error === sib.j.error && !/upload access/.test(String(closed.j.error || '')), [closed.j, ghost.j, sib.j]);
-    check('a new VAULT stays super admin only (no parent, or a junk parent)', (await call(TOK.b, { action: 'create_node', name: 'My vault', parent_id: null })).status === 403
+    check('upload alone never permits a new vault (no parent, or a junk parent)', (await call(TOK.b, { action: 'create_node', name: 'My vault', parent_id: null })).status === 403
       && (await call(TOK.b, { action: 'create_node', name: 'My vault' })).status === 403 && (await call(TOK.b, { action: 'create_node', name: 'My vault', parent_id: 'not-an-id' })).status === 403);
     var still = ['rename_node', 'archive_node', 'restore_node', 'archive_file', 'restore_file', 'people', 'grants', 'grant', 'revoke', 'history'];
     var wrongS = [];
@@ -333,6 +334,52 @@ function evs(action) { return S.vault_events.filter(function (e) { return e.acti
     check('screen: "+ New folder" shows for the super admin or a person with upload access; the other manage buttons stay super admin only',
       /\{\(superAdmin \|\| canUpload\) && !cur\.archived && !cur\.hidden_by_archive && <Btn light[^>]*>\+ New folder<\/Btn>\}/.test(compF)
       && /\{superAdmin && <Btn light[^>]*>Rename<\/Btn>\}/.test(compF) && /\{superAdmin && !cur\.archived && <Btn color="#7f1d1d"/.test(compF) && /upload and add folders/.test(compF));
+
+    console.log('8c. Separate vault creation, ownership and grants');
+    var oldTree = (await call(TOK.b, { action: 'tree' })).j.nodes;
+    var createSwitch = { user_id: OTHER, module_name: 'vault.create', has_access: true };
+    S.module_permissions.push(createSwitch);
+    var afterSwitch = (await call(TOK.b, { action: 'tree' })).j;
+    check('the switch changes no visible node or upload right', afterSwitch.can_create && !afterSwitch.super_admin && JSON.stringify(oldTree) === JSON.stringify(afterSwitch.nodes));
+    var created = await call(TOK.b, { action: 'create_node', name: 'Employee documents', created_by: SUPER });
+    var ownId = created.j.id;
+    check('a private name can be reused by another owner, and the server stamps the creator', created.status === 200 && S.vault_nodes.some(function (n) { return n.id === ownId && n.created_by === OTHER; }));
+    var ownedChild = (await call(TOK.b, { action: 'create_node', parent_id: ownId, name: 'Inside' })).j.id;
+    check('the creator can upload and share inside their vault', !!ownedChild && (await call(TOK.b, { action: 'upload_start', node_id: ownedChild, file_name: 'test.pdf', size: 10 })).status === 200 &&
+      (await call(TOK.b, { action: 'tree' })).j.nodes.some(function (n) { return n.id === ownedChild && n.can_share; }));
+    check('super admin automatically sees it too, other users cannot see it', (await call(TOK.s, { action: 'files', node_id: ownedChild })).status === 200 && (await call(TOK.a, { action: 'files', node_id: ownedChild })).status === 403);
+    check('administrator can distinguish same-name vaults by creator', (await call(TOK.s, { action: 'tree' })).j.nodes.some(function (n) { return n.id === ownId && n.creator_name === 'Omar Other'; }));
+    check('no new file or history access elsewhere', (await call(TOK.b, { action: 'open', file_id: FILE1 })).status === 403 && (await call(TOK.b, { action: 'history', node_id: VAULT })).status === 403);
+    check('people picker is restricted to owned vaults and omits automatic access', (await call(TOK.b, { action: 'people', node_id: ownedChild })).j.people.every(function (p) { return p.id === STAFF; }) &&
+      (await call(TOK.b, { action: 'people', node_id: FVW })).status === 403);
+    check('creator shares their vault and the grant covers its folders', (await call(TOK.b, { action: 'grant', node_id: ownId, user_id: STAFF })).status === 200 &&
+      (await call(TOK.a, { action: 'files', node_id: ownedChild })).j.upload === false);
+    check('no delegation of sharing rights', (await call(TOK.a, { action: 'grant', node_id: ownedChild, user_id: STAFF })).status === 403);
+    check('automatic access cannot be reduced to a view grant', (await call(TOK.b, { action: 'grant', node_id: ownId, user_id: SUPER })).status === 409 &&
+      (await call(TOK.s, { action: 'grant', node_id: ownId, user_id: OTHER })).status === 409);
+    var foreignGrant = (await call(TOK.s, { action: 'grants', node_id: FVW })).j.grants[0];
+    check('a forged node ID cannot revoke a grant elsewhere', (await call(TOK.b, { action: 'revoke', node_id: ownId, grant_id: foreignGrant.id })).status === 403 &&
+      (await call(TOK.b, { action: 'files', node_id: FVW })).status === 200);
+    await call(TOK.s, { action: 'grant', node_id: FUP, user_id: OTHER, can_upload: true });
+    check('even creating a folder in another vault never confers sharing rights', (await call(TOK.b, { action: 'grant', node_id: made.id, user_id: STAFF })).status === 403 &&
+      (await call(TOK.b, { action: 'grants', node_id: made.id })).status === 403);
+    var ownGrant = (await call(TOK.b, { action: 'grants', node_id: ownId })).j.grants[0];
+    check('creator can revoke and the recipient loses access', (await call(TOK.b, { action: 'revoke', grant_id: ownGrant.id })).status === 200 &&
+      (await call(TOK.a, { action: 'files', node_id: ownedChild })).status === 403);
+    createSwitch.has_access = false;
+    check('turning creation off keeps ownership but prevents another vault', (await call(TOK.b, { action: 'create_node', name: 'Another' })).status === 403 &&
+      (await call(TOK.b, { action: 'grants', node_id: ownedChild })).status === 200);
+    await call(TOK.s, { action: 'archive_node', node_id: ownId });
+    check('archiving hides the entire tree even from the creator', (await call(TOK.b, { action: 'files', node_id: ownedChild })).status === 403 &&
+      (await call(TOK.b, { action: 'grant', node_id: ownedChild, user_id: STAFF })).status === 403);
+    S.users[2].role = 'super_admin';
+    check('a different super admin has no automatic Vault access', (await call(TOK.b, { action: 'files', node_id: VAULT })).status === 403 &&
+      (await call(TOK.b, { action: 'grant', node_id: VAULT, user_id: STAFF })).status === 403);
+    S.users[2].role = 'admin';
+    S.vault_grants = []; S.vault_nodes = []; createSwitch.has_access = true;
+    check('creator sees the menu and New vault with zero existing grants', (await call(TOK.b, { action: 'me' })).j.any && (await call(TOK.b, { action: 'tree' })).j.can_create);
+    S.module_permissions = [];
+    check('missing administrator configuration fails closed', (await call(TOK.s, { action: 'tree' })).status === 503);
 
     console.log('9. the rules (pure) and the code');
     var byId = V.indexNodes([{ id: 'v', parent_id: null, name: 'V' }, { id: 'a', parent_id: 'v', name: 'A' }, { id: 'b', parent_id: 'a', name: 'B', archived_at: 'x' }, { id: 'c', parent_id: 'b', name: 'C' }]);

@@ -14,13 +14,15 @@ import * as XLSX from 'xlsx';
 import CRMTab from '../components/CRMTab';
 import TicketsTab from '../components/TicketsTab';
 import SystemTicketsPanel from '../components/SystemTicketsPanel';
-import WhatsNewWidget from '../components/WhatsNewWidget';
+import WhatsNewWidget, { BUILD_HISTORY } from '../components/WhatsNewWidget';
 import TrainingLibraryTab from '../components/TrainingLibraryTab'; // Training library (Max 6 Dec 2026)
 import SourcingDeskTab from '../components/SourcingDeskTab'; // v55.83-SV (web chat) — Project 1, Stage 1 · merged into the live line as v55.83-TF
 import PendingNadiaMessages from '../components/PendingNadiaMessages';
 // v55.83-A — new Inventory module replaces the inline inventory section
 import InventoryTab from '../components/InventoryTab';
 import NTWarehousePanel from '../components/NTWarehousePanel';
+import TeamPresence from '../components/TeamPresence';
+import { useActivitySession } from '../components/SessionActivityProvider';
 // v55.83-A.1 — bank-confirmation status badge for invoices
 import InvoicePaymentBadge from '../components/InvoicePaymentBadge';
 // v55.83-A.1 — dashboard widget surfacing invoices awaiting bank match
@@ -476,6 +478,7 @@ function HubApp() {
   const { canViewFullDashboard: seeFullDashboard, canViewBankBalances: seeBankBalances } = useBankVisibility();
   // Auth
   const [user, setUser] = useState(null);
+  const activitySession = useActivitySession();
   const [loading, setLoading] = useState(true);
 
   // Navigation
@@ -612,7 +615,7 @@ function HubApp() {
   const [vaultAccess, setVaultAccess] = useState(false);
   useEffect(() => {
     if (!userProfile?.id) { setVaultAccess(false); return; }
-    if (userProfile.role === 'super_admin') { setVaultAccess(true); return; }
+    setVaultAccess(false);
     let gone = false;
     hubFetch('/api/vault', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action: 'me' }) })
       .then(r => r.json()).then(j => { if (!gone) setVaultAccess(!!(j && j.ok && j.any === true)); }).catch(() => { if (!gone) setVaultAccess(false); });
@@ -1558,58 +1561,6 @@ function HubApp() {
     const handleClickOutside = (e) => { if (!e.target.closest('.notif-bell-wrap')) setShowNotifBell(false); if (!e.target.closest('.fab-wrap')) setShowFAB(false); };
     document.addEventListener('click', handleClickOutside);
 
-    // Session timeout: auto-logout after 2 hours of inactivity (except super_admin)
-    let idleTimer;
-    const IDLE_TIMEOUT = 2 * 60 * 60 * 1000; // 2 hours
-    // v55.80 (Phase B+ feedback from Max May 8 2026):
-    //   Track ACTIVE time, not just "tab was open." Real activity = user
-    //   input (mouse/key/touch/scroll). Idle tab open all night should NOT
-    //   count as 8h of work.
-    //
-    //   We bump `user_sessions.last_active` only when user actually
-    //   interacts. Throttled to 30s so a busy typist doesn't hammer the DB.
-    //   The presence calculator reads last_active (separate from last_seen)
-    //   to compute "how long they were really working."
-    let lastActivePingMs = 0;
-    const ACTIVE_PING_MIN_GAP_MS = 30 * 1000;
-    const pingActive = function () {
-      var now = Date.now();
-      if (now - lastActivePingMs < ACTIVE_PING_MIN_GAP_MS) return;
-      lastActivePingMs = now;
-      try {
-        var uid = profileIdRef.current || user?.id;
-        if (!uid) return;
-        var today = todayET();
-        // v55.83-AHA: real use is sent by PresencePing (→ /api/presence, newest line only). The old write here changed every line of the day.
-        void today;
-      } catch (e) { /* swallow — don't crash on activity ping */ }
-    };
-    const resetIdle = () => {
-      // Bump active timestamp on every real user input — throttled inside.
-      pingActive();
-      clearTimeout(idleTimer);
-      idleTimer = setTimeout(async () => {
-        try {
-          const { data: { session: s } } = await supabase.auth.getSession();
-          if (!s?.user) return;
-          const { data: profile } = await supabase.from('users').select('role').eq('email', s.user.email).single();
-          if (profile?.role === 'super_admin') return; // super admins stay logged in
-          // Record auto-logout in session
-          const today = todayET();
-          const uid = profileIdRef.current || s.user.id;
-          await supabase.from('user_sessions')
-            .update({ logout_at: new Date().toISOString(), logout_reason: 'auto_timeout' })
-            .eq('user_id', uid).eq('date', today)
-            .order('login_at', { ascending: false }).limit(1);
-          // Log it
-          try { await supabase.from('daily_log').insert({ user_id: uid, entry_text: 'Auto-logged out after 2 hours of inactivity', log_category: 'login', log_date: today, log_time: new Date().toTimeString().substring(0,8), auto_generated: true }); } catch(e) { console.warn('Silent error:', e.message || e); }
-          await supabase.auth.signOut(); window.location.href = '/login';
-        } catch(e) { console.warn('Silent error:', e.message || e); }
-      }, IDLE_TIMEOUT);
-    };
-    ['mousedown', 'keydown', 'touchstart', 'scroll'].forEach(evt => window.addEventListener(evt, resetIdle, { passive: true }));
-    resetIdle();
-
     // Record last_seen on page close
     const handleUnload = () => {
       const uid = profileIdRef.current || user?.id;
@@ -1676,7 +1627,7 @@ function HubApp() {
     };
     document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    return () => { subscription?.unsubscribe(); clearInterval(heartbeat); clearTimeout(idleTimer); if (hiddenTimer) clearTimeout(hiddenTimer); ['mousedown','keydown','touchstart','scroll'].forEach(evt => window.removeEventListener(evt, resetIdle)); window.removeEventListener('beforeunload', handleUnload); window.removeEventListener('keydown', handleKey); document.removeEventListener('click', handleClickOutside); document.removeEventListener('visibilitychange', handleVisibilityChange); };
+    return () => { subscription?.unsubscribe(); clearInterval(heartbeat); if (hiddenTimer) clearTimeout(hiddenTimer); window.removeEventListener('beforeunload', handleUnload); window.removeEventListener('keydown', handleKey); document.removeEventListener('click', handleClickOutside); document.removeEventListener('visibilitychange', handleVisibilityChange); };
   }, []);
 
   // ==========================================
@@ -3142,6 +3093,8 @@ function HubApp() {
 
   // Full dashboard is read access. Its links never add access to another
   // module or open the legacy Treasury editing drills on their own.
+  const [openLogins, setOpenLogins] = useState(false);
+  useEffect(() => { if (tab !== 'admin') setOpenLogins(false); }, [tab]);
   const openDashboardModule = (target, opts) => {
     if (!visibleTabs.some(item => item.id === target)) return false;
     navigate(target, opts);
@@ -3224,6 +3177,7 @@ function HubApp() {
   };
 
   const handleSignOut = async () => {
+    await activitySession?.recordSignOut();
     const uid = profileIdRef.current || user?.id;
     if (uid) {
       const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date()); // ET, not UTC — fixes 'you werent here yesterday' bug
@@ -5794,7 +5748,7 @@ function HubApp() {
                   Was: text-zinc-500 (mid-gray) on #0a0a0a (true black) — barely readable.
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
-              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>v55.83-AHS</span>
+              <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -10530,7 +10484,6 @@ function HubApp() {
                   workFeed={React.cloneElement(homeFeed, { onCounts: setNhFeedCounts })}
                   myTickets={nhTickets} onOpenTicket={function (t) { setDashboardTicketModal(t.id); }}
                   onOpenTickets={function () { openDashboardModule('tickets'); }}
-                  onOpenTeamActivity={isSuperAdmin ? function () { openDashboardModule('admin'); } : null}
                   money={nhMoney} also={nhAlso}
                   feedCounts={nhFeedCounts} cardTickets={dashTickets || []} cardInvoices={nhCardInvoices} fmtMoney={fE}
                   onOpenInvoice={function (v) { if (v && v.id) openFromFeed({ kind: 'invoice', id: v.id }, { title: 'Invoice ' + (v.order_number || ''), todo: '' }); }}
@@ -10569,6 +10522,8 @@ function HubApp() {
               isAdmin={isAdmin}
               modulePerms={modulePerms}
             />
+
+            <TeamPresence onOpenHistory={isAdmin || (modulePerms?.Admin && userProfile?.id && teamUsers?.some(u => u?.active && u.reports_to === userProfile.id)) ? () => { if (openDashboardModule('admin')) setOpenLogins(true); } : undefined} />
 
             {/* New Home: the old Home from here down is kept, mounted as before, and only folded away while the New menu switch is
                 ON and "Show the rest of the old Home" is closed. Switch OFF = shown exactly as before. */}
@@ -15174,7 +15129,7 @@ function HubApp() {
             ADMIN TAB
         ========================================== */}
         {tab === 'admin' && (
-          <SafeSection label="Admin"><AdminTab user={user} userProfile={userProfile} users={teamUsers} isAdmin={isAdmin} customers={customers} modulePerms={modulePerms} /></SafeSection>
+          <SafeSection label="Admin"><AdminTab user={user} userProfile={userProfile} users={teamUsers} isAdmin={isAdmin} openLogins={openLogins} customers={customers} modulePerms={modulePerms} /></SafeSection>
         )}
 
         {/* ==========================================

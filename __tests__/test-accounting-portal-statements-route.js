@@ -190,6 +190,24 @@ function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
     check('scope tells the screen: nothing open', r.status === 200 && r.j.companies.length === 0);
     check('every answer is no-store', /no-store/.test(r.cache));
 
+    console.log('1a. archive download list uses the same file permission and private-account scope');
+    S.acct_stmt_files = [
+      { id: U(201), statement_id: U(101), bytes: 100, storage_path: 'private-location' },
+      { id: U(202), statement_id: U(102), bytes: 200, storage_path: 'private-location' },
+      { id: U(203), statement_id: U(103), bytes: 300, storage_path: 'private-location' },
+    ];
+    var archiveRequest = { action: 'download_manifest', accounts: ['ktc|bank:0101:firsttestbank', 'nextrade|bank:0202:secondtestbank', 'ktc|bank:0303:firsttestbank'], from: '2025-01-01', to: '2025-12-31' };
+    r = await call('super', archiveRequest);
+    check('a super admin can select PDFs from several permitted accounts', r.status === 200 && r.j.files.length === 3);
+    check('the list never exposes a private storage address or download ticket', r.j.files.every(function (f) { return !f.storage_path && !f.ticket; }) && !JSON.stringify(r.j).includes('private-location'));
+    r = await call('acct', archiveRequest);
+    check('accountants see only documents for their permitted company and non-private accounts', r.status === 200 && r.j.files.length === 1 && r.j.files[0].id === U(201));
+    r = await call('viewer', archiveRequest);
+    check('view-only permissions do not expose any PDF identifier for bulk download', r.status === 200 && r.j.files.length === 0);
+    r = await call('super', Object.assign({}, archiveRequest, { from: '2025-02-01' }));
+    check('the selected date range excludes earlier PDFs', r.status === 200 && r.j.files.length === 0);
+    check('the manifest does not read PDF bytes or skip file-opening audit', CALLS.downloads === 0 && CALLS.opens.length === 0);
+    reset();
     console.log('2. the grid: one database call, per-company, no Egypt, private hidden');
     reset();
     r = await call('super', { action: 'grid' });
@@ -375,6 +393,19 @@ function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
     check('accountant scope carries statements per company', AA.accountantScope(false, function (p) { return p === 'accountant.statements.rtm'; }, true).rtm.statements === true && AA.ACCOUNTANT_AREA_LABELS.statements === 'Bank statements & reconciliation');
     var tpRoute = read('src/app/api/accounting/tax-pack/route.js');
     check('the Tax pack report route is untouched by this build (payroll gating there stays as it is)', /monthlyStatementRequest/.test(tpRoute));
+    reset();
+    RPC.acct_stmt_correct_line = function (a) { return { data: { ok: true, revision: a.p_revision + 1 } }; };
+    var correction = { action: 'correct_line', statement_id: U(101), revision: 4, line_id: U(303), mode: 'edit',
+      expected_day: '2025-01-20', expected_minor: -2500, expected_state: null, minor: -2600, day: '2025-01-21', reason: 'Amount from the PDF' };
+    check('viewers cannot edit a line', (await call('viewer', correction)).status === 403);
+    check('reason required', (await call('acct', { ...correction, reason: 'no' })).status === 400);
+    check('date must be in period', (await call('acct', { ...correction, day: '2025-02-01' })).status === 400);
+    check('cleared line blocked', (await call('acct', { ...correction, line_id: U(301) })).status === 409);
+    check('pending line blocked', (await call('acct', { ...correction, line_id: U(304) })).status === 409);
+    check('foreign statement is hidden', (await call('acct', { ...correction, statement_id: U(102) })).status === 404);
+    r = await call('acct', correction);
+    check('only the allowed edit reaches the audited write with the verified actor', r.status === 200 &&
+      rpcs('acct_stmt_correct_line').length === 1 && rpcs('acct_stmt_correct_line')[0].args.p_actor === P.acct);
     console.log('9. v55.83-AHG compare_lines: the Hub side of the comparison (read only)');
     reset();
     S.bank_transactions = [
@@ -398,6 +429,7 @@ function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
     ];
     RPC.wave_history_ledger_totals = function (a) { return { data: a.p_to < '2025-01-01' ? waveNames.map(function (r) { return Object.assign({}, r, { debit_minor: r.debit_minor / 10, credit_minor: r.credit_minor / 10 }); }) : waveNames }; };
     RPC.wave_history_ledger_lines = function (a) { return { data: waveRows.filter(function (r) { return r.posted_date >= a.p_from && r.posted_date <= a.p_to; }) }; };
+    S.acct_stmt_feed = S.bank_transactions;
     r = await call('acct', { action: 'compare_lines', statement_id: U(101) });
     var hubIds = (r.j.hub || []).map(function (l) { return l.id; });
     check('KTC 2025 → the Hub side is KTC’s Wave record of THIS account only (last 3 digits, the other account and the income side left out)', r.status === 200 && r.j.source === 'wave' && r.j.wave_accounts.join() === 'FIRST CHECKING (101)' && hubIds.join() === 'w:2025-01-01:1,w:2025-01-01:4', r.j);
@@ -495,6 +527,29 @@ function sha(b) { return crypto.createHash('sha256').update(b).digest('hex'); }
     r = await call('acct', { action: 'compare_lines', statement_id: U(101) });
     check('compare_lines without the database step: no fix buttons (fix_sql false), the comparison still works', r.status === 200 && r.j.fix_sql === false && r.j.can_fix === false && r.j.source === 'wave', r.j);
     check('section 10 wrote nothing through tables, deleted nothing', !CALLS.writes && CALLS.deletes === 0 && CALLS.rpc.length > nBefore);
+    reset();
+    var extra = 'bc_' + '1'.repeat(32);
+    var extra2 = 'bc_' + '2'.repeat(32);
+    S.acct_bank_companies = [{ id: extra, label: 'First Added LLC' }, { id: extra2, label: 'Second Added LLC' }];
+    ACCOUNTS.push(Object.assign({}, ACCOUNTS[0], { company_id: extra, is_private: true, feed_ids: ['extra-feed'] }));
+    var customStart = { action: 'upload_start', company: extra, account_key: ACCOUNTS[0].account_key,
+      period_from: '2025-01-01', period_to: '2025-01-31', bytes: 1024, sha256: '2'.repeat(64) };
+    r = await call('super', {action: 'grid'});
+    check('added company has a distinct private account despite matching KTC mask', r.status===200 && r.j.companies.some(c => c.name==='First Added LLC') &&
+      r.j.accounts.some(a => a.company===extra && a.account_key===customStart.account_key));
+    r = await call('acct', { action: 'scope' });
+    check('KTC permissions do not reveal added companies', r.status===200 && !r.j.companies.some(c => c.key===extra));
+    check('accountants cannot access private bank links', (await call('acct',{action:'private_bank_links'})).status===403);
+    check('accountants cannot create companies', (await call('acct',{action:'add_company',name:'Demo LLC'})).status===403);
+    check('reserved name refused', (await call('super',{action:'add_company',name:'  kTc  '})).status===400);
+    check('directory must recognize the company', (await call('super',{...customStart,company:'bc_'+'9'.repeat(32)})).status===403);
+    check('accountant upload into private company refused', (await call('acct',customStart)).status===403);
+    check('KTC statement with same key refused for another company', (await call('super',{...customStart,statement_id:U(101)})).status===404);
+    r = await call('super', customStart);
+    check('new PDF is scoped to the new company', r.status===200 && r.j.path.startsWith(extra+'/'),r.j);
+    S.acct_stmt_files=[{id:U(231),statement_id:U(101),company_id:extra,account_key:customStart.account_key,storage_path:extra2+'/'+U(231)+'.pdf',bytes:1024}];
+    check('PDF owned by a different added company cannot open', (await call('super',{action:'open_start',file_id:U(231)})).status===409);
+    check('accountant cannot open private PDF by ID', (await call('acct',{action:'open_start',file_id:U(231)})).status===404);
   } catch (e) { failN++; console.log('  ✗ FAIL: threw ' + (e && e.stack)); }
   try { fs.unlinkSync(stubPath); } catch (e) {}
   console.log('\n' + pass + ' passed, ' + failN + ' failed');

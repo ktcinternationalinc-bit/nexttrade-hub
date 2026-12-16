@@ -4,6 +4,7 @@ import './profitability-black.css'; // Profitability merge redo (5 Dec 2026): th
 
 import ActionRecorder from '../components/ActionRecorder'; // audit coverage (Max 9 Dec): every download / export / print is recorded (who, when, screen, file)
 
+import SessionActivityProvider from '../components/SessionActivityProvider';
 import PresencePing from '../components/PresencePing'; // v55.83-AGZ Team right now: every Hub page says the signed-in person is here (Max 12 Dec)
 
 export const metadata = {
@@ -34,7 +35,7 @@ export default function RootLayout({ children }) {
         <meta name="google" content="notranslate" />
       </head>
       <body className="notranslate" style={{ background: '#0a0e1a', minHeight: '100vh' }}>
-        {children}
+        <SessionActivityProvider>{children}</SessionActivityProvider>
         <ActionRecorder />
         <PresencePing />
       </body>

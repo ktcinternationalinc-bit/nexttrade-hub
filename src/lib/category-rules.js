@@ -39,6 +39,7 @@ export function isTransferCategory(company, cat) {
 // A rule saved before the AHK database update has none of these: it fits every line, exactly as before.
 export function ruleFits(rule, line) {
   var r = rule || {}; var l = line || {};
+  if(r.auto_from && !(Date.parse(l.created_at)>=Date.parse(r.auto_from)))return false;
   var dir = ruleDirection(r.direction);
   if (dir !== 'any' && l.direction !== dir) { return false; }
   if (r.account_id && String(r.account_id) !== String(l.account_id || '')) { return false; }
@@ -79,7 +80,7 @@ export function ruleView(company, row, names) {
   var r = row || {}; var n = names || {};
   var who = r.updated_by || r.created_by || null;
   return {
-    id: r.id, company: company, keyword: r.match_text || '', match_mode: r.match_mode || 'phrase',
+    id: r.id, company: company, auto_from:r.auto_from||null, keyword: r.match_text || '', match_mode: r.match_mode || 'phrase',
     direction: ruleDirection(r.direction), account_id: r.account_id || null,
     amount_min: r.amount_min === undefined ? null : r.amount_min, amount_max: r.amount_max === undefined ? null : r.amount_max,
     category_key: company === 'ktc' ? (r.classification || null) : (r.category_key || null),

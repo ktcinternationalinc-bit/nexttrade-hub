@@ -69,7 +69,7 @@ export async function POST(req) {
         return { plaid_account_id: a.plaid_account_id, name: a.name || 'account', mask: a.mask || '',
           institution: c.institution_name || '(bank)', connection_status: c.status || '',
           wave_business_id: a.wave_business_id || c.wave_business_id || null };
-      }).filter(function (a) { return !!a.wave_business_id && (!body.company_scope || a.wave_business_id === body.company_scope); });
+      }).filter(function (a) { return !!a.wave_business_id && !/^bc_/.test(a.wave_business_id) && (!body.company_scope || a.wave_business_id === body.company_scope); });
       return NextResponse.json({ ok: true, accounts: out });
     }
 
@@ -130,7 +130,7 @@ export async function POST(req) {
       if (!target) { return NextResponse.json({ ok: false, error: 'Pick the account these statement rows belong to.' }, { status: 400 }); }
       var acc = await d.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, connection_id, excluded_wave_business_id').eq('plaid_account_id', target).maybeSingle();
       if (acc.error?.code === '42703') acc = await d.from('plaid_accounts').select('plaid_account_id, name, mask, wave_business_id, connection_id').eq('plaid_account_id', target).maybeSingle();
-      if (acc.error || !acc.data) { return NextResponse.json({ ok: false, error: 'Target account not found.' }, { status: 404 }); }
+      if (acc.error || !acc.data || /^bc_/.test(acc.data.wave_business_id)) { return NextResponse.json({ ok: false, error: 'Target account not found.' }, { status: 404 }); }
       var fromPdf = body.source_format === 'pdf';
       var statementMask = fromPdf ? String(body.statement_account_last4 || '') : '';
       if (statementMask && (!/^\d{4}$/.test(statementMask) || acc.data.mask !== statementMask)) {

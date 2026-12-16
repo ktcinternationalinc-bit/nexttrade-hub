@@ -20,7 +20,7 @@ check('the PDF shows this account’s last 4 → matched, its dates and closing 
 var r2 = M.multiFromRead({ accounts: [seg('1234', '2025-02-01', '2025-02-28', 5)] }, '6338');
 check('the PDF shows ANOTHER account’s last 4 → never offered (says which last 4 it has)', !r2.match && r2.other && r2.fours.join() === '1234' && !r2.seg, r2);
 var r3 = M.multiFromRead({ accounts: [seg('1234', '2025-03-01', '2025-03-31', 7), seg('6338', '2025-03-01', '2025-03-31', 9)] }, '6338');
-check('a PDF with two accounts (one of them this one) → only this account’s part is used', r3.match && r3.closing === 9 && r3.fours.join() === '1234,6338', r3);
+check('a PDF with two accounts is refused because the whole PDF would be stored', r3.mixed_accounts && !r3.match && !r3.needs_confirm && !r3.seg && r3.fours.join() === '1234,6338', r3);
 var r4 = M.multiFromRead({ accounts: [seg(null, '2025-04-01', '2025-04-30', 11)] }, '6338');
 check('no account number readable → needs a person to tick “this PDF is for this account” (dates still taken)', !r4.match && !r4.other && r4.needs_confirm && r4.from === '2025-04-01', r4);
 var r5 = M.multiFromRead(null, '6338');
@@ -32,6 +32,9 @@ function it(id, o) { return Object.assign({ id: id, name: id + '.pdf', size: 100
 var A = Object.assign(it('a'), r1);
 check('matched with dates in 2025 → Ready', M.multiState([A], 0) === 'ready');
 check('another account → not added', M.multiState([Object.assign(it('b'), r2)], 0) === 'other_account' && M.multiSkipped('other_account'));
+check('confirmation cannot override a mixed-account refusal', M.multiState([Object.assign(it('mixed'), r3, { confirmed: true })], 0) === 'mixed_accounts' && M.multiSkipped('mixed_accounts'));
+var sameFour = M.multiFromRead({ accounts: [seg('6338', '2025-03-01', '2025-03-31'), seg('6338')] }, '6338');
+check('a repeated suffix from the same PDF does not count as a second account', sameFour.match && !sameFour.mixed_accounts);
 var C4 = Object.assign(it('c'), r4);
 check('numberless: waits for the tick; ticked → Ready', M.multiState([C4], 0) === 'confirm' && M.multiState([Object.assign({}, C4, { confirmed: true })], 0) === 'ready');
 var D5 = Object.assign(it('d'), r5, { confirmed: true });
@@ -59,28 +62,54 @@ var c24 = counted(months(24)); var t0 = Date.now(); var s24 = M.multiStates(c24.
 check('24 monthly statements (2025–2026): all Ready, worked out with at most 24² row reads (was exponential)', s24.length === 24 && s24.every(function (x) { return x === 'ready'; }) && c24.n.reads <= 24 * 24 + 24 * 4, { reads: c24.n.reads, ms: ms24 });
 var sixty = []; for (var q = 0; q < 60; q++) { var dd = new Date(Date.UTC(2025, 0, 1 + q * 12)); var ee = new Date(Date.UTC(2025, 0, 1 + q * 12 + 11)); sixty.push(Object.assign(it('w' + q), r1, { sha: 'w' + q, from: dd.toISOString().slice(0, 10), to: ee.toISOString().slice(0, 10) })); }
 var c60 = counted(sixty); var t1 = Date.now(); var s60 = M.multiStates(c60.list); var cn60 = M.multiCounts(sixty); var ms60 = Date.now() - t1;
-check('60 statements that do not overlap (the most at once): all Ready, bounded row reads, quick', s60.every(function (x) { return x === 'ready'; }) && cn60.ready === 60 && c60.n.reads <= 60 * 60 + 60 * 4 && ms60 < 500, { reads: c60.n.reads, ms: ms60, ready: cn60.ready });
+check('60 statements that do not overlap: all Ready, bounded row reads, quick', s60.every(function (x) { return x === 'ready'; }) && cn60.ready === 60 && c60.n.reads <= 60 * 60 + 60 * 4 && ms60 < 500, { reads: c60.n.reads, ms: ms60, ready: cn60.ready });
+var batch = [];
+for (var accountIndex = 0; accountIndex < 11; accountIndex++) {
+  months(accountIndex === 10 ? 10 : 24).forEach(function (row) {
+    batch.push(Object.assign({}, row, { sha: accountIndex + '/' + row.sha, account: { company: 'ktc', account_key: 'bank' + accountIndex } }));
+  });
+}
+var full = counted(M.multiSort(batch));
+var readyStates = M.multiStates(full.list);
+check('250 PDFs across 11 accounts with overlapping months are ready together', M.multiCounts(full.list, readyStates).ready === 250 && full.n.reads <= 250 * 252);
 check('multiState for one row = the same answer as the whole list', sixty.every(function (x, i) { return i % 7 !== 0 || M.multiState(sixty, i) === s60[i]; }) && M.multiState(ovList, 1) === M.multiStates(ovList)[1]);
 var mixed = M.multiCounts([Object.assign({}, A, { state: 'saved' }), Object.assign(it('rf'), r1, { state: 'failed', error: 'refused' }), Object.assign(it('lo'), r1, { state: 'failed', unconfirmed: true })]);
 check('a mixed batch: saved / refused (not saved) / answer lost (not confirmed) are counted apart', mixed.saved === 1 && mixed.failed === 1 && mixed.unconfirmed === 1, mixed);
-check('limits: 60 PDFs at a time, 300 MB together, 2025-01-01 to 2026-12-31', M.MULTI_MAX_FILES === 60 && M.MULTI_MAX_TOTAL_BYTES === 300 * 1048576 && M.MULTI_FROM === '2025-01-01' && M.MULTI_TO === '2026-12-31');
+check('limits: 250 PDFs per upload, 300 MB per ZIP download, 2025-01-01 to 2026-12-31', M.MULTI_MAX_FILES === 250 && M.MULTI_MAX_TOTAL_BYTES === 300 * 1048576 && M.MULTI_FROM === '2025-01-01' && M.MULTI_TO === '2026-12-31');
 
 console.log('2. the screen');
 var bs = rd('src/components/BankStatementsPortal.jsx');
 check('“+ Add many PDFs” next to “+ Add a statement PDF”, for the same people (canUpload); the single upload stays', /\{canUpload && <button type="button" style=\{btn\} onClick=\{function \(\) \{ setMulti\(true\); setUpload\(null\); setOpenId\(null\); \}\}>\+ Add many PDFs<\/button>\}/.test(bs) && />\+ Add a statement PDF<\/button>/.test(bs));
-check('one account: the account is chosen first; company and account are locked once PDFs are in the list', /disabled=\{!account \|\| running\}/.test(bs) && (bs.match(/disabled=\{running \|\| items\.length > 0\}/g) || []).length === 2);
+check('one batch can route PDFs to eligible accounts; narrowing the eligible list is locked once files are selected', /disabled=\{!accounts\.length \|\| running\}/.test(bs) && (bs.match(/disabled=\{running \|\| items\.length > 0\}/g) || []).length === 2);
 check('the file box takes many PDFs at once', /<input type="file" multiple accept="application\/pdf,\.pdf" onChange=\{pick\}/.test(bs));
-check('each PDF read in the browser with the same reader as one PDF, then the strict last-4 rule', /readPages\(buf\)\.then\(function \(pages\) \{ return readStatement\(pages\); \}/.test(bs) && /var r = multiFromRead\(read, four\);/.test(bs));
-check('the PDF bytes are kept only for a PDF that may be saved (another account’s is dropped at once)', /buf: r\.match \|\| r\.needs_confirm \? buf : null/.test(bs));
+check('each PDF is read in the browser and routed by its own digits', /readPages\(buf\)\.then\(function \(pages\) \{ return readStatement\(pages\); \}/.test(bs) && /var r = assignBatchAccount\(read, candidates, account\);/.test(bs));
+check('the picker checks the whole list before reading files and uploads from file handles', /itemsRef\.current\.length \+ files\.length > MULTI_MAX_FILES/.test(bs) && /it\.file\.slice\(0, it\.size, 'application\/pdf'\)/.test(bs));
+var single = bs.substring(bs.indexOf('function UploadForm('), bs.indexOf('function MultiUpload('));
+check('single uploads and attachments verify the entire PDF against the selected account', /found \? multiFromRead\(found, account \? account\.last_four : ''\)/.test(single) && /var accountVerified = account && verification && \(verification\.match \|\| \(verification\.needs_confirm && confirmed\)\)/.test(single) && /var ready = file && accountVerified/.test(single) && /function save\(\) \{\n    if \(!ready\) \{ return; \}/.test(single));
+check('changing the file or account invalidates a manual confirmation', /setFile\(null\); setFound\(null\); setConfirmed\(false\)/.test(single) && /function chooseAccount\(k\) \{ setKey\(k\); setConfirmed\(false\)/.test(single) && /if \(request !== readRequest\.current\) \{ return; \}/.test(single));
 check('saved through the same two server steps as one PDF (the server keeps its own checks)', /api\(Object\.assign\(\{ action: 'upload_start', period_from: it\.from, period_to: it\.to \}, common\)\)/.test(bs) && /action: 'upload_done', file_id: st\.file_id/.test(bs) && /uploadToSignedUrl\(st\.path, st\.token, blob/.test(bs));
-check('“Save all ready” saves only Ready ones, one at a time, re-checking each just before', /var st0 = multiStates\(itemsRef\.current\);\n    var queue = itemsRef\.current\.filter\(function \(it, i\) \{ return st0\[i\] === 'ready'; \}\)/.test(bs) && /if \(idx < 0 \|\| multiStates\(itemsRef\.current\)\[idx\] !== 'ready'\) \{ next\(\); return; \}/.test(bs) && /\.then\(next\);\n    \}\n    next\(\);\n  \}\n  var counts/.test(bs));
+check('“Save all ready” saves only Ready ones, one at a time, re-checking each just before', /var st0 = multiStates\(itemsRef\.current\);\n    var queue = itemsRef\.current\.filter\(function \(it, i\) \{ return st0\[i\] === 'ready'; \}\)/.test(bs) && /if \(idx < 0 \|\| multiStates\(itemsRef\.current\)\[idx\] !== 'ready'\) \{ next\(\); return; \}/.test(bs) && /\.then\(next\);\n    \}\n    next\(\);\n  \}\n  var states/.test(bs));
 check('a lost last answer → “Not confirmed” (never “Not saved”); the Hub-call answers say when they were lost', /if \(d && d\.lost\) \{ var e = new Error\(MULTI_NOT_CONFIRMED\); e\.unconfirmed = true; throw e; \}/.test(bs) && (bs.match(/ok: false, lost: true, error:/g) || []).length === 2 && /it\.unconfirmed \? 'NOT CONFIRMED' : 'NOT SAVED'/.test(bs));
 check('each saved PDF: its own statement, an Open button, and the reader’s lines kept for Auto-tick', /props\.onOpen\(it\.statement_id\)/.test(bs) && /if \(it\.seg && props\.onSaved\) \{ props\.onSaved\(sid, it\.seg\); \}/.test(bs) && /onSaved=\{function \(sid, read\) \{ if \(read\) \{ readCache\.current\[sid\] = read; \} \}\}/.test(bs));
 check('the board is read again after saving', /<MultiUpload grid=\{grid\} onClose=\{function \(\) \{ setMulti\(false\); \}\} onDone=\{loadGrid\}/.test(bs) && /props\.onDone\(\); return;/.test(bs));
-check('the words on the screen: last 4 only, date order, 2025–2026 only', /only the last 4 digits of the account, the statement dates and the closing balance are used\. A PDF for another account is never added\. They go in date order; only statements ending in 2025 or 2026\./.test(bs));
+check('the screen explains how several accounts are matched', /The last four digits identify the account, and the ending date identifies the month/.test(bs));
+var a1 = { company: 'ktc', account_key: 'bank:6338:chase', last_four: '6338' };
+var a2 = { company: 'nextrade', account_key: 'bank:1234:chase', last_four: '1234' };
+var a3 = { company: 'rtm', account_key: 'bank:6338:chase', last_four: '6338' };
+var read1 = { accounts: [seg('6338', '2025-03-01', '2025-03-31', 100)] };
+var read2 = { accounts: [seg('1234', '2025-03-01', '2025-03-31', 200)] };
+var route1 = M.assignBatchAccount(read1, [a1, a2]);
+var route2 = M.assignBatchAccount(read2, [a1, a2]);
+check('a mixed batch routes each file to its own company and account', route1.match && route1.account === a1 && route2.match && route2.account === a2);
+check('matching periods on different accounts do not block each other', M.multiStates([it('m1', route1), it('m2', route2)]).join() === 'ready,ready');
+check('ambiguous digits require the person to choose from matching accounts', M.assignBatchAccount(read1, [a1, a2, a3]).needs_account && M.assignBatchAccount(read1, [a1, a3], a3).account === a3);
+check('an unknown suffix cannot be filed manually against another account', M.assignBatchAccount(read1, [a2]).unknown_account);
+check('a missing PDF is flagged even when its month has reconciliation history', M.isMissingStatementPdf('2025-06', '2026-12-15', null, [{ files: 0 }]) && !M.isMissingStatementPdf('2025-06', '2026-12-15', null, [{ files: 1 }]));
+check('current, future and out-of-scope months are left out of missing-PDF flags', !M.isMissingStatementPdf('2026-12', '2026-12-15', null, []) && !M.isMissingStatementPdf('2027-01', '2026-12-15', null, []) && !M.isMissingStatementPdf('2025-05', '2026-12-15', '2025-06-01', []));
+check('the archive exposes clear view and ZIP download controls using the protected file route', /View or download PDFs/.test(bs) && /Download \{files\.length\} as ZIP/.test(bs) && /fetchPdf\(f\.id\)/.test(bs) && /aria-label="PDF missing"/.test(bs));
 var whats = rd('src/components/WhatsNewWidget.jsx');
 check('the end summary says “not confirmed” apart from “not saved” (Codex 16:05)', /\(c\.unconfirmed \? ' ' \+ c\.unconfirmed \+ ' not confirmed — the answer was lost; press Refresh to see if they were saved/.test(bs) && /counts\.unconfirmed \? ' · ' \+ counts\.unconfirmed \+ ' not confirmed'/.test(bs));
-check('the screen works out the list once per draw (no per-row recount)', /var counts = multiCounts\(items\); var states = multiStates\(items\);/.test(bs) && /var s = states\[i\]; var skipped/.test(bs) && !/multiState\(items, i\)/.test(bs));
+check('the screen works out the list once per draw (no per-row recount)', /var states = multiStates\(items\); var counts = multiCounts\(items, states\);/.test(bs) && /var s = states\[i\]; var skipped/.test(bs) && !/multiState\(items, i\)/.test(bs));
 var pr = rd('src/components/accounting-portal/PortalReports.jsx');
 check('Readiness: Matched transactions and Difference (USD) centered under their headings (Codex’s 2-line change; account, month and status unchanged)', /ARCHIVE_RECONCILIATION_COLUMNS\.map\(function \(h, i\) \{ return <th key=\{h\} scope="col" style=\{i >= 3 \? Object\.assign\(\{\}, head, \{ textAlign: 'center' \}\) : head\}>/.test(pr) && (pr.match(/<td style=\{Object\.assign\(\{\}, num, \{ textAlign: 'center' \}\)\}>/g) || []).length === 2);
 check('What’s New has AGY with Max’s words', /version: 'v55\.83-AGY'/.test(whats) && /I just put them all in one/.test(whats));

@@ -59,6 +59,7 @@ function slugify(label) {
 // v55.83-RC — a big rule apply / all-transactions load must finish, not time out
 export const maxDuration = 60;
 
+import {packRows} from '../../../../lib/transaction-display';
 export async function POST(req) {
   try {
     var body = await req.json();
@@ -448,6 +449,7 @@ export async function POST(req) {
       var idsB = (body.payload && body.payload.ids) || [];
       var clsB = body.payload && body.payload.classification;
       var reportPick = body.payload?.report_pick === true;
+      var learnPick = !reportPick && body.payload?.learn !== false;
       if (!Array.isArray(idsB) || idsB.length === 0) { return NextResponse.json({ ok: false, error: 'Pick at least one transaction.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       if (idsB.length > 500) { return NextResponse.json({ ok: false, error: 'Max 500 transactions per bulk update — narrow the selection.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       if (!clsB) { return NextResponse.json({ ok: false, error: 'Pick the category to apply.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
@@ -486,7 +488,7 @@ export async function POST(req) {
       // v55.83-AHI — the category each line has before (one history row per line changed: who, when, before, after, which screen)
       var beforeAHI = null; try { var bnAHI = await categoriesNow(db, 'ktc', idsB); if (!bnAHI.error) { beforeAHI = bnAHI.map; } } catch (eBA) { beforeAHI = null; }
       var undoOn = idsB.length === 1 && !!(body.payload && body.payload.single_pick === true);
-      var uBefore = undoOn ? await readLine(db, idsB[0]) : null; var uRuleBefore = uBefore && !reportPick ? await readRuleFor(db, uBefore) : null; var uLr = null; var uLook = []; var uWave = null;
+      var uBefore = undoOn ? await readLine(db, idsB[0]) : null; var uRuleBefore = uBefore && learnPick ? await readRuleFor(db, uBefore) : null; var uLr = null; var uLook = []; var uWave = null;
       var updateB = db.from('bank_transactions').update({ classification: clsB, category_source: 'classification' }).in('id', idsB);
       if (reportPick) updateB = candidate.classification == null ? updateB.is('classification', null) : updateB.eq('classification', candidate.classification);
       var updB = await updateB.select('id, direction, merchant_name, name, account_id, date, posted_date, amount_abs, wave_business_id');
@@ -494,7 +496,7 @@ export async function POST(req) {
       var learnedB2 = 0; var seenKeys = {}; var ruleIdsB = [];
       var rowsB = updB.data || [];
       if (reportPick && !rowsB.length) return NextResponse.json({ ok: false, error: 'The transaction changed. Refresh the report and try again.' }, { status: 409 });
-      for (var bi = 0; !reportPick && bi < rowsB.length && learnedB2 < 50; bi++) {
+      for (var bi = 0; learnPick && bi < rowsB.length && learnedB2 < 50; bi++) {
         var tB = rowsB[bi];
         if (tB.direction !== 'out' && tB.direction !== 'in') { continue; } // v55.83-TR — money in learns too
         var textB = (tB.merchant_name || '') + ' ' + (tB.name || '');
@@ -747,7 +749,7 @@ export async function POST(req) {
           wire: wireBy[t7.id] || ((t7.direction === 'out' && billLegsBy[t7.id] > 0 && /\bWIRE\b|\bWT\b|FEDWIRE|SWIFT|WIRE TRANSFER/i.test(wfull.join(' '))) ? { kind: 'bank', id: t7.id } : null) };
       });
       var bankSyncWarning = await visibleSyncWarning(db, txA.data || []);
-      return NextResponse.json({ ok: true, from: fA, to: tA, transactions: outA, count: outA.length, capped: txA.capped === true, date_filters_locked: atLocked, bank_sync_warning: bankSyncWarning,
+      return NextResponse.json({ ok: true, from: fA, to: tA, ...(body.payload?.compact ? {packed:packRows(outA)} : {transactions:outA}), count: outA.length, capped: txA.capped === true, date_filters_locked: atLocked, bank_sync_warning: bankSyncWarning,
         outside_dates: Object.keys(outsideBy).map(function (k8) { return outsideBy[k8]; }), api_build_marker: API_BUILD_MARKER });
     }
 

@@ -33,9 +33,15 @@ ok(st({ approval_status: 'draft' }, 30) === 'partial', 'a draft with money on it
 ok(st({ approval_status: null, wave_status: 'SENT' }, 0) === 'unpaid', 'a Wave invoice is judged by its Wave status, not the Hub approval');
 ok(st({ approval_status: 'approved', wave_status: 'DRAFT' }, 0) === 'draft', 'a Wave draft is a draft');
 var bb = R('src/components/BusinessBooksTab.jsx');
+for (const approval_status of ['draft','internal_review','approved']) {
+  const old={approval_status,hub_invoice_status:'confirmed'};
+  ok(st(old,0)==='unpaid' && st(old,40)==='partial' && st(old,100)==='paid', 'confirmed invoices use payment status regardless of historical approval');
+  ok(st({...old,wave_status:'DRAFT'},100)==='paid', 'a paid Wave invoice keeps its payments after the Hub confirmation');
+}
+ok(bb.includes("fetchAllRows('hub_invoice_register_32'") && bb.includes('&& !isWaveDraft') && bb.includes("if (statusFilter === 'confirmed') { return r.confirmed; }"), 'the books show confirmed invoices and keep Wave exclusions');
 var RULE = [
-  "    var isDraft = i.wave_status ? i.wave_status === 'DRAFT' : i.approval_status !== 'approved';",
-  "    if (isDraft) { cDraft += 1; }",
+  "    var isDraft = i.hub_invoice_status !== 'confirmed' && (i.wave_status ? i.wave_status === 'DRAFT' : i.approval_status !== 'approved');",
+  "    if (i.hub_invoice_status === 'confirmed') { cConfirmed += 1; }",
   "    var st;",
   "    if (isDraft && Math.abs(bal - total) < 0.005 && paid < 0.005 && bal > 0.005) { st = 'DRAFT'; cOpen += 1; }",
   "    else if (bal < -0.005) { st = 'CREDIT'; cCredit += 1; }",
@@ -45,7 +51,7 @@ var RULE = [
 ].join('\n');
 ok(bb.indexOf(RULE) >= 0, 'All Invoices still uses the status rule this screen copied (if it changes, change src/lib/invoice-list-status.js the same way)');
 var lib = R('src/lib/invoice-list-status.js');
-ok(lib.indexOf("var isDraft = i.wave_status ? i.wave_status === 'DRAFT' : i.approval_status !== 'approved';") >= 0
+ok(lib.indexOf("var isDraft = i.hub_invoice_status !== 'confirmed' && (i.wave_status ? i.wave_status === 'DRAFT' : i.approval_status !== 'approved');") >= 0
   && lib.indexOf('if (isDraft && Math.abs(bal - total) < 0.005 && paid < 0.005 && bal > 0.005)') >= 0
   && lib.indexOf('if (bal < -0.005)') >= 0 && lib.indexOf('if (bal <= 0.005)') >= 0 && lib.indexOf('if (paid > 0.005)') >= 0, 'the copy has the same thresholds');
 ok(bb.indexOf("payByInv[p.accounting_invoice_id] = (payByInv[p.accounting_invoice_id] || 0) + (Number(p.amount) || 0);") >= 0

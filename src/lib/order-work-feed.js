@@ -204,6 +204,14 @@ export function orderWorkFeed(orders, { source, taskKeys, floor, checks, archive
     const canada = canadaDomestic(order) || evaluation.open_by_stage?.canada_domestic === true;
     // 6b (Max 11 Dec) — shipped, but fields are still open from Shipping In Process through End Stage (Closed is the close section)
     const openAfter = shipped && !canada ? openIn(evaluation, ['shipping_in_process', 'shipped', 'post_loading_documentation', 'end_stage']) : [];
+    const docs = evaluation.client_docs;
+    const clientDue = shipped && docs && ['pending','overdue'].includes(docs.state) && docs.due_at;
+    if (clientDue && !openAfter.some(item => item.key === 'customer_email_all_paper_work' || item.label === 'Customer Email and all paperwork completed')) {
+      openAfter.push({key:'customer_email_all_paper_work', stage:'post_loading_documentation', section:'post_loading_documentation', label:'Customer Email and all paperwork completed'});
+    }
+    const deadlineWords = clientDue ? ' Yasmeen Mahmoud · Client documents ' + (docs.state === 'overdue' ? 'overdue since ' : 'due by ') +
+      new Date(docs.due_at).toLocaleString('en-US',{timeZone:'America/New_York',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}) +
+      ' ET. Send the client documents, then select Yes in Post-loading.' : '';
     const wrongStatus = rank < shippedRank;
     const shippedOn = dayWords(order.shipped_date);
     const paperworkFix = earliestFix(nextradeLink, openAfter, 'post_loading_documentation');
@@ -211,13 +219,13 @@ export function orderWorkFeed(orders, { source, taskKeys, floor, checks, archive
     const evidenceFailed = evaluation.open_by_stage === null;
     const unknownAfter = shipped && !canada ? unknownIn(evaluation, ['shipping_in_process', 'shipped', 'post_loading_documentation', 'end_stage']) : [];
     const bondedMissing = evaluation.open_by_stage ? 0 : notSentCount(evaluation, 'post_loading_documentation');
-    add('order_paperwork', openAfter.length ? (shippedOn ? 'shipped on ' + shippedOn : 'shipped (no shipped date in Nextrade yet)') + ' — still open: ' + openWords(openAfter) + '.'
+    add('order_paperwork', openAfter.length ? (shippedOn ? 'shipped on ' + shippedOn : 'shipped (no shipped date in Nextrade yet)') + ' — still open: ' + openWords(openAfter) + '.' + deadlineWords
         + (wrongStatus ? ' The Warehouse order still shows “' + (STAGE_WORDS[order.status] || order.status) + '”, not Shipped.' : '') : null,
       [paperworkFix ? 'Press “Fix in Nextrade → ' + paperworkFix.label + ' ↗”. The order opens in Nextrade at that section; click its heading to open it.' : 'Open the Order report, then its Warehouse link.',
         (stagesOf(openAfter).length > 1 ? 'Fill in, section by section: ' : 'In ' + (STAGE_WORDS[stagesOf(openAfter)[0]] || 'that section') + ', fill in: ') + openWords(openAfter) + (stagesOf(openAfter).length > 1 ? '. Press Submit after each section.' : '. Then press Submit.')]
         .concat(unknownAfter.length && evaluation.open_by_stage ? ['Also check in Nextrade — the Hub cannot see these here: ' + checkWords(unknownAfter) + '.'] : [])
         .concat(bondedMissing ? ['Bonded Houston order: also check its ' + bondedMissing + ' bonded details (BOL, seal photo, container, AES ITN, seal number, inspector, sign-off date, owner name) at the top of the Nextrade order page. They are not sent to the Hub.'] : []),
-      canada || (shipped && !openAfter.length && !unknownAfter.length && !evidenceFailed), wrongStatus || openAfter.some(item => item.stage === 'shipping_in_process' || item.stage === 'shipped'), false, paperworkFix);
+      (canada && !clientDue) || (shipped && !openAfter.length && !unknownAfter.length && !evidenceFailed), docs?.state === 'overdue' || wrongStatus || openAfter.some(item => item.stage === 'shipping_in_process' || item.stage === 'shipped'), false, paperworkFix);
 
     // 6a + note 7 (Max 11 Dec) — a load date is in and Pre-load / Shipping In Process is still open (a warning from the day the load date is
     // entered, urgent once it has come or the 30-hour rule is missed); or the load date has come and the order is still not Shipped.

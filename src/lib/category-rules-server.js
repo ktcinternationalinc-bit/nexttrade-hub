@@ -23,7 +23,7 @@ import { audit } from './audit-server';
 import { US_WAVE_BUSINESS_ID } from './business-of';
 
 var KTC_BASE = 'id, match_text, classification, auto_apply, active, source, hit_count, last_hit_at, created_by, updated_by, created_at, updated_at';
-var KTC_OPTIONAL = ['third_party_payer', 'direction', 'account_id', 'amount_min', 'amount_max'];
+var KTC_OPTIONAL = ['third_party_payer', 'direction', 'account_id', 'amount_min', 'amount_max','auto_from'];
 var CO_BASE = 'id, match_text, category_key, direction, active, hit_count, created_by, updated_by, created_at, updated_at';
 var CO_OPTIONAL = RULE_EXTRAS.concat(['source']);
 var LINE_COLS = 'id, date, posted_date, amount_abs, direction, account_id, name, merchant_name, pending, review_status, wave_business_id, transfer_group_id, ';
@@ -116,7 +116,7 @@ export async function saveRule(db, company, o) {
   if (problem) { return { error: problem, status: 400 }; }
   var match = company === 'ktc' ? parseRuleMatch(r.keyword, r.match_mode) : parseRuleMatch(r.keyword, r.match_mode, normMatch);
   if (match.error) { return { error: match.error, status: 400 }; }
-  if (company === 'rtm' && isKeywordMatch(match.match_mode)) { return { error: 'RTM rules match a phrase only.', status: 400 }; }
+  if (match.match_text.length>200) return {error:'Keep the rule under 201 characters.',status:400};
   var dir = ruleDirection(r.direction); var lo = ruleAmount(r.amount_min); var hi = ruleAmount(r.amount_max);
   var acct = r.account_id ? String(r.account_id) : null;
   if (acct) {
@@ -138,6 +138,11 @@ export async function saveRule(db, company, o) {
   if (wantsExtras && !ready) { return { error: RULES_SQL_MISSING, status: 409, sql_missing: true }; }
   var now = new Date().toISOString(); var key = r.category_key || r.classification;
   var row = { match_text: match.match_text, match_mode: match.match_mode, active: true, updated_by: o.by, updated_at: now };
+  if (r.apply_existing === true) {
+    row.auto_from = null;
+    if (company === 'ktc') row.auto_apply = true;
+  } else if (r.future_only === true) row.auto_from = now;
+  else if (before?.auto_from) row.auto_from = null;
   if (company === 'ktc') { row.classification = key; row.source = 'manual'; } else { row.category_key = key; row.direction = dir; }
   if (ready) { row.account_id = acct; row.amount_min = lo; row.amount_max = hi; if (company === 'ktc') { row.direction = dir; } else { row.source = 'manual'; } }
   var table = company === 'ktc' ? 'us_expense_rules' : 'company_rules';
@@ -152,21 +157,35 @@ export async function saveRule(db, company, o) {
   if (saved.error) { return { error: saved.error.code === '23505' || /duplicate|unique/i.test(String(saved.error.message || '')) ? 'There is already a rule for those words — change that one instead.' : 'Not saved (' + saved.error.message + ').', status: 409 }; }
   if (!saved.data || !saved.data.length) { return { error: 'That rule was not found.', status: 404 }; }
   var id = saved.data[0].id;
-  var after = { keyword: match.match_text, match_mode: match.match_mode, direction: dir, account_id: acct, amount_min: lo, amount_max: hi, category_key: key, source: 'manual' };
+  var after = { auto_from:row.auto_from||null, keyword: match.match_text, match_mode: match.match_mode, direction: dir, account_id: acct, amount_min: lo, amount_max: hi, category_key: key, source: 'manual' };
   await audit(db, o.by, 'category_rule_saved', 'category_rule', id, { company: company, created: !r.id, before: before, after: after });
+  if(row.auto_from)return {id,created:!r.id,filled:null,future_only:true};
   // "on save": the rules fill blank lines right away (only blanks — never a person's pick)
-  var filled = null;
+  var filled = null, more = false, problems = 0, waitingPayroll = 0;
   try {
     if (company === 'ktc') {
       var fresh = await readRuleRows(db, company, id);
       var fr = fresh.data && fresh.data[0];
-      if (fr) { var ap = await applyRuleToAll(db, fr, { by: o.by }); filled = ap && !ap.error ? (ap.applied || 0) : null; }
+      if (fr && fr.active && !fr.auto_from) {
+        var ap = await applyRuleToAll(db, fr, { by: o.by, visible: o.visible, floor: o.floor });
+        filled = ap && !ap.error ? ap.applied : null;
+        problems = ap.problems || 0;
+        if (ap.before && ap.before.length) {
+          for (var n=0; n<ap.before.length; n+=500) {
+            var logged = await recordCategoryChange(db, o.by, { company: company, screen: 'rules', after: fr.classification,
+              lines: ap.before.slice(n,n+500).map(function (l) { return { id:l.id, before:l.c }; }),
+              extra:{ rule_id:id, past:true, automatic:true } });
+            if (logged.audit_error) problems++;
+          }
+        }
+      }
     } else {
-      var af = await autoFillCompany(db, company, { source: 'rule saved', ruleIds: [id] });
+      var af = await autoFillCompany(db, company, { source: 'rule saved', ruleIds: [id], visible:o.visible, floor:o.floor, by:o.by });
+      more = af.more; problems = af.problems || 0; waitingPayroll = af.waiting_payroll || 0;
       filled = af.error || af.not_installed ? null : af.filled; if (af.waiting_bill) { after.waiting_bill = af.waiting_bill; }
     }
   } catch (eF) { filled = null; }
-  return { id: id, created: !r.id, filled: filled, waiting_bill: after.waiting_bill || 0 };
+  return { id: id, created: !r.id, filled: filled, more:more, problems:problems, waiting_payroll:waitingPayroll, waiting_bill: after.waiting_bill || 0 };
 }
 
 // o: { by, id, on, deleted } — "Delete" = switch off, said so in the history

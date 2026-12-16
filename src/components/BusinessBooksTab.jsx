@@ -2,9 +2,8 @@
 // v55.83-OQ — Accounting > All Invoices (Max, Oct 13): "one tab that shows
 // everything, closed and open invoices, for each type. US business and Egypt
 // business — these are 2 separate businesses."
-// EVERY invoice entered in the Hub appears here — pushed to Wave or not,
-// approved or still a draft (drafts are labeled; they stay out of AR money
-// elsewhere, but they are never invisible). US = USD, Egypt = EGP.
+// Every recorded invoice appears here with independent confirmation and payment
+// status. Only unposted Preload invoices live in Drafts. US = USD, Egypt = EGP.
 import React, { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
 import { bankSessionHeaders } from '../lib/bank-visibility-client'; // v55.83-QM — match deposits from here too
@@ -34,7 +33,7 @@ export default function BusinessBooksTab(props) {
   var [from, setFrom] = useState('2026-06-01');
   var [to, setTo] = useState('');
   var [preset, setPreset] = useState('Jun 1 →');
-  var [statusFilter, setStatusFilter] = useState('all'); // all | open | paid | draft
+  var [statusFilter, setStatusFilter] = useState('all'); // all | open | paid | confirmed
   // v55.83-TQ (Max, Nov 17: "i need a search and sort here") — search any column; click a column heading to sort by it
   var [q, setQ] = useState('');
   var [sortK, setSortK] = useState('inv_date');
@@ -73,7 +72,7 @@ export default function BusinessBooksTab(props) {
   function load() { // v55.83-QM — reusable so matching refreshes the list
     if (!mayView) { setLoading(false); return; }
     Promise.all([
-      fetchAllRows('accounting_invoices', '*').catch(function () { return { data: [] }; }),
+      fetchAllRows('hub_invoice_register_32', '*', 'id', true).catch(function () { return { data: [] }; }),
       fetchAllRows('accounting_customers', 'id,company_name,contact_name,business_tag').catch(function () { return { data: [] }; }),
       fetchAllRows('accounting_invoice_payments', 'accounting_invoice_id,amount,payment_date,sync_status,voided').catch(function () { return { data: [] }; })
     ]).then(function (r) {
@@ -96,7 +95,7 @@ export default function BusinessBooksTab(props) {
   var payByInv = {};
   raw.pays.forEach(function (p) { if (isPaymentVoid(p)) { return; } payByInv[p.accounting_invoice_id] = (payByInv[p.accounting_invoice_id] || 0) + (Number(p.amount) || 0); });
 
-  var rows = []; var tInvoiced = 0, tPaidAmt = 0, tOpen = 0; var cPaid = 0, cOpen = 0, cDraft = 0, cCredit = 0; var otherCurCount = 0;
+  var rows = []; var tInvoiced = 0, tPaidAmt = 0, tOpen = 0; var cPaid = 0, cOpen = 0, cConfirmed = 0, cCredit = 0; var otherCurCount = 0;
   var cSettled = 0; // Settled invoices (Max 10 + 11 Dec 2026)
   var paidInPeriod = 0;
   raw.inv.forEach(function (i) {
@@ -109,8 +108,8 @@ export default function BusinessBooksTab(props) {
     var total = r2(i.total_amount);
     var paid = r2((Number(i.wave_imported_paid) || 0) + (payByInv[i.id] || 0));
     var bal = r2(total - paid);
-    var isDraft = i.wave_status ? i.wave_status === 'DRAFT' : i.approval_status !== 'approved';
-    if (isDraft) { cDraft += 1; }
+    var isDraft = i.hub_invoice_status !== 'confirmed' && (i.wave_status ? i.wave_status === 'DRAFT' : i.approval_status !== 'approved');
+    if (i.hub_invoice_status === 'confirmed') { cConfirmed += 1; }
     var st;
     if (isDraft && Math.abs(bal - total) < 0.005 && paid < 0.005 && bal > 0.005) { st = 'DRAFT'; cOpen += 1; }
     else if (bal < -0.005) { st = 'CREDIT'; cCredit += 1; }
@@ -130,7 +129,7 @@ export default function BusinessBooksTab(props) {
     var isWaveDraft = i.wave_status === 'DRAFT';
     if (rowCur === activeCur && !isWaveDraft) { tInvoiced = r2(tInvoiced + total); tPaidAmt = r2(tPaidAmt + paid); if (bal > 0.005 && !settled) { tOpen = r2(tOpen + bal); } }
     if (rowCur !== activeCur) { otherCurCount += 1; }
-    rows.push({ id: i.id, num: i.invoice_number || '(no number)', cust: custName[i.accounting_customer_id] || '', inv_date: idt, due_date: i.due_date || '', total: total, paid: paid, balance: settled ? 0 : bal, settled: settled, status: st, cur: rowCur, in_wave: !!i.wave_invoice_id, source: i.source === 'wave_import' ? 'Wave' : 'Hub', rel: String(i.release_number || i.po_so_number || '') });
+    rows.push({ id: i.id, num: i.invoice_number || '(no number)', cust: custName[i.accounting_customer_id] || '', inv_date: idt, due_date: i.due_date || '', total: total, paid: paid, balance: settled ? 0 : bal, settled: settled, status: st, confirmed: i.hub_invoice_status === 'confirmed', waveDraft: isWaveDraft, cur: rowCur, in_wave: !!i.wave_invoice_id, source: i.source === 'wave_import' ? 'Wave' : 'Hub', rel: String(i.release_number || i.po_so_number || '') });
   });
   raw.pays.forEach(function (p) {
     if (isPaymentVoid(p)) { return; }
@@ -152,13 +151,13 @@ export default function BusinessBooksTab(props) {
   var qq = q.trim().toLowerCase(); var qNum = Number(qq.replace(/[$,\s]/g, ''));
   var shown = rows.filter(function (r) {
     if (qq) {
-      var hay = [r.num, r.cust, r.rel, r.inv_date, r.due_date, r.status, r.source].join(' ').toLowerCase();
+      var hay = [r.num, r.cust, r.rel, r.inv_date, r.due_date, r.status === 'DRAFT' ? 'Pending approval' : r.status, r.confirmed ? 'Confirmed' : '', r.source].join(' ').toLowerCase();
       var amtHit = qNum > 0 && [r.total, r.paid, r.balance].some(function (v) { return Math.abs((Number(v) || 0) - qNum) < 0.005 || String((Number(v) || 0).toFixed(2)).indexOf(qq.replace(/[$,\s]/g, '')) >= 0; });
       if (hay.indexOf(qq) < 0 && !amtHit) { return false; }
     }
     if (statusFilter === 'open') { return r.status === 'UNPAID' || r.status === 'PARTIAL'; }
     if (statusFilter === 'paid') { return r.status === 'PAID'; }
-    if (statusFilter === 'draft') { return r.status === 'DRAFT'; }
+    if (statusFilter === 'confirmed') { return r.confirmed; }
     if (statusFilter === 'settled') { return r.status === 'SETTLED'; }
     return true;
   });
@@ -195,8 +194,8 @@ export default function BusinessBooksTab(props) {
   }
   function csv() {
     if (!shown.length) { return; }
-    var lines = ['invoice,customer,invoice_date,due_date,total,paid,balance,status,source,in_wave'];
-    shown.forEach(function (r) { lines.push([r.num, r.cust, r.inv_date, r.due_date, r.total, r.paid, r.balance, r.status, r.source, r.in_wave ? 'yes' : 'no'].map(function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(',')); });
+    var lines = ['invoice,customer,invoice_date,due_date,total,paid,balance,status,hub_invoice_status,source,in_wave'];
+    shown.forEach(function (r) { lines.push([r.num, r.cust, r.inv_date, r.due_date, r.total, r.paid, r.balance, r.status === 'DRAFT' ? 'PENDING APPROVAL' : r.status, r.confirmed ? 'confirmed' : 'pending_approval', r.source, r.in_wave ? 'yes' : 'no'].map(function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(',')); });
     var blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'all-invoices-' + biz.toLowerCase() + '.csv'; a.click();
   }
@@ -232,14 +231,14 @@ export default function BusinessBooksTab(props) {
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-2">
         {/* v55.83-QM (Max 15:33): cards are CLICKABLE — the table below IS the underlying data */}
-        <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: show every invoice behind this number below" style={dkCard({ background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'all' ? '2px solid #0369a1' : 'none' }, '#ffffff')}><div className="text-[10px] font-bold">Invoiced ({activeCur})</div><div className="text-lg font-black" data-insight-total="invoiced">{tot(tInvoiced)}</div><div className="text-[9px]">{lockTotals ? 'needs Managerial accounting insight · click for rows' : 'drafts counted — entered = real · click for rows'}</div></div>
+        <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: show every invoice behind this number below" style={dkCard({ background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'all' ? '2px solid #0369a1' : 'none' }, '#ffffff')}><div className="text-[10px] font-bold">Invoiced ({activeCur})</div><div className="text-lg font-black" data-insight-total="invoiced">{tot(tInvoiced)}</div><div className="text-[9px]">{lockTotals ? 'needs Managerial accounting insight · click for rows' : 'Preload drafts excluded · click for rows'}</div></div>
         <div onClick={function () { setStatusFilter('all'); }} className="rounded-lg p-2 cursor-pointer" title="Click: the rows below — the Paid column is what was collected" style={dkCard({ background: '#dcfce7', color: '#052e16' }, '#3ddc97')}><div className="text-[10px] font-bold">Paid in period</div><div className="text-lg font-black" data-insight-total="paid">{tot(paidInPeriod)}</div><div className="text-[9px]">{lockTotals ? 'needs Managerial accounting insight · click for rows' : 'recorded payments · click for rows'}</div></div>
         <div onClick={function () { setStatusFilter('open'); }} className="rounded-lg p-2 cursor-pointer" title="Click: only the invoices still carrying a balance" style={dkCard(lockTotals ? { background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'open' ? '2px solid #0369a1' : 'none' } : { background: tOpen ? '#fee2e2' : '#dcfce7', color: tOpen ? '#450a0a' : '#052e16', outline: statusFilter === 'open' ? '2px solid #0369a1' : 'none' }, lockTotals ? '#4a5868' : tOpen ? '#ff5d5d' : '#3ddc97')}><div className="text-[10px] font-bold">Still open</div><div className="text-lg font-black" data-insight-total="open">{tot(tOpen)}</div><div className="text-[9px]">{lockTotals ? 'needs Managerial accounting insight · click for rows' : 'click for rows'}</div></div>
         <div onClick={function () { setStatusFilter('paid'); }} className="rounded-lg p-2 cursor-pointer" title="Click: the closed (fully paid) invoices" style={dkCard({ background: '#f1f5f9', color: '#0f172a', outline: statusFilter === 'paid' ? '2px solid #0369a1' : 'none' }, '#3ddc97')}><div className="text-[10px] font-bold">Closed · Open</div><div className="text-lg font-black">{cPaid} · {cOpen}</div>{cCredit ? <div className="text-[9px]">+ {cCredit} overpaid</div> : <div className="text-[9px]">click for rows</div>}</div>
-        <div onClick={function () { setStatusFilter('draft'); }} className="rounded-lg p-2 cursor-pointer" title="Click: entered but not approved yet" style={dkCard({ background: cDraft ? '#e2e8f0' : '#f1f5f9', color: '#334155', outline: statusFilter === 'draft' ? '2px solid #0369a1' : 'none' }, '#b0b8c4')}><div className="text-[10px] font-bold">Drafts</div><div className="text-lg font-black">{cDraft}</div><div className="text-[9px]">entered, not approved yet · click for rows</div></div>
+        <div onClick={function () { setStatusFilter('confirmed'); }} className="rounded-lg p-2 cursor-pointer" title="Show confirmed Hub invoices" style={dkCard({ background: cConfirmed ? '#e2e8f0' : '#f1f5f9', color: '#334155', outline: statusFilter === 'confirmed' ? '2px solid #0369a1' : 'none' }, '#b0b8c4')}><div className="text-[10px] font-bold">Confirmed</div><div className="text-lg font-black">{cConfirmed}</div><div className="text-[9px]">Hub invoices · click for rows</div></div>
       </div>
       <div className="flex gap-1 mb-2">
-        {[['all', 'All'], ['open', 'Open'], ['paid', 'Closed (paid)'], ['draft', 'Drafts'], ['settled', 'Settled']].map(function (f) {
+        {[['all', 'All'], ['open', 'Open'], ['paid', 'Closed (paid)'], ['confirmed', 'Confirmed'], ['settled', 'Settled']].map(function (f) {
           var act = statusFilter === f[0];
           return <button key={f[0]} onClick={function () { setStatusFilter(f[0]); }}
             className="px-2 py-1 rounded text-[10px] font-extrabold"
@@ -265,7 +264,7 @@ export default function BusinessBooksTab(props) {
                 <td className="px-2 py-1 text-right font-mono">{(r.cur === 'EGP' ? 'EGP ' : '$')}{fmt(r.total)}</td>
                 <td className="px-2 py-1 text-right font-mono">{(r.cur === 'EGP' ? 'EGP ' : '$')}{fmt(r.paid)}</td>
                 <td className="px-2 py-1 text-right font-mono font-bold" title={r.settled ? SETTLED_BALANCE_TEXT + ' — the books, Wave and the tax reports still show it open' : undefined}>{(r.cur === 'EGP' ? 'EGP ' : '$')}{fmt(r.balance)}{r.settled && <div className="text-[9px] font-bold" style={{ fontFamily: 'inherit' }}>as per settlement</div>}</td>
-                <td className="px-2 py-1"><span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={STATUS_STYLE[r.status]}>{r.status}</span></td>
+                <td className="px-2 py-1"><span className="px-1.5 py-0.5 rounded text-[9px] font-extrabold" style={STATUS_STYLE[r.status]}>{r.status === 'DRAFT' ? 'PENDING APPROVAL' : r.status}</span>{r.confirmed && <div className="text-[10px] font-bold">Confirmed</div>}{r.waveDraft && <div className="text-[10px]">Wave approval pending · excluded from totals</div>}</td>
                 <td className="px-2 py-1"><span className={'text-[9px] rounded px-1 py-0.5 font-bold text-white ' + (r.source === 'Wave' ? 'bg-sky-700' : 'bg-emerald-700')}>{r.source}</span></td>
                 <td className="px-2 py-1 text-[10px] font-bold">{r.in_wave ? '✓' : '—'}</td>
                 <td className="px-2 py-1">{r.balance > 0.005 && r.cur !== 'EGP' &&

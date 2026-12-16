@@ -3,16 +3,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Maximize2, Minimize2 } from 'lucide-react';
 import styles from './NTWarehousePanel.module.css';
+import { useActivitySession } from './SessionActivityProvider';
 
 export default function NTWarehousePanel({ staging = false }) {
   const [expanded, setExpanded] = useState(false);
   const [scrollWidth, setScrollWidth] = useState(1440);
   const [hasOverflow, setHasOverflow] = useState(false);
   const viewportRef = useRef(null);
+  const frameRef = useRef(null);
+  const activitySession = useActivitySession();
   const topScrollRef = useRef(null);
   const expandButtonRef = useRef(null);
   const src = staging ? 'https://fix.nextrade-staging.com/admin' : 'https://nextradeindustries.com/admin';
   const title = staging ? 'NT Warehouse Staging' : 'NT Warehouse';
+
+  useEffect(() => {
+    return activitySession?.registerWarehouse(frameRef.current?.contentWindow, new URL(src).origin);
+  }, [activitySession, src]);
 
   useEffect(() => {
     const viewport = viewportRef.current;
@@ -75,7 +82,7 @@ export default function NTWarehousePanel({ staging = false }) {
       </div>
       <div ref={viewportRef} className={styles.viewport} role="region" tabIndex={0}
         aria-label="Warehouse horizontal scroll, bottom" onScroll={event => syncScroll(event, topScrollRef)}>
-        <iframe src={src} title={title} className={styles.frame} />
+        <iframe ref={frameRef} src={src} title={title} className={styles.frame} />
       </div>
     </section>
   );

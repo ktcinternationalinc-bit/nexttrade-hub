@@ -64,6 +64,11 @@ async function runSync(request) {
   // Which silos are in scope? TEST only by default.
   var regRes = await db.from('wave_business_registry').select('wave_business_id, label, is_production');
   var allBiz = (regRes && regRes.data) || [];
+  if (includeProduction) {
+    var privateCompanies = await db.from('acct_bank_companies').select('id,label');
+    if (privateCompanies.error) return plaidJson({ error: 'Bank company list unavailable.' }, { status: 503 });
+    allBiz = allBiz.concat((privateCompanies.data || []).map(function (c) { return { wave_business_id: c.id, label: c.label, is_production: true }; }));
+  }
   var inScope = {};
   var i;
   for (i = 0; i < allBiz.length; i++) {

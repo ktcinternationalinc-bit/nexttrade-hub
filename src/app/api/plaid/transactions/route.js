@@ -11,6 +11,8 @@ import { privateScope, dropPrivate } from '../../../../lib/private-accounts-serv
 import { settlePendingLines, oldestPendingDate } from '../../../../lib/pending-settle-server'; // v55.83-TU — pending lines settled every sync
 import { runRulesAndRecord } from '../../../../lib/expense-rules-server'; // v55.83-UG — category rules run right after every sync
 import { dedupeImportedRows } from '../../../../lib/bank-import-dedupe';
+import { readOverlap } from '../../../../lib/bank-overlap-server';
+import {routeBankAccounts} from '../../../../lib/bank-account-routing';
 import { guardRowsBeforeWrite } from '../../../../lib/bank-sync-write-guard'; // GM 4 Dec — no write onto a removed link, no pulling a moved line back
 import { settlementWarning, bankFreshness, explainQuiet, markNewerHolders } from '../../../../lib/bank-sync-health';
 import { payrollBillScope, payrollFilteredDb, requestNamesPayroll, payrollLinesNote } from '../../../../lib/payroll-bills'; // v55.83-ZD rev3 — payroll bank lines
@@ -55,6 +57,10 @@ export async function POST(req) {
     }
     if (connRes.error || !connRes.data) return plaidJson({ error: 'Connection not found' }, { status: 404 });
     var conn = connRes.data;
+    var bankOnly = /^bc_/.test(conn.wave_business_id);
+    if (bankOnly && access.via !== 'cron' && access.isVerifiedSuperAdmin !== true) {
+      return plaidJson({ error: 'Only a super admin can sync this bank.' }, { status: 403 });
+    }
     // v55.83-DB — never sync an unassigned bank connection (would create untagged transactions that leak across silos)
     if (!conn.wave_business_id) { return plaidJson({ error: 'This bank connection is not assigned to an accounting silo. Assign it (Bank tab -> Unassigned Bank Data) before syncing.' }, { status: 409 }); }
 
@@ -193,14 +199,18 @@ export async function POST(req) {
         excludedAccounts.add(a.plaid_account_id);
       }
     });
-    rawTxns = rawTxns.filter(function (t) { return !excludedAccounts.has(t.account_id); });
+    const routing=routeBankAccounts(paRes.data||[],acctsFromPlaid||[],rawTxns,bankOnly?conn.wave_business_id:null);
+    rawTxns=routing.allowed;
+    acctSiloMap=routing.owners;
+    for(const id of routing.waiting)excludedAccounts.add(id);
     if (acctsFromPlaid && acctsFromPlaid.length) {
       var paRows = acctsFromPlaid.map(function (a) {
-        return { connection_id: conn.id, plaid_account_id: a.account_id, name: a.name || null, official_name: a.official_name || null, mask: a.mask || null, type: a.type || null, subtype: a.subtype || null };
+        return { connection_id: conn.id, ...(bankOnly ? { wave_business_id: conn.wave_business_id, is_private: true } : {}), plaid_account_id: a.account_id, name: a.name || null, official_name: a.official_name || null, mask: a.mask || null, type: a.type || null, subtype: a.subtype || null };
       });
       // upsert names/masks; assignment columns are intentionally NOT in the payload so existing
       // wave_business_id assignments are preserved across syncs.
-      try { await supabase.from('plaid_accounts').upsert(paRows, { onConflict: 'plaid_account_id' }); } catch (ePA) { console.warn('[plaid] plaid_accounts upsert failed:', (ePA && ePA.message) || ePA); }
+      const accountSave = await supabase.from('plaid_accounts').upsert(paRows, { onConflict: 'plaid_account_id' });
+      if (accountSave?.error) return plaidJson({ error: 'Could not confirm the bank account assignment. Review this connection before importing.' }, { status: 409 });
     }
 
     var rows = rawTxns.map(function (t) { return mapPlaidTransaction(t, conn, accountsById, acctSiloMap); });
@@ -213,47 +223,53 @@ export async function POST(req) {
     // between a bank's CSV and Plaid, so the name is deliberately not part
     // of the key; the counting keeps legitimate same-day twins (the CSV had
     // both lines, so both slots exist). Stateless and deterministic: every
-    // sync re-derives the same skips. Fail-soft: a lookup error means no
-    // dedupe this pass (upsert idempotency still protects exact ids).
+    // sync re-derives the same skips. Fail before writes if a lookup is incomplete.
     var manualDeduped = 0;
     try {
       if (rows.length > 0) {
-        var mdMin = null; var mdMax = null; var mdAccts = {};
-        rows.forEach(function (r0) { var d0 = r0.posted_date || r0.date; if (d0) { if (!mdMin || d0 < mdMin) { mdMin = d0; } if (!mdMax || d0 > mdMax) { mdMax = d0; } } if (r0.account_id) { mdAccts[r0.account_id] = 1; } });
-        // v55.83-QS — look across TWIN accounts too: a MANUAL "PNC •1234"
-        // filled by CSV before Plaid could connect is the same real account
-        // as the Plaid PNC •1234 — its rows count as already stored.
-        var twinsMD = await accountTwins(supabase, Object.keys(mdAccts));
-        var asPlaid = {}; var lookIds = [];
-        Object.keys(twinsMD).forEach(function (pa) { twinsMD[pa].forEach(function (tw) { asPlaid[tw] = pa; if (lookIds.indexOf(tw) < 0) { lookIds.push(tw); } }); });
-        var manQ = await supabase.from('bank_transactions')
-          .select('id, account_id, date, posted_date, amount_abs, direction, pending, review_status, name, iso_currency, wave_business_id')
-          .like('plaid_transaction_id', 'manual-%')
-          .in('account_id', lookIds)
-          .gte('date', mdMin).lte('date', mdMax).limit(20000);
-        // v55.83-SH — the SAME real account on an older (still shown) link: its rows are already on the Hub under other Plaid
-        // ids — the overlap days would otherwise come in twice after a reconnect.
-        var oldRows = [];
-        try {
-          var otherIds = otherTwinAccts.filter(function (x) { return !mdAccts[x]; });
-          if (otherIds.length) {
-            var oq = await supabase.from('bank_transactions').select('id, account_id, date, posted_date, amount_abs, direction, plaid_transaction_id, pending, review_status, name, iso_currency, wave_business_id').in('account_id', otherIds).gte('date', mdMin).lte('date', mdMax).limit(20000);
-            if (!oq.error && oq.data) { oldRows = oq.data.filter(function (x) { return !/^manual-/.test(String(x.plaid_transaction_id || '')); }); }
-          }
-        } catch (eOld) { oldRows = []; }
-        var seenRows = ((!manQ.error && manQ.data) || []).concat(oldRows);
+        var mdAccts = {}, days = [];
+        rows.forEach(function (r) {
+          var day = r.posted_date || r.date;
+          if (!r.account_id || !r.plaid_transaction_id || !/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('Incomplete bank line');
+          mdAccts[r.account_id] = true;
+          days.push(day);
+        });
+        days.sort();
+        var mdMin = days[0], mdMax = days[days.length - 1];
+        var twinsMD = await accountTwins(supabase, Object.keys(mdAccts), true);
+        var asPlaid = {};
+        Object.keys(mdAccts).forEach(function (pa) {
+          twinsMD[pa].forEach(function (tw) {
+            if (asPlaid[tw] && asPlaid[tw] !== pa) throw new Error('Ambiguous account match');
+            asPlaid[tw] = pa;
+          });
+        });
+        var lookIds = Object.keys(asPlaid);
+        // Recheck aliases after saving account metadata, even on the very first sync.
+        otherTwinAccts = lookIds.filter(function (x) { return !mdAccts[x]; });
+        function overlapQuery(ids) {
+          return supabase.from('bank_transactions')
+            .select('id, account_id, date, posted_date, amount_abs, direction, plaid_transaction_id, pending, review_status, name, iso_currency, wave_business_id', { count: 'exact' })
+            .in('account_id', ids)
+            .or('and(posted_date.gte.' + mdMin + ',posted_date.lte.' + mdMax + '),and(posted_date.is.null,date.gte.' + mdMin + ',date.lte.' + mdMax + ')');
+        }
+        var manualRows = await readOverlap(function () { return overlapQuery(Object.keys(mdAccts)).like('plaid_transaction_id', 'manual-%'); });
+        var oldRows = otherTwinAccts.length ? await readOverlap(function () { return overlapQuery(otherTwinAccts); }) : [];
+        var seenRows = manualRows.concat(oldRows);
         if (seenRows.length) {
           var knownIds = {};
           for (var ki = 0; ki < rows.length; ki += 200) {
-            var known = await supabase.from('bank_transactions').select('plaid_transaction_id').in('plaid_transaction_id', rows.slice(ki, ki + 200).map(function (r) { return r.plaid_transaction_id; }));
-            if (known.error) { throw new Error('Could not verify existing bank identities'); }
-            (known.data || []).forEach(function (r) { knownIds[r.plaid_transaction_id] = true; });
+            var known = await supabase.from('bank_transactions').select('plaid_transaction_id', { count: 'exact' }).in('plaid_transaction_id', rows.slice(ki, ki + 200).map(function (r) { return r.plaid_transaction_id; }));
+            if (known.error || !known.data || known.count !== known.data.length) throw new Error('Could not verify existing bank identities');
+            known.data.forEach(function (r) { knownIds[r.plaid_transaction_id] = true; });
           }
           var deduped = dedupeImportedRows(rows, seenRows, asPlaid, knownIds);
           rows = deduped.rows; manualDeduped = deduped.skipped;
         }
       }
-    } catch (eMD) { manualDeduped = 0; }
+    } catch (eMD) {
+      return plaidJson({ error: 'Bank import paused. The Hub could not verify duplicates. No transactions were saved by this pull. Check the linked accounts and retry.' }, { status: 503 });
+    }
 
     // GM 4 Dec (review a04ea90f) — re-checked right before the write: a link removed during this pull saves nothing, and a line that
     // already sits on another link (moved there by the duplicate-link clean-up) keeps it. lib/bank-sync-write-guard.js
@@ -328,17 +344,17 @@ export async function POST(req) {
     // matched to the new lines: the same bank line arriving through a second connection of the same account is cleared
     // (kept on file, restorable); anything less certain is only counted for a person. Fail-soft.
     var dupCheck = null;
-    if (synced > 0) { try { dupCheck = await autoTwinCheck(supabase, { actorId: null, budgetMs: 5000 }); } catch (eDC) { dupCheck = null; } }
-    if (synced > 0) { try { wireMatch = await autoMatchSentWires(supabase, { actorId: null, budgetMs: 4000 }); } catch (eWM) { wireMatch = null; } }
+    if (synced > 0 && !bankOnly) { try { dupCheck = await autoTwinCheck(supabase, { actorId: null, budgetMs: 5000 }); } catch (eDC) { dupCheck = null; } }
+    if (synced > 0 && !bankOnly) { try { wireMatch = await autoMatchSentWires(supabase, { actorId: null, budgetMs: 4000 }); } catch (eWM) { wireMatch = null; } }
     // v55.83-ABK — after the sent wires: an approved wire straight to a vendor that the bank now shows (amount + vendor) closes by itself. Fail-soft.
     var wireClose = null;
-    if (synced > 0) { try { wireClose = await autoCloseVendorWires(supabase, { actorId: null, budgetMs: 4000 }); } catch (eWC) { wireClose = null; } }
+    if (synced > 0 && !bankOnly) { try { wireClose = await autoCloseVendorWires(supabase, { actorId: null, budgetMs: 4000 }); } catch (eWC) { wireClose = null; } }
     // Max 6 Dec — an RTM wire set up before the bank line links itself once RTM's bank shows the money going out. Fail-soft.
     var rtmWires = null;
-    if (synced > 0) { try { rtmWires = await autoLinkRtmWirePlans(supabase, { budgetMs: 4000 }); } catch (eRW) { rtmWires = null; } }
+    if (synced > 0 && !bankOnly) { try { rtmWires = await autoLinkRtmWirePlans(supabase, { budgetMs: 4000 }); } catch (eRW) { rtmWires = null; } }
     // v55.83-UG — new lines arrive already categorized where a rule matches (blanks only; fail-soft — never blocks the sync)
     var rulesRun = null;
-    if (synced > 0) { try { rulesRun = await runRulesAndRecord(supabase, 'bank sync'); } catch (eRR) { rulesRun = null; } }
+    if (synced > 0 && !bankOnly) { try { rulesRun = await runRulesAndRecord(supabase, 'bank sync'); } catch (eRR) { rulesRun = null; } }
 
     // v55.83-JR — compute the newest posted date overall + per account, and STORE the incremental
     // markers so the next sync pulls forward from here (the cursor for /transactions/get). Stored only
@@ -356,9 +372,9 @@ export async function POST(req) {
     // v55.83-ABL — what the link shows afterwards: refused lines, a bank that needs a new login, or a bank that has gone quiet
     var refusedNote = refused.length ? (refused.length + ' bank line(s) were refused by the database and are asked for again on the next sync: ' + refused[0].reason) : null;
     var freshNote = bankFresh && bankFresh.note ? bankFresh.note : null;
-    var linkNote = [settlementIssue, refusedNote, freshNote].filter(function (x) { return !!x; }).join(' · ') || null; // ACT — every note shows (the first used to hide the others)
+    var linkNote = [routing.waiting.size?'Choose the company for each new account in Bank accounts. Unassigned transactions are paused.':null,settlementIssue, refusedNote, freshNote].filter(function (x) { return !!x; }).join(' · ') || null; // ACT — every note shows (the first used to hide the others)
     var connPatch = { last_synced: new Date().toISOString(), last_sync_status: settlementIssue ? 'partial' : 'ok', last_sync_error: linkNote, last_successful_plaid_sync_at: new Date().toISOString() };
-    if (newestOverall && !refused.length) { connPatch.last_successful_posted_date = newestOverall; }
+    if (newestOverall && !refused.length && !routing.waiting.size) { connPatch.last_successful_posted_date = newestOverall; }
     // schema-safe: if the JR columns aren't present yet, retry with the base fields only — but DO NOT
     // pretend the markers saved. v55.83-JT (Codex) — surface markers_persisted:false so the UI warns the
     // admin (otherwise the next sync silently falls back to the legacy 30-day window = the gap we fix).
@@ -373,6 +389,7 @@ export async function POST(req) {
 
     return plaidJson({
       duplicates_removed: dupCheck ? dupCheck.removed : 0, duplicates_to_review: dupCheck ? dupCheck.to_review : 0, // v55.83-SU
+      awaiting_assignment:routing.waiting.size,
       synced: synced,
       refused: refused.length, refused_lines: refused.slice(0, 20), // v55.83-ABL
       new_lines: newLines == null ? null : Math.max(0, Math.min(newLines, synced)), // v55.83-ABL — lines the Hub did not have before this sync
@@ -420,6 +437,7 @@ export async function GET(req) {
     var scopeP = await privateScope(supabase, access.profileId);
     if (scopeP.error) return plaidJson({ error: scopeP.error + ' — nothing is shown rather than a private line.' }, { status: 503 });
     r.data = dropPrivate(r.data, scopeP);
+    if (access.isVerifiedSuperAdmin !== true) r.data = r.data.filter(t => !/^bc_/.test(t.wave_business_id));
     return plaidJson({ transactions: r.data, payroll_lines_note: payrollLinesNote(payZD) });
   } catch (e) {
     return plaidError(e);
