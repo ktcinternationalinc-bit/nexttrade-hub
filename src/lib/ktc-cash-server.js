@@ -27,7 +27,11 @@ async function load(db, who, s) {
   // Transactions for review but out of both income and expense totals here.
   const held = feed.rows.filter(l => l.bank_source === 'PNC' && (accounts.labels[l.account_id] || '').endsWith('1654') &&
     (l.posted_date || l.date) <= '2026-12-02');
-  const hold = new Set(held);
+  const brokerage = feed.rows.filter(l => l.bank_source === 'Wells Fargo' && (accounts.labels[l.account_id] || '').endsWith('6376') &&
+    !l.classification && /^(Increase|Decrease) from Brokerage activity$/i.test(l.name || ''));
+  const internal = feed.rows.filter(l => l.bank_source === 'Wells Fargo' && (accounts.labels[l.account_id] || '').endsWith('6376') &&
+    !l.classification && /^ONLINE TRANSFER (TO|FROM) KTC INTERNATIONAL ENTERPRISES LLC BUSINESS /i.test(l.name || ''));
+  const hold = new Set([...held, ...brokerage, ...internal]);
   const eligible = feed.rows.filter(l => !hold.has(l));
   const privateAdditional = Object.keys(accounts.private).some(id => accounts.private[id] && (accounts.labels[id] || '').endsWith('2035'));
   const allowed = l => who.privateAll || (!accounts.private[l.account_id] &&
@@ -52,9 +56,20 @@ async function load(db, who, s) {
       }
     }
   }
+  // A parent amount is authoritative. Duplicate allocation sets can link the
+  // same receipt twice. Keep the original splits in storage for review.
+  const allocationReview = [];
+  for (const line of visible) {
+    const parts = line.parts;
+    if (!parts || parts.reduce((sum, x) => sum + x.minor, 0) === Math.round(Number(line.amount_abs) * 100)) continue;
+    allocationReview.push(line);
+    if (!line.classification || !parts.every(p => p.category === line.classification)) line.classification = null;
+    delete line.parts;
+  }
   // The feed holds approved choices. A read must never promote a suggestion to a saved category.
   const merged = combineKtcSources(archive.rows, eligible.map(l => byId.get(l.id) || l), accounts, who.privateAll, KTC_WAVE_LAST_DAY);
-  return { held, archive: merged.archive, visible: merged.bank.filter(l => allowed(l) && inRange(l,s)), accounts,
+  return { held: held.filter(allowed), brokerage: brokerage.filter(allowed), allocationReview,
+    archive: merged.archive, visible: merged.bank.filter(l => allowed(l) && inRange(l,s)), accounts,
     categories: categories.data, hidden: eligible.filter(l => inRange(l,s)).length - visible.length };
 }
 
@@ -72,6 +87,10 @@ export async function cashSegment(db, who, s, out, range) {
   if (data.fail) return data;
   const held = data.held.filter(l => inRange(l,s)).length;
   if (held && out.notes) out.notes.push(held + ' PNC 1654 entries also appear in RTM. These entries await ownership review and are excluded from KTC cash totals.');
+  const unallocated = data.brokerage.filter(l => inRange(l,s)).length;
+  if (unallocated && out.notes) out.notes.push(unallocated + ' uncategorized brokerage movements are in Bank transactions for review. They are outside operating totals until classified.');
+  const badSplits = data.allocationReview.filter(l => inRange(l,s)).length;
+  if (badSplits && out.notes) out.notes.push('Please review the splits on ' + badSplits + (badSplits === 1 ? ' bank entry.' : ' bank entries.') + ' Each original payment counts once.');
   const archive = data.archive.filter(l => inRange(l, s));
   const a = archiveCash(archive);
   const b = bankCash(data.visible.filter(l => inRange(l, s)), data.accounts, data.categories);

@@ -397,7 +397,7 @@ export default function PortalIncomeExpenses(props) {
                     <td style={Object.assign({}, cell, { borderLeft: '3px solid ' + (isOpen ? GOLD : 'transparent') })}>
                       <span style={{ fontWeight: 600 }}>{r.account}</span>
                       {r.adjustment && <span style={{ color: C.dim, fontSize: 12 }}> · cash-basis line, no lines of its own</span>}
-                      {r.uncategorized && <span style={{ background: C.check, color: '#000', fontSize: 11, fontWeight: 700, padding: '1px 6px', marginLeft: 6 }}>Uncategorised in Wave</span>}
+                      {r.uncategorized && <span style={{ background: C.check, color: '#000', fontSize: 11, fontWeight: 700, padding: '1px 6px', marginLeft: 6 }}>Needs a category</span>}
                       {r.guessed && <span title="Sorted by its name — the accountant confirms it" style={{ background: '#3f3f46', color: '#fff', fontSize: 11, fontWeight: 700, padding: '1px 6px', marginLeft: 6 }}>Sorted by name</span>}
                       {r.moved_lines > 0 && <span style={{ color: GOLD, fontSize: 12 }}> · {r.moved_lines} moved here</span>}
                       {r.payroll && <span style={{ color: C.dim, fontSize: 12 }}> · payroll</span>}

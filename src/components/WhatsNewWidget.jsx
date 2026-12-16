@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AHS.34', date: '2026-12-16', label: 'Cash report review', items: [
+      'When the saved splits add up to more or less than a payment, the cash report counts the payment once and flags the split for review.',
+      'Uncategorized brokerage movements stay available for review in Bank transactions until you classify them.',
+    ] },
   { version: 'v55.83-AHS.33', date: '2026-12-16', label: 'Bank activity and cash reports', items: [
       'The KTC account list now includes M&T by name, even when a connected account has no entries for the selected dates.',
       'KTC cash reports show Amex charges and refunds by card. Matching copies and payments toward the card balance stay out of expenses.',

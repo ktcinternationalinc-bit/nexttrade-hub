@@ -76,5 +76,16 @@ async function run(y,report,extras={}){
  check((await run(2026,'profit_loss')).status===403,'payroll denied');
  check((await run(2026,'ie_categories')).status===403,'payroll IE denied');fake.payroll=true;
  fail=true;check((await run(2025,'profit_loss')).status===503,'split read error');fail=false;
+ fake.privateAll=false;
+ bank=bank.filter(l=>l.id!=='pay');
+ add('2026-06-08','receipt',-31000,{classification:'sale',account_id:'c',bank_source:'Chase'});
+ for(const amount of [1514,29486,1514,29486])splits.push({bank_transaction_id:'receipt',category:'sale',split_amount:amount});
+ accounts.push({plaid_account_id:'broker',mask:'6376',wave_business_id:ktc,type:'depository',is_private:false,name:'Cash'});
+ add('2026-11-05','unconfirmed',4000,{classification:null,account_id:'broker',bank_source:'Wells Fargo',name:'Decrease from Brokerage activity'});
+ for(const k of ['profit_loss','ie_categories','pnl_months']){
+   const res=await run(2026,k);
+   check(res.status===200&&res.d.net_minor===3099700,k+' counts a receipt with repeated splits once and holds unclassified brokerage movements');
+   if(k!=='pnl_months')check(res.j.notes.some(n=>n.includes('review the splits')),k+' split note');
+ }
  console.log('Failed checks',bad);process.exitCode=bad?1:0;
 })().catch(e=>{console.error(e);process.exitCode=1});
