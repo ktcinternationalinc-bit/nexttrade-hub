@@ -24,6 +24,12 @@ export function orderFeedKeys(has) {
     : has('orders.manage'));
 }
 
+// Admin/Manager is stored as "admin" in Settings. Staff who manage orders
+// can still work on those orders without receiving management warnings.
+export function reviewsVendorPayments(role, canManageOrders) {
+  return role === 'super_admin' || (canManageOrders && ['admin', 'manager', 'accounting_manager'].includes(role));
+}
+
 export function orderFeedKey(taskId) {
   const key = String(taskId || '').split(':', 1)[0];
   return ORDER_FEED_KEYS.includes(key) ? key : null;

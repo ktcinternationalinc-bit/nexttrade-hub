@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AHS.37', date: '2026-12-17', label: 'Large training files and payment warnings', items: [
+      'Upload large videos and documents in the Training Library. Keep the upload panel open to retry an interrupted transfer from where it stopped.',
+      'If recorded payments exceed a trucker or freight forwarder invoice, the team can continue. Super admins and managers with order access see the difference in My Work Feed and can open the payments for review.',
+    ] },
   { version: 'v55.83-AHS.36', date: '2026-12-16', label: 'Account history in All Transactions', items: [
       'Expand the summary to see how many transactions fall outside the selected dates for each account, along with the earliest and latest dates.',
       'If you can change the date range, choose All dates to load your available history. The summary and the list use the same checks for duplicate entries.',

@@ -23,6 +23,43 @@ function calendarDay(value) {
   return Number.isFinite(timestamp) && new Date(timestamp).toISOString().startsWith(day) ? day : '';
 }
 
+function orderDay({ order, deadline }) {
+  return calendarDay(order.shipped_date) || calendarDay(deadline?.scheduled) || calendarDay(order.created_at);
+}
+
+function paymentCents(value) {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(value ?? '').trim());
+  if (!match) return null;
+  const cents = Number(match[1] + (match[2] || '').padEnd(2, '0'));
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+}
+
+// The Warehouse stores the sum of payment history in the wire amount fields.
+// Keep one warning per saved invoice, including after the order closes. A corrected total clears it on refresh.
+export function vendorPaymentWarnings(orders, { source, host }, floor) {
+  const warnings = [];
+  for (const evaluation of orders) {
+    const { order, closedPaymentRow: row } = evaluation;
+    const id = Number(order.id);
+    if (!row || !Number.isSafeInteger(id) || id < 1 || order.status === 'cancelled' ||
+        /^\s*test\b/i.test(order.customer_name || '') || (floor && orderDay(evaluation) < floor)) continue;
+    function check(lane, invoice, status, total, paid) {
+      const totalCents = paymentCents(total);
+      const paidCents = paymentCents(paid);
+      if (status !== 'yes' || !totalCents || !paidCents || paidCents <= totalCents) return;
+      warnings.push({
+        key: [source, id, lane].join(':'), release: String(order.release_number || '').trim() || 'Order #' + id,
+        lane, invoice: String(invoice || '').trim(), totalCents, paidCents, excessCents: paidCents - totalCents,
+        href: sectionLink('https://' + host + '/admin/orders/edit-order/' + id, 'closed'),
+      });
+    }
+    // These two invoice field names are the original Warehouse column names.
+    check('Freight forwarder', row.ff_invoivce, row.ff_paid, row.ff_invoice_total, row.ff_wire_amount);
+    check('Trucker', row.ff_invoice, row.trucker_paid, row.trucker_invoice_total, row.trucker_wire_amount);
+  }
+  return warnings;
+}
+
 function shippedDateHasPassed(value, now) {
   const day = calendarDay(value);
   if (!day) return false;
@@ -158,7 +195,7 @@ export function orderWorkFeed(orders, { source, taskKeys, floor, checks, archive
     if (rank < 0 || !Number.isSafeInteger(orderId) || orderId < 1 || releaseKeys.length !== 1 ||
         releaseCounts.get(releaseKeys[0]) !== 1 || /^\s*test\b/i.test(order.customer_name || '') ||
         archived(order) || !Array.isArray(items)) continue;
-    const day = calendarDay(order.shipped_date) || calendarDay(deadline?.scheduled) || calendarDay(order.created_at);
+    const day = orderDay(evaluation);
     if (floor && (!day || day < floor)) continue;
 
     const open = order.status !== 'closed';

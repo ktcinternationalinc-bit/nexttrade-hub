@@ -20,7 +20,7 @@ stub(path.join(root, 'src/lib/hub-fetch.js'), { hubFetch: function (url, opts) {
   if (url.indexOf('/api/work-feed/assignments') >= 0) { srv.calls.push({ url: url, action: 'assignments' }); var aj = srv.assignments || ownsAll(); /* Max 9 Dec: the feed shows only the person's own work, so these journeys run as the owner of every task (a team view: the viewed person is the backup) */ return Promise.resolve({ status: 200, json: function () { return Promise.resolve(aj); } }); } // v55.83-AAH
   if (url.startsWith('/api/work-feed/team?')) return Promise.resolve(srv.team);
   var b = JSON.parse(opts.body); srv.calls.push({ url: url, action: b.action, user: b.user_id, subject: b.feed_for });
-  var j = url.endsWith('/order-monitor') ? { ok: true, source: 'nextrade-live', taskKeys: [], tasks: [], resolved: [] }
+  var j = url.endsWith('/order-monitor') ? { ok: true, source: 'nextrade-live', taskKeys: [], tasks: [], resolved: [], paymentWarnings: srv.warnings }
     : url.endsWith('/shipping') ? srv.shipping : url.indexOf('/bills') >= 0 ? { ok: true, bills: srv.bills } : { ok: true, packages: srv.packages, funding_open: [] };
   return Promise.resolve({ status: 200, json: function () { return Promise.resolve(j); } });
 } });
@@ -221,6 +221,26 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
   srv.team = { ok: false, json: async () => ({ error: 'That work feed is unavailable.' }) };
   await refreshFeed();
   check('06c: revoking team access clears the report’s list', feed() === null && txt(out).includes('That work feed is unavailable.'));
+
+  H.states = []; H.effects = []; H.refs = [];
+  srv.assignments = { ok: true, tasks: {}, names: {} };
+  srv.warnings = [{ key: 't', release: '1002-1209', invoice: '36192', lane: 'Trucker', totalCents: 150000,
+    paidCents: 185000, excessCents: 35000, href: quote.target.href + '#closed_status_submission' }];
+  props = { userProfile: { id: 'u-manager', role: 'admin' }, modulePerms: { ...MGR, 'orders.monitor': true, 'orders.manage': true } };
+  await flush();
+  check('07a: manager sees a payment warning without owning any tasks', /36192/.test(txt(out)) && /350\.00/.test(txt(out)) && /1,500\.00/.test(txt(out)) && /1,850\.00/.test(txt(out)));
+  check('07b: the review link goes directly to the payment section', findAll(out, n => n.type === 'a' && n.props.href === srv.warnings[0].href).length === 1);
+  await refreshFeed();
+  check('07c: a repeat refresh shows the same warning only once', findAll(out, n => n.props?.['data-testid'] === 'vendor-payment-warning').length === 1);
+  props.userProfile = { ...props.userProfile, role: 'staff' };
+  await flush();
+  check('07d: role change hides personal payment details immediately', !txt(out).includes('36192'));
+  props.userProfile = { ...props.userProfile, role: 'super_admin' };
+  await flush();
+  check('07e: super admin sees the same warning', txt(out).includes('36192'));
+  srv.warnings = [];
+  await refreshFeed();
+  check('07f: warning clears after correction', !txt(out).includes('36192'));
 
   console.log('\n' + pass + ' passed, ' + failN + ' failed'); if (failN) { process.exit(1); }
 })().catch(function (e) { console.log('CRASH ' + (e && e.stack || e)); process.exit(1); });

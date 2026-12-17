@@ -24,7 +24,7 @@ import { warehouseFeedConfig, feedIdentityProblem } from '../../../../lib/wareho
 import { readFeedBody } from '../../../../lib/warehouse-feed-read'; // v55.83-YA
 import { fetchAllPagesStrict } from '../../../../lib/paged-fetch';
 import { isInvoiceSettled, isSettleSqlMissing } from '../../../../lib/invoice-settled'; // Max 11 Dec 2026 — a settled invoice lets the order close
-import { orderWorkFeed } from '../../../../lib/order-work-feed';
+import { orderWorkFeed, vendorPaymentWarnings } from '../../../../lib/order-work-feed';
 import { observeShippingDeadlines } from '../../../../lib/work-shipping-deadline';
 import { referenceBadges } from '../../../../lib/america-reference-25';
 import { deliveryFacts24 } from '../../../../lib/order-delivery-24';
@@ -174,6 +174,8 @@ async function loadAll(db, opts) {
     ev.ship_day = delivery.ship_day;
     ev.client_docs = delivery.client_docs;
     ev.ship_at = delivery.ship_at;
+    // Use the same latest saved row as the checklist. Never serialize bank or payment history in a report.
+    if (opts?.reviewPayments && rows.closed) Object.defineProperty(ev, 'closedPaymentRow', { value: rows.closed });
     // The scheduled delivery observer needs this after badge matching. Keep it out of report JSON.
     const shipping = rows.shipping_in_process;
     if (shipping) Object.defineProperty(ev, 'reference_row', {
@@ -408,7 +410,7 @@ export async function POST(req) {
       try {
         const scope = await orderWorkFeedScope(db, userId, body.feed_for);
         if (scope.error) return bad(scope.error, scope.status);
-        const all = await loadAll(db, { workFeed: true });
+        const all = await loadAll(db, { workFeed: true, reviewPayments: scope.reviewPayments });
         if (all.error || !all.tablesReady || !Array.isArray(all.feed.orders) ||
             !Array.isArray(all.feed.requirements ?? all.feed.stages)) {
           return bad('Warehouse orders and their checklist could not be verified.', 503);
@@ -419,10 +421,11 @@ export async function POST(req) {
         if (current.error) return bad(current.error, current.status);
         const taskKeys = scope.taskKeys.filter(key => current.taskKeys.includes(key));
         if (!taskKeys.length) return bad('This Orders work feed is unavailable.', 403);
+        const floor = [scope.floor, current.floor].filter(Boolean).sort().pop();
         const tasks = orderWorkFeed(all.orders, {
           source: all.cfg.source,
           taskKeys,
-          floor: [scope.floor, current.floor].filter(Boolean).sort().pop(),
+          floor,
           checks: body.checks,
           archived: order => !!matchingArchive(archive.map, order.id, order.release_number),
           invoiceReviewed: ({ order, invoice_release_linked: linked }) => {
@@ -430,6 +433,9 @@ export async function POST(req) {
             return review.origin === 'review' && ['non_issue', 'corrected'].includes(review.choice);
           },
         });
+        if (scope.reviewPayments && current.reviewPayments) {
+          tasks.paymentWarnings = vendorPaymentWarnings(all.orders, all.cfg, floor);
+        }
         return NextResponse.json({ ok: true, source: all.cfg.source, taskKeys, ...tasks }, { headers: { 'Cache-Control': 'private, no-store' } });
       } catch {
         return bad('Orders could not be verified. Refresh to try again.', 503);

@@ -9,6 +9,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { hubFetch } from '../lib/hub-fetch';
 import { supabase } from '../lib/supabase';
+import { uploadTrainingFile } from '../lib/training-upload';
 import { AUDIENCES, LEVELS, LEVEL_LABEL, KIND_ICON, fileKindOf, topCategories, childCategories, categoryCounts, formatBytes, cleanList } from '../lib/training-library';
 
 var API = '/api/training';
@@ -120,15 +121,10 @@ function AddPanel(props) {
   var [progress, setProgress] = useState([]);
   var [err, setErr] = useState('');
   var inputRef = useRef(null);
+  var transfers = useRef(new WeakMap());
 
-  function uploadOne(file) {
-    return postJson({ action: 'upload_start', file_name: file.name, mime_type: file.type, size_bytes: file.size }).then(function (s) {
-      if (!s.ok) { throw new Error(s.error || 'The upload could not start.'); }
-      return supabase.storage.from(s.bucket).uploadToSignedUrl(s.path, s.token, file, { contentType: file.type || 'application/octet-stream' }).then(function (u) {
-        if (u.error) { throw new Error('The file did not upload (' + u.error.message + ').'); }
-        return postJson({ action: 'upload_finish', path: s.path, file_name: file.name, mime_type: file.type, size_bytes: file.size, note: note });
-      });
-    }).then(function (f) { if (!f.ok) { throw new Error(f.error || 'The upload could not be saved.'); } return f.item; });
+  function put(target, bytes) {
+    return supabase.storage.from(target.bucket).uploadToSignedUrl(target.path, target.token, bytes, { contentType: bytes.type || 'application/octet-stream' });
   }
   function go() {
     setErr('');
@@ -143,20 +139,28 @@ function AddPanel(props) {
     }
     if (!files.length) { setErr('Pick one or more files.'); return; }
     setBusy(true);
-    var done = []; var list = files.slice();
+    var done = []; var retry = []; var list = files.slice();
     setProgress(list.map(function (f) { return { name: f.name, state: 'waiting' }; }));
     function step(i) {
       if (i >= list.length) {
-        setBusy(false); setFiles([]); setNote(''); if (inputRef.current) { inputRef.current.value = ''; }
-        if (done.length) { props.onAdded(done); }
+        setBusy(false); setFiles(retry);
+        if (!retry.length) { setNote(''); if (inputRef.current) { inputRef.current.value = ''; } }
+        if (done.length) { props.onAdded(done, retry.length > 0); }
         return;
       }
-      setProgress(function (p) { return p.map(function (x, k) { return k === i ? Object.assign({}, x, { state: 'uploading' }) : x; }); });
-      uploadOne(list[i]).then(function (item) {
+      var file = list[i];
+      var transfer = transfers.current.get(file) || { next: 0 };
+      transfers.current.set(file, transfer);
+      function report(percent) {
+        setProgress(function (p) { return p.map(function (x, k) { return k === i ? Object.assign({}, x, { state: 'uploading', percent: percent }) : x; }); });
+      }
+      report(0);
+      uploadTrainingFile(file, note, transfer, postJson, put, report).then(function (item) {
         done.push(item);
         setProgress(function (p) { return p.map(function (x, k) { return k === i ? Object.assign({}, x, { state: 'done' }) : x; }); });
         step(i + 1);
       }, function (e) {
+        retry.push(file);
         setProgress(function (p) { return p.map(function (x, k) { return k === i ? Object.assign({}, x, { state: 'failed', error: (e && e.message) || 'failed' }) : x; }); });
         step(i + 1);
       });
@@ -167,26 +171,26 @@ function AddPanel(props) {
     <div className="rounded-xl border border-slate-300 bg-white p-4 mt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-bold">➕ Add training material</h4>
-        <button className={BTN} onClick={props.onClose}>Close</button>
+        <button className={BTN} onClick={props.onClose} disabled={busy}>Close</button>
       </div>
       <div className="flex gap-1 mt-2" role="tablist">
         {[['file', '📄 Files (PDF, Word, PowerPoint, video, picture)'], ['link', '🔗 A link (YouTube, website …)']].map(function (m) {
-          return <button key={m[0]} role="tab" aria-selected={mode === m[0]} onClick={function () { setMode(m[0]); }} className={'rounded border px-3 py-1 text-sm ' + (mode === m[0] ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-300')}>{m[1]}</button>;
+          return <button key={m[0]} role="tab" disabled={busy} aria-selected={mode === m[0]} onClick={function () { setMode(m[0]); setErr(''); }} className={'rounded border px-3 py-1 text-sm ' + (mode === m[0] ? 'border-sky-700 bg-sky-700 text-white' : 'border-slate-300')}>{m[1]}</button>;
         })}
       </div>
-      {mode === 'file' && <input ref={inputRef} type="file" multiple className="mt-3 block text-sm" onChange={function (e) { setFiles(Array.prototype.slice.call(e.target.files || [])); }} />}
+      {mode === 'file' && <input ref={inputRef} type="file" multiple disabled={busy} className="mt-3 block text-sm" onChange={function (e) { setFiles(Array.prototype.slice.call(e.target.files || [])); setErr(''); setProgress([]); }} />}
       {mode === 'link' && <div className="grid gap-2 mt-3 md:grid-cols-2">
         <input className={INPUT} placeholder="https://…" value={url} onChange={function (e) { setUrl(e.target.value); }} />
         <input className={INPUT} placeholder="Title (optional — the AI suggests one)" value={linkTitle} onChange={function (e) { setLinkTitle(e.target.value); }} />
       </div>}
       <textarea className={INPUT + ' mt-2 w-full'} rows={2} placeholder="A note about it (optional) — helps the AI, and is a must for videos and links: what it teaches, who it is for" value={note} onChange={function (e) { setNote(e.target.value); }} />
       {err && <div role="alert" className="mt-2 rounded border border-rose-400 bg-rose-50 p-2 text-sm text-rose-800">{err}</div>}
-      {progress.length > 0 && <ul className="mt-2 text-sm">{progress.map(function (p, i) {
-        return <li key={i}>{p.state === 'done' ? '✓' : p.state === 'failed' ? '✗' : p.state === 'uploading' ? '⏳' : '·'} {p.name}{p.error ? ' — ' + p.error : ''}</li>;
+      {mode === 'file' && progress.length > 0 && <ul className="mt-2 text-sm" aria-live="polite">{progress.map(function (p, i) {
+        return <li key={i}>{p.state === 'done' ? '✓' : p.state === 'failed' ? '✗' : p.state === 'uploading' ? '⏳' : '·'} {p.name}{p.state === 'uploading' ? (p.percent === 100 ? ' — Verifying…' : ' — ' + p.percent + '%') : ''}{p.error ? ' — ' + p.error : ''}</li>;
       })}</ul>}
       <div className="mt-3 flex gap-2 items-center">
-        <button className={BTN_MAIN} onClick={go} disabled={busy}>{busy ? 'Uploading…' : (mode === 'link' ? 'Add the link' : 'Upload')}</button>
-        <span className="text-xs text-slate-500">After the upload the AI reads it and suggests the filing; you check it and save.</span>
+        <button className={BTN_MAIN} onClick={go} disabled={busy}>{busy ? 'Uploading…' : mode === 'link' ? 'Add the link' : progress.some(function (p) { return p.state === 'failed'; }) ? 'Retry failed uploads' : 'Upload'}</button>
+        <span className="text-xs text-slate-500">{mode === 'file' && (busy || progress.some(p => p.state === 'failed')) ? 'Keep this panel open so you can resume an interrupted upload.' : 'After upload, review the suggested filing and save it.'}</span>
       </div>
     </div>
   );
@@ -357,8 +361,9 @@ export default function TrainingLibraryTab() {
       load();
     }, function () { setEditing({ item: item, suggestion: null, aiBusy: false, aiError: 'The server could not be reached.' }); });
   }
-  function onAdded(list) {
-    setPanel(''); load();
+  function onAdded(list, keepOpen) {
+    if (!keepOpen) { setPanel(''); }
+    load();
     if (list.length === 1) { askAI(list[0]); return; }
     // several files: the AI files them one after the other; each then waits under "Needs your check"
     setNote('🤖 The AI is filing ' + list.length + ' items one after the other — they appear under "Needs your check" as they finish.');

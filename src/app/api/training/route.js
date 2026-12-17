@@ -2,7 +2,8 @@
 // GET  ?view=library [&q=&category=&audience=&level=&archived=1]  → categories + items (search: title, summary, tags, who-for, content)
 // GET  ?view=record [&user=<id>|all]                              → training record: who opened which item, when
 // GET  ?view=history&id=<item>                                     → everything that happened to one item
-// POST { action, ... }: upload_start, upload_finish, add_link, analyze, save, archive, restore, open,
+// GET  ?view=file&ticket=...                                       → signed stream for a multipart file
+// POST { action, ... }: upload_start, upload_parts, upload_finish, add_link, analyze, save, archive, restore, open,
 //                       category_create, category_rename, category_move, category_archive, category_restore
 // Who: the VERIFIED signed-in person (never an id from the browser). training.view is ON for everyone unless switched OFF;
 // training.upload adds material and edits one's own; training.manage does categories, moves / edits / archives anything and sees
@@ -12,6 +13,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { authorizeBankVisibility } from '../../../lib/bank-visibility';
 import { trainingCaller, fileWithAI, TRAINING_AI_MODEL } from '../../../lib/training-library-server';
+import { isTrainingParts, signTrainingParts, trainingPartsInfo, trainingPartsLink, streamTrainingParts } from '../../../lib/training-parts-server';
 import { signedUploadTarget, signedOpenLink, fileInfo, safeStoragePath, pathIsUnder, OPEN_LINK_SECONDS } from '../../../lib/private-files-server';
 import { TRAINING_BUCKET, validateFiling, validCategoryName, validUrl, cleanText, searchWords, makeSnippet, buildSearchText,
   liveCategories, categoryPath, categoryCounts, opensInline } from '../../../lib/training-library';
@@ -57,13 +59,14 @@ function canEditItem(who, item) { return who.access.manage === true || (who.acce
 
 // ---------- GET ----------
 export async function GET(req) {
+  var u = new URL(req.url);
+  var view = u.searchParams.get('view') || 'library';
+  // The authenticated open action signs exactly one file for native browser players and downloads.
+  if (view === 'file') { return streamTrainingParts(req, u.searchParams.get('ticket'), createClient); }
   var who = await trainingCaller(req, createClient, authorizeBankVisibility);
   if (who.error) { return fail(who.error, who.status); }
   if (!who.access.view) { return fail('The Training Library is switched off for you — ask the super admin.', 403); }
   var db = who.db;
-  var u = new URL(req.url);
-  var view = u.searchParams.get('view') || 'library';
-
   if (view === 'library') {
     var cats = await readCategories(db);
     if (cats.error) { return dbFail(cats.error); }
@@ -217,12 +220,21 @@ export async function POST(req) {
     return reply({ ok: true, bucket: target.bucket, path: target.path, token: target.token });
   }
 
+  if (action === 'upload_parts') {
+    if (!who.access.upload) { return fail(NEED_UPLOAD, 403); }
+    var batch = await signTrainingParts(db, who.profileId, body);
+    return batch.ok ? reply(batch) : fail(batch.error, batch.status);
+  }
+
   if (action === 'upload_finish') {
     if (!who.access.upload) { return fail(NEED_UPLOAD, 403); }
     var p = String(body.path || '');
-    if (!pathIsUnder(p, 'u/' + who.profileId)) { return fail('That upload does not belong to you.', 403); }
-    var info = await fileInfo(db, TRAINING_BUCKET, p);
-    if (!info.ok) { return fail(info.error, 409); }
+    var parts = isTrainingParts(p);
+    if (!parts && !pathIsUnder(p, 'u/' + who.profileId)) { return fail('That upload does not belong to you.', 403); }
+    var info = parts ? await trainingPartsInfo(db, who.profileId, p) : await fileInfo(db, TRAINING_BUCKET, p);
+    if (parts && info.status === 409) { return reply({ ok: false, error: info.error, restart: true }, 409); }
+    if (!info.ok) { return fail(info.error, info.status || 409); }
+    if (parts && info.size !== body.size_bytes) { return fail('The upload size changed. Try again.', 409); }
     var fileName = cleanText(body.file_name, 300) || p.substring(p.lastIndexOf('/') + 1);
     var title0 = fileName.replace(/\.[A-Za-z0-9]{1,6}$/, '').replace(/[_-]+/g, ' ').trim() || fileName;
     var row = { kind: 'file', title: title0, storage_bucket: TRAINING_BUCKET, storage_path: p, file_name: fileName,
@@ -230,6 +242,12 @@ export async function POST(req) {
       note: cleanText(body.note, 2000) || null, ai_status: 'pending', created_by: who.profileId, updated_by: who.profileId };
     row.search_text = buildSearchText(row, []);
     r = await db.from('training_items').insert(row).select(ITEM_COLS).single();
+    if (parts && r.error && r.error.code === '23505') {
+      // A lost response after successful registration must not require uploading again.
+      var prior = await db.from('training_items').select(ITEM_COLS).eq('storage_bucket', TRAINING_BUCKET)
+        .eq('storage_path', p).eq('created_by', who.profileId).is('archived_at', null).maybeSingle();
+      if (prior.data) { return reply({ ok: true, item: prior.data }); }
+    }
     if (r.error) { return r.error.code === '23505' ? fail('That upload is already in the library.', 409) : dbFail(r.error, 'The upload could not be saved'); }
     await logEvent(db, { item_id: r.data.id, user_id: who.profileId, action: 'upload', details: { file_name: fileName, size_bytes: row.size_bytes, mime_type: row.mime_type } });
     return reply({ ok: true, item: r.data });
@@ -322,7 +340,8 @@ export async function POST(req) {
     else {
       // only types that are safe to show open in the tab; anything else (HTML, SVG, Office …) always comes as a download
       var inline = !body.download && opensInline(item.mime_type);
-      link = await signedOpenLink(db, item.storage_bucket, item.storage_path, OPEN_LINK_SECONDS, inline ? null : (item.file_name || 'training-file'));
+      link = isTrainingParts(item.storage_path) ? trainingPartsLink(item, inline)
+        : await signedOpenLink(db, item.storage_bucket, item.storage_path, OPEN_LINK_SECONDS, inline ? null : (item.file_name || 'training-file'));
     }
     if (!link.ok) { return fail(link.error, 503); }
     await logEvent(db, { item_id: item.id, user_id: who.profileId, action: 'open', details: { download: !!body.download } });

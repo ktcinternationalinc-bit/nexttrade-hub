@@ -163,6 +163,47 @@ test('verified sign-in, role restrictions and inaccessible manager subjects are 
   assert.equal(reads, initial);
 });
 
+test('only personal manager and super admin feeds see saved overpayments, including after closure', async () => {
+  const before = requirements.length;
+  const person = table.users.find(row => row.id === manager);
+  const row = { order_id: 111, order_status: 'closed', id: 20, updated_at: day(-1),
+    ff_invoice: '36192', trucker_paid: 'yes', trucker_invoice_total: '1500.00', trucker_wire_amount: '1850.00',
+    ff_invoivce: 'FF-01', ff_paid: 'yes', ff_invoice_total: '18.10', ff_wire_amount: '18.11',
+    trucker_wire_bank: 'private bank', ff_wire_bank: 'private bank' };
+  requirements.push(row, { ...row, id: 19, updated_at: day(-2), ff_invoice: 'older' },
+    { ...row, order_id: 109 }, { ...row, order_id: 104, trucker_paid: 'na', ff_invoice_total: null });
+  try {
+    const mine = async (token, body) => (await (await orderList(token, body)).json()).paymentWarnings;
+    const warnings = await mine('fixture-1');
+    assert.equal(warnings.length, 2);
+    assert.equal(warnings[0].invoice, 'FF-01');
+    assert.equal(warnings[0].excessCents, 1);
+    assert.deepEqual(warnings[1], {
+      key: source + ':111:Trucker', release: '1002-9111', lane: 'Trucker', invoice: '36192',
+      paidCents: 185000, totalCents: 150000, excessCents: 35000,
+      href: 'https://qa.nextrade-staging.com/admin/orders/edit-order/111#closed_status_submission',
+    });
+    assert.doesNotMatch(JSON.stringify(warnings), /private bank|older/);
+    assert.equal((await mine('fixture-6')).length, 4, 'super admin can see older orders too');
+    assert.equal(await mine('fixture-1', { feed_for: orderStaff }), undefined);
+    assert.equal(await mine('fixture-6', { feed_for: manager }), undefined);
+    assert.equal(await mine('fixture-3', { reviewPayments: true }), undefined);
+    person.role = 'admin';
+    assert.deepEqual(await mine('fixture-1'), warnings);
+    beforeWarehouseReply = () => { person.role = 'staff'; };
+    assert.equal(await mine('fixture-1'), undefined, 'role rechecked after reading Warehouse');
+    beforeWarehouseReply = null;
+    person.role = 'manager';
+    row.trucker_invoice_total = '1850.00';
+    row.ff_invoice_total = '18.12';
+    assert.deepEqual(await mine('fixture-1'), []);
+  } finally {
+    person.role = 'manager';
+    beforeWarehouseReply = null;
+    requirements.length = before;
+  }
+});
+
 test('signed-in manager roster and source access use direct reports and both permissions', async () => {
   const roster = await (await getTeam(request('/api/work-feed/team', 'fixture-1'))).json();
   assert.deepEqual(roster.people.map(person => person.id).sort(), [invoiceStaff, orderStaff, monitorOnly].sort());

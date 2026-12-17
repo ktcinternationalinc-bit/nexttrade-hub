@@ -14,7 +14,7 @@ import { acctAccess, screenHub } from '../lib/accounting-access';
 import { hubFetch } from '../lib/hub-fetch';
 import { egyptAccess } from '../lib/egypt-access';
 import WorkAssignmentsPanel from './WorkAssignmentsPanel'; // v55.83-AAH — admin / super admin pick who owns each task
-import { canAssign, COST_ENTRY_PERMISSION, SHIPPING_QUOTE_PERMISSIONS, SHIPPING_QUOTE_TASK, INBOUND_FEED_PERMISSIONS, INBOUND_INTAKE_FEED_PERMISSIONS, ORDER_FEED_KEYS, orderFeedKey, orderFeedKeys, taskOf, FEED_TASKS } from '../lib/work-feed-tasks';
+import { canAssign, COST_ENTRY_PERMISSION, SHIPPING_QUOTE_PERMISSIONS, SHIPPING_QUOTE_TASK, INBOUND_FEED_PERMISSIONS, INBOUND_INTAKE_FEED_PERMISSIONS, ORDER_FEED_KEYS, orderFeedKey, orderFeedKeys, reviewsVendorPayments, taskOf, FEED_TASKS } from '../lib/work-feed-tasks';
 import { effectiveSwitch } from '../lib/permission-aliases';
 import { COST_FEED_KEYS } from '../lib/profitability-work-feed';
 import CostEntryForm from './CostEntryForm';
@@ -75,6 +75,9 @@ function orderGroups(tasks) {
   });
 }
 
+const paymentFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+function paymentAmount(cents) { return paymentFormat.format(cents / 100); }
+
 var BG = '#000000'; var PANEL = '#0b0b0b'; var LINE = '#2a2a2a'; var INK = '#fafafa'; var SUB = '#a3a3a3'; var GREEN = '#22c55e'; var RED = '#dc2626'; var AMBER = '#f59e0b';
 var LABEL = { fontSize: 10, fontWeight: 800, letterSpacing: '0.12em', textTransform: 'uppercase', color: SUB };
 
@@ -130,6 +133,7 @@ export function WorkFeedView(props) {
   const [teamAccess, setTeamAccess] = useState(null);
   var isSuper = props.isSuperAdmin === true || (userProfile && userProfile.role === 'super_admin');
   var personalAccess = feedAccess(isSuper, props.modulePerms, userProfile && userProfile.role);
+  const reviewPayments = !subject && (isSuper || reviewsVendorPayments(userProfile?.role, personalAccess.canShipping));
   var rawAcc = subject ? teamAccess || {} : personalAccess; // what the switches open
   if (resolvedMem.user !== me) { resolvedMem = { user: me, list: [] }; } // never show one person's Resolved to another
   if (openMem.user !== me) { openMem = { user: me, groups: {} }; }
@@ -174,7 +178,7 @@ export function WorkFeedView(props) {
     const opened = orderFeedKey(returned?.key) ? returned : null;
     const previous = returned?.orders || lastOrders.current;
     const verdict = opened && { openedKey: opened.key, openedTitle: opened.title, unverified: true, order: true };
-    if (!keys?.length) {
+    if (!keys?.length && !reviewPayments) {
       lastOrders.current = null;
       setOrders(verdict ? { verdict } : null);
       return;
@@ -211,7 +215,8 @@ export function WorkFeedView(props) {
     }
     const next = { groups, source: answer.source, taskKeys, verdict };
     lastOrders.current = next;
-    setOrders(next);
+    // Warnings are personal. Keep them out of navigation history and assignment comparisons.
+    setOrders({ ...next, paymentWarnings: reviewPayments && Array.isArray(answer.paymentWarnings) ? answer.paymentWarnings : [] });
     afterCheck(true, groups, subject ? [] : compareFeed(previous, { groups }).fixed.filter(({ item }) => verified.has(item.key)), undefined, true);
   }
 
@@ -317,11 +322,11 @@ export function WorkFeedView(props) {
   // Codex AAA-01: on a normal sign-in the page shows before the person and their switches are known. Load when they are ready, and
   // again whenever the signed-in person or their effective access changes (a new person starts with an empty feed and no comparison).
   var accessKey = (feedUser || '') + '|' + [personalAccess.canBills, personalAccess.canWires, personalAccess.canInvoices, personalAccess.canCosts, personalAccess.canShipping, personalAccess.canInbound, personalAccess.canInboundMapping, personalAccess.perms.bills, personalAccess.perms.prepare, personalAccess.perms.signoff, personalAccess.perms.send].map(function (b) { return b ? 1 : 0; }).join('') + '|' + personalAccess.orderKeys.join(',')
-    + '|' + (asgReady ? 'own:' + Object.keys(mine).sort().join(',') : asg ? 'own-unread' : 'own-wait');
+    + '|' + reviewPayments + '|' + (asgReady ? 'own:' + Object.keys(mine).sort().join(',') : asg ? 'own-unread' : 'own-wait');
   useEffect(function () {
     setCostTask(null);
     setInboundTask(null);
-    if (!me || !asgReady || (!subject && !acc.any)) { seqRef.current++; prevRef.current = null; lastOrders.current = null; setOrders(null); setFeed(null); setErrs([]); setSince(null); setBusy(false); return; }
+    if (!me || !asgReady || (!subject && !acc.any && !reviewPayments)) { seqRef.current++; prevRef.current = null; lastOrders.current = null; setOrders(null); setFeed(null); setErrs([]); setSince(null); setBusy(false); return; }
     if (userRef.current !== me) { userRef.current = me; prevRef.current = null; setFeed(null); setSince(null); if (lastJump && lastJump.user !== me) { lastJump = null; } }
     load(null);
     return () => { seqRef.current++; orderRequest.current?.abort(); };
@@ -471,6 +476,7 @@ export function WorkFeedView(props) {
   }
   const orderKeys = (orders?.taskKeys || []).filter(key => personalAccess.orderKeys.includes(key) && acc.orderKeys?.includes(key));
   const visibleOrders = (orders?.groups || []).filter(group => orderKeys.includes(group.key));
+  const paymentWarnings = reviewPayments && asgReady ? orders?.paymentWarnings || [] : [];
   if (visibleOrders.length) feed = tally([...(feed?.groups || []), ...visibleOrders], feed?.inbound);
   resolved = resolved.filter(item => !orderFeedKey(item.key) || orderKeys.includes(orderFeedKey(item.key)));
   since = orders?.verdict || since;
@@ -511,7 +517,7 @@ export function WorkFeedView(props) {
       {!subject && blocked.length > 0 && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#1c1300', color: '#fde68a', border: '1px solid ' + AMBER }} data-testid="feed-assigned-not-visible">{'You are assigned: ' + blocked.map(function (k) { var t = taskOf(k); return t ? t.label + (t.live ? '' : ' (its feed items come in a later build)') : k; }).join(' · ') + '. ' + (blocked.some(function (k) { var t = taskOf(k); return t && t.live; }) ? 'Your account does not have the switch to see some of these (' + blocked.map(function (k) { var t = taskOf(k); return t && t.live ? t.needsWords : null; }).filter(Boolean).join(', ') + ') — ask the super admin. Being assigned does not open them.' : '')}</div>}
       {asg && asg.failed && <div role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }} data-testid="feed-owners-unread">The Hub could not read who owns which work, so nothing is shown. Press ↻ Refresh to try again.</div>}
       {!subject && !rawAcc.any && <div className="text-[12px] mb-2" style={{ color: SUB }}>No feed items for your switches. Use ⚙ Work assignments to choose who owns each task.</div>}
-      {asgReady && rawAcc.any && !ownedHere.length && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: PANEL, color: INK, border: '1px solid ' + LINE }} data-testid="feed-nothing-assigned">{subject ? 'No work is assigned to this person. The feed shows only work a person is the main person or backup for.' : 'No work is assigned to you. Your feed shows only work you are the main person or backup for — an admin or the super admin picks that in ⚙ Work assignments.'}</div>}
+      {asgReady && rawAcc.any && !ownedHere.length && !paymentWarnings.length && <div className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: PANEL, color: INK, border: '1px solid ' + LINE }} data-testid="feed-nothing-assigned">{subject ? 'No work is assigned to this person. The feed shows only work a person is the main person or backup for.' : 'No work is assigned to you. Your feed shows only work you are the main person or backup for — an admin or the super admin picks that in ⚙ Work assignments.'}</div>}
       {unowned.length > 0 && <div className="px-3 py-2 mb-2 flex flex-wrap items-center gap-2 text-[12px] font-bold" style={{ background: '#1c1300', color: '#fde68a', border: '1px solid ' + AMBER }} data-testid="feed-no-owner">
         <span style={{ flex: '1 1 320px', minWidth: 0 }}>{'Nobody owns: ' + unowned.map(function (t) { return t.label; }).join(' · ') + '. These are on no one’s work feed until a main person or backup is picked.'}</span>
         <button type="button" onClick={function () { setAsgOpen(true); }} className="px-3 py-1.5 text-[11px] font-extrabold" style={{ background: AMBER, color: '#000000', border: '1px solid ' + AMBER, borderRadius: 0 }}>Pick owners</button>
@@ -530,6 +536,15 @@ export function WorkFeedView(props) {
       {view === 'todo' && orders?.loading && <p role="status" className="mb-2 text-sm" style={{ color: SUB }}>Checking Warehouse orders…</p>}
       {view === 'todo' && orders?.error && <p role="status" className="mb-2 text-sm" style={{ color: '#fecaca' }}>{orders.error}</p>}
       {view === 'todo' && orders?.source === 'nextrade-staging' && <p role="status" className="mb-2 text-sm" style={{ color: '#fde68a' }}>Orders are from the Warehouse test copy.</p>}
+      {view === 'todo' && paymentWarnings.length > 0 && <section role="status" aria-label="Payment warnings" className="mb-3 px-3" style={{ background: '#1c1300', border: '1px solid ' + AMBER, color: '#fde68a' }}>
+        {paymentWarnings.map(warning => <div key={warning.key} className="py-3 flex flex-wrap gap-3 items-center" data-testid="vendor-payment-warning">
+          <div className="flex-1 text-sm" style={{ minWidth: 'min(100%, 230px)', overflowWrap: 'anywhere' }}>
+            <strong>Release {warning.release} · {warning.lane} payment exceeds invoice {warning.invoice} by {paymentAmount(warning.excessCents)}</strong>
+            <div className="mt-1 text-xs tabular-nums" style={{ color: INK }}>Recorded payments {paymentAmount(warning.paidCents)} · Invoice total {paymentAmount(warning.totalCents)}</div>
+          </div>
+          <a href={warning.href} target="_blank" rel="noopener noreferrer" className="px-3 py-2 text-xs font-bold" style={{ background: AMBER, color: BG }}>Review payments ↗</a>
+        </div>)}
+      </section>}
       {errs.map(function (e, ix) { return <div key={ix} role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }}>{e + (subject ? ' Press Refresh to try again.' : ' Refresh to verify current work before it moves to Resolved.')}</div>; })}
       {showInbound && feed?.inbound?.notice && <p role="status" className="mb-2 text-sm" style={{ color: '#fde68a' }} data-testid="inbound-coverage-notice">{feed.inbound.notice}</p>}
       {showInbound && feed?.inbound?.coverageLine && <div className="mb-3">{fold('details:inbound-coverage', 'Details: which warehouse loads were checked',
@@ -574,7 +589,7 @@ export function WorkFeedView(props) {
         {feed && view === 'pay' && !payN && !errs.length && <div className="px-4 py-6 text-center" style={{ background: PANEL, border: '1px solid ' + LINE }}>
           <div style={{ fontSize: 15, fontWeight: 900, color: GREEN }}>✓ No unpaid bills due</div>
           <div className="text-[12px] mt-1" style={{ color: SUB }}>Every validated bill due within 7 days is already on a wire.</div></div>}
-        {feed && view === 'todo' && !total && ownedHere.length > 0 && !errs.length && !feed.inbound?.notice && !orders?.loading && !orders?.error && <div className="px-4 py-6 text-center" style={{ background: PANEL, border: '1px solid ' + LINE }}>
+        {feed && view === 'todo' && !total && !paymentWarnings.length && ownedHere.length > 0 && !errs.length && !feed.inbound?.notice && !orders?.loading && !orders?.error && <div className="px-4 py-6 text-center" style={{ background: PANEL, border: '1px solid ' + LINE }}>
           <div style={{ fontSize: 15, fontWeight: 900, color: GREEN }}>{subject ? 'No open work in this view' : '✓ You are all caught up'}</div>
           <div className="text-[12px] mt-1" style={{ color: SUB }}>{subject ? 'Nothing is open in this person’s own work that you may see.' : 'Nothing is waiting in the work assigned to you.'}</div></div>}
         {/* 9 Dec: every group here is the person's own, so "mine first" separates nothing — high priority, then anything stuck, then the rest */}

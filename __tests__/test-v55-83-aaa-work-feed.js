@@ -134,9 +134,9 @@ check('41: Bills says where it was opened from and where Back goes (defaults unc
 var WT = R('src/components/WiresTab.jsx'); var WP = R('src/components/WirePackagesPanel.jsx');
 check('42: Wires opens that wire with the SAME open() as a click (read only, nothing written)', WT.indexOf('openWire={openWire}') > 0 && WP.indexOf("useEffect(function () { var ow = props.openWire; if (ow && ow.id) { open(ow.id); } }, [openWireN]);") > 0);
 // 9. build bookkeeping
-check('43: badge v55.83-AAA or a later three-letter build (AAG realign)', />v55\.83-[A-Z]{3}<\/span>/.test(P));
+check('43: the badge displays the current build from the release history', P.includes('>{BUILD_HISTORY[0].version}</span>'));
 var WN = R('src/components/WhatsNewWidget.jsx');
-check('44: What’s New: the AAA entry is there in plain words, and the newest entry is the badge (AAG realign)', WN.indexOf("    version: 'v55.83-AAA',") > 0 && WN.indexOf('📋 My work feed') > 0 && (function () { var top = /BUILD_HISTORY = \[\s*\{\s*version: '(v55\.83-[A-Z]+)'/.exec(WN); return !!top && P.indexOf('>' + top[1] + '</span>') > 0; })());
+check('44: What’s New retains the original feed entry and supplies the newest version to the badge', WN.includes("version: 'v55.83-AAA',") && WN.includes('📋 My work feed') && /export const BUILD_HISTORY = \[\s*\{\s*version: 'v55\.83-[A-Z]{3}(?:\.\d+)?'/.test(WN) && P.includes("import WhatsNewWidget, { BUILD_HISTORY } from '../components/WhatsNewWidget'"));
 check('45: existing assignment/shipping/team routes retain their migration-free baseline', ['assignments', 'shipping', 'team'].every(function (name) { return fs.existsSync(path.join(root, 'src/app/api/work-feed', name, 'route.js')); }) && !fs.existsSync(path.join(root, 'sql/v55-83-aaa.sql')) && !fs.existsSync(path.join(root, 'sql/v55-83-AAH-work-assignments.sql')));
 
 console.log('\n' + pass + ' passed, ' + failN + ' failed'); if (failN) { process.exit(1); }

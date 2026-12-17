@@ -1,7 +1,7 @@
 import { isActiveUser } from './active-users';
 import { egyptAccess } from './egypt-access';
 import { loadUserPermissions, userHasPermission } from './server-permissions';
-import { COST_ENTRY_PERMISSION, SHIPPING_QUOTE_READ_PERMISSIONS, orderFeedKeys } from './work-feed-tasks';
+import { COST_ENTRY_PERMISSION, SHIPPING_QUOTE_READ_PERMISSIONS, orderFeedKeys, reviewsVendorPayments } from './work-feed-tasks';
 import { windowFloorFor } from './visibility-window-server';
 
 const WORK_FEED_SOURCES = {
@@ -70,6 +70,8 @@ export async function orderWorkFeedScope(db, viewerId, subjectId) {
   if (viewer.readError || subject.readError) return { error: 'Orders access could not be verified.', status: 503 };
   const taskKeys = managedOrderFeedKeys(viewer, subject);
   if (!taskKeys.length) return { error: 'This Orders work feed is unavailable.', status: 403 };
+  // A personal management warning must never travel with a team member's feed.
+  const reviewPayments = !subjectId && reviewsVendorPayments(viewer.role, userHasPermission(viewer, 'orders.manage'));
   const window = await windowFloorFor(db, viewer.isSuperAdmin ? subject : viewer);
-  return window.error ? { error: window.error, status: 503 } : { taskKeys, floor: window.floor };
+  return window.error ? { error: window.error, status: 503 } : { taskKeys, floor: window.floor, reviewPayments };
 }

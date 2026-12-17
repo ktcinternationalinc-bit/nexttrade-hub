@@ -7,6 +7,7 @@ import { authorizeBankVisibility } from './bank-visibility';
 import { loadUserPermissions } from './server-permissions';
 import { effectiveSwitch } from './permission-aliases';
 import { readFileBytes } from './private-files-server';
+import { isTrainingParts, readTrainingPartsForAI } from './training-parts-server';
 import { officeText } from './office-text';
 import { trainingAccessFrom, fileKindOf, AI_READ_LIMITS, MAX_CONTENT_CHARS, SUGGESTION_SCHEMA, FILING_SYSTEM, buildFilingText,
   normalizeSuggestion, liveCategories } from './training-library';
@@ -53,7 +54,9 @@ export async function materialForAI(db, item) {
   } else if (item.size_bytes && item.size_bytes > limit) {
     meta.readNote = 'The file is too big to read here, so file it from its name and the note.';
   } else {
-    var got = await readFileBytes(db, item.storage_bucket, item.storage_path, limit);
+    var got = isTrainingParts(item.storage_path)
+      ? await readTrainingPartsForAI(db, item.storage_path, limit)
+      : await readFileBytes(db, item.storage_bucket, item.storage_path, limit);
     if (!got.ok) {
       meta.readNote = got.tooBig ? 'The file is too big to read here, so file it from its name and the note.' : 'The file could not be read, so file it from its name and the note.';
     } else if (kind === 'pdf') {

@@ -6,7 +6,7 @@
 var path = require('path'); var Module = require('module'); var fs = require('fs'); var zlib = require('zlib'); var crypto = require('crypto');
 var root = path.join(__dirname, '..');
 process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://placeholder.supabase.co'; process.env.SUPABASE_SERVICE_ROLE_KEY = 'service-key';
-require(path.join(root, 'node_modules/sucrase/register'));
+require('sucrase/register');
 var pass = 0, failN = 0;
 function check(label, cond, extra) { if (cond) { pass++; } else { failN++; } console.log((cond ? '  ✓ ' : '  ✗ FAIL: ') + label + (cond ? '' : '  ' + JSON.stringify(extra === undefined ? '' : extra).slice(0, 600))); }
 console.log('Training library');
@@ -19,15 +19,18 @@ var spPath = path.join(root, 'src/lib/server-permissions.js');
 var bvStub = path.join(stubDir, '.training-bv-stub.js');
 var spStub = path.join(stubDir, '.training-sp-stub.js');
 var sdkStub = path.join(stubDir, '.training-sdk-stub.js');
+var storeStub = path.join(stubDir, '.training-store-stub.js');
+fs.writeFileSync(storeStub, 'module.exports = { createClient: function () { return global.__TL_DB; } };');
 fs.writeFileSync(bvStub, 'module.exports = { authorizeBankVisibility: function () { var w = global.__TL_WHO; if (!w) { var e = new Error("Sign in"); e.status = 401; return Promise.reject(e); } return Promise.resolve({ db: global.__TL_DB, profileId: w.id, isVerifiedSuperAdmin: w.super === true }); } };');
 fs.writeFileSync(spStub, 'module.exports = { loadUserPermissions: function (db, id) { var w = global.__TL_WHO; if (w.readError) { return Promise.resolve({ readError: "x", mp: {}, deny: {} }); } return Promise.resolve({ role: w.role || "employee", isSuperAdmin: w.role === "super_admin", mp: w.on || {}, deny: w.off || {} }); } };');
 fs.writeFileSync(sdkStub, 'function A() { throw new Error("the real SDK must not be called in tests"); } A.BadRequestError = function () {}; module.exports = A; module.exports.default = A;');
 Module._resolveFilename = function (req, parent) {
+  if (req === '@supabase/supabase-js') { return storeStub; }
   if (req === '@anthropic-ai/sdk') { return sdkStub; }
   var r = origResolve.apply(this, arguments);
   return r === bvPath ? bvStub : r === spPath ? spStub : r;
 };
-function cleanup() { [bvStub, spStub, sdkStub].forEach(function (f) { try { fs.unlinkSync(f); } catch (e) { /* gone */ } }); }
+function cleanup() { [bvStub, spStub, sdkStub, storeStub].forEach(function (f) { try { fs.unlinkSync(f); } catch (e) { /* gone */ } }); }
 
 // ---------- a tiny fake Supabase (tables + storage) ----------
 function FakeDb() {
@@ -38,7 +41,17 @@ function FakeDb() {
   self.from = function (t) { return new Q(self, t); };
   self.storage = { from: function (bucket) { return {
     createSignedUploadUrl: function (p) { return Promise.resolve({ data: { path: p, token: 'tok-' + p, signedUrl: 'https://store/upload/' + p }, error: null }); },
-    list: function (folder, o) { var out = []; Object.keys(self.files).forEach(function (k) { var pre = bucket + '/' + folder + '/'; if (k.indexOf(pre) === 0) { var nm = k.substring(pre.length); if (nm.indexOf('/') < 0 && (!o || !o.search || nm.indexOf(o.search) >= 0)) { out.push({ name: nm, metadata: { size: self.files[k].buf.length, mimetype: self.files[k].mime } }); } } }); return Promise.resolve({ data: out, error: null }); },
+    list: function (folder, o) {
+      var out = []; var pre = bucket + '/' + folder + '/'; var offset = o.offset || 0;
+      Object.keys(self.files).sort().forEach(function (k) {
+        if (k.indexOf(pre) !== 0) { return; }
+        var nm = k.substring(pre.length);
+        if (nm.indexOf('/') < 0 && (!o.search || nm.indexOf(o.search) >= 0)) {
+          out.push({ name: nm, metadata: { size: self.files[k].buf.length, mimetype: self.files[k].mime } });
+        }
+      });
+      return Promise.resolve({ data: out.slice(offset, offset + Math.min(o.limit, 4)), error: null });
+    },
     download: function (p) { var f = self.files[bucket + '/' + p]; return Promise.resolve(f ? { data: { arrayBuffer: function () { return Promise.resolve(f.buf.buffer.slice(f.buf.byteOffset, f.buf.byteOffset + f.buf.length)); } }, error: null } : { data: null, error: { message: 'not found' } }); },
     createSignedUrl: function (p, secs, opts) { return Promise.resolve({ data: { signedUrl: 'https://store/sign/' + bucket + '/' + p + '?exp=' + secs + (opts && opts.download ? '&download=1' : '') }, error: null }); },
     remove: function () { throw new Error('nothing may be removed from the file store'); }
@@ -331,8 +344,74 @@ function zip(parts) {
     r = await get(MAX, 'view=history&id=' + itemId);
     check('Max reads one item’s history (opens left out)', r.ok && r.rows.length >= 5 && r.rows.every(function (e) { return e.action !== 'open'; }), r.rows && r.rows.map(function (e) { return e.action; }));
 
+    // Exercise the real uploader against a private store with a per-object cap.
+    var upload = require('../src/lib/training-upload').uploadTrainingFile;
+    var width = L.TRAINING_PART_BYTES;
+    var video = { name: 'CARGO X procedures (1).mp4', type: 'video/mp4', size: width * 9 + 17,
+      slice: function (start, end) { return Buffer.alloc(end - start, Math.floor(start / width)); } };
+    var transfer = { next: 0 }; var puts = 0; var progress = [];
+    var stop = true;
+    function send(body) {
+      if (stop && body.action === 'upload_parts' && body.offset > 0) { stop = false; throw new Error('offline'); }
+      return post(UP, body);
+    }
+    async function put(target, bytes) {
+      if (target.token !== 'tok-' + target.path || target.bucket !== 'training-library' || bytes.length > width) { throw new Error('invalid target'); }
+      db.files[target.bucket + '/' + target.path] = { buf: bytes, mime: 'application/octet-stream' };
+      puts++;
+      return { error: null };
+    }
+    function sendVideo() { return upload(video, 'Customs', transfer, send, put, function (n) { progress.push(n); }); }
+    var beforeUpload = db.tables.training_items.length;
+    try { await sendVideo(); } catch (err) { if (err.message !== 'offline') { throw err; } }
+    check('a partial upload is private and is not published', transfer.next > 0 && db.tables.training_items.length === beforeUpload);
+    var finish = { action: 'upload_finish', path: transfer.path, file_name: video.name, size_bytes: video.size, mime_type: video.type };
+    check('an upload with missing parts cannot be published', (await post(UP, finish)).__status === 409);
+    check('other uploaders cannot publish those parts', (await post(MAX, finish)).__status === 403);
+    var resume = { action: 'upload_parts', size_bytes: video.size, offset: transfer.next, path: transfer.path };
+    check('the next batch still requires upload permission', (await post(SAM, resume)).__status === 403);
+    check('other uploaders cannot sign paths for this file', (await post(MAX, resume)).__status === 403);
+    var big = await sendVideo();
+    check('the 54 MB video resumes with no repeat uploads and is saved as a single library item', puts === 10 && big.size_bytes === video.size && big.note === 'Customs' && db.tables.training_items.length === beforeUpload + 1 && progress[9] === 100);
+    check('retry after a lost registration response returns exactly the original item', (await sendVideo()).id === big.id && puts === 10 && db.tables.training_items.length === beforeUpload + 1);
+    check('the signing batch stays bounded for a multi-terabyte file', (await post(MAX, { action: 'upload_parts', size_bytes: 5 * Math.pow(1024, 4), offset: 0 })).targets.length <= 8);
+    var cap = await post(SAM, { action: 'open', id: big.id });
+    function readStream(url, range, method) {
+      return route.GET(new Request(new URL(url, 'https://hub.test'), { method: method || 'GET', headers: range ? { Range: range } : {} }));
+    }
+    check('only visible items can get signed player links', cap.inline && cap.expires_in === 600 && (await post(HID, { action: 'open', id: big.id })).__status === 403);
+    check('tampered open links are refused', (await readStream(cap.url + 'x')).status === 403);
+    var now = Date.now;
+    try {
+      Date.now = function () { return now() + 601000; };
+      check('signed multipart links expire', (await readStream(cap.url)).status === 403);
+    } finally { Date.now = now; }
+    var seek = await readStream(cap.url, 'bytes=' + (width - 2) + '-' + (width + 1));
+    check('video seeking across a part boundary preserves byte order and content type', seek.status === 206 && seek.headers.get('Content-Type') === 'video/mp4' && seek.headers.get('Content-Range') === 'bytes ' + (width - 2) + '-' + (width + 1) + '/' + video.size && Buffer.from(await seek.arrayBuffer()).equals(Buffer.from([0,0,1,1])));
+    var suffix = await readStream(cap.url, 'bytes=-8');
+    check('suffix ranges read only the tail', suffix.status === 206 && Buffer.from(await suffix.arrayBuffer()).equals(Buffer.alloc(8, 9)));
+    check('invalid ranges return 416', (await readStream(cap.url, 'bytes=' + video.size + '-')).status === 416);
+    var dl = await post(SAM, { action: 'open', id: big.id, download: true });
+    var result = await readStream(dl.url);
+    var reader = result.body.getReader(); var received = 0; var piece;
+    while (!(piece = await reader.read()).done) { received += piece.value.byteLength; }
+    check('download delivers every byte with the original filename', received === video.size && result.headers.get('Content-Disposition').startsWith('attachment;') && /CARGO%20X/.test(result.headers.get('Content-Disposition')));
+    var broken = await post(MAX, { action: 'upload_parts', size_bytes: 3, offset: 0 });
+    await put(broken.targets[0], Buffer.from('xx'));
+    var register = { action: 'upload_finish', path: broken.path, size_bytes: 3, file_name: 'test.pdf', mime_type: 'application/pdf' };
+    var invalid = await post(MAX, register);
+    check('a part with the wrong length cannot be published and retry starts fresh', invalid.__status === 409 && invalid.restart === true);
+    await put(broken.targets[0], Buffer.from('pdf'));
+    var small = await post(MAX, register);
+    var material = await S.materialForAI(db, small.item);
+    check('the AI can still read documents within its separate analysis budget', material.blocks[0].source.data === Buffer.from('pdf').toString('base64'));
+    await post(MAX, { action: 'archive', id: big.id });
+    check('archiving a multipart file prevents new non-manager opens', (await post(SAM, { action: 'open', id: big.id })).__status === 410);
+    await post(MAX, { action: 'restore', id: big.id });
+    check('restoring a multipart file preserves access to the original bytes', (await post(SAM, { action: 'open', id: big.id })).ok);
+
     // ---- the code itself ----
-    var src = ['src/app/api/training/route.js', 'src/lib/training-library-server.js', 'src/lib/private-files-server.js', 'src/lib/office-text.js', 'src/lib/training-library.js'].map(function (f) { return fs.readFileSync(path.join(root, f), 'utf8'); }).join('\n');
+    var src = ['src/app/api/training/route.js', 'src/lib/training-library-server.js', 'src/lib/training-parts-server.js', 'src/lib/training-upload.js', 'src/lib/private-files-server.js', 'src/lib/office-text.js', 'src/lib/training-library.js'].map(function (f) { return fs.readFileSync(path.join(root, f), 'utf8'); }).join('\n');
     check('no delete anywhere in the Training library code', !/\.delete\(|\.remove\(|drop table|truncate/i.test(src));
     check('server code: var + concat (no template strings, arrows or const)', !/`|=>/.test(src.replace(/export const (dynamic|maxDuration)/g, '')) && !/\bconst\s+[a-zA-Z]/.test(src.replace(/export const (dynamic|maxDuration)/g, '')));
     check('server code imports nothing from a \'use client\' module', ['hub-fetch', '/supabase\'', 'components/'].every(function (m) { return src.indexOf(m) < 0; }));
@@ -354,7 +433,7 @@ function zip(parts) {
     var prevResolve = Module._resolveFilename;
     Module._resolveFilename = function (req) { if (/lib[\\/]hub-fetch$/.test(req)) { return hfStub; } if (/lib[\\/]supabase$/.test(req)) { return sbStub; } return prevResolve.apply(this, arguments); };
     try {
-      var React = require(path.join(root, 'node_modules/react')); var RDS = require(path.join(root, 'node_modules/react-dom/server'));
+      var React = require('react'); var RDS = require('react-dom/server');
       var TL = require(path.join(root, 'src/components/TrainingLibraryTab.jsx'));
       var h = React.createElement; var noop = function () {};
       var sampleCats = [{ id: 'c1', name: 'Warehouse & logistics', parent_id: null }, { id: 's1', name: 'Forklifts', parent_id: 'c1' }, { id: 'c9', name: 'Old', parent_id: null, archived_at: '2026-12-01' }];

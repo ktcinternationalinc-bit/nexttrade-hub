@@ -3,6 +3,8 @@
 // Client-safe: no imports. SWC-safe: var + concat.
 
 export var TRAINING_BUCKET = 'training-library';
+// Object size for parts-v1. This is the width of one transfer, independent of total file size.
+export var TRAINING_PART_BYTES = 6 * 1024 * 1024;
 export var LEVELS = ['beginner', 'intermediate', 'advanced'];
 export var LEVEL_LABEL = { beginner: 'Beginner', intermediate: 'Intermediate', advanced: 'Advanced' };
 // Who a training item is for. The AI picks from these (it may add one more when none fits); people can type their own.
