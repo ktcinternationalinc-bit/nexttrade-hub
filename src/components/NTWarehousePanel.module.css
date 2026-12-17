@@ -31,6 +31,10 @@
 .actions { display: flex; gap: 6px; margin-left: auto; flex-shrink: 0; }
 .actions button, .actions a { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 1px solid #555b5d; border-radius: 4px; background: #202526; color: #f4f5f6; cursor: pointer; }
 .actions button:hover, .actions a:hover { background: #30413d; border-color: #75e4c3; }
+.actions .openOut { width: auto; height: auto; min-height: 32px; gap: 8px; padding: 3px 10px; border-color: #f5b800; border-radius: 2px; background: #f5b800; color: #0b0c0d; text-decoration: none; }
+.actions .openOut:hover { background: #ffd042; border-color: #ffd042; }
+.actions .openOut svg { flex-shrink: 0; }
+.openWords { display: flex; flex-direction: column; font-size: 12px; font-weight: 700; line-height: 16px; text-align: start; }
 .actions button:focus-visible, .actions a:focus-visible, .viewport:focus-visible, .topScroll:focus-visible { outline: 2px solid #75e4c3; outline-offset: -2px; }
 .viewport, .topScroll { width: 100%; min-width: 0; overflow-x: scroll; overflow-y: hidden; scrollbar-color: #8b969c #24292c; scrollbar-width: auto; }
 .viewport::-webkit-scrollbar, .topScroll::-webkit-scrollbar { height: 14px; }
@@ -40,6 +44,12 @@
 .topScroll[hidden] { display: none; }
 .viewport { flex: 1 1 0; min-height: 0; }
 .frame { display: block; width: 100%; min-width: 1440px; height: 100%; border: 0; background: #fff; }
+
+@media (max-width: 560px) {
+  .toolbar { flex-wrap: wrap; }
+  .actions { width: 100%; margin-left: 0; }
+  .actions .openOut { flex: 1 1 auto; min-width: 0; min-height: 40px; }
+}
 
 @media (max-width: 380px) {
   .toolbar { gap: 4px; padding-inline: 4px; }

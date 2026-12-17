@@ -71,8 +71,16 @@ export default function NTWarehousePanel({ staging = false }) {
             onClick={() => setExpanded(value => !value)}>
             {expanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
           </button>
-          <a href={src} target="_blank" rel="noopener noreferrer" aria-label="Open warehouse in its own window"
-            title="Open warehouse in its own window"><ExternalLink size={16} /></a>
+          {/* v55.83-AHV (Max, 17 Dec 2026): when the warehouse host shows its security check, the frame stays blank and the Hub
+              cannot read why. The way out is always written in words, in English and Arabic, never an icon alone. */}
+          <a href={src} target="_blank" rel="noopener noreferrer" className={styles.openOut} data-warehouse-open-out=""
+            aria-label="Blank? Open warehouse in its own window" title="Open warehouse in its own window">
+            <ExternalLink size={16} aria-hidden="true" />
+            <span className={styles.openWords}>
+              <span>Blank? Open in its own window</span>
+              <span lang="ar" dir="rtl">الشاشة فاضية؟ افتح المخزن في نافذة منفصلة</span>
+            </span>
+          </a>
         </div>
       </div>
       <div ref={topScrollRef} className={styles.topScroll} hidden={!hasOverflow}
