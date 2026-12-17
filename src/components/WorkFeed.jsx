@@ -75,7 +75,7 @@ function orderGroups(tasks) {
   });
 }
 
-const paymentFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const paymentFormat = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 function paymentAmount(cents) { return paymentFormat.format(cents / 100); }
 
 var BG = '#000000'; var PANEL = '#0b0b0b'; var LINE = '#2a2a2a'; var INK = '#fafafa'; var SUB = '#a3a3a3'; var GREEN = '#22c55e'; var RED = '#dc2626'; var AMBER = '#f59e0b';
@@ -539,8 +539,12 @@ export function WorkFeedView(props) {
       {view === 'todo' && paymentWarnings.length > 0 && <section role="status" aria-label="Payment warnings" className="mb-3 px-3" style={{ background: '#1c1300', border: '1px solid ' + AMBER, color: '#fde68a' }}>
         {paymentWarnings.map(warning => <div key={warning.key} className="py-3 flex flex-wrap gap-3 items-center" data-testid="vendor-payment-warning">
           <div className="flex-1 text-sm" style={{ minWidth: 'min(100%, 230px)', overflowWrap: 'anywhere' }}>
-            <strong>Release {warning.release} · {warning.lane} payment exceeds invoice {warning.invoice} by {paymentAmount(warning.excessCents)}</strong>
-            <div className="mt-1 text-xs tabular-nums" style={{ color: INK }}>Recorded payments {paymentAmount(warning.paidCents)} · Invoice total {paymentAmount(warning.totalCents)}</div>
+            <strong>Release {warning.release} · {warning.lane} invoice {warning.invoice} · Recorded payments exceed the entered total by {paymentAmount(warning.excessCents)}</strong>
+            <div className="mt-1 text-xs tabular-nums" style={{ color: INK }}>
+              {warning.quoteCents ? 'Shipping estimate ' + paymentAmount(warning.quoteCents) + ' · ' : ''}
+              Warehouse invoice entry {paymentAmount(warning.totalCents)} · Recorded payments {paymentAmount(warning.paidCents)}
+            </div>
+            <div className="mt-1 text-xs">Check the original bill in Hub Bills and confirm how much of the bank payment went to this invoice.</div>
           </div>
           <a href={warning.href} target="_blank" rel="noopener noreferrer" className="px-3 py-2 text-xs font-bold" style={{ background: AMBER, color: BG }}>Review payments ↗</a>
         </div>)}

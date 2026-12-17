@@ -175,7 +175,13 @@ async function loadAll(db, opts) {
     ev.client_docs = delivery.client_docs;
     ev.ship_at = delivery.ship_at;
     // Use the same latest saved row as the checklist. Never serialize bank or payment history in a report.
-    if (opts?.reviewPayments && rows.closed) Object.defineProperty(ev, 'closedPaymentRow', { value: rows.closed });
+    if (opts?.reviewPayments && rows.closed) {
+      Object.defineProperty(ev, 'closedPaymentRow', { value: rows.closed });
+      Object.defineProperty(ev, 'shippingQuotes', { value: {
+        freight: rows.shipping_in_process?.best_rate_received,
+        trucking: rows.shipping_in_process?.trucker_quote,
+      } });
+    }
     // The scheduled delivery observer needs this after badge matching. Keep it out of report JSON.
     const shipping = rows.shipping_in_process;
     if (shipping) Object.defineProperty(ev, 'reference_row', {

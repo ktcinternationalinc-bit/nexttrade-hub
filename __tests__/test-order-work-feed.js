@@ -170,7 +170,8 @@ test('only personal manager and super admin feeds see saved overpayments, includ
     ff_invoice: '36192', trucker_paid: 'yes', trucker_invoice_total: '1500.00', trucker_wire_amount: '1850.00',
     ff_invoivce: 'FF-01', ff_paid: 'yes', ff_invoice_total: '18.10', ff_wire_amount: '18.11',
     trucker_wire_bank: 'private bank', ff_wire_bank: 'private bank' };
-  requirements.push(row, { ...row, id: 19, updated_at: day(-2), ff_invoice: 'older' },
+  requirements.push({ order_id: 111, order_status: 'shipping_in_process', trucker_quote: '1400' },
+    row, { ...row, id: 19, updated_at: day(-2), ff_invoice: 'older' },
     { ...row, order_id: 109 }, { ...row, order_id: 104, trucker_paid: 'na', ff_invoice_total: null });
   try {
     const mine = async (token, body) => (await (await orderList(token, body)).json()).paymentWarnings;
@@ -180,7 +181,7 @@ test('only personal manager and super admin feeds see saved overpayments, includ
     assert.equal(warnings[0].excessCents, 1);
     assert.deepEqual(warnings[1], {
       key: source + ':111:Trucker', release: '1002-9111', lane: 'Trucker', invoice: '36192',
-      paidCents: 185000, totalCents: 150000, excessCents: 35000,
+      paidCents: 185000, totalCents: 150000, excessCents: 35000, quoteCents: 140000,
       href: 'https://qa.nextrade-staging.com/admin/orders/edit-order/111#closed_status_submission',
     });
     assert.doesNotMatch(JSON.stringify(warnings), /private bank|older/);

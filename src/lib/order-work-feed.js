@@ -43,19 +43,20 @@ export function vendorPaymentWarnings(orders, { source, host }, floor) {
     const id = Number(order.id);
     if (!row || !Number.isSafeInteger(id) || id < 1 || order.status === 'cancelled' ||
         /^\s*test\b/i.test(order.customer_name || '') || (floor && orderDay(evaluation) < floor)) continue;
-    function check(lane, invoice, status, total, paid) {
+    function check(lane, invoice, status, total, paid, quote) {
       const totalCents = paymentCents(total);
       const paidCents = paymentCents(paid);
       if (status !== 'yes' || !totalCents || !paidCents || paidCents <= totalCents) return;
       warnings.push({
         key: [source, id, lane].join(':'), release: String(order.release_number || '').trim() || 'Order #' + id,
         lane, invoice: String(invoice || '').trim(), totalCents, paidCents, excessCents: paidCents - totalCents,
+        quoteCents: paymentCents(quote),
         href: sectionLink('https://' + host + '/admin/orders/edit-order/' + id, 'closed'),
       });
     }
     // These two invoice field names are the original Warehouse column names.
-    check('Freight forwarder', row.ff_invoivce, row.ff_paid, row.ff_invoice_total, row.ff_wire_amount);
-    check('Trucker', row.ff_invoice, row.trucker_paid, row.trucker_invoice_total, row.trucker_wire_amount);
+    check('Freight forwarder', row.ff_invoivce, row.ff_paid, row.ff_invoice_total, row.ff_wire_amount, evaluation.shippingQuotes?.freight);
+    check('Trucker', row.ff_invoice, row.trucker_paid, row.trucker_invoice_total, row.trucker_wire_amount, evaluation.shippingQuotes?.trucking);
   }
   return warnings;
 }

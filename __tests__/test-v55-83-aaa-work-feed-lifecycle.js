@@ -225,11 +225,12 @@ var MGR = { 'accounting.clickbooks.access': true, 'bills.manage': true };
   H.states = []; H.effects = []; H.refs = [];
   srv.assignments = { ok: true, tasks: {}, names: {} };
   srv.warnings = [{ key: 't', release: '1002-1209', invoice: '36192', lane: 'Trucker', totalCents: 150000,
-    paidCents: 185000, excessCents: 35000, href: quote.target.href + '#closed_status_submission' }];
+    paidCents: 185000, excessCents: 35000, quoteCents: 140000, href: quote.target.href + '#closed_status_submission' }];
   props = { userProfile: { id: 'u-manager', role: 'admin' }, modulePerms: { ...MGR, 'orders.monitor': true, 'orders.manage': true } };
   await flush();
   check('07a: manager sees a payment warning without owning any tasks', /36192/.test(txt(out)) && /350\.00/.test(txt(out)) && /1,500\.00/.test(txt(out)) && /1,850\.00/.test(txt(out)));
   check('07b: the review link goes directly to the payment section', findAll(out, n => n.type === 'a' && n.props.href === srv.warnings[0].href).length === 1);
+  check('07b2: the shipping estimate is distinct from the Warehouse entry and the bill to check', txt(out).includes('Shipping estimate $1,400.00') && txt(out).includes('Warehouse invoice entry') && txt(out).includes('original bill'));
   await refreshFeed();
   check('07c: a repeat refresh shows the same warning only once', findAll(out, n => n.props?.['data-testid'] === 'vendor-payment-warning').length === 1);
   props.userProfile = { ...props.userProfile, role: 'staff' };
