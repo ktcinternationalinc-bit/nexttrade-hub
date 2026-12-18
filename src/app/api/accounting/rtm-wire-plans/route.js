@@ -1,7 +1,7 @@
 // RTM Wires — a wire set up BEFORE the bank line (Max, 6 Dec 2026). Actions:
 //   list    — the RTM wires (waiting first); waiting wires whose bank line has arrived are linked first, by themselves
-//   setup   — the bills and KTC funding transfers a new wire can use
-//   create  — save a new wire as a DRAFT: exact bills, the amount for each, funding, RTM's fee, wire date, note
+//   setup   — the bills a new wire can use
+//   create  — save a new wire as a DRAFT: exact bills, the amount for each, RTM's fee, wire date, note
 //   send    — the first signature (Max 7 Dec 2026: "create it and then click on send")
 //   signoff — the second signature, by another person: the wire is SENT and the Hub looks for RTM's bank line for 7 days
 //   link    — a person picks the bank line for a waiting wire (one click)
@@ -59,7 +59,7 @@ export async function POST(req) {
 
     if (body.action === 'setup') {
       const s = await loadRtmSetup(raw, db, scope, body.currency || 'USD', w.plans);
-      return Response.json({ ok: true, canManage, bills: s.bills, to_validate: s.to_validate || [], funding: s.funding });
+      return Response.json({ ok: true, canManage, bills: s.bills, to_validate: s.to_validate || [], pooled: s.pooled === true, funding: s.funding });
     }
 
     if (body.action === 'create') {
@@ -127,7 +127,7 @@ export async function POST(req) {
     const line = lr.data;
     if (!line || line.wave_business_id !== 'RTM_BOOKS' || isPrivateRow(line, scope)) return fail('RTM bank line not found.', 404);
     if (line.direction !== 'out' || line.pending || line.review_status === 'duplicate' || line.transfer_group_id || line.matched_invoice_id) return fail('That is not a posted RTM money-out line.', 409);
-    const r = await linkPlanToLine(raw, plan, line, { actor: who.userId, auto: false });
+    const r = await linkPlanToLine(raw, plan, line, { actor: who.userId, auto: false, db, scope });
     if (!r.ok) return fail(r.error, 409);
     return Response.json({ ok: true, extra: r.extra });
   } catch (error) { return fail('Could not load or save the RTM wire: ' + error.message, 503); }

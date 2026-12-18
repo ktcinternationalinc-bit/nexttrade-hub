@@ -1,9 +1,9 @@
 // RTM Wires — a wire set up BEFORE the bank line (Max, 6 Dec 2026). Server side: set it up, cancel it, and link it to RTM's bank
 // line — by itself when the rules in rtm-wire-plan-match.js find exactly one line, or by a person's one click.
-// Linking goes through the SAME database function as the bank-line way (hub_rtm_bank_reconcile), so its guards all still hold:
-// validated undisputed bills only, never more than a bill's balance, earlier KTC funding with money left on it, the bank line not
-// used twice. A failed link changes nothing and leaves the wire waiting with the reason on screen.
+// Funding is matched only when the posted payment is known. Bill reservations,
+// sign-off, bank-line ownership and the exact total still apply.
 // Nothing is deleted: a wire nobody wants is cancelled and kept.
+import { pooledFundingScope } from './rtm-funding-server';
 import { bankSnapshot, moneyCents } from './rtm-bank-reconciliation';
 import { decideRtmWirePlans, planCandidates, planWantCents, cents, EXTRA_MAX_CENTS, LOOK_BACK_DAYS, sentOverdue } from './rtm-wire-plan-match';
 import { US_WAVE_BUSINESS_ID } from './business-of';
@@ -59,7 +59,7 @@ export function waitingPortions(plans, exceptId) {
       var c = moneyCents(a && a.amount);
       if (!c) { return; }
       byBill[a.bill_id] = (byBill[a.bill_id] || 0) + c;
-      byFunding[a.funding_id] = (byFunding[a.funding_id] || 0) + c;
+      if (a.funding_id) byFunding[a.funding_id] = (byFunding[a.funding_id] || 0) + c;
     });
   });
   return { byBill: byBill, byFunding: byFunding };
@@ -71,7 +71,7 @@ export async function loadWaitingPlans(raw) {
   return { plans: r.data || [], send_sql_missing: !!r.send_sql_missing };
 }
 
-// Bills a new RTM wire may pay + the KTC→RTM funding transfers with money left — the same rules as the bank-line way.
+// A USD draft reserves the bills only. Funding is checked when its debit posts.
 export async function loadRtmSetup(raw, db, scope, currency, waiting) {
   var cur = String(currency || 'USD').toUpperCase();
   var bills = await pages(function () {
@@ -107,6 +107,7 @@ export async function loadRtmSetup(raw, db, scope, currency, waiting) {
     return { id: b.id, vendor_name: b.vendor_name, bill_number: b.bill_number, bill_date: b.bill_date, release_number: b.release_number, category: b.category,
       total_amount: Number(b.total_amount || 0), open: Math.max(0, r2(left)), validation_status: b.validation_status || 'pending', shipment_direction: b.shipment_direction || null, bill_type: b.bill_type || null };
   }).filter(function (b) { return b.open > 0; });
+  if (cur === 'USD') return { pooled:true, bills:out, to_validate:toValidate, funding:[] };
   var funding = (await pages(function () {
     return db.from('bank_transactions').select('id,date,posted_date,amount_abs,iso_currency,name,account_id,pending,review_status,transfer_group_id')
       .eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('third_party_payer', 'RTM Capital').eq('direction', 'out').order('id');
@@ -142,6 +143,14 @@ export function checkNewPlan(body, setup) {
     var b = bills[a.bill_id], f = funds[a.funding_id];
     if (!b) { return { error: 'A bill is no longer payable through RTM (validated, not disputed, not NextTrade, not on another wire). Reload and pick again.' }; }
     if (b.reserved) { return { error: (b.vendor_name || 'A bill') + ' ' + (b.bill_number || '') + ' is on an open wire. Sort that wire out first.' }; }
+    if (setup.pooled) {
+      if (seen[a.bill_id]) return { error: 'Enter one amount for each bill on this wire.' };
+      seen[a.bill_id] = 1;
+      perBill[a.bill_id] = c;
+      total += c;
+      clean.push({ bill_id:a.bill_id, amount:(c / 100).toFixed(2) });
+      continue;
+    }
     if (!f) { return { error: 'A KTC funding transfer is no longer available. Reload and pick again.' }; }
     if (seen[a.bill_id + '|' + a.funding_id]) { return { error: 'The same bill and funding transfer are picked twice — put them in one portion.' }; }
     seen[a.bill_id + '|' + a.funding_id] = 1;
@@ -195,15 +204,39 @@ export async function linkPlanToLine(raw, plan, line, o) {
     return { ok: false, error: 'That bank line is $' + Number(line.amount_abs).toFixed(2) + ' but the wire is $' + (want / 100).toFixed(2) + ' — it must be the same, or up to $100 more.' };
   }
   var extra = (have - want) / 100;
+  const snapshot = bankSnapshot(line);
+  const pooled = snapshot.currency === 'USD' && snapshot.date >= '2025-01-01';
+  // Older plans may have separate portions for one bill. Preserve the
+  // approved bill totals and choose sources using the actual payment date.
+  let allocations = plan.allocations;
+  let sourceScope = {};
+  if (pooled) {
+    const portions = new Map();
+    for (const part of allocations) {
+      const amount = moneyCents(part.amount);
+      if (!amount) return { ok:false, error:'Check the approved bill amounts.' };
+      portions.set(part.bill_id,(portions.get(part.bill_id) || 0) + amount);
+    }
+    allocations = [...portions].map(([bill_id,value]) => ({bill_id,amount:(value / 100).toFixed(2)}));
+    sourceScope = await pooledFundingScope(raw, o.db || raw, o.scope, snapshot.date, undefined, line.id);
+  }
   var claim = await raw.from('rtm_wire_plans').update({ bank_transaction_id: line.id, updated_at: new Date().toISOString() })
     .eq('id', plan.id).eq('status', 'waiting').is('bank_transaction_id', null).select('id');
   if (claim.error || !(claim.data || []).length) {
     return { ok: false, error: claim.error && /unique|duplicate/i.test(claim.error.message || '') ? 'That bank line already belongs to another RTM wire.' : 'This wire is being linked by someone else right now. Look again in a moment.' };
   }
   var why = String(plan.note || '').trim() + ' — RTM wire set up ' + plan.wire_date + (o.auto ? '; found in the RTM bank by the Hub' : '; bank line picked by a person');
-  var rpc = await raw.rpc('hub_rtm_bank_reconcile', { p: { action: 'approve', actor: o.actor, bank_transaction_id: line.id, request_id: 'rtmplan:' + plan.id + ':' + line.id,
-    bank_snapshot: bankSnapshot(line), allocations: plan.allocations, bank_fee: (Math.round((Number(plan.bank_fee || 0) + extra) * 100) / 100).toFixed(2),
-    reason: why.substring(0, 500), already_paid: true } });
+  var rpc;
+  try {
+    rpc = await raw.rpc(pooled ? 'hub_rtm_bank_reconcile_pool' : 'hub_rtm_bank_reconcile', { p: {
+      ...(pooled ? { pool:true, plan_id:plan.id, ...sourceScope } : {}), action: 'approve', actor: o.actor, bank_transaction_id: line.id, request_id: 'rtmplan:' + plan.id + ':' + line.id,
+      bank_snapshot: snapshot, allocations, bank_fee: (Math.round((Number(plan.bank_fee || 0) + extra) * 100) / 100).toFixed(2),
+      reason: why.substring(0, 500), already_paid: true } });
+  } catch {
+    // An interrupted request may have committed. Leave its claim for
+    // finishStuckClaims to verify before another attempt.
+    return { ok:false, error:'The bank link could not be verified. Reopen the wire to check its status.' };
+  }
   if (rpc.error) {
     var msg = String(rpc.error.message || 'The bank link failed').replace(/^[\s\S]*HUB_GUARD:\s*/, '');
     await raw.from('rtm_wire_plans').update({ bank_transaction_id: null, last_check: { decision: 'failed', line_id: line.id, why: msg }, last_check_at: new Date().toISOString(), updated_at: new Date().toISOString() })

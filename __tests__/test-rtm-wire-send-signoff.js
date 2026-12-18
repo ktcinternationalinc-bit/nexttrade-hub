@@ -29,7 +29,8 @@ function loader(stubs) {
 }
 const load = loader({
   'business-of': { US_WAVE_BUSINESS_ID: 'US-BOOKS' },
-  'private-accounts-server': { isPrivateRow: () => false },
+  'private-accounts-server': { privateScope: async () => ({}), isPrivateRow: () => false },
+  'rtm-funding-server': { pooledFundingScope: async () => ({ eligible_funding_ids: [], prior_usage: [] }) },
   'vendor-credits-server': { loadBillCredits: async () => ({ byBill: {} }) },
   'audit-server': { audit: async () => {} },
 });
@@ -72,15 +73,17 @@ test('a wire set up before this rule (no sign-off) keeps the old four-month look
   assert.equal(M.planCandidates(old, [line('x', '2026-10-01', 5000, 'x')], '2026-12-12', {}).length, 1);
 });
 
-test('drafts and wires waiting for the 2nd sign-off already hold their bills and funding', () => {
+test('drafts and unsigned wires reserve bills, and only old plans reserve a particular transfer', () => {
   const w = S.waitingPortions([
     { id: 'd', status: 'draft', allocations: [{ bill_id: 'b1', funding_id: 'f1', amount: '10' }] },
     { id: 's', status: 'to_sign', allocations: [{ bill_id: 'b1', funding_id: 'f1', amount: '20' }] },
     { id: 'w', status: 'waiting', allocations: [{ bill_id: 'b1', funding_id: 'f1', amount: '30' }] },
+    { id: 'new', status: 'to_sign', allocations: [{ bill_id: 'b2', amount: '40' }] },
     { id: 'l', status: 'linked', allocations: [{ bill_id: 'b1', funding_id: 'f1', amount: '999' }] },
     { id: 'c', status: 'cancelled', allocations: [{ bill_id: 'b1', funding_id: 'f1', amount: '999' }] },
   ]);
-  assert.deepEqual(w.byBill, { b1: 6000 });
+  assert.deepEqual(w.byBill, { b1: 6000, b2: 4000 });
+  assert.deepEqual(w.byFunding, { f1: 6000 });
   assert.deepEqual(S.OPEN_STATUSES, ['draft', 'to_sign', 'waiting']);
 });
 

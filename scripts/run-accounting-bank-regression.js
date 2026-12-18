@@ -12,6 +12,12 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: '../scripts/test-rtm-bank-route.js', label: 'new', why: 'RTM permission checks and paid-date funding scope' },
+  { f: '../scripts/test-rtm-matching-ui.js', label: 'new', why: 'RTM bill matching and owner funding review' },
+  { f: '../scripts/test-rtm-pooled-funding.js', label: 'new', why: 'RTM database writer, source ordering, undo and permissions' },
+  { f: '../scripts/test-rtm-paid-year.js', label: 'new', why: 'RTM annual costs and tax totals' },
+  { f: '../scripts/test-rtm-pooled-plans.js', label: 'new', why: 'RTM draft and signed wire matches' },
+  { f: '../scripts/test-rtm-pooled-plans-ui.js', label: 'new', why: 'RTM wire plan without a manual transfer' },
   { f: '../scripts/test-profitability-estimate-snapshots.cjs', label: 'new', why: 'Capture a complete KTC profitability estimate with its source evidence' },
   { f: '../scripts/test-profitability-estimate-comparison.cjs', label: 'new', why: 'Compare saved costs and source changes while keeping the original capture intact' },
   { f: '../scripts/test-profitability-estimate-snapshots-server.cjs', label: 'new', why: 'Check snapshot revisions, permissions and recovery of an uncertain save' },

@@ -42,6 +42,8 @@ function NewWire({ userId, onClose, onSaved, onOpenBill }) {
     call(userId, { action: 'setup' }).then(setSetup).catch(e => setError(e.message)).finally(() => setBusy(false));
   }, [userId]);
   const bills = (setup && setup.bills) || [], funding = (setup && setup.funding) || [], toValidate = (setup && setup.to_validate) || [];
+  const pooled = setup?.pooled === true;
+  const needsTransfer = !pooled && !funding.length;
   // after a bill is validated in the pop-up: load the list again (the picked rows stay) — it moves up into the bills you can add
   function reload() { return call(userId, { action: 'setup' }).then(setSetup).catch(e => setError(e.message)); }
   const byId = new Map(bills.map(b => [b.id, b]));
@@ -51,13 +53,19 @@ function NewWire({ userId, onClose, onSaved, onOpenBill }) {
   const waitingResults = toValidate.filter(b => terms.every(t => billLabel(b).toLowerCase().includes(t) || String(b.category || '').toLowerCase().includes(t)));
   const billCents = rows.reduce((s, r) => s + (moneyCents(r.amount) || 0), 0);
   const feeCents = moneyCents(fee === '' ? '0' : fee);
-  const complete = rows.length > 0 && rows.every(r => moneyCents(r.amount) && r.funding_id) && feeCents !== null && note.trim().length >= 3 && /^\d{4}-\d{2}-\d{2}$/.test(date);
-  function add(b) { if (!funding.length) return; setRows(rs => rs.concat([{ key: b.id + ':' + Date.now(), bill_id: b.id, funding_id: (funding.find(f => f.unallocated >= b.open) || funding[0]).id, amount: b.open.toFixed(2) }])); }
+  const complete = rows.length > 0 && rows.every(r => moneyCents(r.amount) && (pooled || r.funding_id)) && feeCents !== null && note.trim().length >= 3 && /^\d{4}-\d{2}-\d{2}$/.test(date);
+  function add(b) {
+    if (needsTransfer || b.reserved || !(b.open > 0)) return;
+    const row = { bill_id: b.id, amount: b.open.toFixed(2) };
+    if (!pooled) row.funding_id = (funding.find(f => f.unallocated >= b.open) || funding[0]).id;
+    setRows(rs => rs.length >= 100 || rs.some(r => r.bill_id === b.id) ? rs : [...rs, row]);
+  }
   function change(i, patch) { setRows(rs => rs.map((r, j) => j === i ? Object.assign({}, r, patch) : r)); }
   async function save() {
     setBusy(true); setError('');
     try {
-      const j = await call(userId, { action: 'create', wire_date: date, bank_fee: fee === '' ? '0' : fee, note: note.trim(), allocations: rows.map(r => ({ bill_id: r.bill_id, funding_id: r.funding_id, amount: r.amount })) });
+      const allocations = rows.map(({ bill_id, amount, funding_id }) => pooled ? { bill_id, amount } : { bill_id, amount, funding_id });
+      const j = await call(userId, { action: 'create', wire_date: date, bank_fee: fee === '' ? '0' : fee, note: note.trim(), allocations });
       onSaved(j);
     } catch (e) { setError(e.message); setBusy(false); }
   }
@@ -70,14 +78,14 @@ function NewWire({ userId, onClose, onSaved, onOpenBill }) {
     {error && <p role="alert" className="hub-light p-2 mb-2 bg-red-50 text-red-800">{error}</p>}
     {!setup && busy && <p role="status">Loading the bills RTM can pay…</p>}
     {setup && <>
-      {!funding.length && <p className="text-amber-800 mb-2">No KTC-to-RTM transfer has money left for new bill portions. Send RTM the money first (or check Bills / Funds).</p>}
+      {needsTransfer && <p className="text-amber-800 mb-2">No KTC transfer is available. Review transfers in Bills / Funds.</p>}
       <label className="block font-semibold">Find bills by vendor, bill number, release or category<input type="search" value={search} onChange={e => setSearch(e.target.value)} className={field + ' block mt-1 w-full font-normal'} /></label>
       {/* Max 10 Dec: "a really strong split ... the colors of the validated versus the colors of the unvalidated ... they're all one big page" — two solid blocks */}
       <div data-testid="rtm-validated-list" className="hub-light" style={{ border: '3px solid #15803d', marginTop: 10, marginBottom: 18, background: '#ffffff' }}>
       <p className="px-3 py-2 text-[13px] font-extrabold" style={{ background: '#15803d', color: '#ffffff', margin: 0 }}>✓ Validated — ready to add ({results.length}) <span className="text-[11px] font-semibold" style={{ color: '#dcfce7' }}>· press + Add to put a bill on this wire</span></p>
       <ul className="max-h-48 overflow-auto">{results.slice(0, 30).map(b => <li key={b.id} className="flex items-center justify-between gap-2 px-2 py-1.5" style={{ background: '#f0fdf4', color: '#052e16', borderBottom: '1px solid #bbf7d0' }}>
         <span><b>{billLabel(b)}</b> <span className="text-slate-600">Open {money(b.open)}{b.on_waiting_wire > 0 ? ' (after ' + money(b.on_waiting_wire) + ' on another waiting RTM wire)' : ''}</span></span>
-        <button type="button" disabled={busy || !funding.length || rows.length >= 100} onClick={() => add(b)} className="flex gap-1 items-center border rounded px-2 py-1 disabled:opacity-50"><Plus size={13} /> Add</button>
+        <button type="button" disabled={busy || needsTransfer || rows.length >= 100} onClick={() => add(b)} className="flex gap-1 items-center border rounded px-2 py-1 disabled:opacity-50"><Plus size={13} /> Add</button>
       </li>)}{!results.length && <li className="p-2 text-slate-600">{terms.length ? 'No validated open bill matches.' : 'No more validated open bills RTM can pay.'}</li>}</ul></div>
       {validatedMsg && <p role="status" className="hub-light p-2 mb-2 bg-emerald-50 text-emerald-900">{validatedMsg}</p>}
       {waitingResults.length > 0 && <div data-testid="rtm-not-validated-list" className="hub-light mb-3" style={{ border: '3px solid #b91c1c', background: '#ffffff' }}>
@@ -87,10 +95,10 @@ function NewWire({ userId, onClose, onSaved, onOpenBill }) {
           <ValidateInline billId={b.id} total={b.total_amount} label={billLabel(b) + ' · $' + money(b.open)} dir={b.shipment_direction} btype={b.bill_type} userId={userId} canValidate={true}
             onDone={() => { setValidatedMsg('✓ ' + billLabel(b) + ' validated — it is now in the list above; press + Add.'); reload(); }} />
         </li>)}</ul></div>}
-      {rows.length > 0 && <table className="w-full text-left mb-3"><thead><tr className="border-b"><th className="p-1.5">Bill</th><th className="p-1.5">KTC money sent to RTM it comes from</th><th className="p-1.5 text-right">Amount for this bill</th><th /></tr></thead><tbody>
-        {rows.map((r, i) => { const b = byId.get(r.bill_id) || {}; return <tr key={r.key} className="border-b">
+      {rows.length > 0 && <table className="w-full text-left mb-3"><thead><tr className="border-b"><th className="p-1.5">Bill</th>{!pooled && <th className="p-1.5">KTC funding transfer</th>}<th className="p-1.5 text-right">Amount for this bill</th><th /></tr></thead><tbody>
+        {rows.map((r, i) => { const b = byId.get(r.bill_id) || {}; return <tr key={r.bill_id} className="border-b">
           <td className="p-1.5"><button type="button" className="text-blue-800 underline text-left" onClick={() => onOpenBill && onOpenBill({ id: b.id, bill_number: b.bill_number, title: billLabel(b) })}>{billLabel(b)}</button><div className="text-slate-600">Open {money(b.open)}</div></td>
-          <td className="p-1.5"><select aria-label={'Funding ' + (i + 1)} className={field + ' w-full'} value={r.funding_id} disabled={busy} onChange={e => change(i, { funding_id: e.target.value })}>{funding.map(f => <option key={f.id} value={f.id}>{(f.posted_date || f.date) + ' / left ' + money(f.unallocated) + ' / ' + (f.name || '')}</option>)}</select></td>
+          {!pooled && <td className="p-1.5"><select aria-label={'Funding ' + (i + 1)} className={field + ' w-full'} value={r.funding_id} disabled={busy} onChange={e => change(i, { funding_id: e.target.value })}>{funding.map(f => <option key={f.id} value={f.id}>{(f.posted_date || f.date) + ' / left ' + money(f.unallocated) + ' / ' + (f.name || '')}</option>)}</select></td>}
           <td className="p-1.5 text-right"><input aria-label={'Amount ' + (i + 1)} type="number" min="0.01" step="0.01" className={field + ' w-32 text-right'} value={r.amount} disabled={busy} onChange={e => change(i, { amount: e.target.value })} /></td>
           <td className="p-1.5"><button type="button" aria-label={'Remove ' + (i + 1)} className="p-1.5 border rounded" disabled={busy} onClick={() => setRows(rs => rs.filter((x, j) => j !== i))}><X size={13} /></button></td>
         </tr>; })}

@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AHW', date: '2026-12-18', label: 'RTM wires match directly to bills', items: [
+    'When preparing an RTM wire or matching a posted wire, select the bills and enter the amounts. The Hub uses the closest available KTC transfer on or before the payment date, then works backward as needed across RTM deposit accounts.',
+    'Owners can review the dates and amounts used, including December transfers applied to early January payments. A funding shortfall leaves the bill match in place.',
+  ] },
   { version: 'v55.83-AHV', date: '2026-12-17', label: 'NT Warehouse: a clear button when the screen is blank', items: [
       'If NT Warehouse is blank inside the Hub, click the yellow button at the top right of that screen, “Blank? Open in its own window”. The warehouse opens in its own tab and you can keep working there.',
       'شاشة المخزن فاضية جوه الـ Hub؟ اضغط على الزرار الأصفر فوق على اليمين، وهيفتح المخزن في نافذة منفصلة وتقدر تكمل شغلك.',

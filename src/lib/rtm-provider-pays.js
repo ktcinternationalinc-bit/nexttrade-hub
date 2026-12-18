@@ -87,6 +87,9 @@ function days(a, b) { return Math.abs((Date.parse(a + 'T00:00:00Z') - Date.parse
 // payments — the same category first, then Vendor payment, then any — nearest day first, never below zero, so nothing counts twice.
 // → { use: { rtm line id: amount still counted }, matched: { rtm line id: bill payment id }, offset: { rtm line id: amount taken off } }
 export function rtmPaysAfterBills(billPays, providerPays) {
+  // A category offset is an accounting adjustment, not a funding link.
+  // Never use an earlier year's expense to absorb a later year's payment.
+  var sameYear = (p, b) => String(p.date).slice(0,4) === String(b.date).slice(0,4);
   var left = {}; var matched = {}; var offset = {};
   (providerPays || []).forEach(function (p) { left[p.id] = r2(p.amount); });
   var bills = (billPays || []).filter(function (b) { return b && r2(b.amount) > 0 && b.date && String(b.date) < RTM_PROVIDER_PAYS_UNTIL; })
@@ -95,7 +98,7 @@ export function rtmPaysAfterBills(billPays, providerPays) {
   bills.forEach(function (b) {
     var best = null;
     (providerPays || []).forEach(function (p) {
-      if (matched[p.id] || Math.abs(r2(p.amount) - r2(b.amount)) > 0.005 || days(p.date, b.date) > 20) { return; }
+      if (!sameYear(p,b) || matched[p.id] || Math.abs(r2(p.amount) - r2(b.amount)) > 0.005 || days(p.date, b.date) > 20) { return; }
       if (!best || days(p.date, b.date) < days(best.date, b.date)) { best = p; }
     });
     if (best) { matched[best.id] = b.id; left[best.id] = 0; } else { rest.push(b); }
@@ -104,7 +107,7 @@ export function rtmPaysAfterBills(billPays, providerPays) {
     var need = r2(b.amount);
     [function (p) { return p.hub_key === b.key; }, function (p) { return p.hub_key === 'vendor_payment'; }, function () { return true; }].forEach(function (fits) {
       if (need <= 0) { return; }
-      (providerPays || []).filter(function (p) { return !matched[p.id] && left[p.id] > 0 && fits(p); })
+      (providerPays || []).filter(function (p) { return sameYear(p,b) && !matched[p.id] && left[p.id] > 0 && fits(p); })
         .sort(function (x, y) { return days(x.date, b.date) - days(y.date, b.date); })
         .forEach(function (p) { if (need <= 0) { return; } var t = r2(Math.min(left[p.id], need)); left[p.id] = r2(left[p.id] - t); need = r2(need - t); offset[p.id] = r2((offset[p.id] || 0) + t); });
     });

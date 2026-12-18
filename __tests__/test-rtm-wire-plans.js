@@ -1,7 +1,7 @@
 // RTM Wires — a wire set up BEFORE the bank line (Max, 6 Dec 2026: "create the wire there and select the exact ones and the
 // amount, and then you will look for those bank feeds, and you'll automatically connect it when the bank feed appears").
 // The REAL matcher + server library on a small in-memory database (synthetic names only — the repo is public). The database
-// function hub_rtm_bank_reconcile is played by a stand-in that records what it was asked. Plus wiring checks on the route, the
+// function hub_rtm_bank_reconcile_pool is played by a stand-in that records what it was asked. Plus wiring checks on the route, the
 // bank sync, the statement import, the bank-line way and the RTM Wires screen. No network, no live data, no SQL.
 // Run: node __tests__/test-rtm-wire-plans.js
 const assert = require('node:assert/strict');
@@ -81,7 +81,8 @@ function memdb(tables, rpcs) {
 
 const load = loader({
   'business-of': { US_WAVE_BUSINESS_ID: US },
-  'private-accounts-server': { isPrivateRow: (row, scope) => !!(scope && scope.hidden && scope.hidden[row.account_id]) },
+  'private-accounts-server': { privateScope: async () => ({}), isPrivateRow: (row, scope) => !!(scope && scope.hidden && scope.hidden[row.account_id]) },
+  'rtm-funding-server': { pooledFundingScope: async () => ({ eligible_funding_ids: ['visible'], prior_usage: [] }) },
   'vendor-credits-server': { loadBillCredits: async () => ({ byBill: {} }) },
   'audit-server': { audit: async () => {} },
 });
@@ -138,7 +139,14 @@ const setup = {
   funding: [{ id: 'f1', date: '2026-11-20', unallocated: 800 }, { id: 'f2', date: '2026-11-25', unallocated: 5000 }],
 };
 
-test('a new wire: exact bills, amounts within what is open and what the funding has left', () => {
+test('a pooled plan accepts a bill without a transfer and checks its open balance', () => {
+  const pooled = { ...setup, pooled: true, funding: [] };
+  const body = { wire_date: '2026-12-06', note: 'December wire', allocations: [{ bill_id: 'b1', amount: '1000.00' }] };
+  assert.deepEqual(S.checkNewPlan(body, pooled).allocations, body.allocations);
+  assert.ok(S.checkNewPlan({ ...body, allocations: [{ bill_id: 'b1', amount: '1000.01' }] }, pooled).error);
+});
+
+test('legacy setup: exact bills, amounts within what is open and what the funding has left', () => {
   const ok = S.checkNewPlan({ wire_date: '2026-12-06', note: 'December RTM wire', bank_fee: '25', allocations: [{ bill_id: 'b1', funding_id: 'f1', amount: '600' }, { bill_id: 'b1', funding_id: 'f2', amount: '400' }] }, setup);
   assert.equal(ok.error, undefined); assert.equal(ok.bills_total, '1000.00'); assert.equal(ok.bank_fee, '25.00');
   assert.match(S.checkNewPlan({ wire_date: '2026-12-06', note: 'x wire', allocations: [{ bill_id: 'b1', funding_id: 'f2', amount: '1000.01' }] }, setup).error, /more than what is still open/);
@@ -167,19 +175,21 @@ function world() {
     bank_transactions: [line('L1', new Date().toISOString().substring(0, 10), 1050, 'ONLINE DOMESTIC WIRE TRANSFER A/C: ACME PAPER')],
     rtm_bank_reconciliations: [], vendor_bill_payments: [], wire_packages: [], plaid_accounts: [],
   };
-  const rpcs = { hub_rtm_bank_reconcile: () => ({ data: { ok: true, id: 'rec-1' }, error: null }) };
+  const rpcs = { hub_rtm_bank_reconcile_pool: () => ({ data: { ok: true, id: 'rec-1' }, error: null }) };
   return { tables, rpcs, db: memdb(tables, rpcs) };
 }
 
-test('the bank line arrives → linked by itself with the same database function, the extra $25 counted as RTM fee', async () => {
+test('the bank line arrives → linked via the pool, the extra $25 counted as RTM fee', async () => {
   const w = world();
   const r = await S.autoLinkRtmWirePlans(w.db, {});
   assert.equal(r.linked.length, 1);
-  const call = w.db.calls.find(c => c.rpc === 'hub_rtm_bank_reconcile');
+  const call = w.db.calls.find(c => c.rpc === 'hub_rtm_bank_reconcile_pool');
+  assert.equal(call.args.p.pool, true); assert.equal(call.args.p.plan_id, 'p1');
+  assert.deepEqual(call.args.p.eligible_funding_ids, ['visible']);
   assert.equal(call.args.p.action, 'approve'); assert.equal(call.args.p.already_paid, true);
   assert.equal(call.args.p.bank_fee, '50.00'); assert.equal(call.args.p.actor, 'u-maker');
   assert.equal(call.args.p.request_id, 'rtmplan:p1:L1');
-  assert.deepEqual(call.args.p.allocations, [{ bill_id: 'b1', funding_id: 'f1', amount: '1000.00' }]);
+  assert.deepEqual(call.args.p.allocations, [{ bill_id: 'b1', amount: '1000.00' }]);
   assert.deepEqual(Object.keys(call.args.p.bank_snapshot).sort(), ['account_id', 'amount', 'currency', 'date', 'name']);
   const p = w.tables.rtm_wire_plans[0];
   assert.equal(p.status, 'linked'); assert.equal(p.bank_transaction_id, 'L1'); assert.equal(p.reconciliation_id, 'rec-1'); assert.equal(p.linked_auto, true); assert.equal(p.extra_charge, 25);
@@ -190,7 +200,7 @@ test('the bank line arrives → linked by itself with the same database function
 
 test('the database refuses (e.g. bill paid another way) → nothing recorded, the line let go, the reason kept for a person', async () => {
   const w = world();
-  w.rpcs.hub_rtm_bank_reconcile = () => ({ data: null, error: { message: 'HUB_GUARD: allocation exceeds the bill balance.' } });
+  w.rpcs.hub_rtm_bank_reconcile_pool = () => ({ data: null, error: { message: 'HUB_GUARD: allocation exceeds the bill balance.' } });
   const r = await S.autoLinkRtmWirePlans(w.db, {});
   assert.equal(r.linked.length, 0); assert.equal(r.needs_person, 1);
   const p = w.tables.rtm_wire_plans[0];

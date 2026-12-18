@@ -4,28 +4,14 @@ import { loadUserPermissions, userHasPermission } from '../../../../lib/server-p
 import { privateScope, isPrivateRow } from '../../../../lib/private-accounts-server';
 import { payrollBillScope, payrollFilteredDb } from '../../../../lib/payroll-bills';
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
-import { bankSnapshot, allocationSummary, moneyCents } from '../../../../lib/rtm-bank-reconciliation';
+import { bankSnapshot, allocationSummary, moneyCents, fundingReview } from '../../../../lib/rtm-bank-reconciliation';
+import { rows, inRows, markedFunding, pooledFundingScope } from '../../../../lib/rtm-funding-server';
 import { loadBillCredits } from '../../../../lib/vendor-credits-server';
 import { loadWaitingPlans, waitingPortions } from '../../../../lib/rtm-wire-plan-server'; // Max 6 Dec — RTM wires set up before the bank line
 
 export const maxDuration = 60;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const fail = (error, status = 400) => Response.json({ ok: false, error }, { status });
-async function rows(make) {
-  const all = [];
-  for (let page = 0; page < 30; page++) {
-    const r = await make().range(page * 1000, page * 1000 + 999);
-    if (r.error) throw new Error(r.error.message);
-    all.push(...r.data);
-    if (r.data.length < 1000) return all;
-  }
-  throw new Error('Too many source records; no incomplete reconciliation is shown.');
-}
-async function inRows(db, table, select, field, ids) {
-  const all = [];
-  for (let i = 0; i < ids.length; i += 150) all.push(...await rows(() => db.from(table).select(select).in(field, ids.slice(i, i + 150)).order('id')));
-  return all;
-}
 
 export async function POST(req) {
   try {
@@ -66,15 +52,32 @@ export async function POST(req) {
       if (category.data?.is_payroll) return fail('RTM payment not found.', 404);
     }
     if (bank.direction !== 'out' || bank.pending || bank.review_status === 'duplicate' || bank.transfer_group_id || bank.matched_invoice_id) return fail('This is not an eligible posted RTM outgoing payment.', 409);
+    const snapshot = bankSnapshot(bank);
+    const account = await raw.from('plaid_accounts').select('mask,type,is_private,wave_business_id').eq('plaid_account_id',bank.account_id).maybeSingle();
+    if (account.error) throw new Error(account.error.message);
+    const pooled = !!(account.data && account.data.type === 'depository'
+      && account.data.wave_business_id === 'RTM_BOOKS' && !account.data.is_private
+      && snapshot.currency === 'USD' && snapshot.date >= '2025-01-01');
+    let openingId = null;
+    if (pooled) {
+      const opening = await raw.from('party_opening_balances').select('id').eq('party','RTM Capital')
+        .ilike('request_id','rtm-____-opening-20260601').eq('visible_to_staff',true).eq('as_of','2026-06-01')
+        .is('corrects_id',null).maybeSingle();
+      if (opening.error) throw new Error(opening.error.message);
+      openingId = opening.data?.id || null;
+    }
+    const nonBankSource = x => pooled && !x.bank_transaction_id &&
+      ((openingId && x.party_opening_id === openingId) ||
+       (!x.party_opening_id && x.method === 'rtm' && x.paid_date === snapshot.date && x.request_id?.startsWith('rtm-review:' + bank.id + ':')));
     const history = await raw.from('rtm_bank_reconciliations').select('*').eq('bank_transaction_id', bank.id).order('created_at', { ascending: false });
     if (history.error) return fail('RTM reconciliation storage is unavailable. Nothing was changed.', 503);
     const current = (history.data || []).find(x => !x.reversed_at) || null;
     if (current) {
       const linked = await raw.from('rtm_bank_payment_links').select('payment_id').eq('reconciliation_id', current.id).is('reversed_at', null);
       if (linked.error) throw new Error(linked.error.message);
-      const visible = await inRows(db, 'vendor_bill_payments', 'id,bank_transaction_id', 'id', linked.data.map(x => x.payment_id));
-      const sources = await inRows(db, 'bank_transactions', 'id,account_id', 'id', [...new Set(visible.map(x => x.bank_transaction_id))]);
-      if (visible.length !== linked.data.length || visible.some(x => !sources.some(s => s.id === x.bank_transaction_id && !isPrivateRow(s, scope)))) return fail('You do not have access to all the linked payment evidence.', 403);
+      const visible = await inRows(db, 'vendor_bill_payments', 'id,bank_transaction_id,party_opening_id,method,paid_date,request_id', 'id', linked.data.map(x => x.payment_id));
+      const sources = await inRows(db, 'bank_transactions', 'id,account_id', 'id', [...new Set(visible.map(x => x.bank_transaction_id).filter(Boolean))]);
+      if (visible.length !== linked.data.length || visible.some(x => !nonBankSource(x) && !sources.some(s => s.id === x.bank_transaction_id && !isPrivateRow(s, scope)))) return fail('You do not have access to all the linked payment evidence.', 403);
     }
     if (body.action === 'reverse') {
       if (!current || body.reconciliation_id !== current.id) return fail('Reload the current reconciliation before reversing.', 409);
@@ -94,7 +97,6 @@ export async function POST(req) {
       if (u.error) return fail(String(u.error.message || '').replace(/^.*HUB_GUARD:s*/, ''), 409);
       return Response.json(u.data);
     }
-    const snapshot = bankSnapshot(bank);
     const bills = await rows(() => {
       const query = db.from('vendor_bills').select('id,vendor_name,bill_number,bill_date,total_amount,currency,category,release_number,validation_status,disputed,paid_via,record_status')
         .eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('record_status', 'active');
@@ -115,36 +117,57 @@ export async function POST(req) {
       }
       return Response.json(reduction.data);
     }
-    const funding = (await rows(() => db.from('bank_transactions').select('id,date,posted_date,amount_abs,iso_currency,name,account_id,pending,review_status,transfer_group_id')
-      .eq('wave_business_id', US_WAVE_BUSINESS_ID).eq('third_party_payer', 'RTM Capital').eq('direction', 'out').order('id')))
-      .filter(x => !isPrivateRow(x, scope) && !x.pending && x.review_status !== 'duplicate' && !x.transfer_group_id && (x.posted_date || x.date) <= snapshot.date && (x.iso_currency || 'USD').toUpperCase() === snapshot.currency);
+    let funding, lookupFailed = false;
+    try {
+      funding = await markedFunding(db, scope, snapshot);
+    } catch (error) {
+      if (!pooled || current) throw error;
+      // Create new portions without a guessed source. Reuse is still
+      // restricted to previously verified, visible evidence.
+      funding = [];
+      lookupFailed = true;
+    }
     const fundsById = new Map(funding.map(x => [x.id, x]));
-    const pays = await inRows(db, 'vendor_bill_payments', 'id,bill_id,amount,paid_date,bank_transaction_id,voided', 'bill_id', eligible.map(x => x.id));
+    const pays = await inRows(db, 'vendor_bill_payments', 'id,bill_id,amount,paid_date,bank_transaction_id,party_opening_id,method,voided,request_id', 'bill_id', eligible.map(x => x.id));
     const openWires = await inRows(db, 'wire_package_lines', 'id,bill_id,is_open', 'bill_id', eligible.map(x => x.id));
     const reserved = new Set(openWires.filter(x => x.is_open).map(x => x.bill_id));
     // a bill on an RTM wire still waiting for its bank line is kept for that wire; its funding is not offered twice (table missing = none)
     const waitingRtm = await loadWaitingPlans(raw);
+    if (pooled && waitingRtm.error) return fail('Unable to check reserved bills. Nothing was changed.', 503);
     const promised = waitingPortions(waitingRtm.plans || []);
     Object.keys(promised.byBill).forEach(id => reserved.add(id));
     const links = await inRows(raw, 'rtm_bank_payment_links', 'id,payment_id,reconciliation_id,reversed_at', 'payment_id', pays.map(x => x.id));
     const used = new Map(links.filter(x => !x.reversed_at).map(x => [x.payment_id, x.reconciliation_id]));
-    const candidates = pays.filter(x => !x.voided && fundsById.has(x.bank_transaction_id) && (!used.has(x.id) || used.get(x.id) === current?.id));
+    const candidates = pays.filter(x => !x.voided && (nonBankSource(x) || fundsById.has(x.bank_transaction_id)) && (!used.has(x.id) || used.get(x.id) === current?.id));
     if (body.action === 'approve') {
       if (!Array.isArray(body.allocations) || !body.allocations.length || body.allocations.length > 100 || body.allocations.some(x => !x || typeof x !== 'object' || Array.isArray(x))) return fail('Choose between 1 and 100 valid allocations.');
       const visiblePayments = new Set(candidates.map(x => x.id));
       const visibleBills = new Set(eligible.map(x => x.id));
-      if (body.allocations.some(x => x.payment_id ? !visiblePayments.has(x.payment_id) : !visibleBills.has(x.bill_id) || !fundsById.has(x.funding_id))) return fail('A selected bill, payment or funding transfer is no longer available. Reload before approving.', 409);
+      if (body.allocations.some(x => x.payment_id ? !visiblePayments.has(x.payment_id) : !visibleBills.has(x.bill_id) || (!pooled && !fundsById.has(x.funding_id)))) return fail('A selected bill, payment or funding transfer is no longer available. Reload before approving.', 409);
+      if (pooled && body.allocations.some(x => 'funding_id' in x || 'opening_id' in x)) return fail('Reopen this wire to match bills without choosing a funding transfer.',409);
+      const allocations = pooled ? body.allocations.map(x => x.payment_id ? { payment_id:x.payment_id } : { bill_id:x.bill_id, amount:x.amount }) : body.allocations;
       const summary = allocationSummary(body.allocations, candidates, bank.amount_abs, body.bank_fee);
       if (summary.error || !summary.balanced) return fail(summary.error || 'Bill allocations plus bank fee must equal the RTM payment.');
-      const r = await raw.rpc('hub_rtm_bank_reconcile', { p: { action: 'approve', actor: who.userId, bank_transaction_id: bank.id, request_id: body.request_id,
-        bank_snapshot: body.bank_snapshot, allocations: body.allocations, bank_fee: body.bank_fee, reason: body.reason, already_paid: body.already_paid === true } });
+      // Give the writer only IDs visible to this caller. For an unmarked
+      // transfer the database also checks RTM destination and bank evidence.
+      const sources = pooled && allocations.some(x => !x.payment_id)
+        ? lookupFailed ? {funding_lookup_failed:true, prior_usage:[]}
+          : await pooledFundingScope(raw, db, scope, snapshot.date, funding, bank.id)
+        : { eligible_funding_ids:funding.map(f => f.id), prior_usage:[] };
+      // If history is missing, retain only the evidence needed for re-links.
+      if (sources.funding_lookup_failed) sources.eligible_funding_ids = candidates.filter(x =>
+        allocations.some(a => a.payment_id === x.id)).map(x => x.bank_transaction_id).filter(Boolean);
+      const r = await raw.rpc(pooled ? 'hub_rtm_bank_reconcile_pool' : 'hub_rtm_bank_reconcile', { p: { action: 'approve', actor: who.userId, bank_transaction_id: bank.id, request_id: body.request_id,
+        ...(pooled ? { pool:true, ...sources } : {}),
+        bank_snapshot: body.bank_snapshot, allocations, bank_fee: body.bank_fee, reason: body.reason, already_paid: body.already_paid === true } });
       if (r.error) return fail(r.error.message.replace(/^.*HUB_GUARD:\s*/, ''), 409);
+      if (pooled && !permissions.isSuperAdmin) return Response.json({ ok:r.data.ok, id:r.data.id, repeat:r.data.repeat });
       return Response.json(r.data);
     }
     const credits = await loadBillCredits(raw, eligible.map(x => x.id));
     if (credits.error) return fail(credits.error, 503);
     // A single RPC per eligible funding source; only the selected bank payment loads this detail.
-    for (const f of funding) {
+    for (const f of pooled ? [] : funding) {
       const r = await raw.rpc('hub_party_transfer_state', { p_txn: f.id, p_except: null });
       if (r.error) throw new Error(r.error.message);
       f.state = r.data.status;
@@ -161,13 +184,21 @@ export async function POST(req) {
     });
     const approvedLinks = current ? await raw.from('rtm_bank_payment_links').select('payment_id,created_payment').eq('reconciliation_id', current.id).is('reversed_at', null) : { data: [] };
     if (approvedLinks.error) throw new Error(approvedLinks.error.message);
+    const review = [];
+    const publicPayment = ({request_id, ...p}) => pooled ? {id:p.id, bill_id:p.bill_id, amount:p.amount, paid_date:p.paid_date} : p;
     const evidence = (approvedLinks.data || []).map(l => {
       const payment = candidates.find(p => p.id === l.payment_id);
       const bill = payment && safeBills.find(b => b.id === payment.bill_id);
-      return bill && payment ? { ...l, payment, bill, funding: fundsById.get(payment.bank_transaction_id) } : { payment_id: l.payment_id, unavailable: true };
+      if (pooled && permissions.isSuperAdmin) review.push({payment, created_payment:l.created_payment});
+      return bill && payment ? { ...l, payment:publicPayment(payment), bill, funding: pooled ? undefined : fundsById.get(payment.bank_transaction_id) } : { payment_id: l.payment_id, unavailable: true };
     });
-    return Response.json({ ok: true, marker: 'rtm-bank-reconciliation-v1', bank, snapshot, canManage, bills: safeBills, payments: candidates, funding: funding.sort((a,b) => (b.posted_date || b.date).localeCompare(a.posted_date || a.date)),
-      current: current ? { id: current.id, created_at: current.created_at, reason: current.reason, bank_fee: current.bank_fee, evidence } : null,
+    const ownerReview = {};
+    if (current && pooled && permissions.isSuperAdmin) {
+      ownerReview.funding_review = fundingReview(review, fundsById, snapshot.date);
+      ownerReview.funding_pending = ownerReview.funding_review.find(x => x.kind === 'pending')?.amount || 0;
+    }
+    return Response.json({ ok: true, marker: 'rtm-bank-reconciliation-v1', bank, snapshot, canManage, pooled, bills: safeBills, payments: candidates.map(publicPayment), funding: pooled ? [] : funding.sort((a,b) => (b.posted_date || b.date).localeCompare(a.posted_date || a.date)),
+      current: current ? { id: current.id, created_at: current.created_at, reason: current.reason, bank_fee: current.bank_fee, ...ownerReview, evidence } : null,
       reversed_count: (history.data || []).filter(x => x.reversed_at).length });
   } catch (error) { return fail('Could not load or save RTM reconciliation: ' + error.message, 503); }
 }
