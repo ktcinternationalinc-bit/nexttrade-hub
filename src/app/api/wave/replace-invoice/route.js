@@ -37,6 +37,7 @@ import { createClient } from '@supabase/supabase-js';
 import { waveCaller } from '../../../../lib/wave-caller'; // v55.83-XK
 import { assertPermission } from '../../../../lib/server-permissions';
 import { isPlaceholderWaveBusiness } from '../../../../lib/wave-business-shared';
+import { isHubPreload, PRELOAD_WAVE_REFUSAL } from '../../../../lib/wave-sync-eligibility';
 
 var API_BUILD_MARKER = 'v55.83-NA-replace-invoice';
 var API_ROUTE = '/api/wave/replace-invoice';
@@ -60,6 +61,7 @@ function canReplace(reg, record, waveBusinessId, dryRun) {
   if (dryRun !== true && waveBusinessId !== APPROVED && !(reg.is_production !== false && reg.production_push_unlocked === true)) { return { ok: false, message: 'Replace blocked: target Wave business is not the approved test business and is not an unlocked production business.' }; }
   if (!record || !record.wave_business_id) { return { ok: false, message: 'Invoice is not assigned to a silo.' }; }
   if (record.wave_business_id !== waveBusinessId) { return { ok: false, message: 'Invoice belongs to a different silo.' }; }
+  if (isHubPreload(record)) { return { ok: false, message: PRELOAD_WAVE_REFUSAL }; }
   if (!record.wave_invoice_id) { return { ok: false, message: 'This invoice has no Wave copy to replace — use the normal Push instead.' }; }
   if (record.source === 'wave_import' || record.is_historical === true) { return { ok: false, message: 'This invoice was imported FROM Wave. Amend it in Wave itself, then re-import — the Hub will not delete a Wave-authored invoice.' }; }
   if (record.approval_status !== 'approved') { return { ok: false, message: 'Approve the amended invoice in the Hub first, then update Wave.' }; }

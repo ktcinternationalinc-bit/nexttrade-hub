@@ -5,6 +5,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { waveCaller } from '../../../../lib/wave-caller'; // v55.83-XK
 import { assertPermission } from '../../../../lib/server-permissions';
+import { isHubPreload } from '../../../../lib/wave-sync-eligibility';
 
 function num(m) { if (!m || m.value == null) { return 0; } var v = Number(String(m.value).replace(/,/g, '')); return isNaN(v) ? 0 : v; }
 function r2(x) { return Math.round((Number(x) || 0) * 100) / 100; }
@@ -115,7 +116,9 @@ export async function POST(request) {
     // v55.83-BZ — only ever compare Hub records belonging to the SAME Wave
     // business. Untagged legacy rows (pre-backfill) are included so existing KTC
     // reconcile keeps working until wave_business_id is backfilled.
-    hub = hub.filter(function (h) { return !businessId || h.wave_business_id === businessId || h.wave_business_id == null; });
+    hub = hub.filter(function (h) {
+      return !isHubPreload(h) && (!businessId || h.wave_business_id === businessId || h.wave_business_id == null);
+    });
     var hubByWave = {};
     var hubNoWave = 0;
     hub.forEach(function (h) { if (h.wave_invoice_id) { hubByWave[h.wave_invoice_id] = h; } else { hubNoWave++; } });

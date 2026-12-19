@@ -3,7 +3,7 @@ import { supabase, dbUpdate } from '../lib/supabase';
 import { fetchAllRows } from '../lib/fetch-all-rows';
 import { isPaymentVoid } from '../lib/payment-matching';
 import { getActiveWaveBusiness, setActiveWaveBusiness, scopeIfRegistered, isPlaceholderWaveBusiness } from '../lib/wave-business';
-import { dryRunRecord } from '../lib/wave-sync-eligibility';
+import { dryRunRecord, isHubPreload } from '../lib/wave-sync-eligibility';
 import SiloBanner from './SiloBanner';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 
@@ -590,6 +590,7 @@ export default function WaveSyncCenter(props) {
     invoices.forEach(function (inv) {
       if (inv.wave_business_id !== active) { return; }
       if (bad[inv.wave_business_id]) { return; }
+      if (isHubPreload(inv)) { return; }
       var invCust = invCustName(inv);
       // Feature A — label shows customer + invoice number, matching payment rows.
       var invLabel = 'Invoice · ' + (invCust ? (invCust + ' · ') : '') + inv.invoice_number;
@@ -646,6 +647,8 @@ export default function WaveSyncCenter(props) {
       if (!(Number(p.amount) > 0)) { return; }
       if (!p.payment_date) { return; }
       var inv = invById[p.accounting_invoice_id];
+      // The deposit stays matched above even when this payment is Hub-only.
+      if (isHubPreload(inv)) { return; }
       var cust = custById[p.accounting_customer_id];
       var invWaveId = p.wave_invoice_id || (inv && inv.wave_invoice_id) || null;
       var custWaveId = p.wave_customer_id || (cust && cust.wave_customer_id) || null;

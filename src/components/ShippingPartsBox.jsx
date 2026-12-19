@@ -60,24 +60,51 @@ export default function ShippingPartsBox(props) {
     }).then(function (r) { return r.json().catch(function () { return { ok: false, error: 'The server did not answer properly (HTTP ' + r.status + ').' }; }); })
       .catch(function (e) { return { ok: false, error: 'Could not reach the server (' + ((e && e.message) || 'network') + ').' }; });
   }
-  function load() { if (!rels.length) { setData(null); return; } call({ action: 'release_parts', releases: rels }).then(function (j) { if (j && j.ok) { setData(j); setErr(''); } else { setData(null); setErr((j && j.error) || 'Could not be loaded.'); } }); }
-  useEffect(function () { if (open) { load(); } }, [open, rels.join('|')]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Discard replies for a previous release or user, including the refresh after a Save.
+  var latest = useRef(null);
+  var savedNow = useRef(false);
+  function load() {
+    if (!rels.length) { setData(null); return; }
+    var request = {};
+    latest.current = request;
+    call({ action: 'release_parts', releases: rels }).then(function (j) {
+      if (latest.current !== request) { return; }
+      setBusy(false);
+      if (j && j.ok) { setData(j); setErr(''); }
+      else { setData(null); setErr((j && j.error) || 'Could not be loaded.'); }
+    });
+  }
+  useEffect(function () { setDraft({}); }, [props.userId]);
+  useEffect(function () {
+    setBusy(false);
+    savedNow.current = false;
+    if (open) { setData(null); setErr(''); load(); }
+    return function () { latest.current = null; };
+  }, [open, rels.join('|'), props.userId]); // eslint-disable-line react-hooks/exhaustive-deps
   // v55.83-XV — whenever the saved parts are read (opening the box, after each Save), hand the total to the invoice form
   var agg = data ? aggregateTyped(data.parts, rels) : { complete: false, total: 0, releases: rels.length };
-  var savedNow = useRef(false); // true between a successful Save here and the re-read that follows it
-  useEffect(function () { var fromSave = savedNow.current; savedNow.current = false; if (data && agg.complete && props.onTotal) { props.onTotal(agg.total, { fromSave: fromSave }); } }, [data, agg.complete, agg.total]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(function () {
+    var fromSave = savedNow.current;
+    savedNow.current = false;
+    // The invoice may have become read-only while the request was in flight.
+    if (!open || props.disabled) { return; }
+    if (data && agg.complete && props.onTotal) { props.onTotal(agg.total, { fromSave: fromSave }); }
+  }, [data, agg.complete, agg.total]); // eslint-disable-line react-hooks/exhaustive-deps
   function save(rel, part) {
+    if (props.disabled || busy || !data || !data.can_edit) { return; }
     var k = relKey(rel) + ':' + part; var v = draft[k]; var nk = k + ':note';
+    var request = {};
+    latest.current = request;
     setBusy(true);
     call({ action: 'set_part_estimate', release: rel, part: part, amount: v === undefined ? '' : v, note: part === 'other' ? (draft[nk] || '') : '' }).then(function (j) {
-      setBusy(false);
+      if (latest.current !== request) { return; }
       if (j && j.ok) { toast.success((part === 'bond' ? 'Bond amount noted' : 'Saved') + ' for release ' + rel + '. The breakdown stays internal.'); var o = Object.assign({}, draft); delete o[k]; delete o[nk]; setDraft(o); savedNow.current = true; load(); }
-      else { toast.error((j && j.error) || 'Not saved.'); setErr((j && j.error) || 'Not saved.'); }
+      else { setBusy(false); toast.error((j && j.error) || 'Not saved.'); setErr((j && j.error) || 'Not saved.'); }
     });
   }
   if (!rels.length) { return <div className="mt-2 text-[11px] text-slate-400">To break the shipping down internally (trucking / freight / bond / other), type the Release # above first.</div>; }
   return <div className="mt-2 rounded p-2" style={{ border: '1px dashed #64748b' }}>
-    <button type="button" onClick={function () { setOpen(!open); }} className="text-[12px] font-extrabold" title="Click to open or close the shipping breakdown" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: '#fde047', textDecoration: 'underline', textUnderlineOffset: '3px' }}>{(open ? '▾ ' : '▸ ') + (open ? '' : 'Click to enter: ') + 'Inside the shipping — our cost, part by part (the breakdown is INTERNAL: never printed, never sent to the customer or to Wave)'}</button>
+    <button type="button" disabled={busy} onClick={function () { setOpen(!open); }} className="text-[12px] font-extrabold" title="Click to open or close the shipping breakdown" style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', color: '#fde047', textDecoration: 'underline', textUnderlineOffset: '3px' }}>{(open ? '▾ ' : '▸ ') + (open ? '' : 'Click to enter: ') + 'Inside the shipping — our cost, part by part (internal only, never printed or sent to the customer)'}</button>
     {open && <div className="mt-1">
       {err && <div className="text-[11px] font-bold" style={{ color: '#fca5a5' }}>{err}</div>}
       {!data && !err && <div className="text-[11px] text-slate-400">Loading…</div>}
@@ -90,7 +117,7 @@ export default function ShippingPartsBox(props) {
               return <label key={pp[0]} className="block text-[11px] text-slate-400">{pp[1] + (pp[0] === 'bond' ? ' (info)' : '')}
                 <span className="flex gap-1 items-center"><span>$</span><input value={shown} disabled={props.disabled || busy || !data.can_edit} onChange={function (e) { var o = Object.assign({}, draft); o[k] = e.target.value; setDraft(o); }} placeholder="0.00" aria-label={pp[1] + ' cost for release ' + rel} className="px-2 py-1 rounded text-xs" style={{ width: 96, background: '#0f172a', color: '#f8fafc', border: '1px solid #475569' }} />
                   {pp[0] === 'other' && <input value={draft[k + ':note'] !== undefined ? draft[k + ':note'] : ((cur && cur.note) || '')} disabled={props.disabled || busy || !data.can_edit} onChange={function (e) { var o = Object.assign({}, draft); o[k + ':note'] = e.target.value; if (o[k] === undefined) { o[k] = shown; } setDraft(o); }} placeholder="what it is" aria-label={'What the other cost is, release ' + rel} className="px-2 py-1 rounded text-xs" style={{ width: 130, background: '#0f172a', color: '#f8fafc', border: '1px solid #475569' }} />}
-                  {data.can_edit && (changed || (pp[0] === 'other' && draft[k + ':note'] !== undefined)) && <button type="button" disabled={busy} onClick={function () { save(rel, pp[0]); }} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: '#047857', color: '#ffffff' }}>Save</button>}</span></label>; })}
+                  {data.can_edit && (changed || (pp[0] === 'other' && draft[k + ':note'] !== undefined)) && <button type="button" disabled={props.disabled || busy} onClick={function () { save(rel, pp[0]); }} className="px-2 py-1 rounded text-[11px] font-extrabold" style={{ background: '#047857', color: '#ffffff' }}>Save</button>}</span></label>; })}
           </div>
           <div className="text-[11px] mt-1 text-slate-300">{(m.known ? 'Typed here for this release: $' + fmt(m.typed) + ' (' + m.known + ' of 3 parts)' : 'Nothing typed yet for this release') + (props.terms === 'CNF_INCLUDED' ? '. On this invoice the shipping is inside the price.' : ' · shipping line(s) on this invoice: $' + fmt(props.charged)) + '.'}</div>
           <div className="text-[11px] text-slate-400">This is not the final shipping cost and no profit is shown here. The cost the report uses (bills that arrived, a combined amount) and the shipping profit are in Accounting → Profitability.</div>

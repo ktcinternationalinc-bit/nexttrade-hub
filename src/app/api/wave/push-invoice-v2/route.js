@@ -7,6 +7,7 @@ import { createClient } from '@supabase/supabase-js';
 import { waveCaller } from '../../../../lib/wave-caller'; // v55.83-XK
 import { assertPermission } from '../../../../lib/server-permissions';
 import { isPlaceholderWaveBusiness } from '../../../../lib/wave-business-shared';
+import { isHubPreload, PRELOAD_WAVE_REFUSAL } from '../../../../lib/wave-sync-eligibility';
 
 var API_BUILD_MARKER = 'v55.83-MT-push-invoice-v2-log-context';
 var API_ROUTE = '/api/wave/push-invoice-v2';
@@ -26,6 +27,7 @@ function canPush(reg, record, waveBusinessId, unlockPhrase, dryRun) {
   if (dryRun !== true && waveBusinessId !== APPROVED && !(reg.is_production !== false && reg.production_push_unlocked === true)) { return { ok: false, message: 'Push blocked: target Wave business is not the approved test business and is not an unlocked production business.' }; }
   if (!record || !record.wave_business_id) { return { ok: false, message: 'Invoice is not assigned to a silo.' }; }
   if (record.wave_business_id !== waveBusinessId) { return { ok: false, message: 'Invoice belongs to a different silo.' }; }
+  if (isHubPreload(record)) { return { ok: false, message: PRELOAD_WAVE_REFUSAL }; }
   if (record.wave_invoice_id) { return { ok: false, message: 'Invoice already exists in Wave.' }; }
   if (record.is_historical === true || record.source === 'wave_import') { return { ok: false, message: 'Historical/imported invoice cannot be pushed.' }; }
   if (record.approval_status !== 'approved') { return { ok: false, message: 'Invoice must be approved in Hub before it can be pushed to Wave.' }; }

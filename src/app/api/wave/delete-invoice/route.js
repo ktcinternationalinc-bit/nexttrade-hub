@@ -28,6 +28,7 @@ import { assertPermission, loadUserPermissions } from '../../../../lib/server-pe
 import { verifiedCaller } from '../../../../lib/verified-caller'; // v55.83-UM
 import { canDeleteInvoices, INVOICE_DELETE_DENIED, lifecycleRefusal, LIFECYCLE_SQL_MISSING } from '../../../../lib/invoice-delete-access'; // v55.83-UM
 import { isPlaceholderWaveBusiness } from '../../../../lib/wave-business-shared';
+import { isHubPreload, PRELOAD_WAVE_REFUSAL } from '../../../../lib/wave-sync-eligibility';
 
 var API_BUILD_MARKER = 'v55.83-NC-delete-invoice';
 var API_ROUTE = '/api/wave/delete-invoice';
@@ -122,6 +123,7 @@ export async function POST(req) {
       if (isPlaceholderWaveBusiness(waveBusinessId)) { gateMsg = 'This silo is not connected to a real Wave business yet (placeholder id).'; }
       else if (!reg) { gateMsg = 'This Wave business is not registered.'; }
       else if (inv.wave_business_id && inv.wave_business_id !== waveBusinessId) { gateMsg = 'Invoice belongs to a different silo.'; }
+      else if (isHubPreload(inv)) { gateMsg = PRELOAD_WAVE_REFUSAL; }
       else if (reg.writes_enabled !== true) { gateMsg = 'Writes are disabled for ' + (reg.label || waveBusinessId) + '.'; }
       else if (reg.allow_invoice_push !== true) { gateMsg = 'Invoice push is not enabled for ' + (reg.label || waveBusinessId) + '.'; }
       else {

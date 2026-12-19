@@ -8,6 +8,13 @@
 
 import { assertCanPush } from './wave-silo-guard';
 
+// Confirmation posts a Preload invoice to the Hub only. Its origin survives
+// reopening and reapproval. Other Hub invoices retain the existing Wave rules.
+function isHubPreload(invoice) {
+  return !!invoice && invoice.source === 'hub_preload';
+}
+var PRELOAD_WAVE_REFUSAL = 'This Preload invoice and its payments stay in the Hub.';
+
 // --- Eligibility: would this record ever be a push candidate for `action`? ---
 // Returns { eligible:boolean, reason:string }
 function customerEligible(c) {
@@ -20,6 +27,7 @@ function customerEligible(c) {
 
 function invoiceEligible(inv) {
   if (!inv) { return { eligible: false, reason: 'no record' }; }
+  if (isHubPreload(inv)) { return { eligible: false, reason: PRELOAD_WAVE_REFUSAL }; }
   if (inv.wave_invoice_id) { return { eligible: false, reason: 'already in Wave (has wave_invoice_id)' }; }
   if (inv.source === 'wave_import' || inv.is_historical === true) { return { eligible: false, reason: 'historical / imported from Wave' }; }
   // STRICT (v55.83-FY): blank/null approval_status is NOT pushable. Only an exact 'approved'.
@@ -36,6 +44,7 @@ function invoiceEligible(inv) {
 // business in settings, so its absence is a "needs setup" blocker, not ineligibility.
 function paymentEligible(pay, invoice, customer) {
   if (!pay) { return { eligible: false, reason: 'no record' }; }
+  if (isHubPreload(invoice)) { return { eligible: false, reason: PRELOAD_WAVE_REFUSAL }; }
   if (pay.wave_payment_id) { return { eligible: false, reason: 'already in Wave (has wave_payment_id)' }; }
   if (pay.voided === true) { return { eligible: false, reason: 'payment is voided/reversed' }; }
   // Queueable statuses mirror the Wave Sync queue's ACTIONABLE set: a fresh payment plus any
@@ -104,6 +113,8 @@ function dryRunRecord(opts) {
 }
 
 export {
+  isHubPreload,
+  PRELOAD_WAVE_REFUSAL,
   customerEligible,
   invoiceEligible,
   paymentEligible,

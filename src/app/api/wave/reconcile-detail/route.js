@@ -35,6 +35,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { waveCaller } from '../../../../lib/wave-caller'; // v55.83-XK
 import { assertPermission } from '../../../../lib/server-permissions';
+import { isHubPreload } from '../../../../lib/wave-sync-eligibility';
 
 var API_BUILD_MARKER = 'v55.83-ND-reconcile-detail';
 
@@ -127,6 +128,7 @@ export async function POST(request) {
     var hub = await fetchAllHub(admin, businessId);
     var liveHub = [];
     for (i = 0; i < hub.length; i++) {
+      if (isHubPreload(hub[i])) { continue; }
       var rsts = hub[i].record_status;
       if (rsts === 'archived' || rsts === 'void' || rsts === 'cancelled') { continue; } // deliberately parked rows are not discrepancies
       liveHub.push(hub[i]);

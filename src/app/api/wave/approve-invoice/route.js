@@ -12,6 +12,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { waveCaller } from '../../../../lib/wave-caller'; // v55.83-XK
 import { assertPermission } from '../../../../lib/server-permissions';
+import { isHubPreload, PRELOAD_WAVE_REFUSAL } from '../../../../lib/wave-sync-eligibility';
 
 var API_BUILD_MARKER = 'v55.83-IN-approve-invoice';
 var API_ROUTE = '/api/wave/approve-invoice';
@@ -30,6 +31,7 @@ function canApprove(reg, record, waveBusinessId) {
   if (waveBusinessId !== APPROVED && !(reg.is_production !== false && reg.production_push_unlocked === true)) { return { ok: false, message: 'Approve blocked: target Wave business is not the approved test business and is not an unlocked production business.' }; }
   if (!record || !record.wave_business_id) { return { ok: false, message: 'Invoice is not assigned to a silo.' }; }
   if (record.wave_business_id !== waveBusinessId) { return { ok: false, message: 'Invoice belongs to a different silo.' }; }
+  if (isHubPreload(record)) { return { ok: false, message: PRELOAD_WAVE_REFUSAL }; }
   if (!record.wave_invoice_id) { return { ok: false, message: 'Invoice has not been pushed to Wave yet (no wave_invoice_id) — push it first.' }; }
   if (reg.writes_enabled !== true) { return { ok: false, message: 'Writes are disabled for ' + (reg.label || waveBusinessId) + '.' }; }
   if (reg.allow_invoice_push !== true) { return { ok: false, message: 'Invoice push/approve is not enabled for ' + (reg.label || waveBusinessId) + '.' }; }

@@ -32,20 +32,25 @@ export default function CustomerDoesBox({ invoiceId, userId, toast, disabled }) 
       .catch(function () { say('Not saved — check the connection.', 'error'); })
       .then(function () { setBusy(false); });
   }
-  var both = state.trucking && state.freight;
+  return <CustomerShippingOptions trucking={state.trucking} freight={state.freight} onChange={flip} disabled={disabled || busy} />;
+}
+
+// Saved invoices persist a click immediately. Preload drafts store these choices with the draft.
+export function CustomerShippingOptions({ trucking = false, freight = false, onChange, disabled }) {
+  var both = trucking && freight;
   return (
     <div className="mt-2 rounded p-2" style={{ border: '1px solid #334155' }}>
       <div className="text-[11px] font-bold text-slate-200 mb-1">Who arranges the shipping? <span className="font-normal text-slate-400">(for the profit report — the invoice the customer sees is not changed)</span></div>
       <div className="flex flex-wrap gap-4">
-        {[['trucking', 'Customer does their own trucking'], ['freight', 'Customer does their own freight']].map(function (p) { return (
-          <label key={p[0]} className="flex items-center gap-1.5 text-xs text-slate-100 cursor-pointer">
-            <input type="checkbox" checked={state[p[0]]} disabled={disabled || busy} onChange={function (e) { flip(p[0], e.target.checked); }} />
-            <span>{p[1]}</span>
+        {[['trucking', trucking], ['freight', freight]].map(function ([part, checked]) { return (
+          <label key={part} className="flex items-center gap-1.5 text-xs text-slate-100 cursor-pointer">
+            <input type="checkbox" checked={checked} disabled={disabled} onChange={function (e) { onChange(part, e.target.checked); }} />
+            <span>Customer does their own {part}</span>
           </label>); })}
       </div>
       <div className="text-[11px] mt-1 text-slate-400">{both ? 'Both ticked: our trucking and freight are $0 (like EXW). Only a bill changes that.'
-        : state.trucking ? 'Our trucking is $0. Only the freight is costed (bill, then the shipping box, then typed, then the NexTrade warehouse).'
-        : state.freight ? 'Our freight is $0. Only the trucking is costed (bill, then the shipping box, then typed, then the NexTrade warehouse).'
+        : trucking ? 'Our trucking is $0. Only the freight is costed (bill, then the shipping box, then typed, then the NexTrade warehouse).'
+        : freight ? 'Our freight is $0. Only the trucking is costed (bill, then the shipping box, then typed, then the NexTrade warehouse).'
         : 'Leave both empty when we pay the trucking and the freight. Applies to every release on this invoice. A bill still wins and is flagged if it disagrees.'}</div>
     </div>);
 }

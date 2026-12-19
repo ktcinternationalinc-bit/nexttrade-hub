@@ -1,6 +1,5 @@
 import { checkShippingTerms, markupOverrideNote, breakdownIsComplete, releaseKeysOfText } from './shipping-terms';
 import { isTransportLine } from './profitability';
-import { US_WAVE_BUSINESS_ID } from './business-of';
 
 export class DraftIssue extends Error {
   constructor(message,status=400) { super(message); this.status=status; }
@@ -18,13 +17,25 @@ function day(value) {
     new Date(s).toISOString().slice(0,10)===s,'Enter a valid invoice or due date.');
   return s;
 }
-function decimal(value,precision,label) {
+function decimal(value,precision,label,signed=false) {
   if(value==null || (typeof value==='string' && !value.trim())) return null;
   const s=String(value).trim();
-  requireValue((typeof value==='number'||typeof value==='string') && /^(?:\d+(?:\.\d*)?|\.\d+)$/.test(s) &&
-    (s.split('.')[1]||'').replace(/0+$/,'').length<=precision && Number(s)<10**(14-precision),
-    'Check the '+label+'. Enter a nonnegative number with up to '+precision+' decimal places.');
+  requireValue((typeof value==='number'||typeof value==='string') && /^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(s) &&
+    (signed || !s.startsWith('-')) && (s.split('.')[1]||'').replace(/0+$/,'').length<=precision &&
+    Math.abs(Number(s))<10**(14-precision),
+    'Check the '+label+'. Enter a '+(signed?'':'nonnegative ')+'number with up to '+precision+' decimal places.');
   return Number(s);
+}
+function customerHandles(value) {
+  requireValue(value==null || typeof value==='boolean','Check who handles trucking and freight.');
+  return value===true;
+}
+// Match PostgreSQL round(quantity * unit_price, 2), including negative half-cent discounts.
+function lineCents({quantity,unit_price}) {
+  const thousandths=BigInt(Math.round(quantity*1000));
+  const price=BigInt(Math.round(Math.abs(unit_price)*100));
+  const cents=(thousandths*price+500n)/1000n;
+  return unit_price<0 ? -cents : cents;
 }
 
 export function visibleDraft(row,floor) {
@@ -42,27 +53,32 @@ export function draftDetails(header,items,complete,floor) {
     notes:clean(header.notes,10000),terms:clean(header.terms,5000),
     shipping_terms:clean(header.shipping_terms)||null,
     shipping_cost_estimate:decimal(header.shipping_cost_estimate,2,'shipping cost'),
+    customer_does_trucking:customerHandles(header.customer_does_trucking),
+    customer_does_freight:customerHandles(header.customer_does_freight),
     markup_override_note:clean(header.markup_override_note)
   };
   if(floor && info.invoice_date && info.invoice_date<floor) throw new DraftIssue('That date is outside your invoice history access.',403);
   if(complete) {
-    requireValue(billTo,'Choose the bill-to customer before sending for review.');
+    requireValue(billTo,'Choose the bill-to customer before confirming.');
     requireValue(info.invoice_date,'Enter an invoice date.');
     requireValue(!info.due_date || info.due_date>=info.invoice_date,'The due date must be on or after the invoice date.');
   }
   const lines=[];
-  let cents=0;
+  let cents=0n;
   for(const item of items) {
     requireValue(item && typeof item==='object' && !Array.isArray(item),'Check each invoice line.');
     const line={
       description:clean(item.description,4000),quantity:decimal(item.quantity,3,'quantity'),
-      unit_price:decimal(item.unit_price,2,'unit price'),sku:clean(item.sku),product_ref:clean(item.product_ref),
-      wave_product_id:clean(item.wave_product_id)||null,wave_product_name:clean(item.wave_product_name)||null
+      unit_price:decimal(item.unit_price,2,'unit price',true),sku:clean(item.sku),product_ref:clean(item.product_ref)
     };
-    if(!line.description && !line.unit_price && !line.sku && !line.product_ref && !line.wave_product_id &&
+    if(!line.description && !line.unit_price && !line.sku && !line.product_ref &&
       (line.quantity===null || line.quantity===1)) continue;
-    if(complete) requireValue(line.description && line.quantity>0 && line.unit_price!==null,'Enter a description, positive quantity and unit price on each line.');
-    cents+=Math.round(Math.round((line.quantity||0)*1000)*Math.round((line.unit_price||0)*100)/1000);
+    if(complete) {
+      requireValue(line.description && line.quantity>0 && line.unit_price!==null,'Enter a description, positive quantity and unit price on each line.');
+      const amount=lineCents(line);
+      requireValue(amount>-1e14 && amount<1e14,'Check each invoice line total.');
+      cents+=amount;
+    }
     lines.push(line);
   }
   if(complete) requireValue(lines.length && cents>0 && cents<1e14,'Enter at least one priced line and a positive invoice total.');
@@ -71,20 +87,6 @@ export function draftDetails(header,items,complete,floor) {
 
 export async function validateBilling(db,row,details) {
   const {header,items}=details;
-  const ids=[...new Set(items.map(i=>i.wave_product_id).filter(Boolean))];
-  if(ids.length) {
-    const products=new Map();
-    for(let i=0;i<ids.length;i+=40) {
-      const result=await db.from('wave_products').select('wave_product_id,name,is_archived')
-        .eq('wave_business_id',US_WAVE_BUSINESS_ID).in('wave_product_id',ids.slice(i,i+40));
-      if(result.error || !Array.isArray(result.data)) throw new DraftIssue('The US product list is unavailable. Retry before confirming.',503);
-      for(const x of result.data) if(!x.is_archived) products.set(x.wave_product_id,x.name);
-    }
-    for(const line of items) if(line.wave_product_id) {
-      requireValue(products.has(line.wave_product_id),'Choose an active US Wave product or remove that product selection.');
-      requireValue(line.wave_product_name===products.get(line.wave_product_id),'The product changed. Select it again before continuing.');
-    }
-  }
   let actual=false;
   if(header.shipping_terms==='CNF_SEPARATE') {
     const parts=await db.from('pl_release_part_estimates').select('release_key,part,amount')
@@ -93,7 +95,7 @@ export async function validateBilling(db,row,details) {
     actual=breakdownIsComplete(parts.data,row.release_number);
   }
   const result=checkShippingTerms(header.shipping_terms,header.shipping_cost_estimate,
-    items.map(i=>({description:i.description,amount:Math.round(Math.round(i.quantity*1000)*Math.round(i.unit_price*100)/1000)/100})),
+    items.map(i=>({description:i.description,amount:Number(lineCents(i))/100})),
     isTransportLine,{costIsActual:actual});
   requireValue(result.ok,result.error);
   if(result.markup) {

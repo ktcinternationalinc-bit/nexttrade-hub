@@ -10,23 +10,25 @@ export function PreloadOrder({ id }) {
 }
 
 // Keep IDs, financial fields and the two references outside the editable payload.
-// A reviewer can only act on the revision they saw.
+// An approver without edit rights confirms only the stored revision.
 export async function updatePreload(draft, action, header, items) {
   const body = { order_id: Number(draft.order_id), revision: Number(draft.revision), action };
   if (![body.order_id, body.revision].every(n => Number.isSafeInteger(n) && n > 0)) {
     throw new Error('Invalid draft number or revision. Refresh Drafts before continuing.');
   }
-  if (action === 'save' || action === 'review') {
-    const { accounting_customer_id, invoice_date, due_date, notes, terms, shipping_terms, shipping_cost_estimate, markup_override_note } = header;
-    body.header = { accounting_customer_id, invoice_date, due_date, notes, terms, shipping_terms, shipping_cost_estimate, markup_override_note };
-    body.items = items.map(({ description, quantity, unit_price, sku, product_ref, wave_product_id, wave_product_name }) =>
-      ({ description, quantity, unit_price, sku, product_ref, wave_product_id, wave_product_name }));
+  if (header) {
+    const { accounting_customer_id, invoice_date, due_date, notes, terms, shipping_terms, shipping_cost_estimate,
+      markup_override_note, customer_does_trucking, customer_does_freight } = header;
+    body.header = { accounting_customer_id, invoice_date, due_date, notes, terms, shipping_terms, shipping_cost_estimate,
+      markup_override_note, customer_does_trucking, customer_does_freight };
+    body.items = items.map(({ description, quantity, unit_price, sku, product_ref }) =>
+      ({ description, quantity, unit_price, sku, product_ref }));
   }
   const response = await hubFetch(route, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
   });
   const result = await response.json().catch(() => null);
-  const expected = { save: 'draft', review: 'review', reopen: 'draft', confirm: 'confirmed' }[action];
+  const expected = { save: 'draft', confirm: 'confirmed' }[action];
   const row = result?.draft;
   if (!response.ok || !result?.ok || !row || Number(row.order_id) !== body.order_id || row.status !== expected ||
       (action === 'confirm' && !row.invoice_id)) {
@@ -38,7 +40,7 @@ export async function updatePreload(draft, action, header, items) {
 export function matchingDrafts(drafts, search, customerName) {
   const words = String(search || '').trim().toLowerCase().split(/\s+/);
   return drafts.filter(row => {
-    const text = [row.invoice_number, row.release_number, row.order_id, row.stage, row.status, row.warehouse_customer,
+    const text = [row.invoice_number, row.release_number, row.order_id, row.stage, 'draft', row.warehouse_customer,
       customerName(row.header?.accounting_customer_id)].join(' ').toLowerCase();
     return words.every(word => text.includes(word));
   });
@@ -98,14 +100,13 @@ export default function PreloadInvoicePanel({ version, viewer, data, onData, sea
               <th key={col} className="px-3 py-2">{col}</th>)}</tr>
           </thead>
           <tbody>{shown.map(row => {
-            const label = row.blocked_reason ? 'View' : row.status === 'review' && (data.canConfirm || data.canWrite)
-              ? 'Review' : row.status === 'draft' && data.canWrite ? 'Edit draft' : 'View';
+            const label = row.blocked_reason ? 'View' : data.canWrite ? 'Edit draft' : data.canConfirm ? 'Open draft' : 'View';
             return <tr key={row.order_id} className="border-t border-slate-700">
               <td className="px-3 py-2 font-bold">{row.invoice_number}</td>
               <td className="px-3 py-2">{row.release_number}</td>
               <td className="px-3 py-2">{row.warehouse_customer || '—'}</td>
               <td className="px-3 py-2">{row.header?.accounting_customer_id ? customerName(row.header.accounting_customer_id) : 'Unassigned'}</td>
-              <td className="px-3 py-2 font-bold text-amber-200">{row.status === 'review' ? 'In review' : 'Draft'}
+              <td className="px-3 py-2 font-bold text-amber-200">Draft
                 {row.blocked_reason && <div className="text-rose-200">{row.blocked_reason}</div>}</td>
               <td className="px-3 py-2"><PreloadOrder id={row.order_id} /></td>
               <td className="px-3 py-2"><button type="button" className={commonButton + ' bg-indigo-600 hover:bg-indigo-500'}

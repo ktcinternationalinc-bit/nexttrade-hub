@@ -13,6 +13,7 @@ import { createClient } from '@supabase/supabase-js';
 import { waveCaller } from '../../../../lib/wave-caller'; // v55.83-XK
 import { assertPermission } from '../../../../lib/server-permissions';
 import { isPlaceholderWaveBusiness } from '../../../../lib/wave-business-shared';
+import { isHubPreload, PRELOAD_WAVE_REFUSAL } from '../../../../lib/wave-sync-eligibility';
 import { resolveWaveBankAnchor, waveBankCashCandidates } from '../../../../lib/wave-bank-account-resolver';
 import { PENDING_REFUSAL } from '../../../../lib/pending-guard'; // v55.83-XT
 
@@ -126,12 +127,15 @@ export async function POST(req) {
     if (pay.voided === true || pay.sync_status === 'void') { return blocked('Payment is voided.', 400); }
     if (pay.wave_payment_id) { return blocked('Payment already pushed (has wave_payment_id).', 400); }
 
-    // Resolve invoiceId (Wave) — from the payment row, else its invoice.
+    // A payment may cache a Wave ID. Always verify the linked Hub invoice's
+    // origin before using it, including on retries and dry runs.
     var invWaveId = pay.wave_invoice_id || null;
-    if (!invWaveId && pay.accounting_invoice_id) {
-      var invRes = await db.from('accounting_invoices').select('wave_invoice_id, wave_business_id').eq('id', pay.accounting_invoice_id);
+    if (pay.accounting_invoice_id) {
+      var invRes = await db.from('accounting_invoices').select('wave_invoice_id, wave_business_id, source').eq('id', pay.accounting_invoice_id);
       var invRow = (invRes && invRes.data && invRes.data.length) ? invRes.data[0] : null;
-      if (invRow) { invWaveId = invRow.wave_invoice_id || null; }
+      if (!invRow || invRes.error) { return blocked('Could not verify the linked Hub invoice. Refresh and retry.', 409); }
+      if (isHubPreload(invRow)) { return blocked(PRELOAD_WAVE_REFUSAL, 409); }
+      invWaveId = invWaveId || invRow.wave_invoice_id || null;
     }
     if (!invWaveId) { return blocked('Invoice is not in Wave yet (no wave_invoice_id). Push the invoice first.', 400); }
 

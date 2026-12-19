@@ -7,6 +7,7 @@ import { windowFloorFor } from '../../../../lib/visibility-window-server';
 import { warehouseFeedConfig } from '../../../../lib/warehouse-feed-config';
 import { readPreloadOrders } from '../../../../lib/preload-warehouse-27';
 import { DraftIssue, draftDetails, validateBilling, visibleDraft } from '../../../../lib/preload-draft-27';
+import { closeAsksOnConfirm } from '../../../../lib/preload-ask';
 
 export const dynamic='force-dynamic';
 export const maxDuration=60;
@@ -37,7 +38,8 @@ async function access(req,body) {
 async function list(db,floor) {
   const result=await db.rpc('list_preload_invoices_27');
   if(result.error || !Array.isArray(result.data)) throw new DraftIssue('Unable to load drafts. Please retry.',503);
-  return result.data.filter(row=>row.status!=='confirmed' && visibleDraft(row,floor));
+  // Drafts sent for review before direct confirmation was introduced remain editable.
+  return result.data.filter(row=>['draft','review'].includes(row.status) && visibleDraft(row,floor));
 }
 async function currentOrder(id) {
   const orders=await readPreloadOrders().catch(()=>{throw new DraftIssue('Could not reach Warehouse. Please retry.',503);});
@@ -80,32 +82,40 @@ export async function POST(req) {
     if(body.event==='america_reserved') return await reserved(req,id);
     const {db,actor,floor,canWrite,canConfirm}=await access(req,body);
     const {action,revision}=body;
-    if(!['save','review','reopen','confirm'].includes(action) || !Number.isSafeInteger(revision) || revision<1)
+    if(!['save','confirm'].includes(action) || !Number.isSafeInteger(revision) || revision<1)
       throw new DraftIssue('Choose a valid draft action.');
-    if(action==='confirm' ? !canConfirm : !canWrite) throw new DraftIssue('You do not have access to this invoice action.',403);
+    const confirming=action==='confirm';
+    if(confirming ? !canConfirm : !canWrite) throw new DraftIssue('You do not have access to this invoice action.',403);
+    // An approver without edit access may only confirm the stored revision.
+    // Treat even a partial or null payload as an edit, never silently merge it.
+    const supplied='header' in body || 'items' in body;
+    if(supplied && !canWrite) throw new DraftIssue('Editing this invoice requires invoice edit access.',403);
     const row=(await list(db,floor)).find(d=>Number(d.order_id)===id);
     if(!row) throw new DraftIssue('The draft is unavailable. Refresh Invoices to check whether it was confirmed.',404);
-    const stored=action==='confirm'||action==='reopen';
-    if(revision!==row.revision || row.status!==(stored?'review':'draft'))
-      throw new DraftIssue('This draft changed. Reload before continuing.',409);
+    if(revision!==row.revision) throw new DraftIssue('This draft changed. Reload before continuing.',409);
     if(row.blocked_reason) throw new DraftIssue(row.blocked_reason,409);
-    const complete=action==='review'||action==='confirm';
-    const details=draftDetails(stored?row.header:body.header,stored?row.items:body.items,complete,floor);
-    if(complete) await validateBilling(db,row,details);
-    if(action==='confirm') {
+    const source=confirming && !supplied ? row : body;
+    const details=draftDetails(source.header,source.items,confirming,floor);
+    if(confirming) {
+      await validateBilling(db,row,details);
       const order=await currentOrder(id);
       if(order.release!==row.release_number || 'AMERICA '+order.america_reference!==row.invoice_number ||
          order.customer_name.trim().toLowerCase()!==row.warehouse_customer.trim().toLowerCase())
         throw new DraftIssue('The customer, release or America number changed. Verify the Warehouse order first.',409);
     }
-    const result=await db.rpc('write_preload_invoice_27',{p_order_id:id,p_revision:revision,p_actor:actor,
-      p_action:action,p_header:stored?null:details.header,p_items:stored?null:details.items});
+    // The older routine ignores edits during confirmation. Never fall back to it.
+    const result=await db.rpc('write_preload_invoice_direct_1',{p_order_id:id,p_revision:revision,p_actor:actor,
+      p_action:action,p_header:details.header,p_items:details.items});
     if(result.error || !result.data) {
+      if(['PGRST202','42883'].includes(result.error?.code))
+        throw new DraftIssue('The Preload invoice update is unavailable. Ask an administrator to check the database upgrade.',503);
       const msg=result.error?.message||'';
-      if(result.error?.code==='P0001' && /^(Select an active KTC US customer|Check the selected KTC US product|This draft changed|Enter a reason|Choose shipping terms|The customer changed|Wait for a current Warehouse|An invoice already uses|Check the order details|Enter a positive shipping cost|Check the shipping cost)/.test(msg))
+      if(result.error?.code==='P0001' && /^(Select an active KTC US customer|This draft changed|Enter a reason|Choose shipping terms|The customer changed|Wait for a current Warehouse|An invoice already uses|Check the order details|Enter a positive shipping cost|Check the shipping cost)/.test(msg))
         throw new DraftIssue(msg,409);
       throw new DraftIssue('Unable to save. Refresh Invoices and check the customer, lines and Warehouse reference.',409);
     }
+    // Ask Max: a posted invoice closes its questions. Best effort, never part of the posting.
+    if(confirming) await closeAsksOnConfirm(db,id);
     return response({ok:true,draft:result.data});
   } catch(error) { return failure(error); }
 }

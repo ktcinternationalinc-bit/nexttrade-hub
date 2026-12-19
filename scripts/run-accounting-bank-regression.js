@@ -12,6 +12,16 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  // v55.83-AHX — Preload invoices: direct Confirm, history, optional Ask Max. The three database tests (test-preload-invoice-db-27.cjs,
+  // test-preload-confirmed-db-32.cjs, test-preload-ask-db.cjs) run a real local PostgreSQL and need NODE_PATH set to a folder with
+  // @electric-sql/pglite, so they are run by hand beside this runner.
+  { f: 'test-preload-api-27.cjs', label: 'updated', why: 'v55.83-AHX (Max 19 Dec: one Confirm button, draft to finalized invoice): Save and Confirm only, confirm needs the approval right, an approver without edit rights confirms the stored revision, the person is the verified sign-in' },
+  { f: 'test-preload-invoice-ui-27.cjs', label: 'updated', why: 'v55.83-AHX: the draft editor rendered — Save draft and Confirm invoice at once, no review step, history box, and Ask Max as an optional button that never gates Confirm' },
+  { f: 'test-invoice-history-ui.cjs', label: 'new', why: 'v55.83-AHX (Max 19 Dec: "There should be a history"): who, when, before and after on the draft and the invoice; staff only, never printed' },
+  { f: 'test-preload-wave-isolation.cjs', label: 'new', why: 'v55.83-AHX: a confirmed Preload invoice and its payments stay in the Hub (no Wave push, queue or reconcile entry)' },
+  { f: 'test-preload-warehouse-27.cjs', label: 'must-pass', why: 'Preload orders are read only from the live warehouse feed, scoped and sanitized' },
+  { f: 'test-preload-ask-api.cjs', label: 'new', why: 'v55.83-AHX Ask Max (Max 19 Dec: "it does not require her to do it"): the maker asks, only the owner sign-in answers, one open question per draft, answer out of date after an edit, closed on posting, bell text without customer or amount, nothing breaks before the database part is installed' },
+  { f: 'test-preload-ask-ui.cjs', label: 'new', why: 'v55.83-AHX Ask Max box rendered: optional wording, advice as an outlined note, the out-of-date line, owner-only answer buttons under the signed-in name, the owner waiting list' },
   { f: '../scripts/test-rtm-bank-route.js', label: 'new', why: 'RTM permission checks and paid-date funding scope' },
   { f: '../scripts/test-rtm-matching-ui.js', label: 'new', why: 'RTM bill matching and owner funding review' },
   { f: '../scripts/test-rtm-pooled-funding.js', label: 'new', why: 'RTM database writer, source ordering, undo and permissions' },

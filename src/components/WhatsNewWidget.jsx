@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AHX', date: '2026-12-19', label: 'Preload invoices: Confirm in one step, optional Ask Max, history', items: [
+    'Open a Preload draft in Accounting → Invoices → Drafts, check it and press Confirm invoice. It becomes a real invoice at once and counts in sales and customer balances. The extra “Send for review” step is gone.',
+    'Ask Max (optional): saves the draft and puts a notice on Max’s bell. He answers Looks good or Request changes with a comment. His answer is advice only: you can confirm with or without it.',
+    'History: every draft and invoice shows who changed what and when, with the value before and after. For staff only, never printed for the customer.',
+    'فاتورة الـ Preload: افتح الـ Draft واضغط Confirm invoice مباشرة، والفاتورة تتسجل في المبيعات وحسابات العملاء. زرار Ask Max اختياري ومش شرط للتأكيد.',
+  ] },
   { version: 'v55.83-AHW', date: '2026-12-18', label: 'RTM wires match directly to bills', items: [
     'When preparing an RTM wire or matching a posted wire, select the bills and enter the amounts. The Hub uses the closest available KTC transfer on or before the payment date, then works backward as needed across RTM deposit accounts.',
     'Owners can review the dates and amounts used, including December transfers applied to early January payments. A funding shortfall leaves the bill match in place.',

@@ -8,7 +8,7 @@
 var path = require('path'); var fs = require('fs');
 var root = path.join(__dirname, '..');
 process.env.NEXT_PUBLIC_SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co'; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key';
-require(path.join(root, 'node_modules/sucrase/register'));
+require('sucrase/register');
 var React = require('react'); global.React = React;
 var A = require(path.join(root, 'src/lib/profitability-assemble.js')); var PR = require(path.join(root, 'src/lib/profitability.js')); var P = require(path.join(root, 'src/lib/pnl-period.js')); var D = require(path.join(root, 'src/lib/pnl-expense-detail.js'));
 var BOX = require(path.join(root, 'src/components/ShippingPartsBox.jsx'));
@@ -72,6 +72,17 @@ check('RENDERED, a bill may have arrived (typed 1,400 / 0, bond 200): the box st
 var hZero = render({ trucking: { amount: 0 } }); var hClear = render({ trucking: { amount: null } });
 check('RENDERED: a typed 0 shows as a known part ($0.00, 1 of 3); a cleared figure shows “Nothing typed yet”', hZero.indexOf('Typed here for this release: $0.00 (1 of 3 parts)') > 0 && hClear.indexOf('Nothing typed yet for this release') > 0 && !/margin/i.test(hZero + hClear));
 var hNoEdit = RSS.renderToStaticMarkup(React.createElement(Box, { releaseText: '1002-7001', charged: 2100, terms: 'CNF_SEPARATE', initialOpen: true, initialData: { ok: true, can_edit: false, parts: { '10027001': { trucking: { amount: 400 } } } } }));
+var hLocked = render({ trucking: { amount: 400 }, freight: { amount: 1800 } }, { disabled: true });
+check('A locked draft displays the release costs but disables all five inputs even for a cost editor', hLocked.includes('$2,200.00') && (hLocked.match(/<input[^>]*disabled/g) || []).length === 5 && !hLocked.includes('>Save<'));
+var Options = require('../src/components/CustomerDoesBox.jsx').CustomerShippingOptions;
+var choices = RSS.renderToStaticMarkup(React.createElement(Options, { trucking: true, freight: false, disabled: true }));
+check('The same shipping choices render on an unsaved draft without an invoice ID', choices.includes('Customer does their own trucking') && choices.includes('Customer does their own freight') && choices.includes('Our trucking is $0') && (choices.match(/checked=""/g) || []).length === 1 && (choices.match(/disabled=""/g) || []).length === 2);
+var changes = [];
+var controls = Options({ trucking: false, freight: true, onChange: (part, value) => changes.push([part, value]) });
+var toggles = controls.props.children[1].props.children.map(label => label.props.children[0].props);
+toggles[0].onChange({ target: { checked: true } });
+toggles[1].onChange({ target: { checked: false } });
+check('Each checkbox reports only its updated part and boolean to the draft or saved invoice', toggles[0].checked === false && toggles[1].checked === true && JSON.stringify(changes) === JSON.stringify([['trucking', true], ['freight', false]]));
 check('RENDERED for a person who may view but not edit costs (and may not see margins): figures read-only, no Save button, no profit of any kind', hNoEdit.indexOf('changing them needs “Invoices: Edit” or “P&amp;L: Edit Product Costs”') > 0 /* v55.83-XV realign: the invoicing permission is enough */ && hNoEdit.indexOf('>Save<') < 0 && !/margin/i.test(hNoEdit) && hNoEdit.split('disabled=""').length - 1 >= 5);
 check('RENDERED: the box says the figures belong to the RELEASE (another invoice on it shows and changes the same figures); inside-the-price invoices show no charge', hPartial.indexOf('any other invoice on release 1002-7001 shows and changes the same figures') > 0 && render({ trucking: { amount: 400 } }, { terms: 'CNF_INCLUDED' }).indexOf('the shipping is inside the price') > 0 && render({ trucking: { amount: 400 } }, { terms: 'CNF_INCLUDED' }).indexOf('shipping line(s) on this invoice') < 0);
 check('the Release # box may hold several releases: each gets its own row', BOX.releasesOfText('1002-7001 / 1002-7002').length === 2 && BOX.releasesOfText('').length === 0);
@@ -106,14 +117,16 @@ check('bill validation and invoice saves can read shipping parts without writing
   var invRoute = fs.readFileSync(path.join(root, 'src/app/api/accounting/invoice-write/route.js'), 'utf8');
   var partQueries = invRoute.split("from('pl_release_part_estimates').").slice(1);
   var shippingReview = fs.readFileSync(path.join(root, 'src/lib/shipping-bill-check.js'), 'utf8').split("from('pl_release_part_estimates').").slice(1);
-  return hits.filter(function (h) { return !/WhatsNewWidget/.test(h); }).sort().join(',') === 'src/app/api/accounting/invoice-write/route.js,src/app/api/accounting/profitability/route.js,src/lib/cost-entry-server.js,src/lib/profitability-load-server.js,src/lib/shipping-bill-check.js' && shippingReview.length === 1 && shippingReview[0].startsWith('select(') &&
+  var preloadChecks = fs.readFileSync(path.join(root, 'src/lib/preload-draft-27.js'), 'utf8').split("from('pl_release_part_estimates').").slice(1);
+  return hits.filter(function (h) { return !/WhatsNewWidget/.test(h); }).sort().join(',') === 'src/app/api/accounting/invoice-write/route.js,src/app/api/accounting/profitability/route.js,src/lib/cost-entry-server.js,src/lib/preload-draft-27.js,src/lib/profitability-load-server.js,src/lib/shipping-bill-check.js' && shippingReview.length === 1 && shippingReview[0].startsWith('select(') &&
+    preloadChecks.length === 1 && preloadChecks[0].startsWith('select(') &&
     partQueries.length > 0 && partQueries.every(function (query) { return query.startsWith('select('); });
 })());
 check('server: reading the parts sits behind "P&L: View" and before the edit gate; saving any part stays behind "P&L: Edit Product Costs"; a staff member without P&L access gets nothing', route.indexOf("if (action === 'release_parts') {") > route.indexOf("assertPermission(db, userId, 'pnl.view', req)") && route.indexOf("if (action === 'release_parts') {") < route.indexOf("var pe = await assertPermission(db, userId, 'pnl.edit_costs', req);") && route.indexOf("if (action === 'set_part_estimate') {") > route.indexOf("var pe = await assertPermission(db, userId, 'pnl.edit_costs', req);") && (function () { var a = route.indexOf("if (action === 'release_parts') {"); var blk = route.substring(a, route.indexOf("if (action === 'inbound_trucking') {")); return !/\.(insert|update|upsert|delete|rpc)\(/.test(blk); })());
 check('server: bond / other saved before the database step → a plain "NOT SAVED — run the script" message, never a silent loss', route.indexOf("NOT SAVED — the database does not accept “' + part + '” yet. Run sql/v55-83-WH-shipping-parts.sql") > 0 && route.indexOf("body.part === 'bond' || body.part === 'other'") > 0);
 var sql = fs.readFileSync(path.join(root, 'sql/v55-83-WH-shipping-parts.sql'), 'utf8');
 check('ONE small SQL: it only widens the allowed parts (trucking, freight, bond, other); no row is touched, no comment lines', /check \(part in \('trucking', 'freight', 'bond', 'other'\)\)/.test(sql) && !/delete from|drop table|truncate|update |insert |^--/im.test(sql));
-check('wording on the box: internal, never printed; the combined amount stays on a partial breakdown; inside-the-price invoices do not show a made-up charge', box.indexOf('INTERNAL: never printed, never sent to the customer or to Wave') > 0 && box.indexOf('typing one part, also 0, never wipes it out; both parts typed replace it') > 0 && box.indexOf("props.terms === 'CNF_INCLUDED'") > 0 && !/margin\s*[:=]|after_bond/.test(box));
+check('The breakdown is internal, a partial breakdown preserves the combined amount, and included freight stays in the price', hPartial.includes('internal only, never printed or sent to the customer') && !/wave/i.test(hPartial) && box.indexOf('typing one part, also 0, never wipes it out; both parts typed replace it') > 0 && box.indexOf("props.terms === 'CNF_INCLUDED'") > 0 && !/margin\s*[:=]|after_bond/.test(box));
 // ── the REAL route, run with stubs (Codex 17:40: "test the real request/response permission path, not just source string ordering")
 var Module = require('module');
 function stub(file, exportsObj) { var id = require.resolve(file); var m0 = new Module(id); m0.filename = id; m0.loaded = true; m0.exports = exportsObj; require.cache[id] = m0; }
@@ -126,7 +139,7 @@ function chain(table) { var q = { ins: null };
   q.maybeSingle = function () { return Promise.resolve({ data: null, error: null }); };
   q.then = function (ok, no) { var rows = (world.tables[table] || []).filter(function (r) { return !q.ins || q.ins[1].indexOf(r[q.ins[0]]) >= 0; }); return Promise.resolve({ data: rows, error: null }).then(ok, no); };
   return q; }
-stub(path.join(root, 'node_modules/next/server.js'), { NextResponse: { json: function (body, init) { return { status: (init && init.status) || 200, body: body }; } } });
+stub('next/server.js', { NextResponse: { json: function (body, init) { return { status: (init && init.status) || 200, body: body }; } } });
 stub('@supabase/supabase-js', { createClient: function () { return { from: chain, rpc: function () { world.writes += 1; return Promise.resolve({}); } }; } });
 stub(path.join(root, 'src/lib/verified-caller.js'), { verifiedCaller: async function () { return world.who; } });
 stub(path.join(root, 'src/lib/server-permissions.js'), { userHasPermission: function (ctx, perm) { return !!(ctx && ctx.permissions && ctx.permissions[perm]); } /* v55.83-ZD rev3: payroll-bills imports it */, loadUserPermissions: async function () { return {}; }, revenueSwitchedOff: function () { return false; } /* v55.83-XK stand-in: nobody is a researcher here */, assertPermission: async function (db, userId, key) { return world.perms[key] ? { ok: true, ctx: {} } : { ok: false }; } });

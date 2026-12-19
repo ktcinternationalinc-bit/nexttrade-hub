@@ -31,7 +31,7 @@ function Btn(p) {
 export var MERGED_VIEWS = [
   ['open', 'Open', 'Invoices with an unpaid or partially paid balance'],
   ['paid', 'Paid', 'Fully paid invoices'],
-  ['draft', 'Drafts', 'Preload invoices awaiting confirmation, including those sent for review'],
+  ['draft', 'Drafts', 'Preload invoices awaiting confirmation'],
   ['late', 'Late only', 'Money still owed and the due date has passed (not voided / archived) — these rows are tinted red in every view'],
   ['all', 'All', 'Every invoice of this business (an overpaid one shows here)'],
   ['customers', 'By customer', 'One line per customer: invoices, invoiced, paid, owed, late owed, oldest unpaid due date, last invoice. Click a customer to open their invoices'],
@@ -75,12 +75,12 @@ export default function InvoicesMergedTab(props) {
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', borderBottom: '2px solid #ffffff', paddingBottom: 8, marginBottom: 10 }}>
         <div style={{ fontFamily: '"Space Grotesk", Inter, sans-serif', fontSize: 20, fontWeight: 700, letterSpacing: 0.2 }}>Invoices</div>
         <span style={{ fontSize: 10, fontWeight: 800, background: GOLD, color: INK, padding: '2px 6px', borderRadius: 2 }}>TRY-OUT · SUPER ADMIN</span>
-        <span style={{ fontSize: 11, color: '#b0b8c4' }}>Drafts holds US Preload invoices until confirmation. Wave approval and payment have separate statuses.</span>
+        <span style={{ fontSize: 11, color: '#b0b8c4' }}>US Preload orders appear in Drafts. Confirm a draft to add the invoice to sales and customer balances.</span>
       </div>
 
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 8 }}>
         <span style={{ fontSize: 10, fontWeight: 800, color: '#b0b8c4', textTransform: 'uppercase', letterSpacing: 1 }}>Business</span>
-        <Btn on={biz === 'US'} gold onClick={function () { chooseBiz('US'); }} title="US business (USD): invoices in Wave or headed there">🇺🇸 US · USD</Btn>
+        <Btn on={biz === 'US'} gold onClick={function () { chooseBiz('US'); }} title="US invoices in USD">🇺🇸 US · USD</Btn>
         <Btn on={biz === 'EG'} gold onClick={function () { chooseBiz('EG'); }} title="Egypt business (EGP): its own customers and books, never mixed with US">🇪🇬 Egypt · EGP</Btn>
         <span style={{ width: 1, alignSelf: 'stretch', background: LINE, margin: '0 4px' }} />
         <input value={search} onChange={function (e) { setSearch(e.target.value); }}

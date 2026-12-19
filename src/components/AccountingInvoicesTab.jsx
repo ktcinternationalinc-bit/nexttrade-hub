@@ -23,7 +23,9 @@ import ProformaPeek from './ProformaPeek';
 import InvoicePeek from './InvoicePeek';
 import CustomsInvoiceBox from './CustomsInvoiceBox'; // v55.83-XD — customs invoice saved under an invoice (counted nowhere)
 import ShippingPartsBox from './ShippingPartsBox'; // v55.83-WH — internal breakdown of the shipping (never printed)
-import CustomerDoesBox from './CustomerDoesBox'; // v55.83-SCO — customer does their own trucking / freight
+import InvoiceHistory from './InvoiceHistory';
+import PreloadAskBox, { PreloadAsksStrip, sendAsk } from './PreloadAskBox'; // Ask Max: optional second look at a Preload draft
+import CustomerDoesBox, { CustomerShippingOptions } from './CustomerDoesBox'; // v55.83-SCO — customer does their own trucking / freight
 import { CashInvoiceReceipt } from './CashOnHandPanel';
 import { isInvoiceSettled, settledOpen, SETTLED_COLOURS, SETTLED_BALANCE_TEXT } from '../lib/invoice-settled'; // Max 10 + 11 Dec 2026 — Settled invoices
 import InvoiceSettleBox from './InvoiceSettleBox';
@@ -34,8 +36,17 @@ import { sortInvoiceRows, nextInvoiceSort, invoiceDaysLate, localToday, aggregat
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
 function blankItem() { return { description: '', quantity: '1', unit_price: '0', sku: '', product_ref: '', wave_product_id: '', wave_product_name: '' }; }
-function itemTotal(it) { return roundMoney((Number(it.quantity) || 0) * (Number(it.unit_price) || 0)); }
-function docTotal(items) { var t = 0; (items || []).forEach(function (it) { t += itemTotal(it); }); return roundMoney(t); }
+function itemTotal(it, hubOnly) {
+  if (!hubOnly) return roundMoney((Number(it.quantity) || 0) * (Number(it.unit_price) || 0));
+  const q = Number(it.quantity) || 0, p = Number(it.unit_price) || 0;
+  // Round half cents away from zero like PostgreSQL, including discounts.
+  const product = Math.round(q * 1000) * Math.round(Math.abs(p) * 100);
+  if (Number.isSafeInteger(product) && q >= 0 && Number(q.toFixed(3)) === q && Number(p.toFixed(2)) === p) {
+    return Math.sign(p) * Math.round(product / 1000) / 100;
+  }
+  return roundMoney(q * p);
+}
+function docTotal(items, hubOnly) { var t = 0; (items || []).forEach(function (it) { t += itemTotal(it, hubOnly); }); return roundMoney(t); }
 // Confirmation belongs to the invoice register. Hub approval, Wave and payment
 // each keep their own status and must not turn an invoice back into a Preload draft.
 function invoiceLabel(row) {
@@ -106,6 +117,11 @@ export default function AccountingInvoicesTab(props) {
   function mayUsServerEdit(row) { return isInvoice() && mayView && isScopedUsInvoice(row) && (isSuperAdmin === true || modulePerms[US_INVOICE_EDIT_PERMISSION] === true); }
   function mayCreditExtra(row) { return mayUsServerEdit(row) && canMatchPayments(isSuperAdmin, modulePerms); }
   var mayApprove = canApproveInvoices(isSuperAdmin, modulePerms, _role);
+  function showInvoiceHistory(row) {
+    if (!isInvoice() || !mayView || ['accountant', 'customer', 'client', 'vendor'].includes(_role)) return false;
+    if (row && !(row.wave_business_id === US_WAVE_BUSINESS_ID && businessOfInvoice(row) === 'US')) return false;
+    return isSuperAdmin || mayEdit || mayApprove || modulePerms[US_INVOICE_EDIT_PERMISSION] === true || modulePerms['audit.view'] === true;
+  }
   // v55.83-UM — delete / void / cancel / archive / restore: the super admin, or the “Delete / void invoices 🔒” switch ON (no role gives it)
   var mayLifecycle = canDeleteInvoices(isSuperAdmin, modulePerms);
   var mayRecordCash = isSuperAdmin || (modulePerms['bank.view_private'] === true && modulePerms['cash.manage'] === true);
@@ -148,10 +164,14 @@ export default function AccountingInvoicesTab(props) {
   const showDrafts = preloadScope && (M ? M.payFilter === 'draft' : draftTab);
   const onlyDrafts = M ? isInvoice() && M.payFilter === 'draft' : showDrafts;
   const preload = editing?.preload;
+  const hubOnly = !!preload || editing?.source === 'hub_preload';
   const staleDraft = !!preload && !preloadData?.drafts.some(row => row.order_id === preload.order_id &&
     row.revision === preload.revision && row.status === preload.status && !row.blocked_reason);
   const canWriteDraft = !staleDraft && !preload?.blocked_reason && preloadData?.canWrite;
   const canConfirmDraft = !staleDraft && !preload?.blocked_reason && preloadData?.canConfirm;
+  // Ask Max (optional): the question typed in the draft, and whether the Ask Max box is switched on for this person.
+  const [askNote, setAskNote] = useState('');
+  const [askReady, setAskReady] = useState(false);
   useEffect(function () {
     if (showDrafts) setPreloadVersion(v => v + 1);
   }, [showDrafts]);
@@ -345,7 +365,7 @@ export default function AccountingInvoicesTab(props) {
       // approvers see it: the flow re-approves and then deletes+recreates in
       // Wave, both privileged actions. Wave-imported invoices are excluded —
       // the Hub never deletes a Wave-authored invoice (server enforces too).
-      canUpdateWave: isInv && (mayApprove || isSuperAdmin)
+      canUpdateWave: isInv && (mayApprove || isSuperAdmin) && row.source !== 'hub_preload'
         && !!row.wave_invoice_id
         && row.source !== 'wave_import'
         && row.wave_sync_status === 'pending_sync'
@@ -716,7 +736,7 @@ export default function AccountingInvoicesTab(props) {
 
   function scopedEditor(row) { return mayScopedEdit(row) && (!mayEdit || (getInvStatus(row) === 'approved' && !mayApprove)); }
   function locked(row) {
-    if (row?.preload) return busy || !canWriteDraft || row.preload.status !== 'draft';
+    if (row?.preload) return busy || !canWriteDraft;
     return isInvoice() && getInvStatus(row) === 'approved' && !scopedEditor(row);
   }
   // Max 10 Dec 2026 — paid now vs the new total. Paid = Wave-imported paid + the Hub's non-void payments
@@ -726,7 +746,7 @@ export default function AccountingInvoicesTab(props) {
     var fromServer = serverCredit && serverCredit.id === editing.id ? serverCredit : null;
     var paid = fromServer && fromServer.paid != null ? roundMoney(Number(fromServer.paid))
       : roundMoney((Number(editing.wave_imported_paid) || 0) + (Number(hubPaidMap[editing.id]) || 0));
-    var total = docTotal(items);
+    var total = docTotal(items, hubOnly);
     if (!(paid > 0) || total >= paid - 0.005) return null;
     var may = fromServer && typeof fromServer.may_credit === 'boolean' ? fromServer.may_credit : mayCreditExtra(editing);
     return { paid: paid, total: total, extra: roundMoney(paid - total), may: may, us: mayUsServerEdit(editing) };
@@ -796,57 +816,51 @@ export default function AccountingInvoicesTab(props) {
     if (!preloadScope || busy || preloadPending.current) return;
     editRead.current = null;
     forgetShipActual();
+    setShipFocus(false); // a draft never opens the internal breakdown by itself
     setSaveBlock('');
     setScopedMarkupRequired(false);
+    setAskNote('');
     // Deliberately no invoice id, item ids or legacy approval fields in this editor.
     setEditing({ preload: row, viewer });
     setHdr({ invoice_date: localToday(), accounting_customer_id: '', ...row.header,
       invoice_number: row.invoice_number, release_number: row.release_number });
     const lines = (row.items || []).map(line => ({
       description: line.description || '', quantity: String(line.quantity ?? ''), unit_price: String(line.unit_price ?? ''),
-      sku: line.sku || '', product_ref: line.product_ref || '', wave_product_id: line.wave_product_id || '',
-      wave_product_name: line.wave_product_name || ''
+      sku: line.sku || '', product_ref: line.product_ref || ''
     }));
     setItems(lines.length ? lines : [blankItem()]);
   }
   async function postPreload(action) {
     if (!preload || editing.viewer !== viewer || busy || preloadPending.current || !preloadScope) return;
-    const isReview = preload.status === 'review';
-    if (action === 'confirm' ? !canConfirmDraft : !canWriteDraft) return;
-    if (!(isReview ? ['confirm', 'reopen'] : ['save', 'review']).includes(action)) return;
-    const lines = items.filter(it => it.description.trim() || it.wave_product_id || it.sku || it.product_ref ||
+    if (action === 'confirm' ? !canConfirmDraft : action !== 'save' || !canWriteDraft) return;
+    const lines = items.filter(it => it.description.trim() || it.sku || it.product_ref ||
       !['', '1'].includes(it.quantity) || !['', '0'].includes(it.unit_price));
     function problem(message) { setSaveBlock(message); toast.error(message); }
-    if (action === 'review') {
+    if (action === 'confirm') {
       if (!billTo) return problem('Choose an active US accounting customer to bill.');
       if (!hdr.invoice_date) return problem('Enter the invoice date.');
       if (!lines.length || lines.some(it => !it.description.trim() || !(Number(it.quantity) > 0) ||
-          !it.unit_price.trim() || !Number.isFinite(Number(it.unit_price)) || Number(it.unit_price) < 0) || !(docTotal(lines) > 0)) {
-        return problem('Enter a description, positive quantity and nonnegative price for each line. The invoice total must be positive.');
+          !it.unit_price.trim() || !Number.isFinite(Number(it.unit_price))) || !(docTotal(lines, hubOnly) > 0)) {
+        return problem('Enter a description, positive quantity and unit price for each line. The invoice total must be positive.');
       }
       const check = checkShippingTerms(hdr.shipping_terms, hdr.shipping_cost_estimate,
-        lines.map(it => ({ description: it.description, amount: itemTotal(it) })), isTransportLine, { costIsActual: shipCostIsActual() });
+        lines.map(it => ({ description: it.description, amount: itemTotal(it, hubOnly) })), isTransportLine, { costIsActual: shipCostIsActual() });
       if (!check.ok) return problem(check.error);
       if (check.markup && String(hdr.markup_override_note || '').trim().length < MARKUP_NOTE_MIN) {
         setScopedMarkupRequired(true);
         return problem('Enter the reason for charging below shipping cost plus 7%.');
       }
-      if (check.warnings.length && !window.confirm(check.warnings.join('\n') + '\n\nSend for review anyway?')) return;
-    }
-    if (action === 'confirm') {
-      if (!billTo) return problem('The billing customer is unavailable. Return this invoice to draft and check the customer.');
-      if (!window.confirm('Confirm invoice #' + preload.invoice_number + ' for ' + draftCustomerLabel(billTo) +
-          '?\nRelease ' + preload.release_number + ' · $' + fmt(docTotal(lines)) + '\nThis invoice will count toward sales and balances.')) return;
+      const warnings = check.warnings.length ? check.warnings.join('\n') + '\n\n' : '';
+      if (!window.confirm(warnings + 'Confirm invoice #' + preload.invoice_number + ' for ' + draftCustomerLabel(billTo) +
+          '?\nRelease ' + preload.release_number + ' · $' + fmt(docTotal(lines, hubOnly)) + '\nThis invoice will count toward sales and balances.')) return;
     }
     setSaveBlock('');
     preloadPending.current = true;
     setBusy(true);
     try {
-      await updatePreload(preload, action, hdr, lines);
+      await updatePreload(preload, action, canWriteDraft ? hdr : null, lines);
       setEditing(null);
-      toast.success('Invoice #' + preload.invoice_number + ' ' + ({
-        save: 'saved as a draft.', review: 'sent for review.', reopen: 'returned to draft.', confirm: 'confirmed.'
-      })[action]);
+      toast.success('Invoice #' + preload.invoice_number + (action === 'save' ? ' saved as a draft.' : ' confirmed.'));
       if (action === 'confirm') {
         setDraftTab(false);
         setSearch('');
@@ -862,9 +876,45 @@ export default function AccountingInvoicesTab(props) {
       setPreloadVersion(v => v + 1);
     }
   }
+  // Ask Max is optional. It saves the draft, then puts a notice on the owner's bell. Confirm never waits for it.
+  async function askMax() {
+    if (!preload || editing.viewer !== viewer || busy || preloadPending.current || !preloadScope || !canWriteDraft) return;
+    const lines = items.filter(it => it.description.trim() || it.sku || it.product_ref ||
+      !['', '1'].includes(it.quantity) || !['', '0'].includes(it.unit_price));
+    setSaveBlock('');
+    preloadPending.current = true;
+    setBusy(true);
+    let saved = null;
+    try {
+      saved = await updatePreload(preload, 'save', hdr, lines);
+      await sendAsk(saved.order_id, saved.revision, askNote);
+      setEditing(null);
+      setAskNote('');
+      toast.success('Invoice #' + preload.invoice_number + ' saved and Max was asked. You can confirm it without waiting.');
+    } catch (err) {
+      const message = err.message || 'Check the draft status before trying again.';
+      if (saved) {
+        // The draft is saved as a new revision; only the question failed. Close so Drafts reloads that revision.
+        setEditing(null);
+        toast.error('The draft was saved, but Max was not asked: ' + message + ' Open the draft and press Ask Max again.');
+      } else {
+        setSaveBlock(message);
+        toast.error(message);
+      }
+    } finally {
+      preloadPending.current = false;
+      setBusy(false);
+      setPreloadVersion(v => v + 1);
+    }
+  }
+  function openAskedDraft(orderId) {
+    const row = preloadData?.drafts.find(d => Number(d.order_id) === Number(orderId));
+    if (!row) { toast.error('That draft is not in the list right now. Open Drafts and refresh.'); return; }
+    openPreload(row);
+  }
   var [americaResult, setAmericaResult] = useState(null);
   var [americaRetry, setAmericaRetry] = useState(0);
-  var americaRelease = !preload && isInvoice() && mayView && editing && (mayEdit || scopedEditor(editing)) && !locked(editing)
+  var americaRelease = !hubOnly && isInvoice() && mayView && editing && (mayEdit || scopedEditor(editing)) && !locked(editing)
     ? referenceRelease(editing, waveBiz, hdr.release_number) : '';
   var americaId = editing && editing !== 'new' ? editing.id : null;
   var americaKey = americaRelease ? JSON.stringify([userProfile && userProfile.id, americaId, americaRelease, americaRetry]) : '';
@@ -904,11 +954,11 @@ export default function AccountingInvoicesTab(props) {
     if (!hdr.accounting_customer_id) { toast.error('Pick an accounting customer.'); return; }
     var clean = items.filter(function (it) { return (it.description || '').trim() || Number(it.unit_price) || Number(it.quantity); });
     if (clean.length === 0) { toast.error('Add at least one line item.'); return; }
-    var total = docTotal(clean);
+    var total = docTotal(clean, hubOnly);
     // v55.83-TG (Max): every invoice has ONE shipping-terms value, and a shipping line must cover our cost + 7%
     var shipCheck = null;
     if (isInvoice()) {
-      shipCheck = checkShippingTerms(hdr.shipping_terms, hdr.shipping_cost_estimate, clean.map(function (it) { return { description: it.description, amount: itemTotal(it) }; }), isTransportLine, { costIsActual: shipCostIsActual() /* v55.83-YP */ });
+      shipCheck = checkShippingTerms(hdr.shipping_terms, hdr.shipping_cost_estimate, clean.map(function (it) { return { description: it.description, amount: itemTotal(it, hubOnly) }; }), isTransportLine, { costIsActual: shipCostIsActual() /* v55.83-YP */ });
       if (!shipCheck.ok) { toast.error(shipCheck.error); setSaveBlock(shipCheck.error); return; } // TZ — also shown by the Save button
       setSaveBlock('');
       // v55.83-XV (Max, Nov 23) — below cost + 7% is saved only with a written reason (kept on the audit trail by the server)
@@ -958,7 +1008,7 @@ export default function AccountingInvoicesTab(props) {
         var chain = Promise.resolve();
         clean.forEach(function (it, idx) {
           chain = chain.then(function () {
-            var payload = { business_id: businessId, description: it.description || null, quantity: Number(it.quantity) || 0, unit_price: Number(it.unit_price) || 0, line_total: itemTotal(it), sku: it.sku || null, product_ref: it.product_ref || null, sort_order: idx };
+            var payload = { business_id: businessId, description: it.description || null, quantity: Number(it.quantity) || 0, unit_price: Number(it.unit_price) || 0, line_total: itemTotal(it, hubOnly), sku: it.sku || null, product_ref: it.product_ref || null, sort_order: idx };
             // v55.83-IY — persist the per-line Wave product selection (printed description stays separate).
             if (it.wave_product_id) { payload.wave_product_id = it.wave_product_id; payload.wave_product_name = it.wave_product_name || null; if (isInvoice()) { payload.wave_product_source = 'selected'; } }
             payload[fk] = docId;
@@ -1189,7 +1239,7 @@ export default function AccountingInvoicesTab(props) {
   if (!mayView) return <div className="p-6"><RestrictedNotice title="Invoices restricted" message="Requires the Invoices: View permission (code ACCT-004 / invoice.view). Ask an admin to grant it in Settings — Bank View is NOT required." /></div>;
   if (loading) return <div className="p-6 text-slate-300">Loading…</div>;
 
-  var liveTotal = docTotal(items);
+  var liveTotal = docTotal(items, hubOnly);
 
   return (
     <div className="p-4 text-slate-100">
@@ -1212,10 +1262,10 @@ export default function AccountingInvoicesTab(props) {
         {isInvoice() && !M && [['US', '🇺🇸 US'], ['EG', '🇪🇬 Egypt'], ['ALL', 'All']].map(function (bf) {
           var act = bizFilter === bf[0];
           return <button key={bf[0]} onClick={function () { setBizFilter(bf[0]); if (bf[0] === 'EG') setDraftTab(false); }}
-            title={bf[0] === 'US' ? 'US business: invoices in Wave or pending push to Wave' : bf[0] === 'EG' ? 'Egypt business: the Egyptian ledger (never goes to Wave)' : 'Both businesses'}
+            title={bf[0] === 'US' ? 'US invoices in USD' : bf[0] === 'EG' ? 'Egypt invoices in EGP' : 'Both businesses'}
             className={'px-2 py-1.5 rounded text-[11px] font-extrabold ' + (act ? 'bg-emerald-600 text-white' : 'bg-slate-800 text-slate-300 border border-slate-600 hover:bg-slate-700')}>{bf[1]}</button>;
         })}
-        {!M && <input value={search} onChange={function (e) { setSearch(e.target.value); }} placeholder={'Search ' + (isInvoice() ? 'invoices' : 'proformas') + ' — number, customer, status, Wave/Hub…'} className="bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-100 text-xs" style={{ width: '380px' }} />}
+        {!M && <input value={search} onChange={function (e) { setSearch(e.target.value); }} placeholder={'Search ' + (isInvoice() ? 'invoices' : 'proformas') + ' — number, release, customer or status…'} className="bg-slate-800 border border-slate-600 rounded px-2 py-1.5 text-slate-100 text-xs" style={{ width: '380px' }} />}
         {!M && search.trim() && <button onClick={function () { setSearch(''); }} className="text-[11px] text-slate-300 hover:text-white">clear</button>}
         {M && <button onClick={mergedCsv} hidden={onlyDrafts} disabled={onlyDrafts || !displayRows.length} title="Download the rows shown below as a spreadsheet (CSV)" className="px-2 py-1.5 rounded text-[11px] font-extrabold bg-slate-700 text-white">⬇ CSV</button>}
         {(function () {
@@ -1232,6 +1282,7 @@ export default function AccountingInvoicesTab(props) {
         {M && !onlyDrafts && isInvoice() && mergedCounts && mergedCounts.late > 0 && <span className="text-[11px] font-extrabold" style={{ color: '#fca5a5' }}>{mergedCounts.late} late</span>}
       </div>
 
+      {preloadScope && isSuperAdmin && <PreloadAsksStrip key={'asks-' + viewer} version={preloadVersion} busy={busy} onOpen={openAskedDraft} />}
       {preloadScope && <PreloadInvoicePanel key={viewer} viewer={viewer} version={preloadVersion}
         data={preloadData} onData={setPreloadList} search={search} customerName={custName}
         visible={showDrafts} onOpen={openPreload} busy={busy} />}
@@ -1324,6 +1375,7 @@ export default function AccountingInvoicesTab(props) {
                     {isInvoice() && linkMap.by_invoice[row.id] ? <button type="button" onClick={function (e) { e.stopPropagation(); openPeekProforma(linkMap.by_invoice[row.id].proforma_id); }} title="Made from this proforma — click to open it" className="block mt-0.5 text-[9px] bg-indigo-700 hover:bg-indigo-600 text-white rounded px-1 py-0.5 font-bold font-sans">PF {linkMap.by_invoice[row.id].proforma_number || ''} ↗</button> : null}
                     {!isInvoice() && linkMap.by_proforma[row.id] ? <span className="block mt-0.5 font-sans">{linkMap.by_proforma[row.id].invoices > 0 ? <span className="text-[9px] bg-indigo-700 text-white rounded px-1 py-0.5 font-bold mr-1" title="Invoices made from this proforma — open it to see them">{linkMap.by_proforma[row.id].invoices} invoice{linkMap.by_proforma[row.id].invoices > 1 ? 's' : ''}</span> : null}{linkMap.by_proforma[row.id].signed > 0 ? <span className="text-[9px] bg-emerald-700 text-white rounded px-1 py-0.5 font-bold" title="A signed copy is on file — open it to see it">✍ signed</span> : null}</span> : null}</div>
                   <div className="px-1 py-1" onClick={function (e) { e.stopPropagation(); }}>{isInvoice() ? (
+                    row.source === 'hub_preload' ? <span className="px-1 font-mono text-[10px]">{row.release_number}</span> :
                     relEditId === row.id ? (
                       <div>
                         <input autoFocus value={relDraft}
@@ -1405,6 +1457,7 @@ export default function AccountingInvoicesTab(props) {
 
       {viewing && (function () {
         var vc = viewCalc();
+        var localInvoice = viewing.source === 'hub_preload';
         var src = viewing.source === 'wave_import' ? 'Wave import' : 'Hub-created';
         var editable = isInvoice() ? (viewing.approval_status !== 'approved') : (viewing.status !== 'converted');
         return (
@@ -1430,9 +1483,9 @@ export default function AccountingInvoicesTab(props) {
                   <Field label={isInvoice() ? 'Due date' : 'Valid until'} value={(isInvoice() ? viewing.due_date : viewing.valid_until) || '—'} />
                   <Field label="Status" value={(isInvoice() ? invoiceLabel(viewing) : labelStatus(viewing.status)) + (isInvoice() ? ' · ' + vc.paymentStatus : (viewing.payment_status ? ' · ' + viewing.payment_status : '')) + (isInvoice() && invoiceClosedTag(viewing) ? ' · ' + invoiceClosedTag(viewing).label : '')} />
                   {isInvoice() && <Field label="Hub approval" value={approvalLabel(viewing)} />}
-                  {isInvoice() && viewing.wave_status && <Field label="Wave status" value={waveLabel(viewing)} />}
+                  {isInvoice() && !localInvoice && viewing.wave_status && <Field label="Wave status" value={waveLabel(viewing)} />}
                   <Field label="Source" value={src + (viewing.is_historical ? ' · historical' : '')} />
-                  {isInvoice() && <Field label="Wave sync" value={viewing.wave_sync_status || '—'} />}
+                  {isInvoice() && !localInvoice && <Field label="Wave sync" value={viewing.wave_sync_status || '—'} />}
                 </div>
 
                 <div className="text-[11px] font-bold text-slate-300 mb-1 border-b border-slate-700 pb-0.5">Line items</div>
@@ -1449,7 +1502,7 @@ export default function AccountingInvoicesTab(props) {
                   {vc.adjustment !== 0 && <Row k="Subtotal" v={fmt(vc.lineSum)} />}
                   {vc.adjustment !== 0 && <Row k={vc.adjustment < 0 ? 'Discount / adjustment' : 'Adjustment'} v={fmt(vc.adjustment)} />}
                   <Row k="Total" v={fmt(vc.docTot)} bold={true} />
-                  {isInvoice() && <Row k="Wave imported paid" v={fmt(vc.waveImported)} />}
+                  {isInvoice() && !localInvoice && <Row k="Wave imported paid" v={fmt(vc.waveImported)} />}
                   {isInvoice() && <Row k="Payments recorded in the Hub" v={fmt(vc.hubPaid)} />}
                   {isInvoice() && <Row k="Balance due" v={isInvoiceSettled(viewing) && vc.balance > 0.005 ? '0.00 — as per settlement' : fmt(vc.balance)} bold={true} />}
                 </div></div>
@@ -1465,10 +1518,10 @@ export default function AccountingInvoicesTab(props) {
                         (viewing.record_status || 'active') === 'active' && String(viewing.currency || 'USD').toUpperCase() === 'USD' &&
                         <CashInvoiceReceipt key={viewing.id} invoiceId={viewing.id} due={vc.balance} toast={toast} onSaved={function () { return cashReceiptSaved(viewing.id); }} />}
                     </div>
-                    {viewPayments.length === 0 ? <div className="text-slate-400 italic">No payments recorded in the Hub. {vc.waveImported > 0 ? 'Wave-imported paid (' + fmt(vc.waveImported) + ') is an aggregate from Wave — individual historical dates are not exposed by Wave\u2019s API.' : ''}</div> :
-                      <table className="w-full"><thead><tr className="text-slate-400 text-left"><th className="py-1">Date</th><th className="text-right">Amount</th><th>Source</th><th>Wave sync</th></tr></thead>
+                    {viewPayments.length === 0 ? <div className="text-slate-400 italic">No payments recorded in the Hub. {!localInvoice && vc.waveImported > 0 ? 'Wave-imported paid (' + fmt(vc.waveImported) + ') is an aggregate from Wave — individual historical dates are not exposed by Wave\u2019s API.' : ''}</div> :
+                      <table className="w-full"><thead><tr className="text-slate-400 text-left"><th className="py-1">Date</th><th className="text-right">Amount</th><th>Source</th>{!localInvoice && <th>Wave sync</th>}</tr></thead>
                         <tbody>{viewPayments.map(function (p) {
-                          return <tr key={p.id} className="border-t border-slate-800"><td className="py-1">{p.payment_date || '—'}</td><td className="text-right font-mono">{fmt(p.amount)}</td><td>{p.source === 'cash' ? 'Cash on Hand' : p.source || ''}</td><td>{p.sync_status === 'synced' ? <span className="text-emerald-400">synced</span> : p.sync_status === 'failed' ? <span className="text-rose-400">failed</span> : <span className="text-amber-400">pending Wave sync</span>}</td></tr>;
+                          return <tr key={p.id} className="border-t border-slate-800"><td className="py-1">{p.payment_date || '—'}</td><td className="text-right font-mono">{fmt(p.amount)}</td><td>{p.source === 'cash' ? 'Cash on Hand' : p.source || ''}</td>{!localInvoice && <td>{p.sync_status === 'synced' ? <span className="text-emerald-400">synced</span> : p.sync_status === 'failed' ? <span className="text-rose-400">failed</span> : <span className="text-amber-400">pending Wave sync</span>}</td>}</tr>;
                         })}</tbody>
                       </table>}
                   </div>
@@ -1479,6 +1532,8 @@ export default function AccountingInvoicesTab(props) {
                 <ProformaLinkBox kind={isInvoice() ? 'invoice' : 'proforma'} docId={viewing.id} doc={viewing} mayEdit={mayEdit} toast={toast}
                   invoices={scopeIfRegistered(invoices, waveBiz, waveReg, true)} proformas={scopeIfRegistered(proformas, waveBiz, waveReg, true)} customerName={custName} linkMap={linkMap}
                   onOpenInvoice={openPeekInvoice} onOpenProforma={openPeekProforma} onChanged={loadLinkMap} />
+                {showInvoiceHistory(viewing) && <InvoiceHistory key={viewing.id} invoiceId={viewing.id} />}
+                {localInvoice && showInvoiceHistory(viewing) && <PreloadAskBox key={'ask-' + viewing.id} invoiceId={viewing.id} />}
                 {/* v55.83-XD — customs invoices saved under this invoice: their own tables, counted nowhere */}
                 {isInvoice() && <CustomsInvoiceBox invoice={viewing} items={viewItems} company={company} customer={customers.find(function (c) { return c.id === viewing.accounting_customer_id; }) || null} mayEdit={mayEdit} toast={toast} />}
               </div>
@@ -1491,7 +1546,7 @@ export default function AccountingInvoicesTab(props) {
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 50, display: 'flex', alignItems: 'flex-start', justifyContent: 'center', overflowY: 'auto', padding: '88px 16px 32px' }} onClick={function () { if (!busy) setEditing(null); }}>
         <div className="border border-slate-700 rounded bg-slate-900 p-3 w-full" style={{ maxWidth: '900px', maxHeight: 'calc(100vh - 120px)', overflowY: 'auto' }} onClick={function (e) { e.stopPropagation(); }}>
           <div className="flex items-center justify-between mb-2 sticky top-0 bg-slate-900 py-1 z-10">
-            <div className="font-extrabold">{preload ? (preload.status === 'review' ? 'Review' : 'Draft') : editing === 'new' ? 'New' : 'Edit'} {isInvoice() ? 'invoice' : 'proforma'}{!preload && editing !== 'new' && locked(editing) ? ' (approved — locked)' : ''}</div>
+            <div className="font-extrabold">{preload ? 'Draft' : editing === 'new' ? 'New' : 'Edit'} {isInvoice() ? 'invoice' : 'proforma'}{!preload && editing !== 'new' && locked(editing) ? ' (approved — locked)' : ''}</div>
             <div className="flex items-center gap-2">
               {!preload && editing !== 'new' && invActions(editing).canReopen && <button type="button" onClick={function () { reopenInvoice(editing); }} disabled={busy} className="text-[11px] bg-slate-700 hover:bg-slate-600 text-white rounded px-2 py-1 font-bold">Reopen</button>}
               <button disabled={!!preload && busy} onClick={function () { setEditing(null); }} className="text-slate-400 hover:text-slate-200 text-xs">✕ close</button>
@@ -1505,7 +1560,7 @@ export default function AccountingInvoicesTab(props) {
             <div>Check who to bill. Changing the accounting customer leaves the order unchanged. The invoice counts toward sales and balances only after confirmation.</div>
             {preload.blocked_reason && <div role="alert" className="text-rose-200">{preload.blocked_reason}</div>}
             {!preload.blocked_reason && staleDraft && <div role="alert" className="text-rose-200">This draft is no longer current. Close it and refresh Drafts.</div>}
-            {hdr.accounting_customer_id && !billTo && <div role="alert" className="text-rose-200">The selected billing customer is unavailable. Check the customer before review.</div>}
+            {hdr.accounting_customer_id && !billTo && <div role="alert" className="text-rose-200">The selected billing customer is unavailable. Check the customer before confirming.</div>}
           </div>}
           {scopedEditor(editing) && getInvStatus(editing) === 'approved' && <p className="mb-2 text-xs text-slate-300">Saving sends this invoice back for approval.</p>}
           <div className="grid gap-2 mb-2" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
@@ -1516,7 +1571,7 @@ export default function AccountingInvoicesTab(props) {
                     ((c.business_id || null) === (editing.business_id || null) || (!c.business_id && c.wave_business_id === US_WAVE_BUSINESS_ID)));
               }) : scopedCustomers} value={hdr.accounting_customer_id} disabled={locked(editing)} getLabel={preload ? draftCustomerLabel : function (c) { return c.company_name || c.contact_name || c.id; }} onPick={function (id) { uh('accounting_customer_id', id); }} placeholder="Search customer…" /></label>
             <div>
-              <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Invoice #' : 'Proforma #'}</span><input value={(isInvoice() ? hdr.invoice_number : hdr.proforma_number) || ''} disabled={!!preload || locked(editing)} onChange={function (e) { uh(isInvoice() ? 'invoice_number' : 'proforma_number', e.target.value); }} className={inp} /></label>
+              <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Invoice #' : 'Proforma #'}</span><input value={(isInvoice() ? hdr.invoice_number : hdr.proforma_number) || ''} disabled={hubOnly || locked(editing)} onChange={function (e) { uh(isInvoice() ? 'invoice_number' : 'proforma_number', e.target.value); }} className={inp} /></label>
               {americaRelease && <div aria-live="polite" className="text-xs mt-1">
                 {americaMatch && <div style={{color:'#a7f3d0'}}>
                   America Reference Number <b>{americaMatch.warehouse_reference}</b> · Invoice # <b>{americaMatch.invoice_number}</b>
@@ -1531,14 +1586,14 @@ export default function AccountingInvoicesTab(props) {
             </div>
             {/* v55.83-NO — the SECOND reference. NextTrade orders only carry a
                 release number; joining the two systems needs it here too. */}
-            <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">Release # <span className="text-slate-500">(warehouse order, e.g. 1002-1193)</span></span><input value={hdr.release_number || ''} disabled={!!preload || locked(editing)} onChange={function (e) { uh('release_number', e.target.value); }} placeholder="optional" className={inp} /></label>
+            <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">Release # <span className="text-slate-500">(warehouse order, e.g. 1002-1193)</span></span><input value={hdr.release_number || ''} disabled={hubOnly || locked(editing)} onChange={function (e) { uh('release_number', e.target.value); }} placeholder="optional" className={inp} /></label>
             <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Invoice date' : 'Date'}</span><input type="date" value={(isInvoice() ? hdr.invoice_date : hdr.proforma_date) || ''} disabled={locked(editing)} onChange={function (e) { uh(isInvoice() ? 'invoice_date' : 'proforma_date', e.target.value); }} className={inp} /></label>
             <label className="block"><span className="block text-[11px] text-slate-400 mb-0.5">{isInvoice() ? 'Due date' : 'Valid until'}</span><input type="date" value={(isInvoice() ? hdr.due_date : hdr.valid_until) || ''} disabled={locked(editing)} onChange={function (e) { uh(isInvoice() ? 'due_date' : 'valid_until', e.target.value); }} className={inp} /></label>
           </div>
 
           {isInvoice() && (!scopedEditor(editing) || scopedShippingReady || scopedMarkupRequired) && (function () {
             var st = hdr.shipping_terms || '';
-            var shipAmt = items.reduce(function (t, it) { return t + (isTransportLine(it.description) ? itemTotal(it) : 0); }, 0);
+            var shipAmt = items.reduce(function (t, it) { return t + (isTransportLine(it.description) ? itemTotal(it, hubOnly) : 0); }, 0);
             var c = Number(hdr.shipping_cost_estimate) || 0;
             var noLineExw = st === 'EXW'; // v55.83-YP (Max, Nov 24): EXW never has a shipping cost
             var actual7 = shipCostIsActual();
@@ -1558,8 +1613,11 @@ export default function AccountingInvoicesTab(props) {
                   <span>estimate — the bills replace it when they arrive</span>
                 </label>
                 {/* v55.83-WH — the internal breakdown; saved for the release through the Profitability route, never into the invoice */}
-                {!preload && !scopedEditor(editing) && <ShippingPartsBox key={'spb-' + (shipFocus ? 'open' : 'closed')} initialOpen={shipFocus} releaseText={hdr.release_number} charged={shipAmt} terms={st} userId={userProfile && userProfile.id} toast={toast} disabled={false} onTotal={function (tot, info) { setShipActualFor(String(hdr.release_number || '').trim() || null); /* v55.83-YP: the complete breakdown = the actual costs */ if (locked(editing) || noLineExw) { return; } setHdr(function (h) { return Number(h.shipping_cost_estimate) === Number(tot) && String(h.shipping_cost_estimate || '') !== '' ? h : Object.assign({}, h, { shipping_cost_estimate: String(tot) }); }); if (info && info.fromSave) { var fl = fillShippingLine(items, tot, st, isTransportLine, blankItem); if (fl.changed) { setItems(fl.items); toast.success('The shipping line on this invoice is now $' + Number(tot).toFixed(2) + ' (the breakdown total). Save the invoice to keep it.'); } else if (fl.why === 'several_lines') { toast.error('This invoice has ' + fl.count + ' shipping lines, so the total was not put in for you. Set the amounts yourself.'); } } } /* v55.83-XV — the breakdown total fills the cost box; after a Save in the box, the shipping charge line too */} />}
+                {!scopedEditor(editing) && <ShippingPartsBox key={preload ? 'draft-' + preload.order_id + '-' + hdr.release_number : 'spb-' + (shipFocus ? 'open' : 'closed')} initialOpen={shipFocus} releaseText={hdr.release_number} charged={shipAmt} terms={st} userId={userProfile && userProfile.id} toast={toast} disabled={!!preload && locked(editing)} onTotal={function (tot, info) { setShipActualFor(String(hdr.release_number || '').trim() || null); /* v55.83-YP: the complete breakdown = the actual costs */ if (locked(editing) || noLineExw) { return; } setHdr(function (h) { return Number(h.shipping_cost_estimate) === Number(tot) && String(h.shipping_cost_estimate || '') !== '' ? h : Object.assign({}, h, { shipping_cost_estimate: String(tot) }); }); if (info && info.fromSave) { var fl = fillShippingLine(items, tot, st, isTransportLine, blankItem); if (fl.changed) { setItems(fl.items); toast.success('The shipping line on this invoice is now $' + Number(tot).toFixed(2) + ' (the breakdown total). Save the invoice to keep it.'); } else if (fl.why === 'several_lines') { toast.error('This invoice has ' + fl.count + ' shipping lines, so the total was not put in for you. Set the amounts yourself.'); } } } /* v55.83-XV — the breakdown total fills the cost box; after a Save in the box, the shipping charge line too */} />}
                 {/* v55.83-SCO — customer does their own trucking / freight (Max 8 Dec); saved at once, audited; hidden until the SQL is run */}
+                {preload && <CustomerShippingOptions disabled={locked(editing)}
+                  trucking={!!hdr.customer_does_trucking} freight={!!hdr.customer_does_freight}
+                  onChange={(part, value) => uh('customer_does_' + part, value)} />}
                 {!scopedEditor(editing) && editing && editing.id && <CustomerDoesBox invoiceId={editing.id} userId={userProfile && userProfile.id} toast={toast} disabled={locked(editing)} />}
                 {st === 'CNF_SEPARATE' && c > 0 && actual7 && <div className="text-[11px] mt-1" style={{ color: shipAmt + 0.005 >= minShippingCharge(c) ? '#86efac' : '#fca5a5' }}>{'Our actual shipping cost is typed, so the shipping line(s) should total at least $' + minShippingCharge(c).toFixed(2) + ' (cost + 7%). Now: $' + shipAmt.toFixed(2) + '. You may charge less with a written reason, or more freely.'}</div>}
                 {st === 'CNF_SEPARATE' && c > 0 && !actual7 && <div className="text-[11px] mt-1" style={{ color: '#cbd5e1' }}>{'Shipping charged: $' + shipAmt.toFixed(2) + '. The cost + 7% check applies once actual trucking and freight costs are on file.'}</div>}
@@ -1574,7 +1632,7 @@ export default function AccountingInvoicesTab(props) {
           <div className="text-[11px] font-bold text-slate-200 mb-1">Line items</div>
           {(function () {
             var editorWaveBiz = (preload || scopedEditor(editing)) ? US_WAVE_BUSINESS_ID : waveBiz;
-            var siloProducts = waveProducts.filter(function (p) { return (!editorWaveBiz || editorWaveBiz === 'all' || p.wave_business_id === editorWaveBiz) && p.is_archived !== true; }).sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); });
+            var siloProducts = hubOnly ? [] : waveProducts.filter(function (p) { return (!editorWaveBiz || editorWaveBiz === 'all' || p.wave_business_id === editorWaveBiz) && p.is_archived !== true; }).sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); });
             return items.map(function (it, i) {
             return (
               <div key={i} className="flex gap-1 mb-1 items-center flex-wrap">
@@ -1583,23 +1641,23 @@ export default function AccountingInvoicesTab(props) {
                     line. Options show the Wave name + description to help pick; selecting it is metadata only and
                     does NOT change your line description, which pushes to Wave exactly as typed. Optional — a
                     line with no product uses the Settings default product as the fallback carrier. */}
-                <select value={it.wave_product_id || ''} disabled={locked(editing) && !it.id} onChange={function (e) { onLineProductChange(i, e.target.value); }} className="w-44 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-xs" title="Optional Wave product used to sync this line. Your description is sent to Wave as typed.">
+                {!hubOnly && <select value={it.wave_product_id || ''} disabled={locked(editing) && !it.id} onChange={function (e) { onLineProductChange(i, e.target.value); }} className="w-44 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-xs" title="Optional Wave product used to sync this line. Your description is sent to Wave as typed.">
                   <option value="">{siloProducts.length ? '— Wave product (uses default) —' : '— no products pulled —'}</option>
                   {it.wave_product_id && !siloProducts.some(function (p) { return p.wave_product_id === it.wave_product_id; }) && <option value={it.wave_product_id}>{it.wave_product_name || it.wave_product_id}</option>}
                   {siloProducts.map(function (p) { var d = (p.description && p.description.trim()) ? (' — ' + p.description.substring(0, 40)) : ''; return <option key={p.wave_product_id} value={p.wave_product_id}>{(p.name || p.wave_product_id) + d}</option>; })}
-                </select>
-                <input value={it.description} disabled={locked(editing)} onChange={function (e) { ui(i, 'description', e.target.value); }} placeholder="Line description (sent to Wave)" title="This is the line description sent to Wave." className={inp + ' flex-1'} />
+                </select>}
+                <input value={it.description} disabled={locked(editing)} onChange={function (e) { ui(i, 'description', e.target.value); }} placeholder={hubOnly ? "Line description" : "Line description (sent to Wave)"} title={hubOnly ? 'Description on the customer invoice' : 'This is the line description sent to Wave.'} className={inp + ' flex-1'} />
                 <input value={it.quantity} disabled={locked(editing)} onChange={function (e) { ui(i, 'quantity', e.target.value); }} placeholder="Qty" aria-label="Quantity" className="w-16 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-xs" />
                 <input value={it.unit_price} disabled={locked(editing)} onChange={function (e) { ui(i, 'unit_price', e.target.value); }} placeholder="Unit price" aria-label="Unit price" className="w-20 bg-slate-800 border border-slate-600 rounded px-1 py-1 text-slate-100 text-xs" />
-                <div className="w-24 text-right text-xs font-mono text-slate-200">{fmt(itemTotal(it))}</div>
+                <div className="w-24 text-right text-xs font-mono text-slate-200">{fmt(itemTotal(it, hubOnly))}</div>
                 {!locked(editing) && <button onClick={function () { rmItem(i); }} aria-label="Remove line" className="text-rose-300 text-xs px-1 font-bold">✕</button>}
               </div>
             );
             });
           })()}
           {!locked(editing) && <button onClick={addItem} className="text-[11px] text-indigo-300 font-bold mb-2">+ add line</button>}
-          {!preload && !locked(editing) && <button onClick={function () { setItems(items.concat([{ description: 'Discount', quantity: '1', unit_price: '-0.00', sku: '', product_ref: '', wave_product_id: '', wave_product_name: '' }])); }}
-            title="v55.83-QM (Max): discounts on invoices — a discount is a NEGATIVE line, so every total, balance, report and Wave push stays exact with zero special cases. Type the discount as a negative price."
+          {!locked(editing) && <button onClick={function () { setItems(items.concat([{ description: 'Discount', quantity: '1', unit_price: '-0.00', sku: '', product_ref: '', wave_product_id: '', wave_product_name: '' }])); }}
+            title="Type the discount as a negative price."
             className="text-[11px] text-emerald-300 font-bold mb-2 ml-3">− add discount line</button>}
           <div className="text-right text-sm font-bold mb-2">Total: {fmt(liveTotal)}</div>
 
@@ -1626,19 +1684,21 @@ export default function AccountingInvoicesTab(props) {
               </div> : <div className="text-[11px] mt-1" style={{ color: '#451a03' }}>Moving the extra to a customer credit needs U.S. invoice edit access and &quot;Payments: Match&quot; access. Ask an admin, or raise the total.</div>}
             </div>);
           })()}
-          {preload && <div aria-live="polite" className="flex items-center gap-2 flex-wrap border-t border-slate-700 pt-3">
+          {(preload || editing.id) && showInvoiceHistory(preload ? null : editing) && <InvoiceHistory
+            key={preload ? 'draft-' + preload.order_id : editing.id} orderId={preload?.order_id} invoiceId={editing.id} />}
+          {preload && <PreloadAskBox key={'ask-' + preload.order_id} orderId={preload.order_id} revision={preload.revision}
+            note={askNote} onNote={canWriteDraft && !isSuperAdmin ? setAskNote : undefined} onReady={setAskReady} disabled={busy}
+            viewerName={userProfile && userProfile.name} toast={toast} version={preloadVersion} />}
+          {preload && <div aria-live="polite" className="sticky bottom-0 flex items-center justify-end gap-2 flex-wrap border-t border-slate-700 bg-slate-900 py-3">
             {saveBlock && <div role="alert" className="text-xs text-rose-200 w-full">{saveBlock}</div>}
-            {preload.status === 'draft' && canWriteDraft && <>
-              <button type="button" disabled={busy} onClick={() => postPreload('save')}
-                className="px-3 py-2 bg-indigo-600 text-white rounded text-xs font-bold disabled:opacity-50">Save draft</button>
-              <button type="button" disabled={busy} onClick={() => postPreload('review')}
-                className="px-3 py-2 bg-amber-300 text-slate-950 rounded text-xs font-bold disabled:opacity-50">Send for review</button>
-              <span className="text-xs text-slate-300">You can save now and add the lines and shipping terms later.</span>
-            </>}
-            {preload.status === 'review' && canWriteDraft && <button type="button" disabled={busy} onClick={() => postPreload('reopen')}
-              className="px-3 py-2 bg-slate-700 text-white rounded text-xs font-bold disabled:opacity-50">Return to draft</button>}
-            {preload.status === 'review' && canConfirmDraft && <button type="button" disabled={busy} onClick={() => postPreload('confirm')}
-              className="px-3 py-2 bg-emerald-700 text-white rounded text-xs font-bold disabled:opacity-50">Confirm invoice</button>}
+            {canWriteDraft && !canConfirmDraft && <span className="text-xs text-slate-300 mr-auto">Someone with invoice approval access can confirm your saved draft.</span>}
+            {canWriteDraft && askReady && !isSuperAdmin && <button type="button" disabled={busy} onClick={askMax}
+              title="Optional. Saves the draft and puts a notice on Max's bell. The invoice can be confirmed without his answer."
+              className="px-3 py-2 border border-amber-300 text-amber-200 hover:bg-slate-800 rounded text-xs font-bold disabled:opacity-50">Ask Max (optional)</button>}
+            {canWriteDraft && <button type="button" disabled={busy} onClick={() => postPreload('save')}
+              className="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded text-xs font-bold disabled:opacity-50">Save draft</button>}
+            {canConfirmDraft && <button type="button" disabled={busy} onClick={() => postPreload('confirm')}
+              className="px-3 py-2 bg-emerald-700 hover:bg-emerald-600 text-white rounded text-xs font-bold disabled:opacity-50">Confirm invoice</button>}
             {busy && <span className="text-xs text-slate-200">Saving…</span>}
           </div>}
           {!preload && (mayEdit || scopedEditor(editing)) && !locked(editing) && (
@@ -1666,7 +1726,7 @@ export default function AccountingInvoicesTab(props) {
                     Wave. The plain lifecycle Delete stays blocked (its blocker is
                     correct: a Hub-only delete would orphan the Wave copy); this
                     button takes the safe route instead. */}
-                {!lc.canHardDelete && isInvoice() && !!editing.wave_invoice_id && editing.source !== 'wave_import' && mayLifecycle &&
+                {!lc.canHardDelete && isInvoice() && !!editing.wave_invoice_id && !hubOnly && editing.source !== 'wave_import' && mayLifecycle &&
                   <button onClick={function () { deleteWithWave(editing); }} disabled={busy} className="px-3 py-1.5 bg-rose-800 hover:bg-rose-700 text-white rounded text-xs font-bold" title="Deletes the Wave copy first, then the Hub invoice">🗑 Delete (incl. Wave)</button>}
                 {!lc.canHardDelete && lc.blockReason && <span className="text-[11px] text-amber-300 font-semibold">{lc.blockReason}</span>}
               </div>
