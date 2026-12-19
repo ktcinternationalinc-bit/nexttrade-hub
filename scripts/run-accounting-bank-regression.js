@@ -12,9 +12,10 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
-  // v55.83-AHX — Preload invoices: direct Confirm, history, optional Ask Max. The three database tests (test-preload-invoice-db-27.cjs,
-  // test-preload-confirmed-db-32.cjs, test-preload-ask-db.cjs) run a real local PostgreSQL and need NODE_PATH set to a folder with
-  // @electric-sql/pglite, so they are run by hand beside this runner.
+  // v55.83-AHX — Preload invoices: direct Confirm, history, optional Ask Max. The five database tests (test-preload-invoice-db-27.cjs,
+  // test-preload-confirmed-db-32.cjs, test-preload-ask-db.cjs, test-preload-release-order-db.cjs: the release steps in the order they
+  // are run on live, test-invoice-history-live-shape-db.cjs: every kind of invoice write with the history recording on) run a real
+  // local PostgreSQL and need NODE_PATH set to a folder with @electric-sql/pglite, so they are run by hand beside this runner.
   { f: 'test-preload-api-27.cjs', label: 'updated', why: 'v55.83-AHX (Max 19 Dec: one Confirm button, draft to finalized invoice): Save and Confirm only, confirm needs the approval right, an approver without edit rights confirms the stored revision, the person is the verified sign-in' },
   { f: 'test-preload-invoice-ui-27.cjs', label: 'updated', why: 'v55.83-AHX: the draft editor rendered — Save draft and Confirm invoice at once, no review step, history box, and Ask Max as an optional button that never gates Confirm' },
   { f: 'test-invoice-history-ui.cjs', label: 'new', why: 'v55.83-AHX (Max 19 Dec: "There should be a history"): who, when, before and after on the draft and the invoice; staff only, never printed' },

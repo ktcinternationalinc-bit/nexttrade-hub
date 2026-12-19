@@ -1,11 +1,13 @@
 -- v55.83-AHX: Preload invoices. Direct Confirm, change history, optional Ask Max.
--- ONE transaction: everything below is installed together or not at all.
+-- The WHOLE install in ONE transaction: installed together or not at all.
 -- Built from the three tested files, in this order, with nothing added:
 --   1. sql/preload-direct-confirmation.sql
 --   2. sql/invoice-change-history.sql
 --   3. sql/preload-ask-max.sql
 -- Adds two tables and their guards. No existing row is changed and nothing is deleted.
--- Run after the v55.83-AHX code is live. Safe to run again.
+-- For the LIVE release use the two step files instead (same statements, split so the Hub never stops):
+--   sql/v55-83-AHX-release-step1-before-code.sql, then the code, then sql/v55-83-AHX-release-step2-after-code.sql.
+-- Safe to run again.
 
 begin;
 

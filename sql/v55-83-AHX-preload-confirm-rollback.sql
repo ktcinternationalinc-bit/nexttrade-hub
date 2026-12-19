@@ -1,11 +1,16 @@
--- v55.83-AHX emergency undo for sql/v55-83-AHX-preload-confirm-install.sql.
--- Use only together with putting the previous Hub code back. NOT part of a normal release.
+-- v55.83-AHX emergency undo for the release steps (sql/v55-83-AHX-release-step1-before-code.sql and
+-- sql/v55-83-AHX-release-step2-after-code.sql, or the one-transaction install file). NOT part of a normal release.
+-- Two uses:
+--  (a) the history recording gets in the way of invoice work: run this file alone, at any point of the release.
+--      It works with the earlier or the new Hub code live. Invoices save again at once, and Save / Confirm on a
+--      Preload draft keep working (the new writer writes its own history rows).
+--  (b) the release is taken back: put the previous Hub code back and run this file.
 --
 -- What it does: gives the earlier Preload writer back to the Hub server and switches the change-history
 -- recording off. What it keeps: every table and every row (history, Ask Max questions, invoices already
 -- confirmed). Nothing is deleted. The two protections on invoices made by the new Confirm stay in place
 -- (they only stop a confirmed Preload invoice from being hard-deleted or sent to Wave).
--- Running the install file again switches everything back on.
+-- Running step 1 and step 2 again switches everything back on.
 
 begin;
 
