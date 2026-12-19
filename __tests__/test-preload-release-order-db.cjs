@@ -40,6 +40,18 @@ for(const line of statements(step1+'\n'+undo).filter(line=>/^drop trigger/.test(
   assert.ok(ownTriggers.some(name=>line.startsWith('drop trigger if exists '+name+' on public.')),'only this release\'s own triggers are dropped: '+line);
 }
 
+const liveGuards=[
+  ['hub_guard_invoice_approval','insert or update of approval_status,ready_for_wave,approved_by,approved_at','002a87d8d5fb35d9b01ea6a8561e46fc',
+    "\nbegin\n  if current_user not in ('anon', 'authenticated') then\n    return new;\n  end if;\n\n  if tg_op = 'INSERT' then\n    if lower(trim(coalesce(new.approval_status, ''))) = 'approved'\n      or new.ready_for_wave is true\n      or new.approved_by is not null\n      or new.approved_at is not null then\n      raise insufficient_privilege using message = 'Invoice approval goes through the Hub.';\n    end if;\n    return new;\n  end if;\n\n  if (new.approval_status is distinct from old.approval_status\n      and (lower(trim(coalesce(old.approval_status, ''))) = 'approved'\n        or lower(trim(coalesce(new.approval_status, ''))) = 'approved'))\n    or (new.ready_for_wave is true and new.ready_for_wave is distinct from old.ready_for_wave)\n    or new.approved_by is distinct from old.approved_by\n    or new.approved_at is distinct from old.approved_at then\n    raise insufficient_privilege using message = 'Invoice approval and reopening go through the Hub.';\n  end if;\n\n  return new;\nend;\n"],
+  ['hub_guard_invoice_closed','insert or update','6cc8dce894e5ac0a02d008d86617fe4c',
+    "\nbegin\n  if current_user in ('anon', 'authenticated') then\n    if tg_op = 'INSERT' then\n      if new.closed_reason is not null or new.closed_amount is not null or new.closed_at is not null then\n        raise exception 'HUB_GUARD: an invoice is closed as paid only by the super admin''s database change.';\n      end if;\n    elsif new.closed_reason is distinct from old.closed_reason\n       or new.closed_amount is distinct from old.closed_amount\n       or new.closed_at is distinct from old.closed_at then\n      raise exception 'HUB_GUARD: an invoice is closed as paid only by the super admin''s database change.';\n    end if;\n  end if;\n  return new;\nend\n"],
+  ['hub_guard_invoice_settled','insert or update','e345d76f6173af658399272e4dc5c743',
+    "\nbegin\n  if current_user in ('anon', 'authenticated') then\n    if tg_op = 'INSERT' then\n      if new.settled_at is not null then\n        raise exception 'HUB_GUARD: an invoice is marked settled only through the Hub (the \u201cMark invoices settled\u201d switch).';\n      end if;\n    elsif new.settled_at is distinct from old.settled_at then\n      raise exception 'HUB_GUARD: an invoice is marked settled only through the Hub (the \u201cMark invoices settled\u201d switch).';\n    end if;\n  end if;\n  return new;\nend\n"],
+  ['hub_guard_invoice_status','update','8ce6bb7d070074aac0ddafccab02bf55',
+    "\r\nBEGIN\r\n  IF current_user IN ('anon', 'authenticated') AND (\r\n       to_jsonb(NEW)->'record_status' IS DISTINCT FROM to_jsonb(OLD)->'record_status'\r\n    OR to_jsonb(NEW)->'archived_at' IS DISTINCT FROM to_jsonb(OLD)->'archived_at'\r\n    OR to_jsonb(NEW)->'archived_by' IS DISTINCT FROM to_jsonb(OLD)->'archived_by'\r\n    OR to_jsonb(NEW)->'void_reason' IS DISTINCT FROM to_jsonb(OLD)->'void_reason') THEN\r\n    RAISE EXCEPTION 'HUB_GUARD: void, cancel, archive and restore go through the Hub (the \u201cDelete / void invoices\u201d switch).';\r\n  END IF;\r\n  RETURN NEW;\r\nEND "],
+  ['trg_ai_updated','update','a27bb088c067b7b77a9f0707b0048e40'," BEGIN NEW.updated_at = now(); RETURN NEW; END; "]
+];
+
 (async()=>{
   const db=new PGlite();
   const query=async(sql,args=[])=> (await db.query(sql,args)).rows;
@@ -89,7 +101,8 @@ for(const line of statements(step1+'\n'+undo).filter(line=>/^drop trigger/.test(
         amount_paid numeric(14,2) default 0,balance_due numeric(14,2),payment_status text default 'unpaid',approval_status text default 'draft',
         ready_for_wave bool default false,wave_sync_status text default 'not_synced',
         approved_by uuid,approved_at timestamptz,created_by uuid,updated_by uuid,
-        created_at timestamptz default now(),updated_at timestamptz default now(),archived_at timestamptz,archived_by uuid);
+        created_at timestamptz default now(),updated_at timestamptz default now(),archived_at timestamptz,archived_by uuid,
+        void_reason text,closed_reason text,closed_amount numeric,closed_at timestamptz,settled_at timestamptz);
       create table accounting_invoice_items(
         id uuid primary key default gen_random_uuid(),invoice_id uuid not null,business_id uuid,wave_business_id text,
         description text,quantity numeric(14,3) default 1,unit_price numeric(14,2) default 0,line_total numeric(14,2) default 0,sku text,product_ref text,
@@ -118,6 +131,13 @@ for(const line of statements(step1+'\n'+undo).filter(line=>/^drop trigger/.test(
     await db.exec(file('sql','bank-balance-visibility.sql').match(/create or replace function public\.bank_visibility_identity_map\(\)[\s\S]*?\$\$;/i)[0]);
     await db.exec(file('supabase','america-invoice-25.sql'));
     await db.exec(file('supabase','preload-invoice-27.sql'));
+    // The five older checks that sit on the live invoice table (read from the live catalog on 19 Dec 2026, code only).
+    // Each body is compared with its live fingerprint, so a typing slip here fails the test.
+    for(const [name,events,md5,body] of liveGuards) {
+      await db.exec('create function public.'+(name==='trg_ai_updated'?'set_updated_at':name)+'() returns trigger language plpgsql as $guard$'+body+'$guard$');
+      await db.exec('create trigger '+name+' before '+events+' on public.accounting_invoices for each row execute function public.'+(name==='trg_ai_updated'?'set_updated_at':name)+'()');
+      assert.equal((await one('select md5(p.prosrc) as md5 from pg_proc p where p.proname=$1',[name==='trg_ai_updated'?'set_updated_at':name])).md5,md5,name+' must be the body that is live');
+    }
     await db.exec('alter default privileges in schema public grant all on tables to anon,authenticated,service_role');
     await db.exec('alter default privileges in schema public grant all on sequences to anon,authenticated,service_role');
     if(process.env.PRINT_FINGERPRINTS==='1') {
@@ -140,6 +160,12 @@ for(const line of statements(step1+'\n'+undo).filter(line=>/^drop trigger/.test(
     assert.deepEqual([await count('preload_invoice_history_1'),await count('preload_invoice_asks_1')],[0,0]);
     assert.equal(await mayRunOld(),true,'after step 1 the Hub server can still run the writer that is live today');
     assert.deepEqual(await triggers(),[...historyTriggers].sort());
+    if(process.env.PRINT_FINGERPRINTS==='1') {   // to compare what a live install created with what was tested here
+      for(const row of await query(`select p.proname,length(p.prosrc) as len,md5(p.prosrc) as md5 from pg_proc p join pg_namespace s on s.oid=p.pronamespace
+          where s.nspname='public' and p.proname ~ '_1$' order by 1`)) console.log('NEW FUNCTION',row.proname,row.len,row.md5);
+      for(const row of await query(`select c.relname,md5(pg_get_triggerdef(t.oid)) as md5 from pg_trigger t join pg_class c on c.oid=t.tgrelid
+          where not t.tgisinternal and t.tgname ~ '_1$' order by t.tgname`)) console.log('NEW TRIGGER',row.relname,row.md5);
+    }
 
     // ---- between step 1 and the code: the code that is live today, with the new parts already installed.
     await arrive(605,'1002-1605',2605);                                   // a new Preload order arrives
@@ -210,6 +236,11 @@ for(const line of statements(step1+'\n'+undo).filter(line=>/^drop trigger/.test(
     assert.equal(direct.status,'confirmed');
     assert.deepEqual(await one('select source,ready_for_wave,approval_status,total_amount::text as total from accounting_invoices where id=$1',[direct.invoice_id]),
       {source:'hub_preload',ready_for_wave:false,approval_status:'approved',total:'30.00'});
+    // The live approval guard is on: a browser cannot insert an approved invoice or approve one by itself,
+    // while Confirm through the Hub (above and below) posts an approved invoice.
+    await assert.rejects(asBrowser(()=>db.exec(`insert into accounting_invoices(wave_business_id,currency,invoice_number,approval_status) values ('${us}','USD','B-1','approved')`)),/Invoice approval goes through the Hub/);
+    await assert.rejects(asBrowser(()=>db.exec(`update accounting_invoices set approval_status='draft' where id='${direct.invoice_id}'`)),/go through the Hub/);
+    await assert.rejects(asBrowser(()=>db.exec(`update accounting_invoices set record_status='void' where id='${direct.invoice_id}'`)),/HUB_GUARD/);
     // An untouched draft posts in one step.
     assert.equal((await newWrite(603,1,'confirm',h,newLines)).status,'confirmed');
     assert.deepEqual((await query("select action from preload_invoice_history_1 where order_id in (602,603) order by id")).map(r=>r.action),
