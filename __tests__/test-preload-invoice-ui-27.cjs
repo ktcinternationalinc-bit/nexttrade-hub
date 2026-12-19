@@ -542,6 +542,29 @@ test('a maker who never asks confirms directly, and a failed question still leav
   assert.match(failed.alerts.at(-1), /The draft was saved, but Max was not asked: Ask Max is unavailable right now\./);
 });
 
+// QA 19 Dec: pressing Ask Max twice on an unchanged draft used to save a new revision and ring the bell again.
+test('Max already asked and nothing changed: nothing is saved and no second notice goes out; a typed question asks again', async () => {
+  const h = setup({ row: ready, person: makerProps });
+  const editor = await h.open('Edit draft');
+  const box = editor.component('PreloadAskBox');
+  assert.equal(typeof box.onWaiting, 'function');
+  assert.equal(typeof box.onChanged, 'function');
+  box.onReady(true);
+  box.onWaiting(true);
+  h.render().button('Ask Max (optional)').onClick();
+  await settle();
+  assert.equal(h.calls.length, 0, 'nothing is saved');
+  assert.equal(h.asks.length, 0, 'no second notice');
+  assert.match(h.alerts.at(-1), /already asked about this version of the draft and nothing changed since/);
+  assert.ok(!h.render().button('Confirm invoice').disabled, 'Confirm stays available');
+  // A question typed for Max asks again, as before.
+  h.render().component('PreloadAskBox').onNote('One more thing');
+  h.render().button('Ask Max (optional)').onClick();
+  await settle();
+  assert.deepEqual(h.calls.map(call => call.action), ['save']);
+  assert.deepEqual(h.asks.map(ask => ask.note), ['One more thing']);
+});
+
 test('the owner gets the waiting list and the answer box, not an Ask button, and can still just confirm', async () => {
   const h = setup({ row: ready });
   const list = await h.show();

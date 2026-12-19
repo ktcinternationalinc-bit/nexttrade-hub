@@ -9,7 +9,9 @@
 -- What it does: gives the earlier Preload writer back to the Hub server and switches the change-history
 -- recording off. What it keeps: every table and every row (history, Ask Max questions, invoices already
 -- confirmed). Nothing is deleted. The two protections on invoices made by the new Confirm stay in place
--- (they only stop a confirmed Preload invoice from being hard-deleted or sent to Wave).
+-- (a confirmed Preload invoice cannot be hard-deleted, its source cannot be changed, and its ready-for-Wave
+-- mark stays off). Note for use (b): the earlier Hub code does not look at that mark, so with the earlier
+-- code back a person could still push such an invoice to Wave by hand from the Wave screen.
 -- Running step 1 and step 2 again switches everything back on.
 
 begin;

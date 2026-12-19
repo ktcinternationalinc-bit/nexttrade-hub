@@ -2,6 +2,7 @@
 // internal identifiers, user profiles or unrecognised fields to a browser.
 const fields = {
   invoice_number: 'Invoice number', release_number: 'Release', accounting_customer_id: 'Bill to',
+  po_so_number: 'PO / SO number', basis: 'Price basis', embedded_transport: 'Shipping inside the price',
   invoice_date: 'Invoice date', due_date: 'Due date', status: 'Stage', approval_status: 'Approval',
   record_status: 'Record status', payment_status: 'Payment status', currency: 'Currency',
   total_amount: 'Invoice total', amount_paid: 'Amount paid', balance_due: 'Balance due',
@@ -14,7 +15,7 @@ const fields = {
 };
 const itemFields = {
   description: 'Description', sku: 'SKU', product_ref: 'Product reference',
-  quantity: 'Quantity', unit_price: 'Unit price', line_total: 'Line total'
+  quantity: 'Quantity', unit_price: 'Unit price', line_total: 'Line total', sort_order: 'Position'
 };
 const actions = {
   preload_invoice_created: 'Draft created', preload_invoice_save: 'Draft saved',
@@ -26,7 +27,7 @@ const actions = {
   invoice_cost_update: 'Shipping cost changed', invoice_cost_delete: 'Shipping cost removed'
 };
 const amounts = new Set(['total_amount','amount_paid','balance_due','shipping_cost_estimate','unit_price',
-  'line_total','amount','trucking_cost_estimate','freight_cost_estimate','settled_amount']);
+  'line_total','amount','trucking_cost_estimate','freight_cost_estimate','settled_amount','embedded_transport']);
 const usd = new Intl.NumberFormat('en-US', { style:'currency', currency:'USD' });
 function format(key, value, customers) {
   if (value == null || value === '' || typeof value === 'object') return null;
@@ -37,6 +38,7 @@ function format(key, value, customers) {
   }
   if (amounts.has(key) && Number.isFinite(Number(value))) return usd.format(Number(value));
   if (key === 'quantity' && Number.isFinite(Number(value))) return Number(value);
+  if (key === 'sort_order' && Number.isInteger(Number(value))) return Number(value) + 1;
   if (key.endsWith('status')) return String(value).replaceAll('_',' ');
   return value;
 }

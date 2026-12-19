@@ -48,6 +48,12 @@ export function askStatus(ask, revision) {
   return { tone: ask.state === 'looks_good' ? 'good' : 'change', text: said };
 }
 
+// True when a question is still waiting on the draft's current revision.
+export function waitingOnRevision(data) {
+  const asks = (data && Array.isArray(data.asks) && data.asks) || [];
+  return asks.some(ask => ask.state === 'waiting' && ask.revision === Number(data.revision));
+}
+
 const tones = {
   wait: { borderColor: '#fcd34d', color: '#fde68a' },
   good: { borderColor: '#6ee7b7', color: '#a7f3d0' },
@@ -76,7 +82,7 @@ export function AskEntry({ ask, revision, answering }) {
   );
 }
 
-export default function PreloadAskBox({ orderId, invoiceId, revision, note, onNote, onReady, disabled, viewerName, toast, version }) {
+export default function PreloadAskBox({ orderId, invoiceId, revision, note, onNote, onReady, onWaiting, onChanged, disabled, viewerName, toast, version }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
@@ -92,23 +98,29 @@ export default function PreloadAskBox({ orderId, invoiceId, revision, note, onNo
       setData(result);
       setError('');
       if (onReady) onReady(result.canAsk === true);
+      if (onWaiting) onWaiting(waitingOnRevision(result));
     }).catch(problem => {
       if (!current) return;
       if (onReady) onReady(false);
+      if (onWaiting) onWaiting(false);
       // Not switched on yet (the database part is not installed): show nothing at all.
       if (problem.setup === false) setData(false);
       else setError(problem.message || 'Ask Max is unavailable right now.');
     });
-    return () => { current = false; controller.abort(); if (onReady) onReady(false); };
+    return () => { current = false; controller.abort(); if (onReady) onReady(false); if (onWaiting) onWaiting(false); };
   }, [query, reload, version]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // An answer speaks for the revision on this screen, never for a newer one the owner has not opened.
+  const shown = Number(revision) > 0 ? Number(revision) : Number(data && data.revision);
+  const behind = !!data && Number(data.revision) !== shown;
+
   async function answer(ask, choice) {
-    if (sending || disabled) return;
+    if (sending || disabled || behind) return;
     if (choice === 'changes' && comment.trim().length < 3) { setError('Say what to change.'); return; }
     setSending(true);
     setError('');
     try {
-      await post({ action: 'answer', ask_id: ask.id, revision: Number(data.revision), answer: choice, note: comment });
+      await post({ action: 'answer', ask_id: ask.id, revision: shown, answer: choice, note: comment });
       setComment('');
       if (toast) toast.success('Your answer went to ' + ask.asked_by_name + '. Only Confirm invoice posts it.');
     } catch (problem) {
@@ -116,6 +128,8 @@ export default function PreloadAskBox({ orderId, invoiceId, revision, note, onNo
     } finally {
       setSending(false);
       setReload(n => n + 1);
+      // The owner's waiting list and the draft list are read again, answered or refused.
+      if (onChanged) onChanged();
     }
   }
 
@@ -125,8 +139,7 @@ export default function PreloadAskBox({ orderId, invoiceId, revision, note, onNo
   const mayAnswer = !!data && data.canAnswer === true;
   // On a posted invoice, or for someone who can neither ask nor answer, the box appears only when there is something to read.
   if (!asks.length && !mayAsk && !error) return null;
-  const waitingNow = asks.find(ask => ask.state === 'waiting');
-  const askedThisRevision = !!waitingNow && waitingNow.revision === Number(data && data.revision);
+  const askedThisRevision = waitingOnRevision(data);
 
   return (
     <section aria-label="Ask Max" className="my-3 rounded-lg border border-amber-400 bg-slate-900 p-3 text-xs text-slate-200 print:hidden">
@@ -147,20 +160,23 @@ export default function PreloadAskBox({ orderId, invoiceId, revision, note, onNo
                   onChange={event => setComment(event.target.value)}
                   className="mt-0.5 w-full rounded border border-slate-600 bg-slate-800 px-2 py-1 text-xs text-slate-100" />
               </label>
+              {behind && <p role="alert" className="mt-2 font-bold text-amber-200">This draft was changed after you opened it. Close it and open it again to see the current version before you answer.</p>}
               <div className="mt-2 flex flex-wrap gap-2">
-                <button type="button" disabled={sending || disabled} onClick={() => answer(ask, 'looks_good')}
+                <button type="button" disabled={sending || disabled || behind} onClick={() => answer(ask, 'looks_good')}
                   className="rounded border border-emerald-300 px-3 py-1.5 text-xs font-bold text-emerald-200 hover:bg-slate-800 disabled:opacity-50">Looks good</button>
-                <button type="button" disabled={sending || disabled} onClick={() => answer(ask, 'changes')}
+                <button type="button" disabled={sending || disabled || behind} onClick={() => answer(ask, 'changes')}
                   className="rounded border border-orange-300 px-3 py-1.5 text-xs font-bold text-orange-200 hover:bg-slate-800 disabled:opacity-50">Request changes</button>
                 {sending && <span role="status" className="self-center text-slate-200">Saving…</span>}
               </div>
               <div className="mt-1 text-[11px] text-slate-400">Neither button posts the invoice. Only Confirm invoice does.</div>
             </div>)} />)}
       </ol>}
-      {mayAsk && (askedThisRevision
-        ? <p className="mt-2 text-slate-300">Max has been asked about this revision. Change the draft and press Ask Max again to ask about the new one.</p>
-        : <label className="mt-2 block">
-            <span className="block text-[11px] text-slate-300">Question for Max (optional). Then press Ask Max at the bottom: it saves the draft and puts a notice on his bell.</span>
+      {mayAsk && askedThisRevision && <p className="mt-2 text-slate-300">Max has been asked about this revision. Change the draft and press Ask Max again to ask about the new one.</p>}
+      {mayAsk && (
+          <label className="mt-2 block">
+            <span className="block text-[11px] text-slate-300">{askedThisRevision
+              ? 'Question for Max about the changed draft (optional).'
+              : 'Question for Max (optional). Then press Ask Max at the bottom: it saves the draft and puts a notice on his bell.'}</span>
             <textarea value={note || ''} disabled={disabled} maxLength={500} rows={2}
               onChange={event => onNote(event.target.value)}
               className="mt-0.5 w-full rounded border border-slate-600 bg-slate-800 px-2 py-1 text-xs text-slate-100" />

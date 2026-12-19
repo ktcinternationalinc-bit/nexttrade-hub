@@ -33,9 +33,10 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   { version: 'v55.83-AHX', date: '2026-12-19', label: 'Preload invoices: Confirm in one step, optional Ask Max, history', items: [
-    'Open a Preload draft in Accounting → Invoices → Drafts, check it and press Confirm invoice. It becomes a real invoice at once and counts in sales and customer balances. The extra “Send for review” step is gone.',
+    'Open a Preload draft in USA · Money in → Invoices → Drafts → Edit draft, check it and press Confirm invoice. It becomes a real invoice at once and counts in sales and customer balances. The extra “Send for review” step is gone.',
     'Ask Max (optional): saves the draft and puts a notice on Max’s bell. He answers Looks good or Request changes with a comment. His answer is advice only: you can confirm with or without it.',
     'History: every draft and invoice shows who changed what and when, with the value before and after. For staff only, never printed for the customer.',
+    'A confirmed Preload invoice stays in the Hub: it and its payments are not sent to Wave. It can be voided or archived, not deleted.',
     'فاتورة الـ Preload: افتح الـ Draft واضغط Confirm invoice مباشرة، والفاتورة تتسجل في المبيعات وحسابات العملاء. زرار Ask Max اختياري ومش شرط للتأكيد.',
   ] },
   { version: 'v55.83-AHW', date: '2026-12-18', label: 'RTM wires match directly to bills', items: [

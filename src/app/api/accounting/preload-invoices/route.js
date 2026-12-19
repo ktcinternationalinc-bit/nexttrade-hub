@@ -110,7 +110,7 @@ export async function POST(req) {
       if(['PGRST202','42883'].includes(result.error?.code))
         throw new DraftIssue('The Preload invoice update is unavailable. Ask an administrator to check the database upgrade.',503);
       const msg=result.error?.message||'';
-      if(result.error?.code==='P0001' && /^(Select an active KTC US customer|This draft changed|Enter a reason|Choose shipping terms|The customer changed|Wait for a current Warehouse|An invoice already uses|Check the order details|Enter a positive shipping cost|Check the shipping cost)/.test(msg))
+      if(result.error?.code==='P0001' && /^(Select an active KTC US customer|This draft changed|Enter a reason|Choose shipping terms|The customer changed|Wait for a current Warehouse|An invoice already uses|Check the order details|Enter a positive shipping cost|Check the shipping cost|Check Warehouse\.|The Warehouse release|More than one Warehouse order|Open .{1,60} in the invoice list)/.test(msg))
         throw new DraftIssue(msg,409);
       throw new DraftIssue('Unable to save. Refresh Invoices and check the customer, lines and Warehouse reference.',409);
     }

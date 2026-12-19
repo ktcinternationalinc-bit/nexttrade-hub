@@ -56,7 +56,7 @@ export function askAlert(draft, askerName) {
     type: 'invoice',
     title: 'Draft invoice: a second look is asked (optional)',
     body: which(draft) + '. Asked by ' + String(askerName || 'staff') +
-      '. Open the Hub, then Invoices: it is at the top under Waiting for your answer. The invoice can be confirmed without your answer.'
+      '. Open the Hub, then USA · Money in, then Invoices: it is at the top under Waiting for your answer. The invoice can be confirmed without your answer.'
   };
 }
 export function answerAlert(draft, answer) {

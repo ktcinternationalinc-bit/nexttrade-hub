@@ -23,6 +23,7 @@ var MANIFEST = [
   { f: 'test-preload-warehouse-27.cjs', label: 'must-pass', why: 'Preload orders are read only from the live warehouse feed, scoped and sanitized' },
   { f: 'test-preload-ask-api.cjs', label: 'new', why: 'v55.83-AHX Ask Max (Max 19 Dec: "it does not require her to do it"): the maker asks, only the owner sign-in answers, one open question per draft, answer out of date after an edit, closed on posting, bell text without customer or amount, nothing breaks before the database part is installed' },
   { f: 'test-preload-ask-ui.cjs', label: 'new', why: 'v55.83-AHX Ask Max box rendered: optional wording, advice as an outlined note, the out-of-date line, owner-only answer buttons under the signed-in name, the owner waiting list' },
+  { f: 'test-preload-qa-fixes.cjs', label: 'new', why: 'v55.83-AHX QA pass before release (Max 19 Dec: "run it as a QA person as well. See if there\'s any gaps and fix it"): no hard-delete button on a confirmed Preload invoice, every Warehouse refusal in its own words, reopen never marks it as waiting for Wave, history names every recorded field, the bell names the screen, no second notice for an unchanged draft' },
   { f: '../scripts/test-rtm-bank-route.js', label: 'new', why: 'RTM permission checks and paid-date funding scope' },
   { f: '../scripts/test-rtm-matching-ui.js', label: 'new', why: 'RTM bill matching and owner funding review' },
   { f: '../scripts/test-rtm-pooled-funding.js', label: 'new', why: 'RTM database writer, source ordering, undo and permissions' },

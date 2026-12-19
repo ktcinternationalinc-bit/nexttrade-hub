@@ -172,6 +172,9 @@ export default function AccountingInvoicesTab(props) {
   // Ask Max (optional): the question typed in the draft, and whether the Ask Max box is switched on for this person.
   const [askNote, setAskNote] = useState('');
   const [askReady, setAskReady] = useState(false);
+  // Whether Max was already asked about the revision on screen, and what the draft held when it was opened.
+  const [askWaiting, setAskWaiting] = useState(false);
+  const preloadOpened = useRef('');
   useEffect(function () {
     if (showDrafts) setPreloadVersion(v => v + 1);
   }, [showDrafts]);
@@ -822,13 +825,16 @@ export default function AccountingInvoicesTab(props) {
     setAskNote('');
     // Deliberately no invoice id, item ids or legacy approval fields in this editor.
     setEditing({ preload: row, viewer });
-    setHdr({ invoice_date: localToday(), accounting_customer_id: '', ...row.header,
-      invoice_number: row.invoice_number, release_number: row.release_number });
+    const header = { invoice_date: localToday(), accounting_customer_id: '', ...row.header,
+      invoice_number: row.invoice_number, release_number: row.release_number };
+    setHdr(header);
     const lines = (row.items || []).map(line => ({
       description: line.description || '', quantity: String(line.quantity ?? ''), unit_price: String(line.unit_price ?? ''),
       sku: line.sku || '', product_ref: line.product_ref || ''
     }));
-    setItems(lines.length ? lines : [blankItem()]);
+    const shown = lines.length ? lines : [blankItem()];
+    setItems(shown);
+    preloadOpened.current = JSON.stringify([header, shown]);
   }
   async function postPreload(action) {
     if (!preload || editing.viewer !== viewer || busy || preloadPending.current || !preloadScope) return;
@@ -881,6 +887,11 @@ export default function AccountingInvoicesTab(props) {
     if (!preload || editing.viewer !== viewer || busy || preloadPending.current || !preloadScope || !canWriteDraft) return;
     const lines = items.filter(it => it.description.trim() || it.sku || it.product_ref ||
       !['', '1'].includes(it.quantity) || !['', '0'].includes(it.unit_price));
+    // Asked already, nothing typed for Max and nothing changed since the draft was opened: one question is enough.
+    if (askWaiting && !askNote.trim() && preloadOpened.current === JSON.stringify([hdr, items])) {
+      toast.success('Max was already asked about this version of the draft and nothing changed since, so no second notice was sent. You can confirm it without waiting.');
+      return;
+    }
     setSaveBlock('');
     preloadPending.current = true;
     setBusy(true);
@@ -1688,6 +1699,7 @@ export default function AccountingInvoicesTab(props) {
             key={preload ? 'draft-' + preload.order_id : editing.id} orderId={preload?.order_id} invoiceId={editing.id} />}
           {preload && <PreloadAskBox key={'ask-' + preload.order_id} orderId={preload.order_id} revision={preload.revision}
             note={askNote} onNote={canWriteDraft && !isSuperAdmin ? setAskNote : undefined} onReady={setAskReady} disabled={busy}
+            onWaiting={setAskWaiting} onChanged={() => setPreloadVersion(v => v + 1)}
             viewerName={userProfile && userProfile.name} toast={toast} version={preloadVersion} />}
           {preload && <div aria-live="polite" className="sticky bottom-0 flex items-center justify-end gap-2 flex-wrap border-t border-slate-700 bg-slate-900 py-3">
             {saveBlock && <div role="alert" className="text-xs text-rose-200 w-full">{saveBlock}</div>}

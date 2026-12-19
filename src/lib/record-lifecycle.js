@@ -38,6 +38,9 @@ export function invoiceLifecycle(invoice, usage, role, allowed) {
   var u = usage || {};
   var syncedToWave = inv.wave_sync_status === 'synced' || !!inv.wave_invoice_id;
   var historical = inv.is_historical === true || inv.source === 'wave_import';
+  // A confirmed Preload invoice stays linked to its Warehouse order. The database refuses a hard delete,
+  // so the button is not offered: void or archive keeps the link.
+  var preloadLinked = inv.source === 'hub_preload';
   var hasPayments = (u.paymentMatchCount > 0);
   var archived = inv.record_status === 'archived';
   var voided = inv.record_status === 'void' || inv.record_status === 'cancelled';
@@ -46,9 +49,10 @@ export function invoiceLifecycle(invoice, usage, role, allowed) {
   if (!roleOk) blockReason = 'You do not have permission.';
   else if (syncedToWave) blockReason = 'This invoice is linked/synced to Wave — void or archive instead (keeps the Wave link).';
   else if (historical) blockReason = 'This invoice was imported from Wave (historical) — void or archive instead.';
+  else if (preloadLinked) blockReason = 'This invoice was confirmed from a Preload order — void or archive instead.';
   else if (hasPayments) blockReason = 'This invoice has payment activity — void or archive instead.';
   return {
-    canHardDelete: roleOk && !syncedToWave && !historical && !hasPayments && !archived && !voided,
+    canHardDelete: roleOk && !syncedToWave && !historical && !hasPayments && !archived && !voided && !preloadLinked,
     canVoid: roleOk && !archived && !voided,
     canCancel: roleOk && !archived && !voided,
     canArchive: roleOk && !archived,

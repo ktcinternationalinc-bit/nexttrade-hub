@@ -337,7 +337,11 @@ export async function POST(req) {
       var rgate = await assertPermission(db, by, 'invoices.approve', req);
       if (!rgate.ok) { return NextResponse.json({ ok: false, error: rgate.error, api_build_marker: API_BUILD_MARKER }, { status: rgate.status }); }
       var rpatch = { approval_status: 'internal_review', ready_for_wave: false, updated_by: by };
-      if (body.wave_touch === true) { rpatch.wave_sync_status = 'pending_sync'; }
+      if (body.wave_touch === true) {
+        // v55.83-AHX — a Preload invoice stays in the Hub and never waits for Wave, whatever the request says.
+        var rsrc = await db.from('accounting_invoices').select('source').eq('id', invoiceId).maybeSingle();
+        if (!(rsrc && rsrc.data && rsrc.data.source === 'hub_preload')) { rpatch.wave_sync_status = 'pending_sync'; }
+      }
       var rres = await db.from('accounting_invoices').update(rpatch).eq('id', invoiceId).select();
       if (rres && rres.error) { return NextResponse.json({ ok: false, error: 'Reopen write failed: ' + rres.error.message, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       if (!(rres && rres.data && rres.data.length)) { return NextResponse.json({ ok: false, error: 'No invoice row updated (not found / filtered).', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }

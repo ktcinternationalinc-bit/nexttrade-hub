@@ -75,11 +75,13 @@ test('the maker sees an optional question field, and a note that Confirm does no
   view.areas[0].onChange({ target: { value: 'new text' } });
   assert.equal(typed, 'new text');
   assert.ok(!view.button('Looks good') && !view.button('Request changes'), 'the maker cannot answer');
-  // Once asked about this revision, the field gives way to a plain status.
+  // Once asked about this revision, a plain status says so. The field stays: after a change to the draft the
+  // maker can type a new question (QA 19 Dec: it used to disappear, so a second question went out empty).
   const asked = mount([{ asks: [waiting], revision: 3, canAsk: true, canAnswer: false }]).box({ orderId: 10, revision: 3, onNote() {} });
   assert.match(asked.content, /Waiting for Max\. Not required: the invoice can be confirmed now\./);
   assert.match(asked.content, /Max has been asked about this revision/);
-  assert.equal(asked.areas.length, 0);
+  assert.equal(asked.areas.length, 1);
+  assert.match(asked.content, /Question for Max about the changed draft \(optional\)\./);
   // After an edit the maker may ask about the new revision.
   const edited = mount([{ asks: [waiting], revision: 4, canAsk: true, canAnswer: false }]).box({ orderId: 10, revision: 4, onNote() {} });
   assert.equal(edited.areas.length, 1);
@@ -139,6 +141,41 @@ test('only the owner gets the two answer buttons, under the signed-in name, and 
   assert.deepEqual(g.calls[0][1], { action: 'answer', ask_id: '7', revision: 3, answer: 'looks_good', note: '' });
   assert.equal(g.states[1], 'This draft changed. Look at it again before answering.');
   assert.match(g.box(props).content, /This draft changed\. Look at it again before answering\./);
+});
+
+test('the owner answers the version on his screen: an older screen cannot answer, and the lists refresh after an answer', async () => {
+  // The draft is at revision 4 in the database; the owner still has revision 3 open.
+  const older = mount([{ asks: [{ ...waiting, revision: 4 }], revision: 4, canAsk: true, canAnswer: true }]);
+  const props = { orderId: 10, revision: 3, viewerName: 'Owner Person', toast: { success() {} } };
+  const view = older.box(props);
+  assert.match(view.content, /This draft was changed after you opened it\. Close it and open it again to see the current version before you answer\./);
+  assert.equal(view.button('Looks good').disabled, true);
+  assert.equal(view.button('Request changes').disabled, true);
+  view.button('Looks good').onClick();
+  await settle();
+  assert.equal(older.calls.length, 0, 'nothing is sent from an older screen');
+  // The same question with the current revision open: the answer carries the revision on screen.
+  let refreshed = 0;
+  const current = mount([{ asks: [{ ...waiting, revision: 4 }], revision: 4, canAsk: true, canAnswer: true }]);
+  const now = current.box({ ...props, revision: 4, onChanged: () => { refreshed++; } });
+  assert.doesNotMatch(now.content, /changed after you opened it/);
+  now.button('Looks good').onClick();
+  await settle();
+  assert.deepEqual(current.calls[0][1], { action: 'answer', ask_id: '7', revision: 4, answer: 'looks_good', note: '' });
+  assert.equal(refreshed, 1, 'the waiting list and the drafts are read again');
+  // A refusal refreshes too, so a draft changed meanwhile is shown as no longer current.
+  const refused = mount([{ asks: [{ ...waiting, revision: 4 }], revision: 4, canAsk: true, canAnswer: true }]);
+  refused.respond(() => Response.json({ ok: false, error: 'This draft changed. Look at it again before answering.' }, { status: 409 }));
+  refused.box({ ...props, revision: 4, onChanged: () => { refreshed++; } }).button('Looks good').onClick();
+  await settle();
+  assert.equal(refreshed, 2);
+  // Whether a question waits on the current revision (the editor uses it to send no second notice).
+  const { waitingOnRevision } = current.exports;
+  assert.equal(waitingOnRevision({ asks: [waiting], revision: 3 }), true);
+  assert.equal(waitingOnRevision({ asks: [waiting], revision: 4 }), false, 'the draft moved on');
+  assert.equal(waitingOnRevision({ asks: [good], revision: 2 }), false, 'answered');
+  assert.equal(waitingOnRevision(null), false);
+  assert.equal(waitingOnRevision(false), false);
 });
 
 test('the owner list opens the draft, shows no customer or amount, and is absent when nothing waits', () => {
