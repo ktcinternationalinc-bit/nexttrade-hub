@@ -4,13 +4,19 @@
 //   POST { action: 'subscribe', subscription }     -> { ok, mine }                               this device rings for me (saved or refreshed)
 //   POST { action: 'unsubscribe', endpoint }       -> { ok }                                     this device stops (the line is kept, marked off)
 //   POST { action: 'test' }                        -> { ok, devices, delivered }                 a test alert to MY devices only
-//   POST { action: 'send_latest' }                 -> { ok, people, devices, delivered }         ring the phones for the team message I just sent
+//   POST { action: 'send_latest', id }             -> { ok, people, devices, delivered }         ring the phones for the team message I just sent
+// v55.83-AIC — everyone reachable, always (Max 20 Dec: "It shouldn't be a turn off"):
+//   POST { action: 'subscribe', subscription, quiet } quiet = the Hub's own page-load check; it never brings back a device the owner removed
+//   POST { action: 'unsubscribe', endpoint }       -> owner (super-admin) only; everyone else's alerts stay on
+//   POST { action: 'sign_out_device', endpoint }   -> { ok }                                     I pressed Sign out here: this device stops for me
+//   POST { action: 'people' }                      -> { ok, list, counts }                       owner only: who can be reached, on which device
+//   POST { action: 'remove_device', id }           -> { ok, list, counts }                       owner only: switch one device off (a lost phone)
 // The alert says only who sent the message. Nothing is ever deleted: a device that is gone is marked off with the reason.
 // Table: sql/v55-83-AHZ-phone-alerts.sql (browser has no access; only this route, with the server key).
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, isAdminRole, guardFail } from '../../../lib/route-guards';
-import { PUSH_TABLE, MAX_DEVICES_PER_PERSON, cleanSubscription, deviceLabel, recentEnough, teamMessageRecipients, teamMessagePush, testPush } from '../../../lib/phone-alerts';
-import { pushKeys, ringDevices, PUSH_SUB_COLS } from '../../../lib/phone-alerts-server'; // v55.83-AIA: the keys check and the sending moved there, unchanged, so other routes ring phones the same way
+import { PUSH_TABLE, MAX_DEVICES_PER_PERSON, cleanSubscription, deviceLabel, recentEnough, teamMessageRecipients, teamMessagePush, testPush, ENDED, mayTurnOff } from '../../../lib/phone-alerts';
+import { pushKeys, ringDevices, PUSH_SUB_COLS, reachOverview } from '../../../lib/phone-alerts-server'; // v55.83-AIA: the keys check and the sending moved there, unchanged, so other routes ring phones the same way
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -40,7 +46,34 @@ export async function POST(req) {
 
   if (action === 'config') {
     var mine = await myDevices(db, who.userId);
-    return answer({ ok: true, ready: k.ready && mine.ok, why: !k.ready ? k.why : (mine.ok ? '' : 'table_missing'), publicKey: k.ready ? k.publicKey : '', mine: mine.n });
+    return answer({ ok: true, ready: k.ready && mine.ok, why: !k.ready ? k.why : (mine.ok ? '' : 'table_missing'), publicKey: k.ready ? k.publicKey : '', mine: mine.n, mayTurnOff: mayTurnOff(who.role) });
+  }
+
+  // v55.83-AIC — the person pressed Sign out on this device: it stops ringing for them (the line is kept, marked signed out).
+  // Signing in again there turns it back on by itself. It needs no alert keys, so it sits before the "switched on" check.
+  if (action === 'sign_out_device') {
+    var epS = String(body.endpoint || '');
+    if (!epS) { return answer({ ok: false, error: 'No device was named.' }, 400); }
+    var so;
+    try { so = await db.from(PUSH_TABLE).update({ active: false, ended_at: new Date().toISOString(), ended_reason: ENDED.signedOut }).eq('endpoint', epS).eq('user_id', who.userId).eq('active', true); } catch (eSO) { so = { error: eSO }; }
+    if (!so || so.error) { return answer({ ok: false, error: 'This could not be saved right now.' }, 503); }
+    return answer({ ok: true });
+  }
+
+  // v55.83-AIC — the owner's list: who can be reached and on which device, and removing one device (a lost phone).
+  if (action === 'people' || action === 'remove_device') {
+    if (!mayTurnOff(who.role)) { return answer({ ok: false, error: 'Only the owner sees and changes this list.' }, 403); }
+    if (action === 'remove_device') {
+      var rid = String(body.id || '');
+      if (!rid) { return answer({ ok: false, error: 'No device was named.' }, 400); }
+      var rm;
+      try { rm = await db.from(PUSH_TABLE).update({ active: false, ended_at: new Date().toISOString(), ended_reason: ENDED.removed }).eq('id', rid).eq('active', true).select('id'); } catch (eR) { rm = { error: eR }; }
+      if (!rm || rm.error) { return answer({ ok: false, error: 'This could not be saved right now — nothing was changed.' }, 503); }
+      if (!(rm.data || []).length) { return answer({ ok: false, error: 'That device is already off.' }, 404); }
+    }
+    var ov = await reachOverview(db);
+    if (!ov.ok) { return answer({ ok: false, error: 'The list could not be read right now.' }, 503); }
+    return answer({ ok: true, list: ov.list, counts: ov.counts });
   }
 
   if (!k.ready) { return answer({ ok: false, error: 'Phone alerts are not switched on in the Hub yet.', why: k.why }, 503); }
@@ -48,21 +81,37 @@ export async function POST(req) {
   if (action === 'subscribe') {
     var sub = cleanSubscription(body.subscription);
     if (!sub) { return answer({ ok: false, error: 'This device did not give a valid alert address, so nothing was saved.' }, 400); }
+    var quiet = body.quiet === true; // the Hub's own check on page load, not a person pressing Turn on
     var ua = String(req.headers.get('user-agent') || '').substring(0, 300);
     var nowIso = new Date().toISOString();
     var found;
-    try { found = await db.from(PUSH_TABLE).select(SUB_COLS).eq('endpoint', sub.endpoint).limit(1); } catch (eF) { found = { error: eF }; }
+    try { found = await db.from(PUSH_TABLE).select(SUB_COLS + ', ended_reason').eq('endpoint', sub.endpoint).limit(1); } catch (eF) { found = { error: eF }; }
     if (!found || found.error) { return answer({ ok: false, error: 'Phone alerts could not be saved right now — nothing was changed.' }, 503); }
     var row = (found.data || [])[0];
+    // v55.83-AIC — a saved device moves to another person only when the caller proves it IS that device: the two keys only the
+    // device and the Hub know must match. Knowing a device's address alone moves nothing.
+    if (row && row.user_id !== who.userId && (row.p256dh !== sub.p256dh || row.auth !== sub.auth)) {
+      return answer({ ok: false, error: 'This device could not be saved. Turn alerts on again on the device itself.' }, 409);
+    }
+    // a device the owner removed (a lost phone) or switched off is not brought back by the Hub's own page-load check: only by a
+    // person pressing Turn on there. The Hub's record decides, so it holds after a sign-out, a new browser tab or cleared storage.
+    if (row && quiet && row.active === false && (row.ended_reason === ENDED.removed || row.ended_reason === ENDED.turnedOff)) {
+      var stay = await myDevices(db, who.userId);
+      return answer({ ok: true, off: true, reason: row.ended_reason, mine: stay.n });
+    }
+    var label = deviceLabel(ua, body.touch === true);
+    // the limit also holds when a device comes back on or moves to this person
+    if (!row || row.active === false || row.user_id !== who.userId) {
+      var have = await myDevices(db, who.userId);
+      if (have.n >= MAX_DEVICES_PER_PERSON) { return answer({ ok: false, error: 'Alerts are already on for ' + have.n + ' of your devices. Ask the owner to remove one you no longer use.' }, 400); }
+    }
     var res;
     try {
       if (row) {
         // the same phone again: refreshed, and it now rings for whoever is signed in on it
-        res = await db.from(PUSH_TABLE).update({ user_id: who.userId, p256dh: sub.p256dh, auth: sub.auth, active: true, last_seen_at: nowIso, device_label: deviceLabel(ua), user_agent: ua, ended_at: null, ended_reason: null }).eq('id', row.id);
+        res = await db.from(PUSH_TABLE).update({ user_id: who.userId, p256dh: sub.p256dh, auth: sub.auth, active: true, last_seen_at: nowIso, device_label: label, user_agent: ua, ended_at: null, ended_reason: null }).eq('id', row.id);
       } else {
-        var have = await myDevices(db, who.userId);
-        if (have.n >= MAX_DEVICES_PER_PERSON) { return answer({ ok: false, error: 'Alerts are already on for ' + have.n + ' of your devices. Turn one off first.' }, 400); }
-        res = await db.from(PUSH_TABLE).insert({ user_id: who.userId, endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, active: true, device_label: deviceLabel(ua), user_agent: ua });
+        res = await db.from(PUSH_TABLE).insert({ user_id: who.userId, endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, active: true, device_label: label, user_agent: ua });
       }
     } catch (eW) { res = { error: eW }; }
     if (!res || res.error) { return answer({ ok: false, error: 'Phone alerts could not be saved right now — nothing was changed.' }, 503); }
@@ -71,10 +120,12 @@ export async function POST(req) {
   }
 
   if (action === 'unsubscribe') {
+    // v55.83-AIC (Max 20 Dec: "It shouldn't be a turn off") — alerts stay on for everyone; only the owner switches a device off
+    if (!mayTurnOff(who.role)) { return answer({ ok: false, error: 'Phone alerts stay on for everyone. Only the owner can switch a device off.' }, 403); }
     var ep = String(body.endpoint || '');
     if (!ep) { return answer({ ok: false, error: 'No device was named.' }, 400); }
     var off;
-    try { off = await db.from(PUSH_TABLE).update({ active: false, ended_at: new Date().toISOString(), ended_reason: 'turned_off' }).eq('endpoint', ep).eq('user_id', who.userId); } catch (eO) { off = { error: eO }; }
+    try { off = await db.from(PUSH_TABLE).update({ active: false, ended_at: new Date().toISOString(), ended_reason: ENDED.turnedOff }).eq('endpoint', ep).eq('user_id', who.userId).eq('active', true); } catch (eO) { off = { error: eO }; }
     if (!off || off.error) { return answer({ ok: false, error: 'This could not be saved right now.' }, 503); }
     return answer({ ok: true });
   }
@@ -94,7 +145,14 @@ export async function POST(req) {
     var ids = [who.userId];
     if (who.authUserId && who.authUserId !== who.userId) { ids.push(who.authUserId); }
     var a;
-    try { a = await db.from('announcements').select('id, title, priority, target_user, posted_by, active, created_at').in('posted_by', ids).order('created_at', { ascending: false }).limit(1); } catch (eA) { a = { error: eA }; }
+    // v55.83-AIC — the screen now names the message it just saved, so two messages sent seconds apart each ring for themselves.
+    // (An older open screen sends no id: then it is the sender's newest message, as before.) Still only the sender's own message.
+    var msgId = body.id === undefined || body.id === null ? '' : String(body.id).substring(0, 80);
+    try {
+      var aq = db.from('announcements').select('id, title, priority, target_user, posted_by, active, created_at').in('posted_by', ids);
+      if (msgId) { aq = aq.eq('id', /^[0-9]+$/.test(msgId) ? Number(msgId) : msgId); }
+      a = await aq.order('created_at', { ascending: false }).limit(1);
+    } catch (eA) { a = { error: eA }; }
     if (!a || a.error) { return answer({ ok: false, error: 'The message could not be read, so no phone rang.' }, 503); }
     var msg = (a.data || [])[0];
     if (!msg || msg.active === false || !recentEnough(msg, Date.now())) { return answer({ ok: true, people: 0, devices: 0, delivered: 0, note: 'No message of yours from the last 10 minutes.' }); }

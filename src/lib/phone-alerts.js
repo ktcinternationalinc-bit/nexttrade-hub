@@ -39,13 +39,14 @@ export function cleanSubscription(raw) {
   return { endpoint: endpoint, p256dh: p256dh, auth: auth };
 }
 
-export function deviceLabel(ua) {
+// touch = the device itself says it is a touch device. An iPad in "desktop site" mode calls itself a Mac; with touch it is an iPad.
+export function deviceLabel(ua, touch) {
   var s = String(ua || '');
   if (/iPhone/i.test(s)) { return 'iPhone'; }
   if (/iPad/i.test(s)) { return 'iPad'; }
   if (/Android/i.test(s)) { return /Mobile/i.test(s) ? 'Android phone' : 'Android tablet'; }
   if (/Windows/i.test(s)) { return 'Windows computer'; }
-  if (/Macintosh|Mac OS X/i.test(s)) { return 'Mac'; }
+  if (/Macintosh|Mac OS X/i.test(s)) { return touch === true ? 'iPad' : 'Mac'; }
   return 'Other device';
 }
 
@@ -103,3 +104,64 @@ export function alertState(d) {
   if (x.permission === 'granted' && x.subscribed) { return 'on'; }
   return 'off';
 }
+
+// ---- Everyone reachable, always (Max 20 Dec 2026: "It shouldn't be a turn off" / "I don't think every alert goes out marked as urgent.
+// It shouldn't.") ----
+// Why a device line was switched off. Nothing is deleted: the line stays with its reason.
+//   turned_off        the owner (super-admin) switched this device off        gone      the phone service says the address is dead
+//   signed_out        the person pressed Sign out on that device               removed_by_owner   the owner removed it (a lost phone)
+export var ENDED = { turnedOff: 'turned_off', gone: 'gone', signedOut: 'signed_out', removed: 'removed_by_owner' };
+export var ENDED_WORDS = { turned_off: 'switched off', gone: 'no longer answers', signed_out: 'signed out', removed_by_owner: 'removed by the owner' };
+
+// a device a person carries (a phone or a tablet), as opposed to a computer on a desk
+export function isCarried(label) { return /iPhone|iPad|Android/i.test(String(label || '')); }
+
+// Who can be reached. One line per active person, problems first:
+//   reach 'none' (no device rings) → 'computer_only' (rings only on a desk) → 'phone' (a phone or tablet rings)
+// devices = the lines that are on (never the address or the keys); lastEnded = the newest switched-off line, to say why nobody is reached.
+export function reachList(users, subs) {
+  var byUser = {};
+  (subs || []).forEach(function (s) {
+    if (!s || !s.user_id) { return; }
+    if (!byUser[s.user_id]) { byUser[s.user_id] = []; }
+    byUser[s.user_id].push(s);
+  });
+  var rank = { none: 0, computer_only: 1, phone: 2 };
+  var out = filterActiveUsers(users || []).filter(function (u) { return u && u.id; }).map(function (u) {
+    var lines = byUser[u.id] || [];
+    var on = lines.filter(function (s) { return s.active === true; });
+    var ended = lines.filter(function (s) { return s.active !== true && s.ended_at; })
+      .sort(function (a, b) { return String(b.ended_at).localeCompare(String(a.ended_at)); })[0] || null;
+    var carried = on.some(function (s) { return isCarried(s.device_label); });
+    return {
+      id: u.id, name: String(u.name || '').trim() || 'No name',
+      reach: !on.length ? 'none' : (carried ? 'phone' : 'computer_only'),
+      devices: on.map(function (s) {
+        return { id: s.id, label: s.device_label || 'Device', carried: isCarried(s.device_label), last_seen_at: s.last_seen_at || null, last_ok_at: s.last_ok_at || null, last_error_at: s.last_error_at || null };
+      }).sort(function (a, b) { return String(b.last_seen_at || '').localeCompare(String(a.last_seen_at || '')); }),
+      lastEnded: ended ? { label: ended.device_label || 'Device', reason: ended.ended_reason || '', at: ended.ended_at } : null,
+    };
+  });
+  out.sort(function (a, b) { return (rank[a.reach] - rank[b.reach]) || a.name.localeCompare(b.name); });
+  return out;
+}
+
+export function reachCounts(list) {
+  var c = { people: 0, phone: 0, computer_only: 0, none: 0 };
+  (list || []).forEach(function (p) { c.people++; if (c[p.reach] !== undefined) { c[p.reach]++; } });
+  return c;
+}
+
+// The bar that stays on a phone or tablet until alerts are on there ('none' = no bar). A computer never shows it: the Hub's own
+// pop-up reaches a person at a desk. 'turn_on' is one tap; the others need steps, which the Phone alerts box shows.
+export function gateState(d) {
+  var x = d || {};
+  if (!x.signedIn || !(x.isIos || x.isAndroid)) { return 'none'; }
+  if (x.ownerOff) { return 'none'; } // the owner switched this device off: the bar does not ask the owner to undo it
+  var s = alertState(x);
+  if (s === 'on' || s === 'not_ready') { return 'none'; }
+  return s === 'off' ? 'turn_on' : s;
+}
+
+// may this person switch a device off? Only the owner. Everyone else: alerts stay on (signing out is the one thing that stops a device).
+export function mayTurnOff(role) { return role === 'super_admin'; }

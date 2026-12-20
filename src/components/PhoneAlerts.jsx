@@ -6,10 +6,13 @@
 //   - on an Android phone it offers "Install the Hub app" when Chrome allows it.
 // It also, quietly, on every Hub page load: tells the Hub that this device still rings for the person who is signed in now.
 // It never talks to the database itself: everything goes through /api/phone-alerts with the sign-in (the `call` the page gives it).
+// v55.83-AIC — everyone reachable, always (Max 20 Dec 2026: "It shouldn't be a turn off"): no Turn off for the team (the owner keeps
+// it), a bar that stays on a phone until alerts are on there, the owner's list of who can be reached with Remove for a lost phone,
+// a device that keeps itself ringing after signing out and in again, and Sign out stops the device it is pressed on.
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { alertState } from '../lib/phone-alerts';
+import { alertState, gateState, ENDED_WORDS } from '../lib/phone-alerts';
 
 var C = { bg: '#000000', line: '#303a46', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#8b97a6',
   gold: '#f5b800', amber: '#ffb020', green: '#3ddc97', red: '#ff5d5d', idle: '#8b97a6' };
@@ -55,10 +58,12 @@ function sameKey(buf, b64u) {
   } catch (e) { return false; }
 }
 function currentSub() {
-  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) { return Promise.resolve(null); }
-  return navigator.serviceWorker.getRegistration('/').then(function (reg) {
-    return reg && reg.pushManager ? reg.pushManager.getSubscription() : null;
-  }).catch(function () { return null; });
+  try {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) { return Promise.resolve(null); }
+    return Promise.resolve(navigator.serviceWorker.getRegistration('/')).then(function (reg) {
+      return reg && reg.pushManager ? reg.pushManager.getSubscription() : null;
+    }).catch(function () { return null; });
+  } catch (e) { return Promise.resolve(null); } // a browser with this switched off: there is simply no alert address
 }
 
 function Step({ n, children }) {
@@ -79,8 +84,78 @@ function Btn({ mark, onClick, disabled, gold, children, sub }) {
   );
 }
 
+// v55.83-AIC — the owner's list inside the box: who can be reached, on which device, with Remove for a lost phone.
+// Columns line up: name, a solid status block, then that person's devices underneath. The whole list, problems first.
+var REACH = {
+  none: { label: 'Not reachable', bg: C.red },
+  computer_only: { label: 'Computer only', bg: C.amber },
+  phone: { label: 'On a phone', bg: C.green },
+};
+var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export function dayWords(iso) {
+  var d = iso ? new Date(iso) : null;
+  if (!d || isNaN(d.getTime())) { return ''; }
+  return d.getDate() + ' ' + MONTHS[d.getMonth()];
+}
+export function ReachList({ reach, armed, onRemoveDevice }) {
+  var r = reach || {};
+  var list = r.list || [];
+  var c = r.counts;
+  return (
+    <div data-phone-alerts="people" style={{ marginTop: 18, borderTop: '1px solid ' + C.line, paddingTop: 14 }}>
+      <div style={Object.assign({}, LBL, { color: C.gold })}>Who can be reached</div>
+      <div style={{ font: '400 13px/1.5 ' + SANS, color: C.sub, marginTop: 6 }}>
+        Only you see this. A person is reached when a phone they carry has alerts on.
+      </div>
+      {c ? (
+        <div data-phone-alerts="people-counts" style={{ font: '700 13.5px/1.5 ' + SANS, color: C.text, marginTop: 8 }}>
+          {c.phone} of {c.people} on a phone · {c.computer_only} computer only · {c.none} not reachable
+        </div>
+      ) : null}
+      {r.loading && !list.length ? <div style={{ font: '500 13.5px ' + SANS, color: C.sub, marginTop: 8 }}>Reading the list…</div> : null}
+      {r.error ? <div data-phone-alerts="people-error" role="alert" style={{ font: '600 13.5px/1.45 ' + SANS, color: C.red, marginTop: 8 }}>{r.error}</div> : null}
+      <div style={{ marginTop: 8 }}>
+        {list.map(function (p) {
+          var st = REACH[p.reach] || REACH.none;
+          return (
+            <div key={p.id} data-phone-alerts="person" data-reach={p.reach} style={{ borderTop: '1px solid ' + C.line, padding: '9px 0' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 128px', gap: 10, alignItems: 'center' }}>
+                <span style={{ font: '700 14px/1.3 ' + SANS, color: C.text, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+                <span style={Object.assign({}, LBL, { background: st.bg, color: '#000000', padding: '5px 6px', borderRadius: 2, textAlign: 'center' })}>{st.label}</span>
+              </div>
+              {(p.devices || []).map(function (dv) {
+                var isArmed = armed === dv.id;
+                return (
+                  <div key={dv.id} data-phone-alerts="device" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 128px', gap: 10, alignItems: 'center', marginTop: 6 }}>
+                    <span style={{ font: '500 13px/1.4 ' + SANS, color: C.body }}>
+                      {dv.label}{dv.last_seen_at ? ' · Hub opened ' + dayWords(dv.last_seen_at) : ''}{dv.last_ok_at ? ' · last alert ' + dayWords(dv.last_ok_at) : ' · no alert sent yet'}
+                    </span>
+                    <button type="button" data-phone-alerts="remove-device" data-armed={isArmed ? 'yes' : 'no'} onClick={function () { onRemoveDevice(dv.id); }} disabled={!!r.loading}
+                      style={{ background: isArmed ? C.red : '#000000', color: isArmed ? '#000000' : C.text, border: '1px solid ' + (isArmed ? C.red : C.sub), borderRadius: 2, padding: '7px 6px', minHeight: 34,
+                        font: '700 11.5px ' + SANS, cursor: r.loading ? 'default' : 'pointer', opacity: r.loading ? 0.55 : 1 }}>
+                      {isArmed ? 'Press again' : 'Remove'}
+                    </button>
+                  </div>
+                );
+              })}
+              {!(p.devices || []).length ? (
+                <div data-phone-alerts="no-device" style={{ font: '500 13px/1.4 ' + SANS, color: C.sub, marginTop: 6 }}>
+                  No device rings for this person.{p.lastEnded ? ' Last one: ' + p.lastEnded.label + ', ' + (ENDED_WORDS[p.lastEnded.reason] || 'switched off') + ' ' + dayWords(p.lastEnded.at) + '.' : ' Alerts were never turned on.'}
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+      <div style={{ font: '400 12px/1.45 ' + SANS, color: C.mute, marginTop: 8 }}>
+        Remove is for a lost phone: it stops ringing at once and stays off until someone presses Turn on on that phone again. Nothing is deleted.
+      </div>
+    </div>
+  );
+}
+
 // The box itself (no portal, no browser calls): exported so the tests can render every state.
-export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canInstall, onTurnOn, onTurnOff, onTest, onInstall, onClose }) {
+export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canInstall, canTurnOff, reach, armed, onRemoveDevice, onTurnOn, onTurnOff, onTest, onInstall, onClose }) {
   var st = ALERT_STATES[state] || ALERT_STATES.checking;
   var d = device || {};
   return (
@@ -115,7 +190,7 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
               <Step n="2">Tap the Share button (the square with the arrow pointing up).</Step>
               <Step n="3">Tap Add to Home Screen, then Add.</Step>
               <Step n="4">Open KTC Hub from your Home Screen and sign in.</Step>
-              <Step n="5">Come back to Home → Also here → Phone alerts and turn them on.</Step>
+              <Step n="5">Press Turn on in the bar at the bottom of the screen (or Home → Also here → Phone alerts).</Step>
               <div style={{ font: '400 12.5px/1.5 ' + SANS, color: C.mute, marginTop: 10 }}>Needs iOS 16.4 or newer (Settings → General → About → iOS Version).</div>
             </div>
           )}
@@ -145,9 +220,15 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
             {state === 'off' && <Btn mark="turn-on" gold onClick={onTurnOn} disabled={!!busy} sub="تشغيل التنبيهات">{busy === 'on' ? 'Turning on…' : 'Turn on alerts on this device'}</Btn>}
             {state === 'on' && <Btn mark="test" gold onClick={onTest} disabled={!!busy} sub="تجربة">{busy === 'test' ? 'Sending…' : 'Send me a test alert'}</Btn>}
-            {state === 'on' && <Btn mark="turn-off" onClick={onTurnOff} disabled={!!busy} sub="إيقاف التنبيهات">{busy === 'off' ? 'Turning off…' : 'Turn off on this device'}</Btn>}
+            {state === 'on' && canTurnOff && <Btn mark="turn-off" onClick={onTurnOff} disabled={!!busy} sub="إيقاف التنبيهات">{busy === 'off' ? 'Turning off…' : 'Turn off on this device'}</Btn>}
             {canInstall && !d.standalone && <Btn mark="install" onClick={onInstall} disabled={!!busy}>Install the Hub app on this device</Btn>}
           </div>
+          {state === 'on' && !canTurnOff && (
+            <div data-phone-alerts="stays-on" style={{ font: '500 13px/1.5 ' + SANS, color: C.sub, marginTop: 10 }}>
+              Alerts stay on for everyone: this is how the Hub reaches you. Signing out of the Hub on this device stops them here; signing in again brings them back.
+            </div>
+          )}
+          {reach ? <ReachList reach={reach} armed={armed} onRemoveDevice={onRemoveDevice} /> : null}
 
           {d.isAndroid && !d.standalone && !canInstall && state !== 'not_ready' && (
             <div data-phone-alerts="android-tip" style={{ font: '400 12.5px/1.5 ' + SANS, color: C.mute, marginTop: 12 }}>
@@ -156,14 +237,76 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
           )}
         </div>
         <div style={{ padding: '10px 16px', borderTop: '1px solid ' + C.line, font: '400 11.5px/1.4 ' + SANS, color: C.mute }}>
-          This is for this device only. Turn it on once on every phone or computer where you want alerts. The alert never shows the message itself.
+          This is for this device only. Turn it on once on every phone you carry, and on your computer if you like. The alert never shows the message itself.
         </div>
       </div>
     </div>
   );
 }
 
-export default function PhoneAlerts({ open, onClose, signedIn, call, onOpenLink }) {
+// ---- v55.83-AIC — everyone reachable, always (Max 20 Dec 2026: "It shouldn't be a turn off") ----
+// The Hub's own record of a device decides whether it rings, never something remembered on the device. So Sign out, the owner's
+// Turn off and Remove only mark the device's line in the Hub; the device keeps its alert address. That is why a removed phone stays
+// off after a sign-out, in a new tab or with cleared storage, and why signing in again needs no new question to the phone.
+
+// Give this device an alert address for this Hub key. It asks the person nothing, so it is only called when alerts are already allowed.
+function ensureSub(publicKey) {
+  return navigator.serviceWorker.register('/sw.js', { scope: '/' }).then(function () { return navigator.serviceWorker.ready; }).then(function (reg) {
+    return reg.pushManager.getSubscription().then(function (old) {
+      var make = function () { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) }); };
+      if (!old) { return make(); }
+      if (old.options && old.options.applicationServerKey && !sameKey(old.options.applicationServerKey, publicKey)) { return old.unsubscribe().then(make); }
+      return old;
+    });
+  });
+}
+
+// The person pressed Sign out: this device stops ringing for them. Called by the page BEFORE the sign-in is dropped (the Hub needs
+// the sign-in to mark the device). It never holds the sign-out up for more than 2.5 seconds and never fails it.
+export function stopAlertsHere(call) {
+  var work;
+  try {
+    work = currentSub().then(function (sub) {
+      if (!sub || !call) { return null; }
+      return call({ action: 'sign_out_device', endpoint: sub.endpoint });
+    }).catch(function () { return null; });
+  } catch (e) { work = Promise.resolve(null); }
+  return Promise.race([work, new Promise(function (resolve) { setTimeout(resolve, 2500); })]);
+}
+
+// The bar that stays at the bottom of a phone or tablet until alerts are on there. 'turn_on' is one tap; the other three need steps,
+// so the button opens the Phone alerts box, and only those three can be put away until the Hub is opened again.
+export var GATE_TEXT = {
+  turn_on: { line: 'Phone alerts are required. Turn them on for this phone.', button: 'Turn on', ar: 'تشغيل التنبيهات' },
+  ios_install: { line: 'Phone alerts are required. On an iPhone, add the Hub to your Home Screen first.', button: 'Show me how', ar: 'التنبيهات مطلوبة' },
+  blocked: { line: 'Phone alerts are required, and they are blocked on this phone.', button: 'Show me how', ar: 'التنبيهات مطلوبة' },
+  unsupported: { line: 'Phone alerts are required, and this browser cannot show them.', button: 'Show me how', ar: 'التنبيهات مطلوبة' },
+};
+export function PhoneAlertsGate({ gate, busy, error, onPress, onHide }) {
+  var g = GATE_TEXT[gate];
+  if (!g) { return null; }
+  return (
+    <div data-phone-alerts="gate" data-gate={gate} role="region" aria-label="Phone alerts"
+      style={{ position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 45, background: '#000000', borderTop: '2px solid ' + C.gold, boxShadow: '0 -12px 40px rgba(0,0,0,0.85)',
+        padding: '10px 12px calc(10px + env(safe-area-inset-bottom, 0px)) 12px', display: 'flex', alignItems: 'center', gap: 10, fontFamily: SANS }}>
+      <div style={{ flex: '1 1 auto', minWidth: 0 }}>
+        <div style={{ font: '700 13.5px/1.35 ' + SANS, color: C.text }}>{g.line}</div>
+        <div dir="rtl" style={{ font: '600 12px/1.3 ' + SANS, color: C.gold, marginTop: 2 }}>{g.ar}</div>
+        {error ? <div data-phone-alerts="gate-error" role="alert" style={{ font: '600 12.5px/1.35 ' + SANS, color: C.red, marginTop: 4 }}>{error}</div> : null}
+      </div>
+      <button type="button" data-phone-alerts="gate-press" onClick={onPress} disabled={!!busy}
+        style={{ flex: '0 0 auto', background: C.gold, color: '#000000', border: '1px solid ' + C.gold, borderRadius: 2, padding: '10px 14px', minHeight: 44, font: '700 13.5px ' + SANS, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}>
+        {busy ? 'Turning on…' : g.button}
+      </button>
+      {onHide ? (
+        <button type="button" data-phone-alerts="gate-hide" onClick={onHide} aria-label="Put this away until the Hub is opened again"
+          style={{ flex: '0 0 auto', background: '#000000', color: C.sub, border: '1px solid ' + C.line, borderRadius: 2, padding: '10px 10px', minHeight: 44, font: '600 12.5px ' + SANS, cursor: 'pointer' }}>Later</button>
+      ) : null}
+    </div>
+  );
+}
+
+export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, call, onOpenLink }) {
   var [mounted, setMounted] = useState(false);
   var [device, setDevice] = useState(null);
   var [serverReady, setServerReady] = useState(null); // null = not asked yet
@@ -174,6 +317,11 @@ export default function PhoneAlerts({ open, onClose, signedIn, call, onOpenLink 
   var [error, setError] = useState('');
   var [note, setNote] = useState('');
   var [canInstall, setCanInstall] = useState(false);
+  var [hidden, setHidden] = useState(false); // the bar was put away until the Hub is opened again (never for the one-tap state)
+  var [settled, setSettled] = useState(false); // the first check of this device has finished (the bar waits for it, so it never flashes while a phone reconnects)
+  var [reach, setReach] = useState({ loading: false, list: null, counts: null, error: '' });
+  var [armed, setArmed] = useState(''); // the device whose Remove was pressed once (a second press removes it)
+  var [offReason, setOffReason] = useState(''); // why the Hub keeps this device off: '' | 'turned_off' | 'removed_by_owner'
   var installEvent = useRef(null);
   var refreshed = useRef(false);
   // the page hands over new functions on every redraw: keep the newest in a ref so the effects below run once, not on every redraw
@@ -181,12 +329,42 @@ export default function PhoneAlerts({ open, onClose, signedIn, call, onOpenLink 
   var closeRef = useRef(onClose); closeRef.current = onClose;
   var openLinkRef = useRef(onOpenLink); openLinkRef.current = onOpenLink;
 
+  // Read this device, ask the Hub side, and where alerts are already allowed keep the device ringing for the person signed in now
+  // (v55.83-AIC: it also gives the device a fresh address when it has none, e.g. after signing out and in again; it asks nothing).
+  var checkRef = useRef(null);
+  checkRef.current = function () {
+    var d = readDevice();
+    setDevice(d);
+    var c = callRef.current;
+    if (!c) { setServerReady(false); setSettled(true); return Promise.resolve(); }
+    return Promise.resolve(c({ action: 'config' })).then(function (j) {
+      var ready = !!(j && j.ok && j.ready);
+      var key = j && j.publicKey ? j.publicKey : '';
+      setServerReady(ready); setPublicKey(key); setMine(j && typeof j.mine === 'number' ? j.mine : null);
+      if (!ready || !key || !d.hasSW || !d.hasPush || d.permission !== 'granted') { return currentSub().then(function (sub) { setSubscribed(!!sub); }); }
+      return ensureSub(key).then(function (sub) {
+        if (!sub) { setSubscribed(false); return null; }
+        return Promise.resolve(c({ action: 'subscribe', subscription: sub.toJSON(), quiet: true, touch: !!(d.isIos || d.isAndroid) })).then(function (r) {
+          if (r && typeof r.mine === 'number') { setMine(r.mine); }
+          // the Hub's record decides. Not saved (no room, the Hub cannot be reached) = not on. Switched off or removed by the
+          // owner = it stays off until a person presses Turn on here.
+          var on = !!(r && r.ok && !r.off);
+          setSubscribed(on);
+          setOffReason(r && r.ok && r.off ? String(r.reason || '') : '');
+          return null;
+        });
+      }, function () { setSubscribed(false); return null; });
+    }, function () { setServerReady(false); }).catch(function () { /* quiet: the box shows the real state when opened */ }).then(function () { setSettled(true); });
+  };
+
   // v55.83-AIA — an alert was tapped while the Hub is already open: the small alerts program (sw.js) passes the link of the record
   // the alert is about, and the page opens it. Only a link that starts with "/" on this same site is ever passed on.
+  // v55.83-AIC — the same program says when the phone changed this device's alert address: the Hub saves the new one at once.
   useEffect(function () {
     if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || !navigator.serviceWorker.addEventListener) { return undefined; }
     function onAlertTap(event) {
       var d = event && event.data;
+      if (d && d.type === 'hub-resubscribe') { if (checkRef.current) { checkRef.current(); } return; }
       if (!d || d.type !== 'hub-open' || typeof d.url !== 'string' || d.url.charAt(0) !== '/' || d.url.charAt(1) === '/') { return; }
       if (openLinkRef.current) { openLinkRef.current(d.url); }
     }
@@ -212,36 +390,37 @@ export default function PhoneAlerts({ open, onClose, signedIn, call, onOpenLink 
     var timer = setTimeout(function () {
       if (refreshed.current) { return; }
       refreshed.current = true;
-      var d = readDevice();
-      if (!d.hasSW || !d.hasPush || d.permission !== 'granted') { return; }
-      currentSub().then(function (sub) {
-        if (!sub) { return null; }
-        return callRef.current ? callRef.current({ action: 'subscribe', subscription: sub.toJSON() }) : null;
-      }).catch(function () { /* quiet: the box shows the real state when opened */ });
-    }, 6000);
+      checkRef.current();
+    }, 3000);
     return function () { clearTimeout(timer); };
   }, [signedIn]);
 
-  // when the box opens: read this device and ask the Hub side whether alerts are switched on
+  // answers true when the list was read. keepError: read again after a refusal without wiping the reason shown.
+  var loadPeople = function (body, keepError) {
+    setReach(function (r) { return Object.assign({}, r, { loading: true, error: keepError ? r.error : '' }); });
+    return Promise.resolve(callRef.current(body || { action: 'people' })).then(function (j) {
+      if (!j || !j.ok) { throw new Error((j && j.error) || 'The list could not be read.'); }
+      setReach(function (r) { return { loading: false, list: j.list || [], counts: j.counts || null, error: keepError ? r.error : '' }; });
+      return true;
+    }).catch(function (e) {
+      var m = e && e.message ? String(e.message) : '';
+      setReach(function (r) { return Object.assign({}, r, { loading: false, error: keepError && r.error ? r.error : (m && m.length < 200 ? m : 'The list could not be read.') }); });
+      return false;
+    });
+  };
+  var peopleRef = useRef(loadPeople); peopleRef.current = loadPeople;
+
+  // when the box opens: read this device and ask the Hub side whether alerts are switched on; the owner also gets the list of people
   useEffect(function () {
     if (!open) { return undefined; }
-    var live = true;
-    setError(''); setNote(''); setDevice(readDevice());
-    currentSub().then(function (sub) { if (live) { setSubscribed(!!sub); } });
-    if (callRef.current) {
-      callRef.current({ action: 'config' }).then(function (j) {
-        if (!live) { return; }
-        setServerReady(!!(j && j.ok && j.ready));
-        setPublicKey(j && j.publicKey ? j.publicKey : '');
-        setMine(j && typeof j.mine === 'number' ? j.mine : null);
-      }, function () { if (live) { setServerReady(false); } });
-    }
+    setError(''); setNote(''); setArmed('');
+    refreshed.current = true;
+    checkRef.current();
+    if (isOwner && callRef.current) { peopleRef.current(); }
     var onKey = function (e) { if (e.key === 'Escape' && closeRef.current) { closeRef.current(); } };
     window.addEventListener('keydown', onKey);
-    return function () { live = false; window.removeEventListener('keydown', onKey); };
-  }, [open]);
-
-  if (!open) { return null; }
+    return function () { window.removeEventListener('keydown', onKey); };
+  }, [open, isOwner]);
 
   var fail = function (e) {
     var m = e && e.message ? String(e.message) : '';
@@ -257,30 +436,28 @@ export default function PhoneAlerts({ open, onClose, signedIn, call, onOpenLink 
     Promise.resolve(ask).then(function (perm) {
       var p = perm || Notification.permission;
       if (p !== 'granted') { throw new Error(p === 'denied' ? 'Alerts were not allowed on this device.' : 'The question was closed without allowing alerts.'); }
-      return navigator.serviceWorker.register('/sw.js', { scope: '/' });
-    }).then(function () { return navigator.serviceWorker.ready; }).then(function (reg) {
-      return reg.pushManager.getSubscription().then(function (old) {
-        var make = function () { return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(publicKey) }); };
-        if (!old) { return make(); }
-        if (old.options && old.options.applicationServerKey && !sameKey(old.options.applicationServerKey, publicKey)) { return old.unsubscribe().then(make); }
-        return old;
-      });
+      return ensureSub(publicKey);
     }).then(function (sub) {
-      return callRef.current({ action: 'subscribe', subscription: sub.toJSON() });
+      return callRef.current({ action: 'subscribe', subscription: sub.toJSON(), touch: !!(device && (device.isIos || device.isAndroid)) });
     }).then(function (j) {
       if (!j || !j.ok) { throw new Error((j && j.error) || 'This device could not be saved.'); }
+      setOffReason('');
       setSubscribed(true); setMine(typeof j.mine === 'number' ? j.mine : null); setNote('Alerts are on for this device. Send yourself a test alert to see it.');
+      if (isOwner && open) { peopleRef.current(); }
     }).catch(fail).then(finish);
   };
 
+  // the owner only (the Hub side refuses everyone else): switch THIS device off. Only the Hub's line is marked.
   var turnOff = function () {
-    if (busy) { return; }
+    if (busy || !isOwner) { return; }
     setBusy('off'); setError(''); setNote('');
     currentSub().then(function (sub) {
       if (!sub) { return null; }
-      var ep = sub.endpoint;
-      return sub.unsubscribe().then(function () { return callRef.current({ action: 'unsubscribe', endpoint: ep }); });
-    }).then(function () { setSubscribed(false); setNote('Alerts are off for this device.'); }).catch(fail).then(finish);
+      return Promise.resolve(callRef.current({ action: 'unsubscribe', endpoint: sub.endpoint })).then(function (j) {
+        if (!j || !j.ok) { throw new Error((j && j.error) || 'This could not be saved.'); }
+        return null;
+      });
+    }).then(function () { setOffReason('turned_off'); setSubscribed(false); setNote('Alerts are off for this device.'); peopleRef.current(); }).catch(fail).then(finish);
   };
 
   var test = function () {
@@ -288,7 +465,7 @@ export default function PhoneAlerts({ open, onClose, signedIn, call, onOpenLink 
     setBusy('test'); setError(''); setNote('');
     callRef.current({ action: 'test' }).then(function (j) {
       if (!j || !j.ok) { throw new Error((j && j.error) || 'The test alert could not be sent.'); }
-      if (!j.delivered) { throw new Error('The test alert was not accepted for any of your devices. Turn alerts off and on again here.'); }
+      if (!j.delivered) { throw new Error('The test alert was not accepted for any of your devices. Close this box, open it again and try once more.'); }
       setNote('Test alert sent to ' + j.delivered + ' of ' + j.devices + (j.devices === 1 ? ' device' : ' devices') + '. It should ring within a few seconds.');
     }).catch(fail).then(finish);
   };
@@ -300,9 +477,41 @@ export default function PhoneAlerts({ open, onClose, signedIn, call, onOpenLink 
     installEvent.current = null; setCanInstall(false);
   };
 
-  var state = device === null || serverReady === null ? 'checking'
-    : alertState(Object.assign({}, device, { subscribed: subscribed, serverReady: serverReady }));
+  // the owner removes one device from a person (a lost phone). The first press arms the button, the second one removes.
+  var removeDevice = function (id) {
+    if (!isOwner || !id || reach.loading) { return; }
+    if (armed !== id) { setArmed(id); return; }
+    setArmed('');
+    // when it could not be removed (already off, say) the list is read again so the screen shows what is true, and the reason stays
+    peopleRef.current({ action: 'remove_device', id: id }).then(function (ok) { if (!ok) { peopleRef.current(null, true); } });
+  };
+
+  var known = device !== null && serverReady !== null;
+  var facts = Object.assign({}, device || {}, { subscribed: subscribed, serverReady: serverReady, signedIn: !!signedIn, ownerOff: !!isOwner && offReason === 'turned_off' });
+  var state = known ? alertState(facts) : 'checking';
+  var gate = !open && known && settled && !hidden ? gateState(facts) : 'none';
+  var showBar = gate !== 'none' && mounted;
+
+  // while the bar shows, the page gets room underneath so the bar never sits on top of the last line of a screen
+  useEffect(function () {
+    if (!showBar || typeof document === 'undefined' || !document.body) { return undefined; }
+    var before = document.body.style.paddingBottom;
+    document.body.style.paddingBottom = '84px';
+    return function () { document.body.style.paddingBottom = before; };
+  }, [showBar]);
+
+  if (!open) {
+    if (!showBar || typeof document === 'undefined' || !document.body) { return null; }
+    // one tap is all 'turn_on' needs, so it cannot be put away, unless that tap just failed (a browser that cannot make an alert
+    // address, the question closed without an answer): then "Later" is offered so nobody is stuck behind the bar
+    var bar = <PhoneAlertsGate gate={gate} busy={busy === 'on'} error={error}
+      onPress={gate === 'turn_on' ? turnOn : function () { if (onOpen) { onOpen(); } }}
+      onHide={gate === 'turn_on' && !error ? null : function () { setHidden(true); }} />;
+    return createPortal(bar, document.body);
+  }
+
   var panel = <PhoneAlertsPanel state={state} device={device} mine={mine} busy={busy} error={error} note={note} canInstall={canInstall}
+    canTurnOff={!!isOwner} reach={isOwner ? reach : null} armed={armed} onRemoveDevice={removeDevice}
     onTurnOn={turnOn} onTurnOff={turnOff} onTest={test} onInstall={install} onClose={onClose} />;
   if (mounted && typeof document !== 'undefined' && document.body) { return createPortal(panel, document.body); }
   return panel;

@@ -261,7 +261,7 @@ async function main() {
   check('the route allows time for the phones', /export const maxDuration = 30;/.test(routeText));
   var paRoute = rd('src/app/api/phone-alerts/route.js');
   check('the phone-alerts route uses the same shared sender (one copy of the key check and the sending)',
-    /import \{ pushKeys, ringDevices, PUSH_SUB_COLS \} from '\.\.\/\.\.\/\.\.\/lib\/phone-alerts-server';/.test(paRoute) && paRoute.indexOf('function keys()') < 0 && paRoute.indexOf('async function ring(') < 0 && paRoute.indexOf('.delete(') < 0);
+    /import \{ pushKeys, ringDevices, PUSH_SUB_COLS(, reachOverview)? \} from '\.\.\/\.\.\/\.\.\/lib\/phone-alerts-server';/.test(paRoute) && paRoute.indexOf('function keys()') < 0 && paRoute.indexOf('async function ring(') < 0 && paRoute.indexOf('.delete(') < 0);
 
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n4. The tap (public/sw.js)');
@@ -272,9 +272,10 @@ async function main() {
     var self = {
       addEventListener: function (n, f) { handlers[n] = f; }, skipWaiting: function () {},
       clients: { claim: function () { return Promise.resolve(); }, matchAll: function () { return Promise.resolve(list); }, openWindow: function (u) { log.openedAt = u; return Promise.resolve(); } },
-      registration: { showNotification: function () { return Promise.resolve(); } }
+      registration: { showNotification: function () { return Promise.resolve(); } },
+      location: { origin: 'https://hub.ktcus.com' } // AIC: the alerts program works a link out the way the browser reads it
     };
-    vm.runInNewContext(swText, { self: self });
+    vm.runInNewContext(swText, { self: self, URL: URL });
     var waits = [];
     handlers.notificationclick({ notification: { close: function () { log.closed++; }, data: { url: url } }, waitUntil: function (p) { waits.push(p); } });
     return Promise.all(waits).then(function () { return log; });

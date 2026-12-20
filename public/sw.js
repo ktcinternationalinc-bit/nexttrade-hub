@@ -3,9 +3,16 @@
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (event) { event.waitUntil(self.clients.claim()); });
 
+// Only a page of the Hub itself is ever opened. v55.83-AIC: the address is worked out the way the browser will read it, so nothing
+// that merely looks like a Hub path (a tab or a line break hidden inside it) can lead anywhere else.
 function safePath(u) {
   var s = String(u || '/');
-  return s.charAt(0) === '/' && s.charAt(1) !== '/' && s.charAt(1) !== '\\' ? s : '/';
+  if (s.charAt(0) !== '/') { return '/'; }
+  try {
+    var here = self.location.origin;
+    var x = new URL(s, here);
+    return x.origin === here ? x.pathname + x.search : '/';
+  } catch (e) { return '/'; }
 }
 
 self.addEventListener('push', function (event) {
@@ -29,13 +36,30 @@ self.addEventListener('notificationclick', function (event) {
   event.notification.close();
   var url = safePath(event.notification && event.notification.data && event.notification.data.url);
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+    // v55.83-AIC: when several Hub windows are open, the one in front gets the tap (then one that is showing, then any)
+    var pick = null;
+    var rank = function (c) { return c.focused ? 3 : (c.visibilityState === 'visible' ? 2 : 1); };
     for (var i = 0; i < list.length; i++) {
-      if (list[i] && 'focus' in list[i]) {
-        // the Hub is already open: tell it which record this alert is about (v55.83-AIA), then bring it to the front
-        try { if (url !== '/') { list[i].postMessage({ type: 'hub-open', url: url }); } } catch (e) { /* it still comes to the front */ }
-        return list[i].focus();
-      }
+      if (list[i] && 'focus' in list[i] && (!pick || rank(list[i]) > rank(pick))) { pick = list[i]; }
+    }
+    if (pick) {
+      // the Hub is already open: tell it which record this alert is about (v55.83-AIA), then bring it to the front
+      try { if (url !== '/') { pick.postMessage({ type: 'hub-open', url: url }); } } catch (e) { /* it still comes to the front */ }
+      return pick.focus();
     }
     return self.clients.openWindow(url);
   }));
+});
+
+// v55.83-AIC — the phone changed this device's alert address by itself (it happens rarely). Take the new address at once and tell any
+// open Hub page to save it; with no page open, the Hub saves it the next time it is opened on this device.
+self.addEventListener('pushsubscriptionchange', function (event) {
+  var old = event && event.oldSubscription;
+  var key = old && old.options && old.options.applicationServerKey;
+  var again = key ? self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }) : Promise.resolve(null);
+  event.waitUntil(Promise.resolve(again).catch(function () { return null; }).then(function () {
+    return self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  }).then(function (list) {
+    for (var i = 0; i < (list || []).length; i++) { try { list[i].postMessage({ type: 'hub-resubscribe' }); } catch (e) { /* the next page load saves it */ } }
+  }).catch(function () { return null; }));
 });

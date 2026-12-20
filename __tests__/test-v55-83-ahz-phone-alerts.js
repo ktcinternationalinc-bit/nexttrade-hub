@@ -204,7 +204,7 @@ async function call(body, ua) { var res = await ROUTE.POST(ask(body, ua)); var j
   r = await call({ action: 'test' });
   check('a test alert goes to my own devices only', r.j.ok && r.j.devices === 2 && r.j.delivered === 2 && sent.length === 2 && sent.every(function (s) { return s.url === anaPhone.endpoint || s.url === anaIphone.endpoint; }), sent.map(function (s) { return s.url; }));
   var first = sent.filter(function (s) { return s.url === anaPhone.endpoint; })[0] || { init: { headers: {} } };
-  check('it is sent the way the phone services ask: signed, locked, marked urgent, kept for a day', /^vapid t=.+, k=/.test(first.init.headers.Authorization || '') && first.init.headers['Content-Encoding'] === 'aes128gcm' && first.init.headers.TTL === '86400' && first.init.headers.Urgency === 'high' && first.init.method === 'POST', first.init.headers);
+  check('it is sent the way the phone services ask: signed, locked, kept for a day; a test is a normal alert, not an urgent one (AIC: only "Now" is urgent)', /^vapid t=.+, k=/.test(first.init.headers.Authorization || '') && first.init.headers['Content-Encoding'] === 'aes128gcm' && first.init.headers.TTL === '86400' && first.init.headers.Urgency === 'normal' && first.init.method === 'POST', first.init.headers);
   var opened = ''; try { opened = openOnPhone(anaPhone, first.init.body); } catch (e) { opened = 'CANNOT OPEN'; }
   check('Ana\'s phone opens it and reads the test words', opened.indexOf('"title":"KTC Hub · test alert"') > 0 && opened.indexOf('Phone alerts work on this device.') > 0, opened);
   check('a delivered alert is written on the device\'s line', tables.hub_push_subscriptions.filter(function (x) { return x.user_id === ANA; }).every(function (x) { return !!x.last_ok_at; }));
@@ -249,7 +249,9 @@ async function call(body, ua) { var res = await ROUTE.POST(ask(body, ua)); var j
   check('nobody can switch off another person\'s device', anaLine.active === true);
   WHO = asAna;
   r = await call({ action: 'unsubscribe', endpoint: anaPhone.endpoint });
-  check('turning alerts off marks my device off and keeps the line', r.j.ok && anaLine.active === false && anaLine.ended_reason === 'turned_off' && tables.hub_push_subscriptions.length === 4);
+  check('AIC: there is no off switch for the team: my own Turn off is refused and my device stays on', r.status === 403 && anaLine.active === true);
+  r = await call({ action: 'sign_out_device', endpoint: anaPhone.endpoint });
+  check('signing out on the device marks it off and keeps the line', r.j.ok && anaLine.active === false && anaLine.ended_reason === 'signed_out' && tables.hub_push_subscriptions.length === 4);
   WHO = asBen;
   r = await call({ action: 'subscribe', subscription: { endpoint: anaPhone.endpoint, keys: { p256dh: anaPhone.p256dh, auth: anaPhone.auth } } });
   check('a phone handed to another person rings for the person signed in on it now', r.j.ok && anaLine.user_id === BEN && anaLine.active === true && anaLine.ended_at === null && tables.hub_push_subscriptions.length === 4);
@@ -298,8 +300,8 @@ async function rest() {
 
   console.log('\n6. The Phone alerts box');
   var render = function (props) { return RDS.renderToStaticMarkup(React.createElement(BOX.PhoneAlertsPanel, Object.assign({ device: {}, onClose: function () {} }, props))); };
-  var hOn = render({ state: 'on', mine: 2 });
-  check('on: says so, offers a test alert and Turn off, with the Arabic lines', hOn.indexOf('On for this device') > 0 && hOn.indexOf('data-phone-alerts="test"') > 0 && hOn.indexOf('data-phone-alerts="turn-off"') > 0 && hOn.indexOf('data-phone-alerts="turn-on"') < 0 && hOn.indexOf('تجربة') > 0 && hOn.indexOf('إيقاف التنبيهات') > 0 && hOn.indexOf('2 devices of yours') > 0);
+  var hOn = render({ state: 'on', mine: 2, canTurnOff: true }); // AIC: Turn off is the owner's alone
+  check('on (the owner): says so, offers a test alert and Turn off, with the Arabic lines', hOn.indexOf('On for this device') > 0 && hOn.indexOf('data-phone-alerts="test"') > 0 && hOn.indexOf('data-phone-alerts="turn-off"') > 0 && hOn.indexOf('data-phone-alerts="turn-on"') < 0 && hOn.indexOf('تجربة') > 0 && hOn.indexOf('إيقاف التنبيهات') > 0 && hOn.indexOf('2 devices of yours') > 0);
   var hOff = render({ state: 'off' });
   check('off: one gold button to turn alerts on', hOff.indexOf('Off on this device') > 0 && hOff.indexOf('data-phone-alerts="turn-on"') > 0 && hOff.indexOf('Turn on alerts on this device') > 0 && hOff.indexOf('تشغيل التنبيهات') > 0 && hOff.indexOf('data-phone-alerts="test"') < 0);
   var hIos = render({ state: 'ios_install', device: { isIos: true } });
@@ -319,7 +321,7 @@ async function rest() {
   var boxText = rd('src/components/PhoneAlerts.jsx');
   check('the look: inline colours on true black, square corners, no class names', boxText.indexOf('className') < 0 && boxText.indexOf("bg: '#000000'") > 0 && !/borderRadius: (?!2\b)\d/.test(boxText));
   check('the box never talks to the database itself', boxText.indexOf('supabase') < 0 && boxText.indexOf('dbInsert') < 0);
-  check('the question to the phone is asked first thing inside the tap (Apple requires it)', boxText.indexOf('ask = Notification.requestPermission();') > 0 && boxText.indexOf('ask = Notification.requestPermission();') < boxText.indexOf("navigator.serviceWorker.register('/sw.js'"));
+  check('the question to the phone is asked first thing inside the tap (Apple requires it)', /var turnOn = function \(\) \{\s*if \(busy\) \{ return; \}\s*setBusy\('on'\); setError\(''\); setNote\(''\);\s*var ask;\s*try \{ ask = Notification\.requestPermission\(\);/.test(boxText) && boxText.indexOf('ask = Notification.requestPermission();') < boxText.indexOf('return ensureSub(publicKey);'));
   var S = PA.alertState;
   var full = { hasSW: true, hasPush: true, hasNotification: true, permission: 'default', serverReady: true };
   check('which screen shows when', S(Object.assign({}, full, { serverReady: false })) === 'not_ready'
@@ -343,10 +345,10 @@ async function rest() {
   var mountAt = page.indexOf('<PhoneAlerts ');
   var boardAt = page.indexOf('<TeamMessageBoard ');
   var searchAt = page.indexOf('{/* Global Search Modal */}');
-  check('the box is mounted once, with the windows that open on every screen', mountAt > boardAt && mountAt < searchAt && page.indexOf('<PhoneAlerts ', mountAt + 1) < 0 && (page.match(/import PhoneAlerts from '\.\.\/components\/PhoneAlerts'/g) || []).length === 1);
+  check('the box is mounted once, with the windows that open on every screen', mountAt > boardAt && mountAt < searchAt && page.indexOf('<PhoneAlerts ', mountAt + 1) < 0 && (page.match(/import PhoneAlerts(, \{ stopAlertsHere \})? from '\.\.\/components\/PhoneAlerts'/g) || []).length === 1);
   check('it opens from the new Home for everyone, not only admins', page.indexOf("\n              nhAlso.push({ label: 'Phone alerts · this device', onClick: function () { setPhoneAlertsOpen(true); } });") > 0);
   var insAt = page.indexOf("await dbInsert('announcements', {");
-  var ringAt = page.indexOf("body: JSON.stringify({ action: 'send_latest' })");
+  var ringAt = page.indexOf("body: JSON.stringify({ action: 'send_latest'"); // AIC: the call also names the message it just saved
   var mailAt = page.indexOf('if (sendEmail) {', insAt);
   check('phones ring right after the team message is saved, and can never stop or fail the send', insAt > 0 && ringAt > insAt && ringAt < mailAt && /try \{ hubFetch\('\/api\/phone-alerts'[^\n]*\.catch\(\(\) => \{\}\); \} catch \(pushErr\)/.test(page));
   check('yesterday\'s pop-up, the who-acknowledged list, the alarm and the send form are all still there', page.indexOf('<TeamMessagePopup') > 0 && boardAt > 0 && page.indexOf('playAlarmSound(priority === \'urgent\')') > 0 && page.indexOf('📢 SEND NOW') > 0 && page.indexOf("nhAlso.push({ label: 'Team messages · who acknowledged'") > 0);

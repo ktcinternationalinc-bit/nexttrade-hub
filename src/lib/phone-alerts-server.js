@@ -3,7 +3,7 @@
 // Server only (it reads the private half of the alert key). An alert is an extra: ringPeople never throws and never undoes the work
 // that caused it. Nothing is deleted: a phone that is gone is marked off with the reason.
 // SWC-safe: var + string concatenation only.
-import { PUSH_TABLE, PUSH_SUBJECT } from './phone-alerts';
+import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts } from './phone-alerts';
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
 
 export var PUSH_SUB_COLS = 'id, user_id, endpoint, p256dh, auth, active';
@@ -23,9 +23,11 @@ export function pushKeys(env) {
 // send one payload to a list of saved devices and write the result on each line
 export async function ringDevices(db, subs, payload, k) {
   var text = JSON.stringify(payload);
+  // Max 20 Dec: not every alert is urgent. Only an alert that says so (urgent: true, a 'Now') is sent as urgent; the rest go as normal alerts.
+  var urgentFlag = !!(payload && payload.urgent === true);
   var nowIso = new Date().toISOString();
   var results = await Promise.all((subs || []).map(function (s) {
-    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, text, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: true })
+    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, text, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: urgentFlag })
       .then(function (r) { return { sub: s, r: r }; }, function () { return { sub: s, r: { ok: false, status: 0, gone: false } }; });
   }));
   var delivered = 0;
@@ -34,7 +36,8 @@ export async function ringDevices(db, subs, payload, k) {
     if (x.r.ok) { delivered++; patch = { last_ok_at: nowIso }; }
     else if (x.r.gone) { patch = { active: false, ended_at: nowIso, ended_reason: 'gone', last_error: 'The phone no longer accepts alerts (' + x.r.status + ').', last_error_at: nowIso }; }
     else { patch = { last_error: 'Not delivered (' + (x.r.status || x.r.error || 'no answer') + ').', last_error_at: nowIso }; }
-    return db.from(PUSH_TABLE).update(patch).eq('id', x.sub.id).then(function () { return null; }, function () { return null; });
+    // only a line that is still on is written to: a device the owner removed in the meantime keeps its own reason
+    return db.from(PUSH_TABLE).update(patch).eq('id', x.sub.id).eq('active', true).then(function () { return null; }, function () { return null; });
   }));
   return { devices: (subs || []).length, delivered: delivered };
 }
@@ -57,4 +60,20 @@ export async function ringPeople(db, userIds, payload, env) {
     out.devices = r.devices; out.delivered = r.delivered;
     return out;
   } catch (err) { return out; }
+}
+
+// Who can be reached (the owner's list): every active person with the devices that ring for them. Never the device address or its keys.
+export var REACH_COLS = 'id, user_id, device_label, active, last_seen_at, last_ok_at, last_error_at, ended_at, ended_reason';
+export async function reachOverview(db) {
+  try {
+    var u = await db.from('users').select('id, name, active').limit(500);
+    if (!u || u.error) { return { ok: false, list: [], counts: reachCounts([]) }; }
+    // every device that rings, and (apart) the newest ones that went off, so a long history can never push a ringing device out of the list
+    var s = await db.from(PUSH_TABLE).select(REACH_COLS).eq('active', true).limit(2000);
+    if (!s || s.error) { return { ok: false, list: [], counts: reachCounts([]) }; }
+    var e = await db.from(PUSH_TABLE).select(REACH_COLS).eq('active', false).order('ended_at', { ascending: false }).limit(1000);
+    if (!e || e.error) { return { ok: false, list: [], counts: reachCounts([]) }; }
+    var list = reachList(u.data || [], (s.data || []).concat(e.data || []));
+    return { ok: true, list: list, counts: reachCounts(list) };
+  } catch (err) { return { ok: false, list: [], counts: reachCounts([]) }; }
 }

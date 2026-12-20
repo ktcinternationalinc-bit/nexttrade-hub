@@ -64,7 +64,7 @@ import NotificationBell from '../components/NotificationBell';
 import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
 import { unackedTeamMessages } from '../lib/team-messages';
 import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
-import PhoneAlerts from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install
+import PhoneAlerts, { stopAlertsHere } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
@@ -3225,6 +3225,8 @@ function HubApp() {
         .order('login_at', { ascending: false }).limit(1);
       try { await supabase.from('daily_log').insert({ user_id: uid, entry_text: 'Clocked out (manual)', log_category: 'login', log_date: today, log_time: new Date().toTimeString().substring(0,8), auto_generated: true }); } catch(e) { console.warn('Silent error:', e.message || e); }
     }
+    // v55.83-AIC — Sign out stops the phone alerts on THIS device for this person (signing in again brings them back). Never holds up the sign-out.
+    try { await stopAlertsHere((b) => hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())); } catch (alertErr) { /* an extra */ }
     await supabase.auth.signOut();
     window.location.href = '/login';
   };
@@ -5787,7 +5789,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AIB — newest build (inbound trucking bills: the warehouse check); the badge above reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AIC — newest build (phone alerts: everyone reachable, always); the badge above reads BUILD_HISTORY[0]. */}
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -6091,7 +6093,7 @@ function HubApp() {
         announcements={announcements} acks={announcementAcks} teamUsers={teamUsers}
         fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} />
       {/* v55.83-AHZ — phone alerts: one box for this device; also quietly keeps this device tied to the signed-in person */}
-      <PhoneAlerts open={phoneAlertsOpen} onClose={() => setPhoneAlertsOpen(false)} signedIn={!!userProfile?.id} onOpenLink={openHubLink}
+      <PhoneAlerts open={phoneAlertsOpen} onClose={() => setPhoneAlertsOpen(false)} onOpen={() => setPhoneAlertsOpen(true)} signedIn={!!userProfile?.id} isOwner={isSuperAdmin} onOpenLink={openHubLink}
         call={(b) => hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
 
       {/* Global Search Modal */}
@@ -11605,14 +11607,14 @@ function HubApp() {
                     const target = formData.annTarget || 'all';
                     if (!title) { toast.warning('Subject is required / الموضوع مطلوب'); return; }
                     try {
-                      await dbInsert('announcements', {
+                      const savedMsg = await dbInsert('announcements', {
                         title, body, priority, pinned,
                         target_user: target === 'all' ? null : target,
                         posted_by: userProfile?.id || user?.id,
                         active: true, send_email: sendEmail, send_whatsapp: sendWhatsapp
                       }, user?.id);
                       // v55.83-AHZ — ring the phones of the people this message is for (who sent it, never the message). Never blocks or fails the send.
-                      try { hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'send_latest' }) }).catch(() => {}); } catch (pushErr) { /* phone alerts are an extra */ }
+                      try { hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'send_latest', id: savedMsg && savedMsg.id ? savedMsg.id : undefined }) }).catch(() => {}); } catch (pushErr) { /* phone alerts are an extra */ }
                       if (sendEmail) {
                         try {
                           const recipients = target === 'all' ? teamUsers : teamUsers.filter(u => u.id === target);
