@@ -32,6 +32,16 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AHZ', date: '2026-12-20', label: 'Phone alerts: your phone rings for a team message', items: [
+    'New: phone alerts. Home → Also here → “Phone alerts · this device” → Turn on alerts on this device → Allow. From then on, when someone sends you a team message, this phone rings and shows who sent it, even when the Hub is closed.',
+    'Android phone: open the Hub in Chrome and turn alerts on. iPhone: first add the Hub to your Home Screen (Share → Add to Home Screen), open it from there, then turn alerts on. The box shows the steps for your phone.',
+    'The alert never shows the message itself, only who sent it. Tap it to open the Hub, read the message and acknowledge.',
+    '“Send me a test alert” in the same box rings your own devices only.',
+    'Turn it on once on every phone or computer where you want alerts. You turn it off in the same box.',
+    'The Hub now has its own app icon for the phone Home Screen: black, with KTC HUB.',
+    'تنبيهات الموبايل: من الرئيسية ← Also here ← «Phone alerts» شغّل التنبيهات على موبايلك. لما حد يبعتلك رسالة فريق، الموبايل هيرن حتى لو الهَب مقفول.',
+    { superAdminOnly: true, text: 'New: /api/phone-alerts, lib/web-push-lite.js (Web Push on Node crypto, no new package), lib/phone-alerts.js, PhoneAlerts.jsx, public/sw.js (alert and tap only: no fetch handler, nothing cached), app icons and manifest icons. page.jsx: one import, one state, one Also here line, one mount, one line after the team message is saved. layout.jsx: the Home Screen icon link now points to a PNG. One new table hub_push_subscriptions (server only) and two Vercel settings, HUB_PUSH_PUBLIC_KEY and HUB_PUSH_PRIVATE_KEY. Until the table and both settings are there, the box says “Not switched on in the Hub yet” and nothing else changes.' },
+  ] },
   { version: 'v55.83-AHY', date: '2026-12-20', label: 'Team messages pop up on every screen', items: [
     'A message sent with “Message the team” now pops up on whatever screen you are on, with the new menu or the old one. Read it and press Acknowledge. It stays until you do.',
     'More than one message: they come one at a time, urgent first.',

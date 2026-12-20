@@ -126,7 +126,7 @@ check('mounted exactly once', mountAt > 0 && page.indexOf('<TeamMessagePopup', m
 var searchAt = page.indexOf('{/* Global Search Modal */}');
 var wrapAt = page.indexOf('id="old-home-wrap"');
 var oldBlockAt = page.indexOf('PRIORITY: UNACKNOWLEDGED ANNOUNCEMENTS FIRST');
-check('it sits with the windows that open on every screen, above the Global Search window', searchAt > mountAt && searchAt - mountAt < 1200, searchAt - mountAt);
+check('it sits with the windows that open on every screen, above the Global Search window', searchAt > mountAt && searchAt - mountAt < 2400 && page.slice(mountAt, searchAt).indexOf('old-home-wrap') < 0 && page.slice(mountAt, searchAt).indexOf('activeTab') < 0, searchAt - mountAt); // v55.83-AHZ: the Phone alerts box is mounted in the same place, so the distance grew; what matters is that nothing tab- or old-Home-bound sits in between
 check('it is outside the folded old Home', wrapAt > 0 && mountAt < wrapAt);
 var mount = page.slice(mountAt, searchAt);
 check('it gets the open messages of the signed-in person', mount.indexOf('messages={unackedTeamMessages(announcements, announcementAcks, userProfile?.id)}') >= 0);
@@ -150,8 +150,8 @@ check('no server-only import in the screen file', !/from '\.\.\/lib\/[^']*server
 var lib = rd('src/lib/team-messages.js');
 check('the rules file is plain: no screen, no database', !/react|supabase|fetch\(/i.test(lib));
 var wn = rd('src/components/WhatsNewWidget.jsx');
-var top = wn.slice(wn.indexOf('export const BUILD_HISTORY = ['), wn.indexOf("{ version: 'v55.83-AHX'"));
-check('What’s New: AHY is the newest build, above AHX', /^export const BUILD_HISTORY = \[\n  \{ version: 'v55\.83-AHY', date: '2026-12-20', label: 'Team messages pop up on every screen'/.test(top));
+var top = wn.slice(wn.indexOf("{ version: 'v55.83-AHY'"), wn.indexOf("{ version: 'v55.83-AHX'")); // v55.83-AHZ: later builds sit above AHY, so read the AHY entry itself
+check('What’s New: the AHY entry is there, right above AHX', /^\{ version: 'v55\.83-AHY', date: '2026-12-20', label: 'Team messages pop up on every screen'/.test(top) && top.indexOf("{ version: '", 5) < 0);
 check('What’s New: plain words, an Arabic line, no backticks', top.indexOf('`') < 0 && /[؀-ۿ]/.test(top) && top.indexOf('superAdminOnly: true') > 0);
 
 // ── 6. who acknowledged ──

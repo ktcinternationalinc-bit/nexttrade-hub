@@ -64,6 +64,7 @@ import NotificationBell from '../components/NotificationBell';
 import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
 import { unackedTeamMessages } from '../lib/team-messages';
 import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
+import PhoneAlerts from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
@@ -1015,6 +1016,7 @@ function HubApp() {
   const [announcementAcks, setAnnouncementAcks] = useState([]);
   const [showAddAnnouncement, setShowAddAnnouncement] = useState(false);
   const [teamBoardOpen, setTeamBoardOpen] = useState(false); // v55.83-AHY — the who-acknowledged list
+  const [phoneAlertsOpen, setPhoneAlertsOpen] = useState(false); // v55.83-AHZ — the Phone alerts box
   const annAlarmRef = useRef(null);
 
   // Reusable alarm sound function
@@ -6055,6 +6057,9 @@ function HubApp() {
       <TeamMessageBoard open={teamBoardOpen} onClose={() => setTeamBoardOpen(false)}
         announcements={announcements} acks={announcementAcks} teamUsers={teamUsers}
         fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} />
+      {/* v55.83-AHZ — phone alerts: one box for this device; also quietly keeps this device tied to the signed-in person */}
+      <PhoneAlerts open={phoneAlertsOpen} onClose={() => setPhoneAlertsOpen(false)} signedIn={!!userProfile?.id}
+        call={(b) => hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
 
       {/* Global Search Modal */}
       {showGlobalSearch && (
@@ -10498,6 +10503,7 @@ function HubApp() {
               if (isAdmin || modulePerms?.['Post Reminders']) nhAlso.push({ label: 'Post reminder', onClick: function () { nhOpenOld(function () { setShowReminderForm(true); }); } });
               if (isAdmin) nhAlso.push({ label: 'Message the team', onClick: function () { nhOpenOld(function () { setShowAddAnnouncement(true); }); } });
               if (isAdmin) nhAlso.push({ label: 'Team messages · who acknowledged', onClick: function () { setTeamBoardOpen(true); } }); // v55.83-AHY
+              nhAlso.push({ label: 'Phone alerts · this device', onClick: function () { setPhoneAlertsOpen(true); } }); // v55.83-AHZ
               nhAlso.push({ label: 'Voicemails', onClick: function () { nhOpenOld(null, 'voicemails-widget'); } });
               nhAlso.push({ label: 'What’s new', onClick: function () { nhOpenOld(null, 'old-home-wrap'); } });
               // Answer cards: only the lists this person's screens already loaded (visible tickets; invoices only with Sales open to them)
@@ -11572,6 +11578,8 @@ function HubApp() {
                         posted_by: userProfile?.id || user?.id,
                         active: true, send_email: sendEmail, send_whatsapp: sendWhatsapp
                       }, user?.id);
+                      // v55.83-AHZ — ring the phones of the people this message is for (who sent it, never the message). Never blocks or fails the send.
+                      try { hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'send_latest' }) }).catch(() => {}); } catch (pushErr) { /* phone alerts are an extra */ }
                       if (sendEmail) {
                         try {
                           const recipients = target === 'all' ? teamUsers : teamUsers.filter(u => u.id === target);

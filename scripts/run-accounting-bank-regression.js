@@ -12,6 +12,7 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-v55-83-ahz-phone-alerts.js', label: 'new', why: 'v55.83-AHZ (Max 19 Dec: "these notifications come on your phone if you\'re out"; 20 Dec: "It should work on Google phones as well"): phone alerts — the alert is locked for one phone exactly as the published standard example, only known phone services are ever called, the alert says who sent a team message and never the message, the box shows the right steps for iPhone and Android, nothing existing changes' },
   { f: 'test-v55-83-ahy-team-message-popup.js', label: 'new', why: 'v55.83-AHY (Max 19 Dec: "they have to acknowledge it ... It comes as a pop-up on the dashboard"): a team message to acknowledge pops up on every screen, outside the folded old Home; same rule and same saved row as the old block; never locks anyone out; old block, alarm and send form unchanged' },
   // v55.83-AHX — Preload invoices: direct Confirm, history, optional Ask Max. The five database tests (test-preload-invoice-db-27.cjs,
   // test-preload-confirmed-db-32.cjs, test-preload-ask-db.cjs, test-preload-release-order-db.cjs: the release steps in the order they
