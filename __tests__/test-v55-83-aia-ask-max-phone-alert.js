@@ -261,7 +261,7 @@ async function main() {
   check('the route allows time for the phones', /export const maxDuration = 30;/.test(routeText));
   var paRoute = rd('src/app/api/phone-alerts/route.js');
   check('the phone-alerts route uses the same shared sender (one copy of the key check and the sending)',
-    /import \{ pushKeys, ringDevices, PUSH_SUB_COLS(, reachOverview)? \} from '\.\.\/\.\.\/\.\.\/lib\/phone-alerts-server';/.test(paRoute) && paRoute.indexOf('function keys()') < 0 && paRoute.indexOf('async function ring(') < 0 && paRoute.indexOf('.delete(') < 0);
+    /import \{ pushKeys, ringDevices, PUSH_SUB_COLS[^}]*\} from '\.\.\/\.\.\/\.\.\/lib\/phone-alerts-server';/.test(paRoute) && paRoute.indexOf('function keys()') < 0 && paRoute.indexOf('async function ring(') < 0 && paRoute.indexOf('.delete(') < 0);
 
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n4. The tap (public/sw.js)');

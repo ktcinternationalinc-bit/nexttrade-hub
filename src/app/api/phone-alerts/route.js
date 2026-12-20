@@ -11,12 +11,15 @@
 //   POST { action: 'sign_out_device', endpoint }   -> { ok }                                     I pressed Sign out here: this device stops for me
 //   POST { action: 'people' }                      -> { ok, list, counts }                       owner only: who can be reached, on which device
 //   POST { action: 'remove_device', id }           -> { ok, list, counts }                       owner only: switch one device off (a lost phone)
+// v55.83-AIC.2 — the Hub itself knows which alerts it sent (Max 20 Dec, after the retest on his iPhone: "Didn't work."):
+//   POST { action: 'my_alerts' }                   -> { ok, list, now }                          MY alerts of the last two weeks, newest first
+//   POST { action: 'alert_opened', id }            -> { ok }                                     I opened that alert in the Hub (one history line is added)
 // The alert says only who sent the message. Nothing is ever deleted: a device that is gone is marked off with the reason.
 // Table: sql/v55-83-AHZ-phone-alerts.sql (browser has no access; only this route, with the server key).
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, isAdminRole, guardFail } from '../../../lib/route-guards';
-import { PUSH_TABLE, MAX_DEVICES_PER_PERSON, cleanSubscription, deviceLabel, recentEnough, teamMessageRecipients, teamMessagePush, testPush, ENDED, mayTurnOff } from '../../../lib/phone-alerts';
-import { pushKeys, ringDevices, PUSH_SUB_COLS, reachOverview } from '../../../lib/phone-alerts-server'; // v55.83-AIA: the keys check and the sending moved there, unchanged, so other routes ring phones the same way
+import { PUSH_TABLE, MAX_DEVICES_PER_PERSON, cleanSubscription, deviceLabel, recentEnough, teamMessageRecipients, teamMessagePush, testPush, ENDED, mayTurnOff, isCarried } from '../../../lib/phone-alerts';
+import { pushKeys, ringDevices, PUSH_SUB_COLS, reachOverview, noteRing, myAlerts, markAlertOpened } from '../../../lib/phone-alerts-server'; // v55.83-AIA: the keys check and the sending moved there, unchanged, so other routes ring phones the same way
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
@@ -28,10 +31,11 @@ function answer(obj, status) { return Response.json(obj, { status: status || 200
 
 async function myDevices(db, userId) {
   try {
-    var r = await db.from(PUSH_TABLE).select('id').eq('user_id', userId).eq('active', true).limit(50);
-    if (r.error) { return { ok: false, n: 0 }; }
-    return { ok: true, n: (r.data || []).length };
-  } catch (e) { return { ok: false, n: 0 }; }
+    var r = await db.from(PUSH_TABLE).select('id, device_label').eq('user_id', userId).eq('active', true).limit(50);
+    if (r.error) { return { ok: false, n: 0, phones: 0 }; }
+    // v55.83-AIC.2: + how many of them are a phone or tablet (the bar stops asking once one of those rings)
+    return { ok: true, n: (r.data || []).length, phones: (r.data || []).filter(function (x) { return isCarried(x.device_label); }).length };
+  } catch (e) { return { ok: false, n: 0, phones: 0 }; }
 }
 
 export async function POST(req) {
@@ -46,7 +50,18 @@ export async function POST(req) {
 
   if (action === 'config') {
     var mine = await myDevices(db, who.userId);
-    return answer({ ok: true, ready: k.ready && mine.ok, why: !k.ready ? k.why : (mine.ok ? '' : 'table_missing'), publicKey: k.ready ? k.publicKey : '', mine: mine.n, mayTurnOff: mayTurnOff(who.role) });
+    return answer({ ok: true, ready: k.ready && mine.ok, why: !k.ready ? k.why : (mine.ok ? '' : 'table_missing'), publicKey: k.ready ? k.publicKey : '', mine: mine.n, minePhones: mine.phones, mayTurnOff: mayTurnOff(who.role) });
+  }
+
+  // v55.83-AIC.2 — my own alerts, as the Hub wrote them down. They need no alert keys, so they sit before the "switched on" check.
+  if (action === 'my_alerts') {
+    var mineA = await myAlerts(db, who.userId, Date.now());
+    return answer({ ok: true, list: mineA.list, known: mineA.ok, now: Date.now() });
+  }
+  if (action === 'alert_opened') {
+    var op = await markAlertOpened(db, who.userId, body.id);
+    if (!op.ok) { return answer({ ok: false, error: op.why === 'not_yours' || op.why === 'bad' ? 'That alert is not one of yours.' : 'This could not be saved right now.' }, op.why === 'not_yours' || op.why === 'bad' ? 404 : 503); }
+    return answer({ ok: true });
   }
 
   // v55.83-AIC — the person pressed Sign out on this device: it stops ringing for them (the line is kept, marked signed out).
@@ -136,6 +151,7 @@ export async function POST(req) {
     if (!t || t.error) { return answer({ ok: false, error: 'Your devices could not be read right now.' }, 503); }
     if (!(t.data || []).length) { return answer({ ok: false, error: 'Alerts are not on for any of your devices yet.' }, 400); }
     var tr = await ringDevices(db, t.data, testPush(), k);
+    await noteRing(db, [who.userId], testPush(), tr.per, who.userId); // v55.83-AIC.2: the test shows in my own list too
     return answer({ ok: true, devices: tr.devices, delivered: tr.delivered });
   }
 
@@ -168,6 +184,7 @@ export async function POST(req) {
     try { subs = await db.from(PUSH_TABLE).select(SUB_COLS).in('user_id', people).eq('active', true).limit(1000); } catch (eS) { subs = { error: eS }; }
     if (!subs || subs.error) { return answer({ ok: false, error: 'The phone list could not be read, so no phone rang.' }, 503); }
     var rr = await ringDevices(db, subs.data || [], teamMessagePush(msg, senderName), k);
+    await noteRing(db, people, teamMessagePush(msg, senderName), rr.per, who.userId); // v55.83-AIC.2: written down for each person it was sent to
     return answer({ ok: true, people: people.length, devices: rr.devices, delivered: rr.delivered });
   }
 

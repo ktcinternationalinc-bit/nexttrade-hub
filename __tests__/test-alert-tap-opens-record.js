@@ -215,7 +215,7 @@ function tap(store, windows, url) {
   // ─────────────────────────────────────────────────────────────────────────────────────
   console.log('\n5. The box and the page');
   var box = rd('src/components/PhoneAlerts.jsx');
-  check('the box reads and clears the note under the shared names', box.indexOf('return caches.open(TAP_STORE); }).then(function (c) { return c.match(TAP_KEY); })') > 0 && box.indexOf('return caches.open(TAP_STORE); }).then(function (c) { return c.delete(TAP_KEY); })') > 0 && box.indexOf("TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap } from '../lib/phone-alerts'") > 0);
+  check('the box reads and clears the note under the shared names', box.indexOf('return caches.open(TAP_STORE); }).then(function (c) { return c.match(TAP_KEY); })') > 0 && box.indexOf('return caches.open(TAP_STORE); }).then(function (c) { return c.delete(TAP_KEY); })') > 0 && /TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap[^}]*\} from '\.\.\/lib\/phone-alerts'/.test(box));
   check('one taker for the page, handing the link to the page\'s own opener', /takeTapRef\.current = makeTapTaker\(\{\s*read: readSavedTap,\s*clear: clearSavedTap,\s*open: function \(url\) \{ if \(openLinkRef\.current\) \{ openLinkRef\.current\(url\); \} \},/.test(box));
   var eff = box.slice(box.indexOf('var look = function () {'), box.indexOf('}, [signedIn]);', box.indexOf('var look = function () {')));
   check('it looks as soon as the person is signed in, and three more times shortly after (a phone can be slow to start the alerts program)', /\[0, 700, 2000, 5000\]\.forEach/.test(eff) && /\n    look\(\);\n/.test(eff));
@@ -407,7 +407,7 @@ function tap(store, windows, url) {
   var N2 = Date.now();
   check('the rule for two notes: newer good one; one good one; none good → the stale one is handed on only to be cleared', PA.newerTap({ url: '/?ask=1', at: N2 }, { url: '/?ask=2', at: N2 - 5 }, N2).url === '/?ask=1' && PA.newerTap(null, { url: '/?ask=2', at: N2 }, N2).url === '/?ask=2' && PA.newerTap(null, null, N2) === null && PA.tapLink(PA.newerTap({ url: '/?ask=1', at: 1 }, null, N2), N2) === '');
   delete global.caches; delete global.window;
-  check('the page writes the link down the moment it starts, before the sign-in check sends anyone away', pageText.indexOf("import PhoneAlerts, { stopAlertsHere, keepAddressTap } from '../components/PhoneAlerts';") > 0 && pageText.indexOf('useEffect(() => { keepAddressTap(); }, []);') > 0 && pageText.indexOf('useEffect(() => { keepAddressTap(); }, []);') < pageText.indexOf("String(window.location.search || '').match(/[?&]ask=([1-9][0-9]{0,14})(?:&|$)/)"));
+  check('the page writes the link down the moment it starts, before the sign-in check sends anyone away', /import PhoneAlerts, \{ stopAlertsHere, keepAddressTap[^}]*\} from '\.\.\/components\/PhoneAlerts';/.test(pageText) && pageText.indexOf('useEffect(() => { keepAddressTap(); }, []);') > 0 && pageText.indexOf('useEffect(() => { keepAddressTap(); }, []);') < pageText.indexOf("String(window.location.search || '').match(/[?&]ask=([1-9][0-9]{0,14})(?:&|$)/)"));
   check('the names of the two notes are the ones the alerts program and the page share', PA.TAP_LOCAL_KEY === 'ktc-hub-alert-tap-v1' && PA.HUB_ADDRESS === 'https://hub.ktcus.com' && PA.PHONE_LINK_MARK === 8030);
   check('What\'s New says the phone opens the draft itself, and what an older iPhone does', /the phone itself now opens the Hub at the draft/.test(top) && /older than iOS 18\.4/.test(top));
 

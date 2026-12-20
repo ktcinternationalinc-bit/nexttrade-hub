@@ -346,7 +346,7 @@ async function rest() {
   var mountAt = page.indexOf('<PhoneAlerts ');
   var boardAt = page.indexOf('<TeamMessageBoard ');
   var searchAt = page.indexOf('{/* Global Search Modal */}');
-  check('the box is mounted once, with the windows that open on every screen', mountAt > boardAt && mountAt < searchAt && page.indexOf('<PhoneAlerts ', mountAt + 1) < 0 && (page.match(/import PhoneAlerts(, \{ stopAlertsHere(, keepAddressTap)? \})? from '\.\.\/components\/PhoneAlerts'/g) || []).length === 1);
+  check('the box is mounted once, with the windows that open on every screen', mountAt > boardAt && mountAt < searchAt && page.indexOf('<PhoneAlerts ', mountAt + 1) < 0 && (page.match(/import PhoneAlerts(, \{ stopAlertsHere[^}]*\})? from '\.\.\/components\/PhoneAlerts'/g) || []).length === 1);
   check('it opens from the new Home for everyone, not only admins', page.indexOf("\n              nhAlso.push({ label: 'Phone alerts · this device', onClick: function () { setPhoneAlertsOpen(true); } });") > 0);
   var insAt = page.indexOf("await dbInsert('announcements', {");
   var ringAt = page.indexOf("body: JSON.stringify({ action: 'send_latest'"); // AIC: the call also names the message it just saved

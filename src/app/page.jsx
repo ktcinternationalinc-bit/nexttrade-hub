@@ -64,7 +64,7 @@ import NotificationBell from '../components/NotificationBell';
 import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
 import { unackedTeamMessages } from '../lib/team-messages';
 import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
-import PhoneAlerts, { stopAlertsHere, keepAddressTap } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
+import PhoneAlerts, { stopAlertsHere, keepAddressTap, PhoneAlertsFeed, alertOpenedHere } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
@@ -2212,6 +2212,7 @@ function HubApp() {
   const openAskDraft = (order) => {
     const orderNo = Number(order);
     if (!Number.isSafeInteger(orderNo) || orderNo <= 0) return;
+    alertOpenedHere('/?ask=' + orderNo); // v55.83-AIC.2 — whatever road led here, the alert about this draft now counts as opened (Home → Phone alerts)
     if (lastAskOpened.current.order === orderNo && Date.now() - lastAskOpened.current.at < 15000) return; // v55.83-AIC.1 — the same tap, told twice
     lastAskOpened.current = { order: orderNo, at: Date.now() };
     const ask = { order: orderNo, n: Date.now() };
@@ -5794,7 +5795,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AIC.1 — newest build (a tapped phone alert opens the record it is about); the badge above reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AIC.2 — newest build (the Hub opens a phone alert by itself and lists the alerts on Home); the badge above reads BUILD_HISTORY[0]. */}
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -10510,6 +10511,10 @@ function HubApp() {
                 New Home (Max 8 Dec: "go for the redesign of the dashboard so I can see it"): ONLY with the super admin's New menu
                 switch ON — one Ask the Hub box, the same work feed, Team / Money / My tickets on the side; the old Home below stays
                 one click away (nothing removed). Switch OFF or anyone else = the Home exactly as before. */}
+            {/* v55.83-AIC.2 — Phone alerts, on top of the work feed (Max 20 Dec 2026: "all of these alerts should come under my work feed,
+                a separate place that talks about phone alerts ... so I can find my phone alerts also on my dashboard"). Every alert the
+                Hub sent this person, NEW until opened, with Open on the ones about a record. Nothing shows until the Hub has answered. */}
+            <PhoneAlertsFeed onOpenLink={openHubLink} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} />
             {(() => {
               // ONE work feed: shown alone (switch OFF, as before) or inside the new Home (switch ON)
               var homeFeed = <WorkFeed userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} invoices={invoices} invoicesStatus={invoicesStatus} onOpen={openFromFeed} backN={feedBackN} />;

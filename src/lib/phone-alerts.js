@@ -97,9 +97,11 @@ export function alertState(d) {
   var x = d || {};
   if (x.serverReady === false) { return 'not_ready'; }
   var can = !!x.hasSW && !!x.hasPush && !!x.hasNotification;
-  if (x.isIos && !x.standalone && !can) { return 'ios_install'; }
-  if (x.isIos && !x.standalone && !x.subscribed) { return 'ios_install'; }
-  if (!can) { return 'unsupported'; }
+  // v55.83-AIC.2 (Max 20 Dec 2026: "It should know whether I have the app on my phone or not. That message keeps coming up, and I
+  // already have it on my phone.") — phoneOn = the Hub's own record says a phone or tablet of this person already rings.
+  if (x.isIos && !x.standalone && !can) { return x.phoneOn ? 'on_phone' : 'ios_install'; }
+  if (x.isIos && !x.standalone && !x.subscribed) { return x.phoneOn ? 'on_phone' : 'ios_install'; }
+  if (!can) { return x.phoneOn ? 'on_phone' : 'unsupported'; }
   if (x.permission === 'denied') { return 'blocked'; }
   if (x.permission === 'granted' && x.subscribed) { return 'on'; }
   return 'off';
@@ -158,6 +160,7 @@ export function gateState(d) {
   var x = d || {};
   if (!x.signedIn || !(x.isIos || x.isAndroid)) { return 'none'; }
   if (x.ownerOff) { return 'none'; } // the owner switched this device off: the bar does not ask the owner to undo it
+  if (x.phoneOn) { return 'none'; } // v55.83-AIC.2: a phone of this person already rings, so the bar has nothing to ask for
   var s = alertState(x);
   if (s === 'on' || s === 'not_ready') { return 'none'; }
   return s === 'off' ? 'turn_on' : s;
@@ -254,4 +257,138 @@ export function makeTapTaker(io) {
     }).catch(function () { return ''; });
     return chain;
   };
+}
+
+// ── v55.83-AIC.2 — the Hub itself knows which alerts it sent. Max 20 Dec 2026, after the retest on his iPhone: "Didn't work."
+// What the records of that retest show: after the tap the iPhone started the Hub again at its front page, and the link of the alert
+// was gone on the way, so nothing told the Hub which draft to open. From now on nothing depends on what the phone passes along:
+// every alert is written on a line the Hub keeps (hub_loop_events: add-only, read and written by the Hub server only), the Hub page
+// asks "which alerts were sent to me?" each time it opens or comes back to the front, opens the newest one that is not opened yet,
+// and lists them on Home (Max 20 Dec: "all of these alerts should come under my work feed, a separate place that talks about phone
+// alerts ... so I can find my phone alerts also on my dashboard").
+export var ALERT_LOG = 'hub_loop_events';
+export var ALERT_LOG_COLS = 'id, subject, kind, person_id, data, at';
+export var ALERTS_DAYS = 14; // the list goes back two weeks
+export var ALERTS_SHOWN = 30; // at most this many alerts in the list
+export var ALERT_JUMP_START_MS = 30 * 60 * 1000; // the Hub was just opened on a phone: an unopened alert this fresh opens by itself
+export var ALERT_JUMP_BACK_MS = 10 * 60 * 1000; // the Hub came back to the front on a phone: an alert that arrived meanwhile, this fresh
+
+// What an alert is about, the way the history names it: ASK:<order> (Ask Max on a draft), MSG:<id> (a team message), TEST:alert.
+// '' = this alert is not written down (nothing known to name it by).
+export function alertSubject(payload) {
+  var p = payload || {};
+  var kind = String(p.kind || '');
+  var s = '';
+  if (kind === 'preload_ask' || kind === 'preload_answer') {
+    var m = String(p.url || '').match(/^\/\?ask=([1-9][0-9]{0,14})$/);
+    s = m ? 'ASK:' + m[1] : '';
+  } else if (kind === 'team_message') {
+    s = p.id !== undefined && p.id !== null && String(p.id) !== '' ? 'MSG:' + String(p.id).substring(0, 80) : '';
+  } else if (kind === 'test') {
+    s = 'TEST:alert';
+  }
+  return /^[A-Z]{2,6}:.{1,80}$/.test(s) ? s : '';
+}
+
+// The link the Hub page can open by itself today (the record behind the alert), or '' when the alert is simply read on Home.
+export function alertOpens(url) {
+  var u = String(url || '');
+  return /^\/\?ask=[1-9][0-9]{0,14}$/.test(u) ? u : '';
+}
+
+// The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their
+// devices took it), and one "sent" or "refused" line per device. people = the ids that were rung; per = [{ user_id, ok, label }],
+// one per device tried; mark = a few random letters that name this ring. Every line has the same fields (they are added together).
+export function alertLines(payload, people, per, actorId, nowMs, mark) {
+  var subject = alertSubject(payload);
+  if (!subject) { return []; }
+  var p = payload || {};
+  var started = Number(nowMs) || 0;
+  var ring = String(started) + '-' + String(mark || '0').substring(0, 24);
+  var link = tapLink({ url: p.url, at: 0 }, 0) || '/';
+  var ids = [];
+  (people || []).forEach(function (id) { if (id && ids.indexOf(id) === -1) { ids.push(id); } });
+  var rows = [];
+  ids.forEach(function (id) {
+    var tried = (per || []).filter(function (d) { return d && d.user_id === id; });
+    var on = [];
+    tried.forEach(function (d) { var l = String(d.label || 'Device').substring(0, 40); if (d.ok === true && on.indexOf(l) === -1 && on.length < 5) { on.push(l); } });
+    rows.push({ subject: subject, kind: 'rang', actor_id: actorId || null, person_id: id, data: {
+      ring: ring, started: started, what: String(p.kind || '').substring(0, 40), title: String(p.title || 'KTC Hub').substring(0, 120),
+      body: String(p.body || '').substring(0, 200), url: link.substring(0, 300), devices: tried.length,
+      delivered: tried.filter(function (d) { return d.ok === true; }).length, on: on } });
+    tried.forEach(function (d) {
+      // blind: this alert carries nothing the phone could report back with, so "sent" is all the Hub can say about that device
+      rows.push({ subject: subject, kind: d.ok === true ? 'sent' : 'refused', actor_id: null, person_id: id, data: { ring: ring, device: String(d.label || 'Device').substring(0, 40), blind: true } });
+    });
+  });
+  return rows;
+}
+
+// One person's alerts, newest first, from their history lines ("rang" and "opened"). A thing that rang several times (a draft asked
+// about again after a change) is one entry: its newest ring, with how many times it rang. It counts as opened once that person
+// opened it in the Hub after that ring. Lines without an alert text (the Loop's own lines) are not alerts and are left out.
+export function myAlertList(events, personId) {
+  var num = function (e) { return Number(e && e.id) || 0; };
+  var mine = (events || []).filter(function (e) { return e && e.person_id === personId && (e.kind === 'rang' || e.kind === 'opened'); });
+  var groups = {}; var keys = [];
+  mine.forEach(function (e) {
+    var d = e.data || {};
+    if (e.kind !== 'rang' || !String(d.title || '').trim()) { return; }
+    var key = String(e.subject) + '|' + String(d.what || '');
+    if (!groups[key]) { groups[key] = []; keys.push(key); }
+    groups[key].push(e);
+  });
+  var out = keys.map(function (key) {
+    var rings = groups[key].slice().sort(function (a, b) { return num(b) - num(a); });
+    var top = rings[0]; var d = top.data || {};
+    var opened = null;
+    mine.forEach(function (e) {
+      if (e.kind === 'opened' && e.subject === top.subject && num(e) > num(top) && (!opened || num(e) < num(opened))) { opened = e; }
+    });
+    return { id: num(top), subject: String(top.subject), what: String(d.what || ''), title: String(d.title || '').substring(0, 120),
+      body: String(d.body || '').substring(0, 200), url: alertOpens(d.url), at: top.at, times: rings.length,
+      devices: Number(d.devices) || 0, delivered: Number(d.delivered) || 0,
+      on: Array.isArray(d.on) ? d.on.slice(0, 5).map(function (l) { return String(l).substring(0, 40); }) : [],
+      opened_at: opened ? opened.at : null };
+  });
+  out.sort(function (a, b) { return b.id - a.id; });
+  return out.slice(0, ALERTS_SHOWN);
+}
+
+// Which alert the Hub opens by itself, or null. Only on a phone or tablet (carried); only an alert about a record, not opened yet.
+//   start: the Hub was just opened (nothing on screen to lose): the newest such alert of the last 30 minutes.
+//   back:  the Hub came back to the front: the newest such alert of the last 10 minutes that arrived while it was away
+//          (awayFrom = the moment it went to the background). At a desk nothing opens by itself: the alert waits in the list.
+// f = { carried, when: 'start' | 'back', nowMs, awayFrom, done: { id: true } } — all times on the Hub server's clock.
+export function alertToOpen(list, f) {
+  var x = f || {};
+  if (!x.carried || (x.when !== 'start' && x.when !== 'back')) { return null; }
+  var now = Number(x.nowMs);
+  if (!Number.isFinite(now)) { return null; }
+  var from = Number(x.awayFrom) || 0;
+  if (x.when === 'back' && !from) { return null; }
+  var limit = x.when === 'start' ? ALERT_JUMP_START_MS : ALERT_JUMP_BACK_MS;
+  var done = x.done || {};
+  var pick = null;
+  (list || []).forEach(function (a) {
+    if (!a || a.opened_at || !alertOpens(a.url) || done[a.id]) { return; }
+    var at = new Date(a.at).getTime();
+    if (!Number.isFinite(at)) { return; }
+    var age = now - at;
+    if (age < -60000 || age > limit) { return; }
+    if (x.when === 'back' && at < from - 5000) { return; }
+    if (!pick || Number(a.id) > Number(pick.id)) { pick = a; }
+  });
+  return pick;
+}
+
+// The list as words for one line under an alert: where it rang.
+export function alertRangWords(a) {
+  var x = a || {};
+  var times = Number(x.times) > 1 ? ' · rang ' + Number(x.times) + ' times' : '';
+  if (!Number(x.devices)) { return 'No phone rang: you had no device with alerts on' + times; }
+  if (!Number(x.delivered)) { return 'Your phone could not be reached' + times; }
+  var on = (x.on || []).join(', ');
+  return 'Rang on your ' + (on || (Number(x.delivered) === 1 ? 'device' : Number(x.delivered) + ' devices')) + times;
 }

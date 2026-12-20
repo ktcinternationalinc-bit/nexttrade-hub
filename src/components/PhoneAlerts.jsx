@@ -12,7 +12,65 @@
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap } from '../lib/phone-alerts';
+import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords } from '../lib/phone-alerts';
+
+// ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
+// After that tap the iPhone started the Hub again at its front page and the alert's link was gone, so the page can no longer count
+// on anything the phone passes along. It asks the Hub: "which alerts were sent to me?" — when it opens, when it comes back to the
+// front, and once a minute while it shows. On a phone or tablet the newest alert that is not opened yet opens by itself; everywhere
+// the alerts are listed on Home (PhoneAlertsFeed below). One small store for the whole page, so the list is read once, not per screen.
+var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {} };
+function tellAlerts() { alertsBox.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
+function settleOpened() {
+  if (!alertsBox.list) { return; }
+  var now = Date.now();
+  alertsBox.openedUrls = alertsBox.openedUrls.filter(function (x) { return now - x.at < 120000; });
+  alertsBox.list.forEach(function (a) {
+    if (!a || a.opened_at || !a.url || alertsBox.done[a.id]) { return; }
+    // the alert was sent before the record was opened here (its time is on the Hub server's clock: skew brings it to this device's)
+    var hit = alertsBox.openedUrls.some(function (x) { return x.url === a.url && new Date(a.at).getTime() - alertsBox.skew <= x.at + 5000; });
+    if (hit) { alertsBox.done[a.id] = true; markMyAlertOpened(a.id); }
+  });
+}
+// Read my alerts. force = read now; otherwise an answer younger than four seconds is used again. Never throws; answers the list or null.
+export function loadMyAlerts(force) {
+  var c = alertsBox.call;
+  if (!c) { return Promise.resolve(null); }
+  if (alertsBox.busy) { return alertsBox.busy; }
+  if (!force && alertsBox.list && Date.now() - alertsBox.at < 4000) { return Promise.resolve(alertsBox.list); }
+  alertsBox.busy = Promise.resolve().then(function () { return c({ action: 'my_alerts' }); }).then(function (j) {
+    if (alertsBox.call === c && j && j.ok && Array.isArray(j.list)) {
+      alertsBox.list = j.list; alertsBox.at = Date.now();
+      if (typeof j.now === 'number') { alertsBox.skew = j.now - Date.now(); }
+      settleOpened();
+      tellAlerts();
+    }
+    return alertsBox.call === c ? alertsBox.list : null;
+  }).catch(function () { return alertsBox.call === c ? alertsBox.list : null; }).then(function (v) { alertsBox.busy = null; return v; });
+  return alertsBox.busy;
+}
+// I opened this alert in the Hub: it shows as opened at once, and the Hub adds one history line. Never throws.
+export function markMyAlertOpened(id) {
+  var c = alertsBox.call;
+  if (!c || !id) { return Promise.resolve(false); }
+  if (alertsBox.list) {
+    var when = new Date(Date.now() + alertsBox.skew).toISOString();
+    alertsBox.list = alertsBox.list.map(function (a) { return a && a.id === id && !a.opened_at ? Object.assign({}, a, { opened_at: when }) : a; });
+    tellAlerts();
+  }
+  return Promise.resolve().then(function () { return c({ action: 'alert_opened', id: id }); }).then(function (j) { return !!(j && j.ok); }).catch(function () { return false; });
+}
+// A record link was opened on this page, by whatever road (the address, the note on the device, the alerts program, the list):
+// the alert about that record counts as opened. The page calls this from the one place that opens such a link.
+export function alertOpenedHere(url) {
+  var u = alertOpens(url);
+  if (!u) { return; }
+  alertsBox.openedUrls.push({ url: u, at: Date.now() });
+  if (alertsBox.openedUrls.length > 10) { alertsBox.openedUrls.shift(); }
+  settleOpened();
+}
+// for the tests: start again with nothing known
+export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; alertsBox.at = 0; alertsBox.busy = null; alertsBox.call = null; alertsBox.openedUrls = []; alertsBox.done = {}; tellAlerts(); }
 
 // v55.83-AIC.1 — the link of the alert that was tapped, written down on this device by the alerts program (public/sw.js keepTap).
 // There are two notes: the alerts program's (written when it is told about the tap) and the page's own (written when the phone
@@ -71,6 +129,7 @@ export var ALERT_STATES = {
   off: { label: 'Off on this device', bg: C.idle },
   blocked: { label: 'Blocked on this device', bg: C.red },
   ios_install: { label: 'Add to Home Screen first', bg: C.amber },
+  on_phone: { label: 'On for your phone', bg: C.green }, // v55.83-AIC.2: this browser cannot ring, and it does not have to: a phone of this person already does
   unsupported: { label: 'Not possible in this browser', bg: C.idle },
   not_ready: { label: 'Not switched on in the Hub yet', bg: C.amber },
   checking: { label: 'Checking', bg: C.idle },
@@ -241,6 +300,18 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
               <div style={{ font: '400 12.5px/1.5 ' + SANS, color: C.mute, marginTop: 10 }}>Needs iOS 16.4 or newer (Settings → General → About → iOS Version).</div>
             </div>
           )}
+          {state === 'on_phone' && (
+            <div data-phone-alerts="on-phone-text" style={{ marginTop: 12 }}>
+              <div style={{ font: '600 14px/1.5 ' + SANS, color: C.green }}>
+                Alerts are already on for your phone{typeof mine === 'number' && mine > 0 ? ' (' + mine + (mine === 1 ? ' device' : ' devices') + ' of yours ' + (mine === 1 ? 'rings' : 'ring') + ')' : ''}. There is nothing to set up here.
+              </div>
+              {d.isIos && !d.standalone ? (
+                <div style={{ font: '500 14px/1.5 ' + SANS, color: C.body, marginTop: 8 }}>
+                  This is Safari. The alerts come from the KTC Hub icon on your Home Screen: open the Hub from that icon, and a tapped alert takes you straight to what it is about.
+                </div>
+              ) : null}
+            </div>
+          )}
           {state === 'blocked' && (
             <div data-phone-alerts="blocked-text" style={{ marginTop: 12 }}>
               <div style={{ font: '600 14px/1.5 ' + SANS, color: C.red }}>Alerts from the Hub are blocked on this device, so the Hub cannot ask again. Allow them in the settings:</div>
@@ -266,7 +337,7 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 14 }}>
             {state === 'off' && <Btn mark="turn-on" gold onClick={onTurnOn} disabled={!!busy} sub="تشغيل التنبيهات">{busy === 'on' ? 'Turning on…' : 'Turn on alerts on this device'}</Btn>}
-            {state === 'on' && <Btn mark="test" gold onClick={onTest} disabled={!!busy} sub="تجربة">{busy === 'test' ? 'Sending…' : 'Send me a test alert'}</Btn>}
+            {(state === 'on' || state === 'on_phone') && <Btn mark="test" gold onClick={onTest} disabled={!!busy} sub="تجربة">{busy === 'test' ? 'Sending…' : 'Send me a test alert'}</Btn>}
             {state === 'on' && canTurnOff && <Btn mark="turn-off" onClick={onTurnOff} disabled={!!busy} sub="إيقاف التنبيهات">{busy === 'off' ? 'Turning off…' : 'Turn off on this device'}</Btn>}
             {canInstall && !d.standalone && <Btn mark="install" onClick={onInstall} disabled={!!busy}>Install the Hub app on this device</Btn>}
           </div>
@@ -289,6 +360,77 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
       </div>
     </div>
   );
+}
+
+// ---- v55.83-AIC.2 — "Phone alerts" on Home (Max 20 Dec 2026: "all of these alerts should come under my work feed, a separate place
+// that talks about phone alerts. Okay, so I can find my phone alerts also on my dashboard.") ----
+// Every alert the Hub sent this person in the last two weeks, newest first: NEW until it is opened in the Hub, where it rang, and an
+// Open button that goes to the record the alert is about. The drawing alone (no store, no browser calls), so the tests can render it.
+export function PhoneAlertsList({ list, all, onToggleAll, onOpen, fmtWhen }) {
+  var rows = list || [];
+  var fresh = rows.filter(function (a) { return !a.opened_at; });
+  var old = rows.filter(function (a) { return !!a.opened_at; });
+  // at first: every new alert, and opened ones only to fill up to three lines; "Show all" brings the rest
+  var short = fresh.concat(old.slice(0, Math.max(0, 3 - fresh.length)));
+  var shown = all ? rows : short;
+  var canToggle = rows.length > short.length;
+  var when = function (iso) { try { return fmtWhen ? fmtWhen(iso) : new Date(iso).toLocaleString(); } catch (e) { return ''; } };
+  var plain = function (t) { return String(t || '').replace(/^KTC Hub · /, ''); };
+  return (
+    <div data-phone-alerts="feed" role="region" aria-label="Phone alerts" style={{ background: C.bg, border: '1px solid ' + (fresh.length ? C.gold : C.line), borderRadius: 2, marginBottom: 12, fontFamily: SANS }}>
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 12px', background: fresh.length ? C.gold : '#0b0d10', borderBottom: '1px solid ' + (fresh.length ? C.gold : C.line) }}>
+        <span style={Object.assign({}, LBL, { color: fresh.length ? '#000000' : C.text })}>Phone alerts{fresh.length ? ' · ' + fresh.length + ' new' : ''}</span>
+        <span dir="rtl" lang="ar" style={{ font: '600 12px Tahoma, "Segoe UI", Arial, sans-serif', color: fresh.length ? '#000000' : C.sub }}>تنبيهات الهاتف</span>
+      </div>
+      {!rows.length ? (
+        <div data-phone-alerts="feed-empty" style={{ padding: '10px 12px', font: '500 13.5px/1.45 ' + SANS, color: C.sub }}>
+          No alerts in the last two weeks. Every alert the Hub sends to your phone is also listed here.
+        </div>
+      ) : shown.map(function (a) {
+        var isNew = !a.opened_at;
+        return (
+          <div key={a.id} data-phone-alerts="feed-row" data-new={isNew ? '1' : '0'} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, padding: '10px 12px', borderTop: '1px solid ' + C.line, boxShadow: isNew ? 'inset 4px 0 0 ' + C.gold : 'none' }}>
+            <div style={{ flex: '1 1 200px', minWidth: 0 }}>
+              <span style={Object.assign({}, LBL, { display: 'inline-block', background: isNew ? C.gold : C.line, color: isNew ? '#000000' : C.text, padding: '3px 8px', borderRadius: 2, marginBottom: 5 })}>{isNew ? 'New' : 'Opened'}</span>
+              <div style={{ font: '700 14px/1.35 ' + SANS, color: C.text }}>{plain(a.title)}</div>
+              {a.body ? <div style={{ font: '500 13px/1.4 ' + SANS, color: C.body, marginTop: 2 }}>{a.body}</div> : null}
+              <div style={{ font: '500 12px/1.4 ' + SANS, color: C.sub, marginTop: 3 }}>
+                {when(a.at)} · {alertRangWords(a)}{a.opened_at ? ' · opened in the Hub ' + when(a.opened_at) : ''}
+              </div>
+            </div>
+            {a.url ? (
+              <button type="button" data-phone-alerts="feed-open" onClick={function () { if (onOpen) { onOpen(a); } }}
+                style={{ flex: '0 0 auto', background: isNew ? C.gold : '#000000', color: isNew ? '#000000' : C.text, border: '1px solid ' + (isNew ? C.gold : C.sub), borderRadius: 2, padding: '10px 16px', minHeight: 44, font: '700 13.5px ' + SANS, letterSpacing: '.04em', cursor: 'pointer' }}>
+                OPEN
+              </button>
+            ) : (
+              a.what === 'team_message' ? <span style={{ flex: '0 0 auto', font: '500 12px/1.3 ' + SANS, color: C.sub, maxWidth: 110 }}>Read it in the message box on Home</span> : null
+            )}
+          </div>
+        );
+      })}
+      {canToggle ? (
+        <button type="button" data-phone-alerts="feed-all" onClick={onToggleAll}
+          style={{ display: 'block', width: '100%', textAlign: 'left', background: '#0b0d10', color: C.text, border: 0, borderTop: '1px solid ' + C.line, padding: '9px 12px', font: '700 12px ' + SANS, letterSpacing: '.06em', textTransform: 'uppercase', cursor: 'pointer' }}>
+          {all ? 'Show fewer' : 'Show all ' + rows.length + ' alerts'}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+// The same list, fed from the page's one store. It shows nothing until the Hub has answered (and nothing when signed out).
+export function PhoneAlertsFeed({ onOpenLink, fmtWhen }) {
+  var [, setTick] = useState(0);
+  var [all, setAll] = useState(false);
+  useEffect(function () {
+    var fn = function () { setTick(function (k) { return k + 1; }); };
+    alertsBox.listeners.push(fn);
+    loadMyAlerts(false);
+    return function () { alertsBox.listeners = alertsBox.listeners.filter(function (x) { return x !== fn; }); };
+  }, []);
+  if (!alertsBox.list) { return null; }
+  return <PhoneAlertsList list={alertsBox.list} all={all} fmtWhen={fmtWhen} onToggleAll={function () { setAll(function (v) { return !v; }); }}
+    onOpen={function (a) { alertsBox.done[a.id] = true; markMyAlertOpened(a.id); if (onOpenLink && a.url) { onOpenLink(a.url); } }} />;
 }
 
 // ---- v55.83-AIC — everyone reachable, always (Max 20 Dec 2026: "It shouldn't be a turn off") ----
@@ -360,6 +502,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   var [publicKey, setPublicKey] = useState('');
   var [subscribed, setSubscribed] = useState(false);
   var [mine, setMine] = useState(null);
+  var [phoneOn, setPhoneOn] = useState(false); // v55.83-AIC.2: the Hub's record says a phone or tablet of this person already rings
   var [busy, setBusy] = useState('');
   var [error, setError] = useState('');
   var [note, setNote] = useState('');
@@ -409,6 +552,45 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     };
   }, [signedIn]);
 
+  // v55.83-AIC.2 — the page asks the Hub for this person's own alerts: when it opens (start), when it comes back to the front
+  // (back), and once a minute while it shows (peek: the list only). On a phone or tablet the newest alert about a record that is
+  // not opened yet opens by itself (alertToOpen decides); at a desk nothing moves by itself, the alert waits in the list on Home.
+  useEffect(function () {
+    if (!signedIn || typeof window === 'undefined' || typeof document === 'undefined') { forgetMyAlerts(); return undefined; }
+    var mineCall = function (b) { return callRef.current ? callRef.current(b) : Promise.resolve(null); };
+    alertsBox.call = mineCall;
+    var awayAt = document.visibilityState === 'hidden' ? Date.now() : 0; // when the Hub went to the background (0 = it is showing)
+    var look = function (when, away) {
+      loadMyAlerts(when !== 'peek').then(function (list) {
+        if (!list || !signedInRef.current || alertsBox.call !== mineCall || when === 'peek') { return; }
+        var d = readDevice();
+        var pick = alertToOpen(list, { carried: !!(d.isIos || d.isAndroid), when: when, nowMs: Date.now() + alertsBox.skew, awayFrom: away ? away + alertsBox.skew : 0, done: alertsBox.done });
+        if (!pick) { return; }
+        alertsBox.done[pick.id] = true;
+        markMyAlertOpened(pick.id);
+        if (openLinkRef.current) { openLinkRef.current(pick.url); }
+      });
+    };
+    look('start', 0);
+    var onShow = function () {
+      if (document.visibilityState === 'hidden') { if (!awayAt) { awayAt = Date.now(); } return; }
+      var away = awayAt; awayAt = 0;
+      look(away ? 'back' : 'peek', away);
+    };
+    var onHide = function () { if (!awayAt) { awayAt = Date.now(); } };
+    document.addEventListener('visibilitychange', onShow);
+    window.addEventListener('pageshow', onShow);
+    window.addEventListener('pagehide', onHide);
+    var minute = setInterval(function () { if (document.visibilityState !== 'hidden') { look('peek', 0); } }, 60000);
+    return function () {
+      clearInterval(minute);
+      document.removeEventListener('visibilitychange', onShow);
+      window.removeEventListener('pageshow', onShow);
+      window.removeEventListener('pagehide', onHide);
+      if (alertsBox.call === mineCall) { forgetMyAlerts(); }
+    };
+  }, [signedIn]);
+
   // Read this device, ask the Hub side, and where alerts are already allowed keep the device ringing for the person signed in now
   // (v55.83-AIC: it also gives the device a fresh address when it has none, e.g. after signing out and in again; it asks nothing).
   var checkRef = useRef(null);
@@ -421,6 +603,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
       var ready = !!(j && j.ok && j.ready);
       var key = j && j.publicKey ? j.publicKey : '';
       setServerReady(ready); setPublicKey(key); setMine(j && typeof j.mine === 'number' ? j.mine : null);
+      setPhoneOn(!!(j && typeof j.minePhones === 'number' && j.minePhones > 0));
       if (!ready || !key || !d.hasSW || !d.hasPush || d.permission !== 'granted') { return currentSub().then(function (sub) { setSubscribed(!!sub); }); }
       return ensureSub(key).then(function (sub) {
         if (!sub) { setSubscribed(false); return null; }
@@ -570,7 +753,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   };
 
   var known = device !== null && serverReady !== null;
-  var facts = Object.assign({}, device || {}, { subscribed: subscribed, serverReady: serverReady, signedIn: !!signedIn, ownerOff: !!isOwner && offReason === 'turned_off' });
+  var facts = Object.assign({}, device || {}, { subscribed: subscribed, serverReady: serverReady, signedIn: !!signedIn, ownerOff: !!isOwner && offReason === 'turned_off', phoneOn: phoneOn });
   var state = known ? alertState(facts) : 'checking';
   var gate = !open && known && settled && !hidden ? gateState(facts) : 'none';
   var showBar = gate !== 'none' && mounted;
