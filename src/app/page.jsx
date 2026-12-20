@@ -63,6 +63,7 @@ import { DashboardSkeleton, TableSkeleton, CardGridSkeleton } from '../component
 import NotificationBell from '../components/NotificationBell';
 import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
 import { unackedTeamMessages } from '../lib/team-messages';
+import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
@@ -1013,6 +1014,7 @@ function HubApp() {
   const [announcements, setAnnouncements] = useState([]);
   const [announcementAcks, setAnnouncementAcks] = useState([]);
   const [showAddAnnouncement, setShowAddAnnouncement] = useState(false);
+  const [teamBoardOpen, setTeamBoardOpen] = useState(false); // v55.83-AHY — the who-acknowledged list
   const annAlarmRef = useRef(null);
 
   // Reusable alarm sound function
@@ -6049,6 +6051,10 @@ function HubApp() {
           setAnnouncementAcks(prev => [...prev, { announcement_id: a.id, user_id: myId, acked_at: ackedAt }]);
           if (toast) toast.success('Acknowledged ✓');
         }} />
+      {/* v55.83-AHY — who acknowledged each team message (read only), opened from the new Home → Also here. */}
+      <TeamMessageBoard open={teamBoardOpen} onClose={() => setTeamBoardOpen(false)}
+        announcements={announcements} acks={announcementAcks} teamUsers={teamUsers}
+        fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} />
 
       {/* Global Search Modal */}
       {showGlobalSearch && (
@@ -10491,6 +10497,7 @@ function HubApp() {
               if (visibleTabs.some(function (i) { return i.id === 'calendar'; })) nhAlso.push({ label: 'Calendar', onClick: function () { openDashboardModule('calendar'); } });
               if (isAdmin || modulePerms?.['Post Reminders']) nhAlso.push({ label: 'Post reminder', onClick: function () { nhOpenOld(function () { setShowReminderForm(true); }); } });
               if (isAdmin) nhAlso.push({ label: 'Message the team', onClick: function () { nhOpenOld(function () { setShowAddAnnouncement(true); }); } });
+              if (isAdmin) nhAlso.push({ label: 'Team messages · who acknowledged', onClick: function () { setTeamBoardOpen(true); } }); // v55.83-AHY
               nhAlso.push({ label: 'Voicemails', onClick: function () { nhOpenOld(null, 'voicemails-widget'); } });
               nhAlso.push({ label: 'What’s new', onClick: function () { nhOpenOld(null, 'old-home-wrap'); } });
               // Answer cards: only the lists this person's screens already loaded (visible tickets; invoices only with Sales open to them)

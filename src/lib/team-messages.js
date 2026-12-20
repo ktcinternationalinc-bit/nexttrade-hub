@@ -49,3 +49,38 @@ export function teamMessageLevel(priority) {
   if (priority === 'warning') return { label: 'IMPORTANT', ar: 'مهم', bg: '#ffb020' };
   return { label: 'INFO', ar: 'معلومة', bg: '#6fb1ff' };
 }
+
+// The tracking list (Max 19 Dec: "they're tracked somewhere"): the messages the Hub has loaded, each with who it went to, who
+// acknowledged (and when) and who has not. Problems first: messages still waiting on somebody (urgent, important, then the oldest),
+// then the ones everybody acknowledged, then the archived ones (newest first).
+export function teamMessageBoardRows(announcements, acks, teamUsers) {
+  var users = Array.isArray(teamUsers) ? teamUsers : [];
+  var allAcks = Array.isArray(acks) ? acks : [];
+  var byId = {};
+  users.forEach(function (u) { if (u) byId[u.id] = u; });
+  var nameFor = function (id, fallback) { return String((byId[id] && byId[id].name) || fallback); };
+  var rows = (Array.isArray(announcements) ? announcements : []).filter(Boolean).map(function (a) {
+    var p = teamMessageProgress(a, allAcks, users);
+    var when = {};
+    allAcks.forEach(function (k) { if (k && k.announcement_id === a.id) when[nameFor(k.user_id, 'Someone')] = k.acked_at || null; });
+    return {
+      id: a.id, message: a,
+      to: a.target_user ? nameFor(a.target_user, 'One person') : 'Everyone',
+      from: nameFor(a.posted_by, 'Admin'),
+      state: a.active === false ? 'archived' : (p.waiting.length > 0 ? 'waiting' : 'done'),
+      total: p.total,
+      acked: p.acked.map(function (n) { return { name: n, at: when[n] || null }; }),
+      waiting: p.waiting,
+    };
+  });
+  var stateOrder = { waiting: 0, done: 1, archived: 2 };
+  var levelOrder = function (r) { return r.message.priority === 'urgent' ? 0 : r.message.priority === 'warning' ? 1 : 2; };
+  return rows.sort(function (x, y) {
+    if (stateOrder[x.state] !== stateOrder[y.state]) return stateOrder[x.state] - stateOrder[y.state];
+    if (x.state === 'waiting') {
+      if (levelOrder(x) !== levelOrder(y)) return levelOrder(x) - levelOrder(y);
+      return String(x.message.created_at || '').localeCompare(String(y.message.created_at || ''));
+    }
+    return String(y.message.created_at || '').localeCompare(String(x.message.created_at || ''));
+  });
+}

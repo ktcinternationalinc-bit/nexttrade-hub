@@ -7,7 +7,9 @@
 //      answers, Saving, the red line + "Close for now" only after a failed save, the sender's own view, nothing when nothing is open;
 //   4. page.jsx: the pop-up is imported and mounted once, outside the Home tab and outside the folded old Home; it saves the same
 //      acknowledgement row; the old block, the alarm, the 60-second check and the send form are still there, unchanged;
-//   5. the look: inline dark colours only, square corners; What's New names the build.
+//   5. the look: inline dark colours only, square corners; What's New names the build;
+//   6. the who-acknowledged list: the messages still waiting first (urgent, important, then oldest), then acknowledged by all, then archived;
+//      names, times, read only; opened from the new Home for the people who can send a team message.
 //   node __tests__/test-v55-83-ahy-team-message-popup.js
 var fs = require('fs');
 var path = require('path');
@@ -20,6 +22,7 @@ function rd(rel) { return fs.readFileSync(path.join(ROOT, rel), 'utf8').replace(
 
 var TM = require('../src/lib/team-messages');
 var POP = require('../src/components/TeamMessagePopup');
+var BOARD = require('../src/components/TeamMessageBoard');
 var React = require('react');
 var RDS = require('react-dom/server');
 
@@ -150,6 +153,34 @@ var wn = rd('src/components/WhatsNewWidget.jsx');
 var top = wn.slice(wn.indexOf('export const BUILD_HISTORY = ['), wn.indexOf("{ version: 'v55.83-AHX'"));
 check('What’s New: AHY is the newest build, above AHX', /^export const BUILD_HISTORY = \[\n  \{ version: 'v55\.83-AHY', date: '2026-12-20', label: 'Team messages pop up on every screen'/.test(top));
 check('What’s New: plain words, an Arabic line, no backticks', top.indexOf('`') < 0 && /[؀-ۿ]/.test(top) && top.indexOf('superAdminOnly: true') > 0);
+
+// ── 6. who acknowledged ──
+console.log('6. The who-acknowledged list');
+var rows = TM.teamMessageBoardRows(MSGS, ACKS, USERS);
+check('waiting first (urgent, then important, then the oldest), then archived last', rows.map(function (r) { return r.id + ':' + r.state; }).join() === 'm-urgent:waiting,m-other:waiting,m-old-warn:waiting,m-done:waiting,m-new-info:waiting,m-archived:archived', rows.map(function (r) { return r.id + ':' + r.state; }));
+var rowWarn = rows.filter(function (r) { return r.id === 'm-old-warn'; })[0];
+check('a row names who it went to, who sent it, who acknowledged with the time, and who has not', rowWarn.to === 'Everyone' && rowWarn.from === 'Olive Owner' && rowWarn.total === 3 && rowWarn.acked.map(function (k) { return k.name + '@' + k.at; }).join() === 'Ben Sample@2026-12-18T16:00:00Z,Gone Sample@2026-12-18T17:00:00Z' && rowWarn.waiting.join() === 'Ana Sample', rowWarn);
+check('a message to one person names that person', rows.filter(function (r) { return r.id === 'm-urgent'; })[0].to === 'Ana Sample' && rows.filter(function (r) { return r.id === 'm-urgent'; })[0].total === 1);
+var allDone = TM.teamMessageBoardRows([MSGS[2]], [{ announcement_id: 'm-urgent', user_id: ANA, acked_at: '2026-12-19T16:00:00Z' }], USERS);
+check('everybody acknowledged → done', allDone.length === 1 && allDone[0].state === 'done' && allDone[0].waiting.length === 0);
+check('nothing loaded → an empty list, no crash', TM.teamMessageBoardRows(null, null, null).length === 0);
+function board(p) { return RDS.renderToStaticMarkup(React.createElement(BOARD.TeamMessageBoardPanel, p)); }
+var hb = board({ rows: rows, fmtWhen: function (iso) { return 'T' + String(iso).slice(8, 13); } });
+check('the list says how many are still waiting', hb.indexOf('5 messages are still waiting on somebody.') >= 0 && hb.indexOf('The newest 6 messages, the ones still waiting first.') >= 0, hb.slice(0, 600));
+check('solid blocks: Waiting for n (amber), Archived (grey)', /data-team-board="state"[^>]*background:#ffb020[^>]*color:#000000[^>]*>Waiting for 1</.test(hb) && /data-team-board="state"[^>]*background:#8b97a6[^>]*>Archived</.test(hb));
+check('names and times of the people who acknowledged; names of the people who have not', hb.indexOf('Acknowledged: Ben Sample (T18T16), Gone Sample (T18T17)') >= 0 && hb.indexOf('Not acknowledged: Ana Sample') >= 0 && hb.indexOf('2 OF 3 ACKNOWLEDGED') >= 0);
+check('all acknowledged shows green', /background:#3ddc97[^>]*>All acknowledged</.test(board({ rows: allDone })));
+check('empty list has its own line', board({ rows: [] }).indexOf('No team message has been sent yet.') >= 0);
+check('read only: one Close button, nothing that sends, changes or archives', (hb.match(/<button/g) || []).length === 1 && /data-team-board="close"/.test(hb) && hb.indexOf('This list only shows.') >= 0);
+check('closed → nothing drawn; open → the list', RDS.renderToStaticMarkup(React.createElement(BOARD.default, { open: false, announcements: MSGS, acks: ACKS, teamUsers: USERS })) === ''
+  && RDS.renderToStaticMarkup(React.createElement(BOARD.default, { open: true, announcements: MSGS, acks: ACKS, teamUsers: USERS })).indexOf('Team messages · who acknowledged') >= 0);
+var bsrc = rd('src/components/TeamMessageBoard.jsx');
+check('the list: inline colours only, square corners, under the acknowledge pop-up', bsrc.indexOf("'use client';") === 0 && bsrc.indexOf('className') < 0 && (bsrc.match(/borderRadius: (\d+)/g) || []).every(function (m) { return m === 'borderRadius: 2'; }) && /zIndex: 900/.test(bsrc) && !/supabase|dbInsert|dbUpdate|fetch\(/.test(bsrc));
+check('TeamMessageBoard is imported (runtime import present)', /^import TeamMessageBoard from '\.\.\/components\/TeamMessageBoard';/m.test(page));
+var boardAt = page.indexOf('<TeamMessageBoard ');
+check('the list is mounted once, with the windows that open on every screen', boardAt > mountAt && boardAt < searchAt && page.indexOf('<TeamMessageBoard ', boardAt + 1) < 0 && page.slice(boardAt, searchAt).indexOf('open={teamBoardOpen} onClose={() => setTeamBoardOpen(false)}') >= 0);
+check('it opens from the new Home, for the people who can send a team message', page.indexOf("if (isAdmin) nhAlso.push({ label: 'Team messages · who acknowledged', onClick: function () { setTeamBoardOpen(true); } });") > page.indexOf("nhAlso.push({ label: 'Message the team'"));
+check('What’s New tells where the list is', top.indexOf('Team messages · who acknowledged') > 0);
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
 process.exit(fail ? 1 : 0);
