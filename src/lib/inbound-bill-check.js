@@ -25,6 +25,8 @@
 //  • Billed twice: another active trucking bill whose reference names the same load, or a charge line on another active bill that
 //    names it (descriptionNamesReference, whole token, 6+) — counted when that other bill is validated or came in first, like the
 //    outbound duplicate rule, so two open bills never both point at each other.
+//  • Vendor bill for the goods (Max 20 Dec, added the same day): an active supplier bill whose reference names the load, or one a
+//    person linked to the same warehouse receipt. None = an issue.
 //  • The check could not run (receipts unreadable): the outbound "check unavailable" pattern — the Hub never reports a discrepancy
 //    it could not check, and the bill waits for a working check before it can be validated.
 // SWC-safe: var + string concatenation.
@@ -180,7 +182,7 @@ export function inboundLoadCandidates(bill, refs, receipts, links) {
   return { via: 'reference', receipts: Object.keys(found).sort().map(function (k) { return found[k]; }) };
 }
 
-// ── the check itself (pure): ctx = { receipts, links, rules, otherBills, namingLines, searches, copyUpdated } ───────────────────────
+// ── the check itself (pure): ctx = { receipts, links, rules, otherBills, namingLines, searches, copyUpdated, supplierBills, supplierLinks } ───────────────────────
 // searches: the Hub's earlier look-ups of a load number in the warehouse (wc_ref_searches: ref_norm, found, at) · copyUpdated: when
 // the Hub last stored a warehouse receipt — so "not found" says whether the warehouse was asked, never more than the Hub knows
 // otherBills: other ACTIVE bills (any type; only not-disputed trucking bills are compared) · namingLines: [{ bill, line }] lines of
@@ -304,6 +306,35 @@ export function compareInboundBill(bill, lines, ctx) {
         { rule_id: hits.map(function (h) { return h.key; }).sort().join(','), actual: amount === null ? undefined : amount / 100 }));
     }
   }
+
+  // 5. the vendor bill for the goods on this load. Max, 20 Dec 2026: "Inbound bill from trucking should have corresponding associated
+  // vendor bill as one of checks." An active SUPPLIER bill whose reference names the load (the same whole-number rule), or one a person
+  // linked to the same warehouse receipt (Warehouse check link, latest answer wins). None = an issue, answered like the others.
+  result.vendor_bills = [];
+  if (loadRefs.length) {
+    var receiptIds = ready.concat(waiting).filter(function (r) { return !r.missing; }).map(function (r) { return String(r.id); });
+    var lastLink = {};
+    (c.supplierLinks || []).forEach(function (l) { if (!l) { return; } var k = String(l.bill_id) + '|' + String(l.receipt_id); if (!lastLink[k] || String(lastLink[k].at || '') <= String(l.at || '')) { lastLink[k] = l; } });
+    var vbSeen = {};
+    (c.supplierBills || []).forEach(function (o) {
+      if (!o || String(o.id) === String(bill.id) || o.record_status !== 'active' || o.bill_type !== 'supplier' || vbSeen[o.id]) { return; }
+      var heads = billLoadReferences(o);
+      var byRef = loadRefs.some(function (L) { return heads.some(function (h) { return h.norm === L.norm || descriptionNamesReference(h.raw, L.raw, INBOUND_MIN_REFERENCE) || descriptionNamesReference(L.raw, h.raw, INBOUND_MIN_REFERENCE); }); });
+      var byLink = receiptIds.some(function (rid) { var l = lastLink[String(o.id) + '|' + rid]; return !!l && l.state === 'confirmed'; });
+      if (!byRef && !byLink) { return; }
+      vbSeen[o.id] = true;
+      result.vendor_bills.push({ id: o.id, vendor: text(o.vendor_name) || null, bill_number: text(o.bill_number) || null, total: cents(o.total_amount) === null ? null : cents(o.total_amount) / 100,
+        validation_status: o.validation_status || null, disputed: o.disputed === true, via: byRef ? 'reference' : 'link' });
+    });
+    result.checked++;
+    var vbLoad = loadRefs[0].raw;
+    if (!result.vendor_bills.length) {
+      flags.push(flag('no_vendor_bill', 'No vendor bill for the goods on load ' + vbLoad + ' is in the Hub (a supplier bill with this load number, or one linked to the same warehouse receipt). Check the goods were billed by the supplier, or say why there is none yet.',
+        { rule_id: loadRefs.map(function (L) { return L.norm; }).join(',') }));
+    } else {
+      notes.push({ code: 'INBOUND_VENDOR_BILL', text: 'Vendor bill for the goods on load ' + vbLoad + ': ' + result.vendor_bills.map(function (v) { return (v.vendor || 'a vendor') + ' bill ' + (v.bill_number || '(no number)') + (v.total === null ? '' : ' (' + dollars(Math.round(v.total * 100)) + (v.validation_status === 'validated' ? ', validated' : '') + (v.disputed ? ', disputed' : '') + ')'); }).join('; ') + '.' });
+    }
+  }
   return result;
 }
 
@@ -364,7 +395,12 @@ export async function checkInboundTruckingBill(db, bill, lines, rules, env, cach
   if (!isInboundTruckingBill(bill)) { return null; }
   var cfg = receiptsFeedConfig(env || process.env);
   var source = cfg && cfg.source;
-  if (!source) { throw new Error('The warehouse receipts are not set up in the Hub' + (cfg && cfg.error ? ' (' + cfg.error + ')' : '') + '.'); }
+  // receipts not set up in the Hub at all (a settings state, as the Bills list treats it: nothing shown) → said plainly, nothing compared,
+  // never an invented issue. A receipts read that FAILS throws below (the caller: check could not run, validation waits).
+  if (!source) {
+    return { build: INBOUND_CHECK_BUILD, not_set_up: true, flags: [], references: billLoadReferences(bill).map(function (r) { return r.raw; }), load: null, loads: [], bonded_on_bill: billChargesBond(lines), comparisons: [], vendor_bills: [], checked: 0,
+      notes: [{ code: 'INBOUND_NOT_SET_UP', text: 'The warehouse receipts are not set up in the Hub' + (cfg && cfg.error ? ' (' + cfg.error + ')' : '') + ', so this inbound bill was not compared with the warehouse.' }] };
+  }
   var refs = billLoadReferences(bill);
   var links = await fetchAllRows(function () { return db.from('wc_links').select('bill_id, receipt_id, source, state, at').eq('source', source).eq('bill_id', bill.id).order('id'); });
   var ids = {};
@@ -395,7 +431,7 @@ export async function checkInboundTruckingBill(db, bill, lines, rules, env, cach
     var t = (raw.toUpperCase().match(/[A-Z0-9]+/g) || []).sort(function (a, b) { return b.length - a.length; })[0];
     if (t && t.length >= 3 && tokens.indexOf(t) < 0) { tokens.push(t); }
   });
-  var otherBills = []; var namingLines = [];
+  var otherBills = []; var namingLines = []; var supplierBills = []; var supplierLinks = [];
   if (tokens.length) {
     var headerFilter = [];
     tokens.forEach(function (t) { ['other_reference', 'warehouse_reference', 'release_number'].forEach(function (f) { headerFilter.push(f + '.ilike.%' + t + '%'); }); });
@@ -412,6 +448,21 @@ export async function checkInboundTruckingBill(db, bill, lines, rules, env, cach
       more.forEach(function (b) { byId[String(b.id)] = b; });
     }
     found.forEach(function (l) { var b = byId[String(l.bill_id)]; if (b) { namingLines.push({ bill: b, line: l }); } });
+    // 5. the goods bill: active supplier bills whose reference names one of the load numbers
+    supplierBills = await fetchAllRows(function () { return db.from('vendor_bills').select('id, bill_number, vendor_name, bill_date, created_at, total_amount, currency, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, validation_status, record_status, disputed')
+      .eq('record_status', 'active').eq('bill_type', 'supplier').neq('id', bill.id).or(headerFilter.join(',')).order('id'); });
   }
-  return compareInboundBill(bill, lines, { receipts: receipts, links: links, rules: rules, otherBills: otherBills, namingLines: namingLines, searches: searches, copyUpdated: copyUpdated });
+  // 5. …or a supplier bill a person linked to the same warehouse receipt
+  var rIds = Object.keys(versions);
+  if (rIds.length) {
+    supplierLinks = await fetchAllRows(function () { return db.from('wc_links').select('bill_id, receipt_id, source, state, at').eq('source', source).in('receipt_id', rIds).neq('bill_id', bill.id).order('id'); });
+    var haveS = {}; supplierBills.forEach(function (b) { haveS[String(b.id)] = true; });
+    var needS = []; supplierLinks.forEach(function (l) { var k = String(l.bill_id); if (!haveS[k] && needS.indexOf(k) < 0) { needS.push(k); } });
+    for (var j = 0; j < needS.length; j += 100) {
+      var chunkS = needS.slice(j, j + 100);
+      var moreS = await fetchAllRows(function () { return db.from('vendor_bills').select('id, bill_number, vendor_name, bill_date, created_at, total_amount, currency, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, validation_status, record_status, disputed').in('id', chunkS).eq('record_status', 'active').eq('bill_type', 'supplier').order('id'); });
+      supplierBills = supplierBills.concat(moreS);
+    }
+  }
+  return compareInboundBill(bill, lines, { receipts: receipts, links: links, rules: rules, otherBills: otherBills, namingLines: namingLines, searches: searches, copyUpdated: copyUpdated, supplierBills: supplierBills, supplierLinks: supplierLinks });
 }

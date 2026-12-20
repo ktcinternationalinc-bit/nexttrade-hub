@@ -91,7 +91,8 @@ export async function runPriceCheck(db, billId, pre, opts) {
   }
   if (inbound) {
     stored.inbound = { build: inbound.build || null, references: inbound.references || [], load: inbound.load || null, loads: inbound.loads || [], bonded_on_bill: inbound.bonded_on_bill == null ? null : inbound.bonded_on_bill,
-      comparisons: inbound.comparisons || [], notes: inbound.notes || [], checked: inbound.checked || 0, unavailable: inbound.unavailable === true };
+      comparisons: inbound.comparisons || [], notes: inbound.notes || [], checked: inbound.checked || 0, unavailable: inbound.unavailable === true,
+      vendor_bills: inbound.vendor_bills || [], not_set_up: inbound.not_set_up === true };
   }
   if (manualIssue) stored.shipping_issue = manualIssue;
   if (b.data.validation_status === 'validated' || o.readOnly) { return { ok: true, check: stored, lines: pc.split_lines, commission_rule: cr, bill: b.data, unsaved: true }; }

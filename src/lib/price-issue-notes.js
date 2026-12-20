@@ -103,6 +103,7 @@ export function issuePlainTitle(flag) {
   if (c === 'shipment_inbound_bond_differs') { return 'The bond charge does not match bonded / not bonded in the warehouse'; }
   if (c === 'shipment_inbound_amount_differs') { return 'Billed ' + moreLess(f) + ' the usual amount for this load'; }
   if (c === 'shipment_inbound_billed_twice') { return 'This load is also on another bill (possible double billing)'; }
+  if (c === 'shipment_inbound_no_vendor_bill') { return 'No vendor bill for the goods on this load'; }
   if (c === 'shipment_inbound_check_unavailable') { return 'The inbound warehouse check could not run'; }
   if (c === 'LINES_TOTAL') { return 'The bill lines do not add up to the total'; }
   if (c === 'QTY_X_PRICE') { return 'A line’s quantity × rate does not match its amount'; }

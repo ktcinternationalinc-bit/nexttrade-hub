@@ -24,7 +24,8 @@ function receipt(x) { return Object.assign({ id: '501', source: 'nextrade-stagin
 var BONDED_LINES = [{ line_no: 1, description: 'Freight Charges', amount: 330, line_kind: 'charge' }, { line_no: 2, description: 'Bond', amount: 150, line_kind: 'charge' }, { line_no: 3, description: 'Warehouse Entry', amount: 120, line_kind: 'charge' }];
 var PLAIN_LINES = [{ line_no: 1, description: 'Freight Charges', amount: 380, line_kind: 'charge' }];
 function codes(r) { return r.flags.map(function (f) { return f.code; }).sort(); }
-function cmp(b, lines, ctx) { return IB.compareInboundBill(b, lines, Object.assign({ receipts: [], links: [], rules: RULES, otherBills: [], namingLines: [], searches: [], copyUpdated: '2026-12-01T00:00:00Z' }, ctx || {})); }
+var GOODS = { id: 'g-1', vendor_name: 'Northwind Mills', bill_number: 'NM-55', bill_type: 'supplier', shipment_direction: 'inbound', other_reference: '70100001', record_status: 'active', validation_status: 'validated', disputed: false, total_amount: 4200 };
+function cmp(b, lines, ctx) { return IB.compareInboundBill(b, lines, Object.assign({ receipts: [], links: [], rules: RULES, otherBills: [], namingLines: [], searches: [], copyUpdated: '2026-12-01T00:00:00Z', supplierBills: [GOODS], supplierLinks: [] }, ctx || {})); }
 
 // ================================================================ Part 1 — the rules
 console.log('Part 1 — the rules');
@@ -92,6 +93,19 @@ var monthly = { id: 'm-1', vendor_name: 'NexPac Corporation', bill_number: 'NP-7
 var r22 = cmp(bill(), BONDED_LINES, { receipts: [receipt()], namingLines: [{ bill: monthly, line: { id: 'l-7', line_no: 7, line_kind: 'charge', description: 'Freight 70100001 - Delivered', amount: 600 } }] });
 check('4. a line of a monthly freight bill names the same load → billed_twice, naming the bill and the line', r22.flags.length === 1 && /NP-7 line 7/.test(r22.flags[0].text) && /Freight 70100001 - Delivered/.test(r22.flags[0].text), r22.flags);
 check('4. a line naming a longer number that only contains the load (170100001) is not the same load', cmp(bill(), BONDED_LINES, { receipts: [receipt()], namingLines: [{ bill: monthly, line: { id: 'l-8', line_no: 8, line_kind: 'charge', description: 'Freight 170100001', amount: 600 } }] }).flags.length === 0);
+// 5. the vendor bill for the goods (Max 20 Dec: "Inbound bill from trucking should have corresponding associated vendor bill as one of checks")
+check('5. the goods bill with the same load number is found and named (vendor, number, amount, validated)', r1.vendor_bills.length === 1 && r1.vendor_bills[0].bill_number === 'NM-55' && r1.vendor_bills[0].via === 'reference' && r1.notes.some(function (n) { return n.code === 'INBOUND_VENDOR_BILL' && /Northwind Mills bill NM-55 \(\$4,200\.00, validated\)/.test(n.text); }), [r1.vendor_bills, r1.notes]);
+var v0 = cmp(bill(), BONDED_LINES, { receipts: [receipt()], supplierBills: [] });
+check('5. no vendor bill for the goods on the load → no_vendor_bill, naming the load (answered like the others, never a stop)', v0.flags.length === 1 && v0.flags[0].code === 'shipment_inbound_no_vendor_bill' && /load 70100001/.test(v0.flags[0].text) && PIN.noteRule(v0.flags[0]) === 'note' && v0.flags[0].rule_id === '70100001', v0.flags);
+var v1 = cmp(bill(), BONDED_LINES, { receipts: [receipt()], supplierBills: [Object.assign({}, GOODS, { other_reference: null })], supplierLinks: [{ bill_id: 'g-1', receipt_id: '501', state: 'confirmed', at: '2026-10-04' }] });
+check('5. a goods bill a person linked to the same warehouse receipt counts (no load number on it)', v1.flags.length === 0 && v1.vendor_bills.length === 1 && v1.vendor_bills[0].via === 'link', v1);
+var v2 = cmp(bill(), BONDED_LINES, { receipts: [receipt()], supplierBills: [Object.assign({}, GOODS, { other_reference: null })], supplierLinks: [{ bill_id: 'g-1', receipt_id: '501', state: 'confirmed', at: '2026-10-04' }, { bill_id: 'g-1', receipt_id: '501', state: 'rejected', at: '2026-10-05' }] });
+check('5. …unless the latest answer on that link is “not this receipt”', v2.flags.some(function (f) { return f.code === 'shipment_inbound_no_vendor_bill'; }), v2.flags);
+check('5. a deleted goods bill, or a bill of another type (trucking, bonded) with the load number, is not the vendor bill', cmp(bill(), BONDED_LINES, { receipts: [receipt()], supplierBills: [Object.assign({}, GOODS, { record_status: 'deleted' }), Object.assign({}, GOODS, { id: 'g-2', bill_type: 'trucking' }), Object.assign({}, GOODS, { id: 'g-3', bill_type: 'bonded_brokerage' })] }).flags.some(function (f) { return f.code === 'shipment_inbound_no_vendor_bill'; }));
+var v3 = cmp(bill(), BONDED_LINES, { receipts: [receipt()], supplierBills: [Object.assign({}, GOODS, { disputed: true, validation_status: 'pending' })] });
+check('5. a disputed goods bill still counts as the vendor bill, and is shown as disputed', v3.flags.length === 0 && v3.notes.some(function (n) { return n.code === 'INBOUND_VENDOR_BILL' && /disputed/.test(n.text); }), v3);
+check('5. a goods bill naming a longer number (170100001) is not the vendor bill of load 70100001', cmp(bill(), BONDED_LINES, { receipts: [receipt()], supplierBills: [Object.assign({}, GOODS, { other_reference: '170100001' })] }).flags.some(function (f) { return f.code === 'shipment_inbound_no_vendor_bill'; }));
+check('5. no load number on the bill → only “no load number” (the vendor bill cannot be looked for yet)', !r9.flags.some(function (f) { return f.code === 'shipment_inbound_no_vendor_bill'; }));
 check('every inbound issue is answered like the outbound ones (a decision, never a stop) — only "check could not run" stops', [r3, r5, r9, r11, r13, r15, r21].every(function (r) { return r.flags.every(function (f) { return PIN.noteRule(f) === 'note'; }); }) && PIN.noteRule({ code: 'shipment_inbound_check_unavailable', blocking: true }) === 'fix');
 
 // rates
@@ -154,12 +168,14 @@ tbl('bill_price_rules').push(RULES[0], RULES[1]);
 tbl('bill_commission_rules');
 tbl('pl_warehouse_settings').push({ key: 'active_source', value: SRC });
 tbl('pl_warehouse_shipping'); tbl('pl_release_part_estimates'); tbl('wc_links'); tbl('wc_ref_searches'); tbl('hub_audit_log');
+['70100001', '70100077', '70100640'].forEach(function (load, i) { tbl('vendor_bills').push(Object.assign({}, GOODS, { id: 'goods-' + i, bill_number: 'NM-' + load, other_reference: load, bill_date: '2026-10-01', created_at: '2026-10-01T00:00:00Z', currency: 'USD' })); });
 storeReceipt(receipt());
 var BLS = require(path.join(root, 'src/lib/bill-lines-server.js'));
 
 (async function () {
   addBill(bill({ id: 'in-1' }), BONDED_LINES);
   var a = await BLS.runPriceCheck(db, 'in-1', null, { env: ENV });
+  check('vendor bill (database): the goods bill with the same load number is found and kept on the check', a.ok && (a.check.inbound.vendor_bills || []).length === 1 && a.check.inbound.vendor_bills[0].bill_number === 'NM-70100001', a.check.inbound);
   check('an inbound trucking bill: the check runs and finds the load; no issue; saved on the open bill', a.ok && a.check.flags.length === 0 && a.check.inbound && a.check.inbound.load && a.check.inbound.load.receipt_id === '501' && billRow('in-1').price_check && billRow('in-1').price_check.inbound.load.receipt_id === '501', a.check);
   check('the stored check keeps what was found (references, load, bond on the bill, comparisons, notes, build)', a.check.inbound.references[0] === '70100001' && a.check.inbound.bonded_on_bill === true && a.check.inbound.comparisons[0].expected === 600 && a.check.inbound.build === IB.INBOUND_CHECK_BUILD && !('shipment_comparisons' in a.check), a.check.inbound);
 
@@ -185,7 +201,7 @@ var BLS = require(path.join(root, 'src/lib/bill-lines-server.js'));
   check('receipts unreadable while VALIDATING (requireShipping) → an error, nothing validated', !b5v.ok && /could not be read/.test(b5v.error), b5v);
   fail.wc_receipt_versions = false;
   var b5n = await BLS.runPriceCheck(db, 'in-5', null, { env: {} });
-  check('receipts not set up in the Hub → check could not run (stopping), never "no load"', b5n.ok && b5n.check.flags.length === 1 && b5n.check.flags[0].code === 'shipment_inbound_check_unavailable', b5n.check.flags);
+  check('receipts not SET UP in the Hub at all (as the Bills list: nothing shown) → said in a note, nothing compared, no invented issue', b5n.ok && b5n.check.flags.length === 0 && b5n.check.inbound.not_set_up === true && /not set up/.test(b5n.check.inbound.notes[0].text), b5n.check);
 
   // outbound untouched
   addBill(bill({ id: 'out-1', bill_number: 'HH-OUT', shipment_direction: 'outbound', other_reference: null, release_number: '1002-4242', total_amount: 600 }), BONDED_LINES);
@@ -250,7 +266,7 @@ var BLS = require(path.join(root, 'src/lib/bill-lines-server.js'));
 
   // ================================================================ Part 4 — titles, the route, the screen (source)
   console.log('Part 4 — plain titles, the route, the screen');
-  var codesAll = ['no_reference', 'load_not_found', 'not_received', 'load_several', 'bond_differs', 'amount_differs', 'billed_twice', 'check_unavailable'];
+  var codesAll = ['no_reference', 'load_not_found', 'not_received', 'load_several', 'bond_differs', 'amount_differs', 'billed_twice', 'no_vendor_bill', 'check_unavailable'];
   check('every inbound issue has a plain title (no codes on screen)', codesAll.every(function (c) { var t = PIN.issuePlainTitle({ code: 'shipment_inbound_' + c }); return t && t !== 'An issue the Hub found' && !/shipment_/.test(t); }));
   check('plain titles say which kind: sale release vs no number; not read yet vs warehouse has none; more / less than usual', PIN.issuePlainTitle({ code: 'shipment_inbound_no_reference', rule_id: 'sale:1002777' }) === 'The bill names a sale release, not an inbound load' && PIN.issuePlainTitle({ code: 'shipment_inbound_load_not_found', missing: 'warehouse_has_none' }) === 'The warehouse has no receipt for this load' && PIN.issuePlainTitle({ code: 'shipment_inbound_amount_differs', expected: 600, actual: 650 }) === 'Billed more than the usual amount for this load');
   check('outbound titles unchanged', PIN.issuePlainTitle({ code: 'shipment_check_unavailable' }) === 'The Warehouse order check could not run' && PIN.issuePlainTitle({ code: 'shipment_duplicate_bill' }) === 'This release already has a bill like this (possible duplicate)');

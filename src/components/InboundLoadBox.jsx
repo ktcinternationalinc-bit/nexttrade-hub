@@ -38,6 +38,9 @@ export default function InboundLoadBox(p) {
     }
     rows.push(['Bond charged on the bill', ib.bonded_on_bill === true ? 'Yes' : ib.bonded_on_bill === false ? 'No' : 'No lines yet', bondOff ? '#991b1b' : '#0f172a']);
     if (cmp) { rows.push(['Usual amount', money(cmp.expected) + ' (' + cmp.source + ') · billed ' + money(cmp.actual) + (amountOff ? ' — different' : ' — same'), amountOff ? '#991b1b' : '#065f46']); }
+    var vbs = ib.vendor_bills || [];
+    if (vbs.length) { rows.push(['Vendor bill for the goods', '✓ ' + vbs.map(function (v) { return (v.vendor || 'Vendor') + ' bill ' + (v.bill_number || '(no number)') + (v.total == null ? '' : ' · ' + money(v.total)) + (v.validation_status === 'validated' ? ' · validated' : '') + (v.disputed ? ' · disputed' : ''); }).join('; '), '#065f46']); }
+    else if (flags.some(function (f) { return f.code === 'shipment_inbound_no_vendor_bill'; })) { rows.push(['Vendor bill for the goods', '✕ None in the Hub for this load', '#991b1b']); }
   }
   return <div data-testid="inbound-load-box" className="mt-1 rounded-lg p-3" style={{ background: '#f8fafc', border: '1px solid #e2e8f0', color: '#0f172a', fontSize: 12 }}>
     <div className="flex flex-wrap items-center gap-2">
@@ -45,11 +48,12 @@ export default function InboundLoadBox(p) {
       {p.canRun && <button type="button" disabled={!!p.busy} onClick={function () { p.onCheck(true); }} className="rounded-lg px-2 py-1 font-bold disabled:opacity-50" style={{ background: '#ffffff', color: '#1e293b', border: '1px solid #94a3b8' }}>{ib ? '↻ Find the load again & compare' : '🔎 Find the load in the warehouse & compare'}</button>}
     </div>
     {!ib && <div style={{ marginTop: 6, color: '#475569', fontSize: 12 }}>Not checked yet.{p.canRun ? ' Press the button: the Hub asks the warehouse for the load number on the bill and compares the bill with what was received.' : ''}</div>}
+    {ib && ib.not_set_up && <div style={{ marginTop: 6, color: '#92400e', fontSize: 12, fontWeight: 700 }}>The warehouse receipts are not set up in the Hub, so this bill was not compared with the warehouse.</div>}
     {ib && ib.unavailable && <div style={{ marginTop: 6, color: '#991b1b', fontSize: 12, fontWeight: 700 }}>The warehouse receipts could not be read, so nothing was compared. Press the button again.</div>}
     {rows.length > 0 && <table className="mt-2" style={{ borderCollapse: 'collapse', width: '100%', background: '#ffffff', border: '1px solid #e2e8f0' }}><tbody>
       {rows.map(function (r) { return <tr key={r[0]}><td style={HEAD}>{r[0]}</td><td style={Object.assign({}, CELL, { color: r[2], fontWeight: r[2] === '#0f172a' ? 400 : 700 })}>{r[1]}</td></tr>; })}
     </tbody></table>}
-    {ib && (ib.notes || []).length > 0 && <ul className="mt-2" style={{ margin: '6px 0 0 16px', padding: 0, color: '#475569', fontSize: 11 }}>
+    {ib && !ib.not_set_up && (ib.notes || []).length > 0 && <ul className="mt-2" style={{ margin: '6px 0 0 16px', padding: 0, color: '#475569', fontSize: 11 }}>
       {(ib.notes || []).map(function (n, i) { return <li key={i} style={{ color: '#475569' }}>{n.text}</li>; })}
     </ul>}
     {flags.length > 0 && <div style={{ marginTop: 6, color: '#92400e', fontSize: 12, fontWeight: 700 }}>{flags.length} issue{flags.length === 1 ? '' : 's'} found — answer each one below (✓ Validated or ✗ Disputed, and why).</div>}
@@ -59,6 +63,7 @@ export default function InboundLoadBox(p) {
         <li style={{ color: '#475569' }}><b style={{ color: '#334155' }}>Bonded</b> — does the bond charge on the bill match bonded / not bonded in the warehouse?</li>
         <li style={{ color: '#475569' }}><b style={{ color: '#334155' }}>Amount</b> — is it the vendor’s usual amount for that kind of load? The usual amounts are set in 💸 Bills → Price rules (words INBOUND BONDED LOAD / INBOUND NOT BONDED LOAD, a fixed amount).</li>
         <li style={{ color: '#475569' }}><b style={{ color: '#334155' }}>Billed twice</b> — does another bill, or a line on a monthly freight bill, name the same load?</li>
+        <li style={{ color: '#475569' }}><b style={{ color: '#334155' }}>Vendor bill</b> — is the supplier’s bill for the goods on this load in the Hub (same load number, or linked to the same warehouse receipt)?</li>
       </ol>
       <p className="mt-1" style={{ fontSize: 11, color: '#64748b' }}>The button reads the warehouse only (nothing changes there) and keeps what it found in the Hub’s copy of the warehouse receipts. It changes nothing on the bill except the list of issues below.</p>
     </details>
