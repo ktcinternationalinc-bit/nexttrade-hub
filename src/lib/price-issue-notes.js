@@ -95,6 +95,15 @@ export function issuePlainTitle(flag) {
   if (c === 'shipment_estimate_missing') { return 'No estimate to compare this cost with'; }
   if (c === 'shipment_manual') { return 'Flagged for review by a person'; }
   if (c === 'shipment_check_unavailable') { return 'The Warehouse order check could not run'; }
+  // inbound trucking bills (Max 20 Dec) — inbound-bill-check.js
+  if (c === 'shipment_inbound_no_reference') { return /^sale:/.test(String(f.rule_id || '')) ? 'The bill names a sale release, not an inbound load' : 'The bill names no load number'; }
+  if (c === 'shipment_inbound_load_not_found') { return f.missing === 'warehouse_has_none' ? 'The warehouse has no receipt for this load' : 'The Hub has not read this load from the warehouse yet'; }
+  if (c === 'shipment_inbound_not_received') { return 'The load is not fully received in the warehouse'; }
+  if (c === 'shipment_inbound_load_several') { return 'More than one warehouse receipt has this load number'; }
+  if (c === 'shipment_inbound_bond_differs') { return 'The bond charge does not match bonded / not bonded in the warehouse'; }
+  if (c === 'shipment_inbound_amount_differs') { return 'Billed ' + moreLess(f) + ' the usual amount for this load'; }
+  if (c === 'shipment_inbound_billed_twice') { return 'This load is also on another bill (possible double billing)'; }
+  if (c === 'shipment_inbound_check_unavailable') { return 'The inbound warehouse check could not run'; }
   if (c === 'LINES_TOTAL') { return 'The bill lines do not add up to the total'; }
   if (c === 'QTY_X_PRICE') { return 'A line’s quantity × rate does not match its amount'; }
   if (c === 'UNIT_MISMATCH') { return 'Billed in a different unit than the price rule'; }

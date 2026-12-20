@@ -1,6 +1,7 @@
 // v55.83-RQ — server side of bill lines, the commission split and the price check (rules in ./bill-lines.js).
 import { shapeLine, splitBill, priceCheck, commissionRuleFor } from './bill-lines';
 import { checkShippingBill, isShippingBill } from './shipping-bill-check';
+import { isInboundTruckingBill, isInboundRateRule, checkInboundTruckingBill } from './inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
 
 export async function loadCommissionRules(db) {
   try { var r = await db.from('bill_commission_rules').select('*'); return r.error ? [] : (r.data || []).filter(function (x) { return x.active !== false; }); } catch (e) { return []; }
@@ -54,7 +55,9 @@ export async function runPriceCheck(db, billId, pre, opts) {
   if (L.error) { return { error: L.error.message, sql_missing: true }; }
   var rules = pre && pre.rules ? pre.rules : await loadPriceRules(db); var crs = pre && pre.crs ? pre.crs : await loadCommissionRules(db);
   var cr = commissionRuleFor(crs, b.data.vendor_name);
-  var pc = priceCheck(b.data, L.lines, rules, cr);
+  // an inbound-load rate (Price rules words INBOUND + BONDED / NOT BONDED) is compared with the whole bill by the inbound check below,
+  // never line by line: it is left out here (no such rule = nothing changes)
+  var pc = priceCheck(b.data, L.lines, rules.filter(function (r) { return !isInboundRateRule(r); }), cr);
   const reviewBill = { ...b.data, ...(o.shippingFields || {}) };
   let shipment = { flags: [], releases: [] };
   try {
@@ -62,6 +65,18 @@ export async function runPriceCheck(db, billId, pre, opts) {
   } catch (error) {
     if (o.requireShipping) return { error: 'Shipping costs and the Warehouse order could not be checked. Try again before validating.' };
     shipment.flags = [{ code: 'shipment_check_unavailable', text: 'The Warehouse order and shipping estimate could not be checked. Run the shipping check again.', blocking: true }];
+  }
+  // Inbound trucking bills (Max 20 Dec): load found and received, bonded, usual amount, billed twice — inbound-bill-check.js.
+  // Add-only: an outbound bill never reaches this (isShippingBill above is outbound / unset only; this is inbound only).
+  var inbound = null;
+  if (isInboundTruckingBill(reviewBill)) {
+    try {
+      inbound = await checkInboundTruckingBill(db, reviewBill, L.lines, rules, o.env || process.env, pre && pre.inboundCache);
+    } catch (eIn) {
+      if (o.requireShipping) return { error: 'The warehouse receipts could not be read, so this inbound trucking bill could not be checked. Try again before validating.' };
+      inbound = { unavailable: true, flags: [{ code: 'shipment_inbound_check_unavailable', text: 'The warehouse receipts could not be read, so the load, the bond and the amount of this inbound bill were not checked. Run the check again.', blocking: true }], notes: [], loads: [], comparisons: [], references: [] };
+    }
+    shipment.flags = shipment.flags.concat(inbound.flags);
   }
   const manualIssue = o.shippingIssue || b.data.price_check?.shipping_issue || null;
   if (manualIssue) shipment.flags.push({ code: 'shipment_manual', rule_id: manualIssue, text: manualIssue });
@@ -73,6 +88,10 @@ export async function runPriceCheck(db, billId, pre, opts) {
     stored.shipment_match = shipment.match;
     stored.shipment_comparisons = shipment.comparisons;
     stored.shipment_orders = shipment.orders;
+  }
+  if (inbound) {
+    stored.inbound = { build: inbound.build || null, references: inbound.references || [], load: inbound.load || null, loads: inbound.loads || [], bonded_on_bill: inbound.bonded_on_bill == null ? null : inbound.bonded_on_bill,
+      comparisons: inbound.comparisons || [], notes: inbound.notes || [], checked: inbound.checked || 0, unavailable: inbound.unavailable === true };
   }
   if (manualIssue) stored.shipping_issue = manualIssue;
   if (b.data.validation_status === 'validated' || o.readOnly) { return { ok: true, check: stored, lines: pc.split_lines, commission_rule: cr, bill: b.data, unsaved: true }; }
@@ -116,7 +135,7 @@ export async function recheckOpenBills(db, opts) {
   }
   var todo = rows.filter(function (x) { return (Number(x.total_amount) || 0) - (paid[x.id] || 0) > 0.005; })
     .sort(function (a, b) { return String(b.bill_date || '').localeCompare(String(a.bill_date || '')); });
-  var n = 0; var pre = { rules: await loadPriceRules(db), crs: await loadCommissionRules(db) };
+  var n = 0; var pre = { rules: await loadPriceRules(db), crs: await loadCommissionRules(db), inboundCache: {} };
   for (var i = 0; i < todo.length; i++) {
     if (Date.now() - started > budget) { break; }
     var x = await runPriceCheck(db, todo[i].id, pre, { actorId: o.actorId }); if (x && x.ok) { n++; }

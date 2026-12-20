@@ -38,6 +38,7 @@ import { importSort, BILL_TYPE_LABEL, BILL_DIRECTIONS } from '../../../../lib/bi
 import { autoValidatePayroll } from '../../../../lib/payroll-auto-validate-server'; // v55.83-AAD
 import { inboundAutoLinkAfterValidation } from '../../../../lib/inbound-autolink-server'; // Max 5 Dec — link loads to freight lines by itself
 import { saveBillLines, runPriceCheck, loadLines, loadPriceRules, loadCommissionRules, recheckOpenBills } from '../../../../lib/bill-lines-server'; // v55.83-RQ
+import { isInboundTruckingBill, isInboundRateRule, findInboundReceipts, lookUpInboundLoads } from '../../../../lib/inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
 import { commissionRuleFor, productInventory, spendReport, periodRange, normText, shapeLine, priceCheck as priceCheckPure, defaultDirectionFor } from '../../../../lib/bill-lines';
 import { billDupVerdict } from '../../../../lib/bill-dup-server'; // v55.83-QH
 import { noteRule, missingIssueNotes, composeResolution, cleanIssueNotes, missingIssueDecisions, decisionNotes, composeHowVerified, decisionRows, stampDecisions } from '../../../../lib/price-issue-notes'; // v55.83-AEF — a note for every issue · AEL — Validated / Disputed under each issue
@@ -345,7 +346,7 @@ export async function POST(req) {
     function missingRel(e) { return /does not exist|schema cache|Could not find the table/i.test(String((e && e.message) || '')); }
     function reqIdOf(b0) { var v0 = b0 && typeof b0.request_id === 'string' ? b0.request_id.trim() : ''; return v0.length >= 8 ? v0.substring(0, 80) : null; }
 
-    var WRITE_ACTIONS = { pay_bills_from_bank: 1, bank_lines_for_bills: 1, save_bill: 1, set_bill_category: 1, void_bill: 1, record_payment: 1, void_payment: 1, extract_bill: 1, check_bill_release: 1, validate_bill: 1, reopen_validation: 1, dispute_bill: 1, resolve_dispute: 1, rtm_flag: 1, advance_flag: 1, ingest_bill_file: 1, delete_bill: 1, save_lines: 1, price_check: 1, save_validation_progress: 1, price_rule_save: 1, price_rule_off: 1, commission_rule_save: 1, attach_bill_file: 1, dismiss_bill_dup: 1 }; // RQ: lines + price rules — v55.83-QB/QF/QG
+    var WRITE_ACTIONS = { pay_bills_from_bank: 1, bank_lines_for_bills: 1, save_bill: 1, set_bill_category: 1, void_bill: 1, record_payment: 1, void_payment: 1, extract_bill: 1, check_bill_release: 1, validate_bill: 1, reopen_validation: 1, dispute_bill: 1, resolve_dispute: 1, rtm_flag: 1, advance_flag: 1, ingest_bill_file: 1, delete_bill: 1, save_lines: 1, price_check: 1, save_validation_progress: 1, price_rule_save: 1, price_rule_off: 1, commission_rule_save: 1, attach_bill_file: 1, dismiss_bill_dup: 1, inbound_check: 1 }; // RQ: lines + price rules — v55.83-QB/QF/QG
     // v55.83-PW (Max, 10:56): three clear LEVELS. Writes still need
     // Bills: Manage. READS accept ANY totals-level permission — the explicit
     // "Accounting: See Money Totals" (ACCT-008), or the older Bills/AR views
@@ -1279,8 +1280,10 @@ export async function POST(req) {
       }
       const shipmentValidation = vDir === 'outbound' && (vType === 'shipping' || vType === 'trucking');
       const shippingFields = { bill_type: vType, shipment_direction: vDir, warehouse_reference: String(body.warehouse_reference || vb2.data.warehouse_reference || '').trim().slice(0, 120) };
-      var vPC = await runPriceCheck(db, body.id, null, { actorId: userId, shippingFields, requireShipping: shipmentValidation });
-      if (shipmentValidation && !vPC?.ok) return NextResponse.json({ error: vPC?.error || 'The shipping check could not be saved. Try again.' }, { status: 503 });
+      // inbound trucking (Max 20 Dec): the warehouse check must run before validating, the same as the outbound check
+      const inboundValidation = isInboundTruckingBill({ ...vb2.data, ...shippingFields });
+      var vPC = await runPriceCheck(db, body.id, null, { actorId: userId, shippingFields, requireShipping: shipmentValidation || inboundValidation });
+      if ((shipmentValidation || inboundValidation) && !vPC?.ok) return NextResponse.json({ error: vPC?.error || 'The shipping check could not be saved. Try again.' }, { status: 503 });
       var vFlagged = !!(vPC && vPC.ok && vPC.check && vPC.check.status === 'flagged');
       // v55.83-AEF (Max 7 Dec: "give validation for every reason given to check") — price_notes = one note per issue. A stopping
       // 'no Warehouse order for the named release' issue may be cleared by its note; a duplicate / conflicting release never is.
@@ -1608,6 +1611,28 @@ export async function POST(req) {
       if (shippingIssue && !pcX.unsaved) await audit(db, userId, 'bill_shipping_flagged', 'vendor_bill', body.id, { reason: shippingIssue });
       return NextResponse.json({ ok: true, price_check: pcX.check, resolution_cleared: pcX.resolution_cleared === true });
     }
+    // Inbound trucking bills (Max 20 Dec): the warehouse check from the validation panel — load found and received, bonded, usual
+    // amount, billed twice. look_up = the person asked the warehouse for the bill's load numbers first (the Warehouse check's own
+    // look-up: it reads the warehouse and stores what comes back in the Hub's copy). The check is saved on the bill only when the bill
+    // itself is already marked trucking + inbound; otherwise it is shown, not saved (the type / direction are saved when validating).
+    if (action === 'inbound_check') {
+      var icB = await db.from('vendor_bills').select('*').eq('id', body.id).maybeSingle();
+      if (icB.error || !icB.data) { return NextResponse.json({ error: 'Bill not found.' }, { status: 404 }); }
+      if (icB.data.record_status !== 'active') { return NextResponse.json({ error: 'Only an active bill can be checked.' }, { status: 409 }); }
+      var icFields = { bill_type: 'trucking', shipment_direction: 'inbound' };
+      if (body.warehouse_reference != null) { icFields.warehouse_reference = String(body.warehouse_reference).trim().slice(0, 120); }
+      var icBill = Object.assign({}, icB.data, icFields);
+      if (!isInboundTruckingBill(icBill)) { return NextResponse.json({ error: 'This vendor’s bills are not part of the inbound trucking check.' }, { status: 409 }); }
+      var icLook = null;
+      if (body.look_up === true) {
+        try { icLook = await lookUpInboundLoads(db, process.env, userId, icBill); } catch (eIL) { icLook = { ok: false, asked: [], error: (eIL && eIL.message) || 'The warehouse could not be read.' }; }
+        await audit(db, userId, 'bill_inbound_load_lookup', 'vendor_bill', body.id, { asked: icLook.asked || [], ok: icLook.ok === true, run_id: icLook.run_id || null, counts: icLook.counts || null, error: icLook.error || null });
+      }
+      var icSaved = icB.data.bill_type === 'trucking' && icB.data.shipment_direction === 'inbound' && icB.data.validation_status !== 'validated';
+      var icPC = await runPriceCheck(db, body.id, null, { actorId: userId, shippingFields: icFields, readOnly: !icSaved });
+      if (!icPC.ok) { return NextResponse.json({ error: icPC.error || 'The check could not run.', look_up: icLook }, { status: 400 }); }
+      return NextResponse.json({ ok: true, price_check: icPC.check, inbound: (icPC.check && icPC.check.inbound) || null, look_up: icLook, saved: !icPC.unsaved, resolution_cleared: icPC.resolution_cleared === true });
+    }
     if (action === 'price_rules_list') {
       var prL = await db.from('bill_price_rules').select('*').order('created_at', { ascending: false });
       if (prL.error) { return NextResponse.json({ ok: true, sql_missing: true, rules: [], commission_rules: [], note: 'Price rules need sql/v55-83-RQ-bill-lines-price-rules.sql.' }); }
@@ -1711,7 +1736,7 @@ export async function POST(req) {
       var sortX = importSort(rd.draft, rd.draft && !rd.draft.bill_type ? await vendorBillType(db, rd.draft.vendor_name) : null, defaultDirectionFor(await loadCommissionRules(db), rd.draft && rd.draft.vendor_name)); // RW
       var pv = null;
       try {
-        var pvRules = await loadPriceRules(db); var pvCR = commissionRuleFor(await loadCommissionRules(db), rd.draft && rd.draft.vendor_name);
+        var pvRules = (await loadPriceRules(db)).filter(function (r) { return !isInboundRateRule(r); }); var pvCR = commissionRuleFor(await loadCommissionRules(db), rd.draft && rd.draft.vendor_name);
         var pvLines = ((rd.draft && rd.draft.lines) || []).map(function (l, i) { return shapeLine(Object.assign({}, l, { line_kind: l.line_kind || (sortX.bill_type && sortX.bill_type !== 'supplier' ? 'charge' : 'item') }), i); });
         var pvC = priceCheckPure({ vendor_name: rd.draft && rd.draft.vendor_name, total_amount: rd.draft && rd.draft.total_amount, bill_type: sortX.bill_type }, pvLines, pvRules, pvCR);
         pv = { status: pvC.status, flags: pvC.flags, notes: pvC.notes, checked: pvC.checked, commission_rule: pvCR ? { vendor: pvCR.vendor_match, rate: Number(pvCR.rate) } : null };
@@ -1733,10 +1758,15 @@ export async function POST(req) {
       var mShip = await db.from('inv_shipments')
         .select('shipment_ref, status, supplier_name, eta_date, received_date')
         .or('shipment_ref.ilike.%' + refQ + '%,supplier_name.ilike.%' + refQ + '%').limit(10);
+      // Max 20 Dec — an INBOUND load: the warehouse receipts in the Hub's copy (supplier, date received, bonded, lines scanned in).
+      // Read only; a failure here leaves the answer as before.
+      var mRec = null;
+      try { mRec = await findInboundReceipts(db, process.env, refQ); } catch (eMR) { mRec = { receipts: [], error: (eMR && eMR.message) || 'error' }; }
       return NextResponse.json({ ok: true,
         warehouse_orders: (mOrders.data || []),
         shipments: (mShip.error ? [] : (mShip.data || [])),
-        found: ((mOrders.data || []).length + (mShip.error ? 0 : (mShip.data || []).length)) > 0 });
+        receipts: (mRec && mRec.receipts) || [], receipts_searched: (mRec && mRec.searched) || null, receipts_copy_updated: (mRec && mRec.copy_updated) || null, receipts_error: (mRec && mRec.error) || null,
+        found: ((mOrders.data || []).length + (mShip.error ? 0 : (mShip.data || []).length) + ((mRec && mRec.receipts) || []).length) > 0 });
     }
 
     // ── drift_status (PF, QA critical #1): classifications changed AFTER the
