@@ -98,9 +98,10 @@ export function receiptBonded(r) {
   var v = r && r.is_bonded_order;
   return TRUE_V.indexOf(v) >= 0 ? true : FALSE_V.indexOf(v) >= 0 ? false : null;
 }
-// lines scanned in (the warehouse's log rows), else its item count; null = not said
+// lines scanned in = the warehouse's log rows; null = not said. Never the item count: on live it is 0 on most receipts that do have
+// scanned lines (130 of 215 on 20 Dec), so it would call real loads "not received"
 function scannedCount(r) {
-  var v = r && r.log_count != null && r.log_count !== '' ? r.log_count : (r && r.item_count != null && r.item_count !== '' ? r.item_count : null);
+  var v = r && r.log_count != null && r.log_count !== '' ? r.log_count : null;
   return v == null || !isFinite(Number(v)) ? null : Number(v);
 }
 // QA 20 Dec: a finished receipt with nothing scanned in is not a received load

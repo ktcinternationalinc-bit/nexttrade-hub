@@ -32,7 +32,7 @@ export default function InboundLoadBox(p) {
     } else if (loads.length > 1) {
       rows.push(['Warehouse receipt', '⚠ ' + loads.length + ' receipts match: ' + loads.map(function (r) { return r.receipt_id + (r.received ? ' (' + r.received + ')' : ''); }).join(', '), '#92400e']);
     } else if (loads.length === 1) {
-      rows.push(['Warehouse receipt', '⚠ Receipt ' + loads[0].receipt_id + ' — not ready: ' + (loads[0].draft ? 'still a draft in the warehouse' : loads[0].complete === false ? 'not read completely by the Hub' : (loads[0].rows === 0 || loads[0].items === 0) ? 'nothing scanned in yet' : 'not finished'), '#92400e']);
+      rows.push(['Warehouse receipt', '⚠ Receipt ' + loads[0].receipt_id + ' — not ready: ' + (loads[0].draft ? 'still a draft in the warehouse' : loads[0].complete === false ? 'not read completely by the Hub' : loads[0].rows === 0 ? 'nothing scanned in yet' : 'not finished'), '#92400e']);
     } else if (!ib.unavailable && refs.length) {
       var nf = flags.filter(function (f) { return f.code === 'shipment_inbound_load_not_found'; })[0];
       if (nf && nf.missing === 'warehouse_has_none') { rows.push(['Warehouse receipt', '✕ The warehouse had no receipt for this number when last asked', '#991b1b']); }
