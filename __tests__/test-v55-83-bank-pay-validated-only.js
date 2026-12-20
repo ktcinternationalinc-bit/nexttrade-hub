@@ -147,7 +147,7 @@ function rp(billId, amount, extra) { return call(Object.assign({ action: 'record
   var WN = read('src/components/WhatsNewWidget.jsx'); var PG = read('src/app/page.jsx');
   var top = (/BUILD_HISTORY = \[\s*\{ version: '([^']+)'/.exec(WN) || [])[1];
   // AGJ push (11 Dec): a later release goes on top, so this checks the AGI entry is kept and the badge names the newest entry (AGI or later)
-  check('35: What’s New keeps this entry (on top until a later release) and the badge names the newest entry', /version: 'v55\.83-AGI'/.test(WN) && !!top && top.length === 'v55.83-AGI'.length && top >= 'v55.83-AGI' && PG.indexOf(top) >= 0, top);
+  check('35: What’s New keeps this entry (on top until a later release) and the badge names the newest entry', /version: 'v55\.83-AGI'/.test(WN) && !!top && /^v55\.83-[A-Z]{3}(\.[0-9]{1,3})?$/.test(top) && top.slice(0, 10) >= 'v55.83-AGI' && PG.indexOf(top) >= 0, top); // AIC.1 (20 Dec): a fix release carries a number after its letters
 
   console.log('\nAFX validated bills only, from a bank line too: ' + pass + ' passed, ' + failN + ' failed');
   process.exit(failN ? 1 : 0);

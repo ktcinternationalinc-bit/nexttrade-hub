@@ -12,7 +12,54 @@
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { alertState, gateState, ENDED_WORDS } from '../lib/phone-alerts';
+import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap } from '../lib/phone-alerts';
+
+// v55.83-AIC.1 — the link of the alert that was tapped, written down on this device by the alerts program (public/sw.js keepTap).
+// There are two notes: the alerts program's (written when it is told about the tap) and the page's own (written when the phone
+// opened the Hub at a record link, see keepAddressTap). The newer good one is acted on.
+function readProgramTap() {
+  if (typeof caches === 'undefined' || !caches || !caches.open) { return Promise.resolve(null); }
+  return Promise.resolve().then(function () { return caches.open(TAP_STORE); }).then(function (c) { return c.match(TAP_KEY); }).then(function (r) { return r ? r.json() : null; }).catch(function () { return null; });
+}
+function readPageTap() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) { return null; }
+    var t = window.localStorage.getItem(TAP_LOCAL_KEY);
+    return t ? JSON.parse(t) : null;
+  } catch (e) { return null; }
+}
+export function readSavedTap() {
+  return readProgramTap().then(function (fromProgram) { return newerTap(fromProgram, readPageTap(), Date.now()); });
+}
+// The phone opened the Hub at a record link (<hub>/?ask=<number>): write it down at once, before anything else happens. If the Hub
+// first asks for a sign-in, the address is lost on the way to the sign-in page; the note is not. Answers the link it kept, or ''.
+export function keepAddressTap() {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage || !window.location) { return ''; }
+    if (window.location.pathname !== '/') { return ''; }
+    var m = String(window.location.search || '').match(/[?&]ask=([1-9][0-9]{0,14})(?:&|$)/);
+    if (!m) { return ''; }
+    var url = '/?ask=' + m[1];
+    window.localStorage.setItem(TAP_LOCAL_KEY, JSON.stringify({ url: url, at: Date.now() }));
+    return url;
+  } catch (e) { return ''; }
+}
+// v55.83-AIC.1 — ask the browser to fetch the newest alerts program now (a phone otherwise checks when it likes, up to a day late),
+// so a fix to how alerts and taps behave reaches a phone the first time the Hub is opened after a release. Quiet: never throws.
+export function freshenAlertsProgram() {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.serviceWorker || !navigator.serviceWorker.getRegistration) { return Promise.resolve(false); }
+    return Promise.resolve(navigator.serviceWorker.getRegistration('/')).then(function (reg) {
+      if (!reg || !reg.update) { return false; }
+      return Promise.resolve(reg.update()).then(function () { return true; });
+    }).catch(function () { return false; });
+  } catch (e) { return Promise.resolve(false); }
+}
+export function clearSavedTap() {
+  try { if (typeof window !== 'undefined' && window.localStorage) { window.localStorage.removeItem(TAP_LOCAL_KEY); } } catch (e) { /* nothing kept there */ }
+  if (typeof caches === 'undefined' || !caches || !caches.open) { return Promise.resolve(null); }
+  return Promise.resolve().then(function () { return caches.open(TAP_STORE); }).then(function (c) { return c.delete(TAP_KEY); }).catch(function () { return null; });
+}
 
 var C = { bg: '#000000', line: '#303a46', text: '#ffffff', body: '#e8edf2', sub: '#c9d2dc', mute: '#8b97a6',
   gold: '#f5b800', amber: '#ffb020', green: '#3ddc97', red: '#ff5d5d', idle: '#8b97a6' };
@@ -328,6 +375,39 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   var callRef = useRef(call); callRef.current = call;
   var closeRef = useRef(onClose); closeRef.current = onClose;
   var openLinkRef = useRef(onOpenLink); openLinkRef.current = onOpenLink;
+  // v55.83-AIC.1 — Max 20 Dec 2026, after tapping a real alert on his iPhone: "it took me just to the hub ... it should take me exactly
+  // to the information that I need". An iPhone often restarts the Hub when an alert is tapped, so the link cannot ride on the page.
+  // The alerts program writes it down on the device; here the Hub looks for it after sign-in and every time it comes back to the front.
+  var signedInRef = useRef(!!signedIn); signedInRef.current = !!signedIn;
+  var takeTapRef = useRef(null);
+  if (!takeTapRef.current) {
+    takeTapRef.current = makeTapTaker({
+      read: readSavedTap,
+      clear: clearSavedTap,
+      open: function (url) { if (openLinkRef.current) { openLinkRef.current(url); } },
+      now: function () { return Date.now(); },
+    });
+  }
+  useEffect(function () {
+    if (!signedIn || typeof window === 'undefined' || typeof document === 'undefined') { return undefined; }
+    var timers = [];
+    // four looks: at once, and three more in case the alerts program is still writing the note when the Hub comes forward
+    var look = function () {
+      if (timers.length > 40) { timers = timers.slice(-12); }
+      [0, 700, 2000, 5000].forEach(function (ms) { timers.push(setTimeout(function () { if (signedInRef.current && takeTapRef.current) { takeTapRef.current(); } }, ms)); });
+    };
+    var onShow = function () { if (document.visibilityState !== 'hidden') { look(); } };
+    look();
+    document.addEventListener('visibilitychange', onShow);
+    window.addEventListener('pageshow', onShow);
+    window.addEventListener('focus', onShow);
+    return function () {
+      timers.forEach(function (t) { clearTimeout(t); });
+      document.removeEventListener('visibilitychange', onShow);
+      window.removeEventListener('pageshow', onShow);
+      window.removeEventListener('focus', onShow);
+    };
+  }, [signedIn]);
 
   // Read this device, ask the Hub side, and where alerts are already allowed keep the device ringing for the person signed in now
   // (v55.83-AIC: it also gives the device a fresh address when it has none, e.g. after signing out and in again; it asks nothing).
@@ -366,6 +446,8 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
       var d = event && event.data;
       if (d && d.type === 'hub-resubscribe') { if (checkRef.current) { checkRef.current(); } return; }
       if (!d || d.type !== 'hub-open' || typeof d.url !== 'string' || d.url.charAt(0) !== '/' || d.url.charAt(1) === '/') { return; }
+      // v55.83-AIC.1: signed in, the link goes through the one taker (it also clears the saved note, so the same tap never opens twice)
+      if (signedInRef.current && takeTapRef.current) { takeTapRef.current(d.url); return; }
       if (openLinkRef.current) { openLinkRef.current(d.url); }
     }
     navigator.serviceWorker.addEventListener('message', onAlertTap);
@@ -391,6 +473,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
       if (refreshed.current) { return; }
       refreshed.current = true;
       checkRef.current();
+      freshenAlertsProgram(); // v55.83-AIC.1: this device runs the newest alerts program
     }, 3000);
     return function () { clearTimeout(timer); };
   }, [signedIn]);

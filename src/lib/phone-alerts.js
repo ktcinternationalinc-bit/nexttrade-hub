@@ -165,3 +165,93 @@ export function gateState(d) {
 
 // may this person switch a device off? Only the owner. Everyone else: alerts stay on (signing out is the one thing that stops a device).
 export function mayTurnOff(role) { return role === 'super_admin'; }
+
+// v55.83-AIC.1 — the tapped alert's link, written down on the device by the alerts program (public/sw.js keepTap) and read by the Hub
+// page. Max 20 Dec 2026, after tapping a real alert on his iPhone: "it took me just to the hub ... it should take me exactly to the
+// information that I need". The two names below must stay the same as in public/sw.js.
+export var TAP_STORE = 'ktc-hub-alert-tap-v1';
+export var TAP_KEY = '/__ktc-hub-alert-tap';
+export var TAP_GOOD_FOR_MS = 10 * 60 * 1000; // a tap is acted on for 10 minutes (time to sign in), never later
+export var TAP_TWICE_MS = 15 * 1000; // the same link told twice within 15 seconds (the saved note and the message) opens once
+
+// The Hub link inside a saved note, or '' when there is none worth opening: only a path of this Hub, only when the note is fresh.
+export function tapLink(entry, nowMs) {
+  if (!entry || typeof entry !== 'object') { return ''; }
+  var url = entry.url; var at = Number(entry.at); var now = Number(nowMs);
+  if (typeof url !== 'string' || url.length < 2 || url.length > 300 || url.charAt(0) !== '/' || url.charAt(1) === '/' || url.charAt(1) === String.fromCharCode(92)) { return ''; }
+  if (!Number.isFinite(at) || !Number.isFinite(now)) { return ''; }
+  var age = now - at;
+  if (age < -60000 || age > TAP_GOOD_FOR_MS) { return ''; }
+  return url;
+}
+
+// ── The iPhone opens the record by itself.
+// An iPhone does not reliably tell the alerts program that an alert was tapped when the Hub is closed (a known fault of the phone),
+// so nothing the alerts program does can be counted on there. Since iOS 18.4 an alert can instead SAY which page it opens: the phone
+// shows it and opens that page by itself, with no program of ours in between. For an iPhone or iPad, an alert about a record carries
+// that extra part. Nothing is taken out of the alert: every other device reads the same lines it always did.
+export var HUB_ADDRESS = 'https://hub.ktcus.com'; // where the Hub lives: the page a record alert opens on an iPhone
+export var PHONE_LINK_MARK = 8030; // the number the phone makers agreed on for "this alert says what to show and what to open"
+export var TAP_LOCAL_KEY = 'ktc-hub-alert-tap-v1'; // the same note, kept by the Hub page itself when it is opened at a record link
+
+// which saved device gets the extra part: an iPhone or iPad (the Hub on its Home Screen), reached through Apple
+export function phoneOpensIt(sub) {
+  if (!sub) { return false; }
+  var host = '';
+  try { host = String(new URL(String(sub.endpoint || '')).hostname || '').toLowerCase(); } catch (e) { host = ''; }
+  var end = '.push.apple.com';
+  if (!(host.length > end.length && host.lastIndexOf(end) === host.length - end.length)) { return false; }
+  return /iPhone|iPad/i.test(String(sub.device_label || ''));
+}
+
+// the same alert with the part an iPhone reads by itself. An alert that is not about a record (its link is the front page) is
+// returned as it is: tapping it just brings the Hub forward, as before.
+export function withPhoneLink(payload) {
+  if (!payload || typeof payload !== 'object') { return payload; }
+  var title = String(payload.title || '').substring(0, 120);
+  var link = tapLink({ url: payload.url, at: 0 }, 0);
+  if (!title || !link) { return payload; }
+  var x;
+  try { x = new URL(link, HUB_ADDRESS); } catch (e) { return payload; }
+  if (x.origin !== HUB_ADDRESS || (x.pathname + x.search) === '/') { return payload; }
+  var note = { title: title, body: String(payload.body || 'Open the Hub.').substring(0, 200), navigate: HUB_ADDRESS + x.pathname + x.search };
+  if (payload.tag) { note.tag = String(payload.tag).substring(0, 60); }
+  var out = {};
+  Object.keys(payload).forEach(function (k) { out[k] = payload[k]; });
+  out.web_push = PHONE_LINK_MARK;
+  out.notification = note;
+  return out;
+}
+
+// of two saved notes (the alerts program's and the page's own), the one to act on: the newer one that is still good
+export function newerTap(a, b, nowMs) {
+  var okA = tapLink(a, nowMs) ? a : null; var okB = tapLink(b, nowMs) ? b : null;
+  if (okA && okB) { return Number(okA.at) >= Number(okB.at) ? okA : okB; }
+  return okA || okB || a || b || null; // a stale note is still handed on, so the taker clears it
+}
+
+// One taker per page. Every reason to look (the Hub opened, it came back to the front, the alerts program sent a message) calls take():
+// the calls run one after another, the saved note is read and cleared, and the link is handed to open() once.
+// io = { read(): the saved note or null, clear(): forget it, open(url), now(): ms }. take() never throws; it answers the link it opened or ''.
+export function makeTapTaker(io) {
+  var chain = Promise.resolve('');
+  var last = { url: '', at: 0 };
+  return function take(fromMessage) {
+    chain = chain.then(function () {
+      return Promise.resolve().then(function () { return io.read(); }).catch(function () { return null; }).then(function (entry) {
+        var now = Number(io.now());
+        var url = tapLink(entry, now);
+        var forget = entry ? Promise.resolve().then(function () { return io.clear(); }).catch(function () { return null; }) : Promise.resolve(null);
+        return forget.then(function () {
+          if (!url && typeof fromMessage === 'string') { url = tapLink({ url: fromMessage, at: now }, now); }
+          if (!url) { return ''; }
+          if (last.url === url && now - last.at < TAP_TWICE_MS) { return ''; }
+          last = { url: url, at: now };
+          io.open(url);
+          return url;
+        });
+      });
+    }).catch(function () { return ''; });
+    return chain;
+  };
+}

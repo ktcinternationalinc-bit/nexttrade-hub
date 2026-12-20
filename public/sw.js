@@ -1,5 +1,6 @@
 // KTC Hub — phone alerts (v55.83-AHZ). This small program lets a phone show a Hub alert while the Hub is closed.
 // It does ONLY that: it does not store, change or stand in front of any Hub page or request (there is no "fetch" handler here).
+// The one thing it writes down is the link of an alert that was tapped (v55.83-AIC.1, see keepTap below).
 self.addEventListener('install', function () { self.skipWaiting(); });
 self.addEventListener('activate', function (event) { event.waitUntil(self.clients.claim()); });
 
@@ -15,7 +16,24 @@ function safePath(u) {
   } catch (e) { return '/'; }
 }
 
+// v55.83-AIC.1 — Max 20 Dec 2026, after tapping a real alert on his iPhone: "it took me just to the hub ... it should take me exactly
+// to the information that I need". An iPhone often restarts the Hub when an alert is tapped, and the link was lost on the way. So
+// the link of the tapped alert is written down on this device first; the Hub page reads it every time it opens or comes back to the
+// front, and clears it. One small note, replaced by the next tap. Names must stay the same as in src/lib/phone-alerts.js.
+var TAP_STORE = 'ktc-hub-alert-tap-v1';
+var TAP_KEY = '/__ktc-hub-alert-tap';
+function keepTap(url) {
+  if (url === '/' || !self.caches) { return Promise.resolve(); }
+  var saved = Promise.resolve().then(function () { return self.caches.open(TAP_STORE); }).then(function (c) {
+    return c.put(TAP_KEY, new Response(JSON.stringify({ url: url, at: Date.now() }), { headers: { 'Content-Type': 'application/json' } }));
+  }).catch(function () { return null; });
+  // the tap is never held up: after 400 ms the Hub is opened anyway
+  return Promise.race([saved, new Promise(function (resolve) { setTimeout(resolve, 400); })]);
+}
+
 self.addEventListener('push', function (event) {
+  // v55.83-AIC.1: an alert the phone already holds ready-made (it says by itself what to show and open) is left to the phone
+  if (!event.data && event.notification) { return; }
   var d = {};
   try { d = event.data ? event.data.json() : {}; } catch (e) { d = {}; }
   if (!d || typeof d !== 'object') { d = {}; }
@@ -29,13 +47,18 @@ self.addEventListener('push', function (event) {
     badge: '/icon-badge.png',
     data: { url: safePath(d.url) },
   };
+  // v55.83-AIC.1: an alert sent with the part "the phone opens this page by itself" keeps that when this program shows it
+  if (d.notification && typeof d.notification === 'object' && typeof d.notification.navigate === 'string' && options.data.url !== '/') {
+    options.navigate = self.location.origin + options.data.url;
+  }
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
   var url = safePath(event.notification && event.notification.data && event.notification.data.url);
-  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
+  // v55.83-AIC.1: the link is written down first, so it survives when the phone restarts the Hub on the tap
+  event.waitUntil(keepTap(url).then(function () { return self.clients.matchAll({ type: 'window', includeUncontrolled: true }); }).then(function (list) {
     // v55.83-AIC: when several Hub windows are open, the one in front gets the tap (then one that is showing, then any)
     var pick = null;
     var rank = function (c) { return c.focused ? 3 : (c.visibilityState === 'visible' ? 2 : 1); };
@@ -45,7 +68,8 @@ self.addEventListener('notificationclick', function (event) {
     if (pick) {
       // the Hub is already open: tell it which record this alert is about (v55.83-AIA), then bring it to the front
       try { if (url !== '/') { pick.postMessage({ type: 'hub-open', url: url }); } } catch (e) { /* it still comes to the front */ }
-      return pick.focus();
+      // v55.83-AIC.1: a window the phone has already put away cannot be brought forward: open the Hub at the link instead
+      return Promise.resolve().then(function () { return pick.focus(); }).catch(function () { return self.clients.openWindow(url); });
     }
     return self.clients.openWindow(url);
   }));

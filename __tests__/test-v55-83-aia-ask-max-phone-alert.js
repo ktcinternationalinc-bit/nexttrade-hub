@@ -290,7 +290,7 @@ async function main() {
   check('a link to another site is never opened: the Hub opens at its front page', t4.openedAt === '/', t4);
   var t5 = await runSw([1], '//elsewhere.example/?ask=10');
   check('nor is one passed to an open Hub window', t5.posted.length === 0 && t5.focused === 1, t5);
-  check('the small phone program still has no fetch handler and stores nothing', swText.indexOf("addEventListener('fetch'") < 0 && swText.indexOf('caches.') < 0);
+  check('the small phone program still has no fetch handler and keeps no page or request (AIC.1: only the link of a tapped alert)', swText.indexOf("addEventListener('fetch'") < 0 && swText.split('caches.').length - 1 === 1 && swText.indexOf('caches.open(TAP_STORE)') > 0 && swText.indexOf('.match(') < 0 && swText.indexOf('.addAll(') < 0);
 
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n5. The page opens the draft');

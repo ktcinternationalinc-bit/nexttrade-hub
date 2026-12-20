@@ -3,10 +3,10 @@
 // Server only (it reads the private half of the alert key). An alert is an extra: ringPeople never throws and never undoes the work
 // that caused it. Nothing is deleted: a phone that is gone is marked off with the reason.
 // SWC-safe: var + string concatenation only.
-import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts } from './phone-alerts';
+import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink } from './phone-alerts';
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
 
-export var PUSH_SUB_COLS = 'id, user_id, endpoint, p256dh, auth, active';
+export var PUSH_SUB_COLS = 'id, user_id, endpoint, p256dh, auth, active, device_label'; // v55.83-AIC.1: + what kind of device it is (an iPhone gets the link it opens by itself)
 
 // the two Vercel settings. ready only when both are there AND they are a pair.
 export function pushKeys(env) {
@@ -23,11 +23,14 @@ export function pushKeys(env) {
 // send one payload to a list of saved devices and write the result on each line
 export async function ringDevices(db, subs, payload, k) {
   var text = JSON.stringify(payload);
+  // v55.83-AIC.1 — Max 20 Dec, after tapping a real alert on his iPhone: "it took me just to the hub ... it should take me exactly to
+  // the information that I need". For an iPhone or iPad the same alert also says which page it opens, so the phone itself goes there.
+  var textPhone = JSON.stringify(withPhoneLink(payload));
   // Max 20 Dec: not every alert is urgent. Only an alert that says so (urgent: true, a 'Now') is sent as urgent; the rest go as normal alerts.
   var urgentFlag = !!(payload && payload.urgent === true);
   var nowIso = new Date().toISOString();
   var results = await Promise.all((subs || []).map(function (s) {
-    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, text, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: urgentFlag })
+    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, phoneOpensIt(s) ? textPhone : text, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: urgentFlag })
       .then(function (r) { return { sub: s, r: r }; }, function () { return { sub: s, r: { ok: false, status: 0, gone: false } }; });
   }));
   var delivered = 0;

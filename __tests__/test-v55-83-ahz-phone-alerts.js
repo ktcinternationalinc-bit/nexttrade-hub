@@ -277,7 +277,7 @@ async function rest() {
     clients: { claim: function () { return Promise.resolve(); }, matchAll: function () { return Promise.resolve(windows); }, openWindow: function (u) { opened.push(u); return Promise.resolve(); } },
   };
   vm.runInNewContext(swText, { self: self });
-  check('it listens for an alert and for a tap, and for nothing about Hub pages', !!handlers.push && !!handlers.notificationclick && !handlers.fetch && swText.indexOf('caches') < 0 && swText.indexOf("'fetch'") < 0, Object.keys(handlers));
+  check('it listens for an alert and for a tap, and for nothing about Hub pages', !!handlers.push && !!handlers.notificationclick && !handlers.fetch && swText.split('caches.').length - 1 === 1 && swText.indexOf('caches.open(TAP_STORE)') > 0 && swText.indexOf('.match(') < 0 && swText.indexOf('.addAll(') < 0 && swText.indexOf("'fetch'") < 0, Object.keys(handlers)); // AIC.1: it writes down the link of a tapped alert, nothing else
   var waits = [];
   handlers.push({ data: { json: function () { return shown; } }, waitUntil: function (p) { waits.push(p); } });
   var n1 = shownList[0] || { o: {} };
@@ -291,6 +291,7 @@ async function rest() {
   var closed = 0;
   var p1 = null;
   handlers.notificationclick({ notification: { close: function () { closed++; }, data: { url: '/' } }, waitUntil: function (p) { p1 = p; } });
+  await p1; // AIC.1: the alerts program looks for open windows one step later (after the tapped link is written down), so let the first tap finish
   windows = [{ focus: function () { focused++; return Promise.resolve(); } }];
   var p2 = null;
   handlers.notificationclick({ notification: { close: function () { closed++; }, data: { url: '/' } }, waitUntil: function (p) { p2 = p; } });
@@ -345,7 +346,7 @@ async function rest() {
   var mountAt = page.indexOf('<PhoneAlerts ');
   var boardAt = page.indexOf('<TeamMessageBoard ');
   var searchAt = page.indexOf('{/* Global Search Modal */}');
-  check('the box is mounted once, with the windows that open on every screen', mountAt > boardAt && mountAt < searchAt && page.indexOf('<PhoneAlerts ', mountAt + 1) < 0 && (page.match(/import PhoneAlerts(, \{ stopAlertsHere \})? from '\.\.\/components\/PhoneAlerts'/g) || []).length === 1);
+  check('the box is mounted once, with the windows that open on every screen', mountAt > boardAt && mountAt < searchAt && page.indexOf('<PhoneAlerts ', mountAt + 1) < 0 && (page.match(/import PhoneAlerts(, \{ stopAlertsHere(, keepAddressTap)? \})? from '\.\.\/components\/PhoneAlerts'/g) || []).length === 1);
   check('it opens from the new Home for everyone, not only admins', page.indexOf("\n              nhAlso.push({ label: 'Phone alerts · this device', onClick: function () { setPhoneAlertsOpen(true); } });") > 0);
   var insAt = page.indexOf("await dbInsert('announcements', {");
   var ringAt = page.indexOf("body: JSON.stringify({ action: 'send_latest'"); // AIC: the call also names the message it just saved

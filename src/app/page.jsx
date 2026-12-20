@@ -64,7 +64,7 @@ import NotificationBell from '../components/NotificationBell';
 import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
 import { unackedTeamMessages } from '../lib/team-messages';
 import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
-import PhoneAlerts, { stopAlertsHere } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
+import PhoneAlerts, { stopAlertsHere, keepAddressTap } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
@@ -2208,9 +2208,12 @@ function HubApp() {
   // <hub>/?ask=<order number> opens that Preload draft in USA · Money in → Invoices: the draft itself, with the Ask Max box and its
   // answer buttons. The Invoices screen still decides what this person may see. Same door as the menu (openFrameTab above).
   const [askFrameSub, setAskFrameSub] = useState(null); // { k, n } | null — the old menu only, when Accounting is already showing
+  const lastAskOpened = useRef({ order: 0, at: 0 }); // v55.83-AIC.1 — one tap can reach the page by two roads (the address and the note saved on the phone): it opens once
   const openAskDraft = (order) => {
     const orderNo = Number(order);
     if (!Number.isSafeInteger(orderNo) || orderNo <= 0) return;
+    if (lastAskOpened.current.order === orderNo && Date.now() - lastAskOpened.current.at < 15000) return; // v55.83-AIC.1 — the same tap, told twice
+    lastAskOpened.current = { order: orderNo, at: Date.now() };
     const ask = { order: orderNo, n: Date.now() };
     setSidebarOpen(false);
     if (tab === 'accounting') {
@@ -2228,6 +2231,8 @@ function HubApp() {
     if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?ask=' + m[1]); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
     openAskDraft(m[1]);
   };
+  // v55.83-AIC.1 — the phone opened the Hub at a record link: write it down at once (it must survive the trip to the sign-in page)
+  useEffect(() => { keepAddressTap(); }, []);
   // the Hub was closed: the alert opened it at <hub>/?ask=<order>. Once signed in, open that draft and take the link out of the address bar.
   useEffect(() => {
     if (!userProfile?.id) return;
@@ -5789,7 +5794,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AIC — newest build (phone alerts: everyone reachable, always); the badge above reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AIC.1 — newest build (a tapped phone alert opens the record it is about); the badge above reads BUILD_HISTORY[0]. */}
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"

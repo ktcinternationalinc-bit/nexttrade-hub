@@ -32,6 +32,13 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIC.1', date: '2026-12-20', label: 'A tapped phone alert opens the record it is about', items: [
+    'Fixed: tapping a phone alert about a draft invoice (Ask Max) now opens that draft, with the question and the answer buttons. On an iPhone the tap used to land on Home.',
+    'On an iPhone or iPad the phone itself now opens the Hub at the draft: the Hub loads fresh on that draft. Save what you are typing on the phone before you tap an alert.',
+    'If the Hub asks you to sign in after the tap, sign in: the draft opens right after. This holds for 10 minutes after the tap.',
+    'إصلاح: لما تدوس على تنبيه الموبايل بتاع سؤال «Ask Max» على فاتورة مسودة، الهَب بيفتح المسودة نفسها على طول ومعاها السؤال وأزرار الرد. قبل كده على الآيفون كان بيفتح الصفحة الرئيسية بس.',
+    { superAdminOnly: true, text: 'How, three layers. (1) iPhone / iPad: an alert about a record is sent in the form Apple added in iOS 18.4 (it says which page it opens), so the phone opens hub.ktcus.com at the record by itself; an iPhone does not reliably tell the alerts program about a tap when the Hub is closed (a known fault of the phone). iPhones older than iOS 18.4 do not have this and can still land on Home when the Hub was fully closed: update the phone. (2) Every other device: the alerts program (sw.js) writes the tapped link into the device’s own storage (one small note, “ktc-hub-alert-tap-v1”) before it opens the Hub or brings it forward; the Hub reads and clears it after sign-in and every time it comes forward. (3) A Hub opened at a record link writes the link down before the sign-in page, so it survives a sign-in. A note older than 10 minutes is ignored; the same link told twice within 15 seconds opens once. Found on Max’s iPhone on 20 Dec: the alert arrived, the tap opened the Hub on Home.' },
+  ] },
   { version: 'v55.83-AIC', date: '2026-12-20', label: 'Phone alerts: everyone reachable, always', items: [
     'Phone alerts are now required on the phone you carry. Open the Hub on your phone: a gold bar at the bottom says “Phone alerts are required”. Press “Turn on” and then “Allow”. That is all. The bar stays until alerts are on.',
     'On an iPhone the Hub has to be on the Home Screen first. The bar says so: press “Show me how” and follow the steps (Safari → Share → Add to Home Screen → open the Hub from the new icon → Turn on).',
