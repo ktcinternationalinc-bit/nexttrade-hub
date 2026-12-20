@@ -32,6 +32,15 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AHY', date: '2026-12-20', label: 'Team messages pop up on every screen', items: [
+    'A message sent with “Message the team” now pops up on whatever screen you are on, with the new menu or the old one. Read it and press Acknowledge. It stays until you do.',
+    'More than one message: they come one at a time, urgent first.',
+    'The sender sees the message once, with who has acknowledged so far, and presses OK.',
+    'If the acknowledgement cannot be saved (no internet), a “Close for now” button appears so nobody is stuck. The message comes back after 5 minutes.',
+    'Nothing else changed: the same messages, the same alarm sound, and the old Home still shows them.',
+    'رسالة الفريق: أي رسالة لازم تأكد استلامها هتظهر في نافذة فوق أي شاشة. اقراها واضغط «تأكيد الاستلام».',
+    { superAdminOnly: true, text: 'New files TeamMessagePopup.jsx and lib/team-messages.js. page.jsx gets two imports and one mount above the Global Search window. No database change: the acknowledgement row is the same one the old Home block writes.' },
+  ] },
   { version: 'v55.83-AHX', date: '2026-12-19', label: 'Preload invoices: Confirm in one step, optional Ask Max, history', items: [
     'Open a Preload draft in USA · Money in → Invoices → Drafts → Edit draft, check it and press Confirm invoice. It becomes a real invoice at once and counts in sales and customer balances. The extra “Send for review” step is gone.',
     'Ask Max (optional): saves the draft and puts a notice on Max’s bell. He answers Looks good or Request changes with a comment. His answer is advice only: you can confirm with or without it.',

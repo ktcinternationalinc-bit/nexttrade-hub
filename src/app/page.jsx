@@ -61,6 +61,8 @@ import ShippingRatesTab from '../components/ShippingRatesTab';
 import ErrorBoundary, { SafeSection } from '../components/ErrorBoundary';
 import { DashboardSkeleton, TableSkeleton, CardGridSkeleton } from '../components/LoadingSkeleton';
 import NotificationBell from '../components/NotificationBell';
+import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
+import { unackedTeamMessages } from '../lib/team-messages';
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
 import HubFrameNav, { HubFrameTabs, useHubFrameMenu } from '../components/HubFrameNav'; // v55.83-ABG — the new menu, behind the super admin's switch
@@ -6032,6 +6034,21 @@ function HubApp() {
           </div>
         )}
       </div>
+
+      {/* v55.83-AHY (Max 19 Dec 2026: "they have to acknowledge it ... It comes as a pop-up on the dashboard") — a team message
+          this person still has to acknowledge pops up over EVERY screen, with the new menu or the old one. Same messages, same
+          rule and the same saved acknowledgement as the old Home block further down, which stays exactly as it is. */}
+      <TeamMessagePopup
+        messages={unackedTeamMessages(announcements, announcementAcks, userProfile?.id)}
+        acks={announcementAcks} teamUsers={teamUsers} myId={userProfile?.id}
+        fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
+        onAcknowledge={async (a) => {
+          const myId = userProfile?.id;
+          const ackedAt = new Date().toISOString();
+          await dbInsert('announcement_acks', { announcement_id: a.id, user_id: myId, acked_at: ackedAt }, myId);
+          setAnnouncementAcks(prev => [...prev, { announcement_id: a.id, user_id: myId, acked_at: ackedAt }]);
+          if (toast) toast.success('Acknowledged ✓');
+        }} />
 
       {/* Global Search Modal */}
       {showGlobalSearch && (

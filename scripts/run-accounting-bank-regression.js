@@ -12,6 +12,7 @@ var cp = require('child_process');
 var path = require('path');
 
 var MANIFEST = [
+  { f: 'test-v55-83-ahy-team-message-popup.js', label: 'new', why: 'v55.83-AHY (Max 19 Dec: "they have to acknowledge it ... It comes as a pop-up on the dashboard"): a team message to acknowledge pops up on every screen, outside the folded old Home; same rule and same saved row as the old block; never locks anyone out; old block, alarm and send form unchanged' },
   // v55.83-AHX — Preload invoices: direct Confirm, history, optional Ask Max. The five database tests (test-preload-invoice-db-27.cjs,
   // test-preload-confirmed-db-32.cjs, test-preload-ask-db.cjs, test-preload-release-order-db.cjs: the release steps in the order they
   // are run on live, test-invoice-history-live-shape-db.cjs: every kind of invoice write with the history recording on) run a real
