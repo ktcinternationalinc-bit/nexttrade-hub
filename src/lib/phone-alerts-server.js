@@ -4,7 +4,8 @@
 // that caused it. Nothing is deleted: a phone that is gone is marked off with the reason.
 // SWC-safe: var + string concatenation only.
 import { randomBytes } from 'crypto';
-import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList } from './phone-alerts';
+import { PUSH_TABLE, PUSH_SUBJECT, reachList, reachCounts, phoneOpensIt, withPhoneLink, ALERT_LOG, ALERT_LOG_COLS, ALERTS_DAYS, alertLines, myAlertList, alertCloses, settleAlerts } from './phone-alerts';
+import { ASK_TABLE } from './preload-ask'; // v55.83-AIC.3: a question about a draft is completed when the Hub's own record of it says answered or closed
 import { sendWebPush, publicKeyFromPrivate } from './web-push-lite';
 
 export var PUSH_SUB_COLS = 'id, user_id, endpoint, p256dh, auth, active, device_label'; // v55.83-AIC.1: + what kind of device it is (an iPhone gets the link it opens by itself)
@@ -60,14 +61,44 @@ export async function noteRing(db, people, payload, per, actorId) {
   } catch (err) { return false; }
 }
 
-// The signed-in person's own alerts of the last two weeks, newest first. Never throws: { ok, list }.
+// v55.83-AIC.3 — what the Hub's own records say about the alerts that still wait: is the question on that draft answered or closed,
+// did this person acknowledge that team message. Read only, and only when such an alert waits. Never throws: what cannot be read
+// is simply not known, and the alert keeps waiting.
+export async function alertFacts(db, userId, list) {
+  var facts = { asks: [], acks: [] };
+  var orders = []; var msgs = [];
+  (list || []).forEach(function (a) {
+    if (!a || a.done_at) { return; }
+    var id = String(a.subject || '').replace(/^[A-Z]{2,6}:/, '');
+    var closes = alertCloses(a.what);
+    if (closes === 'answer' && /^[1-9][0-9]{0,14}$/.test(id) && orders.indexOf(Number(id)) === -1) { orders.push(Number(id)); }
+    // a team message is named by its id in the messages table (a uuid): anything else is left out, so one odd name cannot spoil the read
+    if (closes === 'ack' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && msgs.indexOf(id) === -1) { msgs.push(id); }
+  });
+  if (orders.length) {
+    try {
+      var q = await db.from(ASK_TABLE).select('order_id, asked_at, answer, answered_at, closed_at, closed_reason').in('order_id', orders).order('asked_at', { ascending: false }).limit(300);
+      if (q && !q.error) { facts.asks = q.data || []; }
+    } catch (e1) { /* not known */ }
+  }
+  if (msgs.length) {
+    try {
+      var k = await db.from('announcement_acks').select('announcement_id, acked_at').eq('user_id', userId).in('announcement_id', msgs).limit(300);
+      if (k && !k.error) { facts.acks = k.data || []; }
+    } catch (e2) { /* not known */ }
+  }
+  return facts;
+}
+
+// The signed-in person's own alerts of the last two weeks, newest first, each one waiting or completed. Never throws: { ok, list }.
 export async function myAlerts(db, userId, nowMs) {
   try {
     if (!userId) { return { ok: false, list: [] }; }
     var since = new Date((Number(nowMs) || Date.now()) - ALERTS_DAYS * 24 * 60 * 60 * 1000).toISOString();
     var r = await db.from(ALERT_LOG).select(ALERT_LOG_COLS).eq('person_id', userId).in('kind', ['rang', 'opened']).gte('at', since).order('id', { ascending: false }).limit(500);
     if (!r || r.error) { return { ok: false, list: [] }; }
-    return { ok: true, list: myAlertList(r.data || [], userId) };
+    var list = myAlertList(r.data || [], userId);
+    return { ok: true, list: settleAlerts(list, await alertFacts(db, userId, list)) };
   } catch (err) { return { ok: false, list: [] }; }
 }
 

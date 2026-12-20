@@ -12,7 +12,7 @@
 //   POST { action: 'people' }                      -> { ok, list, counts }                       owner only: who can be reached, on which device
 //   POST { action: 'remove_device', id }           -> { ok, list, counts }                       owner only: switch one device off (a lost phone)
 // v55.83-AIC.2 — the Hub itself knows which alerts it sent (Max 20 Dec, after the retest on his iPhone: "Didn't work."):
-//   POST { action: 'my_alerts' }                   -> { ok, list, now }                          MY alerts of the last two weeks, newest first
+//   POST { action: 'my_alerts' }                   -> { ok, list, now }                          MY alerts of the last two weeks, newest first (v55.83-AIC.3: each one waiting or completed)
 //   POST { action: 'alert_opened', id }            -> { ok }                                     I opened that alert in the Hub (one history line is added)
 // The alert says only who sent the message. Nothing is ever deleted: a device that is gone is marked off with the reason.
 // Table: sql/v55-83-AHZ-phone-alerts.sql (browser has no access; only this route, with the server key).

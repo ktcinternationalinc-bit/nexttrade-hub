@@ -12,14 +12,15 @@
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords, awaySince, ALERT_BEAT_MS } from '../lib/phone-alerts';
+import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords, awaySince, ALERT_BEAT_MS,
+  alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE } from '../lib/phone-alerts';
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
 // After that tap the iPhone started the Hub again at its front page and the alert's link was gone, so the page can no longer count
 // on anything the phone passes along. It asks the Hub: "which alerts were sent to me?" — when it opens, when it comes back to the
 // front, and once a minute while it shows. On a phone or tablet the newest alert that is not opened yet opens by itself; everywhere
 // the alerts are listed on Home (PhoneAlertsFeed below). One small store for the whole page, so the list is read once, not per screen.
-var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {} };
+var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {}, later: {} }; // later (v55.83-AIC.3): "Remind me later", per alert, until when
 function tellAlerts() { alertsBox.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
 function settleOpened() {
   if (!alertsBox.list) { return; }
@@ -55,7 +56,11 @@ export function markMyAlertOpened(id) {
   if (!c || !id) { return Promise.resolve(false); }
   if (alertsBox.list) {
     var when = new Date(Date.now() + alertsBox.skew).toISOString();
-    alertsBox.list = alertsBox.list.map(function (a) { return a && a.id === id && !a.opened_at ? Object.assign({}, a, { opened_at: when }) : a; });
+    alertsBox.list = alertsBox.list.map(function (a) {
+      if (!a || a.id !== id || a.opened_at) { return a; }
+      // v55.83-AIC.3: an alert that only has to be opened is completed by that (it moves to Completed at once)
+      return Object.assign({}, a, { opened_at: when }, !a.done_at && alertCloses(a.what) === 'open' ? { done_at: when, done_how: ALERT_DONE.opened } : {});
+    });
     tellAlerts();
   }
   return Promise.resolve().then(function () { return c({ action: 'alert_opened', id: id }); }).then(function (j) { return !!(j && j.ok); }).catch(function () { return false; });
@@ -69,8 +74,14 @@ export function alertOpenedHere(url) {
   if (alertsBox.openedUrls.length > 10) { alertsBox.openedUrls.shift(); }
   settleOpened();
 }
+// v55.83-AIC.3 — "Remind me later" on the pop-up: the box closes, the alert keeps waiting on Home, and the box comes back later.
+export function remindMyAlertLater(id) {
+  if (!id) { return; }
+  alertsBox.later[id] = Date.now() + ALERT_REMIND_MS;
+  tellAlerts();
+}
 // for the tests: start again with nothing known
-export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; alertsBox.at = 0; alertsBox.busy = null; alertsBox.call = null; alertsBox.openedUrls = []; alertsBox.done = {}; tellAlerts(); }
+export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; alertsBox.at = 0; alertsBox.busy = null; alertsBox.call = null; alertsBox.openedUrls = []; alertsBox.done = {}; alertsBox.later = {}; tellAlerts(); }
 
 // v55.83-AIC.1 — the link of the alert that was tapped, written down on this device by the alerts program (public/sw.js keepTap).
 // There are two notes: the alerts program's (written when it is told about the tap) and the page's own (written when the phone
@@ -364,55 +375,82 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
 
 // ---- v55.83-AIC.2 — "Phone alerts" on Home (Max 20 Dec 2026: "all of these alerts should come under my work feed, a separate place
 // that talks about phone alerts. Okay, so I can find my phone alerts also on my dashboard.") ----
-// Every alert the Hub sent this person in the last two weeks, newest first: NEW until it is opened in the Hub, where it rang, and an
-// Open button that goes to the record the alert is about. The drawing alone (no store, no browser calls), so the tests can render it.
-export function PhoneAlertsList({ list, all, onToggleAll, onOpen, fmtWhen }) {
-  var rows = list || [];
-  var fresh = rows.filter(function (a) { return !a.opened_at; });
-  var old = rows.filter(function (a) { return !!a.opened_at; });
-  // at first: every new alert, and opened ones only to fill up to three lines; "Show all" brings the rest
-  var short = fresh.concat(old.slice(0, Math.max(0, 3 - fresh.length)));
-  var shown = all ? rows : short;
-  var canToggle = rows.length > short.length;
+// Every alert the Hub sent this person in the last two weeks, newest first, with where it rang and an Open button that goes to the
+// record the alert is about. v55.83-AIC.3 (Max 20 Dec: "The ones that are still not completed stay up in the feed, and the one
+// that's completed, it'll go up into a filter that's completed"): two views. Waiting for you = not completed yet (NEW until this
+// person opened it). Completed = answered, closed or acknowledged, with how. The drawing alone (no store, no browser calls), so
+// the tests can render it.
+export function PhoneAlertsList({ list, view, onView, all, onToggleAll, onOpen, onGotIt, fmtWhen }) {
+  var parts = alertParts(list);
+  var fresh = parts.waiting.filter(function (a) { return !a.opened_at; });
+  var v = view === 'done' ? 'done' : 'waiting';
+  var pool = v === 'done' ? parts.done : parts.waiting;
+  // everything that waits is shown; of the completed ones the newest five, "Show all" brings the rest
+  var short = v === 'done' ? parts.done.slice(0, 5) : parts.waiting;
+  var shown = all ? pool : short;
+  var canToggle = pool.length > short.length;
   var when = function (iso) { try { return fmtWhen ? fmtWhen(iso) : new Date(iso).toLocaleString(); } catch (e) { return ''; } };
   var plain = function (t) { return String(t || '').replace(/^KTC Hub · /, ''); };
+  var tab = function (key, label, n) {
+    var on = v === key;
+    return (
+      <button type="button" data-phone-alerts="feed-view" data-view={key} aria-pressed={on ? 'true' : 'false'} onClick={function () { if (onView) { onView(key); } }}
+        style={{ flex: '1 1 0', background: on ? '#ffffff' : '#000000', color: on ? '#000000' : C.text, border: 0, borderRight: key === 'waiting' ? '1px solid ' + C.line : 0, padding: '9px 10px', minHeight: 40, font: '700 12px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase', cursor: 'pointer' }}>
+        {label} ({n})
+      </button>
+    );
+  };
   return (
     <div data-phone-alerts="feed" role="region" aria-label="Phone alerts" style={{ background: C.bg, border: '1px solid ' + (fresh.length ? C.gold : C.line), borderRadius: 2, marginBottom: 12, fontFamily: SANS }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 12px', background: fresh.length ? C.gold : '#0b0d10', borderBottom: '1px solid ' + (fresh.length ? C.gold : C.line) }}>
         <span style={Object.assign({}, LBL, { color: fresh.length ? '#000000' : C.text })}>Phone alerts{fresh.length ? ' · ' + fresh.length + ' new' : ''}</span>
         <span dir="rtl" lang="ar" style={{ font: '600 12px Tahoma, "Segoe UI", Arial, sans-serif', color: fresh.length ? '#000000' : C.sub }}>تنبيهات الهاتف</span>
       </div>
-      {!rows.length ? (
+      <div style={{ display: 'flex', borderBottom: '1px solid ' + C.line }}>
+        {tab('waiting', 'Waiting for you', parts.waiting.length)}
+        {tab('done', 'Completed', parts.done.length)}
+      </div>
+      {!pool.length ? (
         <div data-phone-alerts="feed-empty" style={{ padding: '10px 12px', font: '500 13.5px/1.45 ' + SANS, color: C.sub }}>
-          No alerts in the last two weeks. Every alert the Hub sends to your phone is also listed here.
+          {v === 'done' ? 'Nothing completed in the last two weeks.' : 'Nothing is waiting for you. Every alert the Hub sends to your phone is also listed here.'}
         </div>
       ) : shown.map(function (a) {
-        var isNew = !a.opened_at;
+        var isDone = !!a.done_at;
+        var isNew = !isDone && !a.opened_at;
+        var state = isDone ? 'done' : isNew ? 'new' : 'opened';
+        var chip = isDone ? { t: 'Done', bg: C.green, fg: '#000000' } : isNew ? { t: 'New', bg: C.gold, fg: '#000000' } : { t: 'Opened', bg: C.line, fg: C.text };
         return (
-          <div key={a.id} data-phone-alerts="feed-row" data-new={isNew ? '1' : '0'} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, padding: '10px 12px', borderTop: '1px solid ' + C.line, boxShadow: isNew ? 'inset 4px 0 0 ' + C.gold : 'none' }}>
+          <div key={a.id} data-phone-alerts="feed-row" data-new={isNew ? '1' : '0'} data-state={state} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10, padding: '10px 12px', borderTop: '1px solid ' + C.line, boxShadow: isNew ? 'inset 4px 0 0 ' + C.gold : 'none' }}>
             <div style={{ flex: '1 1 200px', minWidth: 0 }}>
-              <span style={Object.assign({}, LBL, { display: 'inline-block', background: isNew ? C.gold : C.line, color: isNew ? '#000000' : C.text, padding: '3px 8px', borderRadius: 2, marginBottom: 5 })}>{isNew ? 'New' : 'Opened'}</span>
+              <span style={Object.assign({}, LBL, { display: 'inline-block', background: chip.bg, color: chip.fg, padding: '3px 8px', borderRadius: 2, marginBottom: 5 })}>{chip.t}</span>
               <div style={{ font: '700 14px/1.35 ' + SANS, color: C.text }}>{plain(a.title)}</div>
               {a.body ? <div style={{ font: '500 13px/1.4 ' + SANS, color: C.body, marginTop: 2 }}>{a.body}</div> : null}
               <div style={{ font: '500 12px/1.4 ' + SANS, color: C.sub, marginTop: 3 }}>
                 {when(a.at)} · {alertRangWords(a)}{a.opened_at ? ' · opened in the Hub ' + when(a.opened_at) : ''}
               </div>
+              {isDone ? <div data-phone-alerts="feed-done" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.green, marginTop: 3 }}>{a.done_how || 'Completed'} · {when(a.done_at)}</div> : null}
+              {!isDone && !isNew && alertCloses(a.what) === 'answer' ? <div data-phone-alerts="feed-open-note" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.amber, marginTop: 3 }}>You opened it. It still waits for an answer.</div> : null}
             </div>
             {a.url ? (
               <button type="button" data-phone-alerts="feed-open" onClick={function () { if (onOpen) { onOpen(a); } }}
                 style={{ flex: '0 0 auto', background: isNew ? C.gold : '#000000', color: isNew ? '#000000' : C.text, border: '1px solid ' + (isNew ? C.gold : C.sub), borderRadius: 2, padding: '10px 16px', minHeight: 44, font: '700 13.5px ' + SANS, letterSpacing: '.04em', cursor: 'pointer' }}>
                 OPEN
               </button>
-            ) : (
-              a.what === 'team_message' ? <span style={{ flex: '0 0 auto', font: '500 12px/1.3 ' + SANS, color: C.sub, maxWidth: 110 }}>Read it in the message box on Home</span> : null
-            )}
+            ) : a.what === 'team_message' ? (
+              isDone ? null : <span style={{ flex: '0 0 auto', font: '500 12px/1.3 ' + SANS, color: C.sub, maxWidth: 110 }}>Acknowledge it in the message box</span>
+            ) : !isDone ? (
+              <button type="button" data-phone-alerts="feed-gotit" onClick={function () { if (onGotIt) { onGotIt(a); } }}
+                style={{ flex: '0 0 auto', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '10px 16px', minHeight: 44, font: '700 13.5px ' + SANS, letterSpacing: '.04em', cursor: 'pointer' }}>
+                GOT IT
+              </button>
+            ) : null}
           </div>
         );
       })}
       {canToggle ? (
         <button type="button" data-phone-alerts="feed-all" onClick={onToggleAll}
           style={{ display: 'block', width: '100%', textAlign: 'left', background: '#0b0d10', color: C.text, border: 0, borderTop: '1px solid ' + C.line, padding: '9px 12px', font: '700 12px ' + SANS, letterSpacing: '.06em', textTransform: 'uppercase', cursor: 'pointer' }}>
-          {all ? 'Show fewer' : 'Show all ' + rows.length + ' alerts'}
+          {all ? 'Show fewer' : 'Show all ' + pool.length + ' completed'}
         </button>
       ) : null}
     </div>
@@ -422,6 +460,7 @@ export function PhoneAlertsList({ list, all, onToggleAll, onOpen, fmtWhen }) {
 export function PhoneAlertsFeed({ onOpenLink, fmtWhen }) {
   var [, setTick] = useState(0);
   var [all, setAll] = useState(false);
+  var [view, setView] = useState('waiting');
   useEffect(function () {
     var fn = function () { setTick(function (k) { return k + 1; }); };
     alertsBox.listeners.push(fn);
@@ -429,8 +468,115 @@ export function PhoneAlertsFeed({ onOpenLink, fmtWhen }) {
     return function () { alertsBox.listeners = alertsBox.listeners.filter(function (x) { return x !== fn; }); };
   }, []);
   if (!alertsBox.list) { return null; }
-  return <PhoneAlertsList list={alertsBox.list} all={all} fmtWhen={fmtWhen} onToggleAll={function () { setAll(function (v) { return !v; }); }}
+  return <PhoneAlertsList list={alertsBox.list} view={view} onView={function (k) { setView(k); setAll(false); }} all={all} fmtWhen={fmtWhen}
+    onToggleAll={function () { setAll(function (x) { return !x; }); }}
+    onGotIt={function (a) { alertsBox.done[a.id] = true; markMyAlertOpened(a.id); }}
     onOpen={function (a) { alertsBox.done[a.id] = true; markMyAlertOpened(a.id); if (onOpenLink && a.url) { onOpenLink(a.url); } }} />;
+}
+
+// ---- v55.83-AIC.3 — an alert pops up on every screen (Max 20 Dec 2026: "when I respond, that it also opens on their portal with a
+// pop-up box ... wherever they are in the portal ... So they have to acknowledge, okay, that there's a message and go right there,
+// or ... remind me later ... And remind me later will just close the pop-up box.") ----
+// One box at a time, the newest alert first: an alert that waits for this person and that they have not opened yet. "Open it" goes
+// to the record the alert is about (the same door as the alert itself) and counts as opened. "Remind me later" only closes the box:
+// the alert keeps waiting on Home → Phone alerts and the box comes back in 30 minutes, or the next time the Hub is opened.
+// A team message is not shown here: it has its own box with Acknowledge (TeamMessagePopup), which stays in front of this one.
+// The buttons answer only after a short moment and the keyboard is taken off the screen below, so a click or a key that was
+// already on its way cannot press them. Look: the approved sharp black, every colour set inline.
+export var ALERT_POP_ARM_MS = 900;
+export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater }) {
+  var a = alert;
+  if (!a) { return null; }
+  var more = Math.max(0, Number(count || 1) - 1);
+  var when = '';
+  try { when = fmtWhen ? fmtWhen(a.at) : ''; } catch (e) { when = ''; }
+  var goes = !!a.url;
+  var ready = !!armed;
+  return (
+    <div data-phone-alerts="pop-veil" style={{ position: 'fixed', inset: 0, zIndex: 990, background: 'rgba(0,0,0,0.84)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, overflow: 'auto' }}>
+      <div data-phone-alerts="pop" role="dialog" aria-modal="true" aria-labelledby="alert-pop-title" tabIndex={-1}
+        style={{ background: C.bg, color: C.text, border: '1px solid ' + C.gold, borderRadius: 2, width: '100%', maxWidth: 540, maxHeight: '100%', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 80px rgba(0,0,0,0.9)', outline: 'none', fontFamily: SANS }}>
+        <div style={{ background: C.gold, color: '#000000', padding: '8px 14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+          <span style={Object.assign({}, LBL, { color: '#000000' })}>Alert for you</span>
+          <span style={{ font: '700 11px ' + SANS, letterSpacing: '.08em', color: '#000000', whiteSpace: 'nowrap' }}>{more > 0 ? '1 OF ' + (more + 1) : 'KTC HUB'}</span>
+        </div>
+        <div style={{ padding: '16px 16px 4px', overflowY: 'auto', minHeight: 0 }}>
+          <h2 id="alert-pop-title" dir="auto" style={{ font: '700 20px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere' }}>{String(a.title || '').replace(/^KTC Hub · /, '')}</h2>
+          {a.body ? <div data-phone-alerts="pop-body" dir="auto" style={{ font: '400 15px/1.6 ' + SANS, color: C.body, marginTop: 10, overflowWrap: 'anywhere' }}>{a.body}</div> : null}
+          <div style={{ font: '600 12px/1.4 ' + SANS, color: C.gold, marginTop: 14 }}>{when ? when + ' · ' : ''}{alertRangWords(a)}</div>
+        </div>
+        <div style={{ padding: '12px 16px 16px' }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button type="button" data-phone-alerts="pop-open" disabled={!ready} onClick={onOpen}
+              style={{ flex: '1 1 200px', background: C.gold, color: '#000000', border: 0, borderRadius: 2, padding: '10px 16px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
+              <span style={{ display: 'block', font: '700 14px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>{goes ? 'Open it' : 'Got it'}</span>
+              <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px Tahoma, "Segoe UI", Arial, sans-serif', marginTop: 2 }}>{goes ? 'افتحها' : 'تم'}</span>
+            </button>
+            <button type="button" data-phone-alerts="pop-later" disabled={!ready} onClick={onLater}
+              style={{ flex: '1 1 160px', background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, padding: '10px 14px', minHeight: 52, cursor: ready ? 'pointer' : 'default', opacity: ready ? 1 : 0.55 }}>
+              <span style={{ display: 'block', font: '700 13px ' + SANS, letterSpacing: '.08em', textTransform: 'uppercase' }}>Remind me later</span>
+              <span dir="rtl" lang="ar" style={{ display: 'block', font: '500 12px Tahoma, "Segoe UI", Arial, sans-serif', marginTop: 2 }}>ذكّرني لاحقاً</span>
+            </button>
+          </div>
+          <div style={{ font: '400 12px/1.45 ' + SANS, color: C.sub, marginTop: 10 }}>
+            {goes ? 'Open it takes you there and leaves the screen you are on: save what you are typing first, or press Remind me later. ' : ''}
+            Remind me later closes this box. The alert stays on Home under Phone alerts, and this box comes back in 30 minutes.{more > 0 ? ' ' + more + ' more after this one.' : ''}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+// The box itself, fed from the page's one store. The page draws it once, beside the team message box.
+export function PhoneAlertsPopup({ onOpenLink, fmtWhen }) {
+  var [, setTick] = useState(0);
+  var [armed, setArmed] = useState(false);
+  var [mounted, setMounted] = useState(false);
+  var hostRef = useRef(null);
+  useEffect(function () {
+    setMounted(true);
+    var fn = function () { setTick(function (k) { return k + 1; }); };
+    alertsBox.listeners.push(fn);
+    return function () { alertsBox.listeners = alertsBox.listeners.filter(function (x) { return x !== fn; }); };
+  }, []);
+  var now = Date.now();
+  var due = alertsBox.list ? alertsToPop(alertsBox.list, { nowMs: now, later: alertsBox.later }) : [];
+  var a = due[0] || null;
+  var aId = a ? a.id : null;
+  var next = alertsBox.list ? nextReminder(alertsBox.list, { nowMs: now, later: alertsBox.later }) : 0;
+  // an alert comes on top: take the keyboard off the screen below, and let the buttons answer after a moment
+  useEffect(function () {
+    if (!aId) { return undefined; }
+    setArmed(false);
+    try {
+      if (document.activeElement && document.activeElement.blur) { document.activeElement.blur(); }
+      var box = hostRef.current && hostRef.current.querySelector('[data-phone-alerts="pop"]');
+      if (box && box.focus) { box.focus(); }
+    } catch (e) { /* the box still works without the focus move */ }
+    var t = setTimeout(function () { setArmed(true); }, ALERT_POP_ARM_MS);
+    return function () { clearTimeout(t); };
+  }, [aId, mounted]);
+  // a box that was put off comes back by itself when its time is up
+  useEffect(function () {
+    if (!next) { return undefined; }
+    var t = setTimeout(function () { setTick(function (k) { return k + 1; }); }, Math.max(0, next - Date.now()) + 50);
+    return function () { clearTimeout(t); };
+  }, [next]);
+  if (!a) { return null; }
+  var open = function () {
+    if (!armed) { return; }
+    alertsBox.done[a.id] = true;
+    markMyAlertOpened(a.id);
+    if (a.url && onOpenLink) { onOpenLink(a.url); }
+  };
+  var later = function () { if (armed) { remindMyAlertLater(a.id); } };
+  var card = (
+    <div ref={hostRef} data-phone-alerts="pop-host">
+      <AlertPopupCard alert={a} count={due.length} fmtWhen={fmtWhen} armed={armed} onOpen={open} onLater={later} />
+    </div>
+  );
+  if (mounted && typeof document !== 'undefined' && document.body) { return createPortal(card, document.body); }
+  return card;
 }
 
 // ---- v55.83-AIC — everyone reachable, always (Max 20 Dec 2026: "It shouldn't be a turn off") ----
@@ -568,6 +714,9 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
         var pick = alertToOpen(list, { carried: !!(d.isIos || d.isAndroid), when: when, nowMs: Date.now() + alertsBox.skew, awayFrom: away ? away + alertsBox.skew : 0, done: alertsBox.done });
         if (!pick) { return; }
         alertsBox.done[pick.id] = true;
+        // v55.83-AIC.3: the Hub is going to that record now, so the other alerts do not pop up over it. They wait on Home, and
+        // their box comes back later like after "Remind me later".
+        alertsToPop(list, { nowMs: Date.now(), later: alertsBox.later }).forEach(function (o2) { if (o2.id !== pick.id) { alertsBox.later[o2.id] = Date.now() + ALERT_REMIND_MS; } });
         markMyAlertOpened(pick.id);
         if (openLinkRef.current) { openLinkRef.current(pick.url); }
       });
@@ -584,7 +733,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     window.addEventListener('pageshow', onShow);
     window.addEventListener('focus', onShow);
     window.addEventListener('pagehide', onHide);
-    var minute = setInterval(function () { if (document.visibilityState !== 'hidden') { look('peek', 0); } }, 60000);
+    var minute = setInterval(function () { if (document.visibilityState !== 'hidden') { look('peek', 0); } }, ALERT_LOOK_MS);
     // the phone froze the Hub and woke it without a word: the page finds itself showing after a long gap, or showing while the
     // last thing it heard was "hidden". Either way it came back, and whoever notices first (this or onShow) settles it once.
     var beat = setInterval(function () {

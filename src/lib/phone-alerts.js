@@ -328,6 +328,8 @@ export function alertLines(payload, people, per, actorId, nowMs, mark) {
 // One person's alerts, newest first, from their history lines ("rang" and "opened"). A thing that rang several times (a draft asked
 // about again after a change) is one entry: its newest ring, with how many times it rang. It counts as opened once that person
 // opened it in the Hub after that ring. Lines without an alert text (the Loop's own lines) are not alerts and are left out.
+// v55.83-AIC.3: each entry also says whether it is completed (done_at, done_how) as far as the history alone can tell: a test at
+// once, an alert that only has to be opened once it was opened. Questions and team messages are settled by settleAlerts below.
 export function myAlertList(events, personId) {
   var num = function (e) { return Number(e && e.id) || 0; };
   var mine = (events || []).filter(function (e) { return e && e.person_id === personId && (e.kind === 'rang' || e.kind === 'opened'); });
@@ -350,7 +352,9 @@ export function myAlertList(events, personId) {
       body: String(d.body || '').substring(0, 200), url: alertOpens(d.url), at: top.at, times: rings.length,
       devices: Number(d.devices) || 0, delivered: Number(d.delivered) || 0,
       on: Array.isArray(d.on) ? d.on.slice(0, 5).map(function (l) { return String(l).substring(0, 40); }) : [],
-      opened_at: opened ? opened.at : null };
+      opened_at: opened ? opened.at : null,
+      done_at: alertCloses(d.what) === 'now' ? top.at : (alertCloses(d.what) === 'open' && opened ? opened.at : null),
+      done_how: alertCloses(d.what) === 'now' ? ALERT_DONE.test : (alertCloses(d.what) === 'open' && opened ? ALERT_DONE.opened : '') };
   });
   out.sort(function (a, b) { return b.id - a.id; });
   return out.slice(0, ALERTS_SHOWN);
@@ -404,4 +408,94 @@ export function awaySince(awayAt, aliveAt, nowMs) {
   var l = Number(aliveAt); var n = Number(nowMs);
   if (!isFinite(l) || !isFinite(n) || l <= 0) { return 0; }
   return n - l > ALERT_FROZEN_MS ? l : 0;
+}
+
+// ── v55.83-AIC.3 — waiting or completed, and the pop-up. Max 20 Dec 2026, after the alert opened the invoice on his iPhone:
+// "when I respond, that it also opens on their portal with a pop-up box ... wherever they are in the portal, a pop-up box shows up
+// ... So they have to acknowledge, okay, that there's a message and go right there, or ... remind me later ... And remind me later
+// will just close the pop-up box." and "The ones that are still not completed stay up in the feed, and the one that's completed,
+// it'll go up into a filter that's completed."
+export var ALERT_REMIND_MS = 30 * 60 * 1000; // "Remind me later": the box comes back after this long, while the alert still waits
+export var ALERT_LOOK_MS = 30000; // while the Hub shows, it asks for new alerts this often
+export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good: 'Answered: looks good', changes: 'Answered: changes asked',
+  confirmed: 'Closed: the invoice was confirmed', closed: 'Closed', acked: 'Acknowledged' };
+
+// What completes an alert.
+//   answer — a question about a draft sent to the owners (preload_ask): when the question is answered or closed. The Hub's own
+//            record of the question says so, whoever answered and wherever they did it.
+//   ack    — a team message: when this person acknowledged it (the same acknowledgement the message box saves).
+//   now    — a test alert: there is nothing to do.
+//   open   — everything else (the answer to a question, ...): when the person opened it in the Hub (Open it / Got it).
+export function alertCloses(what) {
+  var w = String(what || '');
+  if (w === 'preload_ask') { return 'answer'; }
+  if (w === 'team_message') { return 'ack'; }
+  if (w === 'test') { return 'now'; }
+  return 'open';
+}
+
+// Settle the alerts the history alone cannot settle, with what the Hub's own records say.
+//   facts.asks = the questions on those drafts: [{ order_id, asked_at, answer, answered_at, closed_at, closed_reason }]
+//   facts.acks = this person's acknowledgements of those team messages: [{ announcement_id, acked_at }]
+// The newest question on a draft decides: answered or closed = completed; still open = it waits. Nothing known = it waits.
+export function settleAlerts(list, facts) {
+  var f = facts || {};
+  var stamp = function (v) { var t = new Date(v).getTime(); return isFinite(t) ? t : 0; };
+  var newest = {};
+  (f.asks || []).forEach(function (r) {
+    if (!r) { return; }
+    var k = String(Number(r.order_id));
+    if (!newest[k] || stamp(r.asked_at) > stamp(newest[k].asked_at)) { newest[k] = r; }
+  });
+  var acked = {};
+  (f.acks || []).forEach(function (r) { if (r && r.announcement_id !== undefined && r.announcement_id !== null) { acked[String(r.announcement_id)] = r.acked_at || ''; } });
+  return (list || []).map(function (a) {
+    if (!a || a.done_at) { return a; }
+    var id = String(a.subject || '').replace(/^[A-Z]{2,6}:/, '');
+    var closes = alertCloses(a.what);
+    if (closes === 'answer') {
+      var q = newest[String(Number(id))];
+      if (!q) { return a; }
+      if (q.answer === 'looks_good' || q.answer === 'changes') { return Object.assign({}, a, { done_at: q.answered_at || q.closed_at || a.at, done_how: ALERT_DONE[q.answer] }); }
+      if (q.closed_at) { return Object.assign({}, a, { done_at: q.closed_at, done_how: q.closed_reason === 'confirmed' ? ALERT_DONE.confirmed : ALERT_DONE.closed }); }
+      return a;
+    }
+    if (closes === 'ack' && Object.prototype.hasOwnProperty.call(acked, id)) { return Object.assign({}, a, { done_at: acked[id] || a.at, done_how: ALERT_DONE.acked }); }
+    return a;
+  });
+}
+
+// The alerts that still wait for this person, and the completed ones. Both newest first.
+export function alertParts(list) {
+  var rows = (list || []).filter(function (a) { return !!a; });
+  return { waiting: rows.filter(function (a) { return !a.done_at; }), done: rows.filter(function (a) { return !!a.done_at; }) };
+}
+
+// The alerts that pop up on the screen now, newest first: waiting, not opened by this person yet, and not put off with "Remind me
+// later". A team message is left out (it has its own pop-up with Acknowledge), and so is a test.
+// f = { nowMs: this device's clock, later: { id: the moment the box may come back } }
+export function alertsToPop(list, f) {
+  var x = f || {};
+  var now = Number(x.nowMs) || 0;
+  var later = x.later || {};
+  return (list || []).filter(function (a) {
+    if (!a || a.done_at || a.opened_at) { return false; }
+    var w = String(a.what || '');
+    if (w === 'team_message' || w === 'test') { return false; }
+    return !(Number(later[a.id]) > now);
+  }).sort(function (a, b) { return Number(b.id) - Number(a.id); });
+}
+
+// When the next put-off box is due (this device's clock), or 0 when none is put off.
+export function nextReminder(list, f) {
+  var x = f || {};
+  var now = Number(x.nowMs) || 0;
+  var later = x.later || {};
+  var next = 0;
+  (list || []).forEach(function (a) {
+    if (!a || a.done_at || a.opened_at) { return; }
+    var until = Number(later[a.id]);
+    if (until > now && (!next || until < next)) { next = until; }
+  });
+  return next;
 }
