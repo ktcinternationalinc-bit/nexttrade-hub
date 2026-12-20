@@ -4,7 +4,8 @@ var fs = require('fs'); var path = require('path');
 var s = fs.readFileSync(path.join(__dirname, '..', 'src/components/BillsTab.jsx'), 'utf8');
 var pass = 0, fail = 0; function ok(c, m) { if (c) { pass++; } else { fail++; console.log('  ✗ ' + m); } }
 ok(/const shippingReviewBills = canView \? bills\.filter\(/.test(s), 'list is built for everyone who can see bills, not only inside Warehouse check');
-ok(/validation_status !== 'validated' && !bill\.price_resolved_at && bill\.price_check\?\.flags\?\.some\(flag => flag\.code\?\.startsWith\('shipment_'\)\)/.test(s), 'still only NOT validated bills with an open shipping flag');
+// v55.83-AIB: inbound trucking issues (shipment_inbound_*) are left out of this outbound list; they show under the bill's own flags
+ok(/validation_status !== 'validated' && !bill\.price_resolved_at && bill\.price_check\?\.flags\?\.some\(flag => flag\.code\?\.startsWith\('shipment_'\)( && !flag\.code\.startsWith\('shipment_inbound_'\))?\)/.test(s), 'still only NOT validated bills with an open shipping flag');
 var wc = s.indexOf("{panel === 'weightcheck' && canWeightCheck && <>");
 ok(wc > 0, 'Warehouse check panel still there');
 ok(s.indexOf('Shipping bills to review', wc) < 0 || s.indexOf('Shipping bills to review', wc) > s.indexOf('<WeightCheckPanel', wc) + 400, 'the box is no longer inside Warehouse check');
