@@ -32,7 +32,7 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
-  { version: 'v55.83-AIA', date: '2026-12-20', label: 'Inbound trucking bills: the warehouse check', items: [
+  { version: 'v55.83-AIB', date: '2026-12-20', label: 'Inbound trucking bills: the warehouse check', items: [
     'New: when you validate a TRUCKING bill marked INBOUND (a truck that brought goods to the warehouse), the Hub now checks it against the warehouse, the same way it checks outbound bills.',
     'It checks five things: 1) the load on the bill is in the warehouse, received, finished and scanned in; 2) the bond charge on the bill matches bonded or not bonded in the warehouse; 3) the bill total is the vendor’s usual amount for that kind of load; 4) no other bill, and no line of a monthly freight bill, has the same load or this bill’s invoice number; 5) the supplier’s bill for the goods on that load is in the Hub.',
     'Any difference shows as an issue in step 1 of Validate. Answer each one with ✓ Validated or ✗ Disputed and exactly why, the same as the outbound issues.',
