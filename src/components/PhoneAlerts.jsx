@@ -12,7 +12,7 @@
 // Look: the approved sharp black — true black, square corners, one gold accent, solid status blocks. Every colour is set inline.
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords } from '../lib/phone-alerts';
+import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords, awaySince, ALERT_BEAT_MS } from '../lib/phone-alerts';
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
 // After that tap the iPhone started the Hub again at its front page and the alert's link was gone, so the page can no longer count
@@ -560,6 +560,7 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     var mineCall = function (b) { return callRef.current ? callRef.current(b) : Promise.resolve(null); };
     alertsBox.call = mineCall;
     var awayAt = document.visibilityState === 'hidden' ? Date.now() : 0; // when the Hub went to the background (0 = it is showing)
+    var aliveAt = Date.now(); // the last moment this page was certainly running (a phone can freeze it without saying so)
     var look = function (when, away) {
       loadMyAlerts(when !== 'peek').then(function (list) {
         if (!list || !signedInRef.current || alertsBox.call !== mineCall || when === 'peek') { return; }
@@ -573,19 +574,31 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     };
     look('start', 0);
     var onShow = function () {
-      if (document.visibilityState === 'hidden') { if (!awayAt) { awayAt = Date.now(); } return; }
-      var away = awayAt; awayAt = 0;
+      var now = Date.now();
+      if (document.visibilityState === 'hidden') { if (!awayAt) { awayAt = now; } aliveAt = now; return; }
+      var away = awaySince(awayAt, aliveAt, now); awayAt = 0; aliveAt = now;
       look(away ? 'back' : 'peek', away);
     };
     var onHide = function () { if (!awayAt) { awayAt = Date.now(); } };
     document.addEventListener('visibilitychange', onShow);
     window.addEventListener('pageshow', onShow);
+    window.addEventListener('focus', onShow);
     window.addEventListener('pagehide', onHide);
     var minute = setInterval(function () { if (document.visibilityState !== 'hidden') { look('peek', 0); } }, 60000);
+    // the phone froze the Hub and woke it without a word: the page finds itself showing after a long gap, or showing while the
+    // last thing it heard was "hidden". Either way it came back, and whoever notices first (this or onShow) settles it once.
+    var beat = setInterval(function () {
+      var now = Date.now();
+      if (document.visibilityState === 'hidden') { if (!awayAt) { awayAt = now; } aliveAt = now; return; }
+      var away = awaySince(awayAt, aliveAt, now); awayAt = 0; aliveAt = now;
+      if (away) { look('back', away); }
+    }, ALERT_BEAT_MS);
     return function () {
       clearInterval(minute);
+      clearInterval(beat);
       document.removeEventListener('visibilitychange', onShow);
       window.removeEventListener('pageshow', onShow);
+      window.removeEventListener('focus', onShow);
       window.removeEventListener('pagehide', onHide);
       if (alertsBox.call === mineCall) { forgetMyAlerts(); }
     };

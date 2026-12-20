@@ -9,7 +9,8 @@
 // to text, and the text of the changed files; no network, no live data, no SQL; invented people and numbers):
 //   1. what is written down for an alert, and that it fits the history table's own rules;
 //   2. the list a person sees: newest first, one entry per thing, NEW until that person opened it in the Hub;
-//   3. which alert opens by itself: only on a phone, only fresh, only once, never at a desk;
+//   3. which alert opens by itself: only on a phone, only fresh, only once, never at a desk; and how the page knows it was away
+//      when the phone froze it without a word;
 //   4. the server: every ring is written down for every person (phone or not); the alert still goes out when the history cannot be
 //      written; nothing is written or read when alerts are not set up; a person reads and opens only their own; nothing is changed;
 //   5. the route: the two new questions answer from the sign-in, before the "switched on" check;
@@ -149,6 +150,17 @@ function alertItem(id, order, ageMs, nowMs, opened) {
   check('a look that is neither (the once-a-minute look) never opens anything', PA.alertToOpen(fresh, { carried: true, when: 'peek', nowMs: NOW }) === null && PA.alertToOpen(fresh, { carried: true, nowMs: NOW }) === null);
   check('an alert with nothing to open (a team message), a broken time or a time from the future is passed over', PA.alertToOpen([Object.assign(alertItem(1, 5, 1000, NOW, false), { url: '' })], { carried: true, when: 'start', nowMs: NOW }) === null && PA.alertToOpen([Object.assign(alertItem(1, 5, 1000, NOW, false), { at: 'never' })], { carried: true, when: 'start', nowMs: NOW }) === null && PA.alertToOpen([alertItem(1, 5, -5 * 60000, NOW, false)], { carried: true, when: 'start', nowMs: NOW }) === null && PA.alertToOpen(fresh, { carried: true, when: 'start', nowMs: NaN }) === null && PA.alertToOpen(null, { carried: true, when: 'start', nowMs: NOW }) === null);
 
+  // a phone can freeze the Hub and wake it without telling the page: since when was it away?
+  check('the phone said "hidden": away since then, whatever the gap', PA.awaySince(NOW - 5000, NOW - 1000, NOW) === NOW - 5000);
+  check('the phone said nothing, but the page last ran more than ' + (PA.ALERT_FROZEN_MS / 1000) + ' seconds ago: away since its last note', PA.awaySince(0, NOW - 180000, NOW) === NOW - 180000 && PA.awaySince(0, NOW - PA.ALERT_FROZEN_MS - 1, NOW) === NOW - PA.ALERT_FROZEN_MS - 1);
+  check('a short hiccup, or a page that has been running all along, was not away', PA.awaySince(0, NOW - PA.ALERT_FROZEN_MS, NOW) === 0 && PA.awaySince(0, NOW - 5000, NOW) === 0 && PA.awaySince(0, NOW, NOW) === 0);
+  check('broken numbers never make an absence', PA.awaySince(NaN, NaN, NOW) === 0 && PA.awaySince(0, 0, NOW) === 0 && PA.awaySince(undefined, NOW - 999999, NaN) === 0 && PA.awaySince(-5, NOW - 1000, NOW) === 0);
+  check('the page notes that it runs often enough to tell a frozen page from a running one', PA.ALERT_BEAT_MS === 5000 && PA.ALERT_FROZEN_MS === 20000 && PA.ALERT_FROZEN_MS >= 3 * PA.ALERT_BEAT_MS);
+  check('an alert that came during an absence found that way opens, like any other return', (function () {
+    var away = PA.awaySince(0, NOW - 180000, NOW);
+    return (PA.alertToOpen([alertItem(1, 5, 30000, NOW, false)], { carried: true, when: 'back', nowMs: NOW, awayFrom: away }) || {}).id === 1 && PA.alertToOpen([alertItem(1, 5, 30000, NOW, false)], { carried: false, when: 'back', nowMs: NOW, awayFrom: away }) === null;
+  })());
+
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n4. The server (real alert keys, a pretend database and phone service)');
   var kp = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
@@ -240,6 +252,7 @@ function alertItem(id, order, ageMs, nowMs, opened) {
   check('whatever road opens a draft from an alert, its alert is marked opened (before the "told twice" guard)', page.indexOf("alertOpenedHere('/?ask=' + orderNo);", openAt) > openAt && page.indexOf("alertOpenedHere('/?ask=' + orderNo);", openAt) < page.indexOf('if (lastAskOpened.current.order === orderNo', openAt));
   var effAt = boxText.indexOf("look('start', 0);"); var eff = boxText.slice(boxText.lastIndexOf('useEffect(function () {', effAt), boxText.indexOf('}, [signedIn]);', effAt));
   check('the page asks for its alerts at sign-in, when it comes back to the front, and once a minute while showing', effAt > 0 && eff.indexOf("document.addEventListener('visibilitychange', onShow);") > 0 && eff.indexOf("window.addEventListener('pageshow', onShow);") > 0 && eff.indexOf("window.addEventListener('pagehide', onHide);") > 0 && /setInterval\(function \(\) \{ if \(document\.visibilityState !== 'hidden'\) \{ look\('peek', 0\); \} \}, 60000\);/.test(eff));
+  check('a phone that freezes the Hub and wakes it without a word: the page notices by itself (a note every few seconds), and whoever notices first settles it once', /var beat = setInterval\(function \(\) \{\n      var now = Date\.now\(\);\n      if \(document\.visibilityState === 'hidden'\) \{ if \(!awayAt\) \{ awayAt = now; \} aliveAt = now; return; \}\n      var away = awaySince\(awayAt, aliveAt, now\); awayAt = 0; aliveAt = now;\n      if \(away\) \{ look\('back', away\); \}\n    \}, ALERT_BEAT_MS\);/.test(eff) && eff.indexOf("var away = awaySince(awayAt, aliveAt, now); awayAt = 0; aliveAt = now;\n      look(away ? 'back' : 'peek', away);") > 0 && eff.indexOf('clearInterval(beat);') > 0 && eff.indexOf("window.addEventListener('focus', onShow);") > 0 && eff.indexOf("window.removeEventListener('focus', onShow);") > 0);
   check('only a phone or tablet opens an alert by itself, through the page\'s own opener, marked first', eff.indexOf('carried: !!(d.isIos || d.isAndroid)') > 0 && /alertsBox\.done\[pick\.id\] = true;\n        markMyAlertOpened\(pick\.id\);\n        if \(openLinkRef\.current\) \{ openLinkRef\.current\(pick\.url\); \}/.test(eff));
   check('signed out, or the box gone: nothing listens and nothing of the last person stays', eff.indexOf("if (!signedIn || typeof window === 'undefined' || typeof document === 'undefined') { forgetMyAlerts(); return undefined; }") > 0 && eff.indexOf('clearInterval(minute);') > 0 && eff.indexOf("document.removeEventListener('visibilitychange', onShow);") > 0 && eff.indexOf("window.removeEventListener('pagehide', onHide);") > 0 && eff.indexOf('if (alertsBox.call === mineCall) { forgetMyAlerts(); }') > 0);
   // the store, run for real with a pretend Hub

@@ -392,3 +392,16 @@ export function alertRangWords(a) {
   var on = (x.on || []).join(', ');
   return 'Rang on your ' + (on || (Number(x.delivered) === 1 ? 'device' : Number(x.delivered) + ' devices')) + times;
 }
+
+// A phone can freeze the Hub in the background and wake it again without telling the page it was hidden or that it shows again.
+// So the page also notes every few seconds that it is running (aliveAt). Since when was the Hub away? From the moment the phone
+// said "hidden" (awayAt) when it said so; else from the last note, when the gap since then is longer than a frozen page explains.
+// 0 = it was not away.
+export var ALERT_BEAT_MS = 5000;
+export var ALERT_FROZEN_MS = 20000;
+export function awaySince(awayAt, aliveAt, nowMs) {
+  var a = Number(awayAt); if (isFinite(a) && a > 0) { return a; }
+  var l = Number(aliveAt); var n = Number(nowMs);
+  if (!isFinite(l) || !isFinite(n) || l <= 0) { return 0; }
+  return n - l > ALERT_FROZEN_MS ? l : 0;
+}

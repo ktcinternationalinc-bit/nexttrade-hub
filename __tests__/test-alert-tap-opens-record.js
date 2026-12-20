@@ -244,7 +244,7 @@ function tap(store, windows, url) {
   var news = rd('src/components/WhatsNewWidget.jsx');
   var top = news.slice(news.indexOf('export const BUILD_HISTORY = ['), news.indexOf("{ version: 'v55.83-AIB'"));
   check('What\'s New: this fix is on top, and the build before it is still there', top.indexOf("{ version: 'v55.83-AIC.1', date: '2026-12-20'") > 0 && top.indexOf("{ version: 'v55.83-AIC', date: '2026-12-20'") > top.indexOf("{ version: 'v55.83-AIC.1'") && /now opens that draft/.test(top));
-  check('the badge comment names this build', pageText.indexOf('v55.83-AIC.1 — newest build') > 0);
+  check('the badge comment names the newest build (this one, or a later one that carries it)', /\{\/\* v55\.83-[A-Z]{3}(\.[0-9]+)? — newest build/.test(pageText) && news.indexOf("{ version: 'v55.83-AIC.1', date: '2026-12-20'") > 0);
   check('this test is in the runner list', rd('scripts/run-accounting-bank-regression.js').indexOf("'test-alert-tap-opens-record.js'") > 0);
 
   // ─────────────────────────────────────────────────────────────────────────────────────
