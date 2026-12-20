@@ -67,6 +67,27 @@ export function answerAlert(draft, answer) {
       (answer === 'looks_good' ? ' Only Confirm invoice posts it.' : '')
   };
 }
+// The same two alerts for a phone (v55.83-AIA). Same rule: no customer, no amount and nothing a person typed.
+// A tap opens that draft itself: <hub>/?ask=<order number> lands on the draft, where the question and the answer buttons are.
+export function askLink(draft) {
+  return '/?ask=' + encodeURIComponent(String(Number(draft.order_id)));
+}
+export function askPush(draft, askerName) {
+  return {
+    kind: 'preload_ask',
+    title: 'KTC Hub · ' + String(askerName || 'Staff').slice(0, 60) + ' asks about a draft invoice',
+    body: which(draft) + '. Tap to open it and answer. It can be confirmed without your answer.',
+    tag: 'preload-ask-' + String(Number(draft.order_id)), urgent: false, url: askLink(draft)
+  };
+}
+export function answerPush(draft, answer) {
+  return {
+    kind: 'preload_answer',
+    title: 'KTC Hub · ' + (answer === 'looks_good' ? 'Max: looks good (advice)' : 'Max asks for changes'),
+    body: which(draft) + '. Tap to open the draft.' + (answer === 'looks_good' ? ' Only Confirm invoice posts it.' : ''),
+    tag: 'preload-ask-' + String(Number(draft.order_id)), urgent: false, url: askLink(draft)
+  };
+}
 // Called after an invoice is confirmed: every question on that draft is closed. Never throws,
 // and a missing table changes nothing: Confirm does not depend on Ask Max.
 export async function closeAsksOnConfirm(db, orderId) {

@@ -13,9 +13,11 @@ import { windowFloorFor } from '../../../../../lib/visibility-window-server';
 import { US_WAVE_BUSINESS_ID } from '../../../../../lib/business-of';
 import { visibleDraft } from '../../../../../lib/preload-draft-27';
 import { ASK_TABLE, DRAFT_TABLE, ASK_ANSWERS, ASK_NOTE_MAX, ANSWER_NOTE_MAX, CHANGES_NOTE_MIN, OPEN_STATUSES,
-  cleanNote, askNotSetUp, askView, askAlert, answerAlert } from '../../../../../lib/preload-ask';
+  cleanNote, askNotSetUp, askView, askAlert, answerAlert, askPush, answerPush } from '../../../../../lib/preload-ask';
+import { ringPeople } from '../../../../../lib/phone-alerts-server'; // v55.83-AIA: the same people also get the alert on their phone
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 30; // v55.83-AIA: room for the phone alert, which waits at most 8 seconds per phone
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const wholeNumber = value => /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger(Number(value));
@@ -83,15 +85,19 @@ async function nameOf(db, userId) {
     return String((person && person.data && person.data.name) || '').trim().slice(0, 120) || null;
   } catch { return null; }
 }
-// The bell only. Best effort: a failed alert never undoes the question or the answer.
-async function ring(db, userIds, alert) {
+// The bell, and since v55.83-AIA the same people's phones (push). Best effort: a failed alert never undoes the question or the answer.
+// The number returned is still the bell's. The phone alert is an extra on top and cannot change it.
+async function ring(db, userIds, alert, push) {
   const ids = [...new Set(userIds.filter(Boolean))];
   if (!ids.length) return 0;
+  let rang = 0;
   try {
     const result = await db.from('notifications').insert(ids.map(id =>
       ({ user_id: id, type: alert.type, title: alert.title, body: alert.body, read: false })));
-    return result && result.error ? 0 : ids.length;
-  } catch { return 0; }
+    rang = result && result.error ? 0 : ids.length;
+  } catch { rang = 0; }
+  if (push) { try { await ringPeople(db, ids, push); } catch { /* the phone alert is an extra */ } }
+  return rang;
 }
 async function owners(db) {
   try {
@@ -172,7 +178,7 @@ export async function POST(req) {
       }
       const ask = rows(added);
       if (!ask) throw new Stop('The question could not be saved. Please try again.', 503);
-      const alerted = await ring(db, (await owners(db)).filter(id => id !== actor), askAlert(draft, askerName));
+      const alerted = await ring(db, (await owners(db)).filter(id => id !== actor), askAlert(draft, askerName), askPush(draft, askerName));
       return reply({ ok: true, ask: askView(ask, draft), alerted });
     }
 
@@ -193,7 +199,7 @@ export async function POST(req) {
         answered_at: new Date().toISOString() })
         .eq('id', asked.id).is('answer', null).is('closed_at', null).select(askColumns));
       if (!Array.isArray(saved) || saved.length !== 1) throw new Stop('This question was already answered or closed.', 409);
-      const alerted = await ring(db, [asked.asked_by].filter(id => id !== actor), answerAlert(draft, body.answer));
+      const alerted = await ring(db, [asked.asked_by].filter(id => id !== actor), answerAlert(draft, body.answer), answerPush(draft, body.answer));
       return reply({ ok: true, ask: askView(saved[0], draft), alerted });
     }
 

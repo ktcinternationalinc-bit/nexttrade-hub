@@ -9,27 +9,16 @@
 // Table: sql/v55-83-AHZ-phone-alerts.sql (browser has no access; only this route, with the server key).
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, isAdminRole, guardFail } from '../../../lib/route-guards';
-import { PUSH_TABLE, PUSH_SUBJECT, MAX_DEVICES_PER_PERSON, cleanSubscription, deviceLabel, recentEnough, teamMessageRecipients, teamMessagePush, testPush } from '../../../lib/phone-alerts';
-import { sendWebPush, publicKeyFromPrivate } from '../../../lib/web-push-lite';
+import { PUSH_TABLE, MAX_DEVICES_PER_PERSON, cleanSubscription, deviceLabel, recentEnough, teamMessageRecipients, teamMessagePush, testPush } from '../../../lib/phone-alerts';
+import { pushKeys, ringDevices, PUSH_SUB_COLS } from '../../../lib/phone-alerts-server'; // v55.83-AIA: the keys check and the sending moved there, unchanged, so other routes ring phones the same way
 
 export var dynamic = 'force-dynamic';
 export var runtime = 'nodejs';
 export var maxDuration = 30;
 
 var NO_STORE = { 'Cache-Control': 'private, no-store', Vary: 'Authorization' };
-var SUB_COLS = 'id, user_id, endpoint, p256dh, auth, active';
+var SUB_COLS = PUSH_SUB_COLS;
 function answer(obj, status) { return Response.json(obj, { status: status || 200, headers: NO_STORE }); }
-
-// the two Vercel settings. ready only when both are there AND they are a pair.
-function keys() {
-  var pub = String(process.env.HUB_PUSH_PUBLIC_KEY || '').trim();
-  var priv = String(process.env.HUB_PUSH_PRIVATE_KEY || '').trim();
-  if (!pub || !priv) { return { ready: false, why: 'keys_missing', publicKey: '' }; }
-  var pair = false;
-  try { pair = publicKeyFromPrivate(priv) === pub.replace(/=+$/, ''); } catch (e) { pair = false; }
-  if (!pair) { return { ready: false, why: 'keys_not_a_pair', publicKey: '' }; }
-  return { ready: true, why: '', publicKey: pub.replace(/=+$/, ''), privateKey: priv };
-}
 
 async function myDevices(db, userId) {
   try {
@@ -37,25 +26,6 @@ async function myDevices(db, userId) {
     if (r.error) { return { ok: false, n: 0 }; }
     return { ok: true, n: (r.data || []).length };
   } catch (e) { return { ok: false, n: 0 }; }
-}
-
-// send one payload to a list of saved devices and write the result on each line
-async function ring(db, subs, payload, k) {
-  var text = JSON.stringify(payload);
-  var nowIso = new Date().toISOString();
-  var results = await Promise.all((subs || []).map(function (s) {
-    return sendWebPush({ endpoint: s.endpoint, p256dh: s.p256dh, auth: s.auth }, text, { subject: PUSH_SUBJECT, publicKey: k.publicKey, privateKey: k.privateKey, urgent: true })
-      .then(function (r) { return { sub: s, r: r }; }, function () { return { sub: s, r: { ok: false, status: 0, gone: false } }; });
-  }));
-  var delivered = 0;
-  await Promise.all(results.map(function (x) {
-    var patch;
-    if (x.r.ok) { delivered++; patch = { last_ok_at: nowIso }; }
-    else if (x.r.gone) { patch = { active: false, ended_at: nowIso, ended_reason: 'gone', last_error: 'The phone no longer accepts alerts (' + x.r.status + ').', last_error_at: nowIso }; }
-    else { patch = { last_error: 'Not delivered (' + (x.r.status || x.r.error || 'no answer') + ').', last_error_at: nowIso }; }
-    return db.from(PUSH_TABLE).update(patch).eq('id', x.sub.id).then(function () { return null; }, function () { return null; });
-  }));
-  return { devices: (subs || []).length, delivered: delivered };
 }
 
 export async function POST(req) {
@@ -66,7 +36,7 @@ export async function POST(req) {
   try { body = await req.json(); } catch (eJ) { body = {}; }
   var action = String(body.action || 'config');
   var db = who.db;
-  var k = keys();
+  var k = pushKeys(process.env);
 
   if (action === 'config') {
     var mine = await myDevices(db, who.userId);
@@ -114,7 +84,7 @@ export async function POST(req) {
     try { t = await db.from(PUSH_TABLE).select(SUB_COLS).eq('user_id', who.userId).eq('active', true).limit(MAX_DEVICES_PER_PERSON); } catch (eT) { t = { error: eT }; }
     if (!t || t.error) { return answer({ ok: false, error: 'Your devices could not be read right now.' }, 503); }
     if (!(t.data || []).length) { return answer({ ok: false, error: 'Alerts are not on for any of your devices yet.' }, 400); }
-    var tr = await ring(db, t.data, testPush(), k);
+    var tr = await ringDevices(db, t.data, testPush(), k);
     return answer({ ok: true, devices: tr.devices, delivered: tr.delivered });
   }
 
@@ -139,7 +109,7 @@ export async function POST(req) {
     var subs;
     try { subs = await db.from(PUSH_TABLE).select(SUB_COLS).in('user_id', people).eq('active', true).limit(1000); } catch (eS) { subs = { error: eS }; }
     if (!subs || subs.error) { return answer({ ok: false, error: 'The phone list could not be read, so no phone rang.' }, 503); }
-    var rr = await ring(db, subs.data || [], teamMessagePush(msg, senderName), k);
+    var rr = await ringDevices(db, subs.data || [], teamMessagePush(msg, senderName), k);
     return answer({ ok: true, people: people.length, devices: rr.devices, delivered: rr.delivered });
   }
 

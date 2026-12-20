@@ -30,7 +30,11 @@ self.addEventListener('notificationclick', function (event) {
   var url = safePath(event.notification && event.notification.data && event.notification.data.url);
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (list) {
     for (var i = 0; i < list.length; i++) {
-      if (list[i] && 'focus' in list[i]) { return list[i].focus(); }
+      if (list[i] && 'focus' in list[i]) {
+        // the Hub is already open: tell it which record this alert is about (v55.83-AIA), then bring it to the front
+        try { if (url !== '/') { list[i].postMessage({ type: 'hub-open', url: url }); } } catch (e) { /* it still comes to the front */ }
+        return list[i].focus();
+      }
     }
     return self.clients.openWindow(url);
   }));

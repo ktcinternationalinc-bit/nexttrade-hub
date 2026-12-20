@@ -113,7 +113,10 @@ ok(/\{newFrameOn && <HubFrameNav /.test(page) && /\{newFrameOn && <HubFrameTabs 
 ok(/\{!newFrameOn && \[\s*\{ group: 'OVERVIEW', items: \['dashboard'\] \},\s*\{ group: '🇺🇸 USA FINANCE', items: \['bank', 'accounting'\] \},/.test(page), 'the old menu groups are still there, shown whenever the new menu is off');
 ok(/\{ group: 'SYSTEM', items: \['admin', 'ai', 'settings', 'import', 'systemtickets', 'releases'\] \},/.test(page), 'the old menu still lists its SYSTEM group');
 ok(/\{!newFrameOn && \(\s*<div className="mb-1">[\s\S]{0,400}NT WAREHOUSE/.test(page), 'the old NT WAREHOUSE block is still there, shown whenever the new menu is off');
-ok(/frameNav=\{newFrameOn\} frameSub=\{newFrameOn \? frameAcctSub : null\} onSubChange=\{setAcctSub\}/.test(page), 'Accounting hears the new menu only when it is on');
+// v55.83-AIA: with the old menu the slot carries only the pick made by a tapped phone alert (askFrameSub); the new menu's own pick still
+// reaches Accounting only when the new menu is on.
+ok(/frameNav=\{newFrameOn\} frameSub=\{newFrameOn \? frameAcctSub : askFrameSub\} onSubChange=\{setAcctSub\}/.test(page), 'Accounting hears the new menu only when it is on');
+ok((page.match(/setAskFrameSub\(/g) || []).length === 1 && /if \(newFrameOn\) setFrameAcctSub\(\{ k: 'invoices', n: ask\.n \}\); else setAskFrameSub\(\{ k: 'invoices', n: ask\.n \}\);/.test(page), 'with the old menu, only a tapped phone alert picks an Accounting screen from outside');
 ok(/const AccountingNavigation = sub === 'bills' \? 'details' : 'div';/.test(acc) && /\{!props\.frameNav && <AccountingNavigation\b[\s\S]*?\{TAB_GROUPS\.map[\s\S]*?<\/AccountingNavigation>\}/.test(acc), 'the Accounting navigation is hidden only when the new menu replaces it, with collapsible Bills navigation');
 ok(/frameSeen\.current = frameN; pickTab\(props\.frameSub\.k\);/.test(acc), 'a pick in the new menu is the same pickTab as a strip button');
 ok(!/readFrameChoice\(typeof window|writeFrameChoice\(typeof window/.test(page) && /const frameStorage = \(\) => \{ try \{ return typeof window !== 'undefined' \? window\.localStorage : null; \} catch \(e\) \{ return null; \} \};/.test(page), 'the browser storage is only ever reached through a guarded getter (blocked storage cannot crash the Hub)');

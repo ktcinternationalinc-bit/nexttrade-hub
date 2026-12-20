@@ -2,6 +2,9 @@
 // Approval: draft -> internal_review -> approved (Owner/Admin/Accounting Manager).
 // Proformas never touch balances until converted. Printable PDF via browser print.
 import { useState, useEffect, useRef } from 'react';
+// v55.83-AIA — the last phone-alert link this browser tab already acted on. Kept outside the screen so that coming back to
+// Invoices, or changing a filter, never opens the same draft a second time.
+let askJumpHandled = 0;
 import RestrictedNotice from './RestrictedNotice';
 import PreloadInvoicePanel, { PreloadOrder, matchingDrafts, updatePreload } from './PreloadInvoicePanel';
 import { supabase, dbInsert, dbUpdate, logActivity } from '../lib/supabase';
@@ -923,6 +926,26 @@ export default function AccountingInvoicesTab(props) {
     if (!row) { toast.error('That draft is not in the list right now. Open Drafts and refresh.'); return; }
     openPreload(row);
   }
+  // v55.83-AIA — a phone alert about Ask Max lands here. props.deepLink.ask = { order, n } comes from the page (<hub>/?ask=<order>).
+  // It waits for the drafts list, then opens that draft through the same door as "Open draft". One try per alert, and it never
+  // replaces an invoice or draft that is already open on this screen (unsaved typing stays).
+  const askJump = props.deepLink && props.deepLink.ask;
+  useEffect(() => {
+    if (!askJump || !askJump.order || !askJump.n || askJumpHandled === askJump.n) return;
+    if (!mayView || !isInvoice()) return;
+    if (!preloadScope) { askJumpHandled = askJump.n; toast.error('Switch to the US business to open the draft from that alert.'); return; }
+    if (!preloadData || busy || preloadPending.current) return; // the Drafts list is still loading
+    askJumpHandled = askJump.n;
+    if (editing) { toast.error('Save or close what is open here first. Then open the draft under Drafts, or under Waiting for your answer.'); return; }
+    const row = preloadData.drafts.find(d => Number(d.order_id) === Number(askJump.order));
+    if (!row) { toast.error('The draft from that alert is not in the Drafts list any more. It may already be confirmed.'); return; }
+    openPreload(row);
+    toast.success('Opened from your alert. Taking you to the Ask Max box of this draft.');
+    // the draft is long, most of all on a phone: bring the Ask Max box (the question and the answer buttons) into view once it is drawn
+    [700, 1800].forEach(ms => setTimeout(() => {
+      try { const box = document.querySelector('section[aria-label="Ask Max"]'); if (box) box.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) { /* it stays where it is */ }
+    }, ms));
+  }, [askJump && askJump.n, preloadScope, preloadData, busy]); // eslint-disable-line react-hooks/exhaustive-deps
   var [americaResult, setAmericaResult] = useState(null);
   var [americaRetry, setAmericaRetry] = useState(0);
   var americaRelease = !hubOnly && isInvoice() && mayView && editing && (mayEdit || scopedEditor(editing)) && !locked(editing)

@@ -357,9 +357,10 @@ async function rest() {
   check('the table name in the SQL is the one the route uses', PA.PUSH_TABLE === 'hub_push_subscriptions');
   var wnText = rd('src/components/WhatsNewWidget.jsx');
   var histText = wnText.slice(wnText.indexOf('export const BUILD_HISTORY = ['));
-  var hist = (histText.match(/\{ version: 'v55\.83-[A-Z0-9.]+'/g) || []).slice(0, 2).map(function (m) { return { version: m.replace("{ version: '", '').replace("'", '') }; });
-  check('What’s New: this build is on top, yesterday\'s is right under it', hist[0] && hist[0].version === 'v55.83-AHZ' && hist[1] && hist[1].version === 'v55.83-AHY', hist.slice(0, 2).map(function (h) { return h.version; }));
-  var topText = histText.slice(0, histText.indexOf("{ version: 'v55.83-AHY'"));
+  var hist = (histText.match(/\{ version: 'v55\.83-[A-Z0-9.]+'/g) || []).map(function (m) { return { version: m.replace("{ version: '", '').replace("'", '') }; });
+  var histAt = hist.findIndex(function (h) { return h.version === 'v55.83-AHZ'; }); // later builds sit above it (v55.83-AIA onward)
+  check('What’s New: this build is there, yesterday\'s is right under it', histAt >= 0 && hist[histAt + 1] && hist[histAt + 1].version === 'v55.83-AHY', hist.slice(0, 3).map(function (h) { return h.version; }));
+  var topText = histText.slice(histText.indexOf("{ version: 'v55.83-AHZ'"), histText.indexOf("{ version: 'v55.83-AHY'"));
   check('What’s New says where the box is, for Android and iPhone, in plain words with an Arabic line', topText.indexOf('Phone alerts · this device') > 0 && topText.indexOf('Android') > 0 && topText.indexOf('iPhone') > 0 && topText.indexOf('تنبيهات الموبايل') > 0 && topText.indexOf('`') < 0);
   check('no real person, customer or account is named in the new files', [routeText, boxText, swText, rd('src/lib/phone-alerts.js'), rd('src/lib/web-push-lite.js'), sql].every(function (t) { return !/Yasmeen|Haitham|Logan|Jasmine|Kronos|Chase|\b\d{9,}\b/.test(t); }));
 }

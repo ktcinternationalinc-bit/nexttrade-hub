@@ -163,7 +163,7 @@ export function PhoneAlertsPanel({ state, device, mine, busy, error, note, canIn
   );
 }
 
-export default function PhoneAlerts({ open, onClose, signedIn, call }) {
+export default function PhoneAlerts({ open, onClose, signedIn, call, onOpenLink }) {
   var [mounted, setMounted] = useState(false);
   var [device, setDevice] = useState(null);
   var [serverReady, setServerReady] = useState(null); // null = not asked yet
@@ -179,6 +179,20 @@ export default function PhoneAlerts({ open, onClose, signedIn, call }) {
   // the page hands over new functions on every redraw: keep the newest in a ref so the effects below run once, not on every redraw
   var callRef = useRef(call); callRef.current = call;
   var closeRef = useRef(onClose); closeRef.current = onClose;
+  var openLinkRef = useRef(onOpenLink); openLinkRef.current = onOpenLink;
+
+  // v55.83-AIA — an alert was tapped while the Hub is already open: the small alerts program (sw.js) passes the link of the record
+  // the alert is about, and the page opens it. Only a link that starts with "/" on this same site is ever passed on.
+  useEffect(function () {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator) || !navigator.serviceWorker.addEventListener) { return undefined; }
+    function onAlertTap(event) {
+      var d = event && event.data;
+      if (!d || d.type !== 'hub-open' || typeof d.url !== 'string' || d.url.charAt(0) !== '/' || d.url.charAt(1) === '/') { return; }
+      if (openLinkRef.current) { openLinkRef.current(d.url); }
+    }
+    navigator.serviceWorker.addEventListener('message', onAlertTap);
+    return function () { navigator.serviceWorker.removeEventListener('message', onAlertTap); };
+  }, []);
 
   useEffect(function () { setMounted(true); }, []);
 

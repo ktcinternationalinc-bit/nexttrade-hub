@@ -32,6 +32,16 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIA', date: '2026-12-20', label: 'Ask Max rings the phone, and the tap opens the invoice', items: [
+    'Ask Max now rings the phone. When someone presses “Ask Max (optional)” on a Preload draft, Max’s phone rings, if phone alerts are on for it (Home → Also here → “Phone alerts · this device”). The alert says who asks, and which invoice and release.',
+    'Tap the alert and the Hub opens that draft invoice itself and takes you to its Ask Max box: the question, with “Looks good” / “Request changes”. Every line and the total are right above it.',
+    'When Max answers, the person who asked gets the alert on their own phone too. Tap it to open the draft and read the answer.',
+    'The alert never shows the customer, an amount or the question that was typed. Those are only inside the Hub, after sign-in.',
+    'The bell notice inside the Hub is unchanged. The phone alert comes on top of it, and Ask Max works the same when a phone cannot be reached.',
+    'If the Hub is already open, the tap brings it to the front and opens the draft. If an invoice or draft is open on the Invoices screen, the Hub does not replace it: it asks you to save or close it first.',
+    'لما حد يدوس «Ask Max» على فاتورة Preload، موبايل ماكس هيرن. دوس على التنبيه هتتفتح الفاتورة نفسها، وتحت خالص زرار «Looks good» و«Request changes».',
+    { superAdminOnly: true, text: 'New lib/phone-alerts-server.js: the key check and the sending moved out of /api/phone-alerts unchanged, plus ringPeople(db, people, alert) for other routes (never throws; does nothing, not even a read, when the keys are missing). Ask route: ring() also calls ringPeople after the bell; the number it answers is still the bell’s; maxDuration 30. lib/preload-ask.js: askPush / answerPush / askLink, add-only. sw.js: a tap posts { type: hub-open, url } to an open Hub window before focusing it. page.jsx: <hub>/?ask=<order number> and the same link from sw.js open Accounting on Invoices with deepLink.ask; with the old menu, frameSub carries the pick. AccountingInvoicesTab.jsx: one effect opens that draft through openPreload once the Drafts list is in. No SQL, no new Vercel setting, no new package.' },
+  ] },
   { version: 'v55.83-AHZ', date: '2026-12-20', label: 'Phone alerts: your phone rings for a team message', items: [
     'New: phone alerts. Home → Also here → “Phone alerts · this device” → Turn on alerts on this device → Allow. From then on, when someone sends you a team message, this phone rings and shows who sent it, even when the Hub is closed.',
     'Android phone: open the Hub in Chrome and turn alerts on. iPhone: first add the Hub to your Home Screen (Share → Add to Home Screen), open it from there, then turn alerts on. The box shows the steps for your phone.',

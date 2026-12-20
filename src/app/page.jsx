@@ -2204,6 +2204,38 @@ function HubApp() {
     if (tab === 'accounting') { setAcctReturn(null); setFeedReturn(null); setFrameAcctSub({ k: tb.s, n: Date.now() }); return; } // already there: a fresh pick, like its strip button
     navigate('accounting'); setAcctDeepLink({ sub: tb.s }); // opens Accounting ON that screen (the same door "Match in Bank Review" uses)
   };
+  // v55.83-AIA — a phone alert opens the record it is about (Max 20 Dec 2026: "I should be able to click on it to see it").
+  // <hub>/?ask=<order number> opens that Preload draft in USA · Money in → Invoices: the draft itself, with the Ask Max box and its
+  // answer buttons. The Invoices screen still decides what this person may see. Same door as the menu (openFrameTab above).
+  const [askFrameSub, setAskFrameSub] = useState(null); // { k, n } | null — the old menu only, when Accounting is already showing
+  const openAskDraft = (order) => {
+    const orderNo = Number(order);
+    if (!Number.isSafeInteger(orderNo) || orderNo <= 0) return;
+    const ask = { order: orderNo, n: Date.now() };
+    setSidebarOpen(false);
+    if (tab === 'accounting') {
+      setAcctReturn(null); setFeedReturn(null);
+      setAcctDeepLink({ sub: 'invoices', ask });
+      if (newFrameOn) setFrameAcctSub({ k: 'invoices', n: ask.n }); else setAskFrameSub({ k: 'invoices', n: ask.n });
+      return;
+    }
+    navigate('accounting'); setAcctDeepLink({ sub: 'invoices', ask });
+  };
+  // the Hub was already open when the alert was tapped: the alerts program passes the link to this page (PhoneAlerts onOpenLink)
+  const openHubLink = (link) => {
+    const m = String(link || '').match(/^\/\?ask=([1-9][0-9]{0,14})$/);
+    if (!m) return;
+    if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?ask=' + m[1]); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
+    openAskDraft(m[1]);
+  };
+  // the Hub was closed: the alert opened it at <hub>/?ask=<order>. Once signed in, open that draft and take the link out of the address bar.
+  useEffect(() => {
+    if (!userProfile?.id) return;
+    let m = null; try { m = String(window.location.search || '').match(/[?&]ask=([1-9][0-9]{0,14})(?:&|$)/); } catch (e) { m = null; }
+    if (!m) return;
+    try { const u = new URL(window.location.href); u.searchParams.delete('ask'); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
+    openAskDraft(m[1]);
+  }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredInvoices = useMemo(() => {
     let arr = invoices.filter(s => inRange(s.invoice_date, mode, df, dt));
@@ -6058,7 +6090,7 @@ function HubApp() {
         announcements={announcements} acks={announcementAcks} teamUsers={teamUsers}
         fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} />
       {/* v55.83-AHZ — phone alerts: one box for this device; also quietly keeps this device tied to the signed-in person */}
-      <PhoneAlerts open={phoneAlertsOpen} onClose={() => setPhoneAlertsOpen(false)} signedIn={!!userProfile?.id}
+      <PhoneAlerts open={phoneAlertsOpen} onClose={() => setPhoneAlertsOpen(false)} signedIn={!!userProfile?.id} onOpenLink={openHubLink}
         call={(b) => hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
 
       {/* Global Search Modal */}
@@ -15108,7 +15140,7 @@ function HubApp() {
 
         {tab === 'accounting' && (
           <SafeSection label="Accounting">
-            <AccountingTab toast={toast} user={user} userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} onReload={loadAllData} deepLink={acctDeepLink} onReturn={acctReturn ? returnFromAccounting : null} returnLabel={acctReturn ? acctReturn.label : ''} returnNote={acctReturn ? (acctReturn.note || '') : ''} workFeed={acctReturn?.workFeed} frameNav={newFrameOn} frameSub={newFrameOn ? frameAcctSub : null} onSubChange={setAcctSub} />
+            <AccountingTab toast={toast} user={user} userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} onReload={loadAllData} deepLink={acctDeepLink} onReturn={acctReturn ? returnFromAccounting : null} returnLabel={acctReturn ? acctReturn.label : ''} returnNote={acctReturn ? (acctReturn.note || '') : ''} workFeed={acctReturn?.workFeed} frameNav={newFrameOn} frameSub={newFrameOn ? frameAcctSub : askFrameSub} onSubChange={setAcctSub} />
           </SafeSection>
         )}
 
