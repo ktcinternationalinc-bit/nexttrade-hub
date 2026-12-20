@@ -38,7 +38,7 @@ import { importSort, BILL_TYPE_LABEL, BILL_DIRECTIONS } from '../../../../lib/bi
 import { autoValidatePayroll } from '../../../../lib/payroll-auto-validate-server'; // v55.83-AAD
 import { inboundAutoLinkAfterValidation } from '../../../../lib/inbound-autolink-server'; // Max 5 Dec — link loads to freight lines by itself
 import { saveBillLines, runPriceCheck, loadLines, loadPriceRules, loadCommissionRules, recheckOpenBills } from '../../../../lib/bill-lines-server'; // v55.83-RQ
-import { isInboundTruckingBill, isInboundRateRule, findInboundReceipts, lookUpInboundLoads } from '../../../../lib/inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
+import { isInboundTruckingBill, isInboundRateRule, findInboundReceipts, lookUpInboundLoads, inboundCheckScope } from '../../../../lib/inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
 import { commissionRuleFor, productInventory, spendReport, periodRange, normText, shapeLine, priceCheck as priceCheckPure, defaultDirectionFor } from '../../../../lib/bill-lines';
 import { billDupVerdict } from '../../../../lib/bill-dup-server'; // v55.83-QH
 import { noteRule, missingIssueNotes, composeResolution, cleanIssueNotes, missingIssueDecisions, decisionNotes, composeHowVerified, decisionRows, stampDecisions } from '../../../../lib/price-issue-notes'; // v55.83-AEF — a note for every issue · AEL — Validated / Disputed under each issue
@@ -1625,11 +1625,24 @@ export async function POST(req) {
       if (!isInboundTruckingBill(icBill)) { return NextResponse.json({ error: 'This vendor’s bills are not part of the inbound trucking check.' }, { status: 409 }); }
       var icLook = null;
       if (body.look_up === true) {
-        try { icLook = await lookUpInboundLoads(db, process.env, userId, icBill); } catch (eIL) { icLook = { ok: false, asked: [], error: (eIL && eIL.message) || 'The warehouse could not be read.' }; }
-        await audit(db, userId, 'bill_inbound_load_lookup', 'vendor_bill', body.id, { asked: icLook.asked || [], ok: icLook.ok === true, run_id: icLook.run_id || null, counts: icLook.counts || null, error: icLook.error || null });
+        // code review 20 Dec: asking the warehouse writes the Hub's copy of the receipts and calls the warehouse host — the same right as the
+        // Warehouse check's own Recheck (Warehouse check: Validate), and once a minute per bill at most. Without it the check still runs on the Hub's copy.
+        var icGate = await assertPermission(db, userId, 'bills.weight_check.validate', req);
+        var icRecent = null;
+        if (icGate && icGate.ok === true) { icRecent = await db.from('hub_audit_log').select('id').eq('action', 'bill_inbound_load_lookup').eq('entity_id', String(body.id)).gte('at', new Date(Date.now() - 60000).toISOString()).limit(1); }
+        if (!icGate || icGate.ok !== true) { icLook = { ok: false, asked: [], error: 'asking the warehouse needs "Warehouse check: Validate"' }; }
+        else if (icRecent && !icRecent.error && (icRecent.data || []).length) { icLook = { ok: false, asked: [], error: 'the warehouse was asked for this bill less than a minute ago — wait a minute' }; }
+        else {
+          try { icLook = await lookUpInboundLoads(db, process.env, userId, icBill); } catch (eIL) { icLook = { ok: false, asked: [], error: (eIL && eIL.message) || 'The warehouse could not be read.' }; }
+          await audit(db, userId, 'bill_inbound_load_lookup', 'vendor_bill', body.id, { asked: icLook.asked || [], ok: icLook.ok === true, run_id: icLook.run_id || null, counts: icLook.counts || null, error: icLook.error || null });
+        }
       }
-      var icSaved = icB.data.bill_type === 'trucking' && icB.data.shipment_direction === 'inbound' && icB.data.validation_status !== 'validated';
-      var icPC = await runPriceCheck(db, body.id, null, { actorId: userId, shippingFields: icFields, readOnly: !icSaved });
+      // saved when the bill itself is in the check: marked trucking + inbound, or not marked yet and its vendor has the usual inbound-load
+      // amounts under Price rules (then checked as it stands, plus the load number typed here)
+      var icStored = inboundCheckScope(icB.data, await loadPriceRules(db));
+      var icSaved = (icStored === 'inbound' || icStored === 'assumed') && icB.data.validation_status !== 'validated';
+      var icShip = icStored === 'assumed' ? (icFields.warehouse_reference != null ? { warehouse_reference: icFields.warehouse_reference } : {}) : icFields;
+      var icPC = await runPriceCheck(db, body.id, null, { actorId: userId, shippingFields: icShip, readOnly: !icSaved });
       if (!icPC.ok) { return NextResponse.json({ error: icPC.error || 'The check could not run.', look_up: icLook }, { status: 400 }); }
       return NextResponse.json({ ok: true, price_check: icPC.check, inbound: (icPC.check && icPC.check.inbound) || null, look_up: icLook, saved: !icPC.unsaved, resolution_cleared: icPC.resolution_cleared === true });
     }
@@ -1761,7 +1774,12 @@ export async function POST(req) {
       // Max 20 Dec — an INBOUND load: the warehouse receipts in the Hub's copy (supplier, date received, bonded, lines scanned in).
       // Read only; a failure here leaves the answer as before.
       var mRec = null;
-      try { mRec = await findInboundReceipts(db, process.env, refQ); } catch (eMR) { mRec = { receipts: [], error: (eMR && eMR.message) || 'error' }; }
+      // code review 20 Dec: receipt details only for people who validate bills (Bills: Manage) or see the Warehouse check
+      var mRecOk = await assertPermission(db, userId, 'bills.manage', req);
+      if (!mRecOk || mRecOk.ok !== true) { mRecOk = await assertPermission(db, userId, 'bills.weight_check.view', req); }
+      if (mRecOk && mRecOk.ok === true) {
+        try { mRec = await findInboundReceipts(db, process.env, refQ); } catch (eMR) { mRec = { receipts: [], error: (eMR && eMR.message) || 'error' }; }
+      }
       return NextResponse.json({ ok: true,
         warehouse_orders: (mOrders.data || []),
         shipments: (mShip.error ? [] : (mShip.data || [])),

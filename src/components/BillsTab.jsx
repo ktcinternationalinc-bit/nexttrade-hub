@@ -21,6 +21,7 @@ import { composeResolution, missingIssueDecisions, decisionNotes, issueTitle, is
 import IssueDecisions from './IssueDecisions'; // v55.83-AEL — ✓ Validated / ✗ Disputed + why, right under each issue
 import { ValidateStepBar, VStepHead, ShipmentCompareTable } from './ValidateSteps'; // v55.83-AET — the validate panel as 4 numbered steps
 import InboundLoadBox from './InboundLoadBox'; // inbound trucking: what the warehouse check found for the load (Max 20 Dec)
+import { isNexpac } from '../lib/weight-check'; // the same NexPac test as the server (no server code inside)
 import PriceRulesPanel from './PriceRulesPanel';
 import RepeatingBillsPanel from './RepeatingBillsPanel'; // v55.83-TV
 import NextradeBillsPanel from './NextradeBillsPanel'; // v55.83-TW
@@ -494,7 +495,7 @@ export default function BillsTab(props) {
     return out;
   }
   var reviewHits = null; if (String(billQ || '').trim() !== '') { reviewHits = {}; searchBills(bills, billQ, catLabelOf).forEach(function (rb) { reviewHits[rb.id] = true; }); } // Max 10 Dec: the search filters "Shipping bills to review" too
-  const shippingReviewBills = canView ? bills.filter(bill => (!reviewHits || reviewHits[bill.id] === true) && bill.record_status === 'active' && bill.validation_status !== 'validated' && !bill.price_resolved_at && bill.price_check?.flags?.some(flag => flag.code?.startsWith('shipment_')))
+  const shippingReviewBills = canView ? bills.filter(bill => (!reviewHits || reviewHits[bill.id] === true) && bill.record_status === 'active' && bill.validation_status !== 'validated' && !bill.price_resolved_at && bill.price_check?.flags?.some(flag => flag.code?.startsWith('shipment_') && !flag.code.startsWith('shipment_inbound_')))
     .sort((a, b) => String(b.bill_date || b.created_at || '').localeCompare(String(a.bill_date || a.created_at || ''))) : [];
   var pfLike = partnerFeeLookalikes(bills); // v55.83-ZP — bill id → the partner-fee bill (same vendor, same total) it looks like
   var payments = (data && data.payments) || [];
@@ -762,7 +763,10 @@ export default function BillsTab(props) {
       const look = result.look_up;
       if (look && look.ok === false) toast.error('The warehouse could not be asked (' + (look.error || 'error') + ') — the check used the Hub’s copy of the warehouse receipts.');
       else if (result.inbound?.load) toast.success('Load found in the warehouse: receipt ' + result.inbound.load.receipt_id + (result.inbound.load.received ? ', received ' + result.inbound.load.received : '') + '.');
-      else toast.error('The load was not found in the warehouse — see the issues below.');
+      else {
+        const first = (result.price_check?.flags || []).find(f => /^shipment_inbound_(no_reference|load_not_found|not_received|load_several|check_unavailable)$/.test(f.code || ''));
+        toast.error(first ? issuePlainTitle(first) + ' — see the issue below.' : (result.inbound?.not_set_up ? 'The warehouse receipts are not set up in the Hub.' : 'No single finished warehouse receipt was found — see the issues below.'));
+      }
     } finally {
       setBusy(false);
     }
@@ -1020,7 +1024,7 @@ export default function BillsTab(props) {
       {shippingReviewBills.map(bill => <div key={bill.id} className="mt-2 pt-2 text-xs" style={{ borderTop: '1px solid #e2e8f0', color: '#0f172a' }}>
         <div className="flex flex-wrap items-center gap-2"><strong>{bill.vendor_name} · {bill.bill_number || 'Unnumbered bill'}</strong><time style={{ color: '#475569' }}>{bill.bill_date}</time>
           <button type="button" className="font-bold underline" style={{ color: '#1d4ed8' }} onClick={() => { setPanel(null); showBillInList(bill); if (canManage) openValidationFor(bill); }}>{canManage ? 'Open validation' : 'Open bill'}</button></div>
-        <ul className="mt-1 list-disc pl-4" style={{ color: '#1e293b' }}>{bill.price_check.flags.filter(flag => flag.code?.startsWith('shipment_')).map((flag, index) => <li key={index}>{flag.text}</li>)}</ul>
+        <ul className="mt-1 list-disc pl-4" style={{ color: '#1e293b' }}>{bill.price_check.flags.filter(flag => flag.code?.startsWith('shipment_') && !flag.code.startsWith('shipment_inbound_')).map((flag, index) => <li key={index}>{flag.text}</li>)}</ul>
       </div>)}
     </details>}
     {panel === 'nextrade' && <NextradeBillsPanel userProfile={userProfile} isSuperAdmin={isSuperAdmin} cats={cats} onClose={function () { setPanel(null); }} />}{/* v55.83-XX — grouped by the Bills categories; Pay ▸ chooser */}
@@ -1314,8 +1318,9 @@ export default function BillsTab(props) {
           <p className="mt-1" style={{ fontSize: 11, color: '#64748b' }}><b>⚑ Flag for review</b> is for a problem the Hub did not catch (a new charge, a freight issue). What you type is added to this bill as an issue: the bill shows in Work Feed (“Price and shipping flags on bills”) and in the shipping list of 💸 Bills → Warehouse check, the flag is kept on the audit trail and on Watch, and the bill cannot be validated until that issue is answered below. It does not dispute the bill, hold a wire or contact the vendor.</p>
         </details>
       </div>}
-      {((validating.btype === 'trucking' && validating.dir === 'inbound' && !/nexpac/i.test(String(validating.bill.vendor_name || '').replace(/[^a-z]/gi, ''))) || !!validating.bill.price_check?.inbound) &&
-        <InboundLoadBox check={validating.bill.price_check || {}} canRun={canManage && validating.btype === 'trucking' && validating.dir === 'inbound' && validating.bill.validation_status !== 'validated'} busy={busy || validating.checking} onCheck={checkValidationInbound} />}
+      {((validating.btype === 'trucking' && validating.dir === 'inbound' && !isNexpac(validating.bill.vendor_name)) || !!validating.bill.price_check?.inbound) &&
+        <InboundLoadBox check={validating.bill.price_check || {}} canRun={canManage && (validating.btype === 'trucking' || !validating.btype) && (validating.dir === 'inbound' || !validating.dir) && validating.bill.validation_status !== 'validated'} busy={busy || validating.checking} onCheck={checkValidationInbound}
+          reference={validating.warehouse_reference || ''} onReference={function (v) { setV({ warehouse_reference: v }); }} />}
       {/* v55.83-AEL — the issues as readable cards; RIGHT UNDER EACH ONE: ✓ Validated / ✗ Disputed + exactly why */}
       {vIssueOpen ? <IssueDecisions flags={vIssueFlags} decisions={validating.issue_decisions || {}} legacyNotes={validating.price_notes || {}} meName={userProfile && userProfile.name} disabled={busy}
         onDraft={function (k, val) { var pn = Object.assign({}, validating.price_notes || {}); pn[k] = val; setV({ price_notes: pn }); }} onBlur={flushV}
@@ -1377,9 +1382,9 @@ export default function BillsTab(props) {
                 .concat((j.shipments || []).map(function (sh) { return 'shipment ' + sh.shipment_ref + ' (' + (sh.supplier_name || '?') + (sh.received_date ? ', received ' + sh.received_date : ', ' + (sh.status || '')) + ')'; }));
               // Max 20 Dec — an inbound load: the warehouse receipt (supplier, date received, bonded, what was scanned in); first for an inbound bill
               var recHits = (j.receipts || []).map(function (r) { return 'warehouse receipt ' + r.receipt_id + ' (' + [r.reference, r.supplier, r.received ? 'received ' + r.received : '', r.bonded === true ? 'bonded' : r.bonded === false ? 'not bonded' : '', r.rows ? r.rows + ' lines scanned in' : r.items ? r.items + ' items' : '', r.ready ? '' : 'not finished'].filter(Boolean).join(', ') + ')'; });
-              hits = validating.dir === 'inbound' ? recHits.concat(hits) : hits.concat(recHits);
-              setValidating(Object.assign({}, validating, { system_match: { reference: refv, found: j.found, hits: hits.slice(0, 5), copy_updated: j.receipts_copy_updated || null } }));
-              if (j.found) { toast.success('System match: ' + hits[0]); } else { toast.error('No warehouse record matches "' + refv + '".'); }
+              hits = validating.dir === 'inbound' ? recHits.concat(hits) : validating.dir === 'outbound' ? hits : hits.concat(recHits); // an outbound bill: orders and shipments only (code review 20 Dec)
+              setValidating(Object.assign({}, validating, { system_match: { reference: refv, found: hits.length > 0, hits: hits.slice(0, 5), copy_updated: j.receipts_copy_updated || null } }));
+              if (hits.length) { toast.success('System match: ' + hits[0] + (hits.length > 1 ? ' (+' + (hits.length - 1) + ' more)' : '')); } else { toast.error('No warehouse record matches "' + refv + '".'); }
             } else { toast.error((j && j.error) || 'Lookup failed.'); }
           });
         }} className="px-2 py-1 rounded-lg text-[11px] font-bold" style={{ background: '#ffffff', color: '#0369a1', border: '1px solid #0ea5e9' }}>🔎 Check warehouse</button>

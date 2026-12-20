@@ -42,6 +42,9 @@ export var INBOUND_MIN_REFERENCE = 6;
 export var INBOUND_FLAG_PREFIX = 'shipment_inbound_';
 
 var BOND_RX = /\b(in[\s-]?bond|bonded|bond)\b/i;
+// QA 20 Dec: "Non-Bonded", "(not bonded)", "no bond", "unbonded" say the opposite — taken out before the bond words are looked for
+var NOT_BOND_RX = /\b(non|not|no|un)[\s-]*(in[\s-]?)?bond(ed)?\b/gi;
+function isBondCharge(l) { return !!l && BOND_RX.test(String(l.description || '').replace(NOT_BOND_RX, ' ')) && (cents(l.amount) || 0) > 0; }
 var TRUE_V = [true, 1, '1'];
 var FALSE_V = [false, 0, '0'];
 
@@ -85,23 +88,37 @@ export function billSaleReleases(bill) {
 export function billChargesBond(lines) {
   var ls = (lines || []).filter(function (l) { return l && l.line_kind !== 'commission'; });
   if (!ls.length) { return null; }
-  return ls.some(function (l) { return BOND_RX.test(String(l.description || '')) && (cents(l.amount) || 0) > 0; });
+  return ls.some(isBondCharge);
 }
 function bondLines(lines) {
-  return (lines || []).filter(function (l) { return l && BOND_RX.test(String(l.description || '')) && (cents(l.amount) || 0) > 0; });
+  return (lines || []).filter(isBondCharge);
 }
 
 export function receiptBonded(r) {
   var v = r && r.is_bonded_order;
   return TRUE_V.indexOf(v) >= 0 ? true : FALSE_V.indexOf(v) >= 0 ? false : null;
 }
+// lines scanned in (the warehouse's log rows), else its item count; null = not said
+function scannedCount(r) {
+  var v = r && r.log_count != null && r.log_count !== '' ? r.log_count : (r && r.item_count != null && r.item_count !== '' ? r.item_count : null);
+  return v == null || !isFinite(Number(v)) ? null : Number(v);
+}
+// QA 20 Dec: a finished receipt with nothing scanned in is not a received load
 export function receiptReady(r) {
-  return !!r && !r.missing && r.state === 'present' && r.read_complete === true && TRUE_V.indexOf(r.is_draf) < 0;
+  return !!r && !r.missing && r.state === 'present' && r.read_complete === true && TRUE_V.indexOf(r.is_draf) < 0 && scannedCount(r) !== 0;
+}
+function receiptWhyCode(r) {
+  if (!r || r.missing) { return 'not_in_copy'; }
+  if (r.state !== 'present') { return 'removed'; }
+  if (TRUE_V.indexOf(r.is_draf) >= 0) { return 'draft'; }
+  if (scannedCount(r) === 0 && r.read_complete === true) { return 'nothing_scanned'; }
+  return 'not_read_whole';
 }
 function receiptWhy(r) {
   if (!r || r.missing) { return 'is linked to this bill but is not in the Hub’s copy of the warehouse receipts'; }
   if (r.state !== 'present') { return 'is marked removed in the warehouse'; }
   if (TRUE_V.indexOf(r.is_draf) >= 0) { return 'is still a draft in the warehouse (not finished)'; }
+  if (scannedCount(r) === 0 && r.read_complete === true) { return 'has nothing scanned in yet'; }
   return 'was not read completely by the Hub';
 }
 export function receiptSummary(r) {
@@ -122,13 +139,18 @@ function receiptWords(s) {
 // A rule is an inbound-load rate when its words say INBOUND and BONDED or NOT BONDED (NON BONDED, NONBONDED, UNBONDED).
 export function inboundRateKind(rule) {
   if (!rule) { return null; }
-  var w = ' ' + normText(rule.item_match) + ' ';
-  if (w.indexOf(' inbound ') < 0) { return null; }
-  if (/ (not bonded|non bonded|nonbonded|unbonded|no bond) /.test(w)) { return 'not_bonded'; }
-  if (w.indexOf(' bonded ') >= 0) { return 'bonded'; }
+  var w = String(rule.item_match == null ? '' : rule.item_match).toUpperCase(); // raw words: normText drops text in brackets (QA 20 Dec)
+  if (!/\bINBOUND\b/.test(w)) { return null; }
+  if (/\b(NOT|NON|UN|NO)[\s-]*BOND(ED)?\b/.test(w)) { return 'not_bonded'; }
+  if (/\bBONDED\b/.test(w)) { return 'bonded'; }
   return null;
 }
-export function isInboundRateRule(rule) { return !!inboundRateKind(rule); }
+// only a rule the inbound check really uses is kept out of the line-by-line check (QA 20 Dec: never a rule checked nowhere)
+export function isInboundRateRule(rule) {
+  return !!inboundRateKind(rule) && (!rule.bill_type || rule.bill_type === 'trucking') && rule.expected_amount != null && rule.expected_amount !== '';
+}
+// a vendor's words inside a vendor name, word for word (QA 20 Dec: "AMB" is not inside "Cambridge")
+function vendorHas(name, words) { var m = normText(words); return !m || (' ' + normText(name) + ' ').indexOf(' ' + m + ' ') >= 0; }
 // the most specific active rule of each kind for this bill: its vendor (longest name wins) beats a rule for any vendor
 export function inboundRates(rules, bill) {
   var best = { bonded: null, not_bonded: null };
@@ -138,12 +160,38 @@ export function inboundRates(rules, bill) {
     if (!kind || r.active === false || r.expected_amount == null || r.expected_amount === '') { return; }
     if (r.bill_type && r.bill_type !== 'trucking') { return; }
     var m = normText(r.vendor_match);
-    if (m && vendor.indexOf(m) < 0) { return; }
+    if (m && !vendorHas(vendor, m)) { return; }
     var cur = best[kind];
     if (!cur || m.length > normText(cur.vendor_match).length) { best[kind] = r; }
   });
   return best;
 }
+export function hasInboundRates(rules, bill) { var r = inboundRates(rules, bill); return !!(r.bonded || r.not_bonded); }
+
+// Which check a bill gets (QA 20 Dec: bills outside the check were skipped silently):
+//  'inbound'      trucking + inbound (not the NexPac monthly bill) — the warehouse check
+//  'assumed'      the vendor has usual inbound-load amounts under Price rules (so its bills are inbound trucking) and the bill's type
+//                 and direction are not picked yet (or only one of them, the right one) — checked as inbound, said in a note
+//  'type_differs' that vendor, but the bill is marked another type, or outbound / operational — an issue, answered like the others
+//  'monthly'      the NexPac monthly freight bill (trucking): its lines are looked up on the other trucking bills (billed twice)
+//  null           everything else — no change
+export function inboundCheckScope(bill, rules) {
+  if (!bill) { return null; }
+  if (isNexpac(bill.vendor_name)) { return bill.bill_type === 'trucking' ? 'monthly' : null; }
+  if (isInboundTruckingBill(bill)) { return 'inbound'; }
+  if (!hasInboundRates(rules, bill)) { return null; }
+  var t = bill.bill_type || null; var d = bill.shipment_direction || null;
+  if ((t === null || t === 'trucking') && (d === null || d === 'inbound')) { return 'assumed'; }
+  return 'type_differs';
+}
+var TYPE_WORDS = { trucking: 'Trucking', shipping: 'Shipping', bonded_brokerage: 'Bonded / brokerage', supplier: 'Supplier', other_services: 'Other services' };
+export function typeDiffersFlag(bill) {
+  var t = bill.bill_type || null; var d = bill.shipment_direction || null;
+  var marked = [t ? (TYPE_WORDS[t] || t) : null, d ? d.charAt(0).toUpperCase() + d.slice(1) : null].filter(Boolean).join(' · ');
+  return flag('type_differs', 'Price rules have the usual inbound-load amounts for ' + (text(bill.vendor_name) || 'this vendor') + ', so its bills are inbound trucking, but this bill is marked ' + (marked || 'differently') + '. If it is an inbound truck, pick Trucking and Inbound in step 2 so the warehouse check runs; if not, say why.',
+    { rule_id: (t || 'none') + ':' + (d || 'none') });
+}
+
 function rateWords(rule) {
   return 'price rule: ' + (rule.vendor_match || 'any vendor') + ' ' + quoted(rule.item_match) + ', ±' + Number(rule.tolerance_pct == null ? 0 : rule.tolerance_pct) + '% allowed';
 }
@@ -203,22 +251,22 @@ export function compareInboundBill(bill, lines, ctx) {
   var refWords = refs.map(function (r) { return r.raw; }).join(', ');
   if (!refs.length && cand.via !== 'link') {
     flags.push(flag('no_reference', sales.length
-      ? 'This inbound trucking bill names sale release ' + sales.join(', ') + ', which is an outbound order, not a warehouse load. If the truck delivered to a customer, mark the bill Outbound; if it brought goods in, type the load number in “Warehouse ref” and check again.'
-      : 'This inbound trucking bill names no load number, so the Hub cannot find the load in the warehouse. Type the load number from the bill in “Warehouse ref” and check again, or say how you know which load it is.',
+      ? 'This inbound trucking bill names sale release ' + sales.join(', ') + ', which is an outbound order, not a warehouse load. If the truck delivered to a customer, mark the bill Outbound; if it brought goods in, type the load number in “Load number” in the warehouse load box (step 1) and press “Find the load in the warehouse & compare”.'
+      : 'This inbound trucking bill names no load number, so the Hub cannot find the load in the warehouse or its vendor bill. Find the load number on the bill itself (open the PDF) or on the warehouse Scan In screen by the delivery date, type it in “Load number” in the warehouse load box (step 1) and press “Find the load in the warehouse & compare”. Or say how you know which load it is.',
       { rule_id: sales.length ? 'sale:' + sales.map(normRef).join(',') : 'none' }));
   } else if (!cand.receipts.length) {
     var asked = (c.searches || []).filter(function (s) { return s && refs.some(function (r) { return r.norm === s.ref_norm; }); })
       .sort(function (a, b) { return String(b.at || '').localeCompare(String(a.at || '')); })[0];
     var none = !!asked && Number(asked.found) === 0;
     flags.push(flag('load_not_found', none
-      ? 'The warehouse had no receipt for load ' + refWords + ' when the Hub last asked (' + text(asked.at).substring(0, 10) + '). Check the number on the bill and on the warehouse Scan In screen.'
-      : 'The Hub has not read load ' + refWords + ' from the warehouse yet' + (c.copyUpdated ? ' (its copy of the warehouse receipts was last updated ' + text(c.copyUpdated).substring(0, 10) + ')' : '') + '. Look the load up on the warehouse Scan In screen and say what you found: received or not, bonded or not.',
-      { rule_id: refs.map(function (r) { return r.norm; }).join(','), missing: none ? 'warehouse_has_none' : 'not_read_yet' }));
+      ? 'The warehouse had no receipt for load ' + refWords + ' when the Hub last asked (' + text(asked.at).substring(0, 10) + '). Check the number on the bill and on the warehouse Scan In screen; if the number was wrong, type the right one in “Load number” (step 1) and press the button again.'
+      : 'The Hub has not read load ' + refWords + ' from the warehouse yet' + (c.copyUpdated ? ' (its copy of the warehouse receipts was last updated ' + text(c.copyUpdated).substring(0, 10) + ')' : '') + '. Press “Find the load in the warehouse & compare” in the warehouse load box (step 1) to ask the warehouse. If it is still not found, look it up on the warehouse Scan In screen and say what you found: received or not, bonded or not.',
+      { rule_id: refs.map(function (r) { return r.norm; }).join(',') + ':' + (none ? 'warehouse_has_none' : 'not_read_yet'), missing: none ? 'warehouse_has_none' : 'not_read_yet' }));
   } else if (!ready.length) {
     flags.push(flag('not_received', waiting.map(function (r) { return 'Load ' + (text(r.reference_number) || refWords) + ' — warehouse receipt ' + String(r.id) + ' ' + receiptWhy(r) + '.'; }).join(' ') + ' Check the load is fully received before validating.',
-      { rule_id: waiting.map(function (r) { return String(r.id); }).join(',') }));
+      { rule_id: waiting.map(function (r) { return String(r.id) + ':' + receiptWhyCode(r); }).join(',') }));
   } else if (ready.length > 1) {
-    flags.push(flag('load_several', 'The bill’s load number ' + (refWords || '(from the links)') + ' matches ' + ready.length + ' warehouse receipts: ' + ready.map(function (r) { return receiptWords(receiptSummary(r)); }).join('; ') + '. Check which load this bill is for.',
+    flags.push(flag('load_several', 'The bill’s load number ' + (refWords || '(from the links)') + ' matches ' + ready.length + ' warehouse receipts: ' + ready.map(function (r) { return receiptWords(receiptSummary(r)); }).join('; ') + '. Check which load this bill is for: type that receipt’s full reference in “Load number” (step 1) and press the button again, or say which one it is.',
       { rule_id: ready.map(function (r) { return String(r.id); }).join(',') }));
   } else {
     result.load = receiptSummary(ready[0]);
@@ -260,15 +308,20 @@ export function compareInboundBill(bill, lines, ctx) {
       notes.push({ code: 'INBOUND_NO_RATE', text: 'No usual amount is set for a ' + (kind ? 'bonded' : 'not bonded') + ' ' + (text(bill.vendor_name) || '') + ' load under Price rules, so the amount was not compared.' });
     } else if (amount !== null) {
       var expected = cents(rule.expected_amount);
-      var tol = Math.max(0, Number(rule.tolerance_pct == null ? 0 : rule.tolerance_pct)) / 100;
-      var allowed = Math.max(0, Math.round(Math.abs(expected) * tol));
+      var within = function (rl) { var e = cents(rl.expected_amount); return Math.abs(amount - e) <= Math.max(0, Math.round(Math.abs(e) * Math.max(0, Number(rl.tolerance_pct == null ? 0 : rl.tolerance_pct)) / 100)); };
       result.checked++;
       result.comparisons.push({ source: 'Usual ' + (kind ? 'bonded' : 'not bonded') + ' load (' + (text(rule.vendor_match) || 'any vendor') + ')', expected: expected / 100, actual: amount / 100, rule_id: rule.id });
-      if (Math.abs(amount - expected) > allowed) {
+      // QA 20 Dec — one cause, one issue: when the bond charge already differs from the warehouse and the amount is exactly the usual
+      // amount for the load AS BILLED (bonded / not bonded), the bond issue says it all
+      var asBilled = billBond === null ? null : (billBond ? rates.bonded : rates.not_bonded);
+      var bondExplains = flags.some(function (f) { return f.code === INBOUND_FLAG_PREFIX + 'bond_differs'; }) && !!asBilled && billBond !== kind && within(asBilled);
+      if (bondExplains) {
+        notes.push({ code: 'INBOUND_AMOUNT_AS_BILLED', text: 'The amount ' + dollars(amount) + ' is the usual one for a ' + (billBond ? 'bonded' : 'not bonded') + ' load, as billed; the bond issue above is the difference.' });
+      } else if (!within(rule)) {
         var lineList = (lines || []).filter(function (l) { return l && l.line_kind !== 'commission'; }).map(function (l) { return text(l.description) + ' ' + dollars(cents(l.amount)); }).join(' · ');
         flags.push(flag('amount_differs', 'Billed ' + dollars(amount) + ' for a ' + (kind ? 'bonded' : 'not bonded') + ' load (bonded or not: from ' + basis + '); the usual amount is ' + dollars(expected) + ' (' + (amount > expected ? '+' : '−') + dollars(amount - expected) + ').' +
           (lineList ? ' Lines: ' + lineList + '.' : '') + ' [' + rateWords(rule) + ']',
-          { rule_id: String(rule.id) + ':' + (kind ? 'bonded' : 'not_bonded'), expected: expected / 100, actual: amount / 100 }));
+          { rule_id: String(rule.id) + ':' + (kind ? 'bonded' : 'not_bonded') + ':' + amount, expected: expected / 100, actual: amount / 100 }));
       }
     }
   }
@@ -278,12 +331,16 @@ export function compareInboundBill(bill, lines, ctx) {
   function addRef(raw) { var r = text(raw); var n = normRef(r); if (!r || n.length < INBOUND_MIN_REFERENCE || seenL[n]) { return; } seenL[n] = true; loadRefs.push({ raw: r, norm: n }); }
   refs.forEach(function (r) { addRef(r.raw); });
   ready.concat(waiting).forEach(function (r) { if (!r.missing) { addRef(r.reference_number); } });
-  if (loadRefs.length) {
+  var ownNo = normRef(bill.bill_number); var ownNoRaw = text(bill.bill_number);
+  var vendorN = normText(bill.vendor_name);
+  var sameVendor = function (o) { var v = normText(o && o.vendor_name); return !!v && !!vendorN && (v === vendorN || vendorHas(v, vendorN) || vendorHas(vendorN, v)); };
+  if (loadRefs.length || ownNo.length >= 5) {
     var mine = receiptOrder(bill);
     var counts = function (other) { return other.validation_status === 'validated' || receiptOrder(other) < mine; };
     var hits = []; var hitKeys = {};
     (c.otherBills || []).forEach(function (o) {
-      if (!o || String(o.id) === String(bill.id) || o.record_status !== 'active' || o.disputed === true || o.bill_type !== 'trucking') { return; }
+      if (!o || String(o.id) === String(bill.id) || o.record_status !== 'active' || o.disputed === true) { return; }
+      if (o.bill_type !== 'trucking' && !sameVendor(o)) { return; } // QA 20 Dec: the same trucker's second bill counts whatever its type
       if (o.shipment_direction === 'outbound' || o.shipment_direction === 'operational') { return; }
       var heads = billLoadReferences(o);
       var lr = loadRefs.filter(function (L) { return heads.some(function (h) { return h.norm === L.norm || descriptionNamesReference(h.raw, L.raw, INBOUND_MIN_REFERENCE) || descriptionNamesReference(L.raw, h.raw, INBOUND_MIN_REFERENCE); }); })[0];
@@ -295,14 +352,18 @@ export function compareInboundBill(bill, lines, ctx) {
       var o = x && x.bill; var l = x && x.line;
       if (!o || !l || String(o.id) === String(bill.id) || o.record_status !== 'active' || o.disputed === true) { return; }
       if (l.line_kind && l.line_kind !== 'charge') { return; }
-      var lr = loadRefs.filter(function (L) { return descriptionNamesReference(String(l.description || ''), L.raw, INBOUND_MIN_REFERENCE); })[0];
-      if (!lr || !counts(o)) { return; }
+      if (o.bill_type && o.bill_type !== 'trucking' && o.bill_type !== 'shipping') { return; } // a goods / customs bill line is not freight
+      var desc = String(l.description || '');
+      var lr = loadRefs.filter(function (L) { return descriptionNamesReference(desc, L.raw, INBOUND_MIN_REFERENCE); })[0];
+      // QA 20 Dec: no load number on the bill — its own invoice number on another bill's freight line names it too
+      if (!lr && ownNo.length >= 5 && descriptionNamesReference(desc, ownNoRaw, 5)) { lr = { raw: ownNoRaw, own: true }; }
+      if (!lr) { return; } // QA 20 Dec: a line counts whatever its bill's date or status (the monthly bill often comes later)
       var k = 'line:' + (l.id || (o.id + '#' + l.line_no)); if (hitKeys[k]) { return; } hitKeys[k] = true;
-      hits.push({ key: k, load: lr.raw, words: (text(o.vendor_name) || 'a vendor') + ' bill ' + (text(o.bill_number) || '(no number)') + ' line ' + (l.line_no || '?') + ' ' + quoted(text(l.description)) + ' (' + dollars(cents(l.amount)) + (o.validation_status === 'validated' ? ', validated' : '') + ')' });
+      hits.push({ key: k, load: lr.raw, own: lr.own === true, words: (text(o.vendor_name) || 'a vendor') + ' bill ' + (text(o.bill_number) || '(no number)') + ' line ' + (l.line_no || '?') + ' ' + quoted(text(l.description)) + ' (' + dollars(cents(l.amount)) + (o.validation_status === 'validated' ? ', validated' : '') + ')' });
     });
     result.checked++;
     if (hits.length) {
-      flags.push(flag('billed_twice', 'Load ' + hits[0].load + ' is also billed on ' + hits.map(function (h) { return h.words; }).join('; ') + '. Check that this load is not paid twice.',
+      flags.push(flag('billed_twice', (hits[0].own ? 'This bill (invoice ' + hits[0].load + ')' : 'Load ' + hits[0].load) + ' is also billed on ' + hits.map(function (h) { return h.words; }).join('; ') + '. Check that this load is not paid twice.',
         { rule_id: hits.map(function (h) { return h.key; }).sort().join(','), actual: amount === null ? undefined : amount / 100 }));
     }
   }
@@ -317,7 +378,7 @@ export function compareInboundBill(bill, lines, ctx) {
     (c.supplierLinks || []).forEach(function (l) { if (!l) { return; } var k = String(l.bill_id) + '|' + String(l.receipt_id); if (!lastLink[k] || String(lastLink[k].at || '') <= String(l.at || '')) { lastLink[k] = l; } });
     var vbSeen = {};
     (c.supplierBills || []).forEach(function (o) {
-      if (!o || String(o.id) === String(bill.id) || o.record_status !== 'active' || o.bill_type !== 'supplier' || vbSeen[o.id]) { return; }
+      if (!o || String(o.id) === String(bill.id) || o.record_status !== 'active' || o.bill_type !== 'supplier' || vbSeen[o.id] || sameVendor(o)) { return; } // QA 20 Dec: never the trucker's own bill
       var heads = billLoadReferences(o);
       var byRef = loadRefs.some(function (L) { return heads.some(function (h) { return h.norm === L.norm || descriptionNamesReference(h.raw, L.raw, INBOUND_MIN_REFERENCE) || descriptionNamesReference(L.raw, h.raw, INBOUND_MIN_REFERENCE); }); });
       var byLink = receiptIds.some(function (rid) { var l = lastLink[String(o.id) + '|' + rid]; return !!l && l.state === 'confirmed'; });
@@ -329,7 +390,7 @@ export function compareInboundBill(bill, lines, ctx) {
     result.checked++;
     var vbLoad = loadRefs[0].raw;
     if (!result.vendor_bills.length) {
-      flags.push(flag('no_vendor_bill', 'No vendor bill for the goods on load ' + vbLoad + ' is in the Hub (a supplier bill with this load number, or one linked to the same warehouse receipt). Check the goods were billed by the supplier, or say why there is none yet.',
+      flags.push(flag('no_vendor_bill', 'No vendor bill for the goods on load ' + vbLoad + ' is in the Hub yet: no supplier bill names this load number, and none is linked to the same warehouse receipt (Bills → Warehouse check). The supplier may not have billed it yet. Check it was billed, or say why there is none.',
         { rule_id: loadRefs.map(function (L) { return L.norm; }).join(',') }));
     } else {
       notes.push({ code: 'INBOUND_VENDOR_BILL', text: 'Vendor bill for the goods on load ' + vbLoad + ': ' + result.vendor_bills.map(function (v) { return (v.vendor || 'a vendor') + ' bill ' + (v.bill_number || '(no number)') + (v.total === null ? '' : ' (' + dollars(Math.round(v.total * 100)) + (v.validation_status === 'validated' ? ', validated' : '') + (v.disputed ? ', disputed' : '') + ')'); }).join('; ') + '.' });
@@ -338,10 +399,57 @@ export function compareInboundBill(bill, lines, ctx) {
   return result;
 }
 
+// ── the NexPac monthly freight bill (QA 20 Dec): its freight lines name loads (and the trucker's invoice numbers). A load that is also
+// billed on a trucking bill of its own → billed twice, whichever bill came first or was validated (a validated bill is never checked
+// again, so the later monthly bill has to say it). Pure: otherBills = active trucking bills whose header or number names a line's number.
+export function freightLineTokens(desc) {
+  var out = [];
+  (String(desc == null ? '' : desc).toUpperCase().match(/[A-Z0-9]+/g) || []).forEach(function (t) { if (t.length >= INBOUND_MIN_REFERENCE && /\d/.test(t) && out.indexOf(t) < 0) { out.push(t); } });
+  return out;
+}
+export function compareMonthlyFreightBill(bill, lines, otherBills) {
+  var flags = []; var hits = []; var seen = {};
+  (lines || []).forEach(function (l) {
+    if (!l || (l.line_kind && l.line_kind !== 'charge')) { return; }
+    var toks = freightLineTokens(l.description);
+    if (!toks.length) { return; }
+    (otherBills || []).forEach(function (o) {
+      if (!o || String(o.id) === String(bill.id) || o.record_status !== 'active' || o.disputed === true || o.bill_type !== 'trucking' || isNexpac(o.vendor_name)) { return; }
+      if (o.shipment_direction === 'outbound' || o.shipment_direction === 'operational') { return; }
+      var heads = billLoadReferences(o).map(function (h) { return h.raw; }); if (text(o.bill_number)) { heads.push(text(o.bill_number)); }
+      var tok = toks.filter(function (t) { return heads.some(function (h) { return normRef(h) === t || descriptionNamesReference(h, t, INBOUND_MIN_REFERENCE); }); })[0];
+      if (!tok) { return; }
+      var k = 'mline:' + (l.id || l.line_no) + '>bill:' + o.id; if (seen[k]) { return; } seen[k] = true;
+      hits.push({ key: k, words: 'line ' + (l.line_no || '?') + ' ' + quoted(text(l.description)) + ' (' + dollars(cents(l.amount)) + ') names ' + tok + ', also billed on ' + (text(o.vendor_name) || 'a vendor') + ' bill ' + (text(o.bill_number) || '(no number)') + ' (' + dollars(cents(o.total_amount)) + (o.validation_status === 'validated' ? ', validated' : '') + ')' });
+    });
+  });
+  if (hits.length) {
+    flags.push(flag('billed_twice', 'This monthly freight bill has loads that are also billed on their own: ' + hits.map(function (h) { return h.words; }).join('; ') + '. Check that these loads are not paid twice.',
+      { rule_id: hits.map(function (h) { return h.key; }).sort().join(',') }));
+  }
+  return { build: INBOUND_CHECK_BUILD, monthly: true, flags: flags, notes: [], checked: 1, hits: hits.length };
+}
+export async function checkMonthlyFreightBill(db, bill, lines) {
+  var tokens = [];
+  (lines || []).forEach(function (l) { if (l && (!l.line_kind || l.line_kind === 'charge')) { freightLineTokens(l.description).forEach(function (t) { if (tokens.indexOf(t) < 0) { tokens.push(t); } }); } });
+  if (!tokens.length) { return null; }
+  var others = []; var seenB = {};
+  for (var i = 0; i < tokens.length; i += 20) {
+    var part = tokens.slice(i, i + 20); var filt = [];
+    part.forEach(function (t) { ['bill_number', 'other_reference', 'warehouse_reference', 'release_number'].forEach(function (f) { filt.push(f + '.ilike.%' + t + '%'); }); });
+    var rows = await fetchAllRows(function () { return db.from('vendor_bills').select('id, bill_number, vendor_name, created_at, total_amount, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, validation_status, record_status, disputed')
+      .eq('record_status', 'active').eq('bill_type', 'trucking').neq('id', bill.id).or(filt.join(',')).order('id'); });
+    rows.forEach(function (b) { if (!seenB[b.id]) { seenB[b.id] = true; others.push(b); } });
+  }
+  return compareMonthlyFreightBill(bill, lines, others);
+}
+
 // every stored receipt version's reference keys (no receipt contents) — read once per batch when a cache object is given
 async function receiptKeyRows(db, source, cache) {
   if (cache && cache.keyRows && cache.source === source) { return cache.keyRows; }
   var rows = await fetchAllRows(function () { return db.from('wc_receipt_versions').select('receipt_id, refs, fetched_at').eq('source', source).order('id'); });
+  // code review 20 Dec: the reader stops at 40,000 rows (today a few hundred) — never cut off silently: the check says it could not run
+  if (rows.length >= 39000) { throw new Error('The Hub’s copy of the warehouse receipts is too large to read whole here (' + rows.length + ' rows).'); }
   if (cache) { cache.keyRows = rows; cache.source = source; }
   return rows;
 }
@@ -408,6 +516,7 @@ export async function checkInboundTruckingBill(db, bill, lines, rules, env, cach
   // every stored receipt's reference keys (small: no receipt contents) → the receipts one of the bill's load numbers could name,
   // by either rule; their latest copy is then read whole and the pure rules decide
   var norms = refs.map(function (r) { return r.norm; });
+  var plainNorms = norms.filter(function (n) { return /^[A-Z0-9]+$/.test(n); }); // only plain keys go into the in() filter (QA 20 Dec)
   var searches = [];
   var copyUpdated = null;
   if (norms.length) {
@@ -417,7 +526,7 @@ export async function checkInboundTruckingBill(db, bill, lines, rules, env, cach
       var hit = (row.refs || []).some(function (k) { return norms.some(function (n) { return keyNames(k, n); }); });
       if (hit) { ids[String(row.receipt_id)] = true; }
     });
-    searches = await fetchAllRows(function () { return db.from('wc_ref_searches').select('ref_norm, found, at').eq('source', source).in('ref_norm', norms).order('at', { ascending: false }); });
+    if (plainNorms.length) { searches = await fetchAllRows(function () { return db.from('wc_ref_searches').select('ref_norm, found, at').eq('source', source).in('ref_norm', plainNorms).order('at', { ascending: false }); }); }
   }
   var versions = await latestVersions(db, source, Object.keys(ids));
   var receipts = Object.keys(versions).map(function (id) { var v = versions[id]; return Object.assign({}, v.data || {}, { id: String(id), source: source, state: v.state }); });
@@ -432,25 +541,29 @@ export async function checkInboundTruckingBill(db, bill, lines, rules, env, cach
     if (t && t.length >= 3 && tokens.indexOf(t) < 0) { tokens.push(t); }
   });
   var otherBills = []; var namingLines = []; var supplierBills = []; var supplierLinks = [];
+  // the bill's own invoice number, as another bill's freight line would print it (QA 20 Dec: bills with no load number)
+  var ownTokens = (text(bill.bill_number).toUpperCase().match(/[A-Z0-9]+/g) || []).filter(function (t) { return t.length >= 5; });
+  var lineTokens = tokens.concat(ownTokens.filter(function (t) { return tokens.indexOf(t) < 0; }));
   if (tokens.length) {
     var headerFilter = [];
     tokens.forEach(function (t) { ['other_reference', 'warehouse_reference', 'release_number'].forEach(function (f) { headerFilter.push(f + '.ilike.%' + t + '%'); }); });
-    var bills = await fetchAllRows(function () { return db.from('vendor_bills').select('id, bill_number, vendor_name, bill_date, created_at, total_amount, currency, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, validation_status, record_status, disputed')
-      .eq('record_status', 'active').eq('bill_type', 'trucking').neq('id', bill.id).or(headerFilter.join(',')).order('id'); });
-    otherBills = bills;
-    var found = await fetchAllRows(function () { return db.from('vendor_bill_lines').select('id, bill_id, line_no, line_kind, description, amount').or(tokens.map(function (t) { return 'description.ilike.%' + t + '%'; }).join(',')).neq('bill_id', bill.id).order('id'); });
+    // every active bill naming the load in its header, any type: trucking (and the same trucker's other bills) for "billed twice",
+    // supplier bills for the vendor bill of the goods — the pure rules sort them
+    otherBills = await fetchAllRows(function () { return db.from('vendor_bills').select('id, bill_number, vendor_name, bill_date, created_at, total_amount, currency, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, validation_status, record_status, disputed')
+      .eq('record_status', 'active').neq('id', bill.id).or(headerFilter.join(',')).order('id'); });
+    supplierBills = otherBills.filter(function (b) { return b.bill_type === 'supplier'; });
+  }
+  if (lineTokens.length) {
+    var found = await fetchAllRows(function () { return db.from('vendor_bill_lines').select('id, bill_id, line_no, line_kind, description, amount').or(lineTokens.map(function (t) { return 'description.ilike.%' + t + '%'; }).join(',')).neq('bill_id', bill.id).order('id'); });
     var needIds = []; found.forEach(function (l) { if (needIds.indexOf(String(l.bill_id)) < 0) { needIds.push(String(l.bill_id)); } });
-    var byId = {}; bills.forEach(function (b) { byId[String(b.id)] = b; });
+    var byId = {}; otherBills.forEach(function (b) { byId[String(b.id)] = b; });
     var missing = needIds.filter(function (id) { return !byId[id]; });
     for (var i = 0; i < missing.length; i += 100) {
       var chunk = missing.slice(i, i + 100);
-      var more = await fetchAllRows(function () { return db.from('vendor_bills').select('id, bill_number, vendor_name, bill_date, created_at, total_amount, currency, bill_type, shipment_direction, validation_status, record_status, disputed').in('id', chunk).order('id'); });
+      var more = await fetchAllRows(function () { return db.from('vendor_bills').select('id, bill_number, vendor_name, bill_date, created_at, total_amount, currency, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, validation_status, record_status, disputed').in('id', chunk).order('id'); });
       more.forEach(function (b) { byId[String(b.id)] = b; });
     }
     found.forEach(function (l) { var b = byId[String(l.bill_id)]; if (b) { namingLines.push({ bill: b, line: l }); } });
-    // 5. the goods bill: active supplier bills whose reference names one of the load numbers
-    supplierBills = await fetchAllRows(function () { return db.from('vendor_bills').select('id, bill_number, vendor_name, bill_date, created_at, total_amount, currency, bill_type, shipment_direction, release_number, other_reference, warehouse_reference, validation_status, record_status, disputed')
-      .eq('record_status', 'active').eq('bill_type', 'supplier').neq('id', bill.id).or(headerFilter.join(',')).order('id'); });
   }
   // 5. …or a supplier bill a person linked to the same warehouse receipt
   var rIds = Object.keys(versions);

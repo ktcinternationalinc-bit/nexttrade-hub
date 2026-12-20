@@ -1,7 +1,7 @@
 // v55.83-RQ — server side of bill lines, the commission split and the price check (rules in ./bill-lines.js).
 import { shapeLine, splitBill, priceCheck, commissionRuleFor } from './bill-lines';
 import { checkShippingBill, isShippingBill } from './shipping-bill-check';
-import { isInboundTruckingBill, isInboundRateRule, checkInboundTruckingBill } from './inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
+import { isInboundRateRule, checkInboundTruckingBill, inboundCheckScope, typeDiffersFlag, checkMonthlyFreightBill } from './inbound-bill-check'; // inbound trucking: the warehouse check (Max 20 Dec)
 
 export async function loadCommissionRules(db) {
   try { var r = await db.from('bill_commission_rules').select('*'); return r.error ? [] : (r.data || []).filter(function (x) { return x.active !== false; }); } catch (e) { return []; }
@@ -68,15 +68,38 @@ export async function runPriceCheck(db, billId, pre, opts) {
   }
   // Inbound trucking bills (Max 20 Dec): load found and received, bonded, usual amount, billed twice — inbound-bill-check.js.
   // Add-only: an outbound bill never reaches this (isShippingBill above is outbound / unset only; this is inbound only).
-  var inbound = null;
-  if (isInboundTruckingBill(reviewBill)) {
+  // QA 20 Dec: also a bill of a vendor whose usual inbound-load amounts are under Price rules, before its type and direction are picked
+  // ('assumed'); that vendor's bill marked another type → an issue ('type_differs'); the NexPac monthly freight bill → its lines are
+  // looked up on the other trucking bills ('monthly'). Anything else: no change.
+  var inbound = null; var monthly = null;
+  var inScope = inboundCheckScope(reviewBill, rules);
+  if (inScope === 'inbound' || inScope === 'assumed') {
+    var asInbound = inScope === 'assumed' ? { ...reviewBill, bill_type: 'trucking', shipment_direction: 'inbound' } : reviewBill;
     try {
-      inbound = await checkInboundTruckingBill(db, reviewBill, L.lines, rules, o.env || process.env, pre && pre.inboundCache);
+      inbound = await checkInboundTruckingBill(db, asInbound, L.lines, rules, o.env || process.env, pre && pre.inboundCache);
     } catch (eIn) {
       if (o.requireShipping) return { error: 'The warehouse receipts could not be read, so this inbound trucking bill could not be checked. Try again before validating.' };
       inbound = { unavailable: true, flags: [{ code: 'shipment_inbound_check_unavailable', text: 'The warehouse receipts could not be read, so the load, the bond and the amount of this inbound bill were not checked. Run the check again.', blocking: true }], notes: [], loads: [], comparisons: [], references: [] };
     }
+    if (inScope === 'assumed') {
+      inbound.assumed = true;
+      inbound.notes = [{ code: 'INBOUND_ASSUMED', text: 'Type and direction are not picked yet. Checked as an inbound truck, because Price rules have the usual inbound-load amounts for ' + (reviewBill.vendor_name || 'this vendor') + '.' }].concat(inbound.notes || []);
+    }
+    // QA 20 Dec — one cause, one issue: line price issues that add up to exactly the difference from the usual amount already say it
+    var amtFlag = (inbound.flags || []).filter(function (f) { return f.code === 'shipment_inbound_amount_differs'; })[0];
+    if (amtFlag) {
+      var lineCents = pc.flags.filter(function (f) { return (f.code === 'PRICE_HIGH' || f.code === 'PRICE_LOW') && f.line_no != null; }).reduce(function (a, f) { return a + Math.round((Number(f.impact) || 0) * 100); }, 0);
+      if (lineCents !== 0 && lineCents === Math.round((Number(amtFlag.actual) - Number(amtFlag.expected)) * 100)) {
+        inbound.flags = inbound.flags.filter(function (f) { return f !== amtFlag; });
+        inbound.notes = (inbound.notes || []).concat([{ code: 'INBOUND_AMOUNT_BY_LINES', text: 'The difference from the usual amount is the line price issue above.' }]);
+      }
+    }
     shipment.flags = shipment.flags.concat(inbound.flags);
+  } else if (inScope === 'type_differs') {
+    shipment.flags.push(typeDiffersFlag(reviewBill));
+  } else if (inScope === 'monthly') {
+    try { monthly = await checkMonthlyFreightBill(db, reviewBill, L.lines); } catch (eMo) { monthly = { monthly: true, flags: [], notes: [{ code: 'INBOUND_MONTHLY_UNAVAILABLE', text: 'The freight lines could not be compared with the trucking bills (billed twice). Run the check again.' }] }; }
+    if (monthly) { shipment.flags = shipment.flags.concat(monthly.flags || []); }
   }
   const manualIssue = o.shippingIssue || b.data.price_check?.shipping_issue || null;
   if (manualIssue) shipment.flags.push({ code: 'shipment_manual', rule_id: manualIssue, text: manualIssue });
@@ -92,8 +115,9 @@ export async function runPriceCheck(db, billId, pre, opts) {
   if (inbound) {
     stored.inbound = { build: inbound.build || null, references: inbound.references || [], load: inbound.load || null, loads: inbound.loads || [], bonded_on_bill: inbound.bonded_on_bill == null ? null : inbound.bonded_on_bill,
       comparisons: inbound.comparisons || [], notes: inbound.notes || [], checked: inbound.checked || 0, unavailable: inbound.unavailable === true,
-      vendor_bills: inbound.vendor_bills || [], not_set_up: inbound.not_set_up === true };
+      vendor_bills: inbound.vendor_bills || [], not_set_up: inbound.not_set_up === true, assumed: inbound.assumed === true };
   }
+  if (monthly) { stored.inbound_monthly = { build: monthly.build || null, notes: monthly.notes || [], hits: monthly.hits || 0 }; pc.notes = pc.notes.concat(monthly.notes || []); }
   if (manualIssue) stored.shipping_issue = manualIssue;
   if (b.data.validation_status === 'validated' || o.readOnly) { return { ok: true, check: stored, lines: pc.split_lines, commission_rule: cr, bill: b.data, unsaved: true }; }
   // review #9 — the stored split follows the current commission rule (rate changed, vendor added / turned off): rewrite changed lines
@@ -108,6 +132,9 @@ export async function runPriceCheck(db, billId, pre, opts) {
       if (!lu.error) { fixed++; }
     }
   }
+  // code review 20 Dec: the inbound check reads for a few seconds — a bill validated meanwhile is left as it is
+  var nowB = await db.from('vendor_bills').select('validation_status').eq('id', billId).maybeSingle();
+  if (nowB && nowB.data && nowB.data.validation_status === 'validated') { return { ok: true, check: stored, lines: pc.split_lines, commission_rule: cr, bill: b.data, unsaved: true }; }
   var patch = { price_check_status: pc.status, price_check: stored, price_check_at: new Date().toISOString() };
   var hadNote = String(b.data.price_resolved_note || '').trim().length > 0;
   var sameFlags = flagSig(b.data.price_check && b.data.price_check.flags) === flagSig(pc.flags);
