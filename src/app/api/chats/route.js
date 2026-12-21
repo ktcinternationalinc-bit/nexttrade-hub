@@ -1,0 +1,107 @@
+// /api/chats — v55.83-AIH, conversations (Max 21 Dec 2026: "If I send them a message, they can respond to it, and it returns to
+// them ... message back and forth until the conversation closes."). The one door to the conversation tables.
+// Every call needs the sign-in token; the person is the verified signed-in person, never an id from the screen. A person reads and
+// writes only the conversations they are in.
+//   POST { action: 'list' }                         -> { ok, ready, list, now }                 my conversations: open ones, then the newest closed ones
+//   POST { action: 'open', id, before }             -> { ok, chat, members, lines, more, about } one conversation: its newest lines (or the ones before a line)
+//   POST { action: 'look', id, read, here, after }  -> { ok, chat, members, lines, more }       the lines after the one the screen has; read = I read up to this line, here = it is on my screen
+//   POST { action: 'leave', id }                    -> { ok }                                   it is no longer on my screen (my phone rings again for it)
+//   POST { action: 'say', id, text }                -> { ok, line, reopened, rang }             write one line (a closed conversation opens again)
+//   POST { action: 'start', people, text }          -> { ok, id, line, existed, rang }          start a conversation with these people (or use their open one)
+//   POST { action: 'reply', message, text }         -> { ok, id, line, existed, rang }          reply to a team message: a conversation with its sender
+//   POST { action: 'close', id }                    -> { ok, already }                          close it (it stays readable; writing in it opens it again)
+// say / start / reply also take key: the key of that one send. The same send arriving twice is saved once.
+// Nothing is ever deleted. The phone alert for a new line says only who wrote.
+// Tables: sql/v55-83-AIH-conversations.sql (browsers have no access; only this route, with the server key). Until that SQL is run
+// every answer says ready: false and the Hub shows no Messages button.
+// SWC-safe: var + string concatenation only.
+import { requireSignedIn, guardFail } from '../../../lib/route-guards';
+import { myChats, openChat, lookChat, leaveChat, sayInChat, startChat, replyToMessage, closeChat } from '../../../lib/chats-server';
+
+export var dynamic = 'force-dynamic';
+export var runtime = 'nodejs';
+export var maxDuration = 30;
+
+var NO_STORE = { 'Cache-Control': 'private, no-store', Vary: 'Authorization' };
+function answer(obj, status) { return Response.json(obj, { status: status || 200, headers: NO_STORE }); }
+
+// why something was refused, in plain words, and the status that goes with it
+var WHY = {
+  not_ready: ['Conversations are not switched on in the Hub yet.', 503],
+  not_yours: ['That conversation is not one of yours.', 404],
+  read: ['This could not be read right now. Try again.', 503],
+  write: ['This could not be saved right now. Nothing was sent: try again.', 503],
+  empty: ['Type a message first.', 400],
+  nobody: ['Pick at least one person.', 400],
+  too_many: ['A conversation can have at most 30 other people.', 400],
+  inactive: ['One of these people cannot be reached in the Hub (not an active person).', 400],
+  other_open: ['You already have an open conversation with the same people. Your line belongs there.', 409],
+  bad: ['That request is not complete.', 400],
+  gone: ['That message is no longer active, so it cannot be answered.', 404],
+  own: ['This is your own message.', 400],
+  not_yours_message: ['That message was not sent to you.', 404],
+  no_sender: ['The sender of that message cannot be reached in the Hub.', 400],
+};
+function refused(r, map) {
+  var key = (map && map[r.why]) || r.why;
+  var w = WHY[key] || WHY.read;
+  var out = { ok: false, error: w[0], why: key };
+  if (key === 'not_ready') { out.ready = false; }
+  if (r.other) { out.other = r.other; }
+  if (r.id) { out.id = r.id; }
+  return answer(out, w[1]);
+}
+
+export async function POST(req) {
+  var who = await requireSignedIn(req);
+  if (who.error) { return guardFail(who); }
+  if (!who.userId) { return answer({ ok: false, error: 'This sign-in has no Hub person, so it has no conversations.' }, 403); }
+  var body = {};
+  try { body = await req.json(); } catch (eJ) { body = {}; }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) { body = {}; } // "null", a number or a list is not a request
+  var action = String(body.action || 'list');
+  var db = who.db;
+  var me = who.userId;
+
+  if (action === 'list') {
+    var l = await myChats(db, me);
+    if (!l.ok) { return refused({ why: 'read' }); }
+    return answer({ ok: true, ready: l.ready, list: l.list, now: Date.now() });
+  }
+  if (action === 'open') {
+    var o = await openChat(db, me, body.id, body.before);
+    if (!o.ok) { return refused(o); }
+    return answer({ ok: true, chat: o.chat, members: o.members, lines: o.lines, more: o.more, about: o.about, now: Date.now() });
+  }
+  if (action === 'look') {
+    var k = await lookChat(db, me, body.id, body.read, body.here === true, Date.now(), body.after);
+    if (!k.ok) { return refused(k); }
+    return answer({ ok: true, chat: k.chat, members: k.members, lines: k.lines, more: k.more === true, now: Date.now() });
+  }
+  if (action === 'leave') {
+    var lv = await leaveChat(db, me, body.id);
+    if (!lv.ok) { return refused(lv); }
+    return answer({ ok: true });
+  }
+  if (action === 'say') {
+    var s = await sayInChat(db, me, body.id, body.text, process.env, Date.now(), { key: body.key });
+    if (!s.ok) { return refused(s); }
+    return answer({ ok: true, line: s.line, reopened: s.reopened, rang: s.rang });
+  }
+  if (action === 'start') {
+    var st = await startChat(db, me, body.people, body.text, null, process.env, Date.now(), { key: body.key });
+    if (!st.ok) { return refused(st); }
+    return answer({ ok: true, id: st.id, line: st.line, existed: st.existed, rang: st.rang });
+  }
+  if (action === 'reply') {
+    var rp = await replyToMessage(db, me, body.message, body.text, process.env, Date.now(), body.key);
+    if (!rp.ok) { return refused(rp, { not_yours: 'not_yours_message' }); }
+    return answer({ ok: true, id: rp.id, line: rp.line, existed: rp.existed, rang: rp.rang });
+  }
+  if (action === 'close') {
+    var c = await closeChat(db, me, body.id, Date.now());
+    if (!c.ok) { return refused(c); }
+    return answer({ ok: true, already: c.already === true });
+  }
+  return answer({ ok: false, error: 'Unknown action.' }, 400);
+}

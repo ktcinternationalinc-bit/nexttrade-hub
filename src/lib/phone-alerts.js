@@ -2,6 +2,7 @@
 // screen and the server route). An alert on the lock screen says only WHO sent a team message; the message itself is read in the Hub.
 // SWC-safe: var + string concatenation only.
 import { filterActiveUsers } from './active-users';
+import { CHAT_LINK } from './chats'; // v55.83-AIH — <hub>/?chat=<conversation id> opens that conversation
 
 export var PUSH_TABLE = 'hub_push_subscriptions';
 export var PUSH_SUBJECT = 'https://hub.ktcus.com';
@@ -357,6 +358,9 @@ export function alertSubject(payload) {
   } else if (kind === 'wire_sign_1' || kind === 'wire_sign_2') { // v55.83-AIG — WIRE:<wire id>
     var wr = String(p.url || '').match(WIRE_LINK);
     s = wr ? 'WIRE:' + wr[1].toLowerCase() : '';
+  } else if (kind === 'chat_line') { // v55.83-AIH — CHAT:<conversation id>
+    var ch = String(p.url || '').match(CHAT_LINK);
+    s = ch ? 'CHAT:' + ch[1].toLowerCase() : '';
   }
   return /^[A-Z]{2,6}:.{1,80}$/.test(s) ? s : '';
 }
@@ -365,7 +369,7 @@ export function alertSubject(payload) {
 export function alertOpens(url) {
   var u = String(url || '');
   if (/^\/\?ask=[1-9][0-9]{0,14}$/.test(u)) { return u; }
-  return TICKET_LINK.test(u) || WIRE_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too
+  return TICKET_LINK.test(u) || WIRE_LINK.test(u) || CHAT_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too (v55.83-AIH: and a conversation)
 }
 
 // The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their
@@ -385,10 +389,13 @@ export function alertLines(payload, people, per, actorId, nowMs, mark) {
     var tried = (per || []).filter(function (d) { return d && d.user_id === id; });
     var on = [];
     tried.forEach(function (d) { var l = String(d.label || 'Device').substring(0, 40); if (d.ok === true && on.indexOf(l) === -1 && on.length < 5) { on.push(l); } });
-    rows.push({ subject: subject, kind: 'rang', actor_id: actorId || null, person_id: id, data: {
+    var rang = { subject: subject, kind: 'rang', actor_id: actorId || null, person_id: id, data: {
       ring: ring, started: started, what: String(p.kind || '').substring(0, 40), title: String(p.title || 'KTC Hub').substring(0, 120),
       body: String(p.body || '').substring(0, 200), url: link.substring(0, 300), devices: tried.length,
-      delivered: tried.filter(function (d) { return d.ok === true; }).length, on: on } });
+      delivered: tried.filter(function (d) { return d.ok === true; }).length, on: on } };
+    // v55.83-AIH — an alert about a conversation also says which written line it rang for (it is completed once the person read that far)
+    if (Number.isSafeInteger(Number(p.line)) && Number(p.line) > 0) { rang.data.line = Number(p.line); }
+    rows.push(rang);
     tried.forEach(function (d) {
       // blind: this alert carries nothing the phone could report back with, so "sent" is all the Hub can say about that device
       rows.push({ subject: subject, kind: d.ok === true ? 'sent' : 'refused', actor_id: null, person_id: id, data: { ring: ring, device: String(d.label || 'Device').substring(0, 40), blind: true } });
@@ -420,13 +427,13 @@ export function myAlertList(events, personId) {
     mine.forEach(function (e) {
       if (e.kind === 'opened' && e.subject === top.subject && num(e) > num(top) && (!opened || num(e) < num(opened))) { opened = e; }
     });
-    return { id: num(top), subject: String(top.subject), what: String(d.what || ''), title: String(d.title || '').substring(0, 120),
+    return Object.assign(Number.isSafeInteger(Number(d.line)) && Number(d.line) > 0 ? { line: Number(d.line) } : {}, { id: num(top), subject: String(top.subject), what: String(d.what || ''), title: String(d.title || '').substring(0, 120),
       body: String(d.body || '').substring(0, 200), url: alertOpens(d.url), at: top.at, times: rings.length,
       devices: Number(d.devices) || 0, delivered: Number(d.delivered) || 0,
       on: Array.isArray(d.on) ? d.on.slice(0, 5).map(function (l) { return String(l).substring(0, 40); }) : [],
       opened_at: opened ? opened.at : null,
       done_at: alertCloses(d.what) === 'now' ? top.at : (alertCloses(d.what) === 'open' && opened ? opened.at : null),
-      done_how: alertCloses(d.what) === 'now' ? ALERT_DONE.test : (alertCloses(d.what) === 'open' && opened ? ALERT_DONE.opened : '') };
+      done_how: alertCloses(d.what) === 'now' ? ALERT_DONE.test : (alertCloses(d.what) === 'open' && opened ? ALERT_DONE.opened : '') });
   });
   out.sort(function (a, b) { return b.id - a.id; });
   return out.slice(0, ALERTS_SHOWN);
@@ -497,7 +504,9 @@ export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good
   confirmed: 'Closed: the invoice was confirmed', closed: 'Closed', acked: 'Acknowledged',
   // v55.83-AIG — a wire that waited for a signature
   signed1: 'Signed: the 1st signature is on it', signed2: 'Signed: the 2nd signature is on it (approved)',
-  wire_off: 'Closed: the wire no longer waits for a signature', wire_gone: 'Closed: the wire was removed' };
+  wire_off: 'Closed: the wire no longer waits for a signature', wire_gone: 'Closed: the wire was removed',
+  // v55.83-AIH — a new line in a conversation
+  read: 'Read' };
 
 // What completes an alert.
 //   answer — a question about a draft sent to the owners (preload_ask): when the question is answered or closed. The Hub's own
@@ -506,10 +515,13 @@ export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good
 //   now    — a test alert: there is nothing to do.
 //   sign   — a wire waiting for a signature (v55.83-AIG): when that signature is on the wire, whoever signed, or the wire is
 //            cancelled, sent or removed. Opening it is not enough.
+//   read   — a new line in a conversation (v55.83-AIH): when the person has read the conversation up to that line, wherever they
+//            read it (the alert, the Messages tab, another device).
 //   open   — everything else (the answer to a question, a ticket, ...): when the person opened it in the Hub (Open it / Got it).
 export function alertCloses(what) {
   var w = String(what || '');
   if (w === 'preload_ask') { return 'answer'; }
+  if (w === 'chat_line') { return 'read'; }
   if (w === 'wire_sign_1' || w === 'wire_sign_2') { return 'sign'; }
   if (w === 'team_message') { return 'ack'; }
   if (w === 'test') { return 'now'; }
@@ -521,6 +533,7 @@ export function alertWaitWords(what) {
   var c = alertCloses(what);
   if (c === 'answer') { return 'You opened it. It still waits for an answer.'; }
   if (c === 'sign') { return 'You opened it. It still waits for a signature.'; }
+  if (c === 'read') { return 'You opened it. It still has lines you have not read.'; }
   return '';
 }
 
@@ -529,6 +542,7 @@ export function alertWaitWords(what) {
 //   facts.acks = this person's acknowledgements of those team messages: [{ announcement_id, acked_at }]
 //   facts.wires = those wires as they are now: [{ id, status, signoff1_at, signoff2_at, updated_at }] (v55.83-AIG)
 //   facts.wires_asked = the wire ids that were looked for and read without a fault (one that is not among facts.wires is gone)
+//   facts.chats = how far this person has read those conversations: [{ chat_id, read_line_id, read_at }] (v55.83-AIH)
 // The newest question on a draft decides: answered or closed = completed; still open = it waits. Nothing known = it waits.
 // A wire: a signature made after the alert rang completes it (a wire changed after signing is checked and asked about again).
 export function settleAlerts(list, facts) {
@@ -545,6 +559,8 @@ export function settleAlerts(list, facts) {
   var wires = {}; var wiresAsked = {};
   (f.wires || []).forEach(function (r) { if (r && r.id) { wires[String(r.id).toLowerCase()] = r; } });
   (f.wires_asked || []).forEach(function (w) { wiresAsked[String(w).toLowerCase()] = true; });
+  var chats = {};
+  (f.chats || []).forEach(function (r) { if (r && r.chat_id) { chats[String(r.chat_id).toLowerCase()] = r; } });
   return (list || []).map(function (a) {
     if (!a || a.done_at) { return a; }
     var id = String(a.subject || '').replace(/^[A-Z]{2,6}:/, '');
@@ -557,6 +573,11 @@ export function settleAlerts(list, facts) {
       var signedAt = second ? w.signoff2_at : w.signoff1_at;
       if (stamp(signedAt) && stamp(signedAt) >= stamp(a.at) - 5000) { return Object.assign({}, a, { done_at: signedAt, done_how: second ? ALERT_DONE.signed2 : ALERT_DONE.signed1 }); }
       if (String(w.status || '') !== 'draft') { return Object.assign({}, a, { done_at: w.updated_at || a.at, done_how: ALERT_DONE.wire_off }); }
+      return a;
+    }
+    if (closes === 'read') { // v55.83-AIH — completed once the person has read the conversation up to the line the alert rang for
+      var cm = chats[id.toLowerCase()];
+      if (cm && Number(a.line) > 0 && Number(cm.read_line_id) >= Number(a.line)) { return Object.assign({}, a, { done_at: cm.read_at || a.at, done_how: ALERT_DONE.read }); }
       return a;
     }
     if (closes === 'answer') {

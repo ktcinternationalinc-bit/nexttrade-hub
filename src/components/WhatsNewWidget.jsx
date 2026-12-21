@@ -32,6 +32,18 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIH', date: '2026-12-20', label: 'Messages: reply to a message, and talk back and forth until the conversation is closed', items: [
+    'New: a MESSAGES tab on the right edge of every Hub screen. It opens your conversations: Open on top, Closed below. The number on the tab is how many conversations have something new for you. (Also on Home → Also here → Messages.)',
+    'New: “+ New conversation”. Tick one person or several, type the first message and press Start. Everyone you ticked can write back in the same conversation.',
+    'New: when a team message pops up, you can type an answer and press “Reply”. Your reply goes to the person who sent the message, as a conversation only the two of you see, and the message counts as acknowledged.',
+    'When somebody writes to you and that conversation is not on your screen, your phone gets an alert and a box pops up in the Hub. They say who wrote, never what was written. “Open it” takes you straight to the conversation.',
+    'While a conversation is open on your screen, new lines show within a few seconds, and your phone stays quiet for it.',
+    'Under your own lines you see how far they got: sent, on the phone, opened.',
+    'Anyone in a conversation can press “Close conversation”. It moves to Closed and stays readable. Writing in it opens it again. Nothing is deleted.',
+    'A team message that is not URGENT now also has “Remind me later”: the box closes and comes back in 30 minutes. An URGENT message still stays on every screen until you acknowledge it.',
+    'جديد: تبويب «MESSAGES» على يمين كل شاشة في الهَب: محادثات بينك وبين زمايلك، تكتب وترد لحد ما المحادثة تتقفل. ولما توصلك رسالة من الإدارة تقدر ترد عليها من نفس المربع بزرار «Reply». التنبيه على الموبايل بيقول مين اللي كتب بس، مش الكلام نفسه. مفيش حاجة بتتمسح.',
+    { superAdminOnly: true, text: 'How. Three new tables (hub_chats, hub_chat_members, hub_chat_lines; sql/v55-83-AIH-conversations.sql) read and written only by the Hub server through the new /api/chats door; browsers have no access, and a written line can never be changed or deleted, not even by the server. A person reads and writes only the conversations they are in: the Hub checks it on every call from its own record. One open conversation per group of people. A new line rings the others through the same road as every alert (subject CHAT:<id>, link <hub>/?chat=<id>), but not a person who has the conversation on screen, and not a second time before they read; the alert is completed when the person has read that far. Only the people in a conversation see it: there is no owner view of other people’s conversations in this build. Until the SQL is run the Hub shows no Messages tab and no Reply box, and everything else works as before.' },
+  ] },
   { version: 'v55.83-AIG', date: '2026-12-20', label: 'Tickets and wires now alert your phone and pop up; a team message can go to several people', items: [
     'New: when a ticket is assigned to you, or someone replies on a ticket you are on, you get an alert on your phone and a box pops up in the Hub wherever you are working. “Open it” takes you straight to that ticket.',
     'New: when a wire is ready for a signature, the people who may sign it get the same alert. First when the wire passed its check (1st signature), then when the first person signed (2nd signature, by a different person). “Open it” takes you straight to that wire.',

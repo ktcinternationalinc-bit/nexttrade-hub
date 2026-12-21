@@ -337,8 +337,8 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   check('the people are worked out from the Hub\'s records (the same switches the wire screen uses)', lib.indexOf("userHasPermission(x.ctx, 'accounting.clickbooks.access') && userHasPermission(x.ctx, 'wires.signoff')") > 0);
   check('server files in the plain style the build needs (no arrow, no template text, no const / let)', !/=>|`|\bconst\s|\blet\s/.test(lib));
   var page = rd('src/app/page.jsx');
-  check('the page opens a ticket or a wire from an alert link', /const rec = String\(link \|\| ''\)\.match\(\/\^\\\/\\\?\(tkt\|wire\)=/.test(page) && page.indexOf('openRecordAlert(rec[1], rec[2]); return;') > 0);
-  check('signed out: the link waits in the address and opens after sign-in', page.indexOf("window.history.replaceState(window.history.state, '', '/?' + rec[1].toLowerCase() + '=' + rec[2].toLowerCase());") > 0 && page.indexOf("m = String(window.location.search || '').match(/[?&](tkt|wire)=(") > 0);
+  check('the page opens a ticket or a wire from an alert link', /const rec = String\(link \|\| ''\)\.match\(\/\^\\\/\\\?\(tkt\|wire\|chat\)=/.test(page) && page.indexOf('openRecordAlert(rec[1], rec[2]); return;') > 0);
+  check('signed out: the link waits in the address and opens after sign-in', page.indexOf("window.history.replaceState(window.history.state, '', '/?' + rec[1].toLowerCase() + '=' + rec[2].toLowerCase());") > 0 && page.indexOf("m = String(window.location.search || '').match(/[?&](tkt|wire|chat)=(") > 0);
   check('a ticket opens through the door every ticket link uses; a wire through the work feed\'s door into Accounting', page.indexOf("if (k === 'tkt') { setTab('tickets'); setOpenTicketId(rid); return; }") > 0 && page.indexOf("setAcctDeepLink({ sub: 'wires', wire: { id: rid } });") > 0);
   check('opening it marks the alert opened', page.indexOf("alertOpenedHere('/?' + k + '=' + rid);") > 0);
   check('Accounting already showing: it starts again ON that wire, and only then', page.indexOf("<AccountingTab key={'acct-' + acctAlertN") > 0 && page.indexOf("if (tab === 'accounting') { setAcctAlertN(n => n + 1); } else { setTab('accounting'); }") > 0 && (page.match(/setAcctAlertN\(/g) || []).length === 1);
@@ -358,12 +358,13 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n8. What\'s New, the runner list, no real names');
   var news = rd('src/components/WhatsNewWidget.jsx');
-  var top = news.slice(news.indexOf('export const BUILD_HISTORY = ['), news.indexOf("{ version: 'v55.83-AIC.3'"));
-  check('the newest build is v55.83-AIG', /^export const BUILD_HISTORY = \[\n  \{ version: 'v55\.83-AIG', date: '2026-12-20'/.test(top));
+  // v55.83-AIH: a newer build sits above it now, so the AIG entry is read from its own first line down to the build before it
+  var top = news.slice(news.indexOf("  { version: 'v55.83-AIG'"), news.indexOf("{ version: 'v55.83-AIC.3'"));
+  check('the v55.83-AIG entry is in the list, right above the build before it', /^  \{ version: 'v55\.83-AIG', date: '2026-12-20'/.test(top) && news.indexOf("  { version: 'v55.83-AIG'") > news.indexOf('export const BUILD_HISTORY = [') && top.indexOf('{ version:', 5) < 0);
   check('it tells about tickets, wires, Waiting for you and Several people', /ticket is assigned to you/.test(top) && /wire is ready for a signature/.test(top) && /Waiting for you/.test(top) && /Several people/.test(top));
   check('it has a line in Arabic, and the technical note is for the super admin only', /[؀-ۿ]{3,}/.test(top) && /superAdminOnly: true/.test(top));
   check('the earlier builds are still listed', ["version: 'v55.83-AIC.3'", "version: 'v55.83-AIC.2'", "version: 'v55.83-AIC.1'", "version: 'v55.83-AIB'", "version: 'v55.83-AHX'"].every(function (s) { return news.indexOf(s) > 0; }));
-  check('the page says which build it is', page.indexOf('{/* v55.83-AIG — newest build') > 0);
+  check('the page says which build it is (this one, or a later one)', /\{\/\* v55\.83-AI[G-Z][0-9.]* — newest build/.test(page));
   check('this test is in the runner list', rd('scripts/run-accounting-bank-regression.js').indexOf("test-alerts-tickets-wires.js") > 0);
   var mine = [lib, rd('__tests__/test-alerts-tickets-wires.js'), top].join('\n');
   check('no real staff member, customer or account is named in the new files', !new RegExp(['Yas' + 'meen', 'Jas' + 'mine', 'Hai' + 'tham', 'Lo' + 'gan', 'Ta' + 'mer', 'Mah' + 'moud'].join('|'), 'i').test(mine));

@@ -64,6 +64,7 @@ import NotificationBell from '../components/NotificationBell';
 import TeamMessagePopup from '../components/TeamMessagePopup'; // v55.83-AHY — a team message to acknowledge pops up on every screen
 import { unackedTeamMessages } from '../lib/team-messages';
 import TeamMessageBoard from '../components/TeamMessageBoard'; // v55.83-AHY — who acknowledged each team message
+import HubChats, { openChatHere, openChatsPanel, chatsAreReady } from '../components/HubChats'; // v55.83-AIH — Messages: conversations between people
 import PhoneAlerts, { stopAlertsHere, keepAddressTap, PhoneAlertsFeed, alertOpenedHere, PhoneAlertsPopup } from '../components/PhoneAlerts'; // v55.83-AHZ — phone alerts: turn them on for this device, test, install (AIC: Sign out stops this device)
 import BankTab from '../components/BankTab';
 import AccountingTab from '../components/AccountingTab';
@@ -2233,8 +2234,9 @@ function HubApp() {
   const annSendBusy = useRef(false); // v55.83-AIG — Message the team: one send at a time (a double press must not send twice)
   const openRecordAlert = (kind, id) => {
     const k = String(kind || '').toLowerCase(); const rid = String(id || '').toLowerCase();
-    if ((k !== 'tkt' && k !== 'wire') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rid)) return;
+    if ((k !== 'tkt' && k !== 'wire' && k !== 'chat') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rid)) return;
     alertOpenedHere('/?' + k + '=' + rid); // the alert about it now counts as opened (Home → Phone alerts)
+    if (k === 'chat') { setSidebarOpen(false); openChatHere(rid); return; } // v55.83-AIH — a conversation opens in the Messages panel, over whatever screen shows (every time it is asked for)
     if (lastRecordOpened.current.key === k + rid && Date.now() - lastRecordOpened.current.at < 15000) return;
     lastRecordOpened.current = { key: k + rid, at: Date.now() };
     setSidebarOpen(false);
@@ -2247,7 +2249,7 @@ function HubApp() {
   };
   // the Hub was already open when the alert was tapped: the alerts program passes the link to this page (PhoneAlerts onOpenLink)
   const openHubLink = (link) => {
-    const rec = String(link || '').match(/^\/\?(tkt|wire)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i); // v55.83-AIG
+    const rec = String(link || '').match(/^\/\?(tkt|wire|chat)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i); // v55.83-AIG (AIH: + a conversation)
     if (rec) {
       if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?' + rec[1].toLowerCase() + '=' + rec[2].toLowerCase()); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
       openRecordAlert(rec[1], rec[2]); return;
@@ -2270,7 +2272,7 @@ function HubApp() {
   // v55.83-AIG — the same for a ticket or a wire: the Hub was closed and the alert opened it at <hub>/?tkt=<id> or <hub>/?wire=<id>
   useEffect(() => {
     if (!userProfile?.id) return;
-    let m = null; try { m = String(window.location.search || '').match(/[?&](tkt|wire)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e) { m = null; }
+    let m = null; try { m = String(window.location.search || '').match(/[?&](tkt|wire|chat)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e) { m = null; } // v55.83-AIH: + a conversation
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete(m[1]); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
     openRecordAlert(m[1], m[2]);
@@ -5828,7 +5830,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AIG — newest build (tickets and wires alert the phone and pop up; a team message to several people); the badge above reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AIH — newest build (Messages: reply to a message, conversations back and forth until closed); the badge above reads BUILD_HISTORY[0]. */}
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -6131,6 +6133,13 @@ function HubApp() {
           right there, or ... remind me later") — an alert that waits for this person pops up over every screen: Open it / Remind me
           later. It sits under the team message box above, which keeps its own Acknowledge. */}
       <PhoneAlertsPopup onOpenLink={openHubLink} fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })} />
+      {/* v55.83-AIH (Max 21 Dec 2026: "If I send them a message, they can respond to it ... message back and forth until the conversation
+          closes") — Messages: a tab on the right edge of every screen, the list of my conversations, and the conversation itself.
+          It draws nothing until the Hub says conversations are switched on (the three tables of sql/v55-83-AIH-conversations.sql). */}
+      <HubChats signedIn={!!userProfile?.id} myId={userProfile?.id} teamUsers={teamUsers}
+        fmtWhen={(iso) => fmtET(iso, 'shortdate') + ' ' + fmtET(iso, 'time', { tag: false })}
+        onShown={(id) => alertOpenedHere('/?chat=' + id)}
+        call={(b) => hubFetch('/api/chats', { method: 'POST', keepalive: !!(b && b.action === 'leave'), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }).then(r => r.json())} />
       {/* v55.83-AHY — who acknowledged each team message (read only), opened from the new Home → Also here. */}
       <TeamMessageBoard open={teamBoardOpen} onClose={() => setTeamBoardOpen(false)}
         announcements={announcements} acks={announcementAcks} teamUsers={teamUsers}
@@ -10586,6 +10595,7 @@ function HubApp() {
               if (isAdmin) nhAlso.push({ label: 'Message the team', onClick: function () { nhOpenOld(function () { setShowAddAnnouncement(true); }); } });
               if (isAdmin) nhAlso.push({ label: 'Team messages · who acknowledged', onClick: function () { setTeamBoardOpen(true); } }); // v55.83-AHY
               nhAlso.push({ label: 'Phone alerts · this device', onClick: function () { setPhoneAlertsOpen(true); } }); // v55.83-AHZ
+              if (chatsAreReady()) nhAlso.push({ label: 'Messages', onClick: function () { openChatsPanel(); } }); // v55.83-AIH
               nhAlso.push({ label: 'Voicemails', onClick: function () { nhOpenOld(null, 'voicemails-widget'); } });
               nhAlso.push({ label: 'What’s new', onClick: function () { nhOpenOld(null, 'old-home-wrap'); } });
               // Answer cards: only the lists this person's screens already loaded (visible tickets; invoices only with Sales open to them)

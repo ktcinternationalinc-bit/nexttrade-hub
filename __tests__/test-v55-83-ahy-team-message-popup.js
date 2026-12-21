@@ -126,7 +126,7 @@ check('mounted exactly once', mountAt > 0 && page.indexOf('<TeamMessagePopup', m
 var searchAt = page.indexOf('{/* Global Search Modal */}');
 var wrapAt = page.indexOf('id="old-home-wrap"');
 var oldBlockAt = page.indexOf('PRIORITY: UNACKNOWLEDGED ANNOUNCEMENTS FIRST');
-check('it sits with the windows that open on every screen, above the Global Search window', searchAt > mountAt && searchAt - mountAt < 2400 && page.slice(mountAt, searchAt).indexOf('old-home-wrap') < 0 && page.slice(mountAt, searchAt).indexOf('activeTab') < 0, searchAt - mountAt); // v55.83-AHZ: the Phone alerts box is mounted in the same place, so the distance grew; what matters is that nothing tab- or old-Home-bound sits in between
+check('it sits with the windows that open on every screen, above the Global Search window', searchAt > mountAt && searchAt - mountAt < 3400 && page.slice(mountAt, searchAt).indexOf('old-home-wrap') < 0 && page.slice(mountAt, searchAt).indexOf('activeTab') < 0, searchAt - mountAt); // v55.83-AHZ: the Phone alerts box is mounted in the same place, so the distance grew (v55.83-AIH: and Messages); what matters is that nothing tab- or old-Home-bound sits in between
 check('it is outside the folded old Home', wrapAt > 0 && mountAt < wrapAt);
 var mount = page.slice(mountAt, searchAt);
 check('it gets the open messages of the signed-in person', mount.indexOf('messages={unackedTeamMessages(announcements, announcementAcks, userProfile?.id)}') >= 0);

@@ -218,7 +218,7 @@ function alertItem(id, order, ageMs, nowMs, opened) {
   check('the route still deletes nothing', route.indexOf('.delete(') < 0);
   check('the Hub tells the page how many of this person\'s devices are a phone or tablet', route.indexOf("minePhones: mine.phones") > 0 && route.indexOf("select('id, device_label')") > 0 && route.indexOf('isCarried(x.device_label)') > 0);
   var srv = rd('src/lib/phone-alerts-server.js');
-  check('ringPeople writes the ring down after sending, for the people it was asked to ring', /out\.devices = r\.devices; out\.delivered = r\.delivered;\n    await noteRing\(db, ids, payload, r\.per, opts && opts\.actorId\);/.test(srv) && srv.indexOf('.update(') === srv.lastIndexOf('.update(') && srv.indexOf('.delete(') < 0);
+  check('ringPeople writes the ring down after sending, for the people it was asked to ring', /out\.devices = r\.devices; out\.delivered = r\.delivered;\n[^\n]*\n    out\.noted = await noteRing\(db, ids, payload, r\.per, opts && opts\.actorId\);/.test(srv) && srv.indexOf('.update(') === srv.lastIndexOf('.update(') && srv.indexOf('.delete(') < 0);
 
   // ────────────────────────────────────────────────────────────────────────────────────────────
   console.log('\n6. The bar and the box: "It should know whether I have the app on my phone or not"');
