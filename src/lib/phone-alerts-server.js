@@ -65,8 +65,8 @@ export async function noteRing(db, people, payload, per, actorId) {
 // did this person acknowledge that team message. Read only, and only when such an alert waits. Never throws: what cannot be read
 // is simply not known, and the alert keeps waiting.
 export async function alertFacts(db, userId, list) {
-  var facts = { asks: [], acks: [] };
-  var orders = []; var msgs = [];
+  var facts = { asks: [], acks: [], wires: [], wires_asked: [] };
+  var orders = []; var msgs = []; var wireIds = [];
   (list || []).forEach(function (a) {
     if (!a || a.done_at) { return; }
     var id = String(a.subject || '').replace(/^[A-Z]{2,6}:/, '');
@@ -74,6 +74,8 @@ export async function alertFacts(db, userId, list) {
     if (closes === 'answer' && /^[1-9][0-9]{0,14}$/.test(id) && orders.indexOf(Number(id)) === -1) { orders.push(Number(id)); }
     // a team message is named by its id in the messages table (a uuid): anything else is left out, so one odd name cannot spoil the read
     if (closes === 'ack' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && msgs.indexOf(id) === -1) { msgs.push(id); }
+    // v55.83-AIG — a wire that waits for a signature is named by its id in the wires table
+    if (closes === 'sign' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) && wireIds.indexOf(id.toLowerCase()) === -1) { wireIds.push(id.toLowerCase()); }
   });
   if (orders.length) {
     try {
@@ -86,6 +88,13 @@ export async function alertFacts(db, userId, list) {
       var k = await db.from('announcement_acks').select('announcement_id, acked_at').eq('user_id', userId).in('announcement_id', msgs).limit(300);
       if (k && !k.error) { facts.acks = k.data || []; }
     } catch (e2) { /* not known */ }
+  }
+  if (wireIds.length) {
+    try {
+      var w = await db.from('wire_packages').select('id, status, signoff1_at, signoff2_at, updated_at').in('id', wireIds).limit(300);
+      // only a read that answered says which wires are there: one that was asked for and did not come back is gone
+      if (w && !w.error) { facts.wires = w.data || []; facts.wires_asked = wireIds; }
+    } catch (e3) { /* not known */ }
   }
   return facts;
 }

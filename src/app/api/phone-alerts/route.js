@@ -14,11 +14,14 @@
 // v55.83-AIC.2 — the Hub itself knows which alerts it sent (Max 20 Dec, after the retest on his iPhone: "Didn't work."):
 //   POST { action: 'my_alerts' }                   -> { ok, list, now }                          MY alerts of the last two weeks, newest first (v55.83-AIC.3: each one waiting or completed)
 //   POST { action: 'alert_opened', id }            -> { ok }                                     I opened that alert in the Hub (one history line is added)
+// v55.83-AIG — tickets ring too (Max 20 Dec: "1 and 2"):
+//   POST { action: 'ticket_event', id, what, to }  -> { ok, people, devices, delivered }         I just assigned ('assigned') or answered ('reply') that ticket
 // The alert says only who sent the message. Nothing is ever deleted: a device that is gone is marked off with the reason.
 // Table: sql/v55-83-AHZ-phone-alerts.sql (browser has no access; only this route, with the server key).
 // SWC-safe: var + string concatenation only.
 import { requireSignedIn, isAdminRole, guardFail } from '../../../lib/route-guards';
 import { PUSH_TABLE, MAX_DEVICES_PER_PERSON, cleanSubscription, deviceLabel, recentEnough, teamMessageRecipients, teamMessagePush, testPush, ENDED, mayTurnOff, isCarried } from '../../../lib/phone-alerts';
+import { ringTicketEvent } from '../../../lib/record-alerts-server'; // v55.83-AIG: a ticket assigned or answered rings too
 import { pushKeys, ringDevices, PUSH_SUB_COLS, reachOverview, noteRing, myAlerts, markAlertOpened } from '../../../lib/phone-alerts-server'; // v55.83-AIA: the keys check and the sending moved there, unchanged, so other routes ring phones the same way
 
 export var dynamic = 'force-dynamic';
@@ -62,6 +65,14 @@ export async function POST(req) {
     var op = await markAlertOpened(db, who.userId, body.id);
     if (!op.ok) { return answer({ ok: false, error: op.why === 'not_yours' || op.why === 'bad' ? 'That alert is not one of yours.' : 'This could not be saved right now.' }, op.why === 'not_yours' || op.why === 'bad' ? 404 : 503); }
     return answer({ ok: true });
+  }
+
+  // v55.83-AIG — a ticket was just assigned or answered by this person: the people on that ticket get the alert (phone, pop-up, Home).
+  // The Hub reads the ticket itself: who is on it, and that this person really did it in the last 10 minutes. Nothing is changed.
+  if (action === 'ticket_event') {
+    var te = await ringTicketEvent(db, who.userId, body.id, String(body.what || ''), process.env, Date.now(), Array.isArray(body.to) ? body.to : null);
+    if (!te.ok) { return answer({ ok: false, error: te.note === 'bad' ? 'That is not a ticket alert.' : 'The ticket could not be read, so nobody was alerted.' }, te.note === 'bad' ? 400 : 503); }
+    return answer({ ok: true, people: te.people, devices: te.devices, delivered: te.delivered, note: te.note });
   }
 
   // v55.83-AIC — the person pressed Sign out on this device: it stops ringing for them (the line is kept, marked signed out).

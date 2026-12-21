@@ -7,6 +7,17 @@ import { sanitizeRichText, isHtmlComment, richTextToPlain } from '../lib/utils';
 import { fmtET, todayET } from '../lib/et-time';
 import RichCommentComposer from './RichCommentComposer';
 import PriorityBoard from './PriorityBoard';
+import { hubFetch } from '../lib/hub-fetch'; // v55.83-AIG — a ticket assigned or answered also rings the phone and pops up in the Hub
+
+// v55.83-AIG (Max 20 Dec 2026: "1 and 2") — tell the Hub that this person just assigned or answered a ticket. The Hub reads the
+// ticket itself and alerts the people on it: their phone, a pop-up box wherever they are, and Home → Phone alerts.
+// An extra: it never holds up, changes or fails the ticket. to = only these people (a helper who was added now).
+function ringTicket(id, what, to) {
+  try {
+    if (!id) return;
+    hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'ticket_event', id: id, what: what, to: to || undefined }) }).catch(function () { /* an extra */ });
+  } catch (e) { /* an extra */ }
+}
 
 const STATUSES = ['New','Acknowledged','In Progress','Blocked','On Hold','Review','Closed','Reopened'];
 // S16 — Distinct priority colors that don't collide with due-today orange.
@@ -290,6 +301,7 @@ export default function TicketsTab({ toast, customers, user, userProfile, users,
         const allToNotify = [f.assignedTo, ...extraAssignees].filter(id => id && id !== myId);
         if (allToNotify.length) notifyTicketAssigned(allToNotify, ticketNum + ' ' + f.title, myId);
       }
+      if (!makePrivate && newTkt && newTkt.id) ringTicket(newTkt.id, 'assigned'); // v55.83-AIG — phone + pop-up for the people it is assigned to
       setShowAdd(false); setF({}); loadTickets();
     } catch (err) {
       // v55.83-A.2 — surface the EXACT database error. Previously errors
@@ -435,6 +447,7 @@ export default function TicketsTab({ toast, customers, user, userProfile, users,
       await dbInsert('ticket_comments', { ticket_id: ticket.id, comment_text: '👤 Reassigned to ' + newName + ' by ' + myName, is_system: true, created_by: myId }, myId);
       await logActivity(myId, 'Reassigned ticket to ' + newName + ': ' + ticket.title, 'ticket');
       // The database queues one notice for the new primary owner on a change.
+      ringTicket(ticket.id, 'assigned', [newUserId]); // v55.83-AIG — phone + pop-up for the new owner
       loadTickets();
       if (sel && sel.id === ticket.id) { setSel({...sel, assigned_to: newUserId}); loadComments(ticket.id); }
     } catch (err) { toast ? toast.error(err.message) : alert(err.message); }
@@ -610,6 +623,7 @@ export default function TicketsTab({ toast, customers, user, userProfile, users,
       if (sel.created_by && sel.created_by !== myId && sel.created_by !== sel.assigned_to) notifyTicketComment([sel.created_by], sel.title, preview, myId);
       const extras = parseAssignees(sel).filter(id => id !== myId && id !== sel.assigned_to && id !== sel.created_by);
       if (extras.length) notifyTicketComment(extras, sel.title, preview, myId);
+      ringTicket(sel.id, 'reply'); // v55.83-AIG — phone + pop-up for the other people on this ticket
       setF({...f, comment: ''}); loadComments(sel.id);
     } catch (err) { toast ? toast.error(err.message) : alert(err.message); }
     finally { setSubmittingComment(false); }
@@ -1012,6 +1026,7 @@ export default function TicketsTab({ toast, customers, user, userProfile, users,
                 await dbInsert('ticket_comments', { ticket_id: sel.id, comment_text: '👤 ' + getUserName(newId) + ' added as assignee by ' + (getUserName(myId) || ''), is_system: true, created_by: myId }, myId);
                 // A first owner is queued by the database. Only helpers need a separate notice.
                 if (newId !== primary) notifyTicketAssigned([newId], sel.title, myId);
+                ringTicket(sel.id, 'assigned', [newId]); // v55.83-AIG — phone + pop-up for the person who was added
                 loadTickets(); loadComments(sel.id); setSel({...sel, assigned_to: primary, additional_assignees: extras.length ? JSON.stringify(extras) : null});
               }} className="w-full px-2 py-1 rounded border border-purple-200 text-[10px] bg-white mt-1">
                 <option value="">+ Add assignee...</option>

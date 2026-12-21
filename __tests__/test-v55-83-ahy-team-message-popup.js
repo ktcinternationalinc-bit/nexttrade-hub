@@ -136,7 +136,8 @@ check('the screen is updated only after the save worked', mount.indexOf('await d
 check('the old Home block is still there, inside the old Home', oldBlockAt > wrapAt && page.indexOf('ACTION REQUIRED —', oldBlockAt) > 0 && page.indexOf("await dbInsert('announcement_acks', { announcement_id: a.id, user_id: myId, acked_at: new Date().toISOString() }, myId);", oldBlockAt) > 0);
 check('the alarm is unchanged', page.indexOf('// Announcement alarm for unacknowledged messages — plays on new AND replays every poll') > 0 && page.indexOf("const hasUrgent = unacked.some(a => a.priority === 'urgent');\n      playAlarmSound(hasUrgent);") > 0);
 check('the 60-second check is unchanged', /\/\/ Poll announcements every 60 seconds\n  useEffect\(\(\) => \{\n    const pollAnn = setInterval\(async \(\) => \{[\s\S]{0,700}\}, 60000\);/.test(page));
-check('the send form is unchanged', page.indexOf('📢 SEND NOW / أرسل الآن') > 0 && page.indexOf("target_user: target === 'all' ? null : target,") > 0);
+// v55.83-AIG: the form can also send to several chosen people, one saved message per person (nobody = everyone, as before)
+check('the send form still saves a message for everyone or for the person it names', page.indexOf('📢 SEND NOW / أرسل الآن') > 0 && page.indexOf("const sendTo = target === 'all' ? [null] : target === 'pick' ? picked : [target];") > 0 && page.indexOf('target_user: oneTarget,') > 0);
 check('Message the team is still on the new Home', page.indexOf("nhAlso.push({ label: 'Message the team'") > 0);
 
 // ── 5. look + What's New ──

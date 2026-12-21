@@ -89,6 +89,71 @@ export function testPush() {
   return { kind: 'test', id: '', title: 'KTC Hub · test alert', body: 'Phone alerts work on this device.', tag: 'hub-test', urgent: false, url: '/' };
 }
 
+// ── v55.83-AIG — tickets and wires ring too. Max 20 Dec 2026, asked which other events should ring a phone and pop up on the screen:
+// "1 and 2" (1 a ticket is assigned to someone or gets a reply, 2 a wire is waiting for a signature). The alert says the ticket or
+// wire number and who did it: never the customer, an amount, the ticket's title or anything else a person typed.
+export var UUID_TEXT = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+export var TICKET_LINK = new RegExp('^/\\?tkt=(' + UUID_TEXT + ')$', 'i'); // <hub>/?tkt=<ticket id> opens that ticket
+export var WIRE_LINK = new RegExp('^/\\?wire=(' + UUID_TEXT + ')$', 'i'); // <hub>/?wire=<wire id> opens that wire
+export var TICKET_EVENT_MS = 10 * 60 * 1000; // a ticket rings only for something its sender did in the last 10 minutes
+export var RING_AGAIN_MS = 2 * 60 * 1000; // the same alert about the same ticket rings the same person at most once in 2 minutes
+export function isRecordId(v) { return new RegExp('^' + UUID_TEXT + '$', 'i').test(String(v || '')); }
+function personName(v) { return String(v || '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 40); }
+
+// Whose phones ring for a ticket: the person it is assigned to and its helpers; for a reply also the person who opened it.
+// Never the one who did it, and nobody for a private ticket (nobody else is on it). only = ring just these of them (a helper who
+// was added now), when given.
+export function ticketPeople(ticket, actorId, what, only) {
+  var t = ticket || {};
+  if (t.is_private === true) { return []; }
+  var out = [];
+  var add = function (id) { if (typeof id === 'string' && isRecordId(id) && id !== actorId && out.indexOf(id) === -1) { out.push(id); } };
+  add(t.assigned_to);
+  var extra = [];
+  try { extra = JSON.parse(t.additional_assignees || '[]'); } catch (e) { extra = []; }
+  if (Array.isArray(extra)) { extra.forEach(add); }
+  if (what === 'reply') { add(t.created_by); }
+  if (Array.isArray(only) && only.length) { out = out.filter(function (id) { return only.indexOf(id) !== -1; }); }
+  return out.slice(0, 30);
+}
+
+// what the phone shows for a ticket. what = 'assigned' | 'reply'
+export function ticketPush(what, ticket, fromName) {
+  var t = ticket || {};
+  var id = String(t.id || '').toLowerCase();
+  var num = /^TKT-[0-9]{1,8}$/.test(String(t.ticket_number || '')) ? String(t.ticket_number) : '';
+  var from = personName(fromName);
+  var reply = what === 'reply';
+  return {
+    kind: reply ? 'ticket_reply' : 'ticket_assigned',
+    id: id,
+    title: 'KTC Hub · ' + (num ? 'ticket ' + num : 'a ticket') + (reply ? ' has a new reply' : ' is assigned to you') + (from ? (reply ? ' from ' : ' by ') + from : ''),
+    body: reply ? 'Open it to read the reply.' : 'Open it to read it and answer.',
+    tag: 'tkt-' + (reply ? 'r-' : 'a-') + id,
+    urgent: !reply && String(t.priority || '').toLowerCase() === 'critical', // only a Critical ticket is sent as urgent
+    url: '/?tkt=' + id,
+  };
+}
+
+// what the phone shows for a wire that waits for a signature. slot = 1 | 2; fromName = who signed first (slot 2)
+export function wirePush(slot, pkg, fromName) {
+  var p = pkg || {};
+  var id = String(p.id || '').toLowerCase();
+  var seq = Number(p.seq);
+  var label = Number.isSafeInteger(seq) && seq > 0 ? 'wire WP-' + (seq < 10000 ? ('0000' + seq).slice(-4) : String(seq)) : 'a wire';
+  var second = Number(slot) === 2;
+  var from = personName(fromName);
+  return {
+    kind: second ? 'wire_sign_2' : 'wire_sign_1',
+    id: id,
+    title: 'KTC Hub · ' + label + ' waits for the ' + (second ? '2nd' : '1st') + ' signature',
+    body: second ? 'Signed first' + (from ? ' by ' + from : '') + '. A different person signs second.' : 'It passed its check. Open it to check the bills and sign.',
+    tag: 'wire-' + (second ? '2-' : '1-') + id,
+    urgent: false,
+    url: '/?wire=' + id,
+  };
+}
+
 // which of the six screens the "Phone alerts" box shows on this device
 //   not_ready  — the Hub side is not switched on yet        ios_install — iPhone / iPad: add the Hub to the Home Screen first
 //   unsupported — this browser cannot show alerts            blocked     — the person blocked alerts for the Hub on this device
@@ -286,6 +351,12 @@ export function alertSubject(payload) {
     s = p.id !== undefined && p.id !== null && String(p.id) !== '' ? 'MSG:' + String(p.id).substring(0, 80) : '';
   } else if (kind === 'test') {
     s = 'TEST:alert';
+  } else if (kind === 'ticket_assigned' || kind === 'ticket_reply') { // v55.83-AIG — TKT:<ticket id>
+    var tk = String(p.url || '').match(TICKET_LINK);
+    s = tk ? 'TKT:' + tk[1].toLowerCase() : '';
+  } else if (kind === 'wire_sign_1' || kind === 'wire_sign_2') { // v55.83-AIG — WIRE:<wire id>
+    var wr = String(p.url || '').match(WIRE_LINK);
+    s = wr ? 'WIRE:' + wr[1].toLowerCase() : '';
   }
   return /^[A-Z]{2,6}:.{1,80}$/.test(s) ? s : '';
 }
@@ -293,7 +364,8 @@ export function alertSubject(payload) {
 // The link the Hub page can open by itself today (the record behind the alert), or '' when the alert is simply read on Home.
 export function alertOpens(url) {
   var u = String(url || '');
-  return /^\/\?ask=[1-9][0-9]{0,14}$/.test(u) ? u : '';
+  if (/^\/\?ask=[1-9][0-9]{0,14}$/.test(u)) { return u; }
+  return TICKET_LINK.test(u) || WIRE_LINK.test(u) ? u.toLowerCase() : ''; // v55.83-AIG — a ticket and a wire open too
 }
 
 // The history lines of one ring: for each person one "rang" line (what the alert said, which page it opens, how many of their
@@ -418,26 +490,43 @@ export function awaySince(awayAt, aliveAt, nowMs) {
 export var ALERT_REMIND_MS = 30 * 60 * 1000; // "Remind me later": the box comes back after this long, while the alert still waits
 export var ALERT_LOOK_MS = 30000; // while the Hub shows, it asks for new alerts this often
 export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good: 'Answered: looks good', changes: 'Answered: changes asked',
-  confirmed: 'Closed: the invoice was confirmed', closed: 'Closed', acked: 'Acknowledged' };
+  confirmed: 'Closed: the invoice was confirmed', closed: 'Closed', acked: 'Acknowledged',
+  // v55.83-AIG — a wire that waited for a signature
+  signed1: 'Signed: the 1st signature is on it', signed2: 'Signed: the 2nd signature is on it (approved)',
+  wire_off: 'Closed: the wire no longer waits for a signature', wire_gone: 'Closed: the wire was removed' };
 
 // What completes an alert.
 //   answer — a question about a draft sent to the owners (preload_ask): when the question is answered or closed. The Hub's own
 //            record of the question says so, whoever answered and wherever they did it.
 //   ack    — a team message: when this person acknowledged it (the same acknowledgement the message box saves).
 //   now    — a test alert: there is nothing to do.
-//   open   — everything else (the answer to a question, ...): when the person opened it in the Hub (Open it / Got it).
+//   sign   — a wire waiting for a signature (v55.83-AIG): when that signature is on the wire, whoever signed, or the wire is
+//            cancelled, sent or removed. Opening it is not enough.
+//   open   — everything else (the answer to a question, a ticket, ...): when the person opened it in the Hub (Open it / Got it).
 export function alertCloses(what) {
   var w = String(what || '');
   if (w === 'preload_ask') { return 'answer'; }
+  if (w === 'wire_sign_1' || w === 'wire_sign_2') { return 'sign'; }
   if (w === 'team_message') { return 'ack'; }
   if (w === 'test') { return 'now'; }
   return 'open';
 }
 
+// The line under an alert this person opened but that still waits, or '' (v55.83-AIG: a wire says "signature").
+export function alertWaitWords(what) {
+  var c = alertCloses(what);
+  if (c === 'answer') { return 'You opened it. It still waits for an answer.'; }
+  if (c === 'sign') { return 'You opened it. It still waits for a signature.'; }
+  return '';
+}
+
 // Settle the alerts the history alone cannot settle, with what the Hub's own records say.
 //   facts.asks = the questions on those drafts: [{ order_id, asked_at, answer, answered_at, closed_at, closed_reason }]
 //   facts.acks = this person's acknowledgements of those team messages: [{ announcement_id, acked_at }]
+//   facts.wires = those wires as they are now: [{ id, status, signoff1_at, signoff2_at, updated_at }] (v55.83-AIG)
+//   facts.wires_asked = the wire ids that were looked for and read without a fault (one that is not among facts.wires is gone)
 // The newest question on a draft decides: answered or closed = completed; still open = it waits. Nothing known = it waits.
+// A wire: a signature made after the alert rang completes it (a wire changed after signing is checked and asked about again).
 export function settleAlerts(list, facts) {
   var f = facts || {};
   var stamp = function (v) { var t = new Date(v).getTime(); return isFinite(t) ? t : 0; };
@@ -449,10 +538,23 @@ export function settleAlerts(list, facts) {
   });
   var acked = {};
   (f.acks || []).forEach(function (r) { if (r && r.announcement_id !== undefined && r.announcement_id !== null) { acked[String(r.announcement_id)] = r.acked_at || ''; } });
+  var wires = {}; var wiresAsked = {};
+  (f.wires || []).forEach(function (r) { if (r && r.id) { wires[String(r.id).toLowerCase()] = r; } });
+  (f.wires_asked || []).forEach(function (w) { wiresAsked[String(w).toLowerCase()] = true; });
   return (list || []).map(function (a) {
     if (!a || a.done_at) { return a; }
     var id = String(a.subject || '').replace(/^[A-Z]{2,6}:/, '');
     var closes = alertCloses(a.what);
+    if (closes === 'sign') {
+      var wid = id.toLowerCase();
+      var w = wires[wid];
+      if (!w) { return wiresAsked[wid] ? Object.assign({}, a, { done_at: a.at, done_how: ALERT_DONE.wire_gone }) : a; }
+      var second = a.what === 'wire_sign_2';
+      var signedAt = second ? w.signoff2_at : w.signoff1_at;
+      if (stamp(signedAt) && stamp(signedAt) >= stamp(a.at) - 5000) { return Object.assign({}, a, { done_at: signedAt, done_how: second ? ALERT_DONE.signed2 : ALERT_DONE.signed1 }); }
+      if (String(w.status || '') !== 'draft') { return Object.assign({}, a, { done_at: w.updated_at || a.at, done_how: ALERT_DONE.wire_off }); }
+      return a;
+    }
     if (closes === 'answer') {
       var q = newest[String(Number(id))];
       if (!q) { return a; }

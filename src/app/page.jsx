@@ -2225,8 +2225,32 @@ function HubApp() {
     }
     navigate('accounting'); setAcctDeepLink({ sub: 'invoices', ask });
   };
+  // v55.83-AIG (Max 20 Dec 2026: "1 and 2") — an alert about a ticket (<hub>/?tkt=<id>) or about a wire that waits for a signature
+  // (<hub>/?wire=<id>) opens that record, through the doors the Hub already has: the ticket link every screen uses, and the door the
+  // work feed uses to open Accounting ON a wire. Tickets and Wires still decide what this person may see.
+  const [acctAlertN, setAcctAlertN] = useState(0); // Accounting already shows when an alert opens a wire: it starts again ON that wire
+  const lastRecordOpened = useRef({ key: '', at: 0 }); // one tap can reach the page by two roads: it opens once
+  const openRecordAlert = (kind, id) => {
+    const k = String(kind || '').toLowerCase(); const rid = String(id || '').toLowerCase();
+    if ((k !== 'tkt' && k !== 'wire') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rid)) return;
+    alertOpenedHere('/?' + k + '=' + rid); // the alert about it now counts as opened (Home → Phone alerts)
+    if (lastRecordOpened.current.key === k + rid && Date.now() - lastRecordOpened.current.at < 15000) return;
+    lastRecordOpened.current = { key: k + rid, at: Date.now() };
+    setSidebarOpen(false);
+    if (k === 'tkt') { setTab('tickets'); setOpenTicketId(rid); return; }
+    const from = tab === 'accounting' ? 'dashboard' : tab;
+    setFeedReturn(null);
+    setAcctReturn({ tab: from, y: (typeof window !== 'undefined' && window.scrollY) || 0, label: from === 'dashboard' ? 'Home' : 'where you were', note: '' });
+    setAcctDeepLink({ sub: 'wires', wire: { id: rid } });
+    if (tab === 'accounting') { setAcctAlertN(n => n + 1); } else { setTab('accounting'); }
+  };
   // the Hub was already open when the alert was tapped: the alerts program passes the link to this page (PhoneAlerts onOpenLink)
   const openHubLink = (link) => {
+    const rec = String(link || '').match(/^\/\?(tkt|wire)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i); // v55.83-AIG
+    if (rec) {
+      if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?' + rec[1].toLowerCase() + '=' + rec[2].toLowerCase()); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
+      openRecordAlert(rec[1], rec[2]); return;
+    }
     const m = String(link || '').match(/^\/\?ask=([1-9][0-9]{0,14})$/);
     if (!m) return;
     if (!userProfile?.id) { try { window.history.replaceState(window.history.state, '', '/?ask=' + m[1]); } catch (e) { /* nothing kept */ } return; } // signed out: it opens right after sign-in
@@ -2241,6 +2265,14 @@ function HubApp() {
     if (!m) return;
     try { const u = new URL(window.location.href); u.searchParams.delete('ask'); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
     openAskDraft(m[1]);
+  }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // v55.83-AIG — the same for a ticket or a wire: the Hub was closed and the alert opened it at <hub>/?tkt=<id> or <hub>/?wire=<id>
+  useEffect(() => {
+    if (!userProfile?.id) return;
+    let m = null; try { m = String(window.location.search || '').match(/[?&](tkt|wire)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i); } catch (e) { m = null; }
+    if (!m) return;
+    try { const u = new URL(window.location.href); u.searchParams.delete(m[1]); window.history.replaceState(window.history.state, '', u.pathname + u.search + u.hash); } catch (e) { /* the link stays: harmless */ }
+    openRecordAlert(m[1], m[2]);
   }, [userProfile?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filteredInvoices = useMemo(() => {
@@ -5795,7 +5827,7 @@ function HubApp() {
                   Now: bright amber pill on dark background — readable at any zoom, still
                   matches the terminal aesthetic. */}
               <span className="text-[10px] font-mono font-extrabold hidden md:inline px-2 py-0.5 rounded" style={{ fontFamily: '"JetBrains Mono", monospace', background: '#fef3c7', color: '#451a03', border: '1px solid #d97706' }}>{BUILD_HISTORY[0].version}</span>
-              {/* v55.83-AIC.3 — newest build (an alert pops up on every screen; Phone alerts: Waiting for you / Completed); the badge above reads BUILD_HISTORY[0]. */}
+              {/* v55.83-AIG — newest build (tickets and wires alert the phone and pop up; a team message to several people); the badge above reads BUILD_HISTORY[0]. */}
               {/* Live clock — also bumped to readable amber. */}
               <span
                 className="hidden lg:inline text-[10px] font-mono ml-2 pl-2 border-l border-zinc-700"
@@ -11601,8 +11633,21 @@ function HubApp() {
                     <select value={formData.annTarget || 'all'} onChange={e => setFormData({...formData, annTarget: e.target.value})}
                       className="w-full px-3 py-2 rounded-lg border text-sm" aria-label="Send to">
                       <option value="all">👥 Everyone / الجميع</option>
+                      <option value="pick">☑ Several people / عدة أشخاص</option>{/* v55.83-AIG (Max 20 Dec 2026: "a certain person/ persons or group") */}
                       {activeTeamUsers.map(u => <option key={u.id} value={u.id}>👤 {u.name}</option>)}
                     </select>
+                    {formData.annTarget === 'pick' && (
+                      <div data-team-msg="pick-people" className="mt-2 p-2 rounded-lg border" style={{ background: '#ffffff', borderColor: '#7f1d1d', maxHeight: 190, overflowY: 'auto' }}>
+                        {activeTeamUsers.map(u => (
+                          <label key={u.id} className="flex items-center gap-2 text-sm font-bold py-1" style={{ color: '#0f172a' }}>
+                            <input type="checkbox" className="w-4 h-4" checked={(formData.annPicked || []).includes(u.id)}
+                              onChange={e => setFormData({ ...formData, annPicked: e.target.checked ? [...(formData.annPicked || []).filter(x => x !== u.id), u.id] : (formData.annPicked || []).filter(x => x !== u.id) })} />
+                            {u.name}
+                          </label>
+                        ))}
+                        <div className="text-xs font-bold mt-1" style={{ color: '#7f1d1d' }}>{(formData.annPicked || []).length} chosen. Each one gets the message on the phone and as a pop-up, and acknowledges it on their own.</div>
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="flex gap-3 items-center mb-3">
@@ -11620,18 +11665,24 @@ function HubApp() {
                     const sendWhatsapp = !!formData.annWhatsapp;
                     const target = formData.annTarget || 'all';
                     if (!title) { toast.warning('Subject is required / الموضوع مطلوب'); return; }
+                    // v55.83-AIG — several chosen people: the message is saved once per person (each has their own acknowledgement), and each phone rings
+                    const picked = target === 'pick' ? (formData.annPicked || []).filter(id => activeTeamUsers.some(u => u.id === id)) : [];
+                    if (target === 'pick' && !picked.length) { toast.warning('Tick at least one person / اختر شخصاً واحداً على الأقل'); return; }
+                    const sendTo = target === 'all' ? [null] : target === 'pick' ? picked : [target];
                     try {
+                      for (const oneTarget of sendTo) {
                       const savedMsg = await dbInsert('announcements', {
                         title, body, priority, pinned,
-                        target_user: target === 'all' ? null : target,
+                        target_user: oneTarget,
                         posted_by: userProfile?.id || user?.id,
                         active: true, send_email: sendEmail, send_whatsapp: sendWhatsapp
                       }, user?.id);
                       // v55.83-AHZ — ring the phones of the people this message is for (who sent it, never the message). Never blocks or fails the send.
                       try { hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'send_latest', id: savedMsg && savedMsg.id ? savedMsg.id : undefined }) }).catch(() => {}); } catch (pushErr) { /* phone alerts are an extra */ }
+                      }
                       if (sendEmail) {
                         try {
-                          const recipients = target === 'all' ? teamUsers : teamUsers.filter(u => u.id === target);
+                          const recipients = target === 'all' ? teamUsers : teamUsers.filter(u => sendTo.includes(u.id)); // v55.83-AIG: every chosen person, once
                           // v55.72 — preserve sender's formatting in the email body.
                           // Was: body.replace(/\n/g,'<br/>') which collapsed blank-line
                           // paragraph breaks. Now: split on blank lines → wrap each
@@ -15157,7 +15208,7 @@ function HubApp() {
 
         {tab === 'accounting' && (
           <SafeSection label="Accounting">
-            <AccountingTab toast={toast} user={user} userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} onReload={loadAllData} deepLink={acctDeepLink} onReturn={acctReturn ? returnFromAccounting : null} returnLabel={acctReturn ? acctReturn.label : ''} returnNote={acctReturn ? (acctReturn.note || '') : ''} workFeed={acctReturn?.workFeed} frameNav={newFrameOn} frameSub={newFrameOn ? frameAcctSub : askFrameSub} onSubChange={setAcctSub} />
+            <AccountingTab key={'acct-' + acctAlertN /* v55.83-AIG: changes only when an alert opens a wire while Accounting shows */} toast={toast} user={user} userProfile={userProfile} isSuperAdmin={isSuperAdmin} modulePerms={modulePerms} onReload={loadAllData} deepLink={acctDeepLink} onReturn={acctReturn ? returnFromAccounting : null} returnLabel={acctReturn ? acctReturn.label : ''} returnNote={acctReturn ? (acctReturn.note || '') : ''} workFeed={acctReturn?.workFeed} frameNav={newFrameOn} frameSub={newFrameOn ? frameAcctSub : askFrameSub} onSubChange={setAcctSub} />
           </SafeSection>
         )}
 

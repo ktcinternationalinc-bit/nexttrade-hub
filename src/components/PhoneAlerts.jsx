@@ -13,7 +13,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords, awaySince, ALERT_BEAT_MS,
-  alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE } from '../lib/phone-alerts';
+  alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE, alertWaitWords } from '../lib/phone-alerts';
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
 // After that tap the iPhone started the Hub again at its front page and the alert's link was gone, so the page can no longer count
@@ -107,8 +107,10 @@ export function keepAddressTap() {
     if (typeof window === 'undefined' || !window.localStorage || !window.location) { return ''; }
     if (window.location.pathname !== '/') { return ''; }
     var m = String(window.location.search || '').match(/[?&]ask=([1-9][0-9]{0,14})(?:&|$)/);
-    if (!m) { return ''; }
-    var url = '/?ask=' + m[1];
+    // v55.83-AIG — a ticket (<hub>/?tkt=<id>) and a wire (<hub>/?wire=<id>) are record links too
+    var m2 = m ? null : String(window.location.search || '').match(/[?&](tkt|wire)=([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:&|$)/i);
+    if (!m && !m2) { return ''; }
+    var url = m ? '/?ask=' + m[1] : '/?' + m2[1].toLowerCase() + '=' + m2[2].toLowerCase();
     window.localStorage.setItem(TAP_LOCAL_KEY, JSON.stringify({ url: url, at: Date.now() }));
     return url;
   } catch (e) { return ''; }
@@ -429,7 +431,7 @@ export function PhoneAlertsList({ list, view, onView, all, onToggleAll, onOpen, 
                 {when(a.at)} · {alertRangWords(a)}{a.opened_at ? ' · opened in the Hub ' + when(a.opened_at) : ''}
               </div>
               {isDone ? <div data-phone-alerts="feed-done" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.green, marginTop: 3 }}>{a.done_how || 'Completed'} · {when(a.done_at)}</div> : null}
-              {!isDone && !isNew && alertCloses(a.what) === 'answer' ? <div data-phone-alerts="feed-open-note" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.amber, marginTop: 3 }}>You opened it. It still waits for an answer.</div> : null}
+              {!isDone && !isNew && alertWaitWords(a.what) ? <div data-phone-alerts="feed-open-note" style={{ font: '600 12.5px/1.4 ' + SANS, color: C.amber, marginTop: 3 }}>{alertWaitWords(a.what)}</div> : null}
             </div>
             {a.url ? (
               <button type="button" data-phone-alerts="feed-open" onClick={function () { if (onOpen) { onOpen(a); } }}

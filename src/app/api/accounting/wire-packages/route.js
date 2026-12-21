@@ -26,6 +26,7 @@ import { autoReviewIfComplete } from '../../../../lib/bank-allocation-server';
 import { US_WAVE_BUSINESS_ID } from '../../../../lib/business-of';
 import { auditPackage, packageFingerprint, packageStatus, packageTotals, packageLabel, normRef, samePayee, applyOverrides, checkKey, OVERRIDABLE, NOT_OVERRIDABLE_WHY, WIRE_FINGERPRINT_BILL_FIELDS, wireReady } from '../../../../lib/wire-audit';
 import { packageContext, inChunks, loadPayParties, aiReviewPackage, checkWireBillValidation } from '../../../../lib/wire-package-server';
+import { alertWireSigners } from '../../../../lib/record-alerts-server'; // v55.83-AIG — a wire that waits for a signature alerts the people who may sign (an extra; it never fails or changes a wire)
 import { loadPackage } from '../../../../lib/wire-package-load'; // v55.83-ABK — moved to a lib, unchanged (the bank sync uses it too)
 import { autoCloseVendorWires, vendorWireCandidates, sendVendorWireFromBank, isVendorBankWire, sentFromBankFeed, whyNotAuto, sentWireCouldClaim } from '../../../../lib/wire-vendor-auto-close'; // v55.83-ABK — a vendor wire is closed from the bank feed
 import { attachWire, autoMatchSentWires, wireCandidates, AUTO_FEE_MAX, fileAsProfessionalFees } from '../../../../lib/wire-auto-match'; // v55.83-RZ
@@ -436,6 +437,8 @@ export async function POST(req) {
             ai_summary: aiA.text, ai_ok: aiA.ok, updated_at: nowIso() }).eq('id', pkgId).eq('status', 'draft');
           await audit(db, userId, 'wire_package_audit_run', 'wire_package', pkgId, { pass: PA.live.pass, blocks: PA.live.blocks, warns: PA.live.warns, ai_ok: aiA.ok, fingerprint: PA.hash, total: PA.live.total, auto: true });
           autoA = { pass: PA.live.pass, blocks: PA.live.blocks, warns: PA.live.warns, ai_ok: aiA.ok };
+          // v55.83-AIG (Max 20 Dec 2026) — it now waits for the 1st signature: the people who may sign get the alert.
+          if (packageStatus(Object.assign({}, PA.pkg, { check_hash: PA.hash, checked_at: nowIso(), check_pass: PA.live.pass }), PA.hash) === 'awaiting_1st') { await alertWireSigners(db, PA.pkg, 1, userId, process.env); }
         }
       } catch (eAA) { autoA = null; }
       const origin = body.work_feed;
@@ -904,6 +907,8 @@ export async function POST(req) {
       if (upR.error) { return dbErr(upR.error); }
       if (!upR.data?.length) { return fail('The wire changed while the check was running. Reload it and try again.', 409); }
       await audit(db, userId, 'wire_package_audit_run', 'wire_package', pkg.id, { pass: P.live.pass, blocks: P.live.blocks, warns: P.live.warns, ai_ok: ai.ok, fingerprint: P.hash, total: P.live.total }, work);
+      // v55.83-AIG (Max 20 Dec 2026) — it now waits for the 1st signature: the people who may sign get the alert.
+      if (packageStatus(Object.assign({}, pkg, { check_hash: P.hash, checked_at: nowIso(), check_pass: P.live.pass }), P.hash) === 'awaiting_1st') { await alertWireSigners(db, pkg, 1, userId, process.env); }
       return NextResponse.json({ ok: true, pass: P.live.pass, blocks: P.live.blocks, warns: P.live.warns, ai_ok: ai.ok });
     }
 
@@ -951,6 +956,8 @@ export async function POST(req) {
         warehouse_bills_confirmed: slot === 2 ? warehouseCount : undefined, service_bills_confirmed: slot === 2 ? serviceCount : undefined,
       },
         wireWork('wire_sign', slot === 1 ? 'Recorded first signature' : 'Recorded second signature', true));
+      // v55.83-AIG (Max 20 Dec 2026) — the 1st signature is on it: the other people who may sign get the alert for the 2nd.
+      if (slot === 1) { await alertWireSigners(db, pkg, 2, userId, process.env); }
       return NextResponse.json({ ok: true, slot: slot, approved: slot === 2 });
     }
 
