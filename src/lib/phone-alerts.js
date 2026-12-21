@@ -102,7 +102,7 @@ function personName(v) { return String(v || '').replace(/[\u0000-\u001f\u007f]/g
 
 // Whose phones ring for a ticket: the person it is assigned to and its helpers; for a reply also the person who opened it.
 // Never the one who did it, and nobody for a private ticket (nobody else is on it). only = ring just these of them (a helper who
-// was added now), when given.
+// was added now), when a list is given: an empty list then means nobody.
 export function ticketPeople(ticket, actorId, what, only) {
   var t = ticket || {};
   if (t.is_private === true) { return []; }
@@ -113,7 +113,7 @@ export function ticketPeople(ticket, actorId, what, only) {
   try { extra = JSON.parse(t.additional_assignees || '[]'); } catch (e) { extra = []; }
   if (Array.isArray(extra)) { extra.forEach(add); }
   if (what === 'reply') { add(t.created_by); }
-  if (Array.isArray(only) && only.length) { out = out.filter(function (id) { return only.indexOf(id) !== -1; }); }
+  if (Array.isArray(only)) { out = out.filter(function (id) { return only.indexOf(id) !== -1; }); }
   return out.slice(0, 30);
 }
 

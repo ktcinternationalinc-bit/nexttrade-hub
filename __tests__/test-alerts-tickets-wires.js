@@ -67,6 +67,7 @@ function makeDb(opts) {
           if (f[0] === 'in') { return f[2].indexOf(r[f[1]]) >= 0; }
           if (f[0] === 'gt') { return r[f[1]] > f[2]; }
           if (f[0] === 'gte') { return String(r[f[1]]) >= String(f[2]); }
+          if (f[0] === 'lte') { return String(r[f[1]]) <= String(f[2]); }
           return true;
         });
       });
@@ -81,6 +82,7 @@ function makeDb(opts) {
     q.in = function (c, v) { q.filters.push(['in', c, v]); return q; };
     q.gt = function (c, v) { q.filters.push(['gt', c, v]); return q; };
     q.gte = function (c, v) { q.filters.push(['gte', c, v]); return q; };
+    q.lte = function (c, v) { q.filters.push(['lte', c, v]); return q; };
     q.order = function (c, x) { q.ord = { col: c, asc: !(x && x.ascending === false) }; return q; };
     q.limit = function (n) { q.lim = n; return q; };
     q.maybeSingle = function () { return q; };
@@ -134,7 +136,7 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   check('a reply: also the person who opened the ticket; never the one who replied', JSON.stringify(PA.ticketPeople(ticketRow(), SAM, 'reply')) === JSON.stringify([LEE, DANA]) && JSON.stringify(PA.ticketPeople(ticketRow(), DANA, 'reply')) === JSON.stringify([SAM, LEE]));
   check('a private ticket alerts nobody', PA.ticketPeople(ticketRow({ is_private: true }), DANA, 'assigned').length === 0 && PA.ticketPeople(ticketRow({ is_private: true }), SAM, 'reply').length === 0);
   check('a helper who was added now: only that person', JSON.stringify(PA.ticketPeople(ticketRow(), DANA, 'assigned', [LEE])) === JSON.stringify([LEE]));
-  check('"only" cannot bring in somebody who is not on the ticket', PA.ticketPeople(ticketRow(), DANA, 'assigned', [KIM]).length === 0);
+  check('"only" cannot bring in somebody who is not on the ticket; a list with nobody in it means nobody', PA.ticketPeople(ticketRow(), DANA, 'assigned', [KIM]).length === 0 && PA.ticketPeople(ticketRow(), DANA, 'assigned', []).length === 0 && PA.ticketPeople(ticketRow(), DANA, 'assigned', null).length === 2);
   check('a broken helper list, or ids that are not ids, are left out', JSON.stringify(PA.ticketPeople(ticketRow({ additional_assignees: 'not json' }), DANA, 'assigned')) === JSON.stringify([SAM]) && JSON.stringify(PA.ticketPeople(ticketRow({ additional_assignees: JSON.stringify(['x', 7, null, LEE, LEE]) }), DANA, 'assigned')) === JSON.stringify([SAM, LEE]));
   check('nobody assigned: nobody is alerted', PA.ticketPeople(ticketRow({ assigned_to: null, additional_assignees: null }), DANA, 'assigned').length === 0);
 
@@ -218,6 +220,8 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   db.tables.ticket_comments.push({ id: 'c1', ticket_id: TKT, created_by: SAM, is_system: false, created_at: iso(T0 + 60000) });
   var r5 = await REC.ringTicketEvent(db, SAM, TKT, 'reply', ENV, T0 + 61000);
   check('Sam replied: the helper and the person who opened the ticket are alerted, not Sam', r5.people === 2 && JSON.stringify(rangFor(db, 'ticket_reply')) === JSON.stringify([DANA, LEE].sort()) && rang(db, 'ticket_reply')[0].data.title === 'KTC Hub · ticket TKT-0412 has a new reply from Sam', r5);
+  var r5b = await REC.ringTicketEvent(db, SAM, TKT, 'assigned', ENV, T0 + 61000);
+  check('a reply cannot be passed off as "assigned to you by Sam"', r5b.note === 'not_fresh' && rang(db, 'ticket_assigned').length === 2, r5b);
   var r6 = await REC.ringTicketEvent(db, SAM, TKT, 'reply', ENV, T0 + 60000 + 11 * 60000);
   check('a reply from more than 10 minutes ago no longer rings', r6.note === 'not_fresh' && rang(db, 'ticket_reply').length === 2, r6);
   // a helper added by someone who did not open the ticket: the Hub's own note on the ticket is the proof
@@ -228,6 +232,13 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   check('a helper added to an old ticket: only that person is alerted', r7.people === 1 && JSON.stringify(rangFor(db2, 'ticket_assigned')) === JSON.stringify([KIM]), r7);
   var r8 = await REC.ringTicketEvent(db2, BOSS, TKT, 'reply', ENV, T0);
   check('the Hub\'s own note is not a reply', r8.note === 'not_fresh' && rang(db2, 'ticket_reply').length === 0, r8);
+  db2.tables.ticket_comments.push({ id: 'c3', ticket_id: TKT, created_by: LEE, is_system: false, created_at: iso(T0 + 24 * 3600000) });
+  var r8b = await REC.ringTicketEvent(db2, LEE, TKT, 'reply', ENV, T0);
+  check('a line dated in the future counts for nothing (it could otherwise ring for ever)', r8b.note === 'not_fresh' && rang(db2, 'ticket_reply').length === 0, r8b);
+  var db2b = makeDb(); team(db2b); db2b.tables.tickets = [ticketRow()];
+  var r8c = await REC.ringTicketEvent(db2b, DANA, TKT, 'assigned', ENV, T0, ['junk', 7]);
+  var r8d = await REC.ringTicketEvent(db2b, DANA, TKT, 'assigned', ENV, T0, [KIM]);
+  check('a list of people that names nobody on the ticket rings nobody (it never widens to everyone)', r8c.people === 0 && r8d.people === 0 && rang(db2b).length === 0, [r8c, r8d]);
   var db3 = makeDb(); team(db3);
   db3.tables.tickets = [ticketRow({ is_private: true }), ticketRow({ id: TKT2, assigned_to: GONE, additional_assignees: null })];
   var r9 = await REC.ringTicketEvent(db3, DANA, TKT, 'assigned', ENV, T0);
@@ -255,31 +266,37 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   on(GONE, 'accounting.clickbooks.access'); on(GONE, 'wires.signoff'); // left the company
   var sg = await REC.wireSigners(dw, []);
   check('who may sign: active, Accounting open to them, "Wires: Sign Off" on; the owner always', sg.ok === true && JSON.stringify(sg.people.slice().sort()) === JSON.stringify([DANA, SAM, BOSS].sort()), sg.people);
+  var asked = dw.calls.filter(function (c) { return c.table === 'module_permissions' && c.filters.some(function (x) { return x[0] === 'eq' && x[1] === 'user_id'; }); }).map(function (c) { return c.filters.filter(function (x) { return x[1] === 'user_id'; })[0][2]; }).sort();
+  check('one read finds who has the switch; the full rules are asked only about those few (not the whole team)', JSON.stringify(asked) === JSON.stringify([DANA, SAM, KIM, BOSS].sort()) && dw.calls.filter(function (c) { return c.table === 'module_permissions'; }).length === 5, asked);
   var pkg = { id: WIRE, seq: 37, status: 'draft', signoff1_by: null, signoff1_at: null };
   dw.tables.hub_push_subscriptions = [phoneRow(5, BOSS, 'iPhone')];
   sent = [];
-  var q1 = await REC.ringWireSigners(dw, pkg, 1, DANA, ENV);
+  var q1 = await REC.ringWireSigners(dw, pkg, 1, DANA, ENV, T0 + 1000);
   check('the wire passed its check (Dana ran it): the other people who may sign are alerted, not Dana', q1.ok === true && q1.people === 2 && JSON.stringify(rangFor(dw, 'wire_sign_1')) === JSON.stringify([SAM, BOSS].sort()), q1);
   check('the owner\'s phone rang', q1.devices === 1 && sent.length === 1);
   check('the alert opens the wire and is named WIRE:<id>', rang(dw, 'wire_sign_1')[0].data.url === '/?wire=' + WIRE && rang(dw, 'wire_sign_1')[0].subject === 'WIRE:' + WIRE);
-  var q2 = await REC.ringWireSigners(dw, pkg, 1, DANA, ENV);
-  check('saved and checked again: they are not alerted again (it is still on their Waiting list)', q2.people === 0 && rang(dw, 'wire_sign_1').length === 2, q2);
-  var q3 = await REC.ringWireSigners(dw, Object.assign({}, pkg, { signoff1_by: SAM, signoff1_at: iso(T0 + 3600000) }), 2, SAM, ENV);
+  var callsBefore = dw.calls.length;
+  var q2 = await REC.ringWireSigners(dw, pkg, 1, DANA, ENV, T0 + 2000);
+  check('saved and checked again: they are not alerted again (it is still on their Waiting list)', q2.people === 0 && q2.note === 'already' && rang(dw, 'wire_sign_1').length === 2, q2);
+  check('and that costs one small read: the team and the switches are not read again', dw.calls.length - callsBefore === 1 && dw.calls[dw.calls.length - 1].table === 'hub_loop_events');
+  var q2b = await REC.ringWireSigners(dw, pkg, 1, DANA, ENV, T0 + 15 * 24 * 3600000);
+  check('a wire nobody signed for more than two weeks is asked about again', q2b.people === 2 && rang(dw, 'wire_sign_1').length === 4, q2b);
+  var q3 = await REC.ringWireSigners(dw, Object.assign({}, pkg, { signoff1_by: SAM, signoff1_at: iso(T0 + 3600000) }), 2, SAM, ENV, T0 + 3600000);
   check('Sam signed first: the others who may sign are alerted for the 2nd signature, not Sam', q3.people === 2 && JSON.stringify(rangFor(dw, 'wire_sign_2')) === JSON.stringify([DANA, BOSS].sort()) && rang(dw, 'wire_sign_2')[0].data.body === 'Signed first by Sam. A different person signs second.', q3);
   dw.clock = T0 + 2 * 3600000;
-  var q4 = await REC.ringWireSigners(dw, Object.assign({}, pkg, { signoff1_by: SAM, signoff1_at: iso(T0 + 3600000) }), 1, DANA, ENV);
-  check('the wire changed after that signature and passed again: a new round, they are alerted again', q4.people === 2 && rang(dw, 'wire_sign_1').length === 4, q4);
+  var q4 = await REC.ringWireSigners(dw, Object.assign({}, pkg, { signoff1_by: SAM, signoff1_at: iso(T0 + 3600000) }), 1, DANA, ENV, T0 + 2 * 3600000);
+  check('the wire changed after that signature and passed again: a new round, they are alerted again', q4.people === 2 && rang(dw, 'wire_sign_1').length === 6, q4);
   check('nothing but the history and the phone list was written; no wire was changed', writes(dw).every(function (w) { return w === 'insert:hub_loop_events' || w === 'update:hub_push_subscriptions'; }) && dw.calls.filter(function (c) { return c.table === 'wire_packages'; }).length === 0, writes(dw));
-  var q5 = await REC.ringWireSigners(dw, { id: 'nope' }, 1, DANA, ENV);
-  var q6 = await REC.ringWireSigners(dw, pkg, 3, DANA, ENV);
-  var q7 = await REC.ringWireSigners(makeDb({ fail: ['users'] }), pkg, 1, DANA, ENV);
+  var q5 = await REC.ringWireSigners(dw, { id: 'nope' }, 1, DANA, ENV, T0);
+  var q6 = await REC.ringWireSigners(dw, pkg, 3, DANA, ENV, T0);
+  var q7 = await REC.ringWireSigners(makeDb({ fail: ['users'] }), pkg, 1, DANA, ENV, T0);
   check('a wire without an id, a signature that does not exist, a team list that cannot be read: nobody is alerted, nothing throws', q5.ok === false && q6.ok === false && q7.ok === false && q7.note === 'read');
   var dperm = makeDb({ fail: ['module_permissions'] }); team(dperm);
   var q8 = await REC.wireSigners(dperm, []);
   check('the switches cannot be read: only the owner counts (nobody is guessed in)', q8.ok === true && JSON.stringify(q8.people) === JSON.stringify([BOSS]), q8.people);
   var started = Date.now();
   var dh = makeDb({ hang: ['users'] });
-  var q9 = await REC.alertWireSigners(dh, pkg, 1, DANA, ENV, 150);
+  var q9 = await REC.alertWireSigners(dh, pkg, 1, DANA, ENV, 150, T0);
   check('the alerts never hold a wire up: a database that does not answer is given up on', q9.ok === false && q9.note === 'slow' && Date.now() - started < 3000, q9);
   check('the wire route waits at most 6 seconds for them', REC.WIRE_ALERT_WAIT_MS === 6000);
   // the list read: what the Hub knows about the wires that wait
@@ -333,7 +350,9 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   check('nobody ticked: it is not sent', page.indexOf("if (target === 'pick' && !picked.length) { toast.warning('Tick at least one person") > 0);
   check('one saved message per chosen person (each with their own acknowledgement), and each one rings', page.indexOf("const sendTo = target === 'all' ? [null] : target === 'pick' ? picked : [target];") > 0 && page.indexOf('for (const oneTarget of sendTo) {') > 0 && page.indexOf('target_user: oneTarget,') > 0);
   check('only people on the team list can be chosen', page.indexOf("(formData.annPicked || []).filter(id => activeTeamUsers.some(u => u.id === id))") > 0);
-  check('the e-mail goes once to every chosen person', page.indexOf("const recipients = target === 'all' ? teamUsers : teamUsers.filter(u => sendTo.includes(u.id));") > 0);
+  check('the e-mail goes once to every person the message was saved for', page.indexOf("const recipients = target === 'all' ? teamUsers : teamUsers.filter(u => sentTo.includes(u.id));") > 0);
+  check('it stops half-way: the people who have it are not sent it again; the form stays with only the rest ticked', page.indexOf('} catch (oneErr) { sendErr = oneErr; break; }') > 0 && page.indexOf('if (sendErr && !sentTo.length) throw sendErr;') > 0 && page.indexOf('setFormData({ ...formData, annPicked: picked.filter(id => !sentTo.includes(id)) });') > 0 && page.indexOf("toast.error('Sent to ' + sentTo.length + ' of ' + sendTo.length + '. The others are still ticked: press SEND NOW again.") > 0);
+  check('a double press sends once', page.indexOf('if (annSendBusy.current) return;') > 0 && page.indexOf('finally { annSendBusy.current = false; }') > 0 && page.indexOf('if (annSendBusy.current) return;') < page.indexOf('for (const oneTarget of sendTo) {'));
   check('Everyone and one person work as before', page.indexOf('<option value="all">👥 Everyone / الجميع</option>') > 0 && page.indexOf("{activeTeamUsers.map(u => <option key={u.id} value={u.id}>👤 {u.name}</option>)}") > 0);
 
   // ────────────────────────────────────────────────────────────────────────────────────────────

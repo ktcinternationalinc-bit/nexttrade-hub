@@ -2230,6 +2230,7 @@ function HubApp() {
   // work feed uses to open Accounting ON a wire. Tickets and Wires still decide what this person may see.
   const [acctAlertN, setAcctAlertN] = useState(0); // Accounting already shows when an alert opens a wire: it starts again ON that wire
   const lastRecordOpened = useRef({ key: '', at: 0 }); // one tap can reach the page by two roads: it opens once
+  const annSendBusy = useRef(false); // v55.83-AIG — Message the team: one send at a time (a double press must not send twice)
   const openRecordAlert = (kind, id) => {
     const k = String(kind || '').toLowerCase(); const rid = String(id || '').toLowerCase();
     if ((k !== 'tkt' && k !== 'wire') || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(rid)) return;
@@ -11669,20 +11670,27 @@ function HubApp() {
                     const picked = target === 'pick' ? (formData.annPicked || []).filter(id => activeTeamUsers.some(u => u.id === id)) : [];
                     if (target === 'pick' && !picked.length) { toast.warning('Tick at least one person / اختر شخصاً واحداً على الأقل'); return; }
                     const sendTo = target === 'all' ? [null] : target === 'pick' ? picked : [target];
+                    if (annSendBusy.current) return; // one send at a time
+                    annSendBusy.current = true;
+                    const sentTo = []; let sendErr = null; // who has it already, and what stopped the rest (if anything)
                     try {
                       for (const oneTarget of sendTo) {
+                        try {
                       const savedMsg = await dbInsert('announcements', {
                         title, body, priority, pinned,
                         target_user: oneTarget,
                         posted_by: userProfile?.id || user?.id,
                         active: true, send_email: sendEmail, send_whatsapp: sendWhatsapp
                       }, user?.id);
+                      sentTo.push(oneTarget);
                       // v55.83-AHZ — ring the phones of the people this message is for (who sent it, never the message). Never blocks or fails the send.
                       try { hubFetch('/api/phone-alerts', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'send_latest', id: savedMsg && savedMsg.id ? savedMsg.id : undefined }) }).catch(() => {}); } catch (pushErr) { /* phone alerts are an extra */ }
+                        } catch (oneErr) { sendErr = oneErr; break; } // the people before this one have it; the rest is told below
                       }
+                      if (sendErr && !sentTo.length) throw sendErr; // nothing went out: the same error as before
                       if (sendEmail) {
                         try {
-                          const recipients = target === 'all' ? teamUsers : teamUsers.filter(u => sendTo.includes(u.id)); // v55.83-AIG: every chosen person, once
+                          const recipients = target === 'all' ? teamUsers : teamUsers.filter(u => sentTo.includes(u.id)); // v55.83-AIG: every person the message was saved for, once
                           // v55.72 — preserve sender's formatting in the email body.
                           // Was: body.replace(/\n/g,'<br/>') which collapsed blank-line
                           // paragraph breaks. Now: split on blank lines → wrap each
@@ -11707,12 +11715,19 @@ function HubApp() {
                           }
                         } catch(emailErr) { console.error('Email send error:', emailErr); }
                       }
+                      if (sendErr) { // v55.83-AIG — some of the chosen people have it, the rest do not: the form stays, with only the rest ticked
+                        setFormData({ ...formData, annPicked: picked.filter(id => !sentTo.includes(id)) });
+                        toast.error('Sent to ' + sentTo.length + ' of ' + sendTo.length + '. The others are still ticked: press SEND NOW again. (' + (sendErr.message || 'error') + ')');
+                        await loadAllData();
+                        return;
+                      }
                       setShowAddAnnouncement(false);
                       setFormData({});
                       toast.success('Message sent ✓');
                       playAlarmSound(priority === 'urgent');
                       await loadAllData();
                     } catch(err) { toast.error(err.message); }
+                    finally { annSendBusy.current = false; }
                   }} className="px-6 py-3 bg-red-600 text-white rounded-lg text-sm font-extrabold shadow-lg">📢 SEND NOW / أرسل الآن</button>
                   <button onClick={() => { setShowAddAnnouncement(false); setFormData({}); }} className="px-4 py-3 border-2 border-slate-300 rounded-lg text-sm font-bold">Cancel</button>
                 </div>
