@@ -368,6 +368,36 @@ function writes(db) { return db.calls.filter(function (c) { return c.op !== 'sel
   var mine = [lib, rd('__tests__/test-alerts-tickets-wires.js'), top].join('\n');
   check('no real staff member, customer or account is named in the new files', !new RegExp(['Yas' + 'meen', 'Jas' + 'mine', 'Hai' + 'tham', 'Lo' + 'gan', 'Ta' + 'mer', 'Mah' + 'moud'].join('|'), 'i').test(mine));
 
+  console.log('\n9. At sign-in, what still waits pops up again (Max 20 Dec 2026: "when they log back on. It should pop up at login")');
+  var H = 3600000;
+  var wl = settle([{ id: WIRE, status: 'draft', signoff1_at: null, signoff2_at: null }]);
+  var ag = PA.alertsAtLogin(wl);
+  check('picked for the reminder: what the person opened and did not finish (the two wire alerts), not the ticket they opened (completed)', ag.length === 2 && ag.indexOf(wr1.id) !== -1 && ag.indexOf(wr2.id) !== -1 && ag.indexOf(tk1.id) === -1, ag);
+  check('an alert never opened is not on that list (it pops up anyway), nor a team message or a test', PA.alertsAtLogin(list0).length === 0 && PA.alertsAtLogin([{ id: 1, what: 'team_message', opened_at: iso(T0) }, { id: 2, what: 'test', opened_at: iso(T0) }, null]).length === 0);
+  var agMap = {}; ag.forEach(function (id) { agMap[id] = true; });
+  check('without the reminder an opened alert does not pop up (as before)', PA.alertsToPop(wl, { nowMs: T0 + 9000, later: {} }).length === 0 && PA.alertsToPop(wl, { nowMs: T0 + 9000, later: {}, again: {} }).length === 0);
+  var popA = PA.alertsToPop(wl, { nowMs: T0 + 9000, later: {}, again: agMap });
+  check('with it, both wire alerts pop up once more, newest first', popA.length === 2 && popA[0].what === 'wire_sign_2' && popA[1].what === 'wire_sign_1', popA.map(function (a) { return a.what; }));
+  var agAll = {}; wl.forEach(function (a) { agAll[a.id] = true; });
+  check('a completed alert never pops up, reminder or not', PA.alertsToPop(wl, { nowMs: T0 + 9000, later: {}, again: agAll }).length === 2);
+  var s1b = settle([{ id: WIRE, status: 'draft', signoff1_at: iso(T0 + 7000), signoff2_at: null }]);
+  check('somebody signed in the meantime: that one is completed and stays away, the other still pops up', PA.alertsToPop(s1b, { nowMs: T0 + 9000, later: {}, again: agMap }).length === 1 && PA.alertsToPop(s1b, { nowMs: T0 + 9000, later: {}, again: agMap })[0].what === 'wire_sign_2');
+  var putOff = {}; putOff[wr2.id] = T0 + 9000 + 30 * 60000;
+  check('"Remind me later" on a reminder: it closes, and is due again in 30 minutes', PA.alertsToPop(wl, { nowMs: T0 + 9000, later: putOff, again: agMap }).length === 1 && PA.nextReminder(wl, { nowMs: T0 + 9000, later: putOff, again: agMap }) === T0 + 9000 + 30 * 60000 && PA.nextReminder(wl, { nowMs: T0 + 9000, later: putOff }) === 0);
+  check('when it is due: at sign-in or when the Hub is opened (no note yet), and after 8 hours', PA.ALERT_LOGIN_AGAIN_MS === 8 * H && PA.loginReminderDue(0, T0) === true && PA.loginReminderDue(null, T0) === true && PA.loginReminderDue(T0 - 8 * H, T0) === true && PA.loginReminderDue(T0 - 9 * H, T0) === true);
+  check('not again on a page refresh, nor within 8 hours', PA.loginReminderDue(T0 - 1000, T0) === false && PA.loginReminderDue(T0 - 8 * H + 1000, T0) === false && PA.loginReminderDue(T0, T0) === false);
+  check('a note from the future (the clock was changed) counts as no note', PA.loginReminderDue(T0 + 2 * H, T0) === true && PA.loginReminderDue(T0 + 30000, T0) === false);
+  check('the box and the list use the same rule (one store, one "again" list)', box.indexOf('alertsToPop(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again })') > 0 && box.indexOf('nextReminder(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again })') > 0);
+  check('the reminder is decided when the Hub opens and when the person comes back, never on the half-minute look', /if \(!list \|\| !signedInRef\.current \|\| alertsBox\.call !== mineCall \|\| when === 'peek'\) \{ return; \}\n        remindAtLogin\(list\);/.test(box) && (box.match(/remindAtLogin\(list\)/g) || []).length === 2);
+  check('the note holds a time and nothing else, in this browser window only', box.indexOf("try { window.sessionStorage.setItem(LOGIN_NOTE, String(Date.now())); }") > 0 && box.indexOf('localStorage.setItem(LOGIN_NOTE') < 0);
+  check('Sign out, or a sign-in that was lost, clears the note: the next sign-in reminds again', /export function stopAlertsHere\(call\) \{\n  var work;\n  forgetLoginNote\(\);/.test(box) && box.indexOf('if (wasSignedIn) { wasSignedIn = false; forgetLoginNote(); }') > 0 && box.indexOf('    wasSignedIn = true;\n') > 0);
+  check('a page that only just loaded does not clear it (so a refresh does not repeat the reminder)', box.indexOf('var wasSignedIn = false;') > 0 && (box.match(/forgetLoginNote\(\);/g) || []).length === 2);
+  check('nothing of the last person stays: signing out empties the "again" list too', box.indexOf('alertsBox.later = {}; alertsBox.again = {}; tellAlerts(); }') > 0);
+  check('Open it on a reminder: the box goes and no second "opened" line is written; a new alert is still marked opened', box.indexOf('if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); }') > 0);
+  check('the box says it was opened before and what it still waits for', box.indexOf('{a.opened_at && alertWaitWords(a.what) ? <div data-phone-alerts="pop-again"') > 0);
+  check('a phone that goes to one alert by itself puts the reminders off too (no box over that record)', box.indexOf('alertsToPop(list, { nowMs: Date.now(), later: alertsBox.later, again: alertsBox.again }).forEach(function (o2)') > 0);
+  check('What\'s New tells the team', news.indexOf('When you sign in: everything that still waits for you pops up') > 0 && news.indexOf('A page refresh does not repeat it.') > 0);
+
   console.log('\n' + pass + ' passed, ' + fail + ' failed');
   finished = true;
   process.exitCode = fail ? 1 : 0;

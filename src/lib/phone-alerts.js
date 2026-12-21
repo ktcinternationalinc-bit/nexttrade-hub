@@ -489,6 +489,10 @@ export function awaySince(awayAt, aliveAt, nowMs) {
 // it'll go up into a filter that's completed."
 export var ALERT_REMIND_MS = 30 * 60 * 1000; // "Remind me later": the box comes back after this long, while the alert still waits
 export var ALERT_LOOK_MS = 30000; // while the Hub shows, it asks for new alerts this often
+// v55.83-AIG (Max 20 Dec 2026: "whatever tab they might be on the hub. Or when they log back on. It should pop up at login") —
+// at sign-in everything that still waits for the person pops up: what they have not opened (as before), and once more what they
+// opened earlier and did not finish (an answer, a signature). The same when they come back to the Hub after this long.
+export var ALERT_LOGIN_AGAIN_MS = 8 * 60 * 60 * 1000;
 export var ALERT_DONE = { test: 'Test alert', opened: 'Acknowledged', looks_good: 'Answered: looks good', changes: 'Answered: changes asked',
   confirmed: 'Closed: the invoice was confirmed', closed: 'Closed', acked: 'Acknowledged',
   // v55.83-AIG — a wire that waited for a signature
@@ -575,17 +579,37 @@ export function alertParts(list) {
 
 // The alerts that pop up on the screen now, newest first: waiting, not opened by this person yet, and not put off with "Remind me
 // later". A team message is left out (it has its own pop-up with Acknowledge), and so is a test.
-// f = { nowMs: this device's clock, later: { id: the moment the box may come back } }
+// f = { nowMs: this device's clock, later: { id: the moment the box may come back }, again: { id: true } }
+// again (v55.83-AIG) = the alerts that pop up once more although the person opened them: the reminder at sign-in (alertsAtLogin).
 export function alertsToPop(list, f) {
   var x = f || {};
   var now = Number(x.nowMs) || 0;
   var later = x.later || {};
+  var again = x.again || {};
   return (list || []).filter(function (a) {
-    if (!a || a.done_at || a.opened_at) { return false; }
+    if (!a || a.done_at || (a.opened_at && again[a.id] !== true)) { return false; }
     var w = String(a.what || '');
     if (w === 'team_message' || w === 'test') { return false; }
     return !(Number(later[a.id]) > now);
   }).sort(function (a, b) { return Number(b.id) - Number(a.id); });
+}
+
+// v55.83-AIG — the reminder at sign-in: the ids of the alerts this person opened earlier that still wait for them (an answer
+// that was not given, a signature that is not on the wire). Never a completed one, a team message or a test.
+export function alertsAtLogin(list) {
+  return (list || []).filter(function (a) {
+    if (!a || a.done_at || !a.opened_at) { return false; }
+    var w = String(a.what || '');
+    return w !== 'team_message' && w !== 'test';
+  }).map(function (a) { return a.id; });
+}
+// Is that reminder due? lastMs = when this browser window last showed it (0 = never: the person just signed in or opened the Hub).
+// A note from the future (the clock was changed) counts as never.
+export function loginReminderDue(lastMs, nowMs) {
+  var last = Number(lastMs) || 0;
+  var now = Number(nowMs) || 0;
+  if (!(last > 0) || last > now + 60000) { return true; }
+  return now - last >= ALERT_LOGIN_AGAIN_MS;
 }
 
 // When the next put-off box is due (this device's clock), or 0 when none is put off.
@@ -593,9 +617,10 @@ export function nextReminder(list, f) {
   var x = f || {};
   var now = Number(x.nowMs) || 0;
   var later = x.later || {};
+  var again = x.again || {};
   var next = 0;
   (list || []).forEach(function (a) {
-    if (!a || a.done_at || a.opened_at) { return; }
+    if (!a || a.done_at || (a.opened_at && again[a.id] !== true)) { return; }
     var until = Number(later[a.id]);
     if (until > now && (!next || until < next)) { next = until; }
   });

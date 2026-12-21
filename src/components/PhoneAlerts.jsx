@@ -13,14 +13,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { alertState, gateState, ENDED_WORDS, TAP_STORE, TAP_KEY, TAP_LOCAL_KEY, makeTapTaker, newerTap, alertToOpen, alertOpens, alertRangWords, awaySince, ALERT_BEAT_MS,
-  alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE, alertWaitWords } from '../lib/phone-alerts';
+  alertCloses, alertParts, alertsToPop, nextReminder, ALERT_REMIND_MS, ALERT_LOOK_MS, ALERT_DONE, alertWaitWords, alertsAtLogin, loginReminderDue } from '../lib/phone-alerts';
 
 // ── v55.83-AIC.2 — my alerts, as the Hub itself wrote them down (Max 20 Dec 2026, after the retest on his iPhone: "Didn't work.").
 // After that tap the iPhone started the Hub again at its front page and the alert's link was gone, so the page can no longer count
 // on anything the phone passes along. It asks the Hub: "which alerts were sent to me?" — when it opens, when it comes back to the
 // front, and once a minute while it shows. On a phone or tablet the newest alert that is not opened yet opens by itself; everywhere
 // the alerts are listed on Home (PhoneAlertsFeed below). One small store for the whole page, so the list is read once, not per screen.
-var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {}, later: {} }; // later (v55.83-AIC.3): "Remind me later", per alert, until when
+var alertsBox = { list: null, skew: 0, at: 0, busy: null, call: null, listeners: [], openedUrls: [], done: {}, later: {}, again: {} }; // later (v55.83-AIC.3): "Remind me later", per alert, until when; again (v55.83-AIG): pops up once more at sign-in
 function tellAlerts() { alertsBox.listeners.slice().forEach(function (fn) { try { fn(); } catch (e) { /* a screen that is gone */ } }); }
 function settleOpened() {
   if (!alertsBox.list) { return; }
@@ -81,7 +81,23 @@ export function remindMyAlertLater(id) {
   tellAlerts();
 }
 // for the tests: start again with nothing known
-export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; alertsBox.at = 0; alertsBox.busy = null; alertsBox.call = null; alertsBox.openedUrls = []; alertsBox.done = {}; alertsBox.later = {}; tellAlerts(); }
+export function forgetMyAlerts() { alertsBox.list = null; alertsBox.skew = 0; alertsBox.at = 0; alertsBox.busy = null; alertsBox.call = null; alertsBox.openedUrls = []; alertsBox.done = {}; alertsBox.later = {}; alertsBox.again = {}; tellAlerts(); }
+
+// v55.83-AIG (Max 20 Dec 2026: "when they log back on. It should pop up at login") — the reminder at sign-in. When the person signs
+// in or opens the Hub, and when they come back to it after a working day, what they opened earlier and did not finish pops up once
+// more (what they never opened pops up anyway). So that a page refresh does not repeat it, this browser window keeps one note: the
+// time it was last shown, nothing else. Sign out, or a sign-in that was lost, clears the note.
+var LOGIN_NOTE = 'hub.alerts.login';
+var wasSignedIn = false; // this page had somebody signed in (a page that only just loaded has not)
+function forgetLoginNote() { try { window.sessionStorage.removeItem(LOGIN_NOTE); } catch (e) { /* no storage: it shows at every page load */ } }
+function remindAtLogin(list) {
+  var last = 0;
+  try { last = Number(window.sessionStorage.getItem(LOGIN_NOTE)) || 0; } catch (e) { last = 0; }
+  if (!loginReminderDue(last, Date.now())) { return; }
+  alertsAtLogin(list).forEach(function (id) { alertsBox.again[id] = true; });
+  try { window.sessionStorage.setItem(LOGIN_NOTE, String(Date.now())); } catch (e2) { /* no storage: it shows at every page load */ }
+  tellAlerts();
+}
 
 // v55.83-AIC.1 — the link of the alert that was tapped, written down on this device by the alerts program (public/sw.js keepTap).
 // There are two notes: the alerts program's (written when it is told about the tap) and the page's own (written when the phone
@@ -506,6 +522,7 @@ export function AlertPopupCard({ alert, count, fmtWhen, armed, onOpen, onLater }
           <h2 id="alert-pop-title" dir="auto" style={{ font: '700 20px/1.3 ' + SANS, color: C.text, margin: 0, overflowWrap: 'anywhere' }}>{String(a.title || '').replace(/^KTC Hub · /, '')}</h2>
           {a.body ? <div data-phone-alerts="pop-body" dir="auto" style={{ font: '400 15px/1.6 ' + SANS, color: C.body, marginTop: 10, overflowWrap: 'anywhere' }}>{a.body}</div> : null}
           <div style={{ font: '600 12px/1.4 ' + SANS, color: C.gold, marginTop: 14 }}>{when ? when + ' · ' : ''}{alertRangWords(a)}</div>
+          {a.opened_at && alertWaitWords(a.what) ? <div data-phone-alerts="pop-again" style={{ font: '600 13px/1.45 ' + SANS, color: C.amber, marginTop: 6 }}>{alertWaitWords(a.what)}</div> : null}
         </div>
         <div style={{ padding: '12px 16px 16px' }}>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -542,10 +559,10 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen }) {
     return function () { alertsBox.listeners = alertsBox.listeners.filter(function (x) { return x !== fn; }); };
   }, []);
   var now = Date.now();
-  var due = alertsBox.list ? alertsToPop(alertsBox.list, { nowMs: now, later: alertsBox.later }) : [];
+  var due = alertsBox.list ? alertsToPop(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again }) : [];
   var a = due[0] || null;
   var aId = a ? a.id : null;
-  var next = alertsBox.list ? nextReminder(alertsBox.list, { nowMs: now, later: alertsBox.later }) : 0;
+  var next = alertsBox.list ? nextReminder(alertsBox.list, { nowMs: now, later: alertsBox.later, again: alertsBox.again }) : 0;
   // an alert comes on top: take the keyboard off the screen below, and let the buttons answer after a moment
   useEffect(function () {
     if (!aId) { return undefined; }
@@ -568,7 +585,8 @@ export function PhoneAlertsPopup({ onOpenLink, fmtWhen }) {
   var open = function () {
     if (!armed) { return; }
     alertsBox.done[a.id] = true;
-    markMyAlertOpened(a.id);
+    // v55.83-AIG: a reminder at sign-in was opened before; the box goes, and the alert keeps waiting on Home until it is finished
+    if (a.opened_at) { delete alertsBox.again[a.id]; tellAlerts(); } else { markMyAlertOpened(a.id); }
     if (a.url && onOpenLink) { onOpenLink(a.url); }
   };
   var later = function () { if (armed) { remindMyAlertLater(a.id); } };
@@ -602,6 +620,7 @@ function ensureSub(publicKey) {
 // the sign-in to mark the device). It never holds the sign-out up for more than 2.5 seconds and never fails it.
 export function stopAlertsHere(call) {
   var work;
+  forgetLoginNote(); // v55.83-AIG: the next sign-in in this window reminds of what still waits
   try {
     work = currentSub().then(function (sub) {
       if (!sub || !call) { return null; }
@@ -704,7 +723,11 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
   // (back), and once a minute while it shows (peek: the list only). On a phone or tablet the newest alert about a record that is
   // not opened yet opens by itself (alertToOpen decides); at a desk nothing moves by itself, the alert waits in the list on Home.
   useEffect(function () {
-    if (!signedIn || typeof window === 'undefined' || typeof document === 'undefined') { forgetMyAlerts(); return undefined; }
+    if (!signedIn || typeof window === 'undefined' || typeof document === 'undefined') {
+      if (wasSignedIn) { wasSignedIn = false; forgetLoginNote(); } // signed out, or the sign-in was lost: the next sign-in reminds again
+      forgetMyAlerts(); return undefined;
+    }
+    wasSignedIn = true;
     var mineCall = function (b) { return callRef.current ? callRef.current(b) : Promise.resolve(null); };
     alertsBox.call = mineCall;
     var awayAt = document.visibilityState === 'hidden' ? Date.now() : 0; // when the Hub went to the background (0 = it is showing)
@@ -712,13 +735,14 @@ export default function PhoneAlerts({ open, onClose, onOpen, signedIn, isOwner, 
     var look = function (when, away) {
       loadMyAlerts(when !== 'peek').then(function (list) {
         if (!list || !signedInRef.current || alertsBox.call !== mineCall || when === 'peek') { return; }
+        remindAtLogin(list); // v55.83-AIG: the Hub was opened, or the person came back: what still waits pops up (see remindAtLogin)
         var d = readDevice();
         var pick = alertToOpen(list, { carried: !!(d.isIos || d.isAndroid), when: when, nowMs: Date.now() + alertsBox.skew, awayFrom: away ? away + alertsBox.skew : 0, done: alertsBox.done });
         if (!pick) { return; }
         alertsBox.done[pick.id] = true;
         // v55.83-AIC.3: the Hub is going to that record now, so the other alerts do not pop up over it. They wait on Home, and
         // their box comes back later like after "Remind me later".
-        alertsToPop(list, { nowMs: Date.now(), later: alertsBox.later }).forEach(function (o2) { if (o2.id !== pick.id) { alertsBox.later[o2.id] = Date.now() + ALERT_REMIND_MS; } });
+        alertsToPop(list, { nowMs: Date.now(), later: alertsBox.later, again: alertsBox.again }).forEach(function (o2) { if (o2.id !== pick.id) { alertsBox.later[o2.id] = Date.now() + ALERT_REMIND_MS; } });
         markMyAlertOpened(pick.id);
         if (openLinkRef.current) { openLinkRef.current(pick.url); }
       });
