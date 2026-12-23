@@ -166,7 +166,7 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   assert.equal(ringing('task_started',[item],0,1000).length,1); assert.equal(ringing('task_started',[item],101,1000).length,0,'started before the alert was switched on'); assert.equal(ringing('task_due_soon',[item],0,197*3600000).length,0);
   assert.equal(ringing('task_due_soon',[item],0,199*3600000).length,1); assert.equal(ringing('task_late',[item],0,199*3600000).length,0); assert.equal(ringing('task_late',[item],0,201*3600000).length,1);
   assert.equal(ringing('task_late',[{...item,starts:'weekly'}],0,201*3600000).length,0,'calendar work does not ring'); assert.notEqual(taskMark('task_late',item),taskMark('task_late',{...item,by:1}));
-  db=rated({hub_alert_marks:[]});
+  db=rated({hub_alert_marks:[],hub_push_subscriptions:[]});
   assert.equal(await taskAlerts(db,{task_late:{on:false,on_since:et('2026-12-14','00:00')}},{},now,async()=>true),0); assert.equal(await taskAlerts(db,{},{},now,async()=>true),0);
   const claimed=[], claim=async(d,mark,kind,subject,to)=>{ claimed.push([mark.slice(0,40),kind,subject,to]); return false; };
   assert.equal(await taskAlerts(db,{task_late:{on:true,on_since:et('2026-12-15','00:00'),people:null,next:[]}},{},now,claim,()=>true),0); assert.equal(claimed.length,0,'the job has no time left: nothing is written down as rung');
@@ -174,10 +174,28 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   const rate=claimed.find(c=>c[2]==='TASK:rates'); assert.ok(rate,JSON.stringify(claimed)); assert.deepEqual([...rate[3]].sort(),[CAM,BOSS].sort(),'the person responsible, and the owner');
   assert.ok(claimed.length<=20);
   // One without anybody to ring never blocks the others, and more than 100 marks are read in parts.
-  const crowd=rated({hub_alert_marks:[]}); for(let i=0;i<150;i++) crowd.tables.tickets.push(ticket('07'+String(i).padStart(3,'0'),'Freight to Oporto',et('2026-12-15','10:00')));
+  const crowd=rated({hub_alert_marks:[],hub_push_subscriptions:[]}); for(let i=0;i<150;i++) crowd.tables.tickets.push(ticket('07'+String(i).padStart(3,'0'),'Freight to Oporto',et('2026-12-15','10:00')));
   crowd.tables.work_task_rules_32.find(r=>r.task==='rates').rule={...rateRule,people:share([id0,100])};
   const nobody=[]; await taskAlerts(crowd,{task_late:{on:true,on_since:et('2026-12-15','00:00'),people:null,next:[]}},{},now,async(d,mark,k,subject,to)=>{ nobody.push(to); return false; }); assert.ok(nobody.length>150 && nobody.every(to=>to.includes(BOSS)));
   db.tables.attendance_calendar_30.push({person:CAM,kind:'vacation',period:'2026-12-29',day:'2026-12-29'}); claimed.length=0;
   await taskAlerts(db,{task_late:{on:true,on_since:et('2026-12-15','00:00'),people:null,next:[]}},{},now,claim); assert.deepEqual(claimed.find(c=>c[2]==='TASK:rates')[3],[BOSS],'nobody rings on a vacation day');
+
+  // ── the same alerts through the real 10-minute job, down to the phone ──
+  const {watchAlerts}=require('../src/lib/alert-watch-server'), {openTasks}=require('../src/lib/work-alerts-server'), {createECDH,randomBytes}=require('node:crypto');
+  const key=()=>{ const e=createECDH('prime256v1'); e.generateKeys(); return e; }, server=key(), env={HUB_PUSH_PUBLIC_KEY:server.getPublicKey('base64url'),HUB_PUSH_PRIVATE_KEY:server.getPrivateKey('base64url')};
+  const calls=[], realFetch=global.fetch; global.fetch=async url=>{ calls.push(String(url)); return {ok:true,status:201,text:async()=>''}; };
+  const phone=person=>({id:'p'+person[0],user_id:person,endpoint:'https://push.example.org/'+person[0],p256dh:key().getPublicKey('base64url'),auth:randomBytes(16).toString('base64url'),active:true,device_label:'Phone'});
+  const watched=(fail=[],next=[])=>{ const d=rated({hub_alert_marks:[],hub_loop_events:[],module_permissions:[],hub_push_subscriptions:[phone(CAM),phone(BOSS),phone(ADA)],
+    hub_alert_rules_now:[{id:1,kind:'task_late',is_on:true,people:null,next_people:next,on_since:et('2026-12-15','00:00'),next_since:next.length ? et('2026-12-15','00:00') : null}]}); d.fail=fail; return d; };
+  let hub=watched(['hub_push_subscriptions']); assert.ok(!(await watchAlerts(hub,env,now,Date.now())).tasks); assert.equal(hub.tables.hub_alert_marks.length+calls.length,0,'the phones could not be read: nothing is written down, it rings 10 minutes later');
+  hub.fail=[]; const first=await watchAlerts(hub,env,now,Date.now()); assert.ok(first.tasks>0,JSON.stringify(first)); assert.ok(calls.splice(0).some(u=>u.endsWith('/'+CAM[0])));
+  const about=(d,test=()=>true)=>d.tables.hub_loop_events.filter(e=>e.kind==='rang' && e.subject.startsWith('TASK:rates') && test(e)), names=list=>[...new Set(list.map(e=>e.person_id))].sort();
+  assert.deepEqual(names(about(hub)),[CAM,BOSS].sort(),'the person responsible and the owner, nobody else');
+  await watchAlerts(hub,env,now+600000,Date.now()); assert.equal(calls.length,0,'once for each piece of work');
+  // Nobody opened it in 2 hours: the next person hears it only while the work is still open.
+  const waiting=async done=>{ const d=watched([],[ADA]); d.tables.hub_alert_marks=[]; await watchAlerts(d,env,now-3*3600000,Date.now()); calls.length=0; for(const e of d.tables.hub_loop_events) e.at=new Date(now-3*3600000).toISOString();
+    if(done) d.tables.shipping_rates.push({id:9,created_at:et('2026-12-29','14:00'),destination:'Oporto',notes:''}); const open=await openTasks(d,now), r=await watchAlerts(d,env,now,Date.now()); return [r.passed,new Set(about(d,e=>e.data.via==='passed' && e.person_id===ADA).map(e=>e.subject)).size,[...open].filter(s=>s.startsWith('TASK:rates')).length]; };
+  const [still,finished]=[await waiting(false),await waiting(true)]; assert.ok(still[0]>0 && still[1]>0,JSON.stringify(still)); assert.equal(finished[2],still[2]-1); assert.equal(finished[1],still[1]-1,'a finished task is not passed on');
+  global.fetch=realFetch;
   console.log('PASS report cards, Done and confirm, does not count, rates for tickets, own page, task alerts');
 })().catch(error=>{ console.error(error); process.exit(1); });

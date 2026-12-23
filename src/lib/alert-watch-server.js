@@ -12,7 +12,7 @@ import { ASK_TABLE } from './preload-ask';
 import { MARKS_TABLE, PASS_WITHIN_MS, BILLS_EVERY_MS, alertRow, toPassOn, passMark, lateMark, billsMark, inTheDay, ticketIsLate, whoGets } from './alert-rules';
 import { readRules, mayGet, ownerId } from './alert-rules-server';
 import { etDateStr, etHour } from './et-time';
-import { taskAlerts } from './work-alerts-server'; // the three alerts of Tasks and rules (off until the owner switches them on)
+import { taskAlerts, openTasks } from './work-alerts-server'; // the three alerts of Tasks and rules (off until the owner switches them on)
 
 // both are counted from the start of the job, the reminders before it included (the route itself may run 60 seconds)
 export var WATCH_WAIT_MS = 45000;  // the job answers after this long at the latest
@@ -139,9 +139,12 @@ async function stillWaiting(db, due, now) {
     var vb = await ask(db.from('vendor_bills').select('id, disputed').eq('record_status', 'active').eq('validation_status', 'pending').limit(200));
     if (!vb.error && Array.isArray(vb.data)) { bills = vb.data.filter(function (x) { return x && x.disputed !== true; }).length; }
   }
+  // a task that was finished without the alert being opened is not passed on
+  var tasks = due.some(function (p) { return /^TASK:/.test(p.subject); }) ? await openTasks(db, now) : null;
   var out = [];
   due.forEach(function (p, i) {
     if (settled[i].done_at) { return; }
+    if (/^TASK:/.test(p.subject) && !(tasks && tasks.has(p.subject))) { return; } // finished, or it could not be read
     if (p.what === 'bill_check' && !bills) { return; } // none left, or it could not be read
     var closes = alertCloses(p.what); var id = p.subject.replace(/^[A-Z]{2,6}:/, '');
     if (closes === 'sign') {

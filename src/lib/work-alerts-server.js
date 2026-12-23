@@ -9,8 +9,8 @@ import { timed } from './work-tasks';
 import { MARKS_TABLE, whoGets } from './alert-rules';
 import { canGet, mayGet, ownerId } from './alert-rules-server';
 import { loadUserPermissions } from './server-permissions';
-import { ringPeople } from './phone-alerts-server';
-import { taskPush } from './phone-alerts';
+import { devicesOf, ringPeople } from './phone-alerts-server';
+import { alertSubject, taskPush } from './phone-alerts';
 import { etDay } from './work-quality';
 
 export const taskKinds=['task_started','task_due_soon','task_late'];
@@ -23,6 +23,15 @@ export const taskMark=(kind,item)=>(kind+':'+item.line+':'+(kind==='task_started
 export function ringing(kind,items,since,now) {
   return items.filter(i=>timed(i.starts) && (kind==='task_started' ? i.start<=now && i.start>=since && i.by>now :
     kind==='task_due_soon' ? i.by>now && i.by-now<=soonMs && i.by>=since : i.by<=now && i.by>=since));
+}
+// What an alert about this piece of work is called in the list of alerts.
+export const taskSubject=item=>alertSubject(taskPush('task_late',item,'',0));
+// The work that is still open, by that name: only this is passed on to the next person. null = it could not be read.
+export async function openTasks(db,now) {
+  try {
+    const work=await openWork(db,await readCalendars(db),[],now);
+    return work ? new Set(work.open.map(taskSubject)) : new Set();
+  } catch { return null; }
 }
 // Who can open the order itself. Everybody else gets the same alert with a link to their own page.
 async function opensOrders(db,ids) {
@@ -48,11 +57,16 @@ export async function taskAlerts(db,rules,env,now,claim,tooLate=()=>false) {
     if(!may[kind]) continue;
     const own=item.team.filter(id=>works(id,today,true)), base=kind==='task_late' && owner && !own.includes(owner) ? [...own,owner] : own;
     const to=whoGets(kind,rules[kind],base,{may:may[kind]}).people;
-    if(!to.length || !(await claim(db,mark,kind,'TASK:'+item.task,to))) continue;
+    if(!to.length) continue;
+    // First which phones: a read that fails leaves nothing written down, and it rings 10 minutes later.
+    const devices=await devicesOf(db,to);
+    if(!devices.ok || !(await claim(db,mark,kind,'TASK:'+item.task,to))) continue;
+    const of=ids=>({subs:devices.subs.filter(s=>ids.includes(s.user_id))});
     const orders=/^\/\?order=/.test(item.url||'') ? await opensOrders(db,to) : null;
     const direct=orders ? to.filter(id=>orders.has(id)) : to, rest=orders ? to.filter(id=>!orders.has(id)) : [];
-    if(direct.length) await ringPeople(db,direct,taskPush(kind,item,item.url,now),env,{});
-    if(rest.length) await ringPeople(db,rest,taskPush(kind,item,'',now),env,{});
+    const event=now+'-'+count;                                            // two links, one alert: opened by one of them is opened
+    if(direct.length) await ringPeople(db,direct,{...taskPush(kind,item,item.url,now),event},env,of(direct));
+    if(rest.length) await ringPeople(db,rest,{...taskPush(kind,item,'',now),event},env,of(rest));
     count++;
   }
   return count;

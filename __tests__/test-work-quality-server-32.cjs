@@ -8,11 +8,12 @@ function database(tables,{fail=[],rpc={}}={}) {
   const get=(row,path)=>path.split(/->>?/).reduce((v,k)=>v==null ? v : v[k],row);
   const keysOf={work_task_rules_32:['task','version'],work_day_ratings_32:['person','day','version'],work_mistakes_32:['event','version'],work_done_32:['task','day','version'],
     work_excused_32:['line','version'],work_report_cards_32:['person','first_day','last_day','version'],work_settings_32:['version'],hub_alert_marks:['mark']};
-  return {tables,from(name) {
-    const tests=[]; let single=false, top=null, sorts=[], range=null, adding=null;
+  const client={tables,from(name) {
+    const tests=[]; let single=false, top=null, sorts=[], range=null, adding=null, changing=null;
     const run=()=>{
-      if(fail.includes(name)) return {data:null,error:{code:'XX000'}};
+      if((client.fail||fail).includes(name)) return {data:null,error:{code:'XX000'}};
       if(!tables[name]) return {data:null,error:{code:'PGRST205'}};
+      if(Array.isArray(adding)) { for(const x of adding) tables[name].push({id:tables[name].length+1,at:'2026-12-29T15:00:00Z',...structuredClone(x)}); return {data:null,error:null}; }
       if(adding) {
         const keys=keysOf[name]||(adding.answers!=null ? ['answers'] : ['id']);
         if(tables[name].some(r=>keys.every(k=>r[k]!==undefined && String(r[k])===String(adding[k])))) return {data:null,error:{code:'23505'}};
@@ -21,18 +22,20 @@ function database(tables,{fail=[],rpc={}}={}) {
         return {data:[row],error:null};
       }
       let rows=tables[name].filter(r=>tests.every(t=>t(r)));
+      if(changing) { rows.forEach(r=>Object.assign(r,changing)); return {data:null,error:null}; }
       for(const [key,up] of sorts.reverse()) rows=[...rows].sort((a,b)=>(a[key]>b[key]?1:a[key]<b[key]?-1:0)*(up?1:-1));
       if(range) rows=rows.slice(range[0],range[1]+1);
       if(top) rows=rows.slice(0,top);
       return {data:single ? rows[0]??null : structuredClone(rows),error:null};
     };
-    const q={select(){return q},insert(row){adding=row;return q},
+    const q={select(){return q},insert(row){adding=row;return q},update(row){changing=row;return q},not(k,_,v){const p=v.replace(/%/g,'');tests.push(r=>!String(get(r,k)).startsWith(p));return q},
       eq(k,v){tests.push(r=>String(get(r,k))===String(v));return q},neq(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))!==String(v));return q},lte(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))<=String(v));return q},gte(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))>=String(v));return q},
       in(k,list){tests.push(r=>list.includes(get(r,k)));return q},or(){tests.push(r=>r.voided!==true);return q},
       order(k,o){sorts.push([k,o?.ascending!==false]);return q},range(a,b){range=[a,b];return q},limit(n){top=n;return q},maybeSingle(){single=true;return q},
       then(ok,no){return Promise.resolve().then(run).then(ok,no)}};
     return q;
   },rpc(name,args){return rpc[name](args)}};
+  return client;
 }
 const {once,withWarnings,openWork,qualityFacts,readTasks,saveTask,saveRating,saveAnswer,buildOrder,taskItems}=require('../src/lib/work-quality-server');
 const {workDays}=require('../src/lib/work-grade-server');
