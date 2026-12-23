@@ -338,7 +338,8 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         let _txq = supabase.from('bank_transactions').select('*').order('posted_date', { ascending: false, nullsFirst: false }).order('id');
         if (_activeBizScope) { _txq = _txq.eq('wave_business_id', _activeBizScope); }
         if (_visFloor) { _txq = _txq.gte('posted_date', _visFloor); }
-        const allPages = _activeBizScope === 'RTM_BOOKS' || _activeBizScope === US_WAVE_BUSINESS_ID;
+        // Older statement months can fall outside the newest 500 rows of the company.
+        const allPages = _activeBizScope === 'RTM_BOOKS' || _activeBizScope === US_WAVE_BUSINESS_ID || _activeBizScope === 'NEXTRADE_BOOKS';
         const page = await (allPages ? _txq.range(offset, offset + 499) : _txq.limit(500));
         if (page.error) throw page.error;
         const rows = page.data || [];
@@ -399,6 +400,8 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     if (company === 'RTM_BOOKS') setBackfillWin('all');
   }, []);
   function switchSilo(id) {
+    if (importRunning) return;
+    setImportOpen(false);
     if (bankCompanyId(id)) {
       setSiloSel(id);
       setBackfillWin('all');
@@ -875,6 +878,12 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const siloReg = (function () { var r = null; bizRegistry.forEach(function (b) { if (b.wave_business_id === activeBiz) r = b; }); return r; })();
   const siloWarn = activeBiz !== 'RTM_BOOKS' && (!siloReg || siloReg.is_production === false || siloReg.writes_enabled !== true); // Test, unregistered or writes off
   const oldLinesNote = reconHiddenDup > 0 || reconKeptOld > 0 || oldLinkShown > 0 || oldLinkCopiesHidden > 0 || oldLinkDupHidden > 0;
+  const [importOpen, setImportOpen] = useState(false);
+  const [importRunning, setImportRunning] = useState(false);
+  const openImporter = () => {
+    setImportOpen(true);
+    requestAnimationFrame(() => document.getElementById('bank-import-transactions')?.scrollIntoView({ block: 'center' }));
+  };
   const canImportStatement = isSuperAdmin || !!(modulePerms && modulePerms['bank.connections'] === true);
   const dupShown = siloSel !== 'RTM_BOOKS' && dupInfo; // the duplicate-lines check is not on the RTM view (as before), so its count is not either
   const dupNeeds = dupShown && dupInfo.groups ? dupInfo.groups : 0;
@@ -903,7 +912,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         <h2 style={{ font: '800 20px Inter, system-ui, sans-serif', color: BK.ink, margin: 0, letterSpacing: '-0.01em' }}>Bank</h2>
         <span style={{ flex: 1 }} />
         <label style={{ fontSize: 11, fontWeight: 700, color: BK.ink3 }}>Company</label>
-        <select value={siloSel} onChange={function (e) { switchSilo(e.target.value); }} style={BK_SELECT} title="Switch company. The bank accounts below change to that company's.">
+        <select value={siloSel} disabled={importRunning} onChange={function (e) { switchSilo(e.target.value); }} style={BK_SELECT} title="Switch company. The bank accounts below change to that company's.">
           {bankCompanies.length === 0 ? <option value="">(loading companies…)</option> : null}
           {bankCompanies.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' · Test' : '')}</option>; })}
         </select>
@@ -919,7 +928,13 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         <button type="button" onClick={function () { setError(''); setConnectBizSel(siloSel || getActiveWaveBusiness() || ''); setConnectModalOpen(true); }} style={{ ...BK_BTN.plain, padding: '8px 12px', fontSize: 12 }}>
           + Connect bank
         </button>
+        {canImportStatement && !bankOnly && <button type="button" onClick={openImporter}
+          aria-expanded={importOpen} style={{ ...BK_GOLD, padding: '9px 14px' }}>Import transactions</button>}
       </div>
+      {canImportStatement && !bankOnly && importOpen && <div id="bank-import-transactions" style={{ colorScheme: 'light' }}>
+        <StatementImport key={siloSel} companyId={siloSel || undefined} userProfile={userProfile} canUse={canImportStatement}
+          defaultOpen onRunningChange={setImportRunning} onClose={() => setImportOpen(false)} onImported={() => loadData()} onViewTransactions={viewAccountHistory} />
+      </div>}
       <div data-testid="bank-sync-line" style={{ marginTop: 8, fontSize: 12, color: BK.ink3 }}>
         The Hub pulls new bank lines by itself every 2 hours. Last pull: <b style={{ color: BK.ink2 }}>{lastPullWords(lastPullIso || null)}</b>. Press Sync all banks to pull now.
       </div>
@@ -1407,8 +1422,8 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
           ))}
           {/* v55.83-QC (Max): manual statement import — the guaranteed route when a bank (M&T) won't give Plaid its history. bank.connections
               permission; super admins always. */}
-          {canImportStatement && renderTopic('import', 'Import a bank statement (PDF or CSV)', null, false, (
-            <StatementImport key={siloSel} companyId={siloSel === 'RTM_BOOKS' ? siloSel : undefined} userProfile={userProfile} canUse={isSuperAdmin || !!(modulePerms && modulePerms['bank.connections'] === true)} />
+          {canImportStatement && !bankOnly && renderTopic('import', 'Import a bank statement (PDF or CSV)', null, false, (
+            <button type="button" style={BK_GOLD} onClick={openImporter}>Import transactions (PDFs or CSV)</button>
           ))}
           {/* v55.83-JT — the BACKFILL window: how far back "Re-pull history" (each card ▸ Details) and Connect bank reach */}
           {renderTopic('backfill', 'Re-pull older history', null, false, (
