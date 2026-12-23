@@ -2,12 +2,43 @@
 const assert = require('node:assert/strict');
 require('../node_modules/sucrase/register');
 const { readTransactionBatch, pdfState, importTransactionBatch } = require('../src/lib/transaction-pdf-batch');
+const { readTransactionStatement } = require('../src/lib/transaction-statement-reader');
 const active = { plaid_account_id: 'manual-demo', mask: '6789' };
 const never = () => false;
 const tx = (date, name = 'Deposit') => ({ date, amount_abs: 1.23, direction: 'in', name });
 const doc = (name, rows, accountMask = '6789') => ({ name, rows, accountMask });
 const read = files => readTransactionBatch(files, file => file, () => {}, never);
 const ok = body => ({ ok: true, imported: body.rows.length, skipped_existing: 0 });
+function checkPnc() {
+  const page = lines => lines.flatMap((line, index) => line.split('|').map((str, col) =>
+    ({ str, x: 15 + col * 130, y: 720 - index * 16, w: str.length * 4 })));
+  const preamble = page(['PNC Bank Business Checking', 'For the period 02/01/2025 to 02/28/2025', 'Primary account number: XX-XXXX-4567']);
+  const sections = ['Balance Summary', 'Beginning|Deposits and|Checks and other|Ending',
+    'balance|other additions|deductions|balance', '100.00|50.00|4.00|146.00',
+    'Average ledger|Average collected', '120.00|120.00', 'Total|1|50.00|Total|1|4.00',
+    'Daily Balance', 'Date|Ledger balance', '02/01|100.00', '02/06|146.00', 'Activity Detail',
+    'Deposits and Other Additions', 'Date posted|Amount|Transaction description', '02/04|50.00|Deposit',
+    'Checks and Other Deductions', 'Service Charges and Fees', 'Date|Transaction|Reference',
+    'posted|Amount|description|number', '02/06|4.00|Service Charge Period Ending 01/31/2025'];
+  const parse = lines => readTransactionStatement([preamble, page(lines), page(['Total For Services Used This Period 1.00'])]);
+  const result = parse(sections);
+  assert.equal(result.accountMask, '4567', result.error);
+  assert.deepEqual(result.rows, [
+    { date: '2025-02-04', name: 'Deposit', direction: 'in', amount_abs: 50 },
+    { date: '2025-02-06', name: 'Service Charge Period Ending 01/31/2025', direction: 'out', amount_abs: 4 }
+  ]);
+  const flat = sections.slice();
+  flat.splice(1, 2, 'Beginning balance|Deposits and other additions|Checks and other deductions|Ending balance');
+  assert.deepEqual(parse(flat).rows, result.rows);
+  for (const broken of [
+    sections.slice(0, -1),
+    sections.map(s => s.replace('100.00|50.00|4.00|146.00', '100.00|51.00|5.00|146.00')),
+    sections.map(s => s.replace('Total|1|50.00', 'Total|2|50.00')),
+    sections.map(s => s.replace('02/04|', '01/04/2025|')),
+    sections.map(s => s.replace('4.00|146.00', '4.00|145.99')),
+    sections.concat('Account number: XX-XXXX-4321')
+  ]) assert.equal(parse(broken).rows.length, 0);
+}
 // Exercise the register's actual paged query, including its company and date restrictions.
 async function checkHistory() {
   const source = require('node:fs').readFileSync(require.resolve('../src/components/BankTab.jsx'), 'utf8');
@@ -37,6 +68,7 @@ async function checkHistory() {
   }
 }
 async function test() {
+  checkPnc();
   const fs = require('node:fs');
   const news = fs.readFileSync(require.resolve('../src/components/WhatsNewWidget.jsx'), 'utf8');
   const page = fs.readFileSync(require.resolve('../src/app/page.jsx'), 'utf8');

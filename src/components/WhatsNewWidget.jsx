@@ -32,6 +32,10 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIO', date: '2026-12-23', label: 'Import PNC business checking statements', items: [
+    'In Bank, choose Import transactions and select one or more PNC PDFs for the same account. The Hub checks the posted deposits, deductions and closing balance before showing the transactions for review.',
+    'في البنك، اختر استيراد المعاملات وحدد كشف حساب PNC واحدًا أو أكثر للحساب نفسه. يتحقق النظام من الإيداعات والخصومات والرصيد الختامي قبل عرض المعاملات للمراجعة.',
+  ] },
   { version: 'v55.83-AIN', date: '2026-12-23', label: 'More room for conversations', items: [
     'The Messages panel now has more space for the conversation list, new messages and replies.',
     'مساحة أكبر في لوحة الرسائل لعرض المحادثات وكتابة الرسائل والردود.',

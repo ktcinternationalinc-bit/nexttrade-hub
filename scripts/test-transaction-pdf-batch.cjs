@@ -110,7 +110,7 @@ function client() {
   }
   window.parsePdf = async data => {
     const pages = await load('src/lib/pdf-statement-browser.js').readPdfPagesInBrowser(new Uint8Array(data).buffer);
-    return load('src/lib/us-bank-statement-pdf.js').readUsStatementText(pages);
+    return load('src/lib/transaction-statement-reader.js').readTransactionStatement(pages);
   };
   const Component = load('src/components/StatementImport.jsx').default;
   const container = ReactDOM.createRoot(document.getElementById('app'));
