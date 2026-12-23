@@ -856,8 +856,8 @@ function makeDb(o) {
   // ─────────────────────────────────────────────────────────────────────────────────────
   console.log('\n7. What\'s New, the runner list, no real names');
   var news = rd('src/components/WhatsNewWidget.jsx');
-  var top = news.slice(news.indexOf('export const BUILD_HISTORY = ['), news.indexOf("{ version: 'v55.83-AIG'"));
-  check('the newest build is v55.83-AIH', /^export const BUILD_HISTORY = \[\n  \{ version: 'v55\.83-AIH', date: '2026-12-2[0-9]'/.test(top));
+  var top = news.slice(news.indexOf("{ version: 'v55.83-AIH'"), news.indexOf("{ version: 'v55.83-AIG'")); // v55.83-AIJ: later builds stand above it
+  check('v55.83-AIH is in the list, above v55.83-AIG', /^\{ version: 'v55\.83-AIH', date: '2026-12-2[0-9]'/.test(top) && news.indexOf("{ version: 'v55.83-AIH'") > news.indexOf('export const BUILD_HISTORY = ['));
   check('it tells about the Messages tab, a new conversation, Reply, the alert, closing and Remind me later', /MESSAGES tab/.test(top) && /New conversation/.test(top) && /press “Reply”/.test(top) && /who wrote, never what was written/.test(top) && /Close conversation/.test(top) && /Remind me later/.test(top) && /Nothing is deleted/.test(top));
   check('it has a line in Arabic, and the technical note is for the super admin only', /[؀-ۿ]{3,}/.test(top) && /superAdminOnly: true/.test(top));
   check('it says that the owner can read, in English and Arabic, and promises nobody a private talk', /owner of the company can read messages sent in the Hub/.test(top) && /صاحب الشركة يقدر يقرا/.test(top) && !/only the two of you|private|nobody else/i.test(top));

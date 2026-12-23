@@ -37,6 +37,17 @@ async function checkHistory() {
   }
 }
 async function test() {
+  const fs = require('node:fs');
+  const news = fs.readFileSync(require.resolve('../src/components/WhatsNewWidget.jsx'), 'utf8');
+  const page = fs.readFileSync(require.resolve('../src/app/page.jsx'), 'utf8');
+  const history = news.slice(news.indexOf('export const BUILD_HISTORY = ['));
+  const versions = [...history.matchAll(/^  \{ version: '([^']+)', date: '([^']+)'/gm)];
+  assert.equal(versions[0][1], page.match(/\/\* (v55\.83-\S+) — newest build/)[1]);
+  const ail = versions.findIndex(v => v[1] === 'v55.83-AIL');
+  assert.ok(ail >= 0);
+  assert.deepEqual(versions.slice(ail, ail + 2).map(v => v.slice(1)), [
+    ['v55.83-AIL', '2026-12-23'], ['v55.83-AIH', '2026-12-23']
+  ]);
   await checkHistory();
   const first = doc('Jan.pdf', [tx('2026-01-02'), tx('2026-01-02')]);
   const feb = doc('Feb.pdf', [tx('2026-02-01')]);
