@@ -61,12 +61,12 @@ function Form({ start, view, go, nameOf, when, busy, error, onSave, onClose }) {
     var mine = ++asked.current; setOld(false);
     if (!ask) { setTried(null); return undefined; }
     setTried('busy');
-    var t = setTimeout(function () { go({ action: 'own_try', rule: Object.assign({}, rule, { words: '' }) }).then(function (j) { if (mine === asked.current) { setTried(j.ok ? j : { error: j.error }); } }); }, 700);
+    var t = setTimeout(function () { go({ action: 'own_try', alert: start.alert, rule: Object.assign({}, rule, { words: '' }) }).then(function (j) { if (mine === asked.current) { setTried(j.ok ? j : { error: j.error }); } }); }, 700);
     return function () { clearTimeout(t); asked.current++; };
   }, [ask]); // eslint-disable-line react-hooks/exhaustive-deps
-  var got = tried && tried.now ? tried : null; var n = got ? got.now.n : 0;
+  var got = tried && tried.now ? tried : null; var n = got ? got.now.n : 0; var left = got ? n - (got.now.rang || 0) : 0; // left = did not ring yet
   function save(on) {
-    var c = { alert: start.alert, key: start.key, was: start.version, on: on, away: false, rule: Object.assign({}, rule, on && starts && old && n > 0 && n <= OWN_OLD_MAX ? { old: true } : {}), people: f.people, next: f.next };
+    var c = { alert: start.alert, key: start.key, was: start.version, on: on, away: false, rule: Object.assign({}, rule, on && starts && old && left > 0 && left <= OWN_OLD_MAX ? { old: true } : {}), people: f.people, next: f.next, look: got ? got.look : view.look };
     var bad = checkOwn(c);
     if (!bad.ok) { setOwn(bad.error); return; }
     onSave(c);
@@ -113,7 +113,7 @@ function Form({ start, view, go, nameOf, when, busy, error, onSave, onClose }) {
           {tried && tried.error ? tried.error : null}
           {got && got.blind ? <span><b style={{ color: C.amber }}>It cannot find anything yet.</b> The Warehouse does not tell the Hub about {SEES[rule.not]}. You can save it now; it starts by itself when the Warehouse sends it.</span> : null}
           {got && !got.blind && !n ? <span><b style={{ color: C.green }}>Nothing is late right now.</b> It sends the next one that is.</span> : null}
-          {got && !got.blind && n ? <span><Found now={got.now} when={when} words={'Late right now: ' + n + '.'} />{starts ? <span style={{ display: 'block', marginTop: 6 }}>{n > OWN_OLD_MAX ? 'These are not sent: that is too many at once. It sends the ones that become late from now on.' : 'These are not sent, only the ones that become late from now on.'}{start.on ? ' What rang already does not ring again.' : ''}</span> : null}{starts && n <= OWN_OLD_MAX ? <Tick mark="old" on={old} onChange={setOld}>{n === 1 ? 'Send it for this one too' : 'Send it for these ' + n + ' too'}</Tick> : null}</span> : null}
+          {got && !got.blind && n ? <span><Found now={got.now} when={when} words={'Late right now: ' + n + '.'} />{starts ? <span style={{ display: 'block', marginTop: 6 }}>{!left ? '' : left > OWN_OLD_MAX ? 'These are not sent: that is too many at once. It sends the ones that become late from now on.' : 'These are not sent, only the ones that become late from now on.'}{left < n ? (left ? ' ' + (n - left) + ' of them rang already.' : 'They rang already, and do not ring again.') : ''}</span> : null}{starts && left && left <= OWN_OLD_MAX ? <Tick mark="old" on={old} onChange={setOld}>{left < n ? (left === 1 ? 'Send it for the other one too' : 'Send it for the other ' + left + ' too') : n === 1 ? 'Send it for this one too' : 'Send it for these ' + n + ' too'}</Tick> : null}</span> : null}
         </div>
       ) : null}
       <Err text={own || error} />
@@ -128,7 +128,7 @@ function Form({ start, view, go, nameOf, when, busy, error, onSave, onClose }) {
 
 // One alert in the list.
 function Item({ r, view, nameOf, when, busy, error, asking, onSwitch, onAnswer, onChange, onAway }) {
-  var w = ownWords(r.rule); var time = whenRow(r.rule.when).group === 'time'; var blind = view.blind.indexOf(r.rule.not) !== -1; var n = r.now ? r.now.n : 0;
+  var w = ownWords(r.rule); var time = whenRow(r.rule.when).group === 'time'; var blind = view.blind.indexOf(r.rule.not) !== -1; var n = r.now ? r.now.n : 0; var left = n - ((r.now && r.now.rang) || 0); var held = (r.now && r.now.held) || 0;
   var names = function (l, mark) { return l.map(function (id) { return <Chip key={id} mark={mark} name={nameOf(id)} bad={r.cannot.indexOf(id) !== -1} />; }); };
   return (
     <div data-oa="own" data-alert={r.alert} data-on={r.on ? '1' : '0'} style={{ borderTop: '1px solid ' + C.line, padding: '13px 0' }}>
@@ -147,11 +147,11 @@ function Item({ r, view, nameOf, when, busy, error, asking, onSwitch, onAnswer, 
       </div>
       {blind ? <div data-oa="own-blind" style={{ font: '600 13px/1.45 ' + SANS, color: C.amber, marginTop: 8 }}>Waits for the Warehouse: it does not tell the Hub about {SEES[r.rule.not]} yet. {r.on ? 'It starts by itself when it does.' : ''}</div> : null}
       {r.cannot.length ? <div data-oa="own-cannot" style={{ font: '600 13px/1.45 ' + SANS, color: C.red, marginTop: 8 }}>Skipped, because they cannot open this in the Hub any more: {r.cannot.map(nameOf).join(', ')}.</div> : null}
-      {!blind && !time && r.now ? <div data-oa="own-now" style={{ font: '400 13px/1.55 ' + SANS, color: C.body, marginTop: 8 }}>{n ? <Found now={r.now} when={when} words={'Late right now: ' + n + '.'} /> : 'Nothing is late right now.'}</div> : null}
+      {!blind && !time && r.now ? <div data-oa="own-now" style={{ font: '400 13px/1.55 ' + SANS, color: C.body, marginTop: 8 }}>{n ? <Found now={r.now} when={when} words={'Late right now: ' + n + '.'} /> : 'Nothing is late right now.'}{held ? <span data-oa="own-held" style={{ color: C.amber }}> {held === 1 ? 'One was' : held + ' were'} not sent to a phone, because too many came at once.</span> : null}</div> : null}
       {asking ? (
         <div data-oa="own-ask" style={{ border: '1px solid ' + C.gold, borderRadius: 2, padding: '11px 13px', marginTop: 10, font: '600 14px/1.5 ' + SANS }}>
-          {n === 1 ? 'One is late already. Send it for that one too?' : n + ' are late already. Send it for those too?'}{n > OWN_OLD_MAX ? ' That is too many at once, so it starts with the new ones.' : ''}
-          <div style={Object.assign({}, ROW, { marginTop: 10 })}><Btn mark="own-new-only" on disabled={busy} onClick={function () { onAnswer(false); }}>ON, only new ones</Btn>{n <= OWN_OLD_MAX ? <Btn mark="own-with-old" disabled={busy} onClick={function () { onAnswer(true); }}>ON, and {n === 1 ? 'this one' : 'these ' + n} now</Btn> : null}<Btn mark="own-ask-cancel" disabled={busy} onClick={function () { onAnswer(null); }}>Leave it OFF</Btn></div>
+          {left === 1 ? 'One is late already. Send it for that one too?' : left + ' are late already. Send it for those too?'}{left > OWN_OLD_MAX ? ' That is too many at once, so it starts with the new ones.' : ''}
+          <div style={Object.assign({}, ROW, { marginTop: 10 })}><Btn mark="own-new-only" on disabled={busy} onClick={function () { onAnswer(false); }}>ON, only new ones</Btn>{left <= OWN_OLD_MAX ? <Btn mark="own-with-old" disabled={busy} onClick={function () { onAnswer(true); }}>ON, and {left === 1 ? 'this one' : 'these ' + left} now</Btn> : null}<Btn mark="own-ask-cancel" disabled={busy} onClick={function () { onAnswer(null); }}>Leave it OFF</Btn></div>
         </div>
       ) : null}
       <Err text={error} />
@@ -189,8 +189,8 @@ export default function OwnAlerts({ go, nameOf, take, when, turn }) {
       if (j.stale || j.saved) { load(); }
     });
   }
-  function flip(r, on, old) { send({ alert: r.alert, was: r.version, on: on, away: false, rule: Object.assign({}, r.rule, { old: old === true }), people: r.people, next: r.next }, r.alert, on ? 'It is ON.' : 'It is OFF.'); }
-  function press(r) { if (r.on) { flip(r, false); return; } if (r.now && r.now.n && view.blind.indexOf(r.rule.not) === -1) { setAsking(r.alert); return; } flip(r, true); }
+  function flip(r, on, old) { send({ alert: r.alert, was: r.version, on: on, away: false, rule: Object.assign({}, r.rule, { old: old === true }), people: r.people, next: r.next, look: view.look }, r.alert, on ? 'It is ON.' : 'It is OFF.'); }
+  function press(r) { if (r.on) { flip(r, false); return; } if (r.now && r.now.n > (r.now.rang || 0) && view.blind.indexOf(r.rule.not) === -1) { setAsking(r.alert); return; } flip(r, true); }
   function put(r, out) { send({ alert: r.alert, was: r.version, on: false, away: out, rule: Object.assign({}, r.rule, { old: false }), people: r.people, next: r.next }, r.alert, out ? 'It is out of the list. Nothing was deleted: “Show the ones you took out” brings it back.' : 'It is back in the list, and OFF.'); }
   function open(r) { setErrs({}); setSaved(''); setAsking(''); setForm(r ? { alert: r.alert, version: r.version, on: r.on, rule: r.rule, form: toForm(r) } : { alert: '', key: newOwnKey(Math.random), version: 0, on: false, rule: null, form: FIRST }); }
   function showChanges() {
@@ -218,7 +218,7 @@ export default function OwnAlerts({ go, nameOf, take, when, turn }) {
       {view ? (
         <div style={{ marginTop: 14 }}>
           {view.looked !== null && view.looked !== undefined ? <p data-oa="looked" style={Object.assign({}, SUB, { color: C.amber, marginBottom: 8 })}>{view.looked ? 'The Hub last saw the orders ' + when(view.looked) + '.' : 'The Hub has not looked at the orders yet.'} No order alert goes out until it sees them again.</p> : null}
-          {view.unread ? <p data-oa="unread" style={Object.assign({}, SUB, { color: C.amber, marginBottom: 8 })}>The orders could not be read right now, so what is late is not shown. Your alerts are not changed.</p> : null}
+          {view.unread ? <p data-oa="unread" style={Object.assign({}, SUB, { color: C.amber, marginBottom: 8 })}>Not everything could be read right now, so what is late may be missing here. Your alerts are not changed.</p> : null}
           {rows.length ? <div data-am="grid" data-head="1" style={{ paddingBottom: 8 }}>{['When this happens', 'It goes to', 'If nobody opens it', 'Alert'].map(function (h) { return <div key={h} style={Object.assign({}, LBL, { color: C.gold })}>{h}</div>; })}</div> : form ? null : <p data-oa="none" style={SUB}>You have no alert of your own yet. Press + New alert.</p>}
           {rows.map(function (r) {
             return form && form.alert === r.alert ? <div key={r.alert} style={{ paddingBottom: 14 }}>{formFor(r.alert)}</div>

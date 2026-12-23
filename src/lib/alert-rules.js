@@ -179,7 +179,7 @@ export function toPassOn(rang, opened, rules, nowMs, acted) {
     if (now - ms(first.at) < (rule.pass_ms || PASS_AFTER_MS)) { return; } // v55.83-AIP: the owner's own alerts say their own hours
     var got = [];
     open.forEach(function (e) { if (e.person_id && got.indexOf(e.person_id) === -1) { got.push(e.person_id); } });
-    out.push({ what: what, subject: subject, first: Number(first.id), started: first.at, got: got, actor: last.actor_id || null,
+    out.push({ what: what, subject: subject, first: Number(first.id), started: first.at, rang: last.at, got: got, actor: last.actor_id || null,
       last: Object.assign({ title: String(last.data.title || ''), body: String(last.data.push || last.data.body || ''), url: String(last.data.url || '/'), line: Number(last.data.line) || 0 }, last.data.push ? { inside: String(last.data.body || '') } : {}) });
   });
   return out;

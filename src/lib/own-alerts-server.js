@@ -9,7 +9,7 @@ import { MARKS_TABLE } from './alert-rules';
 import { mayHave, ownerId, teamWithRights, rulesMissing } from './alert-rules-server';
 import { devicesOf, ringPeople } from './phone-alerts-server';
 import { alertSubject } from './phone-alerts';
-import { OWN_TABLE, OWN_NOW, OWN_COLS, OWN_MAX, OWN_OLD_MAX, OWN_PASS_WITHIN_MS, whenRow, isOwnKind, newOwnKey, checkOwn, checkOwnRule, ownOf, ownNeeds, ownLine, ownPush, ownMark, ownWords, ownChangeWords, sameAlert } from './own-alerts';
+import { OWN_TABLE, OWN_NOW, OWN_COLS, OWN_MAX, OWN_OLD_MAX, OWN_PASS_WITHIN_MS, whenRow, isOwnKind, newOwnKey, checkOwn, checkOwnRule, ownOf, ownNeeds, ownLine, ownPush, ownMark, heldMark, ownWords, ownChangeWords, sameAlert } from './own-alerts';
 import { randomInt } from 'node:crypto';
 
 const atOnce=20;                       // alerts rung in one run; the rest 10 minutes later
@@ -30,10 +30,13 @@ export async function readOwn(db,all=false) {
 // The same alerts in the shape of the other rules, so "nobody opened it" is one piece of code for all of them.
 export const asRules=list=>Object.fromEntries(list.filter(a=>a.on).map(a=>[a.alert,{id:a.version,kind:a.alert,on:true,people:a.people,next:a.next,on_since:a.on_since,next_since:a.next_since,
   pass_ms:a.rule.pass*3600000,within_ms:OWN_PASS_WITHIN_MS,own:a}]));
+// {orders,look,since,bills,lost}. lost = what could not be read, or not in time: only the alerts about that wait for the next run.
 export async function ownFacts(db,rules) {
-  const groups=new Set(rules.map(r=>whenRow(r.when).group));
-  const [o,bills]=await Promise.all([groups.has('order') ? orderFacts(db) : {orders:[]},groups.has('bill') ? billFacts(db) : []]);
-  return {orders:o.orders,look:o.look??null,since:o.since??Infinity,bills:bills.filter(b=>!b.disputed)};   // a disputed bill waits for the vendor, not for a check
+  const groups=new Set(rules.map(r=>whenRow(r.when).group)), lost=new Set(), none={orders:[],look:null};
+  const get=(group,read,empty)=>groups.has(group) ? inTime(read(db)).catch(()=>{ lost.add(group); return empty; }) : empty;
+  const [o,bills]=await Promise.all([get('order',orderFacts,none),get('bill',billFacts,[])]);
+  if(o.look===undefined) lost.add('order');
+  return {orders:lost.has('order') ? [] : o.orders,look:o.look??null,since:o.since??Infinity,bills:bills.filter(b=>!b.disputed),lost};   // a disputed bill waits for the vendor, not for a check
 }
 // Up to when the Hub knows: for an order, its last look at the Warehouse. What became late after that may have been done meanwhile.
 const knownTo=(rule,facts,now)=>whenRow(rule.when).group==='order' ? Math.min(now,facts.look??0) : now;
@@ -69,7 +72,7 @@ function pressedAt(order,item) {
   return pressed!=null && item.start===(byDate==null ? pressed : Math.min(pressed,byDate)) ? pressed : null;
 }
 // Every record that is still open for this rule: {ref,label,url,start,by,...}. by = when the alert is due, also in the future.
-// late = when its time really ended (by is never before the Hub saw the box). found = it was so before the Hub first knew about it: true, but
+// late = when its time really ended (by is never before the Hub saw the box), and never before Shipped was pressed. found = it was so before the Hub first knew about it: true, but
 // it may come for many orders at the same time. early = its beginning is not known. mark = the name of this start, when it is not start.
 export function ownItems(alert,rule,facts,now) {
   const when=whenRow(rule.when);
@@ -82,8 +85,8 @@ export function ownItems(alert,rule,facts,now) {
     if(before && i.start<=before.start) continue;
     const item={ref,label:i.label,url:i.url||(when.group==='bill' ? '/?bills=check' : '/'),start:i.start,by:i.by}, order=orderOf.get(ref);
     if(order) {
-      const told=order[seenIn[rule.not]]?.[0]?.at;
-      if(rule.when==='shipped') { item.late=Math.min(i.by,addHours(i.start,rule.hours,rule.sunday===true)); item.mark=pressedAt(order,i); }
+      const told=order[seenIn[rule.not]]?.find(v=>v.value!=='x')?.at;
+      if(rule.when==='shipped') { item.mark=pressedAt(order,i); item.late=Math.max(Math.min(i.by,addHours(i.start,rule.hours,rule.sunday===true)),item.mark??0); }
       else item.early=i.start<=facts.since;
       item.found=!!item.early || told>=(item.late??i.by);
     }
@@ -98,27 +101,32 @@ export const quiet=(rule,now)=>isSunday(etDay(now)) && !(rule.sunday || rule.whe
 // Is what it rang about still open, and still late? For passing on. What could not be read counts as not known: nothing is passed on now.
 export async function ownStillOpen(db,rules,subjects,now) {
   const list=Object.values(rules).filter(r=>r.own && subjects.some(s=>s.startsWith('OWN:'+r.kind+':'))).map(r=>r.own), isTime=a=>whenRow(a.rule.when).group==='time';
-  const open=new Set(), reminders=new Set(list.filter(isTime).map(a=>a.alert)), records=list.filter(a=>!isTime(a));   // a reminder is done when somebody opens it
-  if(records.length) try {
-    const facts=await inTime(ownFacts(db,records.map(a=>a.rule)));
-    for(const a of records) if(fresh(a.rule,facts,now)) for(const i of ownItems(a.alert,a.rule,facts,now)) if(i.by<=knownTo(a.rule,facts,now)) open.add(ownSubject(a.alert,a.rule,i));   // a clock that started again has time again
-  } catch { /* it could not be read, or not in time: looked at again in 10 minutes */ }
-  return subject=>open.has(subject) || reminders.has(subject.split(':')[1]);
+  const open=new Map(), reminders=new Set(list.filter(isTime).map(a=>a.alert)), records=list.filter(a=>!isTime(a));   // a reminder is done when somebody opens it
+  const facts=records.length ? await ownFacts(db,records.map(a=>a.rule)) : null;
+  for(const a of records) if(fresh(a.rule,facts,now)) for(const i of ownItems(a.alert,a.rule,facts,now)) if(i.by<=knownTo(a.rule,facts,now)) open.set(ownSubject(a.alert,a.rule,i),i.start);
+  // rang = when it rang last. A clock that started again after that ring has its own ring, and his hours count from there.
+  return (subject,rang,wait)=>reminders.has(subject.split(':')[1]) || (open.has(subject) && open.get(subject)<=at(rang) && now-at(rang)>=wait);
 }
+
+const readMarks=async (db,marks)=>new Set((await readIn(new Set(marks),part=>db.from(MARKS_TABLE).select('mark').in('mark',part).order('mark'),30)).map(m=>m.mark));
 
 // ── ringing. Each record rings once per alert. Answers how many alerts went out.
 export async function ringOwn(db,list,env,now,claim,tooLate=()=>false) {
   const on=list.filter(a=>a.on && a.on_since && !quiet(a.rule,now));
   if(!on.length) return 0;
-  const facts=await inTime(ownFacts(db,on.map(a=>a.rule)));
+  const facts=await ownFacts(db,on.map(a=>a.rule));
   const wasLate=(a,i)=>(i.late??i.by)<at(a.on_since), found=on.filter(a=>fresh(a.rule,facts,now)).flatMap(a=>ownItems(a.alert,a.rule,facts,now)
-    .filter(i=>i.by<=knownTo(a.rule,facts,now) && (!wasLate(a,i) || a.rule.old===true)).map(item=>({a,item,mark:ownMark(a.alert,a.rule,item),old:wasLate(a,item) || item.found===true})));
+    .filter(i=>i.by<=knownTo(a.rule,facts,now) && (!wasLate(a,i) || a.rule.old===true)).map(item=>{ const mark=ownMark(a.alert,a.rule,item); return {a,item,mark,held:heldMark(mark,a.on_since),old:wasLate(a,item) || item.found===true}; }));
   if(!found.length) return 0;
-  const marks=await readIn(new Set(found.map(f=>f.mark)),part=>db.from(MARKS_TABLE).select('mark').in('mark',part).order('mark'),30);
-  const rung=new Set(marks.map(m=>m.mark)), left=found.filter(f=>!rung.has(f.mark)), may=new Map();
+  const marks=await readMarks(db,found.flatMap(f=>[f.mark,f.held])), left=found.filter(f=>!marks.has(f.mark) && !marks.has(f.held)), may=new Map();
   // Old ones, and what the Hub learns about many orders at the same time, never come in a flood: the screen shows them, no phone rings.
+  // They are written down as held back, so they do not come later either, when some of them are done.
   const many=new Set(on.filter(a=>left.filter(f=>f.a===a && f.old).length>OWN_OLD_MAX).map(a=>a.alert));
   const next=left.filter(f=>!(f.old && many.has(f.a.alert))).sort((x,y)=>x.item.by-y.item.by);
+  for(const alert of many) {   // in one piece: all of them are written down, or none
+    const rows=left.filter(f=>f.old && f.a.alert===alert).map(f=>({mark:f.held,what:alert,subject:ownSubject(alert,f.a.rule,f.item),people:[]}));
+    if(rows.length && !tooLate()) await ask(db.from(MARKS_TABLE).insert(rows));
+  }
   let count=0, owner=null;
   for(const {a,item,mark} of next) {
     if(count>=atOnce || tooLate()) break;
@@ -137,36 +145,41 @@ export async function ringOwn(db,list,env,now,claim,tooLate=()=>false) {
 }
 
 // ── the screen
-const nowOf=(alert,rule,facts,now)=>{
-  if(whenRow(rule.when).group==='time') return {n:0,list:[]};
-  const late=ownItems(alert,rule,facts,now).filter(i=>i.by<=knownTo(rule,facts,now));
-  return {n:late.length,list:late.slice(0,shownNow).map(i=>({label:i.label,url:i.url,start:i.start,by:i.by}))};
+// What is late right now, or null when that is not known. rang = how many of them rang already, held = how many were kept off the phones.
+const lateNow=(alert,rule,facts,now)=>{
+  const group=whenRow(rule.when).group;
+  if(group==='time') return [];
+  if(facts.lost.has(group) || (group==='order' && facts.look===null)) return null;
+  return ownItems(alert,rule,facts,now).filter(i=>i.by<=knownTo(rule,facts,now)).map(i=>({...i,name:ownMark(alert,rule,i)}));
 };
+const screenMarks=async (db,names)=>names.length ? readMarks(db,names).catch(()=>new Set()) : new Set();
+const nowOf=(late,marks,since)=>late && {n:late.length,rang:late.filter(i=>marks.has(i.name)).length,held:late.filter(i=>!marks.has(i.name) && marks.has(heldMark(i.name,since))).length,
+  list:late.slice(0,shownNow).map(i=>({label:i.label,url:i.url,start:i.start,by:i.by}))};
 // Which facts the Hub is told about at all. Without them the alert can be saved, and it starts by itself when they arrive.
 const blindTo=orders=>[['queue','queue'],['boxes','orange'],['te','te']].filter(([,k])=>!orders.some(o=>o[k]?.some(v=>v.value!=='x'))).map(([name])=>name);
 // looked = when the Hub last saw the orders, only when that is too long ago (0 = never).
 export async function ownView(db,now=Date.now()) {
   const [team,own]=await Promise.all([teamWithRights(db),readOwn(db,true)]);
   if(!team.ok || !own.known) return {ok:false,why:own.missing ? 'not_ready' : 'read'};
-  let facts=null;
-  try { facts=await ownFacts(db,[{when:'load_date'},...own.list.filter(a=>!a.away).map(a=>a.rule)]); } catch { facts=null; }   // the list still shows
-  const may={};
+  const facts=await ownFacts(db,[{when:'load_date'},...own.list.filter(a=>!a.away).map(a=>a.rule)]), may={};   // the list still shows when they cannot be read
   for(const needs of ['orders','bills','work']) may[needs]=team.people.filter(p=>p.can[needs]).map(p=>p.id);
+  const late=new Map(own.list.filter(a=>!a.away).map(a=>[a.alert,lateNow(a.alert,a.rule,facts,now)])), marks=await screenMarks(db,own.list.flatMap(a=>(late.get(a.alert)||[]).flatMap(i=>[i.name,heldMark(i.name,a.on_since)])));
   const rows=own.list.map(a=>({alert:a.alert,version:a.version,on:a.on,away:a.away,rule:a.rule,people:a.people,next:a.next,changed_at:a.changed_at,
-    cannot:[...a.people,...a.next].filter(id=>!may[ownNeeds(a.rule)].includes(id)),now:facts && !a.away ? nowOf(a.alert,a.rule,facts,now) : null}));
-  return {ok:true,rows,may,blind:facts ? blindTo(facts.orders) : [],unread:!facts,looked:facts && !(facts.look>=now-freshFor) ? facts.look||0 : null,people:team.people.map(p=>({id:p.id,name:p.name})),names:Object.fromEntries(Object.entries(team.all).map(([id,p])=>[id,p.name]))};
+    cannot:[...a.people,...a.next].filter(id=>!may[ownNeeds(a.rule)].includes(id)),now:nowOf(late.get(a.alert)||null,marks,a.on_since)}));
+  return {ok:true,rows,may,blind:facts.lost.has('order') || facts.look===null ? [] : blindTo(facts.orders),unread:facts.lost.size>0,look:facts.look,looked:facts.lost.has('order') || facts.look>=now-freshFor ? null : facts.look||0,
+    people:team.people.map(p=>({id:p.id,name:p.name})),names:Object.fromEntries(Object.entries(team.all).map(([id,p])=>[id,p.name]))};
 }
-// "If it were on now": what a rule finds before it is saved.
-export async function tryOwn(db,raw,now=Date.now()) {
+// "If it were on now": what a rule finds before it is saved. alert = the one that is being changed, so what rang already is not counted as new.
+export async function tryOwn(db,raw,now=Date.now(),alert='') {
   const {rule,error}=checkOwnRule(raw);
   if(error) return {ok:false,status:400,error};
-  try {
-    const facts=await ownFacts(db,[rule]), order=whenRow(rule.when).group==='order';
-    return {ok:true,now:nowOf('own_preview',rule,facts,now),blind:order && blindTo(facts.orders).includes(rule.not)};
-  } catch { return {ok:false,status:503,error:'The orders could not be read right now. You can still save it.'}; }
+  const facts=await ownFacts(db,[rule]), late=lateNow(isOwnKind(alert) ? alert : 'own_preview',rule,facts,now);
+  if(!late) return {ok:false,status:503,error:facts.lost.size ? 'What is late could not be read right now. You can still save it.' : 'The Hub has not looked at the orders yet. You can still save it.'};
+  return {ok:true,now:nowOf(late,isOwnKind(alert) ? await screenMarks(db,late.map(i=>i.name)) : new Set()),blind:whenRow(rule.when).group==='order' && blindTo(facts.orders).includes(rule.not),look:facts.look};
 }
 const changed='This alert was changed in another window. Look at it as it is now, then change it.';
-// change = {alert ('' = a new one),key (the name the screen gave a new one),was (the version the screen shows),on,away,rule,people,next}
+// change = {alert ('' = a new one),key (the name the screen gave a new one),was (the version the screen shows),on,away,rule,people,next,
+// look (the last look at the orders the screen counted with)}
 export async function saveOwn(db,me,change,now=Date.now()) {
   const c=checkOwn(change), refuse=(status,error,more)=>({ok:false,status,error,...more});
   if(!c.ok) return refuse(400,c.error);
@@ -186,11 +199,14 @@ export async function saveOwn(db,me,change,now=Date.now()) {
     if(!may) return refuse(503,'The Hub could not check who may get this alert, so nothing was changed. Try again.');
     if(fresh.some(id=>!may[id])) return refuse(400,'One of these people cannot open '+(needs==='bills' ? 'bills' : 'orders')+' in the Hub, so the alert would lead nowhere. Give them access first (Settings & access).');
   }
-  const line=ownLine(prev?.alert||key||newOwnKey(()=>randomInt(1000000)/1000000),prev,c,me,new Date(now).toISOString());
-  if(line.rule.old && line.on_since===new Date(now).toISOString()) {            // it is being switched on now, with the ones that are late already
-    const seen=await tryOwn(db,c.rule,now);
-    if(!seen.ok) return refuse(seen.status,seen.error);
-    if(seen.now.n>OWN_OLD_MAX) return refuse(400,'That would send '+seen.now.n+' alerts at once. Switch it on for new ones only.');
+  const nowIso=new Date(now).toISOString(), line=ownLine(prev?.alert||key||newOwnKey(()=>randomInt(1000000)/1000000),prev,c,me,nowIso);
+  if(line.on_since===nowIso && whenRow(c.rule.when).group!=='time') {            // it is being switched on now
+    const seen=await tryOwn(db,c.rule,now,line.alert), wait=seen.ok ? seen.now.n-seen.now.rang : 0;
+    if(line.rule.old && !seen.ok) return refuse(seen.status,seen.error);          // with the ones that are late already
+    if(line.rule.old && wait>OWN_OLD_MAX) return refuse(400,'That would send '+wait+' alerts at once. Switch it on for new ones only.');
+    // What the Hub learns after the look his screen counted with is new to him: ON counts from that look (a screen of more than an hour ago does not count).
+    const looks=[[seen.look,24],[change.look,1]].filter(([t,h])=>Number.isFinite(t) && t>now-h*3600000 && t<now).map(([t])=>t);
+    if(looks.length && whenRow(c.rule.when).group==='order') line.on_since=new Date(Math.min(...looks)).toISOString();
   }
   const {error}=await ask(db.from(OWN_TABLE).insert(line));
   if(error) return error.code==='23505' ? refuse(409,changed,{stale:true}) : refuse(503,'This could not be saved right now. Nothing was changed.');

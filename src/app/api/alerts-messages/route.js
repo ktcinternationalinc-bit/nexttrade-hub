@@ -9,7 +9,7 @@
 //   POST { action: 'changes' }                                  -> { ok, list }                  who changed what, and when
 //   v55.83-AIP — the owner's own alerts (sql/v55-83-AIP-own-alerts.sql):
 //   POST { action: 'own' }                                      -> { ok, rows, may, people }     his alerts, and what each one finds now
-//   POST { action: 'own_try', rule }                            -> { ok, now, blind }            what a rule would find now, before it is saved
+//   POST { action: 'own_try', rule, alert }                     -> { ok, now, blind, look }      what a rule would find now, before it is saved
 //   POST { action: 'own_save', alert, was, on, away, rule, people, next } -> { ok, rows, ... }   make or change one (adds a version; the old one stays)
 //   POST { action: 'own_changes' }                              -> { ok, list }                  who changed what, and when
 //   POST { action: 'list', kind, person, waiting, before }      -> { ok, list, next, names }     every message, newest first, 20 at a time
@@ -74,7 +74,7 @@ export async function POST(req) {
     return answer(Object.assign(ov, { me: me }));
   }
   if (action === 'own_try') {
-    var ot = await tryOwn(db, body.rule, Date.now());
+    var ot = await tryOwn(db, body.rule, Date.now(), body.alert);
     return answer(ot.ok ? ot : { ok: false, error: ot.error }, ot.ok ? 200 : ot.status);
   }
   if (action === 'own_changes') {

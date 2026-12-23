@@ -157,7 +157,7 @@ async function stillWaiting(db, due, now, rules) {
   var out = [];
   due.forEach(function (p, i) {
     if (settled[i].done_at) { return; }
-    if (/^OWN:/.test(p.subject) && !(ownOpen && ownOpen(p.subject))) { return; } // done meanwhile, or it could not be read
+    if (/^OWN:/.test(p.subject) && !(ownOpen && ownOpen(p.subject, p.rang, rules[p.what].pass_ms))) { return; } // done meanwhile, its clock started again, or it could not be read
     if (/^TASK:/.test(p.subject)) { p.task = tasks && tasks.get(p.subject); if (!p.task) { return; } } // finished, or it could not be read
     if (p.what === 'bill_check' && !bills) { return; } // none left, or it could not be read
     var closes = alertCloses(p.what); var id = p.subject.replace(/^[A-Z]{2,6}:/, '');

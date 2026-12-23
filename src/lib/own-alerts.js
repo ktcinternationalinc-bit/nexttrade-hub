@@ -148,12 +148,22 @@ function stamp(ms, withHour) {
 // What the alert says. The phone gets the order or bill number and what is not done: never a customer, an amount or anything typed by
 // a person. The owner's own words are read inside the Hub only (inside). item = { ref, label, url, start, by, early }
 // early = it was already so when the Hub first looked: the real beginning is not known.
-// The number of an order or a bill is a box somebody types in: only what looks like numbers goes to a phone ("1002-9001, 1002-9002 A2").
-function codes(v) { return String(v).split(/[\s,&+]+/).every(function (x) { return /^#?[A-Za-z]{0,3}[-.\/]?\d[\dA-Za-z.\/-]*$/.test(x); }); }
+// The number of an order or a bill is a box somebody types in: only the numbers at its start go to a phone ("1002-9001, 1002-9002-A"),
+// never a word that stands beside or behind them.
+function codes(v) {
+  var out = []; var parts = String(v).split(/[\s,&+]+/);
+  for (var i = 0; i < parts.length; i++) {
+    var m = /^#?[A-Za-z]{0,3}[-.\/]?\d[\d.\/-]*(?:[A-Za-z]\d{0,3}(?![\dA-Za-z]))?/.exec(parts[i]);
+    if (m) { out.push(m[0].replace(/[-.\/]+$/, '')); }
+    if (!m || m[0] !== parts[i]) { break; }
+  }
+  return out.join(', ');
+}
 function safeLabel(group, label) {
   var m = group === 'bill' ? /^Bill for (.+) (entered \S+)$/.exec(label) : /^Order (.+)$/.exec(label);
-  if (!m || codes(m[1])) { return label; }
-  return group === 'bill' ? 'Bill ' + m[2] : 'An order';
+  if (!m) { return label; }
+  var c = codes(m[1]);
+  return group === 'bill' ? 'Bill ' + (c ? 'for ' + c + ' ' : '') + m[2] : c ? 'Order ' + c : 'An order';
 }
 export function ownPush(alert, rule, item) {
   var r = rule || {}; var x = item || {}; var w = whenRow(r.when) || {};
@@ -172,8 +182,11 @@ export function ownPush(alert, rule, item) {
   return p;
 }
 // names one thing it rang about, so it never rings twice: the alert, the question, the record and the moment its clock started (for a
-// shipped order: the moment Shipped was pressed, because the shipping day can be corrected later)
-export function ownMark(alert, rule, item) { return ('own:' + alert + ':' + (rule.not || rule.when) + ':' + item.ref + (rule.not ? ':' + (item.mark || item.start) : '')).substring(0, 200); }
+// shipped order: the moment Shipped was pressed, because the shipping day can be corrected later). A reminder: its day and hour.
+export function ownMark(alert, rule, item) { return ('own:' + alert + ':' + (rule.not || rule.when) + ':' + item.ref + ':' + (rule.not ? item.mark || item.start : rule.hour)).substring(0, 200); }
+// written down instead of a ring when too many came at once: the screen shows them, and they never ring later all together. It counts for
+// this time that the alert is ON (since): switched on again, it asks about them again.
+export function heldMark(mark, since) { return ('held:' + (Date.parse(since) || 0) + ':' + mark).substring(0, 200); }
 
 // One change in words, for the list of changes. before may be null: that is the first version.
 export function ownChangeWords(before, after, nameOf) {
