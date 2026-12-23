@@ -1,4 +1,4 @@
-// The owner's list of tasks and rules: who answers for what, how long they have, and what a late hour costs. From December 23, 2026.
+// The owner's list of tasks and rules: who answers for what, how long they have, and what a late hour costs. From December 14, 2026.
 // Every save is a new version. A day keeps the rule that was in force on that day. Pure rules: no database, no current time.
 import { labels } from './work-grades';
 import { qualityStart } from './work-quality';
@@ -20,9 +20,10 @@ export const starts={
   money_in:{name:'Customer money shows in the Hub',group:'Money',done:['matched']},
   bill_in:{name:'A vendor bill is entered',group:'Money',done:['bill_validated']},
   wire_planned:{name:'A wire is planned',group:'Money',done:['wire_approved']},
-  workday:{name:'Every workday',group:'Calendar',done:['work']},
-  weekly:{name:'One day every week',group:'Calendar',done:['work']},
-  monthly:{name:'One day every month',group:'Calendar',done:['work']}
+  rate_ticket:{name:'A ticket asks for a shipping rate or a booking',group:'Tickets',done:['rate_saved']},
+  workday:{name:'Every workday',group:'Calendar',done:['work','pressed']},
+  weekly:{name:'One day every week',group:'Calendar',done:['work','pressed']},
+  monthly:{name:'One day every month',group:'Calendar',done:['work','pressed']}
 };
 export const dones={
   left_pending:'The order is no longer Pending, or the load date is taken out',
@@ -36,12 +37,14 @@ export const dones={
   matched:'The payment is matched to its invoice or order',
   bill_validated:'The bill is validated',
   wire_approved:'The final approval is given by the planned send date',
-  work:'At least one of the chosen kinds of work is recorded by the end of that day'
+  rate_saved:'A rate, quote or booking for that place, or with the ticket number in it, is saved in Shipping',
+  work:'At least one of the chosen kinds of work is recorded by the end of that day',
+  pressed:'The person presses Done, and a second person confirms it'
 };
 // Only these clocks run in hours. The others are done or not done on their day.
-export const timed=start=>['load_date','loading','shipped','money_in','bill_in'].includes(start);
+export const timed=start=>['load_date','loading','shipped','money_in','bill_in','rate_ticket'].includes(start);
 
-// The rules Max set on December 23, 2026. from = where today's responsible person is already recorded in the Hub.
+// The rules the owner set on December 23, 2026. from = where today's responsible person is already recorded in the Hub.
 export const defaults={
   pending_load:{name:'Load date typed: leave Pending',starts:'load_date',done:'left_pending',hours:8,night:true,beforeLoading:true,from:['owner','order_status']},
   in_process:{name:'Load date typed: Shipping In Process',starts:'load_date',done:'in_process',hours:12,night:true,beforeLoading:true,waitsDeposit:true,from:['owner','order_status']},
@@ -50,6 +53,7 @@ export const defaults={
   ship_day:{name:'Marked Shipped on the loading day',starts:'loading',done:'shipped',hours:0,dayEnd:true,from:['duty','ship_day']},
   orange:{name:'Orange boxes after shipping',starts:'shipped',done:'orange',hours:24,from:null},
   invoice_docs:{name:'Invoice and client documents',starts:'shipped',done:'invoice_docs',hours:48,from:['duty','client_docs']},
+  rates:{name:'Shipping rate or booking for a ticket',starts:'rate_ticket',done:'rate_saved',hours:48,from:['owner','rate_entered']},
   crm:{name:'CRM update',starts:'workday',done:'work',kinds:['crm_update','crm_followup','customer_created'],from:['owner','crm_update']},
   wire_final:{name:'Final wire approval',starts:'wire_planned',done:'wire_approved',from:['owner','wire_signoff_2']}
 };
@@ -105,6 +109,11 @@ export function checkRule(raw,active) {
     if(!kinds.every(k=>kindsFor(list).includes(k))) return {error:'Keep US work and Egypt work on separate tasks.'};
     rule.kinds=kinds;
   }
+  // Who confirms a pressed Done. Nobody chosen = the owner.
+  if(raw.done==='pressed' && raw.checker) {
+    if(!uuid.test(raw.checker) || (active && !active.has(raw.checker))) return {error:'Choose an active team member to confirm.'};
+    rule.checker=raw.checker;
+  }
   const people=Array.isArray(raw.people) ? raw.people : null;
   if(!people || people.length>maxPeople) return {error:'Choose up to '+maxPeople+' people.'};
   const seen=new Set();
@@ -116,6 +125,7 @@ export function checkRule(raw,active) {
   }
   if(people.length && people.reduce((sum,p)=>sum+p.share,0)!==100) return {error:'The percentages must add up to 100.'};
   if(raw.on && !people.length) return {error:'Choose who is responsible, or turn the task off.'};
+  if(rule.checker && seen.has(rule.checker)) return {error:'The person who confirms cannot be one of the people who do the task.'};
   rule.people=people.map(p=>({id:p.id,share:p.share})).sort((a,b)=>b.share-a.share);
   return {rule};
 }

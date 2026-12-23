@@ -60,6 +60,8 @@ export function canGet(needs, ctx) {
   if (needs === 'invoice') { return userHasPermission(ctx, 'invoices.view'); }                                                         // the door of Ask Max
   if (needs === 'bills') { return userHasPermission(ctx, 'accounting.view') && userHasPermission(ctx, 'bills.manage'); }               // the door of "validate a bill"
   if (needs === 'ticket') { return ctx.isSuperAdmin === true || !(ctx.deny && ctx.deny.Tickets === true); }
+  if (needs === 'work') { return true; }                                                                                               // a task of Tasks and rules: anybody on the team
+  if (needs === 'orders') { return userHasPermission(ctx, 'accounting.view') && (userHasPermission(ctx, 'orders.monitor') || userHasPermission(ctx, 'orders.manage')); } // the door of the Order Monitor
   return false;
 }
 // Which of these people can get this alert now: { id: true }, or null when that could not be read.
@@ -114,7 +116,7 @@ async function teamWithRights(db) {
   var ctxs = await Promise.all(active.map(function (x) { return loadUserPermissions(db, x.id).then(function (c) { return c; }, function () { return null; }); }));
   if (ctxs.some(function (c) { return !c || (c.readError && c.isSuperAdmin !== true); })) { return { ok: false, people: [], all: all }; }
   var people = active.map(function (x, i) {
-    return { id: x.id, name: all[x.id].name, can: { sign: canGet('sign', ctxs[i]), invoice: canGet('invoice', ctxs[i]), bills: canGet('bills', ctxs[i]), ticket: canGet('ticket', ctxs[i]) }, top: x.role === 'super_admin' };
+    return { id: x.id, name: all[x.id].name, can: { sign: canGet('sign', ctxs[i]), invoice: canGet('invoice', ctxs[i]), bills: canGet('bills', ctxs[i]), ticket: canGet('ticket', ctxs[i]), work: canGet('work', ctxs[i]) }, top: x.role === 'super_admin' };
   });
   people.sort(function (a, b) { return a.name.localeCompare(b.name); });
   return { ok: true, people: people, all: all };

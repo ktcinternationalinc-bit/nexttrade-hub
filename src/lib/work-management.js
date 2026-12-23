@@ -1,7 +1,7 @@
 import { rounded } from './work-grades';
 
 const earlier = { attendance:40, productivity:35, timely:25 };
-// Timeliness is part of the one Quality grade from December 23, 2026.
+// Timeliness is part of the one Quality grade from December 14, 2026.
 const current = { attendance:40, productivity:35, quality:25 };
 const bounded = n => Math.min(100,Math.max(0,n));
 

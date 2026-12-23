@@ -14,6 +14,7 @@
           "tabs": [
             { "id": "feed", "label": "Work feed & home", "t": "dashboard" },
             { "id": "waiting", "label": "Waiting for me (bills & wires)", "t": "accounting", "s": "waiting" },
+            { "id": "mytasks", "label": "My tasks", "t": "mytasks" },
             { "id": "mydaysuper", "label": "Out of the ordinary (new · try-out)", "t": "mydaysuper" }
           ]
         },

@@ -6,16 +6,19 @@ require('sucrase/register');
 // A minimal stand-in for the database client: the same calls, the same answers.
 function database(tables,{fail=[],rpc={}}={}) {
   const get=(row,path)=>path.split(/->>?/).reduce((v,k)=>v==null ? v : v[k],row);
+  const keysOf={work_task_rules_32:['task','version'],work_day_ratings_32:['person','day','version'],work_mistakes_32:['event','version'],work_done_32:['task','day','version'],
+    work_excused_32:['line','version'],work_report_cards_32:['person','first_day','last_day','version'],work_settings_32:['version'],hub_alert_marks:['mark']};
   return {tables,from(name) {
     const tests=[]; let single=false, top=null, sorts=[], range=null, adding=null;
     const run=()=>{
       if(fail.includes(name)) return {data:null,error:{code:'XX000'}};
       if(!tables[name]) return {data:null,error:{code:'PGRST205'}};
       if(adding) {
-        const keys={work_task_rules_32:['task','version'],work_day_ratings_32:['person','day','version'],work_mistakes_32:['event','version']}[name];
-        if(tables[name].some(r=>keys.every(k=>String(r[k])===String(adding[k])))) return {data:null,error:{code:'23505'}};
-        tables[name].push({id:tables[name].length+1,effective:adding.effective??'2026-12-29',created_at:'2026-12-29T15:00:00Z',...adding});
-        return {data:null,error:null};
+        const keys=keysOf[name]||(adding.answers!=null ? ['answers'] : ['id']);
+        if(tables[name].some(r=>keys.every(k=>r[k]!==undefined && String(r[k])===String(adding[k])))) return {data:null,error:{code:'23505'}};
+        const row={id:tables[name].length+1,effective:adding.effective??'2026-12-29',created_at:'2026-12-29T15:00:00Z',...structuredClone(adding)};
+        tables[name].push(row);
+        return {data:[row],error:null};
       }
       let rows=tables[name].filter(r=>tests.every(t=>t(r)));
       for(const [key,up] of sorts.reverse()) rows=[...rows].sort((a,b)=>(a[key]>b[key]?1:a[key]<b[key]?-1:0)*(up?1:-1));
@@ -24,17 +27,14 @@ function database(tables,{fail=[],rpc={}}={}) {
       return {data:single ? rows[0]??null : structuredClone(rows),error:null};
     };
     const q={select(){return q},insert(row){adding=row;return q},
-      eq(k,v){tests.push(r=>String(get(r,k))===String(v));return q},gte(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))>=String(v));return q},
+      eq(k,v){tests.push(r=>String(get(r,k))===String(v));return q},neq(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))!==String(v));return q},lte(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))<=String(v));return q},gte(k,v){tests.push(r=>get(r,k)!=null && String(get(r,k))>=String(v));return q},
       in(k,list){tests.push(r=>list.includes(get(r,k)));return q},or(){tests.push(r=>r.voided!==true);return q},
       order(k,o){sorts.push([k,o?.ascending!==false]);return q},range(a,b){range=[a,b];return q},limit(n){top=n;return q},maybeSingle(){single=true;return q},
       then(ok,no){return Promise.resolve().then(run).then(ok,no)}};
     return q;
   },rpc(name,args){return rpc[name](args)}};
 }
-module.exports={database};
-if(require.main!==module) return;
-
-const {qualityFacts,readTasks,saveTask,saveRating,saveAnswer,buildOrder,taskItems}=require('../src/lib/work-quality-server');
+const {withWarnings,openWork,qualityFacts,readTasks,saveTask,saveRating,saveAnswer,buildOrder,taskItems}=require('../src/lib/work-quality-server');
 const {workDays}=require('../src/lib/work-grade-server');
 const id=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-4'+String(n).repeat(3)+'-8'+String(n).repeat(3)+'-'+String(n).repeat(12);
 const [ADA,BEN,CAM,BOSS]=[1,2,3,9].map(id);
@@ -45,7 +45,9 @@ const base={hours:0,rate:2,rateAfter:4,people:[],kinds:[],on:true};
 function world() {
   const fact=(order_id,fact,date,clock,value)=>({order_id,fact,seen_at:et(date,clock),value});
   return {
-    users:[ADA,BEN,CAM].map(u=>({id:u,active:true,role:'team',reports_to:BOSS,email:u[0]+'@example.org'})).concat({id:BOSS,active:true,role:'super_admin',email:'boss@example.org'}),
+    users:[ADA,BEN,CAM].map((u,i)=>({id:u,name:['Ada Reed','Ben Cole','Cam Diaz'][i],active:true,role:'team',reports_to:BOSS,email:u[0]+'@example.org'})).concat({id:BOSS,name:'Bo Lane',active:true,role:'super_admin',email:'boss@example.org'}),
+    hub_owner:[{person_id:BOSS}],work_done_32:[],work_excused_32:[],work_settings_32:[],work_report_cards_32:[],work_card_replies_32:[],order_alerts:[],attendance_calendar_30:[],
+    shipping_rates:[],shipping_quotes:[],shipping_bookings:[],
     work_task_rules_32:[{id:1,task:'invoice_docs',version:1,effective:'2026-12-23',created_at:et('2026-12-23','09:00'),changed_by:BOSS,
       rule:{...base,name:'Invoice and client documents',starts:'shipped',done:'invoice_docs',hours:48,people:share([ADA,70],[BEN,30])}}],
     work_difficulty_versions:[{version:3,effective:'2026-12-16',ratings:{},co_owners:{},owners:{bank_match:ADA,crm_update:CAM,wire_signoff_2:BEN}}],
@@ -76,7 +78,10 @@ function world() {
 }
 const people=[ADA,BEN,CAM].map(p=>({id:p,days:[],calendar:{off:{},vacation:p===CAM?{'2026-12-26':true}:{}}}));
 const rows=[{person:CAM,date:'2026-12-24',kind:'crm_update',n:3},{person:CAM,date:'2026-12-29',kind:'crm_update',n:1},{person:BEN,date:'2026-12-24',kind:'wire_timely_pass',n:1},{person:BEN,date:'2026-12-28',kind:'wire_timely_fail',n:1},
-  {person:ADA,date:'2026-12-24',kind:'accuracy_pass',n:2},{person:BEN,date:'2026-12-24',kind:'quality_fail',n:1},{person:BEN,date:'2026-12-22',kind:'quality_fail',n:9}];
+  {person:ADA,date:'2026-12-24',kind:'accuracy_pass',n:2},{person:BEN,date:'2026-12-24',kind:'quality_fail',n:1},{person:BEN,date:'2026-12-12',kind:'quality_fail',n:9}];
+
+module.exports={database,world,people,rows,now,et,id,share,base,ADA,BEN,CAM,BOSS};
+if(require.main!==module) return;
 
 (async()=>{
   const facts=await qualityFacts(database(world()),people,rows,now), {[ADA]:ada,[BEN]:ben,[CAM]:cam}=facts.people;
@@ -95,7 +100,7 @@ const rows=[{person:CAM,date:'2026-12-24',kind:'crm_update',n:3},{person:CAM,dat
   assert.deepEqual(money.map(i=>[i.label,i.days]),[['Customer payment of 2026-12-23 for order 1009-41',[['2026-12-24',100,1]]],
     ['Customer payment of 2026-12-26',[['2026-12-28',90,1],['2026-12-29',60,1]]]]);
   // CRM: every workday, not on a vacation day, not on Sunday, and today only when it is done
-  assert.deepEqual(cam.items.filter(i=>i.task==='crm').map(i=>[i.label.slice(5),i.days[0][1]]),[['12-23',0],['12-24',100],['12-25',0],['12-28',0],['12-29',100]]);
+  assert.deepEqual(cam.items.filter(i=>i.task==='crm').map(i=>[i.label.slice(5),i.days[0][1]]),[...['14','15','16','17','18','19','21','22'].map(d=>['12-'+d,0]),['12-23',0],['12-24',100],['12-25',0],['12-28',0],['12-29',100]]);
   assert.deepEqual(ben.items.filter(i=>i.task==='wire_final').map(i=>i.days[0].slice(0,2)),[['2026-12-24',100],['2026-12-28',0]]);
   // mistakes: the person who validated it, only answered invoices, never the days before
   assert.deepEqual(ben.bad.map(b=>b.kind).sort(),['bill_reopened','check_failed','ticket_reopened']);
@@ -103,6 +108,17 @@ const rows=[{person:CAM,date:'2026-12-24',kind:'crm_update',n:3},{person:CAM,dat
   assert.deepEqual(facts.events.map(e=>[e.event,e.answer]),[['71','ours'],['72','undecided']]);
   assert.deepEqual(cam.ratings,[{date:'2026-12-24',points:5,note:'private words',version:2,was:[{points:10,note:'first',at:'2026-12-24T15:00:00Z'}]}]);
   assert.deepEqual(facts.watched,{orders:1,hidden:1});
+  // A ticket that was late long before the rules is late on the first day: no new days for it. Nobody changed it until the Hub wrote its owner down on the 15th.
+  const old=(moved)=>{ const w=world(); w.tickets.push({id:'t9',ticket_number:'T-9',priority:'high',created_at:et('2026-11-02','10:00'),title:'Old'});
+    w.ticket_grade_states_22.push({seq:9,ticket:'t9',recorded:et('2026-12-15','14:57'),owner_id:BEN,due:'2026-12-01',phase:'open'});
+    if(moved) w.audit_log.push({id:9,table_name:'tickets',action:'update',record_id:'t9',changed_by:BOSS,created_at:et('2026-12-14','12:00'),old_values:{assigned_to:ADA},new_values:{assigned_to:BEN}});
+    return qualityFacts(database(w),people,rows,now).then(f=>f.people[BEN].tickets.flatMap(([d,,l])=>l.filter(t=>t.ticket==='T-9').map(t=>[d.slice(5),t.score,t.late]))); };
+  assert.deepEqual((await old()).slice(0,3),[['12-14',65,1],['12-15',45,2],['12-16',0,3]]);
+  assert.equal((await old(true))[0][0],'12-15','somebody changed it before: only what was seen counts');
+  // Load dates before the Hub wrote them down come from its own warnings.
+  assert.deepEqual(withWarnings([{at:500,value:'2026-12-22 09:00'}],[{first_seen_at:new Date(300).toISOString(),scheduled:'2026-12-20 08:00:00'},{first_seen_at:new Date(100).toISOString(),scheduled:'2026-12-18 08:00:00'},
+    {first_seen_at:new Date(200).toISOString(),scheduled:'2026-12-18 08:00'},{first_seen_at:new Date(900).toISOString(),scheduled:'2026-12-01 08:00'},{first_seen_at:new Date(50).toISOString(),scheduled:null}]),
+    [{at:100,value:'2026-12-18 08:00'},{at:300,value:'2026-12-20 08:00'},{at:500,value:'2026-12-22 09:00'}]);
   // An order at Shipped without a clear warehouse time (it was reopened): the Hub uses the moment it saw it, and never calls it "not marked".
   const at=(day,clock,value)=>({at:Date.parse(et(day,clock)),value});
   const shipDay=[{task:'ship_day',history:[{version:0,effective:'2026-12-23',rule:{...base,name:'Marked Shipped',starts:'loading',done:'shipped',dayEnd:true,people:share([ADA,100])}}]}];
@@ -112,15 +128,29 @@ const rows=[{person:CAM,date:'2026-12-24',kind:'crm_update',n:3},{person:CAM,dat
   assert.ok(order([at('2026-12-23','09:00','preload'),at('2026-12-26','09:00','shipped')],loaded)[0][0][1]<100,'seen two days later');
   assert.deepEqual(order([at('2026-12-23','09:00','shipped')],at('2026-12-23','09:00','2026-12-18')),[],'already shipped at the first look: nobody is graded');
   assert.ok(order([at('2026-12-23','09:00','preload')],loaded)[0].length>1,'never marked: it counts every workday');
+  // The Hub's own warnings know older load dates. That does not tell when somebody pressed Shipped.
+  const look=et('2026-12-23','09:00'), gone=(load,facts={},rule={name:'Shipped',starts:'loading',done:'shipped',dayEnd:true})=>taskItems([{task:'x',history:[{version:0,effective:'2026-12-14',rule:{...base,...rule,people:share([ADA,100])}}]}],
+    {orders:[buildOrder('6',{load,stage:[{at:Date.parse(look),value:'shipped'}],...facts},null,'1009-6',null)],money:[],bills:[]},[],now);
+  const early=[at('2026-12-14','08:00','2026-12-15 09:00')];
+  assert.deepEqual(gone(early),[],'shipped before the first look: nobody knows when');
+  assert.deepEqual(gone(early,{},{name:'Pending',starts:'load_date',done:'left_pending',hours:8}),[]);
+  assert.deepEqual(gone(early,{},{name:'In process',starts:'load_date',done:'in_process',hours:12}),[]);
+  const papers={name:'Papers',starts:'shipped',done:'invoice_docs',hours:48};
+  assert.deepEqual(gone(undefined,{},papers),[],'an old order without any date is not "shipped now"');
+  assert.deepEqual(gone(undefined,{shipday:[{at:Date.parse(look),value:'2026-06-10'}]},papers),[]);
+  assert.equal(gone(undefined,{shipday:[{at:Date.parse(look),value:'2026-12-21'}]},papers).length,1,'the shipping day is known: the papers count');
+  // A wrong date in the past, put right the same day, is no miss. Left until the next day it is one.
+  const wrong=(day,clock)=>gone([at('2026-12-14','08:00','2026-12-20 09:00'),at('2026-12-15','13:15','2026-12-01 09:00'),at(day,clock,'2026-12-17 09:00')],{ship:[at(day,clock,et('2026-12-17','15:00'))]}).map(i=>i.scores.every(([,s])=>s===100));
+  assert.deepEqual(wrong('2026-12-15','13:30'),[true]); assert.deepEqual(wrong('2026-12-16','10:00'),[false,true]);
   console.log('PASS facts from tickets, orders, documents, money, calendar work, wires, mistakes and ratings');
 
-  assert.equal(await qualityFacts(database(world()),people,rows,Date.parse('2026-12-22T20:00:00Z')),null,'nothing before the first day');
+  assert.equal(await qualityFacts(database(world()),people,rows,Date.parse('2026-12-13T20:00:00Z')),null,'nothing before the first day');
   const {work_task_rules_32,...before}=world();
   assert.equal(await qualityFacts(database(before),people,rows,now),null,'before the tables exist the grade stays as it was');
   await assert.rejects(qualityFacts(database(world(),{fail:['bank_transactions']}),people,rows,now),'an unreadable record is never a miss');
 
   // a manager gets only the own team, without the notes, the rules or the reopened list
-  const summary={session_supervisor_summary_30:()=>({data:people}),work_grade_days_31:()=>({order(){return this},range:()=>({data:rows.filter(r=>r.date<='2026-12-22').map(r=>({...r,day:r.date}))})})};
+  const summary={session_supervisor_summary_30:()=>({data:people}),work_grade_days_31:()=>({order(){return this},range:()=>({data:rows.filter(r=>r.date<='2026-12-14').map(r=>({...r,day:r.date}))})})};
   const Real=Date; global.Date=class extends Real{constructor(...a){super(...(a.length?a:[now]))} static now(){return now}};
   try {
     const db=database({...world(),users:world().users.map(u=>u.id===CAM?{...u,reports_to:BEN}:u)},{rpc:summary});
@@ -128,7 +158,10 @@ const rows=[{person:CAM,date:'2026-12-24',kind:'crm_update',n:3},{person:CAM,dat
     const mine=await workDays(db,{id:BEN,role:'admin'},{},quiet);
     assert.deepEqual(Object.keys(mine.quality.people),[CAM]); assert.ok(!mine.quality.tasks && !mine.quality.events && !mine.quality.people[CAM].ratings[0].was && !/private words/.test(JSON.stringify(mine)));
     const all=await workDays(db,{id:BOSS,role:'super_admin'},{},quiet);
-    assert.equal(all.quality.tasks.length,9); assert.ok(/private words/.test(JSON.stringify(all)));
+    assert.equal(all.quality.tasks.length,10); assert.ok(/private words/.test(JSON.stringify(all)));
+    // another super admin sees every grade, but not the rules, the notes or the owner's lists
+    const second=await workDays(database({...world(),hub_owner:[{person_id:CAM}]},{rpc:summary}),{id:BOSS,role:'super_admin'},{},quiet);
+    assert.ok(!second.quality.tasks && !second.quality.events && !second.quality.excused && !second.quality.settings && !/private words/.test(JSON.stringify(second)));
     const broken=await workDays(database(world(),{rpc:summary,fail:['tickets']}),{id:BOSS,role:'super_admin'},{},quiet);
     assert.equal(broken.qualityFailed,true); assert.ok(!broken.quality && broken.scope.length);
   } finally { global.Date=Real; }
@@ -142,12 +175,14 @@ const rows=[{person:CAM,date:'2026-12-24',kind:'crm_update',n:3},{person:CAM,dat
   assert.equal(r.status,200); assert.equal(T.work_task_rules_32.length,2); assert.equal(T.work_task_rules_32[0].rule.people[0].share,70,'the old line stays');
   assert.equal(r.tasks.find(t=>t.task==='invoice_docs').history.length,3);
   assert.equal((await saveTask(db,BOSS,change)).status,409,'a second window');
+  for(const [from,status] of [['2026-12-13',400],['2026-12-30',400],['x',400]]) assert.equal((await saveTask(db,BOSS,{...change,version:2,from},now)).status,status,from);
+  r=await saveTask(db,BOSS,{...change,version:2,from:'2026-12-14'},now); assert.equal(r.status,200); assert.equal(T.work_task_rules_32.at(-1).effective,'2026-12-14','the owner can let it count from the first day');
   r=await saveTask(db,BOSS,{task:null,rule:{...docsRule.rule,name:'Call the port'}}); assert.equal(r.task,'own_call_the_port');
   assert.equal((await saveTask(db,BOSS,{task:'nothing',version:0,rule:docsRule.rule})).status,404);
   assert.equal((await saveTask(db,BOSS,{task:'crm',version:0,rule:{...docsRule.rule,people:share([id(7),100])}})).status,400);
   const rate=x=>saveRating(db,BOSS,{member:ADA,day:'2026-12-28',points:-10,note:' late \n again ',version:0,...x},now);
   assert.deepEqual((await rate({})).rating,{date:'2026-12-28',points:-10,note:'late again',version:1});
-  for(const [x,status] of [[{},409],[{day:'2026-12-22'},400],[{day:'2026-12-30'},400],[{points:7},400],[{points:'5'},400],[{member:'x'},400],[{member:id(7)},400],[{note:'x'.repeat(501)},400]]) assert.equal((await rate(x)).status,status,JSON.stringify(x));
+  for(const [x,status] of [[{},409],[{day:'2026-12-13'},400],[{day:'2026-12-30'},400],[{points:7},400],[{points:'5'},400],[{member:'x'},400],[{member:id(7)},400],[{note:'x'.repeat(501)},400]]) assert.equal((await rate(x)).status,status,JSON.stringify(x));
   assert.equal((await rate({version:1,points:0})).status,200); assert.equal(T.work_day_ratings_32.length,4,'a change is a new line');
   assert.equal((await saveAnswer(db,BOSS,{event:'72',answer:'ours',version:0})).status,200); assert.equal(T.work_mistakes_32.at(-1).person,ADA);
   assert.equal((await saveAnswer(db,BOSS,{event:'72',answer:'changed',version:1})).status,200);
@@ -162,7 +197,8 @@ const rows=[{person:CAM,date:'2026-12-24',kind:'crm_update',n:3},{person:CAM,dat
   const body={action:'rating',member:BEN,day:'2026-12-23',points:5,note:'',version:0};
   assert.equal(await post(body),401); who={userId:BEN,role:'admin',db}; assert.equal(await post(body),403);
   who={userId:null,role:'super_admin',db}; assert.equal(await post(body),403); assert.equal(T.work_day_ratings_32.length,lines,'nothing saved');
-  who={userId:BOSS,role:'super_admin',db};
-  assert.equal(await post({action:'toString'}),400); assert.equal(await post(null,'{'),400); assert.equal(await post(null,'x'.repeat(13000)),413); assert.equal(await post(body),200);
+  T.hub_owner=[{person_id:CAM}]; who={userId:BOSS,role:'super_admin',db}; assert.equal(await post(body),403,'a super admin who is not the owner'); assert.equal(T.work_day_ratings_32.length,lines);
+  delete T.hub_owner; assert.equal(await post(body),503,'without the owner list nobody can save'); T.hub_owner=[{person_id:BOSS}];
+  assert.equal(await post({action:'toString'}),400); assert.equal(await post(null,'{'),400); assert.equal(await post(null,'x'.repeat(200001)),413); assert.equal(await post(body),200);
   console.log('PASS only the owner can save');
 })().catch(error=>{ console.error(error); process.exit(1); });

@@ -11,6 +11,7 @@ import { ASK_TABLE } from './preload-ask';
 import { MARKS_TABLE, PASS_WITHIN_MS, BILLS_EVERY_MS, alertRow, toPassOn, passMark, lateMark, billsMark, inTheDay, ticketIsLate, whoGets } from './alert-rules';
 import { readRules, mayGet, ownerId } from './alert-rules-server';
 import { etDateStr, etHour } from './et-time';
+import { taskAlerts } from './work-alerts-server'; // the three alerts of Tasks and rules (off until the owner switches them on)
 
 export var WATCH_WAIT_MS = 9000;   // the job answers after this long at the latest
 export var LATE_AT_ONCE = 20;      // late tickets rung about in one run; the rest 10 minutes later
@@ -186,7 +187,7 @@ async function lateTickets(db, rule, env, now) {
   return n;
 }
 
-// The whole look. Answers { ok, note, passed, bills, late } and never throws.
+// The whole look. Answers { ok, note, passed, bills, late } (and tasks, when a task alert is on) and never throws.
 export async function watchAlerts(db, env, nowMs) {
   var out = { ok: true, note: '', passed: 0, bills: 0, late: 0 };
   try {
@@ -200,8 +201,10 @@ export async function watchAlerts(db, env, nowMs) {
       passOn(db, saved.rules, env, now).catch(function () { return 0; }),
       day ? newBills(db, saved.rules.bill_check, env, now).catch(function () { return 0; }) : 0,
       day ? lateTickets(db, saved.rules.ticket_late, env, now).catch(function () { return 0; }) : 0,
+      day ? taskAlerts(db, saved.rules, env, now, claim).catch(function () { return 0; }) : 0,
     ]);
     out.passed = done[0]; out.bills = done[1]; out.late = done[2];
+    if (done[3]) { out.tasks = done[3]; }
     return out;
   } catch (e) { out.ok = false; out.note = 'error'; return out; }
 }

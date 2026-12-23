@@ -1,9 +1,10 @@
-// One Quality grade (quality, accuracy and timeliness together), from December 23, 2026. Pure rules: no database, no current time.
+// One Quality grade (quality, accuracy and timeliness together), from December 14, 2026. Pure rules: no database, no current time.
 // Earlier dates keep the five separate grades in work-grades.js. Nothing here changes a grade that ends before the start date.
 import { nyLocalToUtcMs } from './order-lifecycle';
 import { shift } from './supervisor-time';
 
-export const qualityStart='2026-12-23';
+export const qualityStart='2026-12-14';
+export const startWords=new Date(qualityStart+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',month:'long',day:'numeric',year:'numeric'});
 export const qualityWeights={attendance:35,productivity:30,efficiency:10,quality:25};
 export const qualityParts={tickets:35,duties:35,mistakes:30};
 export const partNames={tickets:'Tickets',duties:'Responsibilities',mistakes:'Mistakes'};
@@ -191,14 +192,19 @@ function loadClock(order,rule,finished,{moving,hold}) {
     const s=list[i];
     if(!s.value) { start=null; continue; }
     start??=s.from;
-    const loading=loadMoment(s.value), end=order.ended!=null && (s.to==null || order.ended<s.to) ? order.ended : s.to;
+    const loading=loadMoment(s.value);
+    // Done before the Hub wrote down any load date of this order: nobody knows when it was typed, so only the loading hour can be checked.
+    if(s.first && rule.starts!=='loading' && finished!=null && finished<=s.from)
+      return finished<=loading ? [{start:finished,due:loading,done:finished}] : [];
+    const end=order.ended!=null && (s.to==null || order.ended<s.to) ? order.ended : s.to;
     let due;
     if(rule.starts==='loading') {
       due=rule.dayEnd ? dayEnd(s.value.slice(0,10)) : loading+rule.hours*HOUR;
-      // Already past when the Hub looked at this order for the first time: nobody knows what stood there before.
-      if(s.first && due<s.from) {
-        if(finished!=null && finished>due && finished<=s.from) return items;
-        if(finished==null || finished>due) due=s.from;
+      // Already past when it was typed. The clock never ends before that: a wrong date put right the same day costs nothing.
+      // First look of the Hub: nobody knows what stood there before.
+      if(due<s.from) {
+        if(s.first && finished!=null && finished>due && finished<=s.from) return items;
+        if(finished==null || finished>due) due=rule.dayEnd && !s.first ? dayEnd(etDay(s.from)) : s.from;
       }
     } else {
       due=clockDue(rule,start);
@@ -229,9 +235,12 @@ function finishedLater(list,i,finished,order) {
   return finished!=null && (out==null || finished<out) ? finished : out;
 }
 
-// order = {load,deposit,orange:[{at,value}], left, inProcess, shipped, shippedDay, invoiced, papers, papersNotNeeded, ended}
+// order = {load,deposit,orange:[{at,value}], left, inProcess, shipped, unseen, shippedDay, invoiced, papers, papersNotNeeded, ended}
 export function orderItems(order,rule,now) {
   const known=m=>m!=null && m<=now ? m : null;
+  const step={left_pending:'left',in_process:'inProcess',shipped:'shipped'}[rule.done], unseen=name=>!!order.unseen?.includes(name);
+  // Done before the Hub's first look at this order, nobody knows when: it can be on time, never late.
+  if(step && unseen(step)) return orderItems({...order,unseen:order.unseen.filter(n=>n!==step)},rule,now).filter(i=>!(i.done>=order[step] && i.done>i.due));
   if(['load_date','loading'].includes(rule.starts)) {
     if(rule.done==='left_pending') return loadClock(order,rule,known(order.left),{moving:false});
     if(rule.done==='in_process') {
@@ -258,7 +267,7 @@ export function orderItems(order,rule,now) {
     if(order.ended!=null) return [];                                       // cancelled, or no longer in the warehouse list
     const pressed=known(order.shipped);
     const byDate=order.shippedDay ? dayEnd(order.shippedDay) : null;
-    if(pressed==null && (byDate==null || byDate>now)) return [];
+    if((pressed==null || unseen('shipped')) && (byDate==null || byDate>now)) return [];   // not shipped, or nobody knows when
     const start=Math.min(...[pressed,byDate].filter(m=>m!=null));
     if(start<dayStart(rule.shippedSince||'2026-12-01')) return [];
     let due=addHours(start,rule.hours,rule.sunday);

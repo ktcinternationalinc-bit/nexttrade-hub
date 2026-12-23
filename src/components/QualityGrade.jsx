@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { rounded } from '../lib/work-grades';
-import { qualityParts, partNames, qualityStart, mistakeCost, minimumChecks } from '../lib/work-quality';
+import { qualityParts, partNames, qualityStart, startWords, mistakeCost, minimumChecks } from '../lib/work-quality';
 
 const muted={color:'#c2d2e6',fontSize:12,lineHeight:1.5};
 const cell={textAlign:'right',padding:'8px 10px',borderBottom:'1px solid #2e4259',fontSize:13,verticalAlign:'top',fontVariantNumeric:'tabular-nums'};
@@ -32,7 +32,26 @@ function ticketWords(t) {
   return words.join(', ')||'Up to date';
 }
 
-export default function QualityGrade({p}) {
+// Owner only: this line does not count, with a reason. The line leaves the grade at the next refresh and can be put back.
+function NotCounted({line,name,excuse}) {
+  const [open,setOpen]=useState(false);
+  const [note,setNote]=useState('');
+  const [state,setState]=useState('');
+  async function save() {
+    setState('busy');
+    try { await excuse(line,name,note); setState('done'); } catch(e) { setState(e.message); }
+  }
+  if(state==='done') return <span role="status" style={{color:'#8ce8c5',fontWeight:650}}>Taken off</span>;
+  if(!open) return <button type="button" aria-label={'Does not count: '+name} style={{color:'#bae1ff',background:'transparent',border:'1px solid #516984',borderRadius:4,padding:'3px 8px',fontSize:12,fontWeight:650,cursor:'pointer',whiteSpace:'nowrap'}} onClick={()=>setOpen(true)}>Does not count</button>;
+  return <span style={{display:'grid',gap:6,minWidth:190}}>
+    <input aria-label="Why it does not count" autoFocus placeholder="Why? (a few words)" maxLength={500} value={note} onChange={e=>{setNote(e.target.value);setState('');}} style={{background:'#081522',color:'#f1f7ff',border:'1px solid #627d99',borderRadius:4,padding:'6px 8px',fontSize:13}}/>
+    <span style={{display:'flex',gap:6}}><button type="button" disabled={state==='busy'} style={{background:'#8ad4ff',color:'#07172b',border:0,borderRadius:4,padding:'5px 10px',fontSize:12,fontWeight:700,cursor:'pointer'}} onClick={save}>{state==='busy'?'Saving…':'Save'}</button>
+      <button type="button" style={{background:'transparent',color:'#edf5ff',border:'1px solid #516984',borderRadius:4,padding:'5px 10px',fontSize:12,cursor:'pointer'}} onClick={()=>{setOpen(false);setState('');}}>Cancel</button></span>
+    {state && state!=='busy' && <span role="alert" style={{color:'#ffb1a8'}}>{state}</span>}</span>;
+}
+
+// excuse = the owner can take a line off. Without it (an employee, a manager) the list is only for reading.
+export default function QualityGrade({p,excuse}) {
   const q=p.sample.quality;
   const [all,setAll]=useState(false);
   if(!q?.parts) return null;
@@ -55,14 +74,14 @@ export default function QualityGrade({p}) {
       <tbody>{q.lines.map(l=><tr key={l.task}><td style={left}>{l.name}</td><td style={cell}>{l.items}</td><td style={cell}>{l.onTime}</td><td style={cell}><Score n={l.team}/></td>
         <td style={cell}>{Math.round(l.share*100)}%</td><td style={cell}><Score n={l.score}/></td></tr>)}</tbody></table></div>}
     {late.length>0 && <div style={{marginTop:14}}><b>What was late or missed</b><div style={{overflowX:'auto'}}><table style={table} aria-label="Late or missed"><thead style={{background:'#192d44'}}><tr>
-      {['Item','Responsibility','Due','Finished','Score'].map((h,i)=><th key={h} style={i===4?cell:left}>{h}</th>)}</tr></thead>
-      <tbody>{shown.map((e,i)=><tr key={i}><td style={left}>{/^\d{4}-/.test(e.label)?date(e.label):e.label}</td><td style={left}>{e.name}</td>
-        <td style={left}>{e.due==null?'That day':clock.format(e.due)}</td><td style={left}>{lateWords(e)}</td><td style={cell}><Score n={e.score}/></td></tr>)}</tbody></table></div>
+      {['Item','Responsibility','Due','Finished','Score',...(excuse?['Owner']:[])].map((h,i)=><th key={h} style={i===4?cell:left}>{h}</th>)}</tr></thead>
+      <tbody>{shown.map((e,i)=><tr key={e.task+e.label+i}><td style={left}>{/^\d{4}-/.test(e.label)?date(e.label):e.label}</td><td style={left}>{e.name}</td>
+        <td style={left}>{e.due==null?'That day':clock.format(e.due)}</td><td style={left}>{lateWords(e)}</td><td style={cell}><Score n={e.score}/></td>{excuse && <td style={left}><NotCounted key={e.task+e.label} line={e.task+'|'+e.label} name={e.name+': '+e.label} excuse={excuse}/></td>}</tr>)}</tbody></table></div>
       {late.length>8 && <button type="button" style={{color:'#bae1ff',background:'transparent',fontWeight:700,padding:'6px 0',cursor:'pointer'}} onClick={()=>setAll(!all)}>{all?'Show fewer':'Show all '+late.length}</button>}</div>}
     {q.ticketList.length>0 && <div style={{marginTop:14}}><b>Tickets</b><div style={{overflow:'auto',maxHeight:290}}><table style={table} aria-label="Tickets"><thead style={{background:'#192d44'}}><tr>
-      {['Ticket','Where it stands','Days counted','Average'].map((h,i)=><th key={h} style={i<2?left:cell}>{h}</th>)}</tr></thead>
-      <tbody>{q.ticketList.map(t=><tr key={t.ticket}><td style={left}>{t.ticket}</td><td style={left}>{ticketWords(t)}</td><td style={cell}>{t.days}</td><td style={cell}><Score n={t.average}/></td></tr>)}</tbody></table></div></div>}
-    {q.bad.length>0 && <div style={{marginTop:14}}><b>Mistakes</b>{q.bad.map((b,i)=><div key={i} style={{color:'#ffb1a8'}}>{date(b.date)} · {reasons[b.kind]} · {b.label} · counts as {mistakeCost[b.kind]??5}</div>)}</div>}
+      {['Ticket','Where it stands','Days counted','Average',...(excuse?['Owner']:[])].map((h,i)=><th key={h} style={i<2?left:cell}>{h}</th>)}</tr></thead>
+      <tbody>{q.ticketList.map(t=><tr key={t.ticket}><td style={left}>{t.ticket}</td><td style={left}>{ticketWords(t)}</td><td style={cell}>{t.days}</td><td style={cell}><Score n={t.average}/></td>{excuse && <td style={cell}>{t.average<85 && <NotCounted line={'ticket|'+t.ticket} name={t.ticket} excuse={excuse}/>}</td>}</tr>)}</tbody></table></div></div>}
+    {q.bad.length>0 && <div style={{marginTop:14}}><b>Mistakes</b>{q.bad.map((b,i)=><div key={b.key||i} style={{color:'#ffb1a8',display:'flex',flexWrap:'wrap',alignItems:'center',gap:10,padding:'3px 0'}}><span>{date(b.date)} · {reasons[b.kind]} · {b.label} · counts as {mistakeCost[b.kind]??5}</span>{excuse && b.key && <NotCounted line={'mistake|'+b.key} name={b.label} excuse={excuse}/>}</div>)}</div>}
     {q.ratings.length>0 && <div style={{marginTop:14}}><b>Owner’s rating</b>{q.ratings.map(r=><div key={r.date}>{date(r.date)} · <b style={{color:r.points>0?'#8ce8c5':'#ffaaa9'}}>{r.points>0?'+':'−'}{Math.abs(r.points)}</b>{r.note?' · '+r.note:''}</div>)}
       {p.beforeRating!=null && <div style={muted}>The whole grade moves from {p.beforeRating} to {p.management?.personal??p.overall} in this period.</div>}</div>}
   </section>;
@@ -70,9 +89,9 @@ export default function QualityGrade({p}) {
 
 export function QualityRules() {
   return <>
-    <p><b>Quality · 25%</b> From December 23, 2026 quality, accuracy and timeliness are one grade with three parts. Tickets count for 35%, Responsibilities for 35% and Mistakes for 30%. A part that does not apply is left out and the others share its weight. Periods that end before that date keep the earlier grades.</p>
+    <p><b>Quality · 25%</b> From {startWords} quality, accuracy and timeliness are one grade with three parts. Tickets count for 35%, Responsibilities for 35% and Mistakes for 30%. A part that does not apply is left out and the others share its weight. Periods that end before that date keep the earlier grades.</p>
     <p><b>Tickets</b> Each open ticket gets a score every workday, Monday to Saturday, for its owner. Updated that day is 100. Updated within the last two workdays is 85. Each silent workday after that takes 25 off, and each workday past the due date takes 20 off. Without a due date the priority decides: Critical 1 workday, High 3, Medium 5, Low 10. Everyone has one built-in ticket worth 85, so one ticket cannot decide a grade. A real sentence or a change of status, priority, title or description is an update. On Hold and Blocked are not excused. Moving a due date after it has passed does not erase the delay.</p>
-    <p><b>Responsibilities</b> Work finished on time gets 100. Late work loses points every hour until it is done, normally 2 an hour for the first 24 hours and 4 an hour after that. Work that is still open counts again every workday. Sunday hours are left out. People who share a task lose only their own share of the points. On vacation and days off the share moves to the others. Every line also starts with one built-in item worth 85.</p>
+    <p><b>Responsibilities</b> Work finished on time gets 100. Late work loses points every hour until it is done, normally 2 an hour for the first 24 hours and 4 an hour after that. Work that is still open counts again every workday. Sunday hours are left out. A ticket that asks for a shipping rate or a booking needs a line in Shipping within 48 hours, beside its own update. For work the Hub cannot see, the person presses Done and a second person confirms it. The owner can take a line off with a reason. People who share a task lose only their own share of the points. On vacation and days off the share moves to the others. Every line also starts with one built-in item worth 85.</p>
     <p><b>Mistakes</b> Good work is a validated bill, an approved invoice, a closed ticket or a passed check. One mistake costs as much as {mistakeCost.bill_reopened} good pieces of work. A reopened invoice costs {mistakeCost.invoice_reopened}, only when it was our mistake, and only for the person who made it. At least {minimumChecks} pieces are needed.</p>
     <p><b>Owner’s rating</b> The owner can rate a day from −20 to +10. It moves that day’s whole grade and is spread over the workdays of a longer period.</p>
   </>;

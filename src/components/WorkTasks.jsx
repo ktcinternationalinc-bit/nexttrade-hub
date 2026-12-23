@@ -3,14 +3,15 @@
 import { useEffect, useState } from 'react';
 import { labels } from '../lib/work-grades';
 import { qualityStart, ratingChoices, isSunday } from '../lib/work-quality';
+import ReportCards from './ReportCards';
 import { starts, dones, lists, flags, flagNames, flagApplies, timed, startsFor, kindsFor, maxPeople } from '../lib/work-tasks';
 
-const row={display:'flex',alignItems:'center',flexWrap:'wrap',gap:10};
-const button={fontSize:13,fontWeight:650,borderWidth:1,borderStyle:'solid',borderColor:'#516984',color:'#edf5ff',background:'#1b2e46',borderRadius:6,padding:'8px 12px',cursor:'pointer'};
-const primary={...button,color:'#07172b',background:'#8ad4ff',borderColor:'#8ad4ff'};
-const muted={color:'#bcd1e7',fontSize:12};
-const field={border:'1px solid #627d99',background:'#081522',color:'#f1f7ff',borderRadius:5,padding:'8px 9px',colorScheme:'dark',fontSize:14,maxWidth:'100%'};
-const box={background:'#101f33',border:'1px solid #3b536e',borderRadius:8,padding:14,margin:'10px 0',fontSize:13,color:'#eef6ff',lineHeight:1.5};
+export const row={display:'flex',alignItems:'center',flexWrap:'wrap',gap:10};
+export const button={fontSize:13,fontWeight:650,borderWidth:1,borderStyle:'solid',borderColor:'#516984',color:'#edf5ff',background:'#1b2e46',borderRadius:6,padding:'8px 12px',cursor:'pointer'};
+export const primary={...button,color:'#07172b',background:'#8ad4ff',borderColor:'#8ad4ff'};
+export const muted={color:'#bcd1e7',fontSize:12};
+export const field={border:'1px solid #627d99',background:'#081522',color:'#f1f7ff',borderRadius:5,padding:'8px 9px',colorScheme:'dark',fontSize:14,maxWidth:'100%'};
+export const box={background:'#101f33',border:'1px solid #3b536e',borderRadius:8,padding:14,margin:'10px 0',fontSize:13,color:'#eef6ff',lineHeight:1.5};
 const cell={textAlign:'left',padding:'9px 10px',borderBottom:'1px solid #2e4259',verticalAlign:'middle'};
 const bad={color:'#ffb1a8'}, fine={color:'#86efca'};
 const weekdays=['','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
@@ -40,9 +41,10 @@ export function allowed(rule) {
 }
 const share=(people,names)=>people.map(p=>(names.get(p.id)||'Former team member')+' '+p.share+'%').join(', ');
 
-function Editor({task,members,names,onSave,onClose}) {
+function Editor({task,members,names,today,onSave,onClose}) {
   const blank={name:'',list:'us',starts:'shipped',done:'docs',hours:24,rate:2,rateAfter:4,kinds:[],people:[],on:false,when:1};
   const [draft,setDraft]=useState(()=>({when:1,...blank,...(task?.rule||{})}));
+  const [from,setFrom]=useState(today);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const set=change=>{ setDraft({...draft,...change}); setError(''); };
@@ -60,7 +62,7 @@ function Editor({task,members,names,onSave,onClose}) {
   }
   async function save(on) {
     setBusy(true); setError('');
-    try { await onSave({...draft,on}); } catch(e) { setError(e.message); setBusy(false); }
+    try { await onSave({...draft,on},from); } catch(e) { setError(e.message); setBusy(false); }
   }
   const number=(key,label,step=0.5)=><label style={{display:'grid',gap:4}}><span>{label}</span>
     <input type="number" min="0" step={step} value={Number.isFinite(draft[key])?draft[key]:''} style={{...field,width:120}}
@@ -89,6 +91,9 @@ function Editor({task,members,names,onSave,onClose}) {
       <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(230px,1fr))',gap:6,maxHeight:190,overflow:'auto'}}>
         {kindsFor(draft.list).map(k=><label key={k} style={{display:'flex',gap:7,alignItems:'flex-start'}}><input type="checkbox" checked={draft.kinds.includes(k)}
           onChange={e=>set({kinds:e.target.checked?[...draft.kinds,k]:draft.kinds.filter(x=>x!==k)})}/>{labels[k]}</label>)}</div></fieldset>}
+    {draft.done==='pressed' && <label style={{display:'grid',gap:4,maxWidth:360}}><span>Who confirms it</span>
+      <select value={draft.checker||''} style={field} onChange={e=>set({checker:e.target.value||undefined})}><option value="">Only you</option>
+        {members.filter(m=>!people.some(p=>p.id===m.id)).map(m=><option key={m.id} value={m.id}>{m.name}, or you</option>)}</select></label>}
     {timed(draft.starts) && <div style={{...row,alignItems:'flex-end',gap:16}}>
       {number('hours',draft.starts==='loading'?'Hours after the loading hour':'Hours allowed')}
       {number('rate','Points off per late hour')}
@@ -111,7 +116,8 @@ function Editor({task,members,names,onSave,onClose}) {
         {people.length>0 && <b style={total===100?fine:bad}>Total {total}%{total===100?'':' · it must be 100%'}</b>}
       </div>
     </div>
-    <div style={{...muted,fontSize:13}}>It counts from the day you save it. Earlier days keep the earlier rule. Alerts are set in Alerts &amp; messages, not here.</div>
+    <label style={{display:'flex',flexWrap:'wrap',alignItems:'center',gap:10}}><span>It counts from</span><input type="date" min={qualityStart} max={today} value={from} style={field} onChange={e=>{setFrom(e.target.value);setError('');}}/>
+      <span style={{...muted,fontSize:13}}>Earlier days keep the earlier rule. Alerts are set in Alerts &amp; messages, not here.</span></label>
     {error && <div role="alert" style={{...bad,fontWeight:650}}>{error}</div>}
     <div style={row}>
       <button type="button" disabled={busy} style={primary} onClick={()=>save(true)}>{busy?'Saving…':task?.rule.on?'Save':'Save and turn on'}</button>
@@ -127,16 +133,16 @@ function Editor({task,members,names,onSave,onClose}) {
   </div>;
 }
 
-export function TaskList({tasks,members,names,hidden=0,onSaved}) {
+export function TaskList({tasks,members,names,today,hidden=0,onSaved}) {
   const [open,setOpen]=useState(null);
   const [saved,setSaved]=useState('');
-  const save=task=>async rule=>{
-    const result=await saveWork({action:'task',task:task?.task??null,version:task?.version,rule});
+  const save=task=>async (rule,from)=>{
+    const result=await saveWork({action:'task',task:task?.task??null,version:task?.version,rule,from});
     setOpen(null);
-    setSaved(rule.name.trim()+' is saved. It counts from today.');
+    setSaved(rule.name.trim()+' is saved. It counts from '+(from===today?'today':date(from))+'.');
     onSaved(result.tasks);
   };
-  const editor=task=><Editor key={task?.task??'new'} task={task} members={members} names={names} onSave={save(task)} onClose={()=>setOpen(null)}/>;
+  const editor=task=><Editor key={task?.task??'new'} task={task} members={members} names={names} today={today} onSave={save(task)} onClose={()=>setOpen(null)}/>;
   return <section aria-label="Tasks and rules" style={box}>
     <div style={row}><b style={{fontSize:16}}>Tasks and rules</b>
       <button type="button" style={primary} onClick={()=>{setOpen(open==='new'?null:'new');setSaved('');}}>+ Add a task</button>
@@ -227,8 +233,53 @@ export function Reopened({events,names,onSaved}) {
   </section>;
 }
 
-// The owner's bar above the grades: three buttons, one panel open at a time.
-export default function WorkTasks({quality,members,today,refresh}) {
+// Done was pressed. A second person says yes or no. onAnswer(item,yes,note) saves it.
+export function Confirm({list,names,onAnswer}) {
+  const [note,setNote]=useState({});
+  const [state,setState]=useState({});
+  async function answer(w,yes) {
+    const key=w.task+w.day;
+    setState({...state,[key]:'busy'});
+    try { await onAnswer(w,yes,note[key]||''); setState({...state,[key]:yes?'Confirmed':'Sent back'}); } catch(e) { setState({...state,[key]:'!'+e.message}); }
+  }
+  return <>{list.map(w=>{const key=w.task+w.day, s=state[key]||'';
+    return <div key={key} style={{...row,padding:'9px 0',borderBottom:'1px solid #2e4259'}}>
+      <span style={{minWidth:240}}><b>{w.name}</b><br/><span style={muted}>{date(w.day)}{names?' · '+(names.get(w.person)||'Former team member'):''}{w.note?' · “'+w.note+'”':''}</span></span>
+      {['Confirmed','Sent back'].includes(s) ? <b role="status" style={fine}>{s}</b> : <>
+        <input aria-label={'Note about '+w.name} placeholder="What is missing (needed for No)" maxLength={500} value={note[key]||''} style={{...field,flex:'1 1 200px'}} onChange={e=>setNote({...note,[key]:e.target.value})}/>
+        <button type="button" disabled={s==='busy'} style={primary} onClick={()=>answer(w,true)}>Yes, it is done</button>
+        <button type="button" disabled={s==='busy'} style={button} onClick={()=>answer(w,false)}>No</button></>}
+      {s[0]==='!' && <span role="alert" style={bad}>{s.slice(1)}</span>}
+    </div>;})}</>;
+}
+function Excused({list,onSaved}) {
+  const [error,setError]=useState('');
+  async function back(e) {
+    setError('');
+    try { await saveWork({action:'excuse',line:e.line,name:e.name,counts:true,note:'',version:e.version}); onSaved(); } catch(x) { setError(x.message); }
+  }
+  return <section aria-label="Does not count" style={box}><b style={{fontSize:16}}>Does not count</b>
+    <p style={{...muted,margin:'6px 0'}}>You took these lines off the grades. To take one off, open a person’s Quality grade and press “Does not count” on the line.</p>
+    {error && <div role="alert" style={bad}>{error}</div>}
+    {!list.length && <div>Nothing is taken off right now.</div>}
+    {list.map(e=><div key={e.line} style={{...row,padding:'8px 0',borderBottom:'1px solid #2e4259'}}><span style={{flex:'1 1 280px'}}><b>{e.name}</b><br/><span style={muted}>{e.note}</span></span>
+      <button type="button" style={button} onClick={()=>back(e)}>Count it again</button></div>)}
+  </section>;
+}
+function OwnView({settings,onSaved}) {
+  const [error,setError]=useState('');
+  async function change() {
+    setError('');
+    try { await saveWork({action:'settings',ownView:!settings.ownView,version:settings.version}); onSaved(); } catch(e) { setError(e.message); }
+  }
+  return <div style={{...row,...box,padding:'10px 14px'}}>
+    <button type="button" role="switch" aria-checked={settings.ownView} style={{...button,minWidth:58,textAlign:'center',...(settings.ownView?{background:'#0f7a48',borderColor:'#0f7a48',color:'#fff'}:{})}} onClick={change}>{settings.ownView?'On':'Off'}</button>
+    <span style={{flex:'1 1 300px'}}><b>Everybody sees their own list</b><br/><span style={muted}>{settings.ownView?'Each person can open My tasks (My day → My work) and see their own open tasks and what lowered their Quality grade. Never another name, and never your ratings.':'My tasks shows only for a person with a report card or a task with a Done button.'}</span></span>
+    {error && <span role="alert" style={bad}>{error}</span>}</div>;
+}
+
+// The owner's bar above the grades: one panel open at a time.
+export default function WorkTasks({quality,members,today,refresh,data,history,means}) {
   const [open,setOpen]=useState('');
   const [local,setLocal]=useState({});
   // A save shows at once. The next read of the report replaces it.
@@ -238,13 +289,14 @@ export default function WorkTasks({quality,members,today,refresh}) {
   const people={...quality.people};
   for(const [id,list] of Object.entries(local.ratings||{})) people[id]={...people[id],ratings:[...(people[id]?.ratings||[]).filter(r=>!list.some(n=>n.date===r.date)),...list]};
   const team=members.filter(m=>quality.people[m.id]);
+  const settings=quality.settings??{version:0,ownView:false}, excused=(quality.excused||[]).filter(e=>!e.counts), confirm=quality.waiting||[];
   const waiting=events.filter(e=>e.answer==='undecided').length, missing=tasks.filter(t=>!t.rule.people.length).length;
   const tab=(key,label,extra)=><button type="button" aria-expanded={open===key} style={open===key?primary:button} onClick={()=>setOpen(open===key?'':key)}>{label}{extra?<b style={{color:open===key?'#07172b':'#fcd34d'}}> · {extra}</b>:null}</button>;
   return <div className="nt-work-tasks" style={{margin:'10px 0'}}>
     <style>{`
-      .nt-work-tasks :is(input:not([type=checkbox]),select) {background:#081522 !important;color:#f1f7ff !important;border:1px solid #627d99 !important}
+      .nt-work-tasks :is(input:not([type=checkbox]),select,textarea) {background:#081522 !important;color:#f1f7ff !important;border:1px solid #627d99 !important}
       .nt-work-tasks option {background:#081522;color:#f1f7ff}
-      .nt-work-tasks input::placeholder {color:#bfd0e2 !important;opacity:1 !important}
+      .nt-work-tasks :is(input,textarea)::placeholder {color:#bfd0e2 !important;opacity:1 !important}
       .nt-work-tasks input[type=checkbox] {width:16px;height:16px;margin:0;flex:none}
       .nt-work-tasks :focus-visible {outline:2px solid #8ad4ff !important;outline-offset:2px}
       .nt-work-tasks button {transition:none}
@@ -253,8 +305,16 @@ export default function WorkTasks({quality,members,today,refresh}) {
       {tab('tasks','Tasks and rules',missing?missing+' without a person':'')}
       {tab('rate','Rate the day')}
       {tab('reopened','Reopened invoices',waiting?waiting+' to answer':'')}
+      {data && tab('cards','Report cards')}
+      {confirm.length>0 && tab('confirm','Done, to confirm',confirm.length)}
+      {excused.length>0 && tab('excused','Does not count',excused.length)}
     </div>
-    {open==='tasks' && <TaskList tasks={tasks} members={team} names={names} hidden={quality.watched?.hidden} onSaved={list=>{setLocal({...local,tasks:list});refresh?.();}}/>}
+    {open==='tasks' && <OwnView settings={settings} onSaved={()=>refresh?.()}/>}
+    {open==='cards' && <ReportCards data={data} today={today} tasks={tasks} history={history} means={means} excused={quality.excused} onChanged={refresh}/>}
+    {open==='confirm' && <section aria-label="Done, to confirm" style={box}><b style={{fontSize:16}}>Done, to confirm</b><p style={{...muted,margin:'6px 0'}}>{confirm.length ? 'Until somebody answers, nobody gains or loses points.' : 'Nothing waits for an answer.'}</p>
+      <Confirm list={confirm} names={names} onAnswer={(w,yes,note)=>saveWork({action:'confirm',task:w.task,day:w.day,yes,note,version:w.version}).then(()=>refresh?.())}/></section>}
+    {open==='excused' && <Excused list={excused} onSaved={()=>refresh?.()}/>}
+    {open==='tasks' && <TaskList tasks={tasks} members={team} names={names} today={today} hidden={quality.watched?.hidden} onSaved={list=>{setLocal({...local,tasks:list});refresh?.();}}/>}
     {open==='rate' && <DayRating people={people} members={team} today={today} onSaved={(id,rating)=>{
       setLocal({...local,ratings:{...local.ratings,[id]:[...(local.ratings?.[id]||[]).filter(r=>r.date!==rating.date),rating]}});refresh?.();}}/>}
     {open==='reopened' && <Reopened events={events} names={names} onSaved={a=>{setLocal({...local,answers:{...local.answers,[a.event]:a}});refresh?.();}}/>}

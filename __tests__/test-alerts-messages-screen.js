@@ -168,7 +168,7 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
 (async function () {
   // ─────────────────────────────────────────────────────────────────────────────────────
   console.log('\n1. The rules');
-  check('seven alerts, in the order of the drawing; the five of today start ON, the two new ones OFF', AR.ALERT_ROWS.map(function (r) { return r.kind + (r.starts ? '+' : '-'); }).join(' ') === 'wire_sign_1+ wire_sign_2+ preload_ask+ ticket_assigned+ ticket_reply+ bill_check- ticket_late-');
+  check('ten alerts, in the order of the drawing; the five of today start ON, the two new ones and the three of Tasks and rules OFF', AR.ALERT_ROWS.map(function (r) { return r.kind + (r.starts ? '+' : '-'); }).join(' ') === 'wire_sign_1+ wire_sign_2+ preload_ask+ ticket_assigned+ ticket_reply+ bill_check- ticket_late- task_started- task_due_soon- task_late-');
   var R = function (o) { return AR.ruleOf(Object.assign({ id: 5, kind: 'wire_sign_1', is_on: true, people: null, next_people: [] }, o)); };
   var today = [SAM, LEE, BOSS];
   check('nothing saved: today\'s people, for every alert that works today', ['wire_sign_1', 'wire_sign_2', 'preload_ask', 'ticket_assigned', 'ticket_reply'].every(function (k) { var g = AR.whoGets(k, null, today, {}); return g.on && j(g.people) === j(today) && g.from === 'today'; }));
@@ -186,7 +186,7 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   check('OFF is nobody', AR.whoGets('preload_ask', R({ kind: 'preload_ask', is_on: false }), today, {}).on === false);
   g = AR.whoGets('bill_check', R({ kind: 'bill_check', people: [GONE] }), [], { may: {}, last: [BOSS] });
   check('a new alert whose list has nobody left goes to the owner', g.on && j(g.people) === j([BOSS]));
-  check('an alert the Hub does not have: no line of it is a rule, it is never ON by itself, and a saved line of it changes nobody', AR.ruleOf({ id: 1, kind: 'task_late', is_on: true, people: [KIM], next_people: [] }) === null && AR.alertIsOn('task_late', { on: true }) === false && j(AR.whoGets('task_late', { on: true, people: [KIM], next: [] }, today, { may: wireMay() }).people) === j(today));
+  check('an alert the Hub does not have: no line of it is a rule, it is never ON by itself, and a saved line of it changes nobody', AR.ruleOf({ id: 1, kind: 'task_lost', is_on: true, people: [KIM], next_people: [] }) === null && AR.alertIsOn('task_lost', { on: true }) === false && j(AR.whoGets('task_lost', { on: true, people: [KIM], next: [] }, today, { may: wireMay() }).people) === j(today));
   check('a damaged saved line is not a rule', AR.ruleOf({ kind: 'wire_sign_1', is_on: 'yes' }) === null && AR.ruleOf({ kind: 'nonsense', is_on: true }) === null && AR.ruleOf(null) === null);
   var bad = [
     [{ kind: 'nonsense', on: true, people: null, next: [] }, 'not one of the alerts'], [{ kind: 'wire_sign_1', on: 'yes', people: null, next: [] }, 'ON or OFF'],
@@ -287,11 +287,11 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   check('saved as one new line, by whom', s1.ok && sdb.tables.hub_alert_rules.length === 1 && sdb.tables.hub_alert_rules[0].changed_by === BOSS && sdb.tables.hub_alert_rules[0].replaces === 0);
   var s2 = await AS.saveRule(sdb, BOSS, { kind: 'wire_sign_1', on: true, people: [SAM], next: [], was: 0 }, T0);
   check('a second window that still shows the old row is told to look again', !s2.ok && s2.status === 409 && s2.stale === true && sdb.tables.hub_alert_rules.length === 1);
-  var odd = ['task_late', 'WIRE_SIGN_1', 'wire_sign_1 ', 'constructor', '', null, undefined, 7, ['wire_sign_1'], { kind: 'wire_sign_1' }]; var oddDb = hub(); oddDb.calls = []; var oddGot = [];
+  var odd = ['task_lost', 'WIRE_SIGN_1', 'wire_sign_1 ', 'constructor', '', null, undefined, 7, ['wire_sign_1'], { kind: 'wire_sign_1' }]; var oddDb = hub(); oddDb.calls = []; var oddGot = [];
   for (var od = 0; od < odd.length; od++) { oddGot.push(await AS.saveRule(oddDb, BOSS, { kind: odd[od], on: true, people: [KIM], next: [], was: 0 }, T0)); }
   check('an alert the Hub does not have cannot be saved (' + odd.length + ' kinds of name): refused before anything is read', oddGot.every(function (x) { return x.ok === false && x.status === 400 && /not one of the alerts/.test(x.error); }) && !oddDb.calls.length && !oddDb.tables.hub_alert_rules.length, oddGot);
-  var laterDb = hub(); rule(laterDb, 'task_late', { people: [KIM], next_people: [BOSS] }); var laterView = await AS.rulesView(laterDb); var laterCh = await AS.ruleChanges(laterDb); var laterRules = await AS.readRules(laterDb);
-  check('a line of an alert the Hub does not have, already in the table: passed over everywhere (rules, screen, list of changes, job)', laterRules.known && j(laterRules.rules) === '{}' && laterView.rows.length === 7 && laterView.rows.every(function (x) { return !x.saved; }) && laterCh.ok && !laterCh.list.length && (await AW.watchAlerts(laterDb, ENV, T0)).note === 'no_rules' && await roads.wire1(laterDb) === LIVE.wire1, [laterRules, laterCh]);
+  var laterDb = hub(); rule(laterDb, 'task_lost', { people: [KIM], next_people: [BOSS] }); var laterView = await AS.rulesView(laterDb); var laterCh = await AS.ruleChanges(laterDb); var laterRules = await AS.readRules(laterDb);
+  check('a line of an alert the Hub does not have, already in the table: passed over everywhere (rules, screen, list of changes, job)', laterRules.known && j(laterRules.rules) === '{}' && laterView.rows.length === 10 && laterView.rows.every(function (x) { return !x.saved; }) && laterCh.ok && !laterCh.list.length && (await AW.watchAlerts(laterDb, ENV, T0)).note === 'no_rules' && await roads.wire1(laterDb) === LIVE.wire1, [laterRules, laterCh]);
   var raceDb = hub(); var both = await Promise.all([AS.saveRule(raceDb, BOSS, { kind: 'wire_sign_1', on: true, people: [LEE], next: [], was: 0 }, T0), AS.saveRule(raceDb, BOSS, { kind: 'wire_sign_1', on: true, people: [SAM], next: [], was: 0 }, T0)]);
   check('two windows in the same moment: one is saved, one is told', both.filter(function (x) { return x.ok; }).length === 1 && both.filter(function (x) { return x.stale; }).length === 1 && raceDb.tables.hub_alert_rules.length === 1);
   s2 = await AS.saveRule(sdb, BOSS, { kind: 'wire_sign_1', on: true, people: [LEE, DANA], next: [], was: s1.id }, T0);
@@ -458,7 +458,7 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   me0 = await post({ action: 'me' });
   check('the owner: the menu line shows, and no browser keeps the answer', me0.json.owner === true && /no-store/.test(me0.cache));
   r0 = await post({ action: 'save', kind: 'ticket_reply', on: true, people: [KIM], next: [], was: 0 });
-  check('saving answers the rows as they are now', r0.status === 200 && r0.json.ok && r0.json.rows.length === 7 && j(r0.json.rows[4].people) === j([KIM]) && r0.json.names[KIM] === 'Kim');
+  check('saving answers the rows as they are now', r0.status === 200 && r0.json.ok && r0.json.rows.length === 10 && j(r0.json.rows[4].people) === j([KIM]) && r0.json.names[KIM] === 'Kim');
   r0 = [await post({ action: 'save', kind: 'ticket_reply', on: true, people: [LEE], next: [], was: 0 }), await post({ action: 'one', key: 'nonsense' }), await post({ action: 'one', key: 'chat:' + uid('1') }), await post({ action: 'nonsense' }), await post('not json')];
   check('refusals: changed in another window 409, not a message 400, not there 404, unknown action 400, junk 400', r0.map(function (x) { return x.status; }).join() === '409,400,404,400,400' && r0[0].json.stale === true, r0.map(function (x) { return x.status; }));
   var src5 = rd('src/app/api/alerts-messages/route.js'); var iCheck = src5.indexOf('var own = await ownerCheck(db, me);');
@@ -545,9 +545,9 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   }
   // each probe answers true when the code is right
   var P = {
-    unknownSaved: async function (S) { var d = hub(); var x = await S.saveRule(d, BOSS, { kind: 'task_late', on: true, people: [KIM], next: [], was: 0 }, T0); return x.ok === false && x.status === 400 && !d.tables.hub_alert_rules.length; },
-    unknownRead: async function (S) { var d = hub(); rule(d, 'task_late', { people: [KIM] }); return j((await S.readRules(d)).rules) === '{}'; },
-    unknownListed: async function (S) { var d = hub(); rule(d, 'task_late', { people: [KIM] }); return (await S.ruleChanges(d)).list.length === 0; },
+    unknownSaved: async function (S) { var d = hub(); var x = await S.saveRule(d, BOSS, { kind: 'task_lost', on: true, people: [KIM], next: [], was: 0 }, T0); return x.ok === false && x.status === 400 && !d.tables.hub_alert_rules.length; },
+    unknownRead: async function (S) { var d = hub(); rule(d, 'task_lost', { people: [KIM] }); return j((await S.readRules(d)).rules) === '{}'; },
+    unknownListed: async function (S) { var d = hub(); rule(d, 'task_lost', { people: [KIM] }); return (await S.ruleChanges(d)).list.length === 0; },
     otherSuper: async function (S) { return (await S.ownerCheck(hub(), REX)).ok !== true; },
     unreadableOwner: async function (S) { var d = hub(); d.failOn['hub_owner:select'] = true; return (await S.ownerCheck(d, BOSS)).ok !== true; },
     ownerDemoted: async function (S) { var d = hub(); d.tables.users[0].role = 'admin'; return (await S.ownerCheck(d, BOSS)).ok !== true; },
@@ -593,7 +593,7 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   check('rows are locked for browsers: row security on for all three, no policy, every right taken back first', (code.match(/ENABLE ROW LEVEL SECURITY/g) || []).length === 3 && !/CREATE POLICY/i.test(code) && (code.match(/REVOKE ALL ON public\.hub_/g) || []).length === 4);
   check('the server may read and add, never change or delete; hub_owner it may only read', j(code.match(/GRANT [^;]+;/g)) === j(['GRANT SELECT ON public.hub_owner TO service_role;', 'GRANT SELECT, INSERT ON public.hub_alert_rules TO service_role;', 'GRANT SELECT, INSERT ON public.hub_alert_marks TO service_role;', 'GRANT SELECT ON public.hub_alert_rules_now TO service_role;']));
   var shape = (code.match(/kind\s+text NOT NULL CHECK \(kind ~ '([^']+)'\)/) || [])[1];
-  check('the script checks only the shape of an alert name, so a later alert needs no SQL; the seven of today fit it, and no alert is named in it', shape === '^[a-z][a-z0-9_]{2,39}$' && AR.ALERT_ROWS.every(function (x) { return new RegExp(shape).test(x.kind) && code.indexOf("'" + x.kind + "'") < 0; }) && AR.ALERT_ROWS.length === 7 && AR.RULE_COLS.split(', ').every(function (c2) { return new RegExp('\\n  ' + c2 + ' ').test(code); }));
+  check('the script checks only the shape of an alert name, so a later alert needs no SQL; the ten of today fit it, and no alert is named in it', shape === '^[a-z][a-z0-9_]{2,39}$' && AR.ALERT_ROWS.every(function (x) { return new RegExp(shape).test(x.kind) && code.indexOf("'" + x.kind + "'") < 0; }) && AR.ALERT_ROWS.length === 10 && AR.RULE_COLS.split(', ').every(function (c2) { return new RegExp('\\n  ' + c2 + ' ').test(code); }));
   check('no person is named in the script or the code', !new RegExp('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}', 'i').test(sql) && !/@[a-z]+\.com/.test(sql + rd('src/lib/alert-rules-server.js') + src5));
   var news = rd('src/components/WhatsNewWidget.jsx'); var top = news.slice(news.indexOf("{ version: 'v55.83-AIJ'"), news.indexOf("{ version: 'v55.83-AIH'"));
   check('What\'s New: in the list, plain words, Arabic, the technical note for the super admin only, and it tells people that the owner can read', /^\{ version: 'v55\.83-AIJ', date: '2026-12-2[0-9]'/.test(top) && /[؀-ۿ]{3,}/.test(top) && /superAdminOnly: true/.test(top) && /The owner|the owner/.test(top) && /can read every message/.test(top));

@@ -37,8 +37,8 @@ test('late work counts each day until it is done, and never on Sunday',()=>{
   assert.deepEqual(q.resultDays({due,done:null,now:at('2026-12-28','12:00')}),
     [['2026-12-24',76],['2026-12-25',4],['2026-12-26',0],['2026-12-28',0]]);
   assert.deepEqual(q.resultDays({due,done:null,now:at('2026-12-24','09:00')}),[],'not due yet');
-  assert.deepEqual(q.resultDays({due:at('2026-12-10'),done:at('2026-12-22'),now:at('2026-12-30')}),[],'finished before the first day');
-  assert.deepEqual(q.resultDays({due:at('2026-12-10'),done:at('2026-12-23','15:00'),now:at('2026-12-30')}),[['2026-12-23',70]],'old lateness starts on the first graded day');
+  assert.deepEqual(q.resultDays({due:at('2026-12-05'),done:at('2026-12-12'),now:at('2026-12-30')}),[],'finished before the first day');
+  assert.deepEqual(q.resultDays({due:at('2026-12-10'),done:at('2026-12-14','15:00'),now:at('2026-12-30')}),[['2026-12-14',70]],'old lateness starts on the first graded day');
   assert.deepEqual(q.resultDays({due:Infinity,done:null,now:at('2026-12-30')}),[]);
 });
 
@@ -73,11 +73,11 @@ test('without a due date the priority decides',()=>{
   assert.equal(day(null),'2026-12-30','no priority counts as Medium'); assert.equal(day('low'),'2027-01-05');
 });
 test('old late tickets are late from the first day, without a grace day',()=>{
-  const old=ticket({made:'2026-11-02',today:'2026-12-24',states:[{day:'2026-12-15',owner:A,due:'2026-12-01',phase:'open'}]});
-  assert.equal(old[0].date,'2026-12-23'); assert.equal(old[0].late,1); assert.equal(old[0].score,65);
+  const old=ticket({made:'2026-11-02',today:'2026-12-15',states:[{day:'2026-12-13',owner:A,due:'2026-12-01',phase:'open'}]});
+  assert.equal(old[0].date,'2026-12-14'); assert.equal(old[0].late,1); assert.equal(old[0].score,65);
 });
 test('a new owner starts clean, a closed ticket stops, Resolved does not',()=>{
-  const handed=ticket({made:'2026-12-01',states:[{day:'2026-12-15',owner:A,due:'2026-12-10',phase:'open'},{day:'2026-12-26',owner:B,due:'2026-12-10',phase:'open'}]});
+  const handed=ticket({made:'2026-12-01',states:[{day:'2026-12-13',owner:A,due:'2026-12-10',phase:'open'},{day:'2026-12-26',owner:B,due:'2026-12-10',phase:'open'}]});
   const b=handed.filter(d=>d.person===B);
   assert.equal(b[0].date,'2026-12-26'); assert.equal(b[0].score,100); assert.equal(b[0].late,0);
   assert.ok(handed.filter(d=>d.person===A).every(d=>d.date<'2026-12-26' && d.late>0));
@@ -185,7 +185,7 @@ test('the Quality grade of a period',()=>{
   assert.equal(g.parts.tickets,70); near(g.parts.duties,(100+20+85)/3); assert.equal(g.parts.mistakes,80);
   near(g.score,0.35*70+0.35*(205/3)+0.3*80);
   assert.equal(g.lines[0].items,2); assert.equal(g.lines[0].onTime,1);
-  assert.equal(q.qualityPeriod(facts,'2026-12-01','2026-12-22'),null,'earlier periods stay as they were');
+  assert.equal(q.qualityPeriod(facts,'2026-12-01','2026-12-13'),null,'earlier periods stay as they were');
   assert.equal(q.qualityPeriod(blank,'2026-12-23','2026-12-24').score,null);
   assert.equal(q.qualityPeriod({...blank,good:[['2026-12-23',3]]},'2026-12-23','2026-12-24').parts.mistakes,null,'five checks are needed');
   near(q.qualityPeriod({...blank,good:[['2026-12-23',50]],bad:[{date:'2026-12-23',kind:'invoice_reopened'}]},null,'2026-12-24').parts.mistakes,100*50/60);
@@ -193,13 +193,13 @@ test('the Quality grade of a period',()=>{
 test('one good or bad ticket does not decide a grade, ten do',()=>{
   near(q.withOkay([100]),92.5); near(q.withOkay(Array(10).fill(100)),98.6); near(q.withOkay([0]),42.5); near(q.withOkay(Array(10).fill(0)),7.7);
 });
-test('the whole grade: 35, 30, 10, 25 from December 23, the old five parts before',()=>{
+test('the whole grade: 35, 30, 10, 25 from December 14, the old five parts before',()=>{
   const person={id:A,start:'2026-12-01',score:{points:80}}, member={id:A,name:'Ada',days:[]};
   const facts={...blank,tickets:[['2026-12-23',60]]};
   const now=workReport(member,person,[],'2026-12-21','2026-12-26','2026-12-30',true,[],{quality:facts});
   assert.deepEqual(now.weights,{attendance:35,productivity:30,efficiency:10,quality:25});
   assert.equal(now.coverage,60); near(now.overall,(80*35+60*25)/60); assert.ok(!('timely' in now.scores));
-  const old=workReport(member,person,[],'2026-12-15','2026-12-22','2026-12-30',true,[],{quality:facts});
+  const old=workReport(member,person,[],'2026-12-07','2026-12-12','2026-12-30',true,[],{quality:facts});
   assert.equal(old.weights,undefined); assert.equal(old.coverage,35); assert.equal(old.overall,80);
   assert.deepEqual(weights,{attendance:35,productivity:30,efficiency:20,quality:5,timely:10});
   assert.deepEqual(combine({attendance:80,timely:0}),{coverage:45,overall:62.2});
@@ -244,7 +244,7 @@ test('US and Egypt stay on separate lists',()=>{
 });
 test('the first list uses the people the Hub already has, and every default is valid',()=>{
   const first=t.startingRules({order_status:A,bank_match:B,crm_update:C,wire_signoff_2:C},{ship_day:A,client_docs:B});
-  assert.equal(Object.keys(first).length,9);
+  assert.equal(Object.keys(first).length,10); assert.equal(first.rates.on,false,'nobody enters rates in this list');
   for(const [key,rule] of Object.entries(first)) assert.equal(t.checkRule(rule).error,undefined,key);
   assert.equal(first.orange.on,false,'nobody owns the orange boxes yet'); assert.deepEqual(first.deposit_in.people,[{id:B,share:100}]);
   assert.equal(t.startingRules({},{}).crm.on,false);

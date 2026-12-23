@@ -24,7 +24,7 @@ export function dailyLines(person,work,today) {
     const scores={attendance:s?.points,productivity:w?.metrics.productivity.points,efficiency:w?.metrics.efficiency.points};
     const sample={};
     if(w) scoreChecks(w.checks,work.complete,scores,sample);
-    // One Quality grade from December 23, 2026. Earlier dates keep their own two grades.
+    // One Quality grade from December 14, 2026. Earlier dates keep their own two grades.
     const quality=date>=qualityStart ? qualityPeriod(work?.quality,date,date,1) : null;
     if(quality) {
       delete scores.timely;

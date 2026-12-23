@@ -3,7 +3,7 @@ import { useState } from 'react';
 import ManagementGrade from './ManagementGrade';
 import { addManagement } from '../lib/work-management';
 import ActivityDifficulty from './ActivityDifficulty';
-import WorkTasks from './WorkTasks';
+import WorkTasks, { saveWork } from './WorkTasks';
 import QualityGrade, { QualityRules, qualityWords } from './QualityGrade';
 import { qualityStart } from '../lib/work-quality';
 import { efficiencyWeights, efficiencyTarget } from '../lib/work-grades';
@@ -15,7 +15,7 @@ const cell={textAlign:'right',padding:'10px 11px',borderBottom:'1px solid #2e425
 const left={...cell,textAlign:'left'};
 const table={borderCollapse:'collapse',width:'100%'};
 const link={color:'#bae1ff',background:'transparent',cursor:'pointer',textAlign:'left',fontWeight:700,padding:'4px 0'};
-// Periods from December 23, 2026 use one Quality grade and their own weights. Earlier periods keep these five.
+// Periods from December 14, 2026 use one Quality grade and their own weights. Earlier periods keep these five.
 const weightsOf=p=>p?.weights??weights;
 const keysOf=p=>Object.keys(weightsOf(p));
 const nameOf=(p,k)=>p?.weights && k==='quality' ? 'Quality' : names[k];
@@ -176,7 +176,7 @@ function ShippingChecks({checks,daily=false}) {
     <div style={secondary}>Only verified checks count toward timeliness. The Post-loading checklist records when documents were marked sent. It does not confirm delivery to the client’s inbox.</div>
   </div>;
 }
-function Breakdown({p}) {
+function Breakdown({p,excuse}) {
   const keys=keysOf(p), weights=weightsOf(p), current=!!p.weights;
   return <div style={{background:'#0a1422',padding:14,fontSize:13,lineHeight:1.6}}>
     <strong>{p.name} · {p.complete?p.total+' recorded steps':'Partial counts · one or more sources unavailable'}</strong>
@@ -186,7 +186,7 @@ function Breakdown({p}) {
     <ManagementGrade p={p}/>
     <Productivity p={p}/>
     <Efficiency p={p}/>
-    {current && <QualityGrade p={p}/>}
+    {current && <QualityGrade p={p} excuse={excuse}/>}
     {!!p.assigned?.length && <div style={{margin:'8px 0 12px'}}><b>Current responsibilities</b><div style={secondary}>This person’s recorded steps in this period are shown for each activity. A blank count cannot establish whether work was assigned or due.</div><div style={{display:'flex',flexWrap:'wrap',gap:6,marginTop:6}}>{p.assigned.map(a=><span key={a.kind} style={{background:'#14323d',color:'#c4f7e8',padding:'4px 8px',borderRadius:4}}>{labels[a.kind]} · {p.counts[a.kind]||'—'}{a.shared?' · shared':''}</span>)}</div></div>}
     {p.hubAvailable && <><div style={secondary}>Daily matching · {p.counts.bank_match||0} bank · {p.counts.warehouse_match||0} Warehouse · {p.counts.egypt_bank_match||0} Egypt · {p.days.filter(d=>d.counts.bank_match || d.counts.warehouse_match || d.counts.egypt_bank_match).length} days with matches</div>
     <div style={{margin:'10px 0',padding:'10px 12px',background:'#13283c',borderRadius:6}}>
@@ -250,6 +250,11 @@ function Breakdown({p}) {
 export default function WorkGrades({data,report,members,from,to,today,attendanceDetail,individualReport,refresh}) {
   const [open,setOpen]=useState(null);
   const [saved,setSaved]=useState([]);
+  // The owner takes one late line off a grade. It is a new line in the list, and it can be put back.
+  const excuse=data?.quality?.tasks && (async (line,name,note)=>{
+    await saveWork({action:'excuse',line,name,note,counts:false,version:data.quality.excused?.find(e=>e.line===line)?.version??0});
+    refresh?.();
+  });
   const newer=(saved[0]?.version??0)>(data?.history?.[0]?.version??0);
   const history=newer ? saved : data?.history??[];
   const means=newer && data?.fullTeam ? teamMeans(data.rows,data.incomplete,history,new Set(data.scope)) : data?.means;
@@ -290,7 +295,7 @@ export default function WorkGrades({data,report,members,from,to,today,attendance
     </div>
     <p style={{...secondary,margin:'6px 0 10px'}}>The combined score uses available grades only. Coverage shows how much of the 100% weighting is included. Select a name for the daily calculations. Compare similar tasks and coverage. Ratings reflect typical difficulty. Available assignments and offline work may differ.</p>
     {data?.fullTeam && <ActivityDifficulty coOwners={history[0]?.co_owners??{}} owners={history[0]?.owners??{}} members={members} ratings={history[0]?.ratings??{}} version={String(history[0]?.version??0)} counts={teamCounts} onSave={saveRatings}/>}
-    {data?.fullTeam && data.quality?.tasks && <WorkTasks quality={data.quality} members={members} today={today} refresh={refresh}/>}
+    {data?.fullTeam && data.quality?.tasks && <WorkTasks quality={data.quality} members={members} today={today} refresh={refresh} data={data} history={history} means={means}/>}
     {!data ? <p role="status">Loading work history…</p> : data.failed ?
       <p role="alert" style={{color:'#ffda7d'}}>Work grades unavailable. Check supervisor access or use Refresh. Attendance is separate.</p> :
       <>
@@ -322,9 +327,9 @@ export default function WorkGrades({data,report,members,from,to,today,attendance
           <div style={secondary}>{description(p,k)}</div></td>)}
       </tr>
       {open==='attendance-'+p.id && <tr><td colSpan={3+keys.length} style={{whiteSpace:'normal'}}>{attendanceDetail?.(p.id)}</td></tr>}
-      {current && open==='quality-'+p.id && <tr><td colSpan={3+keys.length}><QualityGrade p={p}/></td></tr>}
+      {current && open==='quality-'+p.id && <tr><td colSpan={3+keys.length}><QualityGrade p={p} excuse={excuse}/></td></tr>}
       {open==='efficiency-'+p.id && <tr><td colSpan={3+keys.length}><Efficiency p={p}/></td></tr>}
-      {p.id===open && <tr><td colSpan={3+keys.length} style={{whiteSpace:'normal'}}><Breakdown p={p}/></td></tr>}</tbody>)}
+      {p.id===open && <tr><td colSpan={3+keys.length} style={{whiteSpace:'normal'}}><Breakdown p={p} excuse={excuse}/></td></tr>}</tbody>)}
       </table></div></>}
     <details style={{marginTop:10,fontSize:13,lineHeight:1.65}}>
       <summary style={link}>How work grades are calculated</summary>

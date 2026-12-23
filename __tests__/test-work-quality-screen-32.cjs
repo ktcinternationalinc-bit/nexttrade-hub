@@ -10,7 +10,7 @@ const {startingRules,taskList,defaults}=require('../src/lib/work-tasks');
 const {workReport}=require('../src/lib/work-grades');
 const {dailyLines,individualCsv}=require('../src/lib/individual-attendance');
 
-const people=[['a','Ada Reed'],['b','Ben Cole']].map(([id,name])=>({id,name,start:'2026-12-15',score:{points:80},days:[]}));
+const people=[['a','Ada Reed'],['b','Ben Cole']].map(([id,name])=>({id,name,start:'2026-12-01',score:{points:80},days:[]}));
 const facts={tickets:[['2026-12-24',60,[{ticket:'T-1',score:35,updated:false,silent:4,late:0,due:'2026-12-30'}]]],good:[['2026-12-24',9]],
   bad:[{date:'2026-12-24',kind:'invoice_reopened',label:'Invoice <7>'}],ratings:[{date:'2026-12-24',points:-20,note:'Left the truck waiting',version:1}],
   items:[{task:'orange',name:'Orange boxes after shipping',label:'Order 1009-41',due:Date.parse('2026-12-24T15:00:00Z'),done:null,days:[['2026-12-24',82,0.7]]}]};
@@ -22,7 +22,7 @@ const show=(from,to,x)=>renderToStaticMarkup(React.createElement(Panel,{data:dat
 const fresh=show('2026-12-23','2026-12-26');
 for(const text of ['Quality<div','25%','10%','Tasks and rules','Rate the day','Reopened invoices','1 to answer','Tickets 60','Rating −']) assert.ok(fresh.includes(text),text);
 assert.ok(!/>Timeliness<div|>Quality &amp; Accuracy<div/.test(fresh)); assert.ok(!fresh.includes('waiting?') && !fresh.includes('Left the truck waiting'));
-const old=show('2026-12-15','2026-12-22');
+const old=show('2026-12-07','2026-12-12');
 assert.ok(old.includes('Timeliness<div') && old.includes('Quality &amp; Accuracy<div') && old.includes('Reviews count on the decision date'));
 const before=show('2026-12-23','2026-12-26',{quality:undefined});
 assert.ok(before.includes('Timeliness<div') && !before.includes('Tasks and rules'),'without the tables nothing changes');
@@ -45,9 +45,20 @@ assert.ok(renderToStaticMarkup(React.createElement(DayRating,{people:{a:facts},m
 assert.ok(renderToStaticMarkup(React.createElement(Reopened,{events:data().quality.events,names,onSaved(){}})).includes('Waiting for your answer'));
 
 const day=(date)=>({date,score:{points:80},row:null,excused:null});
-const lines=dailyLines({days:[day('2026-12-24'),day('2026-12-22')]},{...report,days:[{date:'2026-12-24',counts:{},ratings:{},checks:{},metrics:{productivity:{},efficiency:{parts:{}}}},
-  {date:'2026-12-22',counts:{},ratings:{},checks:{timely_pass:3,timely_fail:1},metrics:{productivity:{},efficiency:{parts:{}}}}]},'2026-12-29').map(l=>l.line);
+const lines=dailyLines({days:[day('2026-12-24'),day('2026-12-12')]},{...report,days:[{date:'2026-12-24',counts:{},ratings:{},checks:{},metrics:{productivity:{},efficiency:{parts:{}}}},
+  {date:'2026-12-12',counts:{},ratings:{},checks:{timely_pass:3,timely_fail:1},metrics:{productivity:{},efficiency:{parts:{}}}}]},'2026-12-29').map(l=>l.line);
 assert.equal(lines[0].Timeliness,null); assert.ok(lines[0]['Quality & accuracy']>0); assert.equal(lines[0]['Coverage %'],60);
 assert.equal(lines[1].Timeliness,75); assert.equal(lines[1]['Quality & accuracy'],null); assert.equal(lines[1]['Coverage %'],45);
 assert.ok(individualCsv('Ada',lines.map(line=>({line}))).startsWith('\uFEFF"Team member"'));
+// the owner can take a line off a grade; an employee or a manager only reads
+const mine=renderToStaticMarkup(React.createElement(Quality,{p:report,excuse:async()=>{}}));
+assert.ok(mine.includes('Does not count') && !card.includes('Does not count'));
+const {default:Card}=require('../src/components/ReportCard'), {periodRows}=require('../src/components/ReportCards'), {buildCard}=require('../src/lib/work-cards');
+const period={kind:'month',name:'December 2026 (from 14 December)',from:'2026-12-14',to:'2026-12-31'}, all=periodRows({...data(),team:['a']},people,period,'2026-12-29',[],undefined);
+assert.deepEqual(all.map(x=>x.p.id),['a'],'only the team'); const sheet=buildCard(all[0].p,all[0].person,{period,tasks});
+const page=x=>renderToStaticMarkup(React.createElement(Card,{card:sheet,note:'Thank you.\nKeep going <b>',...x}));
+for(const text of ['Ada Reed','December 14, 2026 to December 31, 2026','Points you earned','What lowered your grade','Order 1009-41','What to do next','Keep going &lt;b&gt;','Print or save as PDF']) assert.ok(page().includes(text),text);
+assert.ok(!page().includes('I disagree') && !/Ben Cole|Left the truck waiting/.test(page()));
+const line=sheet.lowered.flatMap(l=>l.examples)[0].text, said=[{id:1,kind:'disagree',line,words:'No, it was ready'},{id:2,kind:'answer',answers:1,accepted:true,words:'Right'}];
+assert.ok(page({disagree:{said:[],send(){}}}).includes('I disagree')); assert.ok(page({disagree:{said}}).includes('Accepted. It is taken off your grade.')); assert.ok(page({version:2}).includes('corrected, version 2'));
 console.log('PASS new Quality column, owner panels, manager view, earlier periods and daily report');

@@ -351,7 +351,7 @@ export function workReport(member,person,rows,from,to,today,complete=true,benchm
   sample.efficiency=periodEfficiency(selected);
   scores.efficiency=sample.efficiency.points;
   scoreChecks(checks,complete,scores,sample);
-  // From December 23, 2026 one Quality grade replaces Timeliness and Quality & Accuracy. Earlier periods keep the five grades.
+  // From December 14, 2026 one Quality grade replaces Timeliness and Quality & Accuracy. Earlier periods keep the five grades.
   const since=person.start || from || selected[0]?.date || to;
   const quality=qualityPeriod(settings.quality,from,to,scheduledDays(member,from && from>since ? from : since,to));
   if(quality) {

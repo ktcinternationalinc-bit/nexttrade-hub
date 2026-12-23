@@ -1,7 +1,8 @@
-// Reads what the Hub already records and turns it into the Quality grade facts of each person, from December 23, 2026.
+// Reads what the Hub already records and turns it into the Quality grade facts of each person, from December 14, 2026.
 // Server only. Examples carry a ticket, order or invoice number and dates. Never a title, a name, an amount or a comment.
-import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItem, resultDays, loadMoment, sharesOn, withOkay, isSunday } from './work-quality';
+import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItem, resultDays, loadMoment, sharesOn, withOkay, isSunday, dayEnd, startWords } from './work-quality';
 import { startingRules, taskList, ruleOn, checkRule, newTaskKey } from './work-tasks';
+import { asksForRate, firstAnswer } from './work-rates';
 import { releasesOf, stageRank } from './order-lifecycle';
 import { relKey } from './profitability';
 import { shift, excusedDay } from './supervisor-time';
@@ -52,6 +53,14 @@ const latest=(rows,key)=>{
   for(const r of rows) if(!(map.get(key(r))?.version>r.version)) map.set(key(r),r);
   return [...map.values()];
 };
+export const lineKey=(task,label)=>task+'|'+label;
+export async function readSettings(db) {
+  const [last]=await read(()=>db.from('work_settings_32').select('version,own_view').order('version',{ascending:false}).limit(1));
+  return {version:last?.version??0,ownView:last?.own_view===true};
+}
+// The owner's "this does not count": the last answer for each line.
+export const readExcused=async db=>latest(await readAll(()=>db.from('work_excused_32').select('line,name,version,counts,note,created_at').order('id')),e=>e.line);
+export const readDone=async db=>latest(await readAll(()=>db.from('work_done_32').select('task,day,version,state,person,note,created_at').order('id')),d=>d.task+'/'+d.day);
 const readRatings=db=>readAll(()=>db.from('work_day_ratings_32').select('person,day,version,points,note,changed_by,created_at').order('id'));
 const readAnswers=db=>readAll(()=>db.from('work_mistakes_32').select('event,invoice,day,version,answer,person,created_at').order('id'));
 
@@ -62,12 +71,14 @@ async function ticketFacts(db,works,today) {
   const since=new Date(dayStart(qualityStart)).toISOString();
   const states=await readAll(()=>db.from('ticket_grade_states_22').select('seq,ticket,recorded,owner_id,due,phase').order('seq'));
   const tickets=(await readIn(new Set(states.map(s=>s.ticket)),ids=>db.from('tickets')
-    .select('id,ticket_number,priority,created_at,status,is_private,is_confidential,private_to').in('id',ids).order('id')))
+    .select('id,ticket_number,title,priority,created_at,status,is_private,is_confidential,private_to').in('id',ids).order('id')))
     .filter(t=>t.is_private!==true && t.is_confidential!==true && t.private_to==null);
   const [comments,changes]=await Promise.all([
     readAll(()=>db.from('ticket_comments').select('id,ticket_id,created_by,created_at,comment_text').eq('is_system',false).gte('created_at',since).order('id')),
     readAll(()=>db.from('audit_log').select('id,record_id,changed_by,created_at,old_values,new_values').eq('table_name','tickets').eq('action','update').gte('created_at',since).order('id'))
   ]);
+  // The Hub began to write down ticket owners and dates on December 15. A ticket that nobody changed before that was the same the day before.
+  const moved=new Map();
   const updates=new Map(), touched=(ticket,person,at)=>{
     if(!person) return;
     if(!updates.has(ticket)) updates.set(ticket,new Set());
@@ -78,57 +89,89 @@ async function ticketFacts(db,works,today) {
     const real=['priority','status','title','description'].some(k=>a.old_values && Object.hasOwn(a.old_values,k) &&
       Object.hasOwn(a.new_values||{},k) && JSON.stringify(a.old_values[k])!==JSON.stringify(a.new_values[k]));
     if(real) touched(a.record_id,a.changed_by,a.created_at);
+    if(!(moved.get(a.record_id)<=a.created_at) && ['status','assigned_to','due_date'].some(k=>Object.hasOwn(a.new_values||{},k))) moved.set(a.record_id,a.created_at);
   }
   const history=new Map();
   for(const s of states) {
     if(!history.has(s.ticket)) history.set(s.ticket,[]);
-    history.get(s.ticket).push({day:etDay(Date.parse(s.recorded)),owner:s.owner_id,due:s.due,phase:s.phase});
+    history.get(s.ticket).push({day:etDay(Date.parse(s.recorded)),at:Date.parse(s.recorded),owner:s.owner_id,due:s.due,phase:s.phase});
   }
-  const days=[], good=[], bad=[];
+  const days=[], good=[], bad=[], asked=[];
   for(const t of tickets) {
-    const list=history.get(t.id), number=String(t.ticket_number||'').slice(0,20);
+    const list=history.get(t.id), number=String(t.ticket_number||'').slice(0,20), first=list[0], made=etDay(Date.parse(t.created_at));
+    // An older one starts the day before the rules, so a due date that had already passed stays passed: no new days for it.
+    if(first.day>=qualityStart && made<first.day && !(Date.parse(moved.get(t.id))<first.at)) first.day=made>=qualityStart ? made : shift(qualityStart,-1);
+    if(asksForRate(t.title)) asked.push(askedLine(t,list.at(-1).phase==='closed' ? list.at(-1).at : null));
     for(const d of ticketDays({made:etDay(Date.parse(t.created_at)),priority:t.priority,states:list,updates:updates.get(t.id)||new Set(),works,today})) {
       days.push({...d,ticket:number});
       if(d.closed) good.push([d.person,d.date]);
     }
     for(let i=1;i<list.length;i++) if(list[i-1].phase==='closed' && list[i].phase==='open' && list[i].day>=qualityStart && list[i-1].owner)
-      bad.push([list[i-1].owner,{date:list[i].day,kind:'ticket_reopened',label:'Ticket '+number}]);
+      bad.push([list[i-1].owner,{date:list[i].day,kind:'ticket_reopened',label:'Ticket '+number,key:number+' '+list[i].day}]);
   }
-  return {days,good,bad};
+  return {days,good,bad,asked};
+}
+// The open tickets only, for the list of today and the alerts.
+async function askedNow(db) {
+  const list=await readAll(()=>db.from('tickets').select('id,ticket_number,title,created_at,status,is_private,is_confidential,private_to').neq('status','Closed').order('id'));
+  return list.filter(t=>t.is_private!==true && t.is_confidential!==true && t.private_to==null && asksForRate(t.title)).map(t=>askedLine(t,null));
+}
+// A ticket from before the first day starts with a full clock on the first day.
+function askedLine(t,closed) {
+  const number=String(t.ticket_number||'').slice(0,20);
+  return {id:t.id,number,title:t.title,made:Date.parse(t.created_at),arrived:Math.max(Date.parse(t.created_at),dayStart(qualityStart)),label:'Ticket '+number,closed};
+}
+async function rateFacts(db,asked) {
+  if(!asked.length) return [];
+  const since=new Date(Math.min(...asked.map(a=>a.made))).toISOString();
+  const [rates,quotes,bookings]=await Promise.all([
+    readAll(()=>db.from('shipping_rates').select('id,created_at,destination,port_of_discharge,notes,booking_notes,shipment_reference').gte('created_at',since).order('id')),
+    readAll(()=>db.from('shipping_quotes').select('id,created_at,destination,port_of_discharge,notes,shipment_reference').gte('created_at',since).order('id')),
+    readAll(()=>db.from('shipping_bookings').select('id,created_at,notes,order_number,shipment_reference').gte('created_at',since).order('id'))
+  ]);
+  const lines=[...rates,...quotes,...bookings].map(r=>({at:Date.parse(r.created_at),places:[r.destination,r.port_of_discharge],
+    texts:[r.notes,r.booking_notes,r.order_number,r.shipment_reference].filter(Boolean)}));
+  // A ticket that was closed without a rate stops there. It never earns credit for that.
+  return asked.map(a=>({arrived:a.arrived,done:firstAnswer(lines,a,a.made),closed:a.closed,loading:null,label:a.label,url:'/?tkt='+a.id}));
 }
 
 // ── orders ──
+// unseen = it stood there already when the Hub looked the first time, so nobody knows when it was done.
 function reached(facts,name,rank) {
   const value=time(facts[name]?.at(-1)?.value);
   const stages=facts.stage||[];
-  if(value!=null || !(stageRank(stages.at(-1)?.value)>=rank)) return value;
+  if(value!=null || !(stageRank(stages.at(-1)?.value)>=rank)) return {at:value,unseen:false};
   // The Warehouse gave no clear time. Use the first moment the Hub saw it, never a later one.
-  let at=null;
-  for(const s of stages) {
-    if(stageRank(s.value)<rank) at=null;
-    else at??=s.at;
-  }
-  return at;
+  let first=-1;
+  stages.forEach((s,i)=>{ if(stageRank(s.value)<rank) first=-1; else if(first<0) first=i; });
+  return {at:stages[first].at,unseen:first===0};
 }
 export function buildOrder(id,facts,delivery,release,invoiced) {
   const last=name=>facts[name]?.at(-1)?.value||'';
   const papers=delivery && !delivery.invalidated ? time(delivery.first_yes) : null;
   const yes=delivery?.doc_value==='yes';
+  const steps={left:reached(facts,'left',stageRank('preload')),inProcess:reached(facts,'sip',stageRank('shipping_in_process')),shipped:reached(facts,'ship',stageRank('shipped'))};
   return {
     id,release,label:release ? 'Order '+release : 'Order #'+id,
     load:facts.load,deposit:facts.deposit,orange:facts.orange?.filter(o=>o.value!==''),
-    left:reached(facts,'left',stageRank('preload')),inProcess:reached(facts,'sip',stageRank('shipping_in_process')),
-    shipped:reached(facts,'ship',stageRank('shipped')),shippedDay:last('shipday')||null,invoiced,
+    left:steps.left.at,inProcess:steps.inProcess.at,shipped:steps.shipped.at,unseen:Object.keys(steps).filter(k=>steps[k].unseen),shippedDay:last('shipday')||null,invoiced,
     papers,papersNotNeeded:delivery?.doc_value==='na',papersUnproven:yes && papers==null,
     ended:last('ended')==='1' ? facts.ended.at(-1).at : null
   };
 }
+// Before the Hub wrote down load dates, its own warnings did: each one kept the load date of that moment.
+export function withWarnings(load,warnings) {
+  const early=warnings.filter(w=>/^\d{4}-\d\d-\d\d \d\d:\d\d/.test(w.scheduled||'') && !(Date.parse(w.first_seen_at)>=load?.[0]?.at))
+    .map(w=>({at:Date.parse(w.first_seen_at),value:w.scheduled.slice(0,16)})).sort((a,b)=>a.at-b.at);
+  return [...early,...(load||[])].filter((s,i,all)=>!i || s.value!==all[i-1].value);
+}
 async function orderFacts(db) {
-  const [rows,delivery,index,invoices]=await Promise.all([
+  const [rows,delivery,index,invoices,warnings]=await Promise.all([
     readAll(()=>db.from('work_order_facts_32').select('order_id,fact,seen_at,value').order('order_id').order('fact').order('seen_at')),
     readAll(()=>db.from('work_delivery_24').select('order_id,shipped_at,first_yes,doc_value,invalidated').order('order_id')),
     readAll(()=>db.from('warehouse_reference_index_24').select('order_id,release').order('order_id')),
-    readAll(()=>db.from('accounting_invoices').select('id,release_number,po_so_number,record_status,created_at').gte('created_at','2026-06-01').order('id'))
+    readAll(()=>db.from('accounting_invoices').select('id,release_number,po_so_number,record_status,created_at').gte('created_at','2026-06-01').order('id')),
+    readAll(()=>db.from('order_alerts').select('order_id,first_seen_at,scheduled:payload->>scheduled').eq('source','nextrade-live').gte('first_seen_at',ordersSince).order('id'))
   ]);
   const made=new Map(), releaseOf=new Map();
   for(const i of invoices) {
@@ -145,8 +188,8 @@ async function orderFacts(db) {
     (facts.get(id)[r.fact]??=[]).push({at:Date.parse(r.seen_at),value:r.value});
   }
   const orders=[...facts].map(([id,f])=>{
-    const release=String(releases.get(id)||'').trim().slice(0,24);
-    return buildOrder(id,f,papers.get(id),release,made.get(relKey(release))??null);
+    const release=String(releases.get(id)||'').trim().slice(0,24), warned=warnings.filter(w=>String(w.order_id)===id);
+    return buildOrder(id,warned.length ? {...f,load:withWarnings(f.load,warned)} : f,papers.get(id),release,made.get(relKey(release))??null);
   });
   return {orders,releaseOf};
 }
@@ -206,7 +249,7 @@ async function mistakeFacts(db) {
   for(const b of bills) {
     const day=etDay(Date.parse(b.at)), before=checked.get(b.entity_id);
     if(b.action==='bill_validated') { if(b.actor_id) checked.set(b.entity_id,{person:b.actor_id,day}); continue; }
-    if(before && day>=qualityStart) bad.push([before.person,{date:day,kind:'bill_reopened',label:'Bill validated '+before.day}]);
+    if(before && day>=qualityStart) bad.push([before.person,{date:day,kind:'bill_reopened',label:'Bill validated '+before.day,key:'bill '+b.id}]);
     checked.delete(b.entity_id);
   }
   for(const c of checked.values()) if(c.day>=qualityStart) good.push([c.person,c.day]);
@@ -214,10 +257,12 @@ async function mistakeFacts(db) {
 }
 
 // ── tasks on a calendar ──
-function dueDays(rule,today) {
+export function dueDays(rule,today) {
   const out=[];
-  for(let date=qualityStart;date<=today;date=shift(date,1)) {
+  const last=rule.done==='pressed' ? shift(today,31) : today;                // the coming one is shown, so Done can be pressed early
+  for(let date=qualityStart;date<=last;date=shift(date,1)) {
     if(isSunday(date)) continue;
+    if(date>today && out.at(-1)?.[1]>=today) break;
     const day=new Date(date+'T12:00:00Z');
     if(rule.starts==='workday') out.push([date,date]);
     if(rule.starts==='weekly' && day.getUTCDay()===rule.when) out.push([shift(date,-6),date]);
@@ -229,39 +274,78 @@ function dueDays(rule,today) {
   return out;
 }
 
-// facts = {orders, money, bills}, rows = the daily counts of the grade. Returns [{task,label,start,due,done,scores:[[date,score]],people}].
-export function taskItems(tasks,facts,rows,now) {
-  const today=etDay(now), out=[];
-  for(const task of tasks) {
-    // One pass for each version, and each day keeps the version that was in force on that day.
-    for(const {rule} of task.history) {
-      const own=date=>date>=qualityStart && ruleOn(task,date)===rule && rule.on;
-      const add=(label,item,scores)=>{
-        const kept=scores.filter(([date])=>own(date));
-        if(kept.length) out.push({task:task.task,rule,label,start:item.start,due:item.due,done:item.done,scores:kept});
-      };
-      if(!rule.on) continue;
-      if(['load_date','loading','shipped'].includes(rule.starts)) {
-        for(const order of facts.orders) for(const item of orderItems(order,rule,now)) add(order.label,item,resultDays({...rule,...item,now}));
-      } else if(rule.starts==='money_in' || rule.starts==='bill_in') {
-        for(const r of rule.starts==='money_in' ? facts.money : facts.bills) {
-          if(r.arrived==null) continue;
-          const item=arrivalItem(r,rule);
-          add(r.label,item,resultDays({...rule,...item,now}));
-        }
-      } else if(rule.starts==='wire_planned') {
-        for(const r of rows) if(r.kind==='wire_timely_pass' || r.kind==='wire_timely_fail')
-          for(let i=0;i<r.n;i++) add('Wire planned '+r.date,{start:null,due:null,done:null},[[r.date,r.kind==='wire_timely_pass' ? 100 : 0]]);
-      } else {
-        const people=new Set(rule.people.map(p=>p.id));
-        for(const [from,to] of dueDays(rule,today)) {
-          const done=rows.some(r=>people.has(r.person) && rule.kinds.includes(r.kind) && r.date>=from && r.date<=to);
-          if(done || to<today) add(to,{start:null,due:null,done:null},[[to,done ? 100 : 0]]);
-        }
+// facts = {orders, money, bills, rates, presses}, rows = the daily counts of the grade.
+// Every piece of work of one rule: {label,start,due,done,scores:[[date,score]],by,state}. by = still open and due then.
+function ruleItems(task,rule,facts,rows,now) {
+  const today=etDay(now), out=[], none={start:null,due:null,done:null};
+  const add=(label,item,scores,more)=>out.push({label,start:item.start,due:item.due,done:item.done,scores,...more});
+  const clock=(label,item,url)=>add(label,item,resultDays({...rule,...item,now}),item.done==null && Number.isFinite(item.due) ? {by:item.due,url} : {});
+  if(['load_date','loading','shipped'].includes(rule.starts)) {
+    for(const order of facts.orders) for(const item of orderItems(order,rule,now)) clock(order.label,item,'/?order='+order.id);
+  } else if(['money_in','bill_in','rate_ticket'].includes(rule.starts)) {
+    for(const r of {money_in:facts.money,bill_in:facts.bills,rate_ticket:facts.rates}[rule.starts]||[]) {
+      if(r.arrived==null) continue;
+      const item=arrivalItem(r,rule);
+      if(item.done==null && r.closed!=null) { if(r.closed<=item.due) continue; item.done=r.closed; }
+      clock(r.label,item,r.url);
+    }
+  } else if(rule.starts==='wire_planned') {
+    for(const r of rows) if(r.kind==='wire_timely_pass' || r.kind==='wire_timely_fail')
+      for(let i=0;i<r.n;i++) add('Wire planned '+r.date,none,[[r.date,r.kind==='wire_timely_pass' ? 100 : 0]]);
+  } else {
+    const people=new Set(rule.people.map(p=>p.id));
+    for(const [from,to] of dueDays(rule,today)) {
+      if(rule.done==='pressed') {
+        const press=facts.presses?.get(task.task+'/'+to), state=press?.state==='undone' ? undefined : press?.state;
+        const score=state==='confirmed' ? 100 : state==='done' || to>=today ? null : 0;   // waiting for the second person: nobody gains or loses
+        add(to,none,score==null ? [] : [[to,score]],{state,version:press?.version||0,...(to>=today && state!=='confirmed' ? {by:dayEnd(to)} : {})});
+        continue;
       }
+      const done=rows.some(r=>people.has(r.person) && rule.kinds.includes(r.kind) && r.date>=from && r.date<=to);
+      add(to,none,done || to<today ? [[to,done ? 100 : 0]] : [],done || to<today ? {} : {by:dayEnd(to)});
     }
   }
   return out;
+}
+// What counts in the grade: [{task,rule,label,start,due,done,scores}]. One pass for each version, and each day keeps the version of that day.
+export function taskItems(tasks,facts,rows,now) {
+  const out=[];
+  for(const task of tasks) for(const {rule} of task.history) if(rule.on) for(const {by,state,version,url,...item} of ruleItems(task,rule,facts,rows,now)) {
+    const scores=item.scores.filter(([date])=>date>=qualityStart && ruleOn(task,date)===rule);
+    if(scores.length) out.push({task:task.task,rule,...item,scores});
+  }
+  return out;
+}
+// What is still open today, by the rules of today, the most urgent first.
+export function openItems(tasks,facts,rows,now) {
+  return tasks.filter(t=>t.rule.on).flatMap(t=>ruleItems(t,ruleOn(t,etDay(now))||t.rule,facts,rows,now).filter(i=>i.by!=null)
+    .map(({label,by,start,state,version,url})=>({task:t.task,rule:t.rule,label,by,start,state,version,url,late:by<now}))).sort((a,b)=>a.by-b.by);
+}
+function openList(tasks,facts,rows,now,works,counts) {
+  const today=etDay(now), away=(id,d)=>!works(id,d) && !isSunday(d);
+  return openItems(tasks,facts,rows,now).filter(i=>counts(i.task,i.label)).map(({rule,...i})=>({...i,name:rule.name,done:rule.done,starts:rule.starts,team:rule.people.map(p=>p.id),
+    people:sharesOn(rule.people,today,away).map(p=>p.id)}));
+}
+// Done was pressed, and a second person has not answered yet.
+const waitingFor=(tasks,done)=>done.filter(d=>d.state==='done' && tasks.some(t=>t.task===d.task)).map(({task,day,version,person,note})=>{
+  const {rule}=tasks.find(t=>t.task===task);
+  return {task,day,version,person,note,name:rule.name,checker:rule.checker||null};
+});
+const usesOf=tasks=>start=>tasks.some(t=>t.history.some(h=>h.rule.on && h.rule.starts===start));
+const countsOf=excused=>{ const left=new Set(excused.filter(e=>!e.counts).map(e=>e.line)); return (task,label)=>!left.has(lineKey(task,label)); };
+const worksOf=people=>{ const known=new Map(people.map(p=>[p.id,p])); return (id,date)=>!isSunday(date) && known.has(id) && !excusedDay(known.get(id),date); };
+
+// Only what is open right now, without the grades: for the own page and the alerts. people = every active person with their calendar.
+export async function openWork(db,people,rows,now=Date.now()) {
+  const tasks=await readTasks(db);
+  if(!tasks) return null;
+  const uses=usesOf(tasks);
+  const [{orders,releaseOf},bills,rates,excused,done]=await Promise.all([
+    orderFacts(db),uses('bill_in') ? billFacts(db) : [],uses('rate_ticket') ? askedNow(db).then(list=>rateFacts(db,list)) : [],readExcused(db),readDone(db)
+  ]);
+  const money=uses('money_in') ? await moneyFacts(db,orders,releaseOf) : [];
+  const facts={orders,money,bills,rates,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
+  return {tasks,open:openList(tasks,facts,rows,now,worksOf(people),countsOf(excused)),waiting:waitingFor(tasks,done)};
 }
 
 const empty=()=>({tickets:[],items:[],good:[],bad:[],ratings:[]});
@@ -272,17 +356,18 @@ export async function qualityFacts(db,people,rows,now=Date.now()) {
   if(today<qualityStart) return null;
   const tasks=await readTasks(db);
   if(!tasks) return null;
-  const known=new Map(people.map(p=>[p.id,p]));
-  const works=(id,date)=>!isSunday(date) && known.has(id) && !excusedDay(known.get(id),date);
-  const [tickets,mistakes,ratings,{orders,releaseOf},bills]=await Promise.all([
-    ticketFacts(db,works,today),mistakeFacts(db),readRatings(db),orderFacts(db),
-    tasks.some(t=>t.history.some(h=>h.rule.on && h.rule.starts==='bill_in')) ? billFacts(db) : []
+  const works=worksOf(people), uses=usesOf(tasks);
+  const [tickets,mistakes,ratings,{orders,releaseOf},bills,excused,done,settings]=await Promise.all([
+    ticketFacts(db,works,today),mistakeFacts(db),readRatings(db),orderFacts(db),uses('bill_in') ? billFacts(db) : [],readExcused(db),readDone(db),readSettings(db)
   ]);
-  const money=await moneyFacts(db,orders,releaseOf);
+  const [money,rates]=await Promise.all([moneyFacts(db,orders,releaseOf),uses('rate_ticket') ? rateFacts(db,tickets.asked) : []]);
+  const facts={orders,money,bills,rates,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
+  const counts=countsOf(excused);
   const out=Object.fromEntries(people.map(p=>[p.id,empty()]));
 
   const perDay=new Map();
   for(const d of tickets.days) {
+    if(!counts('ticket',d.ticket)) continue;
     const key=d.person+'/'+d.date;
     if(!perDay.has(key)) perDay.set(key,[]);
     perDay.get(key).push(d);
@@ -294,7 +379,8 @@ export async function qualityFacts(db,people,rows,now=Date.now()) {
   }
   for(const p of Object.values(out)) p.tickets.sort((a,b)=>a[0].localeCompare(b[0]));
 
-  for(const item of taskItems(tasks,{orders,money,bills},rows,now)) {
+  for(const item of taskItems(tasks,facts,rows,now)) {
+    if(!counts(item.task,item.label)) continue;
     const shares=new Map();
     for(const [date,score] of item.scores) for(const s of sharesOn(item.rule.people,date,(id,d)=>!works(id,d))) {
       if(!shares.has(s.id)) shares.set(s.id,[]);
@@ -304,7 +390,7 @@ export async function qualityFacts(db,people,rows,now=Date.now()) {
   }
   const count=(id,date,n=1)=>out[id]?.good.push([date,n]);
   for(const [id,date] of [...tickets.good,...mistakes.good]) count(id,date);
-  for(const [id,b] of [...tickets.bad,...mistakes.bad]) out[id]?.bad.push(b);
+  for(const [id,b] of [...tickets.bad,...mistakes.bad]) if(!b.key || counts('mistake',b.key)) out[id]?.bad.push(b);
   for(const r of rows) {
     if(r.date<qualityStart) continue;
     if(r.kind==='accuracy_pass' || r.kind==='quality_pass') count(r.person,r.date,r.n);
@@ -315,17 +401,27 @@ export async function qualityFacts(db,people,rows,now=Date.now()) {
     const was=ratings.filter(o=>o.person===r.person && o.day===r.day && o.version<r.version).map(({points,note,created_at})=>({points,note,at:created_at}));
     out[r.person]?.ratings.push({date:r.day,points:r.points,note:r.note,version:r.version,...(was.length ? {was} : {})});
   }
-  return {people:out,tasks,events:mistakes.events,
+  return {people:out,tasks,events:mistakes.events,settings,excused,
+    open:openList(tasks,facts,rows,now,works,counts),waiting:waitingFor(tasks,done),
     watched:{orders:orders.length,hidden:orders.filter(o=>o.orange?.at(-1)?.value==='x').length}};
 }
 
 // ── what the owner saves ──
-const refuse=(status,error)=>({status,error});
-export async function saveTask(db,person,body) {
+export const refuse=(status,error)=>({status,error});
+// The next line of one list: refused when another window saved first.
+export async function addLine(db,table,row,busy) {
+  const {error}=await db.from(table).insert(row);
+  if(error?.code==='23505') return refuse(409,busy);
+  if(error) throw error;
+  return null;
+}
+export async function saveTask(db,person,body,now=Date.now()) {
   const tasks=await readTasks(db);
   if(!tasks) return refuse(503,'The Tasks and Rules tables are not there yet.');
   const {data:team,error}=await db.from('users').select('id,role').eq('active',true);
   if(error || !Array.isArray(team)) throw Error('Team unavailable');
+  const from=body.from??etDay(now);
+  if(!/^\d{4}-\d\d-\d\d$/.test(from) || from<qualityStart || from>etDay(now)) return refuse(400,'The task can count from '+startWords+' to today.');
   const checked=checkRule(body.rule,new Set(team.filter(u=>u.role!=='accountant').map(u=>u.id)));
   if(checked.error) return refuse(400,checked.error);
   const isNew=body.task==null, current=tasks.find(t=>t.task===body.task);
@@ -333,14 +429,14 @@ export async function saveTask(db,person,body) {
   if(tasks.length>=60 && isNew) return refuse(400,'The list is full.');
   if(!isNew && body.version!==current.version) return refuse(409,'This task was changed in another window. Refresh and try again.');
   const task=isNew ? newTaskKey(checked.rule.name,new Set(tasks.map(t=>t.task))) : body.task;
-  const {error:failed}=await db.from('work_task_rules_32').insert({task,version:(current?.version??0)+1,rule:checked.rule,changed_by:person});
+  const {error:failed}=await db.from('work_task_rules_32').insert({task,version:(current?.version??0)+1,effective:from,rule:checked.rule,changed_by:person});
   if(failed?.code==='23505') return refuse(409,'This task was changed in another window. Refresh and try again.');
   if(failed) throw failed;
   return {status:200,task,tasks:await readTasks(db)};
 }
 export async function saveRating(db,person,body,now=Date.now()) {
   const {member,day,points}=body, note=typeof body.note==='string' ? body.note.replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim() : '';
-  if(!uuid.test(member??'') || !/^\d{4}-\d\d-\d\d$/.test(day??'') || day<qualityStart || day>etDay(now)) return refuse(400,'Choose a person and a day from December 23, 2026 to today.');
+  if(!uuid.test(member??'') || !/^\d{4}-\d\d-\d\d$/.test(day??'') || day<qualityStart || day>etDay(now)) return refuse(400,'Choose a person and a day from '+startWords+' to today.');
   if(![-20,-10,0,5,10].includes(points)) return refuse(400,'Choose Great, Good, Nothing, Bad or Very bad.');
   if(note.length>500) return refuse(400,'The note can have up to 500 characters.');
   const user=await db.from('users').select('id').eq('active',true).eq('id',member).maybeSingle();
