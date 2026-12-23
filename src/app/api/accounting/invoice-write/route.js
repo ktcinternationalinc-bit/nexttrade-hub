@@ -11,6 +11,8 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { isScopedUsInvoice, US_INVOICE_EDIT_PERMISSION } from '../../../../lib/business-of';
 import { windowFloorFor } from '../../../../lib/visibility-window-server';
+import { invoicePayersReady } from '../../../../lib/invoice-payer-readiness';
+import { checkWhoPays, whoPaysTermsProblem, payerFields, PAYER_FIELDS, actualShippingCost } from '../../../../lib/invoice-who-pays';
 import { assertPermission, loadUserPermissions, userHasPermission } from '../../../../lib/server-permissions';
 import { readInvoiceFromBase64 } from '../../../../lib/invoice-extract-server'; // v55.83-PQ
 import { SHIPPING_TERMS, basisOfTerms, checkShippingTerms, markupShortfall, markupOverrideNote, releaseKeysOfText, breakdownIsComplete } from '../../../../lib/shipping-terms'; // v55.83-TG (+ XV override)
@@ -29,6 +31,16 @@ function admin() {
 
 function editError(error, status) { return NextResponse.json({ ok: false, error: error }, { status: status }); }
 
+async function payerCheck(db, terms, answers) {
+  var ready = await invoicePayersReady(db);
+  if (!ready) return answers ? { error: editError('The shipping cost update is unavailable. Refresh the invoice.', 503) } : {};
+  var checked = checkWhoPays(answers);
+  if (!checked.ok) return { error: editError(checked.error, 400) };
+  var issue = whoPaysTermsProblem(terms, checked);
+  if (issue && issue.block) return { error: editError(issue.block, 400) };
+  return checked;
+}
+
 async function checkUsInvoiceShipping(db, invoice, release, lines, shipping, overrideNote) {
   var terms = await db.from('pl_invoice_terms').select('shipping_terms, shipping_cost_estimate, updated_at')
     .eq('invoice_id', invoice.id).maybeSingle();
@@ -39,19 +51,23 @@ async function checkUsInvoiceShipping(db, invoice, release, lines, shipping, ove
   }
   var choice = shipping ? shipping.terms : current.shipping_terms;
   var cost = shipping ? shipping.cost : current.shipping_cost_estimate;
+  var payers = shipping ? await payerCheck(db, choice, shipping.who_pays) : {};
+  if (payers.error) return payers;
   // Legacy invoices can have a shipping charge before their terms are entered.
   if (!choice && !shipping) return { expected: current.updated_at || null };
 
   var keys = releaseKeysOfText(release);
   var actual = false;
-  if (choice === 'CNF_SEPARATE' && keys.length) {
+  if ((choice === 'CNF_SEPARATE' || (payers.value && choice === 'CNF_INCLUDED')) && keys.length) {
     var parts = await db.from('pl_release_part_estimates').select('release_key, part, amount').in('release_key', keys);
-    if (parts.error) return { error: editError('Could not check the shipping cost breakdown.', 503) };
+    if (parts.error || !Array.isArray(parts.data)) return { error: editError('Could not check the shipping cost breakdown.', 503) };
     actual = breakdownIsComplete(parts.data, release);
+    if (payers.value && actual) cost = actualShippingCost(cost, parts.data);
   }
   var charges = lines.map(function (line) {
     return { description: line.description, amount: Number((line.quantity * line.unit_price).toFixed(2)) };
   });
+  if (payers.value && !actual && choice !== 'EXW') cost = payers.ktcTotal;
   var checked = checkShippingTerms(choice, cost, charges, isTransportLine, { costIsActual: actual });
   if (shipping && !checked.ok) return { error: editError(checked.error, 400) };
   var override = null;
@@ -63,6 +79,7 @@ async function checkUsInvoiceShipping(db, invoice, release, lines, shipping, ove
       reason: note.note, shipping_terms: choice, shipping_cost: short.cost, minimum_required: short.need,
       shipping_charged: short.charged, short_by: short.short };
   }
+  if (shipping && payers.value) Object.assign(checked.value, payers.value);
   return { expected: current.updated_at || null, value: shipping ? checked.value : null, override: override };
 }
 
@@ -203,7 +220,9 @@ async function editUsInvoice(db, by, invoiceId, body) {
     if (paidNow - totalNow > 0.005 && Math.abs(cents(paidNow - totalNow) - creditExpected) > 0.005) return belowPaidJson(ctx, paidNow, totalNow, true);
     args.p_credit_reason = creditReason; args.p_credit_expected = creditExpected;
   }
-  var saved = await db.rpc(creditReason ? 'hub_edit_us_invoice_v2' : 'hub_edit_us_invoice', args);
+  var saved = details.shipping && details.shipping.customer_does_trucking_answered
+    ? await db.rpc('hub_edit_us_invoice_shipping_1', args)
+    : await db.rpc(creditReason ? 'hub_edit_us_invoice_v2' : 'hub_edit_us_invoice', args);
   if (saved.error) {
     if (saved.error.code === 'P0001' && !creditReason && /below the amount already paid/i.test(saved.error.message || '')) {
       var paidV1 = await paidOnInvoice(db, invoiceId);
@@ -306,6 +325,9 @@ export async function POST(req) {
       return NextResponse.json({ ok: true, draft: rdI.draft, problems: rdI.problems, customer_candidates: candI, api_build_marker: API_BUILD_MARKER });
     }
 
+    if (action === 'who_pays_ready') {
+      return NextResponse.json({ ok: true, ready: await invoicePayersReady(db) });
+    }
     var invoiceId = body.invoice_id || null;
     if (!invoiceId) { return NextResponse.json({ ok: false, error: 'invoice_id is required.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
 
@@ -371,6 +393,7 @@ export async function POST(req) {
       var gt = await db.from('pl_invoice_terms').select('*').eq('invoice_id', invoiceId).maybeSingle();
       if (gt.error) { return NextResponse.json({ ok: false, error: gt.error.message, api_build_marker: API_BUILD_MARKER }, { status: 500 }); }
       var d0 = gt.data || {};
+      var payersReady = gt.data ? Object.prototype.hasOwnProperty.call(d0, 'customer_does_trucking_answered') : await invoicePayersReady(db);
       // v55.83-XV — the last written reason for charging below cost + 7% (shown again in the form; read failure = none shown)
       var lastO = null;
       try { var qo = await db.from('hub_audit_log').select('details, at').eq('entity', 'accounting_invoice').eq('entity_id', String(invoiceId)).eq('action', 'shipping_markup_override').order('at', { ascending: false }).limit(1); if (!qo.error && qo.data && qo.data.length) { lastO = qo.data[0]; } } catch (eO) { lastO = null; }
@@ -382,7 +405,7 @@ export async function POST(req) {
         var keysG = releaseKeysOfText(relG);
         if (keysG.length) { var peG = await db.from('pl_release_part_estimates').select('release_key, part, amount').in('release_key', keysG); if (!peG.error) { actG = breakdownIsComplete(peG.data || [], relG); } }
       } catch (eG) { actG = false; }
-      return NextResponse.json({ ok: true, cost_is_actual: actG, release_number: relG, shipping_terms: d0.shipping_terms || null, shipping_cost_estimate: d0.shipping_cost_estimate === undefined ? null : d0.shipping_cost_estimate, shipping_updated_at: d0.updated_at || null, ready: !gt.data || Object.prototype.hasOwnProperty.call(gt.data, 'shipping_terms'), markup_override_note: lastO && lastO.details && lastO.details.reason ? String(lastO.details.reason) : '', markup_override_at: lastO ? lastO.at : null, api_build_marker: API_BUILD_MARKER });
+      return NextResponse.json({ ok: true, who_pays_ready: payersReady, who_pays: payersReady ? payerFields(d0) : null, cost_is_actual: actG, release_number: relG, shipping_terms: d0.shipping_terms || null, shipping_cost_estimate: d0.shipping_cost_estimate === undefined ? null : d0.shipping_cost_estimate, shipping_updated_at: d0.updated_at || null, ready: !gt.data || Object.prototype.hasOwnProperty.call(gt.data, 'shipping_terms'), markup_override_note: lastO && lastO.details && lastO.details.reason ? String(lastO.details.reason) : '', markup_override_at: lastO ? lastO.at : null, api_build_marker: API_BUILD_MARKER });
     }
     // v55.83-SCO (Max 8 Dec: "add something in the invoice that says customers doing their trucking or customers doing their freight ...
     // you'll know that it's automatically 0") — two switches per invoice, in pl_invoice_terms; they apply to every release on the
@@ -401,6 +424,7 @@ export async function POST(req) {
       if (!partCD || typeof body.value !== 'boolean') { return NextResponse.json({ ok: false, error: 'Say which part (trucking or freight) and on or off.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       var invCD = await db.from('accounting_invoices').select('id, release_number').eq('id', invoiceId).maybeSingle();
       if (invCD.error || !invCD.data) { return NextResponse.json({ ok: false, error: 'Invoice not found.', api_build_marker: API_BUILD_MARKER }, { status: 404 }); }
+      if (await invoicePayersReady(db)) return editError('Reopen this invoice and save both payers and estimates together.', 409);
       var colCD = 'customer_does_' + partCD;
       var prevCD = await db.from('pl_invoice_terms').select('invoice_id, customer_does_trucking, customer_does_freight').eq('invoice_id', invoiceId).maybeSingle();
       if (prevCD.error) { return NextResponse.json({ ok: false, error: 'The switches are not in the database yet — run sql/v55-83-SCO-customer-does-shipping.sql in Supabase.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
@@ -416,6 +440,8 @@ export async function POST(req) {
       var sg = await assertTermsWriter(db, by, req, invoiceId); // v55.83-AHS — Edit, or Create on an invoice not yet approved
       if (!sg.ok) { return NextResponse.json({ ok: false, error: sg.error, api_build_marker: API_BUILD_MARKER }, { status: sg.status }); }
       var stt = String(body.shipping_terms || '');
+      var answers = await payerCheck(db, stt, body.who_pays);
+      if (answers.error) return answers.error;
       if (SHIPPING_TERMS.indexOf(stt) < 0) { return NextResponse.json({ ok: false, error: 'Pick the shipping terms: EXW, CNF in the price, or CNF with a separate shipping line.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
       var sc = body.shipping_cost_estimate === null || body.shipping_cost_estimate === undefined || body.shipping_cost_estimate === '' ? null : Number(body.shipping_cost_estimate);
       if (sc !== null && (isNaN(sc) || sc < 0)) { return NextResponse.json({ ok: false, error: 'The shipping cost must be a number, zero or more.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
@@ -431,9 +457,17 @@ export async function POST(req) {
       // v55.83-YP (Max, Nov 24) — the cost + 7% check applies only once the ACTUAL costs are typed: the complete breakdown (trucking and
       // freight) for every release on the invoice. The server reads that itself. Until then the cost is a guess and nothing is checked.
       var actualS = false; var keysS = releaseKeysOfText(inv0.data.release_number);
-      if (stt === 'CNF_SEPARATE' && keysS.length) {
+      if ((stt === 'CNF_SEPARATE' || (answers.value && stt === 'CNF_INCLUDED')) && keysS.length) {
         var peS = await db.from('pl_release_part_estimates').select('release_key, part, amount').in('release_key', keysS);
+        if (answers.value && (peS.error || !Array.isArray(peS.data))) return editError('Could not verify the shipping cost breakdown.', 503);
         if (!peS.error) { actualS = breakdownIsComplete(peS.data || [], inv0.data.release_number); }
+        if (answers.value && actualS) sc = actualShippingCost(sc, peS.data);
+      }
+      if (answers.value && stt !== 'EXW' && !actualS) sc = answers.ktcTotal;
+      var prevS = await db.from('pl_invoice_terms').select('*').eq('invoice_id', invoiceId).maybeSingle();
+      if (prevS.error) return editError('Could not read the current shipping terms.', 503);
+      if (answers.value && (body.expected_updated_at || null) !== ((prevS.data && prevS.data.updated_at) || null)) {
+        return editError('The invoice shipping terms changed. Reopen the invoice to review them.', 409);
       }
       var shortS = markupShortfall(stt, sc, linesS, isTransportLine, { costIsActual: actualS });
       var overrideS = null;
@@ -444,18 +478,31 @@ export async function POST(req) {
         var auS = await db.from('hub_audit_log').insert({ actor_id: by, action: 'shipping_markup_override', entity: 'accounting_invoice', entity_id: String(invoiceId), details: overrideS });
         if (auS.error) { return NextResponse.json({ ok: false, error: 'The reason could not be written to the audit trail, so the shipping terms were not saved: ' + auS.error.message, api_build_marker: API_BUILD_MARKER }, { status: 500 }); }
       }
-      var prevS = await db.from('pl_invoice_terms').select('*').eq('invoice_id', invoiceId).maybeSingle();
       var nowS = new Date().toISOString();
       var rowS = { invoice_id: invoiceId, basis: basisOfTerms(stt), shipping_terms: stt, shipping_cost_estimate: sc, updated_by: by, updated_at: nowS };
       if (stt === 'EXW') { rowS.embedded_transport = null; } // EXW never has shipping inside the price
-      var upS = await db.from('pl_invoice_terms').upsert(rowS, { onConflict: 'invoice_id' }).select('invoice_id, shipping_terms, shipping_cost_estimate');
+      var upS;
+      if (answers.value) {
+        Object.assign(rowS, answers.value);
+        var write = prevS.data ? db.from('pl_invoice_terms').update(rowS).eq('invoice_id', invoiceId) : db.from('pl_invoice_terms').insert(rowS);
+        if (prevS.data) write = prevS.data.updated_at ? write.eq('updated_at', prevS.data.updated_at) : write.is('updated_at', null);
+        upS = await write.select('invoice_id,shipping_terms,shipping_cost_estimate,' + PAYER_FIELDS);
+        if ((upS.error && upS.error.code === '23505') || (!upS.error && !(upS.data && upS.data.length))) {
+          return editError('The invoice shipping terms changed. Reopen the invoice to review them.', 409);
+        }
+        if (!upS.error && JSON.stringify(payerFields(upS.data[0])) !== JSON.stringify(payerFields(answers.value))) {
+          return editError('Could not verify the saved shipping payers. Reopen the invoice to check.', 500);
+        }
+      } else {
+        upS = await db.from('pl_invoice_terms').upsert(rowS, { onConflict: 'invoice_id' }).select('invoice_id, shipping_terms, shipping_cost_estimate');
+      }
       if (upS.error) {
         var msgS = /shipping_terms|shipping_cost_estimate|column/i.test(upS.error.message) ? 'The shipping-terms columns are not in the database yet — run sql/v55-83-TG2-invoice-shipping-terms.sql in Supabase.' : upS.error.message;
         return NextResponse.json({ ok: false, error: msgS, api_build_marker: API_BUILD_MARKER }, { status: 400 });
       }
       if (!(upS.data && upS.data.length && upS.data[0].shipping_terms === stt)) { return NextResponse.json({ ok: false, error: 'Shipping terms did not read back — not saved.', api_build_marker: API_BUILD_MARKER }, { status: 500 }); }
-      try { await audit(db, by, 'invoice_shipping_terms_set', 'accounting_invoice', invoiceId, { from: prevS && prevS.data ? { shipping_terms: prevS.data.shipping_terms || null, shipping_cost_estimate: prevS.data.shipping_cost_estimate === undefined ? null : prevS.data.shipping_cost_estimate, basis: prevS.data.basis || null } : null, to: { shipping_terms: stt, shipping_cost_estimate: sc, basis: rowS.basis } }); } catch (eA) {}
-      return NextResponse.json({ ok: true, saved: upS.data[0], markup_override: overrideS ? { short_by: overrideS.short_by, minimum_required: overrideS.minimum_required, shipping_charged: overrideS.shipping_charged } : null, api_build_marker: API_BUILD_MARKER });
+      try { await audit(db, by, 'invoice_shipping_terms_set', 'accounting_invoice', invoiceId, { from: prevS && prevS.data ? { shipping_terms: prevS.data.shipping_terms || null, shipping_cost_estimate: prevS.data.shipping_cost_estimate === undefined ? null : prevS.data.shipping_cost_estimate, basis: prevS.data.basis || null } : null, to: { shipping_terms: stt, shipping_cost_estimate: sc, basis: rowS.basis }, who_pays: answers.value ? { from: payerFields(prevS.data), to: answers.value } : undefined }); } catch (eA) {}
+      return NextResponse.json({ ok: true, saved: upS.data[0], who_pays_saved: !!answers.value, markup_override: overrideS ? { short_by: overrideS.short_by, minimum_required: overrideS.minimum_required, shipping_charged: overrideS.shipping_charged } : null, api_build_marker: API_BUILD_MARKER });
     }
 
     return NextResponse.json({ ok: false, error: 'Unknown action "' + action + '".', api_build_marker: API_BUILD_MARKER }, { status: 400 });

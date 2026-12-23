@@ -21,6 +21,7 @@ export const GROUP_PLAIN = {
   supplier_costs_missing: 'Invoice lines with no supplier cost entered, so their profit cannot be worked out. Enter what we paid per pound or yard.',
   shipment_costs_missing: 'Releases missing what we paid for trucking or shipping, or invoice lines missing a unit or pounds. Profit is incomplete until entered.',
   shipping_quotes_missing: 'Releases in the Warehouse app with no shipping rate or quote entered. Enter it there so the shipping cost is known.',
+  invoice_who_pays: 'KTC invoices from 16 Nov on that do not say who pays the trucking and the shipping, or the price KTC pays.',
   order_no_invoice: 'Shipped orders whose KTC invoice is missing, still a draft, awaiting approval or needs checking. The customer may not be billed yet.',
   order_paperwork: 'Shipped orders with items still open in Nextrade. Each row names the shipped date and every open item, stage by stage.',
   order_preload: 'Orders still in Pre-load that are missing items needed before they can move to Shipping In Process.',

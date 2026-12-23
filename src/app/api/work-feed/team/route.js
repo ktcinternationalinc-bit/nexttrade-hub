@@ -27,11 +27,12 @@ export async function GET(request) {
       const canInvoices = both('invoices');
       const canCosts = both('costs');
       const canShipping = both('shipping');
+      const canWhoPays = both('invoice_who_pays'); // v55.83-AHT
       const orderKeys = managedOrderFeedKeys(viewer, subject);
       const subjectHas = permission => userHasPermission(subject, permission);
       return respond({ access: {
-        canBills, canWires, canInvoices, canCosts, canShipping, orderKeys,
-        any: canBills || canWires || canInvoices || canCosts || canShipping || orderKeys.length > 0,
+        canBills, canWires, canInvoices, canCosts, canShipping, canWhoPays, orderKeys,
+        any: canBills || canWires || canInvoices || canCosts || canShipping || canWhoPays || orderKeys.length > 0,
         perms: {
           bills: canBills && subjectHas('bills.manage'),
           prepare: canWires && subjectHas('wires.prepare'),

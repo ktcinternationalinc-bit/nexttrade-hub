@@ -47,7 +47,7 @@ function assertHubDraft(view) {
   }
 }
 
-function setup({ row = draft, write = true, confirm = true, accept = true, response, business = us, register = [], person = {}, askResponse } = {}) {
+function setup({ row = draft, write = true, confirm = true, accept = true, response, business = us, register = [], person = {}, askResponse, payerMode = false } = {}) {
   const calls = [], states = [], refs = [], prompts = [], alerts = [], csv = [], prints = [], asks = [];
   let pos = 0, effect, reloads = 0;
   const hooks = {
@@ -71,7 +71,7 @@ function setup({ row = draft, write = true, confirm = true, accept = true, respo
     assert.equal(url, endpoint);
     if (!init.body) {
       assert.equal(init.cache, 'no-store');
-      return Response.json({ ok: true, drafts: [row, { ...row, order_id: 2, status: 'confirmed' }], canWrite: write, canConfirm: confirm });
+      return Response.json({ ok: true, drafts: [row, { ...row, order_id: 2, status: 'confirmed' }], canWrite: write, canConfirm: confirm, who_pays_ready: payerMode });
     }
     const body = JSON.parse(init.body);
     calls.push(body);
@@ -323,6 +323,33 @@ test('Confirm invoice is present immediately, but missing details and a nonposit
   assert.deepEqual(h.calls, []);
   assert.deepEqual(h.prompts, []);
   assert.ok(h.render().button('Save draft'));
+});
+
+test('payer-enabled drafts can be incomplete, but invoice confirmation requires both payers and positive combined CNF', async () => {
+  const row = { ...ready, header: { ...ready.header, shipping_terms: 'CNF_INCLUDED', customer_does_trucking: true,
+    customer_does_freight: false, shipping_cost_estimate: 500 } };
+  const incomplete = setup({ row, payerMode: true });
+  const first = await incomplete.open('Edit draft');
+  assert.ok(!first.component('CustomerShippingOptions'));
+  assert.ok(first.list.find(n => n.props.name === 'who_pays_trucking' && n.props.value === 'customer').props.checked);
+  assert.ok(!first.list.some(n => n.props.name === 'who_pays_freight' && n.props.checked));
+  await first.button('Save draft').onClick();
+  assert.equal(incomplete.calls.length, 1);
+  assert.equal(incomplete.calls[0].action, 'save');
+  const h = setup({ row, payerMode: true });
+  const editor = await h.open('Edit draft');
+  await editor.button('Confirm invoice').onClick();
+  assert.equal(h.calls.length, 0);
+  editor.list.find(n => n.props.name === 'who_pays_freight' && n.props.value === 'ktc').props.onChange();
+  h.render().control('Shipping (ocean freight) estimate in USD').onChange({ target: { value: '0' } });
+  await h.render().button('Confirm invoice').onClick();
+  assert.equal(h.calls.length, 0);
+  h.render().control('Shipping (ocean freight) estimate in USD').onChange({ target: { value: '79.50' } });
+  await h.render().button('Confirm invoice').onClick();
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].header.customer_does_freight, false);
+  assert.equal(h.calls[0].header.customer_does_freight_answered, true);
+  assert.equal(h.calls[0].header.shipping_cost_estimate, '79.5');
 });
 
 test('one direct confirmation uses unsaved edits, discounts, notes, terms and the correct shipping charges', async () => {

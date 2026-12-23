@@ -14,10 +14,11 @@ import { acctAccess, screenHub } from '../lib/accounting-access';
 import { hubFetch } from '../lib/hub-fetch';
 import { egyptAccess } from '../lib/egypt-access';
 import WorkAssignmentsPanel from './WorkAssignmentsPanel'; // v55.83-AAH — admin / super admin pick who owns each task
-import { canAssign, COST_ENTRY_PERMISSION, SHIPPING_QUOTE_PERMISSIONS, SHIPPING_QUOTE_TASK, INBOUND_FEED_PERMISSIONS, INBOUND_INTAKE_FEED_PERMISSIONS, ORDER_FEED_KEYS, orderFeedKey, orderFeedKeys, reviewsVendorPayments, taskOf, FEED_TASKS } from '../lib/work-feed-tasks';
+import { canAssign, COST_ENTRY_PERMISSION, INVOICE_WHO_PAYS_TASK, SHIPPING_QUOTE_PERMISSIONS, SHIPPING_QUOTE_TASK, INBOUND_FEED_PERMISSIONS, INBOUND_INTAKE_FEED_PERMISSIONS, ORDER_FEED_KEYS, orderFeedKey, orderFeedKeys, reviewsVendorPayments, taskOf, FEED_TASKS } from '../lib/work-feed-tasks';
 import { effectiveSwitch } from '../lib/permission-aliases';
 import { COST_FEED_KEYS } from '../lib/profitability-work-feed';
 import CostEntryForm from './CostEntryForm';
+import BillEstimateWarnings from './BillEstimateWarnings';
 import WorkFeedActivity from './WorkFeedActivity';
 import { feedWork } from '../lib/work-feed-activity';
 import InboundCostMappingsPanel from './InboundCostMappingsPanel';
@@ -64,8 +65,10 @@ export function feedAccess(isSuper, mp, role) {
     return (role === 'accounting_manager' || role === 'ar_lead') && permission === 'invoices.create'
       || role === 'accounting_manager' && permission === 'invoices.edit';
   }) : [];
-  return { perms: perms, canBills: canBills, canWires: canWires, canInvoices: canInvoices, canCosts: canCosts, canShipping: canShipping, canInbound, canInboundMapping, orderKeys,
-    any: canBills || canWires || canInvoices || canCosts || canShipping || canInbound || orderKeys.length > 0 };
+  // v55.83-AHT — invoices that do not say who pays the trucking and the shipping: KTC access + Invoices: Create or Edit (the server decides again)
+  const canWhoPays = revenueOk && v.ktc && (boss || effectiveSwitch(m, denied, 'invoices.create') === true || effectiveSwitch(m, denied, 'invoices.edit') === true);
+  return { perms: perms, canBills: canBills, canWires: canWires, canInvoices: canInvoices, canCosts: canCosts, canShipping: canShipping, canInbound, canInboundMapping, canWhoPays, orderKeys,
+    any: canBills || canWires || canInvoices || canCosts || canShipping || canInbound || canWhoPays || orderKeys.length > 0 };
 }
 
 function orderGroups(tasks) {
@@ -249,7 +252,7 @@ export function WorkFeedView(props) {
     loadOrders(acc.orderKeys, mySeq);
     // A team view asks with the viewer's own switches; the server answers at the lower level of the two, read only, or refuses.
     const wantInbound = INBOUND_FEED_KEYS.some(function (k) { return !!mineNow[k]; }) && (subject ? personalAccess.canInbound : acc.canInbound);
-    Promise.all([acc.canBills ? post('/api/accounting/bills', { action: 'list' }) : Promise.resolve(null), acc.canWires ? post('/api/accounting/wire-packages', { action: 'list' }) : Promise.resolve(null), acc.canCosts ? post('/api/accounting/profitability', { action: 'cost_work_feed' }) : Promise.resolve(null), acc.canShipping ? post('/api/work-feed/shipping', {}) : Promise.resolve(null), wantInbound ? post('/api/work-feed/inbound-bills', { action: 'list' }) : Promise.resolve(null)]).then(function (r) {
+    Promise.all([acc.canBills ? post('/api/accounting/bills', { action: 'list' }) : Promise.resolve(null), acc.canWires ? post('/api/accounting/wire-packages', { action: 'list' }) : Promise.resolve(null), acc.canCosts ? post('/api/accounting/profitability', { action: 'cost_work_feed' }) : Promise.resolve(null), acc.canShipping ? post('/api/work-feed/shipping', {}) : Promise.resolve(null), wantInbound ? post('/api/work-feed/inbound-bills', { action: 'list' }) : Promise.resolve(null), acc.canWhoPays ? post('/api/work-feed/invoice-who-pays', {}) : Promise.resolve(null)]).then(function (r) {
       if (seqRef.current !== mySeq) { return; }
       var e = [];
       if (r[0] && !r[0].ok) { e.push('Bills: ' + (r[0].error || 'not loaded')); }
@@ -257,6 +260,8 @@ export function WorkFeedView(props) {
       var othersOk = !e.length;
       var costsOk = !!(r[2] && r[2].ok && Array.isArray(r[2].tasks));
       if (acc.canCosts && !costsOk && !subject) { e.push('Cost entry: ' + (r[2]?.error || 'not loaded')); }
+      const whoPaysOk = !!(r[5]?.ok && r[5].ready === true && Array.isArray(r[5].tasks));
+      if (acc.canWhoPays && !whoPaysOk && r[5]?.ready !== false) { e.push('Invoices (who pays shipping and trucking): ' + (r[5]?.error || 'not loaded')); }
       const shippingLoaded = !!(r[3]?.ok && Array.isArray(r[3].tasks));
       const shippingOk = shippingLoaded && !r[3].stale;
       if (acc.canShipping && !shippingOk) e.push('Warehouse quotes: ' +
@@ -280,11 +285,15 @@ export function WorkFeedView(props) {
       if (!shippingLoaded && acc.canShipping && !subject && ![401, 403].includes(r[3]?.status)) {
         shippingTasks = lastGood?.groups.find(group => group.key === SHIPPING_QUOTE_TASK)?.items || [];
       }
-      var f = buildFeed({ waiting: w, invoices: acc.canInvoices && (invOk || invFailed) ? (props.invoices || []) : null, costTasks: costsOk ? r[2].tasks : [], shippingTasks, shippingStale: !shippingOk, inbound });
+      var f = buildFeed({ waiting: w, invoices: acc.canInvoices && (invOk || invFailed) ? (props.invoices || []) : null, costTasks: costsOk ? r[2].tasks : [], shippingTasks, shippingStale: !shippingOk, inbound, whoPaysTasks: whoPaysOk ? r[5].tasks : [] });
       if (acc.canInvoices && invFailed) { f = keepLastGoodInvoices(f, prevRef.current || jumpCopy); }
       if (acc.canCosts && !costsOk && !subject) {
         var keptCosts = ((prevRef.current || jumpCopy)?.groups || []).filter(function (g) { return COST_FEED_KEYS.includes(g.key); });
         f = tally(f.groups.concat(keptCosts.map(function (g) { return Object.assign({}, g, { stale: true }); })), f.inbound);
+      }
+      if (acc.canWhoPays && !whoPaysOk && !subject && ![401, 403].includes(r[5]?.status)) { // the last good list stays on screen, marked not refreshed (never compared, never resolved)
+        var keptWho = ((prevRef.current || jumpCopy)?.groups || []).filter(function (g) { return g.key === INVOICE_WHO_PAYS_TASK; });
+        f = tally(f.groups.concat(keptWho.map(function (g) { return Object.assign({}, g, { stale: true }); })), f.inbound);
       }
       var stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       // Which feed to compare with: the one from before the jump (only right after the Back button: backN moved on by one; a home
@@ -297,6 +306,7 @@ export function WorkFeedView(props) {
       if (!acc.canShipping || (shippingOk && lastShipping?.items.some(item => !item.key.startsWith(SHIPPING_QUOTE_TASK + ':' + r[3].source + ':')))) {
         base = dropGroup(base, SHIPPING_QUOTE_TASK);
       }
+      if (!acc.canWhoPays || !whoPaysOk) base = dropGroup(base, INVOICE_WHO_PAYS_TASK); // a failed or switched-off list resolves nothing
       // The Warehouse sync runs independently. Stale quotes cannot resolve or prevent verified accounting work from resolving.
       if (base && othersOk && (!acc.canCosts || costsOk)) {
         if (!shippingOk) base = dropGroup(base, SHIPPING_QUOTE_TASK);
@@ -312,7 +322,7 @@ export function WorkFeedView(props) {
         const next = addResolved(resolvedMem.list, changed.fixed, f, stamp);
         resolvedMem.list = next; setResolved(next);
       }
-      setSince(openedKey && !orderFeedKey(openedKey) ? backVerdict(openedKey, openedTitle, f, { invoicesOk: invOk, othersOk: othersOk, costsOk: costsOk }) : null);
+      setSince(openedKey && !orderFeedKey(openedKey) ? backVerdict(openedKey, openedTitle, f, { invoicesOk: invOk, othersOk: othersOk, costsOk: costsOk, whoPaysOk }) : null);
       if (seqRef.current !== mySeq) { return; } // a newer load (other person / other switches) started meanwhile: drop this answer
       prevRef.current = f; setFeed(f);
       setAt(stamp);
@@ -321,7 +331,7 @@ export function WorkFeedView(props) {
   }
   // Codex AAA-01: on a normal sign-in the page shows before the person and their switches are known. Load when they are ready, and
   // again whenever the signed-in person or their effective access changes (a new person starts with an empty feed and no comparison).
-  var accessKey = (feedUser || '') + '|' + [personalAccess.canBills, personalAccess.canWires, personalAccess.canInvoices, personalAccess.canCosts, personalAccess.canShipping, personalAccess.canInbound, personalAccess.canInboundMapping, personalAccess.perms.bills, personalAccess.perms.prepare, personalAccess.perms.signoff, personalAccess.perms.send].map(function (b) { return b ? 1 : 0; }).join('') + '|' + personalAccess.orderKeys.join(',')
+  var accessKey = (feedUser || '') + '|' + [personalAccess.canBills, personalAccess.canWires, personalAccess.canInvoices, personalAccess.canCosts, personalAccess.canShipping, personalAccess.canWhoPays, personalAccess.canInbound, personalAccess.canInboundMapping, personalAccess.perms.bills, personalAccess.perms.prepare, personalAccess.perms.signoff, personalAccess.perms.send].map(function (b) { return b ? 1 : 0; }).join('') + '|' + personalAccess.orderKeys.join(',')
     + '|' + reviewPayments + '|' + (asgReady ? 'own:' + Object.keys(mine).sort().join(',') : asg ? 'own-unread' : 'own-wait');
   useEffect(function () {
     setCostTask(null);
@@ -383,7 +393,7 @@ export function WorkFeedView(props) {
   }
   // "Open the invoice →" (an order with one draft / in-approval KTC invoice): the invoice editor opens on it (as the Order report's ✏ Open invoice does)
   function openInvoiceFix(item) {
-    try { window.__ntOpenInvoiceEdit = item.fix.id; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: item.fix.id })); } catch (e0) {}
+    try { if (item.fix.focus === 'shipping') { window.__ntInvoiceFocus = 'shipping'; } window.__ntOpenInvoiceEdit = item.fix.id; window.dispatchEvent(new CustomEvent('nt-open-invoice-edit', { detail: item.fix.id })); } catch (e0) {}
     openIt(item, { kind: 'acct', sub: 'invoices' });
   }
 
@@ -549,6 +559,7 @@ export function WorkFeedView(props) {
           <a href={warning.href} target="_blank" rel="noopener noreferrer" className="px-3 py-2 text-xs font-bold" style={{ background: AMBER, color: BG }}>Review payments ↗</a>
         </div>)}
       </section>}
+      {view === 'todo' && !subject && reviewPayments && asgReady && <BillEstimateWarnings userId={me} isSuper={isSuper} refresh={activityRefresh} />}
       {errs.map(function (e, ix) { return <div key={ix} role="status" className="px-3 py-2 mb-2 text-[12px] font-bold" style={{ background: '#450a0a', color: '#fecaca', border: '1px solid ' + RED }}>{e + (subject ? ' Press Refresh to try again.' : ' Refresh to verify current work before it moves to Resolved.')}</div>; })}
       {showInbound && feed?.inbound?.notice && <p role="status" className="mb-2 text-sm" style={{ color: '#fde68a' }} data-testid="inbound-coverage-notice">{feed.inbound.notice}</p>}
       {showInbound && feed?.inbound?.coverageLine && <div className="mb-3">{fold('details:inbound-coverage', 'Details: which warehouse loads were checked',
@@ -599,7 +610,7 @@ export function WorkFeedView(props) {
         {/* 9 Dec: every group here is the person's own, so "mine first" separates nothing — high priority, then anything stuck, then the rest */}
         {feed && sortFeedGroups(feed.groups.filter(function (g) { return (g.lane || 'main') === lane; }), {}).map(function (g) {
           var own = ownerLine(asg, g.key, me);
-          const canExpand = (subject || g.key === SHIPPING_QUOTE_TASK || INBOUND_FEED_KEYS.includes(g.key) || orderFeedKey(g.key)) && g.items.length > 15;
+          const canExpand = (subject || g.key === SHIPPING_QUOTE_TASK || g.key === INVOICE_WHO_PAYS_TASK || INBOUND_FEED_KEYS.includes(g.key) || orderFeedKey(g.key)) && g.items.length > 15;
           const allItems = canExpand && expandedGroups[g.key];
           // Every group starts as ONE closed heading (Max 5 Dec). The group holding the item just returned to (Still open / Needs review)
           // opens by itself, so the mark the banner points at is on screen.
@@ -731,9 +742,10 @@ export function mineOnlyAccess(acc, mine) {
     canInvoices: !!a.canInvoices && !!m.invoice_bank, canCosts: !!a.canCosts && own(COST_FEED_KEYS),
     canShipping: !!a.canShipping && !!m[SHIPPING_QUOTE_TASK], canInbound: !!a.canInbound && own(INBOUND_FEED_KEYS),
     canInboundMapping: !!a.canInboundMapping && own(INBOUND_FEED_KEYS),
+    canWhoPays: !!a.canWhoPays && !!m[INVOICE_WHO_PAYS_TASK],
     orderKeys: (a.orderKeys || []).filter(function (k) { return !!m[k]; })
   });
-  out.any = out.canBills || out.canWires || out.canInvoices || out.canCosts || out.canShipping || out.canInbound || out.orderKeys.length > 0;
+  out.any = out.canBills || out.canWires || out.canInvoices || out.canCosts || out.canShipping || out.canInbound || out.canWhoPays || out.orderKeys.length > 0;
   return out;
 }
 // live task types with no main person and no backup (names only): with "only my own work" nobody's feed shows them
@@ -750,6 +762,7 @@ export function feedShowsTask(acc, key) {
   if (key === 'wire_send' || key === 'wire_bank' || key === 'wire_proof') { return !!p.send; }
   if (key === 'invoice_bank') { return !!(acc && acc.canInvoices); }
   if (key === SHIPPING_QUOTE_TASK) { return !!acc?.canShipping; }
+  if (key === INVOICE_WHO_PAYS_TASK) { return !!acc?.canWhoPays; }
   if (orderFeedKey(key)) { return !!acc?.orderKeys?.includes(key); }
   if (INBOUND_FEED_KEYS.includes(key)) { return !!acc?.canInbound; }
   if (COST_FEED_KEYS.includes(key)) { return !!acc?.canCosts; }
@@ -786,7 +799,8 @@ export function keepLastGoodInvoices(f, lastGood) {
 export function backVerdict(openedKey, openedTitle, f, ok) {
   var isInvoice = String(openedKey || '').indexOf('invoice_bank:') === 0;
   var isCost = COST_FEED_KEYS.some(function (key) { return String(openedKey || '').startsWith(key + ':'); });
-  var sourceOk = !!(isInvoice ? ok?.invoicesOk : isCost ? ok?.costsOk : ok?.othersOk);
+  var isPayerTask = String(openedKey || '').startsWith(INVOICE_WHO_PAYS_TASK + ':');
+  var sourceOk = !!(isPayerTask ? ok?.whoPaysOk : isInvoice ? ok?.invoicesOk : isCost ? ok?.costsOk : ok?.othersOk);
   if (!sourceOk) { return { openedKey: openedKey, openedTitle: openedTitle || '', unverified: true, openedStillOpen: false }; }
   var there = false; ((f && f.groups) || []).forEach(function (g) { g.items.forEach(function (x) { if (x.key === openedKey) { there = true; } }); });
   return { openedKey: openedKey, openedTitle: openedTitle || '', unverified: false, openedStillOpen: there };

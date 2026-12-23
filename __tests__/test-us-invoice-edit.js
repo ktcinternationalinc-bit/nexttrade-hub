@@ -99,8 +99,13 @@ async function main() {
   assert.equal((await post({ items: revisedFreight, markup_override_note: 'Price agreed with customer' })).status, 200);
   assert.equal(calls[3].args.p_details.shipping_override.shipping_charged, 106);
   assert.equal(calls[3].args.p_details.shipping_override.minimum_required, 107);
-  assert.equal((await post({ shipping: { terms: 'CNF_INCLUDED', cost: 120, expected_updated_at: revision } })).status, 200);
-  assert.deepEqual(calls[4].args.p_details.shipping, { shipping_terms: 'CNF_INCLUDED', shipping_cost_estimate: 120 });
+  assert.equal((await post({ shipping: { terms: 'CNF_INCLUDED', cost: 120, expected_updated_at: revision } })).status, 400);
+  const who_pays = { customer_does_trucking: true, customer_does_freight: false,
+    customer_does_trucking_answered: true, customer_does_freight_answered: true,
+    trucking_cost_estimate: null, freight_cost_estimate: 120 };
+  assert.equal((await post({ shipping: { terms: 'CNF_INCLUDED', cost: 120, expected_updated_at: revision, who_pays } })).status, 200);
+  assert.equal(calls[4].name, 'hub_edit_us_invoice_shipping_1');
+  assert.deepEqual(calls[4].args.p_details.shipping, { shipping_terms: 'CNF_INCLUDED', shipping_cost_estimate: 120, ...who_pays });
 
   who = { error: 'Sign in again.', status: 401 };
   assert.equal((await post()).status, 401);

@@ -7,7 +7,7 @@
 // No new business rule, nothing written.
 
 import { COST_FEED_KEYS } from './profitability-work-feed';
-import { SHIPPING_QUOTE_TASK, taskOf } from './work-feed-tasks';
+import { INVOICE_WHO_PAYS_TASK, SHIPPING_QUOTE_TASK, taskOf } from './work-feed-tasks';
 import { INBOUND_BILL_TASK, INBOUND_BILL_BACKFILL, cannotAssessWords } from './inbound-bill-work-feed';
 
 export const INBOUND_FEED_KEYS = [INBOUND_BILL_TASK, INBOUND_BILL_BACKFILL];
@@ -203,6 +203,9 @@ export function buildFeed(input) {
     var items = (i.costTasks || []).filter(function (task) { return task.group === key; });
     if (items.length) { groups.push({ key: key, lane: 'main', area: 'USA Accounting', title: taskOf(key).label, items: items }); }
   });
+  if (i.whoPaysTasks?.length) { // v55.83-AHT — invoices that do not say who pays the trucking and the shipping
+    groups.push({ key: INVOICE_WHO_PAYS_TASK, lane: 'main', area: 'USA Accounting', title: taskOf(INVOICE_WHO_PAYS_TASK).label, items: i.whoPaysTasks, stale: !!i.whoPaysStale });
+  }
   if (i.shippingTasks?.length) {
     groups.push({ key: SHIPPING_QUOTE_TASK, lane: 'main', area: 'Warehouse', title: taskOf(SHIPPING_QUOTE_TASK).label, items: i.shippingTasks, stale: !!i.shippingStale });
   }

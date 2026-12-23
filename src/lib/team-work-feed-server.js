@@ -1,7 +1,7 @@
 import { isActiveUser } from './active-users';
 import { egyptAccess } from './egypt-access';
 import { loadUserPermissions, userHasPermission } from './server-permissions';
-import { COST_ENTRY_PERMISSION, SHIPPING_QUOTE_READ_PERMISSIONS, orderFeedKeys, reviewsVendorPayments } from './work-feed-tasks';
+import { COST_ENTRY_PERMISSION, INVOICE_WHO_PAYS_PERMISSIONS, SHIPPING_QUOTE_READ_PERMISSIONS, orderFeedKeys, reviewsVendorPayments } from './work-feed-tasks';
 import { windowFloorFor } from './visibility-window-server';
 
 const WORK_FEED_SOURCES = {
@@ -9,6 +9,7 @@ const WORK_FEED_SOURCES = {
   wires: [['accounting.clickbooks.access'], ['wires.view', 'wires.prepare', 'wires.signoff', 'wires.send']],
   costs: [[COST_ENTRY_PERMISSION]],
   shipping: SHIPPING_QUOTE_READ_PERMISSIONS,
+  invoice_who_pays: INVOICE_WHO_PAYS_PERMISSIONS, // v55.83-AHT
 };
 
 export function canReadWorkFeedSource(ctx, source) {

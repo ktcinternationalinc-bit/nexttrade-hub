@@ -8,6 +8,7 @@ import { warehouseFeedConfig } from '../../../../lib/warehouse-feed-config';
 import { readPreloadOrders } from '../../../../lib/preload-warehouse-27';
 import { DraftIssue, draftDetails, validateBilling, visibleDraft } from '../../../../lib/preload-draft-27';
 import { closeAsksOnConfirm } from '../../../../lib/preload-ask';
+import { invoicePayersReady } from '../../../../lib/invoice-payer-readiness';
 
 export const dynamic='force-dynamic';
 export const maxDuration=60;
@@ -69,7 +70,7 @@ async function reserved(req,id) {
 export async function GET(req) {
   try {
     const {db,floor,canWrite,canConfirm}=await access(req,{});
-    return response({ok:true,drafts:await list(db,floor),canWrite,canConfirm});
+    return response({ok:true,drafts:await list(db,floor),canWrite,canConfirm,who_pays_ready:await invoicePayersReady(db)});
   } catch(error) { return failure(error); }
 }
 
@@ -95,7 +96,10 @@ export async function POST(req) {
     if(revision!==row.revision) throw new DraftIssue('This draft changed. Reload before continuing.',409);
     if(row.blocked_reason) throw new DraftIssue(row.blocked_reason,409);
     const source=confirming && !supplied ? row : body;
-    const details=draftDetails(source.header,source.items,confirming,floor);
+    const payersReady=await invoicePayersReady(db);
+    if(!payersReady && (source.header?.customer_does_trucking_answered || source.header?.customer_does_freight_answered))
+      throw new DraftIssue('Shipping estimates are unavailable. Please retry after the database update.',503);
+    const details=draftDetails(source.header,source.items,confirming,floor,payersReady);
     if(confirming) {
       await validateBilling(db,row,details);
       const order=await currentOrder(id);
@@ -104,7 +108,7 @@ export async function POST(req) {
         throw new DraftIssue('The customer, release or America number changed. Verify the Warehouse order first.',409);
     }
     // The older routine ignores edits during confirmation. Never fall back to it.
-    const result=await db.rpc('write_preload_invoice_direct_1',{p_order_id:id,p_revision:revision,p_actor:actor,
+    const result=await db.rpc(confirming && payersReady ? 'write_preload_invoice_shipping_1' : 'write_preload_invoice_direct_1',{p_order_id:id,p_revision:revision,p_actor:actor,
       p_action:action,p_header:details.header,p_items:details.items});
     if(result.error || !result.data) {
       if(['PGRST202','42883'].includes(result.error?.code))

@@ -94,6 +94,7 @@ export function issuePlainTitle(flag) {
   if (c === 'shipment_currency') { return 'The bill is not in US dollars'; }
   if (c === 'shipment_estimate_missing') { return 'No estimate to compare this cost with'; }
   if (c === 'shipment_manual') { return 'Flagged for review by a person'; }
+  if (c === 'shipment_invoice_who_pays') { return 'The invoice does not say who pays the ' + (f.part === 'trucking' ? 'trucking' : 'shipping') + ' (or the price KTC pays)'; } // v55.83-AHT
   if (c === 'shipment_check_unavailable') { return 'The Warehouse order check could not run'; }
   // inbound trucking bills (Max 20 Dec) — inbound-bill-check.js
   if (c === 'shipment_inbound_no_reference') { return /^sale:/.test(String(f.rule_id || '')) ? 'The bill names a sale release, not an inbound load' : 'The bill names no load number'; }

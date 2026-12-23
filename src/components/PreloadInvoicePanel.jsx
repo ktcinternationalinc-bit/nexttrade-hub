@@ -18,9 +18,11 @@ export async function updatePreload(draft, action, header, items) {
   }
   if (header) {
     const { accounting_customer_id, invoice_date, due_date, notes, terms, shipping_terms, shipping_cost_estimate,
-      markup_override_note, customer_does_trucking, customer_does_freight } = header;
+      markup_override_note, customer_does_trucking, customer_does_freight, customer_does_trucking_answered,
+      customer_does_freight_answered, trucking_cost_estimate, freight_cost_estimate } = header;
     body.header = { accounting_customer_id, invoice_date, due_date, notes, terms, shipping_terms, shipping_cost_estimate,
-      markup_override_note, customer_does_trucking, customer_does_freight };
+      markup_override_note, customer_does_trucking, customer_does_freight, customer_does_trucking_answered,
+      customer_does_freight_answered, trucking_cost_estimate, freight_cost_estimate };
     body.items = items.map(({ description, quantity, unit_price, sku, product_ref }) =>
       ({ description, quantity, unit_price, sku, product_ref }));
   }
@@ -64,7 +66,7 @@ export default function PreloadInvoicePanel({ version, viewer, data, onData, sea
         }
         if (current) onData({
           drafts: result.drafts.filter(row => row.status === 'draft' || row.status === 'review'),
-          viewer, canWrite: result.canWrite === true, canConfirm: result.canConfirm === true
+          viewer, canWrite: result.canWrite === true, canConfirm: result.canConfirm === true, payersReady: result.who_pays_ready === true
         });
       } catch (err) {
         if (current) {

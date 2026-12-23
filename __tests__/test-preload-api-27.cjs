@@ -12,13 +12,13 @@ const row={order_id:10,revision:1,release_number:'1002-1111',invoice_number:'AME
   status:'draft',header,items,created_at:'2026-12-16'};
 let role=[],floor=null,actor='trusted',draft=row,feed=[{order_id:10,customer_name:'Customer',stage:'preload',release:row.release_number,america_reference:'1890'}];
 const writes=[];
-let parts=[],writeError=null,warehouseReads=0;
+let parts=[],writeError=null,warehouseReads=0,payersReady=false;
 const closedAsks=[];
 const db={
   rpc:async (name,args)=>{
     if(name==='list_preload_invoices_27') return {data:[draft,{...draft,status:'confirmed',order_id:11}]};
     writes.push([name,args]);
-    if(name==='write_preload_invoice_direct_1') {
+    if(name==='write_preload_invoice_direct_1' || name==='write_preload_invoice_shipping_1') {
       if(writeError) return {error:writeError};
       const confirmed=args.p_action==='confirm';
       return {data:{...draft,status:confirmed?'confirmed':'draft',revision:draft.revision+1,
@@ -27,6 +27,7 @@ const db={
     return {data:1};
   },
   from:table=>{
+    if(table==='pl_invoice_terms') return {select(){return this;},limit:async()=>payersReady?{data:[]}:{error:{code:'42703'}}};
     // Ask Max: a confirmed invoice closes its questions (best effort, after the posting).
     if(table==='preload_invoice_asks_1') return {update(v){closedAsks.push(v);return this},eq(){return this},is(){return this},select:async()=>({data:[]})};
     assert.equal(table,'pl_release_part_estimates');
@@ -151,5 +152,34 @@ const discount={description:'Discount',quantity:1,unit_price:'-3.50'};
   const confirms=writes.filter(w=>w[0]==='write_preload_invoice_direct_1' && w[1].p_action==='confirm').length;
   assert.ok(closedAsks.length>0 && closedAsks.length<=confirms);
   assert.ok(closedAsks.every(v=>v.closed_reason==='confirmed' && v.closed_at));
+  // An upgraded server needs real answers even when an approver confirms the stored revision.
+  payersReady=true;
+  assert.equal((await (await GET(request())).json()).who_pays_ready,true);
+  const originalWrites=writes.length;
+  await post('confirm',400,stored);
+  assert.equal(writes.length,originalWrites);
+  role.push('invoices.create');
+  await post('save',200);
+  assert.equal(writes.at(-1)[1].p_header.customer_does_freight_answered,false);
+  const answers={...cnf,customer_does_trucking:false,customer_does_trucking_answered:true,trucking_cost_estimate:60};
+  await post('confirm',400,{header:{...answers,trucking_cost_estimate:0}});
+  await post('confirm',400,{header:{...answers,trucking_cost_estimate:'123.456'}});
+  await post('confirm',400,{header:{...answers,shipping_cost_estimate:10},items:shipping}); // actual cost 100, 7% markup still applies
+  await post('confirm',200,{header:{...answers,shipping_cost_estimate:10,markup_override_note:'Agreed shipping rate'},items:shipping});
+  assert.equal(writes.at(-1)[1].p_header.shipping_cost_estimate,100);
+  assert.equal(writes.at(-1)[1].p_header.trucking_cost_estimate,60);
+  parts=[];
+  draft={...row,header:answers};
+  role=['invoices.view','invoices.approve'];
+  const beforeShipping=writes.length;
+  await post('confirm',200,stored);
+  assert.equal(writes.length,beforeShipping+1);
+  assert.equal(writes.at(-1)[0],'write_preload_invoice_shipping_1');
+  assert.equal(writes.at(-1)[1].p_header.shipping_cost_estimate,60);
+  assert.equal(writes.at(-1)[1].p_header.customer_does_freight_answered,true);
+  assert.equal(writes.at(-1)[1].p_header.freight_cost_estimate,null);
+  writeError={code:'PGRST202'};
+  await post('confirm',503,stored);
+  assert.equal(writes.length,beforeShipping+2,'No fallback to the older confirmation routine');
   console.log('PASS Preload save and direct confirmation, access, billing, discounts, legacy drafts, warehouse and callback boundaries');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -1,6 +1,9 @@
 import { fetchAllRows } from './profitability-load-server';
 import { indexWarehouseShippingReferences, outboundBillConflicts, outboundBillReleases, splitReleases } from './warehouse-shipping';
 import { WAREHOUSE_FEED_WINDOW } from './price-issue-notes';
+import { WHO_PAYS_SINCE, PAYER_FIELDS, whoPaysPartGaps } from './invoice-who-pays';
+import { invoicePayersReady } from './invoice-payer-readiness';
+import { US_WAVE_BUSINESS_ID } from './business-of';
 
 const transportParts = { shipping: 'freight', trucking: 'trucking' };
 const shipmentCostTypes = ['shipping', 'trucking', 'bonded_brokerage', 'other_services'];
@@ -154,7 +157,42 @@ export async function checkShippingBill(db, bill, lines) {
     { source: 'Hub combined release estimate', amount: releaseEstimate?.data?.outbound_estimate },
     { source: 'Hub invoice shipping estimate', amount: invoiceEstimate },
   ].filter(estimate => cents(estimate.amount) !== null);
-  return compareShippingBill(bill, lines, { warehouse, estimates, previousBills: previousBills.filter(other => !other.disputed), combinedEstimates });
+  const result = compareShippingBill(bill, lines, { warehouse, estimates, previousBills: previousBills.filter(other => !other.disputed), combinedEstimates });
+  result.flags = result.flags.concat(await whoPaysFlags(db, bill, link.releases, warehouse));
+  return result;
+}
+
+// v55.83-AHT (Max 14 Dec: "if it's not clear, it goes into the validation notes") — an outbound trucking / shipping bill whose release's
+// KTC invoice (made on or after 16 Nov 2026) does not say who pays that part, or the price KTC pays: a note in validation (the validator
+// writes how it was checked), never a block. Nothing is said before sql/v55-83-AHT-invoice-who-pays.sql is run (no way to answer yet).
+export async function whoPaysFlags(db, bill, releases, warehouse) {
+  const part = transportParts[bill.bill_type];
+  if (!part || !releases?.length || bill.shipment_direction !== 'outbound') return [];
+  const keys = new Set(releases.map(release => release.key));
+  const ids = [...new Set((warehouse || []).filter(row => keys.has(row.release_key) && !row.conflict)
+    .flatMap(row => (row.invoice_matches || []).map(match => match?.id).filter(Boolean)))];
+  if (!ids.length) return [];
+  if (!await invoicePayersReady(db)) return [];
+  const [invoices, terms] = await Promise.all([
+    db.from('accounting_invoices').select('id, invoice_number, release_number, created_at, record_status, wave_business_id').in('id', ids),
+    db.from('pl_invoice_terms').select('invoice_id,shipping_terms,' + PAYER_FIELDS).in('invoice_id', ids),
+  ]);
+  if (invoices.error) throw new Error(invoices.error.message);
+  if (terms.error) throw new Error(terms.error.message);
+  const termsOf = new Map((terms.data || []).map(row => [row.invoice_id, row]));
+  const word = part === 'trucking' ? 'trucking' : 'shipping';
+  return (invoices.data || [])
+    .filter(invoice => (invoice.record_status || 'active') === 'active' && invoice.wave_business_id === US_WAVE_BUSINESS_ID
+      && String(invoice.created_at || '').slice(0, 10) >= WHO_PAYS_SINCE)
+    .sort((a, b) => String(a.invoice_number || '').localeCompare(String(b.invoice_number || '')))
+    .flatMap(invoice => {
+      const gaps = whoPaysPartGaps(termsOf.get(invoice.id), part);
+      if (!gaps.length) return [];
+      return [issue('invoice_who_pays', 'Invoice ' + (invoice.invoice_number || '(no number)') + (invoice.release_number ? ' for release ' + invoice.release_number : '')
+        + ' does not say ' + gaps.join(' or ') + '. Check who pays the ' + word + ' before validating: KTC pays this bill only if KTC is responsible for the ' + word + '.'
+        + ' The invoice is on the Work Feed list "Invoices that don\'t say who pays shipping and trucking".',
+        { rule_id: String(invoice.id), blocking: false, invoice_id: invoice.id, part })];
+    });
 }
 
 async function singleInvoiceEstimate(db, invoiceId, releaseKey) {

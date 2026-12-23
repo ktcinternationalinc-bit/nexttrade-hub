@@ -16,6 +16,135 @@ import { indexWarehouseShippingReferences, outboundBillReleases, splitReleases }
 import { relKey } from './profitability';
 import { billOpenBalance, billStatus } from './cashflow';
 import { US_WAVE_BUSINESS_ID } from './business-of';
+import { RTM_COMPANY_ID } from './companies';
+
+// A ledger payment alone is not proof of a bank-linked wire. Match by the actual
+// package, line, payment and bank IDs, never the text on a statement or a memo.
+function cents(value) {
+  if (!/^\d+(?:\.\d{1,2})?$/.test(String(value))) { return null; }
+  var n = Math.round(Number(value) * 100);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+function posted(value, today) {
+  var day = nyDate(value);
+  if (!day || day > today) { return false; }
+  var d = new Date(day + 'T00:00:00Z');
+  return !isNaN(d.getTime()) && d.toISOString().slice(0, 10) === day;
+}
+
+function reconciledPackage(pkg, line, allocations) {
+  var matched = false;
+  var seen = new Set();
+  var sum = 0;
+  for (var i = 0; i < allocations.length; i++) {
+    var item = allocations[i];
+    if (item.package_id !== pkg.id) { continue; }
+    var amount = cents(item.amount);
+    if (!amount || item.is_open !== false || !item.payment_id || seen.has(item.payment_id)) { return false; }
+    seen.add(item.payment_id);
+    sum += amount;
+    if (item.id === line.id && item.payment_id === line.payment_id && amount === cents(line.amount)) { matched = true; }
+  }
+  var serviceFee = cents(pkg.fee_amount == null ? 0 : pkg.fee_amount);
+  return matched && serviceFee !== null && sum + serviceFee === cents(pkg.approved_total);
+}
+
+function postedDebit(bank, today) {
+  return !!bank && bank.direction === 'out' && bank.pending === false && bank.iso_currency === 'USD' &&
+    bank.review_status !== 'duplicate' && !bank.transfer_group_id && !bank.matched_invoice_id &&
+    posted(bank.posted_date || bank.date, today) && !!cents(bank.amount_abs);
+}
+
+// RTM history is allocated through bank reconciliations. The payment's bank ID
+// points to KTC funding, so the actual vendor debit MUST be a second bank row.
+function rtmAllocation(payment, proof, today) {
+  var links = proof.rtm.links.filter(function (l) { return l.payment_id === payment.id; });
+  if (links.length !== 1) { return false; }
+  var rec = proof.rtm.records.get(links[0].reconciliation_id);
+  if (!rec || !rec.id || rec.reversed_at !== null) { return false; }
+  var debit = proof.bank.get(rec.bank_transaction_id);
+  if (!postedDebit(debit, today) || debit.wave_business_id !== RTM_COMPANY_ID || debit.third_party_payer) { return false; }
+  var sum = cents(rec.bank_fee);
+  if (sum === null) { return false; }
+  var seen = new Set();
+  var funded = new Map();
+  var matched = false;
+  for (var i = 0; i < proof.rtm.links.length; i++) {
+    var link = proof.rtm.links[i];
+    if (link.reconciliation_id !== rec.id) { continue; }
+    var part = proof.rtm.payments.get(link.payment_id);
+    if (!link.id || !part || seen.has(part.id) || !part.bill_id || part.voided !== false || !cents(part.amount) ||
+        !posted(part.paid_date, today)) { return false; }
+    var funding = proof.bank.get(part.bank_transaction_id);
+    var used = (funded.get(part.bank_transaction_id) || 0) + cents(part.amount);
+    if (!postedDebit(funding, today) || funding.wave_business_id !== US_WAVE_BUSINESS_ID ||
+        funding.third_party_payer !== 'RTM Capital' || cents(funding.amount_abs) < used ||
+        nyDate(funding.posted_date || funding.date) > nyDate(debit.posted_date || debit.date)) { return false; }
+    funded.set(part.bank_transaction_id, used);
+    seen.add(part.id);
+    sum += cents(part.amount);
+    if (part.id === payment.id && part.bill_id === payment.bill_id && cents(part.amount) === cents(payment.amount) &&
+        part.bank_transaction_id === payment.bank_transaction_id && payment.voided === false) { matched = true; }
+  }
+  return matched && sum === cents(debit.amount_abs);
+}
+
+function verifiedAllocation(line, payment, pkg, bank, today) {
+  if (!line.id || !line.package_id || line.is_open !== false || !payment || !payment.id || payment.voided !== false ||
+      line.payment_id !== payment.id || line.bill_id !== payment.bill_id || !pkg || pkg.status !== 'attached' ||
+      pkg.id !== line.package_id || !pkg.bank_transaction_id || pkg.bank_transaction_id !== payment.bank_transaction_id ||
+      !postedDebit(bank, today) || bank.id !== pkg.bank_transaction_id || bank.third_party_payer ||
+      [US_WAVE_BUSINESS_ID, RTM_COMPANY_ID].indexOf(bank.wave_business_id) < 0 ||
+      !posted(payment.paid_date, today)) { return false; }
+  var amount = cents(line.amount);
+  var approved = cents(pkg.approved_total);
+  var bankAmount = cents(bank.amount_abs);
+  var fee = cents(pkg.bank_fee == null ? 0 : pkg.bank_fee);
+  if (!amount || amount !== cents(payment.amount) || !approved || amount > approved || !bankAmount || fee === null) { return false; }
+  return pkg.payee_kind === 'vendor' && !pkg.funding_txn_id && payment.method === 'wire' && approved + fee === bankAmount;
+}
+
+export function releaseWireStatus(bill, payments, credit, proof, today) {
+  function answer(status, verified) {
+    return { wire_status: status, wire_verified_total: money((verified || 0) / 100) };
+  }
+  if (!proof) { return answer('unavailable'); }
+  var file = proof.files.get(bill.id);
+  if (file !== 'present') { return answer(file === 'missing_file' ? file : 'unavailable'); }
+  if (bill.record_status !== 'active' || bill.deleted_at || !isUsBill(bill) || bill.validation_status !== 'validated' || bill.disputed) { return answer('unvalidated'); }
+  var lines = proof.lines.filter(function (line) { return line.bill_id === bill.id; });
+  var linked = payments.filter(function (p) { return proof.rtm && proof.rtm.links.some(function (l) { return l.payment_id === p.id; }); });
+  var total = cents(bill.total_amount);
+  var credited = cents(credit);
+  if (!total || credited === null || bill.currency !== 'USD') { return answer('unmatched'); }
+  if (!lines.length && !linked.length) {
+    if (credited > total || (credited === total && payments.length)) { return answer('unmatched'); }
+    return answer(credited === total ? 'credited' : 'no_wire');
+  }
+  var verified = 0;
+  var counted = new Set();
+  for (var j = 0; j < linked.length; j++) {
+    var p = linked[j];
+    if (counted.has(p.id) || !rtmAllocation(p, proof, today)) { return answer('unmatched'); }
+    counted.add(p.id);
+    verified += cents(p.amount);
+  }
+  var byPayment = new Map(payments.map(function (p) { return [p.id, p]; }));
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i];
+    var payment = byPayment.get(line.payment_id);
+    var pkg = proof.packages.get(line.package_id);
+    if (!verifiedAllocation(line, payment, pkg, payment && proof.bank.get(payment.bank_transaction_id), today)) { continue; }
+    if (!reconciledPackage(pkg, line, proof.allocations) || counted.has(payment.id)) { return answer('unmatched'); }
+    counted.add(payment.id);
+    verified += cents(line.amount);
+  }
+  if (!verified || verified + credited > total) { return answer('unmatched', verified); }
+  if (verified + credited < total) { return answer('partial', verified); }
+  // A second live ledger entry would make the certificate ambiguous.
+  return answer(counted.size === payments.length ? 'verified' : 'unmatched', verified);
+}
 
 export var RELEASE_COSTS_BUILD = 'v55.83-release-costs-feed';
 export var RELEASE_SOURCES = ['nextrade-live', 'nextrade-staging'];

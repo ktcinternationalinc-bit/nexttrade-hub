@@ -60,7 +60,7 @@ DB.perms = { 'u-sam': { 'accounting.clickbooks.access': true, 'wires.signoff': t
 (async function () {
   // ── the task list ──
   var keys = T.FEED_TASKS.map(function (t) { return t.key; });
-  var liveKeys = ['inbound_bill_missing', 'inbound_bill_backfill', 'bill_flags', 'bill_validate', 'bill_ready', 'wire_fix', 'transfer_unused', 'wire_sign', 'wire_send', 'wire_bank', 'wire_proof', 'invoice_bank', 'supplier_costs_missing', 'shipment_costs_missing', 'shipping_quotes_missing', 'order_no_invoice', 'order_paperwork', 'order_preload', 'order_load_stage', 'order_scan_stage'];
+  var liveKeys = ['inbound_bill_missing', 'inbound_bill_backfill', 'bill_flags', 'bill_validate', 'bill_ready', 'wire_fix', 'transfer_unused', 'wire_sign', 'wire_send', 'wire_bank', 'wire_proof', 'invoice_bank', 'supplier_costs_missing', 'shipment_costs_missing', 'shipping_quotes_missing', 'order_no_invoice', 'invoice_who_pays' /* v55.83-AHT */, 'order_paperwork', 'order_preload', 'order_load_stage', 'order_scan_stage'];
   var expectedKeys = liveKeys.concat(['collections', 'bank_lines', 'warehouse_check']);
   check('01: one row per feed task, including inbound, Orders and planned tasks', JSON.stringify(keys.slice().sort()) === JSON.stringify(expectedKeys.sort()));
   var WFL = require(path.join(root, 'src/lib/waiting-list.js'));

@@ -1,5 +1,6 @@
 import { checkShippingTerms, markupOverrideNote, breakdownIsComplete, releaseKeysOfText } from './shipping-terms';
 import { isTransportLine } from './profitability';
+import { checkWhoPays, whoPaysTermsProblem, actualShippingCost } from './invoice-who-pays';
 
 export class DraftIssue extends Error {
   constructor(message,status=400) { super(message); this.status=status; }
@@ -43,7 +44,7 @@ export function visibleDraft(row,floor) {
   const date=row.header?.invoice_date || String(row.created_at||'').slice(0,10);
   return !!date && date>=floor;
 }
-export function draftDetails(header,items,complete,floor) {
+export function draftDetails(header,items,complete,floor,payersReady=false) {
   requireValue(header && typeof header==='object' && !Array.isArray(header) &&
     Array.isArray(items) && items.length<=500,'Provide invoice details and up to 500 lines.');
   const billTo=clean(header.accounting_customer_id);
@@ -58,6 +59,13 @@ export function draftDetails(header,items,complete,floor) {
     markup_override_note:clean(header.markup_override_note)
   };
   if(floor && info.invoice_date && info.invoice_date<floor) throw new DraftIssue('That date is outside your invoice history access.',403);
+  if(payersReady) {
+    const answers=checkWhoPays(header,!complete);
+    requireValue(answers.ok,answers.error);
+    const issue=whoPaysTermsProblem(info.shipping_terms,answers);
+    if(complete) requireValue(!issue?.block,issue?.block);
+    Object.assign(info,answers.value);
+  }
   if(complete) {
     requireValue(billTo,'Choose the bill-to customer before confirming.');
     requireValue(info.invoice_date,'Enter an invoice date.');
@@ -88,11 +96,17 @@ export function draftDetails(header,items,complete,floor) {
 export async function validateBilling(db,row,details) {
   const {header,items}=details;
   let actual=false;
-  if(header.shipping_terms==='CNF_SEPARATE') {
+  const payers=header.customer_does_trucking_answered===true;
+  if(header.shipping_terms==='CNF_SEPARATE' || (payers && header.shipping_terms==='CNF_INCLUDED')) {
     const parts=await db.from('pl_release_part_estimates').select('release_key,part,amount')
       .in('release_key',releaseKeysOfText(row.release_number));
     if(parts.error || !Array.isArray(parts.data)) throw new DraftIssue('The shipping cost breakdown is unavailable. Please retry.',503);
     actual=breakdownIsComplete(parts.data,row.release_number);
+    if(payers && actual) header.shipping_cost_estimate=actualShippingCost(header.shipping_cost_estimate,parts.data);
+  }
+  // The actual breakdown still controls markup. Otherwise use only KTC's estimated parts.
+  if(payers && !actual && header.shipping_terms!=='EXW') {
+    header.shipping_cost_estimate=checkWhoPays(header).ktcTotal;
   }
   const result=checkShippingTerms(header.shipping_terms,header.shipping_cost_estimate,
     items.map(i=>({description:i.description,amount:Number(lineCents(i))/100})),

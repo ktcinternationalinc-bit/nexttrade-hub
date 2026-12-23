@@ -10,6 +10,9 @@ export const SHIPPING_QUOTE_READ_PERMISSIONS = [
   ['orders.monitor'],
 ];
 export const SHIPPING_QUOTE_PERMISSIONS = [...SHIPPING_QUOTE_READ_PERMISSIONS, ['orders.manage']];
+// v55.83-AHT (Max 14 Dec) — KTC invoices from 16 Nov on that do not say who pays the trucking and the shipping (src/lib/invoice-who-pays.js)
+export const INVOICE_WHO_PAYS_TASK = 'invoice_who_pays';
+export const INVOICE_WHO_PAYS_PERMISSIONS = [['accounting.clickbooks.access', 'accounting.view'], ['invoices.create', 'invoices.edit']];
 const ORDER_READ = [['accounting.view', 'accounting.clickbooks.access', 'accounting.wavehub.access'], ['orders.monitor']];
 const ORDER_INVOICE = [...ORDER_READ, ['invoices.create', 'invoices.edit']];
 const ORDER_MANAGE = [...ORDER_READ, ['orders.manage']];
@@ -63,6 +66,7 @@ export var FEED_TASKS = [
   { key: 'shipment_costs_missing', label: 'Missing shipment costs and units', job: 'Cost entry', live: true, needs: COSTS, needsWords: 'Cost Entry' },
   { key: SHIPPING_QUOTE_TASK, label: 'Missing shipping rates or quotes', job: 'Warehouse shipping', live: true, needs: SHIPPING_QUOTE_PERMISSIONS, needsWords: 'Accounting Access + Orders: See orders and Work orders' },
   { key: 'order_no_invoice', label: 'Shipped orders awaiting an issued KTC invoice', job: 'Invoices', live: true, needs: ORDER_INVOICE, needsWords: ORDER_INVOICE_WORDS },
+  { key: INVOICE_WHO_PAYS_TASK, label: 'Invoices that don\'t say who pays shipping and trucking', job: 'Invoices', live: true, needs: INVOICE_WHO_PAYS_PERMISSIONS, needsWords: 'Accounting Access + Invoices: Create or Edit' },
   { key: 'order_paperwork', label: 'Shipped orders with items still open', job: 'Order management', live: true, needs: ORDER_MANAGE, needsWords: ORDER_MANAGE_WORDS },
   { key: 'order_preload', label: 'Pre-load orders missing requirements', job: 'Order management', live: true, needs: ORDER_MANAGE, needsWords: ORDER_MANAGE_WORDS },
   { key: 'order_load_stage', label: 'Urgent: load date set, order status not up to date', job: 'Order management', live: true, needs: ORDER_MANAGE, needsWords: ORDER_MANAGE_WORDS },

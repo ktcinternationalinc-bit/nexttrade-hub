@@ -25,6 +25,7 @@ import ProformaLinkBox, { proformaLinksApi } from './ProformaLinkBox'; // v55.83
 import ProformaPeek from './ProformaPeek';
 import InvoicePeek from './InvoicePeek';
 import CustomsInvoiceBox from './CustomsInvoiceBox'; // v55.83-XD — customs invoice saved under an invoice (counted nowhere)
+import { WHO_PAYS_PARTS, PAYER_WORDS, payerOf, payerFields, checkWhoPays, whoPaysGaps, whoPaysTermsProblem, ktcShippingCostText } from '../lib/invoice-who-pays';
 import ShippingPartsBox from './ShippingPartsBox'; // v55.83-WH — internal breakdown of the shipping (never printed)
 import InvoiceHistory from './InvoiceHistory';
 import PreloadAskBox, { PreloadAsksStrip, sendAsk } from './PreloadAskBox'; // Ask Max: optional second look at a Preload draft
@@ -583,11 +584,40 @@ export default function AccountingInvoicesTab(props) {
     if (!invId) { return; }
     hubFetch('/api/accounting/invoice-write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'get_shipping_terms', invoice_id: invId, user_id: userProfile && userProfile.id }) })
       .then(function (r) { return r.json(); })
-      .then(function (j) { if (j && j.ok && (!isCurrent || isCurrent())) {
+      .then(function (j) {
+        if (!j || !j.ok) throw new Error('Shipping options could not be loaded.');
+        if (isCurrent && !isCurrent()) return;
         setShipActualFor(j.cost_is_actual === true && String(j.release_number || '').trim() ? String(j.release_number).trim() : null);
-        cb({ shipping_terms: j.shipping_terms || '', shipping_cost_estimate: j.shipping_cost_estimate === null || j.shipping_cost_estimate === undefined ? '' : String(j.shipping_cost_estimate), markup_override_note: j.markup_override_note || '' }, j.shipping_updated_at || null);
-      } })
-      .catch(function () {});
+        cb({ ...(j.who_pays || {}), who_pays_ready: j.who_pays_ready === true, shipping_terms: j.shipping_terms || '', shipping_cost_estimate: j.shipping_cost_estimate === null || j.shipping_cost_estimate === undefined ? '' : String(j.shipping_cost_estimate), markup_override_note: j.markup_override_note || '' }, j.shipping_updated_at || null);
+      })
+      .catch(function () {
+        if (!isCurrent || isCurrent()) {
+          setHdr(function (h) { return { ...h, who_pays_ready: 'error' }; });
+          toast.error('Shipping options could not be loaded. Reopen the invoice to retry.');
+        }
+      });
+  }
+  // A saved invoice gets its capability and answers together. A draft uses its own revision.
+  var [newPayersReady, setNewPayersReady] = useState(null);
+  useEffect(function () {
+    if (editing !== 'new' || !isInvoice()) return;
+    var live = true;
+    setNewPayersReady(null);
+    hubFetch('/api/accounting/invoice-write', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'who_pays_ready' }) }).then(function (r) { return r.json(); }).then(function (j) {
+      if (live) setNewPayersReady(j && j.ok && typeof j.ready === 'boolean' ? j.ready : 'error');
+    }, function () { if (live) setNewPayersReady('error'); });
+    return function () { live = false; };
+  }, [editing, mode]);
+  var payersState = preload ? !!preloadData?.payersReady : editing === 'new' ? newPayersReady : hdr.who_pays_ready;
+  var payersOn = payersState === true;
+  function invoiceShippingCost() {
+    return payersOn && hdr.shipping_terms !== 'EXW' && !shipCostIsActual() ? ktcShippingCostText(hdr) : hdr.shipping_cost_estimate;
+  }
+  function payerValidation() {
+    var checked = checkWhoPays(hdr);
+    if (!checked.ok) return { block: checked.error };
+    return whoPaysTermsProblem(hdr.shipping_terms, checked) || {};
   }
   var [scopedLinesReady, setScopedLinesReady] = useState(null);
   var [scopedShippingReady, setScopedShippingReady] = useState(false);
@@ -763,8 +793,14 @@ export default function AccountingInvoicesTab(props) {
     var request = editRead.current;
     var previousShipping = request && request.shipping;
     var shipping = previousShipping && (hdr.shipping_terms !== previousShipping.shipping_terms ||
-      hdr.shipping_cost_estimate !== previousShipping.shipping_cost_estimate)
-      ? { terms: hdr.shipping_terms, cost: hdr.shipping_cost_estimate, expected_updated_at: request.shippingRevision } : null;
+      hdr.shipping_cost_estimate !== previousShipping.shipping_cost_estimate ||
+      (payersOn && JSON.stringify(payerFields(hdr)) !== JSON.stringify(payerFields(previousShipping))))
+      ? { terms: hdr.shipping_terms, cost: invoiceShippingCost(), who_pays: payersOn ? payerFields(hdr) : undefined, expected_updated_at: request.shippingRevision } : null;
+    if (shipping && payersOn) {
+      var issue = payerValidation();
+      if (issue.block) { setSaveBlock(issue.block); toast.error(issue.block); return; }
+      if (issue.warn && !window.confirm(issue.warn)) return;
+    }
     var details = {};
     ['accounting_customer_id', 'invoice_number', 'release_number', 'invoice_date'].forEach(function (field) {
       if ((hdr[field] || null) !== (editing[field] || null)) details[field] = hdr[field] || null;
@@ -852,13 +888,16 @@ export default function AccountingInvoicesTab(props) {
           !it.unit_price.trim() || !Number.isFinite(Number(it.unit_price))) || !(docTotal(lines, hubOnly) > 0)) {
         return problem('Enter a description, positive quantity and unit price for each line. The invoice total must be positive.');
       }
-      const check = checkShippingTerms(hdr.shipping_terms, hdr.shipping_cost_estimate,
+      const issue = payersOn ? payerValidation() : {};
+      if (issue.block) return problem(issue.block);
+      const check = checkShippingTerms(hdr.shipping_terms, invoiceShippingCost(),
         lines.map(it => ({ description: it.description, amount: itemTotal(it, hubOnly) })), isTransportLine, { costIsActual: shipCostIsActual() });
       if (!check.ok) return problem(check.error);
       if (check.markup && String(hdr.markup_override_note || '').trim().length < MARKUP_NOTE_MIN) {
         setScopedMarkupRequired(true);
         return problem('Enter the reason for charging below shipping cost plus 7%.');
       }
+      if (issue.warn) check.warnings.push(issue.warn);
       const warnings = check.warnings.length ? check.warnings.join('\n') + '\n\n' : '';
       if (!window.confirm(warnings + 'Confirm invoice #' + preload.invoice_number + ' for ' + draftCustomerLabel(billTo) +
           '?\nRelease ' + preload.release_number + ' · $' + fmt(docTotal(lines, hubOnly)) + '\nThis invoice will count toward sales and balances.')) return;
@@ -992,13 +1031,20 @@ export default function AccountingInvoicesTab(props) {
     // v55.83-TG (Max): every invoice has ONE shipping-terms value, and a shipping line must cover our cost + 7%
     var shipCheck = null;
     if (isInvoice()) {
-      shipCheck = checkShippingTerms(hdr.shipping_terms, hdr.shipping_cost_estimate, clean.map(function (it) { return { description: it.description, amount: itemTotal(it, hubOnly) }; }), isTransportLine, { costIsActual: shipCostIsActual() /* v55.83-YP */ });
+      if (typeof payersState !== 'boolean') {
+        var problem = payersState === 'error' ? 'Could not load shipping options. Reopen this invoice.' : 'Wait for shipping options to load before saving.';
+        toast.error(problem); setSaveBlock(problem); return;
+      }
+      var issue = payersOn ? payerValidation() : {};
+      if (issue.block) { setSaveBlock(issue.block); toast.error(issue.block); return; }
+      shipCheck = checkShippingTerms(hdr.shipping_terms, invoiceShippingCost(), clean.map(function (it) { return { description: it.description, amount: itemTotal(it, hubOnly) }; }), isTransportLine, { costIsActual: shipCostIsActual() /* v55.83-YP */ });
       if (!shipCheck.ok) { toast.error(shipCheck.error); setSaveBlock(shipCheck.error); return; } // TZ — also shown by the Save button
       setSaveBlock('');
       // v55.83-XV (Max, Nov 23) — below cost + 7% is saved only with a written reason (kept on the audit trail by the server)
       var mk7 = shipCheck.markup || null; var mkNote = String(hdr.markup_override_note || '').replace(/\s+/g, ' ').trim();
       if (mk7 && mkNote.length < MARKUP_NOTE_MIN) { var m7 = 'The shipping line(s) total $' + mk7.charged.toFixed(2) + ', below our shipping cost + 7% ($' + mk7.need.toFixed(2) + '). To save it anyway, type the reason in the red box under the shipping cost (at least ' + MARKUP_NOTE_MIN + ' characters).'; toast.error(m7); setSaveBlock(m7); return; }
       var otherW = shipCheck.warnings.filter(function (w) { return !(mk7 && w === mk7.warning); });
+      if (issue.warn) otherW.push(issue.warn);
       if (otherW.length && typeof window !== 'undefined' && !window.confirm('Please check before saving:\n\n- ' + otherW.join('\n- ') + '\n\nSave anyway? (It will also show on the profit report as a warning.)')) { return; }
     }
     setBusy(true);
@@ -1053,9 +1099,9 @@ export default function AccountingInvoicesTab(props) {
       });
     }).then(function (docId) {
       if (!shipCheck) { return docId; }
-      return hubFetch('/api/accounting/invoice-write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'set_shipping_terms', invoice_id: docId, shipping_terms: shipCheck.value.shipping_terms, shipping_cost_estimate: shipCheck.value.shipping_cost_estimate, markup_override_note: String(hdr.markup_override_note || '') /* v55.83-XV; v55.83-YU: ALWAYS sent — the server decides whether it is needed, a saved reason is never stripped */, user_id: userProfile && userProfile.id }) })
+      return hubFetch('/api/accounting/invoice-write', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'set_shipping_terms', invoice_id: docId, who_pays: payersOn ? payerFields(hdr) : undefined, expected_updated_at: editing === 'new' ? null : editRead.current?.shippingRevision || null, shipping_terms: shipCheck.value.shipping_terms, shipping_cost_estimate: shipCheck.value.shipping_cost_estimate, markup_override_note: String(hdr.markup_override_note || '') /* v55.83-XV; v55.83-YU: ALWAYS sent — the server decides whether it is needed, a saved reason is never stripped */, user_id: userProfile && userProfile.id }) })
         .then(function (r) { return r.json(); })
-        .then(function (j) { if (!(j && j.ok)) { throw { termsFailed: true, docId: docId, msg: (j && j.error) || 'unknown error', code: (j && j.code) || '' }; } return docId; }, function () { throw { termsFailed: true, docId: docId, msg: 'network' }; });
+        .then(function (j) { if (!(j && j.ok && (!payersOn || j.who_pays_saved))) { throw { termsFailed: true, docId: docId, msg: (j && j.error) || 'unknown error', code: (j && j.code) || '' }; } return docId; }, function () { throw { termsFailed: true, docId: docId, msg: 'network' }; });
     }).then(function (docId) {
       return logActivity(userProfile && userProfile.id, (editing === 'new' ? 'Created ' : 'Updated ') + (isInvoice() ? 'invoice ' : 'proforma ') + (hpayload.invoice_number || hpayload.proforma_number || docId) + ' (' + fmt(total) + ')', 'accounting_' + mode);
     }).then(function () { toast.success('Saved'); setEditing(null); load(); })
@@ -1628,9 +1674,21 @@ export default function AccountingInvoicesTab(props) {
           {isInvoice() && (!scopedEditor(editing) || scopedShippingReady || scopedMarkupRequired) && (function () {
             var st = hdr.shipping_terms || '';
             var shipAmt = items.reduce(function (t, it) { return t + (isTransportLine(it.description) ? itemTotal(it, hubOnly) : 0); }, 0);
-            var c = Number(hdr.shipping_cost_estimate) || 0;
+            var c = Number(invoiceShippingCost()) || 0;
             var noLineExw = st === 'EXW'; // v55.83-YP (Max, Nov 24): EXW never has a shipping cost
             var actual7 = shipCostIsActual();
+            var earlierCost = preload ? preload.header?.shipping_cost_estimate : editRead.current?.shipping?.shipping_cost_estimate;
+            var gaps = payersOn ? whoPaysGaps(hdr).filter(function (gap) { return gap !== 'shipping terms'; }) : [];
+            function changePayer(part, payer, price) {
+              setHdr(function (h) {
+                var next = Object.assign({}, h);
+                next['customer_does_' + part] = payer === 'customer';
+                next['customer_does_' + part + '_answered'] = true;
+                next[part + '_cost_estimate'] = payer === 'customer' ? null : price;
+                if (!actual7 && h.shipping_terms !== 'EXW') next.shipping_cost_estimate = ktcShippingCostText(next);
+                return next;
+              });
+            }
             var belowMinimum = st === 'CNF_SEPARATE' && actual7 && c > 0 && shipAmt > 0 && shipAmt + 0.005 < minShippingCharge(c);
             return (
               <div id="nt-invoice-shipping" className="mb-2 rounded p-2" style={{ border: '2px solid ' + (st ? '#334155' : '#f59e0b'), background: st ? 'transparent' : 'rgba(245,158,11,0.08)' }}>
@@ -1638,21 +1696,53 @@ export default function AccountingInvoicesTab(props) {
                 <div className="flex flex-wrap gap-3 mb-1">
                   {SHIPPING_TERMS.map(function (k) { return (
                     <label key={k} className="flex items-center gap-1 text-xs text-slate-100 cursor-pointer">
-                      <input type="radio" name="ship_terms" checked={st === k} disabled={locked(editing) || (scopedEditor(editing) && !scopedShippingReady)} onChange={function () { var costNow = k === 'EXW' ? '' : (hdr.shipping_cost_estimate || ''); setHdr(function (h) { var n = Object.assign({}, h, { shipping_terms: k }); if (k === 'EXW') { n.shipping_cost_estimate = ''; } return n; }); if (k === 'CNF_SEPARATE') { autoShipLine(costNow, k); } }} />{SHIPPING_TERMS_WORDS[k]}
+                      <input type="radio" name="ship_terms" checked={st === k} disabled={locked(editing) || (scopedEditor(editing) && !scopedShippingReady)} onChange={function () { var costNow = k === 'EXW' ? '' : (payersOn && !actual7 ? ktcShippingCostText(hdr) : (hdr.shipping_cost_estimate || '')); setHdr(function (h) { var n = Object.assign({}, h, { shipping_terms: k }); if (k === 'EXW') { n.shipping_cost_estimate = ''; } else if (payersOn && !actual7) { n.shipping_cost_estimate = costNow; } return n; }); if (k === 'CNF_SEPARATE') { autoShipLine(costNow, k); } }} />{SHIPPING_TERMS_WORDS[k]}
                     </label>); })}
                 </div>
-                <label className="flex items-center gap-2 text-[11px] text-slate-400 flex-wrap">
+                {payersOn && <div id="nt-invoice-who-pays" className="mt-2" data-testid="invoice-who-pays">
+                  <div className="text-xs font-bold text-slate-200 mb-2">Who pays? <span className="font-normal">Enter what KTC expects to pay in USD. Bills replace the estimates.</span></div>
+                  {WHO_PAYS_PARTS.map(function (pair) {
+                    var part = pair[0]; var payer = payerOf(hdr, part);
+                    var amount = hdr[part + '_cost_estimate'] ?? '';
+                    return <fieldset key={part} className="flex flex-wrap gap-3 items-center mb-2 text-xs text-slate-100" disabled={locked(editing)}>
+                      <legend className="sr-only">{pair[1]}</legend>
+                      <span className={payer ? 'text-slate-100' : 'text-amber-300'} style={{ minWidth: 170 }}>{pair[1] + (payer ? '' : ' (not answered)')}</span>
+                      {['ktc', 'customer'].map(function (who) { return <label key={who} className="flex gap-1 items-center">
+                        <input type="radio" name={'who_pays_' + part} value={who} checked={who === payer} disabled={locked(editing)}
+                          onChange={function () { changePayer(part, who, amount); }} />{PAYER_WORDS[who]}
+                      </label>; })}
+                      {payer === 'ktc' && <label className="flex gap-1 items-center">
+                        Estimate $<input className={inp} style={{ width: 115 }} inputMode="decimal" aria-label={pair[1] + ' estimate in USD'}
+                          value={amount} disabled={locked(editing)} onChange={function (e) { changePayer(part, payer, e.target.value); }}
+                          onBlur={function () { if (!actual7 && !gaps.length) autoShipLine(ktcShippingCostText(hdr), st); }} />
+                      </label>}
+                    </fieldset>;
+                  })}
+                  {st !== 'EXW' && <div className="text-xs text-slate-200">
+                    KTC estimate for freight and trucking {ktcShippingCostText(hdr) ? '$' + Number(ktcShippingCostText(hdr)).toFixed(2) : '—'}
+                  </div>}
+                  {st !== 'EXW' && !actual7 && gaps.length > 0 && Number(earlierCost) > 0 && <div className="text-xs text-slate-300">
+                    Previously saved combined cost ${Number(earlierCost).toFixed(2)}. Enter each part separately below its payer.
+                  </div>}
+                  {gaps.length > 0 && <div className="text-xs text-amber-300 mt-1">
+                    {preload ? 'Needed before confirmation' : 'Needed to save shipping'} — {gaps.join(', ')}.
+                  </div>}
+                </div>}
+                {typeof payersState !== 'boolean' && <div role="status" className="text-xs text-amber-300">
+                  {payersState === 'error' ? 'Shipping options could not be loaded. Reopen the invoice.' : 'Loading shipping options…'}
+                </div>}
+                {(payersState === false || (payersOn && actual7 && !noLineExw)) && <label className="flex items-center gap-2 text-[11px] text-slate-400 flex-wrap">
                   <span>{'Our shipping cost (freight + trucking)' + (st === 'EXW' ? ' — none on EXW' : '')}</span>
                   <input id="nt-invoice-ship-cost" value={hdr.shipping_cost_estimate || ''} disabled={locked(editing) || noLineExw || (scopedEditor(editing) && !scopedShippingReady)} onChange={function (e) { uh('shipping_cost_estimate', e.target.value); }} onBlur={function (e) { autoShipLine(e.target.value, st); }} placeholder={noLineExw ? 'none on EXW' : 'e.g. 5325'} className={inp} style={{ maxWidth: '140px' }} />
-                  <span>estimate — the bills replace it when they arrive</span>
-                </label>
+                  <span>{payersOn ? 'actual cost from the release breakdown' : 'estimate — the bills replace it when they arrive'}</span>
+                </label>}
                 {/* v55.83-WH — the internal breakdown; saved for the release through the Profitability route, never into the invoice */}
                 {!scopedEditor(editing) && <ShippingPartsBox key={preload ? 'draft-' + preload.order_id + '-' + hdr.release_number : 'spb-' + (shipFocus ? 'open' : 'closed')} initialOpen={shipFocus} releaseText={hdr.release_number} charged={shipAmt} terms={st} userId={userProfile && userProfile.id} toast={toast} disabled={!!preload && locked(editing)} onTotal={function (tot, info) { setShipActualFor(String(hdr.release_number || '').trim() || null); /* v55.83-YP: the complete breakdown = the actual costs */ if (locked(editing) || noLineExw) { return; } setHdr(function (h) { return Number(h.shipping_cost_estimate) === Number(tot) && String(h.shipping_cost_estimate || '') !== '' ? h : Object.assign({}, h, { shipping_cost_estimate: String(tot) }); }); if (info && info.fromSave) { var fl = fillShippingLine(items, tot, st, isTransportLine, blankItem); if (fl.changed) { setItems(fl.items); toast.success('The shipping line on this invoice is now $' + Number(tot).toFixed(2) + ' (the breakdown total). Save the invoice to keep it.'); } else if (fl.why === 'several_lines') { toast.error('This invoice has ' + fl.count + ' shipping lines, so the total was not put in for you. Set the amounts yourself.'); } } } /* v55.83-XV — the breakdown total fills the cost box; after a Save in the box, the shipping charge line too */} />}
                 {/* v55.83-SCO — customer does their own trucking / freight (Max 8 Dec); saved at once, audited; hidden until the SQL is run */}
-                {preload && <CustomerShippingOptions disabled={locked(editing)}
+                {!payersOn && preload && <CustomerShippingOptions disabled={locked(editing)}
                   trucking={!!hdr.customer_does_trucking} freight={!!hdr.customer_does_freight}
                   onChange={(part, value) => uh('customer_does_' + part, value)} />}
-                {!scopedEditor(editing) && editing && editing.id && <CustomerDoesBox invoiceId={editing.id} userId={userProfile && userProfile.id} toast={toast} disabled={locked(editing)} />}
+                {payersState === false && !scopedEditor(editing) && editing && editing.id && <CustomerDoesBox invoiceId={editing.id} userId={userProfile && userProfile.id} toast={toast} disabled={locked(editing)} />}
                 {st === 'CNF_SEPARATE' && c > 0 && actual7 && <div className="text-[11px] mt-1" style={{ color: shipAmt + 0.005 >= minShippingCharge(c) ? '#86efac' : '#fca5a5' }}>{'Our actual shipping cost is typed, so the shipping line(s) should total at least $' + minShippingCharge(c).toFixed(2) + ' (cost + 7%). Now: $' + shipAmt.toFixed(2) + '. You may charge less with a written reason, or more freely.'}</div>}
                 {st === 'CNF_SEPARATE' && c > 0 && !actual7 && <div className="text-[11px] mt-1" style={{ color: '#cbd5e1' }}>{'Shipping charged: $' + shipAmt.toFixed(2) + '. The cost + 7% check applies once actual trucking and freight costs are on file.'}</div>}
                 {/* v55.83-XV — the override: a written reason, required to save below cost + 7%, kept on the audit trail */}
