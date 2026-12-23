@@ -33,7 +33,7 @@ export var NOTS = {
   queue: { name: 'Nothing is in the order queue', say: 'nothing in the order queue' },
   left_pending: { name: 'It is still Pending', say: 'still Pending' },
   shipped: { name: 'It is not marked Shipped', say: 'not marked Shipped' },
-  deposit_answer: { name: 'The deposit box is still empty', say: 'the deposit box is empty' },
+  deposit_answer: { name: 'The deposit box is not finished', note: 'It is empty, it says Yes without an amount, or it says No and the order left.', say: 'the deposit box is not finished' },
   boxes: { name: 'The T&E or an orange box is still open', say: 'the T&E or an orange box is still open' },
   te: { name: 'The 7512 T&E number is not filled in', say: 'the 7512 T&E is not entered' },
   docs: { name: 'The invoice and papers were not sent to the client', note: 'The order says so itself: the box “Customer Email and all paperwork completed” is not Yes.', say: 'invoice and papers not sent to the client' },
@@ -104,17 +104,25 @@ export function ownOf(row) {
 export function ownNeeds(rule) { return (whenRow(rule && rule.when) || { needs: 'work' }).needs; }
 // The same question = the same alert going on. Another "when" or "not done" is a new question: it starts again from now.
 export function sameQuestion(a, b) { return !!a && !!b && a.when === b.when && (a.not || '') === (b.not || ''); }
+// The same clock too. Other hours move the moment every order is late, so those that are late by the new hours are asked about again.
+export function sameClock(a, b) { return sameQuestion(a, b) && ['hours', 'sunday', 'sooner', 'hour', 'day', 'date'].every(function (k) { return (a[k] || 0) === (b[k] || 0); }); }
+// The same alert, as the owner sees it: for a save that is sent twice because its answer was lost.
+export function sameAlert(a, c) {
+  var plain = function (r) { return JSON.stringify(Object.assign({}, r, { old: undefined })); };
+  return !!a && a.on === c.on && a.away === (c.away === true) && plain(a.rule) === plain(c.rule) && a.people.join() === c.people.join() && a.next.join() === c.next.join();
+}
 
-// The next line of an alert. "ON since" stays while it stays on, so one more name never makes the job forget what waits. The answer
-// about the ones already late ("old") belongs to the moment it is switched on, and stays with it.
+// The next line of an alert. "ON since" stays while it stays on with the same clock, so one more name never makes the job forget what
+// waits. The answer about the ones already late ("old") belongs to the moment it is switched on, and stays with it.
 export function ownLine(alert, prev, c, me, nowIso) {
-  var goesOn = !!(prev && prev.on && c.on && prev.on_since && sameQuestion(prev.rule, c.rule));
+  var still = !!(prev && prev.on && c.on && prev.on_since && sameQuestion(prev.rule, c.rule));
+  var goesOn = still && sameClock(prev.rule, c.rule);
   var rule = Object.assign({}, c.rule);
   if (goesOn) { delete rule.old; if (prev.rule.old) { rule.old = true; } }
   if (!c.on) { delete rule.old; }
   return { alert: alert, version: (prev ? prev.version : 0) + 1, is_on: c.on, put_away: c.away === true, rule: rule, people: c.people, next_people: c.next,
     on_since: c.on ? (goesOn ? prev.on_since : nowIso) : null,
-    next_since: c.on && c.next.length ? (goesOn && prev.next.length && prev.next_since ? prev.next_since : nowIso) : null, changed_by: me };
+    next_since: c.on && c.next.length ? (still && prev.next.length && prev.next_since ? prev.next_since : nowIso) : null, changed_by: me };
 }
 
 // ── words
@@ -138,7 +146,15 @@ function stamp(ms, withHour) {
   return new Intl.DateTimeFormat('en-US', o).format(ms);
 }
 // What the alert says. The phone gets the order or bill number and what is not done: never a customer, an amount or anything typed by
-// a person. The owner's own words are read inside the Hub only (inside). item = { ref, label, url, start, by }
+// a person. The owner's own words are read inside the Hub only (inside). item = { ref, label, url, start, by, early }
+// early = it was already so when the Hub first looked: the real beginning is not known.
+// The number of an order or a bill is a box somebody types in: only what looks like numbers goes to a phone ("1002-9001, 1002-9002 A2").
+function codes(v) { return String(v).split(/[\s,&+]+/).every(function (x) { return /^#?[A-Za-z]{0,3}[-.\/]?\d[\dA-Za-z.\/-]*$/.test(x); }); }
+function safeLabel(group, label) {
+  var m = group === 'bill' ? /^Bill for (.+) (entered \S+)$/.exec(label) : /^Order (.+)$/.exec(label);
+  if (!m || codes(m[1])) { return label; }
+  return group === 'bill' ? 'Bill ' + m[2] : 'An order';
+}
 export function ownPush(alert, rule, item) {
   var r = rule || {}; var x = item || {}; var w = whenRow(r.when) || {};
   var id = alert + ':' + String(x.ref || '').toLowerCase().replace(/[^a-z0-9:_-]+/g, '-').substring(0, 50);
@@ -147,16 +163,17 @@ export function ownPush(alert, rule, item) {
     p.title = 'KTC Hub · a reminder for you'; p.body = 'Open the Hub to read it.'; p.inside = r.words; p.url = '/';
     return p;
   }
-  var label = String(x.label || 'An order').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 60);
+  var label = safeLabel(w.group, String(x.label || 'An order').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().substring(0, 60));
   p.title = ('KTC Hub · ' + label + ': ' + NOTS[r.not].say).substring(0, 120);
-  p.body = (r.when === 'load_date' ? 'Its load date is in since ' + stamp(x.start, true) : r.when === 'loading' ? 'Its loading hour was ' + stamp(Number(x.by) - (r.hours || 0) * HOUR, true)
+  p.body = (r.when === 'load_date' ? (x.early ? 'Its load date was already in on ' : 'Its load date is in since ') + stamp(x.start, true) : r.when === 'loading' ? 'Its loading hour has passed'
     : r.when === 'shipped' ? 'It shipped ' + stamp(Number(x.start) - 1000, false) : 'It is in the Hub since ' + stamp(x.start, true)) + '. Open it to finish it.';
   if (r.words) { p.inside = r.words + ' · ' + p.body; }
   p.url = x.url || '/';
   return p;
 }
-// names one thing it rang about, so it never rings twice: the alert, the question, the record and the moment its clock started
-export function ownMark(alert, rule, item) { return ('own:' + alert + ':' + (rule.not || rule.when) + ':' + item.ref + (rule.not ? ':' + item.start : '')).substring(0, 200); }
+// names one thing it rang about, so it never rings twice: the alert, the question, the record and the moment its clock started (for a
+// shipped order: the moment Shipped was pressed, because the shipping day can be corrected later)
+export function ownMark(alert, rule, item) { return ('own:' + alert + ':' + (rule.not || rule.when) + ':' + item.ref + (rule.not ? ':' + (item.mark || item.start) : '')).substring(0, 200); }
 
 // One change in words, for the list of changes. before may be null: that is the first version.
 export function ownChangeWords(before, after, nameOf) {

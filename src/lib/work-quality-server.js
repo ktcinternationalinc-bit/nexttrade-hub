@@ -194,14 +194,19 @@ export function withWarnings(load,warnings) {
     .map(w=>({at:Date.parse(w.first_seen_at),value:w.scheduled.slice(0,16)})).sort((a,b)=>a.at-b.at);
   return [...early,...(load||[])].filter((s,i,all)=>!i || s.value!==all[i-1].value);
 }
+// When the Hub last saw the orders. Read before the facts, so the facts are never older than it. null = not known.
+const lastLook=async db=>{ try { const {data}=await db.from('work_order_looks_32').select('seen_at').order('seen_at',{ascending:false}).limit(1); return time(data?.[0]?.seen_at); } catch { return null; } };
+// What the box 'Customer Email and all paperwork completed' says is known: it has an answer, or the Hub saw it empty. sent = the Warehouse
+// sends this box at all, so without an answer it is empty, also when the hour of shipping is not sure (unverified).
+const papersKnown=(d,sent)=>!!d && (d.doc_value!=null || d.doc_state==='pending' || d.doc_state==='overdue' || (d.doc_state==='unverified' && sent));
 export async function orderFacts(db) {
-  const [rows,delivery,index,invoices,warnings]=await once('orders',()=>Promise.all([
+  const [look,[rows,delivery,index,invoices,warnings]]=await once('orders',async ()=>[await lastLook(db),await Promise.all([
     readAll(()=>db.from('work_order_facts_32').select('order_id,fact,seen_at,value').order('order_id').order('fact').order('seen_at')),
-    readAll(()=>db.from('work_delivery_24').select('order_id,shipped_at,first_yes,doc_value,invalidated').order('order_id')),
+    readAll(()=>db.from('work_delivery_24').select('order_id,shipped_at,first_yes,doc_state,doc_value,invalidated').order('order_id')),
     readAll(()=>db.from('warehouse_reference_index_24').select('order_id,release').order('order_id')),
     readAll(()=>db.from('accounting_invoices').select('id,release_number,po_so_number,record_status,created_at').gte('created_at','2026-06-01').order('id')),
     readAll(()=>db.from('order_alerts').select('order_id,first_seen_at,scheduled:payload->>scheduled').eq('source','nextrade-live').gte('first_seen_at',ordersSince).order('id'))
-  ]));
+  ])]);
   // An invoice that was cancelled and made again keeps the day of the first one.
   const made=new Map(), releaseOf=new Map(), live=new Set();
   for(const i of invoices) {
@@ -219,11 +224,13 @@ export async function orderFacts(db) {
     if(!facts.has(id)) facts.set(id,{});
     (facts.get(id)[r.fact]??=[]).push({at:Date.parse(r.seen_at),value:r.value});
   }
+  const sent=delivery.some(d=>d.doc_state==='pending' || d.doc_state==='overdue');
   const orders=[...facts].map(([id,f])=>{
     const release=String(releases.get(id)||'').trim().slice(0,24), warned=warnings.filter(w=>String(w.order_id)===id);
-    return buildOrder(id,warned.length ? {...f,load:withWarnings(f.load,warned)} : f,papers.get(id),release,live.has(relKey(release)) ? made.get(relKey(release)) : null);
+    return {...buildOrder(id,warned.length ? {...f,load:withWarnings(f.load,warned)} : f,papers.get(id),release,live.has(relKey(release)) ? made.get(relKey(release)) : null),papersKnown:papersKnown(papers.get(id),sent)};
   });
-  return {orders,releaseOf};
+  // since = the first time the Hub wrote anything down: what was there then has no known beginning
+  return {orders,releaseOf,look,since:rows.reduce((first,r)=>Math.min(first,Date.parse(r.seen_at)),Infinity)};
 }
 
 // ── money and bills ──
@@ -254,7 +261,7 @@ async function moneyFacts(db,orders,releaseOf) {
 }
 const billLog=db=>once('bill log',()=>readAll(()=>db.from('hub_audit_log').select('id,at,actor_id,action,entity_id').in('action',['bill_validated','bill_validation_reopened']).gte('at','2026-11-01').order('at').order('id')));
 export async function billFacts(db) {
-  const [rows,log]=await Promise.all([once('bills',()=>readAll(()=>db.from('vendor_bills').select('id,release_number,created_at,validated_at,validation_status')
+  const [rows,log]=await Promise.all([once('bills',()=>readAll(()=>db.from('vendor_bills').select('id,release_number,created_at,validated_at,validation_status,disputed')
     .eq('record_status','active').gte('created_at',ordersSince).order('id'))),billLog(db)]);
   const proofs=new Map(rows.map(r=>[String(r.id),[]]));
   for(const b of log) {
@@ -267,7 +274,7 @@ export async function billFacts(db) {
     // Not valid now, and the log does not say since when: open, as if it was never validated.
     return valid || !list.some(p=>p.gone===null) ? covered(list) : {done:null};
   };
-  return rows.map(r=>({arrived:time(r.created_at),...checks(r),loading:null,ref:'b'+r.id,url:'/?bills=check',
+  return rows.map(r=>({arrived:time(r.created_at),...checks(r),loading:null,ref:'b'+r.id,url:'/?bills=check',disputed:r.disputed===true,
     label:'Bill'+(r.release_number ? ' for '+String(r.release_number).slice(0,24) : '')+' entered '+etDay(Date.parse(r.created_at))}));
 }
 

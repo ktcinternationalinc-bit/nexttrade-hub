@@ -5,7 +5,7 @@
 // The rules are in lib/own-alerts.js; the server checks everything again. Before Save the form shows what the alert would send now.
 import React, { useEffect, useRef, useState } from 'react';
 import { C, SANS, LBL, Block, Btn, Err, BOX, H2, SUB, ARL, Chip, Add } from './alerts-ui';
-import { WHENS, NOTS, DAYS, OWN_HOURS, OWN_WORDS_MAX, OWN_OLD_MAX, whenRow, hourWords, nth, ownWords, sameQuestion, checkOwn, checkOwnRule } from '../lib/own-alerts';
+import { WHENS, NOTS, DAYS, OWN_HOURS, OWN_WORDS_MAX, OWN_OLD_MAX, whenRow, hourWords, nth, ownWords, sameClock, newOwnKey, checkOwn, checkOwnRule } from '../lib/own-alerts';
 
 var FIELD = { background: '#000000', color: C.text, border: '1px solid ' + C.sub, borderRadius: 2, minHeight: 42, padding: '0 10px', font: '600 14.5px ' + SANS, maxWidth: '100%' };
 var LINK = { background: 'transparent', color: C.gold, border: 0, padding: '6px 14px 6px 0', minHeight: 32, font: '600 13px ' + SANS, textDecoration: 'underline', cursor: 'pointer' };
@@ -54,7 +54,7 @@ function Form({ start, view, go, nameOf, when, busy, error, onSave, onClose }) {
   var drop = function (l, id) { return l.filter(function (x) { return x !== id; }); };
   var chips = function (key, mark) { return f[key].map(function (id) { return <Chip key={id} mark={mark} name={nameOf(id)} bad={may.indexOf(id) === -1} onOff={function () { var c = {}; c[key] = drop(f[key], id); set(c); }} />; }); };
   var cannot = f.people.concat(f.next).filter(function (id) { return may.indexOf(id) === -1; });
-  var starts = !(start.on && start.rule && sameQuestion(start.rule, rule)); // switched on now, or it asks something else now
+  var starts = !(start.on && start.rule && sameClock(start.rule, rule)); // switched on now, or it asks something else or waits another time now
   // what it would find: asked again a moment after the last change of the question, never while a number is half typed
   var ask = time || checkOwnRule(Object.assign({}, rule, { words: '' })).error ? '' : JSON.stringify([rule.when, rule.not, rule.hours, rule.sunday, rule.sooner]);
   useEffect(function () {
@@ -66,7 +66,7 @@ function Form({ start, view, go, nameOf, when, busy, error, onSave, onClose }) {
   }, [ask]); // eslint-disable-line react-hooks/exhaustive-deps
   var got = tried && tried.now ? tried : null; var n = got ? got.now.n : 0;
   function save(on) {
-    var c = { alert: start.alert, was: start.version, on: on, away: false, rule: Object.assign({}, rule, on && starts && old && n > 0 && n <= OWN_OLD_MAX ? { old: true } : {}), people: f.people, next: f.next };
+    var c = { alert: start.alert, key: start.key, was: start.version, on: on, away: false, rule: Object.assign({}, rule, on && starts && old && n > 0 && n <= OWN_OLD_MAX ? { old: true } : {}), people: f.people, next: f.next };
     var bad = checkOwn(c);
     if (!bad.ok) { setOwn(bad.error); return; }
     onSave(c);
@@ -113,7 +113,7 @@ function Form({ start, view, go, nameOf, when, busy, error, onSave, onClose }) {
           {tried && tried.error ? tried.error : null}
           {got && got.blind ? <span><b style={{ color: C.amber }}>It cannot find anything yet.</b> The Warehouse does not tell the Hub about {SEES[rule.not]}. You can save it now; it starts by itself when the Warehouse sends it.</span> : null}
           {got && !got.blind && !n ? <span><b style={{ color: C.green }}>Nothing is late right now.</b> It sends the next one that is.</span> : null}
-          {got && !got.blind && n ? <span><Found now={got.now} when={when} words={'Late right now: ' + n + '.'} />{starts ? <span style={{ display: 'block', marginTop: 6 }}>{n > OWN_OLD_MAX ? 'These are not sent: that is too many at once. It sends the ones that become late from now on.' : 'These are not sent, only the ones that become late from now on.'}</span> : null}{starts && n <= OWN_OLD_MAX ? <Tick mark="old" on={old} onChange={setOld}>{n === 1 ? 'Send it for this one too' : 'Send it for these ' + n + ' too'}</Tick> : null}</span> : null}
+          {got && !got.blind && n ? <span><Found now={got.now} when={when} words={'Late right now: ' + n + '.'} />{starts ? <span style={{ display: 'block', marginTop: 6 }}>{n > OWN_OLD_MAX ? 'These are not sent: that is too many at once. It sends the ones that become late from now on.' : 'These are not sent, only the ones that become late from now on.'}{start.on ? ' What rang already does not ring again.' : ''}</span> : null}{starts && n <= OWN_OLD_MAX ? <Tick mark="old" on={old} onChange={setOld}>{n === 1 ? 'Send it for this one too' : 'Send it for these ' + n + ' too'}</Tick> : null}</span> : null}
         </div>
       ) : null}
       <Err text={own || error} />
@@ -176,14 +176,15 @@ export default function OwnAlerts({ go, nameOf, take, when, turn }) {
   function got(j) { take(j); setView(j); setError(''); setNotReady(false); }
   function load() { return go({ action: 'own' }).then(function (j) { if (!alive.current) { return; } if (j.ok) { got(j); } else { setNotReady(j.not_ready === true); setError(j.not_ready ? '' : j.error || ''); } }); }
   useEffect(function () { setErrs({}); setSaved(''); setChanges(null); setAsking(''); load(); }, [turn]); // eslint-disable-line react-hooks/exhaustive-deps
-  function send(c, key, words) {
+  // fromForm = the Save of the open form. Anything else (ON, OFF, take out) leaves a half-written form alone.
+  function send(c, key, words, fromForm) {
     if (saving.current) { return; }
     saving.current = true; setBusy(true); setErrs({}); setSaved('');
     go(Object.assign({ action: 'own_save' }, c)).then(function (j) {
       saving.current = false; if (!alive.current) { return; }
       setBusy(false);
-      if (j.ok) { got(j); setForm(null); setAsking(''); setChanges(null); setSaved(words); return; }
-      if (j.saved || (j.stale && c.alert)) { setForm(null); setAsking(''); } // stale: the row shows it as it is now, with the reason
+      if (j.ok) { got(j); if (fromForm) { setForm(null); } setAsking(''); setChanges(null); setSaved(words); return; }
+      if (j.saved || (j.stale && c.alert)) { if (fromForm) { setForm(null); } setAsking(''); } // stale: the row shows it as it is now, with the reason
       var e = {}; e[j.saved ? '' : key] = j.error; setErrs(e);
       if (j.stale || j.saved) { load(); }
     });
@@ -191,13 +192,13 @@ export default function OwnAlerts({ go, nameOf, take, when, turn }) {
   function flip(r, on, old) { send({ alert: r.alert, was: r.version, on: on, away: false, rule: Object.assign({}, r.rule, { old: old === true }), people: r.people, next: r.next }, r.alert, on ? 'It is ON.' : 'It is OFF.'); }
   function press(r) { if (r.on) { flip(r, false); return; } if (r.now && r.now.n && view.blind.indexOf(r.rule.not) === -1) { setAsking(r.alert); return; } flip(r, true); }
   function put(r, out) { send({ alert: r.alert, was: r.version, on: false, away: out, rule: Object.assign({}, r.rule, { old: false }), people: r.people, next: r.next }, r.alert, out ? 'It is out of the list. Nothing was deleted: “Show the ones you took out” brings it back.' : 'It is back in the list, and OFF.'); }
-  function open(r) { setErrs({}); setSaved(''); setAsking(''); setForm(r ? { alert: r.alert, version: r.version, on: r.on, rule: r.rule, form: toForm(r) } : { alert: '', version: 0, on: false, rule: null, form: FIRST }); }
+  function open(r) { setErrs({}); setSaved(''); setAsking(''); setForm(r ? { alert: r.alert, version: r.version, on: r.on, rule: r.rule, form: toForm(r) } : { alert: '', key: newOwnKey(Math.random), version: 0, on: false, rule: null, form: FIRST }); }
   function showChanges() {
     if (changes) { setChanges(null); return; }
     setChanges('busy'); go({ action: 'own_changes' }).then(function (j) { if (alive.current) { setChanges(j.ok ? { list: j.list } : { error: j.error }); } });
   }
   var rows = view ? view.rows.filter(function (r) { return !r.away; }) : []; var gone = view ? view.rows.filter(function (r) { return r.away; }) : [];
-  var formFor = function (key) { return <Form key={form.alert + '/' + form.version} start={form} view={view} go={go} nameOf={nameOf} when={when} busy={busy} error={errs[key]} onSave={function (c) { send(c, key, c.on ? 'Saved, and it is ON.' : 'Saved. It is OFF.'); }} onClose={function () { setForm(null); setErrs({}); }} />; };
+  var formFor = function (key) { return <Form key={form.alert + '/' + form.version} start={form} view={view} go={go} nameOf={nameOf} when={when} busy={busy} error={errs[key]} onSave={function (c) { send(c, key, c.on ? 'Saved, and it is ON.' : 'Saved. It is OFF.', true); }} onClose={function () { setForm(null); setErrs({}); }} />; };
   return (
     <section data-oa="box" style={BOX}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'flex-start', justifyContent: 'space-between' }}>
@@ -216,6 +217,7 @@ export default function OwnAlerts({ go, nameOf, take, when, turn }) {
       {view && form && !form.alert ? formFor('new') : null}
       {view ? (
         <div style={{ marginTop: 14 }}>
+          {view.looked !== null && view.looked !== undefined ? <p data-oa="looked" style={Object.assign({}, SUB, { color: C.amber, marginBottom: 8 })}>{view.looked ? 'The Hub last saw the orders ' + when(view.looked) + '.' : 'The Hub has not looked at the orders yet.'} No order alert goes out until it sees them again.</p> : null}
           {view.unread ? <p data-oa="unread" style={Object.assign({}, SUB, { color: C.amber, marginBottom: 8 })}>The orders could not be read right now, so what is late is not shown. Your alerts are not changed.</p> : null}
           {rows.length ? <div data-am="grid" data-head="1" style={{ paddingBottom: 8 }}>{['When this happens', 'It goes to', 'If nobody opens it', 'Alert'].map(function (h) { return <div key={h} style={Object.assign({}, LBL, { color: C.gold })}>{h}</div>; })}</div> : form ? null : <p data-oa="none" style={SUB}>You have no alert of your own yet. Press + New alert.</p>}
           {rows.map(function (r) {
