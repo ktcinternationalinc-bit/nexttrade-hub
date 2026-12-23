@@ -119,7 +119,7 @@ export function openedBy(rows, events) {
   });
   return out;
 }
-export var AUTO_WORDS = { wire_sign_1: '1st signature', wire_sign_2: '2nd signature', ticket_assigned: 'given to', ticket_reply: 'a reply', ticket_late: 'past its due date', bill_check: 'bills to check', test: 'a test' };
+export var AUTO_WORDS = { wire_sign_1: '1st signature', wire_sign_2: '2nd signature', ticket_assigned: 'given to', ticket_reply: 'a reply', ticket_late: 'past its due date', bill_check: 'bills to check', task_started: 'task started', task_due_soon: 'task due soon', task_late: 'task late', test: 'a test' };
 export function autoTitle(row) {
   var d = (row && row.data) || {}; var t = String(d.title || '');
   var m = t.match(/\b(TKT-[0-9]{1,8}|WP-[0-9]{1,8})\b/);

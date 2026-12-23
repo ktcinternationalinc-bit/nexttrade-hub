@@ -23,6 +23,7 @@ import { createClient } from '@supabase/supabase-js';
 import { readRulesLastRun } from '../../../../lib/expense-rules-server'; // v55.83-UG
 import { applyExpenseRules, waveAccountForCategory, previewRule, applyRuleToAll, applyLookAlikes, rowText, ruleBucket, learnRule, partyFlagRows } from '../../../../lib/expense-rules-server'; // v55.83-RC (+ learnRule: v55.83-RN — its import was lost in RC, so every pick in All Transactions failed after saving)
 import { parseRuleMatch } from '../../../../lib/bank-rule-match';
+import { publicRuleApplication, ruleApplicationFeedback } from '../../../../lib/expense-rule-feedback';
 import { readRuleModes, writeRuleMode } from '../../../../lib/bank-rule-storage';
 import { audit } from '../../../../lib/audit-server'; // v55.83-QI
 import { readLine, readRuleFor, readRule, writeUndoPoint, undoCategoryPick, undoWords, ledgerPosted, UNDO_HOURS } from '../../../../lib/category-undo-server'; // v55.83-WS — undo a single category pick
@@ -160,19 +161,25 @@ export async function POST(req) {
       }
       var patch = { match_text: match.match_text, match_mode: match.match_mode, classification: p.classification || null, auto_apply: p.auto_apply !== false, active: p.active !== false, source: 'manual', updated_by: by, updated_at: new Date().toISOString() };
       if (hasFlagField) { patch.third_party_payer = payerName; }
-      var swMsg = function (m) { return (/third_party_payer|null value in column "classification"|us_expense_rules_what_ck/.test(m || '')) ? m + SW_SQL_HINT : m; };
+      var swMsg = function (m) { return (/third_party_payer|null value in column "classification"|us_expense_rules_what_ck/.test(m || '')) ? 'Company rules are not available yet.' + SW_SQL_HINT : 'Could not confirm the save. Check the rules list before retrying.'; };
       if (p.id) {
         var updr = await writeRuleMode(patch, function (row) { return db.from('us_expense_rules').update(row).eq('id', p.id).select(); });
         if (updr.error) { return NextResponse.json({ ok: false, error: swMsg(updr.error.message), api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
         // v55.83-RC (Max 13:59 "it should automatically apply regardless") — applied the moment it is saved
-        var apU = (patch.active && patch.auto_apply && updr.data && updr.data[0]) ? await applyRuleToAll(db, updr.data[0], { by: by }) : null;
-        return NextResponse.json({ ok: true, rule: updr.data && updr.data[0], applied_now: apU, api_build_marker: API_BUILD_MARKER });
+        if (!updr.data || !updr.data[0]) return NextResponse.json({ ok: false, error: 'Rule not found. Refresh the rules list.' }, { status: 404 });
+        try {
+          var apU = (patch.active && patch.auto_apply && updr.data && updr.data[0]) ? await applyRuleToAll(db, updr.data[0], { by: by }) : null;
+        } catch (_) { apU = { error: true }; }
+        return NextResponse.json({ ok: true, rule: updr.data[0], applied_now: publicRuleApplication(apU), api_build_marker: API_BUILD_MARKER });
       }
       patch.created_by = by;
       var insr = await writeRuleMode(patch, function (row) { return db.from('us_expense_rules').insert(row).select(); });
       if (insr.error) { return NextResponse.json({ ok: false, error: /duplicate|unique/i.test(insr.error.message) ? 'A rule with that match already exists — edit it instead.' : swMsg(insr.error.message), api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
-      var apI = (patch.active && patch.auto_apply && insr.data && insr.data[0]) ? await applyRuleToAll(db, insr.data[0], { by: by }) : null; // v55.83-RC
-      return NextResponse.json({ ok: true, rule: insr.data && insr.data[0], applied_now: apI, api_build_marker: API_BUILD_MARKER });
+      if (!insr.data || !insr.data[0]) return NextResponse.json({ ok: false, error: 'Could not confirm the save. Check the rules list before retrying.' }, { status: 503 });
+      try {
+        var apI = (patch.active && patch.auto_apply && insr.data && insr.data[0]) ? await applyRuleToAll(db, insr.data[0], { by: by }) : null;
+      } catch (_) { apI = { error: true }; }
+      return NextResponse.json({ ok: true, rule: insr.data[0], applied_now: publicRuleApplication(apI), api_build_marker: API_BUILD_MARKER });
     }
 
     // ── deactivate_rule: rules are turned off, never erased ──
@@ -202,7 +209,7 @@ export async function POST(req) {
         var rqA = await readWithOptional(function (cols) { return db.from('us_expense_rules').select(cols).eq('id', pv.id).limit(1); }, 'id, match_text, classification, hit_count, active, auto_apply', ['third_party_payer', 'direction', 'account_id', 'amount_min', 'amount_max']);
         var rq = rqA.error ? { error: rqA.error } : { data: (rqA.data || [])[0] || null };
         if (rq.error && /third_party_payer/.test(rq.error.message || '')) { rq = await readRuleModes(function (mode) { return db.from('us_expense_rules').select('id, match_text, classification, hit_count, active, auto_apply' + mode).eq('id', pv.id).maybeSingle(); }); } // SW SQL not run yet
-        if (rq.error || !rq.data) { return NextResponse.json({ ok: false, error: rq.error ? rq.error.message : 'Rule not found.', api_build_marker: API_BUILD_MARKER }, { status: rq.error ? 503 : 404 }); }
+        if (rq.error || !rq.data) { return NextResponse.json({ ok: false, error: rq.error ? 'Could not load this rule. Refresh the rules list.' : 'Rule not found.', api_build_marker: API_BUILD_MARKER }, { status: rq.error ? 503 : 404 }); }
         ruleRow = rq.data;
       }
       var condition = ruleRow || parseRuleMatch(pv.match_text, pv.match_mode);
@@ -210,7 +217,7 @@ export async function POST(req) {
       var mtxt = condition.match_text;
       if (action === 'rule_preview') {
         var pr = await previewRule(db, mtxt, (ruleRow && ruleRow.classification) || pv.classification || null, condition.match_mode, ruleRow);
-        if (pr.error) { return NextResponse.json({ ok: false, error: pr.error, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+        if (pr.error) { return NextResponse.json({ ok: false, error: 'Could not check the matching transactions. Please retry.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
         var bk = pr.buckets;
         // v55.83-SW — how many money-out lines this text would mark as sent to the company (blank ones only)
         var flagParty = String((ruleRow && ruleRow.third_party_payer) || pv.third_party_payer || '').trim(); var wouldFlag = null; var flagSample = [];
@@ -221,16 +228,18 @@ export async function POST(req) {
           api_build_marker: API_BUILD_MARKER });
       }
       if (!ruleRow) { return NextResponse.json({ ok: false, error: 'Save the rule first, then apply it.', api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
-      var ap = await applyRuleToAll(db, ruleRow, { overwrite_people: pv.overwrite_people === true, by: by });
+      var ap = publicRuleApplication(await applyRuleToAll(db, ruleRow, { overwrite_people: pv.overwrite_people === true, by: by }));
       if (ap.error) { return NextResponse.json({ ok: false, error: ap.error, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
-      await audit(db, by, 'rule_applied_now', 'us_expense_rule', ruleRow.id, { match_text: mtxt, match_mode: condition.match_mode, classification: ruleRow.classification, applied: ap.applied, overwrote_people: ap.overwrote_people, flagged: ap.flagged || 0, payer: ruleRow.third_party_payer || null });
-      return NextResponse.json({ ok: true, applied: ap.applied, flagged: ap.flagged || 0, flag_error: ap.flag_error || undefined, matches: ap.matches, already_right: ap.already_right,
-        skipped_human: ap.left_people, skipped_verified: ap.verified_untouched, overwrote_people: ap.overwrote_people, api_build_marker: API_BUILD_MARKER });
+      await audit(db, by, 'rule_applied_now', 'us_expense_rule', ruleRow.id, { match_text: mtxt, match_mode: condition.match_mode, classification: ruleRow.classification, applied: ap.applied, problems: ap.problems, overwrote_people: ap.overwrote_people, flagged: ap.flagged, payer: ruleRow.third_party_payer || null });
+      var failed = !ap.partial && !!(ap.problems || ap.flag_error);
+      return NextResponse.json({ ok: !failed, problems: ap.problems, partial: !!ap.partial, error: failed ? ruleApplicationFeedback(ap).text : undefined,
+        applied: ap.applied, flagged: ap.flagged, flag_error: ap.flag_error, matches: ap.matches, already_right: ap.already_right,
+        skipped_human: ap.left_people, skipped_verified: ap.verified_untouched, overwrote_people: ap.overwrote_people, api_build_marker: API_BUILD_MARKER }, { status: failed ? 503 : 200 });
     }
 
     if (action === 'apply_rules') {
       var resA = await applyExpenseRules(db, 500);
-      if (resA.error) { return NextResponse.json({ ok: false, error: resA.error, api_build_marker: API_BUILD_MARKER }, { status: 400 }); }
+      if (resA.error) { return NextResponse.json({ ok: false, error: 'Could not confirm all updates. Check the transactions before retrying.', api_build_marker: API_BUILD_MARKER }, { status: 503 }); }
       return NextResponse.json({ ok: true, result: resA, api_build_marker: API_BUILD_MARKER });
     }
 
@@ -888,6 +897,9 @@ export async function POST(req) {
 
     return NextResponse.json({ ok: false, error: 'Unknown action "' + action + '".', api_build_marker: API_BUILD_MARKER }, { status: 400 });
   } catch (e) {
+    if (['save_rule', 'apply_rule_now', 'rule_preview', 'apply_rules'].includes(action)) {
+      return NextResponse.json({ ok: false, error: 'Could not confirm the result. Review the rules and matching transactions before retrying.', api_build_marker: API_BUILD_MARKER }, { status: 503 });
+    }
     return NextResponse.json({ ok: false, error: (e && e.message) || 'Server error', api_build_marker: API_BUILD_MARKER }, { status: 500 });
   }
 }

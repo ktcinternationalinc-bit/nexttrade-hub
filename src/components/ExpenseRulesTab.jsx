@@ -15,6 +15,7 @@ import { US_WAVE_BUSINESS_ID } from '../lib/business-of'; // v55.83-PQ — Wave 
 import DuplicateCheckPanel from './DuplicateCheckPanel'; // v55.83-SO
 import BankRuleMatchFields from './BankRuleMatchFields';
 import { ALL_KEYWORDS_MATCH, ANY_KEYWORD_MATCH, parseRuleMatch, ruleMatchLabel } from '../lib/bank-rule-match';
+import { ruleApplicationFeedback } from '../lib/expense-rule-feedback';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 import CategoryRulesPanel from './CategoryRulesPanel'; // v55.83-AHK — the one Rules page (KTC, Nextrade, RTM; the same in the Tax portal)
 
@@ -113,20 +114,27 @@ export default function ExpenseRulesTab(props) {
     if (flagReady) { payload.third_party_payer = rule.third_party_payer || ''; }
     return payload;
   }
+  function showApplication(result, saved) {
+    var feedback = ruleApplicationFeedback(result, saved);
+    if (feedback.warning) { toast.error(feedback.text); }
+    else { toast.success(feedback.text); }
+  }
+  function saveUnconfirmed() {
+    toast.error('Could not confirm the save. Check the rules list and matching transactions before retrying.');
+  }
   function addRule() {
     setBusy(true);
     api('save_rule', rulePayload(nr)).then(function (j) {
-      if (j && j.ok && j.applied_now && j.applied_now.flagged > 0) { toast.success('🏢 ' + j.applied_now.flagged + ' money-out line(s) marked as sent to ' + nr.third_party_payer + '.'); }
-      if (j && j.ok) { toast.success('Rule saved and applied now to ' + ((j.applied_now && j.applied_now.applied) || 0) + ' matching line(s)' + (j.applied_now && j.applied_now.left_people ? ' · ' + j.applied_now.left_people + ' kept a person\'s pick (use 🔍 test → apply to all to replace them)' : '') + '. It keeps applying automatically.'); setNr({ match_text: '', match_mode: nr.match_mode, classification: '', third_party_payer: '' }); loadAll(); }
+      if (j && j.ok) { showApplication(j.applied_now, 'Rule saved.'); setNr({ match_text: '', match_mode: nr.match_mode, classification: '', third_party_payer: '' }); loadAll(); }
       else { toast.error((j && j.error) || 'Could not save the rule.'); }
-    }).finally(function () { setBusy(false); });
+    }).catch(saveUnconfirmed).finally(function () { setBusy(false); });
   }
   function ruleActive(r, active) {
     setBusy(true);
     var call = active ? api('save_rule', rulePayload(r)) : api('deactivate_rule', { id: r.id });
     call.then(function (j) {
-      if (j && j.ok) { loadAll(); } else { toast.error((j && j.error) || 'Could not update the rule.'); }
-    }).finally(function () { setBusy(false); });
+      if (j && j.ok) { if (active) showApplication(j.applied_now, 'Rule restored.'); loadAll(); } else { toast.error((j && j.error) || 'Could not update the rule.'); }
+    }).catch(saveUnconfirmed).finally(function () { setBusy(false); });
   }
   function testRule(r, text, draft) {
     setBusy(true);
@@ -145,22 +153,19 @@ export default function ExpenseRulesTab(props) {
     setBusy(true);
     api('apply_rule_now', { id: r.id, overwrite_people: overwritePeople === true }).then(function (j) {
       if (j && j.ok) {
-        if (j.flagged > 0) { toast.success('🏢 ' + j.flagged + ' money-out line(s) marked as sent to ' + (r.third_party_payer || 'the company') + '.'); }
-        if (j.flag_error) { toast.error('The category was applied, but the company mark was not: ' + j.flag_error); }
-        toast.success('Applied to ' + j.applied + ' of ' + (j.matches || 0) + ' matching line(s)' + (j.already_right ? ' · ' + j.already_right + ' already had this category' : '') + (j.skipped_human ? ' · ' + j.skipped_human + ' kept a person\'s pick' : '') + (j.skipped_verified ? ' · ' + j.skipped_verified + ' verified, untouched' : '') + '.');
+        showApplication(j);
         setPreview(null); loadAll();
       } else { toast.error((j && j.error) || 'Could not apply the rule.'); }
-    }).catch(function () { toast.error('The apply did not answer — try again; nothing half-done is left behind (each line is only set once).'); })
+    }).catch(function () { toast.error('The apply did not answer. Check the matching transactions before retrying.'); })
       .finally(function () { setBusy(false); });
   }
   function saveEdit() {
     if (!editRule) { return; }
     setBusy(true);
     api('save_rule', rulePayload(editRule)).then(function (j) {
-      if (j && j.ok && j.applied_now && j.applied_now.flagged > 0) { toast.success('🏢 ' + j.applied_now.flagged + ' money-out line(s) marked as sent to ' + editRule.third_party_payer + '.'); }
-      if (j && j.ok) { toast.success('Rule updated and applied now to ' + ((j.applied_now && j.applied_now.applied) || 0) + ' line(s); it keeps applying automatically.'); setEditRule(null); loadAll(); }
+      if (j && j.ok) { showApplication(j.applied_now, 'Rule updated.'); setEditRule(null); loadAll(); }
       else { toast.error((j && j.error) || 'Could not save the rule.'); }
-    }).finally(function () { setBusy(false); });
+    }).catch(saveUnconfirmed).finally(function () { setBusy(false); });
   }
   function removeRule(r) {
     if (!window.confirm('Remove the rule "' + r.match_text + '"?\n\nIt stops applying immediately and disappears from this list. Transactions it already categorized KEEP their category. (Kept in history — "show removed" brings it back.)')) { return; }

@@ -76,6 +76,7 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
 
   const deviceRef = useRef(null);
   const connectionRef = useRef(null);
+  const connectingRef = useRef(null);
   const timerRef = useRef(null);
   // v55.40 — deviceReady = true once Twilio registers us as a Client.
   // Used to render a green "ready" dot on the floating phone button so
@@ -88,6 +89,66 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
   // without any source-order dependency or stale-closure bugs.
   const endCallRef = useRef(() => {});
   const myId = userProfile?.id || user?.id;
+  const padRef = useRef(null);
+  const toneQueue = useRef({ pending: '', timer: null });
+  const [tonesSent, setTonesSent] = useState(0);
+  const clearTones = useCallback(() => {
+    clearTimeout(toneQueue.current.timer);
+    toneQueue.current = { pending: '', timer: null };
+    setTonesSent(0);
+  }, []);
+
+  // A second insertDTMF can replace unsent tones. Space each key beyond
+  // the SDK's tone + gap, and never carry queued input to a different call.
+  const sendTones = useCallback((keys) => {
+    const call = connectionRef.current;
+    if (callState !== 'active' || !call || !/^[0-9*#]+$/.test(keys)) return;
+    const queue = toneQueue.current;
+    if (queue.pending.length + keys.length > 64) {
+      setError('Too many digits at once. Wait for the keypad and try again.');
+      return;
+    }
+    queue.pending += keys;
+    if (queue.timer !== null) return;
+    function next() {
+      if (toneQueue.current !== queue || connectionRef.current !== call) return;
+      queue.timer = null;
+      if (!queue.pending) return;
+      try {
+        if (typeof call.status === 'function' && call.status() !== 'open') throw new Error();
+        call.sendDigits(queue.pending[0]);
+        queue.pending = queue.pending.slice(1);
+        setTonesSent(n => n + 1);
+        queue.timer = setTimeout(next, 275);
+      } catch {
+        clearTones();
+        setError('Could not send keypad tones. Check the call and try again.');
+      }
+    }
+    next();
+  }, [callState, clearTones]);
+
+  useEffect(() => {
+    if (!open || tab !== 'dial' || callState !== 'active') return;
+    const onKey = e => {
+      if (e.defaultPrevented || e.isComposing || e.ctrlKey || e.altKey || e.metaKey || !/^[0-9*#]$/.test(e.key)) return;
+      if (e.target !== document.body && !padRef.current?.contains(e.target)) return;
+      e.preventDefault();
+      if (!e.repeat) sendTones(e.key);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [open, tab, callState, sendTones]);
+
+  const activateCall = useCallback(call => {
+    if (connectionRef.current !== call) return;
+    setTab('dial');
+    setOpen(true);
+    setCallState('active');
+    setCallDuration(0);
+    clearInterval(timerRef.current);
+    timerRef.current = setInterval(() => setCallDuration(prev => prev + 1), 1000);
+  }, []);
 
   // Load call logs and phone numbers
   const loadData = useCallback(async () => {
@@ -253,6 +314,8 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
 
       // Incoming call — in v2 it's a Call object not a Connection
       device.on('incoming', (call) => {
+        if (connectionRef.current || connectingRef.current) { call.ignore?.(); return; }
+        clearTones();
         connectionRef.current = call;
         const from = (call.parameters && call.parameters.From) || 'Unknown';
         // Try to match caller to customer by last 10 digits
@@ -262,9 +325,14 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
         setCallState('incoming');
         setOpen(true);
 
-        call.on('disconnect', () => { endCallRef.current(); });
-        call.on('cancel',     () => { setCallState('idle'); setIncomingCaller(null); connectionRef.current = null; });
-        call.on('reject',     () => { setCallState('idle'); setIncomingCaller(null); connectionRef.current = null; });
+        call.on('accept', () => activateCall(call));
+        const finish = () => { if (connectionRef.current === call) endCallRef.current(false); };
+        for (const event of ['disconnect', 'cancel', 'reject']) call.on(event, finish);
+        call.on('error', err => {
+          if (connectionRef.current !== call) return;
+          setError(formatErr(err));
+          endCallRef.current();
+        });
       });
 
       // 5. Register so we can RECEIVE calls. (Without this, only outbound works.)
@@ -278,7 +346,7 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
       setError('Phone init failed: ' + formatErr(e));
       console.error('Phone init error:', e);
     }
-  }, [myId, customers]);
+  }, [myId, customers, activateCall, clearTones]);
 
   // Init when the user actually opens the widget. We deliberately do NOT
   // auto-init on page load anymore. Reasons:
@@ -300,6 +368,13 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
   useEffect(() => {
     // Cleanup on unmount or user change. We don't init here.
     return () => {
+      connectingRef.current = null;
+      connectionRef.current = null;
+      clearTones();
+      clearInterval(timerRef.current);
+      setCallState('idle');
+      setIncomingCaller(null);
+      setMuted(false);
       try {
         if (deviceRef.current) {
           deviceRef.current.destroy();
@@ -308,7 +383,7 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
         }
       } catch (e) { /* ignore */ }
     };
-  }, [myId]);
+  }, [myId, clearTones]);
 
   // Init lazily when the user opens the widget for the first time.
   // initDevice itself is idempotent (early-returns if deviceRef is set)
@@ -445,6 +520,7 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
   //   • Call uses 'accept' not 'accept' (same name actually) but the
   //     event firing pattern is slightly different
   const makeCall = async (phoneNum) => {
+    if (callState !== 'idle' || connectingRef.current || connectionRef.current) return;
     if (!deviceRef.current) {
       setError('Phone not connected. Wait for "registered" or check microphone permissions.');
       return;
@@ -460,6 +536,8 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
       return;
     }
 
+    const attempt = {};
+    connectingRef.current = attempt;
     setCallState('connecting');
     try {
       // v2 connect() takes an options object and returns a Promise
@@ -469,25 +547,25 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
           // CallerId comes from outbound TwiML lookup, no need to pass here
         },
       });
+      // Cancel may have been pressed before the SDK returned the call.
+      if (connectingRef.current !== attempt) { call.disconnect(); return; }
       connectionRef.current = call;
-
-      call.on('ringing', () => { setCallState('ringing'); });
-      call.on('accept', () => {
-        setCallState('active');
-        setCallDuration(0);
-        if (timerRef.current) clearInterval(timerRef.current);
-        timerRef.current = setInterval(() => setCallDuration(prev => prev + 1), 1000);
-      });
-      call.on('disconnect', () => { endCallRef.current(); });
+      call.on('ringing', () => { if (connectionRef.current === call) setCallState('ringing'); });
+      call.on('accept', () => activateCall(call));
+      call.on('disconnect', () => { if (connectionRef.current === call) endCallRef.current(false); });
       call.on('error', (err) => {
+        if (connectionRef.current !== call) return;
         // v55.24 — same robust formatter so call errors never show
         // "[object Event]" either.
         setError(formatErr(err));
         endCallRef.current();
       });
     } catch (e) {
+      if (connectingRef.current !== attempt) return;
       setError('Call failed: ' + formatErr(e));
-      setCallState('idle');
+      endCallRef.current();
+    } finally {
+      if (connectingRef.current === attempt) connectingRef.current = null;
     }
   };
 
@@ -495,15 +573,12 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
   const answerCall = () => {
     if (connectionRef.current) {
       connectionRef.current.accept();
-      setCallState('active');
-      setCallDuration(0);
-      if (timerRef.current) clearInterval(timerRef.current);
-      timerRef.current = setInterval(() => setCallDuration(prev => prev + 1), 1000);
     }
   };
 
   // Reject incoming
   const rejectCall = () => {
+    clearTones();
     if (connectionRef.current) {
       try { connectionRef.current.reject(); } catch (e) { /* might already be rejected */ }
     }
@@ -516,11 +591,14 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
   // We also write this to endCallRef so async Twilio callbacks set up
   // earlier (e.g. inside initDevice) can reach the latest version
   // without depending on JavaScript declaration order.
-  const endCall = () => {
-    if (connectionRef.current) {
-      try { connectionRef.current.disconnect(); } catch (e) { console.warn('disconnect error:', e); }
-    }
+  const endCall = (disconnect = true) => {
+    connectingRef.current = null;
+    const call = connectionRef.current;
     connectionRef.current = null;
+    clearTones();
+    if (call && disconnect) {
+      try { call.disconnect(); } catch (e) { console.warn('disconnect error:', e); }
+    }
     if (timerRef.current) { clearInterval(timerRef.current); timerRef.current = null; }
 
     setCallState('idle');
@@ -663,7 +741,18 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
 
           {/* Dial pad */}
           {tab === 'dial' && (
-            <div className="p-4">
+            <div className="p-4" ref={padRef}>
+              {callState === 'active' ? (
+                <div className="mb-3 text-center">
+                  <input autoFocus type="tel" inputMode="tel" autoComplete="off"
+                    aria-label="Extension or keypad digits" placeholder="Enter extension or menu digits"
+                    value="" onChange={e => sendTones(e.target.value)}
+                    className="w-full text-center border-b-2 border-slate-200 pb-2 mb-1 outline-none" />
+                  <div role="status" className="text-xs text-emerald-700">
+                    {tonesSent ? 'Keypad tones sent: ' + tonesSent : 'Tap or type 0–9, * or #'}
+                  </div>
+                </div>
+              ) : (<>
               <input value={number} onChange={e => setNumber(e.target.value)} placeholder="+1 (555) 123-4567"
                 onKeyDown={e => { if (e.key === 'Enter' && number && toE164(number) && callState === 'idle') { e.preventDefault(); makeCall(); } }}
                 className="w-full text-center text-xl font-bold border-b-2 border-slate-200 pb-2 mb-1 outline-none" />
@@ -688,9 +777,11 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
                 <button onClick={() => makeCall()} disabled={!number || !toE164(number) || callState !== 'idle'}
                   className="flex-1 py-3 rounded-lg bg-green-500 text-white font-bold text-sm disabled:opacity-50">📞 Call</button>
               </div>
+              </>)}
               <div className="grid grid-cols-3 gap-2">
                 {DIAL_KEYS.flat().map(k => (
-                  <button key={k} onClick={() => setNumber(n => n + k)}
+                  <button key={k} disabled={callState !== 'idle' && callState !== 'active'}
+                    onClick={() => callState === 'active' ? sendTones(k) : setNumber(n => n + k)}
                     className="py-3 rounded-lg bg-slate-50 text-lg font-bold hover:bg-slate-100 transition">{k}</button>
                 ))}
               </div>
@@ -714,7 +805,7 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
                         <div className="text-[10px] text-slate-500">{fmtET(l.started_at, 'datetime')}{l.duration_seconds ? ` • ${fmtDuration(l.duration_seconds)}` : ''}</div>
                       </div>
                     </div>
-                    <button onClick={(e) => { e.stopPropagation(); setNumber(l.customer_number); makeCall(l.customer_number); }}
+                    <button disabled={callState !== 'idle'} onClick={(e) => { e.stopPropagation(); setNumber(l.customer_number); makeCall(l.customer_number); }}
                       className="text-green-500 text-sm">📞</button>
                   </div>
                 );

@@ -67,7 +67,8 @@ export default function CategoryRulesPanel(props) {
       setBusy(false);
       if (!j || !j.ok) { setMsg((j && j.error) || 'Not saved.'); return; }
       setForm(null);
-      setMsg((j.created ? 'Rule saved.' : 'Rule changed.') + (j.filled === null || j.filled === undefined ? '' : ' It filled ' + linesWords(j.filled) + ' with no category.') +
+      setMsg((j.created ? 'Rule saved.' : 'Rule changed.') + (j.filled == null ? (j.future_only ? '' : ' Could not confirm the update to existing lines. Review the matching transactions before retrying.') : ' It filled ' + linesWords(j.filled) + ' with no category.') +
+        (j.problems ? ' ' + j.problems + ' update or history check' + (j.problems === 1 ? '' : 's') + ' failed. Review the affected lines.' : '') +
         (j.waiting_bill ? ' ' + linesWords(j.waiting_bill) + ' would make a KTC bill: those wait for “Apply rules” in Nextrade’s Transactions (a person’s step).' : ''));
       load();
     });
