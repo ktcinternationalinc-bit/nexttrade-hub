@@ -905,10 +905,7 @@
   {"d":"alertsmessages","k":"View","t":"Alerts & messages"},
   {"d":"alertsmessages","k":"Panel","t":"Who gets which alert: one row per automatic alert"},
   {"d":"alertsmessages","k":"Function","t":"Add or take off a name; who gets it if nobody opens it in 2 hours; alert ON / OFF; Undo"},
-  {"d":"alertsmessages","k":"Function","t":"Show the changes: who changed which alert, and when"},
-  {"d":"alertsmessages","k":"Panel","t":"Every message sent in the Hub (read only)"},
-  {"d":"alertsmessages","k":"Function","t":"Filters: conversations, team messages, Ask Max, automatic alerts, person, not answered yet"},
-  {"d":"alertsmessages","k":"Function","t":"One message in full, and per person: sent, on the phone, opened, answered"}
+  {"d":"alertsmessages","k":"Function","t":"Show the changes: who changed which alert, and when"}
 ],
 "problems": []
 }

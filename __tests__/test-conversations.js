@@ -860,9 +860,13 @@ function makeDb(o) {
   check('v55.83-AIH is in the list, above v55.83-AIG', /^\{ version: 'v55\.83-AIH', date: '2026-12-2[0-9]'/.test(top) && news.indexOf("{ version: 'v55.83-AIH'") > news.indexOf('export const BUILD_HISTORY = ['));
   check('it tells about the Messages tab, a new conversation, Reply, the alert, closing and Remind me later', /MESSAGES tab/.test(top) && /New conversation/.test(top) && /press “Reply”/.test(top) && /who wrote, never what was written/.test(top) && /Close conversation/.test(top) && /Remind me later/.test(top) && /Nothing is deleted/.test(top));
   check('it has a line in Arabic, and the technical note is for the super admin only', /[؀-ۿ]{3,}/.test(top) && /superAdminOnly: true/.test(top));
-  check('it says that the owner can read, in English and Arabic, and promises nobody a private talk', /owner of the company can read messages sent in the Hub/.test(top) && /صاحب الشركة يقدر يقرا/.test(top) && !/only the two of you|private|nobody else/i.test(top));
+  var notice = /owner of the company can read|owner can read|panel already tells everybody|صاحب الشركة يقدر يقرا|صاحب الشركة يقدر يقرأ/i;
+  var falsePrivacy = /only the two of you|private|nobody else|only the people in a conversation see it|محادثة خاصة|محدش غيركم/i;
+  check('Messages release notes omit the old notice and make no promise of private conversations', !notice.test(top) && !falsePrivacy.test(top));
   var panelSrc = rd('src/components/HubChats.jsx');
-  check('the panel itself says so above every view (list, new, conversation)', /data-hub-chats="owner-line"[\s\S]{0,400}The owner of the company can read messages sent in the Hub\.[\s\S]{0,300}صاحب الشركة[\s\S]{0,120}<\/div>\n        \{lostId \? \([\s\S]{0,1600}\) : null\}\n        \{bodyView\}/.test(panelSrc.split('\r\n').join('\n')));
+  check('the shared panel omits the notice in both languages and keeps the unsent warning above the current view',
+    !/data-hub-chats="owner-line"/.test(panelSrc) && !notice.test(panelSrc) && !falsePrivacy.test(panelSrc) &&
+    /data-hub-chats="close-panel"[\s\S]{0,550}\{lostId \? \([\s\S]{0,130}data-hub-chats="not-sent"[\s\S]{0,1600}\) : null\}\s*\{bodyView\}/.test(panelSrc));
   check('the earlier builds are still listed', ["version: 'v55.83-AIG'", "version: 'v55.83-AIC.3'", "version: 'v55.83-AIC.2'", "version: 'v55.83-AIB'", "version: 'v55.83-AHX'"].every(function (s) { return news.indexOf(s) > 0; }));
   var runner = rd('scripts/run-accounting-bank-regression.js');
   check('this test is in the runner list', runner.indexOf("{ f: 'test-conversations.js', label: 'new'") > 0);
