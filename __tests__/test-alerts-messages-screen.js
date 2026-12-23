@@ -410,6 +410,12 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   check('each ring takes 10 seconds: it stops beginning new ones after 25, and the others ring in the next run', l1.late >= 2 && l1.late < 5 && marked === l1.late && l1.late + l2.late === 5 && rang(ld).length === 5, [l1, marked, l2]);
   check('the job has the time: the route may run 60 seconds, the alerts answer after 45 and begin nothing after 25', AW.WATCH_WAIT_MS === 45000 && AW.WATCH_START_MS === 25000 && /export var maxDuration = 60;/.test(rd('src/app/api/reminders/dispatch/route.js')));
 
+  ld.tables.hub_alert_marks = []; ld.tables.hub_loop_events = [];
+  l1 = await AW.watchAlertsSoon(ld, ENV, 0, T0, Date.now() - 26000);
+  check('the reminders before it took 26 seconds: the alerts wait for the next run, nothing is written down', l1.note === 'no_time' && !ld.tables.hub_alert_marks.length && !rang(ld).length, l1);
+  l1 = await AW.watchAlertsSoon(ld, ENV, 0, T0, Date.now() - 5000);
+  check('they took 5 seconds: the alerts are looked at', l1.late === 5 && rang(ld).length === 5, l1);
+
   console.log('\n   The reminders come first');
   var bdb = hub(); rule(bdb, 'bill_check', { people: [KIM] }); bdb.tables.vendor_bills = [bill(1, HOUR)]; bdb.from = function () { throw new Error('the database is down'); };
   var wd = await AW.watchAlertsSoon(bdb, ENV, 200, T0);
@@ -418,8 +424,8 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   wd = await AW.watchAlertsSoon(hang, ENV, 60, T0);
   check('the database never answers: it stops waiting', wd.note === 'slow');
   var disp = rd('src/app/api/reminders/dispatch/route.js'); var iGet = disp.indexOf('export async function GET(req) {'); var getText = disp.slice(iGet, disp.indexOf('\n}\n', iGet));
-  check('the job: reminders first, then the alerts, only on the timer\'s own call, never on a person\'s', getText.indexOf('await runDispatch()') > 0 && getText.indexOf('if (isCronCall(req, process.env)) { summary.alerts = await lookAtAlerts(); }') > getText.indexOf('await runDispatch()') && disp.slice(disp.indexOf('export async function POST(')).indexOf('lookAtAlerts') < 0);
-  check('what goes wrong there is caught before it reaches the reminders', /async function lookAtAlerts\(\) \{\n  try \{[\s\S]{0,400}\} catch \(e\) \{ return \{ ok: false, note: 'error' \}; \}\n\}/.test(disp));
+  check('the job: reminders first, then the alerts, only on the timer\'s own call, never on a person\'s', getText.indexOf('var began = Date.now();') > 0 && getText.indexOf('var began = Date.now();') < getText.indexOf('await runDispatch()') && getText.indexOf('if (isCronCall(req, process.env)) { summary.alerts = await lookAtAlerts(began); }') > getText.indexOf('await runDispatch()') && disp.slice(disp.indexOf('export async function POST(')).indexOf('lookAtAlerts') < 0);
+  check('what goes wrong there is caught before it reaches the reminders', /async function lookAtAlerts\(began\) \{\n  try \{[\s\S]{0,400}\} catch \(e\) \{ return \{ ok: false, note: 'error' \}; \}\n\}/.test(disp));
 
   // ─────────────────────────────────────────────────────────────────────────────────────
   console.log('\n5. The one door');

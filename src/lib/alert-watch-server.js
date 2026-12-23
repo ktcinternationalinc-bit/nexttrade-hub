@@ -13,7 +13,8 @@ import { MARKS_TABLE, PASS_WITHIN_MS, BILLS_EVERY_MS, alertRow, toPassOn, passMa
 import { readRules, mayGet, ownerId } from './alert-rules-server';
 import { etDateStr, etHour } from './et-time';
 
-export var WATCH_WAIT_MS = 45000;  // the job answers after this long at the latest (the route itself may run 60 seconds)
+// both are counted from the start of the job, the reminders before it included (the route itself may run 60 seconds)
+export var WATCH_WAIT_MS = 45000;  // the job answers after this long at the latest
 export var WATCH_START_MS = 25000; // nothing new is begun after this long: what was written down as rung has time to ring; the rest 10 minutes later
 export var LATE_AT_ONCE = 20;      // late tickets rung about in one run; the rest 10 minutes later
 
@@ -58,7 +59,7 @@ async function passOn(db, rules, env, now, late) {
     var may = await mayGet(db, p.what, rule.next);
     if (!row || !may) { continue; } // not known: looked at again in 10 minutes
     var to = rule.next.filter(function (id) { return may[id] === true && p.got.indexOf(id) === -1 && id !== p.actor && id !== p.never && (!p.only || p.only.indexOf(id) !== -1); });
-    if (!to.length) { continue; }
+    if (!to.length || late()) { continue; }
     if (!(await claim(db, passMark(p), 'pass', p.subject, to))) { continue; }
     var push = passedPush({ kind: p.what, title: p.title || p.last.title, body: p.last.body, url: p.last.url, line: p.last.line, id: p.subject.replace(/^[A-Z]{2,6}:/, '') });
     await ringPeople(db, to, push, env, { actorId: p.actor });
@@ -137,7 +138,7 @@ async function stillWaiting(db, due) {
 }
 
 // 2 · "A bill waits to be checked": the bills added since the last alert, together, at most once in 2 hours. Answers how many bills.
-async function newBills(db, rule, env, now) {
+async function newBills(db, rule, env, now, tooLate) {
   if (!rule || !rule.on || !rule.on_since) { return 0; }
   var last = await ask(db.from(MARKS_TABLE).select('mark, at').eq('what', 'bill_check').order('at', { ascending: false }).limit(1));
   if (last.error || !Array.isArray(last.data)) { return 0; }
@@ -155,7 +156,7 @@ async function newBills(db, rule, env, now) {
   // a person who added every one of these bills is not told about them, unless nobody else is on the list
   var others = got.people.filter(function (id) { return fresh.some(function (x) { return x.created_by !== id; }); });
   var to = others.length ? others : got.people;
-  if (!to.length) { return 0; }
+  if (!to.length || tooLate()) { return 0; }
   if (!(await claim(db, billsMark(new Date(from).toISOString()), 'bill_check', 'BILLS:check', to, until))) { return 0; }
   await ringPeople(db, to, billsPush(fresh.length), env, {});
   return fresh.length;
@@ -187,7 +188,7 @@ async function lateTickets(db, rule, env, now, tooLate) {
     if (!own.length) { own = ticketPeople({ created_by: t.created_by }, null, 'reply').filter(function (id) { return who.active[id]; }); } // nobody active has it: the person who opened it
     var got = whoGets('ticket_late', rule, own, { may: may });
     var to = t.is_confidential === true ? own : got.people;
-    if (!to.length) { continue; }
+    if (!to.length || tooLate()) { continue; }
     if (!(await claim(db, lateMark(t.id, t.due_date), 'ticket_late', 'TKT:' + String(t.id).toLowerCase(), to))) { continue; }
     await ringPeople(db, to, ticketLatePush(t), env, {});
     n++;
@@ -196,20 +197,22 @@ async function lateTickets(db, rule, env, now, tooLate) {
 }
 
 // The whole look. Answers { ok, note, passed, bills, late } and never throws.
-export async function watchAlerts(db, env, nowMs) {
+// beganMs = when the job began (Date.now()); nothing new is begun more than WATCH_START_MS after it.
+export async function watchAlerts(db, env, nowMs, beganMs) {
   var out = { ok: true, note: '', passed: 0, bills: 0, late: 0 };
   try {
     if (!pushKeys(env).ready) { out.note = 'no_keys'; return out; } // no phone can ring: nothing is written down as rung
     var now = Number(nowMs) || Date.now();
+    var began = Number(beganMs) || Date.now();
+    var tooLate = function () { return Date.now() - began >= WATCH_START_MS; };
+    if (tooLate()) { out.note = 'no_time'; return out; } // the reminders took the time: the alerts wait for the next run, 10 minutes later
     var saved = await readRules(db);
     if (!saved.known) { out.note = saved.missing ? 'not_ready' : 'read'; return out; }
     if (!Object.keys(saved.rules).length) { out.note = 'no_rules'; return out; }
     if (!inTheDay(etHour(new Date(now)))) { out.note = 'night'; return out; } // no phone rings at night
-    var began = Date.now();
-    var tooLate = function () { return Date.now() - began >= WATCH_START_MS; };
     var done = await Promise.all([
       passOn(db, saved.rules, env, now, tooLate).catch(function () { return 0; }),
-      newBills(db, saved.rules.bill_check, env, now).catch(function () { return 0; }),
+      newBills(db, saved.rules.bill_check, env, now, tooLate).catch(function () { return 0; }),
       lateTickets(db, saved.rules.ticket_late, env, now, tooLate).catch(function () { return 0; }),
     ]);
     out.passed = done[0]; out.bills = done[1]; out.late = done[2];
@@ -217,11 +220,13 @@ export async function watchAlerts(db, env, nowMs) {
   } catch (e) { out.ok = false; out.note = 'error'; return out; }
 }
 // The same, for the job: it waits at most WATCH_WAIT_MS and never throws, so the reminders are never held up or lost.
-export function watchAlertsSoon(db, env, waitMs, nowMs) {
+export function watchAlertsSoon(db, env, waitMs, nowMs, beganMs) {
+  var left = Math.max(1000, (Number(waitMs) > 0 ? Number(waitMs) : WATCH_WAIT_MS) - (Number(beganMs) > 0 ? Date.now() - Number(beganMs) : 0));
+  if (Number(waitMs) > 0 && !beganMs) { left = Number(waitMs); }
   return new Promise(function (resolve) {
     var settled = false;
     var end = function (v) { if (!settled) { settled = true; clearTimeout(timer); resolve(v); } };
-    var timer = setTimeout(function () { end({ ok: false, note: 'slow', passed: 0, bills: 0, late: 0 }); }, Number(waitMs) > 0 ? Number(waitMs) : WATCH_WAIT_MS);
-    Promise.resolve().then(function () { return watchAlerts(db, env, nowMs); }).then(end, function () { end({ ok: false, note: 'error', passed: 0, bills: 0, late: 0 }); });
+    var timer = setTimeout(function () { end({ ok: false, note: 'slow', passed: 0, bills: 0, late: 0 }); }, left);
+    Promise.resolve().then(function () { return watchAlerts(db, env, nowMs, beganMs); }).then(end, function () { end({ ok: false, note: 'error', passed: 0, bills: 0, late: 0 }); });
   });
 }

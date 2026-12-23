@@ -108,19 +108,20 @@ async function runDispatch(limit) {
 
 // v55.83-AIJ — after the reminders, the same 10-minute job looks at the alerts: pass on what nobody opened in 2 hours, new bills to be
 // checked, tickets past their due date (Set-up → Alerts & messages). Only the timer does it, never a person's screen. An extra: it
-// never throws, comes after the reminders are done, answers within 45 seconds and can neither hold up nor undo a reminder.
-async function lookAtAlerts() {
+// never throws, comes after the reminders are done, has what is left of the job's time (began = when the job started) and can neither hold up nor undo a reminder.
+async function lookAtAlerts(began) {
   try {
-    return await watchAlertsSoon(createNoStoreClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), process.env);
+    return await watchAlertsSoon(createNoStoreClient(process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false, autoRefreshToken: false } }), process.env, 0, 0, began);
   } catch (e) { return { ok: false, note: 'error' }; }
 }
 
 export async function GET(req) {
   var refused = await allowDispatch(req);
   if (refused) { return refused; }
+  var began = Date.now();
   try {
     var summary = await runDispatch();
-    if (isCronCall(req, process.env)) { summary.alerts = await lookAtAlerts(); }
+    if (isCronCall(req, process.env)) { summary.alerts = await lookAtAlerts(began); }
     return new Response(JSON.stringify(summary), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
