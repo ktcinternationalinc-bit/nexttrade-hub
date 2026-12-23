@@ -23,7 +23,18 @@ const wall=new Intl.DateTimeFormat('sv-SE',{timeZone:'America/New_York',hourCycl
 // Eastern calendar helpers. A date is always 'YYYY-MM-DD', a moment is always milliseconds.
 export function etDay(ms) { return wall.format(ms).slice(0,10); }
 export function etHour(ms) { const [h,m]=wall.format(ms).slice(11).split(':').map(Number); return h+m/60; }
-export function dayStart(date) { return nyLocalToUtcMs(date+' 00:00:00'); }
+// The end of a day is shown as 11:59 PM of that day, not as midnight of the next one.
+export function dueShown(ms) { return ms===dayStart(etDay(ms)) ? ms-60000 : ms; }
+// The same few days are asked thousands of times for one page, and each answer is slow to work out: remember it.
+const starts=new Map();
+export function dayStart(date) {
+  let at=starts.get(date);
+  if(at===undefined) {
+    if(starts.size>=4000) starts.clear();
+    starts.set(date,at=nyLocalToUtcMs(date+' 00:00:00'));
+  }
+  return at;
+}
 export function dayEnd(date) { return dayStart(shift(date,1)); }
 export function isSunday(date) { return new Date(date+'T12:00:00Z').getUTCDay()===0; }
 
@@ -139,38 +150,40 @@ export function ticketDays({made,priority,states,updates,works,today}) {
   }
   const first=states[0]?.day;
   if(!first) return out;
+  const opening=shift(qualityStart,-1);
   for(let date=first;date<=today;date=shift(date,1)) {
-    let closed=null;
+    // Who closed it that day, with the dates of that moment: opening it again later the same day changes nothing for them.
+    const closings=new Map(), before=out.at(-1);
     for(const s of changes.get(date)||[]) {
       const next=s.due||fallback, now=s.phase==='excluded' && s.owner ? 'open' : s.phase;
-      if(phase==='open' && now==='closed') closed=owner;
+      if(phase==='open' && now==='closed') { if(owner && !closings.has(owner)) closings.set(owner,{due,since,last}); }
       else if(s.owner!==owner || (phase!=='open' && now==='open')) {
         owner=s.owner; since=date; last=date;
         due=next<date && date>=qualityStart ? workdayAfter(date,allowed) : next;
       } else if(now==='open' && !(due<date)) due=next;
       phase=now;
     }
-    const answerable=closed || (phase==='open' ? owner : null);
-    if(!answerable || date<qualityStart || !works(answerable,date)) {
-      if(answerable && updates.has(answerable+'/'+date)) last=date;
-      // Closed on a Sunday or a day off: finished work. On time it counts as such, late it ends the late days without a new one.
-      if(closed && date>=qualityStart) {
-        if(date<=due) out.push({person:closed,date,due,updated:true,silent:0,late:0,closed:true,last:date,score:100});
-        else if(out.at(-1)?.person===closed) out.at(-1).closed=true;
+    const answers=closings.size ? [...closings].map(([person,then])=>({person,closed:true,...then})) : phase==='open' && owner ? [{person:owner,closed:false,due,since,last}] : [];
+    for(const a of answers) {
+      const updated=a.closed || updates.has(a.person+'/'+date) || a.since===date;
+      if(updated && !a.closed) last=date;
+      if(date<qualityStart || !works(a.person,date)) {
+        // Closed on a Sunday or a day off: finished work. On time it counts as such, late it ends the late days without a new one.
+        if(a.closed && date>=qualityStart) {
+          if(date<=a.due) out.push({person:a.person,date,due:a.due,updated:true,silent:0,late:0,closed:true,last:date,score:100});
+          else if(before?.person===a.person) before.closed=true;
+        }
+        continue;
       }
-      continue;
+      // An old ticket starts clean on the first graded day. A ticket handed over late starts clean for the new owner.
+      const scheduled=d=>works(a.person,d), seen=updated ? date : [a.last,opening].sort().at(-1);
+      const base=[a.due,a.since<qualityStart ? opening : a.since].sort().at(-1);
+      const late=date>a.due ? workdaysBetween(base,date,scheduled) : 0, silent=workdaysBetween(seen,date,scheduled);
+      // Today is still open: a missing update only counts once the day has ended.
+      const waiting=date===today && !updated;
+      const facts={updated,silent:waiting ? Math.max(0,silent-1) : silent,late:waiting && late>0 ? late-1 : late};
+      out.push({person:a.person,date,due:a.due,...facts,closed:a.closed,last:seen,score:ticketScore(facts)});
     }
-    // An old ticket starts clean on the first graded day. A ticket handed over late starts clean for the new owner.
-    const opening=shift(qualityStart,-1), scheduled=d=>works(answerable,d);
-    if(last<opening) last=opening;
-    const updated=!!closed || updates.has(answerable+'/'+date) || since===date;
-    if(updated) last=date;
-    const base=[due,since<qualityStart ? opening : since].sort().at(-1);
-    const late=date>due ? workdaysBetween(base,date,scheduled) : 0, silent=workdaysBetween(last,date,scheduled);
-    // Today is still open: a missing update only counts once the day has ended.
-    const waiting=date===today && !updated;
-    const facts={updated,silent:waiting ? Math.max(0,silent-1) : silent,late:waiting && late>0 ? late-1 : late};
-    out.push({person:answerable,date,due,...facts,closed:!!closed,last,score:ticketScore(facts)});
   }
   return out;
 }
@@ -208,6 +221,20 @@ const clockDue=(rule,start)=>{
 };
 const depositDone=v=>v==='yes' || v==='na';
 
+// The clock stands still while the customer has not paid: it starts again when the deposit is in. until = done, or the date was changed: what
+// happens after that moment changes nothing. A wait that begins when the time is already over (out) does not take the miss away.
+function depositHold(order,rule,start,until,last) {
+  let due=Math.min(clockDue(rule,start),last);
+  for(const s of spans(order.deposit)) {
+    if(s.value!=='no' || (s.to!=null && s.to<=start)) continue;
+    if(s.from>=until) break;
+    if(s.from>=due && s.from>start) return {due,out:s.from};
+    if(s.to==null) return {due:last};
+    due=Math.min(clockDue(rule,s.to),last);
+  }
+  return {due};
+}
+
 // Walk the load dates of one order. finished = the moment the work was done, or null.
 function loadClock(order,rule,finished,{moving,hold}) {
   const items=[], list=spans(order.load);
@@ -221,7 +248,7 @@ function loadClock(order,rule,finished,{moving,hold}) {
     if(s.first && rule.starts!=='loading' && finished!=null && finished<=s.from)
       return finished<=loading ? [{start:finished,due:loading,done:finished}] : [];
     const end=order.ended!=null && (s.to==null || order.ended<s.to) ? order.ended : s.to;
-    let due;
+    let due, out=null;
     if(rule.starts==='loading') {
       due=rule.dayEnd ? dayEnd(s.value.slice(0,10)) : loading+rule.hours*HOUR;
       // Already past when it was typed. The clock never ends before that: a wrong date put right the same day costs nothing.
@@ -231,13 +258,11 @@ function loadClock(order,rule,finished,{moving,hold}) {
         if(finished==null || finished>due) due=rule.dayEnd && !s.first ? dayEnd(etDay(s.from)) : s.from;
       }
     } else {
-      due=clockDue(rule,start);
-      if(hold) {
-        const paused=hold(start);
-        due=paused==null ? Infinity : paused>start ? clockDue(rule,paused) : due;
-      }
-      if(rule.beforeLoading && loading>start) due=Math.min(due,loading);
+      const last=rule.beforeLoading && loading>start ? loading : Infinity;
+      if(hold) ({due,out=null}=depositHold(order,rule,start,Math.min(finished??Infinity,end??Infinity),last));
+      else due=Math.min(clockDue(rule,start),last);
     }
+    if(out!=null) { items.push({start,due,done:out}); start=out; i--; continue; }   // late, and then the customer had to pay first: a new clock from there
     const removed=end!=null && (i===list.length-1 || !list[i+1].value || end===order.ended);
     if(finished!=null && (end==null || finished<=end)) {
       items.push({start,due,done:Math.max(finished,start<due ? start : 0)});
@@ -276,10 +301,7 @@ export function orderItems(order,rule,now) {
   if(['load_date','loading'].includes(rule.starts)) {
     if(rule.done==='left_pending') return [...loadClock(order,rule,known(order.left),{moving:false}),...again(order.back?.left,{moving:false})];
     if(rule.done==='in_process') {
-      const hold=rule.waitsDeposit ? start=>{
-        const open=spans(order.deposit).filter(s=>s.value==='no' && (s.to==null || s.to>start));
-        return !open.length ? start : open.at(-1).to==null ? null : open.at(-1).to;
-      } : null;
+      const hold=!!rule.waitsDeposit;
       return [...loadClock(order,rule,known(order.inProcess),{moving:true,hold}),...again(order.back?.inProcess,{moving:true,hold})];
     }
     if(rule.done==='shipped') return [...loadClock(order,rule,known(order.shipped),{moving:true}),...again(order.back?.shipped,{moving:true})];

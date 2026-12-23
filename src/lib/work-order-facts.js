@@ -4,7 +4,7 @@ import { stageRank, hasTime } from './order-lifecycle';
 import { localTime } from './work-shipping-deadline';
 
 const preload=stageRank('preload'), inProcess=stageRank('shipping_in_process'), shipped=stageRank('shipped');
-const paperwork=['customer_email_all_paper_work','final_doc_submitted_to_ff','pre_shipping_docs','ktc_report_sent','obelete_report_updated'];
+const paperwork=['customer_email_all_paper_work','final_doc_submitted_to_ff','pre_shipping_docs','ktc_report_sent','obelete_report_updated','obsolete_report','ktc_invoice_created'];
 export const factNames=['stage','load','deposit','orange','left','sip','ship','shipday','ended'];
 
 // The first time the order crossed into this stage or a later one. A reopened order gives no answer.
@@ -33,11 +33,12 @@ function depositValue(row) {
   if(answer!=='yes') return '';
   return Number(String(row.deposit_amount??'').replace(/[$,\s]/g,''))>0 ? 'yes' : 'amount';
 }
-// How many orange boxes are open: what is left on the page after shipping, without the paperwork and the later stages.
+// How many orange boxes are open: what is left on the page after shipping, with the boxes after loading (the T&E number, the seal, the other
+// boxes of a bonded load), without the paperwork, which has its own task, and without the end stage.
 // 'x' = the Hub cannot see all of them, so the order is not graded on this.
 export function orangeValue(open) {
   if(!open || open.source==='hub') return 'x';
-  const mine=i=>['preload','shipping_in_process','shipped'].includes(i.stage) && !paperwork.includes(i.key);
+  const mine=i=>['preload','shipping_in_process','shipped','post_loading_documentation'].includes(i.stage) && !paperwork.includes(i.key);
   return open.unknown?.some(mine) ? 'x' : String(open.items.filter(mine).length);
 }
 

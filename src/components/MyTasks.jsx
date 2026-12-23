@@ -3,7 +3,7 @@
 // "My tasks" (My day → My work → My tasks): one employee's own page. What is open, what waits for my yes, my report cards and, when the owner allows it, my Quality list.
 // It reads /api/my-work, which only ever answers about the person who is signed in.
 import { useEffect, useState } from 'react';
-import { qualityPeriod, qualityStart, qualityWeights } from '../lib/work-quality';
+import { dueShown, qualityPeriod, qualityStart, qualityWeights } from '../lib/work-quality';
 import { monday, shift } from '../lib/supervisor-time';
 import QualityGrade, { QualityRules } from './QualityGrade';
 import ReportCard, { cardButton } from './ReportCard';
@@ -17,6 +17,7 @@ const title={fontSize:18,fontWeight:750,margin:'0 0 4px',color:C.text};
 const block=color=>({display:'inline-block',background:color,color:'#000',fontSize:12,fontWeight:750,padding:'4px 8px',borderRadius:2,whiteSpace:'nowrap'});
 const clock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
 const day=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',weekday:'short',month:'short',day:'numeric'});
+const records={tkt:'the ticket',order:'the order',wire:'the wire',bills:'the bills'};
 const isDay=v=>/^\d{4}-\d\d-\d\d$/.test(v);
 
 export async function myWork(body) {
@@ -40,12 +41,12 @@ function Task({i,today,onOpen,onSave}) {
   return <li style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,200px),1fr))',gap:'8px 16px',alignItems:'center',borderTop:'1px solid '+C.line,padding:'12px 0'}}>
     <div><b style={{color:C.text}}>{isDay(i.label)?day(i.label):i.label}</b><div style={{color:C.sub}}>{i.name}</div></div>
     <div><span style={block(waiting?C.green:i.late?C.red:dueToday?C.amber:'#9aa6b4')}>{waiting?'Done, waiting for a yes':i.late?'Late':dueToday?'Due today':'Open'}</span>
-      <div style={{color:C.sub,marginTop:4}}>{isDay(i.label)?'By the end of '+day(i.label):(i.late?'Was due ':'Due ')+clock.format(i.by)}{back?' · Sent back: press Done again when it is finished':''}</div></div>
+      <div style={{color:C.sub,marginTop:4}}>{isDay(i.label)?'By the end of '+day(i.label):(i.late?'Was due ':'Due ')+clock.format(dueShown(i.by))}{back?' · Sent back: press Done again when it is finished':''}</div></div>
     <div style={{display:'flex',flexWrap:'wrap',gap:8}}>
       {i.done==='pressed' && !waiting && <><input aria-label={'Note for '+i.name} placeholder="Note (optional)" maxLength={500} value={note} style={{...field,flex:'1 1 120px'}} onChange={e=>setNote(e.target.value)}/>
         <button type="button" disabled={state==='busy'} style={primary} onClick={()=>press(false)}>Done</button></>}
       {waiting && <button type="button" disabled={state==='busy'} style={button} onClick={()=>press(true)}>Take it back</button>}
-      {i.url && <button type="button" style={button} onClick={()=>onOpen(i.url)}>Open {i.url.startsWith('/?tkt')?'the ticket':'the order'}</button>}
+      {i.url && <button type="button" style={button} onClick={()=>onOpen(i.url)}>Open {records[i.url.slice(2).split('=')[0]]??'it'}</button>}
       {state && state!=='busy' && <div role="alert" style={{color:C.red,flexBasis:'100%'}}>{state}</div>}
     </div>
   </li>;

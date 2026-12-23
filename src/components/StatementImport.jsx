@@ -14,7 +14,7 @@ import React, { useState } from 'react';
 import { readTransactionBatch, pdfState, importTransactionBatch } from '../lib/transaction-pdf-batch';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 import { readPdfPagesInBrowser } from '../lib/pdf-statement-browser';
-import { readUsStatementText } from '../lib/us-bank-statement-pdf';
+import { readTransactionStatement } from '../lib/transaction-statement-reader';
 
 function fmt(n) { return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 
@@ -214,7 +214,7 @@ export default function StatementImport(props) {
     if (isPdf(f)) {
       try {
         const batch = await readTransactionBatch(files,
-          file => file.arrayBuffer().then(readPdfPagesInBrowser).then(readUsStatementText),
+          file => file.arrayBuffer().then(readPdfPagesInBrowser).then(readTransactionStatement),
           (i, name) => setProgress('Reading PDF ' + i + ' of ' + files.length + ' · ' + name),
           halt);
         if (!stopped.current) setItems(batch);

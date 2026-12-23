@@ -34,9 +34,10 @@ export function periodRows(data,report,period,today,history,means) {
   return rows.filter(p=>data.team.includes(p.id)).map(p=>({p,person:people.find(x=>x.id===p.id)}));
 }
 const stateOf=(sent,replies)=>!sent ? 'Not sent' : replies.open ? replies.open+' to answer' : replies.read ? 'Read '+when(replies.read) : 'Sent '+when(sent.at);
-function repliesOf(sent) {
-  const list=sent?.replies||[], asked=list.filter(r=>r.kind==='disagree');
-  return {asked,open:asked.filter(r=>!list.some(a=>a.answers===r.id)).length,read:list.find(r=>r.kind==='read')?.at,answer:id=>list.find(a=>a.answers===id)};
+// versions = every card of this person for this period, the newest first. A question on an earlier version stays open until it is answered.
+export function repliesOf(versions) {
+  const list=versions.flatMap(c=>c.replies), asked=versions.flatMap(c=>c.replies.filter(r=>r.kind==='disagree').map(r=>({...r,on:c}))), answer=id=>list.find(a=>a.answers===id);
+  return {asked,open:asked.filter(r=>!answer(r.id)).length,read:versions[0]?.replies.find(r=>r.kind==='read')?.at,answer};
 }
 
 function Question({r,answer,lineKey,onAnswer}) {
@@ -47,7 +48,7 @@ function Question({r,answer,lineKey,onAnswer}) {
     try { await onAnswer(r,accepted,words,lineKey); } catch(e) { setState(e.message); }
   }
   return <div style={{borderTop:'1px solid #3b536e',padding:'10px 0'}}>
-    <div><b>Disagrees with:</b> {r.line}</div><div style={{margin:'3px 0 8px'}}>“{r.words}” <span style={muted}>{when(r.at)}</span></div>
+    <div><b>Disagrees with:</b> {r.line}{r.on.newest ? '' : <span style={{color:'#fcd34d'}}> (on version {r.on.version}, before your correction)</span>}</div><div style={{margin:'3px 0 8px'}}>“{r.words}” <span style={muted}>{when(r.at)}</span></div>
     {answer ? <div style={fine}>{answer.accepted?'You accepted it.':'You kept the line.'}{answer.words?' “'+answer.words+'”':''}</div> : <>
       <div style={row}><input aria-label="Your answer" placeholder="Your answer (optional)" maxLength={1000} value={words} style={{...field,flex:'1 1 220px'}} onChange={e=>setWords(e.target.value)}/>
         <button type="button" disabled={state==='busy'} style={primary} onClick={()=>send(true)}>{lineKey?'Accept: it does not count':'Accept'}</button>
@@ -80,8 +81,8 @@ export default function ReportCards({data,today,tasks,history,means,excused=[],o
   useEffect(()=>{ readCards().catch(e=>setError(e.message)); },[]);
   const list=useMemo(()=>report ? periodRows(data,report,period,today,history,means) : [],[data,report,period,today,history,means]);
   const open=person=>{ setWho(person); setNote(''); setRating(false); setAgain(false); setState(''); };
-  const sentOf=person=>(cards||[]).find(c=>c.person===person && c.from===period.from && c.to===period.to && c.newest);
-  const one=list.find(x=>x.p.id===who), sent=one && sentOf(who), replies=repliesOf(sent), draft=one && (!sent || again);
+  const versionsOf=person=>(cards||[]).filter(c=>c.person===person && c.from===period.from && c.to===period.to).sort((a,b)=>b.version-a.version);
+  const one=list.find(x=>x.p.id===who), versions=one ? versionsOf(who) : [], sent=versions[0], replies=repliesOf(versions), draft=one && (!sent || again);
   const card=draft ? buildCard(one.p,one.person,{period,tasks,showRating:rating}) : null;
   const hidden=draft && !rating && one.p.beforeRating!=null;
   async function send() {
@@ -102,7 +103,7 @@ export default function ReportCards({data,today,tasks,history,means,excused=[],o
     onChanged?.();
   }
   const keyOf=(c,sentence)=>cardLines(c.card).find(l=>l.sentence===sentence)?.line||'';
-  const older=(cards||[]).filter(c=>c.person===who && c.from===period.from && c.to===period.to && !c.newest);
+  const older=versions.slice(1);
   return <section aria-label="Report cards" style={box}>
     <div style={row}><b style={{fontSize:16}}>Report cards</b>
       <select aria-label="Period" value={pick} style={field} onChange={e=>{setPick(Number(e.target.value));open('');}}>{periods.map((p,i)=><option key={p.kind+p.from} value={i}>{p.name}{p.done?'':' · still running'}</option>)}</select></div>
@@ -110,19 +111,19 @@ export default function ReportCards({data,today,tasks,history,means,excused=[],o
     {today<period.ready && <p style={{color:'#fcd34d',margin:'0 0 10px'}}>This period is still running. You can read the cards now and send them from {day(period.ready)}.</p>}
     {error && <div role="alert" style={bad}>{error}</div>}
     {!report || !cards ? !error && <div role="status">Loading…</div> : <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fill,minmax(210px,1fr))',gap:8}}>
-      {list.map(({p})=>{ const s=sentOf(p.id), r=repliesOf(s); return <button key={p.id} type="button" aria-expanded={who===p.id} onClick={()=>open(who===p.id?'':p.id)}
+      {list.map(({p})=>{ const v=versionsOf(p.id), s=v[0], r=repliesOf(v); return <button key={p.id} type="button" aria-expanded={who===p.id} onClick={()=>open(who===p.id?'':p.id)}
         style={{...button,display:'grid',gridTemplateColumns:'minmax(0,1fr) auto',gap:'2px 8px',textAlign:'left',...(who===p.id?{borderColor:'#8ad4ff',background:'#233955'}:{})}}>
         <span>{p.name}</span><b>{p.overall??'—'}</b><span style={{fontSize:12,fontWeight:650,color:r.open?'#fcd34d':s?'#86efca':'#bcd1e7'}}>{stateOf(s,r)}</span></button>; })}
     </div>}
     {one && <div style={{marginTop:14}}>
+      {replies.asked.length>0 && <div style={{background:'#0a1626',border:'1px solid #3b536e',borderRadius:6,padding:'4px 12px',marginBottom:12}}>
+        {replies.asked.map(r=><Question key={r.id} r={r} answer={replies.answer(r.id)} lineKey={keyOf(r.on,r.line)} onAnswer={answer}/>)}</div>}
       {sent && !again && <>
         <div style={{...row,marginBottom:8}}><b style={fine}>Sent {when(sent.at)}{sent.version>1?', version '+sent.version:''}</b><span style={muted}>{replies.read?'Read '+when(replies.read):'Not read yet'}</span>
           <button type="button" style={button} onClick={()=>{setAgain(true);setState('');setNote(sent.note);setRating(sent.card.ratings.length>0);}}>Make a corrected card</button></div>
-        {replies.asked.length>0 && <div style={{background:'#0a1626',border:'1px solid #3b536e',borderRadius:6,padding:'4px 12px',marginBottom:12}}>
-          {replies.asked.map(r=><Question key={r.id} r={r} answer={replies.answer(r.id)} lineKey={keyOf(sent,r.line)} onAnswer={answer}/>)}</div>}
         <ReportCard card={sent.card} note={sent.note} version={sent.version}/></>}
       {draft && card && <>
-        {again && <p style={{color:'#fcd34d'}}>This is the card with the numbers of today. Sending it adds version {sent.version+1}. The earlier card stays in the list.</p>}
+        {again && <p style={{color:'#fcd34d'}}>This is the card with the numbers of today. Sending it adds version {sent.version+1}. The earlier card stays in the list.{replies.open>0 ? ' Questions you have not answered stay above until you answer them.' : ''}</p>}
         <div style={{display:'grid',gap:10,marginBottom:12}}>
           <label style={{display:'grid',gap:4}}><span>Your note for {one.p.name} (optional)</span><textarea rows={3} maxLength={1500} value={note} style={{...field,width:'100%',boxSizing:'border-box'}} onChange={e=>{setNote(e.target.value);setState('');}}/></label>
           {one.p.sample.quality?.ratings.length>0 && <label style={{display:'flex',gap:8,alignItems:'center'}}><input type="checkbox" checked={rating} onChange={e=>setRating(e.target.checked)}/>Show your daily ratings on the card (never the notes you wrote with them)</label>}

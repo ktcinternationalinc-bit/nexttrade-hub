@@ -117,6 +117,25 @@ test('a ticket closed on a Sunday or a day off is finished work',()=>{
   assert.deepEqual([closed('2026-12-29').at(-1).date,closed('2026-12-29').at(-1).score,closed('2026-12-29').at(-1).closed],['2026-12-27',100,true]);
   assert.deepEqual([closed('2026-12-24').at(-1).date,closed('2026-12-24').at(-1).closed,closed('2026-12-24').at(-1).late],['2026-12-26',true,2],'late: no new late day, and it is closed');
 });
+test('closed late stays late for the one who closed it, whatever happens to the ticket later that day',()=>{
+  const late=(...more)=>ticket({made:'2026-12-14',today:'2026-12-18',updates:new Set([A+'/2026-12-16']),states:[{day:'2026-12-14',owner:A,due:'2026-12-14',phase:'open'},{day:'2026-12-17',owner:A,due:'2026-12-14',phase:'closed'},...more]});
+  const mine=list=>list.filter(d=>d.person===A && d.date==='2026-12-17').map(d=>[d.score,d.late,d.due,d.closed]), alone=late(), reopened={day:'2026-12-17',owner:B,due:'2026-12-25',phase:'open'};
+  assert.deepEqual(mine(alone),[[40,3,'2026-12-14',true]]);
+  assert.deepEqual(mine(late(reopened)),mine(alone),'opened again the same day by somebody else');
+  assert.deepEqual(late(reopened).filter(d=>d.person===B).map(d=>[d.date,d.score,d.late]),[['2026-12-18',85,0]]);
+  const both=late(reopened,{day:'2026-12-17',owner:B,due:'2026-12-25',phase:'closed'});
+  assert.deepEqual([mine(both),both.filter(d=>d.person===B).map(d=>[d.date,d.score,d.closed])],[mine(alone),[['2026-12-17',100,true]]],'both closed it that day: each with their own dates');
+  assert.deepEqual(mine(late({...reopened,owner:A})),mine(alone)); assert.deepEqual(mine(late({...reopened,owner:A},{...reopened,owner:A,phase:'closed'})),mine(alone),'closing it twice is no second chance');
+  const sunday=ticket({made:'2026-12-14',today:'2026-12-21',states:[{day:'2026-12-14',owner:A,due:'2026-12-16',phase:'open'},{day:'2026-12-20',owner:A,due:'2026-12-16',phase:'closed'},{day:'2026-12-20',owner:B,due:'2026-12-25',phase:'open'}]}).filter(d=>d.person===A);
+  assert.deepEqual([sunday.at(-1).date,sunday.at(-1).closed],['2026-12-19',true],'late, closed on a Sunday, opened again the same Sunday');
+});
+test('a quarter of undone work is worked out at once, and every day starts at midnight in New York',()=>{
+  const {nyLocalToUtcMs}=require('../src/lib/order-lifecycle');
+  for(const d of ['2026-12-14','2027-03-13','2027-03-14','2027-03-15','2027-11-06','2027-11-07','2027-11-08']) for(let n=0;n<2;n++) { assert.equal(q.dayStart(d),nyLocalToUtcMs(d+' 00:00:00')); assert.equal(q.etDay(q.dayStart(d)),d); assert.equal(q.etDay(q.dayStart(d)-1)<d,true); }
+  assert.deepEqual([q.dayStart('2027-03-15')-q.dayStart('2027-03-14'),q.dayStart('2027-11-08')-q.dayStart('2027-11-07')],[23*3600000,25*3600000]);
+  const began=Date.now(); for(let n=0;n<20;n++) assert.ok(q.resultDays({due:q.dayStart('2027-01-02')+n*3600000,done:null,now:q.dayStart('2027-04-01')}).length>70);
+  assert.ok(Date.now()-began<3000,'20 items of a quarter took '+(Date.now()-began)+' ms');
+});
 test('today is not held against anyone before it ends, and days off do not count',()=>{
   const today=ticket({today:'2026-12-26'}).at(-1);
   assert.equal(today.score,85);
@@ -153,6 +172,14 @@ test('In Process within 12 hours and by the loading hour, and it waits for the d
   assert.equal(run(waits,rule,at('2026-12-29','11:00')).length,1,'but not past the loading hour');
   const paid={load:typed,deposit:change(['2026-12-22','09:00','no'],['2026-12-24','09:00','yes']),inProcess:at('2026-12-24','15:00')};
   assert.deepEqual(run(paid,rule,now),[['2026-12-24',100]]);
+  // What the customer does after the work was done, or after the time was over, takes nothing away.
+  const mid=change(['2026-12-14','09:00',''],['2026-12-14','20:00','2026-12-21 09:00']), done=x=>run({load:mid,inProcess:at('2026-12-15','16:00'),...x},rule,at('2026-12-22')), yes=['2026-12-14','09:00','yes'];
+  const six=[['2026-12-15',88]]; assert.deepEqual(done({deposit:change(yes)}),six); assert.deepEqual(done({deposit:change(yes,['2026-12-16','09:00','no'])}),six,'"No" a day after it was done'); assert.deepEqual(done({deposit:change(yes,['2026-12-16','09:00','no'],['2026-12-17','09:00','yes'])}),six);
+  assert.deepEqual(done({deposit:change(yes,['2026-12-15','12:00','no'])}),[['2026-12-15',96],['2026-12-15',100]],'two hours late before the customer had to pay: that miss stays');
+  assert.deepEqual(done({inProcess:null,deposit:change(yes,['2026-12-15','12:00','no'],['2026-12-16','06:00','yes'])}).slice(0,2),[['2026-12-15',96],['2026-12-16',88]],'paid: a new clock of 12 hours');
+  assert.deepEqual(done({inProcess:null,deposit:change(yes,['2026-12-15','12:00','no'])}),[['2026-12-15',96],['2026-12-21',70]],'still not paid: late again only at the loading hour');
+  assert.deepEqual(done({deposit:change(['2026-12-14','09:00','no'],['2026-12-15','18:00','yes'])}),[['2026-12-15',100]],'done while the customer had not paid');
+  assert.equal(q.orderItems({load:mid,deposit:change(yes,['2026-12-14','20:00','no']),orange:[]},{...rule,hours:0},at('2026-12-22')).length,1,'no time at all: still an answer, never an endless walk');
   const undated={load:change(['2026-12-22','09:00',''],['2026-12-29','08:00','2026-12-29']),inProcess:at('2026-12-29','17:00')};
   assert.deepEqual(run(undated,rule,now),[['2026-12-29',100]],'no hour typed gives the whole day');
 });
@@ -326,13 +353,16 @@ test('what the 15-minute order check writes down',()=>{
       {id:2,order_id:1,order_status:'shipping_in_process',load_date:'2026-12-30 00:00:00',load_time_known:0,updated_at:'2026-12-23 09:00:00'},
       {id:3,order_id:1,order_status:'preload',deposit_received:'Yes',deposit_amount:'$1,500.00'},{id:4,order_id:5,order_status:'preload',deposit_received:'yes',deposit_amount:''}]},
     orders:[order(1,'shipping_in_process'),order(2,'pending',{is_draft:1}),order(3,'pending',{customer_name:'Test customer'}),order(4,'pending',{release_number:'IH-22'}),
-      order(5,'pending'),order(6,'shipped',{shipped_date:'2026-11-20'}),{...order(7,'shipped',{shipped_date:'2026-12-22'}),open_by_stage:{source:'warehouse',items:[{stage:'shipping_in_process',key:'seal'},{stage:'post_loading_documentation',key:'x'},{stage:'shipped',key:'ktc_report_sent'}],unknown:[]}},order(8,'cancelled')]};
+      order(5,'pending'),order(6,'shipped',{shipped_date:'2026-11-20'}),{...order(7,'shipped',{shipped_date:'2026-12-22'}),open_by_stage:{source:'warehouse',items:[{stage:'shipping_in_process',key:'seal'},{stage:'post_loading_documentation',key:'cbp_form_7501_number'},{stage:'post_loading_documentation',key:'customer_email_all_paper_work'},{stage:'shipped',key:'ktc_report_sent'},{stage:'end_stage',key:'final_payment'}],unknown:[]}},order(8,'cancelled')]};
   const rows=new Map(orderFacts(all).map(r=>[r.id,r.facts]));
   assert.deepEqual([...rows.keys()],['1','5','7','8']);
   assert.equal(rows.get('1').load,'2026-12-30','the newest version, and no made-up midnight'); assert.equal(rows.get('1').deposit,'yes');
   assert.equal(rows.get('1').left,'2026-12-23T14:00:00.000Z'); assert.equal(rows.get('1').sip,'2026-12-23T16:00:00.000Z'); assert.equal(rows.get('1').ended,'');
   assert.equal(rows.get('5').left,'','a reopened order has no answer'); assert.equal(rows.get('5').deposit,'amount');
-  assert.equal(rows.get('7').orange,'1'); assert.equal(rows.get('7').shipday,'2026-12-22'); assert.equal(rows.get('8').ended,'1');
+  assert.equal(rows.get('7').orange,'2','the box before loading and the T&E number after it, never the paperwork or the end stage'); assert.equal(rows.get('7').shipday,'2026-12-22'); assert.equal(rows.get('8').ended,'1');
+  const bonded=(...keys)=>orangeValue({source:'warehouse',items:keys.map(key=>({stage:'post_loading_documentation',key})),unknown:[]});
+  assert.deepEqual([bonded('cbp_form_7501_number','seal_number'),bonded('seal_photo_path'),bonded('pre_shipping_docs','ktc_invoice_created','obsolete_report'),bonded()],['2','1','0','0']);
+  assert.equal(orangeValue({source:'warehouse+hub',items:[],unknown:[{stage:'post_loading_documentation',key:null}]}),'x','a box after loading the Hub cannot see');
   assert.equal(orangeValue({source:'hub',items:[],unknown:[]}),'x'); assert.equal(orangeValue(null),'x');
   assert.deepEqual(orderFacts({...all,generated_at:'nonsense'}),[]); assert.deepEqual(orderFacts({...all,feed:{}}),[]);
 });

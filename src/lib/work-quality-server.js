@@ -2,7 +2,7 @@
 // Server only. Examples carry a ticket, order or invoice number and dates. Never a title, a name, an amount or a comment.
 import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItems, covered, dueWith, firstDone, resultDays, loadMoment, sharesOn, withOkay, isSunday, dayEnd, startWords } from './work-quality';
 import { startingHistory, taskList, ruleOn, checkRule, newTaskKey, warehouseKind } from './work-tasks';
-import { asksForRate, firstAnswer } from './work-rates';
+import { asksForRate, firstAnswer, openTimes } from './work-rates';
 import { releasesOf, stageRank } from './order-lifecycle';
 import { relKey } from './profitability';
 import { shift, excusedDay } from './supervisor-time';
@@ -119,7 +119,7 @@ async function ticketFacts(db,works,today) {
     const list=history.get(t.id), number=String(t.ticket_number||'').slice(0,20), first=list[0], made=etDay(Date.parse(t.created_at));
     // An older one starts the day before the rules, so a due date that had already passed stays passed: no new days for it.
     if(first.day>=qualityStart && made<first.day && !(Date.parse(moved.get(t.id))<first.at)) first.day=made>=qualityStart ? made : shift(qualityStart,-1);
-    if(asksForRate(t.title)) asked.push(askedLine(t,list.at(-1).phase==='closed' ? list.at(-1).at : null));
+    if(asksForRate(t.title)) asked.push(askedLine(t,list));
     for(const d of ticketDays({made:etDay(Date.parse(t.created_at)),priority:t.priority,states:list,updates:updates.get(t.id)||new Set(),works,today})) {
       days.push({...d,ticket:number});
       if(d.closed) good.push([d.person,d.date]);
@@ -131,13 +131,14 @@ async function ticketFacts(db,works,today) {
 }
 // The open tickets only, for the list of today and the alerts.
 async function askedNow(db) {
-  const list=await readAll(()=>db.from('tickets').select('id,ticket_number,title,created_at,status,is_private,is_confidential,private_to').neq('status','Closed').order('id'));
-  return list.filter(t=>t.is_private!==true && t.is_confidential!==true && t.private_to==null && asksForRate(t.title)).map(t=>askedLine(t,null));
+  const list=(await readAll(()=>db.from('tickets').select('id,ticket_number,title,created_at,status,is_private,is_confidential,private_to').neq('status','Closed').order('id')))
+    .filter(t=>t.is_private!==true && t.is_confidential!==true && t.private_to==null && asksForRate(t.title));
+  const states=await readIn(list.map(t=>t.id),ids=>db.from('ticket_grade_states_22').select('seq,ticket,recorded,phase').in('ticket',ids).order('seq'));
+  return list.map(t=>askedLine(t,states.filter(s=>s.ticket===t.id).map(s=>({at:Date.parse(s.recorded),phase:s.phase}))));
 }
-// A ticket from before the first day starts with a full clock on the first day.
-function askedLine(t,closed) {
-  const number=String(t.ticket_number||'').slice(0,20);
-  return {id:t.id,number,title:t.title,made:Date.parse(t.created_at),arrived:Math.max(Date.parse(t.created_at),dayStart(qualityStart)),label:'Ticket '+number,closed};
+function askedLine(t,states) {
+  const number=String(t.ticket_number||'').slice(0,20), made=Date.parse(t.created_at);
+  return {id:t.id,number,title:t.title,made,open:openTimes(made,states),label:'Ticket '+number};
 }
 async function rateFacts(db,asked) {
   if(!asked.length) return [];
@@ -149,8 +150,18 @@ async function rateFacts(db,asked) {
   ]));
   const lines=[...rates,...quotes,...bookings].map(r=>({at:Date.parse(r.created_at),places:[r.destination,r.port_of_discharge],
     texts:[r.notes,r.booking_notes,r.order_number,r.shipment_reference].filter(Boolean)}));
-  // A ticket that was closed without a rate stops there. It never earns credit for that.
-  return asked.map(a=>({arrived:a.arrived,done:firstAnswer(lines,a,a.made),closed:a.closed,loading:null,ref:'t'+a.id,label:a.label,url:'/?tkt='+a.id}));
+  // One clock for each time the ticket was open. Closed without a rate: it stops there and never earns credit, whatever is saved later.
+  // Opened again: a new clock, unless the rate was there already. A ticket from before the first day starts with a full clock on the first day.
+  return asked.flatMap(a=>{
+    const first=firstAnswer(lines,a,a.made), out=[];
+    for(const [from,closed] of a.open) {
+      if(out.length && first!=null && first<=from) break;
+      const done=first!=null && (closed==null || first<=closed) ? first : null;
+      out.push({arrived:Math.max(from,dayStart(qualityStart)),done,closed,loading:null,ref:'t'+a.id,label:a.label,url:'/?tkt='+a.id});
+      if(done!=null) break;
+    }
+    return out;
+  });
 }
 
 // ── orders ──
@@ -256,8 +267,37 @@ async function billFacts(db) {
     // Not valid now, and the log does not say since when: open, as if it was never validated.
     return valid || !list.some(p=>p.gone===null) ? covered(list) : {done:null};
   };
-  return rows.map(r=>({arrived:time(r.created_at),...checks(r),loading:null,ref:'b'+r.id,
+  return rows.map(r=>({arrived:time(r.created_at),...checks(r),loading:null,ref:'b'+r.id,url:'/?bills=check',
     label:'Bill'+(r.release_number ? ' for '+String(r.release_number).slice(0,24) : '')+' entered '+etDay(Date.parse(r.created_at))}));
+}
+
+// A wire belongs to its planned day and to its own number, signed or not. Wires that were stopped, turned back or only written down later stay out.
+const wireRecords=db=>once('wires',()=>Promise.all([
+  readAll(()=>db.from('wire_packages').select('id,seq,planned_send_date,created_at,signoff1_at,signoff2_at,cancelled_at,reversed_at,after_the_fact').gte('created_at','2026-11-01').order('id')),
+  readAll(()=>db.from('hub_audit_log').select('id,at,entity_id,action,details').in('action',['wire_date_changed','wire_package_updated']).gte('at','2026-11-01').order('at').order('id'))
+]));
+// The day a wire had to be approved: a date can be moved until it has passed. A day before the first signature was there is nobody's miss.
+export function wireDay(wire,moves) {
+  const signed=time(wire.signoff1_at), approved=time(wire.signoff2_at), made=time(wire.created_at);
+  const counts=day=>!!day && signed!=null && etDay(signed)<=day && etDay(made)<=day;
+  let day=moves.length ? moves[0].from : wire.planned_send_date;
+  for(const m of moves) {
+    if(approved!=null && m.at>=approved) return counts(day) ? day : null;
+    if(counts(day) && m.at>=dayEnd(day)) return day;
+    day=m.to;
+  }
+  return counts(wire.planned_send_date) ? wire.planned_send_date : null;
+}
+async function wireFacts(db) {
+  const [wires,log]=await wireRecords(db), moves=new Map();
+  for(const a of log) {
+    const change=a.action==='wire_date_changed' ? a.details : a.details?.changes?.wire_date;
+    if(!change) continue;
+    if(!moves.has(a.entity_id)) moves.set(a.entity_id,[]);
+    moves.get(a.entity_id).push({at:time(a.at),from:change.from||null,to:change.to||null});
+  }
+  return wires.filter(w=>!w.cancelled_at && !w.reversed_at && w.after_the_fact!==true).map(w=>({day:wireDay(w,moves.get(String(w.id))||[]),
+    signed:time(w.signoff1_at),done:time(w.signoff2_at),ref:'w'+w.id,label:'Wire WP-'+String(w.seq||0).padStart(4,'0'),url:'/?wire='+w.id})).filter(w=>w.day);
 }
 
 // ── mistakes ──
@@ -313,7 +353,7 @@ export function dueDays(rule,today) {
   return out;
 }
 
-// facts = {orders, money, bills, rates, presses, works, blind}, rows = the daily counts of the grade.
+// facts = {orders, money, bills, rates, wires, presses, works, blind}, rows = the daily counts of the grade.
 // works(person,date,sunday) = scheduled that day. blind = the people whose Warehouse work could not be read.
 // Every piece of work of one rule: {line,label,start,due,done,scores:[[date,score]],by,state}. by = still open and due then.
 function ruleItems(task,rule,facts,rows,now) {
@@ -333,12 +373,9 @@ function ruleItems(task,rule,facts,rows,now) {
       }
     }
   } else if(rule.starts==='wire_planned') {
-    // The daily counts carry no wire number, so the wires of one day are numbered.
-    const wires=new Map();
-    for(const r of rows) if(r.kind==='wire_timely_pass' || r.kind==='wire_timely_fail') for(let i=0;i<r.n;i++) {
-      const key=r.date+(r.kind==='wire_timely_pass' ? ' on time' : ' late'), n=(wires.get(key)||0)+1;
-      wires.set(key,n);
-      add(key+' '+n,'Wire planned '+r.date,none,[[r.date,r.kind==='wire_timely_pass' ? 100 : 0]]);
+    for(const w of facts.wires||[]) {
+      const due=dayEnd(w.day), open=w.done==null || w.done>now;
+      add(w.ref,w.label,{start:w.signed,due,done:open ? null : w.done},open && due>now ? [] : [[w.day,!open && w.done<=due ? 100 : 0]],open ? {by:due,url:w.url} : {});
     }
   } else {
     const people=new Set(rule.people.map(p=>p.id)), unread=(rule.kinds||[]).some(warehouseKind) && rule.people.some(p=>facts.blind?.has(p.id));
@@ -404,11 +441,11 @@ export async function openWork(db,people,rows,now=Date.now()) {
   const tasks=await readTasks(db);
   if(!tasks) return null;
   const uses=usesOf(tasks);
-  const [{orders,releaseOf},bills,rates,excused,done]=await Promise.all([
-    orderFacts(db),uses('bill_in') ? billFacts(db) : [],uses('rate_ticket') ? askedNow(db).then(list=>rateFacts(db,list)) : [],readExcused(db),readDone(db)
+  const [{orders,releaseOf},bills,rates,wires,excused,done]=await Promise.all([
+    orderFacts(db),uses('bill_in') ? billFacts(db) : [],uses('rate_ticket') ? askedNow(db).then(list=>rateFacts(db,list)) : [],uses('wire_planned') ? wireFacts(db) : [],readExcused(db),readDone(db)
   ]);
   const money=uses('money_in') ? await moneyFacts(db,orders,releaseOf) : [];
-  const works=worksOf(people), facts={orders,money,bills,rates,works,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
+  const works=worksOf(people), facts={orders,money,bills,rates,wires,works,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
   return {tasks,open:openList(tasks,facts,rows,now,works,countsOf(excused)),waiting:waitingFor(tasks,done)};
 }
 
@@ -422,11 +459,11 @@ export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()
   const tasks=await readTasks(db);
   if(!tasks) return null;
   const works=worksOf(people), uses=usesOf(tasks);
-  const [tickets,mistakes,ratings,{orders,releaseOf},bills,excused,done,settings]=await Promise.all([
-    ticketFacts(db,works,today),mistakeFacts(db),readRatings(db),orderFacts(db),uses('bill_in') ? billFacts(db) : [],readExcused(db),readDone(db),readSettings(db)
+  const [tickets,mistakes,ratings,{orders,releaseOf},bills,wires,excused,done,settings]=await Promise.all([
+    ticketFacts(db,works,today),mistakeFacts(db),readRatings(db),orderFacts(db),uses('bill_in') ? billFacts(db) : [],uses('wire_planned') ? wireFacts(db) : [],readExcused(db),readDone(db),readSettings(db)
   ]);
   const [money,rates]=await Promise.all([moneyFacts(db,orders,releaseOf),uses('rate_ticket') ? rateFacts(db,tickets.asked) : []]);
-  const facts={orders,money,bills,rates,works,blind,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
+  const facts={orders,money,bills,rates,wires,works,blind,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
   const counts=countsOf(excused);
   const out=Object.fromEntries(people.map(p=>[p.id,empty()]));
 

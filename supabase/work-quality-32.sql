@@ -1,10 +1,11 @@
 -- One Quality grade, the owner's tasks and rules, and the owner's daily rating. December 2026.
--- Adds NINE new tables, one guard and one function. No existing table, row or function is changed.
+-- Adds TEN new tables, one guard and one function. No existing table, row or function is changed.
 -- The rules count from December 14, 2026.
 --   work_task_rules_32    the tasks and rules. Every save is a new line, so this is also the history.
 --   work_day_ratings_32   the owner's own rating for one person on one day. Every change is a new line.
 --   work_mistakes_32      the owner's answer about a reopened invoice: our mistake, or something changed later.
 --   work_order_facts_32   what the Hub saw on an order (load date, deposit answer, open boxes). A line only when it changes.
+--   work_order_looks_32   when the Hub looked at the orders, so a late, older look can never replace a newer one.
 --   work_done_32          "Done" for work the Hub cannot see, and the second person's answer.
 --   work_excused_32       the owner's "this does not count" for one late order, ticket or mistake.
 --   work_report_cards_32  the report cards the owner sent. A sent card is never changed: a corrected one is a new line.
@@ -54,6 +55,9 @@ create table public.work_order_facts_32(
   seen_at timestamptz not null,
   value text not null check(char_length(value)<=48),
   primary key(order_id,fact,seen_at)
+);
+create table public.work_order_looks_32(
+  seen_at timestamptz primary key
 );
 create table public.work_done_32(
   id bigint generated always as identity primary key,
@@ -122,8 +126,8 @@ revoke all on function public.work_add_only_32() from public,anon,authenticated;
 do $$
 declare t text;
 begin
-  foreach t in array array['work_task_rules_32','work_day_ratings_32','work_mistakes_32','work_order_facts_32','work_done_32',
-    'work_excused_32','work_report_cards_32','work_card_replies_32','work_settings_32'] loop
+  foreach t in array array['work_task_rules_32','work_day_ratings_32','work_mistakes_32','work_order_facts_32','work_order_looks_32',
+    'work_done_32','work_excused_32','work_report_cards_32','work_card_replies_32','work_settings_32'] loop
     execute format('alter table public.%I enable row level security',t);
     execute format('revoke all on public.%I from public,anon,authenticated,service_role',t);
     execute format('create trigger add_only before update or delete on public.%I for each row execute function public.work_add_only_32()',t);
@@ -132,11 +136,12 @@ begin
 end $$;
 grant select,insert on public.work_task_rules_32,public.work_day_ratings_32,public.work_mistakes_32,public.work_done_32,
   public.work_excused_32,public.work_report_cards_32,public.work_card_replies_32,public.work_settings_32 to service_role;
-grant select on public.work_order_facts_32 to service_role;
+grant select on public.work_order_facts_32,public.work_order_looks_32 to service_role;
 
--- Called by the 15-minute order check. Writes a line only for a fact that differs from the last one. An old or repeated
--- look changes nothing. An order that is no longer in the warehouse list is marked ended, so its clocks stop. If more than
--- 10 orders are missing at once the list itself is in doubt, and none of them is marked.
+-- Called by the 15-minute order check. Writes a line only for a fact that differs from the last one. The time of every look is
+-- written down first, also when nothing changed, and a look that is not newer than the last one changes nothing. An order that
+-- is no longer in the warehouse list is marked ended, so its clocks stop. If more than 10 orders are missing at once the list
+-- itself is in doubt, and none of them is marked.
 create function public.observe_work_orders_32(p_seen timestamptz,p_rows jsonb) returns integer
 language plpgsql security definer set search_path='' as $$
 declare n integer; gone bigint[];
@@ -144,6 +149,8 @@ begin
   if p_seen is null or p_seen>now()+interval '2 minutes' or p_seen<now()-interval '30 minutes' or jsonb_typeof(p_rows) is distinct from 'array'
   then raise exception 'invalid observation'; end if;
   perform pg_advisory_xact_lock(32320032);
+  if exists(select 1 from public.work_order_looks_32 where seen_at>=p_seen) then return 0; end if;
+  insert into public.work_order_looks_32(seen_at) values(p_seen);
   insert into public.work_order_facts_32(order_id,fact,seen_at,value)
   select x.id,f.key,p_seen,left(f.value,48)
   from jsonb_to_recordset(p_rows) x(id bigint,facts jsonb)

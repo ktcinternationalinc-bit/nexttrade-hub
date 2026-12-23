@@ -46,6 +46,10 @@ export const dones={
 // Only these clocks run in hours. The others are done or not done on their day.
 export const timed=start=>['load_date','loading','shipped','money_in','bill_in','rate_ticket'].includes(start);
 
+// Which right (alert-rules-server.js canGet) opens the record of a piece of work.
+const doors={order:'orders',tkt:'ticket',bills:'bills',wire:'sign'};
+export const doorOf=url=>doors[/^\/\?(order|tkt|bills|wire)=/.exec(url||'')?.[1]]??null;
+
 // The rules the owner set on December 23, 2026. from = where today's responsible person is already recorded in the Hub.
 export const defaults={
   pending_load:{name:'Load date typed: leave Pending',starts:'load_date',done:'left_pending',hours:8,night:true,beforeLoading:true,from:['owner','order_status']},

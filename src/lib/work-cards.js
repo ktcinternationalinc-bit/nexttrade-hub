@@ -1,7 +1,7 @@
 // One person's report card for a month or a quarter: the grade, what helped, what lowered it with every example, and what each one cost.
 // Pure: no database, no current time. The numbers are the ones of the grade screen. Nothing here calculates a second grade.
 import { grade, names, rounded, weights } from './work-grades';
-import { mistakeCost, qualityParts, qualityStart } from './work-quality';
+import { dueShown, mistakeCost, qualityParts, qualityStart } from './work-quality';
 import { minuteET, shift } from './supervisor-time';
 
 const months=['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -39,7 +39,7 @@ function ticketState(t) {
 }
 function workState(e) {
   if(e.due==null) return 'Not done that day';
-  return 'Due '+clock.format(e.due)+'. '+(e.done==null ? 'Still open at the end of this period' : 'Finished '+clock.format(e.done));
+  return 'Due '+clock.format(dueShown(e.due))+'. '+(e.done==null ? 'Still open at the end of this period' : 'Finished '+clock.format(e.done));
 }
 const reasons={invoice_reopened:'invoice reopened because of our mistake',bill_reopened:'validated bill had to be reopened',check_failed:'check not passed',ticket_reopened:'closed ticket was opened again'};
 

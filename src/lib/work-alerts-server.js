@@ -4,14 +4,14 @@
 //   task_due_soon  less than 2 hours left
 //   task_late      its time is over: its people and the owner
 // Each piece of work rings once per alert. Work on a calendar day (a CRM update, a pressed Done) is on "My tasks" and does not ring.
-import { openWork, readCalendars, readIn, worksOf } from './work-quality-server';
-import { timed } from './work-tasks';
+import { openWork, readCalendars, readIn, readSettings, worksOf } from './work-quality-server';
+import { doorOf, timed } from './work-tasks';
 import { MARKS_TABLE, whoGets } from './alert-rules';
 import { canGet, mayGet, ownerId } from './alert-rules-server';
 import { loadUserPermissions } from './server-permissions';
 import { devicesOf, ringPeople } from './phone-alerts-server';
 import { alertSubject, taskPush } from './phone-alerts';
-import { etDay } from './work-quality';
+import { dueShown, etDay } from './work-quality';
 
 export const taskKinds=['task_started','task_due_soon','task_late'];
 export const soonMs=2*3600000;
@@ -29,20 +29,25 @@ export const taskSubject=item=>alertSubject(taskPush('task_late',item,'',0));
 // The work that is still open, by that name: only this is passed on to the next person. null = it could not be read.
 export async function openTasks(db,now) {
   try {
-    const work=await openWork(db,await readCalendars(db),[],now);
-    return work ? new Set(work.open.map(taskSubject)) : new Set();
+    const [work,{ownView}]=await Promise.all([readCalendars(db).then(people=>openWork(db,people,[],now)),readSettings(db)]);
+    return new Map((work?.open||[]).map(item=>[taskSubject(item),{...item,ownView}]));
   } catch { return null; }
 }
-// Who can open the order itself. Everybody else gets the same alert with a link to their own page.
-async function opensOrders(db,ids) {
-  const list=await Promise.all(ids.map(id=>loadUserPermissions(db,id).then(c=>canGet('orders',c) ? id : null,()=>null)));
-  return new Set(list.filter(Boolean));
+// Where the alert leads for each of these people: the record itself, or My tasks when their page shows this work, or Home. [[link, people]]
+export async function taskLinks(db,item,ids) {
+  const door=doorOf(item.url), groups=new Map();
+  const opens=await Promise.all(ids.map(id=>door ? loadUserPermissions(db,id).then(c=>canGet(door,c),()=>false) : false));
+  ids.forEach((id,i)=>{
+    const link=opens[i] ? item.url : item.ownView && item.people.includes(id) ? '/?work=today' : '/';
+    groups.set(link,[...(groups.get(link)||[]),id]);
+  });
+  return [...groups];
 }
 
 export async function taskAlerts(db,rules,env,now,claim,tooLate=()=>false) {
   const on=taskKinds.filter(k=>rules[k]?.on && rules[k].on_since);
   if(!on.length) return 0;
-  const people=await readCalendars(db), work=await openWork(db,people,[],now);
+  const people=await readCalendars(db), [work,{ownView}]=await Promise.all([openWork(db,people,[],now),readSettings(db)]);
   if(!work) return 0;
   const found=on.flatMap(kind=>ringing(kind,work.open,at(rules[kind].on_since),now).map(item=>({kind,item,mark:taskMark(kind,item)})));
   if(!found.length) return 0;
@@ -58,15 +63,13 @@ export async function taskAlerts(db,rules,env,now,claim,tooLate=()=>false) {
     const own=item.team.filter(id=>works(id,today,true)), base=kind==='task_late' && owner && !own.includes(owner) ? [...own,owner] : own;
     const to=whoGets(kind,rules[kind],base,{may:may[kind]}).people;
     if(!to.length) continue;
-    // First which phones: a read that fails leaves nothing written down, and it rings 10 minutes later.
-    const devices=await devicesOf(db,to);
+    // Everything is read first: a read that fails, or takes too long, leaves nothing written down, and it rings 10 minutes later.
+    const [devices,links]=await Promise.all([devicesOf(db,to),taskLinks(db,{...item,ownView},to)]);
+    if(tooLate()) break;
     if(!devices.ok || !(await claim(db,mark,kind,'TASK:'+item.task,to))) continue;
-    const of=ids=>({subs:devices.subs.filter(s=>ids.includes(s.user_id))});
-    const orders=/^\/\?order=/.test(item.url||'') ? await opensOrders(db,to) : null;
-    const direct=orders ? to.filter(id=>orders.has(id)) : to, rest=orders ? to.filter(id=>!orders.has(id)) : [];
-    const event=now+'-'+count;                                            // two links, one alert: opened by one of them is opened
-    if(direct.length) await ringPeople(db,direct,{...taskPush(kind,item,item.url,now),event},env,of(direct));
-    if(rest.length) await ringPeople(db,rest,{...taskPush(kind,item,'',now),event},env,of(rest));
+    const event=now+'-'+count;                                            // several links, one alert: opened by one of them is opened
+    for(const [link,ids] of links)
+      await ringPeople(db,ids,{...taskPush(kind,{...item,by:dueShown(item.by)},link,now),event},env,{subs:devices.subs.filter(s=>ids.includes(s.user_id))});
     count++;
   }
   return count;

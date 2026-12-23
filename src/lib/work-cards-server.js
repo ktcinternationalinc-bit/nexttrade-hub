@@ -2,7 +2,9 @@
 // Every save adds a line and changes none. A person reads only their own card and their own list: never another name or grade.
 import { addLine, dueDays, openWork, qualityFacts, readDone, readIn, readSettings, readTasks, refuse } from './work-quality-server';
 import { etDay, qualityStart } from './work-quality';
-import { ruleOn } from './work-tasks';
+import { doorOf, ruleOn } from './work-tasks';
+import { canGet } from './alert-rules-server';
+import { loadUserPermissions } from './server-permissions';
 import { cardLines, cardPeriods, cleanCard } from './work-cards';
 import { qualityRows } from './work-grade-server';
 import { shift } from './supervisor-time';
@@ -125,12 +127,14 @@ export async function answerReply(db,owner,body) {
 }
 
 // ── the employees' own page ──
-const mine=(tasks,person)=>tasks.some(t=>t.rule.on && t.rule.done==='pressed' && (t.rule.checker===person || t.rule.people.some(p=>p.id===person)));
-// Is there anything for this person? The menu line shows only then.
+// With the owner's switch off, the page shows only what needs this person's own hand: a Done button, a yes to give, a report card.
+// With the switch on it shows everything. The menu line follows the same rule.
+const mine=(tasks,person)=>tasks.some(t=>t.rule.done==='pressed' && (t.rule.checker===person || (t.rule.on && t.rule.people.some(p=>p.id===person))));
+const answers=(tasks,person)=>tasks.some(t=>t.rule.on && t.rule.people.some(p=>p.id===person));
 export async function hasOwnPage(db,person,role) {
   try {
     const [settings,tasks,cards]=await Promise.all([readSettings(db),readTasks(db),rows(db.from('work_report_cards_32').select('id').eq('person',person).limit(1))]);
-    return (settings.ownView && role!=='super_admin') || cards.length>0 || (!!tasks && mine(tasks,person));
+    return cards.length>0 || (!!tasks && mine(tasks,person)) || (settings.ownView && (role!=='super_admin' || (!!tasks && answers(tasks,person))));
   } catch(error) {
     if(missing(error)) return false;
     throw error;
@@ -139,17 +143,19 @@ export async function hasOwnPage(db,person,role) {
 export async function ownPage(db,person,now=Date.now()) {
   const today=etDay(now), settings=await readSettings(db);
   const from=settings.ownView ? qualityStart : [shift(today,-40),qualityStart].sort().at(-1);
-  const [{rows:counts,blind},summary,cards]=await Promise.all([
+  const [{rows:counts,blind},summary,cards,rights]=await Promise.all([
     qualityRows(db,from,today),
     db.rpc('session_supervisor_summary_30',{p_reporter:null}),
-    rows(db.from('work_report_cards_32').select(cardFields).eq('person',person).order('id',{ascending:false}).limit(60))
+    rows(db.from('work_report_cards_32').select(cardFields).eq('person',person).order('id',{ascending:false}).limit(60)),
+    loadUserPermissions(db,person).catch(()=>null)
   ]);
   if(summary.error || !Array.isArray(summary.data)) throw summary.error || Error('Team unavailable');
   const facts=settings.ownView ? await qualityFacts(db,summary.data,counts,now,blind) : null;
   const work=facts ?? await openWork(db,summary.data,counts,now);
   const own=facts?.people[person];
   return {status:200,today,ownView:settings.ownView,
-    open:(work?.open||[]).filter(i=>i.people.includes(person)).map(({task,label,name,done,by,state,version,url,late})=>({task,label,name,done,by,state,version,url,late})),
+    open:(work?.open||[]).filter(i=>i.people.includes(person) && (settings.ownView || i.done==='pressed'))
+      .map(({task,label,name,done,by,state,version,url,late})=>({task,label,name,done,by,state,version,url:canGet(doorOf(url),rights) ? url : undefined,late})),
     confirm:(work?.waiting||[]).filter(w=>w.checker===person && w.person!==person).map(({task,day,version,note,name})=>({task,day,version,note,name})),
     cards:withReplies(cards,await repliesOf(db,cards.map(c=>c.id))).map(({person:_,...c})=>c),
     quality:own ? {...own,ratings:[]} : null};

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { rounded } from '../lib/work-grades';
-import { qualityParts, partNames, qualityStart, startWords, mistakeCost, minimumChecks } from '../lib/work-quality';
+import { dueShown, qualityParts, partNames, qualityStart, startWords, mistakeCost, minimumChecks } from '../lib/work-quality';
 
 const muted={color:'#c2d2e6',fontSize:12,lineHeight:1.5};
 const cell={textAlign:'right',padding:'8px 10px',borderBottom:'1px solid #2e4259',fontSize:13,verticalAlign:'top',fontVariantNumeric:'tabular-nums'};
@@ -76,7 +76,7 @@ export default function QualityGrade({p,excuse}) {
     {late.length>0 && <div style={{marginTop:14}}><b>What was late or missed</b><div style={{overflowX:'auto'}}><table style={table} aria-label="Late or missed"><thead style={{background:'#192d44'}}><tr>
       {['Item','Responsibility','Due','Finished','Score',...(excuse?['Owner']:[])].map((h,i)=><th key={h} style={i===4?cell:left}>{h}</th>)}</tr></thead>
       <tbody>{shown.map((e,i)=><tr key={e.line+i}><td style={left}>{/^\d{4}-/.test(e.label)?date(e.label):e.label}</td><td style={left}>{e.name}</td>
-        <td style={left}>{e.due==null?'That day':clock.format(e.due)}</td><td style={left}>{lateWords(e)}</td><td style={cell}><Score n={e.score}/></td>{excuse && <td style={left}><NotCounted key={e.line} line={e.line} name={e.name+': '+e.label} excuse={excuse}/></td>}</tr>)}</tbody></table></div>
+        <td style={left}>{e.due==null?'That day':clock.format(dueShown(e.due))}</td><td style={left}>{lateWords(e)}</td><td style={cell}><Score n={e.score}/></td>{excuse && <td style={left}><NotCounted key={e.line} line={e.line} name={e.name+': '+e.label} excuse={excuse}/></td>}</tr>)}</tbody></table></div>
       {late.length>8 && <button type="button" style={{color:'#bae1ff',background:'transparent',fontWeight:700,padding:'6px 0',cursor:'pointer'}} onClick={()=>setAll(!all)}>{all?'Show fewer':'Show all '+late.length}</button>}</div>}
     {q.ticketList.length>0 && <div style={{marginTop:14}}><b>Tickets</b><div style={{overflow:'auto',maxHeight:290}}><table style={table} aria-label="Tickets"><thead style={{background:'#192d44'}}><tr>
       {['Ticket','Where it stands','Days counted','Average',...(excuse?['Owner']:[])].map((h,i)=><th key={h} style={i<2?left:cell}>{h}</th>)}</tr></thead>

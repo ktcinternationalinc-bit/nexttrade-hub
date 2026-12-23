@@ -39,8 +39,12 @@ export const BUILD_HISTORY = [
     'A short correction later does not turn on-time work into late work. People who share a task lose only their own share.',
     'من 14 ديسمبر 2026 تقييم الشغل بقى أربع أجزاء: الحضور 35٪، الإنتاجية 30٪، الكفاءة 10٪، والجودة 25٪. حدّث التذاكر بتاعتك كل يوم أو يومين، وخلّص كل مهمة قبل ميعادها. الشغل المتأخر بيخسر نقط كل ساعة لحد ما يخلص. يوم الأحد وأيام إجازتك مش محسوبين عليك.',
     { superAdminOnly: true, text: 'For the owner only: Admin → Attendance & Idle Time → Work grades. Tasks and rules (who is responsible, with percentages, hours and history, US and Egypt apart), Rate the day, Reopened invoices (our mistake or not), Report cards (monthly and quarterly, nothing goes out before you press Send), Done, to confirm, and Does not count.' },
-    { superAdminOnly: true, text: 'Employees see their own page “My tasks” only after you switch it on in Tasks and rules. Three new alerts (a task starts, a task is due in 2 hours, a task is late) are in Set-up → Alerts & messages and start switched off.' },
-    { superAdminOnly: true, text: 'How. Nine new add-only tables and one function (supabase/work-quality-32.sql), read and written only by the Hub server. No earlier table, function or grade record was changed. The deposit answer and the open boxes count only from the day this went live, because the Hub did not save their times before.' }
+    { superAdminOnly: true, text: 'Employees see their full page “My tasks” only after you switch it on in Tasks and rules. Until then it shows only a report card you sent or a task with a Done button. Three new alerts (a task starts, a task is due in 2 hours, a task is late) are in Set-up → Alerts & messages and start switched off.' },
+    { superAdminOnly: true, text: 'How. Ten new add-only tables and one function (supabase/work-quality-32.sql), read and written only by the Hub server. No earlier table, function or grade record was changed. The deposit answer and the open boxes count only from the day this went live, because the Hub did not save their times before.' }
+  ] },
+  { version: 'v55.83-AIO', date: '2026-12-23', label: 'Import PNC business checking statements', items: [
+    'In Bank, choose Import transactions and select one or more PNC PDFs for the same account. The Hub checks the posted deposits, deductions and closing balance before showing the transactions for review.',
+    'في البنك، اختر استيراد المعاملات وحدد كشف حساب PNC واحدًا أو أكثر للحساب نفسه. يتحقق النظام من الإيداعات والخصومات والرصيد الختامي قبل عرض المعاملات للمراجعة.',
   ] },
   { version: 'v55.83-AIN', date: '2026-12-23', label: 'More room for conversations', items: [
     'The Messages panel now has more space for the conversation list, new messages and replies.',

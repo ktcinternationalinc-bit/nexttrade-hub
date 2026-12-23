@@ -53,7 +53,7 @@ assert.ok(individualCsv('Ada',lines.map(line=>({line}))).startsWith('\uFEFF"Team
 // the owner can take a line off a grade; an employee or a manager only reads
 const mine=renderToStaticMarkup(React.createElement(Quality,{p:report,excuse:async()=>{}}));
 assert.ok(mine.includes('Does not count') && !card.includes('Does not count'));
-const {default:Card}=require('../src/components/ReportCard'), {periodRows}=require('../src/components/ReportCards'), {buildCard}=require('../src/lib/work-cards');
+const {default:Card}=require('../src/components/ReportCard'), {periodRows,repliesOf}=require('../src/components/ReportCards'), {buildCard}=require('../src/lib/work-cards');
 const period={kind:'month',name:'December 2026 (from 14 December)',from:'2026-12-14',to:'2026-12-31'}, all=periodRows({...data(),team:['a']},people,period,'2026-12-29',[],undefined);
 assert.deepEqual(all.map(x=>x.p.id),['a'],'only the team'); const sheet=buildCard(all[0].p,all[0].person,{period,tasks});
 const page=x=>renderToStaticMarkup(React.createElement(Card,{card:sheet,note:'Thank you.\nKeep going <b>',...x}));
@@ -63,4 +63,7 @@ const {cardLines}=require('../src/lib/work-cards'), {line,sentence}=cardLines(sh
 assert.ok(page({disagree:{said:[],send(){}}}).includes('I disagree')); assert.ok(page({disagree:{said}}).includes('Accepted. It does not count any more.')); assert.ok(line==='ticket|T-1' && cardLines(sheet).some(l=>l.line==='orange|o41'));
 const plain={...sheet,lowered:[{area:'Attendance',note:'',cost:3,examples:[{text:'Thu, Dec 24: 6.0 hours',cost:3}]}]}, about=renderToStaticMarkup(React.createElement(Card,{card:plain,disagree:{said:[{...said[0],line:'Attendance: Thu, Dec 24: 6.0 hours'},said[1]]}}));
 assert.ok(about.includes('Accepted. “Right”') && !about.includes('does not count any more'),'attendance: the answer promises nothing that did not happen'); assert.ok(page({version:2}).includes('corrected, version 2'));
+// A corrected card does not hide a question about the earlier one: it stays open until the owner answers it.
+const sentCard=(version,replies)=>({version,newest:version===2,replies}), first=sentCard(1,said.slice(0,1)), second=sentCard(2,[{id:9,kind:'read',at:'2027-01-05T15:00:00Z'}]);
+const both=repliesOf([second,first]); assert.deepEqual([both.open,both.asked.length,both.asked[0].on.version,both.read],[1,1,1,'2027-01-05T15:00:00Z']); assert.equal(repliesOf([second,sentCard(1,said)]).open,0); assert.deepEqual([repliesOf([]).open,repliesOf([]).read],[0,undefined]);
 console.log('PASS new Quality column, owner panels, manager view, earlier periods and daily report');

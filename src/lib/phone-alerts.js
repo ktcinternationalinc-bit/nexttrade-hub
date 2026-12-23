@@ -167,16 +167,19 @@ export function billsPush(count) {
   return { kind: 'bill_check', id: 'check', title: 'KTC Hub · ' + (n === 1 ? 'a new bill waits' : (n >= 200 ? '200 or more' : n) + ' new bills wait') + ' to be checked', body: 'Open the list to check ' + (n === 1 ? 'it.' : 'them.'), tag: 'bills-check', urgent: false, url: '/?bills=check' };
 }
 // A task of Tasks and rules: which order, payment or ticket number, which task, and until when. Never a customer or an amount.
-// item = { task, label, name, by (ms) }; url = the record it opens, or '' for My tasks.
+// item = { task, line, label, name, start, by (ms) }; url = the record it opens, or My tasks; anything else = it is read on Home.
+// It is named by the record and the moment its clock started, never by its words: two payments of one day are two alerts.
 export function taskPush(kind, item, url, nowMs) {
   var x = item || {}; var by = Number(x.by) || 0; var late = kind === 'task_late';
   var when = by ? new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(by) : '';
   var what = personName(x.label) || 'A task'; var name = String(x.name || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().substring(0, 80);
-  return { kind: kind, id: (String(x.task || 'task') + ':' + String(x.label || '')).toLowerCase().replace(/[^a-z0-9:_-]+/g, '-').substring(0, 74),
+  var task = String(x.task || 'task').substring(0, 36); var ref = String(x.line || '').split('|').slice(1).join('').toLowerCase().replace(/[^a-z0-9]+/g, '').substring(0, 33);
+  var link = String(url || '');
+  return { kind: kind, id: ref + ':' + (Number(x.start) || 0).toString(36) + ':' + task,
     title: 'KTC Hub · ' + what + (late ? ' is late' : kind === 'task_due_soon' ? ' is due soon' : ' has a new task'),
     body: name + (when ? (late ? '. It was due ' : '. Due ') + when + '.' : '.') + ' Open it to finish it.',
-    tag: ('task-' + String(kind).substring(5, 7) + '-' + String(x.task || '') + '-' + String(x.label || '').replace(/[^A-Za-z0-9]+/g, '')).substring(0, 60),
-    urgent: false, url: ORDER_LINK.test(String(url || '')) || TICKET_LINK.test(String(url || '')) ? String(url) : '/?work=today' };
+    tag: ('task-' + String(kind).substring(5, 7) + '-' + ref + '-' + task).substring(0, 60),
+    urgent: false, url: ORDER_LINK.test(link) || TICKET_LINK.test(link) || BILLS_LINK.test(link) || WORK_LINK.test(link) ? link : '/' };
 }
 // v55.83-AIJ — nobody opened an alert in 2 hours: the same alert for the next person, and it says so (the alert was not opened; whether
 // somebody saw the record by another road is not claimed).
@@ -415,7 +418,7 @@ export function alertSubject(payload) {
     s = ch ? 'CHAT:' + ch[1].toLowerCase() : '';
   } else if (kind === 'bill_check') { // v55.83-AIJ — bills that wait to be checked: one entry, always the newest
     s = BILLS_LINK.test(String(p.url || '')) ? 'BILLS:check' : '';
-  } else if (kind === 'task_started' || kind === 'task_due_soon' || kind === 'task_late') { // TASK:<task>:<order, payment or ticket>
+  } else if (kind === 'task_started' || kind === 'task_due_soon' || kind === 'task_late') { // TASK:<order, payment or ticket>:<when its clock started>:<task>
     s = p.id ? 'TASK:' + String(p.id) : '';
   }
   return /^[A-Z]{2,6}:.{1,80}$/.test(s) ? s : '';

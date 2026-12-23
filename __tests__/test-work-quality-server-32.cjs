@@ -37,7 +37,7 @@ function database(tables,{fail=[],rpc={}}={}) {
   },rpc(name,args){return rpc[name](args)}};
   return client;
 }
-const {once,withWarnings,openWork,qualityFacts,readTasks,saveTask,saveRating,saveAnswer,buildOrder,taskItems}=require('../src/lib/work-quality-server');
+const {once,withWarnings,wireDay,openWork,qualityFacts,readTasks,saveTask,saveRating,saveAnswer,buildOrder,taskItems}=require('../src/lib/work-quality-server');
 const {workDays}=require('../src/lib/work-grade-server');
 const id=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-4'+String(n).repeat(3)+'-8'+String(n).repeat(3)+'-'+String(n).repeat(12);
 const [ADA,BEN,CAM,BOSS]=[1,2,3,9].map(id);
@@ -45,6 +45,7 @@ const now=Date.parse('2026-12-29T20:00:00Z');   // Tuesday 3 PM Eastern
 const et=(date,clock)=>new Date(Date.parse(date+'T'+clock+':00Z')+5*3600000).toISOString();
 const share=(...list)=>list.map(([person,n])=>({id:person,share:n}));
 const base={hours:0,rate:2,rateAfter:4,people:[],kinds:[],on:true};
+const wire=(id,seq,planned_send_date,extra={})=>({id,seq,planned_send_date,created_at:et('2026-12-22','09:00'),signoff1_at:et('2026-12-23','09:00'),signoff2_at:null,cancelled_at:null,reversed_at:null,after_the_fact:false,...extra});
 function world() {
   const fact=(order_id,fact,date,clock,value)=>({order_id,fact,seen_at:et(date,clock),value});
   return {
@@ -74,13 +75,14 @@ function world() {
     bank_transactions:[{id:'b1',classification:'customer_payment',date:'2026-12-23',created_at:et('2026-12-23','19:00')},{id:'b2',classification:'customer_payment',date:'2026-12-26',created_at:et('2026-12-26','19:00')}],
     accounting_invoice_payments:[{id:'p1',bank_transaction_id:'b1',accounting_invoice_id:'i1',created_at:et('2026-12-24','10:00')},{id:'p2',bank_transaction_id:'b2',accounting_invoice_id:'i1',created_at:et('2026-12-28','09:00'),voided:true,voided_at:et('2026-12-28','10:00')}],
     order_deposit_links:[],vendor_bills:[],
+    wire_packages:[wire('w1',7,'2026-12-24',{signoff2_at:et('2026-12-24','16:00')}),wire('w2',8,'2026-12-28',{signoff2_at:et('2026-12-29','09:00')})],
     preload_invoice_history_1:[{id:71,at:et('2026-12-24','11:00'),invoice_id:'i1',details:{before:{approval_status:'approved'},after:{approval_status:'internal_review'}}},{id:72,at:et('2026-12-28','11:00'),invoice_id:'i1',details:{before:{approval_status:'approved'},after:{approval_status:'internal_review'}}},
       {id:73,at:et('2026-12-28','12:00'),invoice_id:'i1',details:{before:{terms:'a'},after:{terms:'b'}}}],
     hub_audit_log:[{id:1,at:et('2026-12-01','09:00'),actor_id:BEN,action:'bill_validated',entity_id:'v1'},{id:2,at:et('2026-12-24','09:00'),actor_id:ADA,action:'bill_validation_reopened',entity_id:'v1'},{id:3,at:et('2026-12-24','10:00'),actor_id:BEN,action:'bill_validated',entity_id:'v1'}]
   };
 }
 const people=[ADA,BEN,CAM].map(p=>({id:p,days:[],calendar:{off:{},vacation:p===CAM?{'2026-12-26':true}:{}}}));
-const rows=[{person:CAM,date:'2026-12-24',kind:'crm_update',n:3},{person:CAM,date:'2026-12-29',kind:'crm_update',n:1},{person:BEN,date:'2026-12-24',kind:'wire_timely_pass',n:1},{person:BEN,date:'2026-12-28',kind:'wire_timely_fail',n:1},
+const rows=[{person:CAM,date:'2026-12-24',kind:'crm_update',n:3},{person:CAM,date:'2026-12-29',kind:'crm_update',n:1},
   {person:ADA,date:'2026-12-24',kind:'accuracy_pass',n:2},{person:BEN,date:'2026-12-24',kind:'quality_fail',n:1},{person:BEN,date:'2026-12-12',kind:'quality_fail',n:9}];
 
 module.exports={database,world,people,rows,now,et,id,share,base,ADA,BEN,CAM,BOSS};
@@ -173,9 +175,22 @@ if(require.main!==module) return;
   // A task that counts Sundays keeps its Sunday results.
   const sundays=world(); sundays.work_task_rules_32[0].rule={...sundays.work_task_rules_32[0].rule,sunday:true}; sundays.work_delivery_24[0].first_yes=et('2026-12-28','10:00');
   assert.ok((await qualityFacts(database(sundays),people,rows,now)).people[ADA].items.find(i=>i.task==='invoice_docs').days.some(d=>d[0]==='2026-12-27'));
-  // Two late wires on one day, counted for two people: each has its own key.
-  const twoWires=(await qualityFacts(database(world()),people,[...rows,{person:ADA,date:'2026-12-28',kind:'wire_timely_fail',n:1}],now)).people[BEN].items.filter(i=>i.task==='wire_final').map(i=>i.line);
-  assert.deepEqual(twoWires,['wire_final|2026-12-24 on time 1','wire_final|2026-12-28 late 1','wire_final|2026-12-28 late 2']);
+  // A wire belongs to its planned day and its own number. The day of the signature moves nothing.
+  const wires=async (list,log=[],when=now,team=people)=>{ const w=world(); w.wire_packages=list; w.hub_audit_log.push(...log); const f=await qualityFacts(database(w),team,rows,when);
+    return {score:f.people[BEN].items.filter(i=>i.task==='wire_final').map(i=>[i.line.split('|')[1],i.days[0][0].slice(2),i.days[0][1]]),open:f.open.filter(i=>i.task==='wire_final').map(i=>[i.label,i.late,i.url])}; };
+  const january=Date.parse('2027-01-02T20:00:00Z'), signed=(day,clock)=>({signoff2_at:et(day,clock)});
+  assert.deepEqual(await wires([wire('w3',9,'2026-12-31',signed('2027-01-02','09:00'))],[],january),{score:[['ww3','26-12-31',0]],open:[]},'approved in January, planned for December: a December miss');
+  assert.deepEqual(await wires([wire('w4',10,'2026-12-28'),wire('w5',11,'2026-12-28'),wire('w6',12,'2026-12-29')]),{score:[['ww4','26-12-28',0],['ww5','26-12-28',0]],open:[['Wire WP-0010',true,'/?wire=w4'],['Wire WP-0011',true,'/?wire=w5'],['Wire WP-0012',false,'/?wire=w6']]},'nobody signed: a miss for each wire, and today is still open');
+  assert.deepEqual((await wires([wire('w7',13,'2026-12-24',{cancelled_at:et('2026-12-23','12:00')}),wire('w8',14,'2026-12-24',{reversed_at:et('2026-12-28','12:00')}),wire('w9',15,'2026-12-24',{after_the_fact:true}),wire('wa',16,'2026-12-24',{signoff1_at:null}),
+    wire('wb',17,'2026-12-24',{signoff1_at:et('2026-12-26','09:00')}),wire('wc',18,null),wire('wd',19,'2026-12-12',{created_at:et('2026-12-10','09:00'),signoff1_at:et('2026-12-10','10:00')})])).score,[],'stopped, written down later, or never ready for the final approval in time');
+  const moved=(at,from,to,action='wire_date_changed')=>({id:'m'+at,at,entity_id:'we',action,details:action==='wire_date_changed' ? {from,to} : {changes:{wire_date:{from,to}}}});
+  const day=(planned,extra,...log)=>wires([wire('we',20,planned,extra)],log).then(r=>r.score.map(s=>s.slice(1)));
+  assert.deepEqual(await day('2026-12-28',signed('2026-12-28','15:00'),moved(et('2026-12-24','10:00'),'2026-12-24','2026-12-28')),[['26-12-28',100]],'moved before the day was over');
+  assert.deepEqual(await day('2026-12-28',signed('2026-12-28','15:00'),moved(et('2026-12-26','10:00'),'2026-12-24','2026-12-28','wire_package_updated')),[['26-12-24',0]],'moved after it was over: the miss stays');
+  assert.deepEqual(await day('2026-12-28',signed('2026-12-24','15:00'),moved(et('2026-12-26','10:00'),'2026-12-24','2026-12-28')),[['26-12-24',100]],'approved in time, moved later');
+  assert.deepEqual(await day('2026-12-28',signed('2026-12-28','15:00'),moved(et('2026-12-23','10:00'),null,'2026-12-28'),{...moved(et('2026-12-23','11:00')),id:'mx',details:{changes:{memo:{}}},action:'wire_package_updated'}),[['26-12-28',100]],'the first date was typed later');
+  assert.deepEqual(await wires([wire('w3',9,'2026-12-28')],[],now,people.map(p=>p.id===BEN ? {...p,calendar:{off:{},vacation:{'2026-12-28':true}}} : p)).then(r=>r.score),[],'nobody was there that day');
+  assert.equal(wireDay(wire('w',1,'2026-12-24'),[]),'2026-12-24');
   // The Warehouse did not answer: a task on Warehouse work calls nobody late. With an answer it does.
   const scans=world(); scans.work_task_rules_32.push({id:6,task:'own_scans',version:1,effective:'2026-12-14',rule:{...base,name:'Scan the yard',starts:'workday',done:'work',kinds:['scan_in'],people:share([BEN,100])}});
   const scanDays=async (more,blind)=>(await qualityFacts(database(scans),people,[...rows,...more],now,blind)).people[BEN].items.filter(i=>i.task==='own_scans').map(i=>i.days[0].slice(0,2)), seen=[{person:BEN,date:'2026-12-22',kind:'scan_in',n:4}];

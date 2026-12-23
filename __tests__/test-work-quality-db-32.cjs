@@ -20,8 +20,8 @@ const [ADA,BEN,NOBODY]=[1,2,7].map(n=>'00000000-0000-4000-8000-'+String(n).padSt
   const objects=()=>rows(`select relname from pg_class c join pg_namespace n on n.oid=c.relnamespace where nspname='public' and relkind in ('r','v','m') order by 1`);
   const before=(await objects()).map(o=>o.relname);
   await db.exec(sql);
-  const tables=['work_task_rules_32','work_day_ratings_32','work_mistakes_32','work_order_facts_32','work_done_32','work_excused_32','work_report_cards_32','work_card_replies_32','work_settings_32'];
-  assert.deepEqual((await objects()).map(o=>o.relname).filter(n=>!before.includes(n)),[...tables].sort(),'nine tables and nothing else');
+  const tables=['work_task_rules_32','work_day_ratings_32','work_mistakes_32','work_order_facts_32','work_order_looks_32','work_done_32','work_excused_32','work_report_cards_32','work_card_replies_32','work_settings_32'];
+  assert.deepEqual((await objects()).map(o=>o.relname).filter(n=>!before.includes(n)),[...tables].sort(),'ten tables and nothing else');
   await assert.rejects(db.exec(sql),'a second run changes nothing'); await db.exec('rollback').catch(()=>{});
   assert.equal((await rows('select count(*)::int n from public.untouched'))[0].n,1);
 
@@ -30,7 +30,7 @@ const [ADA,BEN,NOBODY]=[1,2,7].map(n=>'00000000-0000-4000-8000-'+String(n).padSt
     assert.equal((await rows('select relrowsecurity r from pg_class where oid=$1::regclass',['public.'+t]))[0].r,true,t);
     for(const role of ['anon','authenticated']) for(const p of ['select','insert','update','delete','truncate']) { assert.equal((await rows('select has_table_privilege($1,$2,$3) y',[role,'public.'+t,p]))[0].y,false,role+' '+p+' '+t); checks++; }
     const allowed=(await rows(`select string_agg(p,',' order by p) y from unnest(array['delete','insert','select','truncate','update']) p where has_table_privilege('service_role',$1,p)`,['public.'+t]))[0].y;
-    assert.equal(allowed,t==='work_order_facts_32' ? 'select' : 'insert,select',t); checks++;
+    assert.equal(allowed,t.startsWith('work_order_') ? 'select' : 'insert,select',t); checks++;
   }
   for(const role of ['anon','authenticated']) assert.equal((await rows(`select has_function_privilege($1,'public.observe_work_orders_32(timestamptz,jsonb)','execute') y`,[role]))[0].y,false);
 
@@ -64,17 +64,23 @@ const [ADA,BEN,NOBODY]=[1,2,7].map(n=>'00000000-0000-4000-8000-'+String(n).padSt
   assert.equal(await look(25,[order(41,{stage:'pending',load:''}),order(42,{stage:'preload'})]),5);
   assert.equal(await look(20,[order(41,{stage:'pending',load:'2026-12-29 09:00'}),order(42,{stage:'preload'})]),1,'only what changed'); assert.equal(await look(20,[order(41,{stage:'pending',load:'2026-12-29 09:00'}),order(42,{stage:'preload'})]),0);
   assert.equal(await look(28,[order(41,{stage:'x'}),order(42,{stage:'x'})]),0,'an older look changes nothing'); assert.equal(await look(15,[order(41,{stage:'pending',secret:'x'}),order(42,{})]),0,'other fields are dropped');
-  assert.equal(await look(10,[order(41,{stage:'pending'})]),1,'an order that left the list ends'); assert.equal(await look(5,[]),1);
-  await assert.rejects(look(45,[])); await assert.rejects(look(-5,[])); await assert.rejects(look(1,{})); checks+=8;
+  // The newest look counts also when it found nothing new: an older one that comes in late changes nothing, for any order.
+  assert.equal(await look(14,[order(41,{stage:'preload'}),order(42,{})]),1); assert.equal(await look(12,[order(41,{stage:'preload'}),order(42,{})]),0,'nothing new, and still the newest look');
+  const saved=await rows('select * from public.work_order_facts_32 order by 1,2,3'), looks=await rows('select * from public.work_order_looks_32');
+  assert.equal(await look(13,[order(41,{stage:'pending',load:'2026-12-30 09:00'}),order(42,{}),order(43,{stage:'pending'})]),0,'late and older than the last look'); assert.equal(await look(13,[]),0);
+  assert.deepEqual([await rows('select * from public.work_order_facts_32 order by 1,2,3'),await rows('select * from public.work_order_looks_32')],[saved,looks]);
+  assert.equal(await look(10,[order(41,{stage:'preload'})]),1,'an order that left the list ends'); assert.equal(await look(5,[]),1);
+  await assert.rejects(look(45,[])); await assert.rejects(look(-5,[])); await assert.rejects(look(1,{})); checks+=13;
+  await assert.rejects(as('service_role',()=>rows('insert into public.work_order_looks_32 values(now())')),e=>e.code==='42501');
   await assert.rejects(as('service_role',()=>rows(`insert into public.work_order_facts_32 values(1,'stage',now(),'x')`)),e=>e.code==='42501');
 
   for(const t of tables) {
-    for(const q of ['delete from public.'+t,'truncate public.'+t+(t==='work_report_cards_32' ? ' cascade' : ''),`update public.${t} set ${t==='work_order_facts_32' ? "value='x'" : 'changed_by=changed_by'}`]) {
+    for(const q of ['delete from public.'+t,'truncate public.'+t+(t==='work_report_cards_32' ? ' cascade' : ''),`update public.${t} set ${{work_order_facts_32:"value='x'",work_order_looks_32:'seen_at=seen_at'}[t]??'changed_by=changed_by'}`]) {
       await assert.rejects(rows(q),/never changed or deleted/,'even the database owner: '+q); await assert.rejects(as('service_role',()=>rows(q)),e=>e.code==='42501',q); checks+=2;
     }
   }
   for(const role of ['anon','authenticated']) for(const t of tables) { await assert.rejects(as(role,()=>rows('select * from public.'+t)),e=>e.code==='42501'); checks++; }
   assert.equal((await rows('select count(*)::int n from public.work_report_cards_32'))[0].n,2);
   await db.close();
-  console.log('PASS work-quality-32.sql: nine add-only tables, '+checks+' checks');
+  console.log('PASS work-quality-32.sql: ten add-only tables, '+checks+' checks');
 })().catch(error=>{ console.error(error); process.exit(1); });

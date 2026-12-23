@@ -3,7 +3,7 @@ const assert=require('node:assert/strict');
 const Module=require('node:module');
 const {database,world,people,rows,now,et,base,share,ADA,BEN,CAM,BOSS}=require('./test-work-quality-server-32.cjs');
 const {cardPeriods,buildCard,cleanCard,cardLines}=require('../src/lib/work-cards');
-const {asksForRate,answers,firstAnswer}=require('../src/lib/work-rates');
+const {asksForRate,answers,firstAnswer,openTimes}=require('../src/lib/work-rates');
 const {checkRule,taskList}=require('../src/lib/work-tasks');
 const {qualityPeriod}=require('../src/lib/work-quality');
 const {dueDays,qualityFacts,openWork}=require('../src/lib/work-quality-server');
@@ -32,6 +32,10 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   const line=(at,places,texts=[])=>({at,places,texts}), ask={number:'TKT-0412',title:'Shipping rate to Port Ottawwa'};
   assert.ok(answers(line(1,['Ottawa, Canada']),ask),'double letters count once'); assert.ok(answers(line(1,[null],['see tkt 0412']),ask));
   assert.ok(!answers(line(1,['Port of Halifax']),ask),'"port" alone is no place'); assert.ok(!answers(line(1,['']),{number:'',title:''}));
+  for(const [text,yes] of [['TKT-04123',false],['XTKT-0412',false],['see TKT0412.',true],['TKT-0412 / TKT-0999',true],['PO 10412',false]]) assert.equal(answers(line(1,[],[text]),ask),yes,text);
+  assert.ok(answers(line(1,[],['tkt 20261223-007']),{number:'TKT-20261223-007',title:''}) && !answers(line(1,[],['TKT-20261223-0071']),{number:'TKT-20261223-007',title:''}));
+  assert.ok(!answers(line(1,['Shipping door, South Haven']),{number:'TKT-1',title:'Shipping rate needed to Bergen'}),'the common words stay out, also with a double letter'); assert.ok(answers(line(1,['Hull, United Kingdom']),{number:'TKT-1',title:'Rate to Hull'}));
+  assert.deepEqual(openTimes(5,[{at:3,phase:'open'},{at:9,phase:'closed'},{at:12,phase:'closed'},{at:20,phase:'excluded'},{at:30,phase:'open'},{at:31,phase:'closed'}]),[[5,9],[20,31]]); assert.deepEqual(openTimes(5),[[5,null]]);
   assert.equal(firstAnswer([line(50,['Ottawa']),line(20,['Ottawa']),line(5,['Ottawa'])],ask,10),20);
 
   // ── Done, confirmed by a second person ──
@@ -88,6 +92,14 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   // 0502 was due on Saturday the 26th, a vacation day of the only person: it moves to Monday, the same hour.
   assert.equal(asked[2].days[0][0],'2026-12-16','an old ticket starts with a full clock on December 14'); assert.ok(!/Lyon|Secret|Bergen/.test(JSON.stringify(facts)),'no title leaves the server');
   assert.deepEqual((await openWork(db,people,rows,now)).open.filter(i=>i.task==='rates').map(i=>[i.label,i.url,i.late]),[['Ticket TKT-0503','/?tkt=0503',true]]);
+  // A ticket that was closed without a rate: nothing that is saved later earns credit. Opened again: a new clock, unless the rate was there already.
+  const bergen=async (rate,...states)=>{ const d=rated(); d.tables.shipping_rates.push({id:7,created_at:rate,destination:'Bergen',notes:''}); states.forEach(([recorded,phase],i)=>d.tables.ticket_grade_states_22.push({seq:901+i,ticket:'0505',recorded,owner_id:ADA,due:null,phase}));
+    if(states.at(-1)?.[1]==='open') d.tables.tickets.find(t=>t.id==='0505').status='Open';
+    const days=(await qualityFacts(d,people,rows,now)).people[CAM].items.filter(i=>i.label==='Ticket TKT-0505').map(i=>i.days.map(x=>[x[0].slice(5),x[1]])), open=(await openWork(d,people,rows,now)).open.filter(i=>i.label==='Ticket TKT-0505').map(i=>i.by); return [days,open]; };
+  assert.deepEqual(await bergen(et('2026-12-22','08:30')),[[[['12-22',100]]],[]],'half an hour before it was closed'); assert.deepEqual(await bergen(et('2026-12-22','10:00')),[[],[]],'an hour after it was closed');
+  assert.deepEqual(await bergen(et('2026-12-22','10:00'),[et('2026-12-28','09:00'),'open']),[[],[]],'opened again: the rate was there already');
+  assert.deepEqual(await bergen(et('2026-12-28','15:00'),[et('2026-12-28','09:00'),'open']),[[[['12-28',100]]],[]],'a new clock from the day it was opened again');
+  assert.deepEqual(await bergen(et('2026-12-01','15:00'),[et('2026-12-28','09:00'),'open']),[[],[Date.parse(et('2026-12-30','09:00'))]],'the grade and the list of today say the same');
 
   // ── one report card: the numbers add up to the grade ──
   const dayRow=(date,logged,score)=>({date,logged,active:logged,idle:0,times:{first:Date.parse(et(date,'10:05')),final:Date.parse(et(date,'16:10'))},...score});
@@ -146,7 +158,15 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   T.work_done_32.push({id:1,task:'own_photos',day:'2027-01-01',version:1,state:'done',person:ADA,note:'ok'}); assert.equal((await page(T,BEN)).confirm.length,1); assert.equal((await page(T,CAM)).confirm.length,0);
   assert.equal(await cards.hasOwnPage(db,BEN,'team'),true); assert.equal(await cards.hasOwnPage(db,CAM,'team'),false);
   assert.equal((await cards.saveSettings(db,BOSS,{ownView:true,version:0})).status,200); assert.equal((await cards.saveSettings(db,BOSS,{ownView:true,version:0})).status,409); assert.equal((await cards.saveSettings(db,BOSS,{ownView:1})).status,400);
-  assert.equal(await cards.hasOwnPage(db,CAM,'team'),true); assert.equal(await cards.hasOwnPage(db,CAM,'super_admin'),false);
+  assert.equal(await cards.hasOwnPage(db,CAM,'team'),true); assert.equal(await cards.hasOwnPage(db,BOSS,'super_admin'),false,'the owner answers for no task'); assert.equal(await cards.hasOwnPage(db,CAM,'super_admin'),true,'a super admin who does');
+  // The menu, the page and the owner's switch say the same: with the switch off, a timed task shows in none of them.
+  const timed=who=>({users:world().users.map(u=>u.id===BOSS ? {...u} : u),work_task_rules_32:[...world().work_task_rules_32,{id:3,task:'own_orders',version:1,effective:'2026-12-14',rule:{...base,name:'Take the load date out or go on',starts:'load_date',done:'left_pending',hours:8,people:share([who,100])}}],
+    work_difficulty_versions:[],work_delivery_owners_24:[],module_permissions:[],work_order_facts_32:[71,72,73].flatMap(o=>[['stage','2026-12-26','09:00','pending'],['load','2026-12-26','09:00',''],['load','2026-12-28','09:00','2026-12-30 09:00'],['ended','2026-12-26','09:00','']].map(([fact,d,c,value])=>({order_id:o,fact,seen_at:et(d,c),value}))),
+    ...Object.fromEntries(['hub_owner','work_done_32','work_excused_32','work_settings_32','work_report_cards_32','work_card_replies_32'].map(t=>[t,t==='hub_owner' ? [{person_id:BOSS}] : []]))});
+  const only=(x={})=>({...world(),...timed(CAM),...x}), sees=async t=>[await cards.hasOwnPage(database(t),CAM,'team'),(await page(t,CAM)).open.length], on={work_settings_32:[{version:1,own_view:true}]};
+  assert.deepEqual(await sees(only()),[false,0]); assert.deepEqual(await sees(only(on)),[true,3]);
+  assert.deepEqual((await page(only(on),CAM)).open.map(i=>i.url),[undefined,undefined,undefined],'no button to a screen this person cannot open');
+  assert.deepEqual((await page(only({...on,module_permissions:['accounting.view','orders.monitor'].map(module_name=>({user_id:CAM,module_name,has_access:true}))}),CAM)).open.map(i=>i.url),['/?order=71','/?order=72','/?order=73']);
   own=await page(T,ADA); assert.ok(own.quality.items.length && own.quality.ratings.length===0); assert.ok(!JSON.stringify(own).includes(BEN));
   assert.ok(qualityPeriod(own.quality,'2026-12-14','2026-12-29').score>0);
   const {work_task_rules_32,work_settings_32,work_report_cards_32,...none}=world(); assert.equal(await cards.hasOwnPage(database(none),ADA,'team'),false,'before the tables exist there is no menu line');
@@ -189,13 +209,35 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
     hub_alert_rules_now:[{id:1,kind:'task_late',is_on:true,people:null,next_people:next,on_since:et('2026-12-15','00:00'),next_since:next.length ? et('2026-12-15','00:00') : null}]}); d.fail=fail; return d; };
   let hub=watched(['hub_push_subscriptions']); assert.ok(!(await watchAlerts(hub,env,now,Date.now())).tasks); assert.equal(hub.tables.hub_alert_marks.length+calls.length,0,'the phones could not be read: nothing is written down, it rings 10 minutes later');
   hub.fail=[]; const first=await watchAlerts(hub,env,now,Date.now()); assert.ok(first.tasks>0,JSON.stringify(first)); assert.ok(calls.splice(0).some(u=>u.endsWith('/'+CAM[0])));
-  const about=(d,test=()=>true)=>d.tables.hub_loop_events.filter(e=>e.kind==='rang' && e.subject.startsWith('TASK:rates') && test(e)), names=list=>[...new Set(list.map(e=>e.person_id))].sort();
+  const about=(d,test=()=>true)=>d.tables.hub_loop_events.filter(e=>e.kind==='rang' && e.subject.endsWith(':rates') && test(e)), names=list=>[...new Set(list.map(e=>e.person_id))].sort();
   assert.deepEqual(names(about(hub)),[CAM,BOSS].sort(),'the person responsible and the owner, nobody else');
   await watchAlerts(hub,env,now+600000,Date.now()); assert.equal(calls.length,0,'once for each piece of work');
   // Nobody opened it in 2 hours: the next person hears it only while the work is still open.
   const waiting=async done=>{ const d=watched([],[ADA]); d.tables.hub_alert_marks=[]; await watchAlerts(d,env,now-3*3600000,Date.now()); calls.length=0; for(const e of d.tables.hub_loop_events) e.at=new Date(now-3*3600000).toISOString();
-    if(done) d.tables.shipping_rates.push({id:9,created_at:et('2026-12-29','14:00'),destination:'Oporto',notes:''}); const open=await openTasks(d,now), r=await watchAlerts(d,env,now,Date.now()); return [r.passed,new Set(about(d,e=>e.data.via==='passed' && e.person_id===ADA).map(e=>e.subject)).size,[...open].filter(s=>s.startsWith('TASK:rates')).length]; };
+    if(done) d.tables.shipping_rates.push({id:9,created_at:et('2026-12-29','14:00'),destination:'Oporto',notes:''}); const open=await openTasks(d,now), r=await watchAlerts(d,env,now,Date.now()); return [r.passed,new Set(about(d,e=>e.data.via==='passed' && e.person_id===ADA).map(e=>e.subject)).size,[...open.keys()].filter(s=>s.endsWith(':rates')).length]; };
   const [still,finished]=[await waiting(false),await waiting(true)]; assert.ok(still[0]>0 && still[1]>0,JSON.stringify(still)); assert.equal(finished[2],still[2]-1); assert.equal(finished[1],still[1]-1,'a finished task is not passed on');
+  // Two payments of one day are two alerts, from the first ring to the next person. The link is the one each person can open.
+  const {taskPush}=require('../src/lib/phone-alerts'), {taskSubject,taskLinks}=require('../src/lib/work-alerts-server');
+  const pay=(n,start=now)=>({task:'deposit_in',line:'deposit_in|p'+id0.slice(0,-1)+n,label:'Customer payment of 2026-12-28',name:'Deposit arrived: enter it',start,by:now,people:[CAM],team:[CAM]});
+  const [one,two]=[1,2].map(n=>taskPush('task_late',pay(n),'',now)); assert.ok(one.id!==two.id && one.tag!==two.tag && one.id.length<=80 && one.tag.length<=60); assert.notEqual(taskSubject(pay(1)),taskSubject(pay(1,now+1)),'opened again later: another piece of work');
+  const longest={...pay(1),task:'own_'+'a'.repeat(28)+'_60'}; longest.line=longest.task+'|p'+id0; assert.match(taskSubject(longest),/^TASK:p[0-9a-f]{32}:[0-9a-z]{8}:own_a+_60$/);
+  assert.deepEqual(['/?order=5','/?work=today','/?bills=check','','https://example.org/'].map(u=>taskPush('task_late',pay(1),u,now).url),['/?order=5','/?work=today','/?bills=check','/','/']);
+  const money=(done,...next)=>{ const d=watched([],next); d.tables.work_task_rules_32=d.tables.work_task_rules_32.filter(r=>r.task!=='rates').concat({id:8,task:'deposit_in',version:1,effective:'2026-12-14',rule:{...base,name:'Deposit arrived: enter it',starts:'money_in',done:'matched',hours:1,people:share([CAM,100])}});
+    d.tables.bank_transactions=['b7','b8'].map((id,i)=>({id,classification:'customer_payment',date:'2026-12-29',created_at:et('2026-12-29',i ? '09:40' : '09:10')})); d.tables.accounting_invoice_payments=[]; d.tables.order_deposit_links=[]; return d; };
+  const rang=(d,test=()=>true)=>d.tables.hub_loop_events.filter(e=>e.kind==='rang' && e.data.what==='task_late' && /Customer payment/.test(e.data.title) && test(e));
+  const pays=money(false,ADA); await watchAlerts(pays,env,now-3*3600000,Date.now()); assert.equal(new Set(rang(pays).map(e=>e.subject)).size,2,'two payments, two alerts in the list'); assert.ok(rang(pays).every(e=>e.data.url==='/'),'the page is not switched on: the alert is read on Home');
+  for(const e of pays.tables.hub_loop_events) e.at=new Date(now-3*3600000).toISOString(); pays.tables.accounting_invoice_payments.push({id:'p7',bank_transaction_id:'b7',accounting_invoice_id:'i1',created_at:et('2026-12-29','13:00')});
+  await watchAlerts(pays,env,now,Date.now()); const passed=rang(pays,e=>e.data.via==='passed'); assert.deepEqual(passed.map(e=>[e.person_id,/ 10:40 AM/.test(e.data.body)]),[[ADA,true]],'only the payment that still waits, with its own time '+JSON.stringify(passed.map(e=>e.data.body)));
+  // The owner can open the order, the next person cannot: the next person never gets a link to a closed door.
+  const orders=money(false,ADA); Object.assign(orders.tables,timed(CAM)); orders.tables.bank_transactions=[]; orders.tables.hub_loop_events=[]; orders.tables.work_task_rules_32=orders.tables.work_task_rules_32.filter(r=>r.task==='own_orders');
+  const about71=d=>d.tables.hub_loop_events.filter(e=>e.kind==='rang' && e.data.what==='task_late' && e.data.title.includes('#71')); await watchAlerts(orders,env,now-3*3600000,Date.now());
+  assert.deepEqual(about71(orders).map(e=>[e.person_id,e.data.url]).sort(),[[CAM,'/'],[BOSS,'/?order=71']].sort()); assert.equal(new Set(about71(orders).map(e=>e.data.event)).size,1,'two links, one alert');
+  for(const e of orders.tables.hub_loop_events) e.at=new Date(now-3*3600000).toISOString(); await watchAlerts(orders,env,now,Date.now());
+  assert.deepEqual(about71(orders).filter(e=>e.data.via==='passed').map(e=>[e.person_id,e.data.url]),[[ADA,'/']]);
+  assert.deepEqual(await taskLinks(orders,{...pay(1),url:'/?order=71',ownView:true},[CAM,ADA,BOSS]),[['/?work=today',[CAM]],['/',[ADA]],['/?order=71',[BOSS]]]);
+  // The time runs out while the phones are read: nothing is written down as rung, and it rings 10 minutes later.
+  const slow=watched(), wrote=[]; let over=false; const from=slow.from; slow.from=name=>{ if(name==='hub_push_subscriptions') over=true; return from(name); };
+  assert.equal(await taskAlerts(slow,{task_late:{on:true,on_since:et('2026-12-15','00:00'),people:null,next:[]}},env,now,async(...x)=>{ wrote.push(x); return true; },()=>over),0); assert.ok(over && !wrote.length);
   global.fetch=realFetch;
   console.log('PASS report cards, Done and confirm, does not count, rates for tickets, own page, task alerts');
 })().catch(error=>{ console.error(error); process.exit(1); });
