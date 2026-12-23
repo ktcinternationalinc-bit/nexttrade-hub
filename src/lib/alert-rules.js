@@ -139,10 +139,11 @@ function ms(v) { var t = new Date(v).getTime(); return isFinite(t) ? t : 0; }
 // opened = the "opened" lines about the same subjects; rules = { kind: rule }.
 // One ring = the lines of one alert (one per person it rang for; the added names of a ticket alert belong to it, they carry the same
 // event). A ring was seen when one of THOSE people opened an alert about the same thing after it rang for them (it opens the record as
-// it is then, with everything rung before); somebody else opening an older alert about the same ticket does not count. Once it was
+// it is then, with everything rung before), or wrote on the ticket after it (acted = [{ subject, person_id, at }]); somebody else
+// opening an older alert about the same ticket does not count, nor does what was written before the alert rang. Once it was
 // passed on, everything before that is done. The rings that nobody saw go on together, with the newest text.
 // Answers [{ what, subject, first (the id of the oldest unopened ring), started, got: [ids], actor, last: { title, body, url, line } }].
-export function toPassOn(rang, opened, rules, nowMs) {
+export function toPassOn(rang, opened, rules, nowMs, acted) {
   var now = Number(nowMs) || 0;
   var by = {}; var keys = [];
   (rang || []).forEach(function (e) {
@@ -156,6 +157,8 @@ export function toPassOn(rang, opened, rules, nowMs) {
   });
   var lastOpened = {}; // the last time each person opened an alert about each thing
   (opened || []).forEach(function (e) { if (e && e.kind === 'opened' && e.person_id) { var o = e.subject + '|' + e.person_id; if (Number(e.id) > (lastOpened[o] || 0)) { lastOpened[o] = Number(e.id); } } });
+  var lastActed = {}; // the last time each person wrote there
+  (acted || []).forEach(function (a) { if (a && a.subject && a.person_id) { var o = a.subject + '|' + a.person_id; if (ms(a.at) > (lastActed[o] || 0)) { lastActed[o] = ms(a.at); } } });
   var ringOf = function (e) { return String(e.data.event || e.data.ring || e.id); };
   var out = [];
   keys.forEach(function (k) {
@@ -164,7 +167,7 @@ export function toPassOn(rang, opened, rules, nowMs) {
     var done = 0; var seen = {};
     rows.forEach(function (e) {
       if (e.data.via === 'passed' && Number(e.id) > done) { done = Number(e.id); }
-      if ((lastOpened[subject + '|' + e.person_id] || 0) > Number(e.id)) { seen[ringOf(e)] = true; }
+      if ((lastOpened[subject + '|' + e.person_id] || 0) > Number(e.id) || (lastActed[subject + '|' + e.person_id] || 0) > ms(e.at)) { seen[ringOf(e)] = true; }
     });
     var open = rows.filter(function (e) { return Number(e.id) > done && !seen[ringOf(e)] && ms(e.at) >= ms(rule.next_since) && now - ms(e.at) <= PASS_WITHIN_MS; });
     if (!open.length || !rule.next_since) { return; }

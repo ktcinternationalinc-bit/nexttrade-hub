@@ -56,7 +56,14 @@ async function passOn(db, rules, env, now, late) {
     var group = subjects.slice(g, g + SUBJECTS_AT_ONCE);
     var o = await ask(db.from(ALERT_LOG).select('id, subject, kind, person_id, at').eq('kind', 'opened').in('subject', group).gte('at', since).order('id', { ascending: false }).limit(1000));
     if (o.error || !Array.isArray(o.data)) { continue; }
-    var due = toPassOn(rang.filter(function (e) { return group.indexOf(e.subject) !== -1; }), o.data, rules, now);
+    // who wrote on those tickets since (the Hub's own note when somebody gives a ticket on counts as that person doing something)
+    var acted = []; var tids = group.filter(function (s) { return /^TKT:/.test(s) && isRecordId(s.substring(4)); }).map(function (s) { return s.substring(4); });
+    if (tids.length) {
+      var c = await ask(db.from('ticket_comments').select('ticket_id, created_by, created_at').in('ticket_id', tids).gte('created_at', since).order('created_at', { ascending: false }).limit(1000));
+      if (c.error || !Array.isArray(c.data)) { group = group.filter(function (s) { return !/^TKT:/.test(s); }); } // not known: the tickets wait for the next run
+      else { acted = c.data.filter(Boolean).map(function (x) { return { subject: 'TKT:' + String(x.ticket_id).toLowerCase(), person_id: x.created_by, at: x.created_at }; }); }
+    }
+    var due = toPassOn(rang.filter(function (e) { return group.indexOf(e.subject) !== -1; }), o.data, rules, now, acted);
     if (!due.length) { continue; }
     due = await stillWaiting(db, due, now);
     for (var i = 0; i < due.length && passed < PASS_AT_ONCE && !late(); i++) {
@@ -100,23 +107,16 @@ async function ringOnce(db, m, to, push, env, actorId, late) {
   return true;
 }
 // Take out what was dealt with without the alert being opened: a wire that was signed or stopped, a question that was answered or
-// closed, a ticket that was closed or on which one of these people wrote. What cannot be read is left for the next run.
+// closed, a ticket that was closed. What cannot be read is left for the next run.
 async function stillWaiting(db, due, now) {
   var asAlerts = due.map(function (p) { return { subject: p.subject, what: p.what, at: p.started, done_at: null }; });
   var facts = await alertFacts(db, null, asAlerts.filter(function (a) { var c = alertCloses(a.what); return c === 'sign' || c === 'answer'; }));
   var settled = settleAlerts(asAlerts, facts);
   var tids = due.filter(function (p) { return /^TKT:/.test(p.subject); }).map(function (p) { return p.subject.substring(4); }).filter(function (id, i, a) { return isRecordId(id) && a.indexOf(id) === i; });
-  var tickets = {}; var wrote = null;
+  var tickets = {};
   if (tids.length) {
-    var oldest = due.map(function (p) { return String(p.started); }).sort()[0];
-    var both = await Promise.all([
-      ask(db.from('tickets').select('id, ticket_number, status, due_date, assigned_to, additional_assignees, created_by, is_private, is_confidential').in('id', tids).limit(100)),
-      ask(db.from('ticket_comments').select('ticket_id, created_by, created_at').in('ticket_id', tids).gte('created_at', oldest).limit(1000)),
-    ]);
-    if (!both[0].error && Array.isArray(both[0].data) && !both[1].error && Array.isArray(both[1].data)) {
-      both[0].data.forEach(function (t) { if (t && t.id) { tickets[String(t.id).toLowerCase()] = t; } });
-      wrote = both[1].data;
-    }
+    var tk = await ask(db.from('tickets').select('id, ticket_number, status, due_date, assigned_to, additional_assignees, created_by, is_private, is_confidential').in('id', tids).limit(100));
+    if (!tk.error && Array.isArray(tk.data)) { tk.data.forEach(function (t) { if (t && t.id) { tickets[String(t.id).toLowerCase()] = t; } }); }
   }
   // the first signer of a wire never gets the alert for the 2nd signature, whoever pressed the button
   var second = due.filter(function (p) { return p.what === 'wire_sign_2' && isRecordId(p.subject.substring(5)); }).map(function (p) { return p.subject.substring(5); });
@@ -151,11 +151,10 @@ async function stillWaiting(db, due, now) {
     if (closes === 'answer') { if (askedBy[String(Number(id))] === undefined) { return; } p.never = askedBy[String(Number(id))]; } // no open question there, or it could not be read
     if (/^TKT:/.test(p.subject)) {
       var t = tickets[id];
-      if (!t || !wrote) { return; }
+      if (!t) { return; }
       if (t.status === 'Closed' || t.status === 'Resolved' || t.is_private === true) { return; }
       if (p.what === 'ticket_late' && !(t.due_date && String(t.due_date).substring(0, 10) < etDateStr(new Date(now)))) { return; } // it got a new due date, which has not passed
       if (p.what === 'ticket_assigned' && !ticketPeople(t, null, 'assigned').some(function (id) { return p.got.indexOf(id) !== -1; })) { return; } // somebody else has it now, and was told
-      if (wrote.some(function (c) { return c && String(c.ticket_id).toLowerCase() === id && p.got.indexOf(c.created_by) !== -1 && new Date(c.created_at).getTime() > new Date(p.started).getTime(); })) { return; }
       if (t.is_confidential === true) { p.only = ticketPeople(t, null, 'reply'); } // only the people on a confidential ticket see it
       p.ticket = t;
     }
@@ -199,39 +198,40 @@ async function newBills(db, rule, env, now, tooLate) {
 async function lateTickets(db, rule, env, now, tooLate) {
   if (!rule || !rule.on || !rule.on_since) { return 0; }
   var today = etDateStr(new Date(now)); var since = etDateStr(new Date(rule.on_since));
-  var late = []; var read = true;
-  // page by page, newest due date first: the ones that were rung about already do not keep the others out
+  var may = rule.people ? await mayGet(db, 'ticket_late', rule.people) : {};
+  if (!may) { return 0; }
+  var late = []; // [{ t, to }]
+  // page by page, newest due date first: the ones that were rung about already, or that have nobody to ring, do not keep the others out
   for (var page = 0; page < LATE_PAGES && late.length < LATE_AT_ONCE && !tooLate(); page++) {
     var r = await ask(db.from('tickets').select('id, ticket_number, status, priority, due_date, assigned_to, additional_assignees, created_by, is_private, is_confidential').lt('due_date', today).gte('due_date', since).neq('status', 'Closed').order('due_date', { ascending: false }).order('id', { ascending: true }).range(page * LATE_PAGE, page * LATE_PAGE + LATE_PAGE - 1));
-    if (r.error || !Array.isArray(r.data)) { read = false; break; }
+    if (r.error || !Array.isArray(r.data)) { break; }
     var here = r.data.filter(function (t) { return t && isRecordId(t.id) && ticketIsLate(t, today, since); });
     if (here.length) {
       var m = await ask(db.from(MARKS_TABLE).select('mark').in('mark', here.map(function (t) { return lateMark(t.id, t.due_date); })).limit(LATE_PAGE));
-      if (m.error || !Array.isArray(m.data)) { read = false; break; }
+      if (m.error || !Array.isArray(m.data)) { break; }
       var did = {}; m.data.forEach(function (x) { did[x.mark] = true; });
-      late = late.concat(here.filter(function (t) { return !did[lateMark(t.id, t.due_date)]; }));
+      here = here.filter(function (t) { return !did[lateMark(t.id, t.due_date)]; });
+    }
+    if (here.length) {
+      var all = []; here.forEach(function (t) { all = all.concat(ticketPeople(t, null, 'reply')); });
+      var who = await namesOf(db, all);
+      if (!who.ok) { break; }
+      here.forEach(function (t) { var to = lateTo(t, rule, who, may); if (to.length) { late.push({ t: t, to: to }); } });
     }
     if (r.data.length < LATE_PAGE) { break; }
   }
-  if (!read && !late.length) { return 0; }
-  late = late.slice(0, LATE_AT_ONCE);
-  if (!late.length) { return 0; }
-  var may = rule.people ? await mayGet(db, 'ticket_late', rule.people) : {};
-  if (!may) { return 0; }
-  var all = []; late.forEach(function (t) { all = all.concat(ticketPeople(t, null, 'reply')); });
-  var who = await namesOf(db, all);
-  if (!who.ok) { return 0; }
   var n = 0;
-  for (var i = 0; i < late.length && !tooLate(); i++) {
-    var t = late[i];
-    var own = ticketPeople(t, null, 'assigned').filter(function (id) { return who.active[id]; });
-    if (!own.length) { own = ticketPeople({ created_by: t.created_by }, null, 'reply').filter(function (id) { return who.active[id]; }); } // nobody active has it: the person who opened it
-    var got = whoGets('ticket_late', rule, own, { may: may });
-    var to = t.is_confidential === true ? own : got.people;
-    if (!to.length) { continue; }
-    if (await ringOnce(db, { mark: lateMark(t.id, t.due_date), what: 'ticket_late', subject: 'TKT:' + String(t.id).toLowerCase() }, to, ticketLatePush(t), env, null, tooLate)) { n++; }
+  for (var i = 0; i < late.length && n < LATE_AT_ONCE && !tooLate(); i++) {
+    var t = late[i].t;
+    if (await ringOnce(db, { mark: lateMark(t.id, t.due_date), what: 'ticket_late', subject: 'TKT:' + String(t.id).toLowerCase() }, late[i].to, ticketLatePush(t), env, null, tooLate)) { n++; }
   }
   return n;
+}
+// who hears that a ticket is late: the people who have it (nobody active has it: the person who opened it) and the added names
+function lateTo(t, rule, who, may) {
+  var own = ticketPeople(t, null, 'assigned').filter(function (id) { return who.active[id]; });
+  if (!own.length) { own = ticketPeople({ created_by: t.created_by }, null, 'reply').filter(function (id) { return who.active[id]; }); }
+  return t.is_confidential === true ? own : whoGets('ticket_late', rule, own, { may: may }).people;
 }
 
 // The whole look. Answers { ok, note, passed, bills, late } and never throws.

@@ -454,6 +454,20 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   var other = hub(); rule(other, 'ticket_assigned', { next_people: [KIM] }); other.tables.tickets = [ticket({ created_at: iso(T0 - 126 * MIN) })]; NOW = T0 - 125 * MIN; await RS.ringTicketEvent(other, DANA, TKT, 'assigned', ENV, NOW); NOW = T0; other.tables.tickets[0].assigned_to = SAM; await AW.watchAlerts(other, ENV, T0);
   check('the ticket was given to somebody else since: the old alert is not passed on', rangTo(other) === 'Lee');
 
+  // an ordinary exchange on a ticket: each alert waits for its own answer
+  var talk = async function (then) { var d = hub(); rule(d, 'ticket_reply', { next_people: [KIM] }); d.tables.tickets = [ticket({ created_at: iso(T0 - DAY) })];
+    ringAt(d, 20, 'ticket_reply', LEE, 180); d.tables.ticket_comments.push({ id: 'k1', ticket_id: TKT, created_by: LEE, created_at: iso(T0 - 130 * MIN), is_system: false }); ringAt(d, 21, 'ticket_reply', DANA, 129, { url: '/?tkt=' + TKT }); d.tables.hub_loop_events[1].actor_id = LEE;
+    if (then) { then(d); } await AW.watchAlerts(d, ENV, T0); return rang(d).filter(function (e) { return e.data.via === 'passed'; }).map(function (e) { return NAMES[e.person_id]; }).join(); };
+  var tk4 = [await talk(), await talk(function (d) { d.tables.ticket_comments.push({ id: 'k2', ticket_id: TKT, created_by: DANA, created_at: iso(T0 - HOUR), is_system: false }); }), await talk(function (d) { d.failOn['ticket_comments:select'] = true; })];
+  check('Lee answered Dana on the ticket, Dana never opened that answer: after 2 hours Kim hears of it; not when Dana wrote back, nor when that cannot be read', j(tk4) === j(['Kim', '', '']), tk4);
+  var onward = hub(); rule(onward, 'ticket_assigned', { next_people: [KIM] }); onward.tables.tickets = [ticket({ created_at: iso(T0 - DAY), assigned_to: SAM })];
+  ringAt(onward, 30, 'ticket_assigned', LEE, 180); onward.tables.ticket_comments.push({ id: 'k3', ticket_id: TKT, created_by: LEE, created_at: iso(T0 - 126 * MIN), is_system: true }); ringAt(onward, 31, 'ticket_assigned', SAM, 125); onward.tables.hub_loop_events[1].actor_id = LEE; await AW.watchAlerts(onward, ENV, T0);
+  check('Lee gave the ticket on to Sam, and Sam never opened it: Kim hears of it', rang(onward).filter(function (e) { return e.data.via === 'passed'; }).map(function (e) { return NAMES[e.person_id]; }).join() === 'Kim');
+  // late tickets whose people have all left the company
+  var gone = hub(); rule(gone, 'ticket_late', { people: null, on_since: iso(T0 - 9 * DAY) }); for (mt = 0; mt < 65; mt++) { gone.tables.tickets.push(ticket({ id: '51000000-0000-4000-8000-000000000' + (100 + mt), due_date: '2026-12-15', assigned_to: GONE, created_by: GONE })); }
+  gone.tables.tickets.push(ticket({ due_date: '2026-12-10' })); await AW.watchAlerts(gone, ENV, T0);
+  check('65 late tickets with nobody left to ring do not keep the ticket of Lee from ringing', rangTo(gone) === 'Lee' && gone.tables.hub_alert_marks.length === 1, [rangTo(gone)]);
+
   console.log('\n   The reminders come first');
   var bdb = hub(); rule(bdb, 'bill_check', { people: [KIM] }); bdb.tables.vendor_bills = [bill(1, HOUR)]; bdb.from = function () { throw new Error('the database is down'); };
   var wd = await AW.watchAlertsSoon(bdb, ENV, 200, T0);
@@ -661,7 +675,7 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
     ['a new alert is ON by itself', 'newStartsOff', function () { return wrong(F.r, "  { kind: 'bill_check', mode: 'list', needs: 'bills', starts: false,", "  { kind: 'bill_check', mode: 'list', needs: 'bills', starts: true,"); }],
     ['anybody can be put on a wire list', 'onlySigners', function () { return wrong(F.s, '    if (fresh.some(function (id) { return may[id] !== true; })) {', '    if (false) {'); }],
     ['it rings before it is written down', 'onceOnly', function () { return wrong(F.w, '  if (!(await claim(db, m.mark, m.what, m.subject, to, m.at))) { return false; }', '  await claim(db, m.mark, m.what, m.subject, to, m.at);'); }],
-    ['an opened alert is passed on', 'notWhenOpened', function () { return wrong(F.w, 'indexOf(e.subject) !== -1; }), o.data, rules, now)', 'indexOf(e.subject) !== -1; }), [], rules, now)'); }],
+    ['an opened alert is passed on', 'notWhenOpened', function () { return wrong(F.w, 'indexOf(e.subject) !== -1; }), o.data, rules, now, acted)', 'indexOf(e.subject) !== -1; }), [], rules, now, acted)'); }],
     ['old late tickets all ring at once', 'noFlood', function () { return wrong(F.w, ".lt('due_date', today).gte('due_date', since)", ".lt('due_date', today)", { 'alert-rules': Object.assign({}, AR, { ticketIsLate: function (t, td) { return String(t.due_date) < td; } }) }); }],
     ['a confidential ticket goes to added names', 'confidential', function () { return wrong(F.s, 't.is_private === true || t.is_confidential === true', 't.is_private === true'); }],
     ['rules that cannot be read stop the alert', 'unreadableRules', function () { return wrong(F.s, 'if (!got.known || !got.rule || got.rule.on !== true || got.rule.people === null) {', "if (!got.known) { return { on: false, people: [], from: 'off' }; }\n    if (!got.rule || got.rule.on !== true || got.rule.people === null) {"); }],
