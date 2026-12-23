@@ -18,13 +18,22 @@ export function messageKey(v) {
   return m ? { kind: m[1] || m[3], id: m[2] || Number(m[4]) } : null;
 }
 
-// ── The order of the list, and where a page ends: newest first; two at the same moment keep one fixed order.
-export function before(item, cur) { return !cur || item.ms < cur.ms || (item.ms === cur.ms && item.key < cur.key); }
+// ── The order of the list, and where a page ends: newest first.
+// Where the next page starts: for every source the last line that was used, by its exact time AND its id (many lines can have the very
+// same time), or 'end'. { chat: { at, id } | 'end', team: ..., ask: ..., auto: ... }; a source that is not named starts at its newest line.
 export function cleanCursor(v) {
-  var m = Number(v && v.ms); var k = v && typeof v.key === 'string' ? v.key.substring(0, 80) : '';
-  return v && Number.isSafeInteger(m) && m > 0 && k ? { ms: m, key: k } : null;
+  if (!v || typeof v !== 'object') { return null; }
+  var out = {}; var n = 0;
+  MSG_KINDS.forEach(function (k) {
+    var p = v[k];
+    if (p === 'end') { out[k] = 'end'; n++; return; }
+    var at = p && typeof p.at === 'string' ? p.at : ''; var id = p ? String(p.id) : '';
+    if (!/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d{1,6})?(Z|[+-]\d\d(:?\d\d)?)?$/.test(at) || !ms(at)) { return; }
+    if (k === 'chat' || k === 'team' ? !new RegExp('^' + UUID + '$', 'i').test(id) : !num(id)) { return; }
+    out[k] = { at: at, id: k === 'chat' || k === 'team' ? id.toLowerCase() : num(id) }; n++;
+  });
+  return n ? out : null;
 }
-export function newestFirst(a, b) { return b.ms - a.ms || (a.key < b.key ? 1 : a.key > b.key ? -1 : 0); }
 
 // ── One line of the list per message. status = { word, tone: green | amber | red | grey, since } (since = "for how long", when it waits);
 //    waiting = nobody has answered or acknowledged it yet (the filter "Not answered yet").
@@ -74,17 +83,19 @@ export function ringsOfAsk(ask, events) {
   var ring = rows[0].data.ring;
   return rows.filter(function (e) { return e.data.ring === ring || e.data.via === 'passed'; });
 }
-export function askItem(row, draft, events, owners) {
+// f.on = was the alert "Ask Max" ON when it was asked (null = not known). Who got it is only what the history says: when it says nothing,
+// nobody is named (detail.rung = 'off': the alert was switched off · 'unknown': nothing was written down)
+export function askItem(row, draft, events, f) {
   var rings = ringsOfAsk(row, events);
   var to = uniq(rings.map(function (e) { return e.person_id; }));
-  if (!to.length) { to = (owners || []).filter(function (id) { return id !== row.asked_by; }); }
+  var rung = to.length ? '' : (f && f.on === false ? 'off' : 'unknown');
   var answered = row.answer === 'looks_good' || row.answer === 'changes';
   var opened = (events || []).some(function (e) { return e && e.kind === 'opened' && e.subject === 'ASK:' + Number(row.order_id) && rings.some(function (r) { return r.person_id === e.person_id && num(r.id) < num(e.id); }); });
   var status = answered ? st(row.answer === 'looks_good' ? 'Answered: looks good' : 'Answered: changes asked', 'green')
     : row.closed_at ? st(row.closed_reason === 'superseded' ? 'Asked again later' : 'Closed', 'grey')
-    : opened ? st('Opened, not answered', 'amber', row.asked_at) : st('Not opened', 'red', row.asked_at);
+    : opened ? st('Opened, not answered', 'amber', row.asked_at) : st(rung ? 'Not answered' : 'Not opened', 'red', row.asked_at); // nobody named: whether it was opened is not known
   return { key: 'ask:' + Number(row.id), kind: 'ask', ms: ms(row.asked_at), at: row.asked_at, from: row.asked_by || null, to: to, people: uniq(to.concat([row.asked_by, row.answered_by])),
-    title: '', detail: { invoice: draft ? String(draft.invoice_number || '') : '', release: draft ? String(draft.release_number || '') : '' }, status: status, waiting: !answered && !row.closed_at };
+    title: '', detail: { invoice: draft ? String(draft.invoice_number || '') : '', release: draft ? String(draft.release_number || '') : '', rung: rung }, status: status, waiting: !answered && !row.closed_at };
 }
 
 // ── Automatic alerts: the history has one "rang" line per person; the lines of one ring are one message.

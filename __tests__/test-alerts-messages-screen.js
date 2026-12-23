@@ -80,7 +80,7 @@ function makeDb(o) {
   };
   var same = function (a, b) { return a !== null && a !== undefined && String(a) === String(b); };
   db.from = function (table) {
-    var q = { op: 'select', f: [], lim: 100000, ord: [], cols: null, back: false, payload: null };
+    var q = { op: 'select', f: [], from: 0, lim: 100000, ord: [], cols: null, back: false, payload: null };
     var match = function (r) {
       return q.f.every(function (f) {
         var v = r[f[1]]; var none = v === null || v === undefined;
@@ -119,8 +119,8 @@ function makeDb(o) {
       var rows = table === 'hub_alert_rules_now' ? db.tables.hub_alert_rules.filter(function (r) { return !db.tables.hub_alert_rules.some(function (x) { return x.kind === r.kind && x.id > r.id; }); }) : db.tables[table];
       if (!rows) { return { data: null, error: { code: '42P01', message: 'relation "' + table + '" does not exist' } }; }
       var hit = rows.filter(match);
-      if (q.ord.length) { hit = hit.slice().sort(function (a, b) { return q.ord[0][1] * cmp(a[q.ord[0][0]], b[q.ord[0][0]]); }); }
-      return { data: hit.slice(0, q.lim).map(function (r) {
+      if (q.ord.length) { hit = hit.slice().sort(function (a, b) { for (var s = 0; s < q.ord.length; s++) { var d = q.ord[s][1] * cmp(a[q.ord[s][0]], b[q.ord[s][0]]); if (d) { return d; } } return 0; }); }
+      return { data: hit.slice(q.from, q.from + q.lim).map(function (r) {
         if (!q.cols || q.cols === '*') { return Object.assign({}, r); }
         var out = {}; String(q.cols).split(',').forEach(function (c) { c = c.trim(); if (c) { out[c] = r[c] === undefined ? null : r[c]; } }); return out;
       }), error: null };
@@ -134,6 +134,7 @@ function makeDb(o) {
     api.not = function (c, op, v) { if (op !== 'like') { throw new Error('not() only with like'); } q.f.push(['notlike', c, v]); return api; };
     api.order = function (c, x) { q.ord.push([c, x && x.ascending === false ? -1 : 1]); return api; };
     api.limit = function (n) { q.lim = n; return api; };
+    api.range = function (a, b) { q.from = a; q.lim = b - a + 1; return api; };
     api.maybeSingle = function () { q.one = true; return api; }; api.single = api.maybeSingle;
     api.then = function (a, b) { var r; try { r = run(); if (q.one && !r.error) { r = { data: (r.data || [])[0] || null, error: null }; } } catch (e) { return Promise.reject(e).then(a, b); } return Promise.resolve(r).then(a, b); };
     return api;
@@ -416,6 +417,43 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   l1 = await AW.watchAlertsSoon(ld, ENV, 0, T0, Date.now() - 5000);
   check('they took 5 seconds: the alerts are looked at', l1.late === 5 && rang(ld).length === 5, l1);
 
+  console.log('\n   What must not get lost (Codex, 23 Dec)');
+  var mins = function (n) { return T0 + n * MIN; };
+  var lost = [];
+  // the list of phones cannot be read: nothing is written down as rung, and ten minutes later it rings, once
+  var lateDb = hub(); rule(lateDb, 'ticket_late', { people: [REX] }); lateDb.tables.tickets = [ticket({ due_date: '2026-12-15' })];
+  var billDb = hub(); rule(billDb, 'bill_check', { people: [KIM] }); billDb.tables.vendor_bills = [bill(1, HOUR)];
+  var passDb = await passHub(125);
+  for (var [ldb, had] of [[lateDb, 0], [billDb, 0], [passDb, 1]]) {
+    ldb.failOn['hub_push_subscriptions:select'] = true; NOW = T0; await AW.watchAlerts(ldb, ENV, T0); var after1 = [rang(ldb).length - had, ldb.tables.hub_alert_marks.length];
+    delete ldb.failOn['hub_push_subscriptions:select']; NOW = mins(10); await AW.watchAlerts(ldb, ENV, NOW); var after2 = [rang(ldb).length - had > 0, ldb.tables.hub_alert_marks.length]; var rung2 = rang(ldb).length;
+    NOW = mins(20); await AW.watchAlerts(ldb, ENV, NOW); NOW = T0; lost.push(j([after1, after2, rang(ldb).length === rung2]));
+  }
+  check('the list of phones cannot be read: a late ticket, new bills and a passed-on alert are not written down as rung, and ring ten minutes later, once', lost.every(function (x) { return x === '[[0,0],[true,1],true]'; }), lost);
+  // more late tickets than one look can take
+  var many = hub(); rule(many, 'ticket_late', { people: null }); for (var mt = 0; mt < 201; mt++) { many.tables.tickets.push(ticket({ id: '50000000-0000-4000-8000-000000000' + (100 + mt), ticket_number: 'TKT-' + (1000 + mt), due_date: '2026-12-15' })); }
+  var sum = 0; for (mt = 0; mt < 13; mt++) { NOW = mins(10 * mt); sum += (await AW.watchAlerts(many, ENV, NOW)).late; } NOW = T0;
+  check('201 tickets late at once: every one of them rings, once', sum === 201 && many.tables.hub_alert_marks.length === 201 && rang(many).length === 201 && rang(many).map(function (e) { return e.subject; }).filter(function (s, i, a) { return a.indexOf(s) === i; }).length === 201, [sum, many.tables.hub_alert_marks.length]);
+  // who opened it: only the people that alert rang for
+  var ringAt = function (d, id, what, who, minutesAgo, o) { d.tables.hub_loop_events.push(Object.assign({ id: id, subject: 'TKT:' + TKT, kind: 'rang', actor_id: DANA, person_id: who, data: Object.assign({ ring: 'r' + minutesAgo, what: what, title: 'KTC Hub · TKT-0412', body: '', url: '/?tkt=' + TKT }, o), at: iso(T0 - minutesAgo * MIN) })); d.ids.ev = Math.max(d.ids.ev, id); };
+  var openAt = function (d, id, who, minutesAgo, ofRing) { d.tables.hub_loop_events.push({ id: id, subject: 'TKT:' + TKT, kind: 'opened', actor_id: who, person_id: who, data: { via: 'hub', rang: ofRing }, at: iso(T0 - minutesAgo * MIN) }); d.ids.ev = Math.max(d.ids.ev, id); };
+  var twoReplies = async function (then) { var d = hub(); rule(d, 'ticket_reply', { next_people: [KIM] }); d.tables.tickets = [ticket({ created_at: iso(T0 - DAY), additional_assignees: [SAM] })];
+    ringAt(d, 10, 'ticket_reply', SAM, 180); ringAt(d, 11, 'ticket_reply', LEE, 180); openAt(d, 12, LEE, 170, 11); ringAt(d, 13, 'ticket_reply', LEE, 130); if (then) { then(d); } await AW.watchAlerts(d, ENV, T0); return rang(d).filter(function (e) { return e.data.via === 'passed'; }).map(function (e) { return NAMES[e.person_id]; }).join(); };
+  var tr3 = [await twoReplies(), await twoReplies(function (d) { openAt(d, 14, SAM, 120, 10); }), await twoReplies(function (d) { openAt(d, 14, LEE, 120, 13); })];
+  check('the newest reply rang only for Lee: Sam opening an older alert about that ticket does not count, Lee opening it does', j(tr3) === j(['Kim', 'Kim', '']), tr3);
+  // the people of a ticket and the added names: one alert, although it rings in two parts
+  var twoParts = async function (who) { var d = hub(); rule(d, 'ticket_assigned', { people: [KIM], next_people: [REX] }); d.tables.tickets = [ticket({ created_at: iso(T0 - 126 * MIN) })]; NOW = T0 - 125 * MIN; await RS.ringTicketEvent(d, DANA, TKT, 'assigned', ENV, NOW); NOW = T0;
+    if (who) { d.tables.hub_loop_events.push({ id: ++d.ids.ev, subject: 'TKT:' + TKT, kind: 'opened', person_id: who, data: {}, at: iso(T0 - HOUR) }); } var p0 = await AW.watchAlerts(d, ENV, T0); return p0.passed + ' ' + rangTo(d); };
+  var tp = [await twoParts(), await twoParts(LEE), await twoParts(KIM)];
+  check('a ticket given to Lee with a copy to Kim: one of them opened it = opened; nobody = passed on to Rex, once', j(tp) === j(['1 Kim,Lee,Rex', '0 Kim,Lee', '0 Kim,Lee']), tp);
+  // the ticket got a new due date, or somebody else has it now, after the alert rang
+  var moved = async function (o) { var d = hub(); rule(d, 'ticket_late', { people: null, next_people: [KIM], on_since: iso(T0 - 3 * DAY), next_since: iso(T0 - 3 * DAY) }); d.tables.tickets = [ticket({ due_date: '2026-12-15', created_at: iso(T0 - 5 * DAY) })];
+    NOW = T0 - 125 * MIN; await AW.watchAlerts(d, ENV, NOW); NOW = T0; Object.assign(d.tables.tickets[0], o || {}); await AW.watchAlerts(d, ENV, T0); return rangTo(d); };
+  var mv = [await moved(), await moved({ due_date: '2026-12-20' }), await moved({ due_date: '2026-12-16' }), await moved({ due_date: null }), await tk({ }, [], {}).then(function (d) { return rangTo(d); })];
+  check('a late ticket nobody opened goes to Kim; not when its due date was moved to a later day, to today, or taken off', j(mv) === j(['Kim,Lee', 'Lee', 'Lee', 'Lee', 'Kim,Lee']), mv);
+  var other = hub(); rule(other, 'ticket_assigned', { next_people: [KIM] }); other.tables.tickets = [ticket({ created_at: iso(T0 - 126 * MIN) })]; NOW = T0 - 125 * MIN; await RS.ringTicketEvent(other, DANA, TKT, 'assigned', ENV, NOW); NOW = T0; other.tables.tickets[0].assigned_to = SAM; await AW.watchAlerts(other, ENV, T0);
+  check('the ticket was given to somebody else since: the old alert is not passed on', rangTo(other) === 'Lee');
+
   console.log('\n   The reminders come first');
   var bdb = hub(); rule(bdb, 'bill_check', { people: [KIM] }); bdb.tables.vendor_bills = [bill(1, HOUR)]; bdb.from = function () { throw new Error('the database is down'); };
   var wd = await AW.watchAlertsSoon(bdb, ENV, 200, T0);
@@ -491,7 +529,7 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   mdb.writes = []; mdb.forbidden = [];
   var L = (await post({ action: 'list' })).json;
   var short = L.list.map(function (x) { return x.kind + ' ' + x.status.word + ' ' + x.status.tone; });
-  check('everything in one list, newest first, each with where it stands', L.ok && L.next === null && j(short) === j(['team Not acknowledged red', 'chat Not opened red', 'ask Answered: looks good green', 'auto Signed green', 'chat Not opened red', 'ask Not opened red', 'auto Not opened red', 'team 2 of 7 acknowledged amber']), short);
+  check('everything in one list, newest first, each with where it stands', L.ok && L.next === null && j(short) === j(['team Not acknowledged red', 'chat Not opened red', 'ask Answered: looks good green', 'auto Signed green', 'chat Not opened red', 'ask Not answered red', 'auto Not opened red', 'team 2 of 7 acknowledged amber']), short);
   check('the automatic list has no chat, no team message and no question twice', L.list.filter(function (x) { return x.kind === 'auto'; }).length === 2);
   check('the list never carries what was written in a conversation', j(L).indexOf('truck') < 0 && j(L).indexOf('blue rolls') < 0);
   var f = async function (q) { var x = (await post(Object.assign({ action: 'list' }, q))).json; return x.list.map(function (y) { return y.key.split(':')[0]; }).join(); };
@@ -517,6 +555,31 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
   check('a page is a handful of small reads', biggest <= 30 && big.calls.every(function (c) { return c.lim <= 1000; }), biggest);
   keys = []; next = null; pages = 0; do { pg = (await post({ action: 'list', person: LEE, kind: 'team', before: next })).json; keys = keys.concat(pg.list); next = pg.next; pages++; } while (next && pages < 20);
   check('a filter that finds few: it looks further back and finds all three', keys.length === 3);
+  // many lines written in the very same moment, in every source (Codex, 23 Dec)
+  var tie = hub(); var same = '2026-12-16T15:00:00.123456+00:00'; var tail = function (n) { return ('000000000000' + n).slice(-12); };
+  for (bi = 0; bi < 45; bi++) {
+    tie.tables.announcements.push({ id: '61000000-0000-4000-8000-' + tail(bi), title: 'S' + bi, body: '', priority: 'info', target_user: SAM, posted_by: BOSS, active: true, created_at: same });
+    tie.tables.hub_chats.push({ id: '62000000-0000-4000-8000-' + tail(bi), started_by: BOSS, started_at: same, about_message: null, people: [BOSS, SAM], closed_at: null, closed_by: null, last_line_id: 1000 + bi, last_line_at: same });
+    tie.tables.preload_invoice_asks_1.push({ id: 1 + bi, order_id: 9100 + bi, asked_by: DANA, asked_at: same, answer: null, closed_at: null });
+    tie.tables.hub_loop_events.push({ id: 5000 + bi, subject: 'TKT:' + TKT, kind: 'rang', person_id: LEE, data: { ring: 's' + bi, what: 'ticket_reply', title: 'KTC Hub · TKT-0412' }, at: same });
+  }
+  tie.tables.announcements.push({ id: '61000000-0000-4000-8000-' + tail(900), title: 'older', body: '', priority: 'info', target_user: SAM, posted_by: BOSS, active: true, created_at: iso(T0 - 2 * HOUR) });
+  WHO = { userId: BOSS, db: tie };
+  var walk = async function (q) { var k = []; var nx = null; var n = 0; do { var x = (await post(Object.assign({ action: 'list', before: nx }, q))).json; if (!x.ok) { return ['?']; } k = k.concat(x.list.map(function (y) { return y.key; })); nx = x.next; n++; } while (nx && n < 40); return [k.length, k.filter(function (v, i, a) { return a.indexOf(v) === i; }).length, k[k.length - 1] === 'team:61000000-0000-4000-8000-' + tail(900)]; };
+  var w4 = [await walk({}), await walk({ kind: 'team' }), await walk({ kind: 'chat' }), await walk({ kind: 'ask' }), await walk({ kind: 'auto' })];
+  check('45 lines of every kind written in the same moment: page after page each one once, none missing, the older one last', j(w4) === j([[181, 181, true], [46, 46, true], [45, 45, false], [45, 45, false], [45, 45, false]]), w4);
+  check('a place in the list that is not one is refused, and starts at the newest', AM.cleanCursor({ team: { at: "x' or 1=1", id: 'y' } }) === null && AM.cleanCursor({ team: { at: same, id: 'not an id' } }) === null && AM.cleanCursor('end') === null && j(AM.cleanCursor({ team: { at: same, id: AN1 }, auto: 'end', other: 'end' })) === j({ team: { at: same, id: AN1.toLowerCase() }, auto: 'end' }));
+  // who was alerted about a question to Max: only what the history says
+  var askDb = hub(); var askRow = function (n, ago, o) { return Object.assign({ id: n, order_id: 9200 + n, asked_by: DANA, asked_at: iso(T0 - ago), answer: null, closed_at: null }, o); };
+  askDb.tables.preload_invoice_asks_1 = [askRow(1, 5 * HOUR), askRow(2, 3 * HOUR), askRow(3, HOUR)];
+  rule(askDb, 'preload_ask', { is_on: false, people: [BOSS], changed_at: iso(T0 - 4 * HOUR) }); rule(askDb, 'preload_ask', { people: [BOSS], changed_at: iso(T0 - 2 * HOUR) });
+  askDb.tables.hub_loop_events.push({ id: 7000, subject: 'ASK:9203', kind: 'rang', person_id: BOSS, data: { ring: 'q', what: 'preload_ask', title: 'x' }, at: iso(T0 - HOUR + 1000) });
+  WHO = { userId: BOSS, db: askDb }; var asked = (await post({ action: 'list', kind: 'ask' })).json.list; var one2 = (await post({ action: 'one', key: 'ask:2' })).json.one;
+  var say = function (x) { return require('../src/components/AlertsMessages.jsx').messageWords(x, function (id) { return NAMES[id]; }).top; };
+  check('Ask Max: the person it rang for; nobody while the alert was OFF; and "not known" when nothing was written down — never today\'s super admins in their place', j(asked.map(say)) === j(['Dana → Boss', 'Dana → nobody (this alert was OFF)', 'Dana → not known who was alerted']) && one2.to.length === 0 && one2.table.length === 0 && one2.detail.rung === 'off', [asked.map(say), one2 && one2.table]);
+  askDb.failOn['hub_alert_rules:select'] = true; asked = (await post({ action: 'list', kind: 'ask' })).json.list;
+  check('the switch cannot be read: "not known", never a guess', say(asked[1]) === 'Dana → not known who was alerted');
+  WHO = { userId: BOSS, db: big };
   big.failOn['announcements:select'] = true;
   check('one source cannot be read: it says so, and never shows a list with something missing', (await post({ action: 'list' })).status === 503);
   WHO = { userId: BOSS, db: (function () { var d = hub(); d.tables.hub_chats = null; return d; })() };
@@ -597,8 +660,8 @@ function wireMay() { var m = {}; m[SAM] = true; m[LEE] = true; m[BOSS] = true; r
     ['the first signer gets the 2nd one', 'firstSigner', function () { return wrong(F.r, 'return x.may[id] === true && skip.indexOf(id) === -1; });', 'return x.may[id] === true; });'); }],
     ['a new alert is ON by itself', 'newStartsOff', function () { return wrong(F.r, "  { kind: 'bill_check', mode: 'list', needs: 'bills', starts: false,", "  { kind: 'bill_check', mode: 'list', needs: 'bills', starts: true,"); }],
     ['anybody can be put on a wire list', 'onlySigners', function () { return wrong(F.s, '    if (fresh.some(function (id) { return may[id] !== true; })) {', '    if (false) {'); }],
-    ['it rings before it is written down', 'onceOnly', function () { return wrong(F.w, "    if (!(await claim(db, passMark(p), 'pass', p.subject, to))) { continue; }", "    await claim(db, passMark(p), 'pass', p.subject, to);"); }],
-    ['an opened alert is passed on', 'notWhenOpened', function () { return wrong(F.w, '  var due = toPassOn(rang, o.data, rules, now)', '  var due = toPassOn(rang, [], rules, now)'); }],
+    ['it rings before it is written down', 'onceOnly', function () { return wrong(F.w, '  if (!(await claim(db, m.mark, m.what, m.subject, to, m.at))) { return false; }', '  await claim(db, m.mark, m.what, m.subject, to, m.at);'); }],
+    ['an opened alert is passed on', 'notWhenOpened', function () { return wrong(F.w, 'indexOf(e.subject) !== -1; }), o.data, rules, now)', 'indexOf(e.subject) !== -1; }), [], rules, now)'); }],
     ['old late tickets all ring at once', 'noFlood', function () { return wrong(F.w, ".lt('due_date', today).gte('due_date', since)", ".lt('due_date', today)", { 'alert-rules': Object.assign({}, AR, { ticketIsLate: function (t, td) { return String(t.due_date) < td; } }) }); }],
     ['a confidential ticket goes to added names', 'confidential', function () { return wrong(F.s, 't.is_private === true || t.is_confidential === true', 't.is_private === true'); }],
     ['rules that cannot be read stop the alert', 'unreadableRules', function () { return wrong(F.s, 'if (!got.known || !got.rule || got.rule.on !== true || got.rule.people === null) {', "if (!got.known) { return { on: false, people: [], from: 'off' }; }\n    if (!got.rule || got.rule.on !== true || got.rule.people === null) {"); }],

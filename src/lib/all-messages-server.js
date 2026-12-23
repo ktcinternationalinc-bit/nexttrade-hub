@@ -9,7 +9,8 @@ import { ALERT_LOG, settleAlerts } from './phone-alerts';
 import { ASK_TABLE, DRAFT_TABLE } from './preload-ask';
 import { CHAT_TABLE, CHAT_MEMBERS, CHAT_LINES, CHAT_COLS, CHAT_LINE_COLS } from './chats';
 import { tablesMissing } from './chats-server';
-import { MSG_PAGE, messageKey, before, newestFirst, cleanQuery, wanted, chatItem, teamItem, teamPeople, askItem, ringsOfAsk, autoItem, ringGroups, openedBy, phoneCell, ms } from './all-messages';
+import { RULES_TABLE } from './alert-rules';
+import { MSG_PAGE, MSG_KINDS, messageKey, cleanQuery, wanted, chatItem, teamItem, teamPeople, askItem, ringsOfAsk, autoItem, ringGroups, openedBy, phoneCell, ms } from './all-messages';
 
 var ONE = MSG_PAGE + 1;         // from each source, this many at a time
 var RANG = 200;                 // "rang" history lines at a time (one per person of a ring)
@@ -29,25 +30,33 @@ function inList(ids) { return ids.filter(function (v, i, a) { return v !== undef
 async function team(db) { return rows(db.from('users').select('id, name, role, active, created_at').limit(500)); }
 export function nameMap(users) { var m = {}; (users || []).forEach(function (u) { if (u && u.id) { m[u.id] = String(u.name || '').trim() || 'No name'; } }); return m; }
 
-// The next lines of every source below the cursor. Answers { items, more, floor }: below `floor` a source may have more than was read,
-// so only what is newer than that is certain to be complete.
-async function step(db, cur, q, users) {
-  var top = cur ? new Date(cur.ms + 1).toISOString() : null; // times are kept to the microsecond: one millisecond more, the cursor itself decides
-  var under = function (qr, col) { return top ? qr.lte(col, top) : qr; };
-  var on = function (k) { return !q.kind || q.kind === k; };
-  var got = await Promise.all([
-    on('chat') ? chatRowsOf(under(db.from(CHAT_TABLE).select(CHAT_COLS), 'last_line_at').order('last_line_at', { ascending: false }).limit(ONE)) : [],
-    on('team') ? rows(under(db.from('announcements').select(ANN_COLS), 'created_at').order('created_at', { ascending: false }).limit(ONE)) : [],
-    on('ask') ? rows(under(db.from(ASK_TABLE).select(ASK_COLS), 'asked_at').order('asked_at', { ascending: false }).limit(ONE)) : [],
-    on('auto') ? rows(under(db.from(ALERT_LOG).select(EVENT_COLS).eq('kind', 'rang').not('subject', 'like', 'MSG:%').not('subject', 'like', 'CHAT:%').not('subject', 'like', 'ASK:%'), 'at').order('at', { ascending: false }).limit(RANG)) : [],
-  ]);
-  var floor = 0;
-  var sink = function (list, size, col) { if (list.length >= size) { floor = Math.max(floor, ms(list[list.length - 1][col])); } };
-  sink(got[0], ONE, 'last_line_at'); sink(got[1], ONE, 'created_at'); sink(got[2], ONE, 'asked_at'); sink(got[3], RANG, 'at');
-  if (cur && floor && floor === cur.ms) { floor = floor - 1; } // more lines at one single moment than one step reads: take them as they are and go on
-  var keep = function (col) { return function (r) { return ms(r[col]) > floor; }; };
-  var chats = got[0].filter(function (c) { return Number(c.last_line_id) > 0; }).filter(keep('last_line_at'));
-  var anns = got[1].filter(keep('created_at')); var asks = got[2].filter(keep('asked_at')); var groups = ringGroups(got[3].filter(keep('at')));
+// The four sources: where the lines are, and by which column they are in time.
+var SOURCES = {
+  chat: { col: 'last_line_at', size: ONE, rows: chatRowsOf, from: function (db) { return db.from(CHAT_TABLE).select(CHAT_COLS); } },
+  team: { col: 'created_at', size: ONE, rows: rows, from: function (db) { return db.from('announcements').select(ANN_COLS); } },
+  ask: { col: 'asked_at', size: ONE, rows: rows, from: function (db) { return db.from(ASK_TABLE).select(ASK_COLS); } },
+  auto: { col: 'at', size: RANG, rows: rows, from: function (db) { return db.from(ALERT_LOG).select(EVENT_COLS).eq('kind', 'rang').not('subject', 'like', 'MSG:%').not('subject', 'like', 'CHAT:%').not('subject', 'like', 'ASK:%'); } },
+};
+// The next lines of one source after its place, newest first: { list, full }. The place is a time and an id: first the other lines of
+// that very same time, then the older ones, so lines written in one moment are neither skipped nor shown twice.
+async function readOn(db, kind, pos) {
+  var s = SOURCES[kind];
+  var page = function (q) { return s.rows(q.order(s.col, { ascending: false }).order('id', { ascending: false }).limit(s.size)); };
+  var got;
+  if (!pos) { got = await page(s.from(db)); }
+  else {
+    var two = await Promise.all([page(s.from(db).eq(s.col, pos.at).lt('id', pos.id)), page(s.from(db).lt(s.col, pos.at))]);
+    got = two[0].concat(two[1]);
+  }
+  return { list: got.slice(0, s.size).filter(function (r) { return ms(r[s.col]) > 0; }), full: got.length >= s.size };
+}
+// The next lines of these sources: { kind: { list: [{ it, pos }], full } }. pos = the place of the list once this line was used.
+async function step(db, kinds, place, users) {
+  var read = await Promise.all(kinds.map(function (k) { return readOn(db, k, place[k]); }));
+  var got = { chat: [], team: [], ask: [], auto: [] }; var full = {};
+  kinds.forEach(function (k, i) { got[k] = read[i].list; full[k] = read[i].full; });
+  var chats = got.chat; var anns = got.team; var asks = got.ask; var groups = ringGroups(got.auto);
+  if (full.auto && groups.length > 1) { groups.pop(); } // the last ring may have more people than were read: it is read again, whole
   // what the lines need to say how far each message got
   var cids = chats.map(function (c) { return c.id; });
   var subjects = inList(asks.map(function (a) { return 'ASK:' + Number(a.order_id); }).concat(groups.map(function (g) { return g[0].subject; })));
@@ -57,40 +66,53 @@ async function step(db, cur, q, users) {
     anns.length ? rows(db.from('announcement_acks').select('announcement_id, user_id, acked_at').in('announcement_id', anns.map(function (a) { return a.id; })).limit(1000)) : [],
     asks.length ? rows(db.from(DRAFT_TABLE).select('order_id, invoice_number, release_number, status').in('order_id', inList(asks.map(function (a) { return Number(a.order_id); }))).limit(100)) : [],
     subjects.length ? rows(db.from(ALERT_LOG).select(EVENT_COLS).in('subject', subjects).in('kind', asks.length ? ['rang', 'opened'] : ['opened']).order('id', { ascending: false }).limit(1000)) : [],
+    asks.length ? askSwitch(db) : null,
   ]);
   var draftOf = {}; more[3].forEach(function (d) { draftOf[String(Number(d.order_id))] = d; });
-  var owners = users.filter(function (u) { return u.role === 'super_admin' && u.active !== false; }).map(function (u) { return u.id; });
   var wires = groups.map(function (g) { return { subject: g[0].subject, what: String((g[0].data || {}).what || ''), at: g[0].at, done_at: null }; });
   var settled = settleAlerts(wires, await alertFacts(db, null, wires.filter(function (w) { return /^WIRE:/.test(w.subject); })));
-  var items = chats.map(function (c) { return chatItem(c, more[0].filter(function (m) { return m.chat_id === c.id; }), more[1].filter(function (l) { return l.chat_id === c.id; }), more[1].length >= 1000); })
-    .concat(anns.map(function (a) { return teamItem(a, more[2], users); }))
-    .concat(asks.map(function (a) { return askItem(a, draftOf[String(Number(a.order_id))], more[4], owners); }))
-    .concat(groups.map(function (g, i) { return autoItem(g, more[4], settled[i]); }));
-  return { items: items.filter(function (it) { return before(it, cur); }).sort(newestFirst), more: floor > 0, floor: floor };
+  var placed = function (kind, r, it) { return { it: it, pos: { at: r[SOURCES[kind].col], id: r.id } }; };
+  return {
+    chat: { full: full.chat, list: chats.map(function (c) { return placed('chat', c, Number(c.last_line_id) > 0 ? chatItem(c, more[0].filter(function (m) { return m.chat_id === c.id; }), more[1].filter(function (l) { return l.chat_id === c.id; }), more[1].length >= 1000) : null); }) }, // null = nothing was written in it: not shown
+    team: { full: full.team, list: anns.map(function (a) { return placed('team', a, teamItem(a, more[2], users)); }) },
+    ask: { full: full.ask, list: asks.map(function (a) { return placed('ask', a, askItem(a, draftOf[String(Number(a.order_id))], more[4], { on: askWasOn(more[5], a.asked_at) })); }) },
+    auto: { full: full.auto, list: groups.map(function (g, i) { return placed('auto', g[0], autoItem(g, more[4], settled[i])); }) }, // g[0] = the oldest line of that ring
+  };
+}
+// Was "Ask Max" switched ON at that moment? The rules are add-only, so the line of that time is still there. null = not known.
+async function askSwitch(db) {
+  var r = await ask(db.from(RULES_TABLE).select('id, is_on, changed_at').eq('kind', 'preload_ask').order('id', { ascending: false }).limit(200));
+  return r.error || !Array.isArray(r.data) ? null : r.data;
+}
+function askWasOn(lines, at) {
+  if (!lines) { return null; }
+  var then = lines.filter(function (l) { return ms(l.changed_at) <= ms(at); })[0];
+  return then ? then.is_on === true : true; // no line yet at that time: it was as it starts, ON
 }
 
-// One page: { ok, list, next, names } — next = where the following page starts, null = that was everything.
+// One page: { ok, list, next, names } — next = where the following page starts (each source its own place), null = that was everything.
 export async function listMessages(db, body) {
   try {
     var q = cleanQuery(body);
     var users = await team(db);
-    var cur = q.before; var out = []; var next = null;
-    for (var i = 0; i < ROUNDS; i++) {
-      var s = await step(db, cur, q, users);
-      var full = false;
-      for (var j = 0; j < s.items.length; j++) {
-        if (out.length === MSG_PAGE) { full = true; break; }
-        cur = { ms: s.items[j].ms, key: s.items[j].key };
-        if (wanted(s.items[j], q)) { out.push(s.items[j]); }
+    var place = Object.assign({}, q.before || {}); var out = [];
+    var kinds = MSG_KINDS.filter(function (k) { return !q.kind || q.kind === k; });
+    var have = {}; kinds.forEach(function (k) { have[k] = { list: [], full: place[k] !== 'end' }; }); // full = there may be more to read
+    var some = function () { return kinds.some(function (k) { return have[k].list.length || have[k].full; }); };
+    for (var i = 0; i < ROUNDS && out.length < MSG_PAGE; i++) {
+      var dry = kinds.filter(function (k) { return !have[k].list.length && have[k].full; });
+      if (dry.length) { var s = await step(db, dry, place, users); dry.forEach(function (k) { have[k] = s[k]; }); }
+      // the newest line of all sources, one after the other, until the page is full or a source has to be read on
+      while (out.length < MSG_PAGE && kinds.some(function (k) { return have[k].list.length; }) && !kinds.some(function (k) { return !have[k].list.length && have[k].full; })) {
+        var top = kinds.filter(function (k) { return have[k].list.length; }).sort(function (a, b) { return ms(have[b].list[0].pos.at) - ms(have[a].list[0].pos.at); })[0];
+        var line = have[top].list.shift();
+        place[top] = line.pos;
+        if (line.it && wanted(line.it, q)) { out.push(line.it); }
       }
-      if (full) { next = cur; break; }
-      if (!s.more) { next = null; break; }
-      // everything newer than the floor was looked at; the next step starts at the floor itself
-      cur = { ms: s.floor, key: '~' };
-      next = cur;
-      if (out.length === MSG_PAGE) { break; }
+      if (!some()) { break; }
     }
-    return { ok: true, list: out.map(function (it) { return { key: it.key, kind: it.kind, at: it.at, from: it.from, to: it.to, title: it.title, detail: it.detail, status: it.status, waiting: it.waiting }; }), next: next, names: nameMap(users) };
+    kinds.forEach(function (k) { if (!have[k].list.length && !have[k].full) { place[k] = 'end'; } });
+    return { ok: true, list: out.map(function (it) { return { key: it.key, kind: it.kind, at: it.at, from: it.from, to: it.to, title: it.title, detail: it.detail, status: it.status, waiting: it.waiting }; }), next: some() ? place : null, names: nameMap(users) };
   } catch (e) { return { ok: false, why: 'read' }; }
 }
 
@@ -141,15 +163,15 @@ async function oneTeam(db, id, users) {
       return line;
     }) };
 }
-async function oneAsk(db, id, users) {
+async function oneAsk(db, id) {
   var a = (await rows(db.from(ASK_TABLE).select(ASK_COLS).eq('id', id).limit(1)))[0];
   if (!a) { return null; }
   var got = await Promise.all([
     rows(db.from(DRAFT_TABLE).select('order_id, invoice_number, release_number, status').eq('order_id', Number(a.order_id)).limit(1)),
     rows(db.from(ALERT_LOG).select(EVENT_COLS).eq('subject', 'ASK:' + Number(a.order_id)).in('kind', ['rang', 'opened']).order('id', { ascending: true }).limit(500)),
+    askSwitch(db),
   ]);
-  var owners = users.filter(function (u) { return u.role === 'super_admin' && u.active !== false; }).map(function (u) { return u.id; });
-  var it = askItem(a, got[0][0], got[1], owners);
+  var it = askItem(a, got[0][0], got[1], { on: askWasOn(got[2], a.asked_at) });
   var rings = ringsOfAsk(a, got[1]); var opened = openedBy(rings, got[1]);
   var answered = a.answer === 'looks_good' || a.answer === 'changes';
   var to = it.to.slice(); if (answered && a.answered_by && to.indexOf(a.answered_by) === -1) { to.push(a.answered_by); }
@@ -189,7 +211,7 @@ export async function oneMessage(db, key, beforeLine) {
   if (!k) { return { ok: false, why: 'bad' }; }
   try {
     var users = await team(db);
-    var one = k.kind === 'chat' ? await oneChat(db, k.id, beforeLine, users) : k.kind === 'team' ? await oneTeam(db, k.id, users) : k.kind === 'ask' ? await oneAsk(db, k.id, users) : await oneAuto(db, k.id);
+    var one = k.kind === 'chat' ? await oneChat(db, k.id, beforeLine, users) : k.kind === 'team' ? await oneTeam(db, k.id, users) : k.kind === 'ask' ? await oneAsk(db, k.id) : await oneAuto(db, k.id);
     if (!one) { return { ok: false, why: 'gone' }; }
     one.key = k.kind + ':' + k.id;
     return { ok: true, one: one, names: nameMap(users) };

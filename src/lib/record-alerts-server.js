@@ -77,10 +77,11 @@ export async function ringTicketEvent(db, actorId, ticketId, what, env, nowMs, o
     people = people.filter(mine);
     var copies = added.people.filter(mine);
     if (!people.length && !copies.length) { out.note = 'nobody'; return out; }
+    push.event = what + ':' + now; // one event, also when it rings in two parts
     var rr = people.length ? await ringPeople(db, people, push, env, { actorId: actorId }) : { devices: 0, delivered: 0 };
     out.people = people.length; out.devices = rr.devices; out.delivered = rr.delivered;
     if (copies.length) {
-      var rc = await ringPeople(db, copies, ticketCopyPush(what, t, who.names[actorId] || '', toldTo), env, { actorId: actorId });
+      var rc = await ringPeople(db, copies, Object.assign(ticketCopyPush(what, t, who.names[actorId] || '', toldTo), { event: push.event }), env, { actorId: actorId });
       out.people += copies.length; out.devices += rc.devices; out.delivered += rc.delivered;
     }
     return out;
