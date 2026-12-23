@@ -1,11 +1,13 @@
 // The owner's list of tasks and rules: who answers for what, how long they have, and what a late hour costs. From December 14, 2026.
 // Every save is a new version. A day keeps the rule that was in force on that day. Pure rules: no database, no current time.
 import { labels } from './work-grades';
-import { qualityStart } from './work-quality';
+import { etDay, qualityStart } from './work-quality';
 
 // US and Egypt work are never on one list. Orders, bank money, bills and wires are US records.
 export const lists={us:'US',egypt:'Egypt'};
 const shared=['crm_update','crm_followup','customer_created','calendar_entry','meeting_checkin','meeting_note','ticket_action','ticket_closed'];
+// Work the Hub can only count when the Warehouse answers.
+export const warehouseKind=k=>/^(order_(status|updated|created)|scan_|obsolete_|audit_)/.test(k);
 export const kindsFor=list=>Object.keys(labels).filter(k=>list==='egypt' ? k.startsWith('egypt_') || shared.includes(k) : !k.startsWith('egypt_'));
 export const startsFor=list=>Object.keys(starts).filter(k=>list!=='egypt' || starts[k].group==='Calendar');
 
@@ -140,11 +142,27 @@ export function startingRules(owners={},duties={}) {
   return out;
 }
 
-// versions = saved rows {task,version,effective,rule}. Returns every task with its history, newest first, and the rule for any day.
+// The same list for each day somebody else took a task over in "Task difficulty", newest first. Whoever was the first one recorded counts from the first day.
+// saved = rows {version,effective,owners}, the oldest first.
+export function startingHistory(saved,duties={}) {
+  const byDay=new Map(), out={};
+  for(const v of saved) byDay.set(v.effective,v.owners||{});
+  const days=[...byDay].sort(([a],[b])=>a<b ? -1 : 1).map(([day,owners])=>[day,startingRules(owners,duties)]);
+  for(const [task,nobody] of Object.entries(startingRules({},duties))) {
+    const steps=[], who=rule=>rule.people[0]?.id;
+    for(const [day,rules] of days) if(who(rules[task])!==who(steps[0]?.rule??nobody)) steps.unshift({version:0,effective:steps.length && day>qualityStart ? day : qualityStart,rule:rules[task]});
+    out[task]=steps.length ? steps.filter((s,i)=>s.effective!==steps[i-1]?.effective) : [{version:0,effective:qualityStart,rule:nobody}];
+  }
+  return out;
+}
+
+// versions = saved rows {task,version,effective,rule}, first = startingHistory. Returns every task with its history, newest first, and the rule for any day.
 export function taskList(versions,first) {
-  const map=new Map(Object.entries(first).map(([task,rule])=>[task,[{version:0,effective:qualityStart,rule}]]));
+  const map=new Map(Object.entries(first).map(([task,steps])=>[task,[...steps]]));
   for(const v of [...versions].sort((a,b)=>a.version-b.version)) {
     if(!map.has(v.task)) map.set(v.task,[]);
+    // From the owner's first save on, "Task difficulty" does not change this task any more.
+    if(v.version===1 && v.created_at) map.set(v.task,map.get(v.task).filter(s=>s.effective===qualityStart || s.effective<=etDay(Date.parse(v.created_at))));
     map.get(v.task).unshift({version:v.version,effective:v.effective,rule:base(v.rule),at:v.created_at,by:v.changed_by});
   }
   return [...map].map(([task,history])=>({task,own:!Object.hasOwn(defaults,task),history,rule:history[0].rule,version:history[0].version}));

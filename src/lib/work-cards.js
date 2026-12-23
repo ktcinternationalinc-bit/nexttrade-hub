@@ -75,7 +75,7 @@ function qualityLines(q,cost) {
       const examples=q.examples.filter(e=>e.task===l.task && e.score<100).sort((a,b)=>a.score-b.score);
       const lost=q.examples.filter(e=>e.task===l.task).reduce((sum,e)=>sum+100-e.score,15), line=total ? part('duties')*l.share*(100-l.score)/total : 0;
       if(examples.length) out.push({area:l.name,note:l.onTime+' of '+l.items+' on time'+(l.share<.995 ? ' · your share is '+Math.round(l.share*100)+'%' : ''),cost:line,
-        examples:examples.map(e=>({line:l.task+'|'+e.label,text:(isDate(e.label) ? dayWords(e.label) : e.label)+': '+workState(e),cost:line*(100-e.score)/lost}))});
+        examples:examples.map(e=>({line:e.line,text:(isDate(e.label) ? dayWords(e.label) : e.label)+': '+workState(e),cost:line*(100-e.score)/lost}))});
     }
   }
   if(q.parts.tickets!=null) {
@@ -162,20 +162,31 @@ export function buildCard(p,person,{period,tasks=[],showRating=false}) {
 const words=(value,limit)=>typeof value==='string' ? value.replace(/[\u0000-\u001f\u007f<>]/g,' ').replace(/\s+/g,' ').trim().slice(0,limit) : '';
 const number=(n,low=0,high=100)=>typeof n==='number' && Number.isFinite(n) ? Math.min(high,Math.max(low,Math.round(n*10)/10)) : null;
 const list=(value,most)=>Array.isArray(value) ? value.slice(0,most) : [];
+// Two payments of one day can read the same. Each sentence gets its own words, so an answer always belongs to one of them.
+function apart(lines,key) {
+  const seen=new Set();
+  return lines.map(l=>{
+    let name=l[key];
+    for(let n=2;seen.has(name);n++) name=l[key]+' ('+n+')';
+    seen.add(name);
+    return {...l,[key]:name};
+  });
+}
+export const sentenceOf=(area,text)=>text ? area+': '+text : area;
 // Only these fields are ever saved or shown. Used when a card is built and again on the server before it is saved.
 export function cleanCard(raw) {
   if(!raw || typeof raw!=='object' || !isDate(raw.from) || !isDate(raw.to) || !['month','quarter'].includes(raw.kind)) return null;
   const card={person:words(raw.person,40),name:words(raw.name,80),kind:raw.kind,title:words(raw.title,60),from:raw.from,to:raw.to,
     grade:number(raw.grade),letter:number(raw.grade)==null ? '' : grade(number(raw.grade)),
     parts:list(raw.parts,8).map(x=>({key:words(x?.key,20),name:words(x?.name,40),score:number(x?.score,0,105),weight:number(x?.weight),earned:number(x?.earned,0,105)})),
-    lowered:list(raw.lowered,40).map(l=>({area:words(l?.area,90),note:words(l?.note,160),cost:number(l?.cost),
-      examples:list(l?.examples,80).map(e=>({...(words(e?.line,160) ? {line:words(e.line,160)} : {}),text:words(e?.text,240),cost:number(e?.cost)}))})),
+    lowered:apart(list(raw.lowered,40).map(l=>({area:words(l?.area,90),note:words(l?.note,160),cost:number(l?.cost),
+      examples:apart(list(l?.examples,80).map(e=>({...(words(e?.line,160) ? {line:words(e.line,160)} : {}),text:words(e?.text,240),cost:number(e?.cost)})),'text')})),'area'),
     helped:list(raw.helped,20).map(t=>words(t,200)).filter(Boolean),next:list(raw.next,8).map(t=>words(t,300)).filter(Boolean),
     team:raw.team ? {score:number(raw.team.score),own:number(raw.team.own)} : null,
     ratings:list(raw.ratings,100).filter(r=>isDate(r?.date)).map(r=>({date:r.date,points:number(r.points,-20,10)})),rated:number(raw.rated,-100,100)??0};
   return card.name && card.title && card.parts.length ? card : null;
 }
-// Every sentence of a card a person can disagree with.
+// Every sentence of a card a person can disagree with, and the piece of work behind it.
 export function cardLines(card) {
-  return card.lowered.flatMap(l=>l.examples.length ? l.examples.map(e=>({area:l.area,text:e.text,line:e.line||''})) : [{area:l.area,text:l.area,line:''}]);
+  return card.lowered.flatMap(l=>l.examples.length ? l.examples.map(e=>({sentence:sentenceOf(l.area,e.text),line:e.line||''})) : [{sentence:l.area,line:''}]);
 }

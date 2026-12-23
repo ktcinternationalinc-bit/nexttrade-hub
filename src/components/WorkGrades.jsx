@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import ManagementGrade from './ManagementGrade';
 import { addManagement } from '../lib/work-management';
 import ActivityDifficulty from './ActivityDifficulty';
@@ -247,9 +247,14 @@ function Breakdown({p,excuse}) {
   </div>;
 }
 
-export default function WorkGrades({data,report,members,from,to,today,attendanceDetail,individualReport,refresh}) {
+export default function WorkGrades({data:fresh,report,members,from,to,today,attendanceDetail,individualReport,refresh}) {
   const [open,setOpen]=useState(null);
   const [saved,setSaved]=useState([]);
+  // One failed read keeps the last good numbers on the screen, and what the owner is typing.
+  const good=useRef(null);
+  if(fresh?.scope && !fresh.qualityFailed) good.current=fresh;
+  const stale=!!good.current && !!(fresh?.failed || (fresh?.qualityFailed && good.current.quality));
+  const data=!stale ? fresh : fresh.failed ? good.current : {...fresh,quality:good.current.quality,qualityFailed:false};
   // The owner takes one late line off a grade. It is a new line in the list, and it can be put back.
   const excuse=data?.quality?.tasks && (async (line,name,note)=>{
     await saveWork({action:'excuse',line,name,note,counts:false,version:data.quality.excused?.find(e=>e.line===line)?.version??0});
@@ -299,6 +304,7 @@ export default function WorkGrades({data,report,members,from,to,today,attendance
     {!data ? <p role="status">Loading work history…</p> : data.failed ?
       <p role="alert" style={{color:'#ffda7d'}}>Work grades unavailable. Check supervisor access or use Refresh. Attendance is separate.</p> :
       <>
+      {stale && <p role="alert" style={{color:'#ffda7d'}}>The last update did not arrive. {fresh.failed ? 'These are the numbers from before' : 'The Quality grade is the one from before'}. The page tries again every minute.</p>}
       {data.qualityFailed && to>=qualityStart && <p role="alert" style={{color:'#ffda7d'}}>The new Quality checks could not be read right now. Nobody loses points for this. Use Refresh.</p>}
       {data.hub===false && <p role="alert" style={{color:'#ffda7d'}}>Hub work counts unavailable. Verified Warehouse work still earns provisional credit.</p>}
       {data.historyReady===false && <p role="alert" style={{color:'#ffda7d'}}>Peer comparisons are temporarily unavailable. Other available grades still count.</p>}

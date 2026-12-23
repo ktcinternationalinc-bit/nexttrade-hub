@@ -102,7 +102,7 @@ export default function MyTasks({onOpen=()=>{}}) {
     {error && <div role="alert" style={{color:C.red,marginBottom:10}}>{error}</div>}
     {data.confirm.length>0 && <section aria-label="Waiting for your yes" style={{...box,borderColor:C.gold}}><h3 style={title}>Waiting for your yes · {data.confirm.length}</h3><ul style={list}>{data.confirm.map(w=><Confirming key={w.task+w.day+w.version} w={w} onSave={save}/>)}</ul></section>}
     <section aria-label="What to do today" style={box}><h3 style={title}>What to do today{data.open.length?' · '+data.open.length:''}</h3>
-      <p style={{color:C.sub,margin:'0 0 10px'}}>{data.open.length ? (late ? late+' late. ' : '')+'The most urgent is first. Times are Eastern.' : 'Nothing is open for you right now.'}</p>
+      <p style={{color:C.sub,margin:'0 0 10px'}}>{data.open.length ? (late ? late+' late. ' : '')+'The most urgent is first. Times are Eastern. Finished work leaves this list within 15 minutes.' : 'Nothing is open for you right now.'}</p>
       <ul style={list}>{data.open.map(i=><Task key={i.task+i.label+i.by+(i.version||0)} i={i} today={today} onOpen={onOpen} onSave={save}/>)}</ul></section>
     {data.cards.length>0 && <section aria-label="My report cards" style={box}><h3 style={title}>My report cards</h3><p style={{color:C.sub,margin:'0 0 10px'}}>Only you and the owner can see them.</p>
       <ul style={list}>{data.cards.map(c=><Card key={c.id} c={c} open={open===c.id} onToggle={()=>setOpen(open===c.id?null:c.id)} onSave={save}/>)}</ul></section>}

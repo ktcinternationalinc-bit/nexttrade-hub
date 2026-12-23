@@ -95,7 +95,7 @@ create table public.work_card_replies_32(
   id bigint generated always as identity primary key,
   card bigint not null references public.work_report_cards_32(id),
   kind text not null check(kind in ('read','disagree','answer')),
-  line text not null default '' check(char_length(line)<=260),   -- the sentence of the card
+  line text not null default '' check(char_length(line)<=400),   -- the sentence of the card
   words text not null default '' check(char_length(words)<=1000),
   answers bigint references public.work_card_replies_32(id),     -- the owner's answer to this disagreement
   accepted boolean,

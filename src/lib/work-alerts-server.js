@@ -4,7 +4,7 @@
 //   task_due_soon  less than 2 hours left
 //   task_late      its time is over: its people and the owner
 // Each piece of work rings once per alert. Work on a calendar day (a CRM update, a pressed Done) is on "My tasks" and does not ring.
-import { openWork } from './work-quality-server';
+import { openWork, readCalendars, readIn, worksOf } from './work-quality-server';
 import { timed } from './work-tasks';
 import { MARKS_TABLE, whoGets } from './alert-rules';
 import { canGet, mayGet, ownerId } from './alert-rules-server';
@@ -17,7 +17,7 @@ export const taskKinds=['task_started','task_due_soon','task_late'];
 export const soonMs=2*3600000;
 const atOnce=20;
 const at=value=>Date.parse(value||'')||0;
-export const taskMark=(kind,item)=>(kind+':'+item.task+'|'+item.label+':'+(kind==='task_started' ? item.start : item.by)).slice(0,200);
+export const taskMark=(kind,item)=>(kind+':'+item.line+':'+(kind==='task_started' ? item.start : item.by)).slice(0,200);
 
 // Which pieces of work ring now. Nothing from before the alert was switched on.
 export function ringing(kind,items,since,now) {
@@ -33,29 +33,20 @@ async function opensOrders(db,ids) {
 export async function taskAlerts(db,rules,env,now,claim,tooLate=()=>false) {
   const on=taskKinds.filter(k=>rules[k]?.on && rules[k].on_since);
   if(!on.length) return 0;
-  const work=await openWork(db,[],[],now);
+  const people=await readCalendars(db), work=await openWork(db,people,[],now);
   if(!work) return 0;
   const found=on.flatMap(kind=>ringing(kind,work.open,at(rules[kind].on_since),now).map(item=>({kind,item,mark:taskMark(kind,item)})));
   if(!found.length) return 0;
-  const {data:marks,error}=await db.from(MARKS_TABLE).select('mark').in('mark',found.map(f=>f.mark)).limit(1000);
-  if(error || !Array.isArray(marks)) return 0;
-  const rung=new Set(marks.map(m=>m.mark)), fresh=found.filter(f=>!rung.has(f.mark)).slice(0,atOnce);
+  const marks=await readIn(new Set(found.map(f=>f.mark)),part=>db.from(MARKS_TABLE).select('mark').in('mark',part).order('mark'),30);   // 30 keep the address short
+  const rung=new Set(marks.map(m=>m.mark)), fresh=found.filter(f=>!rung.has(f.mark));
   if(!fresh.length) return 0;
-  const ids=[...new Set(fresh.flatMap(f=>f.item.team))];
-  const [people,away,owner]=await Promise.all([
-    db.from('users').select('id').eq('active',true).in('id',ids).limit(300),
-    db.from('attendance_calendar_30').select('person').eq('day',etDay(now)).limit(300),
-    ownerId(db)
-  ]);
-  if(people.error || away.error || !Array.isArray(people.data) || !Array.isArray(away.data)) return 0;
-  const gone=new Set(away.data.map(a=>a.person)), here=new Set(people.data.map(p=>p.id).filter(id=>!gone.has(id)));
-  const may={};
+  const owner=await ownerId(db), works=worksOf(people), today=etDay(now), may={};
   for(const kind of on) may[kind]=rules[kind].people ? await mayGet(db,kind,rules[kind].people) : {};
   let count=0;
   for(const {kind,item,mark} of fresh) {
-    if(tooLate()) break;                                                  // the rest rings 10 minutes later
+    if(count>=atOnce || tooLate()) break;                                 // the rest rings 10 minutes later
     if(!may[kind]) continue;
-    const own=item.team.filter(id=>here.has(id)), base=kind==='task_late' && owner && !own.includes(owner) ? [...own,owner] : own;
+    const own=item.team.filter(id=>works(id,today,true)), base=kind==='task_late' && owner && !own.includes(owner) ? [...own,owner] : own;
     const to=whoGets(kind,rules[kind],base,{may:may[kind]}).people;
     if(!to.length || !(await claim(db,mark,kind,'TASK:'+item.task,to))) continue;
     const orders=/^\/\?order=/.test(item.url||'') ? await opensOrders(db,to) : null;

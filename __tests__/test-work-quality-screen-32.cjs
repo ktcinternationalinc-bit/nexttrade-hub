@@ -6,15 +6,15 @@ const {renderToStaticMarkup}=require('react-dom/server');
 const Panel=require('../src/components/WorkGrades').default;
 const Quality=require('../src/components/QualityGrade').default;
 const {TaskList,DayRating,Reopened,allowed}=require('../src/components/WorkTasks');
-const {startingRules,taskList,defaults}=require('../src/lib/work-tasks');
+const {startingHistory,taskList,defaults}=require('../src/lib/work-tasks');
 const {workReport}=require('../src/lib/work-grades');
 const {dailyLines,individualCsv}=require('../src/lib/individual-attendance');
 
 const people=[['a','Ada Reed'],['b','Ben Cole']].map(([id,name])=>({id,name,start:'2026-12-01',score:{points:80},days:[]}));
 const facts={tickets:[['2026-12-24',60,[{ticket:'T-1',score:35,updated:false,silent:4,late:0,due:'2026-12-30'}]]],good:[['2026-12-24',9]],
   bad:[{date:'2026-12-24',kind:'invoice_reopened',label:'Invoice <7>'}],ratings:[{date:'2026-12-24',points:-20,note:'Left the truck waiting',version:1}],
-  items:[{task:'orange',name:'Orange boxes after shipping',label:'Order 1009-41',due:Date.parse('2026-12-24T15:00:00Z'),done:null,days:[['2026-12-24',82,0.7]]}]};
-const tasks=taskList([],startingRules({order_status:'a',bank_match:'b'},{ship_day:'a'}));
+  items:[{task:'orange',line:'orange|o41',name:'Orange boxes after shipping',label:'Order 1009-41',due:Date.parse('2026-12-24T15:00:00Z'),done:null,days:[['2026-12-24',82,0.7]]}]};
+const tasks=taskList([],startingHistory([{version:1,effective:'2026-12-15',owners:{order_status:'a',bank_match:'b'}}],{ship_day:'a'}));
 const data=x=>({scope:['a','b'],rows:[],incomplete:[],benchmarks:[],history:[],hub:true,warehouse:true,historyReady:true,fullTeam:true,
   quality:{people:{a:facts,b:{tickets:[],items:[],good:[],bad:[],ratings:[]}},tasks,events:[{event:'7',day:'2026-12-24',label:'Invoice 7',maker:'a',answer:'undecided',version:0}]},...x});
 const show=(from,to,x)=>renderToStaticMarkup(React.createElement(Panel,{data:data(x),report:people,members:people,from,to,today:'2026-12-29'}));
@@ -59,6 +59,8 @@ assert.deepEqual(all.map(x=>x.p.id),['a'],'only the team'); const sheet=buildCar
 const page=x=>renderToStaticMarkup(React.createElement(Card,{card:sheet,note:'Thank you.\nKeep going <b>',...x}));
 for(const text of ['Ada Reed','December 14, 2026 to December 31, 2026','Points you earned','What lowered your grade','Order 1009-41','What to do next','Keep going &lt;b&gt;','Print or save as PDF']) assert.ok(page().includes(text),text);
 assert.ok(!page().includes('I disagree') && !/Ben Cole|Left the truck waiting/.test(page()));
-const line=sheet.lowered.flatMap(l=>l.examples)[0].text, said=[{id:1,kind:'disagree',line,words:'No, it was ready'},{id:2,kind:'answer',answers:1,accepted:true,words:'Right'}];
-assert.ok(page({disagree:{said:[],send(){}}}).includes('I disagree')); assert.ok(page({disagree:{said}}).includes('Accepted. It is taken off your grade.')); assert.ok(page({version:2}).includes('corrected, version 2'));
+const {cardLines}=require('../src/lib/work-cards'), {line,sentence}=cardLines(sheet).find(l=>l.line), said=[{id:1,kind:'disagree',line:sentence,words:'No, it was ready'},{id:2,kind:'answer',answers:1,accepted:true,words:'Right'}];
+assert.ok(page({disagree:{said:[],send(){}}}).includes('I disagree')); assert.ok(page({disagree:{said}}).includes('Accepted. It does not count any more.')); assert.ok(line==='ticket|T-1' && cardLines(sheet).some(l=>l.line==='orange|o41'));
+const plain={...sheet,lowered:[{area:'Attendance',note:'',cost:3,examples:[{text:'Thu, Dec 24: 6.0 hours',cost:3}]}]}, about=renderToStaticMarkup(React.createElement(Card,{card:plain,disagree:{said:[{...said[0],line:'Attendance: Thu, Dec 24: 6.0 hours'},said[1]]}}));
+assert.ok(about.includes('Accepted. “Right”') && !about.includes('does not count any more'),'attendance: the answer promises nothing that did not happen'); assert.ok(page({version:2}).includes('corrected, version 2'));
 console.log('PASS new Quality column, owner panels, manager view, earlier periods and daily report');

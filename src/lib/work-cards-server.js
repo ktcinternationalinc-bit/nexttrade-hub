@@ -1,6 +1,6 @@
 // Saving and reading for the report cards, the Done button, "this does not count" and the employees' own page. Server only.
 // Every save adds a line and changes none. A person reads only their own card and their own list: never another name or grade.
-import { addLine, dueDays, openWork, qualityFacts, readDone, readSettings, readTasks, refuse } from './work-quality-server';
+import { addLine, dueDays, openWork, qualityFacts, readDone, readIn, readSettings, readTasks, refuse } from './work-quality-server';
 import { etDay, qualityStart } from './work-quality';
 import { ruleOn } from './work-tasks';
 import { cardLines, cardPeriods, cleanCard } from './work-cards';
@@ -46,7 +46,8 @@ async function press(db,body) {
   if(!rule?.on || rule.done!=='pressed') return {fail:refuse(404,'This task is not in the list any more. Refresh the page.')};
   const last=(await readDone(db)).find(d=>d.task===body.task && d.day===day);
   if((last?.version??0)!==(body.version??0)) return {fail:refuse(409,busy)};
-  return {rule,last};
+  // Whoever confirms this task today can answer, also for an earlier day.
+  return {rule,last,checker:task.rule.checker};
 }
 export async function saveDone(db,person,body,now=Date.now()) {
   const {fail,rule,last}=await press(db,body);
@@ -60,12 +61,12 @@ export async function saveDone(db,person,body,now=Date.now()) {
   return await addLine(db,'work_done_32',{task:body.task,day:body.day,version,state,person,note:text(body.note,500),changed_by:person},busy) ?? {status:200,state,version};
 }
 export async function saveConfirm(db,person,body,owner=false) {
-  const {fail,rule,last}=await press(db,body);
+  const {fail,last,checker}=await press(db,body);
   if(fail) return fail;
   if(typeof body.yes!=='boolean') return refuse(400,'Choose Yes or No.');
   if(last?.state!=='done') return refuse(409,'Nobody is waiting for this answer any more. Refresh the page.');
   if(last.person===person) return refuse(403,'Nobody can confirm their own work.');
-  if(!owner && rule.checker!==person) return refuse(403,'This one is confirmed by somebody else.');
+  if(!owner && checker!==person) return refuse(403,'This one is confirmed by somebody else.');
   const note=text(body.note,500), state=body.yes ? 'confirmed' : 'refused';
   if(!body.yes && note.length<3) return refuse(400,'Write in a few words what is missing.');
   return await addLine(db,'work_done_32',{task:body.task,day:body.day,version:last.version+1,state,person:last.person,note,changed_by:person},busy) ?? {status:200,state};
@@ -73,9 +74,7 @@ export async function saveConfirm(db,person,body,owner=false) {
 
 // ── report cards ──
 const cardFields='id,person,first_day,last_day,version,card,note,created_at';
-async function repliesOf(db,ids) {
-  return ids.length ? rows(db.from('work_card_replies_32').select('id,card,kind,line,words,answers,accepted,created_at').in('card',ids).order('id').limit(1000)) : [];
-}
+const repliesOf=(db,ids)=>readIn(ids,part=>db.from('work_card_replies_32').select('id,card,kind,line,words,answers,accepted,created_at').in('card',part).order('id'));
 const shape=(c,replies,newest)=>({id:c.id,from:c.first_day,to:c.last_day,version:c.version,card:c.card,note:c.note,at:c.created_at,newest,
   replies:replies.filter(r=>r.card===c.id).map(({id,kind,line,words,answers,accepted,created_at})=>({id,kind,line,words,answers,accepted,at:created_at}))});
 function withReplies(cards,replies) {
@@ -110,7 +109,7 @@ export async function saveReply(db,person,body) {
     return {status:200};
   }
   const said=text(body.words,1000);
-  if(body.kind!=='disagree' || !cardLines(card.card).some(l=>l.text===body.line)) return refuse(400,'Choose the line you disagree with.');
+  if(body.kind!=='disagree' || !cardLines(card.card).some(l=>l.sentence===body.line)) return refuse(400,'Choose the line you disagree with.');
   if(said.length<5) return refuse(400,'Write in a few words why you disagree.');
   if(before.some(r=>r.kind==='disagree' && r.line===body.line)) return refuse(409,'You already wrote about this line.');
   if(before.filter(r=>r.kind==='disagree').length>=60) return refuse(400,'That is too many lines for one card.');
@@ -140,13 +139,13 @@ export async function hasOwnPage(db,person,role) {
 export async function ownPage(db,person,now=Date.now()) {
   const today=etDay(now), settings=await readSettings(db);
   const from=settings.ownView ? qualityStart : [shift(today,-40),qualityStart].sort().at(-1);
-  const [counts,summary,cards]=await Promise.all([
+  const [{rows:counts,blind},summary,cards]=await Promise.all([
     qualityRows(db,from,today),
     db.rpc('session_supervisor_summary_30',{p_reporter:null}),
     rows(db.from('work_report_cards_32').select(cardFields).eq('person',person).order('id',{ascending:false}).limit(60))
   ]);
   if(summary.error || !Array.isArray(summary.data)) throw summary.error || Error('Team unavailable');
-  const facts=settings.ownView ? await qualityFacts(db,summary.data,counts,now) : null;
+  const facts=settings.ownView ? await qualityFacts(db,summary.data,counts,now,blind) : null;
   const work=facts ?? await openWork(db,summary.data,counts,now);
   const own=facts?.people[person];
   return {status:200,today,ownView:settings.ownView,

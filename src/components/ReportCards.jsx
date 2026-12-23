@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { workReport } from '../lib/work-grades';
 import { addManagement } from '../lib/work-management';
 import { memberTime, trackedDates } from '../lib/supervisor-time';
-import { buildCard, cardPeriods } from '../lib/work-cards';
+import { buildCard, cardLines, cardPeriods } from '../lib/work-cards';
 import ReportCard from './ReportCard';
 import { saveWork, box, button, field, muted, primary, row } from './WorkTasks';
 
@@ -13,20 +13,22 @@ const when=value=>new Date(value).toLocaleDateString('en-US',{timeZone:'America/
 const day=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{timeZone:'UTC',weekday:'long',month:'long',day:'numeric'});
 const bad={color:'#ffb1a8'}, fine={color:'#86efca'};
 
-async function attendance(period) {
+// A period that is still running is read up to today.
+const lastDay=(period,today)=>period.to>today ? today : period.to;
+async function attendance(from,to) {
   const {supabase}=await import('../lib/supabase');
   const {data}=await supabase.auth.getSession();
   if(!data?.session?.access_token) throw Error('Sign in again.');
-  const res=await fetch('/api/session-activity?report=1&from='+period.from+'&to='+period.to,{headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});
+  const res=await fetch('/api/session-activity?report=1&from='+from+'&to='+to,{headers:{Authorization:'Bearer '+data.session.access_token},cache:'no-store'});
   const body=await res.json().catch(()=>({}));
   if(!res.ok || !Array.isArray(body.members) || body.timesReady===false) throw Error('The attendance of this period could not be read. Try again.');
   return body.members;
 }
 // The same calculation as the grade table, for the whole period of the card.
 export function periodRows(data,report,period,today,history,means) {
-  const range={from:period.from,to:period.to}, coverage=trackedDates(report);
+  const range={from:period.from,to:lastDay(period,today)}, coverage=trackedDates(report);
   const people=report.filter(m=>data.scope.includes(m.id)).map(m=>memberTime(m,range,today,coverage));
-  const rows=people.map(person=>workReport(report.find(r=>r.id===person.id),person,data.rows,period.from,period.to,today,!data.incomplete.includes(person.id),data.benchmarks,
+  const rows=people.map(person=>workReport(report.find(r=>r.id===person.id),person,data.rows,range.from,range.to,today,!data.incomplete.includes(person.id),data.benchmarks,
     {history,means,efficiency:data.efficiency?.[person.id],quality:data.quality.people[person.id]}));
   addManagement(rows,{id:report.find(m=>m.overallManager)?.id,team:data.team});
   return rows.filter(p=>data.team.includes(p.id)).map(p=>({p,person:people.find(x=>x.id===p.id)}));
@@ -66,13 +68,14 @@ export default function ReportCards({data,today,tasks,history,means,excused=[],o
   const [rating,setRating]=useState(false);
   const [again,setAgain]=useState(false);
   const [state,setState]=useState('');
-  const period=periods[pick]??periods[0];
+  const period=periods[pick]??periods[0], upTo=lastDay(period,today);
+  const partial=!data.warehouse || data.hub===false || data.historyReady===false;
   useEffect(()=>{
     let gone=false;
     setReport(null); setError('');
-    attendance(period).then(m=>{ if(!gone) setReport(m); },e=>{ if(!gone) setError(e.message); });
+    attendance(period.from,upTo).then(m=>{ if(!gone) setReport(m); },e=>{ if(!gone) setError(e.message); });
     return ()=>{ gone=true; };
-  },[period.from,period.to]);
+  },[period.from,upTo]);
   const readCards=()=>saveWork({action:'cards'}).then(r=>setCards(r.cards));
   useEffect(()=>{ readCards().catch(e=>setError(e.message)); },[]);
   const list=useMemo(()=>report ? periodRows(data,report,period,today,history,means) : [],[data,report,period,today,history,means]);
@@ -98,7 +101,7 @@ export default function ReportCards({data,today,tasks,history,means,excused=[],o
     await readCards();
     onChanged?.();
   }
-  const keyOf=(c,line)=>c.card.lowered.flatMap(l=>l.examples).find(e=>e.text===line)?.line||'';
+  const keyOf=(c,sentence)=>cardLines(c.card).find(l=>l.sentence===sentence)?.line||'';
   const older=(cards||[]).filter(c=>c.person===who && c.from===period.from && c.to===period.to && !c.newest);
   return <section aria-label="Report cards" style={box}>
     <div style={row}><b style={{fontSize:16}}>Report cards</b>
@@ -124,7 +127,9 @@ export default function ReportCards({data,today,tasks,history,means,excused=[],o
           <label style={{display:'grid',gap:4}}><span>Your note for {one.p.name} (optional)</span><textarea rows={3} maxLength={1500} value={note} style={{...field,width:'100%',boxSizing:'border-box'}} onChange={e=>{setNote(e.target.value);setState('');}}/></label>
           {one.p.sample.quality?.ratings.length>0 && <label style={{display:'flex',gap:8,alignItems:'center'}}><input type="checkbox" checked={rating} onChange={e=>setRating(e.target.checked)}/>Show your daily ratings on the card (never the notes you wrote with them)</label>}
           {hidden && <div style={muted}>The card shows the grade without your ratings: {card.grade}. With them it is {one.p.overall}.</div>}
-          <div style={row}><button type="button" disabled={today<period.ready || state==='busy'} style={today<period.ready?{...button,opacity:.6,cursor:'default'}:primary} onClick={send}>{state==='busy'?'Sending…':'Send to '+one.p.name}</button>
+          {partial && <div role="alert" style={{color:'#fcd34d'}}>The Hub or the Warehouse could not be read completely just now, so this card is not complete. You can send it when everything is back. The page tries again every minute.</div>}
+          {!partial && !one.p.complete && <div style={{color:'#fcd34d'}}>The Warehouse work of {one.p.name} cannot be counted, because the Warehouse does not know their Hub address. The card shows the Hub work only.</div>}
+          <div style={row}><button type="button" disabled={today<period.ready || partial || state==='busy'} style={today<period.ready || partial?{...button,opacity:.6,cursor:'default'}:primary} onClick={send}>{state==='busy'?'Sending…':'Send to '+one.p.name}</button>
             {again && <button type="button" style={button} onClick={()=>setAgain(false)}>Cancel</button>}
             {state && !['busy','sent'].includes(state) && <span role="alert" style={bad}>{state}</span>}</div>
         </div>

@@ -3,6 +3,7 @@
 // One report card as it is sent: white paper, for the screen, the phone and the printer (or "Save as PDF" in the print window).
 import { useRef, useState } from 'react';
 import { grade } from '../lib/work-grades';
+import { sentenceOf } from '../lib/work-cards';
 
 const ink='#14202e', quiet='#44546a', rule='1px solid #c9d3de';
 const tones={A:'#0b6b3a',B:'#0b6b3a',C:'#8a5a00',D:'#a03a10',F:'#a31515'};
@@ -28,14 +29,15 @@ function Example({area,item,extra,disagree}) {
   const [open,setOpen]=useState(false);
   const [words,setWords]=useState('');
   const [state,setState]=useState('');
+  const sentence=sentenceOf(area,item.text);
   async function send() {
     setState('busy');
-    try { await disagree.send(item.text,words); setOpen(false); setState(''); } catch(e) { setState(e.message); }
+    try { await disagree.send(sentence,words); setOpen(false); setState(''); } catch(e) { setState(e.message); }
   }
-  const said=disagree?.said?.find(r=>r.kind==='disagree' && r.line===item.text), answer=said && disagree.said.find(r=>r.answers===said.id);
+  const said=disagree?.said?.find(r=>r.kind==='disagree' && r.line===sentence), answer=said && disagree.said.find(r=>r.answers===said.id);
   return <div data-line data-more={extra?'':undefined} style={{display:extra===true?'none':'grid',gridTemplateColumns:'minmax(0,1fr) 52px',gap:10,padding:'5px 0',borderTop:'1px solid #e3e9ef'}}>
     <div>{item.text}
-      {said && <div style={{color:'#7a3b00',fontWeight:600}}>You disagreed: “{said.words}”{answer ? <span style={{color:answer.accepted?'#0b6b3a':ink}}> · {answer.accepted ? 'Accepted. It is taken off your grade.' : 'The line stays.'}{answer.words ? ' “'+answer.words+'”' : ''}</span> : ' · Waiting for an answer'}</div>}
+      {said && <div style={{color:'#7a3b00',fontWeight:600}}>You disagreed: “{said.words}”{answer ? <span style={{color:answer.accepted?'#0b6b3a':ink}}> · {answer.accepted ? item.line ? 'Accepted. It does not count any more.' : 'Accepted.' : 'The line stays.'}{answer.words ? ' “'+answer.words+'”' : ''}</span> : ' · Waiting for an answer'}</div>}
       {disagree?.send && !said && <span data-screen>{' '}<button type="button" aria-label={'I disagree with: '+area+', '+item.text} aria-expanded={open} style={{background:'none',border:0,padding:'2px 0',color:'#0b4a8f',textDecoration:'underline',cursor:'pointer',font:'inherit'}} onClick={()=>setOpen(!open)}>I disagree</button></span>}
       {open && <div data-screen style={{display:'grid',gap:7,margin:'7px 0'}}>
         <label>Why do you disagree?<textarea value={words} maxLength={1000} rows={3} onChange={e=>setWords(e.target.value)} style={{display:'block',width:'100%',boxSizing:'border-box',border:'1px solid #5a6b7e',borderRadius:2,padding:8,background:'#fff',color:ink,font:'inherit'}}/></label>

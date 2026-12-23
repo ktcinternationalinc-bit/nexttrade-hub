@@ -126,7 +126,7 @@ function Editor({task,members,names,today,onSave,onClose}) {
       <button type="button" disabled={busy} style={button} onClick={onClose}>Cancel</button>
     </div>
     {task && <details><summary style={{cursor:'pointer',color:'#bae1ff',fontWeight:650}}>History · {plural(task.history.length,'version')}</summary>
-      {task.history.map(h=><div key={h.version} style={{padding:'7px 0',borderBottom:'1px solid #2e4259'}}>
+      {task.history.map(h=><div key={h.version+h.effective} style={{padding:'7px 0',borderBottom:'1px solid #2e4259'}}>
         <b>From {date(h.effective)}</b> · {h.rule.on?'On':'Off'} · {h.rule.name} · {allowed(h.rule)}{timed(h.rule.starts)?' · '+h.rule.rate+' then '+h.rule.rateAfter+' points an hour':''}
         <div style={muted}>{h.rule.people.length?share(h.rule.people,names):'Nobody'}{h.version===0?' · the first list, from the owners already in the Hub':h.by?' · saved by '+(names.get(h.by)||'the owner'):''}</div></div>)}
     </details>}
@@ -238,11 +238,11 @@ export function Confirm({list,names,onAnswer}) {
   const [note,setNote]=useState({});
   const [state,setState]=useState({});
   async function answer(w,yes) {
-    const key=w.task+w.day;
+    const key=w.task+w.day+w.version;
     setState({...state,[key]:'busy'});
     try { await onAnswer(w,yes,note[key]||''); setState({...state,[key]:yes?'Confirmed':'Sent back'}); } catch(e) { setState({...state,[key]:'!'+e.message}); }
   }
-  return <>{list.map(w=>{const key=w.task+w.day, s=state[key]||'';
+  return <>{list.map(w=>{const key=w.task+w.day+w.version, s=state[key]||'';
     return <div key={key} style={{...row,padding:'9px 0',borderBottom:'1px solid #2e4259'}}>
       <span style={{minWidth:240}}><b>{w.name}</b><br/><span style={muted}>{date(w.day)}{names?' · '+(names.get(w.person)||'Former team member'):''}{w.note?' · “'+w.note+'”':''}</span></span>
       {['Confirmed','Sent back'].includes(s) ? <b role="status" style={fine}>{s}</b> : <>

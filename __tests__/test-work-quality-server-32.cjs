@@ -34,7 +34,7 @@ function database(tables,{fail=[],rpc={}}={}) {
     return q;
   },rpc(name,args){return rpc[name](args)}};
 }
-const {withWarnings,openWork,qualityFacts,readTasks,saveTask,saveRating,saveAnswer,buildOrder,taskItems}=require('../src/lib/work-quality-server');
+const {once,withWarnings,openWork,qualityFacts,readTasks,saveTask,saveRating,saveAnswer,buildOrder,taskItems}=require('../src/lib/work-quality-server');
 const {workDays}=require('../src/lib/work-grade-server');
 const id=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-4'+String(n).repeat(3)+'-8'+String(n).repeat(3)+'-'+String(n).repeat(12);
 const [ADA,BEN,CAM,BOSS]=[1,2,3,9].map(id);
@@ -69,7 +69,7 @@ function world() {
     warehouse_reference_index_24:[{order_id:41,release:'1009-41'}],
     accounting_invoices:[{id:'i1',release_number:'1009-41',record_status:'active',created_at:et('2026-12-22','09:00'),created_by:ADA,approved_at:et('2026-12-24','09:00'),approval_status:'approved',invoice_number:'INV 7'}],
     bank_transactions:[{id:'b1',classification:'customer_payment',date:'2026-12-23',created_at:et('2026-12-23','19:00')},{id:'b2',classification:'customer_payment',date:'2026-12-26',created_at:et('2026-12-26','19:00')}],
-    accounting_invoice_payments:[{id:'p1',bank_transaction_id:'b1',accounting_invoice_id:'i1',created_at:et('2026-12-24','10:00')},{id:'p2',bank_transaction_id:'b2',accounting_invoice_id:'i1',created_at:et('2026-12-28','09:00'),voided:true}],
+    accounting_invoice_payments:[{id:'p1',bank_transaction_id:'b1',accounting_invoice_id:'i1',created_at:et('2026-12-24','10:00')},{id:'p2',bank_transaction_id:'b2',accounting_invoice_id:'i1',created_at:et('2026-12-28','09:00'),voided:true,voided_at:et('2026-12-28','10:00')}],
     order_deposit_links:[],vendor_bills:[],
     preload_invoice_history_1:[{id:71,at:et('2026-12-24','11:00'),invoice_id:'i1',details:{before:{approval_status:'approved'},after:{approval_status:'internal_review'}}},{id:72,at:et('2026-12-28','11:00'),invoice_id:'i1',details:{before:{approval_status:'approved'},after:{approval_status:'internal_review'}}},
       {id:73,at:et('2026-12-28','12:00'),invoice_id:'i1',details:{before:{terms:'a'},after:{terms:'b'}}}],
@@ -95,10 +95,11 @@ if(require.main!==module) return;
   const docs=q=>q.items.filter(i=>i.task==='invoice_docs');
   assert.deepEqual(docs(ada)[0].days,[['2026-12-25',69,0.7],['2026-12-26',28,0.7]]);
   assert.equal(docs(ben)[0].days[0][2],0.3); assert.equal(docs(ada)[0].label,'Order 1009-41'); assert.equal(docs(cam).length,0);
-  // money: matched in time, and a cancelled match is no match
+  // money: matched in time. A cancelled match was on time, and gives a new clock from the moment it was cancelled.
   const money=ada.items.filter(i=>i.task==='deposit_in');
   assert.deepEqual(money.map(i=>[i.label,i.days]),[['Customer payment of 2026-12-23 for order 1009-41',[['2026-12-24',100,1]]],
-    ['Customer payment of 2026-12-26',[['2026-12-28',90,1],['2026-12-29',60,1]]]]);
+    ['Customer payment of 2026-12-26',[['2026-12-28',100,1]]],['Customer payment of 2026-12-26',[['2026-12-29',90,1]]]]);
+  assert.deepEqual(money.map(i=>i.line),['deposit_in|pb1','deposit_in|pb2','deposit_in|pb2'],'the key is the record, not its words');
   // CRM: every workday, not on a vacation day, not on Sunday, and today only when it is done
   assert.deepEqual(cam.items.filter(i=>i.task==='crm').map(i=>[i.label.slice(5),i.days[0][1]]),[...['14','15','16','17','18','19','21','22'].map(d=>['12-'+d,0]),['12-23',0],['12-24',100],['12-25',0],['12-28',0],['12-29',100]]);
   assert.deepEqual(ben.items.filter(i=>i.task==='wire_final').map(i=>i.days[0].slice(0,2)),[['2026-12-24',100],['2026-12-28',0]]);
@@ -142,6 +143,41 @@ if(require.main!==module) return;
   // A wrong date in the past, put right the same day, is no miss. Left until the next day it is one.
   const wrong=(day,clock)=>gone([at('2026-12-14','08:00','2026-12-20 09:00'),at('2026-12-15','13:15','2026-12-01 09:00'),at(day,clock,'2026-12-17 09:00')],{ship:[at(day,clock,et('2026-12-17','15:00'))]}).map(i=>i.scores.every(([,s])=>s===100));
   assert.deepEqual(wrong('2026-12-15','13:30'),[true]); assert.deepEqual(wrong('2026-12-16','10:00'),[false,true]);
+  // Reopened for a correction, or an invoice made again: what was on time stays on time.
+  const again=buildOrder('5',{load:[loaded],stage:[at('2026-12-23','09:00','preload'),at('2026-12-24','16:00','shipped'),at('2026-12-28','09:00','preload'),at('2026-12-29','09:00','shipped')],
+    ship:[at('2026-12-23','09:00',''),at('2026-12-24','16:00',et('2026-12-24','15:50')),at('2026-12-28','09:00','')]},null,'1009-5',null);
+  assert.deepEqual([again.shipped,again.sent,again.unseen,again.back.shipped],[Date.parse(et('2026-12-24','15:50')),Date.parse(et('2026-12-29','09:00')),['left'],[[Date.parse(et('2026-12-28','09:00')),Date.parse(et('2026-12-29','09:00'))]]]);
+  assert.deepEqual(taskItems(shipDay,{orders:[again],money:[],bills:[]},[],now).map(i=>i.scores),[[['2026-12-24',100]]]);
+  const remade=world(); remade.accounting_invoices[0]={...remade.accounting_invoices[0],created_at:et('2026-12-28','09:00')};
+  const paperDays=async w=>(await qualityFacts(database(w),people,rows,now)).people[ADA].items.find(i=>i.task==='invoice_docs').days.length, lateInvoice=await paperDays(remade);
+  remade.accounting_invoices.push({id:'i0',release_number:'1009-41',record_status:'void',created_at:et('2026-12-22','09:00')}); assert.ok(await paperDays(remade)<lateInvoice,'the cancelled first invoice was in time');
+  // Lines the bank has not settled, and second copies, are no money that arrived.
+  const bank=world(); bank.bank_transactions[0].pending=true; bank.bank_transactions[1].review_status='duplicate';
+  assert.equal((await qualityFacts(database(bank),people,rows,now)).people[ADA].items.filter(i=>i.task==='deposit_in').length,0);
+  // A validated bill that is opened again gets a new clock, and the first check stays on time.
+  const checked=world(); checked.work_task_rules_32.push({id:5,task:'own_bills',version:1,effective:'2026-12-14',created_at:et('2026-12-23','09:00'),rule:{...base,name:'Check bills',starts:'bill_in',done:'bill_validated',hours:24,people:share([BEN,100])}});
+  checked.vendor_bills.push({id:'v9',record_status:'active',created_at:et('2026-12-22','09:00'),validation_status:'validated',validated_at:et('2026-12-29','13:00')});
+  checked.hub_audit_log.push({id:20,at:et('2026-12-22','11:00'),actor_id:BEN,action:'bill_validated',entity_id:'v9'},{id:21,at:et('2026-12-28','11:00'),actor_id:ADA,action:'bill_validation_reopened',entity_id:'v9'},{id:22,at:et('2026-12-29','13:00'),actor_id:BEN,action:'bill_validated',entity_id:'v9'});
+  const billDays=async w=>(await qualityFacts(database(w),people,rows,now)).people[BEN].items.filter(i=>i.task==='own_bills').map(i=>i.days.map(d=>d.slice(0,2)));
+  assert.deepEqual(await billDays(checked),[[['2026-12-22',100]],[['2026-12-29',96]]]);
+  checked.vendor_bills[0]={...checked.vendor_bills[0],validation_status:'pending'}; checked.hub_audit_log.pop(); assert.deepEqual(await billDays(checked),[[['2026-12-22',100]],[['2026-12-29',92]]]);
+  // Vacation: nobody there, so no late hour. Finished on time on a day off: the credit still counts.
+  const off=people.map(p=>p.id===ADA ? {...p,calendar:{off:{},vacation:{'2026-12-24':true,'2026-12-25':true}}} : p), solo=world();
+  solo.work_task_rules_32[0].rule={...solo.work_task_rules_32[0].rule,people:share([ADA,100])};
+  const oneDoc=(await qualityFacts(database(solo),off,rows,now)).people[ADA].items.find(i=>i.task==='invoice_docs');
+  assert.deepEqual([oneDoc.due,oneDoc.days],[Date.parse(et('2026-12-26','08:30')),[['2026-12-26',88,1]]],'due on a vacation day: the same hour of the first day back');
+  solo.work_delivery_24[0].first_yes=et('2026-12-24','10:00'); assert.deepEqual((await qualityFacts(database(solo),off,rows,now)).people[ADA].items.find(i=>i.task==='invoice_docs').days,[['2026-12-24',100,1]]);
+  // A task that counts Sundays keeps its Sunday results.
+  const sundays=world(); sundays.work_task_rules_32[0].rule={...sundays.work_task_rules_32[0].rule,sunday:true}; sundays.work_delivery_24[0].first_yes=et('2026-12-28','10:00');
+  assert.ok((await qualityFacts(database(sundays),people,rows,now)).people[ADA].items.find(i=>i.task==='invoice_docs').days.some(d=>d[0]==='2026-12-27'));
+  // Two late wires on one day, counted for two people: each has its own key.
+  const twoWires=(await qualityFacts(database(world()),people,[...rows,{person:ADA,date:'2026-12-28',kind:'wire_timely_fail',n:1}],now)).people[BEN].items.filter(i=>i.task==='wire_final').map(i=>i.line);
+  assert.deepEqual(twoWires,['wire_final|2026-12-24 on time 1','wire_final|2026-12-28 late 1','wire_final|2026-12-28 late 2']);
+  // The Warehouse did not answer: a task on Warehouse work calls nobody late. With an answer it does.
+  const scans=world(); scans.work_task_rules_32.push({id:6,task:'own_scans',version:1,effective:'2026-12-14',rule:{...base,name:'Scan the yard',starts:'workday',done:'work',kinds:['scan_in'],people:share([BEN,100])}});
+  const scanDays=async (more,blind)=>(await qualityFacts(database(scans),people,[...rows,...more],now,blind)).people[BEN].items.filter(i=>i.task==='own_scans').map(i=>i.days[0].slice(0,2)), seen=[{person:BEN,date:'2026-12-22',kind:'scan_in',n:4}];
+  assert.deepEqual(await scanDays(seen,new Set([BEN])),[['2026-12-22',100]]); assert.equal((await scanDays(seen)).length,13);
+  assert.equal((await qualityFacts(database(world()),people,rows,now,new Set([CAM]))).people[CAM].items.filter(i=>i.task==='crm').length,13,'CRM work is Hub work: it needs no Warehouse');
   console.log('PASS facts from tickets, orders, documents, money, calendar work, wires, mistakes and ratings');
 
   assert.equal(await qualityFacts(database(world()),people,rows,Date.parse('2026-12-13T20:00:00Z')),null,'nothing before the first day');
@@ -165,6 +201,10 @@ if(require.main!==module) return;
     const broken=await workDays(database(world(),{rpc:summary,fail:['tickets']}),{id:BOSS,role:'super_admin'},{},quiet);
     assert.equal(broken.qualityFailed,true); assert.ok(!broken.quality && broken.scope.length);
   } finally { global.Date=Real; }
+  // The long records are read once in 5 minutes on the live Hub. A failed read is tried again at once.
+  let reads=0; const get=async()=>{ reads++; if(reads===1) throw Error('down'); return reads; };
+  await assert.rejects(once('a',get,'production')); await new Promise(r=>setTimeout(r)); assert.equal(await once('a',get,'production'),2); assert.equal(await once('a',get,'production'),2); assert.equal(await once('a',get,''),3,'a test always reads');
+  const clock=Date.now; Date.now=()=>clock()+301000; assert.equal(await once('a',get,'production'),4); Date.now=clock;
   console.log('PASS scope, missing tables and unreadable records');
 
   // saving

@@ -13,6 +13,7 @@ const {addManagement}=require('../src/lib/work-management');
 const {memberTime}=require('../src/lib/supervisor-time');
 const {taskAlerts,ringing,taskMark}=require('../src/lib/work-alerts-server');
 const near=(a,b,what,room=.051)=>assert.ok(Math.abs(a-b)<=room,(what||'')+' '+a+' is not '+b);
+const id0='88888888-8888-4888-8888-888888888888';
 const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the December cards can go out
 
 (async()=>{
@@ -53,6 +54,8 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   assert.equal(await done(ADA,{version:1,undo:true}),200); assert.equal(await done(ADA,{version:2}),200);
   const say=(who,x,owner)=>cards.saveConfirm(db,who,{task:'own_photos',day:'2027-01-01',version:3,yes:true,...x},owner).then(r=>r.status);
   assert.equal(await say(ADA),403); assert.equal(await say(CAM),403); assert.equal(await say(BEN,{yes:'yes'}),400); assert.equal(await say(BEN,{yes:false}),400,'No needs a reason'); assert.equal(await say(BEN,{version:2}),409);
+  // Another person confirms from today on: also the Done of an earlier day.
+  T.work_task_rules_32.push({id:9,task:'own_photos',version:2,effective:'2027-01-02',created_at:et('2026-12-29','09:00'),changed_by:BOSS,rule:{...pressed,checker:CAM}}); assert.equal(await say(BEN),403); assert.equal(await say(CAM,{yes:false}),400,'only the reason is missing'); T.work_task_rules_32.pop();
   assert.equal(await say(BEN,{yes:false,note:'Two are missing'}),200); assert.equal((await openWork(db,people,rows,now)).open.find(i=>i.task==='own_photos').state,'refused');
   assert.equal(await done(ADA,{version:4}),200); assert.equal(await say(BOSS,{version:5},true),200); assert.equal(await done(ADA,{version:6}),409,'confirmed stays confirmed');
   assert.deepEqual(await photos(ADA),[['2026-12-18',0],['2026-12-25',0],['2027-01-01',100]]);
@@ -62,7 +65,7 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   db=start(); T=db.tables;
   const before=(await qualityFacts(db,people,rows,now)).people, docs=q=>q.items.filter(i=>i.task==='invoice_docs').length;
   assert.equal(docs(before[ADA])+docs(before[BEN]),2);
-  const excuse=x=>cards.saveExcuse(db,BOSS,{line:'invoice_docs|Order 1009-41',name:'Invoice: Order 1009-41',counts:false,note:'The port was closed',version:0,...x}).then(r=>r.status);
+  const excuse=x=>cards.saveExcuse(db,BOSS,{line:'invoice_docs|o41',name:'Invoice: Order 1009-41',counts:false,note:'The port was closed',version:0,...x}).then(r=>r.status);
   for(const [x,status] of [[{note:''},400],[{line:'x'},400],[{line:'DROP|x'},400],[{line:null},400],[{counts:'no'},400],[{counts:true},400],[{version:3},409]]) assert.equal(await excuse(x),status,JSON.stringify(x));
   assert.equal(await excuse({}),200); assert.equal(await excuse({}),409);
   facts=await qualityFacts(db,people,rows,now); assert.equal(docs(facts.people[ADA])+docs(facts.people[BEN]),0,'nobody loses for it'); assert.equal(facts.excused.length,1);
@@ -81,7 +84,8 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
     w.shipping_rates.push({id:1,created_at:et('2026-12-22','10:00'),destination:'Ottawa',notes:''}); w.shipping_bookings.push({id:1,created_at:et('2026-12-28','14:00'),notes:'for tkt-0502'}); return database({...w,...extra}); };
   db=rated(); facts=await qualityFacts(db,people,rows,now);
   const asked=facts.people[CAM].items.filter(i=>i.task==='rates');
-  assert.deepEqual(asked.map(i=>[i.label,i.days.map(d=>d[1])]),[['Ticket TKT-0501',[100]],['Ticket TKT-0502',[36]],['Ticket TKT-0503',[52,...Array(asked[2].days.length-1).fill(0)]]]);
+  assert.deepEqual(asked.map(i=>[i.label,i.days.map(d=>d[1])]),[['Ticket TKT-0501',[100]],['Ticket TKT-0502',[92]],['Ticket TKT-0503',[52,...Array(asked[2].days.length-1).fill(0)]]]);
+  // 0502 was due on Saturday the 26th, a vacation day of the only person: it moves to Monday, the same hour.
   assert.equal(asked[2].days[0][0],'2026-12-16','an old ticket starts with a full clock on December 14'); assert.ok(!/Lyon|Secret|Bergen/.test(JSON.stringify(facts)),'no title leaves the server');
   assert.deepEqual((await openWork(db,people,rows,now)).open.filter(i=>i.task==='rates').map(i=>[i.label,i.url,i.late]),[['Ticket TKT-0503','/?tkt=0503',true]]);
 
@@ -100,7 +104,7 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   const card=buildCard(row,person,{period,tasks:facts.tasks});
   sums(card); assert.equal(card.grade,row.beforeRating,'without the rating'); assert.deepEqual(card.ratings,[]); assert.ok(!/never shown|private words|Ben|Cam/.test(JSON.stringify(card)));
   assert.match(card.lowered.find(l=>l.area==='Tickets').examples[0].text,/^T-9: \d+ workdays past its due date \(Tue, Dec 1\), no update for \d+ workdays$/); assert.match(card.next[0],/^Close or update T-9\. It loses points every workday\.$/); const paper=card.lowered.find(l=>l.area==='Invoice and client documents');
-  assert.match(paper.examples[0].text,/^Order 1009-41: Due Dec 25, 8:30 AM\. Finished Dec 26, 2:30 PM$/); assert.equal(paper.examples[0].line,'invoice_docs|Order 1009-41'); assert.match(paper.note,/your share is 70%/);
+  assert.match(paper.examples[0].text,/^Order 1009-41: Due Dec 25, 8:30 AM\. Finished Dec 26, 2:30 PM$/); assert.equal(paper.examples[0].line,'invoice_docs|o41'); assert.match(paper.note,/your share is 70%/);
   assert.ok(card.next.some(t=>t.startsWith('Weekly yard photos: Press Done in My tasks')) && card.next.length<=5); assert.ok(/^Mon, Dec 14: started at 10:05 AM, finished at 4:10 PM, 6\.0 hours logged instead of 8$/.test(card.lowered.find(l=>l.area==='Attendance').examples.find(e=>e.text.includes('Dec 14')).text));
   const open=buildCard(row,person,{period,tasks:facts.tasks,showRating:true});
   assert.equal(open.grade,row.overall); assert.deepEqual(open.ratings,[{date:'2026-12-23',points:-20}]); near(open.rated,row.overall-row.beforeRating);
@@ -112,7 +116,12 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   assert.deepEqual(cleanCard({...card,secret:'x',grade:950,parts:[{...card.parts[0],note:'x'}]}).grade,100); assert.ok(!('secret' in cleanCard({...card,secret:'x'})));
   assert.equal(cleanCard({...card,from:'x'}),null); assert.equal(cleanCard(null),null); assert.equal(cleanCard({...card,name:'<img onerror=1>'}).name,'img onerror=1');
   assert.deepEqual(cleanCard(card),card,'cleaning twice changes nothing');
-  assert.ok(cardLines(card).every(l=>l.text));
+  assert.ok(cardLines(card).every(l=>l.sentence)); assert.equal(new Set(cardLines(card).map(l=>l.sentence)).size,cardLines(card).length);
+  // Two daily tasks on one day, and two payments of one day, read the same: each line still belongs to one piece of work.
+  const twin=(line,text='Tue, Dec 15: Not done that day')=>({line,text,cost:1}), twins=cleanCard({...card,lowered:[{area:'Calls',note:'',cost:2,examples:[twin('own_a|2026-12-15')]},{area:'Mail',note:'',cost:2,examples:[twin('own_b|2026-12-15')]},
+    {area:'Money',note:'',cost:2,examples:[twin('deposit_in|p1','Customer payment'),twin('deposit_in|p2','Customer payment')]},{area:'Mail',note:'',cost:2,examples:[twin('own_c|2026-12-15')]}]});
+  assert.deepEqual(cardLines(twins).map(l=>[l.sentence,l.line]),[['Calls: Tue, Dec 15: Not done that day','own_a|2026-12-15'],['Mail: Tue, Dec 15: Not done that day','own_b|2026-12-15'],['Money: Customer payment','deposit_in|p1'],['Money: Customer payment (2)','deposit_in|p2'],['Mail (2): Tue, Dec 15: Not done that day','own_c|2026-12-15']]);
+  assert.deepEqual(cleanCard(twins),twins);
 
   // ── sending, reading, disagreeing, answering ──
   db=database(w); T=db.tables;
@@ -120,8 +129,8 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   assert.equal(await send({},now),400,'not before the period is over'); assert.equal(await send({card:{...card,to:'2026-12-20'}}),400); assert.equal(await send({card:{...card,person:BOSS}}),400); assert.equal(await send({card:{}}),400);
   assert.equal(await send({}),200); assert.equal(await send({}),409); assert.equal(await send({version:1,note:'Corrected'}),200);
   assert.equal(T.work_report_cards_32.length,2); assert.equal(T.work_report_cards_32[0].note,'Good start.\nMore speed on papers.','the sent card is untouched');
-  const text=paper.examples[0].text, reply=(who,x)=>cards.saveReply(db,who,{card:2,kind:'disagree',line:text,words:'The customer asked us to wait',...x}).then(r=>r.status);
-  assert.equal(await reply(BEN),404,'never another person’s card'); assert.equal(await reply(ADA,{line:'made up'}),400); assert.equal(await reply(ADA,{words:'no'}),400); assert.equal(await reply(ADA,{card:'2'}),404); assert.equal(await reply(ADA),200); assert.equal(await reply(ADA),409);
+  const text='Invoice and client documents: '+paper.examples[0].text, reply=(who,x)=>cards.saveReply(db,who,{card:2,kind:'disagree',line:text,words:'The customer asked us to wait',...x}).then(r=>r.status);
+  assert.equal(await reply(BEN),404,'never another person’s card'); assert.equal(await reply(ADA,{line:'made up'}),400); assert.equal(await reply(ADA,{line:paper.examples[0].text}),400,'the task belongs to the sentence'); assert.equal(await reply(ADA,{words:'no'}),400); assert.equal(await reply(ADA,{card:'2'}),404); assert.equal(await reply(ADA),200); assert.equal(await reply(ADA),409);
   assert.equal(await reply(ADA,{kind:'read'}),200); assert.equal(await reply(ADA,{kind:'read'}),200); assert.equal(T.work_card_replies_32.length,2,'read is saved once');
   const id=T.work_card_replies_32.find(r=>r.kind==='disagree').id, answer=x=>cards.answerReply(db,BOSS,{reply:id,accepted:true,words:'You are right',...x}).then(r=>r.status);
   assert.equal(await answer({accepted:'yes'}),400); assert.equal(await answer({reply:99}),404); assert.equal(await answer({}),200); assert.equal(await answer({}),409);
@@ -153,7 +162,7 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   who={userId:CAM,role:'team',db}; assert.deepEqual(await get('?me=1'),[200,{show:true}]); assert.equal(await post({action:'reply',card:1,kind:'read',person:ADA}),404,'a name sent by the page is ignored'); assert.equal(await post({action:'constructor'}),400);
 
   // ── task alerts: off until switched on, once for each piece of work, never for the time before ──
-  const item={task:'x',label:'Order 5',start:100,by:200*3600000,starts:'shipped'};
+  const item={task:'x',line:'x|o5',label:'Order 5',start:100,by:200*3600000,starts:'shipped'};
   assert.equal(ringing('task_started',[item],0,1000).length,1); assert.equal(ringing('task_started',[item],101,1000).length,0,'started before the alert was switched on'); assert.equal(ringing('task_due_soon',[item],0,197*3600000).length,0);
   assert.equal(ringing('task_due_soon',[item],0,199*3600000).length,1); assert.equal(ringing('task_late',[item],0,199*3600000).length,0); assert.equal(ringing('task_late',[item],0,201*3600000).length,1);
   assert.equal(ringing('task_late',[{...item,starts:'weekly'}],0,201*3600000).length,0,'calendar work does not ring'); assert.notEqual(taskMark('task_late',item),taskMark('task_late',{...item,by:1}));
@@ -164,7 +173,11 @@ const late=Date.parse('2027-01-04T15:00:00Z');   // Monday, January 4, 2027: the
   await taskAlerts(db,{task_late:{on:true,on_since:et('2026-12-15','00:00'),people:null,next:[]}},{},now,claim);
   const rate=claimed.find(c=>c[2]==='TASK:rates'); assert.ok(rate,JSON.stringify(claimed)); assert.deepEqual([...rate[3]].sort(),[CAM,BOSS].sort(),'the person responsible, and the owner');
   assert.ok(claimed.length<=20);
-  db.tables.attendance_calendar_30.push({person:CAM,day:'2026-12-29'}); claimed.length=0;
+  // One without anybody to ring never blocks the others, and more than 100 marks are read in parts.
+  const crowd=rated({hub_alert_marks:[]}); for(let i=0;i<150;i++) crowd.tables.tickets.push(ticket('07'+String(i).padStart(3,'0'),'Freight to Oporto',et('2026-12-15','10:00')));
+  crowd.tables.work_task_rules_32.find(r=>r.task==='rates').rule={...rateRule,people:share([id0,100])};
+  const nobody=[]; await taskAlerts(crowd,{task_late:{on:true,on_since:et('2026-12-15','00:00'),people:null,next:[]}},{},now,async(d,mark,k,subject,to)=>{ nobody.push(to); return false; }); assert.ok(nobody.length>150 && nobody.every(to=>to.includes(BOSS)));
+  db.tables.attendance_calendar_30.push({person:CAM,kind:'vacation',period:'2026-12-29',day:'2026-12-29'}); claimed.length=0;
   await taskAlerts(db,{task_late:{on:true,on_since:et('2026-12-15','00:00'),people:null,next:[]}},{},now,claim); assert.deepEqual(claimed.find(c=>c[2]==='TASK:rates')[3],[BOSS],'nobody rings on a vacation day');
   console.log('PASS report cards, Done and confirm, does not count, rates for tickets, own page, task alerts');
 })().catch(error=>{ console.error(error); process.exit(1); });

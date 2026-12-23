@@ -1,7 +1,7 @@
 // Reads what the Hub already records and turns it into the Quality grade facts of each person, from December 14, 2026.
 // Server only. Examples carry a ticket, order or invoice number and dates. Never a title, a name, an amount or a comment.
-import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItem, resultDays, loadMoment, sharesOn, withOkay, isSunday, dayEnd, startWords } from './work-quality';
-import { startingRules, taskList, ruleOn, checkRule, newTaskKey } from './work-tasks';
+import { etDay, dayStart, qualityStart, ticketDays, orderItems, arrivalItems, covered, dueWith, firstDone, resultDays, loadMoment, sharesOn, withOkay, isSunday, dayEnd, startWords } from './work-quality';
+import { startingHistory, taskList, ruleOn, checkRule, newTaskKey, warehouseKind } from './work-tasks';
 import { asksForRate, firstAnswer } from './work-rates';
 import { releasesOf, stageRank } from './order-lifecycle';
 import { relKey } from './profitability';
@@ -22,10 +22,23 @@ async function readAll(query,most=60000) {
     if(out.length>=most) throw Error('Too many records');
   }
 }
-async function readIn(ids,query) {
+export async function readIn(ids,query,size=100) {
   const list=[...ids], parts=[];
-  for(let i=0;i<list.length;i+=100) parts.push(list.slice(i,i+100));
+  for(let i=0;i<list.length;i+=size) parts.push(list.slice(i,i+size));
   return (await Promise.all(parts.map(part=>readAll(()=>query(part))))).flat();
+}
+
+// The grade page asks again every minute. The long records are read once in 5 minutes and shared, to spare the database.
+// What somebody saves on these screens (rules, ratings, answers, Done, "does not count", report cards) is always read fresh.
+const keptFor=5*60000, kept=new Map();
+export function once(name,read,env=process.env.VERCEL_ENV) {
+  if(!env) return read();
+  const before=kept.get(name), now=Date.now();
+  if(before && now-before.at<keptFor) return before.answer;
+  const answer=read();
+  kept.set(name,{at:now,answer});
+  answer.catch(()=>{ if(kept.get(name)?.answer===answer) kept.delete(name); });   // a failed read is tried again at once
+  return answer;
 }
 
 async function read(query) {
@@ -39,10 +52,10 @@ export async function readTasks(db) {
   try {
     const [versions,difficulty,duties]=await Promise.all([
       readAll(()=>db.from('work_task_rules_32').select('task,version,effective,rule,changed_by,created_at').order('id')),
-      read(()=>db.from('work_difficulty_versions').select('owners').order('version',{ascending:false}).limit(1)),
+      readAll(()=>db.from('work_difficulty_versions').select('version,effective,owners').order('version')),
       read(()=>db.from('work_delivery_owners_24').select('duty,person'))
     ]);
-    return taskList(versions,startingRules(difficulty[0]?.owners||{},Object.fromEntries(duties.map(d=>[d.duty,d.person]))));
+    return taskList(versions,startingHistory(difficulty,Object.fromEntries(duties.map(d=>[d.duty,d.person]))));
   } catch(error) {
     if(missing(error)) return null;
     throw error;
@@ -53,7 +66,8 @@ const latest=(rows,key)=>{
   for(const r of rows) if(!(map.get(key(r))?.version>r.version)) map.set(key(r),r);
   return [...map.values()];
 };
-export const lineKey=(task,label)=>task+'|'+label;
+// The key of one piece of work: its own number in the Hub, never its words, because the words can change.
+export const lineKey=(task,ref)=>task+'|'+ref;
 export async function readSettings(db) {
   const [last]=await read(()=>db.from('work_settings_32').select('version,own_view').order('version',{ascending:false}).limit(1));
   return {version:last?.version??0,ownView:last?.own_view===true};
@@ -67,7 +81,7 @@ const readAnswers=db=>readAll(()=>db.from('work_mistakes_32').select('event,invo
 // ── tickets ──
 const quiet=/^(🔒 CLOSED by |📎 Attached:)/u;
 const realText=text=>String(text||'').replace(/<[^>]*>|&nbsp;|\s/gi,'')!=='' && !quiet.test(text);
-async function ticketFacts(db,works,today) {
+const ticketRecords=db=>once('tickets',async ()=>{
   const since=new Date(dayStart(qualityStart)).toISOString();
   const states=await readAll(()=>db.from('ticket_grade_states_22').select('seq,ticket,recorded,owner_id,due,phase').order('seq'));
   const tickets=(await readIn(new Set(states.map(s=>s.ticket)),ids=>db.from('tickets')
@@ -77,6 +91,10 @@ async function ticketFacts(db,works,today) {
     readAll(()=>db.from('ticket_comments').select('id,ticket_id,created_by,created_at,comment_text').eq('is_system',false).gte('created_at',since).order('id')),
     readAll(()=>db.from('audit_log').select('id,record_id,changed_by,created_at,old_values,new_values').eq('table_name','tickets').eq('action','update').gte('created_at',since).order('id'))
   ]);
+  return {states,tickets,comments,changes};
+});
+async function ticketFacts(db,works,today) {
+  const {states,tickets,comments,changes}=await ticketRecords(db);
   // The Hub began to write down ticket owners and dates on December 15. A ticket that nobody changed before that was the same the day before.
   const moved=new Map();
   const updates=new Map(), touched=(ticket,person,at)=>{
@@ -124,37 +142,37 @@ function askedLine(t,closed) {
 async function rateFacts(db,asked) {
   if(!asked.length) return [];
   const since=new Date(Math.min(...asked.map(a=>a.made))).toISOString();
-  const [rates,quotes,bookings]=await Promise.all([
+  const [rates,quotes,bookings]=await once('rates '+since,()=>Promise.all([
     readAll(()=>db.from('shipping_rates').select('id,created_at,destination,port_of_discharge,notes,booking_notes,shipment_reference').gte('created_at',since).order('id')),
     readAll(()=>db.from('shipping_quotes').select('id,created_at,destination,port_of_discharge,notes,shipment_reference').gte('created_at',since).order('id')),
     readAll(()=>db.from('shipping_bookings').select('id,created_at,notes,order_number,shipment_reference').gte('created_at',since).order('id'))
-  ]);
+  ]));
   const lines=[...rates,...quotes,...bookings].map(r=>({at:Date.parse(r.created_at),places:[r.destination,r.port_of_discharge],
     texts:[r.notes,r.booking_notes,r.order_number,r.shipment_reference].filter(Boolean)}));
   // A ticket that was closed without a rate stops there. It never earns credit for that.
-  return asked.map(a=>({arrived:a.arrived,done:firstAnswer(lines,a,a.made),closed:a.closed,loading:null,label:a.label,url:'/?tkt='+a.id}));
+  return asked.map(a=>({arrived:a.arrived,done:firstAnswer(lines,a,a.made),closed:a.closed,loading:null,ref:'t'+a.id,label:a.label,url:'/?tkt='+a.id}));
 }
 
 // ── orders ──
+// The first time the order got to a stage. An order that is opened again for a correction keeps it.
 // unseen = it stood there already when the Hub looked the first time, so nobody knows when it was done.
-function reached(facts,name,rank) {
-  const value=time(facts[name]?.at(-1)?.value);
-  const stages=facts.stage||[];
-  if(value!=null || !(stageRank(stages.at(-1)?.value)>=rank)) return {at:value,unseen:false};
-  // The Warehouse gave no clear time. Use the first moment the Hub saw it, never a later one.
-  let first=-1;
-  stages.forEach((s,i)=>{ if(stageRank(s.value)<rank) first=-1; else if(first<0) first=i; });
-  return {at:stages[first].at,unseen:first===0};
+function reached(facts,name,stage) {
+  const rank=stageRank(stage), seen=firstDone((facts.stage||[]).filter(s=>stageRank(s.value)>=0),v=>stageRank(v)>=rank);
+  // The Warehouse knows the exact time. Without it: the first moment the Hub saw it, never a later one.
+  const exact=(facts[name]||[]).map(f=>time(f.value)).filter(t=>t!=null).sort((a,b)=>a-b)[0], back=seen?.back||[];
+  const at=exact??seen?.at??null;
+  return {at,unseen:exact==null && !!seen && !seen.proven,back,last:back.length ? back.at(-1)[1] : at};
 }
 export function buildOrder(id,facts,delivery,release,invoiced) {
   const last=name=>facts[name]?.at(-1)?.value||'';
   const papers=delivery && !delivery.invalidated ? time(delivery.first_yes) : null;
   const yes=delivery?.doc_value==='yes';
-  const steps={left:reached(facts,'left',stageRank('preload')),inProcess:reached(facts,'sip',stageRank('shipping_in_process')),shipped:reached(facts,'ship',stageRank('shipped'))};
+  const steps={left:reached(facts,'left','preload'),inProcess:reached(facts,'sip','shipping_in_process'),shipped:reached(facts,'ship','shipped')};
   return {
     id,release,label:release ? 'Order '+release : 'Order #'+id,
     load:facts.load,deposit:facts.deposit,orange:facts.orange?.filter(o=>o.value!==''),
-    left:steps.left.at,inProcess:steps.inProcess.at,shipped:steps.shipped.at,unseen:Object.keys(steps).filter(k=>steps[k].unseen),shippedDay:last('shipday')||null,invoiced,
+    left:steps.left.at,inProcess:steps.inProcess.at,shipped:steps.shipped.at,unseen:Object.keys(steps).filter(k=>steps[k].unseen),
+    back:Object.fromEntries(Object.entries(steps).map(([k,s])=>[k,s.back])),sent:steps.shipped.last,shippedDay:last('shipday')||null,invoiced,
     papers,papersNotNeeded:delivery?.doc_value==='na',papersUnproven:yes && papers==null,
     ended:last('ended')==='1' ? facts.ended.at(-1).at : null
   };
@@ -166,19 +184,22 @@ export function withWarnings(load,warnings) {
   return [...early,...(load||[])].filter((s,i,all)=>!i || s.value!==all[i-1].value);
 }
 async function orderFacts(db) {
-  const [rows,delivery,index,invoices,warnings]=await Promise.all([
+  const [rows,delivery,index,invoices,warnings]=await once('orders',()=>Promise.all([
     readAll(()=>db.from('work_order_facts_32').select('order_id,fact,seen_at,value').order('order_id').order('fact').order('seen_at')),
     readAll(()=>db.from('work_delivery_24').select('order_id,shipped_at,first_yes,doc_value,invalidated').order('order_id')),
     readAll(()=>db.from('warehouse_reference_index_24').select('order_id,release').order('order_id')),
     readAll(()=>db.from('accounting_invoices').select('id,release_number,po_so_number,record_status,created_at').gte('created_at','2026-06-01').order('id')),
     readAll(()=>db.from('order_alerts').select('order_id,first_seen_at,scheduled:payload->>scheduled').eq('source','nextrade-live').gte('first_seen_at',ordersSince).order('id'))
-  ]);
-  const made=new Map(), releaseOf=new Map();
+  ]));
+  // An invoice that was cancelled and made again keeps the day of the first one.
+  const made=new Map(), releaseOf=new Map(), live=new Set();
   for(const i of invoices) {
-    if(i.record_status!=='active') continue;
     const keys=[...releasesOf(i.release_number),...releasesOf(i.po_so_number)], at=time(i.created_at);
     releaseOf.set(i.id,keys);
-    for(const key of keys) if(!(made.get(key)<=at)) made.set(key,at);
+    for(const key of keys) {
+      if(i.record_status==='active') live.add(key);
+      if(!(made.get(key)<=at)) made.set(key,at);
+    }
   }
   const papers=new Map(delivery.map(d=>[String(d.order_id),d])), releases=new Map(index.map(r=>[String(r.order_id),r.release]));
   const facts=new Map();
@@ -189,52 +210,70 @@ async function orderFacts(db) {
   }
   const orders=[...facts].map(([id,f])=>{
     const release=String(releases.get(id)||'').trim().slice(0,24), warned=warnings.filter(w=>String(w.order_id)===id);
-    return buildOrder(id,warned.length ? {...f,load:withWarnings(f.load,warned)} : f,papers.get(id),release,made.get(relKey(release))??null);
+    return buildOrder(id,warned.length ? {...f,load:withWarnings(f.load,warned)} : f,papers.get(id),release,live.has(relKey(release)) ? made.get(relKey(release)) : null);
   });
   return {orders,releaseOf};
 }
 
 // ── money and bills ──
-async function moneyFacts(db,orders,releaseOf) {
-  const rows=await readAll(()=>db.from('bank_transactions').select('id,date,created_at').eq('classification','customer_payment')
-    .gte('date',ordersSince).order('id'));
+// A line the bank has not settled yet, and a second copy of a line, are not money that arrived.
+const moneyRecords=db=>once('money',async ()=>{
+  const rows=(await readAll(()=>db.from('bank_transactions').select('id,date,created_at,pending,review_status').eq('classification','customer_payment')
+    .gte('date',ordersSince).order('id'))).filter(r=>r.pending!==true && r.review_status!=='duplicate');
   const ids=rows.map(r=>r.id);
   const [payments,links]=await Promise.all([
-    readIn(ids,part=>db.from('accounting_invoice_payments').select('id,bank_transaction_id,accounting_invoice_id,created_at').in('bank_transaction_id',part).or('voided.is.null,voided.eq.false').order('id')),
-    readIn(ids,part=>db.from('order_deposit_links').select('id,bank_transaction_id,order_id,linked_at').in('bank_transaction_id',part).eq('voided',false).order('id'))
+    readIn(ids,part=>db.from('accounting_invoice_payments').select('id,bank_transaction_id,accounting_invoice_id,created_at,updated_at,voided,voided_at').in('bank_transaction_id',part).order('id')),
+    readIn(ids,part=>db.from('order_deposit_links').select('id,bank_transaction_id,order_id,linked_at,voided,voided_at').in('bank_transaction_id',part).order('id'))
   ]);
-  const byRelease=new Map(orders.filter(o=>o.release).map(o=>[relKey(o.release),o])), byId=new Map(orders.map(o=>[o.id,o])), first=new Map();
-  for(const p of [...payments,...links]) {
-    const at=time(p.created_at??p.linked_at), before=first.get(p.bank_transaction_id);
-    if(before && before.at<=at) continue;
-    const order=p.order_id!=null ? byId.get(String(p.order_id)) : (releaseOf.get(p.accounting_invoice_id)||[]).map(k=>byRelease.get(k)).find(Boolean);
-    first.set(p.bank_transaction_id,{at,order});
+  return {rows,matches:[...payments,...links]};
+});
+async function moneyFacts(db,orders,releaseOf) {
+  const {rows,matches}=await moneyRecords(db);
+  const byRelease=new Map(orders.filter(o=>o.release).map(o=>[relKey(o.release),o])), byId=new Map(orders.map(o=>[o.id,o])), proofs=new Map();
+  for(const p of matches) {
+    const at=time(p.created_at??p.linked_at), order=p.order_id!=null ? byId.get(String(p.order_id)) : (releaseOf.get(p.accounting_invoice_id)||[]).map(k=>byRelease.get(k)).find(Boolean);
+    if(!proofs.has(p.bank_transaction_id)) proofs.set(p.bank_transaction_id,[]);
+    proofs.get(p.bank_transaction_id).push({at,gone:p.voided===true ? time(p.voided_at)??time(p.updated_at)??at : null,order});
   }
   return rows.map(r=>{
-    const match=first.get(r.id), load=match?.order?.load?.at(-1)?.value;
-    return {arrived:time(r.created_at),done:match?.at??null,loading:load ? loadMoment(load) : null,
-      label:'Customer payment of '+r.date+(match?.order ? ' for '+match.order.label.toLowerCase() : '')};
+    const list=(proofs.get(r.id)||[]).sort((a,b)=>a.at-b.at), order=list.find(p=>p.gone===null)?.order, load=order?.load?.at(-1)?.value;
+    return {arrived:time(r.created_at),...covered(list),loading:load ? loadMoment(load) : null,ref:'p'+r.id,
+      label:'Customer payment of '+r.date+(order ? ' for '+order.label.toLowerCase() : '')};
   });
 }
+const billLog=db=>once('bill log',()=>readAll(()=>db.from('hub_audit_log').select('id,at,actor_id,action,entity_id').in('action',['bill_validated','bill_validation_reopened']).gte('at','2026-11-01').order('at').order('id')));
 async function billFacts(db) {
-  const rows=await readAll(()=>db.from('vendor_bills').select('id,release_number,created_at,validated_at,validation_status')
-    .eq('record_status','active').gte('created_at',ordersSince).order('id'));
-  return rows.map(r=>({arrived:time(r.created_at),done:r.validation_status==='validated' ? time(r.validated_at) : null,loading:null,
+  const [rows,log]=await Promise.all([once('bills',()=>readAll(()=>db.from('vendor_bills').select('id,release_number,created_at,validated_at,validation_status')
+    .eq('record_status','active').gte('created_at',ordersSince).order('id'))),billLog(db)]);
+  const proofs=new Map(rows.map(r=>[String(r.id),[]]));
+  for(const b of log) {
+    const list=proofs.get(String(b.entity_id)), last=list?.at(-1);
+    if(b.action==='bill_validated') list?.push({at:time(b.at),gone:null}); else if(last && last.gone===null) last.gone=time(b.at);
+  }
+  const checks=r=>{
+    const list=proofs.get(String(r.id)), valid=r.validation_status==='validated';
+    if(valid && !list.some(p=>p.gone===null)) list.push({at:time(r.validated_at),gone:null});
+    // Not valid now, and the log does not say since when: open, as if it was never validated.
+    return valid || !list.some(p=>p.gone===null) ? covered(list) : {done:null};
+  };
+  return rows.map(r=>({arrived:time(r.created_at),...checks(r),loading:null,ref:'b'+r.id,
     label:'Bill'+(r.release_number ? ' for '+String(r.release_number).slice(0,24) : '')+' entered '+etDay(Date.parse(r.created_at))}));
 }
 
 // ── mistakes ──
-async function mistakeFacts(db) {
+const invoiceRecords=db=>once('invoices',async ()=>{
   const since=new Date(dayStart(qualityStart)).toISOString();
-  const [reopened,answers,approved,bills]=await Promise.all([
+  const [reopened,approved]=await Promise.all([
     readAll(()=>db.from('preload_invoice_history_1').select('id,at,invoice_id').gte('at',since)
       .eq('details->before->>approval_status','approved').eq('details->after->>approval_status','internal_review').order('id')),
-    readAnswers(db),
-    readAll(()=>db.from('accounting_invoices').select('id,created_by,approved_at,approval_status').eq('record_status','active').gte('approved_at',since).order('id')),
-    readAll(()=>db.from('hub_audit_log').select('id,at,actor_id,action,entity_id').in('action',['bill_validated','bill_validation_reopened']).gte('at','2026-11-01').order('at').order('id'))
+    readAll(()=>db.from('accounting_invoices').select('id,created_by,approved_at,approval_status').eq('record_status','active').gte('approved_at',since).order('id'))
   ]);
   const made=new Map((await readIn(new Set(reopened.map(r=>r.invoice_id).filter(Boolean)),ids=>db.from('accounting_invoices')
     .select('id,invoice_number,release_number,created_by').in('id',ids).order('id'))).map(i=>[i.id,i]));
+  return {reopened,approved,made};
+});
+async function mistakeFacts(db) {
+  const [{reopened,approved,made},answers,bills]=await Promise.all([invoiceRecords(db),readAnswers(db),billLog(db)]);
   const answer=new Map(latest(answers,a=>String(a.event)).map(a=>[String(a.event),a]));
   const good=[], bad=[], events=[];
   for(const r of reopened) {
@@ -274,35 +313,45 @@ export function dueDays(rule,today) {
   return out;
 }
 
-// facts = {orders, money, bills, rates, presses}, rows = the daily counts of the grade.
-// Every piece of work of one rule: {label,start,due,done,scores:[[date,score]],by,state}. by = still open and due then.
+// facts = {orders, money, bills, rates, presses, works, blind}, rows = the daily counts of the grade.
+// works(person,date,sunday) = scheduled that day. blind = the people whose Warehouse work could not be read.
+// Every piece of work of one rule: {line,label,start,due,done,scores:[[date,score]],by,state}. by = still open and due then.
 function ruleItems(task,rule,facts,rows,now) {
   const today=etDay(now), out=[], none={start:null,due:null,done:null};
-  const add=(label,item,scores,more)=>out.push({label,start:item.start,due:item.due,done:item.done,scores,...more});
-  const clock=(label,item,url)=>add(label,item,resultDays({...rule,...item,now}),item.done==null && Number.isFinite(item.due) ? {by:item.due,url} : {});
+  const here=facts.works ? date=>rule.people.some(p=>facts.works(p.id,date,rule.sunday)) : ()=>true;
+  const add=(ref,label,item,scores,more)=>out.push({line:lineKey(task.task,ref),label,start:item.start,due:item.due,done:item.done,scores,...more});
+  const timedOut=item=>({...item,due:dueWith(item.due,here,rule.sunday)});
+  const clock=(ref,label,item,url)=>add(ref,label,item,resultDays({...rule,...item,now,here}),item.done==null && Number.isFinite(item.due) ? {by:item.due,url} : {});
   if(['load_date','loading','shipped'].includes(rule.starts)) {
-    for(const order of facts.orders) for(const item of orderItems(order,rule,now)) clock(order.label,item,'/?order='+order.id);
+    for(const order of facts.orders) for(const item of orderItems(order,rule,now)) clock('o'+order.id,order.label,timedOut(item),'/?order='+order.id);
   } else if(['money_in','bill_in','rate_ticket'].includes(rule.starts)) {
     for(const r of {money_in:facts.money,bill_in:facts.bills,rate_ticket:facts.rates}[rule.starts]||[]) {
       if(r.arrived==null) continue;
-      const item=arrivalItem(r,rule);
-      if(item.done==null && r.closed!=null) { if(r.closed<=item.due) continue; item.done=r.closed; }
-      clock(r.label,item,r.url);
+      for(const item of arrivalItems(r,rule).map(timedOut)) {
+        if(item.done==null && r.closed!=null) { if(r.closed<=item.due) continue; item.done=r.closed; }
+        clock(r.ref,r.label,item,r.url);
+      }
     }
   } else if(rule.starts==='wire_planned') {
-    for(const r of rows) if(r.kind==='wire_timely_pass' || r.kind==='wire_timely_fail')
-      for(let i=0;i<r.n;i++) add('Wire planned '+r.date,none,[[r.date,r.kind==='wire_timely_pass' ? 100 : 0]]);
+    // The daily counts carry no wire number, so the wires of one day are numbered.
+    const wires=new Map();
+    for(const r of rows) if(r.kind==='wire_timely_pass' || r.kind==='wire_timely_fail') for(let i=0;i<r.n;i++) {
+      const key=r.date+(r.kind==='wire_timely_pass' ? ' on time' : ' late'), n=(wires.get(key)||0)+1;
+      wires.set(key,n);
+      add(key+' '+n,'Wire planned '+r.date,none,[[r.date,r.kind==='wire_timely_pass' ? 100 : 0]]);
+    }
   } else {
-    const people=new Set(rule.people.map(p=>p.id));
+    const people=new Set(rule.people.map(p=>p.id)), unread=(rule.kinds||[]).some(warehouseKind) && rule.people.some(p=>facts.blind?.has(p.id));
     for(const [from,to] of dueDays(rule,today)) {
       if(rule.done==='pressed') {
         const press=facts.presses?.get(task.task+'/'+to), state=press?.state==='undone' ? undefined : press?.state;
         const score=state==='confirmed' ? 100 : state==='done' || to>=today ? null : 0;   // waiting for the second person: nobody gains or loses
-        add(to,none,score==null ? [] : [[to,score]],{state,version:press?.version||0,...(to>=today && state!=='confirmed' ? {by:dayEnd(to)} : {})});
+        add(to,to,none,score==null ? [] : [[to,score]],{state,version:press?.version||0,...(to>=today && state!=='confirmed' ? {by:dayEnd(to)} : {})});
         continue;
       }
       const done=rows.some(r=>people.has(r.person) && rule.kinds.includes(r.kind) && r.date>=from && r.date<=to);
-      add(to,none,done || to<today ? [[to,done ? 100 : 0]] : [],done || to<today ? {} : {by:dayEnd(to)});
+      if(unread && !done) continue;                                          // the Warehouse did not answer: nobody is called late for it
+      add(to,to,none,done || to<today ? [[to,done ? 100 : 0]] : [],done || to<today ? {} : {by:dayEnd(to)});
     }
   }
   return out;
@@ -319,11 +368,11 @@ export function taskItems(tasks,facts,rows,now) {
 // What is still open today, by the rules of today, the most urgent first.
 export function openItems(tasks,facts,rows,now) {
   return tasks.filter(t=>t.rule.on).flatMap(t=>ruleItems(t,ruleOn(t,etDay(now))||t.rule,facts,rows,now).filter(i=>i.by!=null)
-    .map(({label,by,start,state,version,url})=>({task:t.task,rule:t.rule,label,by,start,state,version,url,late:by<now}))).sort((a,b)=>a.by-b.by);
+    .map(({line,label,by,start,state,version,url})=>({task:t.task,rule:t.rule,line,label,by,start,state,version,url,late:by<now}))).sort((a,b)=>a.by-b.by);
 }
 function openList(tasks,facts,rows,now,works,counts) {
-  const today=etDay(now), away=(id,d)=>!works(id,d) && !isSunday(d);
-  return openItems(tasks,facts,rows,now).filter(i=>counts(i.task,i.label)).map(({rule,...i})=>({...i,name:rule.name,done:rule.done,starts:rule.starts,team:rule.people.map(p=>p.id),
+  const today=etDay(now), away=(id,d)=>!works(id,d,true);
+  return openItems(tasks,facts,rows,now).filter(i=>counts(i.line)).map(({rule,...i})=>({...i,name:rule.name,done:rule.done,starts:rule.starts,team:rule.people.map(p=>p.id),
     people:sharesOn(rule.people,today,away).map(p=>p.id)}));
 }
 // Done was pressed, and a second person has not answered yet.
@@ -332,8 +381,23 @@ const waitingFor=(tasks,done)=>done.filter(d=>d.state==='done' && tasks.some(t=>
   return {task,day,version,person,note,name:rule.name,checker:rule.checker||null};
 });
 const usesOf=tasks=>start=>tasks.some(t=>t.history.some(h=>h.rule.on && h.rule.starts===start));
-const countsOf=excused=>{ const left=new Set(excused.filter(e=>!e.counts).map(e=>e.line)); return (task,label)=>!left.has(lineKey(task,label)); };
-const worksOf=people=>{ const known=new Map(people.map(p=>[p.id,p])); return (id,date)=>!isSunday(date) && known.has(id) && !excusedDay(known.get(id),date); };
+const countsOf=excused=>{ const left=new Set(excused.filter(e=>!e.counts).map(e=>e.line)); return line=>!left.has(line); };
+// sunday = this work counts Sundays too: then only a vacation excuses that day.
+export const worksOf=people=>{
+  const known=new Map(people.map(p=>[p.id,p]));
+  return (id,date,sunday=false)=>known.has(id) && (isSunday(date) ? sunday && !known.get(id).calendar?.vacation?.[date] : !excusedDay(known.get(id),date));
+};
+// Every active person with the days off and vacations since the first day, without the attendance records.
+export async function readCalendars(db) {
+  const [people,days]=await Promise.all([
+    readAll(()=>db.from('users').select('id').eq('active',true).order('id')),
+    readAll(()=>db.from('attendance_calendar_30').select('person,kind,period,day').gte('day',qualityStart).order('person').order('day'))
+  ]);
+  return people.map(({id})=>{
+    const mine=days.filter(d=>d.person===id);
+    return {id,calendar:{off:Object.fromEntries(mine.filter(d=>d.kind==='off').map(d=>[d.period,d.day])),vacation:Object.fromEntries(mine.filter(d=>d.kind==='vacation').map(d=>[d.day,true]))}};
+  });
+}
 
 // Only what is open right now, without the grades: for the own page and the alerts. people = every active person with their calendar.
 export async function openWork(db,people,rows,now=Date.now()) {
@@ -344,14 +408,15 @@ export async function openWork(db,people,rows,now=Date.now()) {
     orderFacts(db),uses('bill_in') ? billFacts(db) : [],uses('rate_ticket') ? askedNow(db).then(list=>rateFacts(db,list)) : [],readExcused(db),readDone(db)
   ]);
   const money=uses('money_in') ? await moneyFacts(db,orders,releaseOf) : [];
-  const facts={orders,money,bills,rates,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
-  return {tasks,open:openList(tasks,facts,rows,now,worksOf(people),countsOf(excused)),waiting:waitingFor(tasks,done)};
+  const works=worksOf(people), facts={orders,money,bills,rates,works,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
+  return {tasks,open:openList(tasks,facts,rows,now,works,countsOf(excused)),waiting:waitingFor(tasks,done)};
 }
 
 const empty=()=>({tickets:[],items:[],good:[],bad:[],ratings:[]});
 
 // people = every active person with their days and calendar. rows = the daily counts already read for the grade.
-export async function qualityFacts(db,people,rows,now=Date.now()) {
+// blind = the people whose Warehouse work is missing in those counts.
+export async function qualityFacts(db,people,rows,now=Date.now(),blind=new Set()) {
   const today=etDay(now);
   if(today<qualityStart) return null;
   const tasks=await readTasks(db);
@@ -361,13 +426,13 @@ export async function qualityFacts(db,people,rows,now=Date.now()) {
     ticketFacts(db,works,today),mistakeFacts(db),readRatings(db),orderFacts(db),uses('bill_in') ? billFacts(db) : [],readExcused(db),readDone(db),readSettings(db)
   ]);
   const [money,rates]=await Promise.all([moneyFacts(db,orders,releaseOf),uses('rate_ticket') ? rateFacts(db,tickets.asked) : []]);
-  const facts={orders,money,bills,rates,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
+  const facts={orders,money,bills,rates,works,blind,presses:new Map(done.map(d=>[d.task+'/'+d.day,d]))};
   const counts=countsOf(excused);
   const out=Object.fromEntries(people.map(p=>[p.id,empty()]));
 
   const perDay=new Map();
   for(const d of tickets.days) {
-    if(!counts('ticket',d.ticket)) continue;
+    if(!counts(lineKey('ticket',d.ticket))) continue;
     const key=d.person+'/'+d.date;
     if(!perDay.has(key)) perDay.set(key,[]);
     perDay.get(key).push(d);
@@ -380,17 +445,21 @@ export async function qualityFacts(db,people,rows,now=Date.now()) {
   for(const p of Object.values(out)) p.tickets.sort((a,b)=>a[0].localeCompare(b[0]));
 
   for(const item of taskItems(tasks,facts,rows,now)) {
-    if(!counts(item.task,item.label)) continue;
+    if(!counts(item.line)) continue;
     const shares=new Map();
-    for(const [date,score] of item.scores) for(const s of sharesOn(item.rule.people,date,(id,d)=>!works(id,d))) {
-      if(!shares.has(s.id)) shares.set(s.id,[]);
-      shares.get(s.id).push([date,score,s.share]);
+    for(const [date,score] of item.scores) {
+      const here=sharesOn(item.rule.people,date,(id,d)=>!works(id,d,item.rule.sunday));
+      // Finished on time on a Sunday or a day off: everybody who answers for it gets the credit.
+      for(const s of here.length || score<100 ? here : sharesOn(item.rule.people,date,()=>false)) {
+        if(!shares.has(s.id)) shares.set(s.id,[]);
+        shares.get(s.id).push([date,score,s.share]);
+      }
     }
-    for(const [id,days] of shares) out[id]?.items.push({task:item.task,name:item.rule.name,label:item.label,start:item.start,due:item.due,done:item.done,days});
+    for(const [id,days] of shares) out[id]?.items.push({task:item.task,name:item.rule.name,line:item.line,label:item.label,start:item.start,due:item.due,done:item.done,days});
   }
   const count=(id,date,n=1)=>out[id]?.good.push([date,n]);
   for(const [id,date] of [...tickets.good,...mistakes.good]) count(id,date);
-  for(const [id,b] of [...tickets.bad,...mistakes.bad]) if(!b.key || counts('mistake',b.key)) out[id]?.bad.push(b);
+  for(const [id,b] of [...tickets.bad,...mistakes.bad]) if(!b.key || counts(lineKey('mistake',b.key))) out[id]?.bad.push(b);
   for(const r of rows) {
     if(r.date<qualityStart) continue;
     if(r.kind==='accuracy_pass' || r.kind==='quality_pass') count(r.person,r.date,r.n);

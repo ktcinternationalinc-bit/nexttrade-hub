@@ -36,10 +36,10 @@ export async function hubDays(db,from,to,ids) {
 
 // One Quality grade from December 14, 2026. If a record cannot be read, nobody gets points off for it: the grade says so instead.
 // Before its tables exist nothing is added here and every grade works as before.
-async function qualityScope(db,profile,members,rows,ids) {
+async function qualityScope(db,profile,members,rows,ids,blind) {
   try {
     if(!members) throw Error('Counts or calendar unavailable');
-    const all=await qualityFacts(db,members,rows);
+    const all=await qualityFacts(db,members,rows,Date.now(),new Set(blind));
     if(!all) return {};
     // The rules, the notes and the report cards are for the owner's own sign-in, not for every super admin.
     const owner=profile.role==='super_admin' && (await ownerCheck(db,profile.id)).ok;
@@ -53,6 +53,7 @@ async function qualityScope(db,profile,members,rows,ids) {
 }
 
 // The daily counts of the whole team since the first day of the Quality grade, for an employee's own page. Same sources and names as below.
+// blind = the people whose Warehouse work could not be read, so nobody is called late for it.
 export async function qualityRows(db,from,to,env=process.env,fetchImpl=fetch) {
   const {data:people,error}=await db.from('users').select('id,email').eq('active',true);
   if(error || !Array.isArray(people)) throw Error('Team unavailable');
@@ -62,8 +63,10 @@ export async function qualityRows(db,from,to,env=process.env,fetchImpl=fetch) {
     const key=addressKey(u.email);
     if(key) mapping.set(key,mapping.has(key) ? null : u.id);
   }
-  return [...h.map(r=>({person:r.person,date:r.day,kind:r.kind,n:Number(r.n),source:'hub'})),
-    ...(w?.days||[]).filter(r=>mapping.get(r.emailHash) && !w.ambiguous.includes(r.emailHash)).map(r=>({person:mapping.get(r.emailHash),date:r.date,kind:r.kind,n:r.n,source:'warehouse'}))];
+  const named=key=>!!mapping.get(key) && !w.ambiguous.includes(key);
+  return {rows:[...h.map(r=>({person:r.person,date:r.day,kind:r.kind,n:Number(r.n),source:'hub'})),
+    ...(w?.days||[]).filter(r=>named(r.emailHash)).map(r=>({person:mapping.get(r.emailHash),date:r.date,kind:r.kind,n:r.n,source:'warehouse'}))],
+    blind:new Set(people.filter(u=>!w || !named(addressKey(u.email))).map(u=>u.id))};
 }
 
 // Only call after verified authentication and activity-history authorization.
@@ -108,7 +111,7 @@ export async function workDays(db,profile,env=process.env,fetchImpl=fetch) {
   const historyReady=!history?.error && Array.isArray(history?.data);
   const benchmarks=historyReady ? peerBenchmarks(history.data,rows,incomplete,ids) : [];
   const efficiency=historyReady ? efficiencyBenchmarks(history.data,rows,incomplete,ids,ratings) : {};
-  return {...await qualityScope(db,profile,h && historyReady ? history.data : null,rows,ids),rows:rows.filter(r=>ids.has(r.person)),scope:[...ids],incomplete:incomplete.filter(id=>ids.has(id)),
+  return {...await qualityScope(db,profile,h && historyReady ? history.data : null,rows,ids,incomplete),rows:rows.filter(r=>ids.has(r.person)),scope:[...ids],incomplete:incomplete.filter(id=>ids.has(id)),
     ...(profile.role==='super_admin'?{team:people.filter(u=>u.role!=='super_admin' && u.role!=='accountant').map(u=>u.id)}:{}),
     history:ratings,means:teamMeans(rows,incomplete,ratings,ids),
     warehouse:!!w,hub:!!h,historyReady,benchmarks,efficiency,fullTeam:profile.role==='super_admin'};
