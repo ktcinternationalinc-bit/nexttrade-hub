@@ -89,6 +89,28 @@ async function test() {
   let sends = 0;
   await importTransactionBatch(cancelled, active, b => { sends++; return ok(b); }, () => {}, () => sends > 0);
   assert.equal(sends, 1);
+  const partial = await read([doc('long.pdf', rows)]);
+  let halt = false;
+  const putPart = item => { partial[0] = item; };
+  await importTransactionBatch(partial, active, b => { halt = true; return ok(b); }, putPart, () => halt);
+  assert.equal(partial[0].saving, false);
+  assert.equal(partial[0].next, 1);
+  assert.equal(partial[0].done, false);
+  await importTransactionBatch(partial, active, b => { assert.equal(b.rows.length, 2); return ok(b); }, putPart, never);
+  assert.equal(partial[0].imported, 1001);
+  for (const [httpStatus, error, proceed] of [
+    [409, 'Possible PDF/CSV overlap. Nothing saved.', true],
+    [400, 'Every row failed validation. Check dates.', true],
+    [409, 'Account removed', false], [401, 'Sign in', false], [500, 'Server error', false]
+  ]) {
+    const queue = await read([first, feb]);
+    let count = 0;
+    await importTransactionBatch(queue, active, b => ++count === 1 ? { ok: false, httpStatus, error } : ok(b),
+      item => { queue[item.id] = item; }, never);
+    assert.equal(count, proceed ? 2 : 1);
+    assert.equal(queue[0].failure, error);
+    assert.equal(!!queue[1].done, proceed);
+  }
   console.log('Transaction batch checks passed for account selection, duplicate occurrences, exclusions, retries, chunking and cancellation.');
 }
 test().catch(error => { console.error(error); process.exitCode = 1; });

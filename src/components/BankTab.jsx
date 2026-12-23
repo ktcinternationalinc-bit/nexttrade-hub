@@ -400,6 +400,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
     if (company === 'RTM_BOOKS') setBackfillWin('all');
   }, []);
   function switchSilo(id) {
+    if (importRunning) return;
     setImportOpen(false);
     if (bankCompanyId(id)) {
       setSiloSel(id);
@@ -878,6 +879,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
   const siloWarn = activeBiz !== 'RTM_BOOKS' && (!siloReg || siloReg.is_production === false || siloReg.writes_enabled !== true); // Test, unregistered or writes off
   const oldLinesNote = reconHiddenDup > 0 || reconKeptOld > 0 || oldLinkShown > 0 || oldLinkCopiesHidden > 0 || oldLinkDupHidden > 0;
   const [importOpen, setImportOpen] = useState(false);
+  const [importRunning, setImportRunning] = useState(false);
   const openImporter = () => {
     setImportOpen(true);
     requestAnimationFrame(() => document.getElementById('bank-import-transactions')?.scrollIntoView({ block: 'center' }));
@@ -910,7 +912,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         <h2 style={{ font: '800 20px Inter, system-ui, sans-serif', color: BK.ink, margin: 0, letterSpacing: '-0.01em' }}>Bank</h2>
         <span style={{ flex: 1 }} />
         <label style={{ fontSize: 11, fontWeight: 700, color: BK.ink3 }}>Company</label>
-        <select value={siloSel} onChange={function (e) { switchSilo(e.target.value); }} style={BK_SELECT} title="Switch company. The bank accounts below change to that company's.">
+        <select value={siloSel} disabled={importRunning} onChange={function (e) { switchSilo(e.target.value); }} style={BK_SELECT} title="Switch company. The bank accounts below change to that company's.">
           {bankCompanies.length === 0 ? <option value="">(loading companies…)</option> : null}
           {bankCompanies.map(function (b) { return <option key={b.wave_business_id} value={b.wave_business_id}>{(b.label || b.wave_business_id) + (b.is_production === false ? ' · Test' : '')}</option>; })}
         </select>
@@ -931,7 +933,7 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
       </div>
       {canImportStatement && !bankOnly && importOpen && <div id="bank-import-transactions" style={{ colorScheme: 'light' }}>
         <StatementImport key={siloSel} companyId={siloSel || undefined} userProfile={userProfile} canUse={canImportStatement}
-          defaultOpen onClose={() => setImportOpen(false)} onImported={() => loadData()} onViewTransactions={viewAccountHistory} />
+          defaultOpen onRunningChange={setImportRunning} onClose={() => setImportOpen(false)} onImported={() => loadData()} onViewTransactions={viewAccountHistory} />
       </div>}
       <div data-testid="bank-sync-line" style={{ marginTop: 8, fontSize: 12, color: BK.ink3 }}>
         The Hub pulls new bank lines by itself every 2 hours. Last pull: <b style={{ color: BK.ink2 }}>{lastPullWords(lastPullIso || null)}</b>. Press Sync all banks to pull now.

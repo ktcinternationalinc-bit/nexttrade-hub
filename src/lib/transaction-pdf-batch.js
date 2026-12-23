@@ -75,15 +75,20 @@ export async function importTransactionBatch(items, account, send, update, stopp
   const queue = items.filter(item => pdfState(item, account) === 'Ready');
   for (const entry of queue) {
     const item = { ...entry, saving: true, failure: '' };
+    let fileRefused = false;
     if (stopped()) return;
     update({ ...item });
     try {
       while (item.next < item.chunks.length) {
-        if (stopped()) return;
+        if (stopped()) break;
         const reply = await send({ action: 'import_rows', target_plaid_account_id: account.plaid_account_id,
           source_format: 'pdf', statement_account_last4: item.mask, rows: item.chunks[item.next] });
         if (!reply?.ok) {
           item.failure = reply?.error || 'Import not confirmed. Retry this file.';
+          // Only a definite file-level refusal is safe to skip. Other 409s
+          // cover closed accounts and company changes affecting the whole queue.
+          fileRefused = (reply?.httpStatus === 409 && /^Possible PDF\/CSV overlap\./.test(item.failure)) ||
+            (reply?.httpStatus === 400 && /^Every row failed validation\./.test(item.failure));
           break;
         }
         item.imported += reply.imported || 0;
@@ -103,6 +108,6 @@ export async function importTransactionBatch(items, account, send, update, stopp
     update({ ...item });
     // Stop after an uncertain response. Retrying starts at the first
     // unconfirmed chunk, leaving completed PDFs alone.
-    if (item.failure) break;
+    if (item.failure && !fileRefused) break;
   }
 }

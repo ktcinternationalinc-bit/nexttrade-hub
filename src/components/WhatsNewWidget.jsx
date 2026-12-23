@@ -33,9 +33,9 @@ import { supabase } from '../lib/supabase';
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
   { version: 'v55.83-AIL', date: '2026-12-23', label: 'Import transactions from several bank statements at once', items: [
-    'Open Bank → Bank accounts and select Import transactions beside Connect bank. Choose or add one account, then select up to 250 bank PDFs together. You can still import one CSV.',
+    'Open Bank → Bank accounts and select Import transactions beside Connect bank. Choose or add one account, then select up to 25 bank PDFs together. You can still import one CSV.',
     'Review the dates, deposits and withdrawals for each PDF. Only ready files go into Transactions. The Hub skips repeated files and flags any account or balance mismatch. Use View transactions to see the account history.',
-    'من البنك ← الحسابات البنكية، اختر استيراد المعاملات بجوار ربط البنك. اختر حسابًا واحدًا أو أضف حسابًا جديدًا، ثم حدد حتى ٢٥٠ كشف حساب بصيغة PDF دفعة واحدة.',
+    'من البنك ← الحسابات البنكية، اختر استيراد المعاملات بجوار ربط البنك. اختر حسابًا واحدًا أو أضف حسابًا جديدًا، ثم حدد حتى ٢٥ كشف حساب بصيغة PDF دفعة واحدة.',
     'راجع التواريخ والإيداعات والمسحوبات لكل كشف. يستورد النظام الملفات الجاهزة فقط، ويتخطى الملفات المكررة وينبهك إذا اختلف الحساب أو الرصيد. اختر عرض المعاملات لمراجعة سجل الحساب.',
   ] },
   { version: 'v55.83-AIH', date: '2026-12-23', label: 'Messages: reply to a message, and talk back and forth until the conversation is closed', items: [

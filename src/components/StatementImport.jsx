@@ -105,6 +105,24 @@ export default function StatementImport(props) {
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const stopped = React.useRef(false);
   const running = React.useRef(false);
+  const pauseRequested = React.useRef(false);
+  const [paused, setPaused] = useState(false);
+  function pauseBatch(value) {
+    pauseRequested.current = value;
+    setPaused(value);
+  }
+  const halt = () => stopped.current || pauseRequested.current;
+  const working = (busy && locked) || (reading && !!progress);
+  React.useEffect(() => {
+    if (!working) return;
+    props.onRunningChange?.(true);
+    const warn = e => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      props.onRunningChange?.(false);
+    };
+  }, [working, props.onRunningChange]);
   React.useEffect(function () {
     stopped.current = false;
     if (props.defaultOpen && canUse) openPanel();
@@ -112,6 +130,7 @@ export default function StatementImport(props) {
   }, [props.defaultOpen, canUse]);
 
   function resetFiles() {
+    pauseBatch(false);
     setResult(null); setErr(''); setParsed(null); setMap(null);
     setItems([]); setPreview(null); setProgress(''); setLocked(false);
   }
@@ -130,9 +149,10 @@ export default function StatementImport(props) {
   async function importPdfs() {
     if (running.current || busy || reading || newAcct || !ready.length || !selectedAccount) return;
     running.current = true;
+    pauseBatch(false);
     setBusy(true); setLocked(true); setErr('');
     try {
-      await importTransactionBatch(items, selectedAccount, api, item => patchItem(item.id, item), () => stopped.current);
+      await importTransactionBatch(items, selectedAccount, api, item => patchItem(item.id, item), halt);
     } catch {
       setErr('The import stopped. Verify the results below before retrying.');
     } finally {
@@ -147,7 +167,7 @@ export default function StatementImport(props) {
   function api(payload) {
     return hubFetch('/api/accounting/statement-import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(Object.assign({ user_id: userProfile && userProfile.id, company_scope: props.companyId }, payload)) })
-      .then(function (r) { return r.json(); });
+      .then(async function (r) { return { ...await r.json(), httpStatus: r.status }; });
   }
   // v55.83-QS (Max, Nov 8 01:00): add a bank Plaid can't connect (PNC) as a
   // MANUAL account, then import its CSV. Same bank + same last-4 later via
@@ -187,7 +207,7 @@ export default function StatementImport(props) {
     e.target.value = '';
     setErr('');
     const isPdf = file => /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
-    if (files.length > 250) { setErr('Select up to 250 PDFs at once.'); return; }
+    if (files.length > 25) { setErr('Select up to 25 PDFs at once. Import the remaining statements in another group.'); return; }
     if (files.length > 1 && !files.every(isPdf)) { setErr('Select PDFs together or one CSV separately.'); return; }
     resetFiles(); setReading(true);
     var f = files[0];
@@ -196,7 +216,7 @@ export default function StatementImport(props) {
         const batch = await readTransactionBatch(files,
           file => file.arrayBuffer().then(readPdfPagesInBrowser).then(readUsStatementText),
           (i, name) => setProgress('Reading PDF ' + i + ' of ' + files.length + ' · ' + name),
-          () => stopped.current);
+          halt);
         if (!stopped.current) setItems(batch);
       } finally {
         if (!stopped.current) { setProgress(''); setReading(false); }
@@ -310,7 +330,7 @@ export default function StatementImport(props) {
       <div className="flex-1" />
       <button disabled={reading || busy} onClick={function () { resetFiles(); setNewAcct(null); setOpen(false); if (props.onClose) props.onClose(); }} className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕ close</button>
     </div>
-    <div className="text-sm mb-3" style={{ color: '#475569' }}>Choose up to 250 bank PDFs for one account or a single CSV. Review the transactions before adding them to the register. PDFs must have selectable text.</div>
+    <div className="text-sm mb-3" style={{ color: '#475569' }}>Choose up to 25 bank PDFs for one account or a single CSV. Review the transactions before adding them to the register. PDFs must have selectable text.</div>
     <div className="flex gap-2 items-center flex-wrap mb-2">
       <input type="file" multiple accept=".csv,text/csv,.pdf,application/pdf" aria-label="Bank statement PDF or CSV" disabled={reading || busy} onChange={onFile} className="text-sm max-w-full" style={{ color: '#334155' }} />
       <select aria-label="Destination account" value={target} disabled={busy || locked || loadingAccounts || !!newAcct} onChange={function (e) { setTarget(e.target.value); }} className="px-2 py-2 max-w-full rounded-lg border border-slate-300 text-sm nt-light" style={selStyle}>
@@ -352,6 +372,13 @@ export default function StatementImport(props) {
       {colSel('Check # (optional)', 'checkCol')}
     </div>}
     {reading && <div role="status" className="mb-2 text-[11px]" style={{ color: '#334155' }}>{progress || 'Reading the statement…'}</div>}
+    {working && <div role="status" className="mb-2 text-sm" style={{ color: '#334155' }}>
+      <button type="button" disabled={paused} onClick={() => pauseBatch(true)} className="rounded px-3 py-1 font-bold mr-2" style={{ background: '#9f1239', color: '#fff' }}>
+        {paused ? 'Stopping…' : 'Stop'}
+      </button>
+      {paused ? 'Finishing the current step. Saved transactions stay in the account.' : 'Keep this tab open until the batch finishes or you stop it.'}
+    </div>}
+    {paused && !working && !locked && <p role="status" style={{ color: '#334155' }}>Reading stopped. Only the PDFs already read are listed. Nothing has been saved.</p>}
     {items.length > 0 && <section aria-label="PDF transaction preview" style={{ color: '#172e43', fontSize: 13, overflowWrap: 'anywhere' }}>
       <div className="flex items-center flex-wrap gap-2 my-3">
         <strong>{items.length} PDF{items.length === 1 ? '' : 's'} · {ready.length} ready · {saved} saved</strong>
@@ -369,7 +396,7 @@ export default function StatementImport(props) {
                 onChange={e => patchItem(item.id, { selected: e.target.checked })} />}
               <strong>{item.name}</strong>
               <span className="font-bold" style={{ color: item.failure || blocked ? '#92400e' : '#096353' }}>
-                {item.failure ? 'Stopped' : status}
+                {item.failure ? 'Needs review' : status}
               </span>
             </div>
             {item.chunks && <div>
@@ -407,13 +434,14 @@ export default function StatementImport(props) {
         {newAcct && <div>Finish adding the new account or cancel before importing.</div>}
         {busy && locked && 'Importing… '}
         {locked && <span>{total('imported')} imported · {total('existing')} already stored · {total('skipped')} unreadable rows</span>}
-        {failed && <div>Import stopped. Saved transactions remain in the account. Retry the remaining files or exclude the flagged PDF.</div>}
+        {paused && locked && !busy && pending > 0 && <div>Stopped. Saved transactions remain in the account. Resume to finish the remaining transactions.</div>}
+        {!busy && failed && <div>Review the flagged PDFs. Saved transactions remain in the account. Retry or exclude the flagged files.</div>}
         {!busy && items.length > ready.length + saved && <div>Only ready PDFs will be imported. Review the other files above.</div>}
       </div>
       <div className="flex gap-2 items-center flex-wrap">
         {(!locked || pending > 0 || busy) && <button type="button" disabled={busy || !pending || !!newAcct} onClick={importPdfs}
           className="rounded-lg px-4 py-2 font-bold disabled:opacity-50" style={{ background: '#0f766e', color: 'white' }}>
-          {busy && locked ? 'Importing…' : (failed ? 'Retry ' : 'Import ') + pending + ' transaction' + (pending === 1 ? '' : 's') + ' from ' + ready.length + ' PDF' + (ready.length === 1 ? '' : 's')}
+          {busy && locked ? 'Importing…' : (failed ? 'Retry ' : paused && locked ? 'Resume ' : 'Import ') + pending + ' transaction' + (pending === 1 ? '' : 's') + ' from ' + ready.length + ' PDF' + (ready.length === 1 ? '' : 's')}
         </button>}
         {locked && !busy && <span>Use All dates for older transactions.</span>}
       </div>

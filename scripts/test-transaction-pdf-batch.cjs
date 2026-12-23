@@ -80,6 +80,14 @@ function client() {
     if (body.action === 'create_manual_account') return Response.json({ ok: true,
       account: { ...account, plaid_account_id: 'new-manual', mask: body.mask, institution: body.institution, name: body.name } });
     if (body.action !== 'import_rows') throw Error('Unexpected action ' + body.action);
+    if (window.refuseNext) {
+      window.refuseNext = false;
+      return Response.json({ ok: false, error: 'Possible PDF/CSV overlap. Nothing saved.' }, { status: 409 });
+    }
+    if (window.holdNext) {
+      window.holdNext = false;
+      await new Promise(resolve => { window.releaseSave = resolve; });
+    }
     let imported = 0;
     for (const row of body.rows) {
       const key = JSON.stringify(row);
@@ -209,6 +217,40 @@ async function main() {
     assert.equal(fresh.length, 2);
     assert(fresh.every(b => b.target_plaid_account_id === 'new-manual' && b.company_scope === 'RTM_BOOKS' && b.statement_account_last4 === '3456'));
     console.log('PASS: two months posted to the newly created manual account only.');
+    await page.evaluate(() => window.mount({ defaultOpen: true }));
+    await selector.selectOption('fixture-id');
+    const start = (await writes()).length;
+    const same = Array.from({ length: 26 }, (_, i) => file('sample-' + i + '.pdf', jan));
+    await picker.setInputFiles(same);
+    await page.getByText(/Select up to 25 PDFs at once/).waitFor();
+    assert.equal(await submit.count(), 0);
+    await picker.setInputFiles(same.slice(0,25));
+    await page.getByText('25 PDFs · 1 ready · 0 saved').waitFor({ timeout: 20000 });
+    assert.equal((await writes()).length, start);
+    console.log('PASS: accepts 25, refuses 26, no writes while previewing.');
+    await page.evaluate(() => { window.refuseNext = true; });
+    await picker.setInputFiles([file('jul.pdf', await statement('07')), file('aug.pdf', await statement('08'))]);
+    await submit.click();
+    await view.waitFor();
+    await page.getByText(/Possible PDF\/CSV overlap/).waitFor();
+    assert.equal((await writes()).length, start + 2);
+    await retry.click();
+    await page.waitForFunction(() => !document.body.innerText.includes('Possible PDF/CSV overlap'));
+    assert.deepEqual((await writes()).slice(start).map(b => b.rows[0].date), ['2026-07-03','2026-08-03','2026-07-03']);
+    console.log('PASS: a refused file can be retried after other PDFs finish.');
+    await page.evaluate(() => { window.holdNext = true; });
+    await picker.setInputFiles([file('sep.pdf', await statement('09')), file('oct.pdf', await statement('10'))]);
+    await submit.click();
+    await page.waitForFunction(() => !!window.releaseSave);
+    await page.getByRole('button', { name: 'Stop', exact: true }).click();
+    await page.evaluate(() => window.releaseSave());
+    const resume = page.getByRole('button', { name: /Resume 2 transactions from 1 PDF/ });
+    await resume.waitFor();
+    assert.equal((await writes()).length, start + 4);
+    await resume.click();
+    await page.getByText('2 PDFs · 0 ready · 2 saved').waitFor();
+    assert.deepEqual((await writes()).slice(-2).map(b => b.rows[0].date), ['2026-09-03','2026-10-03']);
+    console.log('PASS: Stop finishes the in-flight save. Resume only sends the next file.');
     await page.evaluate(() => window.mount({ defaultOpen: true, canUse: false }));
     assert.equal(await page.locator('input[type=file]').count(), 0);
     assert.deepEqual(errors, []);
