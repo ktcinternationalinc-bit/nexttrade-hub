@@ -22,7 +22,7 @@ const libs = {
 };
 
 (async () => {
-  assert(pageSource.includes("? 'flex-1 p-2 w-full max-w-none' : 'flex-1 p-4 max-w-7xl mx-auto lg:ml-0'"));
+  assert(pageSource.includes("tab === 'ntwarehouse' || tab === 'ntwarehouse-staging' ? 'flex-1 p-2 w-full max-w-none'"));
   assert(pageSource.includes('<NTWarehousePanel />') && pageSource.includes('<NTWarehousePanel staging />'));
   const utilities = (await postcss([tailwind({ content: [{ raw: pageSource, extension: 'jsx' }] })])
     .process('@tailwind base;@tailwind utilities;', { from: undefined })).css;
@@ -30,11 +30,13 @@ const libs = {
     body{margin:0;background:#090b0c}header{height:56px;color:white}aside{width:224px;flex-shrink:0;color:white}@media(max-width:1023px){aside{display:none}}
     </style></head><body><header>KTC HUB</header><div style="display:flex"><aside>Hub navigation</aside><main class="flex-1 p-2 w-full max-w-none" style="min-width:0"><div id="root"></div></main></div>
     <script src="/react.js"></script><script>window.react=window.React</script><script src="/dom.js"></script><script src="/icons.js"></script>
-    <script>const module={exports:{}},exports=module.exports;function require(n){if(n==='react')return React;if(n==='lucide-react')return LucideReact;if(n.endsWith('.css'))return ${JSON.stringify(classes)};throw Error(n)};${compiled}
+    <script>const module={exports:{}},exports=module.exports;
+    const activity={registerWarehouse(target,origin){if(!target)throw Error('Missing frame');window.warehouseOrigin=origin;return ()=>{window.warehouseOrigin=null}}};
+    function require(n){if(n==='react')return React;if(n==='lucide-react')return LucideReact;if(n==='./SessionActivityProvider')return {useActivitySession:()=>activity};if(n.endsWith('.css'))return ${JSON.stringify(classes)};throw Error(n)};${compiled}
     ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(module.exports.default,{staging:${staging}}));</script></body></html>`;
   const server = http.createServer((req, res) => {
     if (libs[req.url]) { res.setHeader('Content-Type', 'text/javascript'); res.end(fs.readFileSync(libs[req.url])); }
-    else { res.setHeader('Content-Type', 'text/html'); res.end(html(req.url === '/staging')); }
+    else { res.setHeader('Content-Type', 'text/html; charset=utf-8'); res.end(html(req.url === '/staging')); }
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   let browser;
@@ -89,5 +91,49 @@ const libs = {
     }
     assert.deepEqual(errors, []);
     console.log('YI browser checks passed: 8 desktop/mobile live/staging scenarios, no page errors.');
+
+    for (const [device, width, userAgent] of [
+      ['iPhone', 375, 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1'],
+      ['iPad desktop mode', 1024, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15'],
+    ]) {
+      const context = await browser.newContext({ userAgent, viewport: { width, height: 812 }, hasTouch: true, isMobile: true });
+      await context.addInitScript(() => Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 }));
+      const mobile = await context.newPage();
+      mobile.on('pageerror', e => errors.push(e.message));
+      const requests = [];
+      await context.route('https://**/*', route => {
+        requests.push(route.request().url());
+        return route.fulfill({ contentType: 'text/html', body: '<h1>Warehouse sign-in fixture</h1>' });
+      });
+      for (const staging of [false, true]) {
+        const url = staging ? 'https://fix.nextrade-staging.com/admin' : 'https://nextradeindustries.com/admin';
+        const title = staging ? 'NT Warehouse Staging' : 'NT Warehouse';
+        requests.length = 0;
+        await mobile.goto(`http://127.0.0.1:${server.address().port}/${staging ? 'staging' : ''}`);
+        const link = mobile.getByRole('link', { name: new RegExp('Open ' + title + ' in a new tab') });
+        await link.waitFor();
+        assert.equal(await mobile.locator('iframe').count(), 0);
+        assert.deepEqual(requests, [], 'no embedded request before the user chooses');
+        assert(await mobile.getByText(staging ? 'STAGING / TEST' : 'LIVE', { exact: true }).isVisible());
+        assert(await mobile.locator('p[lang=ar][dir=rtl]').filter({ hasText: '419' }).isVisible());
+        assert(await link.locator('[lang=ar][dir=rtl]').filter({ hasText: 'افتح المخزن' }).isVisible());
+        assert.equal(await link.getAttribute('rel'), 'noopener noreferrer');
+        assert(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        if (!staging) await mobile.screenshot({ path: path.join(process.env.QA_SCREENSHOTS || os.tmpdir(), `warehouse-sign-in-${width}.png`) });
+        const [tab] = await Promise.all([context.waitForEvent('page'), link.click()]);
+        await tab.getByRole('heading', { name: 'Warehouse sign-in fixture' }).waitFor();
+        assert.equal(tab.url(), url);
+        assert.equal(await tab.evaluate(() => window.opener), null);
+        assert.deepEqual(requests, [url]);
+        await tab.close();
+        await mobile.getByRole('button', { name: /Try inside the Hub/ }).click();
+        await mobile.frameLocator('iframe').getByRole('heading').waitFor();
+        assert.equal(await mobile.evaluate(() => window.warehouseOrigin), new URL(url).origin);
+        assert.equal(await mobile.getByRole('link', { name: /419/ }).getAttribute('href'), url);
+        console.log(`PASS ${title} on ${device}: separate tab first, optional embedded view`);
+      }
+      await context.close();
+    }
+    assert.deepEqual(errors, []);
   } finally { if (browser) await browser.close(); await new Promise(r => server.close(r)); }
 })().catch(e => { console.error(e); process.exitCode = 1; });

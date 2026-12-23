@@ -32,6 +32,12 @@ import { supabase } from '../lib/supabase';
 //   - OK to mention business-side things: invoice, customs, FX rate, EGP, USD,
 //     WhatsApp, the calendar, the Sales tab.
 export const BUILD_HISTORY = [
+  { version: 'v55.83-AIK', date: '2026-12-23', label: 'NT Warehouse sign-in on iPhone and iPad', items: [
+    'On iPhone and iPad, tap the yellow button to open NT Warehouse in a new tab. Sign in and keep working there to avoid “419 Page Expired”. You can still choose “Try inside the Hub”.',
+    'Warehouse activity counts toward attendance when your accounts are linked. In a separate tab, the Hub can still sign you out while you work in Warehouse.',
+    'على الآيفون والآيباد، اضغط على الزر الأصفر لفتح المخزن في علامة تبويب جديدة. سجّل الدخول وكمّل شغلك هناك لتجنّب خطأ 419. تقدر كمان تختار «جرّب داخل الهَب».',
+    'لو حساباتك مرتبطة، نشاطك في المخزن بيتحسب في الحضور. لو فتحت المخزن في علامة تبويب منفصلة، ممكن الهَب يسجّل خروجك وأنت شغال في المخزن.',
+  ] },
   { version: 'v55.83-AII', date: '2026-12-23', label: 'The change history of an invoice always shows the newest changes', items: [
     'Fixed: the change history of an invoice or a draft could keep showing an older answer, so a newer change was missing. It now reads the newest changes every time you open it.',
     'سجل تغييرات الفاتورة بقى يعرض آخر التغييرات كل مرة تفتحه.',
