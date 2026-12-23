@@ -8,7 +8,36 @@ const tx = (date, name = 'Deposit') => ({ date, amount_abs: 1.23, direction: 'in
 const doc = (name, rows, accountMask = '6789') => ({ name, rows, accountMask });
 const read = files => readTransactionBatch(files, file => file, () => {}, never);
 const ok = body => ({ ok: true, imported: body.rows.length, skipped_existing: 0 });
+// Exercise the register's actual paged query, including its company and date restrictions.
+async function checkHistory() {
+  const source = require('node:fs').readFileSync(require.resolve('../src/components/BankTab.jsx'), 'utf8');
+  const start = source.indexOf('const txns = [];', source.indexOf('const loadData = useCallback'));
+  const end = source.indexOf('// Use the same signed-in Supabase client', start);
+  assert.ok(start >= 0 && end > start);
+  const load = new Function('supabase', '_activeBizScope', '_visFloor', 'US_WAVE_BUSINESS_ID',
+    'return (async () => {' + source.slice(start, end) + 'return txns; })()');
+  for (const company of ['KTC', 'NEXTRADE_BOOKS', 'RTM_BOOKS']) {
+    const history = Array.from({ length: 1001 }, (_, i) => ({ id: i, account_id: i === 1000 ? 'new-account' : 'other' }));
+    const supabase = { from(table) {
+      assert.equal(table, 'bank_transactions');
+      const filters = {};
+      return {
+        select() { return this; }, order() { return this; },
+        eq(k, v) { filters[k] = v; return this; }, gte(k, v) { filters[k] = v; return this; },
+        range(a, b) {
+          assert.deepEqual(filters, { wave_business_id: company, posted_date: '2026-01-01' });
+          return { data: history.slice(a, b + 1) };
+        },
+        limit(n) { return { data: history.slice(0, n) }; }
+      };
+    } };
+    const loaded = await load(supabase, company, '2026-01-01', 'KTC');
+    assert.equal(loaded.length, history.length, company);
+    assert.equal(loaded.at(-1).account_id, 'new-account');
+  }
+}
 async function test() {
+  await checkHistory();
   const first = doc('Jan.pdf', [tx('2026-01-02'), tx('2026-01-02')]);
   const feb = doc('Feb.pdf', [tx('2026-02-01')]);
   const docs = [feb, first, { ...first, name: 'copy.pdf' },

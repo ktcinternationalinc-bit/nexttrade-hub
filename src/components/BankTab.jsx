@@ -338,7 +338,8 @@ export default function BankTab({ user, supabase, modulePerms, userProfile, onGo
         let _txq = supabase.from('bank_transactions').select('*').order('posted_date', { ascending: false, nullsFirst: false }).order('id');
         if (_activeBizScope) { _txq = _txq.eq('wave_business_id', _activeBizScope); }
         if (_visFloor) { _txq = _txq.gte('posted_date', _visFloor); }
-        const allPages = _activeBizScope === 'RTM_BOOKS' || _activeBizScope === US_WAVE_BUSINESS_ID;
+        // Older statement months can fall outside the newest 500 rows of the company.
+        const allPages = _activeBizScope === 'RTM_BOOKS' || _activeBizScope === US_WAVE_BUSINESS_ID || _activeBizScope === 'NEXTRADE_BOOKS';
         const page = await (allPages ? _txq.range(offset, offset + 499) : _txq.limit(500));
         if (page.error) throw page.error;
         const rows = page.data || [];
