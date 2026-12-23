@@ -30,12 +30,12 @@ export async function readOwn(db,all=false) {
 // The same alerts in the shape of the other rules, so "nobody opened it" is one piece of code for all of them.
 export const asRules=list=>Object.fromEntries(list.filter(a=>a.on).map(a=>[a.alert,{id:a.version,kind:a.alert,on:true,people:a.people,next:a.next,on_since:a.on_since,next_since:a.next_since,
   pass_ms:a.rule.pass*3600000,within_ms:OWN_PASS_WITHIN_MS,own:a}]));
-// {orders,look,since,bills,lost}. lost = what could not be read, or not in time: only the alerts about that wait for the next run.
+// {orders,look,since,bills,lost}. lost = what could not be read, the last look included, or not in time: only the alerts about that wait
+// for the next run. look null = the Hub has never looked.
 export async function ownFacts(db,rules) {
   const groups=new Set(rules.map(r=>whenRow(r.when).group)), lost=new Set(), none={orders:[],look:null};
   const get=(group,read,empty)=>groups.has(group) ? inTime(read(db)).catch(()=>{ lost.add(group); return empty; }) : empty;
   const [o,bills]=await Promise.all([get('order',orderFacts,none),get('bill',billFacts,[])]);
-  if(o.look===undefined) lost.add('order');
   return {orders:lost.has('order') ? [] : o.orders,look:o.look??null,since:o.since??Infinity,bills:bills.filter(b=>!b.disputed),lost};   // a disputed bill waits for the vendor, not for a check
 }
 // Up to when the Hub knows: for an order, its last look at the Warehouse. What became late after that may have been done meanwhile.
@@ -50,7 +50,6 @@ const seenIn={queue:'queue',boxes:'orange',te:'te'};                       // wh
 function asOrder(order,not) {
   if(not==='boxes') return order.orange?.length ? order : null;
   if(not==='te') return order.te?.length ? {...order,orange:order.te} : null;
-  if(not==='docs') return order.papersKnown ? order : null;                // the box itself was never seen
   if(not==='invoice') return order.release ? order : null;                 // without its number no invoice can be found
   if(not!=='queue') return order;
   if(!order.queue?.length) return null;

@@ -37,7 +37,7 @@ function database(tables,{fail=[],rpc={}}={}) {
   },rpc(name,args){return rpc[name](args)}};
   return client;
 }
-const {once,withWarnings,wireDay,openWork,qualityFacts,readTasks,saveTask,saveRating,saveAnswer,buildOrder,taskItems}=require('../src/lib/work-quality-server');
+const {once,withWarnings,wireDay,papersSeen,openWork,qualityFacts,readTasks,saveTask,saveRating,saveAnswer,buildOrder,taskItems}=require('../src/lib/work-quality-server');
 const {workDays}=require('../src/lib/work-grade-server');
 const id=n=>String(n).repeat(8)+'-'+String(n).repeat(4)+'-4'+String(n).repeat(3)+'-8'+String(n).repeat(3)+'-'+String(n).repeat(12);
 const [ADA,BEN,CAM,BOSS]=[1,2,3,9].map(id);
@@ -50,7 +50,7 @@ function world() {
   const fact=(order_id,fact,date,clock,value)=>({order_id,fact,seen_at:et(date,clock),value});
   return {
     users:[ADA,BEN,CAM].map((u,i)=>({id:u,name:['Ada Reed','Ben Cole','Cam Diaz'][i],active:true,role:'team',reports_to:BOSS,email:u[0]+'@example.org'})).concat({id:BOSS,name:'Bo Lane',active:true,role:'super_admin',email:'boss@example.org'}),
-    hub_owner:[{person_id:BOSS}],work_done_32:[],work_excused_32:[],work_settings_32:[],work_report_cards_32:[],work_card_replies_32:[],order_alerts:[],attendance_calendar_30:[],
+    hub_owner:[{person_id:BOSS}],work_done_32:[],work_excused_32:[],work_settings_32:[],work_report_cards_32:[],work_card_replies_32:[],order_alerts:[],work_order_looks_32:[],attendance_calendar_30:[],
     shipping_rates:[],shipping_quotes:[],shipping_bookings:[],
     work_task_rules_32:[{id:1,task:'invoice_docs',version:1,effective:'2026-12-23',created_at:et('2026-12-23','09:00'),changed_by:BOSS,
       rule:{...base,name:'Invoice and client documents',starts:'shipped',done:'invoice_docs',hours:48,people:share([ADA,70],[BEN,30])}}],
@@ -69,7 +69,7 @@ function world() {
       {id:2,table_name:'tickets',action:'update',record_id:'t1',changed_by:ADA,created_at:et('2026-12-25','12:00'),old_values:{status:'New'},new_values:{status:'In Progress'}}],
     work_order_facts_32:[fact(41,'stage','2026-12-23','09:00','shipped'),fact(41,'load','2026-12-23','09:00','2026-12-23 08:00'),fact(41,'ship','2026-12-23','09:00',et('2026-12-23','08:30')),
       fact(41,'shipday','2026-12-23','09:00','2026-12-23'),fact(41,'ended','2026-12-23','09:00',''),fact(41,'orange','2026-12-23','09:00','x')],
-    work_delivery_24:[{order_id:41,shipped_at:et('2026-12-23','08:30'),first_yes:et('2026-12-26','14:30'),doc_value:'yes',invalidated:false}],
+    work_delivery_24:[{order_id:41,shipped_at:et('2026-12-23','08:30'),first_yes:et('2026-12-26','14:30'),seen_at:et('2026-12-29','14:45'),doc_state:'late',doc_value:'yes',invalidated:false}],
     warehouse_reference_index_24:[{order_id:41,release:'1009-41'}],
     accounting_invoices:[{id:'i1',release_number:'1009-41',record_status:'active',created_at:et('2026-12-22','09:00'),created_by:ADA,approved_at:et('2026-12-24','09:00'),approval_status:'approved',invoice_number:'INV 7'}],
     bank_transactions:[{id:'b1',classification:'customer_payment',date:'2026-12-23',created_at:et('2026-12-23','19:00')},{id:'b2',classification:'customer_payment',date:'2026-12-26',created_at:et('2026-12-26','19:00')}],
@@ -191,6 +191,27 @@ if(require.main!==module) return;
   assert.deepEqual(await day('2026-12-28',signed('2026-12-28','15:00'),moved(et('2026-12-23','10:00'),null,'2026-12-28'),{...moved(et('2026-12-23','11:00')),id:'mx',details:{changes:{memo:{}}},action:'wire_package_updated'}),[['26-12-28',100]],'the first date was typed later');
   assert.deepEqual(await wires([wire('w3',9,'2026-12-28')],[],now,people.map(p=>p.id===BEN ? {...p,calendar:{off:{},vacation:{'2026-12-28':true}}} : p)).then(r=>r.score),[],'nobody was there that day');
   assert.equal(wireDay(wire('w',1,'2026-12-24'),[]),'2026-12-24');
+  assert.deepEqual([await day('2026-12-24',signed('2026-12-25','00:00')),await day('2026-12-24',{signoff2_at:'2026-12-25T04:59:59.999Z'}),await day('2026-12-24',signed('2026-12-24','00:00'))],[[['26-12-24',0]],[['26-12-24',100]],[['26-12-24',100]]],'midnight itself is the next day');
+  const longAgo={created_at:et('2026-09-01','09:00'),signoff1_at:et('2026-09-02','09:00')};
+  assert.deepEqual([await day('2026-12-24',{...longAgo,...signed('2026-12-24','15:00')}),await day('2026-12-24',longAgo)],[[['26-12-24',100]],[['26-12-24',0]]],'entered long before the day it is planned for');
+  assert.deepEqual(await day('2026-12-24',{...longAgo,...signed('2026-12-24','15:00')},moved(et('2026-10-20','10:00'),'2026-10-15','2026-12-24')),[],'its own day had passed in October: that miss is from before the rules');
+  // Client documents: an empty box is a miss only when the Hub saw the box.
+  const box=async (row,{looks=[],others=[],ended=false}={})=>{ const w=world(), own=w.work_delivery_24[0]; w.work_delivery_24=(row ? [{...own,first_yes:null,...row}] : []).concat(others); w.work_order_looks_32=looks.map(seen_at=>({seen_at}));
+    if(ended) w.work_order_facts_32.push({order_id:41,fact:'ended',seen_at:et('2026-12-29','10:00'),value:'1'}); const db=database(w), mine=i=>i.task==='invoice_docs' && i.label.includes('1009-41');
+    return [(await qualityFacts(db,people,rows,now)).people[ADA].items.filter(mine).map(i=>i.days.map(d=>d[1]).at(-1)),(await openWork(db,people,rows,now)).open.filter(mine).length]; };
+  const lastSeen=et('2026-12-29','14:45'), later=[et('2026-12-29','14:30'),et('2026-12-29','15:00')], other={order_id:55,shipped_at:et('2026-12-28','09:00'),first_yes:null,seen_at:lastSeen,doc_state:'pending',doc_value:null,invalidated:false};
+  const miss=[[0],1], none=[[],0];
+  assert.deepEqual(await box({doc_state:'overdue',doc_value:null}),miss); assert.deepEqual(await box({doc_state:'review',doc_value:'no'}),miss,'it says No');
+  assert.deepEqual([await box(null),await box({doc_state:'review',doc_value:null}),await box({doc_state:null,doc_value:null}),await box({doc_state:'unverified',doc_value:null})],[none,none,none,none],'no record, a box the Warehouse does not send, or no answer to rely on');
+  // What another order shows, today or days ago, is no proof for this one. First the real observation of an order without a shipping history, from a Warehouse that does not send the box.
+  const {deliveryFacts24}=require('../src/lib/order-delivery-24'), blind=deliveryFacts24({id:41,status:'shipped',shipped_date:'2026-12-23'},{capabilities:{requirement_columns:[]},post_loading_documentation:{}},[],now).client_docs;
+  assert.deepEqual([blind.state,blind.value],['unverified',null]); const same={doc_state:blind.state,doc_value:blind.value}, newest=[lastSeen];
+  for(const others of [[],[other],[{...other,shipped_at:et('2026-12-24','09:00'),seen_at:et('2026-12-25','09:00')}],[{...other,doc_state:'overdue'}]]) { assert.deepEqual(await box(same,{others,looks:newest}),none); assert.deepEqual(await box(same,{others}),none); assert.deepEqual(await box(null,{others}),none); }
+  assert.deepEqual(await box({doc_state:'unverified',doc_value:'no'},{looks:newest}),miss,'the hour is not sure, but this box says No');
+  assert.deepEqual(await box({doc_state:'overdue',doc_value:null},{looks:later}),none,'the last look missed this record'); assert.deepEqual(await box({doc_state:'overdue',doc_value:null},{looks:[lastSeen]}),miss);
+  assert.deepEqual(await box({doc_state:'overdue',doc_value:null},{ended:true}),none,'the order left the list');
+  assert.deepEqual([(await box({doc_state:'late',doc_value:'yes',first_yes:et('2026-12-26','14:30')},{looks:later}))[0].length,(await box({doc_state:'na',doc_value:'na'},{looks:later}))[0].length],[1,1],'done stays done');
+  assert.equal(papersSeen(null,null),false);
   // The Warehouse did not answer: a task on Warehouse work calls nobody late. With an answer it does.
   const scans=world(); scans.work_task_rules_32.push({id:6,task:'own_scans',version:1,effective:'2026-12-14',rule:{...base,name:'Scan the yard',starts:'workday',done:'work',kinds:['scan_in'],people:share([BEN,100])}});
   const scanDays=async (more,blind)=>(await qualityFacts(database(scans),people,[...rows,...more],now,blind)).people[BEN].items.filter(i=>i.task==='own_scans').map(i=>i.days[0].slice(0,2)), seen=[{person:BEN,date:'2026-12-22',kind:'scan_in',n:4}];

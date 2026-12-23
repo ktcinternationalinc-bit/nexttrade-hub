@@ -153,7 +153,7 @@ async function run(sv=S,watch=W) {
   fact(db,61,'queue','2026-12-15','09:00','0'); fact(db,62,'queue','2026-12-15','09:00','0'); fact(db,62,'queue','2026-12-22','10:30','4'); fact(db,64,'queue','2026-12-15','09:00','0'); fact(db,64,'ship','2026-12-23','09:00',iso(et('2026-12-23','09:00'))); fact(db,64,'sip','2026-12-23','08:00',iso(et('2026-12-23','08:00'))); fact(db,64,'stage','2026-12-23','09:00','shipped'); fact(db,64,'shipday','2026-12-23','09:00','2026-12-23');
   fact(db,65,'queue','2026-12-15','09:00','2'); fact(db,65,'queue','2026-12-22','12:00','0');
   l=await items(QUEUE,db,now); ok('queue: 61 has nothing in it, 65 was emptied; 62 is in, 64 left, 63 is not known',late(l,now).split(',').sort().join()==='o61,o65',l);
-  db=hub(); const ship=(n,day,clock,boxes,te)=>{ seen(db,n); fact(db,n,'load','2026-12-16','09:00','2026-12-17 08:00'); fact(db,n,'sip','2026-12-16','10:00',iso(et('2026-12-16','10:00'))); fact(db,n,'ship',day,clock,iso(et(day,clock))); fact(db,n,'stage',day,clock,'shipped'); fact(db,n,'shipday',day,clock,day); if(boxes!=null) fact(db,n,'orange',day,clock,boxes); if(te!=null) fact(db,n,'te',day,clock,te); db.t.work_delivery_24.push({order_id:n,shipped_at:iso(et(day,clock)),first_yes:null,doc_state:'pending',doc_value:null,invalidated:false}); };
+  db=hub(); const ship=(n,day,clock,boxes,te)=>{ seen(db,n); fact(db,n,'load','2026-12-16','09:00','2026-12-17 08:00'); fact(db,n,'sip','2026-12-16','10:00',iso(et('2026-12-16','10:00'))); fact(db,n,'ship',day,clock,iso(et(day,clock))); fact(db,n,'stage',day,clock,'shipped'); fact(db,n,'shipday',day,clock,day); if(boxes!=null) fact(db,n,'orange',day,clock,boxes); if(te!=null) fact(db,n,'te',day,clock,te); db.t.work_delivery_24.push({order_id:n,shipped_at:iso(et(day,clock)),first_yes:null,seen_at:iso(NOW),doc_state:'pending',doc_value:null,invalidated:false}); };
   ship(71,'2026-12-22','09:00',2,1); ship(72,'2026-12-22','09:00',0,0); ship(73,'2026-12-22','09:00','x','x'); ship(74,'2026-12-23','09:00',2,1); ship(75,'2026-12-22','09:00'); ship(76,'2026-12-22','09:00',1,0); ship(77,'2026-12-22','09:00',3,1); fact(db,77,'orange','2026-12-22','18:00',0); fact(db,77,'te','2026-12-22','18:00',0);
   l=await items(BOXES,db,now); ok('boxes 24 hours after shipping: 71 and 76; not known is never late; 74 has time',late(l,now).split(',').sort().join()==='o71,o76',l.map(i=>[i.ref,iso(i.by)]));
   l=await items({...BOXES,not:'te'},db,now); ok('only the T&E: 71',late(l,now)==='o71',l.map(i=>i.ref));
@@ -182,8 +182,9 @@ async function run(sv=S,watch=W) {
   const gone=(d,n,day,clock,boxes=2)=>{ seen(d,n); fact(d,n,'ship',day,clock,iso(et(day,clock))); fact(d,n,'stage',day,clock,'shipped'); fact(d,n,'shipday',day,clock,day); fact(d,n,'orange',day,clock,boxes); };
   db=hub(); alert(db,BOXES); gone(db,41,'2026-12-17','09:00'); r=await at(db,'2026-12-18','09:10',watch); ok('a day after it shipped',r.n===2,r); fact(db,41,'shipday','2026-12-18','11:00','2026-12-16'); r=await at(db,'2026-12-18','11:10',watch); ok('the shipping day corrected: not a second time',r.out.own===undefined,r);
   // "sent to the client" and "no invoice": only when the Hub knows
-  db=hub(); for(const n of [41,42,43,44]) gone(db,n,'2026-12-17','09:00'); const paper=(n,doc_state,doc_value=null)=>db.t.work_delivery_24.push({order_id:n,shipped_at:null,first_yes:null,doc_state,doc_value,invalidated:false}); paper(42,'review'); paper(43,'unverified');
-  l=await items(SENT,db,now); ok('never seen, or a box the Warehouse does not send: not known',late(l,now)==='',l.map(i=>i.ref)); paper(44,'overdue'); l=await items(SENT,db,now); ok('it sends the box and this one is empty: late, also when the hour of shipping is not sure',late(l,now).split(',').sort().join()==='o43,o44',l.map(i=>i.ref));
+  db=hub(); for(const n of [41,42,43,44]) gone(db,n,'2026-12-17','09:00'); const paper=(n,doc_state,doc_value=null)=>db.t.work_delivery_24.push({order_id:n,shipped_at:null,first_yes:null,seen_at:iso(NOW),doc_state,doc_value,invalidated:false}); paper(42,'review'); paper(43,'unverified');
+  l=await items(SENT,db,now); ok('never seen, or a box the Warehouse does not send: not known',late(l,now)==='',l.map(i=>i.ref)); paper(44,'overdue'); l=await items(SENT,db,now); ok('the box of this order was seen empty: late; what other orders show is no proof for one that is not sure',late(l,now)==='o44',l.map(i=>i.ref));
+  paper(41,'unverified','no'); l=await items(SENT,db,now); ok('not sure of the hour, but the box says No: late',late(l,now).split(',').sort().join()==='o41,o44',l.map(i=>i.ref));
   db.t.warehouse_reference_index_24.push({order_id:41,release:'1002-9041'}); l=await items({...SENT,not:'invoice'},db,now); ok('no invoice: only for an order whose number is known',late(l,now)==='o41',l.map(i=>i.ref));
   // the loading hour
   db=hub(); typed(db,41,'2026-12-16','09:00','2026-12-19 17:00'); const LOADED={when:'loading',not:'shipped',hours:24,pass:2,words:''}; l=await items(LOADED,db,now); ok('Saturday 5 PM and 24 working hours: Monday 5 PM',l[0].by===et('2026-12-21','17:00'),l.map(i=>iso(i.by))); l=await items({...LOADED,sunday:true},db,now); ok('Sundays count: Sunday 5 PM',l[0].by===et('2026-12-20','17:00'),l.map(i=>iso(i.by)));
@@ -297,7 +298,7 @@ const BREAKS=[
   ['late after the last look counts','own-alerts-server',"Math.min(now,facts.look??0) : now","now : now"],
   ['passed on although it has time again','own-alerts-server',"if(i.by<=knownTo(a.rule,facts,now)) open.set","open.set"],
   ['a corrected shipping day rings again','own-alerts-server',"item.mark=pressedAt(order,i);",""],
-  ['papers nobody saw count as not sent','own-alerts-server',"return order.papersKnown ? order : null;","return order;"],
+  ['papers nobody saw count as not sent','work-quality',"if(order.papersUnseen && papers==null) return [];",""],
   ['an order without a number has no invoice','own-alerts-server',"return order.release ? order : null;","return order;"],
   ['Sunday counts for the loading hour','own-alerts-server',"restsSunday:rule.sunday!==true","restsSunday:false"],
   ['a disputed bill rings','own-alerts-server',"bills.filter(b=>!b.disputed)","bills"],
@@ -317,8 +318,8 @@ const BREAKS=[
   ['held back ones come later','own-alerts-server',"if(rows.length && !tooLate())","if(false)"],
   ['held back for ever','own-alerts',"'held:' + (Date.parse(since) || 0) + ':'","'held:'"],
   ['what rang already counts as new','own-alerts-server',"seen.now.n-seen.now.rang","seen.now.n"],
-  ['old papers count','work-quality-server',"time(d.seen_at)<look","false"],
-  ['a look that cannot be read is "never"','work-quality-server',"return error || !Array.isArray(data) ? undefined : time(data[0]?.seen_at);","return time(data?.[0]?.seen_at);"],
+  ['old papers count','work-quality-server',"time(delivery.seen_at)<look","false"],
+  ['a look that cannot be read is "never"','work-quality-server',"  if(error || !Array.isArray(data)) throw error || Error('Unreadable');\n  return time(data[0]?.seen_at);","  return time(data?.[0]?.seen_at);"],
 ];
 
 (async()=>{

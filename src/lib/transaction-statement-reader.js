@@ -41,7 +41,11 @@ export function readTransactionStatement(pages) {
   const lines = statementLines(pages);
   const bank = readStatement(pages);
   const summary = pncSummary(lines);
-  if (!summary || !lines.some(line => /^activity detail$/i.test(text(line)))) return standard;
+  if (!summary) return standard;
+  const activity = lines.findIndex(line => /^activity detail$/i.test(text(line)));
+  const pncChecking = lines.some(line => /^PNC Bank\b/i.test(text(line))) &&
+    lines.some(line => /\bbusiness checking\b/i.test(text(line)));
+  if (activity < 0 && !pncChecking) return standard;
   if (bank.accounts.length !== 1) return fail('Select a statement for one account at a time.');
   const account = bank.accounts[0];
   const { opening, deposits, deductions, closing } = summary;
@@ -53,7 +57,24 @@ export function readTransactionStatement(pages) {
   const rows = [];
   let moneyIn = 0;
   let moneyOut = 0;
-  const activity = lines.findIndex(line => /^activity detail$/i.test(text(line)));
+  // PNC omits Activity Detail in quiet months. Require independent evidence
+  // of zero activity, not merely a flat balance or no recognized rows.
+  if (activity < 0) {
+    const labels = lines.map(text);
+    const counts = labels.filter(s => /^Total\s+\d+\s+.*\bTotal\b/i.test(s));
+    const pageMarks = labels.map(s => s.match(/\bPage (\d+) of (\d+)\b/i)).filter(Boolean);
+    if (!account.lastFour || account.periodFrom > account.periodTo || account.lines.length ||
+        opening !== closing || deposits !== 0 || deductions !== 0 ||
+        counts.length !== 1 || !/^Total 0 \$?0\.00 Total 0 \$?0\.00$/i.test(counts[0]) ||
+        labels.filter(s => /^Balance Summary$/i.test(s)).length !== 1 ||
+        labels.some(s => /^\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\s+\$?[\d,]+\.\d{2}\b/.test(s)) ||
+        pageMarks.length !== pages.length ||
+        pageMarks.some((m,i) => Number(m[1]) !== i + 1 || Number(m[2]) !== pages.length)) {
+      return fail('Cannot verify the activity and totals. Check that the statement includes every page.');
+    }
+    return { rows: [], pages: pages.length, accountMask: account.lastFour, checkedBalances: 1,
+      pncChecking, noActivity: true, periodFrom: account.periodFrom, periodTo: account.periodTo, balanceCents: closing };
+  }
   // The comparison reader drops dates from descriptions. Preserve the
   // printed fee period without ever using it in place of the posting date.
   const fees = lines.slice(activity + 1).map(line => text(line).match(
@@ -88,5 +109,5 @@ export function readTransactionStatement(pages) {
     return fail('The item counts or totals differ from the statement. Check for missing activity pages.');
   }
   if (!rows.length) return fail('This statement shows no posted transactions.');
-  return { rows, pages: pages.length, accountMask: account.lastFour || '', checkedBalances: 1 };
+  return { rows, pages: pages.length, accountMask: account.lastFour || '', checkedBalances: 1, pncChecking };
 }

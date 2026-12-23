@@ -284,7 +284,7 @@ function finishedLater(list,i,finished,order) {
   return finished!=null && (out==null || finished<out) ? finished : out;
 }
 
-// order = {load,deposit,orange:[{at,value}], left, inProcess, shipped, unseen, back, sent, shippedDay, invoiced, papers, papersNotNeeded, ended}
+// order = {load,deposit,orange:[{at,value}], left, inProcess, shipped, unseen, back, sent, shippedDay, invoiced, papers, papersNotNeeded, papersUnproven, papersUnseen, ended}
 // left, inProcess, shipped = the first time. back = when a step was put back. sent = the last time it shipped, null while it is put back.
 export function orderItems(order,rule,now) {
   const known=m=>m!=null && m<=now ? m : null;
@@ -340,6 +340,7 @@ export function orderItems(order,rule,now) {
     } else if(rule.done==='invoice') done=known(order.invoiced);
     else {
       if(order.papersUnproven) return [];                                  // marked Yes, but nobody saw when
+      if(order.papersUnseen && papers==null) return [];                    // the Hub cannot see this box: nobody loses for that
       if(rule.done==='docs') done=papers;
       else if(rule.done==='invoice_docs') done=papers!=null && known(order.invoiced)!=null ? Math.max(papers,order.invoiced) : null;
       else return [];
