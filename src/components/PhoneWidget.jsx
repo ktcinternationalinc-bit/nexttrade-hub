@@ -327,7 +327,12 @@ export default function PhoneWidget({ user, userProfile, users, customers }) {
 
         call.on('accept', () => activateCall(call));
         const finish = () => { if (connectionRef.current === call) endCallRef.current(false); };
-        for (const event of ['disconnect', 'cancel', 'reject', 'error']) call.on(event, finish);
+        for (const event of ['disconnect', 'cancel', 'reject']) call.on(event, finish);
+        call.on('error', err => {
+          if (connectionRef.current !== call) return;
+          setError(formatErr(err));
+          endCallRef.current();
+        });
       });
 
       // 5. Register so we can RECEIVE calls. (Without this, only outbound works.)

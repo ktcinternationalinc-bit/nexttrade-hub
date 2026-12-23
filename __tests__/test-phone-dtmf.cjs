@@ -189,6 +189,14 @@ async function run() {
     assert.equal(await sent(3), '');
     await hangup.click();
     console.log('PASS cancelled pending calls cannot take over the next keypad');
+    await page.evaluate(() => window.device.incoming());
+    await key('📞').click();
+    await digits.waitFor();
+    await page.evaluate(() => window.calls[5].emit('error', new Error('Incoming audio interrupted')));
+    await page.getByText('Incoming audio interrupted', { exact: false }).waitFor();
+    await dial.waitFor();
+    assert.equal(await page.evaluate(() => window.calls[5].state), 'closed');
+    console.log('PASS incoming call errors disconnect the line and show the reason');
     assert.deepEqual(errors, []);
     console.log('PASS hang-up clears pending tones, inbound call receives its own digits, no cross-call leakage');
   } finally { await browser.close(); }
