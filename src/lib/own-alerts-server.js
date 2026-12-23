@@ -8,6 +8,7 @@ import { shift } from './supervisor-time';
 import { MARKS_TABLE } from './alert-rules';
 import { mayHave, ownerId, teamWithRights, rulesMissing } from './alert-rules-server';
 import { devicesOf, ringPeople } from './phone-alerts-server';
+import { loadPayrollBills } from './payroll-bills';
 import { alertSubject } from './phone-alerts';
 import { OWN_TABLE, OWN_NOW, OWN_COLS, OWN_MAX, OWN_OLD_MAX, OWN_PASS_WITHIN_MS, whenRow, isOwnKind, newOwnKey, checkOwn, checkOwnRule, ownOf, ownNeeds, ownLine, ownPush, ownMark, heldMark, ownWords, ownChangeWords, sameAlert } from './own-alerts';
 import { randomInt } from 'node:crypto';
@@ -18,12 +19,12 @@ const freshFor=45*60000;               // the Hub looks at the orders every 15 m
 const readFor=8000;                    // his alerts wait for the orders only this long, so a slow read never holds up the other alerts
 const at=value=>Date.parse(value||'')||0;
 const missing=error=>rulesMissing(error) || /hub_own_alerts/.test(String(error?.message||'')) && /does not exist|could not find|schema cache/i.test(error.message);
-const inTime=promise=>{ let t; return Promise.race([promise,new Promise((_,no)=>{ t=setTimeout(()=>no(Error('too slow')),readFor); t.unref?.(); })]).finally(()=>clearTimeout(t)); };
+export const inTime=(promise,ms=readFor)=>{ let t; return Promise.race([promise,new Promise((_,no)=>{ t=setTimeout(()=>no(Error('too slow')),ms); t.unref?.(); })]).finally(()=>clearTimeout(t)); };
 const ask=async q=>{ try { return await q || {error:{message:'no answer'}}; } catch(error) { return {error}; } };
 
 // {known,missing,list}. The 10-minute job reads only the ones that are ON; the screen reads all of them, also the ones he took out of the list.
 export async function readOwn(db,all=false) {
-  const q=db.from(OWN_NOW).select(OWN_COLS), {data,error}=await ask((all ? q : q.eq('is_on',true)).order('alert').limit(all ? 500 : OWN_MAX));
+  const q=db.from(OWN_NOW).select(OWN_COLS), {data,error}=await ask(inTime((all ? q : q.eq('is_on',true)).order('alert').limit(all ? 500 : OWN_MAX)));
   if(error || !Array.isArray(data)) return {known:false,missing:missing(error),list:[]};
   return {known:true,missing:false,list:data.map(ownOf).filter(Boolean)};
 }
@@ -32,11 +33,17 @@ export const asRules=list=>Object.fromEntries(list.filter(a=>a.on).map(a=>[a.ale
   pass_ms:a.rule.pass*3600000,within_ms:OWN_PASS_WITHIN_MS,own:a}]));
 // {orders,look,since,bills,lost}. lost = what could not be read, the last look included, or not in time: only the alerts about that wait
 // for the next run. look null = the Hub has never looked.
+// Bills an alert may speak of: a disputed one waits for the vendor, not for a check, and a payroll bill is for the super admin only.
+async function billsToCheck(db) {
+  const [bills,payroll]=await Promise.all([billFacts(db),loadPayrollBills(db)]);
+  if(payroll.error || !payroll.ids) throw Error('payroll not known');         // then no bill rings
+  return bills.filter(b=>!b.disputed && !payroll.ids[b.ref.slice(1)]);
+}
 export async function ownFacts(db,rules) {
   const groups=new Set(rules.map(r=>whenRow(r.when).group)), lost=new Set(), none={orders:[],look:null};
   const get=(group,read,empty)=>groups.has(group) ? inTime(read(db)).catch(()=>{ lost.add(group); return empty; }) : empty;
-  const [o,bills]=await Promise.all([get('order',orderFacts,none),get('bill',billFacts,[])]);
-  return {orders:lost.has('order') ? [] : o.orders,look:o.look??null,since:o.since??Infinity,bills:bills.filter(b=>!b.disputed),lost};   // a disputed bill waits for the vendor, not for a check
+  const [o,bills]=await Promise.all([get('order',orderFacts,none),get('bill',billsToCheck,[])]);
+  return {orders:lost.has('order') ? [] : o.orders,look:o.look??null,since:o.since??Infinity,bills,lost};
 }
 // Up to when the Hub knows: for an order, its last look at the Warehouse. What became late after that may have been done meanwhile.
 const knownTo=(rule,facts,now)=>whenRow(rule.when).group==='order' ? Math.min(now,facts.look??0) : now;
@@ -63,7 +70,12 @@ function reminder(rule,now) {
   const hit={workday:()=>!isSunday(today),weekly:()=>weekday(today)===rule.day,once:()=>today===rule.date,
     monthly:()=>isSunday(today) ? false : day(today)===rule.day || (isSunday(before) && day(before)===rule.day)}[rule.when]();
   const start=hourOf(today,rule.hour);
-  return hit ? [{ref:today,label:'Reminder',url:'/',start,by:start}] : [];
+  return hit ? [{ref:today+'-'+rule.hour,label:'Reminder',url:'/',start,by:start}] : [];   // its day and its hour: put on another hour, it is a new one
+}
+// A reminder that rang goes on to the next person only while the alert still stands on that day and hour.
+function stillSet(rule,ref) {
+  const [,date,hour]=/^(\d{4}-\d\d-\d\d)-(\d{1,2})$/.exec(ref)||[];
+  return !!date && reminder(rule,hourOf(date,hour))[0]?.ref===ref;
 }
 // The moment Shipped was pressed, when the clock of this item started with the shipping: it stays when the shipping day is corrected.
 function pressedAt(order,item) {
@@ -94,17 +106,17 @@ export function ownItems(alert,rule,facts,now) {
   return [...byRef.values()].sort((a,b)=>a.by-b.by);
 }
 export const ownSubject=(alert,rule,item)=>alertSubject(ownPush(alert,rule,item));
-// Sundays stay quiet, unless Sundays count for this alert or it was put on that very day.
-export const quiet=(rule,now)=>isSunday(etDay(now)) && !(rule.sunday || rule.when==='once' || (rule.when==='weekly' && rule.day===0));
+// Sundays stay quiet, unless Sundays count for this alert or it was put on that very day (a one-time reminder of Saturday was not).
+export const quiet=(rule,now)=>isSunday(etDay(now)) && !(rule.sunday || (rule.when==='once' && rule.date===etDay(now)) || (rule.when==='weekly' && rule.day===0));
 
 // Is what it rang about still open, and still late? For passing on. What could not be read counts as not known: nothing is passed on now.
 export async function ownStillOpen(db,rules,subjects,now) {
   const list=Object.values(rules).filter(r=>r.own && subjects.some(s=>s.startsWith('OWN:'+r.kind+':'))).map(r=>r.own), isTime=a=>whenRow(a.rule.when).group==='time';
-  const open=new Map(), reminders=new Set(list.filter(isTime).map(a=>a.alert)), records=list.filter(a=>!isTime(a));   // a reminder is done when somebody opens it
+  const open=new Map(), reminders=new Map(list.filter(isTime).map(a=>[a.alert,a.rule])), records=list.filter(a=>!isTime(a));   // a reminder is done when somebody opens it
   const facts=records.length ? await ownFacts(db,records.map(a=>a.rule)) : null;
   for(const a of records) if(fresh(a.rule,facts,now)) for(const i of ownItems(a.alert,a.rule,facts,now)) if(i.by<=knownTo(a.rule,facts,now)) open.set(ownSubject(a.alert,a.rule,i),i.start);
   // rang = when it rang last. A clock that started again after that ring has its own ring, and his hours count from there.
-  return (subject,rang,wait)=>reminders.has(subject.split(':')[1]) || (open.has(subject) && open.get(subject)<=at(rang) && now-at(rang)>=wait);
+  return (subject,rang,wait)=>reminders.has(subject.split(':')[1]) ? stillSet(reminders.get(subject.split(':')[1]),subject.split(':')[2]) : (open.has(subject) && open.get(subject)<=at(rang) && now-at(rang)>=wait);
 }
 
 const readMarks=async (db,marks)=>new Set((await readIn(new Set(marks),part=>db.from(MARKS_TABLE).select('mark').in('mark',part).order('mark'),30)).map(m=>m.mark));
@@ -126,14 +138,18 @@ export async function ringOwn(db,list,env,now,claim,tooLate=()=>false) {
     const rows=left.filter(f=>f.old && f.a.alert===alert).map(f=>({mark:f.held,what:alert,subject:ownSubject(alert,f.a.rule,f.item),people:[]}));
     if(rows.length && !tooLate()) await ask(db.from(MARKS_TABLE).insert(rows));
   }
-  let count=0, owner=null;
+  let count=0, owner=null, ownerMay=new Map();
   for(const {a,item,mark} of next) {
     if(count>=atOnce || tooLate()) break;
     if(!may.has(a.alert)) may.set(a.alert,await mayHave(db,ownNeeds(a.rule),a.people));
     const can=may.get(a.alert);
     if(!can) continue;                                                       // not known who may open it: 10 minutes later
     let to=a.people.filter(id=>can[id]);
-    if(!to.length) { owner??=await ownerId(db); to=owner ? [owner] : []; }   // nobody on the list can open it any more: the owner hears it
+    if(!to.length) {                                                         // nobody on the list can open it any more: the owner hears it, if he can open it
+      const needs=ownNeeds(a.rule); owner??=await ownerId(db);
+      if(owner && !ownerMay.get(needs)) ownerMay.set(needs,await mayHave(db,needs,[owner]));
+      to=owner && ownerMay.get(needs)?.[owner] ? [owner] : [];
+    }
     if(!to.length) continue;
     const devices=await devicesOf(db,to), push=ownPush(a.alert,a.rule,item);
     if(!devices.ok || tooLate() || !(await claim(db,mark,a.alert,alertSubject(push),to))) continue;   // written down as rung only when there is still time to ring

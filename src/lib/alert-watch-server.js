@@ -12,7 +12,7 @@ import { ASK_TABLE } from './preload-ask';
 import { MARKS_TABLE, PASS_WITHIN_MS, BILLS_EVERY_MS, alertRow, toPassOn, passMark, lateMark, billsMark, inTheDay, ticketIsLate, whoGets } from './alert-rules';
 import { readRules, mayGet, mayHave, ownerId } from './alert-rules-server';
 import { etDateStr, etHour } from './et-time';
-import { readOwn, asRules, ringOwn, ownStillOpen, quiet } from './own-alerts-server'; // v55.83-AIP — the owner's own alerts
+import { readOwn, asRules, ringOwn, ownStillOpen, quiet, inTime } from './own-alerts-server'; // v55.83-AIP — the owner's own alerts
 import { ownNeeds } from './own-alerts';
 import { taskAlerts, openTasks, taskLinks } from './work-alerts-server'; // the three alerts of Tasks and rules (off until the owner switches them on)
 
@@ -21,6 +21,7 @@ export var WATCH_WAIT_MS = 45000;  // the job answers after this long at the lat
 export var WATCH_START_MS = 25000; // nothing new is begun after this long: what was written down as rung has time to ring; the rest 10 minutes later
 export var LATE_AT_ONCE = 20;      // late tickets rung about in one run; the rest 10 minutes later
 export var PASS_AT_ONCE = 30;      // the same for alerts passed on
+var NIGHT_MARGIN_MS = 10000;      // and nothing is begun in the last seconds before 8 PM: the phone would ring after it
 var LATE_PAGE = 60; var LATE_PAGES = 40;    // late tickets are looked through page by page
 var RANG_PAGE = 500; var RANG_PAGES = 6;    // the history lines of the last day too
 var SUBJECTS_AT_ONCE = 60;
@@ -252,6 +253,16 @@ function lateTo(t, rule, who, may) {
   return t.is_confidential === true ? own : whoGets('ticket_late', rule, own, { may: may }).people;
 }
 
+// 4 · v55.83-AIP — the owner's own alerts: ringing, and passing on. Read and rung beside the others, never before them: whatever happens
+// here, the alerts above have their full time.
+async function ownAlerts(db, env, now, tooLate) {
+  var none = function () { return 0; };
+  var own = await readOwn(db); // not there yet, or not readable: nothing of his own rings
+  if (!own.list.some(function (a) { return a.on; })) { return { any: false, passed: 0, rang: 0 }; }
+  var both = await Promise.all([passOn(db, asRules(own.list), env, now, tooLate).catch(none), ringOwn(db, own.list, env, now, claim, tooLate).catch(none)]);
+  return { any: true, passed: both[0], rang: both[1] };
+}
+
 // The whole look. Answers { ok, note, passed, bills, late } (and tasks, when a task alert is on) and never throws.
 // beganMs = when the job began (Date.now()); nothing new is begun more than WATCH_START_MS after it.
 export async function watchAlerts(db, env, nowMs, beganMs) {
@@ -260,23 +271,27 @@ export async function watchAlerts(db, env, nowMs, beganMs) {
     if (!pushKeys(env).ready) { out.note = 'no_keys'; return out; } // no phone can ring: nothing is written down as rung
     var now = Number(nowMs) || Date.now();
     var began = Number(beganMs) || Date.now();
-    var tooLate = function () { return Date.now() - began >= WATCH_START_MS; };
-    if (tooLate()) { out.note = 'no_time'; return out; } // the reminders took the time: the alerts wait for the next run, 10 minutes later
+    var started = Date.now();
+    // asked again right before anything is written down as rung: the time of the ring counts, not the time the job began
+    var tooLate = function () { return Date.now() - began >= WATCH_START_MS || !inTheDay(etHour(new Date(now + Date.now() - started + NIGHT_MARGIN_MS))); };
+    if (Date.now() - began >= WATCH_START_MS) { out.note = 'no_time'; return out; } // the reminders took the time: the alerts wait for the next run, 10 minutes later
     var saved = await readRules(db);
     if (!saved.known) { out.note = saved.missing ? 'not_ready' : 'read'; return out; }
-    var own = await readOwn(db); // not there yet, or not readable: every other alert goes on as before
-    if (!Object.keys(saved.rules).length && !own.list.some(function (a) { return a.on; })) { out.note = 'no_rules'; return out; }
     if (!inTheDay(etHour(new Date(now)))) { out.note = 'night'; return out; } // no phone rings at night
-    var done = await Promise.all([
-      passOn(db, Object.assign({}, asRules(own.list), saved.rules), env, now, tooLate).catch(function () { return 0; }),
+    var has = Object.keys(saved.rules).length > 0;
+    var others = !has ? [] : [
+      passOn(db, saved.rules, env, now, tooLate).catch(function () { return 0; }),
       newBills(db, saved.rules.bill_check, env, now, tooLate).catch(function () { return 0; }),
       lateTickets(db, saved.rules.ticket_late, env, now, tooLate).catch(function () { return 0; }),
       taskAlerts(db, saved.rules, env, now, claim, tooLate).catch(function () { return 0; }),
-      ringOwn(db, own.list, env, now, claim, tooLate).catch(function () { return 0; }),
-    ]);
-    out.passed = done[0]; out.bills = done[1]; out.late = done[2];
+    ];
+    var mine = inTime(ownAlerts(db, env, now, tooLate), Math.max(1000, WATCH_WAIT_MS - 5000 - (Date.now() - began))).catch(function () { return { any: true, passed: 0, rang: 0, slow: true }; });
+    var done = await Promise.all(others); var own = await mine;
+    if (!has && !own.any) { out.note = 'no_rules'; return out; }
+    out.passed = (done[0] || 0) + own.passed; out.bills = done[1] || 0; out.late = done[2] || 0;
     if (done[3]) { out.tasks = done[3]; }
-    if (done[4]) { out.own = done[4]; }
+    if (own.rang) { out.own = own.rang; }
+    if (own.slow) { out.note = 'own_slow'; }
     return out;
   } catch (e) { out.ok = false; out.note = 'error'; return out; }
 }

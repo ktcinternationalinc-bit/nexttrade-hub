@@ -138,7 +138,7 @@ export function ownWords(rule) {
     return { title: 'Reminder: “' + r.words + '”', under: day + ', ' + hourWords(r.hour) };
   }
   var time = r.hours ? plural(r.hours, 'hour') + ' ' + w.wait : w.key === 'loading' ? 'at the loading hour' : '';
-  return { title: HEAD[r.when] + ', ' + NOTS[r.not].say, under: time + (r.sooner ? ', or at the loading hour if that comes first' : '') + (r.sunday ? '. Sundays count.' : '. Sundays do not count.') };
+  return { title: HEAD[r.when] + ', ' + NOTS[r.not].say, under: time + (r.sooner ? ', or at the loading hour if that comes first' : '') + (r.sunday ? '. Sundays count.' : '. Sundays do not count.') + (w.group === 'bill' ? ' Payroll bills are left out.' : '') };
 }
 function stamp(ms, withHour) {
   var o = { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric' };
@@ -182,8 +182,8 @@ export function ownPush(alert, rule, item) {
   return p;
 }
 // names one thing it rang about, so it never rings twice: the alert, the question, the record and the moment its clock started (for a
-// shipped order: the moment Shipped was pressed, because the shipping day can be corrected later). A reminder: its day and hour.
-export function ownMark(alert, rule, item) { return ('own:' + alert + ':' + (rule.not || rule.when) + ':' + item.ref + ':' + (rule.not ? item.mark || item.start : rule.hour)).substring(0, 200); }
+// shipped order: the moment Shipped was pressed, because the shipping day can be corrected later). A reminder: its day and hour (that is its ref).
+export function ownMark(alert, rule, item) { return ('own:' + alert + ':' + (rule.not || rule.when) + ':' + item.ref + (rule.not ? ':' + (item.mark || item.start) : '')).substring(0, 200); }
 // written down instead of a ring when too many came at once: the screen shows them, and they never ring later all together. It counts for
 // this time that the alert is ON (since): switched on again, it asks about them again.
 export function heldMark(mark, since) { return ('held:' + (Date.parse(since) || 0) + ':' + mark).substring(0, 200); }

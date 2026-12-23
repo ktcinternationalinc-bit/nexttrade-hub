@@ -61,7 +61,7 @@ export function canGet(needs, ctx) {
   if (needs === 'bills') { return userHasPermission(ctx, 'accounting.view') && userHasPermission(ctx, 'bills.manage'); }               // the door of "validate a bill"
   if (needs === 'ticket') { return ctx.isSuperAdmin === true || !(ctx.deny && ctx.deny.Tickets === true); }
   if (needs === 'work') { return true; }                                                                                               // a task of Tasks and rules: anybody on the team
-  if (needs === 'orders') { return userHasPermission(ctx, 'accounting.view') && (userHasPermission(ctx, 'orders.monitor') || userHasPermission(ctx, 'orders.manage')); } // the door of the Order Monitor
+  if (needs === 'orders') { return userHasPermission(ctx, 'accounting.view') && userHasPermission(ctx, 'orders.monitor'); } // the door of the Order Monitor ("Orders: Manage" alone does not open it)
   return false;
 }
 // Which of these people can get this alert now: { id: true }, or null when that could not be read.
@@ -72,7 +72,7 @@ export async function mayHave(db, needs, ids) {
   if (!list.length) { return {}; }
   var u = await ask(db.from('users').select('id, active').in('id', list).limit(100));
   if (u.error || !Array.isArray(u.data)) { return null; }
-  var active = u.data.filter(function (x) { return x && x.id && x.active !== false; }).map(function (x) { return x.id; });
+  var active = u.data.filter(function (x) { return x && x.id && x.active === true; }).map(function (x) { return x.id; });
   var ctxs = await Promise.all(active.map(function (id) { return loadUserPermissions(db, id).then(function (c) { return { id: id, ctx: c }; }, function () { return { id: id, ctx: null }; }); }));
   if (ctxs.some(function (x) { return !x.ctx || (x.ctx.readError && x.ctx.isSuperAdmin !== true); })) { return null; }
   var out = {};
@@ -113,7 +113,7 @@ export async function teamWithRights(db) {
   var u = await ask(db.from('users').select('id, name, role, active').limit(500));
   if (u.error || !Array.isArray(u.data)) { return { ok: false, people: [], all: {} }; }
   var all = {}; u.data.forEach(function (x) { if (x && x.id) { all[x.id] = { name: String(x.name || '').trim() || 'No name', active: x.active !== false, role: x.role }; } });
-  var active = u.data.filter(function (x) { return x && x.id && x.active !== false && OUTSIDE.indexOf(x.role) === -1; }).slice(0, 100);
+  var active = u.data.filter(function (x) { return x && x.id && x.active === true && OUTSIDE.indexOf(x.role) === -1; }).slice(0, 100);
   var ctxs = await Promise.all(active.map(function (x) { return loadUserPermissions(db, x.id).then(function (c) { return c; }, function () { return null; }); }));
   if (ctxs.some(function (c) { return !c || (c.readError && c.isSuperAdmin !== true); })) { return { ok: false, people: [], all: all }; }
   var people = active.map(function (x, i) {
