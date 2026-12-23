@@ -11,6 +11,7 @@
 // re-importing the same file adds nothing, overlap with Plaid is skipped.
 import { COMPANIES } from '../lib/companies'; // v55.83-TW
 import React, { useState } from 'react';
+import { readTransactionBatch, pdfState, importTransactionBatch } from '../lib/transaction-pdf-batch';
 import { hubFetch } from '../lib/hub-fetch'; // v55.83-WQ — every accounting call carries the signed-in person's token
 import { readPdfPagesInBrowser } from '../lib/pdf-statement-browser';
 import { readUsStatementText } from '../lib/us-bank-statement-pdf';
@@ -86,30 +87,93 @@ export default function StatementImport(props) {
   var COMPANY_LIST = [COMPANIES.ktc, COMPANIES.nextrade, COMPANIES.rtm]; // v55.83-TW — the account form always asks which company
   var userProfile = props.userProfile;
   var canUse = props.canUse === true;
-  var s1 = useState(false); var open = s1[0]; var setOpen = s1[1];
+  var s1 = useState(!!props.defaultOpen); var open = s1[0]; var setOpen = s1[1];
   var s2 = useState(null); var parsed = s2[0]; var setParsed = s2[1]; // {headers, rows}
   var s3 = useState(null); var map = s3[0]; var setMap = s3[1];       // {dateCol, descCol, mode, amountCol, debitCol, creditCol, negIsOut}
   var s4 = useState([]); var targets = s4[0]; var setTargets = s4[1];
-  var s5 = useState(''); var target = s5[0]; var setTarget = s5[1];
+  var s5 = useState(''); var target = s5[0]; var setTargetId = s5[1];
   var s6 = useState(false); var busy = s6[0]; var setBusy = s6[1];
   var s7 = useState(null); var result = s7[0]; var setResult = s7[1];
   var s8 = useState(''); var err = s8[0]; var setErr = s8[1];
   var s9 = useState(null); var newAcct = s9[0]; var setNewAcct = s9[1]; // v55.83-QS — {institution, name, mask} while adding a manual account
   var s10 = useState(false); var reading = s10[0]; var setReading = s10[1];
   var selectedAccount = targets.find(function (account) { return account.plaid_account_id === target; });
-  var pdf = parsed && parsed.pdf;
-  var accountMismatch = !!(pdf && pdf.accountMask && selectedAccount && selectedAccount.mask !== pdf.accountMask);
+  const [items, setItems] = useState([]);
+  const [progress, setProgress] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [locked, setLocked] = useState(false);
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const stopped = React.useRef(false);
+  const running = React.useRef(false);
+  const pauseRequested = React.useRef(false);
+  const [paused, setPaused] = useState(false);
+  function pauseBatch(value) {
+    pauseRequested.current = value;
+    setPaused(value);
+  }
+  const halt = () => stopped.current || pauseRequested.current;
+  const working = (busy && locked) || (reading && !!progress);
+  React.useEffect(() => {
+    if (!working) return;
+    props.onRunningChange?.(true);
+    const warn = e => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => {
+      window.removeEventListener('beforeunload', warn);
+      props.onRunningChange?.(false);
+    };
+  }, [working, props.onRunningChange]);
+  React.useEffect(function () {
+    stopped.current = false;
+    if (props.defaultOpen && canUse) openPanel();
+    return function () { stopped.current = true; };
+  }, [props.defaultOpen, canUse]);
+
+  function resetFiles() {
+    pauseBatch(false);
+    setResult(null); setErr(''); setParsed(null); setMap(null);
+    setItems([]); setPreview(null); setProgress(''); setLocked(false);
+  }
+  function setTarget(id) {
+    setTargetId(id); setResult(null); setErr('');
+    setItems(prev => prev.map(item => ({ ...item, confirmed: false })));
+  }
+  function patchItem(id, values) {
+    if (!stopped.current) setItems(prev => prev.map(item => item.id === id ? { ...item, ...values } : item));
+  }
+  const ready = items.filter(item => pdfState(item, selectedAccount) === 'Ready');
+  const pending = ready.reduce((sum, item) => sum + item.chunks.slice(item.next).reduce((n, ch) => n + ch.length, 0), 0);
+  const total = field => items.reduce((n, item) => n + item[field], 0);
+  const saved = items.filter(item => item.done).length;
+  const failed = ready.some(item => item.failure);
+  async function importPdfs() {
+    if (running.current || busy || reading || newAcct || !ready.length || !selectedAccount) return;
+    running.current = true;
+    pauseBatch(false);
+    setBusy(true); setLocked(true); setErr('');
+    try {
+      await importTransactionBatch(items, selectedAccount, api, item => patchItem(item.id, item), halt);
+    } catch {
+      setErr('The import stopped. Verify the results below before retrying.');
+    } finally {
+      running.current = false;
+      if (!stopped.current) {
+        setBusy(false);
+        if (props.onImported) props.onImported(target);
+      }
+    }
+  }
 
   function api(payload) {
     return hubFetch('/api/accounting/statement-import', { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(Object.assign({ user_id: userProfile && userProfile.id, company_scope: props.companyId }, payload)) })
-      .then(function (r) { return r.json(); });
+      .then(async function (r) { return { ...await r.json(), httpStatus: r.status }; });
   }
   // v55.83-QS (Max, Nov 8 01:00): add a bank Plaid can't connect (PNC) as a
   // MANUAL account, then import its CSV. Same bank + same last-4 later via
   // Plaid is recognized as the same account — nothing doubles either way.
   function createManual() {
-    if (!newAcct) { return; }
+    if (!newAcct || busy || locked || loadingAccounts) { return; }
     setBusy(true); setErr('');
     api({ action: 'create_manual_account', institution: newAcct.institution, name: newAcct.name, mask: newAcct.mask, wave_business_id: newAcct.company, account_type: newAcct.card ? 'credit' : 'bank' }).then(function (j) {
       if (j && j.ok && j.account) {
@@ -122,32 +186,41 @@ export default function StatementImport(props) {
         setResult(null); setErr('');
         if (j.existing) { setErr('ℹ ' + (j.note || 'That account already exists — selected it.')); }
       } else { setErr((j && j.error) || 'Could not add the account.'); }
-    }).finally(function () { setBusy(false); });
+    }).catch(function () { setErr('Account creation could not be confirmed. Check the account list before retrying.'); })
+      .finally(function () { setBusy(false); });
   }
   function openPanel() {
-    setOpen(true); setErr(''); setResult(null);
+    setOpen(true); setErr(''); setResult(null); setLoadingAccounts(true);
     api({ action: 'targets' }).then(function (j) {
       if (j && j.ok) {
         var eligible = (j.accounts || []).filter(function (a) { return !props.companyId || a.wave_business_id === props.companyId; });
         setTargets(eligible);
-        setTarget(function (current) { return eligible.some(function (a) { return a.plaid_account_id === current; }) ? current : ''; });
+        setTargetId(function (current) { return eligible.some(function (a) { return a.plaid_account_id === current; }) ? current : ''; });
       }
       else { setErr((j && j.error) || 'Could not load the account list.'); }
-    });
+    }).catch(function () { setErr('Could not load accounts. Close and reopen the importer.'); })
+      .finally(function () { setLoadingAccounts(false); });
   }
-  function onFile(e) {
-    var f = e.target.files && e.target.files[0];
-    if (!f) { return; }
+  async function onFile(e) {
+    const files = Array.from(e.target.files || []);
+    if (!files.length || busy || reading) return;
     e.target.value = '';
-    setErr(''); setResult(null); setParsed(null); setMap(null); setReading(true);
-    if (/\.pdf$/i.test(f.name) || f.type === 'application/pdf') {
-      f.arrayBuffer().then(readPdfPagesInBrowser).then(function (pages) {
-        var statement = readUsStatementText(pages);
-        if (statement.error) { setErr(statement.error); return; }
-        setParsed({ pdf: statement, fileName: f.name });
-      }).catch(function () {
-        setErr('Could not read this PDF. Check that it opens without a password, or use the bank’s CSV.');
-      }).finally(function () { setReading(false); });
+    setErr('');
+    const isPdf = file => /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+    if (files.length > 25) { setErr('Select up to 25 PDFs at once. Import the remaining statements in another group.'); return; }
+    if (files.length > 1 && !files.every(isPdf)) { setErr('Select PDFs together or one CSV separately.'); return; }
+    resetFiles(); setReading(true);
+    var f = files[0];
+    if (isPdf(f)) {
+      try {
+        const batch = await readTransactionBatch(files,
+          file => file.arrayBuffer().then(readPdfPagesInBrowser).then(readUsStatementText),
+          (i, name) => setProgress('Reading PDF ' + i + ' of ' + files.length + ' · ' + name),
+          halt);
+        if (!stopped.current) setItems(batch);
+      } finally {
+        if (!stopped.current) { setProgress(''); setReading(false); }
+      }
       return;
     }
     var rd = new FileReader();
@@ -202,15 +275,14 @@ export default function StatementImport(props) {
       check_number: map.checkCol >= 0 ? String(r0[map.checkCol] || '').trim() : '' };
   }
   function normalizedAll() {
-    if (pdf) { return { rows: pdf.rows, bad: 0 }; }
     var out = []; var badN = 0;
     ((parsed && parsed.rows) || []).forEach(function (r0) { var n = normalize(r0); if (n) { out.push(n); } else { badN++; } });
     return { rows: out, bad: badN };
   }
   function doImport() {
-    if (busy || reading) { return; }
+    if (busy || reading || newAcct) { return; }
     if (!target) { setErr('Pick which account these rows belong to.'); return; }
-    if (accountMismatch) { setErr('Pick the bank account that matches the statement’s last four digits.'); return; }
+
     var all = normalizedAll();
     if (!all.rows.length) { setErr('No readable rows with the current column mapping — fix the dropdowns.'); return; }
     setBusy(true); setErr(''); setResult(null);
@@ -221,7 +293,7 @@ export default function StatementImport(props) {
     chunks.forEach(function (ch) {
       chain = chain.then(function (okSoFar) {
         if (!okSoFar) { return false; }
-        return api({ action: 'import_rows', target_plaid_account_id: target, rows: ch, source_format: pdf ? 'pdf' : 'csv', statement_account_last4: pdf ? pdf.accountMask : undefined }).then(function (j) {
+        return api({ action: 'import_rows', target_plaid_account_id: target, rows: ch, source_format: 'csv' }).then(function (j) {
           if (!j || !j.ok) { setErr((j && j.error) || 'Import failed part-way — what already imported stays (re-running is safe: nothing duplicates).'); return false; }
           agg.imported += j.imported || 0; agg.skipped_existing += j.skipped_existing || 0; agg.descriptions_updated += j.descriptions_updated || 0; if (j.us_books === false) { agg.not_us = true; } agg.skipped_bad += j.skipped_bad || 0; agg.dup_removed += j.duplicates_removed || 0; agg.dup_review = j.duplicates_to_review || 0; /* v55.83-SU */
           if (j.window) { if (!agg.from || j.window.from < agg.from) { agg.from = j.window.from; } if (!agg.to || j.window.to > agg.to) { agg.to = j.window.to; } }
@@ -229,7 +301,7 @@ export default function StatementImport(props) {
         });
       });
     });
-    chain.then(function (okAll) { if (okAll) { setResult(agg); } }).catch(function () {
+    chain.then(function (okAll) { if (okAll) { setResult(agg); if (props.onImported) props.onImported(target); } }).catch(function () {
       setErr('The import connection was interrupted. Review the account and retry the same file to import any remaining rows.');
     }).finally(function () { setBusy(false); });
   }
@@ -238,7 +310,7 @@ export default function StatementImport(props) {
   if (!open) {
     return <div className="mt-3"><button onClick={openPanel} className="px-3 py-1.5 rounded-lg text-[11px] font-extrabold" style={{ background: '#0f766e', color: '#ffffff' }}
       title="Import a bank-exported statement PDF or CSV and preview the transactions before saving.">
-      📄 Import bank statement (PDF or CSV)</button></div>;
+      📄 Import transactions (PDFs or CSV)</button></div>;
   }
   var all = parsed ? normalizedAll() : { rows: [], bad: 0 };
   var sumIn = 0; var sumOut = 0; var minD = null; var maxD = null;
@@ -254,19 +326,19 @@ export default function StatementImport(props) {
   }
   return <div className="mt-3 rounded-xl p-3" style={{ background: '#ffffff', border: '1px solid #e2e8f0' }}>
     <div className="flex gap-2 items-center flex-wrap mb-2">
-      <div className="text-sm font-extrabold" style={{ color: '#0f172a' }}>📄 Import bank statement</div>
+      <div className="text-sm font-extrabold" style={{ color: '#0f172a' }}>Import transactions{props.companyId && COMPANY_LIST.some(c => c.id === props.companyId) ? ' · ' + COMPANY_LIST.find(c => c.id === props.companyId).label : ''}</div>
       <div className="flex-1" />
-      <button disabled={reading || busy} onClick={function () { setOpen(false); setParsed(null); setResult(null); }} className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕ close</button>
+      <button disabled={reading || busy} onClick={function () { resetFiles(); setNewAcct(null); setOpen(false); if (props.onClose) props.onClose(); }} className="px-2 py-0.5 rounded text-[10px] font-bold" style={{ background: '#f1f5f9', color: '#334155' }}>✕ close</button>
     </div>
-    <div className="text-[10px] mb-2" style={{ color: '#475569' }}>Choose a bank-exported PDF with selectable text or a transactions CSV. Review the rows and select their account before importing.</div>
+    <div className="text-sm mb-3" style={{ color: '#475569' }}>Choose up to 25 bank PDFs for one account or a single CSV. Review the transactions before adding them to the register. PDFs must have selectable text.</div>
     <div className="flex gap-2 items-center flex-wrap mb-2">
-      <input type="file" accept=".csv,text/csv,.pdf,application/pdf" aria-label="Bank statement PDF or CSV" disabled={reading || busy} onChange={onFile} className="text-[10px]" style={{ color: '#334155' }} />
-      <select value={target} disabled={busy} onChange={function (e) { setTarget(e.target.value); }} className="px-1.5 py-1 rounded-lg border border-slate-300 text-[10px] nt-light" style={selStyle}>
-        <option value="">these rows belong to account…</option>
+      <input type="file" multiple accept=".csv,text/csv,.pdf,application/pdf" aria-label="Bank statement PDF or CSV" disabled={reading || busy} onChange={onFile} className="text-sm max-w-full" style={{ color: '#334155' }} />
+      <select aria-label="Destination account" value={target} disabled={busy || locked || loadingAccounts || !!newAcct} onChange={function (e) { setTarget(e.target.value); }} className="px-2 py-2 max-w-full rounded-lg border border-slate-300 text-sm nt-light" style={selStyle}>
+        <option value="">{loadingAccounts ? 'Loading accounts…' : 'Choose account…'}</option>
         {targets.map(function (a) { return <option key={a.plaid_account_id} value={a.plaid_account_id}>{a.institution} · {a.name}{a.mask ? ' •' + a.mask : ''}{a.connection_status === 'archived' ? ' (archived link)' : a.connection_status === 'manual' ? ' (manual)' : ''}</option>; })}
       </select>
-      {!newAcct && <button disabled={busy} onClick={function () { setNewAcct({ institution: '', name: '', mask: '', company: props.companyId || '', card: false }); }} title="A bank Plaid can't connect yet (e.g. PNC)? Add it here, then import its statement."
-        className="px-2 py-1 rounded-lg text-[10px] font-extrabold" style={{ background: '#0f766e', color: '#ffffff' }}>➕ account not in the list (e.g. PNC)</button>}
+      {!newAcct && !locked && <button disabled={busy || loadingAccounts} onClick={function () { setNewAcct({ institution: '', name: '', mask: '', company: props.companyId || '', card: false }); }} title="A bank Plaid can't connect yet (e.g. PNC)? Add it here, then import its statement."
+        className="px-2 py-1 rounded-lg text-sm font-bold" style={{ background: '#0f766e', color: '#ffffff' }}>➕ account not in the list (e.g. PNC)</button>}
     </div>
     {newAcct && <div className="flex gap-2 items-center flex-wrap mb-2 rounded-lg p-2" style={{ background: '#f0fdfa', border: '1px solid #99f6e4' }}>
       <span className="text-[10px] font-extrabold" style={{ color: '#134e4a' }}>New manual account:</span>
@@ -299,32 +371,104 @@ export default function StatementImport(props) {
       {map.mode === 'debitcredit' && colSel('Credit (in)', 'creditCol')}
       {colSel('Check # (optional)', 'checkCol')}
     </div>}
-    {reading && <div role="status" className="mb-2 text-[11px]" style={{ color: '#334155' }}>Reading the statement…</div>}
-    {parsed && <div className="mb-1 break-all text-[11px] font-bold" style={{ color: '#0f172a' }}>{parsed.fileName}</div>}
-    {pdf && <div className="mb-2 text-[11px] font-bold" style={{ color: '#065f46' }}>
-      PDF: {pdf.pages} page(s) read · {pdf.checkedBalances ? pdf.checkedBalances + ' running balance(s) and closing balance match' : 'Opening and closing balances reconcile'}{pdf.accountMask ? ' · Account ending in ' + pdf.accountMask : ''}
+    {reading && <div role="status" className="mb-2 text-[11px]" style={{ color: '#334155' }}>{progress || 'Reading the statement…'}</div>}
+    {working && <div role="status" className="mb-2 text-sm" style={{ color: '#334155' }}>
+      <button type="button" disabled={paused} onClick={() => pauseBatch(true)} className="rounded px-3 py-1 font-bold mr-2" style={{ background: '#9f1239', color: '#fff' }}>
+        {paused ? 'Stopping…' : 'Stop'}
+      </button>
+      {paused ? 'Finishing the current step. Saved transactions stay in the account.' : 'Keep this tab open until the batch finishes or you stop it.'}
     </div>}
-    {accountMismatch && <div role="alert" className="mb-2 text-[11px] font-bold" style={{ color: '#991b1b' }}>Choose the account ending in {pdf.accountMask} before importing this PDF.</div>}
+    {paused && !working && !locked && <p role="status" style={{ color: '#334155' }}>Reading stopped. Only the PDFs already read are listed. Nothing has been saved.</p>}
+    {items.length > 0 && <section aria-label="PDF transaction preview" style={{ color: '#172e43', fontSize: 13, overflowWrap: 'anywhere' }}>
+      <div className="flex items-center flex-wrap gap-2 my-3">
+        <strong>{items.length} PDF{items.length === 1 ? '' : 's'} · {ready.length} ready · {saved} saved</strong>
+        {!busy && <button type="button" className="rounded px-3 py-1 font-bold" style={{ background: '#e2e8f0', color: '#334155' }} onClick={resetFiles}>Clear list</button>}
+      </div>
+      {!selectedAccount && <p className="mb-2">Select or add the account above to check the PDFs.</p>}
+      <div className="space-y-2" style={{ maxHeight: '48vh', overflowY: 'auto' }}>
+        {items.map(item => {
+          const status = pdfState(item, selectedAccount);
+          const selectable = status === 'Ready' || status === 'Excluded';
+          const blocked = !selectable && !item.done && !item.saving;
+          return <div key={item.id} className="rounded-lg p-3" style={{ background: item.failure || blocked ? '#fff7ed' : '#f1f5f9', border: '1px solid #d6e0e8' }}>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectable && <input type="checkbox" checked={item.selected} disabled={busy} aria-label={'Include ' + item.name}
+                onChange={e => patchItem(item.id, { selected: e.target.checked })} />}
+              <strong>{item.name}</strong>
+              <span className="font-bold" style={{ color: item.failure || blocked ? '#92400e' : '#096353' }}>
+                {item.failure ? 'Needs review' : status}
+              </span>
+            </div>
+            {item.chunks && <div>
+              {item.mask && <span>Ending {item.mask} · </span>}{item.from} – {item.to} · {item.count} transactions · In ${fmt(item.moneyIn / 100)} · Out ${fmt(item.moneyOut / 100)}
+              {status === 'Confirm account' && <label className="block mt-2 font-bold">
+                <input type="checkbox" disabled={busy} onChange={e => patchItem(item.id, { confirmed: e.target.checked ? target : false })} /> No last four found. I verified this PDF belongs to {selectedAccount.institution} {selectedAccount.name} ending {selectedAccount.mask}.
+              </label>}
+              <div className="mt-1">
+                <button type="button" aria-expanded={preview === item.id} onClick={() => setPreview(preview === item.id ? null : item.id)}
+                  style={{ cursor: 'pointer', color: '#115e59', fontWeight: 700 }}>
+                  {preview === item.id ? 'Hide transactions' : 'Preview transactions'}
+                </button>
+                {preview === item.id && <table className="w-full mt-1 text-xs"><tbody>
+                  {item.chunks.map((chunk, c) => chunk.map((row, r) => <tr key={c + '-' + r}>
+                    <td className="pr-2 whitespace-nowrap">{row.date}</td><td>{row.name}</td>
+                    <td className="text-right font-bold" style={{ color: row.direction === 'out' ? '#991b1b' : '#065f46' }}>
+                      {row.direction === 'out' ? '−$' : '+$'}{fmt(row.amount_abs)}
+                    </td>
+                  </tr>))}
+                </tbody></table>}
+              </div>
+            </div>}
+            {(item.done || item.next > 0) && <div className="font-bold mt-1">
+              {item.imported} imported · {item.existing} already stored
+              {item.updated > 0 && ' · ' + item.updated + ' descriptions corrected'}
+              {item.skipped > 0 && ' · ' + item.skipped + ' unreadable rows skipped'}
+              {item.removed > 0 && ' · ' + item.removed + ' duplicate rows removed automatically (restorable)'}
+              {item.review > 0 && ' · Check for duplicates to review possible matches'}
+            </div>}
+            {item.failure && <p role="alert" style={{ color: '#991b1b' }}>{item.failure}</p>}
+          </div>;
+        })}
+      </div>
+      <div role="status" className="my-2 font-bold">
+        {newAcct && <div>Finish adding the new account or cancel before importing.</div>}
+        {busy && locked && 'Importing… '}
+        {locked && <span>{total('imported')} imported · {total('existing')} already stored · {total('skipped')} unreadable rows</span>}
+        {paused && locked && !busy && pending > 0 && <div>Stopped. Saved transactions remain in the account. Resume to finish the remaining transactions.</div>}
+        {!busy && failed && <div>Review the flagged PDFs. Saved transactions remain in the account. Retry or exclude the flagged files.</div>}
+        {!busy && items.length > ready.length + saved && <div>Only ready PDFs will be imported. Review the other files above.</div>}
+      </div>
+      <div className="flex gap-2 items-center flex-wrap">
+        {(!locked || pending > 0 || busy) && <button type="button" disabled={busy || !pending || !!newAcct} onClick={importPdfs}
+          className="rounded-lg px-4 py-2 font-bold disabled:opacity-50" style={{ background: '#0f766e', color: 'white' }}>
+          {busy && locked ? 'Importing…' : (failed ? 'Retry ' : paused && locked ? 'Resume ' : 'Import ') + pending + ' transaction' + (pending === 1 ? '' : 's') + ' from ' + ready.length + ' PDF' + (ready.length === 1 ? '' : 's')}
+        </button>}
+        {locked && !busy && <span>Use All dates for older transactions.</span>}
+      </div>
+    </section>}
+    {!busy && (locked || result) && props.onViewTransactions && <button type="button" className="mt-2 px-3 py-2 font-bold rounded-lg"
+      style={{ background: '#164e63', color: 'white' }} onClick={() => props.onViewTransactions(target)}>View transactions</button>}
+    {parsed && <div className="mb-1 break-all text-[11px] font-bold" style={{ color: '#0f172a' }}>{parsed.fileName}</div>}
     {parsed && <div className="mb-2">
       <div className="text-[10px] font-extrabold mb-1" style={{ color: '#0f172a' }}>
         {all.rows.length} readable row(s){all.bad > 0 ? ' · ' + all.bad + ' skipped (no date/amount — headers, totals, balance lines)' : ''}{minD ? ' · ' + minD + ' → ' + maxD : ''} · in +${fmt(sumIn)} · out −${fmt(sumOut)}</div>
-      <div className={pdf ? 'max-h-64 overflow-auto' : ''}><table className="w-full text-[10px]"><tbody style={{ color: '#0f172a' }}>
-        {(pdf ? all.rows : all.rows.slice(0, 5)).map(function (r0, i) {
+      <div className="overflow-auto"><table className="w-full text-[10px]"><tbody style={{ color: '#0f172a' }}>
+        {all.rows.slice(0, 5).map(function (r0, i) {
           return <tr key={i} style={{ borderBottom: '1px solid #f1f5f9' }}>
             <td className="py-0.5 pr-2 whitespace-nowrap">{r0.date}</td>
-            <td className="py-0.5 pr-2">{pdf ? r0.name : r0.name.substring(0, 60)}</td>
+            <td className="py-0.5 pr-2">{r0.name.substring(0, 60)}</td>
             <td className="py-0.5 text-right font-extrabold tabular-nums" style={{ color: r0.direction === 'out' ? '#7f1d1d' : '#065f46' }}>{(r0.direction === 'out' ? '−$' : '+$') + fmt(r0.amount_abs)}</td></tr>;
         })}
       </tbody></table></div>
-      {!pdf && all.rows.length > 5 && <div className="text-[9px]" style={{ color: '#64748b' }}>…first 5 shown — the import takes all {all.rows.length}.</div>}
+      {all.rows.length > 5 && <div className="text-[9px]" style={{ color: '#64748b' }}>…first 5 shown — the import takes all {all.rows.length}.</div>}
     </div>}
     {err && <div className="text-[10px] font-bold mb-1 rounded p-1.5" style={{ background: '#fef2f2', color: '#7f1d1d' }}>{err}</div>}
     {result && <div className="text-[10px] font-bold mb-1 rounded p-1.5" style={{ background: '#ecfdf5', color: '#064e3b' }}>
       ✅ Imported {result.imported} transaction(s) ({result.from} → {result.to}) · {result.skipped_existing} already stored (no duplicate made){result.descriptions_updated ? ' · ' + result.descriptions_updated + ' stored line(s) got their real description' : ''} · {result.skipped_bad} unreadable line(s).{result.dup_removed ? ' 🧹 ' + result.dup_removed + ' line(s) already in the Hub through another connection of this account were removed automatically (kept on file, can be restored).' : ''}{result.dup_review ? ' 🔍 ' + result.dup_review + ' possible duplicate(s) need a person — press “Check for duplicates”.' : ''} They now behave like any bank transaction — categorize in 📑 All Transactions (rules + bulk make it fast), match deposits to invoices, pair transfers. The 15-minute sync also runs your rules on them automatically.
         {result.window_hint !== false && result.from && result.from < '2026-01-01' ? ' Lines before Jan 1, 2026: in 📑 All Transactions press "All dates" to see them.' : ''}
         {result.not_us ? ' ⚠ This account is assigned to a NON-US silo, so ClickBooks (USA) screens do not list it — move it to the USA silo in the Bank tab if it is a US account.' : ''}</div>}
-    {parsed && <button onClick={doImport} disabled={busy || !target || accountMismatch || all.rows.length === 0}
-      className="px-3 py-1.5 rounded-lg text-[11px] font-extrabold" style={{ background: '#0f766e', color: '#ffffff', opacity: (busy || !target || accountMismatch || all.rows.length === 0) ? 0.5 : 1 }}>
+    {parsed && <button onClick={doImport} disabled={busy || !!newAcct || !target || all.rows.length === 0}
+      className="px-3 py-1.5 rounded-lg text-[11px] font-extrabold" style={{ background: '#0f766e', color: '#ffffff', opacity: (busy || !!newAcct || !target || all.rows.length === 0) ? 0.5 : 1 }}>
       {busy ? 'Importing…' : 'Import ' + all.rows.length + ' row(s) ✓'}</button>}
   </div>;
 }
